@@ -412,6 +412,7 @@ impl Engine {
             type_min: None,
             variables: Vec::new(),
             spreadsheet: Some(options.clone()),
+            database: None,
         };
         let mut data = self
             .read_workbook(&get, &options)
