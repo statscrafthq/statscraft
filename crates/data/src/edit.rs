@@ -452,6 +452,7 @@ impl Dataset {
                     Arc::new(string_column(bytes, buffers))
                 }
                 None => {
+                    debug_assert_eq!(column.data_type(), &DataType::Float64);
                     let cases = column.len();
                     let (values, nulls) = numeric_parts(column);
                     let mut bytes = editable(values.into_inner(), cases + 1024);
