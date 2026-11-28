@@ -6,6 +6,7 @@ no test or verification notes, no comparisons with other software, no internal h
 
 ## Unreleased
 
+- The right-click menus of a column name and of a row number in the Data View have Paste too (from the first case of the column, from the first variable of the case), as the cell menu has.
 - The right-click menu of a Data View cell has Paste (Ctrl+V), which puts the clipboard's tab-separated text into the cells from that one on, as the key does.
 - Editing a cell by syntax (what the data window runs for a cell edit and a paste) and ADD CASE no longer go over the whole column: in a file of 1,000,000 cases and 21 variables 200 cell edits take 0.6 seconds instead of 3.5 to 5.5 (a number cell took 50 milliseconds), and 5,000 ADD CASE take under a tenth of a second beyond opening the file (100 took 29 seconds), so a paste into a large file takes many more cells. A paste takes at most 200,000 cells and about 12 seconds; a file too large to paste into says so.
 - A long syntax file runs and reads much faster, in the window and on the command line: 100,000 one-line commands took 187 seconds and now take 1.2, and the output window of a run of 30,000 commands no longer takes minutes to show it.

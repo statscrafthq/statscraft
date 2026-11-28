@@ -4014,7 +4014,10 @@ impl App {
         ) else {
             return ui.close();
         };
-        let entries = grid_menu::entries(data, &target, !self.runs.is_idle());
+        let mut entries = grid_menu::entries(data, &target, !self.runs.is_idle());
+        if variable_view {
+            grid_menu::without_paste(&mut entries);
+        }
         if entries.is_empty() {
             return ui.close();
         }

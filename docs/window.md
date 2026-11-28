@@ -122,15 +122,15 @@ A right click opens a menu over what it lands on. The top of the menu names what
   - Frequencies or Descriptives (numeric variables only), run at once.
   - Rename.
   - Insert variable before: a new numeric variable `new_1`.
-  - Copy, Delete.
+  - Copy, Paste (from the first case of the first column), Delete.
 - **On a cell**:
   - Copy, Paste, Edit, Clear value.
   - Only cases where the variable has this value: a filter that leaves the other cases out of analyses (`FILTER BY`). It compares the stored value, not the rounded one shown.
   - Stop filtering.
   - Keep only cases where...: opens Select Cases to delete the other cases.
   - Sort ascending or descending by the variable.
-- **On a row number**: Copy, or Delete case.
-- **In the Variables tab**, the menu on row numbers is the one of the column names. On a cell it starts with Edit for that field.
+- **On a row number**: Copy, Paste (from the first variable of the first case), or Delete case.
+- **In the Variables tab**, the menu on row numbers is the one of the column names, without Paste. On a cell it starts with Edit for that field.
 
 How the items behave:
 

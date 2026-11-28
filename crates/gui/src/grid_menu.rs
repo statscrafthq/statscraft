@@ -79,6 +79,11 @@ impl Entry {
     }
 }
 
+/// The menu of the Variable View, which takes no pasted text: only the Data View has Paste.
+pub fn without_paste(entries: &mut Vec<Option<Entry>>) {
+    entries.retain(|e| e.as_ref().is_none_or(|e| e.item != Item::Paste));
+}
+
 /// A question asked before an action runs: what it will do, the syntax, and the button that
 /// runs it.
 #[derive(Clone, Debug, PartialEq)]
@@ -210,6 +215,11 @@ pub fn entries(data: &Dataset, target: &Target, busy: bool) -> Vec<Option<Entry>
         };
         return vec![
             Some(entry(Item::Copy, t("data-copy")).key("Ctrl+C")),
+            Some(
+                entry(Item::Paste, t("data-paste"))
+                    .key("Ctrl+V")
+                    .ready(&runs),
+            ),
             Some(entry(Item::DeleteCase, t("data-delete-case")).ready(&one)),
         ];
     }
@@ -269,6 +279,11 @@ pub fn entries(data: &Dataset, target: &Target, busy: bool) -> Vec<Option<Entry>
         list.push(None);
     }
     list.push(Some(entry(Item::Copy, t("data-copy")).key("Ctrl+C")));
+    list.push(Some(
+        entry(Item::Paste, t("data-paste"))
+            .key("Ctrl+V")
+            .ready(&runs),
+    ));
     let delete = if one {
         t("data-delete-variable")
     } else {
@@ -382,6 +397,7 @@ pub fn action(data: &Dataset, target: &Target, item: Item) -> Result<Action, Str
     if let Target::Cases(rows) = target {
         return Ok(match (item, &rows[..]) {
             (Item::DeleteCase, &[case]) => Action::Ask(delete_case(case)),
+            (Item::Paste, _) => Action::Paste,
             _ => Action::Copy,
         });
     }
@@ -461,6 +477,7 @@ pub fn action(data: &Dataset, target: &Target, item: Item) -> Result<Action, Str
         Item::Rename => Action::EditField(first, Field::Name as usize),
         Item::InsertBefore => Action::Run(insert_before(data, first)),
         Item::Copy => Action::Copy,
+        Item::Paste => Action::Paste,
         Item::Delete => {
             let mut question = match names.len() {
                 1 => t_args("data-delete-one", &[("variable", names[0].as_str().into())]),
@@ -502,7 +519,6 @@ pub fn action(data: &Dataset, target: &Target, item: Item) -> Result<Action, Str
             })
         }
         Item::DeleteCase
-        | Item::Paste
         | Item::Edit
         | Item::ClearValue
         | Item::Filter
@@ -796,6 +812,7 @@ mod tests {
                 "Insert variable before",
                 "-",
                 "Copy",
+                "Paste",
                 "Delete variable"
             ]
         );
@@ -810,6 +827,7 @@ mod tests {
                 "Descriptives",
                 "-",
                 "Copy",
+                "Paste",
                 "Delete variables"
             ]
         );
@@ -997,11 +1015,19 @@ mod tests {
         };
         assert_eq!(
             items(vec![11]),
-            [(Item::Copy, true), (Item::DeleteCase, true)]
+            [
+                (Item::Copy, true),
+                (Item::Paste, true),
+                (Item::DeleteCase, true)
+            ]
         );
         assert_eq!(
             items(vec![3, 4]),
-            [(Item::Copy, true), (Item::DeleteCase, false)]
+            [
+                (Item::Copy, true),
+                (Item::Paste, true),
+                (Item::DeleteCase, false)
+            ]
         );
         assert_eq!(heading(data, &Target::Cases(vec![11])), "Case 12");
         assert_eq!(heading(data, &Target::Cases(vec![3, 4])), "2 cases");
@@ -1009,6 +1035,52 @@ mod tests {
             action(data, &Target::Cases(vec![3, 4]), Item::Copy),
             Ok(Action::Copy)
         ));
+        // Paste is the paste, over cases and over variables, which Ctrl+V starts in the first
+        // cell of the selection
+        assert!(matches!(
+            action(data, &Target::Cases(vec![3, 4]), Item::Paste),
+            Ok(Action::Paste)
+        ));
+        assert!(matches!(
+            action(data, &Target::Variables(vec![1, 2]), Item::Paste),
+            Ok(Action::Paste)
+        ));
+    }
+
+    #[test]
+    fn the_variable_view_menu_has_no_paste_and_the_others_have_it() {
+        let session = open("survey_basic.sav");
+        let data = data(&session);
+        let has_paste =
+            |entries: &[Option<Entry>]| entries.iter().flatten().any(|e| e.item == Item::Paste);
+        // the Data View: a column, a case, a cell
+        for target in [
+            Target::Variables(vec![1]),
+            Target::Cases(vec![0]),
+            Target::Cell { case: 0, column: 1 },
+        ] {
+            assert!(has_paste(&entries(data, &target, false)), "{target:?}");
+        }
+        // the Variable View shares the menu of a variable with the column header: no Paste there
+        for target in [
+            Target::Variables(vec![1]),
+            Target::Field {
+                variable: 1,
+                field: 0,
+            },
+        ] {
+            let mut menu = entries(data, &target, false);
+            without_paste(&mut menu);
+            assert!(!has_paste(&menu), "{target:?}");
+            // and what was around it stays: no separator is left doubled or at an end
+            assert!(
+                menu.iter()
+                    .flatten()
+                    .any(|e| e.item == Item::Copy || e.item == Item::Edit)
+            );
+            assert!(menu.first().is_some_and(Option::is_some));
+            assert!(menu.windows(2).all(|w| w[0].is_some() || w[1].is_some()));
+        }
     }
 
     #[test]
