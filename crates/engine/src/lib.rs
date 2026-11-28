@@ -868,7 +868,7 @@ pub struct Engine {
     /// The running COXREG failed for a fault in its time program.
     program_fault: std::cell::Cell<bool>,
     /// The vectors by lower-case name, with their variables.
-    vectors: std::collections::HashMap<String, Vec<String>>,
+    vectors: std::collections::HashMap<String, std::sync::Arc<Vec<String>>>,
     /// The folder of the syntax file: INSERT and CD start from it. None: the current folder.
     pub base_dir: Option<std::path::PathBuf>,
     /// The folder of the window's caller: relative names start from it while no CD is in

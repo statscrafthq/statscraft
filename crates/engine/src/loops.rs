@@ -356,14 +356,16 @@ impl Engine {
                             spec.names[0]
                         )));
                     }
-                    self.vectors.insert(spec.names[0].to_lowercase(), names);
+                    self.vectors
+                        .insert(spec.names[0].to_lowercase(), std::sync::Arc::new(names));
                 }
                 VectorVariables::New { count, format } => {
                     for prefix in &spec.names {
                         let names: Vec<String> =
                             (1..=*count).map(|i| format!("{prefix}{i}")).collect();
                         self.declare(std::iter::once((&names[..], format.as_ref())))?;
-                        self.vectors.insert(prefix.to_lowercase(), names);
+                        self.vectors
+                            .insert(prefix.to_lowercase(), std::sync::Arc::new(names));
                     }
                 }
             }
@@ -371,8 +373,9 @@ impl Engine {
         Ok(())
     }
 
-    /// The variables of a vector.
-    fn vector_variables(&self, name: &str) -> Result<Vec<String>, Error> {
+    /// The variables of a vector, shared: a loop reads them once for every iteration, and a
+    /// vector of thousands of variables must not be copied each time.
+    fn vector_variables(&self, name: &str) -> Result<std::sync::Arc<Vec<String>>, Error> {
         self.vectors
             .get(&name.to_lowercase())
             .cloned()

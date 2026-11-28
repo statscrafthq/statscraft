@@ -57,7 +57,7 @@ pub(crate) struct TimeProgram {
     pub collecting: bool,
     pub commands: Vec<Command>,
     /// The vectors when COXREG took the program up, which its data pass then clears.
-    pub vectors: std::collections::HashMap<String, Vec<String>>,
+    pub vectors: std::collections::HashMap<String, std::sync::Arc<Vec<String>>>,
 }
 
 /// One row of the analysis: a case, or with time-dependent covariates a case at one event
@@ -695,7 +695,7 @@ impl Engine {
                 .vectors
                 .iter()
                 .filter(|(v, _)| refs.names.iter().any(|n| n.eq_ignore_ascii_case(v)))
-                .flat_map(|(_, m)| m);
+                .flat_map(|(_, m)| m.iter());
             let named: Vec<&String> = refs.names.iter().chain(keep).chain(members).collect();
             let wanted: Vec<&str> = (0..data.variable_count())
                 .map(|i| data.variable_at(i).name())
