@@ -32,6 +32,7 @@ pub enum Item {
     Rename,
     InsertBefore,
     Copy,
+    Paste,
     Delete,
     DeleteCase,
     Edit,
@@ -94,6 +95,8 @@ pub enum Action {
     Open(Box<Dialog>),
     /// Ctrl+C: the selection to the clipboard.
     Copy,
+    /// Ctrl+V: the clipboard's text into the cells from the selected one on.
+    Paste,
     /// Start editing a Data View cell: (case, column).
     EditCell(usize, usize),
     /// Start editing a Variable View field: (variable, field).
@@ -305,6 +308,11 @@ fn cell_entries(
     }
     let mut list = vec![
         Some(entry(Item::Copy, t("data-copy")).key("Ctrl+C")),
+        Some(
+            entry(Item::Paste, t("data-paste"))
+                .key("Ctrl+V")
+                .ready(runs),
+        ),
         Some(entry(Item::Edit, t("data-edit")).key("Enter")),
         Some(entry(Item::ClearValue, t("data-clear-value")).ready(runs)),
         None,
@@ -384,6 +392,7 @@ pub fn action(data: &Dataset, target: &Target, item: Item) -> Result<Action, Str
         let variable = data.variable_at(column);
         match item {
             Item::Edit => return Ok(Action::EditCell(case, column)),
+            Item::Paste => return Ok(Action::Paste),
             Item::ClearValue => {
                 return Ok(Action::Run(edits::cell_edit(&variable, case, "", false)?));
             }
@@ -493,6 +502,7 @@ pub fn action(data: &Dataset, target: &Target, item: Item) -> Result<Action, Str
             })
         }
         Item::DeleteCase
+        | Item::Paste
         | Item::Edit
         | Item::ClearValue
         | Item::Filter
@@ -1196,6 +1206,7 @@ mod tests {
             labels(&session),
             [
                 "Copy",
+                "Paste",
                 "Edit",
                 "Clear value",
                 "Only cases where gender = 1 (Male)",
@@ -1209,6 +1220,27 @@ mod tests {
             action(data(&session), &target, Item::Edit),
             Ok(Action::EditCell(1, 1))
         ));
+        // Paste asks the window for the clipboard's text, as Ctrl+V does, and waits for a run
+        assert!(matches!(
+            action(data(&session), &target, Item::Paste),
+            Ok(Action::Paste)
+        ));
+        let entries = entries(data(&session), &target, false);
+        let paste = entries.iter().flatten().find(|e| e.item == Item::Paste);
+        assert_eq!(
+            paste.map(|e| (e.enabled, e.shortcut)),
+            Some((true, Some("Ctrl+V")))
+        );
+        let busy = super::entries(data(&session), &target, true);
+        let paste = busy
+            .iter()
+            .flatten()
+            .find(|e| e.item == Item::Paste)
+            .unwrap();
+        assert!(
+            !paste.enabled
+                && paste.hover.as_deref() == Some("wait for the running command to finish")
+        );
         assert!(matches!(
             action(data(&session), &target, Item::SortDescending),
             Ok(Action::Run(s)) if s == "SORT CASES BY gender (D)."
