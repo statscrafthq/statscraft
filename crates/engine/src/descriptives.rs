@@ -17,10 +17,20 @@ pub(crate) fn case_weights(data: &Dataset) -> Result<Option<Vec<f64>>, Error> {
     let variable = data.variable(name)?;
     let usable = |v: Option<f64>| v.filter(|v| !variable.is_user_missing(*v));
     let values = variable.numeric()?.iter();
-    Ok(Some(
-        values.map(|v| usable(v).unwrap_or(0.0).max(0.0)).collect(),
-    ))
+    let weights: Vec<f64> = values.map(|v| usable(v).unwrap_or(0.0).max(0.0)).collect();
+    // squares and products of weights run past what a number holds from about 1E154 on; a
+    // total of 1E200 leaves every statistic that sums them as infinity or NaN
+    let total: f64 = weights.iter().sum();
+    if total.is_nan() || total > MOST_WEIGHT {
+        return Err(Error(format!(
+            "the weights of {name} add up to more than {MOST_WEIGHT:e}, which the statistics cannot sum"
+        )));
+    }
+    Ok(Some(weights))
 }
+
+/// The most the weights of the cases may add up to.
+const MOST_WEIGHT: f64 = 1e200;
 
 /// The statistics of one variable from its valid (value, weight) pairs, each None where it is
 /// not defined.
@@ -391,5 +401,34 @@ mod bootstrap_tests {
             }
         }
         assert!(last.warnings.iter().any(|w| w.contains("beyond 1E100")));
+    }
+}
+
+#[cfg(test)]
+mod weight_total_tests {
+    use crate::session::Session;
+
+    fn run(weight: &str) -> Result<crate::session::RunResult, Vec<String>> {
+        let source = format!(
+            "DATA LIST FREE /y g.\nBEGIN DATA\n4.5 1\n6.1 2\n5.2 1\n7.7 2\n3.1 1\n9.4 2\nEND DATA.\n\
+             COMPUTE wt = {weight}.\nWEIGHT BY wt.\nDESCRIPTIVES y.\nONEWAY y BY g."
+        );
+        Session::default()
+            .run(&source, None)
+            .map_err(|e| e.iter().map(|e| e.text()).collect())
+    }
+
+    /// Weights of 1E300 add up past what the sums of squares can hold: an error that says so.
+    /// Weights of 1E150 are still used.
+    #[test]
+    fn weights_that_add_up_to_more_than_1e200_are_an_error() {
+        let errors = run("1E300").unwrap_err();
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.contains("add up to more than 1e200")),
+            "{errors:?}"
+        );
+        assert!(run("1E150").is_ok());
     }
 }
