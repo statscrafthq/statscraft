@@ -116,6 +116,8 @@ mod shift_values;
 mod simulation;
 mod spchart;
 mod split;
+#[cfg(test)]
+mod split_shortcuts_tests;
 mod stats;
 mod summarize;
 mod survival;
