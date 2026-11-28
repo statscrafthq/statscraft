@@ -1809,6 +1809,10 @@ fn pasted_text_is_split_like_a_spreadsheet_copies_it() {
     assert_eq!(rows("5\" pipe\t\"\"\n"), [["5\" pipe", ""]]);
     assert_eq!(rows("a\n\nb\n"), [vec!["a"], vec![""], vec!["b"]]);
     assert!(rows("").is_empty());
+    // an empty cell in quotes is a cell, also as the last text
+    assert_eq!(rows("\"\""), [[""]]);
+    assert_eq!(rows("a\t\"\""), [["a", ""]]);
+    assert_eq!(rows("a\t"), [["a", ""]]);
 }
 
 #[test]

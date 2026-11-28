@@ -309,6 +309,8 @@ pub fn parse_pasted(text: &str) -> Vec<Vec<String>> {
     let mut row = Vec::new();
     let mut field = String::new();
     let mut quoted = false;
+    // a quote opened in the field, so that an empty one in quotes is a field too
+    let mut opened = false;
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
         if quoted {
@@ -323,17 +325,24 @@ pub fn parse_pasted(text: &str) -> Vec<Vec<String>> {
             continue;
         }
         match c {
-            '"' if field.is_empty() => quoted = true,
-            '\t' => row.push(std::mem::take(&mut field)),
+            '"' if field.is_empty() => {
+                quoted = true;
+                opened = true;
+            }
+            '\t' => {
+                row.push(std::mem::take(&mut field));
+                opened = false;
+            }
             '\r' => {}
             '\n' => {
                 row.push(std::mem::take(&mut field));
                 rows.push(std::mem::take(&mut row));
+                opened = false;
             }
             c => field.push(c),
         }
     }
-    if !field.is_empty() || !row.is_empty() {
+    if opened || !field.is_empty() || !row.is_empty() {
         row.push(field);
         rows.push(row);
     }
