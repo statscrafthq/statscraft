@@ -657,6 +657,22 @@ pub fn noncentral_t_cdf(t: f64, df: f64, delta: f64) -> f64 {
     if t < 0.0 {
         return 1.0 - noncentral_t_cdf(-t, df, -delta);
     }
+    // the sum below takes terms in proportion to |delta| (a minute at delta 3E4 and df 1E9,
+    // which a survey weighted to a population gives); Abramowitz and Stegun 26.7.10 is off by
+    // about 1E-5 times delta squared over df, which moves a limit of d (delta over the root of
+    // df) by under 1E-6 where delta squared is at most a hundredth of df to the power 1.5;
+    // from df 1E5 on, with delta above 300, it stands in for the sum
+    if df >= 1e5 && delta.abs() > 300.0 && delta * delta <= 0.01 * df * df.sqrt() {
+        return normal_cdf(
+            (t * (1.0 - 1.0 / (4.0 * df)) - delta) / (1.0 + t * t / (2.0 * df)).sqrt(),
+        );
+    }
+    noncentral_t_sum(t, df, delta)
+}
+
+/// `noncentral_t_cdf` as the Poisson-weighted sum of incomplete beta functions, for t of 0 or
+/// more.
+fn noncentral_t_sum(t: f64, df: f64, delta: f64) -> f64 {
     let base = normal_cdf(-delta);
     if t == 0.0 || delta == 0.0 && t == 0.0 {
         return base;
@@ -702,7 +718,13 @@ pub fn noncentral_t_cdf(t: f64, df: f64, delta: f64) -> f64 {
 pub fn noncentral_t_parameter(t: f64, df: f64, p: f64) -> f64 {
     // the probability falls as the noncentrality grows
     let f = |delta: f64| noncentral_t_cdf(t, df, delta) - p;
-    let mut width = 2.0 + t.abs();
+    // the limit lies within a few standard errors of t, which for a large df are 1 + t^2 / (2 df)
+    // root units: a bracket of t wide would cost a sum at a delta twice t
+    let mut width = if df >= 1e5 {
+        10.0 * (1.0 + t * t / (2.0 * df)).sqrt()
+    } else {
+        2.0 + t.abs()
+    };
     while (f(t - width) < 0.0 || f(t + width) > 0.0) && width < 1e6 {
         width *= 2.0;
     }
@@ -791,6 +813,51 @@ mod t_large_df_tests {
             let got = t_quantile(upper, df);
             assert!((got - q).abs() <= 1e-8, "df {df:e}: {got} for {q}");
         }
+    }
+}
+
+#[cfg(test)]
+mod noncentral_t_large_tests {
+    use super::*;
+
+    /// The normal form used from df 1E5 on, delta above 300, against the exact sum.
+    #[test]
+    fn the_normal_form_of_the_noncentral_t_is_within_5e_5_of_the_sum() {
+        for (df, delta) in [
+            (1e5, 301.0),
+            (1e5, 316.0),
+            (1e6, 301.0),
+            (1e6, 1000.0),
+            (1e7, 600.0),
+            (1e7, 3000.0),
+            (1e7, 6000.0),
+        ] {
+            for off in [-2.0, -0.5, 0.0, 1.0, 2.5] {
+                let t: f64 = delta * (1.0 - 1.0 / (4.0 * df))
+                    + off * (1.0_f64 + delta * delta / (2.0 * df)).sqrt();
+                let used = noncentral_t_cdf(t, df, delta);
+                let exact = noncentral_t_sum(t, df, delta);
+                assert!(
+                    (used - exact).abs() < 5e-5,
+                    "df {df:e} delta {delta} off {off}: {used} for {exact}"
+                );
+            }
+        }
+    }
+
+    /// A noncentrality at a population-sized df takes no time and sits near the normal limit.
+    #[test]
+    fn the_limits_at_a_huge_df_come_at_once() {
+        let started = std::time::Instant::now();
+        let low = noncentral_t_parameter(3e4, 1e9, 0.975);
+        let high = noncentral_t_parameter(3e4, 1e9, 0.025);
+        assert!(started.elapsed().as_secs() < 5);
+        // 29997.6398633108 is what the sum gave in a run of 71 seconds
+        assert!((low - 29997.6398633108).abs() < 1e-3, "{low}");
+        assert!(
+            (high - (2.0 * 3e4 - 29997.6398633108)).abs() < 1e-2,
+            "{high}"
+        );
     }
 }
 
