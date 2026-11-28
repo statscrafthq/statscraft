@@ -526,7 +526,7 @@ fn estimates_table(
                 number(f.constant().map(|c| c.0)),
             ];
             row.extend((0..3).map(|a| match a < f.ls.slopes.len() {
-                true => Cell::Number(f.slope(a).0),
+                true => number(Some(f.slope(a).0)),
                 false => Cell::Empty,
             }));
             if logistic {
@@ -582,7 +582,7 @@ fn coefficients_table(f: &Fitted, y_text: &str, x_text: &str, upper: Option<f64>
             let t = f.ls.slopes[a] / f.ls.slope_se(a);
             vec![
                 text(name),
-                Cell::Number(b),
+                number(Some(b)),
                 number(Some(se)),
                 number(Some(f.ls.beta(a).0)),
                 number(Some(t)),
@@ -594,7 +594,7 @@ fn coefficients_table(f: &Fitted, y_text: &str, x_text: &str, upper: Option<f64>
         let t = f.ls.intercept / f.ls.intercept_se();
         rows.push(vec![
             text("(Constant)"),
-            Cell::Number(b),
+            number(Some(b)),
             number(Some(se)),
             Cell::Empty,
             number(Some(t)),
@@ -624,4 +624,39 @@ fn coefficients_table(f: &Fitted, y_text: &str, x_text: &str, upper: Option<f64>
         rows,
         Some(format!("{} model of {y_text}.{form}", label(f.model))),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    /// A growth-type model of an x near 1E-150 has a slope of 1E150 on the log scale, whose
+    /// exponential is beyond the largest number: the cell is empty, not infinity.
+    #[test]
+    fn a_coefficient_beyond_the_largest_number_is_an_empty_cell() {
+        let source = "DATA LIST FREE /x y.\nBEGIN DATA\n1.5 4.5\n2.5 6.1\n3.1 5.2\n4.7 7.7\n5.2 9.1\n6.6 9.4\n7.1 12.2\n8.3 12.0\nEND DATA.\n\
+                      COMPUTE x = x * 1E-150.\nCURVEFIT y WITH x /MODEL=COMPOUND /PRINT=ANOVA.\nCURVEFIT y WITH x /MODEL=ALL.";
+        let result = crate::session::Session::default()
+            .run(source, None)
+            .unwrap();
+        let mut empty_slopes = 0;
+        for command in &result.commands {
+            for t in &command.tables {
+                for row in &t.rows {
+                    for cell in row {
+                        if let crate::Cell::Number(n) = cell {
+                            assert!(n.is_finite(), "{}: {row:?}", t.title);
+                        }
+                    }
+                }
+                if t.title == "Model Summary and Parameter Estimates" {
+                    let b1 = t.columns.iter().position(|c| c == "b1").unwrap();
+                    empty_slopes += t
+                        .rows
+                        .iter()
+                        .filter(|r| matches!(r[b1], crate::Cell::Empty))
+                        .count();
+                }
+            }
+        }
+        assert!(empty_slopes > 0);
+    }
 }
