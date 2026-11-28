@@ -140,6 +140,52 @@ pub fn decode_text_owned(bytes: Vec<u8>, encoding: Option<&str>) -> Result<(Stri
     }
 }
 
+/// The text of a file that comes in pieces: what `decode_text` makes of the whole file, without
+/// holding the whole file. A piece may end inside a character; the decoder keeps what it needs.
+pub struct TextDecoder(encoding_rs::Decoder);
+
+impl TextDecoder {
+    /// The decoder `decode_text` would use for a file that starts with the bytes `first` (at
+    /// least the first three, when the file has them) and is read as `named`: a mark of UTF-16
+    /// decides, then the name. None when the file is read as UTF-8 text, with or without its
+    /// mark. An unknown name is an error, as in `decode_text`.
+    pub fn for_file(first: &[u8], named: Option<&str>) -> Result<Option<TextDecoder>, String> {
+        let named = match named {
+            Some(name) => {
+                Some(encoding_for(name).ok_or_else(|| format!("unknown encoding {name}"))?)
+            }
+            None => None,
+        };
+        if let Some((mark, _)) = Encoding::for_bom(first) {
+            return Ok((mark != encoding_rs::UTF_8)
+                .then(|| TextDecoder(mark.new_decoder_with_bom_removal())));
+        }
+        Ok(named
+            .filter(|encoding| *encoding != encoding_rs::UTF_8)
+            .map(|encoding| TextDecoder(encoding.new_decoder_without_bom_handling())))
+    }
+
+    /// The decoder for a file read as UTF-8 that was found not to be: with a UTF-8 mark it is
+    /// still UTF-8, what is not text becoming replacement characters; without one it is in the
+    /// system's legacy code page, as `decode_text` takes it.
+    pub fn after_invalid_utf8(marked: bool) -> TextDecoder {
+        TextDecoder(match marked {
+            true => encoding_rs::UTF_8.new_decoder_with_bom_removal(),
+            false => legacy_encoding().new_decoder_without_bom_handling(),
+        })
+    }
+
+    /// Adds the text of `bytes` to `text`; `last` says these are the last bytes of the file, so
+    /// that a character left unfinished becomes a replacement character.
+    pub fn decode(&mut self, bytes: &[u8], last: bool, text: &mut String) {
+        let room = self.0.max_utf8_buffer_length(bytes.len());
+        text.reserve(room.unwrap_or(bytes.len().saturating_mul(3) + 4));
+        let (result, read, _) = self.0.decode_to_string(bytes, text, last);
+        debug_assert!(matches!(result, encoding_rs::CoderResult::InputEmpty));
+        debug_assert_eq!(read, bytes.len());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
