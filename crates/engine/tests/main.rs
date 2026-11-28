@@ -25,6 +25,7 @@ mod case_order;
 mod case_selection_r;
 mod catpca;
 mod catreg;
+mod cell_assign;
 mod cell_stats;
 mod chart_input;
 mod charts;

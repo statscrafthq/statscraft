@@ -5,7 +5,9 @@ use crate::{
     Dataset, Dictionary, Error, Measure, MissingValues, MultipleResponseSet, SplitFile, Value,
     VariableDef, VariableSet, non_empty, same_name, sav,
 };
-use arrow::array::{ArrayRef, AsArray, BooleanArray, Float64Array, StringViewArray, UInt64Array};
+use arrow::array::{
+    Array, ArrayRef, AsArray, BooleanArray, Float64Array, StringViewArray, UInt64Array,
+};
 use arrow::buffer::{BooleanBuffer, Buffer, NullBuffer};
 use std::sync::Arc;
 
@@ -199,6 +201,70 @@ impl Dataset {
         self.put_numeric(name, Arc::new(Float64Array::new(values.into(), nulls)))
     }
 
+    /// Sets one value of a numeric variable (`None` is system-missing). The other cases and the
+    /// dictionary stay as they are; it costs a pass over the column's memory, not over its cases'
+    /// values one by one.
+    pub fn set_numeric_cell(
+        &mut self,
+        name: &str,
+        case: usize,
+        value: Option<f64>,
+    ) -> Result<(), Error> {
+        let index = self
+            .variable_index(name)
+            .ok_or_else(|| Error::UnknownVariable(name.to_string()))?;
+        if self.dict.variables[index].width.is_some() {
+            return Err(self.dict.variables[index].wrong_type("numeric"));
+        }
+        let cases = self.case_count();
+        if case >= cases {
+            return Err(Error::Invalid(format!(
+                "case {} is past the {cases} cases",
+                case + 1
+            )));
+        }
+        let old = self.columns[index].as_primitive::<arrow::datatypes::Float64Type>();
+        let mut values = old.values().to_vec();
+        let mut present = match old.nulls() {
+            Some(nulls) => nulls.inner().sliced().to_vec(),
+            None => vec![0xff; cases.div_ceil(8)],
+        };
+        values[case] = value.unwrap_or(0.0);
+        match value {
+            Some(_) => present[case / 8] |= 1 << (case % 8),
+            None => present[case / 8] &= !(1 << (case % 8)),
+        }
+        self.set_numeric_column(name, values, present)
+    }
+
+    /// Sets one value of a string variable; trailing spaces are padding, and a value longer than
+    /// the variable's width is an error.
+    pub fn set_string_cell(&mut self, name: &str, case: usize, value: &str) -> Result<(), Error> {
+        let index = self
+            .variable_index(name)
+            .ok_or_else(|| Error::UnknownVariable(name.to_string()))?;
+        let Some(width) = self.dict.variables[index].width else {
+            return Err(self.dict.variables[index].wrong_type("string"));
+        };
+        let cases = self.case_count();
+        if case >= cases {
+            return Err(Error::Invalid(format!(
+                "case {} is past the {cases} cases",
+                case + 1
+            )));
+        }
+        let value = value.trim_end_matches(' ');
+        if value.len() > width {
+            return Err(Error::Invalid(format!(
+                "{name}: value does not fit in {width} bytes: {value}"
+            )));
+        }
+        let old = self.columns[index].as_string_view();
+        let all = (0..cases).map(|i| if i == case { value } else { old.value(i) });
+        self.columns[index] = Arc::new(StringViewArray::from_iter_values(all));
+        Ok(())
+    }
+
     fn put_numeric(&mut self, name: &str, column: ArrayRef) -> Result<(), Error> {
         match self.variable_index(name) {
             Some(index) => match &self.dict.variables[index] {
@@ -356,6 +422,25 @@ impl Dataset {
             .map(|column| taken(column, cases))
             .collect::<Result<_, _>>()?;
         self.case_count = cases.len();
+        Ok(())
+    }
+
+    /// Adds one blank case after the last (system-missing numbers, empty strings), as `take_cases`
+    /// with every case and one `None` does, but each column is copied as it is with one value
+    /// added, not taken value by value.
+    pub fn append_blank_case(&mut self) -> Result<(), Error> {
+        let mut columns = Vec::with_capacity(self.columns.len());
+        for column in &self.columns {
+            let blank: ArrayRef = match column.as_string_view_opt() {
+                Some(_) => Arc::new(StringViewArray::from_iter_values([""])),
+                None => Arc::new(Float64Array::new_null(1)),
+            };
+            let both = arrow::compute::concat(&[column.as_ref(), blank.as_ref()])
+                .map_err(|e| Error::Invalid(e.to_string()))?;
+            columns.push(both);
+        }
+        self.columns = columns;
+        self.case_count += 1;
         Ok(())
     }
 

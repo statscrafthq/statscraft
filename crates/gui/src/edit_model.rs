@@ -1951,6 +1951,21 @@ fn a_paste_that_does_not_fit_changes_nothing_and_says_where() {
     let many = "1\n".repeat(edits::PASTE_CAP + 1);
     let error = paste(&session, (0, 1), &many, false).err().unwrap();
     assert!(error.contains("at most"), "{error}");
+    // the time they take: the cells of rows that add cases cost the more the more cases there
+    // are, so a long paste is refused with the number that fits, and a short one is not
+    assert!(paste(&session, (0, 1), &"1\n".repeat(1_000), false).is_ok());
+    let error = paste(&session, (0, 1), &"1\n".repeat(150_000), false)
+        .err()
+        .unwrap();
+    let most: usize = error
+        .split("at most ")
+        .nth(1)
+        .and_then(|rest| rest.split(' ').next())
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(0);
+    assert!((1..150_000).contains(&most), "{error}");
+    // the number it names fits
+    assert!(paste(&session, (0, 1), &"1\n".repeat(most), false).is_ok());
     assert!(table(&session) == before);
 }
 

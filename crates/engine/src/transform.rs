@@ -4,7 +4,7 @@
 use crate::expr::{Column, Evaluator};
 use crate::{Engine, Error};
 use statscraft_data::{Dataset, Values};
-use statscraft_syntax::{Command, Expr, Format, FormatType};
+use statscraft_syntax::{BinaryOp, Command, Expr, Format, FormatType, UnaryOp};
 
 /// One open DO IF block.
 #[derive(Clone)]
@@ -86,6 +86,30 @@ pub(crate) fn fit(mut value: String, width: usize) -> String {
     }
     value.truncate(end);
     value
+}
+
+/// An expression that gives the same value for every case and the same one every time: literals,
+/// $SYSMIS, arithmetic and the functions that make a date or a length of time from numbers.
+fn constant(expr: &Expr) -> bool {
+    match expr {
+        Expr::Number(_) | Expr::String(_) => true,
+        Expr::Variable(name) => name.eq_ignore_ascii_case("$SYSMIS"),
+        Expr::Unary { op, operand } => *op == UnaryOp::Neg && constant(operand),
+        Expr::Binary { op, left, right } => {
+            matches!(
+                op,
+                BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div
+            ) && constant(left)
+                && constant(right)
+        }
+        Expr::Call { name, args } => {
+            matches!(
+                name.to_uppercase().as_str(),
+                "DATE.DMY" | "DATE.MDY" | "TIME.HMS" | "TIME.DAYS"
+            ) && args.iter().all(constant)
+        }
+        Expr::Range(..) => false,
+    }
 }
 
 /// How deep DO IF structures may stand in one another.
@@ -185,8 +209,16 @@ impl Engine {
         &'a self,
         active: Option<&'a [bool]>,
     ) -> Result<Evaluator<'a>, Error> {
-        let data = self.active()?;
-        Ok(Evaluator {
+        Ok(self.evaluator_over(self.active()?, active))
+    }
+
+    /// An evaluator over the cases of `data`, which need not be the active dataset.
+    pub(crate) fn evaluator_over<'a>(
+        &'a self,
+        data: &'a Dataset,
+        active: Option<&'a [bool]>,
+    ) -> Evaluator<'a> {
+        Evaluator {
             data,
             active,
             vectors: &self.vectors,
@@ -201,7 +233,7 @@ impl Engine {
             ),
             first_case: self.row.as_ref().map_or(0, |row| row.case),
             previous: self.row.as_ref().map_or(&[], |row| &row.previous[..]),
-        })
+        }
     }
 
     /// COMPUTE, or IF when there is a condition.
@@ -211,6 +243,11 @@ impl Engine {
         expr: &Expr,
         condition: Option<&Expr>,
     ) -> Result<(), Error> {
+        if let Some(condition) = condition
+            && self.assign_cell(target, expr, condition)?
+        {
+            return Ok(());
+        }
         // a new scratch variable is 0 until a case gives it a value; any other new variable
         // that its own expression reads is system-missing there
         if self.active()?.variable_index(target).is_none() {
@@ -235,6 +272,63 @@ impl Engine {
         }
         let value = self.evaluator(chosen.as_deref())?.eval(expr)?;
         self.put(target, value, chosen)
+    }
+
+    /// `IF ($CASENUM = k) target = constant.`, the line of an edit of one cell, on a variable that
+    /// exists, outside a DO IF, a loop, an input program and a case-by-case pass: it sets that one
+    /// value and nothing else, as the general path does, without going over all the cases. False
+    /// when the line is anything else (or would fail); nothing has changed then, and the general
+    /// path runs and reports.
+    fn assign_cell(&mut self, target: &str, expr: &Expr, condition: &Expr) -> Result<bool, Error> {
+        let Expr::Binary {
+            op: BinaryOp::Eq,
+            left,
+            right,
+        } = condition
+        else {
+            return Ok(false);
+        };
+        let (Expr::Variable(name), Expr::Number(number)) = (&**left, &**right) else {
+            return Ok(false);
+        };
+        if !name.eq_ignore_ascii_case("$CASENUM")
+            || !self.blocks.is_empty()
+            || self.row.is_some()
+            || self.input.is_some()
+            || self.loop_depth != 0
+            || crate::rows::is_scratch(target)
+            || !constant(expr)
+        {
+            return Ok(false);
+        }
+        let Some(data) = self.dataset.as_ref() else {
+            return Ok(false);
+        };
+        let (Some(variable), cases) = (data.variable(target).ok(), data.case_count()) else {
+            return Ok(false);
+        };
+        if number.fract() != 0.0 || *number < 1.0 || *number > cases as f64 {
+            return Ok(false);
+        }
+        let case = *number as usize - 1;
+        let width = variable.string_width();
+        let one = Dataset::new(1);
+        let Ok(value) = self.evaluator_over(&one, None).eval(expr) else {
+            return Ok(false);
+        };
+        let name = variable.name().to_string();
+        let data = self.active_mut()?;
+        match (width, value) {
+            (None, Column::Number(values)) if values.len() == 1 => {
+                data.set_numeric_cell(&name, case, values[0])?
+            }
+            (Some(width), Column::String(mut values)) if values.len() == 1 => {
+                let value = fit(values.remove(0), width);
+                data.set_string_cell(&name, case, &value)?
+            }
+            _ => return Ok(false),
+        }
+        Ok(true)
     }
 
     /// Stores `value` in `target` for the cases of `chosen` (None: all); the other cases keep
