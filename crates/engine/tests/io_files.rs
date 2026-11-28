@@ -104,7 +104,8 @@ fn a_stale_part_goes_and_a_symbolic_link_is_written_through() {
         }
         // (not the same bytes: several formats write the time of the write)
         let again = std::fs::read(dir.join(name)).unwrap();
-        assert_eq!(again.len(), before.len(), "{name}");
+        // (a compressed file differs by a byte or two with the digits of the time)
+        assert!(again.len().abs_diff(before.len()) <= 16, "{name}");
         #[cfg(unix)]
         {
             // the link stays a link and the file it points to changes
