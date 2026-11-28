@@ -1053,7 +1053,8 @@ impl Engine {
             return Ok(vec![table("Macros", &["Macro"], rows)]);
         }
         if what == "VECTOR" {
-            let mut vectors: Vec<(&String, &Vec<String>)> = self.vectors.iter().collect();
+            let mut vectors: Vec<(&String, &std::sync::Arc<Vec<String>>)> =
+                self.vectors.iter().collect();
             vectors.sort();
             let rows = vectors
                 .into_iter()

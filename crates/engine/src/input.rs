@@ -162,7 +162,9 @@ pub(crate) struct InputState {
     last_source: Option<String>,
     /// REREAD: the source and the column.
     reread: Option<(String, usize)>,
+    /// The cases made since the last piece was joined, and the pieces before them.
     built: Vec<Dataset>,
+    chunks: Vec<Dataset>,
     end_file: bool,
     /// Records read so far.
     read: usize,
@@ -428,7 +430,9 @@ impl Engine {
         self.random = std::mem::take(&mut engine.random);
         let (tables, template) = result?;
         let state = engine.input.take().expect("set above");
-        let mut data = Dataset::from_parts(&template, &state.built)?;
+        let mut parts = state.chunks;
+        parts.extend(state.built);
+        let mut data = Dataset::from_parts(&template, &parts)?;
         let scratch: Vec<String> = (data.variable_names())
             .filter(|n| is_scratch(n))
             .map(str::to_string)
@@ -562,7 +566,17 @@ impl Engine {
     /// Adds the case as it is now to the dataset being built.
     fn build_case(&mut self) -> Result<(), Error> {
         let case = self.active()?.clone();
-        self.state().built.push(case);
+        let variables = case.variable_count();
+        let state = self.state();
+        state.built.push(case);
+        // the cases are joined in pieces as they come: each one made step by step has a
+        // dictionary of its own, and thousands of them would be gigabytes with many variables
+        if crate::rows::chunk_full(state.built.len(), variables) {
+            let template = state.built[state.built.len() - 1].slice(0, 0);
+            let piece = Dataset::from_parts(&template, &state.built)?;
+            state.chunks.push(piece);
+            state.built.clear();
+        }
         if let Some(row) = self.row.as_mut() {
             row.case += 1;
         }

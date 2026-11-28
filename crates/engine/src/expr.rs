@@ -291,7 +291,7 @@ pub(crate) struct Evaluator<'a> {
     /// The cases before the first one here as they ended the pass, the latest last, for LAG.
     pub previous: &'a [Dataset],
     /// The vectors by lower-case name, with their variables.
-    pub vectors: &'a std::collections::HashMap<String, Vec<String>>,
+    pub vectors: &'a std::collections::HashMap<String, std::sync::Arc<Vec<String>>>,
     /// The generator that UNIFORM, NORMAL and the RV functions draw from.
     pub random: &'a std::cell::RefCell<crate::random::Random>,
     /// SET FUZZBITS: the third argument of RND and TRUNC when it is left out.

@@ -269,7 +269,7 @@ impl Engine {
         let vectors: Vec<String> = reads
             .iter()
             .filter_map(|n| self.vectors.get(&n.to_lowercase()))
-            .flatten()
+            .flat_map(|members| members.iter())
             .cloned()
             .collect();
         reads.extend(vectors);
@@ -448,7 +448,7 @@ impl Engine {
                 }
                 kept.push(data);
                 kept_cases.push(Some(case));
-                if kept.len() == CHUNK {
+                if chunk_full(kept.len(), template.variable_count()) {
                     chunks.push(Dataset::from_parts(&template, &kept)?);
                     kept.clear();
                 }
@@ -500,8 +500,12 @@ impl Engine {
     }
 }
 
-/// How many kept cases the case-by-case pass joins at a time.
-const CHUNK: usize = 8192;
+/// Whether the cases waiting to be joined are enough to join: 8192 of them, or fewer when each
+/// has many variables, since a case made one at a time carries a dictionary of its own (some
+/// 200 bytes a variable) and a piece must stay near 20 MB.
+pub(crate) fn chunk_full(cases: usize, variables: usize) -> bool {
+    cases >= 8192 || cases.saturating_mul(variables + 1) >= 100_000
+}
 
 /// The most cases back any LAG of the commands reaches.
 fn lag_depth(commands: &[Command]) -> usize {

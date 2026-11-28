@@ -210,7 +210,7 @@ pub(crate) struct Clean {
     dataset: Option<Dataset>,
     case_limit: Option<usize>,
     temporary: Option<Box<crate::split::Saved>>,
-    vectors: std::collections::HashMap<String, Vec<String>>,
+    vectors: std::collections::HashMap<String, std::sync::Arc<Vec<String>>>,
     /// The commands since then, which LEAVE runs again.
     commands: Vec<Command>,
     /// Which list this is: a number no other list has had.
