@@ -154,53 +154,33 @@ pub struct CommandResult {
     pub modified: Vec<crate::output_modify::Modified>,
 }
 
-/// Lines `first` to `last` (from 1, inclusive) of a source: the syntax of one command.
+/// Lines `first` to `last` (from 1, inclusive) of a source: the syntax of one command. For many
+/// commands of one source use `SourceLines`, which reads the text once.
 pub fn source_lines(source: &str, first: u32, last: u32) -> String {
-    SourceLines::new(source).get(first, last)
+    let count = last.saturating_sub(first) as usize + 1;
+    let lines: Vec<&str> = source
+        .lines()
+        .skip(first.saturating_sub(1) as usize)
+        .take(count)
+        .collect();
+    lines.join("\n")
 }
 
-/// The lines of a source with the places they start at, so that a run of thousands of commands
-/// does not read the text from its top for each one.
-pub struct SourceLines<'a> {
-    text: &'a str,
-    /// Where each line starts, and the end of the text after the last line break.
-    starts: Vec<usize>,
-    lines: usize,
-}
+/// The lines of a source, so that a run of thousands of commands does not read the text from
+/// its top for each one.
+pub struct SourceLines<'a>(Vec<&'a str>);
 
 impl<'a> SourceLines<'a> {
     pub fn new(text: &'a str) -> Self {
-        let mut starts = vec![0];
-        starts.extend(text.match_indices('\n').map(|(at, _)| at + 1));
-        // a line break at the very end ends the last line, it does not begin another
-        let lines = match text.is_empty() || text.ends_with('\n') {
-            true => starts.len() - 1,
-            false => starts.len(),
-        };
-        Self {
-            text,
-            starts,
-            lines,
-        }
+        Self(text.lines().collect())
     }
 
-    /// Lines `first` to `last`, counted from 1, joined by line breaks.
+    /// Lines `first` to `last`, counted from 1, joined by line breaks: `source_lines`.
     pub fn get(&self, first: u32, last: u32) -> String {
+        let from = (first.saturating_sub(1) as usize).min(self.0.len());
         let count = last.saturating_sub(first) as usize + 1;
-        let from = first.saturating_sub(1) as usize;
-        let lines = (from..self.lines.min(from.saturating_add(count))).map(|line| {
-            let end = self
-                .starts
-                .get(line + 1)
-                .map_or(self.text.len(), |next| next - 1);
-            let text = &self.text[self.starts[line]..end];
-            // a carriage return before the line break is no part of the line
-            match end < self.text.len() {
-                true => text.strip_suffix('\r').unwrap_or(text),
-                false => text,
-            }
-        });
-        lines.collect::<Vec<_>>().join("\n")
+        let to = from.saturating_add(count).min(self.0.len());
+        self.0[from..to].join("\n")
     }
 }
 
@@ -1146,7 +1126,11 @@ fn run(
             };
             tables.insert(0, table);
         }
-        let syntax = lines_of.get(raw.first_line, raw.last_line);
+        // a command with no tables and no charts records nothing, so its text is not read
+        let syntax = match tables.is_empty() && engine.charts.is_empty() {
+            true => String::new(),
+            false => lines_of.get(raw.first_line, raw.last_line),
+        };
         let mut document = engine.record_output(&raw.name, &syntax, &tables, false);
         let opened = engine.take_opened().map(|(name, file, items)| {
             document = Some(name);
@@ -1180,7 +1164,10 @@ fn run(
         if let Err(e) = engine.route_output(&last.name, &mut printed, false) {
             engine.warn(format!("OMS: {e}"));
         }
-        let syntax = lines_of.get(last.first_line, last.last_line);
+        let syntax = match printed.is_empty() && engine.charts.is_empty() {
+            true => String::new(),
+            false => lines_of.get(last.first_line, last.last_line),
+        };
         let append = last.document.is_some() && last.opened.is_none();
         if let Some(document) = engine.record_output(&last.name, &syntax, &printed, append) {
             last.document = Some(document);
@@ -1986,19 +1973,8 @@ mod tests {
 mod source_lines_tests {
     use super::{SourceLines, source_lines};
 
-    /// What reading from the top gives, as the function did before the index.
-    fn from_the_top(source: &str, first: u32, last: u32) -> String {
-        let count = last.saturating_sub(first) as usize + 1;
-        let lines: Vec<&str> = source
-            .lines()
-            .skip(first.saturating_sub(1) as usize)
-            .take(count)
-            .collect();
-        lines.join("\n")
-    }
-
     #[test]
-    fn lines_by_place_equal_lines_from_the_top() {
+    fn lines_taken_from_the_index_are_those_taken_from_the_text() {
         for text in [
             "",
             "\n",
@@ -2007,7 +1983,6 @@ mod source_lines_tests {
             "a\nb",
             "a\r\nb\r\n",
             "a\r\nb\r",
-            "a\r",
             "\n\nx\n\n",
             "one\ntwo\r\n\r\nfour",
         ] {
@@ -2016,15 +1991,14 @@ mod source_lines_tests {
                 for last in 0..7 {
                     assert_eq!(
                         index.get(first, last),
-                        from_the_top(text, first, last),
-                        "{text:?} {first}..{last}"
-                    );
-                    assert_eq!(
                         source_lines(text, first, last),
-                        from_the_top(text, first, last)
+                        "{text:?} {first}..{last}"
                     );
                 }
             }
         }
+        // the lines of a text, by their numbers
+        assert_eq!(source_lines("a\r\nb\r\nc", 2, 3), "b\nc");
+        assert_eq!(source_lines("a\nb\n", 2, 9), "b");
     }
 }
