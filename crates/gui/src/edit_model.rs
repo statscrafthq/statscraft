@@ -1784,3 +1784,208 @@ fn the_dialogs_show_and_take_a_decimal_comma() {
         assert!(bad.syntax().is_err());
     }
 }
+
+fn paste(
+    session: &Session,
+    at: (usize, usize),
+    text: &str,
+    comma: bool,
+) -> Result<edits::Pasted, String> {
+    edits::paste_cells(data(session), at, text, comma)
+}
+
+#[test]
+fn pasted_text_is_split_like_a_spreadsheet_copies_it() {
+    let rows = |text: &str| edits::parse_pasted(text);
+    assert_eq!(rows("a\tb\nc\td\n"), [["a", "b"], ["c", "d"]]);
+    assert_eq!(rows("a\tb\r\nc\td"), [["a", "b"], ["c", "d"]]);
+    assert_eq!(rows("1"), [["1"]]);
+    assert_eq!(rows("a\t\tc\n"), [["a", "", "c"]]);
+    assert_eq!(
+        rows("\"two\nlines\"\t\"say \"\"hi\"\"\"\n"),
+        [["two\nlines", "say \"hi\""]]
+    );
+    assert_eq!(rows("\"a\tb\"\tc"), [["a\tb", "c"]]);
+    assert_eq!(rows("5\" pipe\t\"\"\n"), [["5\" pipe", ""]]);
+    assert_eq!(rows("a\n\nb\n"), [vec!["a"], vec![""], vec!["b"]]);
+    assert!(rows("").is_empty());
+}
+
+#[test]
+fn pasted_cells_land_from_the_selected_one_as_typed_and_one_undo_takes_them_back() {
+    both(|session, state| {
+        let before = table(session);
+        // numbers, an empty cell, strings with a tab and a line break in quotes, dates and times
+        let text = "40\t100.5\t2\n41\t\t3\n";
+        let pasted = paste(session, (1, 1), text, false).unwrap();
+        assert_eq!((pasted.rows, pasted.columns), (2, 3));
+        let (_, after) = op(session, &pasted.syntax);
+        let mut model = set(&before, "age", 1, num(Some(40.0)));
+        model = set(&model, "income", 1, num(Some(100.5)));
+        model = set(&model, "grp", 1, num(Some(2.0)));
+        model = set(&model, "age", 2, num(Some(41.0)));
+        model = set(&model, "income", 2, num(None));
+        model = set(&model, "grp", 2, num(Some(3.0)));
+        same(&format!("{state}: numbers"), &pasted.syntax, &after, &model);
+
+        let text = "Zed\t2024-02-29\t01:02:03\r\n\"tab\there\"\t2020-01-01 10:30\t00:10\r\n";
+        let pasted = paste(session, (0, 4), text, false).unwrap();
+        let (_, after) = op(session, &pasted.syntax);
+        let mut model = set(&before, "name", 0, Cell::Str("Zed".into()));
+        model = set(&model, "joined", 0, num(Some(seconds(2024, 2, 29, 0))));
+        model = set(&model, "dur", 0, num(Some(3723.0)));
+        model = set(&model, "name", 1, Cell::Str("tab\there".into()));
+        model = set(&model, "joined", 1, num(Some(seconds(2020, 1, 1, 37_800))));
+        model = set(&model, "dur", 1, num(Some(600.0)));
+        same(
+            &format!("{state}: strings, dates, times"),
+            &pasted.syntax,
+            &after,
+            &model,
+        );
+
+        // one value into one cell
+        let pasted = paste(session, (3, 2), "7.25", false).unwrap();
+        let (_, after) = op(session, &pasted.syntax);
+        same(
+            &format!("{state}: one cell"),
+            &pasted.syntax,
+            &after,
+            &set(&before, "income", 3, num(Some(7.25))),
+        );
+    });
+}
+
+#[test]
+fn a_paste_that_runs_past_the_last_case_adds_the_cases_it_needs() {
+    both(|session, state| {
+        let before = table(session);
+        let cases = before.cases();
+        let (age, income) = (before.at("age"), before.at("income"));
+        // from the last case, and from the empty row under it
+        for (start, text, added) in [
+            (cases - 1, "9\t1.5\n10\t2.5\n11\t3.5\n", 2),
+            (cases, "12\t4.5\n13\t5.5\n", 2),
+        ] {
+            let pasted = paste(session, (start, age), text, false).unwrap();
+            let (_, after) = op(session, &pasted.syntax);
+            assert_eq!(after.cases(), cases + added, "{state}: cases");
+            let want: Vec<(f64, f64)> = text
+                .lines()
+                .map(|l| {
+                    let mut f = l.split('\t').map(|v| v.parse::<f64>().unwrap());
+                    (f.next().unwrap(), f.next().unwrap())
+                })
+                .collect();
+            for (k, (a, i)) in want.iter().enumerate() {
+                assert_eq!(after.cols[age].cells[start + k], num(Some(*a)), "{state}");
+                assert_eq!(
+                    after.cols[income].cells[start + k],
+                    num(Some(*i)),
+                    "{state}"
+                );
+            }
+            // the cases before the paste are as they were, and in the new cases the other
+            // variables have no value
+            for c in 0..start {
+                for (x, y) in after.cols.iter().zip(&before.cols) {
+                    assert_eq!(x.cells[c], y.cells[c], "{state}: {}", x.fields[0]);
+                }
+            }
+            for col in after
+                .cols
+                .iter()
+                .filter(|c| ![age, income].contains(&after.at(&c.fields[0])))
+            {
+                for cell in &col.cells[cases..] {
+                    assert!(
+                        matches!(cell, Cell::Num(None)) || *cell == Cell::Str(String::new()),
+                        "{state}: {} {cell:?}",
+                        col.fields[0]
+                    );
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn a_paste_that_does_not_fit_changes_nothing_and_says_where() {
+    let session = with_state();
+    let before = table(&session);
+    // too many columns from the last variable on
+    let wide = "1\t2\t3\n";
+    let error = paste(&session, (0, before.cols.len() - 1), wide, false)
+        .err()
+        .unwrap();
+    assert!(
+        error.contains("3 columns") && error.contains("1 variables"),
+        "{error}"
+    );
+    // a text that is no number, in the second row of the third column
+    let error = paste(&session, (0, 1), "1\t2\t3\n4\t5\tabc\n", false)
+        .err()
+        .unwrap();
+    assert!(
+        error.starts_with("row 2, grp:") && error.contains("abc"),
+        "{error}"
+    );
+    // a date that does not exist, a time that is none
+    assert!(paste(&session, (0, 5), "2023-02-29", false).is_err());
+    assert!(paste(&session, (0, 6), "01:99:00", false).is_err());
+    // nothing to paste, or a start after the empty row
+    assert!(paste(&session, (0, 0), "", false).is_err());
+    assert!(
+        paste(&session, (0, 0), "\n", false)
+            .map(|p| p.rows)
+            .unwrap_or(1)
+            == 1
+    );
+    assert!(paste(&session, (before.cases() + 1, 0), "1", false).is_err());
+    assert!(paste(&session, (0, 0), &"1\t".repeat(10), false).is_err());
+    // more cells than the time a paste may take: 200,000 is the most whatever the file
+    let many = "1\n".repeat(edits::PASTE_CAP + 1);
+    let error = paste(&session, (0, 1), &many, false).err().unwrap();
+    assert!(error.contains("at most"), "{error}");
+    assert!(table(&session) == before);
+}
+
+#[test]
+fn the_variable_names_of_the_windows_own_copy_are_no_data_and_a_short_row_leaves_the_rest() {
+    let mut session = plain();
+    let before = table(&session);
+    // what Copy puts on the clipboard for two cells of age and income: the names, then the rows
+    let pasted = paste(&session, (0, 1), "age\tincome\n34\t1234.5\n99\t7\n", false).unwrap();
+    assert_eq!((pasted.rows, pasted.columns), (2, 2));
+    let (_, after) = op(&mut session, &pasted.syntax);
+    let model = set(
+        &set(&before, "age", 1, num(Some(99.0))),
+        "income",
+        1,
+        num(Some(7.0)),
+    );
+    same("with names", &pasted.syntax, &after, &model);
+    // names only in a single row are not a header: they go in as text
+    assert!(paste(&session, (0, 1), "age\tincome\n", false).is_err());
+    // a row with fewer fields than the others leaves the cells after it as they are
+    let pasted = paste(&session, (0, 1), "1\t2\t3\n4\n", false).unwrap();
+    let (_, after) = op(&mut session, &pasted.syntax);
+    let mut model = set(&before, "age", 0, num(Some(1.0)));
+    model = set(&model, "income", 0, num(Some(2.0)));
+    model = set(&model, "grp", 0, num(Some(3.0)));
+    model = set(&model, "age", 1, num(Some(4.0)));
+    same("a short row", &pasted.syntax, &after, &model);
+}
+
+#[test]
+fn under_a_decimal_comma_pasted_numbers_take_a_comma_and_refuse_a_period() {
+    let mut session = comma_session(false);
+    let before = table(&session);
+    let pasted = paste(&session, (0, 2), "3,5\n-0,25\n1234,5\n", true).unwrap();
+    let (_, after) = op(&mut session, &pasted.syntax);
+    let mut model = set(&before, "income", 0, num(Some(3.5)));
+    model = set(&model, "income", 1, num(Some(-0.25)));
+    model = set(&model, "income", 2, num(Some(1234.5)));
+    same("comma", &pasted.syntax, &after, &model);
+    assert!(paste(&session, (0, 2), "3.5", true).is_err());
+}

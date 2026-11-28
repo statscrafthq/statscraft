@@ -301,6 +301,117 @@ pub fn cell_edit(
     ))
 }
 
+/// Tab-separated text as rows of fields, the way a spreadsheet copies cells: a field in double
+/// quotes may hold tabs, line breaks and doubled quotes, a carriage return before a line break is
+/// no part of the field, and the line break that ends the last line makes no empty row.
+pub fn parse_pasted(text: &str) -> Vec<Vec<String>> {
+    let mut rows = Vec::new();
+    let mut row = Vec::new();
+    let mut field = String::new();
+    let mut quoted = false;
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if quoted {
+            match c {
+                '"' if chars.peek() == Some(&'"') => {
+                    field.push('"');
+                    chars.next();
+                }
+                '"' => quoted = false,
+                c => field.push(c),
+            }
+            continue;
+        }
+        match c {
+            '"' if field.is_empty() => quoted = true,
+            '\t' => row.push(std::mem::take(&mut field)),
+            '\r' => {}
+            '\n' => {
+                row.push(std::mem::take(&mut field));
+                rows.push(std::mem::take(&mut row));
+            }
+            c => field.push(c),
+        }
+    }
+    if !field.is_empty() || !row.is_empty() {
+        row.push(field);
+        rows.push(row);
+    }
+    rows
+}
+
+/// The most cells one paste takes, and the most cells times cases: each cell is a command that
+/// goes over all the cases (about 75 nanoseconds a case), so 100 million is some 7 seconds.
+pub const PASTE_CAP: usize = 200_000;
+const PASTE_WORK: usize = 100_000_000;
+
+/// What a paste does: the syntax, and the block of cells it fills (rows from the first one,
+/// columns from the first one).
+pub struct Pasted {
+    pub syntax: String,
+    pub rows: usize,
+    pub columns: usize,
+}
+
+/// The syntax that pastes tab-separated `text` with its first cell at (`row`, `column`), both from
+/// 0; a `row` after the last case starts new cases. Each cell is typed as the cell editor takes
+/// it (`cell_edit`), and one cell that does not fit its variable refuses the whole paste, so
+/// that it is one step to undo or nothing. A row with fewer fields than the others leaves the
+/// cells after its last field as they are. The names of the variables on a first line, as the
+/// window's Copy puts them, are no data.
+pub fn paste_cells(
+    data: &statscraft_data::Dataset,
+    (row, column): (usize, usize),
+    text: &str,
+    comma: bool,
+) -> Result<Pasted, String> {
+    let mut rows = parse_pasted(text);
+    let variables = data.variable_count();
+    if rows.is_empty() || column >= variables {
+        return Err("there is nothing to paste into".into());
+    }
+    let named = |c: usize| data.variable_at(column + c).name().to_string();
+    if rows.len() > 1
+        && rows[0].len() <= variables - column
+        && rows[0].iter().enumerate().all(|(c, f)| *f == named(c))
+    {
+        rows.remove(0);
+    }
+    let width = rows.iter().map(Vec::len).max().unwrap_or(0);
+    if column + width > variables {
+        return Err(format!(
+            "the text has {width} columns, and only {} variables are left from {}",
+            variables - column,
+            named(0)
+        ));
+    }
+    let cases = data.case_count();
+    if row > cases {
+        return Err("paste in a case, or in the empty row under the last one".into());
+    }
+    let cells = rows.len().saturating_mul(width);
+    let most = (PASTE_WORK / cases.max(row + rows.len()).max(1)).min(PASTE_CAP);
+    if cells > most {
+        return Err(format!(
+            "paste at most {most} cells at once into a file of this many cases; the text has {cells}"
+        ));
+    }
+    let mut lines = vec!["ADD CASE.".to_string(); (row + rows.len()).saturating_sub(cases)];
+    for (r, fields) in rows.iter().enumerate() {
+        for (c, field) in fields.iter().enumerate() {
+            let variable = data.variable_at(column + c);
+            let line = cell_edit(&variable, row + r, field, comma)
+                .map_err(|message| format!("row {}, {}: {message}", r + 1, variable.name()))?;
+            lines.push(line);
+        }
+    }
+    Ok(Pasted {
+        syntax: lines.join("\n"),
+        rows: rows.len(),
+        columns: width,
+    })
+}
+
 /// The syntax that clears the cells of the cases `first` to `last` (from 0) of `variables`:
 /// a number becomes system-missing, a string blank. One line per variable.
 pub fn clear_cells(variables: &[Variable], first: usize, last: usize) -> String {
