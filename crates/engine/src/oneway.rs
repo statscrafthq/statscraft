@@ -60,7 +60,12 @@ pub(crate) fn group(pairs: &[(f64, f64)]) -> Group {
         w,
         mean,
         css: squares,
-        variance: squares / (w - 1.0),
+        // no sample variance for a weighted count of 1 or less (a negative one for less)
+        variance: if w > 1.0 {
+            squares / (w - 1.0)
+        } else {
+            f64::NAN
+        },
         min: pairs.iter().map(|p| p.0).fold(f64::INFINITY, f64::min),
         max: pairs.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max),
     }
@@ -875,10 +880,18 @@ impl Engine {
             // the pooled variance the matrix gives wins over the one from the group deviations
             let (within, df_within) = match pooled {
                 Some((mse, dfe)) => {
-                    let dfe = if dfe.is_finite() { dfe } else { w - k };
+                    let dfe = if dfe.is_finite() {
+                        dfe
+                    } else {
+                        (w - k).max(0.0)
+                    };
                     (mse * dfe, dfe)
                 }
-                None => (present.iter().map(|(_, g)| g.css).sum::<f64>(), w - k),
+                None => (
+                    present.iter().map(|(_, g)| g.css).sum::<f64>(),
+                    // a weighted count below the number of groups leaves no degrees of freedom
+                    (w - k).max(0.0),
+                ),
             };
             let ms_within = within / df_within;
             if from_matrix.is_some() {
