@@ -465,7 +465,7 @@ impl Engine {
             }
             Command::AddCase => {
                 let data = self.active_mut()?;
-                data.append_blank_case().map_err(|e| Error(e.to_string()))?;
+                data.append_blank_case();
             }
             Command::ClearTransformations => self.clear_transformations(),
             Command::Erase(file) => {

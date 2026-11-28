@@ -213,7 +213,7 @@ impl Engine {
     }
 
     /// An evaluator over the cases of `data`, which need not be the active dataset.
-    pub(crate) fn evaluator_over<'a>(
+    fn evaluator_over<'a>(
         &'a self,
         data: &'a Dataset,
         active: Option<&'a [bool]>,
@@ -316,15 +316,14 @@ impl Engine {
         let Ok(value) = self.evaluator_over(&one, None).eval(expr) else {
             return Ok(false);
         };
-        let name = variable.name().to_string();
         let data = self.active_mut()?;
         match (width, value) {
             (None, Column::Number(values)) if values.len() == 1 => {
-                data.set_numeric_cell(&name, case, values[0])?
+                data.set_numeric_cell(target, case, values[0])?
             }
             (Some(width), Column::String(mut values)) if values.len() == 1 => {
                 let value = fit(values.remove(0), width);
-                data.set_string_cell(&name, case, &value)?
+                data.set_string_cell(target, case, &value)?
             }
             _ => return Ok(false),
         }

@@ -194,12 +194,8 @@ impl Dataset {
                 "the bitmap of present values is too short".into(),
             ));
         }
-        let nulls = NullBuffer::new(BooleanBuffer::new(
-            Buffer::from_vec(present),
-            0,
-            values.len(),
-        ));
-        let nulls = (nulls.null_count() > 0).then_some(nulls);
+        // a buffer arrow made, which a later change can take over in place
+        let nulls = bitmap(MutableBuffer::from(present), values.len());
         self.put_numeric(name, Arc::new(Float64Array::new(values.into(), nulls)))
     }
 
@@ -213,19 +209,12 @@ impl Dataset {
         case: usize,
         value: Option<f64>,
     ) -> Result<(), Error> {
-        let index = self
-            .variable_index(name)
-            .ok_or_else(|| Error::UnknownVariable(name.to_string()))?;
+        let index = self.index_of(name)?;
         if self.dict.variables[index].width.is_some() {
             return Err(self.dict.variables[index].wrong_type("numeric"));
         }
+        self.check_case(case)?;
         let cases = self.case_count();
-        if case >= cases {
-            return Err(Error::Invalid(format!(
-                "case {} is past the {cases} cases",
-                case + 1
-            )));
-        }
         let (values, nulls) = numeric_parts(take_column(&mut self.columns[index]));
         let mut bytes = editable(values.into_inner(), 0);
         bytes.typed_data_mut::<f64>()[case] = value.unwrap_or(0.0);
@@ -248,19 +237,11 @@ impl Dataset {
     /// Sets one value of a string variable; trailing spaces are padding, and a value longer than
     /// the variable's width is an error.
     pub fn set_string_cell(&mut self, name: &str, case: usize, value: &str) -> Result<(), Error> {
-        let index = self
-            .variable_index(name)
-            .ok_or_else(|| Error::UnknownVariable(name.to_string()))?;
+        let index = self.index_of(name)?;
         let Some(width) = self.dict.variables[index].width else {
             return Err(self.dict.variables[index].wrong_type("string"));
         };
-        let cases = self.case_count();
-        if case >= cases {
-            return Err(Error::Invalid(format!(
-                "case {} is past the {cases} cases",
-                case + 1
-            )));
-        }
+        self.check_case(case)?;
         let value = value.trim_end_matches(' ');
         if value.len() > width {
             return Err(Error::Invalid(format!(
@@ -270,12 +251,12 @@ impl Dataset {
         let column = take_column(&mut self.columns[index]);
         let array = column.as_string_view().clone();
         drop(column);
-        if array.nulls().is_some() {
-            // not a shape this crate makes; the plain way
-            let all = (0..cases).map(|i| if i == case { value } else { array.value(i) });
-            self.columns[index] = Arc::new(StringViewArray::from_iter_values(all));
-            return Ok(());
-        }
+        // a string column holds no missing values: `taken`, the filters, the readers and the
+        // setters all make it so; a column that did would lose them here, so it stops
+        assert!(
+            array.nulls().is_none(),
+            "a string column with missing values"
+        );
         let (views, mut buffers, _) = array.into_parts();
         let view = if value.len() <= 12 {
             make_view(value.as_bytes(), 0, 0)
@@ -453,30 +434,25 @@ impl Dataset {
     /// with every case and one `None` does. A column this dataset alone holds grows in place, with
     /// room to spare, so many cases added one after another cost the cases added, not the cases
     /// there are; the first one after a copy (such as the one undo keeps) copies each column once.
-    pub fn append_blank_case(&mut self) -> Result<(), Error> {
-        if let Some(bad) = self
-            .columns
-            .iter()
-            .find(|c| !matches!(c.data_type(), DataType::Float64 | DataType::Utf8View))
-        {
-            return Err(Error::Invalid(format!(
-                "cannot add a case to a column of type {}",
-                bad.data_type()
-            )));
-        }
+    pub fn append_blank_case(&mut self) {
         for index in 0..self.columns.len() {
             let column = take_column(&mut self.columns[index]);
-            let grown: ArrayRef = match column.data_type() {
-                DataType::Utf8View if column.null_count() == 0 => {
-                    let array = column.as_string_view().clone();
+            self.columns[index] = match column.as_string_view_opt() {
+                Some(array) => {
+                    // a string column holds no missing values (see `set_string_cell`)
+                    assert!(
+                        array.nulls().is_none(),
+                        "a string column with missing values"
+                    );
+                    let (views, buffers, _) = array.clone().into_parts();
                     drop(column);
-                    let (views, buffers, _) = array.into_parts();
                     let room = views.len() * 2 + 4096;
                     let mut bytes = editable(views.into_inner(), room);
                     bytes.push(0u128); // length 0: an inline empty string
                     Arc::new(string_column(bytes, buffers))
                 }
-                DataType::Float64 => {
+                None => {
+                    debug_assert_eq!(column.data_type(), &DataType::Float64);
                     let cases = column.len();
                     let (values, nulls) = numeric_parts(column);
                     let mut bytes = editable(values.into_inner(), cases + 1024);
@@ -489,17 +465,9 @@ impl Dataset {
                         bitmap(present, cases + 1),
                     ))
                 }
-                // a string column with missing values, which this crate does not make
-                _ => {
-                    let array = column.as_string_view().clone();
-                    let all = array.iter().chain(std::iter::once(Some("")));
-                    Arc::new(all.collect::<StringViewArray>())
-                }
             };
-            self.columns[index] = grown;
         }
         self.case_count += 1;
-        Ok(())
     }
 
     /// Adds variable `name` of `from`, with its whole dictionary entry, after the existing
@@ -798,6 +766,17 @@ impl Dataset {
         Ok(&mut Arc::make_mut(&mut self.dict).variables[index])
     }
 
+    fn check_case(&self, case: usize) -> Result<(), Error> {
+        let cases = self.case_count;
+        match case < cases {
+            true => Ok(()),
+            false => Err(Error::Invalid(format!(
+                "case {} is past the {cases} cases",
+                case + 1
+            ))),
+        }
+    }
+
     fn check_length(&self, actual: usize) -> Result<(), Error> {
         let expected = self.case_count;
         if actual == expected {
@@ -1082,7 +1061,7 @@ mod grow_tests {
             let what = format!("step {step}");
             match next(9) {
                 0 | 1 => {
-                    data.append_blank_case().unwrap();
+                    data.append_blank_case();
                     model.numbers.push(None);
                     model.texts.push(String::new());
                 }
@@ -1145,7 +1124,7 @@ mod grow_tests {
                 model.iter().map(|v| v.map(f64::to_bits)).collect()
             };
             for round in 0..3 {
-                data.append_blank_case().unwrap();
+                data.append_blank_case();
                 model.push(None);
                 assert_eq!(read(&data), bits(&model), "{cases} cases, round {round}");
                 // a value into the added case and back to missing
