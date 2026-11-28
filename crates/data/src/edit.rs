@@ -221,13 +221,21 @@ impl Dataset {
         let nulls = match (nulls, value) {
             (None, Some(_)) => None,
             (nulls, _) => {
+                let missing = nulls.as_ref().map_or(0, NullBuffer::null_count);
                 let mut present = present_buffer(nulls, cases, 0);
                 let bits = present.as_slice_mut();
+                let was_present = bits[case / 8] >> (case % 8) & 1 == 1;
                 match value {
                     Some(_) => bits[case / 8] |= 1 << (case % 8),
                     None => bits[case / 8] &= !(1 << (case % 8)),
                 }
-                bitmap(present, cases)
+                // the cases that were missing, less or plus the one that changed
+                let missing = match (was_present, value.is_some()) {
+                    (false, true) => missing - 1,
+                    (true, false) => missing + 1,
+                    _ => missing,
+                };
+                bitmap_counted(present, cases, missing)
             }
         };
         self.columns[index] = Arc::new(Float64Array::new(ScalarBuffer::from(bytes), nulls));
@@ -458,11 +466,12 @@ impl Dataset {
                     let mut bytes = editable(values.into_inner(), cases + 1024);
                     bytes.push(0.0f64);
                     // the new case is missing; the bytes after the last case's are zero already
+                    let missing = nulls.as_ref().map_or(0, NullBuffer::null_count) + 1;
                     let mut present = present_buffer(nulls, cases + 1, cases / 64 + 64);
                     present.as_slice_mut()[cases / 8] &= !(1 << (cases % 8));
                     Arc::new(Float64Array::new(
                         ScalarBuffer::from(bytes),
-                        bitmap(present, cases + 1),
+                        bitmap_counted(present, cases + 1, missing),
                     ))
                 }
             };
@@ -865,6 +874,18 @@ fn bitmap(present: MutableBuffer, cases: usize) -> Option<NullBuffer> {
     (nulls.null_count() > 0).then_some(nulls)
 }
 
+/// `bitmap` for a caller that knows how many of the `cases` are missing, so that the bits are
+/// not counted again: a change of one case would otherwise cost a pass over the whole bitmap
+/// (about 15 microseconds a column at 1,000,000 cases).
+fn bitmap_counted(present: MutableBuffer, cases: usize, missing: usize) -> Option<NullBuffer> {
+    let bits = BooleanBuffer::new(present.into(), 0, cases);
+    debug_assert_eq!(bits.count_set_bits(), cases - missing);
+    // SAFETY: `missing` is the number of cases whose bit is not set: the callers take it from
+    // the column before the change and add or take away the one case whose bit they changed
+    // (checked against the count of the bits in debug builds and by the model test).
+    (missing > 0).then(|| unsafe { NullBuffer::new_unchecked(bits, missing) })
+}
+
 /// A data block is not grown past this; the next text goes in a new one.
 const BLOCK_LIMIT: usize = 16 << 20;
 
@@ -1005,6 +1026,14 @@ mod grow_tests {
         let numbers = data.columns[data.variable_index("n").unwrap()].clone();
         let missing = model.numbers.iter().filter(|v| v.is_none()).count();
         assert_eq!(numbers.null_count(), missing, "{what}");
+        // the count the column keeps is what its bits say
+        if let Some(nulls) = numbers.nulls() {
+            assert_eq!(
+                nulls.len() - nulls.inner().count_set_bits(),
+                missing,
+                "{what}"
+            );
+        }
         assert_eq!(numbers.len(), model.numbers.len(), "{what}");
         let numbers: Vec<Option<u64>> = data
             .variable("n")
