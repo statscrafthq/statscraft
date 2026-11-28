@@ -734,7 +734,8 @@ fn anova(
     let within: f64 = sums.iter().map(|g| g.css).sum();
     let between: f64 = sums.iter().map(|g| g.sum * g.sum / g.w).sum::<f64>() - sum * sum / w;
     let total_ss = between + within;
-    let df_within = w - j;
+    // fractional weights can add up to less than the groups: no degrees of freedom then
+    let df_within = (w - j).max(0.0);
     let ms_within = within / df_within;
     // kind 0: a tested source; 1: within groups (mean square only); 2: total
     let row = |source: &str, part: &str, ss: f64, df: f64, kind: u8| {
@@ -746,8 +747,9 @@ fn anova(
             number(Some(ss)),
             number(Some(df)),
             number((kind < 2).then_some(ms)),
-            number((kind == 0).then_some(f)),
-            number((kind == 0).then(|| f_p(f, df, df_within))),
+            // no F without degrees of freedom within the groups
+            number((kind == 0 && df_within > 0.0).then_some(f)),
+            number((kind == 0 && df_within > 0.0).then(|| f_p(f, df, df_within))),
         ]
     };
     let numeric = !control.is_string();
@@ -776,7 +778,7 @@ fn anova(
         ));
     }
     rows.push(row("Within Groups", "", within, df_within, 1));
-    rows.push(row("Total", "", total_ss, w - 1.0, 2));
+    rows.push(row("Total", "", total_ss, (w - 1.0).max(0.0), 2));
     let columns = ["", "", "Sum of Squares", "df", "Mean Square", "F", "Sig."];
     let mut out = vec![Table {
         title: format!("ANOVA Table: {title}"),

@@ -876,3 +876,43 @@ fn homogeneous_subsets_of_every_range_test_agree_with_r() {
         );
     }
 }
+
+#[test]
+fn weights_that_add_up_to_less_than_the_groups_leave_no_negative_df_or_variance() {
+    // 3 groups of 8 cases at weight 0.01: the weighted count is 0.24, below the 3 groups
+    let tables = run("COMPUTE wt = 0.01.
+WEIGHT BY wt.
+ONEWAY y BY g /STATISTICS=DESCRIPTIVES /CONTRAST=1 -1 0 /POSTHOC=TUKEY.
+MEANS y BY g /STATISTICS=ANOVA.");
+    for table in &tables {
+        for (c, name) in table.column_titles().iter().enumerate() {
+            if name.ends_with("df") || name.ends_with("df1") || name.ends_with("df2") {
+                for row in &table.rows {
+                    assert!(
+                        !matches!(row[c], Cell::Number(d) if d < 0.0),
+                        "{}: {name} {:?}",
+                        table.title,
+                        row[c]
+                    );
+                }
+            }
+        }
+    }
+    // a group of weight 0.08 has no sample variance, so no standard deviation
+    let d = cell(&tables, "Descriptives", "y / 1", "Std. Deviation");
+    assert!(matches!(d, Cell::Empty), "{d:?}");
+    let within = cell(&tables, "ANOVA", "y / Within Groups", "df");
+    assert!(matches!(within, Cell::Number(d) if *d == 0.0), "{within:?}");
+    // and no F or significance to go with it
+    for table in ["ANOVA", "ANOVA Table: y by g"] {
+        let t = tables.iter().find(|t| t.title == table).unwrap();
+        let titles = t.column_titles();
+        for name in ["F", "Sig."] {
+            let c = titles.iter().position(|n| n == name).unwrap();
+            assert!(
+                t.rows.iter().all(|r| matches!(r[c], Cell::Empty)),
+                "{table}"
+            );
+        }
+    }
+}
