@@ -193,8 +193,8 @@ pub fn item_of(runs: &[OutputRun], id: u64) -> Option<&OutputItem> {
         .find(|item| item.tables.iter().any(|t| t.id == id))
 }
 
-/// The syntax of one command, as the engine's output documents record it.
-pub use statscraft_engine::session::source_lines;
+/// The syntax of the commands of one source, as the engine's output documents record it.
+pub use statscraft_engine::session::SourceLines;
 
 /// Keeps the tables `keep` takes, and the commands and runs that still have one.
 pub fn retain(runs: &mut Vec<OutputRun>, keep: impl Fn(u64) -> bool) {
@@ -706,6 +706,7 @@ mod tests {
 
     #[test]
     fn every_command_keeps_the_syntax_that_made_it() {
+        use statscraft_engine::session::source_lines;
         let source = "GET FILE='a.sav'.\r\nFREQUENCIES\n  /VARIABLES=x.\nfre y.";
         assert_eq!(source_lines(source, 2, 3), "FREQUENCIES\n  /VARIABLES=x.");
         assert_eq!(source_lines(source, 4, 4), "fre y.");
