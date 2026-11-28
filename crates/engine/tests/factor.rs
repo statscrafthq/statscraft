@@ -1659,3 +1659,47 @@ fn matrix_in_fac_refuses_what_a_loading_matrix_cannot_give() {
             .contains("ROWTYPE_")
     );
 }
+
+#[test]
+fn quick_cluster_of_a_hundred_thousand_cases_does_not_take_quadratic_time() {
+    // 100,000 cases in three groups, one case in ten without a value: counting the cases left
+    // out by looking each up in the list of the cases used took 58 seconds at 100,000 cases and never ended at a million
+    let mut data = String::from("DATA LIST LIST /a b.\nBEGIN DATA\n");
+    for i in 0..100_000u32 {
+        let (g, noise) = (i % 3, f64::from(i % 17) / 17.0);
+        let b = if i % 10 == 0 {
+            ".".to_string()
+        } else {
+            format!("{}", f64::from(g) * 5.0 + noise)
+        };
+        data.push_str(&format!("{} {b}\n", f64::from(g) * 4.0 + noise));
+    }
+    data.push_str("END DATA.\n");
+    let started = std::time::Instant::now();
+    let tables = run_on(
+        &mut Engine::default(),
+        &format!("{data}QUICK CLUSTER a b /CRITERIA=CLUSTER(3) MXITER(10)."),
+    );
+    assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
+    let t = find(&tables, "Number of Cases in each Cluster");
+    let text = |r: usize| match &t.rows[r][t.row_headers.max(1)] {
+        Cell::Number(n) => *n,
+        other => panic!("{other:?}"),
+    };
+    // 90,000 cases used, the 10,000 without b are counted as missing
+    let missing = t
+        .rows
+        .iter()
+        .find(|r| matches!(&r[0], Cell::Text(x) if x == "Missing"))
+        .map(|r| {
+            r.iter().find_map(|c| {
+                if let Cell::Number(n) = c {
+                    Some(*n)
+                } else {
+                    None
+                }
+            })
+        });
+    assert_eq!(missing, Some(Some(10_000.0)), "{:?}", t.rows);
+    assert!(text(0) > 0.0);
+}
