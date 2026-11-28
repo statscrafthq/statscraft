@@ -1053,7 +1053,7 @@ impl<'d> Np<'d> {
         }
         rows.extend([
             ("Number of Runs", Cell::Number(count)),
-            ("Standard Error", Cell::Number(sd)),
+            ("Standard Error", crate::descriptives::number(Some(sd))),
             (
                 "Standardized Test Statistic",
                 crate::descriptives::number(z),
@@ -1088,7 +1088,7 @@ impl<'d> Np<'d> {
             vec![
                 ("Total N", Cell::Number(n + signed.ties)),
                 ("Test Statistic", Cell::Number(signed.sp)),
-                ("Standard Error", Cell::Number(sd)),
+                ("Standard Error", crate::descriptives::number(Some(sd))),
                 (
                     "Standardized Test Statistic",
                     crate::descriptives::number(z),
@@ -1206,7 +1206,8 @@ impl<'d> Np<'d> {
         let mw = s.grouped.mann_whitney();
         let sd = mw.variance.sqrt();
         let mean = mw.n[0] * mw.n[1] / 2.0;
-        let z = (sd > 0.0).then(|| (mw.u1 - mean) / sd);
+        // weights of 1E150 take the variance past what a number holds: no standard error then
+        let z = (sd > 0.0 && sd.is_finite()).then(|| (mw.u1 - mean) / sd);
         let asymptotic = z.map(normal_p);
         let sig = match mw.exact {
             Some(p) => Sig::new(Some(p), "Exact"),
@@ -1222,7 +1223,7 @@ impl<'d> Np<'d> {
             ("Mann-Whitney U", Cell::Number(mw.u1)),
             ("Wilcoxon W", Cell::Number(mw.s[1])),
             ("Test Statistic", Cell::Number(mw.u1)),
-            ("Standard Error", Cell::Number(sd)),
+            ("Standard Error", crate::descriptives::number(Some(sd))),
             (
                 "Standardized Test Statistic",
                 crate::descriptives::number(z),
@@ -1626,7 +1627,7 @@ impl<'d> Np<'d> {
             vec![
                 ("Total N", Cell::Number(total)),
                 ("Test Statistic", Cell::Number(t)),
-                ("Standard Error", Cell::Number(sd)),
+                ("Standard Error", crate::descriptives::number(Some(sd))),
                 (
                     "Standardized Test Statistic",
                     crate::descriptives::number(z),
@@ -2056,7 +2057,7 @@ impl<'d> Np<'d> {
                     vec![
                         ("Total N", Cell::Number(total)),
                         ("Test Statistic", Cell::Number(signed.sp)),
-                        ("Standard Error", Cell::Number(sd)),
+                        ("Standard Error", crate::descriptives::number(Some(sd))),
                         (
                             "Standardized Test Statistic",
                             crate::descriptives::number(z),
@@ -2125,7 +2126,7 @@ impl<'d> Np<'d> {
                         ("Off-Diagonal Cases", Cell::Number(off)),
                         ("Test Statistic", Cell::Number(observed)),
                         ("Mean of the Statistic", Cell::Number(mean)),
-                        ("Standard Error", Cell::Number(sd)),
+                        ("Standard Error", crate::descriptives::number(Some(sd))),
                         (
                             "Standardized Test Statistic",
                             crate::descriptives::number(z),
