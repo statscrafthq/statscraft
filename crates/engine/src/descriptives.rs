@@ -367,3 +367,29 @@ impl Engine {
         Ok(names)
     }
 }
+
+#[cfg(test)]
+mod bootstrap_tests {
+    /// A variable in units of 1E300 has statistics beyond the largest number: under BOOTSTRAP
+    /// their bias, error and interval were infinity; they are empty cells, with the warning
+    /// about the size of the values.
+    #[test]
+    fn bootstrap_of_values_beyond_the_largest_square_has_no_infinity() {
+        let source = "DATA LIST FREE /y.\nBEGIN DATA\n4.5\n6.1\n5.2\n7.7\n3.1\n9.4\nEND DATA.\n\
+                      COMPUTE y = y * 1E300.\nBOOTSTRAP.\nDESCRIPTIVES y /STATISTICS=ALL.";
+        let result = crate::session::Session::default()
+            .run(source, None)
+            .unwrap();
+        let last = result.commands.last().unwrap();
+        for t in &last.tables {
+            for row in &t.rows {
+                for cell in row {
+                    if let crate::Cell::Number(n) = cell {
+                        assert!(n.is_finite(), "{}: {row:?}", t.title);
+                    }
+                }
+            }
+        }
+        assert!(last.warnings.iter().any(|w| w.contains("beyond 1E100")));
+    }
+}

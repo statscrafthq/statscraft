@@ -790,7 +790,14 @@ fn annotate(tables: &mut [Table], spots: &[Spot], pooled: &[Option<Pooled>], spe
         spec.samples
     );
     let cells = |p: Option<&Pooled>| match p {
-        Some(p) => [p.bias, p.std_error, p.lower, p.upper].map(Cell::Number),
+        // a statistic beyond the largest number (or undefined) has no bias, error or interval
+        Some(p) => [p.bias, p.std_error, p.lower, p.upper].map(|v| {
+            if v.is_finite() {
+                Cell::Number(v)
+            } else {
+                Cell::Empty
+            }
+        }),
         None => std::array::from_fn(|_| Cell::Empty),
     };
     for (t, table) in tables.iter_mut().enumerate() {
