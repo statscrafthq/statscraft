@@ -1053,7 +1053,7 @@ impl<'d> Np<'d> {
         }
         rows.extend([
             ("Number of Runs", Cell::Number(count)),
-            ("Standard Error", Cell::Number(sd)),
+            ("Standard Error", crate::descriptives::number(Some(sd))),
             (
                 "Standardized Test Statistic",
                 crate::descriptives::number(z),
@@ -1075,7 +1075,7 @@ impl<'d> Np<'d> {
         let signed = SignedRanks::new(&differences);
         let n = signed.np + signed.nn;
         let sd = signed.variance().sqrt();
-        let z = (sd > 0.0).then(|| (signed.sp - n * (n + 1.0) / 4.0) / sd);
+        let z = (sd > 0.0 && sd.is_finite()).then(|| (signed.sp - n * (n + 1.0) / 4.0) / sd);
         let p = z.map(normal_p);
         self.summarize(
             format!("The median of {name} is {theta}."),
@@ -1088,7 +1088,7 @@ impl<'d> Np<'d> {
             vec![
                 ("Total N", Cell::Number(n + signed.ties)),
                 ("Test Statistic", Cell::Number(signed.sp)),
-                ("Standard Error", Cell::Number(sd)),
+                ("Standard Error", crate::descriptives::number(Some(sd))),
                 (
                     "Standardized Test Statistic",
                     crate::descriptives::number(z),
@@ -1206,7 +1206,8 @@ impl<'d> Np<'d> {
         let mw = s.grouped.mann_whitney();
         let sd = mw.variance.sqrt();
         let mean = mw.n[0] * mw.n[1] / 2.0;
-        let z = (sd > 0.0).then(|| (mw.u1 - mean) / sd);
+        // weights of 1E150 take the variance past what a number holds: no standard error then
+        let z = (sd > 0.0 && sd.is_finite()).then(|| (mw.u1 - mean) / sd);
         let asymptotic = z.map(normal_p);
         let sig = match mw.exact {
             Some(p) => Sig::new(Some(p), "Exact"),
@@ -1222,7 +1223,7 @@ impl<'d> Np<'d> {
             ("Mann-Whitney U", Cell::Number(mw.u1)),
             ("Wilcoxon W", Cell::Number(mw.s[1])),
             ("Test Statistic", Cell::Number(mw.u1)),
-            ("Standard Error", Cell::Number(sd)),
+            ("Standard Error", crate::descriptives::number(Some(sd))),
             (
                 "Standardized Test Statistic",
                 crate::descriptives::number(z),
@@ -1596,7 +1597,7 @@ impl<'d> Np<'d> {
         let n = s.grouped.sizes();
         let total: f64 = n.iter().sum();
         let [t, mean, sd] = s.grouped.jonckheere();
-        let z = (sd > 0.0).then(|| (t - mean) / sd);
+        let z = (sd > 0.0 && sd.is_finite()).then(|| (t - mean) / sd);
         let two = z.map(normal_p);
         // ascending locations make the statistic large
         let one_sided = |z: f64| {
@@ -1626,7 +1627,7 @@ impl<'d> Np<'d> {
             vec![
                 ("Total N", Cell::Number(total)),
                 ("Test Statistic", Cell::Number(t)),
-                ("Standard Error", Cell::Number(sd)),
+                ("Standard Error", crate::descriptives::number(Some(sd))),
                 (
                     "Standardized Test Statistic",
                     crate::descriptives::number(z),
@@ -1654,7 +1655,7 @@ impl<'d> Np<'d> {
                         let mw = s.subset(&[j, l]).mann_whitney();
                         let se = mw.variance.sqrt();
                         let mean = mw.n[0] * mw.n[1] / 2.0;
-                        let z = (se > 0.0).then(|| (mw.u1 - mean) / se);
+                        let z = (se > 0.0 && se.is_finite()).then(|| (mw.u1 - mean) / se);
                         Pair {
                             j,
                             k: l,
@@ -1681,7 +1682,7 @@ impl<'d> Np<'d> {
                     // the members in the sorted order, tested for increasing locations
                     let sub = s.subset(members);
                     let [t, mean, sd] = sub.jonckheere();
-                    (sd > 0.0).then(|| {
+                    (sd > 0.0 && sd.is_finite()).then(|| {
                         let z = (t - mean) / sd;
                         (t, 1.0 - normal_cdf(z))
                     })
@@ -2043,7 +2044,8 @@ impl<'d> Np<'d> {
                 let signed = SignedRanks::new(&differences);
                 let n = signed.np + signed.nn;
                 let sd = signed.variance().sqrt();
-                let z = (sd > 0.0).then(|| (signed.sp - n * (n + 1.0) / 4.0) / sd);
+                let z =
+                    (sd > 0.0 && sd.is_finite()).then(|| (signed.sp - n * (n + 1.0) / 4.0) / sd);
                 let p = z.map(normal_p);
                 self.summarize(
                     median_null,
@@ -2056,7 +2058,7 @@ impl<'d> Np<'d> {
                     vec![
                         ("Total N", Cell::Number(total)),
                         ("Test Statistic", Cell::Number(signed.sp)),
-                        ("Standard Error", Cell::Number(sd)),
+                        ("Standard Error", crate::descriptives::number(Some(sd))),
                         (
                             "Standardized Test Statistic",
                             crate::descriptives::number(z),
@@ -2106,7 +2108,7 @@ impl<'d> Np<'d> {
             }
             Paired::Marginal => {
                 let [observed, mean, sd, off] = marginal_statistic(&triples);
-                let z = (sd > 0.0).then(|| (observed - mean) / sd);
+                let z = (sd > 0.0 && sd.is_finite()).then(|| (observed - mean) / sd);
                 let p = z.map(normal_p);
                 self.summarize(
                     format!(
@@ -2125,7 +2127,7 @@ impl<'d> Np<'d> {
                         ("Off-Diagonal Cases", Cell::Number(off)),
                         ("Test Statistic", Cell::Number(observed)),
                         ("Mean of the Statistic", Cell::Number(mean)),
-                        ("Standard Error", Cell::Number(sd)),
+                        ("Standard Error", crate::descriptives::number(Some(sd))),
                         (
                             "Standardized Test Statistic",
                             crate::descriptives::number(z),

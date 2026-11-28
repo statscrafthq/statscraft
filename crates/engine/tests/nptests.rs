@@ -330,3 +330,31 @@ fn string_fields_and_errors() {
         error("WEIGHT BY flag.\nNPTESTS /ONESAMPLE TEST(flag brew).").contains("weight variable")
     );
 }
+
+#[test]
+fn weights_of_1e150_leave_the_standard_error_empty_not_infinite() {
+    let (tables, _) = run("COMPUTE w = 1E150.
+         WEIGHT BY w.
+         SELECT IF panel < 3.
+         NPTESTS /INDEPENDENT TEST(brew) GROUP(panel) MANN_WHITNEY.
+         NPTESTS /ONESAMPLE TEST(flag) RUNS.");
+    for title in [
+        "Independent-Samples Mann-Whitney U Test",
+        "One-Sample Runs Test",
+    ] {
+        let t = table(&tables, title);
+        for row in &t.rows {
+            assert!(
+                row.iter()
+                    .all(|c| !matches!(c, Cell::Number(n) if !n.is_finite())),
+                "{title}: {row:?}"
+            );
+        }
+        let se = t
+            .rows
+            .iter()
+            .find(|r| matches!(&r[0], Cell::Text(x) if x == "Standard Error"))
+            .unwrap();
+        assert!(se[1..].iter().all(|c| matches!(c, Cell::Empty)), "{title}");
+    }
+}
