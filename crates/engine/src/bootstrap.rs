@@ -398,6 +398,9 @@ pub(crate) fn acceleration(influence: &[(f64, f64)]) -> f64 {
     }
 }
 
+/// The most cases a resample may hold under WEIGHT, where it draws as many as the weights add up to.
+const MOST_DRAWN: f64 = 5_000_000.0;
+
 /// The case picks of one resample: per stratum as many cases as it holds (its total weight,
 /// rounded, under WEIGHT, each case drawn in proportion to its weight).
 pub(crate) fn draw(
@@ -611,6 +614,18 @@ impl Engine {
             let groups = strata(&data, &strata_names)?;
             let case_weights = crate::descriptives::case_weights(&data)?;
             let weight_name = data.weight_variable().map(str::to_string);
+            // a resample under WEIGHT has as many cases as the weights add up to
+            if let Some(w) = &case_weights {
+                let drawn: f64 = groups
+                    .iter()
+                    .map(|g| g.iter().map(|&c| w[c]).sum::<f64>().round())
+                    .sum();
+                if drawn.is_nan() || drawn > MOST_DRAWN {
+                    return Err(Error(format!(
+                        "BOOTSTRAP: the weights add up to more than {MOST_DRAWN} cases, which is more than a resample can hold"
+                    )));
+                }
+            }
             // RESIDUAL and WILD: per target the predicted values and the residuals of the cases
             let rebuild: Option<Vec<(Vec<f64>, Vec<f64>)>> = match &spec.residual {
                 None => None,
