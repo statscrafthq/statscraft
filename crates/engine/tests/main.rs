@@ -98,6 +98,7 @@ mod extreme_numbers;
 mod extreme_values_r;
 mod factor;
 mod factor_r;
+mod failed_reads_keep_the_data;
 mod file_handle;
 mod file_map;
 mod filetype_r;
