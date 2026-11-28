@@ -1786,6 +1786,33 @@ fn captioned(text: &str, label: &str) -> f64 {
 }
 
 #[test]
+fn captions_stay_short_and_leave_out_what_cannot_be_computed() {
+    // one item of the order of 1E300: the grand mean is in the e form, Tukey's power has no
+    // finite value and its sentence is left out
+    let tables = run(
+        &mut Engine::default(),
+        &format!(
+            "{DATA}\nCOMPUTE a4 = a4 * 1E300.\nRELIABILITY /VARIABLES=a1 TO a4 /STATISTICS=ANOVA TUKEY."
+        ),
+    );
+    let text = caption(&tables, "ANOVA");
+    assert!(!text.contains("NaN") && !text.contains("inf"), "{text}");
+    assert!(text.len() < 200, "{text}");
+    let grand = captioned(&text, "Grand Mean = ");
+    assert!(grand > 1e298 && grand < 1e300, "{grand}");
+    // the same values very small
+    let tables = run(
+        &mut Engine::default(),
+        &format!(
+            "{DATA}\nCOMPUTE a1 = a1 * 1E-150.\nCOMPUTE a2 = a2 * 1E-150.\nCOMPUTE a3 = a3 * 1E-150.\nCOMPUTE a4 = a4 * 1E-150.\nRELIABILITY /VARIABLES=a1 TO a4 /STATISTICS=ANOVA TUKEY."
+        ),
+    );
+    let text = caption(&tables, "ANOVA");
+    assert!(!text.contains("NaN") && text.len() < 200, "{text}");
+    assert!(captioned(&text, "Grand Mean = ") > 0.0, "{text}");
+}
+
+#[test]
 fn captions_hold_the_grand_mean_kendalls_w_and_tukeys_power() {
     let tables = run(
         &mut Engine::default(),

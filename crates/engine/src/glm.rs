@@ -2402,7 +2402,8 @@ pub(crate) fn gef_basis(h: &Matrix, redundant: &[bool]) -> Matrix {
 /// Three decimals, or a period (as for system-missing) when the value cannot be computed.
 fn round3(v: f64) -> String {
     match v.is_finite() {
-        true => format!("{:.3}", v),
+        // a small negative value shows as 0.000, not as a negative zero
+        true => format!("{:.3}", v).replace("-0.000", "0.000"),
         false => ".".into(),
     }
 }
@@ -6640,5 +6641,18 @@ mod levene_tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod round3_tests {
+    use super::round3;
+
+    #[test]
+    fn a_small_negative_value_shows_without_a_minus_sign() {
+        assert_eq!(round3(-0.0004), "0.000");
+        assert_eq!(round3(-0.0006), "-0.001");
+        assert_eq!(round3(0.5), "0.500");
+        assert_eq!(round3(f64::NAN), ".");
     }
 }
