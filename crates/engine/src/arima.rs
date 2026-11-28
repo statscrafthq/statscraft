@@ -1231,6 +1231,20 @@ impl Engine {
             return Err(Error(format!("{what}: {dependent} has no valid values")));
         };
         let reach = st.reach();
+        // a lag beyond the series is no model of it, and the exact likelihood works on a state of
+        // the size of the longest lag (a seasonal MA of order 11 on a period of 7 and 30 values
+        // took minutes)
+        let top = |lags: &[usize], step: usize| lags.iter().max().map_or(0, |l| l * step);
+        let span = top(&st.ar, 1)
+            .max(top(&st.ma, 1))
+            .max(top(&st.sar, st.s))
+            .max(top(&st.sma, st.s));
+        if span + reach > used_len {
+            return Err(Error(format!(
+                "{what}: the model reaches back {} values, more than the {used_len} of {dependent}",
+                span + reach
+            )));
+        }
         if (start..start + reach).any(|t| t >= used_len || y[t].is_none()) {
             return Err(Error(format!(
                 "{what}: the first {reach} values of {dependent} from its first valid one must be \
@@ -1728,6 +1742,23 @@ fn conditional(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_model_reaching_back_past_the_series_is_an_error_not_a_long_run() {
+        let values: String = (1..=30)
+            .map(|i| format!("{}\n", (i * 7) % 11 + i))
+            .collect();
+        let source = format!(
+            "DATA LIST FREE /y.\nBEGIN DATA\n{values}END DATA.\n\
+             ARIMA y /MODEL=(0,0,0)(0,0,11) 7 NOCONSTANT."
+        );
+        let started = std::time::Instant::now();
+        let errors = crate::session::Session::default()
+            .run(&source, None)
+            .unwrap_err();
+        assert!(errors[0].text().contains("reaches back"), "{errors:?}");
+        assert!(started.elapsed().as_secs() < 5);
+    }
 
     #[test]
     fn stationarity_of_ar_polynomials() {
