@@ -133,3 +133,39 @@ fn many_edits_in_one_run_are_one_undo_step_and_the_last_one_wins() {
     session.undo();
     assert_eq!(fingerprint(&session), before);
 }
+
+#[test]
+fn edits_in_place_and_added_cases_leave_what_undo_keeps_as_it_was() {
+    let steps = [
+        "STRING w (A40).\nCOMPUTE w = 'start'.\n",
+        "IF ($CASENUM = 2) w = 'a text that is longer than twelve bytes'.\nIF ($CASENUM = 2) n = 7.\n",
+        "ADD CASE.\nADD CASE.\nIF ($CASENUM = 6) w = 'xy'.\nIF ($CASENUM = 7) n = 3.\nIF ($CASENUM = 7) w = 'a second text longer than twelve'.\n",
+        "IF ($CASENUM = 2) w = 'yet another text over twelve bytes'.\nADD CASE.\nIF ($CASENUM = 8) n = 1.\n",
+    ];
+    let mut session = Session::default();
+    session.run(DATA, None).unwrap();
+    let mut states = vec![fingerprint(&session)];
+    for step in steps {
+        session.run(step, None).unwrap();
+        states.push(fingerprint(&session));
+    }
+    // each step changed something, and the last one is what the general path gives
+    assert!(states.windows(2).all(|pair| pair[0] != pair[1]));
+    let mut general = Session::default();
+    general.run(DATA, None).unwrap();
+    for step in steps {
+        general
+            .run(&step.replace("IF (", "IF (1 = 1 AND "), None)
+            .unwrap();
+    }
+    assert_eq!(states.last().unwrap(), &fingerprint(&general));
+    // back to the start, then forward: every copy undo kept is the one it was
+    for want in states.iter().rev().skip(1) {
+        assert!(session.undo());
+        assert_eq!(want, &fingerprint(&session));
+    }
+    for want in states.iter().skip(1) {
+        assert!(session.redo());
+        assert_eq!(want, &fingerprint(&session));
+    }
+}
