@@ -616,7 +616,7 @@ impl Engine {
                     let (b, se) = (fit.theta[j], fit.cov[j][j].sqrt());
                     vec![
                         text(params[j].clone()),
-                        Cell::Number(b),
+                        number(Some(b)),
                         number(Some(se)),
                         number(Some(b / se)),
                         number(Some(normal_p(b / se))),
@@ -669,11 +669,11 @@ impl Engine {
                     std::iter::once(text(cov_names[a].clone()))
                         .chain((0..size).map(|b| {
                             let v = fit.cov[a][b];
-                            Cell::Number(if b > a {
+                            number(Some(if b > a {
                                 v / (fit.cov[a][a] * fit.cov[b][b]).sqrt()
                             } else {
                                 v
-                            })
+                            }))
                         }))
                         .collect()
                 })
@@ -696,7 +696,7 @@ impl Engine {
                     || (command.heterogeneity > 0.0 && sig < command.heterogeneity));
             let mut rows = vec![vec![
                 text("Pearson Goodness-of-Fit Test"),
-                Cell::Number(chi),
+                number(Some(chi)),
                 Cell::Number(df),
                 number(Some(sig)),
             ]];
@@ -730,7 +730,7 @@ impl Engine {
                             let par = chi - separate;
                             rows.push(vec![
                                 text("Parallelism Test"),
-                                Cell::Number(par),
+                                number(Some(par)),
                                 Cell::Number((q - 1) as f64),
                                 number(Some(chi_square_p(par, (q - 1) as f64))),
                             ]);
@@ -785,9 +785,9 @@ impl Engine {
                         row.extend([
                             Cell::Number(u.n),
                             Cell::Number(u.r),
-                            Cell::Number(u.n * prob),
-                            Cell::Number(u.r - u.n * prob),
-                            Cell::Number(*prob),
+                            number(Some(u.n * prob)),
+                            number(Some(u.r - u.n * prob)),
+                            number(Some(*prob)),
                         ]);
                         row
                     })
@@ -804,7 +804,7 @@ impl Engine {
             let back = |v: f64| command.log_base.map_or(v, |b| b.powf(v));
             let triple = |est: f64, lim: Option<(f64, f64)>| -> Vec<Cell> {
                 vec![
-                    Cell::Number(est),
+                    number(Some(est)),
                     number(lim.map(|l| l.0)),
                     number(lim.map(|l| l.1)),
                 ]
@@ -843,7 +843,7 @@ impl Engine {
                         if factor_text.is_some() {
                             row.push(text(level_text(g)));
                         }
-                        row.push(Cell::Number(rate));
+                        row.push(number(Some(rate)));
                         row.extend(both_scales(num / b, lim));
                         rows.push(row);
                     }
@@ -946,4 +946,32 @@ fn fit_alone(s: &Settings, units: &[Unit]) -> Option<f64> {
         .ok()
         .map(|f| f.pearson(units))
         .filter(|c| c.is_finite())
+}
+
+#[cfg(test)]
+mod separation_tests {
+    /// A predictor that separates the outcomes: the model has no finite estimate, its covariance
+    /// matrix is not a number, and no cell of any table is NaN or infinity.
+    #[test]
+    fn a_separated_outcome_leaves_no_nan_in_a_table() {
+        let source = "DATA LIST FREE /x b one.\nBEGIN DATA\n1.2 0 1\n2.1 0 1\n2.9 0 1\n3.4 0 1\n4.1 0 1\n6.2 1 1\n6.9 1 1\n7.4 1 1\n8.8 1 1\n9.5 1 1\nEND DATA.\n\
+                      PROBIT b OF one WITH x /LOG=NONE /MODEL=LOGIT /PRINT=CI.\nPROBIT b OF one WITH x /LOG=NONE /MODEL=PROBIT.";
+        let result = crate::session::Session::default()
+            .run(source, None)
+            .unwrap();
+        let mut tables = 0;
+        for command in &result.commands {
+            for t in &command.tables {
+                tables += 1;
+                for row in &t.rows {
+                    for cell in row {
+                        if let crate::Cell::Number(n) = cell {
+                            assert!(n.is_finite(), "{}: {row:?}", t.title);
+                        }
+                    }
+                }
+            }
+        }
+        assert!(tables > 4);
+    }
 }
