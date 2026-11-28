@@ -232,10 +232,11 @@ impl Dataset {
         let nulls = match (nulls, value) {
             (None, Some(_)) => None,
             (nulls, _) => {
-                let mut present = present_bits(nulls, cases);
+                let mut present = present_buffer(nulls, cases, 0);
+                let bits = present.as_slice_mut();
                 match value {
-                    Some(_) => present[case / 8] |= 1 << (case % 8),
-                    None => present[case / 8] &= !(1 << (case % 8)),
+                    Some(_) => bits[case / 8] |= 1 << (case % 8),
+                    None => bits[case / 8] &= !(1 << (case % 8)),
                 }
                 bitmap(present, cases)
             }
@@ -480,9 +481,9 @@ impl Dataset {
                     let (values, nulls) = numeric_parts(column);
                     let mut bytes = editable(values.into_inner(), cases + 1024);
                     bytes.push(0.0f64);
-                    let mut present = present_bits(nulls, cases);
-                    present.resize((cases + 1).div_ceil(8), 0);
-                    present[cases / 8] &= !(1 << (cases % 8));
+                    // the new case is missing; the bytes after the last case's are zero already
+                    let mut present = present_buffer(nulls, cases + 1, cases / 64 + 64);
+                    present.as_slice_mut()[cases / 8] &= !(1 << (cases % 8));
                     Arc::new(Float64Array::new(
                         ScalarBuffer::from(bytes),
                         bitmap(present, cases + 1),
@@ -860,17 +861,28 @@ fn editable(buffer: Buffer, spare: usize) -> MutableBuffer {
     })
 }
 
-/// The bitmap of a column's present values, one bit a case (set: present), as bytes.
-fn present_bits(nulls: Option<NullBuffer>, cases: usize) -> Vec<u8> {
-    match nulls {
-        Some(nulls) => nulls.inner().sliced().to_vec(),
-        None => vec![0xff; cases.div_ceil(8)],
-    }
+/// The bitmap of a column's present values (one bit a case, set: present) as a buffer that
+/// changes in place and has the bytes of `bits` bits, with `spare` bytes of room to grow. The
+/// bits past the old ones are zero. A column held by this dataset alone keeps its buffer; else
+/// the bytes are copied once.
+fn present_buffer(nulls: Option<NullBuffer>, bits: usize, spare: usize) -> MutableBuffer {
+    let bytes = bits.div_ceil(8);
+    let mut own = match nulls {
+        Some(nulls) if nulls.offset() == 0 => editable(nulls.into_inner().into_inner(), spare),
+        Some(nulls) => editable(nulls.inner().sliced(), spare),
+        None => {
+            let mut all = MutableBuffer::with_capacity(bytes + spare);
+            all.resize(bytes, 0xff);
+            all
+        }
+    };
+    own.resize(bytes, 0);
+    own
 }
 
 /// The bitmap as a null buffer, or none when every case is present.
-fn bitmap(present: Vec<u8>, cases: usize) -> Option<NullBuffer> {
-    let nulls = NullBuffer::new(BooleanBuffer::new(Buffer::from_vec(present), 0, cases));
+fn bitmap(present: MutableBuffer, cases: usize) -> Option<NullBuffer> {
+    let nulls = NullBuffer::new(BooleanBuffer::new(present.into(), 0, cases));
     (nulls.null_count() > 0).then_some(nulls)
 }
 
@@ -1010,6 +1022,11 @@ mod grow_tests {
             }
         }
         assert_eq!(data.case_count(), model.numbers.len(), "{what}");
+        // the bitmap of missing values counts the same cases as the model
+        let numbers = data.columns[data.variable_index("n").unwrap()].clone();
+        let missing = model.numbers.iter().filter(|v| v.is_none()).count();
+        assert_eq!(numbers.null_count(), missing, "{what}");
+        assert_eq!(numbers.len(), model.numbers.len(), "{what}");
         let numbers: Vec<Option<u64>> = data
             .variable("n")
             .unwrap()
@@ -1099,6 +1116,55 @@ mod grow_tests {
         assert!(held.len() > 10);
         for (i, (copy, was)) in held.iter().enumerate() {
             check(copy, was, &format!("copy {i} after the later edits"));
+        }
+    }
+
+    /// A column with no missing value has no bitmap; the bits made for it are all set, and the
+    /// case added after it, in each place of a byte, must still be missing, as must one after.
+    #[test]
+    fn a_blank_case_after_a_column_without_missing_values_is_missing() {
+        for cases in 1..=20usize {
+            let mut data = Dataset::new(cases);
+            data.set_numeric_values("n", (0..cases).map(|i| Some(i as f64)).collect())
+                .unwrap();
+            let mut model: Vec<Option<f64>> = (0..cases).map(|i| Some(i as f64)).collect();
+            // missing and back again leaves no bitmap at all
+            data.set_numeric_cell("n", 0, None).unwrap();
+            data.set_numeric_cell("n", 0, Some(0.0)).unwrap();
+            assert_eq!(data.columns[0].null_count(), 0);
+            let read = |data: &Dataset| -> Vec<Option<u64>> {
+                data.variable("n")
+                    .unwrap()
+                    .numeric()
+                    .unwrap()
+                    .iter()
+                    .map(|v| v.map(f64::to_bits))
+                    .collect()
+            };
+            let bits = |model: &[Option<f64>]| -> Vec<Option<u64>> {
+                model.iter().map(|v| v.map(f64::to_bits)).collect()
+            };
+            for round in 0..3 {
+                data.append_blank_case().unwrap();
+                model.push(None);
+                assert_eq!(read(&data), bits(&model), "{cases} cases, round {round}");
+                // a value into the added case and back to missing
+                let last = model.len() - 1;
+                data.set_numeric_cell("n", last, Some(7.0)).unwrap();
+                model[last] = Some(7.0);
+                assert_eq!(
+                    read(&data),
+                    bits(&model),
+                    "{cases} cases, round {round}, set"
+                );
+                data.set_numeric_cell("n", last, None).unwrap();
+                model[last] = None;
+                assert_eq!(
+                    read(&data),
+                    bits(&model),
+                    "{cases} cases, round {round}, unset"
+                );
+            }
         }
     }
 
