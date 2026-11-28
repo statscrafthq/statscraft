@@ -16,7 +16,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 /// The most one allocation may ask for in a run on 30 cases.
-const BIG: usize = 256 << 20;
+pub(crate) const BIG: usize = 256 << 20;
 
 /// A xorshift sequence: the same mutants on every run.
 struct Rng(u64);
@@ -348,7 +348,7 @@ fn troubles(inputs: Vec<(String, String)>, limit: Duration) -> Vec<String> {
 }
 
 /// The seeds that are valid commands (the others are broken syntax of their own).
-fn valid_seeds() -> Vec<&'static str> {
+pub(crate) fn valid_seeds() -> Vec<&'static str> {
     SEEDS
         .iter()
         .copied()
@@ -444,7 +444,7 @@ fn mutate_everything() {
         found.join("\n")
     );
 }
-const BASE: &str = "DATA LIST FREE /g h x z y b o s w.\nBEGIN DATA\n1 1 8.65 4.74 14.77 0 1 1 1\n2 1 7.68 3.68 14.04 1 2 2 2\n3 1 6.36 1.54 11.42 0 3 3 3\n1 2 5.65 0.79 9.31 1 4 4 1\n2 2 4.45 1.97 9.12 0 1 1 2\n3 2 8.6 2.72 10.92 1 2 2 3\n1 1 4.56 1.34 9.62 0 3 3 1\n2 1 4.72 1.59 10.34 1 4 4 2\n3 1 4.04 4.46 8.35 0 1 1 3\n1 2 2.89 0.12 6.96 1 2 2 1\n2 2 3.6 0.68 3.47 0 3 3 2\n3 2 6.4 0.91 12.73 1 4 4 3\n1 1 8.15 3.98 13.26 0 1 1 1\n2 1 7.1 3.95 9.87 1 2 2 2\n3 1 3.83 4.9 10.86 0 3 3 3\n1 2 7.03 3.58 12.03 1 4 4 1\n2 2 4.69 2.65 6.82 0 1 1 2\n3 2 5.01 4.16 11.63 1 2 2 3\n1 1 3.83 4.41 9.74 0 3 3 1\n2 1 5.54 4.6 10.27 1 4 4 2\n3 1 6.79 2.43 13.78 0 1 1 3\n1 2 6.6 0.83 13.03 1 2 2 1\n2 2 8.26 1.34 15.61 0 3 3 2\n3 2 8.66 3.53 15.11 1 4 4 3\n1 1 5.03 2.59 8.68 0 1 1 1\n2 1 3.49 1.04 7.16 1 2 2 2\n3 1 5.1 4.67 11.1 0 3 3 3\n1 2 7.56 3.63 12.46 1 4 4 1\n2 2 8.26 0.96 14.49 0 1 1 2\n3 2 6.22 1.37 12.34 1 2 2 3\nEND DATA.\nVALUE LABELS g 1 'a' 2 'b' 3 'c'.\n";
+pub(crate) const BASE: &str = "DATA LIST FREE /g h x z y b o s w.\nBEGIN DATA\n1 1 8.65 4.74 14.77 0 1 1 1\n2 1 7.68 3.68 14.04 1 2 2 2\n3 1 6.36 1.54 11.42 0 3 3 3\n1 2 5.65 0.79 9.31 1 4 4 1\n2 2 4.45 1.97 9.12 0 1 1 2\n3 2 8.6 2.72 10.92 1 2 2 3\n1 1 4.56 1.34 9.62 0 3 3 1\n2 1 4.72 1.59 10.34 1 4 4 2\n3 1 4.04 4.46 8.35 0 1 1 3\n1 2 2.89 0.12 6.96 1 2 2 1\n2 2 3.6 0.68 3.47 0 3 3 2\n3 2 6.4 0.91 12.73 1 4 4 3\n1 1 8.15 3.98 13.26 0 1 1 1\n2 1 7.1 3.95 9.87 1 2 2 2\n3 1 3.83 4.9 10.86 0 3 3 3\n1 2 7.03 3.58 12.03 1 4 4 1\n2 2 4.69 2.65 6.82 0 1 1 2\n3 2 5.01 4.16 11.63 1 2 2 3\n1 1 3.83 4.41 9.74 0 3 3 1\n2 1 5.54 4.6 10.27 1 4 4 2\n3 1 6.79 2.43 13.78 0 1 1 3\n1 2 6.6 0.83 13.03 1 2 2 1\n2 2 8.26 1.34 15.61 0 3 3 2\n3 2 8.66 3.53 15.11 1 4 4 3\n1 1 5.03 2.59 8.68 0 1 1 1\n2 1 3.49 1.04 7.16 1 2 2 2\n3 1 5.1 4.67 11.1 0 3 3 3\n1 2 7.56 3.63 12.46 1 4 4 1\n2 2 8.26 0.96 14.49 0 1 1 2\n3 2 6.22 1.37 12.34 1 2 2 3\nEND DATA.\nVALUE LABELS g 1 'a' 2 'b' 3 'c'.\n";
 const SEEDS: &[&str] = &[
     "FREQUENCIES g h /STATISTICS=MEAN MEDIAN STDDEV SKEWNESS KURTOSIS /PERCENTILES=25 75.",
     "DESCRIPTIVES x z y /STATISTICS=MEAN STDDEV VARIANCE MIN MAX SKEWNESS KURTOSIS.",
