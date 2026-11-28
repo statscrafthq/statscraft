@@ -173,7 +173,7 @@ fn rules_of_the_syntax() {
             .contains("positive whole number")
     );
     for (word, most) in [
-        ("NIMPUTATIONS", 1000),
+        ("NIMPUTATIONS", 10_000),
         ("MAXITER", 10_000),
         ("MAXCASEDRAWS", 100_000),
         ("MAXPARAMDRAWS", 1000),

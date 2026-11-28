@@ -153,7 +153,7 @@ fn impute(p: &mut Parser, c: &mut MultipleImputation) -> PResult<()> {
             };
         } else if keyword(p, &mut seen, "NIMPUTATIONS")? {
             equals(p)?;
-            c.nimputations = whole_up_to(p, "NIMPUTATIONS", 1000)?;
+            c.nimputations = whole_up_to(p, "NIMPUTATIONS", 10_000)?;
         } else if keyword(p, &mut seen, "SCALEMODEL")? {
             equals(p)?;
             if p.eat_word("LINEAR") {
