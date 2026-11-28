@@ -91,6 +91,11 @@ pub(crate) fn window_weights(smoothing: &SpectraSmoothing) -> Result<Option<Vec<
                     "SPECTRA: the span of the window is at least 1, got {span}"
                 )));
             }
+            if span > MOST_SPAN {
+                return Err(Error(format!(
+                    "SPECTRA: the span of the window is at most {MOST_SPAN}, got {span}"
+                )));
+            }
             let m = if span % 2 == 0 { span - 1 } else { span };
             if m == 1 {
                 return Ok(None);
@@ -124,6 +129,9 @@ pub(crate) fn window_weights(smoothing: &SpectraSmoothing) -> Result<Option<Vec<
     }
     Ok(Some(raw.iter().map(|w| w / sum).collect()))
 }
+
+/// A window wider than this is a typing slip: its weights would take minutes to make.
+const MOST_SPAN: i64 = 100_000;
 
 /// The cosine and sine terms a_K, b_K for K = 0 .. n / 2 (n even).
 pub(crate) fn fourier_terms(x: &[f64]) -> (Vec<f64>, Vec<f64>) {
@@ -668,6 +676,14 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_huge_span_is_an_error_not_a_hang() {
+        let huge = SpectraSmoothing::Named(SpectraWindow::Parzen, Some(4_294_967_296));
+        assert!(window_weights(&huge).unwrap_err().0.contains("at most"));
+        let biggest = SpectraSmoothing::Named(SpectraWindow::Parzen, Some(MOST_SPAN));
+        assert!(window_weights(&biggest).unwrap().is_some());
+    }
 
     fn named(kind: SpectraWindow, span: i64) -> Vec<f64> {
         window_weights(&SpectraSmoothing::Named(kind, Some(span)))
