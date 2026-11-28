@@ -48,19 +48,21 @@ fn both(setup: &str, edit: &str) -> (Result<Vec<String>, String>, Result<Vec<Str
     let general = edit.replace("IF (", "IF (1 = 1 AND ");
     let run = |text: &str| {
         let mut session = Session::default();
-        let source = format!("{DATA}{setup}{text}\n");
-        // the data and its dictionary always load
-        Session::default()
+        // the data and its dictionary always load, and are the data that undo goes back to
+        session
             .run(&format!("{DATA}{setup}"), None)
             .unwrap_or_else(|e| panic!("{e:?}"));
-        session
-            .run(&source, None)
-            .map_err(|e| e[0].message.clone())?;
-        // undo and redo give the same data
+        let before = fingerprint(&session);
+        session.run(text, None).map_err(|e| e[0].message.clone())?;
+        // undo gives the data as it was before the line, redo gives the same data again; a line
+        // that changes nothing is no step to undo
         let done = fingerprint(&session);
-        assert!(session.undo(), "{text}");
-        assert!(session.redo(), "{text}");
-        assert_eq!(done, fingerprint(&session), "{text}");
+        if done != before {
+            assert!(session.undo(), "{text}");
+            assert_eq!(before, fingerprint(&session), "{text}");
+            assert!(session.redo(), "{text}");
+            assert_eq!(done, fingerprint(&session), "{text}");
+        }
         Ok(done)
     };
     (run(edit), run(&general))
