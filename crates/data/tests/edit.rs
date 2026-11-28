@@ -351,6 +351,74 @@ fn measure_and_format() {
 }
 
 #[test]
+fn numeric_column_from_values_and_a_bitmap_equals_optional_values() {
+    // cases 3, 8 and 199 have no value; a present NaN stays a value; the value under a
+    // missing case is ignored
+    let missing = [3usize, 8, 199];
+    let optional: Vec<Option<f64>> = (0..200)
+        .map(|i| match i {
+            50 => Some(f64::NAN),
+            i if missing.contains(&i) => None,
+            i => Some(i as f64 * 1.5),
+        })
+        .collect();
+    let values: Vec<f64> = (0..200)
+        .map(|i| {
+            if missing.contains(&i) {
+                9.0
+            } else {
+                optional[i].unwrap()
+            }
+        })
+        .collect();
+    let mut present = vec![0u8; 25];
+    for (i, v) in optional.iter().enumerate() {
+        if v.is_some() {
+            present[i / 8] |= 1 << (i % 8);
+        }
+    }
+    let mut a = survey();
+    let mut b = survey();
+    a.set_numeric_values("x", optional.clone()).unwrap();
+    b.set_numeric_column("x", values.clone(), present.clone())
+        .unwrap();
+    let read = |d: &Dataset| -> Vec<Option<u64>> {
+        d.variable("x")
+            .unwrap()
+            .numeric()
+            .unwrap()
+            .iter()
+            .map(|v| v.map(f64::to_bits))
+            .collect()
+    };
+    assert_eq!(read(&a), read(&b));
+    assert_eq!(b.describe().variables[19].n_system_missing, 3);
+    // no missing case: no bitmap needed, the same values
+    let mut c = survey();
+    c.set_numeric_column("y", [1.0, 2.0].repeat(100), vec![0xff; 25])
+        .unwrap();
+    assert_eq!(c.describe().variables[19].n_system_missing, 0);
+    // replacing keeps the dictionary entry; wrong type and wrong length are refused
+    b.set_numeric_column("AGE", vec![1.0; 200], vec![0xff; 25])
+        .unwrap();
+    assert_eq!(b.variable_at(2).format(), "F3.0");
+    assert_error!(
+        b.set_numeric_column("age", vec![0.0; 199], vec![0xff; 25]),
+        Error::LengthMismatch { .. },
+        "expected 200 values, got 199"
+    );
+    assert_error!(
+        b.set_numeric_column("plan", vec![0.0; 200], vec![0xff; 25]),
+        Error::WrongType { .. },
+        "plan is not a numeric variable"
+    );
+    assert!(
+        b.set_numeric_column("z", vec![0.0; 200], vec![0xff; 24])
+            .is_err()
+    );
+}
+
+#[test]
 fn numeric_values() {
     let mut data = survey();
     let doubled: Vec<Option<f64>> = (0..200)

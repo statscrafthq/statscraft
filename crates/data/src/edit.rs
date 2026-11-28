@@ -6,6 +6,7 @@ use crate::{
     VariableDef, VariableSet, non_empty, same_name, sav,
 };
 use arrow::array::{ArrayRef, AsArray, BooleanArray, Float64Array, StringViewArray, UInt64Array};
+use arrow::buffer::{BooleanBuffer, Buffer, NullBuffer};
 use std::sync::Arc;
 
 const RESERVED_WORDS: [&str; 13] = [
@@ -171,7 +172,34 @@ impl Dataset {
         values: Vec<Option<f64>>,
     ) -> Result<(), Error> {
         self.check_length(values.len())?;
-        let column: ArrayRef = Arc::new(Float64Array::from(values));
+        self.put_numeric(name, Arc::new(Float64Array::from(values)))
+    }
+
+    /// Like `set_numeric_values`, from the values themselves and a bitmap of which are present
+    /// (bit `i % 8` of byte `i / 8` is 1 when case `i` has a value; the value of a case without
+    /// one is ignored). The values are kept as they are, 8 bytes a case instead of 16.
+    pub fn set_numeric_column(
+        &mut self,
+        name: &str,
+        values: Vec<f64>,
+        present: Vec<u8>,
+    ) -> Result<(), Error> {
+        self.check_length(values.len())?;
+        if present.len() * 8 < values.len() {
+            return Err(Error::Invalid(
+                "the bitmap of present values is too short".into(),
+            ));
+        }
+        let nulls = NullBuffer::new(BooleanBuffer::new(
+            Buffer::from_vec(present),
+            0,
+            values.len(),
+        ));
+        let nulls = (nulls.null_count() > 0).then_some(nulls);
+        self.put_numeric(name, Arc::new(Float64Array::new(values.into(), nulls)))
+    }
+
+    fn put_numeric(&mut self, name: &str, column: ArrayRef) -> Result<(), Error> {
         match self.variable_index(name) {
             Some(index) => match &self.dict.variables[index] {
                 def if def.width.is_some() => Err(def.wrong_type("numeric")),
