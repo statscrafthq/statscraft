@@ -495,7 +495,10 @@ struct NumberColumn {
     auto: bool,
     /// The decimals of the format are implied (fixed columns, a stated format).
     implied: bool,
-    values: Vec<Option<f64>>,
+    /// The values, 0 where there is none, and a bitmap of which cases have one (bit `i % 8` of byte
+    /// `i / 8`): 8 bytes and a bit a case, not the 16 of an optional double.
+    values: Vec<f64>,
+    present: Vec<u8>,
     odd: usize,
     warnings: Vec<String>,
 }
@@ -507,6 +510,7 @@ impl NumberColumn {
             auto,
             implied: fixed && !auto,
             values: Vec::new(),
+            present: Vec::new(),
             odd: 0,
             warnings: Vec::new(),
         }
@@ -539,7 +543,16 @@ impl NumberColumn {
                     None
                 }
             };
-        self.values.push(read);
+        let case = self.values.len();
+        if case.is_multiple_of(8) {
+            self.present.push(0);
+        }
+        if let Some(read) = read {
+            self.present[case / 8] |= 1 << (case % 8);
+            self.values.push(read);
+        } else {
+            self.values.push(0.0);
+        }
     }
 
     fn finish(
@@ -556,7 +569,7 @@ impl NumberColumn {
                 self.odd, variable.name
             ));
         }
-        data.set_numeric_values(&variable.name, self.values)?;
+        data.set_numeric_column(&variable.name, self.values, self.present)?;
         let shown = match (format.width, format.kind) {
             (0, FormatType::F) => "F8.2".to_string(),
             (0, kind) => kind.name().to_string(),
