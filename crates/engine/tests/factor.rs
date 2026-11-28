@@ -687,6 +687,40 @@ fn analysis_order_sort_blank_and_matrix_input() {
 }
 
 #[test]
+fn a_model_with_more_parameters_than_correlations_has_no_goodness_of_fit_test() {
+    for method in ["ML", "GLS"] {
+        // 6 variables, 4 factors: df would be -3
+        let mut engine = Engine::default();
+        let tables = run_on(
+            &mut engine,
+            &format!("{DATA}FACTOR VARIABLES=x1 TO x6 /CRITERIA=FACTORS(4) /EXTRACTION={method}."),
+        );
+        assert!(
+            tables.iter().all(|t| t.title != "Goodness-of-fit Test"),
+            "{method}"
+        );
+        assert!(
+            engine
+                .warnings()
+                .iter()
+                .any(|w| w.contains("goodness-of-fit test is left out")),
+            "{method}: {:?}",
+            engine.warnings()
+        );
+        // 3 factors: df 0, the test stays with a chi-square and no significance
+        let tables = run(&format!(
+            "FACTOR VARIABLES=x1 TO x6 /CRITERIA=FACTORS(3) /EXTRACTION={method}."
+        ));
+        let fit = find(&tables, "Goodness-of-fit Test");
+        assert!(
+            matches!(fit.rows[0][1], Cell::Number(d) if d == 0.0),
+            "{method}"
+        );
+        assert!(matches!(fit.rows[0][2], Cell::Empty), "{method}");
+    }
+}
+
+#[test]
 fn ignored_subcommands_and_one_factor_warn() {
     let mut engine = Engine::default();
     run_on(
