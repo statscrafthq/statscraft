@@ -419,6 +419,125 @@ fn numeric_column_from_values_and_a_bitmap_equals_optional_values() {
 }
 
 #[test]
+fn one_cell_of_a_numeric_or_string_variable() {
+    let mut data = survey();
+    let mut by_column = survey();
+    let optional: Vec<Option<f64>> = (0..200).map(|i| Some(i as f64)).collect();
+    data.set_numeric_values("x", optional.clone()).unwrap();
+    by_column.set_numeric_values("x", optional).unwrap();
+    // a value, a missing one, a value over a missing one, a NaN
+    data.set_numeric_cell("x", 7, Some(-1.5)).unwrap();
+    data.set_numeric_cell("x", 8, None).unwrap();
+    data.set_numeric_cell("x", 8, Some(2.0)).unwrap();
+    data.set_numeric_cell("x", 9, None).unwrap();
+    data.set_numeric_cell("x", 199, Some(f64::NAN)).unwrap();
+    let got: Vec<Option<u64>> = data
+        .variable("x")
+        .unwrap()
+        .numeric()
+        .unwrap()
+        .iter()
+        .map(|v| v.map(f64::to_bits))
+        .collect();
+    for (i, v) in got.iter().enumerate() {
+        let want = match i {
+            7 => Some(-1.5f64),
+            8 => Some(2.0),
+            9 => None,
+            199 => Some(f64::NAN),
+            i => Some(i as f64),
+        };
+        assert_eq!(*v, want.map(f64::to_bits), "case {i}");
+    }
+    assert_eq!(data.describe().variables[19].n_system_missing, 1);
+    // the other variables and the dictionary are untouched
+    assert_eq!(data.variable_count(), by_column.variable_count());
+    // refusals
+    assert!(data.set_numeric_cell("x", 200, Some(1.0)).is_err());
+    assert!(data.set_numeric_cell("nope", 0, Some(1.0)).is_err());
+    assert_error!(
+        data.set_numeric_cell("plan", 0, Some(1.0)),
+        Error::WrongType { .. },
+        "plan is not a numeric variable"
+    );
+
+    let before: Vec<String> = data
+        .variable("plan")
+        .unwrap()
+        .string()
+        .unwrap()
+        .iter()
+        .map(str::to_string)
+        .collect();
+    let width = data.variable("plan").unwrap().string_width().unwrap();
+    data.set_string_cell("plan", 3, "ab  ").unwrap();
+    let after: Vec<&str> = data
+        .variable("plan")
+        .unwrap()
+        .string()
+        .unwrap()
+        .iter()
+        .collect();
+    assert_eq!(after[3], "ab");
+    assert_eq!(after[4], before[4]);
+    // a value too long for a view's inline room rebuilds the column, the others stay
+    let long = "y".repeat(width.min(20));
+    data.set_string_cell("plan", 5, &long).unwrap();
+    data.set_string_cell("plan", 6, "s").unwrap();
+    let again: Vec<&str> = data
+        .variable("plan")
+        .unwrap()
+        .string()
+        .unwrap()
+        .iter()
+        .collect();
+    assert_eq!((again[3], again[5], again[6]), ("ab", long.as_str(), "s"));
+    assert!(
+        (0..200)
+            .filter(|i| ![3, 5, 6].contains(i))
+            .all(|i| again[i] == before[i].trim_end())
+    );
+    assert!(
+        data.set_string_cell("plan", 3, &"x".repeat(width + 1))
+            .is_err()
+    );
+    assert!(data.set_string_cell("plan", 200, "a").is_err());
+    assert_error!(
+        data.set_string_cell("x", 0, "a"),
+        Error::WrongType { .. },
+        "x is not a string variable"
+    );
+}
+
+#[test]
+fn a_blank_case_appended_equals_take_cases_with_a_blank_one() {
+    let mut a = survey();
+    let mut b = survey();
+    let n = a.case_count();
+    for _ in 0..3 {
+        a.append_blank_case().unwrap();
+    }
+    let mut cases: Vec<Option<usize>> = (0..n).map(Some).collect();
+    cases.extend([None, None, None]);
+    b.take_cases(&cases).unwrap();
+    assert_eq!(a.case_count(), n + 3);
+    assert_eq!(a.case_count(), b.case_count());
+    for i in 0..a.variable_count() {
+        let (x, y) = (a.variable_at(i), b.variable_at(i));
+        match (x.values(), y.values()) {
+            (Values::Numeric(p), Values::Numeric(q)) => {
+                let bits = |v: Option<f64>| v.map(f64::to_bits);
+                assert!(p.iter().map(bits).eq(q.iter().map(bits)), "{}", x.name());
+            }
+            (Values::String(p), Values::String(q)) => {
+                assert!(p.iter().eq(q.iter()), "{}", x.name());
+            }
+            _ => panic!("{}: not the same type", x.name()),
+        }
+    }
+}
+
+#[test]
 fn numeric_values() {
     let mut data = survey();
     let doubled: Vec<Option<f64>> = (0..200)

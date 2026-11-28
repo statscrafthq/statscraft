@@ -156,13 +156,52 @@ pub struct CommandResult {
 
 /// Lines `first` to `last` (from 1, inclusive) of a source: the syntax of one command.
 pub fn source_lines(source: &str, first: u32, last: u32) -> String {
-    let count = last.saturating_sub(first) as usize + 1;
-    let lines: Vec<&str> = source
-        .lines()
-        .skip(first.saturating_sub(1) as usize)
-        .take(count)
-        .collect();
-    lines.join("\n")
+    SourceLines::new(source).get(first, last)
+}
+
+/// The lines of a source with the places they start at, so that a run of thousands of commands
+/// does not read the text from its top for each one.
+pub struct SourceLines<'a> {
+    text: &'a str,
+    /// Where each line starts, and the end of the text after the last line break.
+    starts: Vec<usize>,
+    lines: usize,
+}
+
+impl<'a> SourceLines<'a> {
+    pub fn new(text: &'a str) -> Self {
+        let mut starts = vec![0];
+        starts.extend(text.match_indices('\n').map(|(at, _)| at + 1));
+        // a line break at the very end ends the last line, it does not begin another
+        let lines = match text.is_empty() || text.ends_with('\n') {
+            true => starts.len() - 1,
+            false => starts.len(),
+        };
+        Self {
+            text,
+            starts,
+            lines,
+        }
+    }
+
+    /// Lines `first` to `last`, counted from 1, joined by line breaks.
+    pub fn get(&self, first: u32, last: u32) -> String {
+        let count = last.saturating_sub(first) as usize + 1;
+        let from = first.saturating_sub(1) as usize;
+        let lines = (from..self.lines.min(from.saturating_add(count))).map(|line| {
+            let end = self
+                .starts
+                .get(line + 1)
+                .map_or(self.text.len(), |next| next - 1);
+            let text = &self.text[self.starts[line]..end];
+            // a carriage return before the line break is no part of the line
+            match end < self.text.len() {
+                true => text.strip_suffix('\r').unwrap_or(text),
+                false => text,
+            }
+        });
+        lines.collect::<Vec<_>>().join("\n")
+    }
 }
 
 /// What a run did. Serialized, it is the JSON that `statscraft run --json` prints; the command
@@ -1050,6 +1089,7 @@ fn run(
     let kept = |engine: &Engine| (engine.settings_syntax(), engine.random_state());
     let kept_before = kept(&engine);
     let mut outputs = Vec::new();
+    let lines_of = SourceLines::new(source);
     for (raw, command) in &commands {
         let fail = |e: crate::Error| {
             vec![Failure {
@@ -1106,7 +1146,7 @@ fn run(
             };
             tables.insert(0, table);
         }
-        let syntax = source_lines(source, raw.first_line, raw.last_line);
+        let syntax = lines_of.get(raw.first_line, raw.last_line);
         let mut document = engine.record_output(&raw.name, &syntax, &tables, false);
         let opened = engine.take_opened().map(|(name, file, items)| {
             document = Some(name);
@@ -1140,7 +1180,7 @@ fn run(
         if let Err(e) = engine.route_output(&last.name, &mut printed, false) {
             engine.warn(format!("OMS: {e}"));
         }
-        let syntax = source_lines(source, last.first_line, last.last_line);
+        let syntax = lines_of.get(last.first_line, last.last_line);
         let append = last.document.is_some() && last.opened.is_none();
         if let Some(document) = engine.record_output(&last.name, &syntax, &printed, append) {
             last.document = Some(document);
@@ -1939,5 +1979,52 @@ mod tests {
         let commands = result.unwrap().commands;
         let names = |c: &CommandResult| c.tables[0].rows.len();
         assert_eq!((names(&commands[0]), names(&commands[2])), (1, 2));
+    }
+}
+
+#[cfg(test)]
+mod source_lines_tests {
+    use super::{SourceLines, source_lines};
+
+    /// What reading from the top gives, as the function did before the index.
+    fn from_the_top(source: &str, first: u32, last: u32) -> String {
+        let count = last.saturating_sub(first) as usize + 1;
+        let lines: Vec<&str> = source
+            .lines()
+            .skip(first.saturating_sub(1) as usize)
+            .take(count)
+            .collect();
+        lines.join("\n")
+    }
+
+    #[test]
+    fn lines_by_place_equal_lines_from_the_top() {
+        for text in [
+            "",
+            "\n",
+            "a",
+            "a\n",
+            "a\nb",
+            "a\r\nb\r\n",
+            "a\r\nb\r",
+            "a\r",
+            "\n\nx\n\n",
+            "one\ntwo\r\n\r\nfour",
+        ] {
+            let index = SourceLines::new(text);
+            for first in 0..6 {
+                for last in 0..7 {
+                    assert_eq!(
+                        index.get(first, last),
+                        from_the_top(text, first, last),
+                        "{text:?} {first}..{last}"
+                    );
+                    assert_eq!(
+                        source_lines(text, first, last),
+                        from_the_top(text, first, last)
+                    );
+                }
+            }
+        }
     }
 }

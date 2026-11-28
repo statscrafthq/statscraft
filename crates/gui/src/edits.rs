@@ -349,10 +349,16 @@ pub fn parse_pasted(text: &str) -> Vec<Vec<String>> {
     rows
 }
 
-/// The most cells one paste takes, and the most cells times cases: each cell is a command that
-/// goes over all the cases (about 75 nanoseconds a case), so 100 million is some 7 seconds.
+/// The most cells one paste takes, and the time they may take, in nanoseconds: 12 seconds. A cell
+/// is one command, some 100 microseconds, and the engine sets a number in a column by copying
+/// the column (about 1.5 nanoseconds a case) and a string by building it again (about 16); a
+/// case that the paste adds copies every column (about 1.5 nanoseconds a value).
 pub const PASTE_CAP: usize = 200_000;
-const PASTE_WORK: usize = 100_000_000;
+const PASTE_BUDGET_NS: usize = 12_000_000_000;
+const CELL_NS: usize = 100_000;
+const NUMBER_CASE_NS: usize = 2;
+const STRING_CASE_NS: usize = 20;
+const ADDED_VALUE_NS: usize = 2;
 
 /// What a paste does: the syntax, and the block of cells it fills (rows from the first one,
 /// columns from the first one).
@@ -399,8 +405,29 @@ pub fn paste_cells(
         return Err("paste in a case, or in the empty row under the last one".into());
     }
     let cells = rows.len().saturating_mul(width);
-    let most = (PASTE_WORK / cases.max(row + rows.len()).max(1)).min(PASTE_CAP);
-    if cells > most {
+    // the time the cells take, as the engine works: a number or a string, a pass over the cases
+    let cases_after = cases.max(row + rows.len());
+    let added = cases_after - cases;
+    // each added case is a command that copies every value: those of the cases before it
+    let copied = added * cases + added * (added + 1) / 2;
+    let mut cost =
+        (CELL_NS * added).saturating_add(copied.saturating_mul(variables * ADDED_VALUE_NS));
+    for fields in &rows {
+        for (c, _) in fields.iter().enumerate() {
+            let per_case = match data.variable_at(column + c).is_string() {
+                true => STRING_CASE_NS,
+                false => NUMBER_CASE_NS,
+            };
+            cost = cost.saturating_add(CELL_NS + per_case.saturating_mul(cases_after));
+        }
+    }
+    if cells > PASTE_CAP || cost > PASTE_BUDGET_NS {
+        // the cells of this kind that fit
+        let fit = match cells {
+            0 => 0,
+            n => (n as u128 * PASTE_BUDGET_NS as u128 / cost.max(1) as u128) as usize,
+        };
+        let most = fit.clamp(1, PASTE_CAP);
         return Err(format!(
             "paste at most {most} cells at once into a file of this many cases; the text has {cells}"
         ));
