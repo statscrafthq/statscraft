@@ -296,8 +296,8 @@ pub use discriminant::{
     DiscriminantRotate, DiscriminantSave, DiscriminantStatistics, Priors,
 };
 pub use encoding::{
-    decode_syntax, decode_text, decode_text_owned, encoding_for, has_other_mark, legacy_encoding,
-    plain_utf8,
+    TextDecoder, decode_syntax, decode_text, decode_text_owned, encoding_for, has_other_mark,
+    legacy_encoding, plain_utf8,
 };
 pub use error::{Span, SyntaxError};
 pub use example_output::example_output;

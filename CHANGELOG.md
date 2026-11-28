@@ -6,6 +6,7 @@ no test or verification notes, no comparisons with other software, no internal h
 
 ## Unreleased
 
+- GET DATA reads a delimited text file in UTF-16 or in a named code page a block at a time too, not as a whole: a UTF-16 file of 1,000,000 cases and 43 variables (1.5 GB) peaked at 3.7 GB and now peaks at 0.5 GB, the data itself, in 13 seconds instead of 17; a 750 MB file in windows-1252 went from 2.9 GB to 0.5 GB. The data is the same.
 - The right-click menus of a column name and of a row number in the Data View have Paste too (from the first case of the column, from the first variable of the case), as the cell menu has.
 - The right-click menu of a Data View cell has Paste (Ctrl+V), which puts the clipboard's tab-separated text into the cells from that one on, as the key does.
 - Editing a cell by syntax (what the data window runs for a cell edit and a paste) and ADD CASE no longer go over the whole column: in a file of 1,000,000 cases and 21 variables 200 cell edits take 0.6 seconds instead of 3.5 to 5.5 (a number cell took 50 milliseconds), and 5,000 ADD CASE take under a tenth of a second beyond opening the file (100 took 29 seconds), so a paste into a large file takes many more cells. A paste takes at most 200,000 cells and about 12 seconds; a file too large to paste into says so.

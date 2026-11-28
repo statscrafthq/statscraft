@@ -13,7 +13,7 @@
 
 use crate::{Engine, Error};
 use statscraft_data::Dataset;
-use statscraft_syntax::{Format, FormatType, GetData};
+use statscraft_syntax::{Format, FormatType, GetData, TextDecoder};
 
 const SHOWN_WARNINGS: usize = 20;
 
@@ -382,13 +382,15 @@ impl<'a> Collect<'a> {
 /// How much of a file is read at a time.
 const BLOCK: usize = 16 * 1024 * 1024;
 
-/// Reads a delimited file a block at a time into `collect`. True when the file was read as UTF-8
-/// text to its end or until the cases wanted were in; false when it has to be read as a whole
-/// (a byte order mark of UTF-16, bytes that are not UTF-8), and then `collect` is to be started
-/// again.
+/// Reads a delimited file a block at a time into `collect`: as UTF-8 text when `decoder` is None,
+/// else decoded by it (UTF-16, a code page). True when the file was read to its end or until the
+/// cases wanted were in; false only for a file read as UTF-8 that is not (bytes that are not
+/// UTF-8), and then `collect` is to be started again and the file read with
+/// `TextDecoder::after_invalid_utf8`.
 fn stream_delimited(
     path: &std::path::Path,
     command: &GetData,
+    mut decoder: Option<TextDecoder>,
     collect: &mut Collect,
     block: usize,
 ) -> std::io::Result<bool> {
@@ -407,6 +409,7 @@ fn stream_delimited(
     let mut buffer = vec![0u8; block + 4];
     let mut held = 0;
     let mut first = true;
+    let mut text = String::new();
     loop {
         let mut read = 0;
         while read < block {
@@ -419,36 +422,73 @@ fn stream_delimited(
         }
         let end = held + read;
         let eof = read < block;
-        let mut from = 0;
-        if first {
-            first = false;
-            if buffer[..end].starts_with(&[0xEF, 0xBB, 0xBF]) {
-                from = 3;
-            } else if statscraft_syntax::has_other_mark(&buffer[..end]) {
-                return Ok(false);
+        if let Some(decoder) = decoder.as_mut() {
+            // the decoder keeps a character a block cut in two, and the mark of UTF-16
+            text.clear();
+            decoder.decode(&buffer[..end], eof, &mut text);
+            if !reader.feed(&text, false, &mut |line, values| {
+                collect.record(line, values)
+            }) {
+                return Ok(true);
             }
+        } else {
+            let mut from = 0;
+            if first {
+                first = false;
+                if buffer[..end].starts_with(&[0xEF, 0xBB, 0xBF]) {
+                    from = 3;
+                }
+            }
+            let valid = match std::str::from_utf8(&buffer[from..end]) {
+                Ok(_) => end - from,
+                // not UTF-8, or a file that ends inside a character
+                Err(e) if e.error_len().is_some() || eof => return Ok(false),
+                Err(e) => e.valid_up_to(),
+            };
+            let text = std::str::from_utf8(&buffer[from..from + valid]).expect("checked");
+            if !reader.feed(text, false, &mut |line, values| {
+                collect.record(line, values)
+            }) {
+                return Ok(true);
+            }
+            // a character cut by the end of the block goes first in the next one
+            held = end - (from + valid);
+            buffer.copy_within(from + valid..end, 0);
         }
-        let valid = match std::str::from_utf8(&buffer[from..end]) {
-            Ok(_) => end - from,
-            // not UTF-8, or a file that ends inside a character
-            Err(e) if e.error_len().is_some() || eof => return Ok(false),
-            Err(e) => e.valid_up_to(),
-        };
-        let text = std::str::from_utf8(&buffer[from..from + valid]).expect("checked");
-        if !reader.feed(text, false, &mut |line, values| {
-            collect.record(line, values)
-        }) {
-            return Ok(true);
-        }
-        // a character cut by the end of the block goes first in the next one
-        held = end - (from + valid);
-        buffer.copy_within(from + valid..end, 0);
         if eof {
             break;
         }
     }
     reader.feed("", true, &mut |line, values| collect.record(line, values));
     Ok(true)
+}
+
+/// A delimited file read in blocks into a new `Collect`. A file with a mark of UTF-16, or named
+/// as a code page, is decoded as it is read; a UTF-8 file is read as it is, and one found not to
+/// be UTF-8 is read again from its start in the system's code page, as `decode_text` takes it.
+fn read_streamed<'a>(
+    path: &std::path::Path,
+    command: &GetData,
+    encoding: Option<&str>,
+    block: usize,
+    new_collect: &dyn Fn() -> Collect<'a>,
+    cannot: &dyn Fn(std::io::Error) -> Error,
+) -> Result<Collect<'a>, Error> {
+    use std::io::Read;
+    // the first bytes say whether a mark of UTF-16 or UTF-8 starts the file
+    let mut head = Vec::new();
+    let file = std::fs::File::open(path).map_err(cannot)?;
+    file.take(4).read_to_end(&mut head).map_err(cannot)?;
+    let decoder = TextDecoder::for_file(&head, encoding).map_err(Error)?;
+    let mut collect = new_collect();
+    if stream_delimited(path, command, decoder, &mut collect, block).map_err(cannot)? {
+        return Ok(collect);
+    }
+    let mut collect = new_collect();
+    let marked = head.starts_with(&[0xEF, 0xBB, 0xBF]);
+    let decoder = Some(TextDecoder::after_invalid_utf8(marked));
+    stream_delimited(path, command, decoder, &mut collect, block).map_err(cannot)?;
+    Ok(collect)
 }
 
 /// The values of one variable as its cases are read.
@@ -607,64 +647,48 @@ impl Engine {
             |e: std::io::Error| Error(format!("GET DATA: cannot read {}: {e}", command.file));
         // each value goes to its variable's column as its case is read, so a large file is
         // never held as text twice, and a delimited UTF-8 file is not held as text at all
-        let mut collect = Collect::new(command, comma, reading, wanted);
-        let streamed = !command.fixed
-            && statscraft_syntax::plain_utf8(encoding)
-            && stream_delimited(&path, command, &mut collect, BLOCK).map_err(cannot)?;
-        if !streamed {
-            // the whole file as text: columns of fixed width, a code page, UTF-16, a file that
-            // is not valid UTF-8 (read again from the start)
-            collect = Collect::new(command, comma, reading, wanted);
+        let new_collect = || Collect::new(command, comma, reading, wanted);
+        let mut collect = match command.fixed {
+            true => new_collect(),
+            false => read_streamed(&path, command, encoding, BLOCK, &new_collect, &cannot)?,
+        };
+        if command.fixed {
+            // columns of fixed width: the whole file as text, a code page and UTF-16 included
             let bytes = std::fs::read(&path).map_err(cannot)?;
             // columns of a code page or UTF-16 file count letters, of a UTF-8 file bytes
             let (text, by_chars) =
                 statscraft_syntax::decode_text_owned(bytes, encoding).map_err(Error)?;
-            if command.fixed {
-                let rows: Vec<&str> = text.lines().collect();
-                let start = (command.first_case as usize - 1).min(rows.len());
-                let per_case = command.lines_per_case as usize;
-                for (k, chunk) in rows[start..].chunks(per_case).enumerate() {
-                    if chunk.len() < per_case {
-                        break;
-                    }
-                    let values: Vec<Option<String>> = command
-                        .variables
-                        .iter()
-                        .map(|v| {
-                            let line = chunk.get(v.record as usize - 1).copied().unwrap_or("");
-                            let (first, last) = v.columns.unwrap_or((0, 0));
-                            let text = if by_chars {
-                                let letters = line.chars().skip(first as usize);
-                                letters
-                                    .take((last as usize + 1).saturating_sub(first as usize))
-                                    .collect()
-                            } else {
-                                let bytes = line.as_bytes();
-                                let a = (first as usize).min(bytes.len());
-                                let b = (last as usize + 1).min(bytes.len());
-                                String::from_utf8_lossy(&bytes[a..b]).into_owned()
-                            };
-                            (!text.trim().is_empty()).then_some(text)
-                        })
-                        .collect();
-                    let values: Vec<Option<&str>> = values.iter().map(Option::as_deref).collect();
-                    if !collect.take(start + k * per_case + 1, &values) {
-                        break;
-                    }
+            let rows: Vec<&str> = text.lines().collect();
+            let start = (command.first_case as usize - 1).min(rows.len());
+            let per_case = command.lines_per_case as usize;
+            for (k, chunk) in rows[start..].chunks(per_case).enumerate() {
+                if chunk.len() < per_case {
+                    break;
                 }
-            } else {
-                let delimiters = command
-                    .delimiters
-                    .clone()
-                    .unwrap_or_else(|| vec![',', '\t']);
-                let mut reader = DelimitedReader::new(
-                    &delimiters,
-                    command.qualifier,
-                    command.ignore_multiple_spaces,
-                );
-                reader.feed(&text, true, &mut |line, values| {
-                    collect.record(line, values)
-                });
+                let values: Vec<Option<String>> = command
+                    .variables
+                    .iter()
+                    .map(|v| {
+                        let line = chunk.get(v.record as usize - 1).copied().unwrap_or("");
+                        let (first, last) = v.columns.unwrap_or((0, 0));
+                        let text = if by_chars {
+                            let letters = line.chars().skip(first as usize);
+                            letters
+                                .take((last as usize + 1).saturating_sub(first as usize))
+                                .collect()
+                        } else {
+                            let bytes = line.as_bytes();
+                            let a = (first as usize).min(bytes.len());
+                            let b = (last as usize + 1).min(bytes.len());
+                            String::from_utf8_lossy(&bytes[a..b]).into_owned()
+                        };
+                        (!text.trim().is_empty()).then_some(text)
+                    })
+                    .collect();
+                let values: Vec<Option<&str>> = values.iter().map(Option::as_deref).collect();
+                if !collect.take(start + k * per_case + 1, &values) {
+                    break;
+                }
             }
             drop(text);
         }
@@ -963,8 +987,7 @@ mod tests {
                 (raw(&collect), collect.lines)
             };
             for block in [1, 2, 3, 5, 8, 13, 100, 4096, 1 << 20] {
-                let mut collect = Collect::new(command, false, Default::default(), usize::MAX);
-                assert!(stream_delimited(&path, command, &mut collect, block).unwrap());
+                let collect = streamed(&path, command, None, block);
                 assert_eq!(
                     (raw(&collect), collect.lines),
                     want,
@@ -972,16 +995,124 @@ mod tests {
                 );
             }
         }
-        // bytes that are not UTF-8, and the mark of UTF-16, are left to the whole-file path
-        std::fs::write(dir.join("latin.csv"), b"a,b,c\n\xe4,2,3\n").unwrap();
-        std::fs::write(dir.join("utf16.csv"), b"\xff\xfea\x00,\x00b\x00\n\x00").unwrap();
-        for name in ["latin.csv", "utf16.csv"] {
-            let mut collect = Collect::new(command, false, Default::default(), usize::MAX);
-            assert!(
-                !stream_delimited(&dir.join(name), command, &mut collect, 4).unwrap(),
-                "{name}"
-            );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A delimited file read in blocks as `encoding` says, or as its marks and bytes say.
+    fn streamed<'a>(
+        path: &std::path::Path,
+        command: &'a statscraft_syntax::GetData,
+        encoding: Option<&str>,
+        block: usize,
+    ) -> Collect<'a> {
+        read_streamed(
+            path,
+            command,
+            encoding,
+            block,
+            &|| Collect::new(command, false, Default::default(), usize::MAX),
+            &|e| Error(e.to_string()),
+        )
+        .unwrap()
+    }
+
+    /// A file in UTF-16, a code page, or UTF-8 with bytes that are not text, read in blocks of
+    /// any size, gives the records of the text `decode_text` makes of the whole file.
+    #[test]
+    fn a_file_in_utf16_or_a_code_page_read_in_blocks_gives_the_records_of_its_text() {
+        let dir = std::env::temp_dir().join(format!("get-data-coded-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (parsed, errors) = statscraft_syntax::parse(
+            "GET DATA /TYPE=TXT /FILE='x.csv' /DELIMITERS=\",\" /QUALIFIER='\"' /ARRANGEMENT=DELIMITED /VARIABLES=a AUTO b AUTO c AUTO.",
+        );
+        assert!(errors.is_empty(), "{errors:?}");
+        let statscraft_syntax::Command::GetData(command) = &parsed[0].command else {
+            panic!("not GET DATA");
+        };
+        // letters of every width in UTF-16 (a pair for the last), and a value over two lines
+        let mut body = String::new();
+        for i in 0..200 {
+            body.push_str(&format!(
+                "{i},\"\u{f5}ie {i}, \"\"\u{20ac}\"\"\n{i}\",\u{1f600}{i}\r\n"
+            ));
         }
+        let narrow: String = body.replace('\u{1f600}', "x");
+        let utf16 = |text: &str, big: bool, mark: bool| {
+            let mut bytes = Vec::new();
+            if mark {
+                bytes.extend(if big { [0xFE, 0xFF] } else { [0xFF, 0xFE] });
+            }
+            for unit in text.encode_utf16() {
+                bytes.extend(if big {
+                    unit.to_be_bytes()
+                } else {
+                    unit.to_le_bytes()
+                });
+            }
+            bytes
+        };
+        let code_page = |text: &str| encoding_rs::WINDOWS_1252.encode(text).0.into_owned();
+        let mut with_bad_bytes = vec![0xEF, 0xBB, 0xBF];
+        with_bad_bytes.extend(b"a,b,c\n\xe4,2,3\n");
+        let files: Vec<(&str, Vec<u8>, Option<&str>)> = vec![
+            ("le-mark", utf16(&body, false, true), None),
+            ("be-mark", utf16(&body, true, true), None),
+            (
+                "le-mark-named-utf8",
+                utf16(&body, false, true),
+                Some("UTF-8"),
+            ),
+            ("le-named", utf16(&body, false, false), Some("UTF-16LE")),
+            ("be-named", utf16(&body, true, false), Some("UTF-16BE")),
+            (
+                "le-no-final-newline",
+                utf16(body.trim_end(), false, true),
+                None,
+            ),
+            ("le-mark-only", utf16("", false, true), None),
+            (
+                "windows-1252-named",
+                code_page(&narrow),
+                Some("windows-1252"),
+            ),
+            ("latin-no-name", code_page(&narrow), None),
+            ("latin-short", b"a,b,c\n\xe4,2,3\n".to_vec(), None),
+            ("utf8-mark-bad-bytes", with_bad_bytes, None),
+        ];
+        for (name, bytes, encoding) in files {
+            let path = dir.join(name);
+            std::fs::write(&path, &bytes).unwrap();
+            let text = statscraft_syntax::decode_text(&bytes, encoding).unwrap().0;
+            let want = {
+                let mut collect = Collect::new(command, false, Default::default(), usize::MAX);
+                delimited_each(&text, &[','], Some('"'), false, &mut |line, values| {
+                    collect.record(line, values)
+                });
+                (raw(&collect), collect.lines)
+            };
+            assert!(!want.1.is_empty() || name == "le-mark-only", "{name}");
+            for block in [1, 2, 3, 4, 5, 7, 8, 13, 100, 4096, 1 << 20] {
+                let collect = streamed(&path, command, encoding, block);
+                assert_eq!(
+                    (raw(&collect), collect.lines),
+                    want,
+                    "{name}, block {block}"
+                );
+            }
+        }
+        // a name that is none is the error `decode_text` gives
+        let path = dir.join("le-mark");
+        let error = read_streamed(
+            &path,
+            command,
+            Some("nonsense"),
+            100,
+            &|| Collect::new(command, false, Default::default(), usize::MAX),
+            &|e| Error(e.to_string()),
+        )
+        .err()
+        .unwrap();
+        assert_eq!(error.0, "unknown encoding nonsense");
         std::fs::remove_dir_all(&dir).ok();
     }
 
