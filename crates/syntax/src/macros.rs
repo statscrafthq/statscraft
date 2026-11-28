@@ -83,6 +83,11 @@ fn is_name_char(c: char) -> bool {
 /// Splits text into macro tokens. Never fails: an unclosed string runs to the end of the text,
 /// and the command parser reports it later.
 pub(crate) fn tokenize(text: &str, newlines: bool) -> Vec<Tok> {
+    tokenize_first(text, newlines, usize::MAX)
+}
+
+/// The first `limit` tokens of `tokenize(text, newlines)`, without reading the rest.
+pub(crate) fn tokenize_first(text: &str, newlines: bool, limit: usize) -> Vec<Tok> {
     let chars: Vec<char> = text.chars().collect();
     let mut out = Vec::new();
     let (mut i, mut line, mut line_start) = (0, 0u32, 0);
@@ -192,6 +197,9 @@ pub(crate) fn tokenize(text: &str, newlines: bool) -> Vec<Tok> {
             column,
         });
         space = false;
+        if out.len() >= limit {
+            break;
+        }
     }
     out
 }
@@ -530,6 +538,11 @@ fn format_number(n: f64) -> String {
 }
 
 impl Macros {
+    /// Whether no macro is defined: then only `!OFFEXPAND` and `!ONEXPAND` change a line.
+    pub fn none_defined(&self) -> bool {
+        self.defined.is_empty()
+    }
+
     pub fn is_macro(&self, token: &Tok) -> bool {
         matches!(token.kind, Kind::Id | Kind::Bang) && self.defined.contains_key(&token.upper())
     }

@@ -80,7 +80,7 @@ fn terminator(
 const FREE_TEXT: [&str; 4] = ["DOCUMENT", "FILE LABEL", "SUBTITLE", "TITLE"];
 
 /// How a command whose first code is on a line is read.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Start {
     /// `*` or COMMENT: runs to a period that is the last character of a line.
     Comment,
@@ -355,7 +355,24 @@ pub(crate) fn command_end(
     lines: &[(u32, &str)],
     from: usize,
 ) -> (usize, Option<(usize, u32)>, Start) {
-    let kind = start(lines[from].1).unwrap_or(Start::Code);
+    command_end_known(lines, from, None)
+}
+
+/// Switch for the tests: the start of a line is read again, never taken from the line.
+#[cfg(test)]
+pub(crate) static READ_STARTS_AGAIN: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// `command_end` when how the command on line `from` starts is known already (`start` of that
+/// line's text, which `Line::start` holds when the preprocessing read it).
+pub(crate) fn command_end_known(
+    lines: &[(u32, &str)],
+    from: usize,
+    known: Option<Start>,
+) -> (usize, Option<(usize, u32)>, Start) {
+    #[cfg(test)]
+    let known = known.filter(|_| !READ_STARTS_AGAIN.load(std::sync::atomic::Ordering::Relaxed));
+    let kind = known.unwrap_or_else(|| start(lines[from].1).unwrap_or(Start::Code));
     // a string left open at the end of a line goes on with the next line, blank lines included
     let mut quote = None;
     for (i, &(_, line)) in lines.iter().enumerate().skip(from) {
@@ -471,6 +488,8 @@ fn split_lines(
     in_matrix: &mut bool,
 ) {
     let marked: Vec<Option<String>> = run.iter().map(|l| unmarked(&l.text)).collect();
+    // how each line starts a command, as the preprocessing read it from the same text
+    let starts: Vec<Option<Start>> = run.iter().map(|l| l.start).collect();
     let mut lines: Vec<(u32, &str)> = run.iter().map(|l| (l.number, l.text.as_str())).collect();
     let mut i = 0;
     while i < lines.len() {
@@ -488,7 +507,9 @@ fn split_lines(
         if let Some(text) = &marked[i] {
             lines[i].1 = text;
         }
-        let (end, terminator, kind) = command_end(&lines, i);
+        // a line whose marker was blanked out is another text
+        let known = starts[i].filter(|_| marked[i].is_none());
+        let (end, terminator, kind) = command_end_known(&lines, i, known);
         let mut current = lines[i..end].to_vec();
         let last = current.len() - 1;
         let span = match terminator {

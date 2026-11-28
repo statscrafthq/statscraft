@@ -7634,19 +7634,32 @@ pub(crate) enum Resolution {
     Unknown,
 }
 
+type Named = (&'static str, Option<&'static CommandSpec>);
+
+/// The names by their first letter in upper case (the index is the byte), each list in the order
+/// of `names()`, which is the order `resolve` meets them in.
+fn by_letter() -> &'static [Vec<Named>] {
+    static INDEX: std::sync::OnceLock<Vec<Vec<Named>>> = std::sync::OnceLock::new();
+    INDEX.get_or_init(|| {
+        let mut index = vec![Vec::new(); 256];
+        for (name, spec) in names() {
+            index[usize::from(name.as_bytes()[0].to_ascii_uppercase())].push((name, spec));
+        }
+        index
+    })
+}
+
 /// Finds the command whose name words match the leading `words`. The longest name wins, and a
 /// name written in full wins over an abbreviation.
 pub(crate) fn resolve(words: &[&str]) -> Resolution {
     let mut best = Vec::new();
     let mut best_rank = (0, false);
-    // every name that matches starts with the first word's first letter, in either case
+    // every name that matches starts with the first word's first letter, in either case; the
+    // names that do are kept by that letter
     let Some(&letter) = words.first().and_then(|word| word.as_bytes().first()) else {
         return Resolution::Unknown;
     };
-    for (name, spec) in names() {
-        if !name.as_bytes()[0].eq_ignore_ascii_case(&letter) {
-            continue;
-        }
+    for &(name, spec) in &by_letter()[letter.to_ascii_uppercase() as usize] {
         // no list of the name's words is made: this runs for every line of a syntax file
         let count = name.split(' ').count();
         let pairs = || name.split(' ').zip(words);

@@ -13,7 +13,7 @@
 //! nest up to five levels and a file may not insert itself.
 
 use crate::error::{Span, SyntaxError};
-use crate::macros::{Kind, Macros, Tok, define, tokenize};
+use crate::macros::{Kind, Macros, Tok, define, tokenize, tokenize_first};
 use crate::split::{Start, command_end, is_line_command};
 use crate::table::{Resolution, resolve};
 use std::collections::BTreeMap;
@@ -29,6 +29,9 @@ pub(crate) struct Line {
     pub origin: Option<String>,
     /// With SET MPRINT=YES, the command as the macros expanded it.
     pub echo: Option<String>,
+    /// `split::start` of this line's text, when it begins a command that passed unchanged: the
+    /// splitter need not read the name again.
+    pub start: Option<Start>,
 }
 
 pub(crate) enum Piece {
@@ -221,9 +224,23 @@ pub(crate) fn preprocess_with(
     pre.out
 }
 
+/// Switch for the tests: every command's tokens are made, as they were before they were skipped
+/// where nothing reads them.
+#[cfg(test)]
+pub(crate) static TOKENS_ALWAYS: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+fn tokens_always() -> bool {
+    #[cfg(test)]
+    return TOKENS_ALWAYS.load(std::sync::atomic::Ordering::Relaxed);
+    #[cfg(not(test))]
+    false
+}
+
 /// The leading words of a line in upper case, for recognising commands.
 fn leading_words(line: &str) -> Vec<String> {
-    tokenize(line, false)
+    // only the first three tokens can be words of a name
+    tokenize_first(line, false, 3)
         .into_iter()
         .take_while(|t| t.kind == Kind::Id)
         .take(3)
@@ -294,12 +311,32 @@ impl Pre {
             .is_none_or(|(first, last)| (first..=last).contains(&number))
     }
 
+    /// The lines `i` to `end` of `plain` as they are; the first one keeps how its command starts.
+    fn emit_command(
+        &mut self,
+        plain: &[(u32, &str)],
+        i: usize,
+        end: usize,
+        kind: Start,
+        origin: &impl Fn(usize) -> Option<String>,
+    ) {
+        for (j, &(n, text)) in plain.iter().enumerate().take(end).skip(i) {
+            self.emit(n, text, &origin(j));
+            if j == i
+                && let Some(Piece::Line(line)) = self.out.last_mut()
+            {
+                line.start = Some(kind);
+            }
+        }
+    }
+
     fn emit(&mut self, number: u32, text: &str, origin: &Option<String>) {
         self.out.push(Piece::Line(Line {
             number,
             text: text.to_string(),
             origin: origin.clone(),
             echo: None,
+            start: None,
         }));
     }
 
@@ -387,9 +424,7 @@ impl Pre {
             let (end, terminator, kind) = command_end(&plain, i);
             let name = command_name(&words);
             if kind == Start::Comment {
-                for (j, &(n, text)) in plain.iter().enumerate().take(end).skip(i) {
-                    self.emit(n, text, &origin(j));
-                }
+                self.emit_command(&plain, i, end, kind, &origin);
                 i = end;
                 continue;
             }
@@ -397,7 +432,19 @@ impl Pre {
             if let (Some((byte, _)), Some(last)) = (terminator, text.last_mut()) {
                 *last = &last[..byte];
             }
-            let tokens = tokenize(&text.join("\n"), true);
+            // the tokens serve macros and the commands that read their own words; a line that no
+            // macro is defined for and that has no `!` (so no !OFFEXPAND or !ONEXPAND) has none
+            let special = matches!(
+                name,
+                Some("INSERT" | "INCLUDE" | "CD" | "FILE HANDLE" | "SET" | "PRESERVE" | "RESTORE")
+            );
+            let macros_may_act = self.state.expand
+                && (!self.state.macros.none_defined() || text.iter().any(|l| l.contains('!')));
+            let tokens = if special || macros_may_act || tokens_always() {
+                tokenize(&text.join("\n"), true)
+            } else {
+                Vec::new()
+            };
             match name {
                 Some("INSERT" | "INCLUDE") => {
                     for (j, &(n, text)) in plain.iter().enumerate().take(end).skip(i) {
@@ -451,11 +498,7 @@ impl Pre {
                 Ok(None)
             };
             match expanded {
-                Ok(None) => {
-                    for (j, &(n, text)) in plain.iter().enumerate().take(end).skip(i) {
-                        self.emit(n, text, &origin(j));
-                    }
-                }
+                Ok(None) => self.emit_command(&plain, i, end, kind, &origin),
                 Ok(Some(text)) => {
                     self.emit_expanded(&plain[i..end], &text, terminator, &tokens, &origin(i))
                 }
