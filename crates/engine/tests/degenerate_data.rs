@@ -7,14 +7,19 @@
 //! and must end with a result or an error that names the trouble: no panic, no run of 30
 //! seconds or more, no one allocation of 256 MB or more, no NaN or infinity in a cell or in a
 //! message, no negative degrees of freedom; the same of the title, headers, caption and outline
-//! of every table. Invented data (the 30 cases of the other tests).
+//! of every table, and of the result as JSON, Markdown, Vega-Lite, pictures and an Excel workbook
+//! (the pictures and the workbook for a fifth of the data variants, they take much of the time).
+//! Invented data (the 30 cases of the other tests).
 
 use crate::damaged_files::{BIGGEST, ONE_AT_A_TIME, WATCHING};
 use crate::no_valid_cases::COMMANDS;
 use crate::stats_syntax::{BASE, BIG, valid_seeds};
+use statscraft_engine::office::Item;
+use statscraft_engine::picture;
 use statscraft_engine::session::Session;
+use statscraft_engine::xlsx::write_xlsx;
 use statscraft_engine::{Cell, Table};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -137,29 +142,73 @@ const DATA: &[(&str, &str)] = &[
     ),
 ];
 
+/// The data that also have their charts drawn and their tables written to a workbook: files
+/// take most of the time of a run, the JSON and the Markdown are checked for all.
+const EXPORTED: &[&str] = &[
+    "constant x z y",
+    "no x z y",
+    "one case",
+    "x separates b",
+    "empty split part",
+    "huge",
+    "tiny",
+    "beyond",
+    "weight zero everywhere",
+    "weight fractions",
+    "weight split fractions",
+    "weight beyond",
+];
+
 enum Ended {
     Fine(Vec<String>),
     Hang,
 }
 
-/// No NaN or infinity as a word, and no negative zero (-0, -0.0) as a number.
-fn clean(text: &str) -> bool {
-    let words_ok = text
-        .split(|c: char| !c.is_alphanumeric())
-        .all(|w| !matches!(w, "NaN" | "inf" | "Infinity" | "infinity"));
+/// Where a NaN or infinity stands as a word, or with `zero` a negative zero (-0, -0.0) as a number.
+fn bad_spot(text: &str, zero: bool) -> Option<usize> {
+    let mut start = 0;
+    for word in text.split(|c: char| !c.is_alphanumeric()) {
+        let at = text[start..].find(word).map_or(start, |k| start + k);
+        if matches!(word, "NaN" | "inf" | "Infinity" | "infinity") {
+            return Some(at);
+        }
+        start = at + word.len();
+    }
+    if !zero {
+        return None;
+    }
     let bytes = text.as_bytes();
-    let zero_ok = (0..bytes.len()).all(|i| {
+    (0..bytes.len()).find(|&i| {
         if bytes[i] != b'-' || (i > 0 && bytes[i - 1].is_ascii_alphanumeric()) {
-            return true;
+            return false;
         }
         let number: String = text[i + 1..]
             .chars()
             .take_while(|c| c.is_ascii_digit() || *c == '.')
             .collect();
         // a literal that reads as zero after a minus sign is a negative zero
-        !number.starts_with('0') || (number.parse::<f64>() != Ok(0.0))
-    });
-    words_ok && zero_ok
+        number.starts_with('0') && number.parse::<f64>() == Ok(0.0)
+    })
+}
+
+/// No NaN or infinity as a word, and no negative zero (-0, -0.0) as a number.
+fn clean(text: &str) -> bool {
+    bad_spot(text, true).is_none()
+}
+
+/// The text around the first bad spot, for a message.
+fn around(text: &str) -> String {
+    let at = bad_spot(text, false).unwrap_or(0);
+    let from = text[..at]
+        .char_indices()
+        .rev()
+        .nth(40)
+        .map_or(0, |(i, _)| i);
+    text[from..]
+        .chars()
+        .take(90)
+        .collect::<String>()
+        .replace('\n', " / ")
 }
 
 /// A degrees of freedom shown as a negative number in a sentence: "df" or "degrees of freedom",
@@ -208,8 +257,63 @@ fn problems(table: &Table) -> Vec<String> {
     found
 }
 
+/// What is wrong with the result as the command line and the window write it: the JSON (a
+/// number that is not finite would become null), the Markdown, each chart as Vega-Lite and
+/// as a picture, and the Excel workbook with every table and chart.
+fn export_problems(result: &statscraft_engine::session::RunResult, files: bool) -> Vec<String> {
+    let mut found = Vec::new();
+    let json = result.output(true, false);
+    if serde_json::from_str::<serde_json::Value>(&json).is_err() {
+        found.push("the JSON does not parse".to_string());
+    }
+    // charts with their Vega-Lite specifications
+    let with_specs = if files {
+        result.output_with(true, false, true)
+    } else {
+        String::new()
+    };
+    if with_specs.contains(": NaN") || with_specs.contains(": Infinity") {
+        found.push("a Vega-Lite specification holds a number that is not finite".to_string());
+    }
+    let markdown = result.output(false, false);
+    // a tiny negative number rounds to -0.00 in a formatted cell, as it does in the manual's output
+    if bad_spot(&markdown, false).is_some() {
+        found.push(format!(
+            "the Markdown shows NaN or infinity: {}",
+            around(&markdown)
+        ));
+    }
+    let mut items = Vec::new();
+    for command in &result.commands {
+        items.extend(command.tables.iter().map(Item::Table));
+        for chart in &command.charts {
+            items.push(Item::Chart(chart));
+            let svg = files.then(|| picture::chart_svg(chart, picture::Paper::Light));
+            if svg
+                .flatten()
+                .is_some_and(|svg| bad_spot(&svg, false).is_some())
+            {
+                found.push(format!("a picture of {} holds NaN or inf", chart.title));
+            }
+        }
+    }
+    if files && !items.is_empty() {
+        static NUMBER: AtomicUsize = AtomicUsize::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "statscraft-degenerate-{}-{}.xlsx",
+            std::process::id(),
+            NUMBER.fetch_add(1, Ordering::Relaxed)
+        ));
+        if let Err(e) = write_xlsx(&path, items, false) {
+            found.push(format!("the Excel workbook: {e}"));
+        }
+        let _ = std::fs::remove_file(&path);
+    }
+    found
+}
+
 /// Runs `source` on the base dataset in a thread of a run's stack size; what is wrong with it.
-fn run(source: String, limit: Duration) -> Ended {
+fn run(source: String, limit: Duration, files: bool) -> Ended {
     let (send, receive) = mpsc::channel();
     std::thread::Builder::new()
         .stack_size(2 << 20)
@@ -223,8 +327,16 @@ fn run(source: String, limit: Duration) -> Ended {
                 let mut found = Vec::new();
                 match session.run(&source, None) {
                     Ok(result) => {
+                        found.extend(export_problems(&result, files));
                         for command in &result.commands {
                             found.extend(command.tables.iter().flat_map(problems));
+                            // a chart's numbers, as the tables behind it
+                            found.extend(
+                                command
+                                    .charts
+                                    .iter()
+                                    .flat_map(|chart| problems(&chart.data_table())),
+                            );
                             found.extend(
                                 command
                                     .warnings
@@ -286,7 +398,11 @@ fn every_command_meets_degenerate_data_with_a_result_or_a_clear_error() {
                 continue;
             }
             let source = format!("{transform}{command}\n");
-            match run(source.clone(), Duration::from_secs(30)) {
+            match run(
+                source.clone(),
+                Duration::from_secs(30),
+                EXPORTED.contains(name),
+            ) {
                 Ended::Fine(found) => failures.extend(
                     found
                         .into_iter()
