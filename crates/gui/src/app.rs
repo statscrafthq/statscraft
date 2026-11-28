@@ -3413,6 +3413,7 @@ impl App {
         };
         let mut moves = Vec::new();
         let (mut enter, mut copy, mut delete) = (false, false, false);
+        let mut paste: Option<String> = None;
         ui.input_mut(|i| {
             for &key in keys {
                 // the most modifiers first: a shortcut matches with extra Shift too
@@ -3428,10 +3429,22 @@ impl App {
             }
             enter = !editing && i.consume_key(Modifiers::NONE, Key::Enter);
             copy = !editing && i.events.iter().any(|e| matches!(e, egui::Event::Copy));
+            // Ctrl+V in the Data View: the text from the clipboard goes into the cells
+            paste = (!editing && !variables)
+                .then(|| {
+                    i.events.iter().find_map(|e| match e {
+                        egui::Event::Paste(text) => Some(text.clone()),
+                        _ => None,
+                    })
+                })
+                .flatten();
             delete = !editing && i.consume_key(Modifiers::NONE, Key::Delete);
         });
         if copy {
             self.copy_selection(ui.ctx());
+        }
+        if let Some(text) = paste {
+            self.paste_cells(&text);
         }
         if delete {
             self.ask_delete();
@@ -3611,6 +3624,37 @@ impl App {
             true => t_args("data-rows-copied", &[("count", lines.into())]),
             false => t("data-cell-copied").into(),
         });
+    }
+
+    /// Ctrl+V in the Data View: tab-separated text from the first selected cell on, as one run
+    /// (one step to undo). A cell that does not fit its variable refuses it all, in the status
+    /// line.
+    fn paste_cells(&mut self, text: &str) {
+        let comma = self.decimal_comma();
+        let Some(data) = window_data(&self.session, &self.windows, self.here) else {
+            return;
+        };
+        let Some(selected) = self.view.selected.clone() else {
+            self.status = Err(t("data-paste-select").into());
+            return;
+        };
+        // the first cell of the selection: the empty row under the last case counts
+        let (rows, columns) = selected.span((data.case_count() + 1, data.variable_count()));
+        let (Some(&row), Some(&column)) = (rows.first(), columns.first()) else {
+            return;
+        };
+        match edits::paste_cells(data, (row, column), text, comma) {
+            Ok(pasted) => {
+                let last = (row + pasted.rows - 1, column + pasted.columns - 1);
+                self.view.selected = Some(grid::Selection {
+                    cursor: last,
+                    anchor: (row, column),
+                    ..Default::default()
+                });
+                self.run(&pasted.syntax, None, After::Show);
+            }
+            Err(message) => self.status = Err(message),
+        }
     }
 
     /// Delete: asks before deleting the variables whose rows (Variable View) or columns (Data
