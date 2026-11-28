@@ -896,6 +896,16 @@ fn nonpar_corr() {
         panic!()
     };
     assert!(!c.spearman && c.kendall && !c.listwise && !c.flag);
+    // both keywords in one list, in either order, are BOTH
+    for source in [
+        "NONPAR CORR a b /PRINT=KENDALL SPEARMAN.",
+        "NONPAR CORR a b /PRINT=SPEARMAN KENDALL ONETAIL.",
+    ] {
+        let Command::NonparCorr(c) = one(source) else {
+            panic!()
+        };
+        assert!(c.spearman && c.kendall, "{source}");
+    }
     let Command::NonparCorr(c) = one("NONPAR CORR a b.") else {
         panic!()
     };

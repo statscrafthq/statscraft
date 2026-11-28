@@ -976,19 +976,25 @@ pub(crate) fn nonpar_corr(p: &mut Parser) -> PResult<Command> {
                 // the table is suppressed only together with /CI; without it FULL applies
                 ("NOMATRIX", &[7]),
             ];
+            // SPEARMAN and KENDALL given together name both coefficients, which is what BOTH
+            // says; the manual shows them as alternatives and is silent on a pair
+            let (mut spearman, mut kendall) = (false, false);
             for choice in keywords(p, &CHOICES, |p| p.unexpected(&names(&CHOICES)))? {
                 match choice {
                     0 => command.one_tailed = false,
                     1 => command.one_tailed = true,
                     2 => command.flag = false,
                     3 => command.flag = true,
-                    4 => (command.spearman, command.kendall) = (true, false),
-                    5 => (command.spearman, command.kendall) = (false, true),
-                    6 => (command.spearman, command.kendall) = (true, true),
+                    4 => spearman = true,
+                    5 => kendall = true,
+                    6 => (spearman, kendall) = (true, true),
                     7 => command.layout = CorrelationsLayout::Full,
                     8 => command.layout = CorrelationsLayout::Lower,
                     _ => command.layout = CorrelationsLayout::LowerNoDiagonal,
                 }
+            }
+            if spearman || kendall {
+                (command.spearman, command.kendall) = (spearman, kendall);
             }
         } else if p.eat_keyword("SAMPLE") {
             // sampling applies only when the cases do not fit in memory, which they always do
