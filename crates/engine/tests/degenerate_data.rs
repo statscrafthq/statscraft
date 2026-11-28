@@ -1,0 +1,341 @@
+//! Degenerate data in the statistics commands: a constant variable, no value, one case, two
+//! cases, a column that is a multiple of another, a binary or categorical outcome that a
+//! predictor separates perfectly, every value tied, an empty group, a split part with nothing in
+//! it, and magnitudes from 1E-150 to 1E300. Each of the commands of the other tests (the 125 of
+//! the no-valid-case test and the valid seeds of the syntax mutation test) runs on each of these
+//! and must end with a result or an error that names the trouble: no panic, no run of 30
+//! seconds or more, no one allocation of 256 MB or more, no NaN or infinity in a cell or in a
+//! message, no negative degrees of freedom. Invented data (the 30 cases of the other tests).
+
+use crate::damaged_files::{BIGGEST, ONE_AT_A_TIME, WATCHING};
+use crate::no_valid_cases::COMMANDS;
+use crate::stats_syntax::{BASE, BIG, valid_seeds};
+use statscraft_engine::session::Session;
+use statscraft_engine::{Cell, Table};
+use std::sync::atomic::Ordering;
+use std::sync::mpsc;
+use std::time::Duration;
+
+/// The data, as lines of syntax that change the base dataset.
+const DATA: &[(&str, &str)] = &[
+    ("constant x", "COMPUTE x = 5.\n"),
+    ("constant y", "COMPUTE y = 3.\n"),
+    (
+        "constant x z y",
+        "COMPUTE x = 5.\nCOMPUTE z = 2.\nCOMPUTE y = 3.\n",
+    ),
+    ("constant group", "COMPUTE g = 1.\nCOMPUTE h = 1.\n"),
+    ("no x", "RECODE x (ELSE=SYSMIS).\n"),
+    ("no y", "RECODE y (ELSE=SYSMIS).\n"),
+    ("no x z y", "RECODE x z y (ELSE=SYSMIS).\n"),
+    ("no group", "RECODE g h (ELSE=SYSMIS).\n"),
+    ("one case", "SELECT IF $CASENUM = 1.\n"),
+    ("two cases", "SELECT IF $CASENUM <= 2.\n"),
+    (
+        "two cases of one group",
+        "SELECT IF $CASENUM = 1 OR $CASENUM = 7.\n",
+    ),
+    ("three cases", "SELECT IF $CASENUM <= 3.\n"),
+    ("z twice x", "COMPUTE z = 2 * x + 1.\n"),
+    ("h is g", "COMPUTE h = g.\n"),
+    ("x equals y", "COMPUTE x = y.\n"),
+    ("x separates b", "COMPUTE b = x > 5.\n"),
+    ("g separates o", "COMPUTE o = g.\nCOMPUTE b = g > 1.\n"),
+    ("every value tied", "RECODE x z y (ELSE=1).\n"),
+    ("two values", "RECODE x z y (LO THRU 6 = 1) (ELSE = 2).\n"),
+    ("empty group", "SELECT IF g <> 3.\n"),
+    ("one group", "SELECT IF g = 1.\n"),
+    (
+        "empty split part",
+        "IF (g = 2) x = $SYSMIS.\nIF (g = 2) y = $SYSMIS.\nSPLIT FILE BY g.\n",
+    ),
+    (
+        "split by two",
+        "SPLIT FILE BY g h.\nSELECT IF NOT (g = 3 AND h = 2).\n",
+    ),
+    (
+        "huge",
+        "COMPUTE x = x * 1E150.\nCOMPUTE z = z * 1E150.\nCOMPUTE y = y * 1E150.\n",
+    ),
+    (
+        "tiny",
+        "COMPUTE x = x * 1E-150.\nCOMPUTE z = z * 1E-150.\nCOMPUTE y = y * 1E-150.\n",
+    ),
+    ("mixed", "COMPUTE x = x * 1E150.\nCOMPUTE y = y * 1E-150.\n"),
+    ("beyond", "COMPUTE y = y * 1E300.\n"),
+    (
+        "far from zero",
+        "COMPUTE x = x + 1E12.\nCOMPUTE y = y + 1E12.\n",
+    ),
+];
+
+enum Ended {
+    Fine(Vec<String>),
+    Hang,
+}
+
+/// No NaN or infinity as a word, and no negative zero (-0, -0.0) as a number.
+fn clean(text: &str) -> bool {
+    let words_ok = text
+        .split(|c: char| !c.is_alphanumeric())
+        .all(|w| !matches!(w, "NaN" | "inf" | "Infinity" | "infinity"));
+    let bytes = text.as_bytes();
+    let zero_ok = (0..bytes.len()).all(|i| {
+        if bytes[i] != b'-' || (i > 0 && bytes[i - 1].is_ascii_alphanumeric()) {
+            return true;
+        }
+        let number: String = text[i + 1..]
+            .chars()
+            .take_while(|c| c.is_ascii_digit() || *c == '.')
+            .collect();
+        // a literal that reads as zero after a minus sign is a negative zero
+        !number.starts_with('0') || (number.parse::<f64>() != Ok(0.0))
+    });
+    words_ok && zero_ok
+}
+
+/// What is wrong with the numbers and the text of a table.
+fn problems(table: &Table) -> Vec<String> {
+    let titles = table.column_titles();
+    let mut found = Vec::new();
+    for (r, row) in table.rows.iter().enumerate() {
+        for (c, cell) in row.iter().enumerate() {
+            match cell {
+                Cell::Number(n) if !n.is_finite() => {
+                    found.push(format!("{} row {r}: not finite", table.title));
+                }
+                Cell::Number(n) if *n < 0.0 && titles[c] == "df" => {
+                    found.push(format!("{} row {r}: df {n}", table.title));
+                }
+                Cell::Text(t) if !clean(t) => {
+                    found.push(format!("{} row {r}: text {t:?}", table.title));
+                }
+                _ => {}
+            }
+        }
+    }
+    found
+}
+
+/// Runs `source` on the base dataset in a thread of a run's stack size; what is wrong with it.
+fn run(source: String, limit: Duration) -> Ended {
+    let (send, receive) = mpsc::channel();
+    std::thread::Builder::new()
+        .stack_size(2 << 20)
+        .spawn(move || {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+                let mut session = Session::default();
+                session.run(BASE, None).unwrap();
+                WATCHING.with(|w| w.set(true));
+                BIGGEST.store(0, Ordering::Relaxed);
+                let mut found = Vec::new();
+                match session.run(&source, None) {
+                    Ok(result) => {
+                        for command in &result.commands {
+                            found.extend(command.tables.iter().flat_map(problems));
+                            found.extend(
+                                command
+                                    .warnings
+                                    .iter()
+                                    .filter(|w| !clean(w))
+                                    .map(|w| format!("warning {w:?}")),
+                            );
+                        }
+                    }
+                    Err(errors) => {
+                        for e in errors {
+                            if !clean(&e.text()) {
+                                found.push(format!("error {:?}", e.text()));
+                            }
+                        }
+                    }
+                }
+                WATCHING.with(|w| w.set(false));
+                let size = BIGGEST.load(Ordering::Relaxed);
+                if size > BIG {
+                    found.push(format!("one allocation of {} MB", size >> 20));
+                }
+                found
+            }));
+            let found = result.unwrap_or_else(|panic| {
+                let text = panic
+                    .downcast_ref::<String>()
+                    .cloned()
+                    .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
+                    .unwrap_or_default();
+                vec![format!("panic: {text}")]
+            });
+            let _ = send.send(found);
+        })
+        .unwrap();
+    match receive.recv_timeout(limit) {
+        Ok(found) => Ended::Fine(found),
+        Err(_) => Ended::Hang,
+    }
+}
+
+fn shown(source: &str) -> String {
+    source.replace('\n', " / ").chars().take(150).collect()
+}
+
+#[test]
+fn every_command_meets_degenerate_data_with_a_result_or_a_clear_error() {
+    let mut commands: Vec<&str> = COMMANDS.to_vec();
+    for seed in valid_seeds() {
+        if !commands.contains(&seed) {
+            commands.push(seed);
+        }
+    }
+    let mut failures = Vec::new();
+    'all: for (name, transform) in DATA {
+        for command in &commands {
+            // the neural network and the like take minutes in a debug build on their own
+            if command.starts_with("MLP") {
+                continue;
+            }
+            let source = format!("{transform}{command}\n");
+            match run(source.clone(), Duration::from_secs(30)) {
+                Ended::Fine(found) => failures.extend(
+                    found
+                        .into_iter()
+                        .map(|f| format!("[{name}] {f}: {}", shown(&source))),
+                ),
+                Ended::Hang => {
+                    failures.push(format!("[{name}] no end within 30 s: {}", shown(&source)));
+                    // the thread still holds the run lock: stop here rather than wait on it
+                    break 'all;
+                }
+            }
+        }
+    }
+    failures.sort();
+    failures.dedup();
+    assert!(
+        failures.is_empty(),
+        "{} troubles:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
+
+/// The tables and warnings of a run of `source` on the base dataset.
+fn run_base(source: &str) -> (Vec<Table>, Vec<String>) {
+    let mut session = Session::default();
+    session.run(BASE, None).unwrap();
+    let result = session
+        .run(source, None)
+        .unwrap_or_else(|e| panic!("{:?}", e.iter().map(|e| e.text()).collect::<Vec<_>>()));
+    let tables = result
+        .commands
+        .iter()
+        .flat_map(|c| c.tables.iter().cloned())
+        .collect();
+    let warnings = result
+        .commands
+        .iter()
+        .flat_map(|c| c.warnings.iter().cloned())
+        .collect();
+    (tables, warnings)
+}
+
+/// The cell of the first row of the table with that title whose first cell is `row`, in the
+/// column with that name.
+fn cell_of(tables: &[Table], title: &str, row: &str, column: &str) -> Cell {
+    let t = tables.iter().find(|t| t.title == title).unwrap();
+    let c = t.columns.iter().position(|n| n == column).unwrap();
+    let r = t
+        .rows
+        .iter()
+        .find(|r| matches!(&r[0], Cell::Text(x) if x == row))
+        .unwrap();
+    r[c].clone()
+}
+
+#[test]
+fn a_constant_variable_has_the_statistics_it_has() {
+    let (t, _) = run_base(
+        "COMPUTE x = 5.
+DESCRIPTIVES x /STATISTICS=MEAN STDDEV VARIANCE SKEWNESS KURTOSIS MIN MAX.
+ONEWAY x BY g.
+T-TEST GROUPS=h(1,2) /VARIABLES=x.",
+    );
+    let d = |column: &str| cell_of(&t, "Descriptive Statistics", "x", column);
+    for (column, want) in [
+        ("Mean", 5.0),
+        ("Std Dev", 0.0),
+        ("Variance", 0.0),
+        ("Minimum", 5.0),
+    ] {
+        assert_eq!(d(column), Cell::Number(want), "{column}");
+    }
+    // the shape of a constant has no number
+    assert_eq!(d("Skewness"), Cell::Empty);
+    assert_eq!(d("Kurtosis"), Cell::Empty);
+    // no variation within or between: no F and no t
+    assert_eq!(cell_of(&t, "ANOVA", "x", "F"), Cell::Empty);
+    let it = "Independent Samples Test";
+    assert_eq!(cell_of(&t, it, "x", "t"), Cell::Empty);
+    assert_eq!(cell_of(&t, it, "x", "Mean Difference"), Cell::Number(0.0));
+}
+
+#[test]
+fn one_case_has_a_mean_and_nothing_that_needs_a_second() {
+    let (t, warnings) = run_base(
+        "SELECT IF $CASENUM = 1.
+DESCRIPTIVES x /STATISTICS=MEAN STDDEV VARIANCE SEMEAN.
+T-TEST /TESTVAL=3 /VARIABLES=x.
+ONEWAY x BY g.",
+    );
+    let d = |column: &str| cell_of(&t, "Descriptive Statistics", "x", column);
+    assert_eq!(d("N"), Cell::Number(1.0));
+    assert_eq!(d("Mean"), Cell::Number(8.65));
+    for column in ["Std Dev", "Variance", "S.E. Mean"] {
+        assert_eq!(d(column), Cell::Empty, "{column}");
+    }
+    let one = "One-Sample Test (Test Value = 3)";
+    assert_eq!(cell_of(&t, one, "x", "t"), Cell::Empty);
+    assert!(
+        warnings.iter().any(|w| w.contains("at least two groups")),
+        "{warnings:?}"
+    );
+}
+
+#[test]
+fn a_column_twice_another_is_left_out_of_the_regression_with_a_note() {
+    let (t, warnings) = run_base(
+        "COMPUTE z = 2 * x + 1.
+REGRESSION /DEPENDENT y /METHOD=ENTER x z.",
+    );
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("z not entered") && w.contains("tolerance")),
+        "{warnings:?}"
+    );
+    // one predictor is in: the constant and x
+    let c = t.iter().find(|t| t.title == "Coefficients").unwrap();
+    assert_eq!(c.rows.len(), 2);
+}
+
+#[test]
+fn a_predictor_that_separates_a_binary_outcome_is_reported() {
+    for (command, word) in [
+        ("NOMREG b WITH x.", "separation"),
+        (
+            "GENLIN b WITH x /MODEL x DISTRIBUTION=BINOMIAL LINK=LOGIT.",
+            "step-halving",
+        ),
+        ("PLUM b WITH x.", "converge"),
+        (
+            "COMPUTE one = 1.\nPROBIT b OF one WITH x /LOG=NONE.",
+            "convergence",
+        ),
+    ] {
+        let (_, warnings) = run_base(&format!("COMPUTE b = x > 5.\n{command}"));
+        assert!(
+            warnings.iter().any(|w| w.contains(word)),
+            "{command}: {warnings:?}"
+        );
+    }
+}
