@@ -51,106 +51,170 @@ pub(crate) fn delimited_each(
     ignore_multiple_spaces: bool,
     each: &mut dyn FnMut(usize, &[Option<&str>]) -> bool,
 ) {
+    let mut reader = DelimitedReader::new(delimiters, qualifier, ignore_multiple_spaces);
+    reader.feed(text, true, each);
+}
+
+/// The reading of delimited text as a state that takes the text in pieces: a file of gigabytes
+/// goes through it a block at a time. `feed` of the whole text with `last` set is `delimited`.
+pub(crate) struct DelimitedReader<'d> {
+    delimiters: &'d [char],
+    qualifier: Option<char>,
+    ignore_multiple_spaces: bool,
     // the texts of the values of the record being read, one after the other; a value is the
     // part of it between two offsets, or None when it is empty
-    let mut record = String::new();
-    let mut spans: Vec<Option<(usize, usize)>> = Vec::new();
+    record: String,
+    spans: Vec<Option<(usize, usize)>>,
     // where the value being read starts in `record`
-    let mut start = 0;
-    let mut quoted = false;
-    let mut was_quoted = false;
-    let mut line = 1;
-    let mut record_line = 1;
-    let mut chars = text.chars().peekable();
-    let finish_value = |record: &str,
-                        spans: &mut Vec<Option<(usize, usize)>>,
-                        start: &mut usize,
-                        was_quoted: &mut bool| {
-        let value = &record[*start..];
-        let span = if *was_quoted {
-            Some((*start, record.len()))
+    start: usize,
+    quoted: bool,
+    was_quoted: bool,
+    line: usize,
+    record_line: usize,
+    // the last character of a piece waits for the one after it (a doubled qualifier, a run of
+    // blanks), which is the first of the next piece
+    carry: String,
+}
+
+impl<'d> DelimitedReader<'d> {
+    pub(crate) fn new(
+        delimiters: &'d [char],
+        qualifier: Option<char>,
+        ignore_multiple_spaces: bool,
+    ) -> Self {
+        Self {
+            delimiters,
+            qualifier,
+            ignore_multiple_spaces,
+            record: String::new(),
+            spans: Vec::new(),
+            start: 0,
+            quoted: false,
+            was_quoted: false,
+            line: 1,
+            record_line: 1,
+            carry: String::new(),
+        }
+    }
+
+    /// Ends the value being read.
+    fn finish_value(&mut self) {
+        let value = &self.record[self.start..];
+        let span = if self.was_quoted {
+            Some((self.start, self.record.len()))
         } else {
             let trimmed = value.trim();
             (!trimmed.is_empty()).then(|| {
-                let lead = *start + value.len() - value.trim_start().len();
+                let lead = self.start + value.len() - value.trim_start().len();
                 (lead, lead + trimmed.len())
             })
         };
-        spans.push(span);
-        *start = record.len();
-        *was_quoted = false;
-    };
-    let give = |record: &str,
-                spans: &[Option<(usize, usize)>],
-                line: usize,
-                each: &mut dyn FnMut(usize, &[Option<&str>]) -> bool|
-     -> bool {
-        let cells: Vec<Option<&str>> = spans
-            .iter()
-            .map(|span| span.map(|(a, b)| &record[a..b]))
-            .collect();
-        each(line, &cells)
-    };
-    while let Some(c) = chars.next() {
-        if quoted {
-            if Some(c) == qualifier {
-                if chars.peek() == Some(&c) {
-                    record.push(c);
-                    chars.next();
-                } else {
-                    quoted = false;
-                }
-            } else {
-                if c == '\n' {
-                    line += 1;
-                }
-                if c != '\r' {
-                    record.push(c);
-                }
-            }
-            continue;
-        }
-        match c {
-            '\r' => {}
-            '\n' => {
-                if !(spans.is_empty() && record[start..].trim().is_empty() && !was_quoted) {
-                    finish_value(&record, &mut spans, &mut start, &mut was_quoted);
-                    if !give(&record, &spans, record_line, each) {
-                        return;
-                    }
-                    record.clear();
-                    spans.clear();
-                    start = 0;
-                }
-                line += 1;
-                record_line = line;
-            }
-            c if Some(c) == qualifier && record[start..].trim().is_empty() => {
-                record.truncate(start);
-                quoted = true;
-                was_quoted = true;
-            }
-            c if delimiters.contains(&c) => {
-                // with MULTIPLESPACES IGNORE=YES a run of blanks is one delimiter, and blanks
-                // at the start of a line are none
-                let run = c == ' '
-                    && ignore_multiple_spaces
-                    && (chars.peek() == Some(&' ')
-                        || (spans.is_empty() && record.len() == start && !was_quoted));
-                if !run {
-                    finish_value(&record, &mut spans, &mut start, &mut was_quoted);
-                }
-            }
-            c => {
-                if !was_quoted {
-                    record.push(c);
-                }
-            }
-        }
+        self.spans.push(span);
+        self.start = self.record.len();
+        self.was_quoted = false;
     }
-    if !spans.is_empty() || !record[start..].trim().is_empty() || was_quoted {
-        finish_value(&record, &mut spans, &mut start, &mut was_quoted);
-        give(&record, &spans, record_line, each);
+
+    /// Hands the record to `each`; false when `each` says to stop.
+    fn give(&self, each: &mut dyn FnMut(usize, &[Option<&str>]) -> bool) -> bool {
+        let cells: Vec<Option<&str>> = self
+            .spans
+            .iter()
+            .map(|span| span.map(|(a, b)| &self.record[a..b]))
+            .collect();
+        each(self.record_line, &cells)
+    }
+
+    /// Reads the next piece of the text; with `last` it is the end of the text, and the record
+    /// that has no line break after it is given too. False when `each` said to stop.
+    pub(crate) fn feed(
+        &mut self,
+        text: &str,
+        last: bool,
+        each: &mut dyn FnMut(usize, &[Option<&str>]) -> bool,
+    ) -> bool {
+        let joined;
+        let text = if self.carry.is_empty() {
+            text
+        } else {
+            joined = format!("{}{}", std::mem::take(&mut self.carry), text);
+            &joined
+        };
+        let mut chars = text.chars().peekable();
+        while let Some(c) = chars.next() {
+            if !last && chars.peek().is_none() {
+                self.carry.push(c);
+                break;
+            }
+            if self.quoted {
+                if Some(c) == self.qualifier {
+                    if chars.peek() == Some(&c) {
+                        self.record.push(c);
+                        chars.next();
+                    } else {
+                        self.quoted = false;
+                    }
+                } else {
+                    if c == '\n' {
+                        self.line += 1;
+                    }
+                    if c != '\r' {
+                        self.record.push(c);
+                    }
+                }
+                continue;
+            }
+            match c {
+                '\r' => {}
+                '\n' => {
+                    if !(self.spans.is_empty()
+                        && self.record[self.start..].trim().is_empty()
+                        && !self.was_quoted)
+                    {
+                        self.finish_value();
+                        if !self.give(each) {
+                            return false;
+                        }
+                        self.record.clear();
+                        self.spans.clear();
+                        self.start = 0;
+                    }
+                    self.line += 1;
+                    self.record_line = self.line;
+                }
+                c if Some(c) == self.qualifier && self.record[self.start..].trim().is_empty() => {
+                    self.record.truncate(self.start);
+                    self.quoted = true;
+                    self.was_quoted = true;
+                }
+                c if self.delimiters.contains(&c) => {
+                    // with MULTIPLESPACES IGNORE=YES a run of blanks is one delimiter, and blanks
+                    // at the start of a line are none
+                    let run = c == ' '
+                        && self.ignore_multiple_spaces
+                        && (chars.peek() == Some(&' ')
+                            || (self.spans.is_empty()
+                                && self.record.len() == self.start
+                                && !self.was_quoted));
+                    if !run {
+                        self.finish_value();
+                    }
+                }
+                c => {
+                    if !self.was_quoted {
+                        self.record.push(c);
+                    }
+                }
+            }
+        }
+        if last
+            && (!self.spans.is_empty()
+                || !self.record[self.start..].trim().is_empty()
+                || self.was_quoted)
+        {
+            self.finish_value();
+            self.give(each);
+        }
+        true
     }
 }
 
@@ -213,6 +277,178 @@ pub(crate) fn number_in(
         }
         kind => crate::data_list::number(text, kind, decimals),
     }
+}
+
+/// The cases of a GET DATA read so far: the values in the columns of their variables.
+struct Collect<'a> {
+    command: &'a GetData,
+    comma: bool,
+    reading: crate::data_list::Reading,
+    wanted: usize,
+    columns: Vec<Column>,
+    lines: Vec<usize>,
+    /// FREE with VALUESPERCASE: the values of a case not complete yet, and the line it began on.
+    pending: Vec<Option<String>>,
+    first_line: usize,
+}
+
+impl<'a> Collect<'a> {
+    fn new(
+        command: &'a GetData,
+        comma: bool,
+        reading: crate::data_list::Reading,
+        wanted: usize,
+    ) -> Self {
+        let columns = command
+            .variables
+            .iter()
+            .map(|variable| match variable.format {
+                _ if variable.skip => Column::Skipped,
+                Some(format) if matches!(format.kind, FormatType::A | FormatType::Ahex) => {
+                    match format.width {
+                        0 => Column::Raw(Vec::new()),
+                        w => Column::Text(TextColumn::new(usize::from(w))),
+                    }
+                }
+                Some(format) => Column::Number(NumberColumn::new(format, false, command.fixed)),
+                None => Column::Raw(Vec::new()),
+            })
+            .collect();
+        Self {
+            command,
+            comma,
+            reading,
+            wanted,
+            columns,
+            lines: Vec::new(),
+            pending: Vec::new(),
+            first_line: 0,
+        }
+    }
+
+    /// One case: its values go to the columns. False when the cases wanted are read.
+    fn take(&mut self, line: usize, values: &[Option<&str>]) -> bool {
+        if self.lines.len() >= self.wanted {
+            return false;
+        }
+        let number = (self.comma, &self.reading);
+        for (index, column) in self.columns.iter_mut().enumerate() {
+            let value = values.get(index).copied().flatten();
+            let name = &self.command.variables[index].name;
+            match column {
+                Column::Skipped => {}
+                Column::Raw(raw) => raw.push(value.map(str::to_string)),
+                Column::Text(text) => text.push(name, line, value.unwrap_or_default()),
+                Column::Number(numbers) => numbers.push(name, line, value, number),
+            }
+        }
+        self.lines.push(line);
+        self.lines.len() < self.wanted
+    }
+
+    /// A record of a delimited file: a case, or some of the values of cases (VALUESPERCASE).
+    /// False when the cases wanted are read.
+    fn record(&mut self, line: usize, values: &[Option<&str>]) -> bool {
+        if line < self.command.first_case as usize {
+            return true;
+        }
+        let trimmed: Vec<Option<&str>>;
+        let values = if self.command.ignore_leading_spaces {
+            trimmed = values.iter().map(|v| v.map(str::trim_start)).collect();
+            &trimmed[..]
+        } else {
+            values
+        };
+        let Some(n) = self.command.values_per_case else {
+            return self.take(line, values);
+        };
+        for &value in values {
+            if self.pending.is_empty() {
+                self.first_line = line;
+            }
+            self.pending.push(value.map(str::to_string));
+            if self.pending.len() == n as usize {
+                let case = std::mem::take(&mut self.pending);
+                let case: Vec<Option<&str>> = case.iter().map(Option::as_deref).collect();
+                if !self.take(self.first_line, &case) {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+}
+
+/// How much of a file is read at a time.
+const BLOCK: usize = 16 * 1024 * 1024;
+
+/// Reads a delimited file a block at a time into `collect`. True when the file was read as UTF-8
+/// text to its end or until the cases wanted were in; false when it has to be read as a whole
+/// (a byte order mark of UTF-16, bytes that are not UTF-8), and then `collect` is to be started
+/// again.
+fn stream_delimited(
+    path: &std::path::Path,
+    command: &GetData,
+    collect: &mut Collect,
+    block: usize,
+) -> std::io::Result<bool> {
+    use std::io::Read;
+    // the first block holds the byte order mark, if there is one
+    let block = block.max(4);
+    let mut file = std::fs::File::open(path)?;
+    let default = [',', '\t'];
+    let delimiters = command.delimiters.as_deref().unwrap_or(&default);
+    let mut reader = DelimitedReader::new(
+        delimiters,
+        command.qualifier,
+        command.ignore_multiple_spaces,
+    );
+    // room for the bytes of a character that a block cut in two
+    let mut buffer = vec![0u8; block + 4];
+    let mut held = 0;
+    let mut first = true;
+    loop {
+        let mut read = 0;
+        while read < block {
+            match file.read(&mut buffer[held + read..held + block]) {
+                Ok(0) => break,
+                Ok(n) => read += n,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(e),
+            }
+        }
+        let end = held + read;
+        let eof = read < block;
+        let mut from = 0;
+        if first {
+            first = false;
+            if buffer[..end].starts_with(&[0xEF, 0xBB, 0xBF]) {
+                from = 3;
+            } else if statscraft_syntax::has_other_mark(&buffer[..end]) {
+                return Ok(false);
+            }
+        }
+        let valid = match std::str::from_utf8(&buffer[from..end]) {
+            Ok(_) => end - from,
+            // not UTF-8, or a file that ends inside a character
+            Err(e) if e.error_len().is_some() || eof => return Ok(false),
+            Err(e) => e.valid_up_to(),
+        };
+        let text = std::str::from_utf8(&buffer[from..from + valid]).expect("checked");
+        if !reader.feed(text, false, &mut |line, values| {
+            collect.record(line, values)
+        }) {
+            return Ok(true);
+        }
+        // a character cut by the end of the block goes first in the next one
+        held = end - (from + valid);
+        buffer.copy_within(from + valid..end, 0);
+        if eof {
+            break;
+        }
+    }
+    reader.feed("", true, &mut |line, values| collect.record(line, values));
+    Ok(true)
 }
 
 /// The values of one variable as its cases are read.
@@ -345,132 +581,81 @@ impl Engine {
             return Ok(());
         }
         let path = self.path(&command.file);
-        let bytes = std::fs::read(&path)
-            .map_err(|e| Error(format!("GET DATA: cannot read {}: {e}", command.file)))?;
         let handle = self.handle_encoding(&command.file);
         let encoding = command
             .encoding
             .as_deref()
             .or(handle.as_deref())
             .filter(|e| !e.eq_ignore_ascii_case("locale"));
-        // columns of a code page or UTF-16 file count letters, of a UTF-8 file bytes
-        let (text, by_chars) =
-            statscraft_syntax::decode_text_owned(bytes, encoding).map_err(Error)?;
         let comma = self.setting("DECIMAL").eq_ignore_ascii_case("COMMA");
         let reading = self.reading();
         let wanted = command.first_cases.map_or(usize::MAX, |n| n as usize);
+        let cannot =
+            |e: std::io::Error| Error(format!("GET DATA: cannot read {}: {e}", command.file));
         // each value goes to its variable's column as its case is read, so a large file is
-        // never held as text twice
-        let mut columns: Vec<Column> = command
-            .variables
-            .iter()
-            .map(|variable| match variable.format {
-                _ if variable.skip => Column::Skipped,
-                Some(format) if matches!(format.kind, FormatType::A | FormatType::Ahex) => {
-                    match format.width {
-                        0 => Column::Raw(Vec::new()),
-                        w => Column::Text(TextColumn::new(usize::from(w))),
+        // never held as text twice, and a delimited UTF-8 file is not held as text at all
+        let mut collect = Collect::new(command, comma, reading, wanted);
+        let streamed = !command.fixed
+            && statscraft_syntax::plain_utf8(encoding)
+            && stream_delimited(&path, command, &mut collect, BLOCK).map_err(cannot)?;
+        if !streamed {
+            // the whole file as text: columns of fixed width, a code page, UTF-16, a file that
+            // is not valid UTF-8 (read again from the start)
+            collect = Collect::new(command, comma, reading, wanted);
+            let bytes = std::fs::read(&path).map_err(cannot)?;
+            // columns of a code page or UTF-16 file count letters, of a UTF-8 file bytes
+            let (text, by_chars) =
+                statscraft_syntax::decode_text_owned(bytes, encoding).map_err(Error)?;
+            if command.fixed {
+                let rows: Vec<&str> = text.lines().collect();
+                let start = (command.first_case as usize - 1).min(rows.len());
+                let per_case = command.lines_per_case as usize;
+                for (k, chunk) in rows[start..].chunks(per_case).enumerate() {
+                    if chunk.len() < per_case {
+                        break;
+                    }
+                    let values: Vec<Option<String>> = command
+                        .variables
+                        .iter()
+                        .map(|v| {
+                            let line = chunk.get(v.record as usize - 1).copied().unwrap_or("");
+                            let (first, last) = v.columns.unwrap_or((0, 0));
+                            let text = if by_chars {
+                                let letters = line.chars().skip(first as usize);
+                                letters
+                                    .take((last as usize + 1).saturating_sub(first as usize))
+                                    .collect()
+                            } else {
+                                let bytes = line.as_bytes();
+                                let a = (first as usize).min(bytes.len());
+                                let b = (last as usize + 1).min(bytes.len());
+                                String::from_utf8_lossy(&bytes[a..b]).into_owned()
+                            };
+                            (!text.trim().is_empty()).then_some(text)
+                        })
+                        .collect();
+                    let values: Vec<Option<&str>> = values.iter().map(Option::as_deref).collect();
+                    if !collect.take(start + k * per_case + 1, &values) {
+                        break;
                     }
                 }
-                Some(format) => Column::Number(NumberColumn::new(format, false, command.fixed)),
-                None => Column::Raw(Vec::new()),
-            })
-            .collect();
-        let mut lines: Vec<usize> = Vec::new();
-        let mut take = |line: usize, values: &[Option<&str>]| -> bool {
-            if lines.len() >= wanted {
-                return false;
+            } else {
+                let delimiters = command
+                    .delimiters
+                    .clone()
+                    .unwrap_or_else(|| vec![',', '\t']);
+                let mut reader = DelimitedReader::new(
+                    &delimiters,
+                    command.qualifier,
+                    command.ignore_multiple_spaces,
+                );
+                reader.feed(&text, true, &mut |line, values| {
+                    collect.record(line, values)
+                });
             }
-            for (index, column) in columns.iter_mut().enumerate() {
-                let value = values.get(index).copied().flatten();
-                let (name, number) = (&command.variables[index].name, (comma, &reading));
-                match column {
-                    Column::Skipped => {}
-                    Column::Raw(raw) => raw.push(value.map(str::to_string)),
-                    Column::Text(text) => text.push(name, line, value.unwrap_or_default()),
-                    Column::Number(numbers) => numbers.push(name, line, value, number),
-                }
-            }
-            lines.push(line);
-            lines.len() < wanted
-        };
-        if command.fixed {
-            let rows: Vec<&str> = text.lines().collect();
-            let start = (command.first_case as usize - 1).min(rows.len());
-            let per_case = command.lines_per_case as usize;
-            for (k, chunk) in rows[start..].chunks(per_case).enumerate() {
-                if chunk.len() < per_case {
-                    break;
-                }
-                let values: Vec<Option<String>> = command
-                    .variables
-                    .iter()
-                    .map(|v| {
-                        let line = chunk.get(v.record as usize - 1).copied().unwrap_or("");
-                        let (first, last) = v.columns.unwrap_or((0, 0));
-                        let text = if by_chars {
-                            let letters = line.chars().skip(first as usize);
-                            letters
-                                .take((last as usize + 1).saturating_sub(first as usize))
-                                .collect()
-                        } else {
-                            let bytes = line.as_bytes();
-                            let a = (first as usize).min(bytes.len());
-                            let b = (last as usize + 1).min(bytes.len());
-                            String::from_utf8_lossy(&bytes[a..b]).into_owned()
-                        };
-                        (!text.trim().is_empty()).then_some(text)
-                    })
-                    .collect();
-                let values: Vec<Option<&str>> = values.iter().map(Option::as_deref).collect();
-                if !take(start + k * per_case + 1, &values) {
-                    break;
-                }
-            }
-        } else {
-            let default = [',', '\t'];
-            let delimiters = command.delimiters.as_deref().unwrap_or(&default);
-            let first_case = command.first_case as usize;
-            let mut pending: Vec<Option<String>> = Vec::new();
-            let mut first_line = 0;
-            delimited_each(
-                &text,
-                delimiters,
-                command.qualifier,
-                command.ignore_multiple_spaces,
-                &mut |line, values| {
-                    if line < first_case {
-                        return true;
-                    }
-                    let trimmed: Vec<Option<&str>>;
-                    let values = if command.ignore_leading_spaces {
-                        trimmed = values.iter().map(|v| v.map(str::trim_start)).collect();
-                        &trimmed[..]
-                    } else {
-                        values
-                    };
-                    let Some(n) = command.values_per_case else {
-                        return take(line, values);
-                    };
-                    for &value in values {
-                        if pending.is_empty() {
-                            first_line = line;
-                        }
-                        pending.push(value.map(str::to_string));
-                        if pending.len() == n as usize {
-                            let case = std::mem::take(&mut pending);
-                            let case: Vec<Option<&str>> =
-                                case.iter().map(Option::as_deref).collect();
-                            if !take(first_line, &case) {
-                                return false;
-                            }
-                        }
-                    }
-                    true
-                },
-            );
+            drop(text);
         }
-        drop(text);
+        let Collect { columns, lines, .. } = collect;
         let cases = lines.len();
         let mut data = Dataset::new(cases);
         let mut warnings = Vec::new();
@@ -679,5 +864,123 @@ mod tests {
         assert!(number("1.234,5", f, true, None).is_err());
         assert!(number("3.5", f, true, None).is_err());
         assert!(number("3,5", f, false, None).is_err());
+    }
+
+    /// The records of `text` fed in pieces of `size` characters.
+    fn records_in_pieces(
+        text: &str,
+        size: usize,
+        spaces: bool,
+    ) -> Vec<(usize, Vec<Option<String>>)> {
+        let mut reader = DelimitedReader::new(&[',', ' '], Some('"'), spaces);
+        let mut seen = Vec::new();
+        let mut each = |line: usize, values: &[Option<&str>]| {
+            seen.push((line, values.iter().map(|v| v.map(str::to_string)).collect()));
+            true
+        };
+        let chars: Vec<char> = text.chars().collect();
+        for piece in chars.chunks(size) {
+            let piece: String = piece.iter().collect();
+            reader.feed(&piece, false, &mut each);
+        }
+        reader.feed("", true, &mut each);
+        seen
+    }
+
+    const AWKWARD: &str = "a,\"b, c\",d\r\n\"say \"\"hi\"\"\",,\"two\nlines\"\n  x  y   z\n\n5\" pipe,\"\"\"\",\"\n\n\"q\n\u{e4}\u{20ac}\u{1f600},\"tail";
+
+    #[test]
+    fn text_fed_in_pieces_gives_the_records_of_the_whole_text() {
+        let text = AWKWARD;
+        for spaces in [false, true] {
+            let whole = {
+                let mut seen = Vec::new();
+                delimited_each(text, &[',', ' '], Some('"'), spaces, &mut |line, values| {
+                    seen.push((line, values.iter().map(|v| v.map(str::to_string)).collect()));
+                    true
+                });
+                seen
+            };
+            assert!(whole.len() >= 5, "{whole:?}");
+            for size in [1, 2, 3, 4, 5, 7, 11, 64, 10_000] {
+                assert_eq!(
+                    records_in_pieces(text, size, spaces),
+                    whole,
+                    "pieces of {size}, spaces {spaces}"
+                );
+            }
+        }
+    }
+
+    /// A file read in blocks of `block` bytes gives the same records as the text of it.
+    #[test]
+    fn a_file_read_in_blocks_gives_the_records_of_its_text_whatever_the_block() {
+        let dir = std::env::temp_dir().join(format!("get-data-blocks-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (parsed, errors) = statscraft_syntax::parse(
+            "GET DATA /TYPE=TXT /FILE='x.csv' /DELIMITERS=\",\" /QUALIFIER='\"' /ARRANGEMENT=DELIMITED /VARIABLES=a AUTO b AUTO c AUTO.",
+        );
+        assert!(errors.is_empty(), "{errors:?}");
+        let statscraft_syntax::Command::GetData(command) = &parsed[0].command else {
+            panic!("not GET DATA");
+        };
+        let mut body = String::new();
+        for i in 0..300 {
+            body.push_str(&format!(
+                "{i},\"\u{f5}ie {i}, \"\"\u{20ac}\"\"\n{i}\",\u{1f600}{i}\r\n"
+            ));
+        }
+        for (name, text) in [
+            ("plain.csv", body.clone()),
+            ("bom.csv", format!("\u{feff}{body}")),
+            ("no-final-newline.csv", body.trim_end().to_string()),
+            ("empty.csv", String::new()),
+        ] {
+            let path = dir.join(name);
+            std::fs::write(&path, &text).unwrap();
+            let want = {
+                let mut collect = Collect::new(command, false, Default::default(), usize::MAX);
+                delimited_each(
+                    text.trim_start_matches('\u{feff}'),
+                    &[','],
+                    Some('"'),
+                    false,
+                    &mut |line, values| collect.record(line, values),
+                );
+                (raw(&collect), collect.lines)
+            };
+            for block in [1, 2, 3, 5, 8, 13, 100, 4096, 1 << 20] {
+                let mut collect = Collect::new(command, false, Default::default(), usize::MAX);
+                assert!(stream_delimited(&path, command, &mut collect, block).unwrap());
+                assert_eq!(
+                    (raw(&collect), collect.lines),
+                    want,
+                    "{name}, block {block}"
+                );
+            }
+        }
+        // bytes that are not UTF-8, and the mark of UTF-16, are left to the whole-file path
+        std::fs::write(dir.join("latin.csv"), b"a,b,c\n\xe4,2,3\n").unwrap();
+        std::fs::write(dir.join("utf16.csv"), b"\xff\xfea\x00,\x00b\x00\n\x00").unwrap();
+        for name in ["latin.csv", "utf16.csv"] {
+            let mut collect = Collect::new(command, false, Default::default(), usize::MAX);
+            assert!(
+                !stream_delimited(&dir.join(name), command, &mut collect, 4).unwrap(),
+                "{name}"
+            );
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The text of every value, by variable.
+    fn raw(collect: &Collect) -> Vec<Vec<Option<String>>> {
+        collect
+            .columns
+            .iter()
+            .map(|column| match column {
+                Column::Raw(values) => values.clone(),
+                _ => panic!("a column of text values was expected"),
+            })
+            .collect()
     }
 }

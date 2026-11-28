@@ -106,15 +106,26 @@ pub fn decode_text(bytes: &[u8], encoding: Option<&str>) -> Result<(String, bool
     Ok((text, encoding != encoding_rs::UTF_8))
 }
 
+/// Whether text read with `encoding` (None: not named) is UTF-8 whatever the bytes say, as far as
+/// the name goes: the file may still be in another form by its bytes (`has_other_mark`, or not valid).
+pub fn plain_utf8(encoding: Option<&str>) -> bool {
+    match encoding {
+        None => true,
+        Some(name) => encoding_for(name) == Some(encoding_rs::UTF_8),
+    }
+}
+
+/// Whether the bytes start with the byte order mark of UTF-16 (or another form but UTF-8).
+pub fn has_other_mark(bytes: &[u8]) -> bool {
+    !bytes.starts_with(&[0xEF, 0xBB, 0xBF]) && Encoding::for_bom(bytes).is_some()
+}
+
 /// `decode_text` for bytes that are no longer needed: a UTF-8 file (with or without its byte
 /// order mark) becomes the text without a second copy of it in memory.
 pub fn decode_text_owned(bytes: Vec<u8>, encoding: Option<&str>) -> Result<(String, bool), String> {
-    let utf8 = match encoding {
-        None => true,
-        Some(name) => encoding_for(name) == Some(encoding_rs::UTF_8),
-    };
+    let utf8 = plain_utf8(encoding);
     let mark = bytes.starts_with(&[0xEF, 0xBB, 0xBF]);
-    let other_mark = !mark && Encoding::for_bom(&bytes).is_some();
+    let other_mark = has_other_mark(&bytes);
     if !utf8 || other_mark {
         return decode_text(&bytes, encoding);
     }
