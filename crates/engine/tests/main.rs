@@ -171,6 +171,7 @@ mod olap_cubes;
 mod oms;
 mod optimal_binning;
 mod output;
+mod output_consistency;
 mod output_docs;
 mod output_file;
 mod output_file_checks;

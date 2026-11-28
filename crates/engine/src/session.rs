@@ -287,7 +287,13 @@ impl RunResult {
 
 pub(crate) fn markdown(out: &mut String, table: &Table) {
     let _ = writeln!(out, "### {}\n", table.title);
-    let _ = writeln!(out, "| {} |", table.column_titles().join(" | "));
+    // a pipe in a header is escaped as in a cell: a variable label with one split the header
+    let titles: Vec<String> = table
+        .column_titles()
+        .iter()
+        .map(|title| title.replace('|', "\\|"))
+        .collect();
+    let _ = writeln!(out, "| {} |", titles.join(" | "));
     let _ = writeln!(out, "|{}", " --- |".repeat(table.columns.len()));
     for (r, row) in table.rows.iter().enumerate() {
         let cells: Vec<String> = (0..row.len())
