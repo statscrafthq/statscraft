@@ -939,6 +939,13 @@ fn least_squares(
         (Fit::Ml | Fit::Gls, Some(w)) => {
             let mf = m as f64;
             let df = ((pf - mf).powi(2) - pf - mf) / 2.0;
+            if df < 0.0 {
+                // more parameters than the correlations have values: nothing to test
+                warnings.push(format!(
+                    "FACTOR: {m} factors have more parameters than {p} variables have correlations; the goodness-of-fit test is left out"
+                ));
+                return (loadings, iterations, None);
+            }
             let chi = (w - 1.0 - (2.0 * pf + 5.0) / 6.0 - 2.0 * mf / 3.0) * now.f;
             Some((chi, df))
         }
