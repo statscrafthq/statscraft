@@ -172,6 +172,20 @@ fn rules_of_the_syntax() {
         err("MULTIPLE IMPUTATION a b /IMPUTE NIMPUTATIONS=0 /OUTFILE IMPUTATIONS=d.")
             .contains("positive whole number")
     );
+    for (word, most) in [
+        ("NIMPUTATIONS", 10_000),
+        ("MAXITER", 10_000),
+        ("MAXCASEDRAWS", 100_000),
+        ("MAXPARAMDRAWS", 1000),
+    ] {
+        let over = format!(
+            "MULTIPLE IMPUTATION a b /IMPUTE {word}={} /OUTFILE IMPUTATIONS=d.",
+            most + 1
+        );
+        assert!(err(&over).contains(&format!("at most {most}")), "{word}");
+        let at = format!("MULTIPLE IMPUTATION a b /IMPUTE {word}={most} /OUTFILE IMPUTATIONS=d.");
+        assert!(parse(&at).1.is_empty(), "{word}");
+    }
     assert!(
         err("MULTIPLE IMPUTATION a b /IMPUTE SINGULAR=0 /OUTFILE IMPUTATIONS=d.")
             .contains("positive number")
