@@ -350,15 +350,17 @@ pub fn parse_pasted(text: &str) -> Vec<Vec<String>> {
 }
 
 /// The most cells one paste takes, and the time they may take, in nanoseconds: 12 seconds. A cell
-/// is one command, some 100 microseconds, and the engine sets a number in a column by copying
-/// the column (about 1.5 nanoseconds a case) and a string by building it again (about 16); a
-/// case that the paste adds copies every column (about 1.5 nanoseconds a value).
+/// is one command, some 20 microseconds as measured (40 here); the first change of a column in a
+/// run copies it, as Undo keeps the data from before (about 1.5 nanoseconds a case for a number,
+/// 16 for a string), and the cells after it change it in place. A case that the paste adds
+/// copies each column's bitmap of missing values, about 0.015 nanoseconds a case and variable.
 pub const PASTE_CAP: usize = 200_000;
 const PASTE_BUDGET_NS: usize = 12_000_000_000;
-const CELL_NS: usize = 100_000;
+const CELL_NS: usize = 40_000;
 const NUMBER_CASE_NS: usize = 2;
 const STRING_CASE_NS: usize = 20;
-const ADDED_VALUE_NS: usize = 2;
+/// Per added case, a case count times the variables over this, in nanoseconds.
+const ADDED_CASE_DIVISOR: usize = 40;
 
 /// What a paste does: the syntax, and the block of cells it fills (rows from the first one,
 /// columns from the first one).
@@ -405,20 +407,28 @@ pub fn paste_cells(
         return Err("paste in a case, or in the empty row under the last one".into());
     }
     let cells = rows.len().saturating_mul(width);
-    // the time the cells take, as the engine works: a number or a string, a pass over the cases
+    // the time the cells take, as the engine works
     let cases_after = cases.max(row + rows.len());
     let added = cases_after - cases;
-    // each added case is a command that copies every value: those of the cases before it
-    let copied = added * cases + added * (added + 1) / 2;
-    let mut cost =
-        (CELL_NS * added).saturating_add(copied.saturating_mul(variables * ADDED_VALUE_NS));
-    for fields in &rows {
-        for (c, _) in fields.iter().enumerate() {
-            let per_case = match data.variable_at(column + c).is_string() {
-                true => STRING_CASE_NS,
-                false => NUMBER_CASE_NS,
-            };
-            cost = cost.saturating_add(CELL_NS + per_case.saturating_mul(cases_after));
+    let copy = |string: bool| match string {
+        true => STRING_CASE_NS,
+        false => NUMBER_CASE_NS,
+    };
+    // each added case is a command that grows each column; the first one copies every column
+    let mut cost = (CELL_NS * added)
+        .saturating_add(added.saturating_mul(cases_after / ADDED_CASE_DIVISOR * variables));
+    if added > 0 {
+        for v in 0..variables {
+            cost = cost.saturating_add(copy(data.variable_at(v).is_string()) * cases_after);
+        }
+    }
+    // each cell is a command, and a column that gets a cell is copied once
+    cost = cost.saturating_add(CELL_NS.saturating_mul(cells));
+    for c in 0..width {
+        let touched = rows.iter().any(|fields| c < fields.len());
+        if touched {
+            let string = data.variable_at(column + c).is_string();
+            cost = cost.saturating_add(copy(string) * cases_after);
         }
     }
     if cells > PASTE_CAP || cost > PASTE_BUDGET_NS {

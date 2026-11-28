@@ -7639,17 +7639,25 @@ pub(crate) enum Resolution {
 pub(crate) fn resolve(words: &[&str]) -> Resolution {
     let mut best = Vec::new();
     let mut best_rank = (0, false);
+    // every name that matches starts with the first word's first letter, in either case
+    let Some(&letter) = words.first().and_then(|word| word.as_bytes().first()) else {
+        return Resolution::Unknown;
+    };
     for (name, spec) in names() {
-        let parts: Vec<&str> = name.split(' ').collect();
-        let pairs = || parts.iter().zip(words);
-        if parts.len() > words.len() || !pairs().all(|(part, word)| matches_keyword(word, part)) {
+        if !name.as_bytes()[0].eq_ignore_ascii_case(&letter) {
+            continue;
+        }
+        // no list of the name's words is made: this runs for every line of a syntax file
+        let count = name.split(' ').count();
+        let pairs = || name.split(' ').zip(words);
+        if count > words.len() || !pairs().all(|(part, word)| matches_keyword(word, part)) {
             continue;
         }
         let exact = pairs().all(|(part, word)| word.eq_ignore_ascii_case(part));
         if !exact && IN_FULL.contains(&name) {
             continue;
         }
-        let rank = (parts.len(), exact);
+        let rank = (count, exact);
         if rank > best_rank {
             best.clear();
             best_rank = rank;
@@ -7665,6 +7673,10 @@ pub(crate) fn resolve(words: &[&str]) -> Resolution {
         many => Resolution::Ambiguous(many.iter().map(|(name, _)| *name).collect()),
     }
 }
+
+#[cfg(test)]
+#[path = "table_resolve_tests.rs"]
+mod resolve_tests;
 
 /// The leading words of a command, each with the number of tokens up to and including it.
 /// `T-TEST` and `K-M` arrive as three tokens and are joined into one word here.
