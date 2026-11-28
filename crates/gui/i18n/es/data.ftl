@@ -8,6 +8,7 @@ data-wait-for-run = espere a que termine el comando en curso
 data-no-cases = no hay casos
 data-one-case-at-a-time = solo un caso cada vez
 data-copy = Copiar
+data-paste = Pegar
 data-delete-case = Eliminar caso
 data-edit = Editar
 data-sort-ascending = Orden ascendente

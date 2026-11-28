@@ -80,6 +80,7 @@ The cases, in a grid that draws only the visible cells.
 - A click on a row number or a column name selects the whole case or variable. Shift+click selects a range, Ctrl+click adds or removes one.
 - Dragging across cells selects the block. Dragging across column names or row numbers selects the variables or cases in between.
 - Ctrl+C copies the selection as tab-separated text, with the variable names as the first line, for a spreadsheet or a text editor. One cell copies as its text alone. More than two million cells are not copied.
+- Ctrl+V, or Paste in the menu of a cell, puts tab-separated text from the clipboard into the cells from the selected one on. Each cell is read as if you had typed it, a paste below the last case adds the cases it needs, and one Ctrl+Z takes the whole paste back. A cell that does not fit its variable stops the paste, and the status line names its row and variable. A paste takes at most 200,000 cells, and fewer in a file of very many cases.
 
 ## The Variables tab
 
@@ -123,7 +124,7 @@ A right click opens a menu over what it lands on. The top of the menu names what
   - Insert variable before: a new numeric variable `new_1`.
   - Copy, Delete.
 - **On a cell**:
-  - Copy, Edit, Clear value.
+  - Copy, Paste, Edit, Clear value.
   - Only cases where the variable has this value: a filter that leaves the other cases out of analyses (`FILTER BY`). It compares the stored value, not the rounded one shown.
   - Stop filtering.
   - Keep only cases where...: opens Select Cases to delete the other cases.

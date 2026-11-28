@@ -4072,6 +4072,8 @@ impl App {
             grid_menu::Action::Ask(confirm) => self.view.confirm = Some(confirm),
             grid_menu::Action::Open(dialog) => self.open_dialog(*dialog),
             grid_menu::Action::Copy => self.copy_selection(ctx),
+            // the window answers with the clipboard's text, which Ctrl+V gets the same way
+            grid_menu::Action::Paste => ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste),
             grid_menu::Action::EditCell(case, column) => self.edit_cell((case, column)),
             grid_menu::Action::EditField(row, field) => {
                 self.view.tab = Tab::Variables;
