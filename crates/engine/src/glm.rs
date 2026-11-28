@@ -2531,6 +2531,21 @@ fn descriptive_table(
 /// The Levene statistic of absolute deviations `z` in groups, with the adjusted df of the
 /// median version.
 pub(crate) fn levene_of(groups: &[Vec<(f64, f64)>]) -> (f64, f64, f64, f64) {
+    // the statistic does not depend on the unit of the deviations: in units of the largest one
+    // their squares neither overflow (1E150 and more) nor vanish (1E-150 and less)
+    let scale = groups
+        .iter()
+        .flatten()
+        .map(|p| p.0.abs())
+        .filter(|z| z.is_finite())
+        .fold(0.0, f64::max);
+    if scale > 0.0 && scale != 1.0 {
+        let scaled: Vec<Vec<(f64, f64)>> = groups
+            .iter()
+            .map(|g| g.iter().map(|&(z, w)| (z / scale, w)).collect())
+            .collect();
+        return levene_of(&scaled);
+    }
     let k = groups.len() as f64;
     let stats: Vec<(f64, f64)> = groups
         .iter()
@@ -6562,5 +6577,68 @@ impl Engine {
             }
         }
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod levene_tests {
+    use super::levene_of;
+
+    /// Three groups of absolute deviations, times `unit`.
+    fn groups(unit: f64) -> Vec<Vec<(f64, f64)>> {
+        [
+            vec![0.5, 1.5, 2.5, 0.2],
+            vec![3.0, 0.1, 4.2, 1.1, 0.7],
+            vec![0.9, 2.2, 0.3],
+        ]
+        .iter()
+        .map(|g| g.iter().map(|z| (z * unit, 1.0)).collect())
+        .collect()
+    }
+
+    /// The deviations of a response in units of 1E150 or 1E-150 overflow or vanish when
+    /// squared; the statistic is the one of the plain units.
+    #[test]
+    fn the_levene_statistic_does_not_depend_on_the_unit() {
+        let plain = levene_of(&groups(1.0));
+        assert!(plain.0.is_finite() && plain.0 > 0.0);
+        for unit in [1e150, 1e-150, 1e300, 1e-300] {
+            let got = levene_of(&groups(unit));
+            for (a, b) in [
+                (got.0, plain.0),
+                (got.1, plain.1),
+                (got.2, plain.2),
+                (got.3, plain.3),
+            ] {
+                assert!((a - b).abs() <= 1e-9 * b.abs(), "{unit}: {a} against {b}");
+            }
+        }
+    }
+
+    /// EXAMINE's test of homogeneity of variance of a response in units of 1E150 and 1E-150.
+    #[test]
+    fn examine_gives_finite_levene_tests_at_any_unit() {
+        for unit in ["1E150", "1E-150"] {
+            let source = format!(
+                "DATA LIST FREE /g y.\nBEGIN DATA\n1 4.5\n1 6.1\n1 5.2\n1 7.7\n2 3.1\n2 9.4\n2 5.5\n2 2.2\n3 8.8\n3 6.6\n3 7.1\n3 5.9\nEND DATA.\n\
+                 COMPUTE y = y * {unit}.\nEXAMINE y BY g /PLOT=SPREADLEVEL."
+            );
+            let result = crate::session::Session::default()
+                .run(&source, None)
+                .unwrap();
+            let table = result
+                .commands
+                .iter()
+                .flat_map(|c| &c.tables)
+                .find(|t| t.title == "Test of Homogeneity of Variance")
+                .unwrap();
+            for row in &table.rows {
+                for cell in row {
+                    if let crate::Cell::Number(n) = cell {
+                        assert!(n.is_finite(), "{unit}: {row:?}");
+                    }
+                }
+            }
+        }
     }
 }
