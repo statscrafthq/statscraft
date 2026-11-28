@@ -832,8 +832,6 @@ impl Dataset {
     }
 }
 
-/// The values of `column` at `cases`; `None` is a blank value. String columns hold no nulls,
-/// so a blank string is an empty one.
 /// Takes a column out of its slot, so the slot no longer holds its buffers; the caller puts a
 /// column back, with nothing that can fail in between.
 fn take_column(slot: &mut ArrayRef) -> ArrayRef {
@@ -908,6 +906,8 @@ fn string_column(views: MutableBuffer, buffers: Vec<Buffer>) -> StringViewArray 
     unsafe { StringViewArray::new_unchecked(ScalarBuffer::from(views), buffers, None) }
 }
 
+/// The values of `column` at `cases`; `None` is a blank value. String columns hold no nulls,
+/// so a blank string is an empty one.
 fn taken(column: &ArrayRef, cases: &[Option<usize>]) -> Result<ArrayRef, Error> {
     if let Some(&case) = cases.iter().flatten().find(|&&case| case >= column.len()) {
         return Err(Error::Invalid(format!(
