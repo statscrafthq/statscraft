@@ -1107,8 +1107,8 @@ impl Engine {
                     number(Some(ss)),
                     number(Some(df)),
                     number(with_ms.then_some(ss / df)),
-                    number(tested.then_some(f)),
-                    number(tested.then(|| f_p(f, df, df_within))),
+                    number((tested && df_within > 0.0).then_some(f)),
+                    number((tested && df_within > 0.0).then(|| f_p(f, df, df_within))),
                 ]);
             }
             if command.welch || command.brown_forsythe {

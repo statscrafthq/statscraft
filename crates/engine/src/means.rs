@@ -747,8 +747,9 @@ fn anova(
             number(Some(ss)),
             number(Some(df)),
             number((kind < 2).then_some(ms)),
-            number((kind == 0).then_some(f)),
-            number((kind == 0).then(|| f_p(f, df, df_within))),
+            // no F without degrees of freedom within the groups
+            number((kind == 0 && df_within > 0.0).then_some(f)),
+            number((kind == 0 && df_within > 0.0).then(|| f_p(f, df, df_within))),
         ]
     };
     let numeric = !control.is_string();

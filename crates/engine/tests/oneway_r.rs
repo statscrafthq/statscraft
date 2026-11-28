@@ -903,4 +903,16 @@ MEANS y BY g /STATISTICS=ANOVA.");
     assert!(matches!(d, Cell::Empty), "{d:?}");
     let within = cell(&tables, "ANOVA", "y / Within Groups", "df");
     assert!(matches!(within, Cell::Number(d) if *d == 0.0), "{within:?}");
+    // and no F or significance to go with it
+    for table in ["ANOVA", "ANOVA Table: y by g"] {
+        let t = tables.iter().find(|t| t.title == table).unwrap();
+        let titles = t.column_titles();
+        for name in ["F", "Sig."] {
+            let c = titles.iter().position(|n| n == name).unwrap();
+            assert!(
+                t.rows.iter().all(|r| matches!(r[c], Cell::Empty)),
+                "{table}"
+            );
+        }
+    }
 }
