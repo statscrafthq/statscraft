@@ -122,6 +122,12 @@ pub fn normal_p(z: f64) -> f64 {
 /// Two-sided significance of Student's t with `df` degrees of freedom: I_x(df/2, 1/2) at
 /// x = df / (df + t^2).
 pub fn t_p(t: f64, df: f64) -> f64 {
+    if df > 1e7 {
+        // the incomplete beta loses a digit per factor of ten of df here (2% off at 1e14);
+        // Wallace's normal form is good to 1e-9 there and better as df grows (erfc keeps the far tail)
+        let z = (8.0 * df + 1.0) / (8.0 * df + 3.0) * (df * (t * t / df).ln_1p()).sqrt();
+        return normal_p(z);
+    }
     beta_i(df / 2.0, 0.5, df / (df + t * t))
 }
 
@@ -747,6 +753,45 @@ pub fn noncentral_f_cdf(f: f64, d1: f64, d2: f64, lambda: f64) -> f64 {
 /// Hedges' correction factor J(k) = Γ(k/2) / (sqrt(k/2) Γ((k-1)/2)).
 pub fn hedges_j(k: f64) -> f64 {
     (ln_gamma(k / 2.0) - 0.5 * (k / 2.0).ln() - ln_gamma((k - 1.0) / 2.0)).exp()
+}
+
+#[cfg(test)]
+mod t_large_df_tests {
+    use super::*;
+
+    /// Two-sided p of t at huge df and quantiles, from R's pt and qt (15 digits).
+    #[test]
+    fn the_t_distribution_at_a_huge_df_agrees_with_r() {
+        let rows: [(f64, f64, f64); 12] = [
+            (1e7, 1.96, 0.0499958180253142),
+            (1e7, 8.0, 1.24432348028067e-15),
+            (1e9, 0.5, 0.617075077561994),
+            (1e9, 4.0, 6.33424882164678e-05),
+            (1e11, 1.96, 0.0499957902992138),
+            (1e11, 8.0, 1.24419212799026e-15),
+            (1e12, 0.5, 0.617075077452084),
+            (1e12, 1.96, 0.0499957902967182),
+            (1e14, 0.5, 0.617075077451975),
+            (1e14, 1.96, 0.0499957902964437),
+            (1e14, 4.0, 6.33424836662853e-05),
+            (1e14, 8.0, 1.24419211486749e-15),
+        ];
+        for (df, t, p) in rows {
+            let got = t_p(t, df);
+            assert!(
+                (got - p).abs() <= 2e-9 * p,
+                "df {df:e} t {t}: {got:e} for {p:e}"
+            );
+        }
+        for (df, upper, q) in [
+            (1e9, 0.025, 1.95996398691232),
+            (1e12, 0.025, 1.95996398454243),
+            (1e12, 0.005, 2.57582930355382),
+        ] {
+            let got = t_quantile(upper, df);
+            assert!((got - q).abs() <= 1e-8, "df {df:e}: {got} for {q}");
+        }
+    }
 }
 
 #[cfg(test)]
