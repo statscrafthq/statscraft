@@ -965,7 +965,7 @@ impl Engine {
                             number(Some(f_p(f, d1, d2))),
                         ]],
                     );
-                    t.caption = Some(format!("Grand Mean = {grand}."));
+                    t.caption = Some(format!("Grand Mean = {}.", caption_number(grand)));
                     tables.push(t);
                 }
                 None => warnings.push(
@@ -994,6 +994,16 @@ impl Engine {
     }
 }
 
+/// A number in a caption: as it is, but in the e form where it would run to 15 digits or more
+/// before the point or to a string of zeros after it.
+fn caption_number(x: f64) -> String {
+    if x != 0.0 && (x.abs() >= 1e15 || x.abs() < 1e-6) {
+        format!("{x:e}")
+    } else {
+        format!("{x}")
+    }
+}
+
 /// The repeated measures ANOVA table, with Friedman's or Cochran's test and Tukey's test for
 /// nonadditivity when asked for.
 fn anova_table(
@@ -1012,7 +1022,7 @@ fn anova_table(
     let df_within = w * (k - 1.0);
     let ms_within = ss_within / df_within;
     let ms_residual = ss_residual / df_residual;
-    let mut captions = vec![format!("Grand Mean = {grand}.")];
+    let mut captions = vec![format!("Grand Mean = {}.", caption_number(grand))];
     // (label, label, SS, df, the rank test with its significance, F with its significance)
     type Row = (
         &'static str,
@@ -1037,10 +1047,13 @@ fn anova_table(
     };
     if test == AnovaTest::Friedman {
         let total = ss_people + ss_within;
-        captions.push(format!(
-            "Kendall's coefficient of concordance W = {}.",
-            ss_measures / total
-        ));
+        let w_kendall = ss_measures / total;
+        if w_kendall.is_finite() {
+            captions.push(format!(
+                "Kendall's coefficient of concordance W = {}.",
+                caption_number(w_kendall)
+            ));
+        }
     }
     rows.push((
         "Within People",
@@ -1085,10 +1098,14 @@ fn anova_table(
             Some((fv, f_p(fv, 1.0, df_balance))),
         ));
         rows.push(("", "Balance", ss_balance, df_balance, None, None));
-        captions.push(format!(
-            "Tukey's estimate of power to which observations must be raised to achieve additivity = {}.",
-            1.0 - m / d * grand
-        ));
+        let power = 1.0 - m / d * grand;
+        // no estimate where the data are constant or too large for the sums of squares
+        if power.is_finite() {
+            captions.push(format!(
+                "Tukey's estimate of power to which observations must be raised to achieve additivity = {}.",
+                caption_number(power)
+            ));
+        }
     }
     rows.push(("", "Total", ss_within, df_within, None, None));
     rows.push(("Total", "", ss_people + ss_within, w * k - 1.0, None, None));
