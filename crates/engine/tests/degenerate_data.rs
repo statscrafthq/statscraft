@@ -1,11 +1,13 @@
 //! Degenerate data in the statistics commands: a constant variable, no value, one case, two
 //! cases, a column that is a multiple of another, a binary or categorical outcome that a
 //! predictor separates perfectly, every value tied, an empty group, a split part with nothing in
-//! it, and magnitudes from 1E-150 to 1E300. Each of the commands of the other tests (the 125 of
+//! it, magnitudes from 1E-150 to 1E300, and weights that are zero, negative, missing, fractions,
+//! tiny or huge, alone and under SPLIT FILE. Each of the commands of the other tests (the 125 of
 //! the no-valid-case test and the valid seeds of the syntax mutation test) runs on each of these
 //! and must end with a result or an error that names the trouble: no panic, no run of 30
 //! seconds or more, no one allocation of 256 MB or more, no NaN or infinity in a cell or in a
-//! message, no negative degrees of freedom. Invented data (the 30 cases of the other tests).
+//! message, no negative degrees of freedom; the same of the title, headers, caption and outline
+//! of every table. Invented data (the 30 cases of the other tests).
 
 use crate::damaged_files::{BIGGEST, ONE_AT_A_TIME, WATCHING};
 use crate::no_valid_cases::COMMANDS;
@@ -67,6 +69,72 @@ const DATA: &[(&str, &str)] = &[
         "far from zero",
         "COMPUTE x = x + 1E12.\nCOMPUTE y = y + 1E12.\n",
     ),
+    ("weight by w", "WEIGHT BY w.\n"),
+    (
+        "weight zero in a group",
+        "COMPUTE wt = (g <> 2).\nWEIGHT BY wt.\n",
+    ),
+    ("weight zero everywhere", "COMPUTE wt = 0.\nWEIGHT BY wt.\n"),
+    (
+        "weight negative",
+        "COMPUTE wt = 1 - 2 * (g = 2).\nWEIGHT BY wt.\n",
+    ),
+    ("weight all negative", "COMPUTE wt = -1.\nWEIGHT BY wt.\n"),
+    (
+        "weight missing",
+        "COMPUTE wt = 1.\nIF (g = 2) wt = $SYSMIS.\nWEIGHT BY wt.\n",
+    ),
+    (
+        "weight all missing",
+        "COMPUTE wt = $SYSMIS.\nWEIGHT BY wt.\n",
+    ),
+    ("weight fractions", "COMPUTE wt = w / 4.\nWEIGHT BY wt.\n"),
+    (
+        "weight tiny fractions",
+        "COMPUTE wt = w * 1E-6.\nWEIGHT BY wt.\n",
+    ),
+    (
+        "weight sum below one",
+        "COMPUTE wt = 0.01.\nWEIGHT BY wt.\n",
+    ),
+    (
+        "weight one case only",
+        "COMPUTE wt = ($CASENUM = 4).\nWEIGHT BY wt.\n",
+    ),
+    (
+        "weight one case fraction",
+        "COMPUTE wt = 0.4 * ($CASENUM = 4).\nWEIGHT BY wt.\n",
+    ),
+    ("weight huge", "COMPUTE wt = w * 1E150.\nWEIGHT BY wt.\n"),
+    ("weight beyond", "COMPUTE wt = w * 1E300.\nWEIGHT BY wt.\n"),
+    (
+        "weight mixed sizes",
+        "COMPUTE wt = 1E-9 + (g = 1) * 1E9.\nWEIGHT BY wt.\n",
+    ),
+    (
+        "weight split zero part",
+        "COMPUTE wt = (g <> 2).\nWEIGHT BY wt.\nSPLIT FILE BY g.\n",
+    ),
+    (
+        "weight split negative part",
+        "COMPUTE wt = 1 - 2 * (g = 2).\nWEIGHT BY wt.\nSPLIT FILE BY g.\n",
+    ),
+    (
+        "weight split fractions",
+        "COMPUTE wt = w / 4.\nWEIGHT BY wt.\nSPLIT FILE BY g.\n",
+    ),
+    (
+        "weight split one case parts",
+        "COMPUTE wt = ($CASENUM <= 3).\nWEIGHT BY wt.\nSPLIT FILE BY g h.\n",
+    ),
+    (
+        "weight constant with constant variable",
+        "COMPUTE wt = 2.\nCOMPUTE x = 5.\nWEIGHT BY wt.\n",
+    ),
+    (
+        "weight on a tied outcome",
+        "COMPUTE wt = w.\nRECODE x z y (ELSE=1).\nWEIGHT BY wt.\n",
+    ),
 ];
 
 enum Ended {
@@ -94,10 +162,33 @@ fn clean(text: &str) -> bool {
     words_ok && zero_ok
 }
 
-/// What is wrong with the numbers and the text of a table.
+/// A degrees of freedom shown as a negative number in a sentence: "df" or "degrees of freedom",
+/// then an optional equals sign, then a minus sign and a digit.
+fn negative_df(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    ["df", "degrees of freedom"].iter().any(|key| {
+        lower.match_indices(key).any(|(i, _)| {
+            let after = lower[i + key.len()..].trim_start_matches([' ', '=', ':']);
+            let mut chars = after.chars();
+            chars.next() == Some('-') && chars.next().is_some_and(|c| c.is_ascii_digit())
+        })
+    })
+}
+
+/// What is wrong with the numbers and the text of a table, its title, headers, caption and outline.
 fn problems(table: &Table) -> Vec<String> {
     let titles = table.column_titles();
     let mut found = Vec::new();
+    let words = std::iter::once(("title", &table.title))
+        .chain(table.caption.iter().map(|c| ("caption", c)))
+        .chain(table.outline.iter().map(|c| ("outline", c)))
+        .chain(table.columns.iter().map(|c| ("column", c)))
+        .chain(table.column_groups.iter().flatten().map(|c| ("group", c)));
+    for (what, text) in words {
+        if !clean(text) || negative_df(text) {
+            found.push(format!("{} {what}: {text:?}", table.title));
+        }
+    }
     for (r, row) in table.rows.iter().enumerate() {
         for (c, cell) in row.iter().enumerate() {
             match cell {
@@ -277,6 +368,30 @@ T-TEST GROUPS=h(1,2) /VARIABLES=x.",
     let it = "Independent Samples Test";
     assert_eq!(cell_of(&t, it, "x", "t"), Cell::Empty);
     assert_eq!(cell_of(&t, it, "x", "Mean Difference"), Cell::Number(0.0));
+}
+
+#[test]
+fn a_case_with_a_zero_negative_or_missing_weight_is_left_out() {
+    // the cases of group 1 (10 of them, weight 1 each) are all that count
+    let (t, _) = run_base(
+        "COMPUTE wt = w.
+IF (g = 2) wt = -3.
+IF (g = 3) wt = $SYSMIS.
+WEIGHT BY wt.
+DESCRIPTIVES x /STATISTICS=MEAN.",
+    );
+    let d = |column: &str| cell_of(&t, "Descriptive Statistics", "x", column);
+    assert_eq!(d("N"), Cell::Number(10.0));
+    match d("Mean") {
+        Cell::Number(m) => assert!((m - 5.995).abs() < 1e-12, "{m}"),
+        other => panic!("{other:?}"),
+    }
+    // a weight of 0 everywhere leaves nothing: no mean, no error
+    let (t, _) = run_base("COMPUTE wt = 0.\nWEIGHT BY wt.\nDESCRIPTIVES x /STATISTICS=MEAN.");
+    assert_eq!(
+        cell_of(&t, "Descriptive Statistics", "x", "Mean"),
+        Cell::Empty
+    );
 }
 
 #[test]
