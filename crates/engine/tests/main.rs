@@ -189,6 +189,7 @@ mod power;
 mod power_r;
 mod pplot_roc;
 mod prefscal;
+mod procedure_agreement;
 mod procedures;
 mod proportions;
 mod proximities;
