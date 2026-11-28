@@ -7631,3 +7631,23 @@ fn print_cps_descriptives_history_and_lmatrix() {
     assert_eq!(cell(&t, lm, "[arm=2]", "L1"), Some(-1.0));
     assert_eq!(cell(&t, lm, "dose", "L1"), Some(0.0));
 }
+
+#[test]
+fn frequency_weights_that_add_up_to_too_many_cases_are_an_error_not_a_panic() {
+    let source = format!(
+        "{}COMPUTE n = 1E150.\nWEIGHT BY n.\nMIXED mark BY track WITH hours /FIXED=track hours /RANDOM=INTERCEPT | SUBJECT(school).",
+        pupils()
+    );
+    let (commands, errors) = parse(&source);
+    assert!(errors.is_empty(), "{errors:?}");
+    let mut engine = Engine::default();
+    let mut last = Ok(Vec::new());
+    for command in &commands {
+        last = engine.execute(&command.command);
+    }
+    let message = last.expect_err("an error").to_string();
+    assert!(
+        message.contains("frequency weights add up to more than"),
+        "{message}"
+    );
+}

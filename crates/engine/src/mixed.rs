@@ -86,6 +86,9 @@ use statscraft_syntax::{
 
 mod genlinmixed;
 
+/// The most cases the frequency weights may add up to: each case is held once per unit of weight.
+const MOST_CASES: f64 = 5_000_000.0;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Variance,
@@ -2392,6 +2395,11 @@ impl Engine {
                     return Err(Error(
                         "MIXED with REPEATED takes no frequency weight other than 1".into(),
                     ));
+                }
+                if rows.len() as f64 + f > MOST_CASES {
+                    return Err(Error(format!(
+                        "MIXED: the frequency weights add up to more than {MOST_CASES} cases, which is more than the model can hold"
+                    )));
                 }
                 rows.extend(std::iter::repeat_n(k, f as usize));
             }
