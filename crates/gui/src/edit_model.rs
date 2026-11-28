@@ -1970,6 +1970,27 @@ fn a_paste_that_does_not_fit_changes_nothing_and_says_where() {
 }
 
 #[test]
+fn a_paste_is_refused_by_the_time_it_takes_with_words_that_fit_and_never_at_most_one_of_one() {
+    use edits::refusal;
+    let seconds = 1_000_000_000u64;
+    // within the time and the cap: no reason
+    assert!(refusal(1, 5 * seconds, 5 * seconds).is_none());
+    assert!(refusal(edits::PASTE_CAP, 11 * seconds, seconds).is_none());
+    // one cell in a file so large that the file alone takes too long: say that, not "at most 1"
+    let one = refusal(1, 13 * seconds, 13 * seconds).unwrap();
+    assert!(
+        one.contains("too large") && !one.contains("at most"),
+        "{one}"
+    );
+    // more cells than the time allows: the number on the line from one cell to all of them
+    let many = refusal(1_000, 24 * seconds, seconds).unwrap();
+    assert!(many.contains("at most 478 cells"), "{many}");
+    // more than the cap, within the time: the cap
+    let capped = refusal(edits::PASTE_CAP + 1, seconds, 0).unwrap();
+    assert!(capped.contains("at most 200000 cells"), "{capped}");
+}
+
+#[test]
 fn the_variable_names_of_the_windows_own_copy_are_no_data_and_a_short_row_leaves_the_rest() {
     let mut session = plain();
     let before = table(&session);
