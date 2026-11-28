@@ -497,6 +497,17 @@ impl Model {
                 }
             }
         }
+        // the iterations that end before CHKSEP never looked for separation, and a fit that
+        // predicts every subpopulation perfectly has converged only because its likelihood
+        // changes less than the criterion, while the estimates grow
+        if converged && iterations < c.chksep as usize {
+            let (perfect, used) = model.perfect(&cols, &b);
+            if used > 0 && perfect == used {
+                warnings.push(format!(
+                    "NOMREG: complete separation at iteration {iterations}: every subpopulation is predicted perfectly, so the estimates are not reliable"
+                ));
+            }
+        }
         let (info_scaled, _) = model.information(&cols, &b);
         let cov = inverse(&info_scaled).map(|(inv, _)| rescale.covariance(&inv));
         let (info, _) = self.information(&cols, &rescale.to_raw(&b));

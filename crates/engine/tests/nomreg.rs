@@ -992,3 +992,37 @@ fn nomreg_test_names_what_it_cannot_use() {
         "{error}"
     );
 }
+
+/// A predictor that separates the two outcomes completely: the fit ends on the likelihood
+/// criterion before CHKSEP (20) iterations, and still says that the estimates are not reliable.
+#[test]
+fn complete_separation_is_reported_even_when_the_fit_ends_before_the_check_starts() {
+    let mut engine = Engine::default();
+    run(
+        &mut engine,
+        "DATA LIST FREE /x b.\nBEGIN DATA\n1.2 0\n2.1 0\n2.9 0\n3.4 0\n4.1 0\n6.2 1\n6.9 1\n7.4 1\n8.8 1\n9.5 1\nEND DATA.\n",
+    );
+    run(&mut engine, "NOMREG b WITH x.");
+    assert!(
+        engine
+            .warnings()
+            .iter()
+            .any(|w| w.contains("complete separation")),
+        "{:?}",
+        engine.warnings()
+    );
+    // the same data with two cases of the other outcome inside the range are not separated
+    run(
+        &mut engine,
+        "DATA LIST FREE /x b.\nBEGIN DATA\n1.2 0\n2.1 0\n2.9 1\n3.4 0\n4.1 0\n6.2 1\n6.9 0\n7.4 1\n8.8 1\n9.5 1\nEND DATA.\n",
+    );
+    run(&mut engine, "NOMREG b WITH x.");
+    assert!(
+        !engine
+            .warnings()
+            .iter()
+            .any(|w| w.contains("complete separation")),
+        "{:?}",
+        engine.warnings()
+    );
+}
