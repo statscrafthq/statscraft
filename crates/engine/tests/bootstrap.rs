@@ -633,3 +633,19 @@ fn residual_resampling_needs_one_variable_for_each_target() {
         error.0
     );
 }
+
+#[test]
+fn weights_that_add_up_to_too_many_cases_are_an_error_not_a_hang() {
+    let source = format!(
+        "{DATA}COMPUTE w = 1E150.\nWEIGHT BY w.\nBOOTSTRAP /CRITERIA NSAMPLES=30.\nDESCRIPTIVES x /STATISTICS=MEAN."
+    );
+    let (commands, errors) = parse(&source);
+    assert!(errors.is_empty(), "{errors:?}");
+    let mut engine = Engine::default();
+    let mut last = Ok(Vec::new());
+    for command in &commands {
+        last = engine.execute(&command.command);
+    }
+    let message = last.expect_err("an error").to_string();
+    assert!(message.contains("weights add up to more than"), "{message}");
+}
