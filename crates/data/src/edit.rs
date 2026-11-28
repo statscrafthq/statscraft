@@ -251,8 +251,12 @@ impl Dataset {
         let column = take_column(&mut self.columns[index]);
         let array = column.as_string_view().clone();
         drop(column);
-        // a string column holds no missing values: every constructor of this crate makes it so
-        debug_assert!(array.nulls().is_none());
+        // a string column holds no missing values: `taken`, the filters, the readers and the
+        // setters all make it so; a column that did would lose them here, so it stops
+        assert!(
+            array.nulls().is_none(),
+            "a string column with missing values"
+        );
         let (views, mut buffers, _) = array.into_parts();
         let view = if value.len() <= 12 {
             make_view(value.as_bytes(), 0, 0)
@@ -436,7 +440,10 @@ impl Dataset {
             self.columns[index] = match column.as_string_view_opt() {
                 Some(array) => {
                     // a string column holds no missing values (see `set_string_cell`)
-                    debug_assert!(array.nulls().is_none());
+                    assert!(
+                        array.nulls().is_none(),
+                        "a string column with missing values"
+                    );
                     let (views, buffers, _) = array.clone().into_parts();
                     drop(column);
                     let room = views.len() * 2 + 4096;
