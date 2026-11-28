@@ -307,6 +307,15 @@ pub(crate) fn parallel_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + 
     let threads = std::thread::available_parallelism()
         .map_or(1, usize::from)
         .min(16);
+    parallel_map_with(threads, items, f)
+}
+
+/// `parallel_map` on at most `threads` threads.
+fn parallel_map_with<T: Sync, R: Send>(
+    threads: usize,
+    items: &[T],
+    f: impl Fn(&T) -> R + Sync,
+) -> Vec<R> {
     if items.len() < 400 || threads < 2 {
         return items.iter().map(f).collect();
     }
@@ -1456,7 +1465,7 @@ fn means_plot(
 
 #[cfg(test)]
 mod parallel_tests {
-    use super::parallel_map;
+    use super::{parallel_map, parallel_map_with};
 
     #[test]
     fn many_items_give_what_a_plain_map_gives_in_the_same_order() {
@@ -1466,5 +1475,22 @@ mod parallel_tests {
         assert_eq!(parallel_map(&items, f), plain);
         assert_eq!(parallel_map(&items[..10], f), plain[..10].to_vec());
         assert!(parallel_map(&[] as &[u64], f).is_empty());
+    }
+
+    #[test]
+    fn the_numbers_have_the_same_bits_on_any_number_of_threads() {
+        let items: Vec<u64> = (0..5000).collect();
+        let f = |x: &u64| ((*x as f64) * 0.1).sin() / (1.0 + (*x as f64).sqrt());
+        let one: Vec<u64> = parallel_map_with(1, &items, f)
+            .iter()
+            .map(|v| v.to_bits())
+            .collect();
+        for threads in [2, 3, 8, 16, 64] {
+            let many: Vec<u64> = parallel_map_with(threads, &items, f)
+                .iter()
+                .map(|v| v.to_bits())
+                .collect();
+            assert_eq!(one, many, "{threads} threads");
+        }
     }
 }

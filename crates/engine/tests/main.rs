@@ -238,6 +238,7 @@ mod temporary_names;
 mod temporary_state;
 mod text_files_r;
 mod text_out_r;
+mod thread_independence;
 mod timeseries;
 mod transform;
 mod tree;
