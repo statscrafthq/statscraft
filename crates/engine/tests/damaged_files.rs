@@ -18,10 +18,10 @@ use std::time::Duration;
 struct Watch;
 
 thread_local! {
-    static WATCHING: Cell<bool> = const { Cell::new(false) };
+    pub(crate) static WATCHING: Cell<bool> = const { Cell::new(false) };
 }
 
-static BIGGEST: AtomicUsize = AtomicUsize::new(0);
+pub(crate) static BIGGEST: AtomicUsize = AtomicUsize::new(0);
 
 fn note(size: usize) {
     if WATCHING.try_with(Cell::get).unwrap_or(false) {
@@ -52,7 +52,7 @@ unsafe impl GlobalAlloc for Watch {
 static WATCHED: Watch = Watch;
 
 /// One read at a time: the number noted is the biggest of that read.
-static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+pub(crate) static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
 /// The pool the reads run on, its workers watched.
 fn pool() -> &'static rayon::ThreadPool {
