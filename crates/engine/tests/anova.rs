@@ -512,6 +512,25 @@ fn warnings_and_errors() {
         last = engine.execute(&c.command);
     }
     assert!(last.unwrap_err().to_string().contains("lowest value"));
+    // a variable twice among the factors and covariates is an error at once (fifty copies of a
+    // factor make a model of billions of effects)
+    for source in [
+        "ANOVA y BY a(1,3) b(1,2) a(1,3).",
+        "ANOVA y BY a(1,3) A(1,3) WITH c.",
+        "ANOVA y BY a(1,3) WITH c c.",
+        "ANOVA y BY a(1,3) WITH a.",
+    ] {
+        let mut engine = Engine::default();
+        let (commands, _) = parse(&format!("{DATA}{source}\n"));
+        let mut last = Ok(Vec::new());
+        for c in &commands {
+            last = engine.execute(&c.command);
+        }
+        assert!(
+            last.unwrap_err().to_string().contains("named twice"),
+            "{source}"
+        );
+    }
     // an empty cell drops the interaction with a warning
     let mut engine = Engine::default();
     run_on(

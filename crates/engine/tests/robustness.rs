@@ -20,21 +20,21 @@ use statscraft_data::Dataset;
 use statscraft_engine::session::Session;
 
 /// xorshift64: a fixed sequence, so every run checks the same inputs.
-struct Rng(u64);
+pub(crate) struct Rng(pub(crate) u64);
 
 impl Rng {
-    fn next(&mut self) -> u64 {
+    pub(crate) fn next(&mut self) -> u64 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
         self.0
     }
 
-    fn below(&mut self, n: usize) -> usize {
+    pub(crate) fn below(&mut self, n: usize) -> usize {
         (self.next() % n.max(1) as u64) as usize
     }
 
-    fn pick<'a, T>(&mut self, items: &'a [T]) -> &'a T {
+    pub(crate) fn pick<'a, T>(&mut self, items: &'a [T]) -> &'a T {
         &items[self.below(items.len())]
     }
 }
@@ -575,7 +575,7 @@ fn tokens(text: &str) -> Vec<String> {
     out
 }
 
-fn mutate(seed: &str, vocabulary: &[String], rng: &mut Rng) -> String {
+pub(crate) fn mutate(seed: &str, vocabulary: &[String], rng: &mut Rng) -> String {
     let mut t = tokens(seed);
     if t.is_empty() {
         t.push(String::new());
@@ -680,7 +680,7 @@ fn mutate(seed: &str, vocabulary: &[String], rng: &mut Rng) -> String {
 }
 
 /// The words of the help diagrams and the variable names, for inserted tokens.
-fn vocabulary() -> Vec<String> {
+pub(crate) fn vocabulary() -> Vec<String> {
     let mut words: Vec<String> = statscraft_syntax::command_specs()
         .iter()
         .flat_map(|s| {
