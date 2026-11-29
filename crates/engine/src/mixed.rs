@@ -2586,7 +2586,7 @@ impl Engine {
             start += block.count;
             blocks.push(block);
             nz.push(
-                fit.x
+                fit.design(&d)
                     .iter()
                     .map(|row| {
                         row.iter()
@@ -2656,9 +2656,10 @@ impl Engine {
                 group_of[i] = g;
             }
         }
+        let fixed_x = fixed.design(&d);
         let y_values: Vec<f64> = d.y.iter().map(|y| y[0]).collect();
         let constant_first =
-            glmm.is_none() && p > 0 && fixed.x.iter().all(|row| row[kept[0]] == 1.0);
+            glmm.is_none() && p > 0 && fixed_x.iter().all(|row| row[kept[0]] == 1.0);
         let mut model = Model {
             unit_residual: glmm.is_some_and(|g| g.unit_scale),
             y_shift: if constant_first {
@@ -2671,8 +2672,7 @@ impl Engine {
                 0.0
             },
             y: y_values,
-            x: fixed
-                .x
+            x: fixed_x
                 .iter()
                 .map(|row| kept.iter().map(|&j| row[j]).collect())
                 .collect(),

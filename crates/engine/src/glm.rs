@@ -214,19 +214,9 @@ pub(crate) fn ginverse_scaled(a: &Matrix, eps: f64) -> (Matrix, usize) {
 /// An error when the design would not fit in memory: a row of every case with a column for each
 /// level combination that occurs (the cross-products are as wide as they are long).
 pub(crate) fn check_columns(name: &str, data: &Data, effects: &[Effect]) -> Result<(), Error> {
-    let columns: usize = effects
-        .iter()
-        .map(|e| {
-            let mut cells: Vec<Vec<usize>> = (0..data.rows())
-                .map(|i| e.factors.iter().map(|&f| data.level[i][f]).collect())
-                .collect();
-            cells.sort();
-            cells.dedup();
-            cells.len()
-        })
-        .sum();
+    let columns = column_count(data, effects);
     let doubles = columns.saturating_mul(columns.max(data.rows()));
-    if doubles > 300_000_000 {
+    if doubles > MOST_NUMBERS {
         return Err(Error(format!(
             "{name}: the model has {columns} parameters for {} cases, more than fit in memory (the design needs {} GB); use fewer levels or fewer effects",
             data.rows(),
@@ -236,39 +226,90 @@ pub(crate) fn check_columns(name: &str, data: &Data, effects: &[Effect]) -> Resu
     Ok(())
 }
 
+/// The most numbers a dense matrix of a model may hold: about 2.4 GB.
+const MOST_NUMBERS: usize = 300_000_000;
+
+/// An error when a matrix of `columns` columns for each of `rows` cases (and its cross-products)
+/// would not fit in memory.
+fn check_dense(what: &str, rows: usize, columns: usize) -> Result<(), Error> {
+    let doubles = columns.saturating_mul(columns.max(rows));
+    if doubles > MOST_NUMBERS {
+        return Err(Error(format!(
+            "{what}: {columns} columns for {rows} cases are more than fit in memory (about {} GB); use fewer levels or fewer effects",
+            doubles / 125_000_000
+        )));
+    }
+    Ok(())
+}
+
+/// An error when the cross-products of a model that is fitted case by case (GLM, UNIANOVA)
+/// would not fit in memory: they are as wide as they are long, whatever the number of cases.
+pub(crate) fn check_cross_products(
+    name: &str,
+    data: &Data,
+    effects: &[Effect],
+) -> Result<(), Error> {
+    let columns = column_count(data, effects);
+    let doubles = columns.saturating_mul(columns);
+    if doubles > MOST_NUMBERS {
+        return Err(Error(format!(
+            "{name}: the model has {columns} parameters, more than fit in memory (their cross-products need {} GB); use fewer levels or fewer effects",
+            doubles / 125_000_000
+        )));
+    }
+    Ok(())
+}
+
+/// The columns of the effects: the level combinations of each that occur.
+fn column_count(data: &Data, effects: &[Effect]) -> usize {
+    effects.iter().map(|e| cells_of(data, e).len()).sum()
+}
+
+/// The level combinations of an effect's factors that occur, sorted.
+fn cells_of(data: &Data, e: &Effect) -> Vec<Vec<usize>> {
+    let mut cells: Vec<Vec<usize>> = (0..data.rows())
+        .map(|i| e.factors.iter().map(|&f| data.level[i][f]).collect())
+        .collect();
+    cells.sort();
+    cells.dedup();
+    cells
+}
+
 /// Sets the columns of each effect (the level combinations that occur) and returns the design
 /// row of every case.
 pub(crate) fn design(data: &Data, effects: &mut [Effect]) -> Vec<Vec<f64>> {
+    set_columns(data, effects);
+    (0..data.rows())
+        .map(|i| design_row(data, effects, i))
+        .collect()
+}
+
+/// Sets the columns of each effect: the level combinations that occur, from `start` on.
+fn set_columns(data: &Data, effects: &mut [Effect]) {
     let mut start = 0;
     for e in effects.iter_mut() {
-        let mut cells: Vec<Vec<usize>> = (0..data.rows())
-            .map(|i| e.factors.iter().map(|&f| data.level[i][f]).collect())
-            .collect();
-        cells.sort();
-        cells.dedup();
-        e.cells = cells;
+        e.cells = cells_of(data, e);
         e.start = start;
         start += e.cells.len();
     }
-    (0..data.rows())
-        .map(|i| {
-            let mut row = vec![0.0; start];
-            for e in effects.iter() {
-                let mine: Vec<usize> = e.factors.iter().map(|&f| data.level[i][f]).collect();
-                let at = e.cells.iter().position(|c| *c == mine).expect("a cell");
-                let value: f64 = e.covariates.iter().map(|&c| data.cov[i][c]).product();
-                row[e.start + at] = value;
-            }
-            row
-        })
-        .collect()
+}
+
+/// The design row of case i, once the columns of the effects are set.
+fn design_row(data: &Data, effects: &[Effect], i: usize) -> Vec<f64> {
+    let mut row = vec![0.0; effects.last().map_or(0, |e| e.start + e.cells.len())];
+    for e in effects {
+        let mine: Vec<usize> = e.factors.iter().map(|&f| data.level[i][f]).collect();
+        let at = e.cells.binary_search(&mine).expect("a cell");
+        let value: f64 = e.covariates.iter().map(|&c| data.cov[i][c]).product();
+        row[e.start + at] = value;
+    }
+    row
 }
 
 pub(crate) struct Fit {
     pub(crate) effects: Vec<Effect>,
     pub(crate) p: usize,
     pub(crate) r: usize,
-    pub(crate) x: Vec<Vec<f64>>,
     /// Z'WZ before sweeping.
     pub(crate) zwz: Matrix,
     pub(crate) ginv: Matrix,
@@ -303,7 +344,8 @@ impl Fit {
     }
 
     fn build(data: &Data, mut effects: Vec<Effect>, y: &[Vec<f64>], eps: f64, center: bool) -> Fit {
-        let x = design(data, &mut effects);
+        // the rows are made one at a time: only the cross-products are kept, never N x p
+        set_columns(data, &mut effects);
         let p = effects.last().map_or(0, |e| e.start + e.cells.len());
         let r = y.first().map_or(0, Vec::len);
         let has_intercept = effects.first().is_some_and(Effect::is_intercept);
@@ -328,7 +370,10 @@ impl Fit {
                 raw_y[j] += w * y[i][j] * y[i][j];
             }
             let shifted: Vec<f64> = y[i].iter().zip(&shift).map(|(v, s)| v - s).collect();
-            let z: Vec<f64> = x[i].iter().chain(&shifted).copied().collect();
+            let z: Vec<f64> = design_row(data, &effects, i)
+                .into_iter()
+                .chain(shifted)
+                .collect();
             for a in 0..p + r {
                 if z[a] == 0.0 {
                     continue;
@@ -366,7 +411,6 @@ impl Fit {
             effects,
             p,
             r,
-            x,
             zwz,
             ginv,
             b,
@@ -408,6 +452,17 @@ impl Fit {
             }
         }
         m
+    }
+
+    /// The design row of case i of `data`, the data the fit was made on.
+    pub(crate) fn row(&self, data: &Data, i: usize) -> Vec<f64> {
+        design_row(data, &self.effects, i)
+    }
+
+    /// Every design row of `data`: N x p numbers, for the callers that need them all at once
+    /// (they guard the size with `check_columns`).
+    pub(crate) fn design(&self, data: &Data) -> Vec<Vec<f64>> {
+        (0..data.rows()).map(|i| self.row(data, i)).collect()
     }
 
     fn df_error(&self) -> f64 {
@@ -1280,7 +1335,9 @@ impl Engine {
                 "{name}: OUTFILE is for a model with one dependent variable, without WSFACTOR and RANDOM"
             )));
         }
-        crate::glm::check_columns(name, &d, &effects)?;
+        // the fit keeps only the cross-products, so the size of the design does not grow with the
+        // cases (OUTFILE DESIGN and the heteroskedasticity tests guard what they build)
+        check_cross_products(name, &d, &effects)?;
         let label_of = |f: usize, l: usize| level_texts[f][l].clone();
         let dependent_texts: Vec<String> = dep_vars.iter().map(|v| shown.variable(v)).collect();
         let mut tables = Vec::new();
@@ -1494,9 +1551,12 @@ impl Engine {
             self.glm_out(target, part)?;
         }
         if let Some(target) = &out.design {
-            let mut part = Dataset::new(fit.x.len());
+            // the file holds the whole design, a value for every case and parameter
+            check_columns(&format!("{name} /OUTFILE DESIGN"), d, &fit.effects)?;
+            let x = fit.design(d);
+            let mut part = Dataset::new(x.len());
             for k in 0..size {
-                let column = fit.x.iter().map(|row| Some(row[k])).collect();
+                let column = x.iter().map(|row| Some(row[k])).collect();
                 let variable = format!("DES_{}", k + 1);
                 part.set_numeric_values(&variable, column)?;
                 part.set_format(&variable, "F10.4")?;
@@ -1537,7 +1597,7 @@ impl Engine {
         let mse = fit.s[0][0] / fit.df_error();
         let values: Vec<[f64; 10]> = (0..d.rows())
             .map(|i| {
-                let x = &fit.x[i];
+                let x = &fit.row(d, i);
                 let pred: f64 = x.iter().zip(&fit.b).map(|(x, b)| x * b[0]).sum();
                 let pi: f64 = (0..fit.p)
                     .map(|a| {
@@ -2605,7 +2665,12 @@ fn levene(d: &Data, fit: &Fit) -> Option<Table> {
     cells.dedup();
     let cell_of = |i: usize| cells.iter().position(|c| *c == d.level[i]).expect("a cell");
     let residual = |i: usize| {
-        let pred: f64 = fit.x[i].iter().zip(&fit.b).map(|(x, b)| x * b[0]).sum();
+        let pred: f64 = fit
+            .row(d, i)
+            .iter()
+            .zip(&fit.b)
+            .map(|(x, b)| x * b[0])
+            .sum();
         d.y[i][0] - pred
     };
     let by_cell = |value: &dyn Fn(usize) -> f64| -> Vec<Vec<(f64, f64)>> {
@@ -3488,7 +3553,12 @@ fn residual_plot(d: &Data, fit: &Fit, dependent: &str) -> Chart {
     let mse = fit.s[0][0] / fit.df_error();
     let points = (0..d.rows())
         .map(|i| {
-            let pred: f64 = fit.x[i].iter().zip(&fit.b).map(|(x, b)| x * b[0]).sum();
+            let pred: f64 = fit
+                .row(d, i)
+                .iter()
+                .zip(&fit.b)
+                .map(|(x, b)| x * b[0])
+                .sum();
             Point {
                 x: pred,
                 y: d.y[i][0],
@@ -4354,7 +4424,10 @@ fn heteroskedasticity_tests(
     }
     let p = fit.p;
     let fitted: Vec<f64> = (0..d.rows())
-        .map(|i| (0..p).map(|j| fit.x[i][j] * fit.b[j][0]).sum())
+        .map(|i| {
+            let x = fit.row(d, i);
+            (0..p).map(|j| x[j] * fit.b[j][0]).sum()
+        })
         .collect();
     let u: Vec<f64> = (0..d.rows())
         .map(|i| d.g[i] * (d.y[i][0] - fitted[i]).powi(2))
@@ -4368,6 +4441,8 @@ fn heteroskedasticity_tests(
         ));
         return Ok(None);
     }
+    // the auxiliary models hold a row for every case
+    let what = format!("{} heteroskedasticity test", command.command);
     let auxiliary = |given: &Option<Vec<Term>>| -> Result<(Vec<Vec<f64>>, String), Error> {
         match given {
             None => Ok((
@@ -4375,19 +4450,22 @@ fn heteroskedasticity_tests(
                 "Intercept + predicted values + squared predicted values".to_string(),
             )),
             // a constant joins the model of DESIGN (a duplicate falls out with the rank)
-            Some(terms) if terms.is_empty() => Ok((
-                fit.x
-                    .iter()
-                    .map(|row| std::iter::once(1.0).chain(row.iter().copied()).collect())
-                    .collect(),
-                "the model of DESIGN".to_string(),
-            )),
+            Some(terms) if terms.is_empty() => {
+                check_dense(&format!("{what} (the model of DESIGN)"), d.rows(), p + 1)?;
+                Ok((
+                    (0..d.rows())
+                        .map(|i| std::iter::once(1.0).chain(fit.row(d, i)).collect())
+                        .collect(),
+                    "the model of DESIGN".to_string(),
+                ))
+            }
             Some(terms) => {
                 let mut terms = terms.clone();
                 if !terms.iter().any(|t| t.variables.is_empty()) {
                     terms.insert(0, intercept_term());
                 }
                 let mut effects = effects_of(&terms, &d.factors, &d.covariates)?;
+                check_columns(&what, d, &effects)?;
                 let z = design(d, &mut effects);
                 let names: Vec<String> = effects.iter().map(|e| e.label.clone()).collect();
                 Ok((z, names.join(" + ")))
@@ -4471,10 +4549,14 @@ fn heteroskedasticity_tests(
         }
     }
     if print.white {
-        let columns: Vec<Vec<f64>> = fit
-            .x
-            .iter()
-            .map(|row| {
+        check_dense(
+            &format!("{} /PRINT=WHITE", command.command),
+            d.rows(),
+            1 + p * (p + 1) / 2,
+        )?;
+        let columns: Vec<Vec<f64>> = (0..d.rows())
+            .map(|i| {
+                let row = fit.row(d, i);
                 // the constant is in Z also when the model has none
                 std::iter::once(1.0)
                     .chain(
@@ -4528,7 +4610,7 @@ fn robust_covariance(d: &Data, fit: &Fit, hc: u8) -> Matrix {
     let p = fit.p;
     let mut meat = vec![vec![0.0; p]; p];
     for i in 0..d.rows() {
-        let x = &fit.x[i];
+        let x = &fit.row(d, i);
         let fitted: f64 = (0..p).map(|j| x[j] * fit.b[j][0]).sum();
         let e = d.y[i][0] - fitted;
         let h: f64 = d.g[i]

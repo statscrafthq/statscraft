@@ -972,6 +972,8 @@ impl Engine {
         }
         crate::glm::check_columns(name, &d, &effects)?;
         let fit = Fit::new(&d, effects, &d.y, c.criteria.singular);
+        // the design of every case: these models work on the rows, the guard above bounds them
+        let fit_x = fit.design(&d);
         let p = fit.p;
         let df = c.criteria.df.unwrap_or(design.df);
         let big_n = design.total_w;
@@ -1031,8 +1033,7 @@ impl Engine {
         let est = if let Some(o) = c.ordinal {
             // the regression columns: the non-redundant ones but the intercept
             let cols: Vec<usize> = (1..p).filter(|&j| !fit.redundant[j]).collect();
-            let x: Vec<Vec<f64>> = fit
-                .x
+            let x: Vec<Vec<f64>> = fit_x
                 .iter()
                 .map(|row| cols.iter().map(|&j| row[j]).collect())
                 .collect();
@@ -1129,7 +1130,7 @@ impl Engine {
             let b: Vec<f64> = (0..p).map(|j| fit.b[j][0]).collect();
             let mut us = vec![vec![0.0; n]; p];
             for (r, &i) in rows.iter().enumerate() {
-                let x = &fit.x[r];
+                let x = &fit_x[r];
                 let resid = d.y[r][0] - x.iter().zip(&b).map(|(a, b)| a * b).sum::<f64>();
                 for j in 0..p {
                     us[j][i] = x[j] * resid;
@@ -1149,7 +1150,7 @@ impl Engine {
         } else {
             let cols: Vec<usize> = (0..p).filter(|&j| !fit.redundant[j]).collect();
             let model = LogitModel {
-                x: &fit.x,
+                x: &fit_x,
                 w: &w_rows,
                 y: &category_of,
                 cols: cols.clone(),
@@ -1165,7 +1166,7 @@ impl Engine {
                 for (l, &k) in others.iter().enumerate() {
                     let resid = f64::from(u8::from(category_of[r] == k)) - probs[k];
                     for (s, &col) in cols.iter().enumerate() {
-                        us[l * q + s][i] = resid * fit.x[r][col];
+                        us[l * q + s][i] = resid * fit_x[r][col];
                     }
                 }
             }
@@ -1451,7 +1452,7 @@ impl Engine {
                 let centre = if intercept { mean } else { 0.0 };
                 for (r, w) in w_rows.iter().enumerate() {
                     let y = d.y[r][0];
-                    let pred: f64 = fit.x[r].iter().zip(&est.b).map(|(a, b)| a * b).sum();
+                    let pred: f64 = fit_x[r].iter().zip(&est.b).map(|(a, b)| a * b).sum();
                     sse += w * (y - pred).powi(2);
                     sst += w * (y - centre).powi(2);
                 }
@@ -2720,7 +2721,7 @@ impl Engine {
                     let is_pred = matches!(s, CsModelSave::Pred(_));
                     let values = (0..rows.len())
                         .map(|r| {
-                            let pred: f64 = fit.x[r].iter().zip(&est.b).map(|(a, b)| a * b).sum();
+                            let pred: f64 = fit_x[r].iter().zip(&est.b).map(|(a, b)| a * b).sum();
                             (d.case[r], if is_pred { pred } else { d.y[r][0] - pred })
                         })
                         .collect();

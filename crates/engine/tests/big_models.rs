@@ -7,7 +7,7 @@
 //! why. A factor of a hundred levels still fits. Invented data.
 
 use statscraft_data::Dataset;
-use statscraft_engine::Engine;
+use statscraft_engine::{Cell, Engine};
 use statscraft_syntax::parse;
 
 /// `cases` cases: a response, a factor of `a` levels and one of `b` levels, by a fixed
@@ -165,5 +165,46 @@ fn a_variable_with_a_value_for_every_case_is_refused_at_once() {
     ] {
         let message = error_of(all_different(100_000), command);
         assert!(message.contains(said), "{command}: {message}");
+    }
+}
+
+/// A design long in cases: 300 groups of 3,334 cases (1,000,200 in all, 301 parameters) has a
+/// row of 301 numbers for each case, about 300 million in all, which the fit refused as too
+/// large although the cross-products it keeps are 301 by 301. It is now fitted case by case.
+/// Group g holds g / 10 plus 0 and 1 in turn, so (written out) the error sum of squares is
+/// 300 x 3334 x 0.25 = 250050 on 1,000,200 - 300 df and the group sum of squares is
+/// 3334 x sum((g - 150.5)^2) / 100 = 33.34 x 300 (300^2 - 1) / 12 = 75014166.5 on 299 df.
+#[test]
+fn a_design_long_in_cases_is_fitted_when_its_cross_products_fit() {
+    let source = "INPUT PROGRAM.\nLOOP #i = 0 TO 1000199.\nCOMPUTE g = 1 + MOD(#i, 300).\n\
+                  COMPUTE y = g / 10 + MOD(TRUNC(#i / 300), 2).\nEND CASE.\nEND LOOP.\nEND FILE.\n\
+                  END INPUT PROGRAM.\nUNIANOVA y BY g.\n";
+    let (commands, errors) = parse(source);
+    assert!(errors.is_empty(), "{errors:?}");
+    let mut engine = Engine::default();
+    let mut tables = Vec::new();
+    for command in &commands {
+        tables.extend(engine.execute(&command.command).expect("fits"));
+    }
+    let tests = tables
+        .iter()
+        .find(|t| t.title == "Tests of Between-Subjects Effects")
+        .expect("the tests");
+    let at = |source: &str, column: usize| match &tests
+        .rows
+        .iter()
+        .find(|r| matches!(&r[0], Cell::Text(s) if s == source))
+        .expect("a row")[column]
+    {
+        Cell::Number(n) => *n,
+        other => panic!("{source}: {other:?}"),
+    };
+    for (source, ss, df) in [("g", 75_014_166.5, 299.0), ("Error", 250_050.0, 999_900.0)] {
+        assert!(
+            (at(source, 1) - ss).abs() <= 1e-6 * ss,
+            "{source}: {}",
+            at(source, 1)
+        );
+        assert_eq!(at(source, 2), df, "{source} df");
     }
 }

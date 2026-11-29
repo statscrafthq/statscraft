@@ -2225,12 +2225,12 @@ impl Engine {
         let effects = effects_of(&terms, &factor_names, &covariate_names)?;
         crate::glm::check_columns("GENLIN", &d, &effects)?;
         let design = Fit::new(&d, effects, &d.y, crit.singular);
+        let design_x = design.design(&d);
         let kept: Vec<usize> = (0..design.p)
             .filter(|&j| !design.redundant[j])
             .filter(|&j| !(multinomial && design.effects[0].is_intercept() && j == 0))
             .collect();
-        let x: Vec<Vec<f64>> = design
-            .x
+        let x: Vec<Vec<f64>> = design_x
             .iter()
             .map(|row| kept.iter().map(|&j| row[j]).collect())
             .collect();
@@ -3574,7 +3574,7 @@ impl Engine {
         let type1_of = || {
             let p = design.p;
             let mut xwx = vec![vec![0.0; p]; p];
-            for (i, row) in design.x.iter().enumerate() {
+            for (i, row) in design_x.iter().enumerate() {
                 let w = c.f[i] * c.a(i);
                 for (a, out) in xwx.iter_mut().enumerate() {
                     if row[a] != 0.0 {

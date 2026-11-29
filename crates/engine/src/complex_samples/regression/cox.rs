@@ -1059,6 +1059,7 @@ impl Engine {
             e.label = parts.collect::<Vec<_>>().join(" * ");
         }
         let fit = Fit::new(&d, effects, &d.y, c.criteria.singular);
+        let fit_x = fit.design(&d);
         let p = fit.p;
         let cols: Vec<usize> = (1..p).filter(|&j| !fit.redundant[j]).collect();
         // the reference pattern: factors at their last level, covariates at their weighted means
@@ -1095,7 +1096,7 @@ impl Engine {
                 stop,
                 event: event[r] && stop == spans[r].1,
                 w: w_rows[r],
-                z: cols.iter().map(|&j| fit.x[m][j] - reference[j]).collect(),
+                z: cols.iter().map(|&j| fit_x[m][j] - reference[j]).collect(),
             })
             .collect();
         // each record's last model row, None for a record in no risk set
@@ -1195,8 +1196,7 @@ impl Engine {
         // a coefficient that a covariate range turns large while its error stays large may be
         // infinite
         for &j in &cols {
-            let (lo, hi) = fit
-                .x
+            let (lo, hi) = fit_x
                 .iter()
                 .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), x| {
                     (lo.min(x[j]), hi.max(x[j]))

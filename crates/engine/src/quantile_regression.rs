@@ -653,7 +653,7 @@ impl Engine {
         let w: Vec<f64> = (0..n).map(|i| d.f[i] * d.g[i]).collect();
         let big_n: f64 = d.f.iter().sum();
         let x: Vec<Vec<f64>> = fit
-            .x
+            .design(&d)
             .iter()
             .map(|row| kept.iter().map(|&j| row[j]).collect())
             .collect();
