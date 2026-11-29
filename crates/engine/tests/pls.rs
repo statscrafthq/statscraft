@@ -1,8 +1,11 @@
 //! PLS on invented data. The expected numbers come from an independent NIPALS written in base
-//! R for this purpose (no PLS package): frequency weights by repeating rows, the latent factors
-//! of several dependents by iterating NIPALS to convergence instead of an eigenproblem, the
-//! sign of a factor chosen so its Y weights add up to a positive number, and the tables and
-//! casewise values written out from the formulas of the Algorithms manual.
+//! R for this purpose: frequency weights by repeating rows, the latent factors of several
+//! dependents by iterating NIPALS to convergence instead of an eigenproblem, the sign of a
+//! factor chosen so its Y weights add up to a positive number, and the tables and casewise
+//! values written out from the formulas of the Algorithms manual. The weights, the loadings,
+//! the Y weights, the coefficients, the constants and the X variance of the models A to D also
+//! agree to 1e-8 with the R package `pls` (plsr, orthogonal scores method), run on the same data:
+//! lab/oracles/pls/pls.R.
 
 use crate::common::{run, run_error};
 use statscraft_data::{Dataset, Values};

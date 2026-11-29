@@ -18,6 +18,12 @@
 //! random effects, the sandwich over clinics, the means and contrasts by the delta method with
 //! the step-down adjustments written out, and the saved predictions with the prediction error
 //! variance from the mixed model equations.
+//!
+//! An outside check, with lme4 (lab/oracles/genlinmixed/glmm.R): the normal target with a random
+//! intercept is the linear mixed model, so its estimates, standard errors, variances and -2 REML
+//! must equal lmer's. The pseudo likelihood fits of the binary and the Poisson target have no
+//! package to equal (glmer's Laplace fit is another approximation of the same model), so they are
+//! held to glmer's numbers within 15 percent, which finds a wrong sign or scale, not a small error.
 
 use crate::common::table;
 use statscraft_engine::{Cell, Engine, Table};
@@ -1222,4 +1228,109 @@ fn a_nominal_target_with_fixed_effects_only_is_the_multinomial_logit() {
         assert!(near(got_se, se), "{row}: {got_se} vs {se}");
         close(value(&tables, fixed, row, "df"), 116.0, row);
     }
+}
+
+#[test]
+fn the_normal_target_equals_lmer_and_the_pseudo_likelihood_fits_stay_near_glmer() {
+    let lmer = |tables: &[Table], want: &[(&str, f64, f64)], variances: [f64; 2], deviance: f64| {
+        let fixed = "Estimates of Fixed Effects";
+        for (name, b, se) in want {
+            let tolerance = |x: f64| 1e-5 * x.abs().max(1.0);
+            let got = value(tables, fixed, name, "Estimate");
+            assert!((got - b).abs() < tolerance(*b), "{name}: {got} vs {b}");
+            let got = value(tables, fixed, name, "Std. Error");
+            assert!(
+                (got - se).abs() < tolerance(*se),
+                "{name} se: {got} vs {se}"
+            );
+        }
+        let cov = "Estimates of Covariance Parameters";
+        for (i, want) in variances.into_iter().enumerate() {
+            let got = nth(tables, cov, i, "Estimate");
+            assert!(
+                (got - want).abs() < 1e-5 * want,
+                "variance {i}: {got} vs {want}"
+            );
+        }
+        let got = value(
+            tables,
+            "Information Criteria",
+            "-2 Restricted Log Pseudo",
+            "Value",
+        );
+        assert!(
+            (got - deviance).abs() < 1e-5 * deviance,
+            "-2 REML: {got} vs {deviance}"
+        );
+    };
+    let normal = run(&format!(
+        "{COUNTS}GENLINMIXED /DATA_STRUCTURE SUBJECTS=person /FIELDS TARGET=score\n\
+         /FIXED EFFECTS=treat time /RANDOM USE_INTERCEPT=TRUE SUBJECTS=person\n\
+         /BUILD_OPTIONS DF_METHOD=SATTERTHWAITE."
+    ));
+    // the residual variance, then the person variance (lmer prints them the other way round)
+    lmer(
+        &normal,
+        &[
+            ("Intercept", 10.4788809524, 0.8001427173),
+            ("[treat=1", 0.1823333333, 1.1006445141),
+            ("time", 1.5195714286, 0.3715868395),
+        ],
+        [0.966537455036, 2.867456290464],
+        192.0383080264,
+    );
+    // within 15 percent of glmer's Laplace fit
+    let near = |got: f64, want: f64, what: &str| {
+        assert!(
+            (got - want).abs() <= 0.15 * want.abs(),
+            "{what}: {got} vs glmer {want}"
+        );
+    };
+    let binary = run(&format!(
+        "{BINARY}GENLINMIXED /DATA_STRUCTURE SUBJECTS=clinic /FIELDS TARGET=cured\n\
+         /FIXED EFFECTS=dose arm /RANDOM USE_INTERCEPT=TRUE SUBJECTS=clinic\n\
+         /BUILD_OPTIONS PCONVERGE=1E-10."
+    ));
+    let fixed = "Estimates of Fixed Effects";
+    near(
+        value(&binary, fixed, "Intercept", "Estimate"),
+        -0.144155307901,
+        "binary intercept",
+    );
+    near(
+        value(&binary, fixed, "dose", "Estimate"),
+        -0.322110255456,
+        "binary dose",
+    );
+    near(
+        value(&binary, fixed, "[arm=1", "Estimate"),
+        1.033344262680,
+        "binary arm",
+    );
+    near(
+        nth(&binary, "Estimates of Covariance Parameters", 0, "Estimate"),
+        0.938079293851,
+        "clinic variance",
+    );
+    let poisson = run(&format!(
+        "{COUNTS}GENLINMIXED /DATA_STRUCTURE SUBJECTS=person /FIELDS TARGET=visits\n\
+         /TARGET_OPTIONS DISTRIBUTION=POISSON /FIXED EFFECTS=treat time\n\
+         /RANDOM EFFECTS=time USE_INTERCEPT=TRUE SUBJECTS=person COVARIANCE_TYPE=UNSTRUCTURED\n\
+         /BUILD_OPTIONS PCONVERGE=1E-10."
+    ));
+    near(
+        value(&poisson, fixed, "Intercept", "Estimate"),
+        0.383796914461,
+        "poisson intercept",
+    );
+    near(
+        value(&poisson, fixed, "[treat=1", "Estimate"),
+        0.229678397268,
+        "poisson treat",
+    );
+    near(
+        value(&poisson, fixed, "time", "Estimate"),
+        0.722802506927,
+        "poisson time",
+    );
 }

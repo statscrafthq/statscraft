@@ -231,3 +231,92 @@ fn neural_refuses_bad_variables() {
     );
     assert!(fails(&mut e, "MLP x WITH y /PARTITION VARIABLE=y.").contains("partition"));
 }
+
+/// The 40 cases of lab/oracles/mlp/mlp.R: y is a smooth function of x1 and x2 with noise.
+const SMOOTH: &str = "DATA LIST FREE /x1 x2 y.
+BEGIN DATA.
+-0.82 -0.07 -1.64
+0.84 0.68 1.35
+-0.26 0.25 -1.19
+-1.66 -1.08 -2.04
+0.43 0.46 0.88
+0.52 0.96 0.57
+-1.53 1.36 -1.05
+1.76 0.5 2.86
+-0.37 -0.52 -0.89
+1.23 0.52 2.16
+1.49 -0.9 0.99
+0.98 -0.85 1.04
+1.88 0.5 2.55
+1.55 0.03 1.96
+1.18 -1.34 0.64
+0.33 1.57 -0.51
+1.04 -0.76 1.54
+-0.19 0.86 -0.97
+-0.41 1.15 -0.78
+-1.87 0.89 -1.2
+1.79 -0.69 1.7
+0.87 1.96 0.12
+0.42 -1.02 0.98
+-1.69 1.06 -1.43
+0.92 -1.96 0.73
+0.77 1.21 0.93
+-0.45 0.96 -1.04
+-1.08 -1.17 -1.92
+0.91 1.56 0.75
+-0.01 -1.24 1.03
+0.01 1.81 -0.48
+1.39 -1.91 0.54
+0.22 0.39 -0.04
+1.01 0.65 2.08
+1.78 0.62 2.3
+0.98 -0.43 1.48
+-1.78 0.82 -1.1
+-1.52 -1.97 -1.91
+-1.91 1.76 -0.09
+-1.85 0.49 -1.48
+END DATA.
+";
+
+/// The training error cannot fall below the best a network of this shape can do, which nnet finds
+/// from 200 random starts (lab/oracles/mlp/mlp.R: a sum of squares of 0.5984228948 on the
+/// standardized values, so 0.2992114474 as the engine counts it, half the sum); and the best of a few
+/// seeded runs of the engine must come close to it, which a wrong gradient or error would not.
+#[test]
+fn mlp_reaches_the_error_the_best_nnet_network_reaches() {
+    let best_nnet = 0.2992114474;
+    let mut lowest = f64::INFINITY;
+    for seed in 1..=6 {
+        let mut e = Engine::default();
+        let tables = run(
+            &mut e,
+            &format!(
+                "{SMOOTH}SET SEED={seed}.
+MLP y WITH x1 x2 /RESCALE COVARIATE=STANDARDIZED DEPENDENT=STANDARDIZED
+  /PARTITION TRAINING=100 TESTING=0 HOLDOUT=0
+  /ARCHITECTURE AUTOMATIC=NO HIDDENLAYERS=1 (NUMUNITS=3) HIDDENFUNCTION=TANH OUTPUTFUNCTION=IDENTITY
+  /CRITERIA TRAINING=BATCH OPTIMIZATION=SCALEDCONJUGATE
+  /PRINT SUMMARY."
+            ),
+        );
+        let summary = table(&tables, "Model Summary");
+        let error = summary
+            .rows
+            .iter()
+            .find(|r| matches!(&r[1], Cell::Text(t) if t == "Sum of Squares Error"))
+            .map(|r| match r[2] {
+                Cell::Number(n) => n,
+                _ => panic!("no number"),
+            })
+            .expect("the error row");
+        assert!(
+            error >= best_nnet * (1.0 - 1e-6),
+            "seed {seed}: {error} is below the best that nnet found, {best_nnet}"
+        );
+        lowest = lowest.min(error);
+    }
+    assert!(
+        lowest <= best_nnet * 1.10,
+        "the best of six runs, {lowest}, is more than 10 percent above nnet's {best_nnet}"
+    );
+}

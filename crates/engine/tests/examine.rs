@@ -4,9 +4,8 @@
 //! at another level, the M-estimators, Kolmogorov-Smirnov with the Lilliefors significance); they
 //! come from an independent implementation of the manual's formulas in a general statistics
 //! library, which read the published table of Molin and Abdi from its source document.
-//! Shapiro-Wilk follows Royston's algorithm (AS R94); its values here are ours, which the
-//! reference program confirms to ten decimals in `reference_procedures.rs` and SciPy to its
-//! single precision.
+//! Shapiro-Wilk follows Royston's algorithm (AS R94); its values here are those of R's
+//! `shapiro.test` (lab/oracles/examine-r2/sw.R), which uses the same algorithm, to 11 digits.
 
 use crate::common::run;
 use statscraft_engine::{Cell, Engine, Table};
@@ -61,6 +60,17 @@ fn close(actual: &Cell, expected: f64) {
     };
     assert!(
         (actual - expected).abs() <= 1e-9 * expected.abs().max(1.0),
+        "{actual} is not {expected}"
+    );
+}
+
+/// `actual` within `tolerance` of `expected` relative to `expected`, for values that are small.
+fn relative(actual: &Cell, expected: f64, tolerance: f64) {
+    let Cell::Number(actual) = actual else {
+        panic!("not a number: {actual:?}, expected {expected}");
+    };
+    assert!(
+        (actual - expected).abs() <= tolerance * expected.abs(),
         "{actual} is not {expected}"
     );
 }
@@ -172,15 +182,15 @@ fn examine_interval_robust_estimates_and_normality() {
     close(&age[0], 0.11202064920319454);
     close(&age[1], 30.0);
     assert_eq!(text(&age[2]), ">0.200");
-    close(&age[3], 0.939703856064351);
+    relative(&age[3], 0.9397038560643518, 1e-11);
     close(&age[4], 30.0);
-    close(&age[5], 0.08930372374887008);
+    relative(&age[5], 0.08930372374887467, 1e-11);
     let spend = row("monthly_spend");
     close(&spend[0], 0.12970452896705892);
     close(&spend[1], 28.0);
     assert_eq!(text(&spend[2]), ">0.200");
-    close(&spend[3], 0.9490669841087788);
-    close(&spend[5], 0.1877046750694561);
+    relative(&spend[3], 0.9490669841087791, 1e-11);
+    relative(&spend[5], 0.18770467506946073, 1e-11);
     assert!(engine.warnings().is_empty(), "{:?}", engine.warnings());
     // the normal and detrended Q-Q plot of each variable
     assert_eq!(engine.take_charts().len(), 4);
@@ -236,9 +246,9 @@ fn examine_weighted_robust_estimates_and_normality() {
     close(&age[1], 42.6138);
     close(&age[2], 0.06624611500901828);
     // the weights are rounded to whole numbers and the series expanded
-    close(&age[3], 0.9248927348671178);
+    relative(&age[3], 0.9248927348671192, 1e-11);
     close(&age[4], 43.0);
-    close(&age[5], 0.0078014985613992305);
+    relative(&age[5], 0.007801498561400108, 1e-11);
 }
 
 #[test]
@@ -249,10 +259,9 @@ fn examine_normality_of_large_samples() {
     let age = NORMALITY.map(|c| cell(normality, &["age"], c).clone());
     close(&age[0], 0.08496926166739543);
     close(&age[2], 0.0012973263191633254);
-    close(&age[3], 0.9517290887761443);
+    relative(&age[3], 0.9517290887761446, 1e-11);
     close(&age[4], 200.0);
-    let Cell::Number(p) = age[5] else { panic!() };
-    assert!((p - 2.7796452849009893e-06).abs() < 1e-17);
+    relative(&age[5], 2.779645284901177e-06, 1e-11);
     // non-integer weights allow Shapiro-Wilk up to 50 cases only
     let mut engine = loaded("survey_basic_phpwriter.sav");
     let tables = run(
@@ -285,8 +294,8 @@ fn examine_shapiro_wilk_published_example() {
     let x = NORMALITY.map(|c| cell(normality, &["x"], c).clone());
     close(&x[0], 0.25921535714887756);
     close(&x[2], 0.037407621800030794);
-    close(&x[3], 0.7888146948353868);
-    close(&x[5], 0.006703814056502814);
+    relative(&x[3], 0.7888146948353874, 1e-11);
+    relative(&x[5], 0.006703814056502925, 1e-11);
     let descriptives = all(&tables, "Descriptives")[0];
     close(
         cell(descriptives, &["x", "5% Trimmed Mean"], "Statistic"),

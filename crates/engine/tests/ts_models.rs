@@ -575,3 +575,146 @@ fn exsmooth_seasonal_forecasts_from_early_in_the_series() {
     }
     assert_eq!(fit[14], None);
 }
+
+/// The EXSMOOTH recursions against R's `HoltWinters` with the weights and the start states given,
+/// so that no optimiser and no start rule is involved (lab/oracles/exsmooth-r/hw.R). The columns:
+/// the model, its subcommands, the series, and from R the sum of squared one-step errors and the
+/// fitted values of the first, the fifth and the last case.
+#[test]
+fn exsmooth_recursions_agree_with_holtwinters() {
+    let season = "(-9 -6 -2 2 5 8 9 6 2 -2 -5 -8)";
+    let index = "(0.92 0.95 0.98 1.01 1.04 1.07 1.08 1.04 1 0.97 0.94 0.9)";
+    let cases = [
+        (
+            "NN",
+            "/ALPHA=0.3 /INITIAL=(50,0)",
+            TANK,
+            652.5504661881432,
+            [50.0, 48.22765999999999, 49.51984297048902],
+        ),
+        (
+            "LN",
+            "/ALPHA=0.3 /GAMMA=0.2 /INITIAL=(50,0.1)",
+            TANK,
+            926.8001906901566,
+            [50.1, 47.99645075199999, 49.7253959725705],
+        ),
+        (
+            "NA",
+            &format!("/PERIOD=12 /SEASFACT={season} /ALPHA=0.3 /DELTA=0.4 /INITIAL=(114,0)"),
+            RENTALS,
+            422.73026584529924,
+            [105.0, 126.47093, 143.0437124365547],
+        ),
+        (
+            "LA",
+            &format!(
+                "/PERIOD=12 /SEASFACT={season} /ALPHA=0.3 /GAMMA=0.2 /DELTA=0.4 /INITIAL=(114,0.5)"
+            ),
+            RENTALS,
+            218.44041536172017,
+            [105.5, 130.23858892799996, 142.50823373350318],
+        ),
+        (
+            "LM",
+            &format!(
+                "/PERIOD=12 /SEASFACT={index} /ALPHA=0.3 /GAMMA=0.2 /DELTA=0.4 /INITIAL=(114,0.5)"
+            ),
+            RENTALS,
+            334.68596371968255,
+            [105.34, 130.88712457744174, 140.38583925863628],
+        ),
+        (
+            "NM",
+            &format!("/PERIOD=12 /SEASFACT={index} /ALPHA=0.3 /DELTA=0.4 /INITIAL=(114,0)"),
+            RENTALS,
+            536.7539046690406,
+            [104.88000000000001, 126.80384728292101, 141.12922822653417],
+        ),
+    ];
+    for (model, options, series, sse, [first, fifth, last]) in cases {
+        let r = run(&format!(
+            "{}EXSMOOTH y /MODEL={model} {options}.\n",
+            data("y", series)
+        ));
+        let fit: Vec<f64> = column(&r.engine, "FIT_1")
+            .into_iter()
+            .map(Option::unwrap)
+            .collect();
+        let error: f64 = column(&r.engine, "ERR_1")
+            .iter()
+            .flatten()
+            .map(|e| e * e)
+            .sum();
+        assert!(
+            close(error, sse, 1e-9 * sse),
+            "{model}: SSE {error} against {sse}"
+        );
+        for (got, want, what) in [
+            (fit[0], first, "first"),
+            (fit[4], fifth, "fifth"),
+            (fit[fit.len() - 1], last, "last"),
+        ] {
+            assert!(
+                close(got, want, 1e-9 * want),
+                "{model} {what}: {got} against {want}"
+            );
+        }
+    }
+}
+
+/// AR(1) and MA(1) with a constant by exact maximum likelihood, to 1e-5, against R's `arima` run
+/// with tight convergence (lab/oracles/timeseries/arima_exact.R): next to the tests above whose
+/// tolerances of 0.2 to 7 percent allow for the start values of the innovations. R's moving-average
+/// sign is the opposite of ours.
+#[test]
+fn arima_1_0_0_and_0_0_1_with_a_constant_agree_with_r_to_1e_5() {
+    for (model, name, sign, coefficient, se, constant, constant_se, sigma2) in [
+        (
+            "(1,0,0)",
+            "AR1",
+            1.0,
+            0.803426782277617,
+            0.0728594866239884,
+            49.663831399916326,
+            1.3623338854884608,
+            4.88244351297772,
+        ),
+        (
+            "(0,0,1)",
+            "MA1",
+            -1.0,
+            0.850858948916529,
+            0.082217227394291,
+            49.76687274755603,
+            0.588681258879938,
+            6.16258446359221,
+        ),
+    ] {
+        let r = run(&format!(
+            "{}ARIMA level /MODEL={model} /MXITER=200 /SSQPCT=1E-12 /PAREPS=1E-10.\n",
+            data("level", TANK)
+        ));
+        let (got, got_se) = estimate(&r.tables, name);
+        let (mu, mu_se) = estimate(&r.tables, "Constant");
+        assert!(
+            close(got, sign * coefficient, 1e-5 * coefficient),
+            "{model} {name}: {got}"
+        );
+        assert!(
+            close(mu, constant, 1e-5 * constant),
+            "{model} constant: {mu}"
+        );
+        // the standard errors come from the information matrix by another route: within 0.2 percent
+        assert!(close(got_se, se, 2e-3 * se), "{model} {name} se: {got_se}");
+        assert!(
+            close(mu_se, constant_se, 2e-3 * constant_se),
+            "{model} constant se: {mu_se}"
+        );
+        let ssq = statistic(&r.tables, "Residual sum of squares");
+        assert!(
+            close(ssq, 60.0 * sigma2, 1e-3 * 60.0 * sigma2),
+            "{model} ssq: {ssq}"
+        );
+    }
+}
