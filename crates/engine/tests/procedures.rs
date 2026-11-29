@@ -731,12 +731,13 @@ fn crosstabs_integer_mode() {
         error(&mut engine, "CROSSTABS VARIABLES=p (1,4) /TABLES=p BY q."),
         "q is not on VARIABLES; in integer mode TABLES uses only those"
     );
+    // a range of more than 1000 values lists the values that occur, with a warning
+    let (commands, _) = parse("CROSSTABS VARIABLES=p (1,4) q (0,5000) /TABLES=p BY q.");
+    engine.execute(&commands[0].command).unwrap();
     assert!(
-        error(
-            &mut engine,
-            "CROSSTABS VARIABLES=p (1,4) q (0,5000) /TABLES=p BY q."
-        )
-        .contains("at most 1000")
+        (engine.warnings().iter()).any(|w| w.contains("q holds 5001 values")),
+        "{:?}",
+        engine.warnings()
     );
 }
 

@@ -225,3 +225,75 @@ WEIGHT BY w.
         ],
     );
 }
+
+/// Integer mode with a row range of 10,000 values: the table lists the four values that occur,
+/// says why in a warning, and the columns keep every value of their short range.
+#[test]
+fn a_long_integer_range_lists_the_values_that_occur() {
+    let data = "DATA LIST FREE /zip g.
+BEGIN DATA.
+10001 1
+10001 2
+10002 1
+15000 1
+19999 1
+END DATA.
+";
+    let (t, warnings) = run(
+        data,
+        "CROSSTABS VARIABLES=zip(10000,19999) g(1,3) /TABLES=zip BY g /STATISTICS=CHISQ.",
+    );
+    let rows = row_keys(table(&t, "zip by g"));
+    let shown: Vec<&str> = (rows.iter())
+        .map(|r| r.split(" / ").next().unwrap())
+        .collect();
+    assert_eq!(shown, ["10001", "10002", "15000", "19999", "Total"]);
+    check(
+        &t,
+        &[
+            ("zip by g", "10001 / Count", "g / 1", 1.0),
+            ("zip by g", "10001 / Count", "g / 2", 1.0),
+            ("zip by g", "10001 / Count", "g / 3", 0.0),
+            ("zip by g", "Total / Count", "Total", 5.0),
+        ],
+    );
+    assert!(
+        (warnings.iter()).any(|w| w.contains("zip") && w.contains("10000 values")),
+        "{warnings:?}"
+    );
+}
+
+/// Integer mode with MISSING=REPORT: the bar chart takes the user-missing value 9 that occurs,
+/// marked, and none of the empty values 3 to 8 of the range.
+#[test]
+fn the_bar_chart_of_report_shows_user_missing_values() {
+    let source = "DATA LIST FREE /a b.
+BEGIN DATA.
+1 1
+1 2
+2 1
+9 1
+9 2
+9 2
+END DATA.
+MISSING VALUES a (9).
+CROSSTABS VARIABLES=a(1,9) b(1,2) /TABLES=a BY b /MISSING=REPORT /BARCHART.";
+    let mut engine = Engine::default();
+    let (commands, errors) = parse(source);
+    assert!(errors.is_empty(), "{errors:?}");
+    for command in &commands {
+        engine.execute(&command.command).unwrap();
+    }
+    let charts = engine.take_charts();
+    let chart = &charts[0];
+    let values: Vec<&Cell> = chart.categories.iter().map(|c| &c.value).collect();
+    assert_eq!(
+        values,
+        [&Cell::Number(1.0), &Cell::Number(2.0), &Cell::Number(9.0)]
+    );
+    let missing: Vec<bool> = chart.categories.iter().map(|c| c.missing).collect();
+    assert_eq!(missing, [false, false, true]);
+    assert!(chart.categories[2].label.ends_with("(missing)"));
+    let counts: Vec<&[f64]> = chart.series.iter().map(|s| &s.values[..]).collect();
+    assert_eq!(counts, [&[1.0, 1.0, 1.0][..], &[1.0, 0.0, 2.0][..]]);
+}

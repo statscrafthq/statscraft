@@ -1310,29 +1310,33 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  STATISTICS alone is CHISQ: Pearson, likelihood ratio, linear-by-linear (numeric variables), and for\n\
                  a 2 x 2 table Fisher's exact test (on whole counts, rounded or truncated by COUNT) and the\n\
                  continuity correction. ALL is every statistic, CMH with 1. Each measure gives its value, asymptotic\n\
-                 standard error, approximate T and significance; a table with one row or column gets none. Symmetric\n\
-                 Measures holds PHI (phi, Cramer's V), CC (contingency coefficient), BTAU, CTAU (Kendall's tau-b,\n\
-                 tau-c), GAMMA and CORR (Spearman, Pearson; numeric only). Directional Measures holds LAMBDA (lambda,\n\
-                 Goodman and Kruskal's tau), UC (uncertainty coefficient), D (Somers' d) and ETA (numeric).\n\
+                 standard error, approximate T and significance; a table with one row or column gets none but\n\
+                 kappa. Symmetric Measures holds PHI (phi, Cramer's V), CC (contingency coefficient), BTAU, CTAU\n\
+                 (Kendall's tau-b, tau-c), GAMMA and CORR (Spearman, Pearson; numeric only). Directional Measures\n\
+                 holds LAMBDA (lambda, Goodman and Kruskal's tau), UC (uncertainty coefficient), D (Somers' d) and\n\
+                 ETA (numeric).\n\
                  KAPPA uses the square table over the values of both variables (same type), unseen pairs counted\n\
                  0. MCNEMAR adds the exact McNemar test (2 x 2) or McNemar-Bowker (larger) to the chi-square\n\
                  table, for rows and columns with the same values. RISK gives a Risk Estimate table for 2 x 2\n\
                  tables: the odds ratio and each column's risk, with 95% intervals. CMH treats the layers as\n\
-                 strata of 2 x 2 tables: Breslow-Day and Tarone (homogeneity), Cochran and Mantel-Haenszel\n\
+                 strata of 2 x 2 tables: Breslow-Day and Tarone (homogeneity, over the strata with cases in the\n\
+                 first row and the first column; df is their number less one), Cochran and Mantel-Haenszel\n\
                  (conditional independence), and the common odds ratio with its 95% interval, tested against the\n\
                  value in parentheses.\n\
                  COUNT makes weighted counts whole before anything is computed: CASE each case's weight, CELL each\n\
-                 cell's count, by ROUND or TRUNCATE. A keyword left out is CELL or ROUND. Without COUNT, or with\n\
-                 ASIS, the weights stay as they are.\n\
+                 cell's count, by ROUND or TRUNCATE; a row or column whose cells all become 0 then drops out. A\n\
+                 keyword left out is CELL or ROUND. Without COUNT, or with ASIS, the weights stay as they are.\n\
                  VARIABLES switches to integer mode: a range follows each list and covers all of it, and values are\n\
-                 cut to whole numbers. Rows and columns are every value of the range, with or without cases; a value\n\
-                 outside it makes the case missing. Statistics use the values that occur. TABLES then names only\n\
+                 cut to whole numbers. Rows and columns are every value of the range, with or without cases (a range\n\
+                 of more than 1000 values lists the values that occur, with a warning); a value outside it makes the\n\
+                 case missing. Statistics use the values that occur. TABLES then names only\n\
                  variables of VARIABLES, and TO and ALL follow their order there. MISSING=REPORT (integer mode only)\n\
                  shows user-missing row and column values, marked (missing): their cells hold counts only, stay out\n\
                  of totals, percentages and statistics, and the cases count as missing.\n\
                  BARCHART adds a clustered bar chart per table: a cluster per row category, a bar per column\n\
-                 category, counts summed over the layers. FORMAT also accepts BOX, NOBOX, INDEX, NOINDEX, PIVOT and\n\
-                 NOPIVOT, which change nothing, with one warning.\n\
+                 category, counts summed over the layers; with MISSING=REPORT the user-missing values that occur\n\
+                 take part too, marked (missing). FORMAT also accepts BOX, NOBOX, INDEX, NOINDEX, PIVOT and NOPIVOT,\n\
+                 which change nothing, with one warning.\n\
                  WRITE writes one record per cell to the file of the PROCEDURE OUTPUT before the command, after an\n\
                  Output File Summary table. Columns 1-16 hold the split-file group (from 1), table number and count\n\
                  as whole numbers; then come the row, column and control values in 8-column fields (whole numbers in\n\

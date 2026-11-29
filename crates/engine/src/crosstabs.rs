@@ -98,8 +98,8 @@ fn whole_categories(
         .collect()
 }
 
-/// Integer mode shows every whole value of a row or column variable's range, so a range is kept
-/// to this many values.
+/// Integer mode shows every whole value of a row or column variable's range of up to this many
+/// values; a longer range lists the values that occur, as general mode does.
 const MOST_VALUES: f64 = 1000.0;
 
 /// One layer of a table: the categories that occur in it and the weighted counts.
@@ -328,13 +328,14 @@ fn ordered(a: &Key, b: &Key, descending: bool) -> Ordering {
 
 /// The blocks of one table: every combination of layer categories that occurs, the last layer
 /// variable outermost. `descending` orders the rows from the highest value; columns and layers
-/// stay ascending. `/COUNT CELL` makes every cell a whole count before the totals; without
-/// `fixed`, a row, column or layer that keeps no case then drops out. `fixed` gives the rows
-/// and columns of integer mode, every value of their ranges.
+/// stay ascending. `/COUNT CELL` makes every cell a whole count before the totals; a row or
+/// column not `fixed`, or a layer, that keeps no case then drops out. `fixed` gives the rows
+/// and the columns of integer mode, every value of their ranges, None for those that list the
+/// values that occur.
 fn blocks(
     keys: &[Vec<Option<Key>>],
     weights: Option<&[f64]>,
-    (descending, fixed): (bool, Option<&[Vec<Key>; 2]>),
+    (descending, fixed): (bool, [Option<&[Key]>; 2]),
     (count, truncate): (WeightCount, bool),
 ) -> Vec<Block> {
     let order = |a: &Key, b: &Key| a.compare(b);
@@ -368,14 +369,13 @@ fn blocks(
         .map(|layer| {
             let inside: Vec<&(Vec<&Key>, f64)> =
                 cases.iter().filter(|(v, _)| v[2..] == layer[..]).collect();
-            let (mut rows, mut columns) = match fixed {
-                Some([rows, columns]) => {
-                    (distinct(rows.iter().collect(), descending), columns.clone())
-                }
-                None => (
-                    distinct(inside.iter().map(|(v, _)| v[0]).collect(), descending),
-                    distinct(inside.iter().map(|(v, _)| v[1]).collect(), false),
-                ),
+            let mut rows = match fixed[0] {
+                Some(rows) => distinct(rows.iter().collect(), descending),
+                None => distinct(inside.iter().map(|(v, _)| v[0]).collect(), descending),
+            };
+            let mut columns = match fixed[1] {
+                Some(columns) => columns.to_vec(),
+                None => distinct(inside.iter().map(|(v, _)| v[1]).collect(), false),
             };
             let mut counts = vec![vec![0.0; columns.len()]; rows.len()];
             for (values, w) in inside {
@@ -394,21 +394,18 @@ fn blocks(
                     .iter_mut()
                     .flatten()
                     .for_each(|n| *n = whole(*n, truncate));
-                if fixed.is_none() {
-                    // a row or column made whole to no cases is like a value no case has
-                    let kept_columns: Vec<bool> = (0..columns.len())
-                        .map(|j| counts.iter().any(|row| row[j] > 0.0))
-                        .collect();
-                    let kept_rows: Vec<bool> = counts
-                        .iter()
-                        .map(|row| row.iter().any(|n| *n > 0.0))
-                        .collect();
-                    rows = kept(rows, &kept_rows);
-                    columns = kept(columns, &kept_columns);
-                    counts = (kept(counts, &kept_rows).into_iter())
-                        .map(|row| kept(row, &kept_columns))
-                        .collect();
-                }
+                // a row or column made whole to no cases is like a value no case has
+                let kept_columns: Vec<bool> = (0..columns.len())
+                    .map(|j| fixed[1].is_some() || counts.iter().any(|row| row[j] > 0.0))
+                    .collect();
+                let kept_rows: Vec<bool> = (counts.iter())
+                    .map(|row| fixed[0].is_some() || row.iter().any(|n| *n > 0.0))
+                    .collect();
+                rows = kept(rows, &kept_rows);
+                columns = kept(columns, &kept_columns);
+                counts = (kept(counts, &kept_rows).into_iter())
+                    .map(|row| kept(row, &kept_columns))
+                    .collect();
             }
             Block {
                 layer: layer.into_iter().cloned().collect(),
@@ -417,7 +414,7 @@ fn blocks(
             }
         })
         // a layer whose every cell was made whole to 0 has no cases left
-        .filter(|b| !b.rows.is_empty())
+        .filter(|b| !b.rows.is_empty() && !b.columns.is_empty())
         .collect()
 }
 
@@ -442,8 +439,8 @@ pub(crate) fn cell_name(statistic: C) -> &'static str {
 }
 
 /// The clustered bar chart of a table: a cluster per row category, a bar per column category,
-/// the counts summed over the layers. Only the categories of valid values take part, as in the
-/// table.
+/// the counts summed over the layers. The categories are those of the blocks; `missing` tells
+/// a reported user-missing value of the rows (0) or the columns (1), which is marked.
 ///
 /// The two manuals word the roles differently; the dialog manual's reading, clusters by the
 /// row variable and bars by the column variable, is the one followed here.
@@ -452,6 +449,7 @@ fn bar_chart(
     variables: &[Variable],
     shown: &Shown,
     (title, descending): (String, bool),
+    missing: &dyn Fn(usize, &Key) -> bool,
 ) -> Chart {
     let union = |of: &dyn Fn(&Block) -> &Vec<Key>, descending: bool| {
         let mut keys: Vec<&Key> = blocks.iter().flat_map(of).collect();
@@ -477,6 +475,11 @@ fn bar_chart(
     let value = |key: &Key| match key {
         Key::Number(n) => Cell::Number(*n),
         Key::Text(t) => Cell::Text(t.clone()),
+    };
+    // a user-missing value is named as in the table
+    let label = |d: usize, key: &Key| match missing(d, key) {
+        true => format!("{} (missing)", shown.value(&variables[d], key)),
+        false => shown.value(&variables[d], key),
     };
     let numeric_format = |v: &Variable| match v.is_string() {
         true => String::new(),
@@ -507,9 +510,9 @@ fn bar_chart(
         categories: rows
             .iter()
             .map(|key| Category {
-                label: shown.value(&variables[0], key),
+                label: label(0, key),
                 value: value(key),
-                missing: false,
+                missing: missing(0, key),
                 bin: None,
             })
             .collect(),
@@ -517,7 +520,7 @@ fn bar_chart(
             .iter()
             .zip(counts)
             .map(|(key, values)| Series {
-                name: shown.value(&variables[1], key),
+                name: label(1, key),
                 statistic: Statistic::Count,
                 variable: Some(variables[1].name().to_string()),
                 value: value(key),
@@ -569,24 +572,34 @@ fn tables(
             None => categories(v, command.include),
         })
         .collect();
-    // integer mode: the rows and columns are every value of their ranges
-    let every = |v: &Variable| -> Result<Vec<Key>, Error> {
-        let (low, high) = range(v).expect("integer mode lists every variable");
-        if high - low + 1.0 > MOST_VALUES {
-            return Err(Error(format!(
-                "the range of {} holds {} values; as a row or column it can hold at most {MOST_VALUES}",
-                v.name(),
-                high - low + 1.0
-            )));
+    // integer mode: the rows and columns are every value of their ranges; a range longer than
+    // MOST_VALUES shows the values that occur, as general mode does
+    let mut fixed: [Option<Vec<Key>>; 2] = [None, None];
+    if !ranges.is_empty() {
+        for (d, v) in variables.iter().enumerate().take(2) {
+            let (low, high) = range(v).expect("integer mode lists every variable");
+            let size = high - low + 1.0;
+            if size <= MOST_VALUES {
+                fixed[d] = Some(
+                    ((low as i64)..=(high as i64))
+                        .map(|x| Key::Number(x as f64))
+                        .collect(),
+                );
+                continue;
+            }
+            let all = match command.write {
+                Some(CrosstabsWrite::All) => "; WRITE=ALL writes the cells of those values only",
+                _ => "",
+            };
+            let warning = format!(
+                "CROSSTABS: the range of {} holds {size} values, more than {MOST_VALUES}, so the table lists only the values that occur in the data{all}",
+                v.name()
+            );
+            if !warnings.contains(&warning) {
+                warnings.push(warning);
+            }
         }
-        Ok(((low as i64)..=(high as i64))
-            .map(|x| Key::Number(x as f64))
-            .collect())
-    };
-    let fixed = match ranges.is_empty() {
-        true => None,
-        false => Some([every(&variables[0])?, every(&variables[1])?]),
-    };
+    }
     let mut weights = case_weights(data)?;
     if command.count == WeightCount::Case {
         // every case's weight as a whole number; one that becomes 0 is left out
@@ -618,28 +631,36 @@ fn tables(
         summary.push(Cell::Number(n));
         summary.push(number((total > 0.0).then(|| 100.0 * n / total)));
     }
-    let blocks = blocks(&keys, weights.as_deref(), (command.descending, None), count);
-    // integer mode shows empty values of the ranges too; the statistics use the values that occur
-    // REPORT: the table keeps the user-missing values of its rows and columns, marked
+    let blocks = blocks(
+        &keys,
+        weights.as_deref(),
+        (command.descending, [None, None]),
+        count,
+    );
+    // REPORT: the table and the bar chart keep the user-missing values of the rows and the
+    // columns, marked
     let reported = |d: usize, k: &Key| {
         command.report && matches!(k, Key::Number(x) if variables[d].is_user_missing(*x))
     };
+    let reported_keys = command.report.then(|| {
+        let mut keys = keys.clone();
+        // shortcut: a fractional user-missing value whose whole part is not missing shows as
+        // valid here; integer mode expects whole values
+        for (d, v) in variables.iter().enumerate().take(2) {
+            keys[d] = whole_categories(v, true, range(v).expect("integer mode"));
+        }
+        keys
+    });
+    // integer mode shows empty values of the ranges too; the statistics use the values that occur
     let owned: Vec<Block>;
-    let shown_blocks = match &fixed {
-        Some(fixed) => {
-            let mut keys = keys.clone();
-            if command.report {
-                // shortcut: a fractional user-missing value whose whole part is not missing
-                // shows as valid here; integer mode expects whole values
-                for (d, v) in variables.iter().enumerate().take(2) {
-                    keys[d] = whole_categories(v, true, range(v).expect("integer mode"));
-                }
-            }
+    let shown_blocks = match ranges.is_empty() {
+        false => {
             let marks = |d: usize, keys: &[Key]| keys.iter().map(|k| reported(d, k)).collect();
+            let fixed = [fixed[0].as_deref(), fixed[1].as_deref()];
             owned = self::blocks(
-                &keys,
+                reported_keys.as_ref().unwrap_or(&keys),
                 weights.as_deref(),
-                (command.descending, Some(fixed)),
+                (command.descending, fixed),
                 count,
             )
             .into_iter()
@@ -650,7 +671,7 @@ fn tables(
             .collect();
             &owned
         }
-        None => &blocks,
+        true => &blocks,
     };
     let layer_variables = &variables[2..];
     let layer_cells = |block: &Block| -> Vec<Cell> {
@@ -847,8 +868,19 @@ fn tables(
     if command.measures.contains(&CrosstabsMeasure::Cmh) {
         out.extend(cmh_tables(&blocks, command.cmh_odds, &title));
     }
-    let chart = (command.barchart && !blocks.is_empty())
-        .then(|| bar_chart(&blocks, &variables, shown, (title, command.descending)));
+    // REPORT: the chart takes the user-missing values that occur as well
+    let charted = match (&reported_keys, command.barchart) {
+        (Some(keys), true) => {
+            let order = (command.descending, [None, None]);
+            Some(self::blocks(keys, weights.as_deref(), order, count))
+        }
+        _ => None,
+    };
+    let charted = charted.as_deref().unwrap_or(&blocks);
+    let chart = (command.barchart && !charted.is_empty()).then(|| {
+        let order = (title, command.descending);
+        bar_chart(charted, &variables, shown, order, &reported)
+    });
     let records = match command.write {
         Some(write) => write_records(write, shown_blocks, &variables, ranges),
         None => Vec::new(),
