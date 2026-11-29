@@ -731,6 +731,7 @@ core-significance-range = das Signifikanzniveau muss eine Zahl zwischen 0 und 1 
 core-confidence-percent = das Konfidenzniveau muss ein Prozentwert zwischen 0 und 100 sein
 core-not-a-time = { $text } ist keine Uhrzeit; geben Sie sie als { $form } ein
 core-not-number-comma = { $text } ist keine Zahl; das Dezimalzeichen ist ein Komma (SET DECIMAL=COMMA)
+core-not-number-group = { $text } lässt sich als Tausendertrenner oder als Dezimalkomma lesen; geben Sie die Zahl ohne Komma ein (das Dezimalzeichen ist ein Punkt)
 core-label-of-many = { $text } ist die Beschriftung von mehr als einem Wert von { $variable }
 core-not-number-or-label = { $text } ist keine Zahl und keine Wertebeschriftung von { $variable }
 core-paste-file-too-large = diese Datei ist zu groß zum Einfügen: schon eine einzelne Zelle würde mehr als { $seconds } Sekunden dauern

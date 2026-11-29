@@ -263,13 +263,60 @@ fn date_expression(text: &str) -> Result<String, String> {
     Ok(expression)
 }
 
+/// A number written with thousands marks (1,234,567 or 1.234.567,5 under a decimal comma): the
+/// same number as a plain literal, and whether the marks are ambiguous. The marks must stand
+/// in groups of three after one to three leading digits. A single mark with no decimal mark
+/// after it ("1,234") reads as a thousands mark or as a decimal comma, so it is flagged and
+/// the caller refuses it rather than guess. None when the text has no such marks.
+fn group_marks(text: &str, comma: bool) -> Option<(String, bool)> {
+    let (group, decimal) = if comma { ('.', ',') } else { (',', '.') };
+    let (sign, unsigned) = match text.strip_prefix(['-', '+']) {
+        Some(rest) => (&text[..1], rest),
+        None => ("", text),
+    };
+    let (whole, fraction) = match unsigned.split_once(decimal) {
+        Some((whole, fraction)) => (whole, Some(fraction)),
+        None => (unsigned, None),
+    };
+    let mut parts = whole.split(group);
+    let first = parts.next()?;
+    let rest: Vec<&str> = parts.collect();
+    let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
+    if rest.is_empty()
+        || !(1..=3).contains(&first.len())
+        || !digits(first)
+        || !rest.iter().all(|g| g.len() == 3 && digits(g))
+    {
+        return None;
+    }
+    let fraction = fraction.map(|f| format!(".{f}")).unwrap_or_default();
+    let ambiguous = rest.len() == 1 && fraction.is_empty();
+    Some((
+        format!("{sign}{first}{}{fraction}", rest.concat()),
+        ambiguous,
+    ))
+}
+
 /// A number typed into a cell, as the literal the syntax takes. Under SET DECIMAL=COMMA the
 /// mark is the comma and a period is refused, as the F format reads it.
 fn typed_number(text: &str, comma: bool) -> Result<String, String> {
+    let text = text.trim();
+    match group_marks(text, comma) {
+        Some((plain, false)) => {
+            return value(&plain, false)
+                .map_err(|_| t_args("core-not-number", &[("text", format!("{text:?}").into())]));
+        }
+        Some((_, true)) if !comma => {
+            return Err(t_args(
+                "core-not-number-group",
+                &[("text", format!("{text:?}").into())],
+            ));
+        }
+        _ => {}
+    }
     if !comma {
         return value(text, false);
     }
-    let text = text.trim();
     if text.contains('.') {
         return Err(t_args(
             "core-not-number-comma",
@@ -1938,6 +1985,59 @@ mod tests {
         assert_eq!(plan[..4], ["plan", "String", "A10", "10"]);
         assert!(!Field::Width.editable(true) && Field::Width.editable(false));
         assert!(!Field::Type.editable(false));
+    }
+
+    #[test]
+    fn thousands_marks_are_read_only_when_they_cannot_mean_a_decimal_mark() {
+        let ok = |text: &str, comma: bool| typed_number(text, comma).unwrap();
+        // period mode: commas between groups of three, with or without a decimal part
+        assert_eq!(ok("1,234,567", false), "1234567");
+        assert_eq!(ok("1,234.5", false), "1234.5");
+        assert_eq!(ok("-12,345,678.25", false), "-12345678.25");
+        assert_eq!(ok(" +1,000,000 ", false), "1000000");
+        // decimal comma: periods between groups, the comma is the decimal mark
+        assert_eq!(ok("1.234.567", true), "1234567");
+        assert_eq!(ok("1.234,5", true), "1234.5");
+        assert_eq!(ok("-12.345.678,25", true), "-12345678.25");
+        // plain numbers are as before
+        assert_eq!(ok("1234.5", false), "1234.5");
+        assert_eq!(ok("1234,5", true), "1234.5");
+        // one mark and nothing after it is a thousands mark or a decimal comma: refused
+        let lone = typed_number("1,234", false).unwrap_err();
+        assert!(lone.contains("\"1,234\""), "{lone}");
+        assert!(lone.contains("thousands mark"), "{lone}");
+        // under a decimal comma a lone period keeps its own refusal; a lone comma is a decimal
+        assert!(
+            typed_number("1.234", true)
+                .unwrap_err()
+                .contains("decimal mark is a comma")
+        );
+        assert_eq!(ok("1,234", true), "1.234");
+        // groups that are not groups of three are no thousands marks
+        for bad in [
+            "1,23,456",
+            "1234,567.8",
+            "1,2345",
+            ",234,567",
+            "1,234,56",
+            "1,234.5.6",
+            "1,234,567,",
+        ] {
+            assert!(typed_number(bad, false).is_err(), "{bad}");
+        }
+        for bad in ["1.23.456", "1234.567,8", "1.234.567."] {
+            assert!(typed_number(bad, true).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_cell_takes_a_pasted_number_with_thousands_marks() {
+        let session = survey();
+        assert_eq!(
+            with(&session, "age", |v| cell_edit(v, 1, "1,234,567")).unwrap(),
+            "IF ($CASENUM = 2) age = 1234567."
+        );
+        assert!(with(&session, "age", |v| cell_edit(v, 1, "1,234")).is_err());
     }
 
     #[test]

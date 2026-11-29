@@ -731,6 +731,7 @@ core-significance-range = le niveau de signification doit être un nombre entre 
 core-confidence-percent = le niveau de confiance doit être un pourcentage entre 0 et 100
 core-not-a-time = { $text } n'est pas une heure ; saisissez-la sous la forme { $form }
 core-not-number-comma = { $text } n'est pas un nombre ; le séparateur décimal est la virgule (SET DECIMAL=COMMA)
+core-not-number-group = { $text } se lit comme un séparateur de milliers ou comme une virgule décimale ; saisissez-le sans virgule (le séparateur décimal est le point)
 core-label-of-many = { $text } est le libellé de plus d'une valeur de { $variable }
 core-not-number-or-label = { $text } n'est ni un nombre ni un libellé de valeur de { $variable }
 core-paste-file-too-large = ce fichier est trop grand pour y coller : même une seule cellule prendrait plus de { $seconds } secondes
