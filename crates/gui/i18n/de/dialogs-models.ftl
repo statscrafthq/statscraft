@@ -1105,7 +1105,7 @@ models-adv-fixed-needs = Feste Effekte brauchen einen Term oder die Konstante
 models-adv-random-needs = Zufällige Effekte brauchen die Konstante oder einen Term
 models-adv-random-subject-gone = { $name } in den zufälligen Effekten ist kein Subjekt mehr
 models-adv-repeated-needs-subjects = Messwiederholungen brauchen die Subjektvariablen
-models-adv-tick-subjects = Markieren Sie unter den zufälligen Effekten jedes Subjekt, oder fügen Sie wiederholte Variablen hinzu
+models-adv-tick-subjects = markieren Sie unter den zufälligen Effekten jedes Subjekt, oder fügen Sie wiederholte Variablen hinzu
 models-adv-g-needs-random = Die Kovarianz der zufälligen Effekte braucht zufällige Effekte
 models-adv-r-needs-repeated = Die Kovarianz der Residuen braucht wiederholte Variablen
 

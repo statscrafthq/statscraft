@@ -43,7 +43,7 @@ more-ts-what-max-lag = Höchster Lag
 more-ts-what-diff = Grad der Differenzenbildung
 more-ts-what-sdiff = Grad der saisonalen Differenzenbildung
 more-ts-what-period = Periode
-more-ts-two-series = Fügen Sie mindestens zwei Reihen hinzu
+more-ts-two-series = fügen Sie mindestens zwei Reihen hinzu
 
 ## Seasonal decomposition
 
@@ -89,7 +89,7 @@ more-ts-give-names =
 more-ts-cannot-name = { $name } kann keine Variable benennen
 more-ts-already-variable = { $name } ist bereits eine Variable
 more-ts-given-twice = { $name } wurde zweimal angegeben
-more-ts-one-new-series = Fügen Sie mindestens eine neue Reihe hinzu
+more-ts-one-new-series = fügen Sie mindestens eine neue Reihe hinzu
 
 ## Time series options
 
@@ -102,7 +102,7 @@ more-ts-print-detailed = Ausführlich
 more-ts-what-most-new = Höchste Anzahl neuer Variablen
 more-ts-what-most-auto = Höchste Anzahl der Autokorrelations-Lags
 more-ts-what-most-cross = Höchste Anzahl der Kreuzkorrelations-Lags
-more-ts-change-setting = Ändern Sie eine Einstellung oder beginnen Sie mit den Standardwerten
+more-ts-change-setting = ändern Sie eine Einstellung oder beginnen Sie mit den Standardwerten
 more-ts-only-changed = Nur die geänderten Einstellungen werden geschrieben; die übrigen behalten ihre Sitzungswerte
 more-ts-reset-first = Zuerst jede Einstellung auf ihren Anfangswert zurücksetzen
 more-ts-new-variables = Neue Variablen
@@ -150,7 +150,7 @@ more-ts-first-case = Erster Fall
 more-ts-obs-per-cycle = Beobachtungen je Zyklus
 more-ts-dates-note = Leer: der erste Wert seiner Art. Frühere Datumsvariablen werden ersetzt.
 more-ts-what-cycle-period = Periode des Zyklus
-more-ts-type-cycle-period = Geben Sie die Periode des Zyklus ein
+more-ts-type-cycle-period = geben Sie die Periode des Zyklus ein
 more-ts-what-first = Erster Wert von { $part }
 more-ts-from-to = { $what }: Wert von { $low } bis { $high } erforderlich
 
@@ -187,7 +187,7 @@ more-ts-grid-step = { $what }: Die Schrittweite muss über 0 liegen und darf hö
 more-ts-alpha-em = ALPHA muss im exponentiellen multiplikativen Modell über 0 liegen
 more-ts-what-start-level = Startniveau
 more-ts-what-start-trend = Starttrend
-more-ts-factor-count = Geben Sie { $period } saisonale Faktoren an, einen für jeden Fall der Periode
+more-ts-factor-count = geben Sie { $period } saisonale Faktoren an, einen für jeden Fall der Periode
 more-ts-factors-positive = multiplikative saisonale Faktoren müssen über 0 liegen
 more-ts-factors-form = die saisonalen Faktoren sind Zahlen oder der Name einer Variablen
 more-ts-not-variable = { $name } ist keine Variable
@@ -223,8 +223,8 @@ more-ts-autoregressive = Autoregressiv
 more-ts-moving-average = Gleitender Durchschnitt
 more-ts-seasonal-autoregressive = Saisonal autoregressiv
 more-ts-seasonal-moving-average = Saisonaler gleitender Durchschnitt
-more-ts-set-dependent = Legen Sie die abhängige Reihe fest
-more-ts-set-dependent-regressors = Legen Sie die abhängige Reihe zu den Regressoren fest
+more-ts-set-dependent = legen Sie die abhängige Reihe fest
+more-ts-set-dependent-regressors = legen Sie die abhängige Reihe zu den Regressoren fest
 more-ts-dependent-and-regressor = { $name } ist zugleich abhängige Reihe und Regressor
 more-ts-at-most-1000 = { $what }: höchstens 1000 erlaubt
 more-ts-what-ar = Autoregressive Ordnung
