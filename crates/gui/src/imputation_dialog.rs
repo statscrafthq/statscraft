@@ -2,6 +2,7 @@
 //! summarizes the missing values (METHOD=NONE). Options left as they are add nothing to the
 //! syntax, so the command runs with its own defaults.
 
+use crate::i18n::{t, t_args};
 use crate::mds_dialog::count;
 use crate::proximities_dialog::output_target;
 use crate::stats_dialogs::parse;
@@ -10,23 +11,28 @@ use statscraft_data::Dataset;
 
 /// The ways to impute; the first writes nothing and lets the command pick by the pattern.
 pub const IMPUTE_METHODS: [(&str, &str); 3] = [
-    ("", "Automatic"),
-    ("FCS", "Fully conditional specification (iterative)"),
-    ("MONOTONE", "Monotone (one pass)"),
+    ("", "models-imp-automatic"),
+    ("FCS", "models-imp-fcs"),
+    ("MONOTONE", "models-imp-monotone"),
 ];
 
 /// What a variable does in the models; the first writes nothing.
 pub const IMPUTE_ROLES: [(&str, &str); 3] = [
-    ("", "Impute and predict"),
-    ("DEP", "Impute only"),
-    ("IND", "Predict only"),
+    ("", "models-imp-impute-and-predict"),
+    ("DEP", "models-imp-impute-only"),
+    ("IND", "models-imp-predict-only"),
 ];
 
-/// Where the imputed data go; there is no choice of saving nothing, so the first is blank.
-pub const IMPUTED_OUTPUT: [&str; 3] = ["", "A data file", "A new dataset"];
+/// Where the imputed data go, as keys; there is no choice of saving nothing, so the first is
+/// blank.
+pub const IMPUTED_OUTPUT: [&str; 3] = ["", "models-imp-data-file", "models-imp-new-dataset"];
 
-/// Where the iteration history goes; the first saves nothing.
-pub const HISTORY_OUTPUT: [&str; 3] = ["None", "A data file", "A new dataset"];
+/// Where the iteration history goes, as keys; the first saves nothing.
+pub const HISTORY_OUTPUT: [&str; 3] = [
+    "models-none",
+    "models-imp-data-file",
+    "models-imp-new-dataset",
+];
 
 /// The names the command adds to the data it writes.
 const IMPUTATION: &str = "Imputation_";
@@ -156,16 +162,16 @@ impl Imputation {
         if self.variable_summary {
             let mut word = "VARIABLES".to_string();
             let mut inner = Vec::new();
-            let maxvars = count(&self.maxvars, 1, "the most variables listed", 25)?;
+            let maxvars = count(&self.maxvars, 1, t("models-imp-the-most-variables"), 25)?;
             if maxvars != 25 {
                 inner.push(format!("MAXVARS={maxvars}"));
             }
             let minpct = match self.minpct.trim() {
                 "" => 10.0,
-                t => parse(t, "the least percentage missing")?,
+                v => parse(v, t("models-imp-the-least-percentage"))?,
             };
             if !(0.0..100.0).contains(&minpct) {
-                return Err("the least percentage missing must be from 0 to below 100".into());
+                return Err(t("models-imp-least-percentage-range").into());
             }
             if minpct != 10.0 {
                 inner.push(format!("MINPCTMISSING={}", number(minpct)));
@@ -191,14 +197,14 @@ impl Imputation {
         if self.custom() {
             out.push(format!("METHOD={}", IMPUTE_METHODS[self.method].0));
         }
-        let n = count(&self.nimputations, 1, "the number of imputations", 5)?;
+        let n = count(&self.nimputations, 1, t("models-imp-the-imputations"), 5)?;
         if n != 5 {
             out.push(format!("NIMPUTATIONS={n}"));
         }
         // automatic ignores these and warns
         if self.custom() {
             if self.pmm {
-                match count(&self.pmm_k, 1, "the nearest predictions", 5)? {
+                match count(&self.pmm_k, 1, t("models-imp-the-nearest-predictions"), 5)? {
                     5 => out.push("SCALEMODEL=PMM".into()),
                     k => out.push(format!("SCALEMODEL=PMM({k})")),
                 }
@@ -207,40 +213,45 @@ impl Imputation {
                 out.push("INTERACTIONS=TWOWAY".into());
             }
             if self.method == 1 {
-                let maxiter = count(&self.maxiter, 1, "the number of iterations", 10)?;
+                let maxiter = count(&self.maxiter, 1, t("models-imp-the-iterations"), 10)?;
                 if maxiter != 10 {
                     out.push(format!("MAXITER={maxiter}"));
                 }
             }
             let singular = match self.singular.trim() {
                 "" => 1e-12,
-                t => parse(t, "the singularity tolerance")?,
+                v => parse(v, t("models-imp-the-singularity-tolerance"))?,
             };
             if singular <= 0.0 {
-                return Err("the singularity tolerance must be above 0".into());
+                return Err(t("models-imp-singularity-above-0").into());
             }
             if singular != 1e-12 {
                 out.push(format!("SINGULAR={}", number(singular)));
             }
         }
         if !self.maxpctmissing.trim().is_empty() {
-            let p = parse(&self.maxpctmissing, "the most percentage missing")?;
+            let p = parse(&self.maxpctmissing, t("models-imp-the-most-percentage"))?;
             if !(p > 0.0 && p < 100.0) {
-                return Err("the most percentage missing must be above 0 and below 100".into());
+                return Err(t("models-imp-most-percentage-range").into());
             }
             out.push(format!("MAXPCTMISSING={}", number(p)));
         }
         for (text, what, keyword, default) in [
-            (&self.maxcasedraws, "the draws per case", "MAXCASEDRAWS", 50),
+            (
+                &self.maxcasedraws,
+                t("models-imp-the-draws-per-case"),
+                "MAXCASEDRAWS",
+                50,
+            ),
             (
                 &self.maxparamdraws,
-                "the parameter draws",
+                t("models-imp-the-parameter-draws"),
                 "MAXPARAMDRAWS",
                 2,
             ),
             (
                 &self.maxmodelparam,
-                "the most model parameters",
+                t("models-imp-the-most-parameters"),
                 "MAXMODELPARAM",
                 100,
             ),
@@ -275,17 +286,20 @@ impl Imputation {
                         t => match value(t, false) {
                             Ok(n) => Ok(Some(n)),
                             Err(_) if date => Ok(Some(quote(t))),
-                            Err(_) => Err(format!("the {which} of {name} must be a number")),
+                            Err(_) => Err(t_args(which, &[("name", name.as_str().into())])),
                         },
                     }
                 };
-                let min = bound(&l.min, "minimum")?;
-                let max = bound(&l.max, "maximum")?;
+                let min = bound(&l.min, "models-imp-minimum-not-number")?;
+                let max = bound(&l.max, "models-imp-maximum-not-number")?;
                 if let (Some(a), Some(b)) = (&min, &max)
                     && let (Ok(a), Ok(b)) = (a.parse::<f64>(), b.parse::<f64>())
                     && a >= b
                 {
-                    return Err(format!("the minimum of {name} must be below its maximum"));
+                    return Err(t_args(
+                        "models-imp-minimum-below-maximum",
+                        &[("name", name.as_str().into())],
+                    ));
                 }
                 if let Some(min) = min {
                     parts.push(format!("MIN={min}"));
@@ -295,9 +309,13 @@ impl Imputation {
                 }
             }
             if !l.rnd.trim().is_empty() {
-                let rnd = parse(&l.rnd, &format!("the rounding of {name}"))?;
+                let what = t_args("models-imp-the-rounding", &[("name", name.as_str().into())]);
+                let rnd = parse(&l.rnd, &what)?;
                 if rnd <= 0.0 {
-                    return Err(format!("the rounding of {name} must be above 0"));
+                    return Err(t_args(
+                        "models-imp-rounding-above-0",
+                        &[("name", name.as_str().into())],
+                    ));
                 }
                 parts.push(format!("RND={}", number(rnd)));
             }
@@ -313,18 +331,19 @@ impl Imputation {
 
     pub fn syntax(&self, data: &Dataset) -> Result<String, String> {
         if self.variables.len() < 2 {
-            return Err("add at least two variables".into());
+            return Err(t("models-imp-two-variables").into());
         }
         let weight = self.weight.trim();
         if !weight.is_empty() && data.variable(weight).is_ok_and(|v| v.is_string()) {
-            return Err(format!(
-                "{weight} is a string; the analysis weight must be numeric"
+            return Err(t_args(
+                "models-imp-weight-string",
+                &[("name", weight.into())],
             ));
         }
         let mut text = format!("MULTIPLE IMPUTATION {}", self.variables.join(" "));
         if self.patterns_only {
             if !(self.overall || self.variable_summary || self.patterns) {
-                return Err("choose at least one summary".into());
+                return Err(t("models-imp-one-summary").into());
             }
             text.push_str("\n  /IMPUTE METHOD=NONE");
             text.push_str(&self.missing_summaries()?);
@@ -336,14 +355,13 @@ impl Imputation {
         }
 
         if data.variable_index(IMPUTATION).is_some() {
-            return Err(format!(
-                "the data already have a variable named {IMPUTATION}; rename it first"
+            return Err(t_args(
+                "models-imp-name-taken",
+                &[("name", IMPUTATION.into())],
             ));
         }
         if data.split_file().is_some_and(|s| s.variables.len() >= 8) {
-            return Err(
-                "imputing needs a split variable of its own; split by fewer than eight".into(),
-            );
+            return Err(t("models-imp-split-limit").into());
         }
         let impute = self.impute()?;
         if !impute.is_empty() {
@@ -376,9 +394,13 @@ impl Imputation {
             text.push_str(&format!("\n  /ANALYSISWEIGHT {weight}"));
         }
 
-        let imputations =
-            output_target(self.output, &self.file, &self.dataset, "the imputed data")?
-                .ok_or("choose where to save the imputed data")?;
+        let imputations = output_target(
+            self.output,
+            &self.file,
+            &self.dataset,
+            t("models-imp-the-imputed-data"),
+        )?
+        .ok_or(t("models-imp-choose-where"))?;
         let mut declare = Vec::new();
         if self.output == 2 {
             declare.push(imputations.clone());
@@ -389,15 +411,16 @@ impl Imputation {
                 self.history,
                 &self.history_file,
                 &self.history_dataset,
-                "the iteration history",
+                t("models-imp-the-iteration-history"),
             )?
         {
             if let Some(name) = HISTORY_NAMES
                 .iter()
                 .find(|n| data.variable_index(n).is_some())
             {
-                return Err(format!(
-                    "the iteration history needs the name {name}, which the data already use"
+                return Err(t_args(
+                    "models-imp-history-name-taken",
+                    &[("name", (*name).into())],
                 ));
             }
             // dataset names ignore case, file paths may not
@@ -406,9 +429,7 @@ impl Imputation {
                 _ => history == imputations,
             };
             if self.history == self.output && same {
-                return Err(
-                    "the imputed data and the iteration history need different places".into(),
-                );
+                return Err(t("models-imp-different-places").into());
             }
             if self.history == 2 {
                 declare.push(history.clone());

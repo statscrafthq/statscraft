@@ -2,31 +2,36 @@
 //! so the command runs with its own defaults.
 
 use crate::dialogs::whole;
+use crate::i18n::{t, t_args};
 use crate::mds_dialog::count;
 use crate::proximities_dialog::output_target;
 use crate::stats_dialogs::parse;
 use crate::syntax_text::number;
 use statscraft_data::Dataset;
 
-/// Where EM and REGRESSION save the data with the missing values filled in; the first saves
-/// nothing.
-pub const MVA_OUTPUT: [&str; 3] = ["None", "A data file", "A new dataset"];
+/// Where EM and REGRESSION save the data with the missing values filled in, as keys; the first
+/// saves nothing.
+pub const MVA_OUTPUT: [&str; 3] = [
+    "models-none",
+    "models-imp-data-file",
+    "models-imp-new-dataset",
+];
 
 /// The distributions EM can assume; the first writes nothing.
 pub const EM_DISTRIBUTIONS: [(&str, &str); 3] = [
-    ("", "Normal"),
-    ("TDF", "Student's t"),
-    ("LAMBDA", "Mixed normal"),
+    ("", "models-mva-normal"),
+    ("TDF", "models-mva-student-t"),
+    ("LAMBDA", "models-mva-mixed-normal"),
 ];
 
 /// What REGRESSION adds to each estimate; the first writes nothing, so the command picks
 /// residuals, or normal draws when under half the cases are complete.
 pub const MVA_ADDTYPES: [(&str, &str); 5] = [
-    ("", "Automatic"),
-    ("RESIDUAL", "Residual of a complete case"),
-    ("NORMAL", "Normal draw"),
-    ("T", "Student's t draw"),
-    ("NONE", "Nothing"),
+    ("", "models-imp-automatic"),
+    ("RESIDUAL", "models-mva-complete-case-residual"),
+    ("NORMAL", "models-mva-normal-draw"),
+    ("T", "models-mva-t-draw"),
+    ("NONE", "models-mva-nothing"),
 ];
 
 /// Words MVA keeps for itself, so its variable lists cannot hold variables of these names.
@@ -92,7 +97,10 @@ fn unit(text: &str, what: &str, default: f64) -> Result<f64, String> {
     };
     match n > 0.0 && n < 1.0 {
         true => Ok(n),
-        false => Err(format!("{what} must be above 0 and below 1")),
+        false => Err(t_args(
+            "models-mva-between-0-and-1",
+            &[("what", what.into())],
+        )),
     }
 }
 
@@ -104,7 +112,7 @@ fn percent(text: &str, what: &str, default: f64) -> Result<f64, String> {
     };
     match (0.0..=100.0).contains(&n) {
         true => Ok(n),
-        false => Err(format!("{what} must be from 0 to 100")),
+        false => Err(t_args("models-mva-0-to-100", &[("what", what.into())])),
     }
 }
 
@@ -117,8 +125,8 @@ impl Estimation {
         quantitative: &[String],
     ) -> Result<(String, Option<String>), String> {
         let (name, what) = match em {
-            true => ("EM", "the EM data"),
-            false => ("REGRESSION", "the regression data"),
+            true => ("EM", t("models-mva-the-em-data")),
+            false => ("REGRESSION", t("models-mva-the-regression-data")),
         };
         let kept = |list: &[String]| -> Vec<String> {
             list.iter()
@@ -136,33 +144,33 @@ impl Estimation {
             text.push_str(&format!(" WITH {}", predictors.join(" ")));
         }
         let mut criteria = Vec::new();
-        let tolerance = unit(&self.tolerance, "the tolerance", 0.001)?;
+        let tolerance = unit(&self.tolerance, t("models-mva-the-tolerance"), 0.001)?;
         if tolerance != 0.001 {
             criteria.push(format!("TOLERANCE={}", number(tolerance)));
         }
         if em {
-            let convergence = unit(&self.convergence, "the convergence", 0.0001)?;
+            let convergence = unit(&self.convergence, t("models-mva-the-convergence"), 0.0001)?;
             if convergence != 0.0001 {
                 criteria.push(format!("CONVERGENCE={}", number(convergence)));
             }
-            let iterations = count(&self.iterations, 1, "the most iterations", 25)?;
+            let iterations = count(&self.iterations, 1, t("models-mva-the-iterations"), 25)?;
             if iterations != 25 {
                 criteria.push(format!("ITERATIONS={iterations}"));
             }
             match self.distribution {
                 1 => {
-                    let df = whole(&self.df, 2, "the degrees of freedom of t")?
-                        .ok_or("give the degrees of freedom of t")?;
+                    let df = whole(&self.df, 2, t("models-mva-the-df"))?
+                        .ok_or(t("models-mva-give-df"))?;
                     criteria.push(format!("TDF={df}"));
                 }
                 2 => {
-                    let lambda = parse(&self.lambda, "the ratio of standard deviations")?;
+                    let lambda = parse(&self.lambda, t("models-mva-the-ratio"))?;
                     if lambda <= 0.0 {
-                        return Err("the ratio of standard deviations must be above 0".into());
+                        return Err(t("models-mva-ratio-above-0").into());
                     }
                     let proportion = match self.proportion.trim() {
-                        "" => return Err("give the mixing proportion".into()),
-                        t => unit(t, "the mixing proportion", 0.0)?,
+                        "" => return Err(t("models-mva-give-proportion").into()),
+                        v => unit(v, t("models-mva-the-proportion"), 0.0)?,
                     };
                     criteria.push(format!("LAMBDA={}", number(lambda)));
                     criteria.push(format!("PROPORTION={}", number(proportion)));
@@ -172,23 +180,23 @@ impl Estimation {
         } else {
             let flimit = match self.flimit.trim() {
                 "" => 4.0,
-                t => parse(t, "the F to enter")?,
+                v => parse(v, t("models-mva-the-f-to-enter"))?,
             };
             if flimit < 0.0 {
-                return Err("the F to enter cannot be negative".into());
+                return Err(t("models-mva-f-not-negative").into());
             }
             if flimit != 4.0 {
                 criteria.push(format!("FLIMIT={}", number(flimit)));
             }
-            if let Some(n) = whole(&self.npredictors, 0, "the most predictors")? {
+            if let Some(n) = whole(&self.npredictors, 0, t("models-mva-the-most-predictors"))? {
                 criteria.push(format!("NPREDICTORS={n}"));
             }
             match self.addtype {
                 0 => {}
                 3 => {
-                    let df = parse(&self.df, "the degrees of freedom of t")?;
+                    let df = parse(&self.df, t("models-mva-the-df"))?;
                     if df <= 0.0 {
-                        return Err("the degrees of freedom of t must be above 0".into());
+                        return Err(t("models-mva-df-above-0").into());
                     }
                     criteria.push(format!("ADDTYPE=T({})", number(df)));
                 }
@@ -282,15 +290,19 @@ impl MissingValueAnalysis {
     pub fn syntax(&self, data: &Dataset) -> Result<String, String> {
         let quantitative = &self.quantitative;
         if quantitative.is_empty() && self.categorical.is_empty() {
-            return Err("add at least one variable".into());
+            return Err(t("models-mva-one-variable").into());
         }
         if let Some(name) = quantitative.iter().find(|n| self.categorical.contains(n)) {
-            return Err(format!("{name} is both quantitative and categorical"));
+            return Err(t_args(
+                "models-mva-both-kinds",
+                &[("name", name.as_str().into())],
+            ));
         }
         let string = |name: &String| data.variable(name).is_ok_and(|v| v.is_string());
         if let Some(name) = quantitative.iter().find(|n| string(n)) {
-            return Err(format!(
-                "{name} is a string; put it with the categorical variables"
+            return Err(t_args(
+                "models-mva-string-categorical",
+                &[("name", name.as_str().into())],
             ));
         }
         let patterns = self.tpattern || self.mpattern || self.dpattern;
@@ -303,24 +315,28 @@ impl MissingValueAnalysis {
             .chain(sort)
             .find(|n| RESERVED.iter().any(|r| n.eq_ignore_ascii_case(r)));
         if let Some(name) = clash {
-            return Err(format!(
-                "a variable named {name} cannot be used here, as MVA keeps the word; rename it"
+            return Err(t_args(
+                "models-mva-reserved-name",
+                &[("name", name.as_str().into())],
             ));
         }
         let needs_quantitative = [
-            (self.ttest, "the t tests"),
-            (self.listwise, "listwise estimates"),
-            (self.pairwise, "pairwise estimates"),
-            (self.em.on, "EM estimates"),
-            (self.regression.on, "regression estimates"),
+            (self.ttest, t("models-mva-the-t-tests")),
+            (self.listwise, t("models-mva-listwise-estimates")),
+            (self.pairwise, t("models-mva-pairwise-estimates")),
+            (self.em.on, t("models-mva-em-estimates")),
+            (self.regression.on, t("models-mva-regression-estimates")),
         ];
         if quantitative.is_empty()
             && let Some((_, what)) = needs_quantitative.iter().find(|(on, _)| *on)
         {
-            return Err(format!("{what} need a quantitative variable"));
+            return Err(t_args(
+                "models-mva-need-quantitative",
+                &[("what", (*what).into())],
+            ));
         }
         if self.crosstab && self.categorical.is_empty() {
-            return Err("crosstabulations need a categorical variable".into());
+            return Err(t("models-mva-crosstabs-need-categorical").into());
         }
         let anything = self.univariate
             || self.ttest
@@ -329,7 +345,7 @@ impl MissingValueAnalysis {
             || patterns
             || needs_quantitative.iter().any(|(on, _)| *on);
         if !anything {
-            return Err("choose at least one table or estimate".into());
+            return Err(t("models-mva-one-table").into());
         }
 
         let all: Vec<&str> = quantitative
@@ -348,7 +364,7 @@ impl MissingValueAnalysis {
         if !numeric.is_empty() {
             text.push_str(&format!("\n  /CATEGORICAL={}", numeric.join(" ")));
         }
-        let maxcat = count(&self.maxcat, 1, "the most categories", 25)?;
+        let maxcat = count(&self.maxcat, 1, t("models-mva-the-most-categories"), 25)?;
         if maxcat != 25 {
             text.push_str(&format!("\n  /MAXCAT={maxcat}"));
         }
@@ -361,7 +377,11 @@ impl MissingValueAnalysis {
         }
         if self.ttest {
             text.push_str("\n  /TTEST");
-            let p = percent(&self.ttest_percent, "the t test percentage", 5.0)?;
+            let p = percent(
+                &self.ttest_percent,
+                t("models-mva-the-t-test-percentage"),
+                5.0,
+            )?;
             if p != 5.0 {
                 text.push_str(&format!(" PERCENT={}", number(p)));
             }
@@ -371,14 +391,22 @@ impl MissingValueAnalysis {
         }
         if self.crosstab {
             text.push_str("\n  /CROSSTAB");
-            let p = percent(&self.crosstab_percent, "the crosstab percentage", 5.0)?;
+            let p = percent(
+                &self.crosstab_percent,
+                t("models-mva-the-crosstab-percentage"),
+                5.0,
+            )?;
             if p != 5.0 {
                 text.push_str(&format!(" PERCENT={}", number(p)));
             }
         }
         if self.mismatch {
             text.push_str("\n  /MISMATCH");
-            let p = percent(&self.mismatch_percent, "the mismatch percentage", 5.0)?;
+            let p = percent(
+                &self.mismatch_percent,
+                t("models-mva-the-mismatch-percentage"),
+                5.0,
+            )?;
             if p != 5.0 {
                 text.push_str(&format!(" PERCENT={}", number(p)));
             }
@@ -417,7 +445,11 @@ impl MissingValueAnalysis {
             if self.tpattern_nosort {
                 text.push_str(" NOSORT");
             }
-            let p = percent(&self.tpattern_percent, "the pattern percentage", 1.0)?;
+            let p = percent(
+                &self.tpattern_percent,
+                t("models-mva-the-pattern-percentage"),
+                1.0,
+            )?;
             if p != 1.0 {
                 text.push_str(&format!(" PERCENT={}", number(p)));
             }
@@ -440,10 +472,7 @@ impl MissingValueAnalysis {
         let saved: Vec<&(Option<String>, usize)> =
             targets.iter().filter(|(t, _)| t.is_some()).collect();
         if !saved.is_empty() && data.split_file().is_some() {
-            return Err(
-                "the filled-in data cannot be saved while the file is split; turn the split off or save nothing"
-                    .into(),
-            );
+            return Err(t("models-mva-split-no-save").into());
         }
         if let [a, b] = saved.as_slice()
             && a.1 == b.1
@@ -453,7 +482,7 @@ impl MissingValueAnalysis {
                 _ => a.0 == b.0,
             }
         {
-            return Err("EM and regression must save to different places".into());
+            return Err(t("models-mva-different-places").into());
         }
         let mut declare = String::new();
         for (target, output) in saved {

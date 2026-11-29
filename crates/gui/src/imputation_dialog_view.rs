@@ -1,6 +1,7 @@
 //! Drawing of the Multiple Imputation dialogs.
 
 use crate::app::{choice, field, target_list, target_one};
+use crate::i18n::t;
 use crate::imputation_dialog::{
     HISTORY_OUTPUT, IMPUTE_METHODS, IMPUTE_ROLES, IMPUTED_OUTPUT, Imputation, Limits,
 };
@@ -16,20 +17,30 @@ pub fn imputation(
     picked: &mut Vec<String>,
     folder: &mut Option<PathBuf>,
 ) {
-    target_list(ui, "Variables in the model", &mut d.variables, picked);
-    ui.weak("At least two; the measurement level picks the model of each");
-    target_one(ui, "Analysis weight", &mut d.weight, picked);
+    target_list(
+        ui,
+        t("models-imp-variables-in-model"),
+        &mut d.variables,
+        picked,
+    );
+    ui.weak(t("models-imp-variables-note"));
+    target_one(ui, t("models-imp-analysis-weight"), &mut d.weight, picked);
     if d.patterns_only {
         ui.add_space(6.0);
         summaries(ui, d);
         return;
     }
-    field(ui, "Number of imputations", &mut d.nimputations, 50.0);
-    ui.label("Save the imputed data to");
+    field(
+        ui,
+        t("models-imp-number-of-imputations"),
+        &mut d.nimputations,
+        50.0,
+    );
+    ui.label(t("models-imp-save-imputed-to"));
     ui.push_id("imputed", |ui| {
         output_picker(
             ui,
-            &IMPUTED_OUTPUT,
+            &IMPUTED_OUTPUT.map(t),
             &mut d.output,
             &mut d.file,
             &mut d.dataset,
@@ -37,61 +48,61 @@ pub fn imputation(
         );
     });
     ui.add_space(6.0);
-    egui::CollapsingHeader::new("Method").show(ui, |ui| {
-        choice(ui, "Method", &IMPUTE_METHODS, &mut d.method);
-        ui.weak("Automatic takes monotone when the pattern allows it, otherwise iterative");
+    egui::CollapsingHeader::new(t("models-method")).show(ui, |ui| {
+        choice(ui, t("models-method"), &IMPUTE_METHODS, &mut d.method);
+        ui.weak(t("models-imp-automatic-note"));
         ui.add_enabled_ui(d.custom(), |ui| {
             ui.add_enabled_ui(d.method == 1, |ui| {
-                field(ui, "Iterations", &mut d.maxiter, 50.0);
+                field(ui, t("models-imp-iterations"), &mut d.maxiter, 50.0);
             });
             ui.horizontal(|ui| {
-                ui.label("Scale variables by");
-                ui.radio_value(&mut d.pmm, false, "Linear regression");
-                ui.radio_value(
-                    &mut d.pmm,
-                    true,
-                    "Predictive mean matching from the nearest",
-                );
+                ui.label(t("models-imp-scale-variables-by"));
+                ui.radio_value(&mut d.pmm, false, t("models-imp-linear-regression"));
+                ui.radio_value(&mut d.pmm, true, t("models-imp-pmm"));
                 small_field(ui, d.pmm, &mut d.pmm_k);
             });
-            ui.checkbox(
-                &mut d.twoway,
-                "Two-way interactions of categorical predictors",
+            ui.checkbox(&mut d.twoway, t("models-imp-two-way"));
+            field(
+                ui,
+                t("models-imp-singularity-tolerance"),
+                &mut d.singular,
+                80.0,
             );
-            field(ui, "Singularity tolerance", &mut d.singular, 80.0);
         })
         .response
-        .on_disabled_hover_text("Automatic keeps its own model settings");
+        .on_disabled_hover_text(t("models-imp-automatic-own-settings"));
         field(
             ui,
-            "Leave out variables missing in more than (%, empty for no limit)",
+            t("models-imp-leave-out-missing"),
             &mut d.maxpctmissing,
             50.0,
         );
-        field(ui, "Most parameters in a model", &mut d.maxmodelparam, 50.0);
+        field(
+            ui,
+            t("models-imp-most-parameters"),
+            &mut d.maxmodelparam,
+            50.0,
+        );
     });
-    egui::CollapsingHeader::new("Constraints").show(ui, |ui| {
+    egui::CollapsingHeader::new(t("models-imp-constraints")).show(ui, |ui| {
         constraints(ui, d);
     });
-    egui::CollapsingHeader::new("Output").show(ui, |ui| {
+    egui::CollapsingHeader::new(t("models-output")).show(ui, |ui| {
         summaries(ui, d);
         ui.add_space(4.0);
-        ui.checkbox(&mut d.models, "Imputation models");
-        ui.checkbox(
-            &mut d.descriptives,
-            "Descriptive statistics of the imputed variables",
-        );
+        ui.checkbox(&mut d.models, t("models-imp-imputation-models"));
+        ui.checkbox(&mut d.descriptives, t("models-imp-descriptives"));
         ui.add_enabled_ui(d.descriptives, |ui| {
-            ui.label("Describe (none checked: every imputed variable)");
+            ui.label(t("models-imp-describe"));
             name_checkboxes(ui, &d.variables, &mut d.described);
         });
         ui.add_space(4.0);
         ui.add_enabled_ui(d.has_history(), |ui| {
-            ui.label("Save the iteration history to");
+            ui.label(t("models-imp-save-history-to"));
             ui.push_id("history", |ui| {
                 output_picker(
                     ui,
-                    &HISTORY_OUTPUT,
+                    &HISTORY_OUTPUT.map(t),
                     &mut d.history,
                     &mut d.history_file,
                     &mut d.history_dataset,
@@ -100,21 +111,24 @@ pub fn imputation(
             });
         })
         .response
-        .on_disabled_hover_text("The monotone method does not iterate");
+        .on_disabled_hover_text(t("models-imp-monotone-no-iterations"));
     });
 }
 
 /// The summaries of the missing values.
 fn summaries(ui: &mut Ui, d: &mut Imputation) {
-    ui.checkbox(&mut d.overall, "Overall summary of missing values");
+    ui.checkbox(&mut d.overall, t("models-imp-overall-summary"));
     ui.horizontal(|ui| {
-        ui.checkbox(&mut d.variable_summary, "Variables missing in at least");
+        ui.checkbox(
+            &mut d.variable_summary,
+            t("models-imp-variables-missing-in"),
+        );
         small_field(ui, d.variable_summary, &mut d.minpct);
-        ui.label("% of cases, at most");
+        ui.label(t("models-imp-percent-at-most"));
         small_field(ui, d.variable_summary, &mut d.maxvars);
-        ui.label("variables");
+        ui.label(t("models-imp-variables-word"));
     });
-    ui.checkbox(&mut d.patterns, "Patterns of missing values");
+    ui.checkbox(&mut d.patterns, t("models-imp-patterns"));
 }
 
 /// A row per variable of the model: its role, limits and rounding.
@@ -129,7 +143,13 @@ fn constraints(ui: &mut Ui, d: &mut Imputation) {
     }
     let bounded = d.bounded();
     egui::Grid::new("limits").num_columns(5).show(ui, |ui| {
-        for label in ["Variable", "Role", "Minimum", "Maximum", "Round to"] {
+        for label in [
+            t("models-variable"),
+            t("models-imp-role"),
+            t("models-imp-minimum"),
+            t("models-imp-maximum"),
+            t("models-imp-round-to"),
+        ] {
             ui.strong(label);
         }
         ui.end_row();
@@ -139,22 +159,32 @@ fn constraints(ui: &mut Ui, d: &mut Imputation) {
             };
             ui.label(name.as_str());
             ComboBox::from_id_salt(("role", name.as_str()))
-                .selected_text(IMPUTE_ROLES[l.role].1)
-                .show_index(ui, &mut l.role, IMPUTE_ROLES.len(), |i| IMPUTE_ROLES[i].1);
+                .selected_text(t(IMPUTE_ROLES[l.role].1))
+                .show_index(
+                    ui,
+                    &mut l.role,
+                    IMPUTE_ROLES.len(),
+                    |i| t(IMPUTE_ROLES[i].1),
+                );
             for text in [&mut l.min, &mut l.max] {
                 ui.add_enabled(bounded, TextEdit::singleline(text).desired_width(70.0))
-                    .on_disabled_hover_text("Predictive mean matching takes observed values");
+                    .on_disabled_hover_text(t("models-imp-pmm-observed"));
             }
             ui.add(TextEdit::singleline(&mut l.rnd).desired_width(50.0));
             ui.end_row();
         }
     });
-    ui.weak("Limits and rounding apply to scale variables; a date limit is written as a date");
+    ui.weak(t("models-imp-limits-note"));
     field(
         ui,
-        "Draws per case within the limits",
+        t("models-imp-draws-per-case"),
         &mut d.maxcasedraws,
         50.0,
     );
-    field(ui, "Sets of parameters drawn", &mut d.maxparamdraws, 50.0);
+    field(
+        ui,
+        t("models-imp-parameter-draws"),
+        &mut d.maxparamdraws,
+        50.0,
+    );
 }

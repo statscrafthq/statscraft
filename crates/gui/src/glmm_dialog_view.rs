@@ -7,6 +7,7 @@ use crate::glmm_dialog::{
     GLMM_DF_METHODS, GLMM_DISTRIBUTIONS, GLMM_FORMS, GLMM_LINKS, GLMM_ORDERS, GLMM_RESIDUALS,
     GLMM_SAVES, GenlinMixed, RandomBlock,
 };
+use crate::i18n::{t, t_args};
 use crate::model_dialogs_view::name_checkboxes;
 use eframe::egui::{self, Ui};
 
@@ -15,71 +16,91 @@ fn form(ui: &mut Ui, label: &str, form: &mut usize, text: &mut String, picked: &
     ui.horizontal(|ui| {
         ui.label(label);
         for (i, name) in GLMM_FORMS.iter().enumerate() {
-            ui.radio_value(form, i, *name);
+            ui.radio_value(form, i, t(name));
         }
     });
     match *form {
-        1 => field(ui, "Value", text, 60.0),
+        1 => field(ui, t("models-value"), text, 60.0),
         2 => target_one(ui, label, text, picked),
         _ => {}
     }
 }
 
 pub fn glmm(ui: &mut Ui, d: &mut GenlinMixed, picked: &mut Vec<String>) {
-    target_list(ui, "Subjects", &mut d.subjects, picked);
+    target_list(ui, t("models-subjects"), &mut d.subjects, picked);
     d.forget_old_subjects();
-    target_list(ui, "Repeated measures fields", &mut d.repeated, picked);
-    ui.weak("They order the cases of a subject; a model needs them or a random block");
+    target_list(
+        ui,
+        t("models-glmm-repeated-fields"),
+        &mut d.repeated,
+        picked,
+    );
+    ui.weak(t("models-glmm-repeated-hint"));
     if !d.repeated.is_empty() {
-        choice(ui, "Residual covariance", &GLMM_RESIDUALS, &mut d.residual);
+        choice(
+            ui,
+            t("models-glmm-residual-covariance"),
+            &GLMM_RESIDUALS,
+            &mut d.residual,
+        );
     }
     ui.add_space(6.0);
-    target_one(ui, "Target", &mut d.target, picked);
-    target_list(ui, "Fixed effect fields", &mut d.inputs, picked);
-    ui.weak("A scale field enters as a covariate, any other as a factor");
+    target_one(ui, t("models-glmm-target"), &mut d.target, picked);
+    target_list(ui, t("models-glmm-fixed-fields"), &mut d.inputs, picked);
+    ui.weak(t("models-glmm-scale-field-hint"));
     ui.add_space(6.0);
-    egui::CollapsingHeader::new("Target").show(ui, |ui| {
-        choice(ui, "Distribution", &GLMM_DISTRIBUTIONS, &mut d.distribution);
+    egui::CollapsingHeader::new(t("models-glmm-target")).show(ui, |ui| {
+        choice(
+            ui,
+            t("models-genlin-distribution"),
+            &GLMM_DISTRIBUTIONS,
+            &mut d.distribution,
+        );
         ui.horizontal_wrapped(|ui| {
-            ui.label("Link");
+            ui.label(t("models-genlin-link"));
             for (i, (_, label)) in GLMM_LINKS.iter().enumerate() {
-                let radio = egui::RadioButton::new(d.link == i, *label);
+                let radio = egui::RadioButton::new(d.link == i, t(label));
                 if ui.add_enabled(d.link_allowed(i), radio).clicked() {
                     d.link = i;
                 }
             }
         });
         if !d.link_allowed(d.link) {
-            ui.weak("This link does not go with the distribution");
+            ui.weak(t("models-glmm-link-not-allowed"));
         }
         if GLMM_LINKS[d.link].0 == "POWER" {
-            field(ui, "Exponent of the power link", &mut d.power, 50.0);
+            field(ui, t("models-glmm-power-exponent"), &mut d.power, 50.0);
         }
-        form(ui, "Trials", &mut d.trials_form, &mut d.trials, picked);
-        form(ui, "Offset", &mut d.offset_form, &mut d.offset, picked);
-        target_one(ui, "Analysis weight", &mut d.weight, picked);
-        field(
+        form(
             ui,
-            "Reference value of a binomial or nominal target",
-            &mut d.reference,
-            60.0,
+            t("models-genlin-trials"),
+            &mut d.trials_form,
+            &mut d.trials,
+            picked,
         );
-        ui.weak(
-            "Empty: the last value in the order below; a binomial model is for the other value",
+        form(
+            ui,
+            t("models-genlin-offset"),
+            &mut d.offset_form,
+            &mut d.offset,
+            picked,
         );
+        target_one(ui, t("models-glmm-analysis-weight"), &mut d.weight, picked);
+        field(ui, t("models-glmm-reference-value"), &mut d.reference, 60.0);
+        ui.weak(t("models-glmm-reference-hint"));
     });
-    egui::CollapsingHeader::new("Fixed effects").show(ui, |ui| {
+    egui::CollapsingHeader::new(t("models-glmm-fixed-effects")).show(ui, |ui| {
         ui.horizontal(|ui| {
-            ui.radio_value(&mut d.custom_fixed, false, "Main effects");
-            ui.radio_value(&mut d.custom_fixed, true, "Custom");
+            ui.radio_value(&mut d.custom_fixed, false, t("models-main-effects"));
+            ui.radio_value(&mut d.custom_fixed, true, t("models-custom"));
         });
         let inputs = d.inputs.clone();
         ui.add_enabled_ui(d.custom_fixed, |ui| {
             terms_editor(ui, "fixed", &inputs, &mut d.fixed);
         });
-        ui.checkbox(&mut d.intercept, "Include intercept");
+        ui.checkbox(&mut d.intercept, t("models-include-intercept"));
     });
-    egui::CollapsingHeader::new("Random effects")
+    egui::CollapsingHeader::new(t("models-glmm-random-effects"))
         .default_open(true)
         .show(ui, |ui| {
             let inputs = d.inputs.clone();
@@ -87,76 +108,96 @@ pub fn glmm(ui: &mut Ui, d: &mut GenlinMixed, picked: &mut Vec<String>) {
             for (i, b) in d.random.iter_mut().enumerate() {
                 ui.push_id(("random block", i), |ui| {
                     ui.horizontal(|ui| {
-                        ui.strong(format!("Block {}", i + 1));
+                        ui.strong(t_args("models-glmm-block", &[("n", (i + 1).into())]));
                         if ui
                             .button("\u{d7}")
-                            .on_hover_text("Remove the block")
+                            .on_hover_text(t("models-glmm-remove-block"))
                             .clicked()
                         {
                             remove = Some(i);
                         }
                     });
-                    ui.checkbox(&mut b.intercept, "Include intercept");
+                    ui.checkbox(&mut b.intercept, t("models-include-intercept"));
                     terms_editor(ui, "terms", &inputs, &mut b.terms);
-                    choice(ui, "Covariance type", &GLMM_COVARIANCES, &mut b.covariance);
-                    ui.label("Subjects");
+                    choice(
+                        ui,
+                        t("models-glmm-covariance-type"),
+                        &GLMM_COVARIANCES,
+                        &mut b.covariance,
+                    );
+                    ui.label(t("models-subjects"));
                     if d.subjects.is_empty() {
-                        ui.weak("no subjects");
+                        ui.weak(t("models-glmm-no-subjects"));
                     }
                     name_checkboxes(ui, &d.subjects, &mut b.subjects);
-                    ui.checkbox(&mut b.solution, "Predicted random effects of every subject");
+                    ui.checkbox(&mut b.solution, t("models-glmm-random-solution"));
                 });
                 ui.separator();
             }
             if let Some(i) = remove {
                 d.random.remove(i);
             }
-            if ui.small_button("Add block").clicked() {
+            if ui.small_button(t("models-glmm-add-block")).clicked() {
                 d.random.push(RandomBlock::default());
             }
         });
-    egui::CollapsingHeader::new("Estimation").show(ui, |ui| {
-        choice(ui, "Order of the target values", &GLMM_ORDERS, &mut d.order);
-        choice(ui, "Degrees of freedom", &GLMM_DF_METHODS, &mut d.df_method);
-        field(ui, "Confidence interval %", &mut d.ci_level, 50.0);
-        field(ui, "Maximum iterations", &mut d.iterations, 50.0);
+    egui::CollapsingHeader::new(t("models-estimation")).show(ui, |ui| {
+        choice(
+            ui,
+            t("models-glmm-target-order"),
+            &GLMM_ORDERS,
+            &mut d.order,
+        );
+        choice(ui, t("models-glmm-df"), &GLMM_DF_METHODS, &mut d.df_method);
         field(
             ui,
-            "Convergence of the covariance parameters",
+            t("models-confidence-interval-percent"),
+            &mut d.ci_level,
+            50.0,
+        );
+        field(ui, t("models-maximum-iterations"), &mut d.iterations, 50.0);
+        field(
+            ui,
+            t("models-glmm-covariance-convergence"),
             &mut d.pconverge,
             70.0,
         );
-        ui.checkbox(&mut d.robust, "Robust standard errors");
+        ui.checkbox(&mut d.robust, t("models-glmm-robust-se"));
     });
-    egui::CollapsingHeader::new("Estimated means").show(ui, |ui| {
+    egui::CollapsingHeader::new(t("models-glmm-estimated-means")).show(ui, |ui| {
         let inputs = d.inputs.clone();
         let mut remove = None;
         for (i, e) in d.emmeans.iter_mut().enumerate() {
             ui.push_id(("means block", i), |ui| {
                 ui.horizontal(|ui| {
-                    ui.strong(format!("Means {}", i + 1));
+                    ui.strong(t_args("models-glmm-means-n", &[("n", (i + 1).into())]));
                     if ui
                         .button("\u{d7}")
-                        .on_hover_text("Remove the block")
+                        .on_hover_text(t("models-glmm-remove-block"))
                         .clicked()
                     {
                         remove = Some(i);
                     }
                 });
-                ui.label("Factors (none: the overall mean)");
+                ui.label(t("models-glmm-means-factors"));
                 name_checkboxes(ui, &inputs, &mut e.tables);
                 if !e.tables.contains(&e.compare) {
                     e.compare.clear();
                 }
                 ui.horizontal_wrapped(|ui| {
-                    ui.label("Compare the levels of");
-                    ui.radio_value(&mut e.compare, String::new(), "no factor");
+                    ui.label(t("models-glmm-compare-levels"));
+                    ui.radio_value(&mut e.compare, String::new(), t("models-glmm-no-factor"));
                     for f in inputs.iter().filter(|f| e.tables.contains(f)) {
                         ui.radio_value(&mut e.compare, f.clone(), f.as_str());
                     }
                 });
                 if !e.compare.is_empty() {
-                    choice(ui, "Contrast", &GLMM_CONTRASTS, &mut e.contrast);
+                    choice(
+                        ui,
+                        t("models-glmm-contrast"),
+                        &GLMM_CONTRASTS,
+                        &mut e.contrast,
+                    );
                 }
             });
             ui.separator();
@@ -164,39 +205,44 @@ pub fn glmm(ui: &mut Ui, d: &mut GenlinMixed, picked: &mut Vec<String>) {
         if let Some(i) = remove {
             d.emmeans.remove(i);
         }
-        if ui.small_button("Add means").clicked() {
+        if ui.small_button(t("models-glmm-add-means")).clicked() {
             d.emmeans.push(EmmeansBlock::default());
         }
-        field(ui, "Covariates held at", &mut d.control, 120.0);
-        ui.weak("name=value, separated by spaces; empty: at their mean");
-        ui.checkbox(&mut d.transformed, "Means on the scale of the link");
+        field(ui, t("models-glmm-covariates-held"), &mut d.control, 120.0);
+        ui.weak(t("models-glmm-covariates-held-hint"));
+        ui.checkbox(&mut d.transformed, t("models-glmm-means-link-scale"));
         choice(
             ui,
-            "Adjustment of the contrasts",
+            t("models-glmm-adjustment"),
             &GLMM_ADJUSTMENTS,
             &mut d.adjust,
         );
     });
-    egui::CollapsingHeader::new("Save and export").show(ui, |ui| {
-        ui.label("Save to the data (name or root; empty: the default)");
+    egui::CollapsingHeader::new(t("models-glmm-save-export")).show(ui, |ui| {
+        ui.label(t("models-glmm-save-to-data"));
         for (i, (_, label)) in GLMM_SAVES.iter().enumerate() {
             ui.horizontal(|ui| {
-                ui.checkbox(&mut d.save[i], *label);
+                ui.checkbox(&mut d.save[i], t(label));
                 ui.add_enabled(
                     d.save[i],
                     egui::TextEdit::singleline(&mut d.save_names[i]).desired_width(100.0),
                 );
             });
         }
-        ui.weak("Probabilities and confidence need a categorical target");
+        ui.weak(t("models-glmm-save-hint"));
         choice(
             ui,
-            "Confidence measures",
+            t("models-glmm-confidence-measures"),
             &GLMM_CONFIDENCES,
             &mut d.confidence,
         );
-        field(ui, "Most categories saved", &mut d.max_categories, 50.0);
-        field(ui, "Model file (JSON)", &mut d.outfile, 220.0);
-        ui.weak("Empty: no file");
+        field(
+            ui,
+            t("models-glmm-most-categories"),
+            &mut d.max_categories,
+            50.0,
+        );
+        field(ui, t("models-glmm-model-file"), &mut d.outfile, 220.0);
+        ui.weak(t("models-glmm-no-file"));
     });
 }

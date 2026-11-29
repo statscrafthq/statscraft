@@ -3,6 +3,7 @@
 //! file is used. Options left as they are add nothing to the syntax.
 
 use crate::dialogs::whole;
+use crate::i18n::{t, t_args};
 use crate::syntax_text::{number, quote};
 use statscraft_data::{Dataset, is_valid_name};
 
@@ -16,42 +17,75 @@ pub type SimDistribution = (
 /// The distributions of an input. The first entry fits the distribution to the field of the
 /// same name in the data.
 pub const SIM_DISTRIBUTIONS: [SimDistribution; 13] = [
-    ("", "Fit to the data", &[]),
+    ("", "models-sim-fit-to-data", &[]),
     (
         "NORMAL",
-        "Normal",
-        &[("MEAN", "Mean"), ("STDDEV", "Std. dev.")],
+        "models-sim-normal",
+        &[("MEAN", "models-mean"), ("STDDEV", "models-sim-std-dev")],
     ),
-    ("UNIFORM", "Uniform", &[("MIN", "Min"), ("MAX", "Max")]),
+    (
+        "UNIFORM",
+        "models-sim-uniform",
+        &[("MIN", "models-sim-min"), ("MAX", "models-sim-max")],
+    ),
     (
         "TRIANGULAR",
-        "Triangular",
-        &[("MIN", "Min"), ("MAX", "Max"), ("MODE", "Mode")],
+        "models-sim-triangular",
+        &[
+            ("MIN", "models-sim-min"),
+            ("MAX", "models-sim-max"),
+            ("MODE", "models-sim-mode"),
+        ],
     ),
     (
         "LNORMAL",
-        "Lognormal",
-        &[("A", "Median"), ("B", "Std. dev. of the log")],
+        "models-sim-lognormal",
+        &[("A", "models-sim-median"), ("B", "models-sim-std-dev-log")],
     ),
-    ("EXP", "Exponential", &[("SCALE", "Rate")]),
-    ("GAMMA", "Gamma", &[("SHAPE", "Shape"), ("SCALE", "Rate")]),
+    (
+        "EXP",
+        "models-sim-exponential",
+        &[("SCALE", "models-sim-rate")],
+    ),
+    (
+        "GAMMA",
+        "Gamma",
+        &[("SHAPE", "models-sim-shape"), ("SCALE", "models-sim-rate")],
+    ),
     (
         "BETA",
         "Beta",
-        &[("SHAPE1", "Shape 1"), ("SHAPE2", "Shape 2")],
+        &[
+            ("SHAPE1", "models-sim-shape-1"),
+            ("SHAPE2", "models-sim-shape-2"),
+        ],
     ),
-    ("WEIBULL", "Weibull", &[("A", "Scale"), ("B", "Shape")]),
-    ("BERNOULLI", "Bernoulli", &[("PROB", "Probability")]),
+    (
+        "WEIBULL",
+        "Weibull",
+        &[("A", "models-scale"), ("B", "models-sim-shape")],
+    ),
+    (
+        "BERNOULLI",
+        "Bernoulli",
+        &[("PROB", "models-sim-probability")],
+    ),
     (
         "BINOM",
-        "Binomial",
-        &[("N", "Trials"), ("PROB", "Probability")],
+        "models-sim-binomial",
+        &[
+            ("N", "models-sim-trials"),
+            ("PROB", "models-sim-probability"),
+        ],
     ),
-    ("POISSON", "Poisson", &[("MEAN", "Mean")]),
+    ("POISSON", "Poisson", &[("MEAN", "models-mean")]),
     (
         "CATEGORICAL",
-        "Categorical",
-        &[("CATS", "Values"), ("PROBS", "Probabilities")],
+        "models-sim-categorical",
+        &[
+            ("CATS", "models-sim-values"),
+            ("PROBS", "models-sim-probabilities"),
+        ],
     ),
 ];
 
@@ -196,8 +230,8 @@ impl Default for SimRun {
 impl Simulation {
     pub fn title(&self) -> &'static str {
         match self {
-            Simulation::Plan(_) => "Build Simulation Plan",
-            Simulation::Run(_) => "Run Simulation",
+            Simulation::Plan(_) => t("models-sim-build-plan"),
+            Simulation::Run(_) => t("models-sim-run"),
         }
     }
 
@@ -222,7 +256,7 @@ fn finite(text: &str, what: &str) -> Result<f64, String> {
         .parse::<f64>()
         .ok()
         .filter(|n| n.is_finite())
-        .ok_or_else(|| format!("{what} must be a number"))
+        .ok_or_else(|| t_args("models-sim-must-be-number", &[("what", what.into())]))
 }
 
 /// Numbers separated by spaces or commas, at least one.
@@ -232,7 +266,10 @@ fn list(text: &str, what: &str) -> Result<String, String> {
         .filter(|t| !t.is_empty())
         .collect();
     if items.is_empty() {
-        return Err(format!("{what} needs at least one number"));
+        return Err(t_args(
+            "models-sim-needs-a-number",
+            &[("what", what.into())],
+        ));
     }
     let numbers: Result<Vec<String>, String> =
         items.iter().map(|t| finite(t, what).map(number)).collect();
@@ -244,21 +281,30 @@ fn name(text: &str, what: &str) -> Result<String, String> {
     if is_valid_name(text) {
         Ok(text.to_string())
     } else {
-        Err(format!("{what}: {text:?} is not a valid variable name"))
+        Err(t_args(
+            "models-sim-not-a-name",
+            &[("what", what.into()), ("text", format!("{text:?}").into())],
+        ))
     }
 }
 
 impl SimInputRow {
     fn syntax(&self) -> Result<String, String> {
-        let who = format!("input {}", self.name.trim());
-        let mut text = format!("  /SIMINPUT INPUT={}", name(&self.name, "an input")?);
+        let who = t_args(
+            "models-sim-input-named",
+            &[("name", self.name.trim().into())],
+        );
+        let mut text = format!(
+            "  /SIMINPUT INPUT={}",
+            name(&self.name, t("models-sim-an-input"))?
+        );
         let (keyword, _, params) = SIM_DISTRIBUTIONS[self.dist];
         if keyword.is_empty() {
             return Ok(text);
         }
         let mut given = Vec::new();
         for ((p, label), value) in params.iter().zip(&self.params) {
-            let what = format!("{who}: {label}");
+            let what = format!("{who}: {}", t(label));
             let value = if keyword == "CATEGORICAL" {
                 list(value, &what)?
             } else {
@@ -297,7 +343,10 @@ impl SimPlan {
                 _ => line,
             };
             if !body.contains('=') {
-                return Err(format!("the model line {line:?} needs target = expression"));
+                return Err(t_args(
+                    "models-sim-model-line",
+                    &[("line", format!("{line:?}").into())],
+                ));
             }
             computes.push(format!("COMPUTE {body}."));
         }
@@ -305,7 +354,7 @@ impl SimPlan {
             return Ok(String::new());
         }
         if file.is_empty() {
-            return Err("choose the model file to write the expressions to".into());
+            return Err(t("models-sim-choose-model-file").into());
         }
         // NUMERIC names the inputs the data lacks, and only those
         let mut new: Vec<String> = Vec::new();
@@ -325,11 +374,11 @@ impl SimPlan {
 
     pub fn syntax(&self, data: &Dataset) -> Result<String, String> {
         if self.inputs.is_empty() {
-            return Err("add at least one simulated input".into());
+            return Err(t("models-sim-add-input").into());
         }
         let plan = self.plan_file.trim();
         if plan.is_empty() {
-            return Err("choose the plan file to write".into());
+            return Err(t("models-sim-choose-plan-write").into());
         }
         let mut text = self.model_block(data)?;
         text += "SIMPLAN CREATE";
@@ -340,7 +389,7 @@ impl SimPlan {
         let targets: Vec<String> = self
             .targets
             .split_whitespace()
-            .map(|t| name(t, "a target"))
+            .map(|n| name(n, t("models-sim-a-target")))
             .collect::<Result<_, _>>()?;
         if !targets.is_empty() {
             text += &format!("\n  /TARGETOPTS TARGET={}", targets.join(" "));
@@ -349,12 +398,15 @@ impl SimPlan {
             text += &format!("\n{}", row.syntax()?);
         }
         for row in &self.fixed {
-            let n = name(&row.name, "a fixed input")?;
-            let value = finite(&row.value, &format!("the value of {n}"))?;
+            let n = name(&row.name, t("models-sim-a-fixed-input"))?;
+            let value = finite(
+                &row.value,
+                &t_args("models-sim-value-of", &[("name", n.as_str().into())]),
+            )?;
             text += &format!("\n  /FIXEDINPUT INPUT={n} VALUE={}", number(value));
         }
         text += &self.correlations_text()?;
-        let max = whole(&self.max_cases, 1, "the number of cases")?;
+        let max = whole(&self.max_cases, 1, t("models-sim-the-number-of-cases"))?;
         let stop = (self.stop_target.trim(), self.stop_width.trim());
         if max.is_some() || stop != ("", "") {
             text += "\n  /STOPCRITERIA";
@@ -363,12 +415,12 @@ impl SimPlan {
             }
             if stop != ("", "") {
                 if stop.0.is_empty() || stop.1.is_empty() {
-                    return Err("an early stop needs both the target and the width".into());
+                    return Err(t("models-sim-stop-needs-both").into());
                 }
-                let width = finite(stop.1, "the width of the confidence interval")?;
+                let width = finite(stop.1, t("models-sim-the-width"))?;
                 text += &format!(
                     " TARGET={} TYPE=MEAN(THRESH={} UNIT=VALUE)",
-                    name(stop.0, "the stopping target")?,
+                    name(stop.0, t("models-sim-the-stopping-target"))?,
                     number(width)
                 );
             }
@@ -389,22 +441,29 @@ impl SimPlan {
         let mut order: Vec<String> = Vec::new();
         let mut pairs = Vec::new();
         for row in &self.correlations {
-            let a = name(&row.first, "a correlation")?;
-            let b = name(&row.second, "a correlation")?;
+            let a = name(&row.first, t("models-sim-a-correlation"))?;
+            let b = name(&row.second, t("models-sim-a-correlation"))?;
             if a == b {
-                return Err(format!("{a} cannot be correlated with itself"));
+                return Err(t_args(
+                    "models-sim-correlated-with-itself",
+                    &[("name", a.as_str().into())],
+                ));
             }
             for n in [&a, &b] {
                 if !self.inputs.iter().any(|r| r.name.trim() == n) {
-                    return Err(format!("{n} in the correlations is not a simulated input"));
+                    return Err(t_args(
+                        "models-sim-not-simulated",
+                        &[("name", n.as_str().into())],
+                    ));
                 }
                 if !order.contains(n) {
                     order.push(n.clone());
                 }
             }
-            let r = finite(&row.value, &format!("the correlation of {a} and {b}"))?;
+            let pair = [("a", a.as_str().into()), ("b", b.as_str().into())];
+            let r = finite(&row.value, &t_args("models-sim-correlation-of", &pair))?;
             if !(-1.0..=1.0).contains(&r) {
-                return Err(format!("the correlation of {a} and {b} is from -1 to 1"));
+                return Err(t_args("models-sim-correlation-range", &pair));
             }
             pairs.push((a, b, r));
         }
@@ -441,12 +500,12 @@ impl SimRun {
     pub fn syntax(&self) -> Result<String, String> {
         let plan = self.plan_file.trim();
         if plan.is_empty() {
-            return Err("choose the plan file to run".into());
+            return Err(t("models-sim-choose-plan-run").into());
         }
         let mut text = format!("SIMRUN /PLAN FILE={}", quote(plan));
-        if let Some(seed) = whole(&self.seed, 1, "the seed")? {
+        if let Some(seed) = whole(&self.seed, 1, t("models-the-seed"))? {
             if seed > 2_147_483_646 {
-                return Err("the seed must be at most 2147483646".into());
+                return Err(t("models-sim-seed-at-most").into());
             }
             text += &format!("\n  /CRITERIA SEED={seed}");
         }
@@ -469,9 +528,9 @@ impl SimRun {
             kinds.push("CORR".to_string());
         }
         if self.tornado_delta {
-            let k = finite(&self.delta, "the number of standard deviations")?;
+            let k = finite(&self.delta, t("models-sim-the-number-of-sds"))?;
             if !(k > 0.0 && k <= 10.0) {
-                return Err("the number of standard deviations is above 0 and at most 10".into());
+                return Err(t("models-sim-sds-range").into());
             }
             kinds.push(format!("DELTASTDDEV({})", number(k)));
         }
@@ -488,9 +547,9 @@ impl SimRun {
         if !self.descriptives {
             print.push("DESCRIPTIVES=NO".to_string());
         } else if !level.is_empty() {
-            let l = finite(level, "the confidence level")?;
+            let l = finite(level, t("models-sim-the-confidence-level"))?;
             if !(50.0..100.0).contains(&l) {
-                return Err("the confidence level is from 50 to below 100".into());
+                return Err(t("models-sim-level-range").into());
             }
             print.push(format!("DESCRIPTIVES=YES(CILEVEL={})", number(l)));
         }
@@ -499,12 +558,12 @@ impl SimRun {
             if tiles.is_empty() {
                 print.push("PERCENTILES=YES".into());
             } else {
-                let values = list(tiles, "the percentiles")?;
+                let values = list(tiles, t("models-sim-the-percentiles"))?;
                 let ok = values
                     .split(' ')
                     .all(|v| v.parse::<f64>().is_ok_and(|v| (0.0..=100.0).contains(&v)));
                 if !ok {
-                    return Err("the percentiles are percentages from 0 to 100".into());
+                    return Err(t("models-sim-percentiles-range").into());
                 }
                 print.push(format!("PERCENTILES=YES(PTILES={values})"));
             }
@@ -521,7 +580,7 @@ impl SimRun {
             SaveCases::File => {
                 let file = self.out_file.trim();
                 if file.is_empty() {
-                    return Err("choose the file to save the cases to".into());
+                    return Err(t("models-sim-choose-out-file").into());
                 }
                 text += &format!("\n  /OUTFILE FILE={}", quote(file));
             }
