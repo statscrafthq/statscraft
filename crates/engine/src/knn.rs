@@ -29,6 +29,7 @@
 
 use crate::crosstabs::{Key, categories, distinct_keys};
 use crate::descriptives::case_weights;
+use crate::knn_search::{Finder, Points};
 use crate::npar_tests::text;
 use crate::pass::default_measure;
 use crate::twostep::{free_name, key_json, numeric_value, plain_table};
@@ -81,9 +82,35 @@ impl Space<'_> {
         if self.city { sum } else { sum.sqrt() }
     }
 
+    /// The nearest rows of `pool` to any row, for these predictors and weights: built once
+    /// for the many queries of one error or one set of predictions.
+    fn finder<'s>(
+        &'s self,
+        pool: &[usize],
+        features: &'s [usize],
+        weights: &'s [f64],
+    ) -> Finder<'s, impl Fn(usize, usize) -> f64 + 's> {
+        let dims = features
+            .iter()
+            .flat_map(|&f| self.columns[f].clone().map(move |c| (c, f)))
+            .filter(|&(_, f)| weights[f] > 0.0)
+            .map(|(c, f)| (c, weights[f]))
+            .collect();
+        let points = Points {
+            x: self.x,
+            dims,
+            city: self.city,
+        };
+        Finder::new(points, pool, move |a, b| {
+            self.distance(a, b, features, weights)
+        })
+    }
+
     /// The `k` rows of `pool` nearest to row `q`, `q` itself left out; equal distances keep
-    /// row order.
-    fn neighbors(
+    /// row order. This is the whole sort of every distance that the search in
+    /// knn_search.rs replaces, kept to check it against.
+    #[cfg(test)]
+    fn neighbors_by_sorting(
         &self,
         q: usize,
         pool: &[usize],
@@ -171,14 +198,10 @@ impl Space<'_> {
         weights: &[f64],
         k: usize,
     ) -> f64 {
+        let finder = self.finder(pool, features, weights);
         let total: f64 = queries
             .iter()
-            .map(|&q| {
-                self.loss(
-                    q,
-                    &self.predict(&self.neighbors(q, pool, features, weights, k)),
-                )
-            })
+            .map(|&q| self.loss(q, &self.predict(&finder.nearest(q, k))))
             .sum();
         match self.response {
             Response::Class { .. } => total / queries.len().max(1) as f64,
@@ -782,16 +805,19 @@ impl Engine {
         // predictions: training cases from the other training cases, scored holdout cases
         let mut predicted: Vec<Option<Prediction>> = (0..n).map(|_| None).collect();
         if has_target {
+            let finder = space.finder(&train, &features, &weights);
             for &r in train.iter().chain(&scored_holdout) {
-                let near = space.neighbors(r, &train, &features, &weights, k);
-                predicted[r] = Some(space.predict(&near));
+                predicted[r] = Some(space.predict(&finder.nearest(r, k)));
             }
         }
         let focal: Vec<(usize, Vec<(usize, f64)>)> = match &focal_values {
-            Some(values) => (0..n)
-                .filter(|&r| scorable[r] && values[rows[r]].is_some_and(|v| v > 0.0))
-                .map(|r| (r, space.neighbors(r, &train, &features, &weights, k)))
-                .collect(),
+            Some(values) => {
+                let finder = space.finder(&train, &features, &weights);
+                (0..n)
+                    .filter(|&r| scorable[r] && values[rows[r]].is_some_and(|v| v > 0.0))
+                    .map(|r| (r, finder.nearest(r, k)))
+                    .collect()
+            }
             None => Vec::new(),
         };
         for w in warnings.drain(..) {
@@ -1326,4 +1352,126 @@ struct Saved {
     measure: Measure,
     label: String,
     labels: Vec<(Value, String)>,
+}
+
+#[cfg(test)]
+mod search_tests {
+    use super::*;
+
+    /// A coded table of `n` rows: `columns` columns of values from a grid of `levels` steps (so
+    /// that many distances tie exactly, and some rows repeat), a few of them 0 or 1 only like
+    /// the columns of a factor.
+    fn table(n: usize, columns: usize, levels: u64, seed: u64) -> Vec<Vec<f64>> {
+        let mut state = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+        let mut next = move || {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            state >> 33
+        };
+        (0..n)
+            .map(|_| {
+                (0..columns)
+                    .map(|c| match c % 3 {
+                        2 => (next() % 2) as f64,
+                        _ => (next() % levels) as f64 / levels as f64 * 2.0 - 1.0,
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    fn bits(list: Vec<(usize, f64)>) -> Vec<(usize, u64)> {
+        list.into_iter().map(|(r, d)| (r, d.to_bits())).collect()
+    }
+
+    /// The search gives the very list the sort of every distance gives, the distances to the
+    /// bit and the rows in the same order, whether it goes through the tree or row by row, for
+    /// both distances, with weights (some 0), ties and repeated rows, a query inside the pool
+    /// or outside it, and any k up to the pool.
+    #[test]
+    fn the_tree_and_the_scan_give_the_neighbors_the_sort_of_everything_gives() {
+        let response = Response::None;
+        let mut checked = 0;
+        for (n, columns, levels) in [
+            (60, 3, 5),     // row by row: a small pool
+            (400, 3, 4),    // a tree, with many exact ties
+            (400, 3, 1000), // a tree, hardly any ties
+            (900, 6, 8),    // a tree, six columns
+            (500, 12, 6),   // a tree at the most columns
+            (500, 18, 6),   // too many columns for a tree
+            (300, 1, 3),    // one column, mostly repeated rows
+        ] {
+            for city in [false, true] {
+                let x = table(n, columns, levels, n as u64 + columns as u64);
+                let ranges: Vec<Range<usize>> = (0..columns)
+                    .map(|c| {
+                        // features of one, two or three columns
+                        let width = 1 + c % 3;
+                        let start = (0..c).map(|d| 1 + d % 3).sum::<usize>();
+                        start..(start + width).min(columns)
+                    })
+                    .filter(|r| r.start < columns)
+                    .collect();
+                let space = Space {
+                    x: &x,
+                    columns: &ranges,
+                    city,
+                    median: false,
+                    response: &response,
+                };
+                let all: Vec<usize> = (0..ranges.len()).collect();
+                let weights: Vec<f64> = (0..ranges.len())
+                    .map(|f| [1.0, 0.0, 0.37, 2.5][f % 4])
+                    .collect();
+                let ones = vec![1.0; ranges.len()];
+                let pool: Vec<usize> = (0..n).filter(|r| r % 5 != 4).collect();
+                for (features, w) in [(&all, &ones), (&all, &weights)] {
+                    let finder = space.finder(&pool, features, w);
+                    // the sizes above are meant to take the tree, or not
+                    let meant = pool.len() >= 128 && columns <= 12;
+                    assert_eq!(finder.has_tree(), meant, "n {n} columns {columns}");
+                    for q in (0..n).step_by(7) {
+                        for k in [1, 2, 3, 7, 25, pool.len() - 1] {
+                            let by_search = bits(finder.nearest(q, k));
+                            let by_sort =
+                                bits(space.neighbors_by_sorting(q, &pool, features, w, k));
+                            assert_eq!(
+                                by_search, by_sort,
+                                "n {n} columns {columns} levels {levels} city {city} q {q} k {k}"
+                            );
+                            checked += 1;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(checked > 1000, "{checked}");
+    }
+
+    /// Fewer predictors than all (as feature selection tries them) and a k of nothing.
+    #[test]
+    fn a_subset_of_the_predictors_and_a_k_of_zero() {
+        let response = Response::None;
+        let x = table(300, 6, 5, 3);
+        let ranges: Vec<Range<usize>> = (0..6).map(|c| c..c + 1).collect();
+        let space = Space {
+            x: &x,
+            columns: &ranges,
+            city: false,
+            median: false,
+            response: &response,
+        };
+        let pool: Vec<usize> = (0..300).collect();
+        let ones = vec![1.0; 6];
+        let features = vec![4, 1];
+        let finder = space.finder(&pool, &features, &ones);
+        for q in [0, 17, 299] {
+            assert_eq!(
+                bits(finder.nearest(q, 5)),
+                bits(space.neighbors_by_sorting(q, &pool, &features, &ones, 5))
+            );
+        }
+        assert!(finder.nearest(3, 0).is_empty());
+    }
 }
