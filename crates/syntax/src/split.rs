@@ -555,8 +555,8 @@ fn split_lines(
                     ..command
                 }),
                 Err(error) => Err(match origin {
-                    Some(origin) if error.hint.is_none() => error.hint(format!("in {origin}")),
-                    _ => error,
+                    Some(origin) => error.in_origin(&origin),
+                    None => error,
                 }),
             });
         }

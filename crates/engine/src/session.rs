@@ -1164,9 +1164,13 @@ fn run(
             modified: engine.take_modified(),
         });
     }
-    engine
-        .finish()
-        .map_err(|e| vec![Failure::plain("run", e.to_string())])?;
+    // the end of the run has no command of its own: the last command that ran is the place
+    engine.finish().map_err(|e| {
+        vec![Failure {
+            line: outputs.last().map(|last| last.last_line),
+            ..Failure::plain("run", e.to_string())
+        }]
+    })?;
     // what the pass at the end of the run printed shows with the last command
     let mut printed = std::mem::take(&mut engine.flushed);
     if let Some(last) = outputs.last_mut() {

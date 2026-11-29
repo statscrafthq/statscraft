@@ -760,6 +760,91 @@ fn work_dir() -> &'static Path {
     })
 }
 
+/// An error's text must be fit to show: the call site of each `flaw!` is its own place for the
+/// report, so one run lists each kind of flaw once.
+macro_rules! flaw {
+    ($($arg:tt)*) => {
+        panic!("error quality {}", format!($($arg)*))
+    };
+}
+
+/// Words that only appear in a message when a value was printed the way the program sees it.
+const LEAKS: &[&str] = &[
+    "Some",
+    "None",
+    "Err",
+    "Ok",
+    "Span",
+    "SyntaxError",
+    "Failure",
+    "null",
+    "undefined",
+    "NaN",
+    "inf",
+    "Infinity",
+    "unwrap",
+];
+
+/// What every error has to be, whatever made it: a message that says something, no debug text or
+/// non-finite number in it, and a place in the syntax for an error that came from reading or
+/// running a command.
+fn error_quality(source: &str, failure: &statscraft_engine::session::Failure) {
+    let message = &failure.message;
+    if message.trim().is_empty() {
+        flaw!("empty message of a {} error", failure.kind);
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    if let Some(twice) = failure.expected.iter().find(|e| !seen.insert(e.as_str())) {
+        flaw!("{twice} twice in the expected list of: {message}");
+    }
+    if failure.expected.iter().any(|e| e.trim().is_empty()) {
+        flaw!("an empty entry in the expected list of: {message}");
+    }
+    if message != message.trim() {
+        flaw!("blanks around the message: {message:?}");
+    }
+    if message.contains(['{', '}']) && !source.contains(['{', '}']) {
+        flaw!("braces in a message that the input has none of: {message}");
+    }
+    for word in message.split(|c: char| !c.is_alphanumeric()) {
+        if LEAKS.contains(&word) && !source.contains(word) {
+            flaw!("the word {word} in a message: {message}");
+        }
+    }
+    // an INSERT or INCLUDE reads another file, whose lines are not these
+    let upper = source.to_ascii_uppercase();
+    if upper.contains("INSERT") || upper.contains("INCLUDE") {
+        return;
+    }
+    let lines: Vec<&str> = source.lines().collect();
+    if failure.kind == "syntax" || failure.kind == "run" {
+        match failure.line {
+            None if failure.kind == "syntax" => flaw!("a syntax error with no line: {message}"),
+            None if failure.kind == "run" => flaw!("a run error with no line: {message}"),
+            None => {}
+            Some(line) if line == 0 || line as usize > lines.len().max(1) => {
+                flaw!("line {line} of a {}-line input: {message}", lines.len())
+            }
+            Some(line) => {
+                // inside the expansion of a macro or an inserted file the column is that text's
+                // (the hint says "in ...")
+                let inside = failure
+                    .hint
+                    .as_deref()
+                    .is_some_and(|h| h.starts_with("in "));
+                if let Some(column) = failure.column.filter(|_| !inside) {
+                    let width = lines
+                        .get(line as usize - 1)
+                        .map_or(0, |l| l.chars().count());
+                    if column == 0 || column as usize > width + 1 {
+                        flaw!("column {column} of a line of {width} characters: {message}");
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn survey() -> Dataset {
     static DATA: OnceLock<Dataset> = OnceLock::new();
     DATA.get_or_init(|| {
@@ -807,6 +892,11 @@ fn run_one(
             if let Ok(result) = &result {
                 let _ = result.output(false, check);
                 let _ = result.output(true, check);
+            }
+            if let Err(errors) = &result {
+                for failure in errors {
+                    error_quality(&source, failure);
+                }
             }
             let _ = session.describe(false);
             let _ = send.send(());
@@ -1704,4 +1794,43 @@ fn damaged_workbooks_never_crash() {
         }
     }
     assert!(troubles.is_empty(), "{}", troubles.join("\n"));
+}
+
+/// The errors of `source` as a run gives them.
+fn failures(source: &str) -> Vec<statscraft_engine::session::Failure> {
+    match Session::default().run(source, None) {
+        Err(errors) => errors,
+        Ok(_) => panic!("{source:?} should fail"),
+    }
+}
+
+#[test]
+fn a_block_left_open_at_the_end_of_a_run_names_the_last_line() {
+    for (source, line) in [
+        ("DATA LIST LIST /id.\n", 1),
+        (
+            "DATA LIST LIST /id.\nBEGIN DATA\n1\nEND DATA.\nDO IF id = 1.\nCOMPUTE x = 1.\n",
+            6,
+        ),
+        (
+            "DATA LIST LIST /id.\nBEGIN DATA\n1\nEND DATA.\nLOOP #i = 1 TO 3.\n",
+            5,
+        ),
+    ] {
+        let errors = failures(source);
+        assert_eq!(errors.len(), 1, "{source:?}: {errors:?}");
+        assert_eq!(errors[0].line, Some(line), "{source:?}: {errors:?}");
+    }
+}
+
+#[test]
+fn an_error_in_a_macro_expansion_says_so_whatever_hint_it_has() {
+    // the body holds a period inside its line: the column is the expansion's, not the call's
+    let errors = failures("DEFINE !m() FREQUENCIES age. age. !ENDDEFINE.\n!m.\n");
+    let hint = errors[0].hint.as_deref().unwrap_or("");
+    assert_eq!(errors[0].line, Some(2), "{errors:?}");
+    assert!(
+        hint.starts_with("in the expansion of macro !M; a period ends a command"),
+        "{hint}"
+    );
 }
