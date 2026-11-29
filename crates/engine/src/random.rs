@@ -188,9 +188,11 @@ impl Random {
         }
         let mean = n * p;
         if mean < 10.0 || (n > 1e9 && mean < 1e5) {
+            // ln(1 - p) as ln_1p(-p): for a p below 1e-16 the plain 1 - p is exactly 1
+            let ln_q = (-p).ln_1p();
             let (mut spent, mut count) = (0.0, 0.0);
             loop {
-                spent += self.geometric(p);
+                spent += (self.open().ln() / ln_q).ceil().max(1.0);
                 if spent > n {
                     return count;
                 }
@@ -554,6 +556,19 @@ mod tests {
     // The exact pmf is C(n,k) p^k q^(n-k), taken from ln-gamma, which the sampler uses only for
     // ratios; a draw of 200,000 must put every cell near the mode within five standard errors
     // of its probability, and the mean and variance must be n p and n p q.
+    #[test]
+    fn binomial_draws_of_huge_counts_with_tiny_probabilities_end() {
+        let mut random = Random::default();
+        // 1 - p rounds to 1 here; the draws still average n p = 3 (standard error 0.012)
+        let draws = 20_000;
+        let total: f64 = (0..draws).map(|_| random.binomial(1e150, 3e-150)).sum();
+        assert!(
+            (total / draws as f64 - 3.0).abs() < 0.07,
+            "{}",
+            total / draws as f64
+        );
+    }
+
     #[test]
     fn binomial_draws_follow_the_binomial_law() {
         let mut random = Random {
