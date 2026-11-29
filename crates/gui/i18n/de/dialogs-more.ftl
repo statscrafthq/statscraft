@@ -31,7 +31,7 @@ more-not-a-variable = { $name } ist keine Variable mehr
 more-not-valid-name = { $what } ist kein gültiger Variablenname
 more-what-most-iterations = Höchstzahl an Iterationen
 more-what-number-of-dimensions = Anzahl der Dimensionen
-more-add-series = Fügen Sie mindestens eine Reihe hinzu
+more-add-series = fügen Sie mindestens eine Reihe hinzu
 
 ## Naive Bayes
 
@@ -66,14 +66,14 @@ more-nb-predicted-probabilities = Vorhergesagte Wahrscheinlichkeiten
 more-nb-for-first = für die ersten
 more-nb-categories = Kategorien
 more-nb-not-saved = Leer: Das Modell wird nicht gespeichert
-more-nb-choose-target = Wählen Sie die Zielvariable
+more-nb-choose-target = wählen Sie die Zielvariable
 more-nb-percent-range = Der Trainingsanteil muss über 0 und unter 100 liegen
-more-nb-choose-partition = Wählen Sie die Partitionsvariable
+more-nb-choose-partition = wählen Sie die Partitionsvariable
 more-nb-need-partition = Die Testfälle stammen aus einer Trainingspartition; wählen Sie eine
 more-nb-what-number = Anzahl der Prädiktoren
-more-nb-give-number = Geben Sie die Anzahl der Prädiktoren an
+more-nb-give-number = geben Sie die Anzahl der Prädiktoren an
 more-nb-what-intervals = Anzahl der Intervalle
 more-nb-what-value-name = Name des vorhergesagten Werts
 more-nb-what-root = Wahrscheinlichkeitsstamm
 more-nb-what-probabilities = Anzahl der Wahrscheinlichkeiten
-more-nb-give-root = Geben Sie einen Stammnamen für die Wahrscheinlichkeiten an
+more-nb-give-root = geben Sie einen Stammnamen für die Wahrscheinlichkeiten an
