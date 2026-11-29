@@ -38,6 +38,7 @@ pub enum Item {
     Edit,
     ClearValue,
     ToNumeric,
+    FilterValues,
     Filter,
     FilterOff,
     KeepOnlyDialog,
@@ -172,6 +173,8 @@ pub enum Action {
     Copy,
     /// Ctrl+V: the clipboard's text into the cells from the selected one on.
     Paste,
+    /// Open the filter by values of a Data View column.
+    FilterValues(usize),
     /// Start editing a Data View cell: (case, column).
     EditCell(usize, usize),
     /// Start editing a Variable View field: (variable, field).
@@ -231,7 +234,7 @@ pub fn varlist(data: &Dataset, columns: &[usize]) -> String {
 }
 
 /// `text` cut to about `most` characters.
-fn short(text: &str, most: usize) -> String {
+pub(crate) fn short(text: &str, most: usize) -> String {
     match text.char_indices().nth(most) {
         Some((at, _)) => format!("{}...", &text[..at]),
         None => text.to_string(),
@@ -336,11 +339,18 @@ pub fn entries(data: &Dataset, target: &Target, busy: bool) -> Vec<Option<Entry>
     let mut list = vec![
         Some(entry(Item::SortAscending, ascending).ready(&cases)),
         Some(entry(Item::SortDescending, descending).ready(&cases)),
+    ];
+    if one {
+        list.push(Some(
+            entry(Item::FilterValues, t("data-filter-values")).ready(&cases),
+        ));
+    }
+    list.extend([
         None,
         Some(entry(Item::Frequencies, t("data-frequencies")).ready(&cases)),
         Some(descriptives),
         None,
-    ];
+    ]);
     if one {
         list.push(Some(entry(Item::Rename, t("data-rename"))));
         list.push(Some(
@@ -441,7 +451,7 @@ pub fn condition(data: &Dataset, case: usize, column: usize) -> String {
 
 /// The variable a new filter goes into: filter_$, unless a variable of that name holds other
 /// data than the filter in force; then the first free of filter_$_2, filter_$_3, ...
-fn filter_name(data: &Dataset) -> String {
+pub(crate) fn filter_name(data: &Dataset) -> String {
     let current = data.filter_variable();
     std::iter::once(FILTER_VARIABLE.to_string())
         .chain((2..).map(|i| format!("{FILTER_VARIABLE}_{i}")))
@@ -544,6 +554,7 @@ pub fn action(data: &Dataset, target: &Target, item: Item) -> Result<Action, Str
             }
             .syntax()?,
         ),
+        Item::FilterValues => Action::FilterValues(first),
         Item::Rename => Action::EditField(first, Field::Name as usize),
         Item::InsertBefore => Action::Run(insert_before(data, first)),
         Item::Copy => Action::Copy,
@@ -875,6 +886,7 @@ mod tests {
             [
                 "Sort ascending",
                 "Sort descending",
+                "Filter by values...",
                 "-",
                 "Frequencies",
                 "Descriptives",

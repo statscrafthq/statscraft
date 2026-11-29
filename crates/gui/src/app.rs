@@ -62,7 +62,7 @@ use crate::twostep_dialog::{Anomaly, TwoStep};
 use crate::twostep_dialog_view;
 use crate::updates::Updates;
 use crate::windows::{Closing, Kind, Registry, WindowId, same};
-use crate::{editor, grid, grid_menu, highlight, themes};
+use crate::{editor, grid, grid_menu, highlight, themes, value_filter};
 use eframe::egui::{
     self, Align, Align2, Color32, ComboBox, FocusDirection, FontId, Key, Modifiers, Rect, RichText,
     ScrollArea, Sense, Stroke, StrokeKind, TextEdit, TextStyle, Ui, UiBuilder, pos2, vec2,
@@ -175,6 +175,8 @@ pub(crate) struct DataView {
     format_dialog: Option<edits::FormatChoice>,
     labels_dialog: Option<edits::LabelsEditor>,
     missing_dialog: Option<edits::MissingEditor>,
+    /// The filter by values of a column.
+    values_dialog: Option<value_filter::ValueFilter>,
     /// The Variable View rows selected before the last plain click, which the first click of
     /// a double-click on one of them takes away.
     rows_before_click: BTreeSet<usize>,
@@ -217,6 +219,7 @@ impl Default for DataView {
             format_dialog: None,
             labels_dialog: None,
             missing_dialog: None,
+            values_dialog: None,
             rows_before_click: BTreeSet::new(),
             numbers_as_text: None,
         }
@@ -3432,6 +3435,7 @@ impl App {
             || self.view.format_dialog.is_some()
             || self.view.labels_dialog.is_some()
             || self.view.missing_dialog.is_some()
+            || self.view.values_dialog.is_some()
             || (variables && self.view.field_edit.is_some())
             || rows == 0
             || columns == 0
@@ -3868,6 +3872,79 @@ impl App {
         }
     }
 
+    /// The filter by values: the values of a variable with their counts, a search box and a
+    /// check box for each; the cases with a checked value stay.
+    fn values_window(&mut self, ctx: &egui::Context) {
+        let Some(d) = self.view.values_dialog.as_mut() else {
+            return;
+        };
+        let name = window_data(&self.session, &self.windows, self.here)
+            .map_or_else(|| FILTER_VARIABLE.to_string(), grid_menu::filter_name);
+        let syntax = d.syntax(&name);
+        let mut answer = None;
+        egui::Window::new(t_args(
+            "data-values-title",
+            &[("variable", d.variable.as_str().into())],
+        ))
+        .collapsible(false)
+        .resizable(false)
+        .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
+        .show(ctx, |ui| {
+            ui.set_width(420.0);
+            ui.add(
+                TextEdit::singleline(&mut d.search)
+                    .hint_text(t("data-values-search"))
+                    .desired_width(f32::INFINITY),
+            );
+            // the rows the search shows: the missing one first, then the values
+            let mut shown: Vec<Option<usize>> = Vec::new();
+            if d.missing.as_ref().is_some_and(|m| d.matches(m)) {
+                shown.push(None);
+            }
+            shown.extend(
+                (0..d.rows.len())
+                    .filter(|&i| d.matches(&d.rows[i]))
+                    .map(Some),
+            );
+            let total = d.rows.len() + usize::from(d.missing.is_some());
+            ui.horizontal(|ui| {
+                if ui.button(t("data-values-check-shown")).clicked() {
+                    d.set_shown(true);
+                }
+                if ui.button(t("data-values-uncheck-shown")).clicked() {
+                    d.set_shown(false);
+                }
+                ui.weak(t_args(
+                    "data-values-count",
+                    &[("shown", shown.len().into()), ("total", total.into())],
+                ));
+            });
+            let row_height = ui.text_style_height(&TextStyle::Body) + 6.0;
+            ScrollArea::vertical()
+                .max_height(300.0)
+                .auto_shrink([false, true])
+                .show_rows(ui, row_height, shown.len(), |ui, range| {
+                    for at in &shown[range] {
+                        let row = match at {
+                            None => d.missing.as_mut(),
+                            Some(i) => d.rows.get_mut(*i),
+                        };
+                        let Some(row) = row else {
+                            continue;
+                        };
+                        ui.horizontal(|ui| {
+                            ui.checkbox(&mut row.checked, &row.shown);
+                            ui.weak(row.count.to_string());
+                        });
+                    }
+                });
+            answer = dialog_footer(ui, &syntax, false);
+        });
+        if self.finish_small(answer, syntax) {
+            self.view.values_dialog = None;
+        }
+    }
+
     /// The missing values dialog: up to three values, or a range and one more value.
     fn missing_window(&mut self, ctx: &egui::Context) {
         let Some(d) = self.view.missing_dialog.as_mut() else {
@@ -4129,6 +4206,15 @@ impl App {
             // the window answers with the clipboard's text, which Ctrl+V gets the same way
             grid_menu::Action::Paste => ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste),
             grid_menu::Action::EditCell(case, column) => self.edit_cell((case, column)),
+            grid_menu::Action::FilterValues(column) => {
+                if let Some(data) = window_data(&self.session, &self.windows, self.here)
+                    && column < data.variable_count()
+                {
+                    let (currencies, comma) = (self.session.currencies(), self.decimal_comma());
+                    let filter = value_filter::ValueFilter::of(data, column, &currencies, comma);
+                    self.view.values_dialog = Some(filter);
+                }
+            }
             grid_menu::Action::EditField(row, field) => {
                 self.view.tab = Tab::Variables;
                 self.view.variable_follow = true;
@@ -4639,6 +4725,7 @@ impl App {
             self.format_window(&ctx);
             self.labels_window(&ctx);
             self.missing_window(&ctx);
+            self.values_window(&ctx);
         }
         if self.popups == id {
             self.popups(&ctx);
