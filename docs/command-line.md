@@ -635,4 +635,5 @@ For a weighted survey file with two multiple response sets, `statscraft describe
 | `variables[].measure` | `nominal`, `ordinal`, `scale` or `unknown` |
 | `variables[].value_labels` | value (as text) to label |
 | `variables[].missing_values`, `missing_range` | the user-missing values: up to three values, or a `[low, high]` range |
+| `variables[].numbers_as_text` | on a text variable whose values are all plain numbers: the format that `ALTER TYPE name (format).` gives it, for example `F7.2`. Absent otherwise; a value with a leading zero (a code such as `01234`), a currency sign or an exponent is not a plain number, so one such value ends the offer. Blank values would become system-missing. The session's `SET DECIMAL` decides the decimal mark |
 | `n_valid`, `n_system_missing`, `n_user_missing` | counts over all cases |

@@ -168,6 +168,7 @@ mod nptests;
 mod nptests_r;
 mod nptests_r1;
 mod number_formats_r;
+mod numbers_as_text;
 mod numeric_functions_r;
 mod office;
 mod olap_cubes;

@@ -692,7 +692,8 @@ impl Server {
     /// label, value labels, missing values and valid count, the case count, the weight variable
     /// and multiple response sets. For a session it also shows what the session keeps: settings,
     /// macros, named datasets, output documents. Call it before writing syntax so that names and
-    /// codes are right, and again after the data change.
+    /// codes are right, and again after the data change. A text variable whose values are all
+    /// numbers has numbers_as_text, the format for ALTER TYPE to make it numeric.
     #[tool(
         title = "Describe data",
         annotations(

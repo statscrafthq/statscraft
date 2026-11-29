@@ -122,6 +122,7 @@ A right click opens a menu over what it lands on. The top of the menu names what
   - Frequencies or Descriptives (numeric variables only), run at once.
   - Rename.
   - Insert variable before: a new numeric variable `new_1`.
+  - Change to numeric, on a text column whose values are all plain numbers (such a column shows `(123)` after its name): runs `ALTER TYPE` with a format that holds every value, and blank values become missing. Ctrl+Z brings the text back. The same columns carry `numbers_as_text` in `describe` on the command line and in MCP.
   - Copy, Paste (from the first case of the first column), Delete.
 - **On a cell**:
   - Copy, Paste, Edit, Clear value.

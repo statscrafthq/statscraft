@@ -178,9 +178,17 @@ pub(crate) struct DataView {
     /// The Variable View rows selected before the last plain click, which the first click of
     /// a double-click on one of them takes away.
     rows_before_click: BTreeSet<usize>,
+    /// For each variable of a dataset of this many cases, the format a change to numeric
+    /// would give it when it is text made of numbers; found once per change of the data.
+    numbers_as_text: Option<(usize, Vec<Option<String>>)>,
 }
 
 impl DataView {
+    /// The data changed: what was found in it is found again.
+    fn data_changed(&mut self) {
+        self.numbers_as_text = None;
+    }
+
     /// A fresh view of other data in the same window: nothing selected, the same tab.
     pub(crate) fn same_tab(&self) -> Self {
         DataView {
@@ -210,6 +218,7 @@ impl Default for DataView {
             labels_dialog: None,
             missing_dialog: None,
             rows_before_click: BTreeSet::new(),
+            numbers_as_text: None,
         }
     }
 }
@@ -1159,8 +1168,10 @@ impl App {
     }
 
     fn finish(&mut self, after: After, mut result: Result<RunResult, Vec<Failure>>) {
+        self.view.data_changed();
         for view in self.windows.data_views() {
             view.data_resize = None;
+            view.data_changed();
         }
         self.warnings = 0;
         let changed = matches!(&result, Ok(r) if r.saved);
@@ -1305,9 +1316,11 @@ impl App {
         self.data_file = file;
         self.view.cell_edit = None;
         self.view.field_edit = None;
+        self.view.data_changed();
         for view in self.windows.data_views() {
             view.cell_edit = None;
             view.field_edit = None;
+            view.data_changed();
         }
         let first = syntax.lines().next().unwrap_or_default();
         let args = [("syntax", first.into())];
@@ -3226,9 +3239,31 @@ impl App {
         let data = window_data(&self.session, &self.windows, self.here).expect("checked above");
         let char_width = TextStyle::Body.resolve(ui.style()).size * 0.6;
         let labels = self.value_labels;
+        let comma = self.decimal_comma();
+        let shown = (data.case_count(), data.variable_count());
+        if self
+            .view
+            .numbers_as_text
+            .as_ref()
+            .is_none_or(|(cases, offers)| (*cases, offers.len()) != shown)
+        {
+            let offers = grid_menu::numbers_as_text(data, comma);
+            self.view.numbers_as_text = Some((shown.0, offers));
+        }
+        let offers = &self.view.numbers_as_text.as_ref().expect("found above").1;
+        // a text column that holds numbers shows a mark after its name
+        let headers: Vec<String> = data
+            .variable_names()
+            .zip(offers)
+            .map(|(name, offer)| match offer {
+                Some(_) => format!("{name} {NUMBERS_AS_TEXT_MARK}"),
+                None => name.to_string(),
+            })
+            .collect();
         let mut widths: Vec<f32> = data
             .variables()
-            .map(|v| {
+            .zip(&headers)
+            .map(|(v, header)| {
                 if let Some(chars) = v.display_width() {
                     return grid::width_of(chars, char_width);
                 }
@@ -3244,7 +3279,7 @@ impl App {
                     let longest = v.value_labels().iter().map(|(_, l)| l.chars().count());
                     width = width.max(longest.max().unwrap_or(0));
                 }
-                grid::column_width(v.name(), width, char_width)
+                grid::column_width(header, width, char_width)
             })
             .collect();
         if let Some((c, width)) = self.view.data_resize
@@ -3252,9 +3287,7 @@ impl App {
         {
             widths[c] = width;
         }
-        let headers: Vec<String> = data.variable_names().map(str::to_string).collect();
         let currencies = self.session.currencies();
-        let comma = self.decimal_comma();
         let cases = data.case_count();
         let cell = |r: usize, c: usize| {
             let variable = data.variable_at(c);
@@ -4015,8 +4048,11 @@ impl App {
             return ui.close();
         };
         let mut entries = grid_menu::entries(data, &target, !self.runs.is_idle());
+        let offers = self.numbers_as_text(data);
         if variable_view {
             grid_menu::without_paste(&mut entries);
+        } else {
+            grid_menu::offer_numeric(&mut entries, data, &target, &offers, !self.runs.is_idle());
         }
         if entries.is_empty() {
             return ui.close();
@@ -4037,7 +4073,10 @@ impl App {
             return;
         };
         ui.close();
-        let action = grid_menu::action(data, &target, item);
+        let action = match item {
+            grid_menu::Item::ToNumeric => grid_menu::to_numeric(data, &target, &offers),
+            _ => grid_menu::action(data, &target, item),
+        };
         // the new variable takes the place of the one it went before
         if item == grid_menu::Item::InsertBefore
             && let grid_menu::Target::Variables(columns) = &target
@@ -4048,6 +4087,18 @@ impl App {
         match action {
             Ok(action) => self.act(action, ui.ctx()),
             Err(message) => self.status = Err(message),
+        }
+    }
+
+    /// The text variables of `data` that hold numbers, with the format a change would give.
+    fn numbers_as_text(&self, data: &Dataset) -> Vec<Option<String>> {
+        match &self.view.numbers_as_text {
+            Some((cases, offers))
+                if (*cases, offers.len()) == (data.case_count(), data.variable_count()) =>
+            {
+                offers.clone()
+            }
+            _ => grid_menu::numbers_as_text(data, self.decimal_comma()),
         }
     }
 
@@ -5646,6 +5697,9 @@ fn cell_editor(ui: &mut Ui, rect: Rect, edit: &mut CellEdit) -> (bool, bool) {
     }
     (response.lost_focus(), false)
 }
+
+/// Shown after the name of a Data View column that is text made of numbers.
+const NUMBERS_AS_TEXT_MARK: &str = "(123)";
 
 /// The narrowest a dragged column gets.
 const MIN_COLUMN: f32 = 20.0;

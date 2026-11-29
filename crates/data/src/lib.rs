@@ -2,6 +2,7 @@
 
 mod edit;
 mod files;
+mod numbers_in_text;
 mod por;
 mod retype;
 mod sav;
@@ -9,6 +10,7 @@ pub use sav::Compression as SavCompression;
 
 pub use edit::is_valid_name;
 pub use files::{write_bytes, write_file};
+pub use numbers_in_text::numbers_in_text;
 pub use por::portable_names;
 pub use retype::{NewValues, cut_to};
 
@@ -433,6 +435,10 @@ pub struct VariableDescription {
     pub n_valid: usize,
     pub n_system_missing: usize,
     pub n_user_missing: usize,
+    /// A text variable whose values are all numbers: the format ALTER TYPE would give it, as
+    /// in `ALTER TYPE name (F8.2).`
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub numbers_as_text: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -630,6 +636,12 @@ impl Dataset {
     }
 
     pub fn describe(&self) -> Description {
+        self.describe_with(false)
+    }
+
+    /// `describe`, reading numbers in text with a comma as their decimal mark when `comma`
+    /// (SET DECIMAL=COMMA).
+    pub fn describe_with(&self, comma: bool) -> Description {
         let dict = &*self.dict;
         Description {
             encoding: dict.encoding.clone(),
@@ -640,7 +652,9 @@ impl Dataset {
             weight_variable: dict.weight_variable.clone(),
             split_file: dict.split.clone(),
             filter_variable: dict.filter_variable.clone(),
-            variables: self.variables().map(describe_variable).collect(),
+            variables: (self.variables())
+                .map(|v| describe_variable(v, comma))
+                .collect(),
             multiple_response_sets: dict.multiple_response_sets.clone(),
             attributes: (dict.attributes.iter())
                 .map(|(name, values)| (name.clone(), Json::from(values.clone())))
@@ -649,7 +663,7 @@ impl Dataset {
     }
 }
 
-fn describe_variable(variable: Variable<'_>) -> VariableDescription {
+fn describe_variable(variable: Variable<'_>, comma: bool) -> VariableDescription {
     let def = variable.def;
     let (mut missing_values, mut missing_range) = (Vec::new(), None);
     match &def.missing {
@@ -707,6 +721,7 @@ fn describe_variable(variable: Variable<'_>) -> VariableDescription {
         n_valid: variable.column.len() - n_system_missing - n_user_missing,
         n_system_missing,
         n_user_missing,
+        numbers_as_text: variable.numeric_format_of_text(comma),
     }
 }
 
