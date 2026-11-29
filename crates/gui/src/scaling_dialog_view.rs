@@ -185,7 +185,7 @@ pub fn save_section(
 ) {
     for (i, (_, label, longest)) in table.iter().enumerate() {
         ui.horizontal(|ui| {
-            ui.checkbox(&mut flags[i], t(*label));
+            ui.checkbox(&mut flags[i], t(label));
             ui.label(t_args(
                 "more-scal-root-up-to",
                 &[("longest", (*longest).into())],
@@ -205,7 +205,7 @@ pub fn outfile_section(
     folder: &mut Option<PathBuf>,
 ) {
     for (i, (_, label)) in table.iter().enumerate() {
-        ui.label(t(*label));
+        ui.label(t(label));
         ui.push_id(("outfile", i), |ui| {
             output_picker(
                 ui,

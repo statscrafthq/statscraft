@@ -67,7 +67,7 @@ pub fn mca(ui: &mut Ui, d: &mut Mca, picked: &mut Vec<String>, folder: &mut Opti
                 let on = i != BIPLOT || biplot;
                 let mut off = false;
                 let flag = if on { &mut d.plots[i] } else { &mut off };
-                ui.add_enabled(on, egui::Checkbox::new(flag, t(*label)))
+                ui.add_enabled(on, egui::Checkbox::new(flag, t(label)))
                     .on_disabled_hover_text(t("more-catpca-not-independent"));
                 if i % 2 == 1 {
                     ui.end_row();
@@ -81,7 +81,7 @@ pub fn mca(ui: &mut Ui, d: &mut Mca, picked: &mut Vec<String>, folder: &mut Opti
             match i {
                 0 => ui.label(t("more-catpca-object-labels")),
                 BIPLOT => ui.label(t("more-mca-biplot-centroids")),
-                _ => ui.label(t_args("more-catpca-plot-of", &[("plot", t(*label).into())])),
+                _ => ui.label(t_args("more-catpca-plot-of", &[("plot", t(label).into())])),
             };
             let options = if i == 0 { &all } else { &d.variables };
             ui.push_id(("plot", i), |ui| {

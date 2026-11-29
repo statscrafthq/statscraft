@@ -91,7 +91,7 @@ pub fn legacy_scaling(
             if d.plots[i] && spec.plot_lists.contains(key) {
                 ui.label(t_args(
                     "more-als-plot-variables",
-                    &[("plot", t(*label).into())],
+                    &[("plot", t(label).into())],
                 ));
                 ui.push_id(("plot", i), |ui| {
                     name_checkboxes(ui, &d.variables, &mut d.plot_variables[i])
@@ -163,7 +163,7 @@ pub fn anacor(ui: &mut Ui, data: &Dataset, d: &mut Anacor, picked: &mut Vec<Stri
                     let on = i != JOINT || joint;
                     let mut off = false;
                     let flag = if on { &mut d.plots[i] } else { &mut off };
-                    ui.add_enabled(on, egui::Checkbox::new(flag, t(*label)))
+                    ui.add_enabled(on, egui::Checkbox::new(flag, t(label)))
                         .on_disabled_hover_text(t("more-als-not-principal"));
                     if i % 2 == 1 {
                         ui.end_row();

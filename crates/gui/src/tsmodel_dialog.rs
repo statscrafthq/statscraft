@@ -231,7 +231,7 @@ impl TsOutputs {
             } else if is_valid_name(root) {
                 saves.push(format!("{keyword}({root})"));
             } else {
-                return Err(t_args("more-tsm-bad-root", &[("label", t(*label).into())]));
+                return Err(t_args("more-tsm-bad-root", &[("label", t(label).into())]));
             }
         }
         if !saves.is_empty() {

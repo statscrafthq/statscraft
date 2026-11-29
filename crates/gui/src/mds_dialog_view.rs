@@ -68,7 +68,7 @@ pub fn proxscal(
 ) {
     ui.strong(t("more-mds-data-format"));
     for (i, label) in PROXSCAL_FORMATS.iter().enumerate() {
-        ui.radio_value(&mut d.format, i, t(*label));
+        ui.radio_value(&mut d.format, i, t(label));
     }
     ui.add_space(6.0);
     match d.format {
@@ -185,7 +185,7 @@ pub fn proxscal(
     });
     egui::CollapsingHeader::new(t("more-mds-save-to-files")).show(ui, |ui| {
         for (i, (_, label)) in PROXSCAL_OUTFILE.iter().enumerate() {
-            data_path(ui, t(*label), &mut d.outfiles[i], true, folder);
+            data_path(ui, t(label), &mut d.outfiles[i], true, folder);
         }
     });
 }

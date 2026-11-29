@@ -33,7 +33,7 @@ fn model_file(ui: &mut Ui, label: &str, path: &mut String, save: bool) {
 
 fn flags<const N: usize>(ui: &mut Ui, table: &[(&str, &'static str); N], on: &mut [bool; N]) {
     for ((_, label), flag) in table.iter().zip(on.iter_mut()) {
-        ui.checkbox(flag, t(*label));
+        ui.checkbox(flag, t(label));
     }
 }
 
@@ -46,12 +46,12 @@ fn outputs(ui: &mut Ui, d: &mut TsOutputs, estimated: bool) {
         ui.add_space(4.0);
         ui.strong(t("more-tsm-comparing-models"));
         for (i, ((_, label), flag)) in TS_SUMMARY.iter().zip(&mut d.summary).enumerate() {
-            ui.add_enabled(estimated || i == 0, egui::Checkbox::new(flag, t(*label)));
+            ui.add_enabled(estimated || i == 0, egui::Checkbox::new(flag, t(label)));
         }
         ui.add_space(4.0);
         ui.strong(t("more-tsm-details-each"));
         for (i, ((_, label), flag)) in TS_DETAILS.iter().zip(&mut d.details).enumerate() {
-            ui.add_enabled(estimated || i < 2, egui::Checkbox::new(flag, t(*label)));
+            ui.add_enabled(estimated || i < 2, egui::Checkbox::new(flag, t(label)));
         }
     });
     egui::CollapsingHeader::new(t("more-tsm-charts")).show(ui, |ui| {
@@ -61,24 +61,24 @@ fn outputs(ui: &mut Ui, d: &mut TsOutputs, estimated: bool) {
             .zip(&mut d.summary_plots)
             .enumerate()
         {
-            ui.add_enabled(estimated || i < 8, egui::Checkbox::new(flag, t(*label)));
+            ui.add_enabled(estimated || i < 8, egui::Checkbox::new(flag, t(label)));
         }
         ui.add_space(4.0);
         ui.strong(t("more-tsm-each-model"));
         for (i, ((_, label), flag)) in TS_SERIES_PLOTS.iter().zip(&mut d.plots).enumerate() {
             ui.add_enabled(
                 estimated || i == 0 || i == 1 || i == 3,
-                egui::Checkbox::new(flag, t(*label)),
+                egui::Checkbox::new(flag, t(label)),
             );
         }
         for ((_, label), flag) in TS_DETAIL_PLOTS.iter().zip(&mut d.detail_plots) {
-            ui.add_enabled(estimated, egui::Checkbox::new(flag, t(*label)));
+            ui.add_enabled(estimated, egui::Checkbox::new(flag, t(label)));
         }
     });
     egui::CollapsingHeader::new(t("more-tsm-new-variables")).show(ui, |ui| {
         for (i, ((_, label), (on, root))) in TS_SAVES.iter().zip(&mut d.saves).enumerate() {
             ui.horizontal(|ui| {
-                ui.add_enabled(estimated || i < 3, egui::Checkbox::new(on, t(*label)));
+                ui.add_enabled(estimated || i < 3, egui::Checkbox::new(on, t(label)));
                 ui.add(egui::TextEdit::singleline(root).desired_width(70.0));
             });
         }

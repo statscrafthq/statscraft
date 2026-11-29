@@ -35,10 +35,20 @@ pub fn naive_bayes(ui: &mut Ui, d: &mut NaiveBayes, picked: &mut Vec<String>) {
         ui.weak(t_args("more-empty-default", &[("value", 10.into())]));
     });
     egui::CollapsingHeader::new(t("more-nb-partition")).show(ui, |ui| {
-        combo(ui, t("more-nb-training-cases"), &NB_PARTITIONS, &mut d.partition);
+        combo(
+            ui,
+            t("more-nb-training-cases"),
+            &NB_PARTITIONS,
+            &mut d.partition,
+        );
         match d.partition {
             1 => field(ui, t("more-nb-training-percent"), &mut d.percent, 50.0),
-            2 => target_one(ui, t("more-nb-partition-variable"), &mut d.partition_variable, picked),
+            2 => target_one(
+                ui,
+                t("more-nb-partition-variable"),
+                &mut d.partition_variable,
+                picked,
+            ),
             _ => {}
         }
         ui.weak(t("more-nb-test-cases"));
@@ -60,7 +70,10 @@ pub fn naive_bayes(ui: &mut Ui, d: &mut NaiveBayes, picked: &mut Vec<String>) {
             );
         });
         ui.horizontal(|ui| {
-            ui.checkbox(&mut d.save_probability, t("more-nb-predicted-probabilities"));
+            ui.checkbox(
+                &mut d.save_probability,
+                t("more-nb-predicted-probabilities"),
+            );
             ui.add_enabled(
                 d.save_probability,
                 egui::TextEdit::singleline(&mut d.probability_root)

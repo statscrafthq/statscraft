@@ -61,7 +61,7 @@ pub fn correspondence(
                 let on = i > 0 || biplot;
                 let mut off = false;
                 let flag = if on { &mut d.plots[i] } else { &mut off };
-                ui.add_enabled(on, egui::Checkbox::new(flag, t(*label)))
+                ui.add_enabled(on, egui::Checkbox::new(flag, t(label)))
                     .on_disabled_hover_text(t("more-corr-not-principal"));
                 if i % 2 == 1 {
                     ui.end_row();

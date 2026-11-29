@@ -155,7 +155,7 @@ fn plots(ui: &mut Ui, d: &mut Catpca, all: &[String]) {
                 let on = joint || (i != BIPLOT && i != TRIPLOT);
                 let mut off = false;
                 let flag = if on { &mut d.plots[i] } else { &mut off };
-                ui.add_enabled(on, egui::Checkbox::new(flag, t(*label)))
+                ui.add_enabled(on, egui::Checkbox::new(flag, t(label)))
                     .on_disabled_hover_text(t("more-catpca-not-independent"));
                 if i % 2 == 1 {
                     ui.end_row();
@@ -190,7 +190,7 @@ fn plots(ui: &mut Ui, d: &mut Catpca, all: &[String]) {
             OBJECT => ui.label(t("more-catpca-object-labels")),
             LOADING => ui.label(t("more-catpca-loadings-of")),
             PROJCENTR => ui.label(t("more-catpca-onto")),
-            _ => ui.label(t_args("more-catpca-plot-of", &[("plot", t(*label).into())])),
+            _ => ui.label(t_args("more-catpca-plot-of", &[("plot", t(label).into())])),
         };
         let options = d.plot_options(i);
         ui.push_id(("plot", i), |ui| {

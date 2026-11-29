@@ -92,7 +92,7 @@ pub fn chart_builder(ui: &mut Ui, d: &mut ChartBuilder, picked: &mut Vec<String>
             ui.strong(t("more-graph-bars-show"));
             for (i, (_, label)) in ERROR_BARS.iter().enumerate() {
                 ui.horizontal(|ui| {
-                    ui.radio_value(&mut d.error_bar, i, t(*label));
+                    ui.radio_value(&mut d.error_bar, i, t(label));
                     let text = match i {
                         0 => &mut d.level,
                         1 => &mut d.multiplier,
@@ -146,7 +146,7 @@ pub fn probability_plot(ui: &mut Ui, d: &mut ProbabilityPlot, picked: &mut Vec<S
     ui.horizontal(|ui| {
         for (label, text) in labels.iter().zip(d.parameters.iter_mut()) {
             if !label.is_empty() {
-                ui.label(t(*label));
+                ui.label(t(label));
                 small_field(ui, given, text);
             }
         }

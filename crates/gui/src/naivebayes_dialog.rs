@@ -115,8 +115,7 @@ impl NaiveBayes {
         }
         match self.partition {
             1 => {
-                let p = percent(&self.percent)
-                    .map_err(|_| t("more-nb-percent-range"))?;
+                let p = percent(&self.percent).map_err(|_| t("more-nb-percent-range"))?;
                 text.push_str(&format!("\n  /TRAININGSAMPLE PERCENT={p}"));
             }
             2 => {

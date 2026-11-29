@@ -491,7 +491,7 @@ pub fn save_syntax(
                 return Err(t_args(
                     "more-scal-root-too-long",
                     &[
-                        ("what", t(*label).to_lowercase().into()),
+                        ("what", t(label).to_lowercase().into()),
                         ("longest", (*longest).into()),
                     ],
                 ));
@@ -517,7 +517,7 @@ pub fn outfile_syntax(
     let mut places: Vec<String> = Vec::new();
     let mut declare = String::new();
     for (i, (keyword, label)) in table.iter().enumerate() {
-        let what = t(*label).to_lowercase();
+        let what = t(label).to_lowercase();
         let Some(target) = output_target(choices[i], &files[i], &datasets[i], &what)? else {
             continue;
         };
