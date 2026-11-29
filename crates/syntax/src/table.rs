@@ -1780,7 +1780,11 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  plots each pair, the first on the vertical axis; a temporary variable takes a star (*ZRESID).\n\
                  PARTIALPLOT plots, for each independent (or those listed), the dependent's residuals against the\n\
                  independent's, both regressed on the other independents; it needs two in the equation. TEMPLATE\n\
-                 is ignored with a warning. LABEL changes nothing. TEST enters every variable named in its sets together (Model Variables\n\
+                 is ignored with a warning. LABEL changes nothing (the tables show names or labels as SET TVARS\n\
+                 says) and a warning says so. MAXSTEPS bounds the steps of all the FORWARD, BACKWARD and STEPWISE\n\
+                 methods of an equation together. On CASEWISE, DEFAULTS keeps the dependent, PRED and RESID as\n\
+                 columns and adds the temporary variables named with it; a list without DEFAULTS replaces them.\n\
+                 TEST enters every variable named in its sets together (Model Variables\n\
                  Entered/Removed says Test), then gives a Subset Tests table: for each set the change in R square\n\
                  when it leaves the equation, the change in the regression sum of squares, df, mean square and F\n\
                  (against the residual mean square of the full equation) with its significance, and a Residual row.\n\
