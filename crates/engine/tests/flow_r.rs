@@ -303,10 +303,10 @@ COMPUTE run = #run."####,
         label: r####"nested loops in an input program with scratch indices: one case a trip of the inner loop"####,
         command: r####"NEW FILE.
 INPUT PROGRAM.
-LOOP #i = 1 TO 3.
-LOOP #j = #i TO 4.
-COMPUTE var1 = #i.
-COMPUTE var2 = #j.
+LOOP #row = 1 TO 2.
+LOOP #col = #row TO 3.
+COMPUTE outer = #row * 10.
+COMPUTE inner = #col.
 END CASE.
 END LOOP.
 END LOOP.
@@ -314,18 +314,18 @@ END FILE.
 END INPUT PROGRAM.
 EXECUTE."####,
         columns: &[
-            (r####"var1"####, r####"1 1 1 1 2 2 2 3 3"####),
-            (r####"var2"####, r####"1 2 3 4 2 3 4 3 4"####),
+            (r####"outer"####, r####"10 10 10 20 20"####),
+            (r####"inner"####, r####"1 2 3 2 3"####),
         ],
     },
     Case {
         label: r####"nested loops in an input program with permanent indices: the outer index is missing after the first trip"####,
         command: r####"NEW FILE.
 INPUT PROGRAM.
-LOOP i = 1 TO 3.
-LOOP j = i TO 4.
-COMPUTE var1 = i.
-COMPUTE var2 = j.
+LOOP row = 1 TO 2.
+LOOP col = row TO 3.
+COMPUTE outer = row * 10.
+COMPUTE inner = col.
 END CASE.
 END LOOP.
 END LOOP.
@@ -333,10 +333,10 @@ END FILE.
 END INPUT PROGRAM.
 EXECUTE."####,
         columns: &[
-            (r####"i"####, r####"1 . . . 2 . . 3 ."####),
-            (r####"j"####, r####"1 2 3 4 2 3 4 3 4"####),
-            (r####"var1"####, r####"1 . . . 2 . . 3 ."####),
-            (r####"var2"####, r####"1 2 3 4 2 3 4 3 4"####),
+            (r####"row"####, r####"1 . . 2 ."####),
+            (r####"col"####, r####"1 2 3 2 3"####),
+            (r####"outer"####, r####"10 . . 20 ."####),
+            (r####"inner"####, r####"1 2 3 2 3"####),
         ],
     },
     Case {
@@ -431,25 +431,21 @@ END LOOP."####,
     },
     Case {
         label: r####"an element chosen by a value of the data: one test number in each case"####,
-        command: r####"DATA LIST FREE /student score testnum.
+        command: r####"DATA LIST FREE /pupil mark task.
 BEGIN DATA
-1 10 1
-1 20 2
-1 30 3
-1 40 4
-2 15 2
-2 25 3
-3 40 1
-3 55 3
-3 60 4
+7 62 2
+7 48 3
+8 71 1
+8 55 3
+8 90 2
+9 33 3
 END DATA.
-VECTOR result(4).
-COMPUTE result(testnum) = score."####,
+VECTOR got(3).
+COMPUTE got(task) = mark."####,
         columns: &[
-            (r####"result1"####, r####"10 . . . . . 40 . ."####),
-            (r####"result2"####, r####". 20 . . 15 . . . ."####),
-            (r####"result3"####, r####". . 30 . . 25 . 55 ."####),
-            (r####"result4"####, r####". . . 40 . . . . 60"####),
+            (r####"got1"####, r####". . 71 . . ."####),
+            (r####"got2"####, r####"62 . . . 90 ."####),
+            (r####"got3"####, r####". 48 . 55 . 33"####),
         ],
     },
     Case {
