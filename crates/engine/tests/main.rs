@@ -234,7 +234,6 @@ mod stab_basic_r;
 mod stab_crosstabs_r;
 mod stab_examine_r;
 mod stab_models_r;
-mod stab_npar_r;
 mod star_join;
 mod statistics;
 mod stats_syntax;
