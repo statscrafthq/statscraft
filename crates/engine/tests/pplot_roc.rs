@@ -440,3 +440,34 @@ fn a_chart_template_is_ignored_with_a_warning() {
             .all(|w| !w.contains("TEMPLATE"))
     );
 }
+
+#[test]
+fn roc_of_a_hundred_thousand_cases_with_coordinates_and_curve_ends_at_once() {
+    // every value of the test variable different: 100,000 cutoffs. Counting the cases above
+    // each one by a scan of all cases, and the tie check the same way, never ended at 300,000.
+    let mut data = String::from("DATA LIST LIST /marker state.\nBEGIN DATA\n");
+    for i in 0..100_000u32 {
+        let state = u32::from(i % 3 == 0);
+        // different for every case: 7919 and 100,003 have no common factor
+        let marker =
+            f64::from(i * 7919 % 100_003) + f64::from(state) * 0.25 + f64::from(state) * 30_000.0;
+        data.push_str(&format!("{marker} {state}\n"));
+    }
+    data.push_str("END DATA.\n");
+    let started = std::time::Instant::now();
+    let (tables, charts, _) = run(
+        &data,
+        "ROC marker BY state(1) /PLOT=CURVE /PRINT=SE COORDINATES.",
+    );
+    assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
+    let t = tables
+        .iter()
+        .find(|t| t.title == "Coordinates of the Curve")
+        .unwrap();
+    // below the smallest value, one cutoff between each pair, above the largest
+    assert_eq!(t.rows.len(), 100_000 + 1);
+    // the curve runs from (0, 0) to (1, 1)
+    let last = t.rows.last().unwrap();
+    assert!(matches!(last[2], Cell::Number(s) if s == 0.0), "{last:?}");
+    assert_eq!(charts.len(), 1);
+}

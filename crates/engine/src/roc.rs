@@ -94,6 +94,72 @@ pub(crate) fn area(cases: &[(f64, f64, bool)], negexpo: bool) -> Area {
     }
 }
 
+/// Whether some value occurs in both the positive and the negative group.
+fn has_ties(cases: &[(f64, f64, bool)]) -> bool {
+    let sorted = |positive: bool| {
+        let mut v: Vec<f64> = cases
+            .iter()
+            .filter(|c| c.2 == positive)
+            // + 0.0 makes a negative zero a zero, as == does
+            .map(|c| c.0 + 0.0)
+            .collect();
+        v.sort_by(f64::total_cmp);
+        v
+    };
+    let (pos, neg) = (sorted(true), sorted(false));
+    pos.iter()
+        .any(|p| neg.binary_search_by(|n| n.total_cmp(p)).is_ok())
+}
+
+/// The values of each group in ascending order with the weight below and above each position,
+/// so that the share of a group on one side of a cutoff is found by one search.
+struct Counted {
+    /// Per group (positive, negative): the sorted values, the weight of the values before each
+    /// index (one more entry than values) and the weight from each index on.
+    groups: [(Vec<f64>, Vec<f64>, Vec<f64>); 2],
+}
+
+impl Counted {
+    fn new(cases: &[(f64, f64, bool)]) -> Self {
+        let make = |positive: bool| {
+            let mut pairs: Vec<(f64, f64)> = cases
+                .iter()
+                .filter(|c| c.2 == positive)
+                .map(|c| (c.0, c.1))
+                .collect();
+            pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let values: Vec<f64> = pairs.iter().map(|p| p.0).collect();
+            let mut before = vec![0.0];
+            for p in &pairs {
+                before.push(before.last().copied().unwrap_or(0.0) + p.1);
+            }
+            let mut from = vec![0.0; pairs.len() + 1];
+            for (i, p) in pairs.iter().enumerate().rev() {
+                from[i] = from[i + 1] + p.1;
+            }
+            (values, before, from)
+        };
+        Self {
+            groups: [make(true), make(false)],
+        }
+    }
+
+    /// The sensitivity and the share of the negatives called positive at `cut`.
+    fn at(&self, cut: f64, small: bool, exclude: bool, totals: (f64, f64)) -> (f64, f64) {
+        let share = |g: usize, total: f64| {
+            let (values, before, from) = &self.groups[g];
+            // 0.0 + keeps an empty sum (-0) from showing as -0
+            0.0 + match (small, exclude) {
+                (false, false) => from[values.partition_point(|&v| v < cut)],
+                (false, true) => from[values.partition_point(|&v| v <= cut)],
+                (true, false) => before[values.partition_point(|&v| v <= cut)],
+                (true, true) => before[values.partition_point(|&v| v < cut)],
+            } / total
+        };
+        (share(0, totals.0), share(1, totals.1))
+    }
+}
+
 /// The cutoffs of the coordinates table: below the smallest value, between neighbors, above
 /// the largest.
 pub(crate) fn cutoffs(values: &[f64]) -> Vec<f64> {
@@ -214,10 +280,7 @@ impl Engine {
                 a.area = 1.0 - a.area;
             }
             fell_back |= a.fell_back;
-            let ties = cases
-                .iter()
-                .any(|p| p.2 && cases.iter().any(|q| !q.2 && q.0 == p.0));
-            if ties {
+            if has_ties(&cases) {
                 tied.push(label.clone());
             }
             let mut row = vec![Cell::Text(label.clone()), Cell::Number(a.area)];
@@ -231,24 +294,17 @@ impl Engine {
             // the curve from (0, 0) to (1, 1) and the table in ascending cutoffs
             let values: Vec<f64> = cases.iter().map(|c| c.0).collect();
             let mut points = Vec::new();
-            for (k, &cut) in cutoffs(&values).iter().enumerate() {
-                let tests_positive = |x: f64| match (command.small_positive, command.exclude_cutoff)
-                {
-                    (false, false) => x >= cut,
-                    (false, true) => x > cut,
-                    (true, false) => x <= cut,
-                    (true, true) => x < cut,
-                };
-                let share = |positive: bool, total: f64| -> f64 {
-                    // 0.0 + keeps an empty sum (-0) from showing as -0
-                    0.0 + cases
-                        .iter()
-                        .filter(|c| c.2 == positive && tests_positive(c.0))
-                        .map(|c| c.1)
-                        .sum::<f64>()
-                        / total
-                };
-                let (sensitivity, fpr) = (share(true, n_pos), share(false, n_neg));
+            // the coordinates and the curve are only made when asked for
+            let wanted = command.coordinates || command.curve;
+            let cuts = if wanted { cutoffs(&values) } else { Vec::new() };
+            let counted = Counted::new(&cases);
+            for (k, &cut) in cuts.iter().enumerate() {
+                let (sensitivity, fpr) = counted.at(
+                    cut,
+                    command.small_positive,
+                    command.exclude_cutoff,
+                    (n_pos, n_neg),
+                );
                 let name = if k == 0 { label.clone() } else { String::new() };
                 coordinate_rows.push(vec![
                     Cell::Text(name),
@@ -451,5 +507,65 @@ mod tests {
         ];
         assert_eq!(area(&weighted, false), area(&repeated, false));
         assert_eq!(cutoffs(&[3.0, 1.0, 3.0, 5.0]), [0.0, 2.0, 4.0, 6.0]);
+    }
+
+    /// The counts by sorting and searching against the plain scan of all cases at each cutoff,
+    /// on cases with ties and fractional weights, in the four rules for a positive.
+    #[test]
+    fn coordinates_by_search_agree_with_the_scan_of_every_case() {
+        let mut seed = 12345u64;
+        let mut next = move || {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (seed >> 33) as f64 / (1u64 << 31) as f64
+        };
+        let cases: Vec<(f64, f64, bool)> = (0..300)
+            .map(|_| {
+                (
+                    (next() * 40.0).floor() / 2.0,
+                    0.25 + (next() * 8.0).floor() / 4.0,
+                    next() < 0.4,
+                )
+            })
+            .collect();
+        let n_pos: f64 = cases.iter().filter(|c| c.2).map(|c| c.1).sum();
+        let n_neg: f64 = cases.iter().filter(|c| !c.2).map(|c| c.1).sum();
+        let values: Vec<f64> = cases.iter().map(|c| c.0).collect();
+        let counted = Counted::new(&cases);
+        for (small, exclude) in [(false, false), (false, true), (true, false), (true, true)] {
+            for cut in cutoffs(&values).into_iter().chain([0.5, 3.0, 10.0]) {
+                let positive = |x: f64| match (small, exclude) {
+                    (false, false) => x >= cut,
+                    (false, true) => x > cut,
+                    (true, false) => x <= cut,
+                    (true, true) => x < cut,
+                };
+                let scan = |group: bool, total: f64| {
+                    cases
+                        .iter()
+                        .filter(|c| c.2 == group && positive(c.0))
+                        .map(|c| c.1)
+                        .sum::<f64>()
+                        / total
+                };
+                let (sensitivity, fpr) = counted.at(cut, small, exclude, (n_pos, n_neg));
+                assert!(
+                    (sensitivity - scan(true, n_pos)).abs() < 1e-12,
+                    "{cut} {small} {exclude}"
+                );
+                assert!(
+                    (fpr - scan(false, n_neg)).abs() < 1e-12,
+                    "{cut} {small} {exclude}"
+                );
+            }
+        }
+        let scan_ties = cases
+            .iter()
+            .any(|p| p.2 && cases.iter().any(|q| !q.2 && q.0 == p.0));
+        assert_eq!(has_ties(&cases), scan_ties);
+        assert!(has_ties(&[(1.0, 1.0, true), (1.0, 1.0, false)]));
+        assert!(!has_ties(&[(1.0, 1.0, true), (2.0, 1.0, false)]));
+        assert!(has_ties(&[(-0.0, 1.0, true), (0.0, 1.0, false)]));
     }
 }
