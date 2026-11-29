@@ -45,7 +45,7 @@
 //!   test without one counts as p = 1, and no step leads into or out of a model without a
 //!   likelihood (a warning says so). SCALE does not change the stepwise tests.
 
-use crate::crosstabs::{Key, categories};
+use crate::crosstabs::{Key, categories, distinct_keys};
 use crate::descriptives::{case_weights, number};
 use crate::dist::{chi_square_p, ln_gamma, normal_quantile};
 use crate::format::category_text;
@@ -911,13 +911,6 @@ fn trimmed(key: Key) -> Key {
     }
 }
 
-fn clone_key(key: &Key) -> Key {
-    match key {
-        Key::Number(n) => Key::Number(*n),
-        Key::Text(t) => Key::Text(t.clone()),
-    }
-}
-
 /// The most parameters a model is fitted with (its Hessian is dense).
 const MAX_PARAMETERS: usize = 5000;
 
@@ -1126,13 +1119,8 @@ impl Engine {
             ));
         }
         // the response categories in ORDER
-        let mut cats: Vec<Key> = Vec::new();
-        for &k in &rows {
-            let key = dep_keys[k].as_ref().expect("valid");
-            if !cats.iter().any(|c| c.compare(key).is_eq()) {
-                cats.push(clone_key(key));
-            }
-        }
+        let mut cats: Vec<Key> =
+            distinct_keys(rows.iter().map(|&k| dep_keys[k].as_ref().expect("valid")));
         match command.order {
             NomregOrder::Ascending => cats.sort_by(|a, b| a.compare(b)),
             NomregOrder::Descending => cats.sort_by(|a, b| b.compare(a)),
@@ -1178,19 +1166,14 @@ impl Engine {
         // the levels of each factor, ascending
         let mut levels: Vec<Vec<Key>> = Vec::new();
         for col in &factor_keys {
-            let mut found: Vec<Key> = Vec::new();
-            for &k in &rows {
-                let key = col[k].as_ref().expect("valid");
-                if !found.iter().any(|l| l.compare(key).is_eq()) {
-                    found.push(clone_key(key));
-                }
-            }
+            let mut found: Vec<Key> =
+                distinct_keys(rows.iter().map(|&k| col[k].as_ref().expect("valid")));
             found.sort_by(|a, b| a.compare(b));
             levels.push(found);
         }
         let level_of = |f: usize, k: usize| -> Option<usize> {
             let key = factor_keys[f][k].as_ref()?;
-            levels[f].iter().position(|l| l.compare(key).is_eq())
+            levels[f].binary_search_by(|l| l.compare(key)).ok()
         };
         // the subpopulations
         let mut index: HashMap<Vec<u64>, usize> = HashMap::new();

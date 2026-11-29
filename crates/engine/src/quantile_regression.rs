@@ -23,7 +23,7 @@
 //!   error is sum(w |e|) / N. Intervals of predicted values are x'b +- z sqrt(p(1-p) x'(X'WX)^-1 x)
 //!   times the sparsity (IID) or 1 / the density at x (otherwise).
 
-use crate::crosstabs::{Key, categories};
+use crate::crosstabs::{Key, categories, distinct_keys};
 use crate::descriptives::{case_weights, number};
 use crate::dist::{normal_quantile, t_p, t_quantile};
 use crate::glm::{
@@ -563,22 +563,14 @@ impl Engine {
         }
         let mut levels: Vec<Vec<Key>> = Vec::new();
         for col in &factor_keys {
-            let mut found: Vec<Key> = Vec::new();
-            for &k in &rows {
-                let key = col[k].as_ref().expect("valid");
-                if !found.iter().any(|l| l.compare(key).is_eq()) {
-                    found.push(match key {
-                        Key::Number(n) => Key::Number(*n),
-                        Key::Text(t) => Key::Text(t.clone()),
-                    });
-                }
-            }
+            let mut found: Vec<Key> =
+                distinct_keys(rows.iter().map(|&k| col[k].as_ref().expect("valid")));
             found.sort_by(|a, b| a.compare(b));
             levels.push(found);
         }
         let level_of = |f: usize, k: usize| -> Option<usize> {
             let key = factor_keys[f][k].as_ref()?;
-            levels[f].iter().position(|l| l.compare(key).is_eq())
+            levels[f].binary_search_by(|l| l.compare(key)).ok()
         };
         let labels = Shown::labels(shown.currencies.clone());
         let d = Data {

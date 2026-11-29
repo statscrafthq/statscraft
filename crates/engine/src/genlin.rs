@@ -33,7 +33,7 @@
 //! - The ordinal multinomial model: link(P(y <= j)) = threshold_j - x'b + offset, without an
 //!   intercept.
 
-use crate::crosstabs::{Key, categories};
+use crate::crosstabs::{Key, categories, distinct_keys};
 use crate::descriptives::{case_weights, number};
 use crate::dist::{chi_square_p, f_p, ln_gamma, normal_cdf, normal_quantile};
 use crate::glm::{
@@ -2063,13 +2063,8 @@ impl Engine {
             ));
         }
         let sorted = |col: &[Option<Key>], order: GenlinOrder| -> Vec<Key> {
-            let mut found: Vec<Key> = Vec::new();
-            for &k in &rows {
-                let key = col[k].as_ref().expect("valid");
-                if !found.iter().any(|l| l.compare(key).is_eq()) {
-                    found.push(key.clone());
-                }
-            }
+            let mut found: Vec<Key> =
+                distinct_keys(rows.iter().map(|&k| col[k].as_ref().expect("valid")));
             match order {
                 GenlinOrder::Ascending => found.sort_by(|a, b| a.compare(b)),
                 GenlinOrder::Descending => found.sort_by(|a, b| b.compare(a)),

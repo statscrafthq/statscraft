@@ -130,3 +130,40 @@ fn csglm_refuses_a_design_too_wide_for_memory() {
         "CSGLM",
     );
 }
+
+/// 100,000 cases whose second variable has a different value for each: a continuous variable
+/// taken for a factor or a dependent by mistake.
+fn all_different(cases: u32) -> String {
+    let mut text = String::from("DATA LIST FREE /x z g.\nBEGIN DATA\n");
+    for i in 0..cases {
+        text.push_str(&format!(
+            "{} {} {}\n",
+            f64::from(i) * 0.37,
+            f64::from(i * 7919 % 100_003) / 7.0,
+            1 + i % 3
+        ));
+    }
+    text.push_str("END DATA.\n");
+    text
+}
+
+#[test]
+fn a_variable_with_a_value_for_every_case_is_refused_at_once() {
+    // looking each case's value up in the list of those found so far took a minute at 300,000
+    // cases before the refusal; a sort and a hash set take a fraction of a second
+    for command in [
+        "LOGISTIC REGRESSION z WITH x.",
+        "NOMREG z WITH x.",
+        "PLUM z BY g WITH x.",
+        "GENLIN z BY g WITH x /MODEL g x DISTRIBUTION=BINOMIAL LINK=LOGIT.",
+    ] {
+        let started = std::time::Instant::now();
+        let message = error_of(&format!("{}{command}", all_different(100_000)));
+        assert!(
+            started.elapsed().as_secs() < 20,
+            "{command}: {:?}",
+            started.elapsed()
+        );
+        assert!(!message.is_empty(), "{command}");
+    }
+}

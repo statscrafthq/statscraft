@@ -24,7 +24,7 @@
 //!   for each threshold and compares the two by their likelihoods, on (J-2) times the number of
 //!   location parameters.
 
-use crate::crosstabs::{Key, categories};
+use crate::crosstabs::{Key, categories, distinct_keys};
 use crate::descriptives::{case_weights, number};
 use crate::dist::{chi_square_p, ln_gamma, normal_cdf, normal_quantile};
 use crate::glm::{
@@ -38,6 +38,9 @@ use crate::{Cell, Engine, Error, Table};
 use statscraft_data::{Measure, Values, Variable};
 use statscraft_syntax::{CustomTest, Plum, PlumLink, PlumSave, Term};
 use std::f64::consts::PI;
+
+/// The most thresholds a model is fitted with: its information matrix is dense.
+const MOST_THRESHOLDS: usize = 5000;
 
 /// The inverse link F, its density f and the derivative of the density.
 pub(crate) fn cdf(link: PlumLink, x: f64) -> f64 {
@@ -768,13 +771,8 @@ impl Engine {
             ));
         }
         let sorted_levels = |col: &[Option<Key>]| -> Vec<Key> {
-            let mut found: Vec<Key> = Vec::new();
-            for &k in &rows {
-                let key = col[k].as_ref().expect("valid");
-                if !found.iter().any(|l| l.compare(key).is_eq()) {
-                    found.push(clone_key(key));
-                }
-            }
+            let mut found: Vec<Key> =
+                distinct_keys(rows.iter().map(|&k| col[k].as_ref().expect("valid")));
             found.sort_by(|a, b| a.compare(b));
             found
         };
@@ -787,7 +785,14 @@ impl Engine {
                 dependent.name()
             )));
         }
-        let level_of = |keys: &[Key], key: &Key| keys.iter().position(|l| l.compare(key).is_eq());
+        if jn > MOST_THRESHOLDS + 1 {
+            return Err(Error(format!(
+                "PLUM: {} has {jn} values among the cases used, more than the {MOST_THRESHOLDS} thresholds it fits (a dense matrix of that many columns); use fewer categories",
+                dependent.name()
+            )));
+        }
+        // the levels are sorted
+        let level_of = |keys: &[Key], key: &Key| keys.binary_search_by(|l| l.compare(key)).ok();
         let labels = Shown::labels(shown.currencies.clone());
         let d = Data {
             factors: factor_names.clone(),
@@ -1602,13 +1607,6 @@ fn key_text(key: &Key) -> String {
     match key {
         Key::Number(n) => n.to_string(),
         Key::Text(t) => t.trim_end().to_string(),
-    }
-}
-
-fn clone_key(key: &Key) -> Key {
-    match key {
-        Key::Number(n) => Key::Number(*n),
-        Key::Text(t) => Key::Text(t.clone()),
     }
 }
 

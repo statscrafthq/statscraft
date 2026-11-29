@@ -41,7 +41,7 @@
 //!   NOSTANDARDIZE names them. Records missing on any variable are left out; the weight is not
 //!   used.
 
-use crate::crosstabs::{Key, categories};
+use crate::crosstabs::{Key, categories, distinct_keys};
 use crate::descriptives::{case_weights, number};
 use crate::npar_tests::text;
 use crate::{Cell, Engine, Error, Table};
@@ -588,22 +588,13 @@ pub(crate) fn numeric_value(variable: &Variable, case: usize, include: bool) -> 
 
 /// The distinct categories in order, and the index of each case's category.
 pub(crate) fn category_codes(keys: &[Option<Key>]) -> (Vec<Key>, Vec<Option<usize>>) {
-    let mut levels: Vec<Key> = Vec::new();
-    for key in keys.iter().flatten() {
-        if !levels.iter().any(|l| l.compare(key).is_eq()) {
-            levels.push(key.clone());
-        }
-    }
+    let mut levels: Vec<Key> = distinct_keys(keys.iter().flatten());
     levels.sort_by(|a, b| a.compare(b));
     let codes = keys
         .iter()
         .map(|k| {
-            k.as_ref().map(|k| {
-                levels
-                    .iter()
-                    .position(|l| l.compare(k).is_eq())
-                    .expect("listed")
-            })
+            k.as_ref()
+                .map(|k| levels.binary_search_by(|l| l.compare(k)).expect("listed"))
         })
         .collect();
     (levels, codes)

@@ -26,7 +26,7 @@
 //! - Leverage h = v x'(X'CVX)^-1 x with v = pi (1 - pi); deviance, studentized, logit and
 //!   normalized residuals, Cook's analog z^2 h / (1 - h) and DFBETA as the manual gives them.
 
-use crate::crosstabs::{Key, categories};
+use crate::crosstabs::{Key, categories, distinct_keys};
 use crate::descriptives::{case_weights, number};
 use crate::dist::{chi_square_p, normal_quantile};
 use crate::matrix::{Matrix, inverse};
@@ -658,13 +658,11 @@ impl Engine {
             .map(|k| selected[k] && predictors_valid[k] && dep_keys[k].is_some() && weight(k) > 0.0)
             .collect();
         // the two values of the dependent
-        let mut values: Vec<Key> = Vec::new();
-        for k in (0..cases).filter(|&k| in_fit[k]) {
-            let key = dep_key(k).expect("valid");
-            if !values.iter().any(|v| v.compare(&key).is_eq()) {
-                values.push(key);
-            }
-        }
+        let mut values: Vec<Key> = distinct_keys(
+            (0..cases)
+                .filter(|&k| in_fit[k])
+                .map(|k| dep_key(k).expect("valid")),
+        );
         values.sort_by(|a, b| a.compare(b));
         if values.len() != 2 {
             return Err(Error(format!(

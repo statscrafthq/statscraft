@@ -66,7 +66,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use crate::crosstabs::{Key, categories};
+use crate::crosstabs::{Key, categories, distinct_keys};
 use crate::descriptives::{case_weights, number};
 use crate::dist::{f_p, normal_p, normal_quantile, t_p, t_quantile};
 use crate::glm::{
@@ -2411,16 +2411,8 @@ impl Engine {
         }
         let mut levels: Vec<Vec<Key>> = Vec::new();
         for col in &factor_keys {
-            let mut found: Vec<Key> = Vec::new();
-            for &k in &rows {
-                let key = col[k].as_ref().expect("valid");
-                if !found.iter().any(|l| l.compare(key).is_eq()) {
-                    found.push(match key {
-                        Key::Number(n) => Key::Number(*n),
-                        Key::Text(t) => Key::Text(t.clone()),
-                    });
-                }
-            }
+            let mut found: Vec<Key> =
+                distinct_keys(rows.iter().map(|&k| col[k].as_ref().expect("valid")));
             found.sort_by(|a, b| a.compare(b));
             levels.push(found);
         }
@@ -2449,9 +2441,7 @@ impl Engine {
                         .zip(&levels)
                         .map(|(col, ls)| {
                             let key = col[k].as_ref().expect("valid");
-                            ls.iter()
-                                .position(|l| l.compare(key).is_eq())
-                                .expect("a level")
+                            ls.binary_search_by(|l| l.compare(key)).expect("a level")
                         })
                         .collect()
                 })

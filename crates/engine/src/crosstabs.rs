@@ -36,6 +36,29 @@ impl Key {
     }
 }
 
+/// The distinct categories in the order they first appear, found with a hash set: a lookup in
+/// the list of those found so far is quadratic in the number of categories (a variable with a
+/// value for every case, taken for a factor by mistake, took a minute at 300,000 cases).
+pub(crate) fn distinct_keys<K: std::borrow::Borrow<Key>>(
+    keys: impl IntoIterator<Item = K>,
+) -> Vec<Key> {
+    let mut numbers: std::collections::HashSet<u64> = std::collections::HashSet::new();
+    let mut texts: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut found = Vec::new();
+    for key in keys {
+        let key: &Key = key.borrow();
+        // the same test as `compare` (the bits of a number, the characters of a text)
+        let new = match key {
+            Key::Number(n) => numbers.insert(n.to_bits()),
+            Key::Text(t) => !texts.contains(t.as_str()) && texts.insert(t.clone()),
+        };
+        if new {
+            found.push(key.clone());
+        }
+    }
+    found
+}
+
 /// The category of every case, None where the value is missing.
 pub(crate) fn categories(variable: &Variable, include: bool) -> Vec<Option<Key>> {
     match variable.values() {
@@ -1649,6 +1672,36 @@ mod tests {
 
     fn close(a: f64, b: f64, tolerance: f64) -> bool {
         (a - b).abs() <= tolerance * b.abs().max(1e-300)
+    }
+
+    /// The distinct keys in the order of first appearance, as the list lookup they replace gave,
+    /// with -0 apart from 0 (as `compare` has them) and texts apart by every character.
+    #[test]
+    fn distinct_keys_are_those_of_the_list_lookup() {
+        // the keys of one variable are all numbers or all texts
+        let numbers = [3.0, 1.0, 3.0, -0.0, 0.0, -0.0, f64::NAN, f64::NAN, 1.0];
+        let texts = ["b", "a", "b", "b ", "", "a", " "];
+        for keys in [
+            numbers.map(Key::Number).to_vec(),
+            texts.map(|t| Key::Text(t.into())).to_vec(),
+        ] {
+            let mut by_lookup: Vec<Key> = Vec::new();
+            for key in &keys {
+                if !by_lookup.iter().any(|l| l.compare(key).is_eq()) {
+                    by_lookup.push(key.clone());
+                }
+            }
+            let by_set = distinct_keys(&keys);
+            assert_eq!(by_set.len(), by_lookup.len());
+            assert!(
+                by_set
+                    .iter()
+                    .zip(&by_lookup)
+                    .all(|(a, b)| a.compare(b).is_eq())
+            );
+            // owned keys too
+            assert_eq!(distinct_keys(keys.iter().cloned()).len(), by_lookup.len());
+        }
     }
 
     #[test]
