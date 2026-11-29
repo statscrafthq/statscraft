@@ -153,71 +153,22 @@ fn check(tables: &[Table], expected: &[(&str, &str, &str, f64)]) {
 }
 
 #[test]
+#[rustfmt::skip]
 fn contrast_dev_agree_with_r() {
     let (_, t) = run("UNIANOVA y BY a b WITH x /CONTRAST(a)=DEVIATION /DESIGN=a b a*b x.");
     check(
         &t,
         &[
-            (
-                "Contrast Results (K Matrix)",
-                "Level 1 vs. Mean / Contrast Estimate",
-                "y",
-                -2.995820039,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Level 1 vs. Mean / Std. Error",
-                "y",
-                0.6144138766,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Level 1 vs. Mean / Sig.",
-                "y",
-                9.326025746e-06,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Level 1 vs. Mean / 95% Confidence Interval for Difference: Lower Bound",
-                "y",
-                -4.226638935,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Level 1 vs. Mean / 95% Confidence Interval for Difference: Upper Bound",
-                "y",
-                -1.765001143,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Level 2 vs. Mean / Contrast Estimate",
-                "y",
-                0.387985785,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Level 2 vs. Mean / Std. Error",
-                "y",
-                0.5954983223,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Level 2 vs. Mean / Sig.",
-                "y",
-                0.5173685911,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Level 2 vs. Mean / 95% Confidence Interval for Difference: Lower Bound",
-                "y",
-                -0.8049407022,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Level 2 vs. Mean / 95% Confidence Interval for Difference: Upper Bound",
-                "y",
-                1.580912272,
-            ),
+            ("Contrast Results (K Matrix)", "Level 1 vs. Mean / Contrast Estimate", "y", -2.995820039),
+            ("Contrast Results (K Matrix)", "Level 1 vs. Mean / Std. Error", "y", 0.6144138766),
+            ("Contrast Results (K Matrix)", "Level 1 vs. Mean / Sig.", "y", 9.326025746e-06),
+            ("Contrast Results (K Matrix)", "Level 1 vs. Mean / 95% Confidence Interval for Difference: Lower Bound", "y", -4.226638935),
+            ("Contrast Results (K Matrix)", "Level 1 vs. Mean / 95% Confidence Interval for Difference: Upper Bound", "y", -1.765001143),
+            ("Contrast Results (K Matrix)", "Level 2 vs. Mean / Contrast Estimate", "y", 0.387985785),
+            ("Contrast Results (K Matrix)", "Level 2 vs. Mean / Std. Error", "y", 0.5954983223),
+            ("Contrast Results (K Matrix)", "Level 2 vs. Mean / Sig.", "y", 0.5173685911),
+            ("Contrast Results (K Matrix)", "Level 2 vs. Mean / 95% Confidence Interval for Difference: Lower Bound", "y", -0.8049407022),
+            ("Contrast Results (K Matrix)", "Level 2 vs. Mean / 95% Confidence Interval for Difference: Upper Bound", "y", 1.580912272),
             ("Test Results", "Contrast", "Sum of Squares", 295.5795769),
             ("Test Results", "Contrast", "df", 2.0),
             ("Test Results", "Contrast", "Mean Square", 147.7897884),
@@ -228,71 +179,22 @@ fn contrast_dev_agree_with_r() {
 }
 
 #[test]
+#[rustfmt::skip]
 fn contrast_sim_agree_with_r() {
     let (_, t) = run("UNIANOVA y BY a b WITH x /CONTRAST(a)=SIMPLE /DESIGN=a b a*b x.");
     check(
         &t,
         &[
-            (
-                "Contrast Results (K Matrix)",
-                "Level 1 vs. Level 3 / Contrast Estimate",
-                "y",
-                -5.603654293,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Level 1 vs. Level 3 / Std. Error",
-                "y",
-                1.044114881,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Level 1 vs. Level 3 / Sig.",
-                "y",
-                1.586816175e-06,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Level 1 vs. Level 3 / 95% Confidence Interval for Difference: Lower Bound",
-                "y",
-                -7.695267738,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Level 1 vs. Level 3 / 95% Confidence Interval for Difference: Upper Bound",
-                "y",
-                -3.512040849,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Level 2 vs. Level 3 / Contrast Estimate",
-                "y",
-                -2.219848469,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Level 2 vs. Level 3 / Std. Error",
-                "y",
-                1.010701442,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Level 2 vs. Level 3 / Sig.",
-                "y",
-                0.03222431142,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Level 2 vs. Level 3 / 95% Confidence Interval for Difference: Lower Bound",
-                "y",
-                -4.244526752,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Level 2 vs. Level 3 / 95% Confidence Interval for Difference: Upper Bound",
-                "y",
-                -0.1951701858,
-            ),
+            ("Contrast Results (K Matrix)", "Level 1 vs. Level 3 / Contrast Estimate", "y", -5.603654293),
+            ("Contrast Results (K Matrix)", "Level 1 vs. Level 3 / Std. Error", "y", 1.044114881),
+            ("Contrast Results (K Matrix)", "Level 1 vs. Level 3 / Sig.", "y", 1.586816175e-06),
+            ("Contrast Results (K Matrix)", "Level 1 vs. Level 3 / 95% Confidence Interval for Difference: Lower Bound", "y", -7.695267738),
+            ("Contrast Results (K Matrix)", "Level 1 vs. Level 3 / 95% Confidence Interval for Difference: Upper Bound", "y", -3.512040849),
+            ("Contrast Results (K Matrix)", "Level 2 vs. Level 3 / Contrast Estimate", "y", -2.219848469),
+            ("Contrast Results (K Matrix)", "Level 2 vs. Level 3 / Std. Error", "y", 1.010701442),
+            ("Contrast Results (K Matrix)", "Level 2 vs. Level 3 / Sig.", "y", 0.03222431142),
+            ("Contrast Results (K Matrix)", "Level 2 vs. Level 3 / 95% Confidence Interval for Difference: Lower Bound", "y", -4.244526752),
+            ("Contrast Results (K Matrix)", "Level 2 vs. Level 3 / 95% Confidence Interval for Difference: Upper Bound", "y", -0.1951701858),
             ("Test Results", "Contrast", "Sum of Squares", 295.5795769),
             ("Test Results", "Contrast", "df", 2.0),
             ("Test Results", "Contrast", "Mean Square", 147.7897884),
@@ -303,71 +205,22 @@ fn contrast_sim_agree_with_r() {
 }
 
 #[test]
+#[rustfmt::skip]
 fn contrast_dif_agree_with_r() {
     let (_, t) = run("UNIANOVA y BY a b WITH x /CONTRAST(a)=DIFFERENCE /DESIGN=a b a*b x.");
     check(
         &t,
         &[
-            (
-                "Contrast Results (K Matrix)",
-                "Level 2 vs. Previous / Contrast Estimate",
-                "y",
-                3.383805824,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Level 2 vs. Previous / Std. Error",
-                "y",
-                1.057994646,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Level 2 vs. Previous / Sig.",
-                "y",
-                0.002275564265,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Level 2 vs. Previous / 95% Confidence Interval for Difference: Lower Bound",
-                "y",
-                1.264387869,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Level 2 vs. Previous / 95% Confidence Interval for Difference: Upper Bound",
-                "y",
-                5.503223779,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Level 3 vs. Previous / Contrast Estimate",
-                "y",
-                3.911751381,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Level 3 vs. Previous / Std. Error",
-                "y",
-                0.8809134334,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Level 3 vs. Previous / Sig.",
-                "y",
-                4.270368733e-05,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Level 3 vs. Previous / 95% Confidence Interval for Difference: Lower Bound",
-                "y",
-                2.147069722,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Level 3 vs. Previous / 95% Confidence Interval for Difference: Upper Bound",
-                "y",
-                5.676433041,
-            ),
+            ("Contrast Results (K Matrix)", "Level 2 vs. Previous / Contrast Estimate", "y", 3.383805824),
+            ("Contrast Results (K Matrix)", "Level 2 vs. Previous / Std. Error", "y", 1.057994646),
+            ("Contrast Results (K Matrix)", "Level 2 vs. Previous / Sig.", "y", 0.002275564265),
+            ("Contrast Results (K Matrix)", "Level 2 vs. Previous / 95% Confidence Interval for Difference: Lower Bound", "y", 1.264387869),
+            ("Contrast Results (K Matrix)", "Level 2 vs. Previous / 95% Confidence Interval for Difference: Upper Bound", "y", 5.503223779),
+            ("Contrast Results (K Matrix)", "Level 3 vs. Previous / Contrast Estimate", "y", 3.911751381),
+            ("Contrast Results (K Matrix)", "Level 3 vs. Previous / Std. Error", "y", 0.8809134334),
+            ("Contrast Results (K Matrix)", "Level 3 vs. Previous / Sig.", "y", 4.270368733e-05),
+            ("Contrast Results (K Matrix)", "Level 3 vs. Previous / 95% Confidence Interval for Difference: Lower Bound", "y", 2.147069722),
+            ("Contrast Results (K Matrix)", "Level 3 vs. Previous / 95% Confidence Interval for Difference: Upper Bound", "y", 5.676433041),
             ("Test Results", "Contrast", "Sum of Squares", 295.5795769),
             ("Test Results", "Contrast", "df", 2.0),
             ("Test Results", "Contrast", "Mean Square", 147.7897884),
@@ -378,71 +231,22 @@ fn contrast_dif_agree_with_r() {
 }
 
 #[test]
+#[rustfmt::skip]
 fn contrast_hel_agree_with_r() {
     let (_, t) = run("UNIANOVA y BY a b WITH x /CONTRAST(a)=HELMERT /DESIGN=a b a*b x.");
     check(
         &t,
         &[
-            (
-                "Contrast Results (K Matrix)",
-                "Level 1 vs. Later / Contrast Estimate",
-                "y",
-                -4.493730059,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Level 1 vs. Later / Std. Error",
-                "y",
-                0.9216208149,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Level 1 vs. Later / Sig.",
-                "y",
-                9.326025746e-06,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Level 1 vs. Later / 95% Confidence Interval for Difference: Lower Bound",
-                "y",
-                -6.339958402,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Level 1 vs. Later / 95% Confidence Interval for Difference: Upper Bound",
-                "y",
-                -2.647501715,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Level 2 vs. Later / Contrast Estimate",
-                "y",
-                -2.219848469,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Level 2 vs. Later / Std. Error",
-                "y",
-                1.010701442,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Level 2 vs. Later / Sig.",
-                "y",
-                0.03222431142,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Level 2 vs. Later / 95% Confidence Interval for Difference: Lower Bound",
-                "y",
-                -4.244526752,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Level 2 vs. Later / 95% Confidence Interval for Difference: Upper Bound",
-                "y",
-                -0.1951701858,
-            ),
+            ("Contrast Results (K Matrix)", "Level 1 vs. Later / Contrast Estimate", "y", -4.493730059),
+            ("Contrast Results (K Matrix)", "Level 1 vs. Later / Std. Error", "y", 0.9216208149),
+            ("Contrast Results (K Matrix)", "Level 1 vs. Later / Sig.", "y", 9.326025746e-06),
+            ("Contrast Results (K Matrix)", "Level 1 vs. Later / 95% Confidence Interval for Difference: Lower Bound", "y", -6.339958402),
+            ("Contrast Results (K Matrix)", "Level 1 vs. Later / 95% Confidence Interval for Difference: Upper Bound", "y", -2.647501715),
+            ("Contrast Results (K Matrix)", "Level 2 vs. Later / Contrast Estimate", "y", -2.219848469),
+            ("Contrast Results (K Matrix)", "Level 2 vs. Later / Std. Error", "y", 1.010701442),
+            ("Contrast Results (K Matrix)", "Level 2 vs. Later / Sig.", "y", 0.03222431142),
+            ("Contrast Results (K Matrix)", "Level 2 vs. Later / 95% Confidence Interval for Difference: Lower Bound", "y", -4.244526752),
+            ("Contrast Results (K Matrix)", "Level 2 vs. Later / 95% Confidence Interval for Difference: Upper Bound", "y", -0.1951701858),
             ("Test Results", "Contrast", "Sum of Squares", 295.5795769),
             ("Test Results", "Contrast", "df", 2.0),
             ("Test Results", "Contrast", "Mean Square", 147.7897884),
@@ -453,71 +257,22 @@ fn contrast_hel_agree_with_r() {
 }
 
 #[test]
+#[rustfmt::skip]
 fn contrast_rep_agree_with_r() {
     let (_, t) = run("UNIANOVA y BY a b WITH x /CONTRAST(a)=REPEATED /DESIGN=a b a*b x.");
     check(
         &t,
         &[
-            (
-                "Contrast Results (K Matrix)",
-                "Level 1 vs. Level 2 / Contrast Estimate",
-                "y",
-                -3.383805824,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Level 1 vs. Level 2 / Std. Error",
-                "y",
-                1.057994646,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Level 1 vs. Level 2 / Sig.",
-                "y",
-                0.002275564265,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Level 1 vs. Level 2 / 95% Confidence Interval for Difference: Lower Bound",
-                "y",
-                -5.503223779,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Level 1 vs. Level 2 / 95% Confidence Interval for Difference: Upper Bound",
-                "y",
-                -1.264387869,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Level 2 vs. Level 3 / Contrast Estimate",
-                "y",
-                -2.219848469,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Level 2 vs. Level 3 / Std. Error",
-                "y",
-                1.010701442,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Level 2 vs. Level 3 / Sig.",
-                "y",
-                0.03222431142,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Level 2 vs. Level 3 / 95% Confidence Interval for Difference: Lower Bound",
-                "y",
-                -4.244526752,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Level 2 vs. Level 3 / 95% Confidence Interval for Difference: Upper Bound",
-                "y",
-                -0.1951701858,
-            ),
+            ("Contrast Results (K Matrix)", "Level 1 vs. Level 2 / Contrast Estimate", "y", -3.383805824),
+            ("Contrast Results (K Matrix)", "Level 1 vs. Level 2 / Std. Error", "y", 1.057994646),
+            ("Contrast Results (K Matrix)", "Level 1 vs. Level 2 / Sig.", "y", 0.002275564265),
+            ("Contrast Results (K Matrix)", "Level 1 vs. Level 2 / 95% Confidence Interval for Difference: Lower Bound", "y", -5.503223779),
+            ("Contrast Results (K Matrix)", "Level 1 vs. Level 2 / 95% Confidence Interval for Difference: Upper Bound", "y", -1.264387869),
+            ("Contrast Results (K Matrix)", "Level 2 vs. Level 3 / Contrast Estimate", "y", -2.219848469),
+            ("Contrast Results (K Matrix)", "Level 2 vs. Level 3 / Std. Error", "y", 1.010701442),
+            ("Contrast Results (K Matrix)", "Level 2 vs. Level 3 / Sig.", "y", 0.03222431142),
+            ("Contrast Results (K Matrix)", "Level 2 vs. Level 3 / 95% Confidence Interval for Difference: Lower Bound", "y", -4.244526752),
+            ("Contrast Results (K Matrix)", "Level 2 vs. Level 3 / 95% Confidence Interval for Difference: Upper Bound", "y", -0.1951701858),
             ("Test Results", "Contrast", "Sum of Squares", 295.5795769),
             ("Test Results", "Contrast", "df", 2.0),
             ("Test Results", "Contrast", "Mean Square", 147.7897884),
@@ -528,71 +283,22 @@ fn contrast_rep_agree_with_r() {
 }
 
 #[test]
+#[rustfmt::skip]
 fn contrast_pol_agree_with_r() {
     let (_, t) = run("UNIANOVA y BY a b WITH x /CONTRAST(a)=POLYNOMIAL /DESIGN=a b a*b x.");
     check(
         &t,
         &[
-            (
-                "Contrast Results (K Matrix)",
-                "Linear / Contrast Estimate",
-                "y",
-                3.96238195,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Linear / Std. Error",
-                "y",
-                0.7383007127,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Linear / Sig.",
-                "y",
-                1.586816175e-06,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Linear / 95% Confidence Interval for Difference: Lower Bound",
-                "y",
-                2.4833879,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Linear / 95% Confidence Interval for Difference: Upper Bound",
-                "y",
-                5.441376001,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Quadratic / Contrast Estimate",
-                "y",
-                -0.4751836003,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Quadratic / Std. Error",
-                "y",
-                0.7293335161,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Quadratic / Sig.",
-                "y",
-                0.5173685911,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Quadratic / 95% Confidence Interval for Difference: Lower Bound",
-                "y",
-                -1.936214197,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Quadratic / 95% Confidence Interval for Difference: Upper Bound",
-                "y",
-                0.9858469968,
-            ),
+            ("Contrast Results (K Matrix)", "Linear / Contrast Estimate", "y", 3.96238195),
+            ("Contrast Results (K Matrix)", "Linear / Std. Error", "y", 0.7383007127),
+            ("Contrast Results (K Matrix)", "Linear / Sig.", "y", 1.586816175e-06),
+            ("Contrast Results (K Matrix)", "Linear / 95% Confidence Interval for Difference: Lower Bound", "y", 2.4833879),
+            ("Contrast Results (K Matrix)", "Linear / 95% Confidence Interval for Difference: Upper Bound", "y", 5.441376001),
+            ("Contrast Results (K Matrix)", "Quadratic / Contrast Estimate", "y", -0.4751836003),
+            ("Contrast Results (K Matrix)", "Quadratic / Std. Error", "y", 0.7293335161),
+            ("Contrast Results (K Matrix)", "Quadratic / Sig.", "y", 0.5173685911),
+            ("Contrast Results (K Matrix)", "Quadratic / 95% Confidence Interval for Difference: Lower Bound", "y", -1.936214197),
+            ("Contrast Results (K Matrix)", "Quadratic / 95% Confidence Interval for Difference: Upper Bound", "y", 0.9858469968),
             ("Test Results", "Contrast", "Sum of Squares", 295.5795769),
             ("Test Results", "Contrast", "df", 2.0),
             ("Test Results", "Contrast", "Mean Square", 147.7897884),
@@ -603,71 +309,22 @@ fn contrast_pol_agree_with_r() {
 }
 
 #[test]
+#[rustfmt::skip]
 fn contrast_sim1_agree_with_r() {
     let (_, t) = run("UNIANOVA y BY a b WITH x /CONTRAST(a)=SIMPLE(1) /DESIGN=a b a*b x.");
     check(
         &t,
         &[
-            (
-                "Contrast Results (K Matrix)",
-                "Level 2 vs. Level 1 / Contrast Estimate",
-                "y",
-                3.383805824,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Level 2 vs. Level 1 / Std. Error",
-                "y",
-                1.057994646,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Level 2 vs. Level 1 / Sig.",
-                "y",
-                0.002275564265,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Level 2 vs. Level 1 / 95% Confidence Interval for Difference: Lower Bound",
-                "y",
-                1.264387869,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Level 2 vs. Level 1 / 95% Confidence Interval for Difference: Upper Bound",
-                "y",
-                5.503223779,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Level 3 vs. Level 1 / Contrast Estimate",
-                "y",
-                5.603654293,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Level 3 vs. Level 1 / Std. Error",
-                "y",
-                1.044114881,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Level 3 vs. Level 1 / Sig.",
-                "y",
-                1.586816175e-06,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Level 3 vs. Level 1 / 95% Confidence Interval for Difference: Lower Bound",
-                "y",
-                3.512040849,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Level 3 vs. Level 1 / 95% Confidence Interval for Difference: Upper Bound",
-                "y",
-                7.695267738,
-            ),
+            ("Contrast Results (K Matrix)", "Level 2 vs. Level 1 / Contrast Estimate", "y", 3.383805824),
+            ("Contrast Results (K Matrix)", "Level 2 vs. Level 1 / Std. Error", "y", 1.057994646),
+            ("Contrast Results (K Matrix)", "Level 2 vs. Level 1 / Sig.", "y", 0.002275564265),
+            ("Contrast Results (K Matrix)", "Level 2 vs. Level 1 / 95% Confidence Interval for Difference: Lower Bound", "y", 1.264387869),
+            ("Contrast Results (K Matrix)", "Level 2 vs. Level 1 / 95% Confidence Interval for Difference: Upper Bound", "y", 5.503223779),
+            ("Contrast Results (K Matrix)", "Level 3 vs. Level 1 / Contrast Estimate", "y", 5.603654293),
+            ("Contrast Results (K Matrix)", "Level 3 vs. Level 1 / Std. Error", "y", 1.044114881),
+            ("Contrast Results (K Matrix)", "Level 3 vs. Level 1 / Sig.", "y", 1.586816175e-06),
+            ("Contrast Results (K Matrix)", "Level 3 vs. Level 1 / 95% Confidence Interval for Difference: Lower Bound", "y", 3.512040849),
+            ("Contrast Results (K Matrix)", "Level 3 vs. Level 1 / 95% Confidence Interval for Difference: Upper Bound", "y", 7.695267738),
             ("Test Results", "Contrast", "Sum of Squares", 295.5795769),
             ("Test Results", "Contrast", "df", 2.0),
             ("Test Results", "Contrast", "Mean Square", 147.7897884),
@@ -678,41 +335,17 @@ fn contrast_sim1_agree_with_r() {
 }
 
 #[test]
+#[rustfmt::skip]
 fn contrast_bsim_agree_with_r() {
     let (_, t) = run("UNIANOVA y BY a b WITH x /CONTRAST(b)=SIMPLE /DESIGN=a b a*b x.");
     check(
         &t,
         &[
-            (
-                "Contrast Results (K Matrix)",
-                "Level 1 vs. Level 2 / Contrast Estimate",
-                "y",
-                -3.397167739,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Level 1 vs. Level 2 / Std. Error",
-                "y",
-                0.823418752,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Level 1 vs. Level 2 / Sig.",
-                "y",
-                0.0001238465667,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Level 1 vs. Level 2 / 95% Confidence Interval for Difference: Lower Bound",
-                "y",
-                -5.046673712,
-            ),
-            (
-                "Contrast Results (K Matrix)",
-                "Level 1 vs. Level 2 / 95% Confidence Interval for Difference: Upper Bound",
-                "y",
-                -1.747661766,
-            ),
+            ("Contrast Results (K Matrix)", "Level 1 vs. Level 2 / Contrast Estimate", "y", -3.397167739),
+            ("Contrast Results (K Matrix)", "Level 1 vs. Level 2 / Std. Error", "y", 0.823418752),
+            ("Contrast Results (K Matrix)", "Level 1 vs. Level 2 / Sig.", "y", 0.0001238465667),
+            ("Contrast Results (K Matrix)", "Level 1 vs. Level 2 / 95% Confidence Interval for Difference: Lower Bound", "y", -5.046673712),
+            ("Contrast Results (K Matrix)", "Level 1 vs. Level 2 / 95% Confidence Interval for Difference: Upper Bound", "y", -1.747661766),
             ("Test Results", "Contrast", "Sum of Squares", 173.8422969),
             ("Test Results", "Contrast", "df", 1.0),
             ("Test Results", "Contrast", "Mean Square", 173.8422969),
@@ -723,39 +356,20 @@ fn contrast_bsim_agree_with_r() {
 }
 
 #[test]
+#[rustfmt::skip]
 fn lack_of_fit_agree_with_r() {
     let (_, t) = run("UNIANOVA y BY a b /PRINT=LOF /DESIGN=a b.");
     check(
         &t,
         &[
-            (
-                "Lack of Fit Tests",
-                "Lack of Fit",
-                "Sum of Squares",
-                8.356024319,
-            ),
+            ("Lack of Fit Tests", "Lack of Fit", "Sum of Squares", 8.356024319),
             ("Lack of Fit Tests", "Lack of Fit", "df", 2.0),
-            (
-                "Lack of Fit Tests",
-                "Lack of Fit",
-                "Mean Square",
-                4.178012159,
-            ),
+            ("Lack of Fit Tests", "Lack of Fit", "Mean Square", 4.178012159),
             ("Lack of Fit Tests", "Lack of Fit", "F", 0.2102727401),
             ("Lack of Fit Tests", "Lack of Fit", "Sig.", 0.8109782175),
-            (
-                "Lack of Fit Tests",
-                "Pure Error",
-                "Sum of Squares",
-                1152.430434,
-            ),
+            ("Lack of Fit Tests", "Pure Error", "Sum of Squares", 1152.430434),
             ("Lack of Fit Tests", "Pure Error", "df", 58.0),
-            (
-                "Lack of Fit Tests",
-                "Pure Error",
-                "Mean Square",
-                19.86949025,
-            ),
+            ("Lack of Fit Tests", "Pure Error", "Mean Square", 19.86949025),
         ],
     );
 }

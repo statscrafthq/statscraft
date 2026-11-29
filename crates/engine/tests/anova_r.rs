@@ -161,6 +161,7 @@ fn check_in(tables: &[Table], title: &str, expected: &[(&str, &str, f64)]) {
 }
 
 #[test]
+#[rustfmt::skip]
 fn unique_covariates_first_agree_with_r() {
     let t = run("ANOVA y BY a(1,3) b(1,2) f(1,2) WITH c1 c2 /METHOD=UNIQUE /STATISTICS=REG.");
     check(
@@ -176,30 +177,14 @@ fn unique_covariates_first_agree_with_r() {
             ("Main Effects / (Combined)", "Mean Square", 247.8949475),
             ("Main Effects / (Combined)", "F", 13.57608881),
             ("Main Effects / (Combined)", "Sig.", 1.003909211e-07),
-            (
-                "2-Way Interactions / (Combined)",
-                "Sum of Squares",
-                80.98754666,
-            ),
+            ("2-Way Interactions / (Combined)", "Sum of Squares", 80.98754666),
             ("2-Way Interactions / (Combined)", "df", 5.0),
-            (
-                "2-Way Interactions / (Combined)",
-                "Mean Square",
-                16.19750933,
-            ),
+            ("2-Way Interactions / (Combined)", "Mean Square", 16.19750933),
             ("2-Way Interactions / (Combined)", "F", 0.8870645706),
             ("2-Way Interactions / (Combined)", "Sig.", 0.4962406434),
-            (
-                "3-Way Interactions / (Combined)",
-                "Sum of Squares",
-                29.52101469,
-            ),
+            ("3-Way Interactions / (Combined)", "Sum of Squares", 29.52101469),
             ("3-Way Interactions / (Combined)", "df", 2.0),
-            (
-                "3-Way Interactions / (Combined)",
-                "Mean Square",
-                14.76050734,
-            ),
+            ("3-Way Interactions / (Combined)", "Mean Square", 14.76050734),
             ("3-Way Interactions / (Combined)", "F", 0.8083664494),
             ("3-Way Interactions / (Combined)", "Sig.", 0.4509036302),
             ("Covariates / c1", "Sum of Squares", 1065.736359),
@@ -242,11 +227,7 @@ fn unique_covariates_first_agree_with_r() {
             ("2-Way Interactions / b * f", "Mean Square", 39.62519449),
             ("2-Way Interactions / b * f", "F", 2.170093279),
             ("2-Way Interactions / b * f", "Sig.", 0.1465231301),
-            (
-                "3-Way Interactions / a * b * f",
-                "Sum of Squares",
-                29.52101469,
-            ),
+            ("3-Way Interactions / a * b * f", "Sum of Squares", 29.52101469),
             ("3-Way Interactions / a * b * f", "df", 2.0),
             ("3-Way Interactions / a * b * f", "Mean Square", 14.76050734),
             ("3-Way Interactions / a * b * f", "F", 0.8083664494),
@@ -269,6 +250,7 @@ fn unique_covariates_first_agree_with_r() {
 }
 
 #[test]
+#[rustfmt::skip]
 fn experimental_covariates_first_agree_with_r() {
     let t = run("ANOVA y BY a(1,3) b(1,2) f(1,2) WITH c1 c2 /METHOD=EXPERIMENTAL /STATISTICS=REG.");
     check(
@@ -284,30 +266,14 @@ fn experimental_covariates_first_agree_with_r() {
             ("Main Effects / (Combined)", "Mean Square", 289.9421872),
             ("Main Effects / (Combined)", "F", 15.87882658),
             ("Main Effects / (Combined)", "Sig.", 1.188541457e-08),
-            (
-                "2-Way Interactions / (Combined)",
-                "Sum of Squares",
-                80.98754666,
-            ),
+            ("2-Way Interactions / (Combined)", "Sum of Squares", 80.98754666),
             ("2-Way Interactions / (Combined)", "df", 5.0),
-            (
-                "2-Way Interactions / (Combined)",
-                "Mean Square",
-                16.19750933,
-            ),
+            ("2-Way Interactions / (Combined)", "Mean Square", 16.19750933),
             ("2-Way Interactions / (Combined)", "F", 0.8870645706),
             ("2-Way Interactions / (Combined)", "Sig.", 0.4962406434),
-            (
-                "3-Way Interactions / (Combined)",
-                "Sum of Squares",
-                29.52101469,
-            ),
+            ("3-Way Interactions / (Combined)", "Sum of Squares", 29.52101469),
             ("3-Way Interactions / (Combined)", "df", 2.0),
-            (
-                "3-Way Interactions / (Combined)",
-                "Mean Square",
-                14.76050734,
-            ),
+            ("3-Way Interactions / (Combined)", "Mean Square", 14.76050734),
             ("3-Way Interactions / (Combined)", "F", 0.8083664494),
             ("3-Way Interactions / (Combined)", "Sig.", 0.4509036302),
             ("Covariates / c1", "Sum of Squares", 1325.539829),
@@ -350,11 +316,7 @@ fn experimental_covariates_first_agree_with_r() {
             ("2-Way Interactions / b * f", "Mean Square", 36.7647039),
             ("2-Way Interactions / b * f", "F", 2.013437104),
             ("2-Way Interactions / b * f", "Sig.", 0.1616582006),
-            (
-                "3-Way Interactions / a * b * f",
-                "Sum of Squares",
-                29.52101469,
-            ),
+            ("3-Way Interactions / a * b * f", "Sum of Squares", 29.52101469),
             ("3-Way Interactions / a * b * f", "df", 2.0),
             ("3-Way Interactions / a * b * f", "Mean Square", 14.76050734),
             ("3-Way Interactions / a * b * f", "F", 0.8083664494),
@@ -377,6 +339,7 @@ fn experimental_covariates_first_agree_with_r() {
 }
 
 #[test]
+#[rustfmt::skip]
 fn experimental_covariates_with_agree_with_r() {
     let t = run(
         "ANOVA y BY a(1,3) b(1,2) f(1,2) WITH c1 c2 /METHOD=EXPERIMENTAL /COVARIATES=WITH /STATISTICS=REG.",
@@ -394,30 +357,14 @@ fn experimental_covariates_with_agree_with_r() {
             ("Main Effects / (Combined)", "Mean Square", 451.4791499),
             ("Main Effects / (Combined)", "F", 24.72547785),
             ("Main Effects / (Combined)", "Sig.", 7.242079979e-14),
-            (
-                "2-Way Interactions / (Combined)",
-                "Sum of Squares",
-                80.98754666,
-            ),
+            ("2-Way Interactions / (Combined)", "Sum of Squares", 80.98754666),
             ("2-Way Interactions / (Combined)", "df", 5.0),
-            (
-                "2-Way Interactions / (Combined)",
-                "Mean Square",
-                16.19750933,
-            ),
+            ("2-Way Interactions / (Combined)", "Mean Square", 16.19750933),
             ("2-Way Interactions / (Combined)", "F", 0.8870645706),
             ("2-Way Interactions / (Combined)", "Sig.", 0.4962406434),
-            (
-                "3-Way Interactions / (Combined)",
-                "Sum of Squares",
-                29.52101469,
-            ),
+            ("3-Way Interactions / (Combined)", "Sum of Squares", 29.52101469),
             ("3-Way Interactions / (Combined)", "df", 2.0),
-            (
-                "3-Way Interactions / (Combined)",
-                "Mean Square",
-                14.76050734,
-            ),
+            ("3-Way Interactions / (Combined)", "Mean Square", 14.76050734),
             ("3-Way Interactions / (Combined)", "F", 0.8083664494),
             ("3-Way Interactions / (Combined)", "Sig.", 0.4509036302),
             ("Covariates / c1", "Sum of Squares", 1043.620611),
@@ -460,11 +407,7 @@ fn experimental_covariates_with_agree_with_r() {
             ("2-Way Interactions / b * f", "Mean Square", 36.7647039),
             ("2-Way Interactions / b * f", "F", 2.013437104),
             ("2-Way Interactions / b * f", "Sig.", 0.1616582006),
-            (
-                "3-Way Interactions / a * b * f",
-                "Sum of Squares",
-                29.52101469,
-            ),
+            ("3-Way Interactions / a * b * f", "Sum of Squares", 29.52101469),
             ("3-Way Interactions / a * b * f", "df", 2.0),
             ("3-Way Interactions / a * b * f", "Mean Square", 14.76050734),
             ("3-Way Interactions / a * b * f", "F", 0.8083664494),
@@ -487,6 +430,7 @@ fn experimental_covariates_with_agree_with_r() {
 }
 
 #[test]
+#[rustfmt::skip]
 fn experimental_covariates_after_agree_with_r() {
     let t = run(
         "ANOVA y BY a(1,3) b(1,2) f(1,2) WITH c1 c2 /METHOD=EXPERIMENTAL /COVARIATES=AFTER /STATISTICS=REG.",
@@ -504,30 +448,14 @@ fn experimental_covariates_after_agree_with_r() {
             ("Main Effects / (Combined)", "Mean Square", 314.246491),
             ("Main Effects / (Combined)", "F", 17.20986374),
             ("Main Effects / (Combined)", "Sig.", 3.716772392e-09),
-            (
-                "2-Way Interactions / (Combined)",
-                "Sum of Squares",
-                80.98754666,
-            ),
+            ("2-Way Interactions / (Combined)", "Sum of Squares", 80.98754666),
             ("2-Way Interactions / (Combined)", "df", 5.0),
-            (
-                "2-Way Interactions / (Combined)",
-                "Mean Square",
-                16.19750933,
-            ),
+            ("2-Way Interactions / (Combined)", "Mean Square", 16.19750933),
             ("2-Way Interactions / (Combined)", "F", 0.8870645706),
             ("2-Way Interactions / (Combined)", "Sig.", 0.4962406434),
-            (
-                "3-Way Interactions / (Combined)",
-                "Sum of Squares",
-                29.52101469,
-            ),
+            ("3-Way Interactions / (Combined)", "Sum of Squares", 29.52101469),
             ("3-Way Interactions / (Combined)", "df", 2.0),
-            (
-                "3-Way Interactions / (Combined)",
-                "Mean Square",
-                14.76050734,
-            ),
+            ("3-Way Interactions / (Combined)", "Mean Square", 14.76050734),
             ("3-Way Interactions / (Combined)", "F", 0.8083664494),
             ("3-Way Interactions / (Combined)", "Sig.", 0.4509036302),
             ("Covariates / c1", "Sum of Squares", 1043.620611),
@@ -570,11 +498,7 @@ fn experimental_covariates_after_agree_with_r() {
             ("2-Way Interactions / b * f", "Mean Square", 36.7647039),
             ("2-Way Interactions / b * f", "F", 2.013437104),
             ("2-Way Interactions / b * f", "Sig.", 0.1616582006),
-            (
-                "3-Way Interactions / a * b * f",
-                "Sum of Squares",
-                29.52101469,
-            ),
+            ("3-Way Interactions / a * b * f", "Sum of Squares", 29.52101469),
             ("3-Way Interactions / a * b * f", "df", 2.0),
             ("3-Way Interactions / a * b * f", "Mean Square", 14.76050734),
             ("3-Way Interactions / a * b * f", "F", 0.8083664494),
@@ -597,6 +521,7 @@ fn experimental_covariates_after_agree_with_r() {
 }
 
 #[test]
+#[rustfmt::skip]
 fn hierarchical_covariates_first_agree_with_r() {
     let t = run("ANOVA y BY a(1,3) b(1,2) f(1,2) WITH c1 c2 /METHOD=HIERARCHICAL /STATISTICS=REG.");
     check(
@@ -612,30 +537,14 @@ fn hierarchical_covariates_first_agree_with_r() {
             ("Main Effects / (Combined)", "Mean Square", 289.9421872),
             ("Main Effects / (Combined)", "F", 15.87882658),
             ("Main Effects / (Combined)", "Sig.", 1.188541457e-08),
-            (
-                "2-Way Interactions / (Combined)",
-                "Sum of Squares",
-                80.98754666,
-            ),
+            ("2-Way Interactions / (Combined)", "Sum of Squares", 80.98754666),
             ("2-Way Interactions / (Combined)", "df", 5.0),
-            (
-                "2-Way Interactions / (Combined)",
-                "Mean Square",
-                16.19750933,
-            ),
+            ("2-Way Interactions / (Combined)", "Mean Square", 16.19750933),
             ("2-Way Interactions / (Combined)", "F", 0.8870645706),
             ("2-Way Interactions / (Combined)", "Sig.", 0.4962406434),
-            (
-                "3-Way Interactions / (Combined)",
-                "Sum of Squares",
-                29.52101469,
-            ),
+            ("3-Way Interactions / (Combined)", "Sum of Squares", 29.52101469),
             ("3-Way Interactions / (Combined)", "df", 2.0),
-            (
-                "3-Way Interactions / (Combined)",
-                "Mean Square",
-                14.76050734,
-            ),
+            ("3-Way Interactions / (Combined)", "Mean Square", 14.76050734),
             ("3-Way Interactions / (Combined)", "F", 0.8083664494),
             ("3-Way Interactions / (Combined)", "Sig.", 0.4509036302),
             ("Covariates / c1", "Sum of Squares", 1273.798054),
@@ -678,11 +587,7 @@ fn hierarchical_covariates_first_agree_with_r() {
             ("2-Way Interactions / b * f", "Mean Square", 36.7647039),
             ("2-Way Interactions / b * f", "F", 2.013437104),
             ("2-Way Interactions / b * f", "Sig.", 0.1616582006),
-            (
-                "3-Way Interactions / a * b * f",
-                "Sum of Squares",
-                29.52101469,
-            ),
+            ("3-Way Interactions / a * b * f", "Sum of Squares", 29.52101469),
             ("3-Way Interactions / a * b * f", "df", 2.0),
             ("3-Way Interactions / a * b * f", "Mean Square", 14.76050734),
             ("3-Way Interactions / a * b * f", "F", 0.8083664494),
@@ -705,6 +610,7 @@ fn hierarchical_covariates_first_agree_with_r() {
 }
 
 #[test]
+#[rustfmt::skip]
 fn hierarchical_covariates_with_agree_with_r() {
     let t = run(
         "ANOVA y BY a(1,3) b(1,2) f(1,2) WITH c1 c2 /METHOD=HIERARCHICAL /COVARIATES=WITH /STATISTICS=REG.",
@@ -722,30 +628,14 @@ fn hierarchical_covariates_with_agree_with_r() {
             ("Main Effects / (Combined)", "Mean Square", 451.4791499),
             ("Main Effects / (Combined)", "F", 24.72547785),
             ("Main Effects / (Combined)", "Sig.", 7.242079979e-14),
-            (
-                "2-Way Interactions / (Combined)",
-                "Sum of Squares",
-                80.98754666,
-            ),
+            ("2-Way Interactions / (Combined)", "Sum of Squares", 80.98754666),
             ("2-Way Interactions / (Combined)", "df", 5.0),
-            (
-                "2-Way Interactions / (Combined)",
-                "Mean Square",
-                16.19750933,
-            ),
+            ("2-Way Interactions / (Combined)", "Mean Square", 16.19750933),
             ("2-Way Interactions / (Combined)", "F", 0.8870645706),
             ("2-Way Interactions / (Combined)", "Sig.", 0.4962406434),
-            (
-                "3-Way Interactions / (Combined)",
-                "Sum of Squares",
-                29.52101469,
-            ),
+            ("3-Way Interactions / (Combined)", "Sum of Squares", 29.52101469),
             ("3-Way Interactions / (Combined)", "df", 2.0),
-            (
-                "3-Way Interactions / (Combined)",
-                "Mean Square",
-                14.76050734,
-            ),
+            ("3-Way Interactions / (Combined)", "Mean Square", 14.76050734),
             ("3-Way Interactions / (Combined)", "F", 0.8083664494),
             ("3-Way Interactions / (Combined)", "Sig.", 0.4509036302),
             ("Covariates / c1", "Sum of Squares", 998.9440012),
@@ -788,11 +678,7 @@ fn hierarchical_covariates_with_agree_with_r() {
             ("2-Way Interactions / b * f", "Mean Square", 36.7647039),
             ("2-Way Interactions / b * f", "F", 2.013437104),
             ("2-Way Interactions / b * f", "Sig.", 0.1616582006),
-            (
-                "3-Way Interactions / a * b * f",
-                "Sum of Squares",
-                29.52101469,
-            ),
+            ("3-Way Interactions / a * b * f", "Sum of Squares", 29.52101469),
             ("3-Way Interactions / a * b * f", "df", 2.0),
             ("3-Way Interactions / a * b * f", "Mean Square", 14.76050734),
             ("3-Way Interactions / a * b * f", "F", 0.8083664494),
@@ -815,6 +701,7 @@ fn hierarchical_covariates_with_agree_with_r() {
 }
 
 #[test]
+#[rustfmt::skip]
 fn hierarchical_covariates_after_agree_with_r() {
     let t = run(
         "ANOVA y BY a(1,3) b(1,2) f(1,2) WITH c1 c2 /METHOD=HIERARCHICAL /COVARIATES=AFTER /STATISTICS=REG.",
@@ -832,30 +719,14 @@ fn hierarchical_covariates_after_agree_with_r() {
             ("Main Effects / (Combined)", "Mean Square", 314.246491),
             ("Main Effects / (Combined)", "F", 17.20986374),
             ("Main Effects / (Combined)", "Sig.", 3.716772392e-09),
-            (
-                "2-Way Interactions / (Combined)",
-                "Sum of Squares",
-                80.98754666,
-            ),
+            ("2-Way Interactions / (Combined)", "Sum of Squares", 80.98754666),
             ("2-Way Interactions / (Combined)", "df", 5.0),
-            (
-                "2-Way Interactions / (Combined)",
-                "Mean Square",
-                16.19750933,
-            ),
+            ("2-Way Interactions / (Combined)", "Mean Square", 16.19750933),
             ("2-Way Interactions / (Combined)", "F", 0.8870645706),
             ("2-Way Interactions / (Combined)", "Sig.", 0.4962406434),
-            (
-                "3-Way Interactions / (Combined)",
-                "Sum of Squares",
-                29.52101469,
-            ),
+            ("3-Way Interactions / (Combined)", "Sum of Squares", 29.52101469),
             ("3-Way Interactions / (Combined)", "df", 2.0),
-            (
-                "3-Way Interactions / (Combined)",
-                "Mean Square",
-                14.76050734,
-            ),
+            ("3-Way Interactions / (Combined)", "Mean Square", 14.76050734),
             ("3-Way Interactions / (Combined)", "F", 0.8083664494),
             ("3-Way Interactions / (Combined)", "Sig.", 0.4509036302),
             ("Covariates / c1", "Sum of Squares", 998.9440012),
@@ -898,11 +769,7 @@ fn hierarchical_covariates_after_agree_with_r() {
             ("2-Way Interactions / b * f", "Mean Square", 36.7647039),
             ("2-Way Interactions / b * f", "F", 2.013437104),
             ("2-Way Interactions / b * f", "Sig.", 0.1616582006),
-            (
-                "3-Way Interactions / a * b * f",
-                "Sum of Squares",
-                29.52101469,
-            ),
+            ("3-Way Interactions / a * b * f", "Sum of Squares", 29.52101469),
             ("3-Way Interactions / a * b * f", "df", 2.0),
             ("3-Way Interactions / a * b * f", "Mean Square", 14.76050734),
             ("3-Way Interactions / a * b * f", "F", 0.8083664494),
@@ -925,6 +792,7 @@ fn hierarchical_covariates_after_agree_with_r() {
 }
 
 #[test]
+#[rustfmt::skip]
 fn weighted_unique_covariates_first_agree_with_r() {
     let t = run(
         "WEIGHT BY w.\nANOVA y BY a(1,3) b(1,2) f(1,2) WITH c1 c2 /METHOD=UNIQUE /STATISTICS=REG.",
@@ -942,30 +810,14 @@ fn weighted_unique_covariates_first_agree_with_r() {
             ("Main Effects / (Combined)", "Mean Square", 405.9625113),
             ("Main Effects / (Combined)", "F", 25.53902555),
             ("Main Effects / (Combined)", "Sig.", 1.500810549e-14),
-            (
-                "2-Way Interactions / (Combined)",
-                "Sum of Squares",
-                119.2343733,
-            ),
+            ("2-Way Interactions / (Combined)", "Sum of Squares", 119.2343733),
             ("2-Way Interactions / (Combined)", "df", 5.0),
-            (
-                "2-Way Interactions / (Combined)",
-                "Mean Square",
-                23.84687467,
-            ),
+            ("2-Way Interactions / (Combined)", "Mean Square", 23.84687467),
             ("2-Way Interactions / (Combined)", "F", 1.500202419),
             ("2-Way Interactions / (Combined)", "Sig.", 0.1966460233),
-            (
-                "3-Way Interactions / (Combined)",
-                "Sum of Squares",
-                35.34374491,
-            ),
+            ("3-Way Interactions / (Combined)", "Sum of Squares", 35.34374491),
             ("3-Way Interactions / (Combined)", "df", 2.0),
-            (
-                "3-Way Interactions / (Combined)",
-                "Mean Square",
-                17.67187245,
-            ),
+            ("3-Way Interactions / (Combined)", "Mean Square", 17.67187245),
             ("3-Way Interactions / (Combined)", "F", 1.111734186),
             ("3-Way Interactions / (Combined)", "Sig.", 0.3330596597),
             ("Covariates / c1", "Sum of Squares", 1692.068132),
@@ -1008,11 +860,7 @@ fn weighted_unique_covariates_first_agree_with_r() {
             ("2-Way Interactions / b * f", "Mean Square", 35.50376298),
             ("2-Way Interactions / b * f", "F", 2.233535079),
             ("2-Way Interactions / b * f", "Sig.", 0.1382252333),
-            (
-                "3-Way Interactions / a * b * f",
-                "Sum of Squares",
-                35.34374491,
-            ),
+            ("3-Way Interactions / a * b * f", "Sum of Squares", 35.34374491),
             ("3-Way Interactions / a * b * f", "df", 2.0),
             ("3-Way Interactions / a * b * f", "Mean Square", 17.67187245),
             ("3-Way Interactions / a * b * f", "F", 1.111734186),
@@ -1035,6 +883,7 @@ fn weighted_unique_covariates_first_agree_with_r() {
 }
 
 #[test]
+#[rustfmt::skip]
 fn weighted_experimental_covariates_first_agree_with_r() {
     let t = run(
         "WEIGHT BY w.\nANOVA y BY a(1,3) b(1,2) f(1,2) WITH c1 c2 /METHOD=EXPERIMENTAL /STATISTICS=REG.",
@@ -1052,30 +901,14 @@ fn weighted_experimental_covariates_first_agree_with_r() {
             ("Main Effects / (Combined)", "Mean Square", 468.5191695),
             ("Main Effects / (Combined)", "F", 29.4744532),
             ("Main Effects / (Combined)", "Sig.", 3.846051354e-16),
-            (
-                "2-Way Interactions / (Combined)",
-                "Sum of Squares",
-                119.2343733,
-            ),
+            ("2-Way Interactions / (Combined)", "Sum of Squares", 119.2343733),
             ("2-Way Interactions / (Combined)", "df", 5.0),
-            (
-                "2-Way Interactions / (Combined)",
-                "Mean Square",
-                23.84687467,
-            ),
+            ("2-Way Interactions / (Combined)", "Mean Square", 23.84687467),
             ("2-Way Interactions / (Combined)", "F", 1.500202419),
             ("2-Way Interactions / (Combined)", "Sig.", 0.1966460233),
-            (
-                "3-Way Interactions / (Combined)",
-                "Sum of Squares",
-                35.34374491,
-            ),
+            ("3-Way Interactions / (Combined)", "Sum of Squares", 35.34374491),
             ("3-Way Interactions / (Combined)", "df", 2.0),
-            (
-                "3-Way Interactions / (Combined)",
-                "Mean Square",
-                17.67187245,
-            ),
+            ("3-Way Interactions / (Combined)", "Mean Square", 17.67187245),
             ("3-Way Interactions / (Combined)", "F", 1.111734186),
             ("3-Way Interactions / (Combined)", "Sig.", 0.3330596597),
             ("Covariates / c1", "Sum of Squares", 2389.106218),
@@ -1118,11 +951,7 @@ fn weighted_experimental_covariates_first_agree_with_r() {
             ("2-Way Interactions / b * f", "Mean Square", 42.07985074),
             ("2-Way Interactions / b * f", "F", 2.647235528),
             ("2-Way Interactions / b * f", "Sig.", 0.1069089618),
-            (
-                "3-Way Interactions / a * b * f",
-                "Sum of Squares",
-                35.34374491,
-            ),
+            ("3-Way Interactions / a * b * f", "Sum of Squares", 35.34374491),
             ("3-Way Interactions / a * b * f", "df", 2.0),
             ("3-Way Interactions / a * b * f", "Mean Square", 17.67187245),
             ("3-Way Interactions / a * b * f", "F", 1.111734186),
@@ -1145,6 +974,7 @@ fn weighted_experimental_covariates_first_agree_with_r() {
 }
 
 #[test]
+#[rustfmt::skip]
 fn weighted_experimental_covariates_with_agree_with_r() {
     let t = run(
         "WEIGHT BY w.\nANOVA y BY a(1,3) b(1,2) f(1,2) WITH c1 c2 /METHOD=EXPERIMENTAL /COVARIATES=WITH /STATISTICS=REG.",
@@ -1162,30 +992,14 @@ fn weighted_experimental_covariates_with_agree_with_r() {
             ("Main Effects / (Combined)", "Mean Square", 752.4234461),
             ("Main Effects / (Combined)", "F", 47.33481806),
             ("Main Effects / (Combined)", "Sig.", 5.962276616e-27),
-            (
-                "2-Way Interactions / (Combined)",
-                "Sum of Squares",
-                119.2343733,
-            ),
+            ("2-Way Interactions / (Combined)", "Sum of Squares", 119.2343733),
             ("2-Way Interactions / (Combined)", "df", 5.0),
-            (
-                "2-Way Interactions / (Combined)",
-                "Mean Square",
-                23.84687467,
-            ),
+            ("2-Way Interactions / (Combined)", "Mean Square", 23.84687467),
             ("2-Way Interactions / (Combined)", "F", 1.500202419),
             ("2-Way Interactions / (Combined)", "Sig.", 0.1966460233),
-            (
-                "3-Way Interactions / (Combined)",
-                "Sum of Squares",
-                35.34374491,
-            ),
+            ("3-Way Interactions / (Combined)", "Sum of Squares", 35.34374491),
             ("3-Way Interactions / (Combined)", "df", 2.0),
-            (
-                "3-Way Interactions / (Combined)",
-                "Mean Square",
-                17.67187245,
-            ),
+            ("3-Way Interactions / (Combined)", "Mean Square", 17.67187245),
             ("3-Way Interactions / (Combined)", "F", 1.111734186),
             ("3-Way Interactions / (Combined)", "Sig.", 0.3330596597),
             ("Covariates / c1", "Sum of Squares", 1832.665534),
@@ -1228,11 +1042,7 @@ fn weighted_experimental_covariates_with_agree_with_r() {
             ("2-Way Interactions / b * f", "Mean Square", 42.07985074),
             ("2-Way Interactions / b * f", "F", 2.647235528),
             ("2-Way Interactions / b * f", "Sig.", 0.1069089618),
-            (
-                "3-Way Interactions / a * b * f",
-                "Sum of Squares",
-                35.34374491,
-            ),
+            ("3-Way Interactions / a * b * f", "Sum of Squares", 35.34374491),
             ("3-Way Interactions / a * b * f", "df", 2.0),
             ("3-Way Interactions / a * b * f", "Mean Square", 17.67187245),
             ("3-Way Interactions / a * b * f", "F", 1.111734186),
@@ -1255,6 +1065,7 @@ fn weighted_experimental_covariates_with_agree_with_r() {
 }
 
 #[test]
+#[rustfmt::skip]
 fn weighted_experimental_covariates_after_agree_with_r() {
     let t = run(
         "WEIGHT BY w.\nANOVA y BY a(1,3) b(1,2) f(1,2) WITH c1 c2 /METHOD=EXPERIMENTAL /COVARIATES=AFTER /STATISTICS=REG.",
@@ -1272,30 +1083,14 @@ fn weighted_experimental_covariates_after_agree_with_r() {
             ("Main Effects / (Combined)", "Mean Square", 498.9986292),
             ("Main Effects / (Combined)", "F", 31.3919103),
             ("Main Effects / (Combined)", "Sig.", 7.076308098e-17),
-            (
-                "2-Way Interactions / (Combined)",
-                "Sum of Squares",
-                119.2343733,
-            ),
+            ("2-Way Interactions / (Combined)", "Sum of Squares", 119.2343733),
             ("2-Way Interactions / (Combined)", "df", 5.0),
-            (
-                "2-Way Interactions / (Combined)",
-                "Mean Square",
-                23.84687467,
-            ),
+            ("2-Way Interactions / (Combined)", "Mean Square", 23.84687467),
             ("2-Way Interactions / (Combined)", "F", 1.500202419),
             ("2-Way Interactions / (Combined)", "Sig.", 0.1966460233),
-            (
-                "3-Way Interactions / (Combined)",
-                "Sum of Squares",
-                35.34374491,
-            ),
+            ("3-Way Interactions / (Combined)", "Sum of Squares", 35.34374491),
             ("3-Way Interactions / (Combined)", "df", 2.0),
-            (
-                "3-Way Interactions / (Combined)",
-                "Mean Square",
-                17.67187245,
-            ),
+            ("3-Way Interactions / (Combined)", "Mean Square", 17.67187245),
             ("3-Way Interactions / (Combined)", "F", 1.111734186),
             ("3-Way Interactions / (Combined)", "Sig.", 0.3330596597),
             ("Covariates / c1", "Sum of Squares", 1832.665534),
@@ -1338,11 +1133,7 @@ fn weighted_experimental_covariates_after_agree_with_r() {
             ("2-Way Interactions / b * f", "Mean Square", 42.07985074),
             ("2-Way Interactions / b * f", "F", 2.647235528),
             ("2-Way Interactions / b * f", "Sig.", 0.1069089618),
-            (
-                "3-Way Interactions / a * b * f",
-                "Sum of Squares",
-                35.34374491,
-            ),
+            ("3-Way Interactions / a * b * f", "Sum of Squares", 35.34374491),
             ("3-Way Interactions / a * b * f", "df", 2.0),
             ("3-Way Interactions / a * b * f", "Mean Square", 17.67187245),
             ("3-Way Interactions / a * b * f", "F", 1.111734186),
@@ -1365,6 +1156,7 @@ fn weighted_experimental_covariates_after_agree_with_r() {
 }
 
 #[test]
+#[rustfmt::skip]
 fn weighted_hierarchical_covariates_first_agree_with_r() {
     let t = run(
         "WEIGHT BY w.\nANOVA y BY a(1,3) b(1,2) f(1,2) WITH c1 c2 /METHOD=HIERARCHICAL /STATISTICS=REG.",
@@ -1382,30 +1174,14 @@ fn weighted_hierarchical_covariates_first_agree_with_r() {
             ("Main Effects / (Combined)", "Mean Square", 468.5191695),
             ("Main Effects / (Combined)", "F", 29.4744532),
             ("Main Effects / (Combined)", "Sig.", 3.846051354e-16),
-            (
-                "2-Way Interactions / (Combined)",
-                "Sum of Squares",
-                119.2343733,
-            ),
+            ("2-Way Interactions / (Combined)", "Sum of Squares", 119.2343733),
             ("2-Way Interactions / (Combined)", "df", 5.0),
-            (
-                "2-Way Interactions / (Combined)",
-                "Mean Square",
-                23.84687467,
-            ),
+            ("2-Way Interactions / (Combined)", "Mean Square", 23.84687467),
             ("2-Way Interactions / (Combined)", "F", 1.500202419),
             ("2-Way Interactions / (Combined)", "Sig.", 0.1966460233),
-            (
-                "3-Way Interactions / (Combined)",
-                "Sum of Squares",
-                35.34374491,
-            ),
+            ("3-Way Interactions / (Combined)", "Sum of Squares", 35.34374491),
             ("3-Way Interactions / (Combined)", "df", 2.0),
-            (
-                "3-Way Interactions / (Combined)",
-                "Mean Square",
-                17.67187245,
-            ),
+            ("3-Way Interactions / (Combined)", "Mean Square", 17.67187245),
             ("3-Way Interactions / (Combined)", "F", 1.111734186),
             ("3-Way Interactions / (Combined)", "Sig.", 0.3330596597),
             ("Covariates / c1", "Sum of Squares", 2297.174627),
@@ -1448,11 +1224,7 @@ fn weighted_hierarchical_covariates_first_agree_with_r() {
             ("2-Way Interactions / b * f", "Mean Square", 42.07985074),
             ("2-Way Interactions / b * f", "F", 2.647235528),
             ("2-Way Interactions / b * f", "Sig.", 0.1069089618),
-            (
-                "3-Way Interactions / a * b * f",
-                "Sum of Squares",
-                35.34374491,
-            ),
+            ("3-Way Interactions / a * b * f", "Sum of Squares", 35.34374491),
             ("3-Way Interactions / a * b * f", "df", 2.0),
             ("3-Way Interactions / a * b * f", "Mean Square", 17.67187245),
             ("3-Way Interactions / a * b * f", "F", 1.111734186),
@@ -1475,6 +1247,7 @@ fn weighted_hierarchical_covariates_first_agree_with_r() {
 }
 
 #[test]
+#[rustfmt::skip]
 fn weighted_hierarchical_covariates_with_agree_with_r() {
     let t = run(
         "WEIGHT BY w.\nANOVA y BY a(1,3) b(1,2) f(1,2) WITH c1 c2 /METHOD=HIERARCHICAL /COVARIATES=WITH /STATISTICS=REG.",
@@ -1492,30 +1265,14 @@ fn weighted_hierarchical_covariates_with_agree_with_r() {
             ("Main Effects / (Combined)", "Mean Square", 752.4234461),
             ("Main Effects / (Combined)", "F", 47.33481806),
             ("Main Effects / (Combined)", "Sig.", 5.962276616e-27),
-            (
-                "2-Way Interactions / (Combined)",
-                "Sum of Squares",
-                119.2343733,
-            ),
+            ("2-Way Interactions / (Combined)", "Sum of Squares", 119.2343733),
             ("2-Way Interactions / (Combined)", "df", 5.0),
-            (
-                "2-Way Interactions / (Combined)",
-                "Mean Square",
-                23.84687467,
-            ),
+            ("2-Way Interactions / (Combined)", "Mean Square", 23.84687467),
             ("2-Way Interactions / (Combined)", "F", 1.500202419),
             ("2-Way Interactions / (Combined)", "Sig.", 0.1966460233),
-            (
-                "3-Way Interactions / (Combined)",
-                "Sum of Squares",
-                35.34374491,
-            ),
+            ("3-Way Interactions / (Combined)", "Sum of Squares", 35.34374491),
             ("3-Way Interactions / (Combined)", "df", 2.0),
-            (
-                "3-Way Interactions / (Combined)",
-                "Mean Square",
-                17.67187245,
-            ),
+            ("3-Way Interactions / (Combined)", "Mean Square", 17.67187245),
             ("3-Way Interactions / (Combined)", "F", 1.111734186),
             ("3-Way Interactions / (Combined)", "Sig.", 0.3330596597),
             ("Covariates / c1", "Sum of Squares", 1798.383179),
@@ -1558,11 +1315,7 @@ fn weighted_hierarchical_covariates_with_agree_with_r() {
             ("2-Way Interactions / b * f", "Mean Square", 42.07985074),
             ("2-Way Interactions / b * f", "F", 2.647235528),
             ("2-Way Interactions / b * f", "Sig.", 0.1069089618),
-            (
-                "3-Way Interactions / a * b * f",
-                "Sum of Squares",
-                35.34374491,
-            ),
+            ("3-Way Interactions / a * b * f", "Sum of Squares", 35.34374491),
             ("3-Way Interactions / a * b * f", "df", 2.0),
             ("3-Way Interactions / a * b * f", "Mean Square", 17.67187245),
             ("3-Way Interactions / a * b * f", "F", 1.111734186),
@@ -1585,6 +1338,7 @@ fn weighted_hierarchical_covariates_with_agree_with_r() {
 }
 
 #[test]
+#[rustfmt::skip]
 fn weighted_hierarchical_covariates_after_agree_with_r() {
     let t = run(
         "WEIGHT BY w.\nANOVA y BY a(1,3) b(1,2) f(1,2) WITH c1 c2 /METHOD=HIERARCHICAL /COVARIATES=AFTER /STATISTICS=REG.",
@@ -1602,30 +1356,14 @@ fn weighted_hierarchical_covariates_after_agree_with_r() {
             ("Main Effects / (Combined)", "Mean Square", 498.9986292),
             ("Main Effects / (Combined)", "F", 31.3919103),
             ("Main Effects / (Combined)", "Sig.", 7.076308098e-17),
-            (
-                "2-Way Interactions / (Combined)",
-                "Sum of Squares",
-                119.2343733,
-            ),
+            ("2-Way Interactions / (Combined)", "Sum of Squares", 119.2343733),
             ("2-Way Interactions / (Combined)", "df", 5.0),
-            (
-                "2-Way Interactions / (Combined)",
-                "Mean Square",
-                23.84687467,
-            ),
+            ("2-Way Interactions / (Combined)", "Mean Square", 23.84687467),
             ("2-Way Interactions / (Combined)", "F", 1.500202419),
             ("2-Way Interactions / (Combined)", "Sig.", 0.1966460233),
-            (
-                "3-Way Interactions / (Combined)",
-                "Sum of Squares",
-                35.34374491,
-            ),
+            ("3-Way Interactions / (Combined)", "Sum of Squares", 35.34374491),
             ("3-Way Interactions / (Combined)", "df", 2.0),
-            (
-                "3-Way Interactions / (Combined)",
-                "Mean Square",
-                17.67187245,
-            ),
+            ("3-Way Interactions / (Combined)", "Mean Square", 17.67187245),
             ("3-Way Interactions / (Combined)", "F", 1.111734186),
             ("3-Way Interactions / (Combined)", "Sig.", 0.3330596597),
             ("Covariates / c1", "Sum of Squares", 1798.383179),
@@ -1668,11 +1406,7 @@ fn weighted_hierarchical_covariates_after_agree_with_r() {
             ("2-Way Interactions / b * f", "Mean Square", 42.07985074),
             ("2-Way Interactions / b * f", "F", 2.647235528),
             ("2-Way Interactions / b * f", "Sig.", 0.1069089618),
-            (
-                "3-Way Interactions / a * b * f",
-                "Sum of Squares",
-                35.34374491,
-            ),
+            ("3-Way Interactions / a * b * f", "Sum of Squares", 35.34374491),
             ("3-Way Interactions / a * b * f", "df", 2.0),
             ("3-Way Interactions / a * b * f", "Mean Square", 17.67187245),
             ("3-Way Interactions / a * b * f", "F", 1.111734186),
@@ -1695,6 +1429,7 @@ fn weighted_hierarchical_covariates_after_agree_with_r() {
 }
 
 #[test]
+#[rustfmt::skip]
 fn cell_means_mca_and_goodness_of_fit_agree_with_r() {
     let t = run(
         "ANOVA y BY a(1,3) b(1,2) f(1,2) WITH c1 c2 /METHOD=HIERARCHICAL /STATISTICS=MEAN MCA.",
@@ -1783,137 +1518,53 @@ fn cell_means_mca_and_goodness_of_fit_agree_with_r() {
         &[
             ("a / 1", "N", 29.0),
             ("a / 1", "Predicted Mean / Unadjusted", 67.55103448),
-            (
-                "a / 1",
-                "Predicted Mean / Adjusted for Factors",
-                68.26210249,
-            ),
-            (
-                "a / 1",
-                "Predicted Mean / Adjusted for Factors and Covariates",
-                67.749129,
-            ),
+            ("a / 1", "Predicted Mean / Adjusted for Factors", 68.26210249),
+            ("a / 1", "Predicted Mean / Adjusted for Factors and Covariates", 67.749129),
             ("a / 1", "Deviation / Unadjusted", -4.076612576),
             ("a / 1", "Deviation / Adjusted for Factors", -3.365544569),
-            (
-                "a / 1",
-                "Deviation / Adjusted for Factors and Covariates",
-                -3.878518056,
-            ),
+            ("a / 1", "Deviation / Adjusted for Factors and Covariates", -3.878518056),
             ("a / 2", "N", 19.0),
             ("a / 2", "Predicted Mean / Unadjusted", 73.53105263),
-            (
-                "a / 2",
-                "Predicted Mean / Adjusted for Factors",
-                72.61567977,
-            ),
-            (
-                "a / 2",
-                "Predicted Mean / Adjusted for Factors and Covariates",
-                74.23480618,
-            ),
+            ("a / 2", "Predicted Mean / Adjusted for Factors", 72.61567977),
+            ("a / 2", "Predicted Mean / Adjusted for Factors and Covariates", 74.23480618),
             ("a / 2", "Deviation / Unadjusted", 1.903405573),
             ("a / 2", "Deviation / Adjusted for Factors", 0.9880327147),
-            (
-                "a / 2",
-                "Deviation / Adjusted for Factors and Covariates",
-                2.607159123,
-            ),
+            ("a / 2", "Deviation / Adjusted for Factors and Covariates", 2.607159123),
             ("a / 3", "N", 20.0),
             ("a / 3", "Predicted Mean / Unadjusted", 75.7305),
-            (
-                "a / 3",
-                "Predicted Mean / Adjusted for Factors",
-                75.56905561,
-            ),
-            (
-                "a / 3",
-                "Predicted Mean / Adjusted for Factors and Covariates",
-                74.77469707,
-            ),
+            ("a / 3", "Predicted Mean / Adjusted for Factors", 75.56905561),
+            ("a / 3", "Predicted Mean / Adjusted for Factors and Covariates", 74.77469707),
             ("a / 3", "Deviation / Unadjusted", 4.102852941),
             ("a / 3", "Deviation / Adjusted for Factors", 3.941408547),
-            (
-                "a / 3",
-                "Deviation / Adjusted for Factors and Covariates",
-                3.147050015,
-            ),
+            ("a / 3", "Deviation / Adjusted for Factors and Covariates", 3.147050015),
             ("b / 1", "N", 36.0),
             ("b / 1", "Predicted Mean / Unadjusted", 69.81416667),
-            (
-                "b / 1",
-                "Predicted Mean / Adjusted for Factors",
-                69.94620434,
-            ),
-            (
-                "b / 1",
-                "Predicted Mean / Adjusted for Factors and Covariates",
-                70.24076429,
-            ),
+            ("b / 1", "Predicted Mean / Adjusted for Factors", 69.94620434),
+            ("b / 1", "Predicted Mean / Adjusted for Factors and Covariates", 70.24076429),
             ("b / 1", "Deviation / Unadjusted", -1.813480392),
             ("b / 1", "Deviation / Adjusted for Factors", -1.68144272),
-            (
-                "b / 1",
-                "Deviation / Adjusted for Factors and Covariates",
-                -1.38688277,
-            ),
+            ("b / 1", "Deviation / Adjusted for Factors and Covariates", -1.38688277),
             ("b / 2", "N", 32.0),
             ("b / 2", "Predicted Mean / Unadjusted", 73.6678125),
-            (
-                "b / 2",
-                "Predicted Mean / Adjusted for Factors",
-                73.51927012,
-            ),
-            (
-                "b / 2",
-                "Predicted Mean / Adjusted for Factors and Covariates",
-                73.18789017,
-            ),
+            ("b / 2", "Predicted Mean / Adjusted for Factors", 73.51927012),
+            ("b / 2", "Predicted Mean / Adjusted for Factors and Covariates", 73.18789017),
             ("b / 2", "Deviation / Unadjusted", 2.040165441),
             ("b / 2", "Deviation / Adjusted for Factors", 1.89162306),
-            (
-                "b / 2",
-                "Deviation / Adjusted for Factors and Covariates",
-                1.560243116,
-            ),
+            ("b / 2", "Deviation / Adjusted for Factors and Covariates", 1.560243116),
             ("f / 1", "N", 33.0),
             ("f / 1", "Predicted Mean / Unadjusted", 73.85272727),
-            (
-                "f / 1",
-                "Predicted Mean / Adjusted for Factors",
-                73.49702501,
-            ),
-            (
-                "f / 1",
-                "Predicted Mean / Adjusted for Factors and Covariates",
-                72.99665343,
-            ),
+            ("f / 1", "Predicted Mean / Adjusted for Factors", 73.49702501),
+            ("f / 1", "Predicted Mean / Adjusted for Factors and Covariates", 72.99665343),
             ("f / 1", "Deviation / Unadjusted", 2.225080214),
             ("f / 1", "Deviation / Adjusted for Factors", 1.869377948),
-            (
-                "f / 1",
-                "Deviation / Adjusted for Factors and Covariates",
-                1.369006372,
-            ),
+            ("f / 1", "Deviation / Adjusted for Factors and Covariates", 1.369006372),
             ("f / 2", "N", 35.0),
             ("f / 2", "Predicted Mean / Unadjusted", 69.52971429),
-            (
-                "f / 2",
-                "Predicted Mean / Adjusted for Factors",
-                69.86509071,
-            ),
-            (
-                "f / 2",
-                "Predicted Mean / Adjusted for Factors and Covariates",
-                70.33686962,
-            ),
+            ("f / 2", "Predicted Mean / Adjusted for Factors", 69.86509071),
+            ("f / 2", "Predicted Mean / Adjusted for Factors and Covariates", 70.33686962),
             ("f / 2", "Deviation / Unadjusted", -2.097932773),
             ("f / 2", "Deviation / Adjusted for Factors", -1.762556351),
-            (
-                "f / 2",
-                "Deviation / Adjusted for Factors and Covariates",
-                -1.290777437,
-            ),
+            ("f / 2", "Deviation / Adjusted for Factors and Covariates", -1.290777437),
         ],
     );
     check_in(
@@ -1922,25 +1573,13 @@ fn cell_means_mca_and_goodness_of_fit_agree_with_r() {
         &[
             ("a", "Eta", 0.4829154342),
             ("a", "Beta / Adjusted for Factors", 0.4157388705),
-            (
-                "a",
-                "Beta / Adjusted for Factors and Covariates",
-                0.4479151643,
-            ),
+            ("a", "Beta / Adjusted for Factors and Covariates", 0.4479151643),
             ("b", "Eta", 0.2571242824),
             ("b", "Beta / Adjusted for Factors", 0.2384033236),
-            (
-                "b",
-                "Beta / Adjusted for Factors and Covariates",
-                0.1966391467,
-            ),
+            ("b", "Beta / Adjusted for Factors and Covariates", 0.1966391467),
             ("f", "Eta", 0.2888168897),
             ("f", "Beta / Adjusted for Factors", 0.2426464994),
-            (
-                "f",
-                "Beta / Adjusted for Factors and Covariates",
-                0.1776979364,
-            ),
+            ("f", "Beta / Adjusted for Factors and Covariates", 0.1776979364),
         ],
     );
     check_in(
@@ -1956,6 +1595,7 @@ fn cell_means_mca_and_goodness_of_fit_agree_with_r() {
 }
 
 #[test]
+#[rustfmt::skip]
 fn weighted_cell_means_mca_and_goodness_of_fit_agree_with_r() {
     let t = run(
         "WEIGHT BY w.\nANOVA y BY a(1,3) b(1,2) f(1,2) WITH c1 c2 /METHOD=HIERARCHICAL /STATISTICS=MEAN MCA.",
@@ -2044,133 +1684,53 @@ fn weighted_cell_means_mca_and_goodness_of_fit_agree_with_r() {
         &[
             ("a / 1", "N", 42.0),
             ("a / 1", "Predicted Mean / Unadjusted", 66.58809524),
-            (
-                "a / 1",
-                "Predicted Mean / Adjusted for Factors",
-                67.27843096,
-            ),
-            (
-                "a / 1",
-                "Predicted Mean / Adjusted for Factors and Covariates",
-                66.74956501,
-            ),
+            ("a / 1", "Predicted Mean / Adjusted for Factors", 67.27843096),
+            ("a / 1", "Predicted Mean / Adjusted for Factors and Covariates", 66.74956501),
             ("a / 1", "Deviation / Unadjusted", -4.54615255),
             ("a / 1", "Deviation / Adjusted for Factors", -3.855816831),
-            (
-                "a / 1",
-                "Deviation / Adjusted for Factors and Covariates",
-                -4.384682782,
-            ),
+            ("a / 1", "Deviation / Adjusted for Factors and Covariates", -4.384682782),
             ("a / 2", "N", 36.0),
             ("a / 2", "Predicted Mean / Unadjusted", 73.3475),
-            (
-                "a / 2",
-                "Predicted Mean / Adjusted for Factors",
-                72.63368668,
-            ),
-            (
-                "a / 2",
-                "Predicted Mean / Adjusted for Factors and Covariates",
-                73.74851636,
-            ),
+            ("a / 2", "Predicted Mean / Adjusted for Factors", 72.63368668),
+            ("a / 2", "Predicted Mean / Adjusted for Factors and Covariates", 73.74851636),
             ("a / 2", "Deviation / Unadjusted", 2.213252212),
             ("a / 2", "Deviation / Adjusted for Factors", 1.499438891),
-            (
-                "a / 2",
-                "Deviation / Adjusted for Factors and Covariates",
-                2.614268573,
-            ),
+            ("a / 2", "Deviation / Adjusted for Factors and Covariates", 2.614268573),
             ("a / 3", "N", 35.0),
             ("a / 3", "Predicted Mean / Unadjusted", 74.31314286),
-            (
-                "a / 3",
-                "Predicted Mean / Adjusted for Factors",
-                74.21894798,
-            ),
-            (
-                "a / 3",
-                "Predicted Mean / Adjusted for Factors and Covariates",
-                73.70690517,
-            ),
+            ("a / 3", "Predicted Mean / Adjusted for Factors", 74.21894798),
+            ("a / 3", "Predicted Mean / Adjusted for Factors and Covariates", 73.70690517),
             ("a / 3", "Deviation / Unadjusted", 3.17889507),
             ("a / 3", "Deviation / Adjusted for Factors", 3.084700195),
-            (
-                "a / 3",
-                "Deviation / Adjusted for Factors and Covariates",
-                2.572657378,
-            ),
+            ("a / 3", "Deviation / Adjusted for Factors and Covariates", 2.572657378),
             ("b / 1", "N", 61.0),
             ("b / 1", "Predicted Mean / Unadjusted", 69.32409836),
             ("b / 1", "Predicted Mean / Adjusted for Factors", 69.6680549),
-            (
-                "b / 1",
-                "Predicted Mean / Adjusted for Factors and Covariates",
-                69.88352281,
-            ),
+            ("b / 1", "Predicted Mean / Adjusted for Factors and Covariates", 69.88352281),
             ("b / 1", "Deviation / Unadjusted", -1.810149427),
             ("b / 1", "Deviation / Adjusted for Factors", -1.46619289),
-            (
-                "b / 1",
-                "Deviation / Adjusted for Factors and Covariates",
-                -1.250724974,
-            ),
+            ("b / 1", "Deviation / Adjusted for Factors and Covariates", -1.250724974),
             ("b / 2", "N", 52.0),
             ("b / 2", "Predicted Mean / Unadjusted", 73.25769231),
-            (
-                "b / 2",
-                "Predicted Mean / Adjusted for Factors",
-                72.85420483,
-            ),
-            (
-                "b / 2",
-                "Predicted Mean / Adjusted for Factors and Covariates",
-                72.60144439,
-            ),
+            ("b / 2", "Predicted Mean / Adjusted for Factors", 72.85420483),
+            ("b / 2", "Predicted Mean / Adjusted for Factors and Covariates", 72.60144439),
             ("b / 2", "Deviation / Unadjusted", 2.12344452),
             ("b / 2", "Deviation / Adjusted for Factors", 1.719957044),
-            (
-                "b / 2",
-                "Deviation / Adjusted for Factors and Covariates",
-                1.467196604,
-            ),
+            ("b / 2", "Deviation / Adjusted for Factors and Covariates", 1.467196604),
             ("f / 1", "N", 49.0),
             ("f / 1", "Predicted Mean / Unadjusted", 73.56285714),
-            (
-                "f / 1",
-                "Predicted Mean / Adjusted for Factors",
-                73.25349369,
-            ),
-            (
-                "f / 1",
-                "Predicted Mean / Adjusted for Factors and Covariates",
-                72.76102301,
-            ),
+            ("f / 1", "Predicted Mean / Adjusted for Factors", 73.25349369),
+            ("f / 1", "Predicted Mean / Adjusted for Factors and Covariates", 72.76102301),
             ("f / 1", "Deviation / Unadjusted", 2.428609355),
             ("f / 1", "Deviation / Adjusted for Factors", 2.119245906),
-            (
-                "f / 1",
-                "Deviation / Adjusted for Factors and Covariates",
-                1.626775219,
-            ),
+            ("f / 1", "Deviation / Adjusted for Factors and Covariates", 1.626775219),
             ("f / 2", "N", 64.0),
             ("f / 2", "Predicted Mean / Unadjusted", 69.27484375),
-            (
-                "f / 2",
-                "Predicted Mean / Adjusted for Factors",
-                69.51170014,
-            ),
-            (
-                "f / 2",
-                "Predicted Mean / Adjusted for Factors and Covariates",
-                69.88874801,
-            ),
+            ("f / 2", "Predicted Mean / Adjusted for Factors", 69.51170014),
+            ("f / 2", "Predicted Mean / Adjusted for Factors and Covariates", 69.88874801),
             ("f / 2", "Deviation / Unadjusted", -1.859404038),
             ("f / 2", "Deviation / Adjusted for Factors", -1.622547647),
-            (
-                "f / 2",
-                "Deviation / Adjusted for Factors and Covariates",
-                -1.245499777,
-            ),
+            ("f / 2", "Deviation / Adjusted for Factors and Covariates", -1.245499777),
         ],
     );
     check_in(
@@ -2179,25 +1739,13 @@ fn weighted_cell_means_mca_and_goodness_of_fit_agree_with_r() {
         &[
             ("a", "Eta", 0.4732324724),
             ("a", "Beta / Adjusted for Factors", 0.4078436419),
-            (
-                "a",
-                "Beta / Adjusted for Factors and Covariates",
-                0.4537204427,
-            ),
+            ("a", "Beta / Adjusted for Factors and Covariates", 0.4537204427),
             ("b", "Eta", 0.2637710804),
             ("b", "Beta / Adjusted for Factors", 0.2136504737),
-            (
-                "b",
-                "Beta / Adjusted for Factors and Covariates",
-                0.1822529526,
-            ),
+            ("b", "Beta / Adjusted for Factors and Covariates", 0.1822529526),
             ("f", "Eta", 0.2859007021),
             ("f", "Beta / Adjusted for Factors", 0.2494818244),
-            (
-                "f",
-                "Beta / Adjusted for Factors and Covariates",
-                0.1915071999,
-            ),
+            ("f", "Beta / Adjusted for Factors and Covariates", 0.1915071999),
         ],
     );
     check_in(
