@@ -2,10 +2,13 @@ use thiserror::Error;
 
 #[derive(Error, Debug)]
 pub enum SavError {
-    #[error("I/O error: {0}")]
+    #[error("{}", io_text(.0))]
     Io(#[from] std::io::Error),
 
-    #[error("invalid magic number: expected \"$FL2\" or \"$FL3\", found {found:?}")]
+    #[error(
+        "not a .sav or .zsav file: it starts with the bytes {}, not \"$FL2\" or \"$FL3\"",
+        hex(.found)
+    )]
     InvalidMagic { found: [u8; 4] },
 
     #[error("unsupported compression type: {0}")]
@@ -50,6 +53,25 @@ pub enum SavError {
 
     #[error("write error: {0}")]
     WriteError(String),
+}
+
+/// The text of a read or write failure; a file that ends in the middle of a read is said to
+/// be too short, not given as the library's own words.
+fn io_text(error: &std::io::Error) -> String {
+    match error.kind() {
+        std::io::ErrorKind::UnexpectedEof => {
+            "the file ends too early to be a .sav or .zsav file (it is empty or cut short)".into()
+        }
+        _ => format!("I/O error: {error}"),
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes
+        .iter()
+        .map(|b| format!("{b:02X}"))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 pub type Result<T> = std::result::Result<T, SavError>;

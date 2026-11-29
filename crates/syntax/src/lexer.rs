@@ -329,8 +329,14 @@ impl<'a> Lexer<'a> {
             _ => {
                 let start = self.col;
                 self.col += 1;
+                // a control or other character that shows as nothing is named by its code
+                let shown = if c.is_control() || c.is_whitespace() || c == '\u{FFFD}' {
+                    format!("U+{:04X}", c as u32)
+                } else {
+                    format!("'{c}'")
+                };
                 let error =
-                    SyntaxError::new(self.span(start), format!("unexpected character '{c}'"));
+                    SyntaxError::new(self.span(start), format!("unexpected character {shown}"));
                 return Err(match c {
                     '.' => error.hint(
                         "a period ends a command only as the last character of a line; \

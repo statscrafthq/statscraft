@@ -1178,3 +1178,44 @@ fn examples_on_the_sample_file_run() {
         }
     }
 }
+
+#[test]
+fn bad_files_and_names_give_messages_that_say_what_is_wrong() {
+    let dir = Workdir::new("badfiles");
+    let text = |args: &[&str]| {
+        let out = dir.run(args);
+        assert!(!out.status.success(), "{args:?}");
+        String::from_utf8_lossy(&out.stderr).to_string()
+    };
+    // a file with nothing in it, and one that is not a data file
+    std::fs::write(dir.0.join("empty.sav"), b"").unwrap();
+    std::fs::write(dir.0.join("text.sav"), b"\x9d\xce\xa2\x59 and more").unwrap();
+    let empty = text(&["describe", "empty.sav"]);
+    assert!(empty.contains("empty or cut short"), "{empty}");
+    assert!(!empty.contains("buffer"), "{empty}");
+    let other = text(&["describe", "text.sav"]);
+    assert!(
+        other.contains("starts with the bytes 9D CE A2 59"),
+        "{other}"
+    );
+    // a character that shows as nothing is named by its code
+    let control = text(&["run", "-e", "\u{3}FREQUENCIES x."]);
+    assert!(control.contains("unexpected character U+0003"), "{control}");
+    // a session name is a folder name
+    let long = "a".repeat(65);
+    let name = text(&["run", "-s", &long, "-e", "FREQUENCIES x."]);
+    assert!(name.contains("at most 64 characters"), "{name}");
+    let ok = "a".repeat(64);
+    let out = dir.run(&[
+        "run",
+        "-s",
+        &ok,
+        "-e",
+        "DATA LIST FREE /x.\nBEGIN DATA\n1\nEND DATA.",
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
