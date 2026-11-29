@@ -647,18 +647,25 @@ fn residual_resampling_needs_one_variable_for_each_target() {
     );
 }
 
+// Twelve cases of weight 1E9 are a population of 1.2E10. Drawing that many cases one by one is
+// out of the question; a resample is one multinomial draw. By hand: the mean of a resample of N
+// draws has variance sigma2 / N, with sigma2 = sum((x - 5.13333)^2) / 12 = 1.262222 (the population
+// variance, every weight being equal), so the standard error of the mean is
+// sqrt(sigma2 / 1.2E10) = 1.026e-05. The standard error of 1000 resamples is within 12 percent of it
+// (five standard errors of a standard deviation).
 #[test]
-fn weights_that_add_up_to_too_many_cases_are_an_error_not_a_hang() {
-    let source = format!(
-        "{DATA}COMPUTE w = 1E150.\nWEIGHT BY w.\nBOOTSTRAP /CRITERIA NSAMPLES=30.\nDESCRIPTIVES x /STATISTICS=MEAN."
-    );
-    let (commands, errors) = parse(&source);
-    assert!(errors.is_empty(), "{errors:?}");
+fn weights_in_the_billions_are_resampled_without_copying_cases() {
     let mut engine = Engine::default();
-    let mut last = Ok(Vec::new());
-    for command in &commands {
-        last = engine.execute(&command.command);
-    }
-    let message = last.expect_err("an error").to_string();
-    assert!(message.contains("weights add up to more than"), "{message}");
+    let source = format!(
+        "{DATA}COMPUTE w = 1E9.\nWEIGHT BY w.\nSET SEED=3.\nBOOTSTRAP /CRITERIA NSAMPLES=1000.\nDESCRIPTIVES x /STATISTICS=MEAN."
+    );
+    let tables = run(&mut engine, &source);
+    let t = table(&tables, "Descriptive Statistics");
+    let statistic = t.columns.iter().position(|c| c == "Statistic").unwrap();
+    let error = number(&t.rows[0][statistic + 2]);
+    let expected = 1.0255982897079402e-05;
+    assert!(
+        (error / expected - 1.0).abs() < 0.12,
+        "{error} for {expected}"
+    );
 }
