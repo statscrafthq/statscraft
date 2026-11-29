@@ -29,7 +29,7 @@
 use crate::descriptives::{case_weights, number};
 use crate::dist::{f_p, f_quantile, t_p, t_quantile};
 use crate::glm::{
-    Data, box_m_stats, multivariate, power_f, power_lambda, power_t, relative_eigenvalues,
+    Data, box_m_stats, multivariate, power_f, power_lambda, power_t, relative_eigenvalues, round3,
     sweep_in_order,
 };
 use crate::matrix::{Matrix, inverse};
@@ -1852,7 +1852,9 @@ impl Engine {
             columns,
             rows,
             Some(format!(
-                "{caption}. R-Squared = {r2:.3}, Adjusted R-Squared = {adj:.3}"
+                "{caption}. R-Squared = {}, Adjusted R-Squared = {}",
+                round3(r2),
+                round3(adj)
             )),
         );
         t.rows.iter_mut().for_each(|r| {

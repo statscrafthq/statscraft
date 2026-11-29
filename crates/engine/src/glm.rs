@@ -2403,7 +2403,7 @@ pub(crate) fn gef_basis(h: &Matrix, redundant: &[bool]) -> Matrix {
 }
 
 /// Three decimals, or a period (as for system-missing) when the value cannot be computed.
-fn round3(v: f64) -> String {
+pub(crate) fn round3(v: f64) -> String {
     match v.is_finite() {
         // a small negative value shows as 0.000, not as a negative zero
         true => format!("{:.3}", v).replace("-0.000", "0.000"),
