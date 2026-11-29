@@ -290,14 +290,26 @@ mod tests {
             .collect();
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut found = 0;
-        for entry in std::fs::read_dir(dir).unwrap() {
-            let path = entry.unwrap().path();
+        let mut files = vec![];
+        let mut dirs = vec![dir];
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    dirs.push(path);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    files.push(path);
+                }
+            }
+        }
+        for path in files {
             let source = std::fs::read_to_string(&path).unwrap();
             for (at, _) in source.match_indices("\"more-") {
                 let rest = &source[at + 1..];
                 let key = &rest[..rest.find('"').unwrap()];
                 let is_key = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
-                if key.chars().all(is_key) {
+                // not the pattern of this test itself
+                if key != "more-" && key.chars().all(is_key) {
                     found += 1;
                     assert!(keys.contains(key), "{}: {key}", path.display());
                 }
