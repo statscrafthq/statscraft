@@ -1545,10 +1545,7 @@ impl Bayesian {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn s(text: &str) -> String {
-        text.to_string()
-    }
+    use crate::dialogs::testing::s;
 
     #[test]
     fn bayes_checks_what_the_command_would_reject() {

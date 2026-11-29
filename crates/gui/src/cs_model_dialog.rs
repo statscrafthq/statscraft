@@ -1289,7 +1289,7 @@ fn custom(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dialogs::testing::{open, run_in, v};
+    use crate::dialogs::testing::{TempDir, open, run_in, v};
     use statscraft_engine::session::Session;
 
     /// The model dialogs keep keys in their option tables, which the catalog test of i18n.rs
@@ -1318,10 +1318,8 @@ mod tests {
 
     /// The survey file with a one-stage plan, stratified by region, written in a folder of its
     /// own; the session, the plan's path and the folder.
-    fn survey(name: &str) -> (Session, String, std::path::PathBuf) {
-        let dir =
-            std::env::temp_dir().join(format!("statscraft-gui-{name}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+    fn survey(name: &str) -> (Session, String, TempDir) {
+        let dir = TempDir::new(name);
         let path = dir.join("plan.json").to_string_lossy().into_owned();
         let mut session = open("survey_basic.sav");
         run_in(
@@ -1357,7 +1355,7 @@ mod tests {
 
     #[test]
     fn general_linear_model() {
-        let (mut session, path, dir) = survey("csglm");
+        let (mut session, path, _dir) = survey("csglm");
         let data = data(&session);
         let mut d = SampleModel::default();
         assert_eq!(d.syntax(&data).unwrap_err(), "choose the plan file");
@@ -1532,12 +1530,11 @@ mod tests {
         assert_eq!(d.syntax(&data).unwrap_err(), "age is already a variable");
         d.save_names[0] = "2nd".into();
         assert_eq!(d.syntax(&data).unwrap_err(), "2nd cannot name a variable");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn logistic_regression() {
-        let (mut session, path, dir) = survey("cslogistic");
+        let (mut session, path, _dir) = survey("cslogistic");
         let data = data(&session);
         let mut d = SampleModel {
             plan: path.clone(),
@@ -1731,12 +1728,11 @@ mod tests {
             d.syntax(&data).unwrap_err(),
             "q3_comment is a string; the command needs numbers"
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn cox_regression() {
-        let (mut session, path, dir) = survey("cscoxreg");
+        let (mut session, path, _dir) = survey("cscoxreg");
         let data = data(&session);
         let mut d = SampleModel {
             plan: path.clone(),
@@ -1821,12 +1817,11 @@ mod tests {
                 quote(&path)
             )
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn cox_regression_checks_its_input() {
-        let (session, path, dir) = survey("cscoxreg-checks");
+        let (session, path, _dir) = survey("cscoxreg-checks");
         let data = data(&session);
         let mut d = SampleModel {
             plan: path,
@@ -1862,12 +1857,11 @@ mod tests {
         c.pattern_by = "monthly_spend".into();
         d.cox = Some(c);
         assert!(fails(&d).contains("is not a factor"));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn ordinal_regression() {
-        let (mut session, path, dir) = survey("csordinal");
+        let (mut session, path, _dir) = survey("csordinal");
         let data = data(&session);
         let mut d = SampleModel {
             plan: path.clone(),
@@ -1942,7 +1936,6 @@ mod tests {
         assert!(runs_in(&mut session, &syntax) >= 4);
         d.ordinal.as_mut().unwrap().save_names[2] = "age".into();
         assert_eq!(d.syntax(&data).unwrap_err(), "age is already a variable");
-        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]

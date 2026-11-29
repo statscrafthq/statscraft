@@ -2082,7 +2082,7 @@ impl SampleTables {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dialogs::testing::{open, run_in, runs, v, waves};
+    use crate::dialogs::testing::{TempDir, open, run_in, runs, v, waves};
 
     /// Terms of single variables and of interactions.
     fn terms(list: &[&[&str]]) -> Terms {
@@ -2563,17 +2563,9 @@ mod tests {
         }
     }
 
-    /// A folder of its own for the plan files a test writes.
-    fn folder(name: &str) -> std::path::PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("statscraft-gui-{name}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
     #[test]
     fn complex_samples() {
-        let out = folder("complex-samples");
+        let out = TempDir::new("complex-samples");
         let path = out.join("survey_plan.json").to_string_lossy().into_owned();
         let mut plan = SamplePlan::default();
         assert_eq!(plan.syntax().unwrap_err(), "give the plan file");
@@ -2780,7 +2772,6 @@ mod tests {
             plan.syntax().unwrap_err(),
             "stage 1 is followed by another stage, so it needs clusters"
         );
-        std::fs::remove_dir_all(out).unwrap();
     }
 
     #[test]

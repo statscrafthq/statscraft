@@ -313,7 +313,7 @@ impl Ratio {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dialogs::testing::{open, run_in, v};
+    use crate::dialogs::testing::{TempDir, open, run_in, v};
 
     #[test]
     fn weighted_kappa_writes_only_what_changed() {
@@ -476,8 +476,8 @@ mod tests {
     fn ratio_writes_the_statistics_to_a_file() {
         let mut session = open("survey_basic.sav");
         let data = session.dataset().unwrap().clone();
-        let path =
-            std::env::temp_dir().join(format!("statscraft-ratio-{}.sav", std::process::id()));
+        let dir = TempDir::new("ratio");
+        let path = dir.join("ratio.sav");
         let d = Ratio {
             numerator: "monthly_spend".into(),
             denominator: "age".into(),
@@ -504,6 +504,5 @@ mod tests {
         );
         run_in(&mut session, &syntax);
         assert!(path.exists());
-        std::fs::remove_file(path).unwrap();
     }
 }

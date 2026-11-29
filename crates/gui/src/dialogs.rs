@@ -1170,10 +1170,49 @@ pub(crate) mod testing {
     use statscraft_data::Dataset;
     use statscraft_engine::session::Session;
     use std::collections::HashMap;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Mutex, OnceLock};
 
     pub fn v(names: &[&str]) -> Vec<String> {
         names.iter().map(|n| n.to_string()).collect()
+    }
+
+    pub fn s(text: &str) -> String {
+        text.to_string()
+    }
+
+    /// A folder of a test's own in the temporary folder, removed when it is dropped, also when
+    /// the test fails. It stands for its path: `join`, `display` and `&dir` where a path is
+    /// wanted.
+    pub struct TempDir(std::path::PathBuf);
+
+    impl TempDir {
+        /// The name holds the tag, the process id and a number, so tests never share a folder.
+        pub fn new(tag: &str) -> Self {
+            static NEXT: AtomicUsize = AtomicUsize::new(0);
+            let dir = std::env::temp_dir().join(format!(
+                "statscraft-gui-{tag}-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+    }
+
+    impl std::ops::Deref for TempDir {
+        type Target = std::path::Path;
+
+        fn deref(&self) -> &std::path::Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
     }
 
     /// The path of a file in tests/fixtures.

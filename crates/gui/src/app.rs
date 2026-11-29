@@ -7878,7 +7878,7 @@ mod dialog_walk;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dialogs::testing::{open, run_in, v};
+    use crate::dialogs::testing::{TempDir, open, run_in, v};
 
     #[test]
     fn dropped_files_open_one_data_file_and_one_syntax_file() {
@@ -8162,9 +8162,7 @@ mod tests {
 
     #[test]
     fn the_output_window_and_its_document_always_hold_the_same_items() {
-        let dir = std::env::temp_dir().join(format!("statscraft-gui-scout-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = TempDir::new("scout");
         let mut session = open("survey_basic.sav");
         let mut r = Registry::new();
         // a run shown in the windows, as `show` does
@@ -8256,7 +8254,6 @@ mod tests {
         let positions = window.view.selected_positions();
         assert!(session.delete_output("Document1", &[before + 3]).is_err());
         assert_eq!(positions.len(), before);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -8382,10 +8379,7 @@ mod tests {
     /// here each format, the selection and the hidden items on output a run made.
     #[test]
     fn an_export_writes_each_format_with_the_chosen_items() {
-        let dir =
-            std::env::temp_dir().join(format!("statscraft-gui-export-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = TempDir::new("export");
         let mut session = open("survey_basic.sav");
         let syntax = "FREQUENCIES gender.\nDESCRIPTIVES age.";
         let out = session.run(syntax, None).unwrap().commands;
@@ -8442,7 +8436,6 @@ mod tests {
         let bad = dir.join("missing").join("t.html");
         let error = write_export(&view, &bad, html(Choice::default())).unwrap_err();
         assert!(error.starts_with("t.html: "), "{error}");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A ReadOutput from the command line or an agent: the designated output window or the one

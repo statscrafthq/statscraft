@@ -507,10 +507,7 @@ impl DictionaryCopy {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn v(names: &[&str]) -> Vec<String> {
-        names.iter().map(|n| n.to_string()).collect()
-    }
+    use crate::dialogs::testing::v;
 
     #[test]
     fn validation_needs_something_to_check_and_stays_short() {
