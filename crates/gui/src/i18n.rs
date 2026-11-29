@@ -399,4 +399,16 @@ mod tests {
         set_language("en");
         assert_eq!(lower("Frequency"), "frequency");
     }
+
+    #[test]
+    fn the_empty_window_names_the_menu_path_in_the_language_of_the_menus() {
+        for language in LANGUAGES {
+            set_language(language.code);
+            let menu = format!("{} > {}", t("menu-file"), t("menu-open-data"));
+            let hint = t_args("data-none-hint", &[("menu", menu.clone().into())]);
+            assert!(hint.ends_with(&menu), "{}: {hint}", language.code);
+            assert!(hint.len() > menu.len(), "{}: {hint}", language.code);
+        }
+        set_language("en");
+    }
 }
