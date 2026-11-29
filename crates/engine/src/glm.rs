@@ -6642,13 +6642,16 @@ mod levene_tests {
                 .flat_map(|c| &c.tables)
                 .find(|t| t.title == "Test of Homogeneity of Variance")
                 .unwrap();
+            let mut numbers = 0;
             for row in &table.rows {
                 for cell in row {
                     if let crate::Cell::Number(n) = cell {
                         assert!(n.is_finite(), "{unit}: {row:?}");
+                        numbers += 1;
                     }
                 }
             }
+            assert!(numbers > 0, "{unit}: no number in the table");
         }
     }
 }

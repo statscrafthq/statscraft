@@ -637,13 +637,14 @@ mod tests {
         let result = crate::session::Session::default()
             .run(source, None)
             .unwrap();
-        let mut empty_slopes = 0;
+        let (mut empty_slopes, mut numbers) = (0, 0);
         for command in &result.commands {
             for t in &command.tables {
                 for row in &t.rows {
                     for cell in row {
                         if let crate::Cell::Number(n) = cell {
                             assert!(n.is_finite(), "{}: {row:?}", t.title);
+                            numbers += 1;
                         }
                     }
                 }
@@ -658,5 +659,6 @@ mod tests {
             }
         }
         assert!(empty_slopes > 0);
+        assert!(numbers > 0, "no number in any table");
     }
 }

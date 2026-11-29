@@ -91,7 +91,7 @@ fn row_keys(table: &Table) -> Vec<String> {
         .collect()
 }
 
-fn value(tables: &[Table], title: &str, row: &str, column: &str) -> f64 {
+fn cell<'a>(tables: &'a [Table], title: &str, row: &str, column: &str) -> &'a Cell {
     let table = tables
         .iter()
         .find(|t| t.title == title)
@@ -105,7 +105,11 @@ fn value(tables: &[Table], title: &str, row: &str, column: &str) -> f64 {
         .iter()
         .position(|t| t == column)
         .unwrap_or_else(|| panic!("{title}: no column {column} in {:?}", table.column_titles()));
-    match &table.rows[r][c] {
+    &table.rows[r][c]
+}
+
+fn value(tables: &[Table], title: &str, row: &str, column: &str) -> f64 {
+    match cell(tables, title, row, column) {
         Cell::Number(n) => *n,
         other => panic!("{title} / {row} / {column}: {other:?}"),
     }
@@ -166,6 +170,10 @@ fn sphericity_and_the_univariate_tests_with_each_correction_agree_with_r() {
         near(at("Epsilon / Lower-bound"), w[6], effect);
         if w[2] > 0.0 {
             near(at("Sig."), w[3], effect);
+        } else {
+            // no degrees of freedom: no test
+            let sig = cell(&t, "Mauchly's Test of Sphericity", effect, "Sig.");
+            assert_eq!(sig, &Cell::Empty, "{effect}");
         }
     }
     // each effect and its interaction with g, under each correction: SS, df, MS, F, p

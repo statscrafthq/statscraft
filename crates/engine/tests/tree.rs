@@ -592,13 +592,19 @@ fn a_constant_influence_changes_nothing() {
             let weighted = nodes(&run(&mut engine, &tree("/INFLUENCE k")));
             assert!(plain.len() > 3);
             assert_eq!(plain.len(), weighted.len());
+            let mut compared = 0;
             for (p, w) in plain.iter().zip(&weighted) {
                 assert_eq!((&p.0, p.1), (&w.0, w.1));
                 if let (Some((c1, s1)), Some((c2, s2))) = (p.2, w.2) {
                     relative(c1, c2, 1e-3);
                     relative(s1, s2, 1e-2);
+                    compared += 1;
+                } else {
+                    // a node is split in both trees or in neither
+                    assert_eq!(p.2.is_some(), w.2.is_some());
                 }
             }
+            assert!(compared > 0, "no split was compared");
         }
     }
 }

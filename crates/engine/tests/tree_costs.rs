@@ -439,13 +439,19 @@ fn one_cost_on_every_mistake_scales_improvements_risk_and_error() {
     let (a, columns, risk_a, _) = grown(&format!("{plain} {SMALL}"));
     let (b, _, risk_b, _) = grown(&format!("{plain} {costs} {SMALL}"));
     assert_eq!(a.len(), b.len());
+    let mut compared = 0;
     for (x, y) in a.iter().zip(&b) {
         assert_eq!(text(&x[columns[0]]), text(&y[columns[0]]));
         assert_eq!(text(&x[columns[1]]), text(&y[columns[1]]));
         if let (Cell::Number(g), Cell::Number(h)) = (&x[columns[2]], &y[columns[2]]) {
             close(*h, 3.0 * g, 1e-9);
+            compared += 1;
+        } else {
+            // a node with no improvement (a leaf) is one in both trees
+            assert_eq!(x[columns[2]], y[columns[2]]);
         }
     }
+    assert!(compared > 0, "no improvement was compared");
     close(risk_b.0, 3.0 * risk_a.0, 1e-9);
     close(risk_b.1, 3.0 * risk_a.1, 1e-9);
 }
@@ -458,12 +464,17 @@ fn two_classes_scale_the_improvement_by_the_mean_of_the_two_costs() {
     // times the plain one, so the same splits are best
     let (b, _, _, _) = grown(&format!("{plain} /COSTS CUSTOM=2 1 [4] {SMALL}"));
     assert_eq!(a.len(), b.len());
+    let mut compared = 0;
     for (x, y) in a.iter().zip(&b) {
         assert_eq!(text(&x[columns[1]]), text(&y[columns[1]]));
         if let (Cell::Number(g), Cell::Number(h)) = (&x[columns[2]], &y[columns[2]]) {
             close(*h, 2.5 * g, 1e-9);
+            compared += 1;
+        } else {
+            assert_eq!(x[columns[2]], y[columns[2]]);
         }
     }
+    assert!(compared > 0, "no improvement was compared");
 }
 
 #[test]

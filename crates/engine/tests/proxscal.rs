@@ -384,6 +384,7 @@ fn the_reduced_rank_model_never_raises_the_stress() {
         .iter()
         .map(|r| number(&r[1]))
         .collect();
+    assert!(history.len() >= 2, "{history:?}");
     assert!(
         history.windows(2).all(|w| w[1] <= w[0] + 1e-12),
         "{history:?}"
@@ -406,6 +407,7 @@ fn the_reduced_rank_model_moves_the_common_space_with_few_sources() {
         .iter()
         .map(|r| number(&r[1]))
         .collect();
+    assert!(history.len() >= 2, "{history:?}");
     assert!(
         history.windows(2).all(|w| w[1] <= w[0] + 1e-12),
         "{history:?}"
@@ -724,6 +726,7 @@ fn interval_variables_reach_the_minimum_of_a_linear_space() {
         .iter()
         .map(|r| number(&r[1]))
         .collect();
+    assert!(history.len() >= 2, "{history:?}");
     assert!(
         history.windows(2).all(|w| w[1] <= w[0] + 1e-12),
         "{history:?}"
@@ -992,6 +995,7 @@ fn a_start_from_a_file_is_used_as_given() {
         .map(|r| number(&r[1]))
         .collect();
     assert!(history[0] > 0.1, "{}", history[0]);
+    assert!(history.len() >= 2, "{history:?}");
     assert!(history.windows(2).all(|w| w[1] <= w[0] + 1e-12));
     // a start from the file goes with a smaller dimensionality too (its first column)
     let one = run(
