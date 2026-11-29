@@ -5011,8 +5011,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  effects (coefficients may be fractions) with Satterthwaite's degrees of freedom unless DF(df) gives\n\
                  them, or a value with its DF(df). RANDOM=factors makes those factors random, with every effect that\n\
                  holds one: each effect is tested against the combination of mean squares that matches its expected\n\
-                 mean square (Satterthwaite's df), and an Expected Mean Squares table is added. The other tables keep\n\
-                 the fixed-effects error, with a warning.\n\
+                 mean square (Satterthwaite's df), and an Expected Mean Squares table is added; ETASQ and OPOWER then\n\
+                 measure each effect against its error term. The other tables keep the fixed-effects error, with a\n\
+                 warning.\n\
                  ROBUST (HC3 when no type is named) adds Robust Parameter Estimates and Robust Tests of\n\
                  Between-Subjects Effects with a heteroskedasticity-consistent covariance, and robust results for\n\
                  CONTRAST and LMATRIX. PRINT=MBP, BP, F and WHITE test for heteroskedasticity by regressing the\n\
@@ -5078,7 +5079,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  design for the first measure, then for the second, and so on. Each measure gets its own sphericity,\n\
                  within-subjects, contrast and between-subjects tests, and the multivariate tests take the measures\n\
                  together. TEST, ROBUST and RANDOM are for one dependent without WSFACTOR; ROBUST is ignored with a\n\
-                 warning otherwise, and RANDOM runs a univariate analysis of each dependent.",
+                 warning otherwise. RANDOM runs the whole univariate analysis of each dependent, so the univariate\n\
+                 subcommands (TEST and ROBUST too) then apply to each one.",
         example: "GLM t1 t2 t3 BY group /WSFACTOR=time 3 POLYNOMIAL /WSDESIGN=time /DESIGN=group.",
         parse: glm::glm,
     },
