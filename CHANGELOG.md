@@ -6,6 +6,7 @@ no test or verification notes, no comparisons with other software, no internal h
 
 ## Unreleased
 
+- A number typed or pasted into a cell may carry thousands marks in groups of three (1,234,567, or 1.234.567,5 under SET DECIMAL=COMMA). A single mark with nothing after it, such as 1,234, reads both as a thousands mark and as a decimal comma, so it is refused with a message that says so.
 - FACTOR: a `MINEIGEN` on a later `/CRITERIA` replaces an earlier `FACTORS`, and `/SELECT` no longer matches a missing value of its variable (a user-missing one only with `/MISSING=INCLUDE`); a `/SELECT` value of the wrong type, or `/SELECT` with `MATRIX=IN`, is an error instead of an analysis of no or all cases.
 - DESCRIPTIVES, FREQUENCIES, CROSSTABS, MEANS and EXAMINE take their subcommands in any order: a subcommand written before `VARIABLES=` or `TABLES=`, such as `/SORT` or `/BARCHART`, is no longer read as a variable name. EXAMINE `/PLOT` takes plots separated by commas.
 - The empty window says how to start: under "No data yet" a line names File > Open data..., in the language of the window.
