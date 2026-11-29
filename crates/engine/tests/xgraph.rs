@@ -300,6 +300,27 @@ fn population_pyramids() {
     assert!(error("XGRAPH ([HISTOBAR]) BY age[c].").contains("scale"));
 }
 
+/// A number of bins, or a width that makes one, that no memory holds is an error: it used to ask
+/// for 16 GB (COUNT of 2^31) and abort.
+#[test]
+fn histobar_refuses_more_bins_than_a_histogram_holds() {
+    for source in [
+        "XGRAPH ([HISTOBAR]) BY age /BIN SIZE=COUNT(2147483648).",
+        "XGRAPH ([HISTOBAR]) BY age /BIN SIZE=COUNT(100001).",
+        "XGRAPH ([HISTOBAR]) BY age /BIN SIZE=WIDTH(0.00000001).",
+        "XGRAPH ([HISTOBAR]) BY age /BIN SIZE=WIDTH(1E-300).",
+    ] {
+        let message = error(source);
+        assert!(
+            message.contains("bins, more than the 100000"),
+            "{source}: {message}"
+        );
+    }
+    // the most is allowed
+    let chart = one("XGRAPH ([HISTOBAR]) BY age /BIN SIZE=COUNT(100000).");
+    assert_eq!(chart.series[0].values.len(), 100_000);
+}
+
 #[test]
 fn titles_and_warnings() {
     let (mut engine, result) = engine(

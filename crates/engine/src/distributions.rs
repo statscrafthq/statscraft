@@ -201,7 +201,13 @@ fn poisson_mixture(mean: f64, term: impl Fn(f64) -> f64) -> f64 {
     for k in 0..=100_000 {
         let j = top - f64::from(k);
         let w = weight(j);
-        sum += w * term(j);
+        let t = term(j);
+        // a term that is not a number makes the sum one: the rest would only take the time
+        // (a beta with a shape of 1E300 takes a millisecond to give up, 100,000 times)
+        if t.is_nan() {
+            return f64::NAN;
+        }
+        sum += w * t;
         if j == 0.0 || (k > 5 && w < 1e-17) {
             break;
         }
@@ -209,7 +215,11 @@ fn poisson_mixture(mean: f64, term: impl Fn(f64) -> f64) -> f64 {
     for k in 1..=100_000 {
         let j = top + f64::from(k);
         let w = weight(j);
-        sum += w * term(j);
+        let t = term(j);
+        if t.is_nan() {
+            return f64::NAN;
+        }
+        sum += w * t;
         if k > 5 && w < 1e-17 {
             break;
         }
