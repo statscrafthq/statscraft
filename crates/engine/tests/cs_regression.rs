@@ -12,6 +12,7 @@
 //! the expected value was computed from the package's estimates and covariances with the
 //! manual's formula.
 
+use crate::common::run_error;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
 
@@ -45,18 +46,6 @@ fn run(source: &str) -> (Engine, Vec<Table>) {
         }
     }
     (engine, tables)
-}
-
-fn run_error(source: &str) -> String {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut engine = Engine::default();
-    for command in &commands {
-        if let Err(error) = engine.execute(&command.command) {
-            return error.0;
-        }
-    }
-    panic!("no error");
 }
 
 /// The row headers of every row joined with " / ", an empty header taking the one above it.

@@ -1,8 +1,8 @@
 //! SAVE TRANSLATE to CSV, tab-delimited text, workbooks and Stata files, read back where it
 //! can be.
 
+use crate::common::{numbers, strings};
 use calamine::{Data, Reader};
-use statscraft_data::{Dataset, Values};
 use statscraft_engine::session::Session;
 use std::path::{Path, PathBuf};
 
@@ -44,20 +44,6 @@ fn run(session: &mut Session, syntax: &str) {
 
 fn error(session: &mut Session, syntax: &str) -> String {
     session.run(syntax, None).unwrap_err()[0].message.clone()
-}
-
-fn numbers(data: &Dataset, name: &str) -> Vec<Option<f64>> {
-    match data.variable(name).unwrap().values() {
-        Values::Numeric(v) => v.iter().collect(),
-        Values::String(_) => panic!("{name} is a string"),
-    }
-}
-
-fn strings(data: &Dataset, name: &str) -> Vec<String> {
-    match data.variable(name).unwrap().values() {
-        Values::String(v) => v.iter().map(str::to_string).collect(),
-        Values::Numeric(_) => panic!("{name} is numeric"),
-    }
 }
 
 fn text(path: &Path) -> String {

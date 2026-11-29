@@ -4,6 +4,7 @@
 //! least squares fits, from which the Prais-Winsten and Cochrane-Orcutt iterations and the two
 //! stages of 2SLS were put together.
 
+use crate::common::{find, num};
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
 
@@ -75,22 +76,6 @@ fn error(source: &str) -> String {
         }
     }
     panic!("no error")
-}
-
-fn find<'a>(tables: &'a [Table], title: &str) -> &'a Table {
-    tables.iter().find(|t| t.title == title).unwrap_or_else(|| {
-        panic!(
-            "no table {title}: {:?}",
-            tables.iter().map(|t| &t.title).collect::<Vec<_>>()
-        )
-    })
-}
-
-fn num(cell: &Cell) -> f64 {
-    match cell {
-        Cell::Number(n) => *n,
-        other => panic!("not a number: {other:?}"),
-    }
 }
 
 /// The value in the row whose first cell is `name`, at column `at`.

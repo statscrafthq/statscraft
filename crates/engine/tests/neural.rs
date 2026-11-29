@@ -4,6 +4,7 @@
 //! unit predicts the training mean; two units on two distinct input points reproduce the two
 //! group means).
 
+use crate::common::{run, table};
 use statscraft_data::Values;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
@@ -31,19 +32,6 @@ BEGIN DATA.
 END DATA.
 ";
 
-fn run(engine: &mut Engine, source: &str) -> Vec<Table> {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    tables
-}
-
 fn fails(engine: &mut Engine, source: &str) -> String {
     let (commands, errors) = parse(source);
     assert!(errors.is_empty(), "{errors:?}");
@@ -68,13 +56,6 @@ fn texts(engine: &Engine, name: &str) -> Vec<String> {
         Values::String(v) => v.iter().map(|s| s.trim_end().to_string()).collect(),
         Values::Numeric(_) => panic!("{name} is numeric"),
     }
-}
-
-fn table<'a>(tables: &'a [Table], title: &str) -> &'a Table {
-    tables
-        .iter()
-        .find(|t| t.title == title)
-        .unwrap_or_else(|| panic!("no table {title}"))
 }
 
 fn cell(t: &Table, row: usize, col: usize) -> f64 {

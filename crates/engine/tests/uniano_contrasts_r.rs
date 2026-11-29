@@ -10,7 +10,7 @@
 //! the marginal means of the factor: the cells of the other factor averaged with equal weight, the
 //! covariate at its mean. Scripts in lab/oracles/uniano-r.
 
-use statscraft_data::Values;
+use crate::common::values;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
 
@@ -97,14 +97,6 @@ fn run(syntax: &str) -> (Engine, Vec<Table>) {
         }
     }
     (engine, tables)
-}
-
-fn values(engine: &Engine, name: &str) -> Vec<Option<f64>> {
-    let data = engine.dataset().unwrap();
-    match data.variable(name).unwrap().values() {
-        Values::Numeric(v) => (0..data.case_count()).map(|k| v.get(k)).collect(),
-        Values::String(_) => panic!("{name} is a string"),
-    }
 }
 
 /// The row headers joined with " / ", an empty header taking the one above it.

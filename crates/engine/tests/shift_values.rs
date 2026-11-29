@@ -1,6 +1,7 @@
 //! SHIFT VALUES on an invented series of seven readings with a gap, against R: the vector
 //! shifted by hand (`x[i + k]` inside the data, NA outside), also within split groups.
 
+use crate::common::error;
 use statscraft_data::Values;
 use statscraft_engine::Engine;
 use statscraft_syntax::parse;
@@ -30,18 +31,6 @@ fn run_on(data: &str, syntax: &str) -> Engine {
             .unwrap_or_else(|e| panic!("line {}: {e}", command.first_line));
     }
     engine
-}
-
-fn error(data: &str, syntax: &str) -> String {
-    let (commands, errors) = parse(&format!("{data}{syntax}"));
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut engine = Engine::default();
-    for command in &commands {
-        if let Err(e) = engine.execute(&command.command) {
-            return e.to_string();
-        }
-    }
-    panic!("no error");
 }
 
 fn column(engine: &Engine, name: &str) -> Vec<Option<f64>> {

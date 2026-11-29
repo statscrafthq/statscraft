@@ -8,24 +8,12 @@
 //! reference program confirms to ten decimals in `reference_procedures.rs` and SciPy to its
 //! single precision.
 
+use crate::common::run;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
 
 fn fixture(name: &str) -> String {
     format!("{}/../../tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"))
-}
-
-fn run(engine: &mut Engine, source: &str) -> Vec<Table> {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    tables
 }
 
 fn loaded(name: &str) -> Engine {

@@ -5,6 +5,7 @@
 //! formulas computed by hand where that package has no equivalent (the medial-average
 //! seasonal factors, the 4253H smoother, the missing-value forms).
 
+use crate::common::find;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
 
@@ -69,15 +70,6 @@ fn error(source: &str) -> String {
         }
     }
     panic!("no error")
-}
-
-fn find<'a>(tables: &'a [Table], title: &str) -> &'a Table {
-    tables.iter().find(|t| t.title == title).unwrap_or_else(|| {
-        panic!(
-            "no table {title}: {:?}",
-            tables.iter().map(|t| &t.title).collect::<Vec<_>>()
-        )
-    })
 }
 
 fn num(cell: &Cell) -> f64 {

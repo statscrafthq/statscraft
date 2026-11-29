@@ -14,6 +14,7 @@
 //! compared, to 1e-9. The manual says cross-validation applies to linear discrimination only, so
 //! with SEPARATE the cross-validated table is that of the pooled rule, as `lda` gives it.
 
+use crate::common::table;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
 
@@ -100,13 +101,6 @@ fn near(got: f64, want: f64, what: &str) {
         (got - want).abs() <= 1e-9 * want.abs().max(1e-3),
         "{what}: {got} vs {want}"
     );
-}
-
-fn table<'a>(tables: &'a [Table], title: &str) -> &'a Table {
-    tables
-        .iter()
-        .find(|t| t.title == title)
-        .unwrap_or_else(|| panic!("no table {title}"))
 }
 
 fn number(cell: &Cell) -> f64 {

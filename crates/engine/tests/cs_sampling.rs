@@ -4,6 +4,7 @@
 //! inclusion probabilities n/N and weights N/n are exact; the unbiasedness check averages the
 //! estimated total over many seeds.
 
+use crate::common::{number, run_error};
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
 
@@ -59,18 +60,6 @@ fn run(source: &str) -> (Engine, Vec<Table>) {
     (engine, tables)
 }
 
-fn run_error(source: &str) -> String {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut engine = Engine::default();
-    for command in &commands {
-        if let Err(error) = engine.execute(&command.command) {
-            return error.0;
-        }
-    }
-    panic!("no error");
-}
-
 fn column(engine: &Engine, name: &str) -> Vec<Option<f64>> {
     let data = engine.dataset().expect("a dataset");
     let variable = data.variable(name).unwrap_or_else(|_| panic!("no {name}"));
@@ -82,13 +71,6 @@ fn find<'t>(tables: &'t [Table], title: &str) -> &'t Table {
         .iter()
         .find(|t| t.title == title)
         .unwrap_or_else(|| panic!("no table {title}"))
-}
-
-fn number(cell: &Cell) -> f64 {
-    match cell {
-        Cell::Number(n) => *n,
-        other => panic!("not a number: {other:?}"),
-    }
 }
 
 fn close(a: f64, b: f64) -> bool {

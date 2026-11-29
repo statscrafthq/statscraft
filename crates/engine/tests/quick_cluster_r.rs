@@ -14,6 +14,7 @@
 //! assigning all cases and averaging); the two readings do not agree and the engine follows the
 //! syntax pages.
 
+use crate::common::{near, table};
 use statscraft_data::Values;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
@@ -82,25 +83,11 @@ fn run(syntax: &str) -> (Engine, Vec<Table>) {
     (engine, tables)
 }
 
-fn table<'a>(tables: &'a [Table], title: &str) -> &'a Table {
-    tables
-        .iter()
-        .find(|t| t.title == title)
-        .unwrap_or_else(|| panic!("no table {title}"))
-}
-
 fn number(cell: &Cell) -> f64 {
     match cell {
         Cell::Number(n) => *n,
         other => panic!("{other:?}"),
     }
-}
-
-fn near(actual: f64, expected: f64, what: &str) {
-    assert!(
-        (actual - expected).abs() <= 1e-8 + 1e-7 * expected.abs(),
-        "{what}: {actual} is not {expected}"
-    );
 }
 
 /// The centers of a table with one row per variable and one column per cluster, against R's

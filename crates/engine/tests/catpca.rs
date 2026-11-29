@@ -6,9 +6,9 @@
 //! loss for the spline levels, passive missing values, case weights and variable weights.
 //! Loadings follow our reflection rule.
 
+use crate::common::{run, run_error, titles};
 use statscraft_data::Values;
 use statscraft_engine::{Cell, Engine, Table};
-use statscraft_syntax::parse;
 
 /// Twenty restaurant visits rated 1 to 5 on taste, price, service and noise, and the area of
 /// town (1 center, 2 harbor, 3 hills).
@@ -65,33 +65,8 @@ END DATA.
 WEIGHT BY wt.
 ";
 
-fn run(engine: &mut Engine, source: &str) -> Vec<Table> {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    tables
-}
-
 fn tables(source: &str) -> Vec<Table> {
     run(&mut Engine::default(), &format!("{DATA}{source}"))
-}
-
-fn run_error(source: &str) -> String {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut engine = Engine::default();
-    for command in &commands {
-        if let Err(error) = engine.execute(&command.command) {
-            return error.0;
-        }
-    }
-    panic!("no error");
 }
 
 fn table<'t>(tables: &'t [Table], title: &str) -> &'t Table {
@@ -99,10 +74,6 @@ fn table<'t>(tables: &'t [Table], title: &str) -> &'t Table {
         .iter()
         .find(|t| t.title == title)
         .unwrap_or_else(|| panic!("no table {title} in {:?}", titles(tables)))
-}
-
-fn titles(tables: &[Table]) -> Vec<&str> {
-    tables.iter().map(|t| t.title.as_str()).collect()
 }
 
 fn value(tables: &[Table], title: &str, row: &str, column: &str) -> f64 {

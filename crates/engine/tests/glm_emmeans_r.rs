@@ -8,6 +8,7 @@
 //! multivariate tests of the compared differences written out from the hypothesis and error
 //! matrices of `lm` on a matrix response). The scripts are in lab/oracles/glm-emmeans-r.
 
+use crate::common::near;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
 
@@ -141,13 +142,6 @@ fn value(tables: &[Table], title: &str, nth: usize, row: &str, column: &str) -> 
         Cell::Number(n) => *n,
         other => panic!("{title} / {row} / {column}: {other:?}"),
     }
-}
-
-fn near(actual: f64, expected: f64, what: &str) {
-    assert!(
-        (actual - expected).abs() <= 1e-8 + 1e-7 * expected.abs(),
-        "{what}: {actual} is not {expected}"
-    );
 }
 
 const LOWER: &str = "95% Confidence Interval / Lower Bound";

@@ -14,6 +14,7 @@
 //! S = (1 - n/N) N/(n - 1) sum w U U' over the 84 records, and the Wald F tests use the manual's
 //! (df - r + 1)/(r df) X2 on r and df - r + 1 with df = 12 clinics - 4 strata.
 
+use crate::common::run_error;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
 
@@ -73,18 +74,6 @@ fn run(source: &str) -> (Engine, Vec<Table>) {
         }
     }
     (engine, tables)
-}
-
-fn run_error(source: &str) -> String {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut engine = Engine::default();
-    for command in &commands {
-        if let Err(error) = engine.execute(&command.command) {
-            return error.0;
-        }
-    }
-    panic!("no error");
 }
 
 fn find<'t>(tables: &'t [Table], title: &str) -> &'t Table {

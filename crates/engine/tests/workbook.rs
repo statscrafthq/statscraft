@@ -1,7 +1,8 @@
 //! GET DATA /TYPE=XLSX on workbooks written in the test.
 
+use crate::common::{numbers, strings};
 use rust_xlsxwriter::{ExcelDateTime, Format, Workbook};
-use statscraft_data::{Dataset, Values};
+use statscraft_data::Dataset;
 use statscraft_engine::session::{RunResult, Session};
 use std::path::{Path, PathBuf};
 
@@ -11,20 +12,6 @@ fn temp_dir(tag: &str) -> PathBuf {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
-}
-
-fn numbers(data: &Dataset, name: &str) -> Vec<Option<f64>> {
-    match data.variable(name).unwrap().values() {
-        Values::Numeric(v) => v.iter().collect(),
-        Values::String(_) => panic!("{name} is a string"),
-    }
-}
-
-fn strings(data: &Dataset, name: &str) -> Vec<String> {
-    match data.variable(name).unwrap().values() {
-        Values::String(v) => v.iter().map(str::to_string).collect(),
-        Values::Numeric(_) => panic!("{name} is numeric"),
-    }
 }
 
 fn names(data: &Dataset) -> Vec<&str> {

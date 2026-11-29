@@ -13,9 +13,9 @@
 //! What readxl does that the engine does not copy: it guesses a column's type from the cells
 //! and trims text (switched off here), and the engine's names follow its own rules.
 
+use crate::common::{execute_all, same};
 use statscraft_data::Values;
 use statscraft_engine::Engine;
-use statscraft_syntax::parse;
 
 struct WriteCase {
     label: &'static str,
@@ -212,37 +212,8 @@ fn show_text(engine: &Engine, name: &str) -> Option<String> {
     })
 }
 
-/// The same values: numbers to 12 significant digits (R shows 15), anything else exactly.
-fn same(got: &str, want: &str) -> bool {
-    let (got_numbers, want_numbers): (Vec<&str>, Vec<&str>) =
-        (got.split(' ').collect(), want.split(' ').collect());
-    let number = |t: &&str| *t == "." || t.parse::<f64>().is_ok();
-    if got_numbers.len() == want_numbers.len() && got_numbers.iter().all(number) {
-        return got_numbers.iter().zip(&want_numbers).all(|(g, w)| {
-            match (g.parse::<f64>(), w.parse::<f64>()) {
-                (Ok(g), Ok(w)) => (g - w).abs() <= 1e-12 * w.abs().max(1.0),
-                _ => g == w,
-            }
-        });
-    }
-    got == want
-}
-
 fn fixtures() -> String {
     format!("{}/tests/fixtures/xlsx", env!("CARGO_MANIFEST_DIR"))
-}
-
-fn execute_all(engine: &mut Engine, source: &str) -> Result<(), String> {
-    let (commands, errors) = parse(source);
-    if !errors.is_empty() {
-        return Err(format!("{errors:?}"));
-    }
-    for command in &commands {
-        engine
-            .execute(&command.command)
-            .map_err(|e| format!("line {}: {e}", command.first_line))?;
-    }
-    Ok(())
 }
 
 #[test]

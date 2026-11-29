@@ -24,6 +24,7 @@
 //! base R on the standardized data. Rotated columns may come in another order or sign than R's
 //! and are matched before they are compared.
 
+use crate::common::table;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
 
@@ -125,13 +126,6 @@ fn run(syntax: &str) -> Vec<Table> {
 
 fn near(got: f64, want: f64, tolerance: f64, what: &str) {
     assert!((got - want).abs() <= tolerance, "{what}: {got} vs {want}");
-}
-
-fn table<'a>(tables: &'a [Table], title: &str) -> &'a Table {
-    tables
-        .iter()
-        .find(|t| t.title == title)
-        .unwrap_or_else(|| panic!("no table {title}"))
 }
 
 fn number(cell: &Cell) -> f64 {

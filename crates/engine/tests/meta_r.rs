@@ -11,9 +11,9 @@
 //! counterpart for: the measurement level and the custom attributes, which haven does not give,
 //! and the display width and alignment, which it gives only when they are not the default.
 
+use crate::common::execute_all;
 use statscraft_data::{MissingValues, Value};
 use statscraft_engine::Engine;
-use statscraft_syntax::parse;
 
 struct MetaCase {
     label: &'static str,
@@ -154,19 +154,6 @@ RECODE first (1 = 10) (2 = 20) (ELSE = 0) INTO q7."####,
         ],
     },
 ];
-
-fn execute_all(engine: &mut Engine, source: &str) -> Result<(), String> {
-    let (commands, errors) = parse(source);
-    if !errors.is_empty() {
-        return Err(format!("{errors:?}"));
-    }
-    for command in &commands {
-        engine
-            .execute(&command.command)
-            .map_err(|e| format!("line {}: {e}", command.first_line))?;
-    }
-    Ok(())
-}
 
 fn number(x: f64) -> String {
     if x < -1e300 {

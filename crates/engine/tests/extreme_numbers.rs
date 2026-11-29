@@ -5,6 +5,7 @@
 //! TWOSTEP CLUSTER never returned on one of 1e200 (its standard deviation overflowed), and
 //! VARCOMP printed NaN for a response of 1e200. Invented data.
 
+use crate::common::table;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
 
@@ -63,13 +64,6 @@ fn run(transform: &str, command: &str) -> (Vec<Table>, Vec<String>) {
         warnings = engine.warnings().iter().map(|w| w.to_string()).collect();
     }
     (tables, warnings)
-}
-
-fn table<'a>(tables: &'a [Table], title: &str) -> &'a Table {
-    tables
-        .iter()
-        .find(|t| t.title == title)
-        .unwrap_or_else(|| panic!("no table {title}"))
 }
 
 fn numbers(t: &Table) -> Vec<f64> {

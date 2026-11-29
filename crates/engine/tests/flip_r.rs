@@ -6,9 +6,9 @@
 //! variable and a user-missing code as NA). What follows the manual's words, written out in the R
 //! script: the names (CASE_LBL, VAR001 to VARn, K_, upper case) and what a second FLIP names.
 
+use crate::common::{execute_all, same};
 use statscraft_data::Values;
 use statscraft_engine::Engine;
-use statscraft_syntax::parse;
 
 struct FlipCase {
     label: &'static str,
@@ -137,35 +137,6 @@ fn show(engine: &Engine, name: &str) -> Option<String> {
             .collect::<Vec<_>>()
             .join("|"),
     })
-}
-
-/// The same values: numbers to 12 significant digits (R shows 15), anything else exactly.
-fn same(got: &str, want: &str) -> bool {
-    let (got_numbers, want_numbers): (Vec<&str>, Vec<&str>) =
-        (got.split(' ').collect(), want.split(' ').collect());
-    let number = |t: &&str| *t == "." || t.parse::<f64>().is_ok();
-    if got_numbers.len() == want_numbers.len() && got_numbers.iter().all(number) {
-        return got_numbers.iter().zip(&want_numbers).all(|(g, w)| {
-            match (g.parse::<f64>(), w.parse::<f64>()) {
-                (Ok(g), Ok(w)) => (g - w).abs() <= 1e-12 * w.abs().max(1.0),
-                _ => g == w,
-            }
-        });
-    }
-    got == want
-}
-
-fn execute_all(engine: &mut Engine, source: &str) -> Result<(), String> {
-    let (commands, errors) = parse(source);
-    if !errors.is_empty() {
-        return Err(format!("{errors:?}"));
-    }
-    for command in &commands {
-        engine
-            .execute(&command.command)
-            .map_err(|e| format!("line {}: {e}", command.first_line))?;
-    }
-    Ok(())
 }
 
 #[test]

@@ -14,6 +14,7 @@
 //! `MB_DIR` names a folder, for R to read with haven and
 //! readxl (a portable file has no code for these letters: they are `?`, with a warning).
 
+use crate::common::execute_all;
 use statscraft_data::Values;
 use statscraft_engine::Engine;
 use statscraft_syntax::parse;
@@ -136,19 +137,6 @@ fn show(engine: &Engine, name: &str) -> Option<String> {
             .collect::<Vec<_>>()
             .join("|"),
     })
-}
-
-fn execute_all(engine: &mut Engine, source: &str) -> Result<(), String> {
-    let (commands, errors) = parse(source);
-    if !errors.is_empty() {
-        return Err(format!("{errors:?}"));
-    }
-    for command in &commands {
-        engine
-            .execute(&command.command)
-            .map_err(|e| format!("line {}: {e}", command.first_line))?;
-    }
-    Ok(())
 }
 
 #[test]

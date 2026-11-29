@@ -5,6 +5,7 @@
 //! test, and our own code there of the Breslow, Tarone-Ware, trend, life table and Gehan
 //! formulas, the log rank part of which agrees with the package's own test.
 
+use crate::common::table;
 use statscraft_engine::chart::ChartKind;
 use statscraft_engine::plot::Plot;
 use statscraft_engine::{Cell, Chart, Engine, Table};
@@ -83,13 +84,6 @@ fn text(cell: &Cell) -> &str {
         Cell::Text(t) => t,
         other => panic!("{other:?}"),
     }
-}
-
-fn table<'a>(tables: &'a [Table], title: &str) -> &'a Table {
-    tables
-        .iter()
-        .find(|t| t.title == title)
-        .unwrap_or_else(|| panic!("no table {title}"))
 }
 
 #[test]

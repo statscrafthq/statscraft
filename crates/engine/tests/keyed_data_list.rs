@@ -3,6 +3,7 @@
 //! encoding. The expected values are read off the file lines with R (substr, startsWith and
 //! readLines) as the rules say.
 
+use crate::common::numbers;
 use statscraft_data::{Dataset, Values};
 use statscraft_engine::session::{RunResult, Session};
 use std::path::PathBuf;
@@ -29,13 +30,6 @@ fn fails(dir: &std::path::Path, source: &str) -> String {
     match session.run(&source, None) {
         Ok(_) => panic!("{source} ran"),
         Err(errors) => errors[0].message.clone(),
-    }
-}
-
-fn numbers(data: &Dataset, name: &str) -> Vec<Option<f64>> {
-    match data.variable(name).unwrap().values() {
-        Values::Numeric(v) => v.iter().collect(),
-        Values::String(_) => panic!("{name} is a string"),
     }
 }
 

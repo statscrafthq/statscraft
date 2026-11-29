@@ -5,6 +5,7 @@
 //! distances that their monotone regression on the data keeps, started from classical
 //! scaling. Exact cases: distances of points in a plane are recovered with S-stress 0.
 
+use crate::common::{number, table};
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
 
@@ -67,20 +68,6 @@ fn run_on(engine: &mut Engine, source: &str) -> Vec<Table> {
 
 fn run(data: &str, syntax: &str) -> Vec<Table> {
     run_on(&mut Engine::default(), &format!("{data}{syntax}"))
-}
-
-fn number(cell: &Cell) -> f64 {
-    match cell {
-        Cell::Number(n) => *n,
-        other => panic!("not a number: {other:?}"),
-    }
-}
-
-fn table<'a>(tables: &'a [Table], title: &str) -> &'a Table {
-    tables
-        .iter()
-        .find(|t| t.title == title)
-        .unwrap_or_else(|| panic!("no table {title}"))
 }
 
 /// The last S-stress of an iteration history.

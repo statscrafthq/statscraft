@@ -5,6 +5,7 @@
 //! Poisson regressions with the last category as reference, the saturated parameters, the
 //! generalized residual, log-odds ratio and the dispersion measures from those fits by hand.
 
+use crate::common::find;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
 
@@ -66,15 +67,6 @@ fn run(data: &str, source: &str) -> Run {
         warnings,
         engine,
     }
-}
-
-fn find<'a>(tables: &'a [Table], title: &str) -> &'a Table {
-    tables.iter().find(|t| t.title == title).unwrap_or_else(|| {
-        panic!(
-            "no table {title}: {:?}",
-            tables.iter().map(|t| &t.title).collect::<Vec<_>>()
-        )
-    })
 }
 
 fn num(cell: &Cell) -> f64 {

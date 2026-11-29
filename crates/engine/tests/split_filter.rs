@@ -1,6 +1,7 @@
 //! SPLIT FILE, FILTER, TEMPORARY, N OF CASES and SAMPLE. The numbers agree with the reference
 //! program; `reference_procedures.rs` repeats the comparison when it is at hand.
 
+use crate::common::tables;
 use statscraft_data::{Dataset, Values};
 use statscraft_engine::session::{RunResult, Session};
 use statscraft_engine::{Cell, Table, cell_text};
@@ -29,10 +30,6 @@ fn run(session: &mut Session, source: &str) -> RunResult {
     session
         .run(source, None)
         .unwrap_or_else(|errors| panic!("{errors:?}"))
-}
-
-fn tables(result: &RunResult) -> Vec<&Table> {
-    result.commands.iter().flat_map(|c| &c.tables).collect()
 }
 
 /// A row of a table as text, cells separated by `|`.

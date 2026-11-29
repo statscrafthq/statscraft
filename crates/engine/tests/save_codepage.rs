@@ -1,7 +1,7 @@
 //! SAVE CODEPAGE: the bytes of data files written in a code page, and what a reader makes of
 //! them (our own reader, and R's haven reading the same files, which gave the same text).
 
-use statscraft_data::{Dataset, Values};
+use crate::common::strings;
 use statscraft_engine::session::Session;
 use std::path::{Path, PathBuf};
 
@@ -46,13 +46,6 @@ fn error(session: &mut Session, syntax: &str) -> String {
 
 fn contains(bytes: &[u8], needle: &[u8]) -> bool {
     bytes.windows(needle.len()).any(|w| w == needle)
-}
-
-fn strings(data: &Dataset, name: &str) -> Vec<String> {
-    match data.variable(name).unwrap().values() {
-        Values::String(v) => v.iter().map(str::to_string).collect(),
-        Values::Numeric(_) => panic!("{name} is numeric"),
-    }
 }
 
 #[test]

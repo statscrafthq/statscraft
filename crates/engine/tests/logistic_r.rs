@@ -8,6 +8,7 @@
 //! studentized residual = deviance residual / sqrt(1 - h), logit and standardized residual,
 //! leverage, Cook's distance = z^2 h / (1 - h) and DFBETA = (X'VX)^-1 x e / (1 - h)).
 
+use crate::common::table;
 use statscraft_data::Values;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
@@ -158,13 +159,6 @@ fn near(got: f64, want: f64, tolerance: f64, what: &str) {
         (got - want).abs() <= tolerance * want.abs().max(1e-3),
         "{what}: {got} vs {want}"
     );
-}
-
-fn table<'a>(tables: &'a [Table], title: &str) -> &'a Table {
-    tables
-        .iter()
-        .find(|t| t.title == title)
-        .unwrap_or_else(|| panic!("no table {title}"))
 }
 
 /// The number in `column` of the row whose cells include `label`.

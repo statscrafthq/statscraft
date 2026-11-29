@@ -6,6 +6,7 @@
 //! hypothesis and error SSCP matrices from `lm` on a matrix response (Type III for the unbalanced
 //! between factor). Scripts in lab/oracles/glm-wsd.
 
+use crate::common::{near, row_keys};
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
 
@@ -44,36 +45,6 @@ fn run(syntax: &str) -> Vec<Table> {
     tables
 }
 
-/// The row headers joined with " / ", an empty header taking the one above it.
-fn row_keys(table: &Table) -> Vec<String> {
-    let mut carried = vec![String::new(); table.row_headers];
-    table
-        .rows
-        .iter()
-        .map(|row| {
-            for (level, cell) in row.iter().take(table.row_headers).enumerate() {
-                let shown = match cell {
-                    Cell::Text(t) if !t.is_empty() => Some(t.clone()),
-                    Cell::Number(n) => Some(format!("{n}")),
-                    _ => None,
-                };
-                if let Some(t) = shown {
-                    carried[level] = t;
-                    for deeper in carried.iter_mut().skip(level + 1) {
-                        deeper.clear();
-                    }
-                }
-            }
-            carried
-                .iter()
-                .filter(|s| !s.is_empty())
-                .cloned()
-                .collect::<Vec<_>>()
-                .join(" / ")
-        })
-        .collect()
-}
-
 fn value(tables: &[Table], title: &str, row: &str, column: &str) -> f64 {
     let table = tables
         .iter()
@@ -92,13 +63,6 @@ fn value(tables: &[Table], title: &str, row: &str, column: &str) -> f64 {
         Cell::Number(n) => *n,
         other => panic!("{title} / {row} / {column}: {other:?}"),
     }
-}
-
-fn near(actual: f64, expected: f64, what: &str) {
-    assert!(
-        (actual - expected).abs() <= 1e-8 + 1e-7 * expected.abs(),
-        "{what}: {actual} is not {expected}"
-    );
 }
 
 /// R's values: table, row, column, value.

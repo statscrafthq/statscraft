@@ -12,6 +12,7 @@
 //! category group counts twice (also in the totals of a crosstabulation based on cases), and a
 //! crosstabulation of two groups counts every pair of a row and a column response of a case.
 
+use crate::common::row_keys;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
 
@@ -133,36 +134,6 @@ fn run(syntax: &str) -> Vec<Table> {
         }
     }
     tables
-}
-
-/// The row headers joined with " / ", an empty header taking the one above it.
-fn row_keys(table: &Table) -> Vec<String> {
-    let mut carried = vec![String::new(); table.row_headers];
-    table
-        .rows
-        .iter()
-        .map(|row| {
-            for (level, cell) in row.iter().take(table.row_headers).enumerate() {
-                let shown = match cell {
-                    Cell::Text(t) if !t.is_empty() => Some(t.clone()),
-                    Cell::Number(n) => Some(format!("{n}")),
-                    _ => None,
-                };
-                if let Some(t) = shown {
-                    carried[level] = t;
-                    for deeper in carried.iter_mut().skip(level + 1) {
-                        deeper.clear();
-                    }
-                }
-            }
-            carried
-                .iter()
-                .filter(|s| !s.is_empty())
-                .cloned()
-                .collect::<Vec<_>>()
-                .join(" / ")
-        })
-        .collect()
 }
 
 /// Each expectation: the table title, the row, the column and the value.

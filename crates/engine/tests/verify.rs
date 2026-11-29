@@ -2,6 +2,7 @@
 //! variables, and the report on one series. The expected numbers are counted by hand from the
 //! data lines below.
 
+use crate::common::find;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
 
@@ -48,15 +49,6 @@ fn error(source: &str) -> String {
         }
     }
     panic!("no error")
-}
-
-fn find<'a>(tables: &'a [Table], title: &str) -> &'a Table {
-    tables.iter().find(|t| t.title == title).unwrap_or_else(|| {
-        panic!(
-            "no table {title}: {:?}",
-            tables.iter().map(|t| &t.title).collect::<Vec<_>>()
-        )
-    })
 }
 
 fn text(cell: &Cell) -> String {

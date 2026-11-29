@@ -6,9 +6,9 @@
 //! and variable weights. Signs follow our rule: in every dimension the object with the largest
 //! absolute score is positive.
 
+use crate::common::{run, run_error, titles};
 use statscraft_data::Values;
 use statscraft_engine::{Cell, Engine, Table};
-use statscraft_syntax::parse;
 
 /// Fifteen households: pet (1 dog, 2 cat, 3 fish), garden (1 no, 2 yes) and commute (1 foot,
 /// 2 bus, 3 car).
@@ -54,33 +54,8 @@ BEGIN DATA
 END DATA.
 ";
 
-fn run(engine: &mut Engine, source: &str) -> Vec<Table> {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    tables
-}
-
 fn tables(source: &str) -> Vec<Table> {
     run(&mut Engine::default(), &format!("{DATA}{source}"))
-}
-
-fn run_error(source: &str) -> String {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut engine = Engine::default();
-    for command in &commands {
-        if let Err(error) = engine.execute(&command.command) {
-            return error.0;
-        }
-    }
-    panic!("no error");
 }
 
 fn table<'t>(tables: &'t [Table], title: &str) -> &'t Table {
@@ -88,10 +63,6 @@ fn table<'t>(tables: &'t [Table], title: &str) -> &'t Table {
         .iter()
         .find(|t| t.title == title)
         .unwrap_or_else(|| panic!("no table {title} in {:?}", titles(tables)))
-}
-
-fn titles(tables: &[Table]) -> Vec<&str> {
-    tables.iter().map(|t| t.title.as_str()).collect()
 }
 
 fn value(tables: &[Table], title: &str, row: &str, column: &str) -> f64 {

@@ -8,6 +8,7 @@
 //! trailing percent sign; fixed columns imply the decimals of the format when the number has no
 //! decimal indicator.
 
+use crate::common::show;
 use statscraft_data::Values;
 use statscraft_engine::Engine;
 use statscraft_syntax::parse;
@@ -174,23 +175,6 @@ GET DATA /TYPE=TXT /FILE='{FILE}' /ARRANGEMENT=FIXED
         ],
     },
 ];
-
-fn show(engine: &Engine, name: &str) -> Option<String> {
-    let data = engine.dataset()?;
-    Some(match data.variable(name).ok()?.values() {
-        Values::Numeric(values) => {
-            let text = values
-                .iter()
-                .map(|v| v.map_or(".".into(), |v| v.to_string()));
-            text.collect::<Vec<_>>().join(" ")
-        }
-        Values::String(values) => values
-            .iter()
-            .map(str::trim_end)
-            .collect::<Vec<_>>()
-            .join("|"),
-    })
-}
 
 fn run(case: &Case, path: &std::path::Path) -> Result<Engine, String> {
     std::fs::write(path, case.file).unwrap();

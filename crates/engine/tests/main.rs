@@ -34,6 +34,7 @@ mod cluster;
 mod cluster_r;
 mod cnlr;
 mod combined_mutations;
+mod common;
 mod complex_samples;
 mod conjoint;
 mod continuity_correction;

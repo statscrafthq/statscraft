@@ -3,21 +3,9 @@
 //! values of the row, column and control variables in 8-column fields), checked by hand on a few
 //! cases small enough to count.
 
-use statscraft_engine::{Cell, Engine, Table};
+use crate::common::run;
+use statscraft_engine::{Cell, Engine};
 use statscraft_syntax::parse;
-
-fn run(engine: &mut Engine, source: &str) -> Vec<Table> {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    tables
-}
 
 fn folder(name: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!(

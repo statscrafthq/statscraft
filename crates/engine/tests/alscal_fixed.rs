@@ -3,7 +3,8 @@
 //! true ones fixed, give the others exactly and leave the fixed ones untouched, in the shape the
 //! file gave them (no centering, turning or scaling of the output).
 
-use statscraft_engine::{Cell, Engine, Table};
+use crate::common::{number, table};
+use statscraft_engine::{Engine, Table};
 use statscraft_syntax::parse;
 
 /// The places the data were made from.
@@ -118,20 +119,6 @@ fn run(data: &str, syntax: &str) -> Vec<Table> {
         }
     }
     tables
-}
-
-fn number(cell: &Cell) -> f64 {
-    match cell {
-        Cell::Number(n) => *n,
-        other => panic!("not a number: {other:?}"),
-    }
-}
-
-fn table<'a>(tables: &'a [Table], title: &str) -> &'a Table {
-    tables
-        .iter()
-        .find(|t| t.title == title)
-        .unwrap_or_else(|| panic!("no table {title}"))
 }
 
 fn final_sstress(tables: &[Table]) -> f64 {

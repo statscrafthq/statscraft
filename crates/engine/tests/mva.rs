@@ -6,6 +6,7 @@
 //! likelihood form agrees with a published EM package to 1e-10, and Little's test, whose
 //! maximum likelihood form agrees with a published implementation.
 
+use crate::common::find;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
 
@@ -63,15 +64,6 @@ fn run(source: &str) -> (Vec<Table>, Vec<String>) {
             .unwrap_or_else(|e| panic!("line {}: {e}", command.first_line));
     }
     (tables, engine.warnings().to_vec())
-}
-
-fn find<'a>(tables: &'a [Table], title: &str) -> &'a Table {
-    tables.iter().find(|t| t.title == title).unwrap_or_else(|| {
-        panic!(
-            "no table {title}: {:?}",
-            tables.iter().map(|t| &t.title).collect::<Vec<_>>()
-        )
-    })
 }
 
 fn num(cell: &Cell) -> f64 {

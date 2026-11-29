@@ -3,6 +3,7 @@
 //! from the same written rules), started from the same classical scaling start; distances
 //! are compared because rotations and reflections leave them unchanged.
 
+use crate::common::{number, table};
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
 
@@ -51,20 +52,6 @@ fn run(data: &str, syntax: &str) -> Vec<Table> {
         }
     }
     tables
-}
-
-fn number(cell: &Cell) -> f64 {
-    match cell {
-        Cell::Number(n) => *n,
-        other => panic!("not a number: {other:?}"),
-    }
-}
-
-fn table<'a>(tables: &'a [Table], title: &str) -> &'a Table {
-    tables
-        .iter()
-        .find(|t| t.title == title)
-        .unwrap_or_else(|| panic!("no table {title}"))
 }
 
 fn close(got: f64, want: f64, what: &str) {

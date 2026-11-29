@@ -1,6 +1,7 @@
 //! Charts of FREQUENCIES and CROSSTABS: their exact contents on a small made-up bike-share
 //! survey, with weights, missing values, SET TNUMBERS and SPLIT FILE.
 
+use crate::common::{close, labels};
 use statscraft_engine::chart::{ChartKind, Grouping, Statistic, Tier};
 use statscraft_engine::session::Session;
 use statscraft_engine::{Cell, Chart, Engine};
@@ -40,19 +41,8 @@ fn run(source: &str) -> (Vec<Chart>, Vec<String>) {
     (charts, engine.warnings().to_vec())
 }
 
-fn labels(chart: &Chart) -> Vec<&str> {
-    chart.categories.iter().map(|c| c.label.as_str()).collect()
-}
-
 fn values(chart: &Chart, series: usize) -> Vec<f64> {
     chart.series[series].values.clone()
-}
-
-fn close(got: &[f64], want: &[f64]) {
-    assert_eq!(got.len(), want.len(), "{got:?} against {want:?}");
-    for (g, w) in got.iter().zip(want) {
-        assert!((g - w).abs() < 1e-9, "{got:?} against {want:?}");
-    }
 }
 
 #[test]

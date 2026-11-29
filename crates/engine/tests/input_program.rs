@@ -3,9 +3,10 @@
 //! a sports club, a running club and farm visits), inline or in files. The expected values are
 //! read off the records by hand.
 
+use crate::common::{numbers, tables};
 use statscraft_data::{Dataset, Values};
+use statscraft_engine::Cell;
 use statscraft_engine::session::{RunResult, Session};
-use statscraft_engine::{Cell, Table};
 use std::path::PathBuf;
 
 fn run(session: &mut Session, source: &str) -> RunResult {
@@ -25,10 +26,6 @@ fn fails(source: &str) -> String {
         Ok(_) => panic!("{source} ran"),
         Err(errors) => errors[0].message.clone(),
     }
-}
-
-fn tables(result: &RunResult) -> Vec<&Table> {
-    result.commands.iter().flat_map(|c| &c.tables).collect()
 }
 
 fn warnings(result: &RunResult) -> Vec<String> {
@@ -58,13 +55,6 @@ fn printed(result: &RunResult) -> Vec<String> {
 
 fn names(data: &Dataset) -> Vec<String> {
     data.variable_names().map(str::to_string).collect()
-}
-
-fn numbers(data: &Dataset, name: &str) -> Vec<Option<f64>> {
-    match data.variable(name).unwrap().values() {
-        Values::Numeric(v) => v.iter().collect(),
-        Values::String(_) => panic!("{name} is a string"),
-    }
 }
 
 /// Numbers without missing values.

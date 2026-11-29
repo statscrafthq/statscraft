@@ -1,6 +1,6 @@
 //! GET DATA /TYPE=TXT on made-up text files.
 
-use statscraft_data::{Dataset, Values};
+use crate::common::{numbers, strings};
 use statscraft_engine::session::Session;
 
 fn temp_dir(tag: &str) -> std::path::PathBuf {
@@ -8,20 +8,6 @@ fn temp_dir(tag: &str) -> std::path::PathBuf {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
-}
-
-fn numbers(data: &Dataset, name: &str) -> Vec<Option<f64>> {
-    match data.variable(name).unwrap().values() {
-        Values::Numeric(v) => v.iter().collect(),
-        Values::String(_) => panic!("{name} is a string"),
-    }
-}
-
-fn strings(data: &Dataset, name: &str) -> Vec<String> {
-    match data.variable(name).unwrap().values() {
-        Values::String(v) => v.iter().map(str::to_string).collect(),
-        Values::Numeric(_) => panic!("{name} is numeric"),
-    }
 }
 
 #[test]

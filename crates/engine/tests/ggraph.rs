@@ -1,6 +1,7 @@
 //! GGRAPH: the numbers of its charts on a small made-up orchard harvest, with a weight,
 //! missing values in both roles and the MISSING and REPORTMISSING options.
 
+use crate::common::{labels, names};
 use statscraft_engine::chart::{ChartKind, Grouping, Orientation, Statistic};
 use statscraft_engine::plot::Plot;
 use statscraft_engine::{Chart, Engine};
@@ -62,14 +63,6 @@ fn program(variables: &str, rest: &str) -> String {
         "GGRAPH /GRAPHDATASET NAME=\"h\" VARIABLES={variables}\n /GRAPHSPEC SOURCE=INLINE.\n\
          BEGIN GPL\nSOURCE: s=userSource(id(\"h\"))\n{rest}\nEND GPL.\n"
     )
-}
-
-fn labels(chart: &Chart) -> Vec<&str> {
-    chart.categories.iter().map(|c| c.label.as_str()).collect()
-}
-
-fn names(chart: &Chart) -> Vec<&str> {
-    chart.series.iter().map(|s| s.name.as_str()).collect()
 }
 
 fn close(got: &[f64], want: &[f64]) {

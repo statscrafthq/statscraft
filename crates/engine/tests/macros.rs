@@ -1,6 +1,7 @@
 //! Macros end to end: a table library brought in with INCLUDE, its macros called on data, and
 //! the session commands such libraries use. All syntax and data here are made up for the test.
 
+use crate::common::tables;
 use statscraft_engine::session::{RunResult, Session};
 use statscraft_engine::{Table, cell_text};
 
@@ -65,10 +66,6 @@ fn run(session: &mut Session, source: &str) -> RunResult {
     session
         .run(source, None)
         .unwrap_or_else(|errors| panic!("{errors:?}"))
-}
-
-fn tables(result: &RunResult) -> Vec<&Table> {
-    result.commands.iter().flat_map(|c| &c.tables).collect()
 }
 
 fn row(table: &Table, r: usize) -> String {

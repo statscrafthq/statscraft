@@ -5,8 +5,8 @@
 //! predictor), the minimum child size merge, the Bonferroni multipliers, the predictor of the
 //! smallest adjusted p-value, split when it is at most ALPHASPLIT.
 
+use crate::common::{column, number, run, table, text};
 use statscraft_engine::{Cell, Engine, Table};
-use statscraft_syntax::parse;
 
 const DATA: &str = "DATA LIST FREE / y y3 x1 x2 o g xm z r b v zv g4 gm.
 BEGIN DATA
@@ -432,49 +432,10 @@ const EXPECTED_E1: &[Node] = &[
     ),
 ];
 
-fn run(engine: &mut Engine, source: &str) -> Vec<Table> {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    tables
-}
-
 fn engine() -> Engine {
     let mut engine = Engine::default();
     run(&mut engine, DATA);
     engine
-}
-
-fn number(cell: &Cell) -> f64 {
-    match cell {
-        Cell::Number(n) => *n,
-        other => panic!("not a number: {other:?}"),
-    }
-}
-
-fn text(cell: &Cell) -> &str {
-    match cell {
-        Cell::Text(t) => t,
-        Cell::Empty => "",
-        other => panic!("not text: {other:?}"),
-    }
-}
-
-fn table<'a>(tables: &'a [Table], title: &str) -> &'a Table {
-    tables
-        .iter()
-        .find(|t| t.title == title)
-        .unwrap_or_else(|| panic!("no table {title}"))
-}
-
-fn column(table: &Table, name: &str) -> usize {
-    table.columns.iter().position(|c| c == name).expect(name)
 }
 
 fn close(actual: f64, expected: f64, tolerance: f64) {

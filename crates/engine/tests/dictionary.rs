@@ -1,6 +1,7 @@
 //! The dictionary commands, on made-up data.
 
-use statscraft_data::{Dataset, Value, Values};
+use crate::common::{numbers, strings};
+use statscraft_data::{Dataset, Value};
 use statscraft_engine::session::{RunResult, Session};
 
 const DATA: &str = "\
@@ -23,20 +24,6 @@ fn run(session: &mut Session, source: &str) -> RunResult {
     session
         .run(source, None)
         .unwrap_or_else(|errors| panic!("{errors:?}"))
-}
-
-fn strings(data: &Dataset, name: &str) -> Vec<String> {
-    match data.variable(name).unwrap().values() {
-        Values::String(v) => v.iter().map(str::to_string).collect(),
-        Values::Numeric(_) => panic!("{name} is numeric"),
-    }
-}
-
-fn numbers(data: &Dataset, name: &str) -> Vec<Option<f64>> {
-    match data.variable(name).unwrap().values() {
-        Values::Numeric(v) => v.iter().collect(),
-        Values::String(_) => panic!("{name} is a string"),
-    }
 }
 
 #[test]

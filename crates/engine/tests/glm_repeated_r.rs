@@ -15,6 +15,7 @@
 //! orthonormal contrast times the number of those levels (2 for time, 3 for task); F and the
 //! significance do not change.
 
+use crate::common::{near, row_keys};
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
 
@@ -61,36 +62,6 @@ fn run(syntax: &str) -> Vec<Table> {
     tables
 }
 
-/// The row headers joined with " / ", an empty header taking the one above it.
-fn row_keys(table: &Table) -> Vec<String> {
-    let mut carried = vec![String::new(); table.row_headers];
-    table
-        .rows
-        .iter()
-        .map(|row| {
-            for (level, cell) in row.iter().take(table.row_headers).enumerate() {
-                let shown = match cell {
-                    Cell::Text(t) if !t.is_empty() => Some(t.clone()),
-                    Cell::Number(n) => Some(format!("{n}")),
-                    _ => None,
-                };
-                if let Some(t) = shown {
-                    carried[level] = t;
-                    for deeper in carried.iter_mut().skip(level + 1) {
-                        deeper.clear();
-                    }
-                }
-            }
-            carried
-                .iter()
-                .filter(|s| !s.is_empty())
-                .cloned()
-                .collect::<Vec<_>>()
-                .join(" / ")
-        })
-        .collect()
-}
-
 fn cell<'a>(tables: &'a [Table], title: &str, row: &str, column: &str) -> &'a Cell {
     let table = tables
         .iter()
@@ -113,13 +84,6 @@ fn value(tables: &[Table], title: &str, row: &str, column: &str) -> f64 {
         Cell::Number(n) => *n,
         other => panic!("{title} / {row} / {column}: {other:?}"),
     }
-}
-
-fn near(actual: f64, expected: f64, what: &str) {
-    assert!(
-        (actual - expected).abs() <= 1e-8 + 1e-7 * expected.abs(),
-        "{what}: {actual} is not {expected}"
-    );
 }
 
 const EFFECTS: [(&str, &str); 3] = [
