@@ -62,7 +62,7 @@ use crate::twostep_dialog::{Anomaly, TwoStep};
 use crate::twostep_dialog_view;
 use crate::updates::Updates;
 use crate::windows::{Closing, Kind, Registry, WindowId, same};
-use crate::{editor, grid, grid_menu, highlight, themes, value_filter};
+use crate::{editor, fill, grid, grid_menu, highlight, themes, value_filter};
 use eframe::egui::{
     self, Align, Align2, Color32, ComboBox, FocusDirection, FontId, Key, Modifiers, Rect, RichText,
     ScrollArea, Sense, Stroke, StrokeKind, TextEdit, TextStyle, Ui, UiBuilder, pos2, vec2,
@@ -177,6 +177,8 @@ pub(crate) struct DataView {
     missing_dialog: Option<edits::MissingEditor>,
     /// The filter by values of a column.
     values_dialog: Option<value_filter::ValueFilter>,
+    /// The cell the fill handle is dragged over, until the drag ends.
+    fill_over: Option<(usize, usize)>,
     /// The Variable View rows selected before the last plain click, which the first click of
     /// a double-click on one of them takes away.
     rows_before_click: BTreeSet<usize>,
@@ -220,6 +222,7 @@ impl Default for DataView {
             labels_dialog: None,
             missing_dialog: None,
             values_dialog: None,
+            fill_over: None,
             rows_before_click: BTreeSet::new(),
             numbers_as_text: None,
         }
@@ -634,6 +637,8 @@ struct GridEvents {
     secondary: Option<grid::Hit>,
     /// A drag with the left button: where it began and what is under the pointer now.
     dragged: Option<(grid::Hit, grid::Hit)>,
+    /// The fill handle dragged: the cell under the pointer, and whether the drag ended.
+    fill: Option<(Option<(usize, usize)>, bool)>,
     /// The grid's response, which opens its menu.
     response: Option<egui::Response>,
 }
@@ -3305,6 +3310,15 @@ impl App {
         };
         let mut commit = false;
         let mut cancel = false;
+        // the handle on the corner of the selected cells, and the cells a drag would fill
+        let handle = (self.view.selected.as_ref())
+            .and_then(|s| fill::block_of(s, cases, data.variable_count()))
+            .map(|block| {
+                let preview = (self.view.fill_over)
+                    .and_then(|over| fill::extent(&block, over, cases, data.variable_count()))
+                    .map(|(_, new)| new);
+                fill::Handle { block, preview }
+            });
         let edit = &mut self.view.cell_edit;
         let new_row = usize::from(data.variable_count() > 0);
         let events = {
@@ -3320,6 +3334,7 @@ impl App {
                 &cell,
                 &|r| r < cases && struck(r),
                 edit.as_ref().map(|e| (e.row, e.column)),
+                handle.as_ref(),
                 &mut |ui, rect| {
                     if let Some(e) = edit.as_mut() {
                         (commit, cancel) = cell_editor(ui, rect, e);
@@ -3331,6 +3346,12 @@ impl App {
         let modifiers = ui.input(|i| i.modifiers);
         if select(&mut self.view.selected, &events, modifiers) {
             self.view.follow = true;
+        }
+        if let Some((over, done)) = events.fill {
+            self.view.fill_over = over.or(self.view.fill_over);
+            if done && let Some(over) = self.view.fill_over.take() {
+                self.fill_cells(over);
+            }
         }
         self.open_menu(events.secondary);
         if let Some(response) = &events.response {
@@ -3357,6 +3378,38 @@ impl App {
         }
         if commit {
             self.commit_cell();
+        }
+    }
+
+    /// The fill handle let go over the cell `over`: the selected cells go on over the cells
+    /// the drag reached, as a paste would put them, and the selection grows over them.
+    fn fill_cells(&mut self, over: (usize, usize)) {
+        let comma = self.decimal_comma();
+        let (Some(data), Some(selected)) = (
+            window_data(&self.session, &self.windows, self.here),
+            self.view.selected.as_ref(),
+        ) else {
+            return;
+        };
+        let (cases, variables) = (data.case_count(), data.variable_count());
+        let Some(block) = fill::block_of(selected, cases, variables) else {
+            return;
+        };
+        let Some(found) = fill::extent(&block, over, cases, variables) else {
+            return;
+        };
+        match fill::fill(data, &block, &found, comma) {
+            Ok(pasted) => {
+                let (rows, columns) = (&block.0, &block.1);
+                let new = &found.1;
+                self.view.selected = Some(grid::Selection {
+                    anchor: (rows.start.min(new.0.start), columns.start.min(new.1.start)),
+                    cursor: (rows.end.max(new.0.end) - 1, columns.end.max(new.1.end) - 1),
+                    ..Default::default()
+                });
+                self.run(&pasted.syntax, None, After::Show);
+            }
+            Err(message) => self.status = Err(message),
         }
     }
 
@@ -4267,6 +4320,7 @@ impl App {
             &cell,
             &|_| false,
             edit.as_ref().map(|e| (e.row, e.column)),
+            None,
             &mut |ui, rect| {
                 let Some(e) = edit.as_mut() else { return };
                 let Some(choices) = Field::ALL[e.column].choices() else {
@@ -5807,6 +5861,7 @@ fn paint_grid(
     cell: &dyn Fn(usize, usize) -> (Option<String>, Align),
     struck: &dyn Fn(usize) -> bool,
     editing: Option<(usize, usize)>,
+    fill: Option<&fill::Handle>,
     editor: &mut dyn FnMut(&mut Ui, Rect),
 ) -> GridEvents {
     let font = TextStyle::Body.resolve(ui.style());
@@ -6080,6 +6135,44 @@ fn paint_grid(
     }
     if response.secondary_clicked() {
         events.secondary = hit;
+    }
+    // the fill handle: a small square on the corner of the selected cells, which is dragged
+    // over the cells to fill; what the drag would fill is framed meanwhile
+    if let Some(handle) = fill.filter(|_| editing.is_none()) {
+        let cells_clip = Rect::from_min_max(cells, view.max).intersect(clip);
+        let painter = painter.with_clip_rect(cells_clip);
+        let stroke = Stroke::new(2.0, visuals.selection.stroke.color);
+        let (rows, columns) = &handle.block;
+        if let Some((new_rows, new_columns)) = &handle.preview {
+            let rows = rows.start.min(new_rows.start)..rows.end.max(new_rows.end);
+            let columns = columns.start.min(new_columns.start)..columns.end.max(new_columns.end);
+            let frame = Rect::from_min_max(
+                pos2(x(columns.start), y(rows.start)),
+                pos2(x(columns.end), y(rows.end)),
+            );
+            painter.rect_stroke(frame, 0.0, stroke, StrokeKind::Inside);
+        }
+        if visible_rows.contains(&(rows.end - 1)) && visible_columns.contains(&(columns.end - 1)) {
+            let corner = pos2(x(columns.end), y(rows.end));
+            let square = Rect::from_center_size(corner, vec2(8.0, 8.0));
+            painter.rect_filled(square, 1.0, visuals.selection.stroke.color);
+            let grip = ui.interact(
+                square.expand(2.0).intersect(cells_clip),
+                ui.make_persistent_id((id, "fill")),
+                Sense::drag(),
+            );
+            if grip.hovered() || grip.dragged() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+            }
+            if grip.dragged() || grip.drag_stopped() {
+                let over = grip.interact_pointer_pos().and_then(at);
+                let over = match over {
+                    Some(grid::Hit::Cell(r, c)) => Some((r, c)),
+                    _ => None,
+                };
+                events.fill = Some((over, grip.drag_stopped()));
+            }
+        }
     }
     events.response = Some(response);
     events
