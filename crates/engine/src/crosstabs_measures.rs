@@ -289,12 +289,24 @@ impl Counts<'_> {
         } else {
             self.f.to_vec()
         };
+        // the scores as deviations from their mean: the raw sums of squares of values far from
+        // 0 and close together lose every digit
+        let count: f64 = f.iter().flatten().sum();
+        let mean: f64 = f
+            .iter()
+            .map(|line| line.iter().zip(scores).map(|(c, y)| c * y).sum::<f64>())
+            .sum::<f64>()
+            / count;
         let mut total = (0.0, 0.0, 0.0);
         let mut within = 0.0;
         for line in &f {
             let n: f64 = line.iter().sum();
-            let s: f64 = line.iter().zip(scores).map(|(c, y)| c * y).sum();
-            let s2: f64 = line.iter().zip(scores).map(|(c, y)| c * y * y).sum();
+            let s: f64 = line.iter().zip(scores).map(|(c, y)| c * (y - mean)).sum();
+            let s2: f64 = line
+                .iter()
+                .zip(scores)
+                .map(|(c, y)| c * (y - mean).powi(2))
+                .sum();
             total = (total.0 + n, total.1 + s, total.2 + s2);
             if n > 0.0 {
                 within += s2 - s * s / n;
@@ -557,12 +569,15 @@ impl Counts<'_> {
         let sx: f64 = (0..r).map(|i| x[i] * rows[i]).sum();
         let sy: f64 = (0..c).map(|j| y[j] * columns[j]).sum();
         let (mx, my) = (sx / w, sy / w);
-        let ssx = (0..r).map(|i| x[i] * x[i] * rows[i]).sum::<f64>() - sx * sx / w;
-        let ssy = (0..c).map(|j| y[j] * y[j] * columns[j]).sum::<f64>() - sy * sy / w;
-        let mut cov = -sx * sy / w;
+        // sums of squares and cross-products of the deviations, not of the raw scores
+        let ssx = (0..r).map(|i| (x[i] - mx).powi(2) * rows[i]).sum::<f64>();
+        let ssy = (0..c)
+            .map(|j| (y[j] - my).powi(2) * columns[j])
+            .sum::<f64>();
+        let mut cov = 0.0;
         for i in 0..r {
             for j in 0..c {
-                cov += x[i] * y[j] * self.f[i][j];
+                cov += (x[i] - mx) * (y[j] - my) * self.f[i][j];
             }
         }
         let scale = (ssx * ssy).sqrt();

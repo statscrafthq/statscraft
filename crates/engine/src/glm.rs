@@ -428,9 +428,18 @@ impl Fit {
         (s, swept.iter().filter(|&&s| s).count())
     }
 
-    /// The diagonal of Y'WY: each dependent's raw sum of squares.
+    /// The scale of each dependent against which rounding noise in a residual variance is
+    /// judged: its sum of squares about the weighted mean when the model has an intercept (the
+    /// part that can be explained), else the raw sum of squares Y'WY. A dependent at 1E7 with
+    /// noise of 1 has a raw sum of squares 1E14 times its variance, so judged against the raw
+    /// one a fit with real residuals looked exact.
     fn raw(&self) -> Vec<f64> {
-        self.raw_y.clone()
+        (0..self.r)
+            .map(|j| match self.shift[j] != 0.0 {
+                true => self.zwz[self.p + j][self.p + j],
+                false => self.raw_y[j],
+            })
+            .collect()
     }
 
     /// G X'WX: row j is 1 at j and 0 at the other kept columns, and the coefficients of a

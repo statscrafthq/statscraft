@@ -233,6 +233,7 @@ mod selecting_cases;
 mod series_r;
 mod settings;
 mod shift_values;
+mod shifted_data;
 mod simulation;
 mod small_weights;
 mod spchart;

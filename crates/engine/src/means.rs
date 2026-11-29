@@ -733,7 +733,11 @@ fn anova(
     let w: f64 = sums.iter().map(|g| g.w).sum();
     let sum: f64 = sums.iter().map(|g| g.sum).sum();
     let within: f64 = sums.iter().map(|g| g.css).sum();
-    let between: f64 = sums.iter().map(|g| g.sum * g.sum / g.w).sum::<f64>() - sum * sum / w;
+    // from the deviations of the group means from the grand mean, not from the raw sums of
+    // squares, which lose every digit of values far from 0 and close together
+    let grand = sum / w;
+    let present = || sums.iter().filter(|g| g.w > 0.0);
+    let between: f64 = present().map(|g| g.w * (g.sum / g.w - grand).powi(2)).sum();
     let total_ss = between + within;
     // fractional weights can add up to less than the groups: no degrees of freedom then
     let df_within = (w - j).max(0.0);
@@ -761,11 +765,11 @@ fn anova(
             "no test of linearity for {named}: it needs three or more groups of a numeric control variable"
         ));
     }
-    let wx: f64 = sums.iter().map(|g| g.w * g.x).sum();
-    let wxx: f64 = sums.iter().map(|g| g.w * g.x * g.x).sum();
-    let xy: f64 = sums.iter().map(|g| g.x * g.sum).sum();
-    let sxy = xy - wx * sum / w;
-    let sxx = wxx - wx * wx / w;
+    let mean_x = sums.iter().map(|g| g.w * g.x).sum::<f64>() / w;
+    let sxy: f64 = present()
+        .map(|g| g.w * (g.x - mean_x) * (g.sum / g.w - grand))
+        .sum();
+    let sxx: f64 = present().map(|g| g.w * (g.x - mean_x).powi(2)).sum();
     let regression = sxy * sxy / sxx;
     let mut rows = vec![row("Between Groups", "(Combined)", between, j - 1.0, 0)];
     if linearity {
