@@ -1,17 +1,5 @@
 use super::*;
-
-fn one(source: &str) -> Command {
-    let (mut parsed, errors) = parse(source);
-    assert!(errors.is_empty(), "{source}: {errors:?}");
-    assert_eq!(parsed.len(), 1, "{source}");
-    parsed.remove(0).command
-}
-
-fn err(source: &str) -> SyntaxError {
-    let (_, mut errors) = parse(source);
-    assert_eq!(errors.len(), 1, "{source}: {errors:?}");
-    errors.remove(0)
-}
+use crate::test_util::{one, syntax_error as err, var};
 
 fn at(error: &SyntaxError) -> (u32, u32) {
     (error.span.line, error.span.column)
@@ -30,10 +18,6 @@ fn rows(expected: &[(&str, u32, u32)]) -> Vec<(String, u32, u32)> {
         .iter()
         .map(|&(name, first, last)| (name.to_string(), first, last))
         .collect()
-}
-
-fn var(name: &str) -> VarItem {
-    VarItem::Name(name.to_string())
 }
 
 fn range(first: &str, last: &str) -> VarItem {
@@ -107,7 +91,9 @@ fn splits_multi_line_commands_with_exact_line_ranges() {
         ("EXECUTE", 8, 8),
     ];
     assert_eq!(layout(source), rows(&expected));
-    assert_eq!(parse(source).0.len(), 4);
+    let (parsed, errors) = parse(source);
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(parsed.len(), 4);
 }
 
 #[test]

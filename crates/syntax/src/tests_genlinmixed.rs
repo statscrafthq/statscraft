@@ -1,6 +1,7 @@
 //! Parser tests of GENLINMIXED.
 
 use super::*;
+use crate::test_util::err;
 
 fn glmm(source: &str) -> GenLinMixed {
     let (mut parsed, errors) = parse(source);
@@ -9,12 +10,6 @@ fn glmm(source: &str) -> GenLinMixed {
         Command::GenLinMixed(g) => *g,
         other => panic!("{other:?}"),
     }
-}
-
-fn err(source: &str) -> String {
-    let (_, mut errors) = parse(source);
-    assert_eq!(errors.len(), 1, "{source}: {errors:?}");
-    errors.remove(0).message
 }
 
 #[test]

@@ -123,6 +123,8 @@ mod summarize;
 mod survival;
 mod table;
 #[cfg(test)]
+mod test_util;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod tests_adp;

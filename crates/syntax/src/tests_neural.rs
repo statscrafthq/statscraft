@@ -1,6 +1,7 @@
 //! Parser tests of MLP and RBF.
 
 use super::*;
+use crate::test_util::err;
 
 fn neural(source: &str) -> Neural {
     let (mut parsed, errors) = parse(source);
@@ -9,12 +10,6 @@ fn neural(source: &str) -> Neural {
         Command::Neural(n) => *n,
         other => panic!("{other:?}"),
     }
-}
-
-fn err(source: &str) -> String {
-    let (_, mut errors) = parse(source);
-    assert_eq!(errors.len(), 1, "{source}: {errors:?}");
-    errors.remove(0).message
 }
 
 #[test]

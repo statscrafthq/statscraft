@@ -1273,6 +1273,7 @@ pub(crate) fn manova(p: &mut Parser) -> PResult<Command> {
 mod tests {
     use super::*;
     use crate::parse;
+    use crate::test_util::err;
 
     fn manova(source: &str) -> Manova {
         let (mut parsed, errors) = parse(source);
@@ -1281,12 +1282,6 @@ mod tests {
             Command::Manova(m) => *m,
             other => panic!("{other:?}"),
         }
-    }
-
-    fn error(source: &str) -> String {
-        let (_, mut errors) = parse(source);
-        assert_eq!(errors.len(), 1, "{source}: {errors:?}");
-        errors.remove(0).message
     }
 
     #[test]
@@ -1306,7 +1301,7 @@ mod tests {
         // RESIDUALS alone is the casewise listing
         let m = manova("MANOVA a BY f(1,2) /RESIDUALS /DESIGN.");
         assert!(m.designs[0].residuals && !m.designs[0].residual_plot);
-        assert!(error("MANOVA a BY f(1,2) /PLOT=PIE /DESIGN.").contains("unexpected"));
+        assert!(err("MANOVA a BY f(1,2) /PLOT=PIE /DESIGN.").contains("unexpected"));
     }
 
     #[test]
@@ -1319,8 +1314,8 @@ mod tests {
         assert_eq!(m.matrix.input, Some(Some("set".to_string())));
         let m = manova("MANOVA a b BY f(1,2) /DESIGN.");
         assert_eq!(m.matrix.input, None);
-        assert!(error("MANOVA a b BY f(1,2) /MATRIX=IN(x) IN(y) /DESIGN.").contains("only once"));
-        assert!(error("MANOVA a b BY f(1,2) /MATRIX=NONE /DESIGN.").contains("unexpected"));
+        assert!(err("MANOVA a b BY f(1,2) /MATRIX=IN(x) IN(y) /DESIGN.").contains("only once"));
+        assert!(err("MANOVA a b BY f(1,2) /MATRIX=NONE /DESIGN.").contains("unexpected"));
     }
 
     #[test]
@@ -1351,8 +1346,8 @@ mod tests {
         // one ANALYSIS stays in effect for the designs after it
         let m = manova("MANOVA a b BY f(1,2) /ANALYSIS=(a / b) /DESIGN f /DESIGN.");
         assert!(m.designs.iter().all(|d| d.analysis.is_some()));
-        assert!(error("MANOVA a b BY f(1,2) /ANALYSIS=(a / b.").contains("unexpected"));
-        assert!(error("MANOVA a b BY f(1,2) /ANALYSIS=(a / ) /DESIGN.").contains("unexpected"));
+        assert!(err("MANOVA a b BY f(1,2) /ANALYSIS=(a / b.").contains("unexpected"));
+        assert!(err("MANOVA a b BY f(1,2) /ANALYSIS=(a / ) /DESIGN.").contains("unexpected"));
     }
 
     #[test]
@@ -1394,13 +1389,13 @@ mod tests {
         let m = manova("MANOVA y BY t(1,12) /PARTITION(t)=(3*2,4) /DESIGN t(2).");
         assert_eq!(m.designs[0].partitions[0].1, vec![2, 2, 2, 4]);
         assert!(
-            error("MANOVA y BY t(1,3) /PRINT=PARAMETERS(OPTIMAL).").contains("not supported yet")
+            err("MANOVA y BY t(1,3) /PRINT=PARAMETERS(OPTIMAL).").contains("not supported yet")
         );
-        assert!(error("MANOVA y BY t(1,3) /PRINT=DESIGN(BIAS).").contains("not supported yet"));
-        assert!(error("MANOVA y1 y2 /DESIGN /WSFACTORS=w(2).").contains("first subcommand"));
-        assert!(error("MANOVA y1 y2 /WSFACTORS=w(2) /WSDESIGN=CONSTANT.").contains("WSDESIGN"));
-        assert!(error("MANOVA y BY t(3,1).").contains("minimum first"));
-        assert!(error("MANOVA y BY t(1,3) /DESIGN t = 11.").contains("1 to 10"));
+        assert!(err("MANOVA y BY t(1,3) /PRINT=DESIGN(BIAS).").contains("not supported yet"));
+        assert!(err("MANOVA y1 y2 /DESIGN /WSFACTORS=w(2).").contains("first subcommand"));
+        assert!(err("MANOVA y1 y2 /WSFACTORS=w(2) /WSDESIGN=CONSTANT.").contains("WSDESIGN"));
+        assert!(err("MANOVA y BY t(3,1).").contains("minimum first"));
+        assert!(err("MANOVA y BY t(1,3) /DESIGN t = 11.").contains("1 to 10"));
     }
 
     #[test]
@@ -1434,10 +1429,10 @@ mod tests {
             let m = manova(&format!("MANOVA y1 y2 /CINTERVAL MULTIVARIATE({word})."));
             assert_eq!(m.designs[0].cinterval.multivariate, Some(kind));
         }
-        assert!(error("MANOVA y /POWER F(1).").contains("between 0 and 1"));
-        let e = error("MANOVA y /POWER ALPHA(.1).");
+        assert!(err("MANOVA y /POWER F(1).").contains("between 0 and 1"));
+        let e = err("MANOVA y /POWER ALPHA(.1).");
         assert!(e.contains("unexpected word ALPHA"), "{e}");
-        assert!(error("MANOVA y /CINTERVAL MULTIVARIATE(SCHEFFE).").contains("SCHEFFE"));
+        assert!(err("MANOVA y /CINTERVAL MULTIVARIATE(SCHEFFE).").contains("SCHEFFE"));
     }
 
     #[test]
@@ -1465,9 +1460,9 @@ mod tests {
         assert!(dc(1).raw && !dc(1).stan && !dc(1).estim && dc(1).cor);
         assert_eq!((dc(1).rotate, dc(1).alpha), (Rotation::Quartimax, 1.0));
         assert_eq!(dc(2).rotate, Rotation::Varimax);
-        assert!(error("MANOVA y1 y2 /PCOMPS NCOMP(0).").contains("NCOMP"));
-        assert!(error("MANOVA y1 y2 /DISCRIM ALPHA(2).").contains("ALPHA"));
-        assert!(error("MANOVA y1 y2 /DISCRIM ROTATE(PROMAX).").contains("unexpected"));
+        assert!(err("MANOVA y1 y2 /PCOMPS NCOMP(0).").contains("NCOMP"));
+        assert!(err("MANOVA y1 y2 /DISCRIM ALPHA(2).").contains("ALPHA"));
+        assert!(err("MANOVA y1 y2 /DISCRIM ROTATE(PROMAX).").contains("unexpected"));
     }
 
     #[test]
@@ -1510,7 +1505,7 @@ mod tests {
         );
         let term = &d.terms.as_ref().unwrap()[0];
         assert!(term.effects[0].crossed.is_empty() && !term.effects[0].is_constant());
-        let e = error("MANOVA y /CINTERVAL MULTIVARIATE.");
+        let e = err("MANOVA y /CINTERVAL MULTIVARIATE.");
         assert!(e.contains("unexpected end of command"), "{e}");
     }
 }

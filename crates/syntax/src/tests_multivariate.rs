@@ -3,19 +3,7 @@
 
 use super::*;
 use crate::VariableTransformation;
-
-fn one(source: &str) -> Command {
-    let (mut parsed, errors) = parse(source);
-    assert!(errors.is_empty(), "{source}: {errors:?}");
-    assert_eq!(parsed.len(), 1, "{source}");
-    parsed.remove(0).command
-}
-
-fn err(source: &str) -> String {
-    let (_, mut errors) = parse(source);
-    assert_eq!(errors.len(), 1, "{source}: {errors:?}");
-    errors.remove(0).message
-}
+use crate::test_util::{err, one};
 
 fn cluster(source: &str) -> Cluster {
     match one(source) {
@@ -1118,7 +1106,7 @@ fn catpca_errors() {
 
 #[test]
 fn catpca_ellipse_limits_and_points() {
-    let one = |source: &str| match parse(source).0.remove(0).command {
+    let one = |source: &str| match crate::test_util::one(source) {
         Command::Catpca(c) => *c,
         other => panic!("{other:?}"),
     };
@@ -1165,7 +1153,7 @@ fn catpca_ellipse_limits_and_points() {
 
 #[test]
 fn catpca_save_ellipse_areas() {
-    let one = |source: &str| match parse(source).0.remove(0).command {
+    let one = |source: &str| match crate::test_util::one(source) {
         Command::Catpca(c) => *c,
         other => panic!("{other:?}"),
     };

@@ -1,6 +1,7 @@
 //! Parser tests of the POWER commands.
 
 use super::*;
+use crate::test_util::syntax_error;
 
 fn power(source: &str) -> Power {
     let (mut parsed, errors) = parse(source);
@@ -13,9 +14,7 @@ fn power(source: &str) -> Power {
 }
 
 fn err(source: &str) -> String {
-    let (_, errors) = parse(source);
-    assert_eq!(errors.len(), 1, "{source}: {errors:?}");
-    format!("{:?}", errors[0])
+    format!("{:?}", syntax_error(source))
 }
 
 #[test]
