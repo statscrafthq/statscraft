@@ -701,6 +701,11 @@ impl Engine {
         let mut seen = std::collections::HashSet::new();
         names.retain(|name| seen.insert(name.clone()));
         let categorical = self.within(&command.categorical, &names, "CATEGORICAL")?;
+        // the command is defined on cases, not on frequencies: a weight is not applied, and
+        // the run says so rather than leave a reader to assume it was
+        if self.active()?.weight_variable().is_some() {
+            self.warn("MVA does not use case weights".to_string());
+        }
         let data = self.active()?;
         let shown = self.shown();
         let n = data.case_count();

@@ -6,6 +6,7 @@ no test or verification notes, no comparisons with other software, no internal h
 
 ## Unreleased
 
+- MVA says "MVA does not use case weights" when a weight is in effect, as PPLOT already did. Before, it ignored the weight without a word; the results are the same.
 - A number typed or pasted into a cell may carry thousands marks in groups of three (1,234,567, or 1.234.567,5 under SET DECIMAL=COMMA). A single mark with nothing after it, such as 1,234, reads both as a thousands mark and as a decimal comma, so it is refused with a message that says so.
 - REGRESSION: `/CASEWISE=DEFAULTS` with more temporary variables keeps the dependent, PRED and RESID columns; `/TEST(...)` works without the word METHOD; `CRITERIA=MAXSTEPS(n)` bounds the steps of the whole equation, not of each method; `STATISTICS=LABEL` says in a warning that it changes nothing.
 - FACTOR: a `MINEIGEN` on a later `/CRITERIA` replaces an earlier `FACTORS`, and `/SELECT` no longer matches a missing value of its variable (a user-missing one only with `/MISSING=INCLUDE`); a `/SELECT` value of the wrong type, or `/SELECT` with `MATRIX=IN`, is an error instead of an analysis of no or all cases.
