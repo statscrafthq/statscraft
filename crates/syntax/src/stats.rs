@@ -206,9 +206,10 @@ pub(crate) fn means(p: &mut Parser) -> PResult<Command> {
             } else {
                 keywords(p, &CHOICES, |p| p.unexpected(&names(&CHOICES)))?
             };
+            // the keywords add up in the order given; NONE clears what came before it
             for choice in chosen {
                 command.anova = choice > 0;
-                command.linearity = choice == 2;
+                command.linearity = choice == 2 || (choice > 0 && command.linearity);
             }
         } else if p.eat_keyword("MISSING") {
             p.eat(Punct::Eq);
@@ -642,7 +643,13 @@ pub(crate) fn oneway(p: &mut Parser) -> PResult<Command> {
                     3 => command.welch = true,
                     4 => command.brown_forsythe = true,
                     5 => command.effects = true,
-                    _ => {}
+                    _ => {
+                        command.descriptives = false;
+                        command.homogeneity = false;
+                        command.welch = false;
+                        command.brown_forsythe = false;
+                        command.effects = false;
+                    }
                 }
             }
         } else if p.eat_keyword("MISSING") {

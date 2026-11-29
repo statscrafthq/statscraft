@@ -772,6 +772,35 @@ fn oneway() {
 }
 
 #[test]
+fn statistics_keywords_add_up_and_none_clears_them() {
+    // one keyword must not undo another named next to it or in a later subcommand
+    for text in [
+        "MEANS y BY g /STATISTICS=LINEARITY ANOVA.",
+        "MEANS y BY g /STATISTICS=ANOVA LINEARITY.",
+        "MEANS y BY g /STATISTICS=LINEARITY /STATISTICS=ANOVA.",
+        "MEANS y BY g /STATISTICS=NONE ALL.",
+    ] {
+        let Command::Means(m) = one(text) else {
+            panic!()
+        };
+        assert!(m.anova && m.linearity, "{text}");
+    }
+    let Command::Means(m) = one("MEANS y BY g /STATISTICS=LINEARITY /STATISTICS=NONE.") else {
+        panic!()
+    };
+    assert!(!m.anova && !m.linearity);
+    let Command::Oneway(o) = one("ONEWAY y BY g /STATISTICS=ALL /STATISTICS=NONE.") else {
+        panic!()
+    };
+    assert!(!(o.descriptives || o.homogeneity || o.welch || o.brown_forsythe || o.effects));
+    let Command::Oneway(o) = one("ONEWAY y BY g /STATISTICS=DESCRIPTIVES /STATISTICS=NONE WELCH.")
+    else {
+        panic!()
+    };
+    assert!(!o.descriptives && o.welch);
+}
+
+#[test]
 fn oneway_template_is_accepted_and_ignored() {
     let Command::Oneway(o) = one("ONEWAY a BY g /TEMPLATE='t.sgt' /PLOT=MEANS.") else {
         panic!()
