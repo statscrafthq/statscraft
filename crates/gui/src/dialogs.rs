@@ -1281,6 +1281,37 @@ mod tests {
     use super::testing::{open, run_in, runs, v};
     use super::*;
 
+    /// The texts between quotes of Rust code, leaving out comments and the character literal
+    /// '"'; an escaped quote does not end a text. (A raw string with a quote in it is not
+    /// handled: the dialog files have none.)
+    fn string_literals(code: &str) -> Vec<&str> {
+        let bytes = code.as_bytes();
+        let (mut out, mut i) = (Vec::new(), 0);
+        while i < bytes.len() {
+            match bytes[i] {
+                b'/' if bytes.get(i + 1) == Some(&b'/') => {
+                    while i < bytes.len() && bytes[i] != b'\n' {
+                        i += 1;
+                    }
+                }
+                b'\'' if bytes.get(i + 1) == Some(&b'"') && bytes.get(i + 2) == Some(&b'\'') => {
+                    i += 3;
+                }
+                b'"' => {
+                    let start = i + 1;
+                    i = start;
+                    while i < bytes.len() && bytes[i] != b'"' {
+                        i += if bytes[i] == b'\\' { 2 } else { 1 };
+                    }
+                    out.push(&code[start..i.min(bytes.len())]);
+                    i += 1;
+                }
+                _ => i += 1,
+            }
+        }
+        out
+    }
+
     /// The option tables of the window's own dialogs hold catalog keys where they hold no
     /// ready text; each key is in the English catalog (`t` gives the key back for one that is
     /// not).
@@ -1312,13 +1343,50 @@ mod tests {
             edits::FORMAT_KINDS.iter().map(|k| k.label).collect(),
             vec!["core-percentile-groups-label"],
         ];
-        let is_key =
-            |s: &str| s.contains('-') && s.chars().all(|c| c.is_ascii_lowercase() || c == '-');
+        // a key is lowercase letters, digits and hyphens with a hyphen in it; an entry that holds
+        // ready text is not one
+        let is_key = |s: &str| {
+            s.contains('-')
+                && s.starts_with(|c: char| c.is_ascii_lowercase())
+                && s.chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        };
         let keys: Vec<&str> = lists.concat().into_iter().filter(|s| is_key(s)).collect();
         assert!(keys.len() > 100, "only {} keys", keys.len());
         for key in keys {
             assert_ne!(crate::i18n::t(key), key, "{key} is not in the catalog");
         }
+        // the tables of every dialog file, not only the ones listed above: each text of the
+        // code of a *dialog*.rs file (before its tests) that is shaped like a key is in the
+        // catalog. The files are the ones in the folder, so a new dialog is checked at once.
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let (mut files, mut found) = (0, 0);
+        let mut missing = Vec::new();
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if !name.ends_with(".rs") || !name.contains("dialog") {
+                continue;
+            }
+            let source = std::fs::read_to_string(&path).unwrap();
+            let code = source.split("#[cfg(test)]").next().unwrap();
+            files += 1;
+            for text in string_literals(code).into_iter().filter(|s| is_key(s)) {
+                found += 1;
+                // `t` wants a key that lives for the whole run
+                let key: &'static str = Box::leak(text.to_string().into_boxed_str());
+                if crate::i18n::t(key) == key {
+                    missing.push(format!("{name}: {text}"));
+                }
+            }
+        }
+        assert!(files > 30, "only {files} dialog files");
+        assert!(found > 500, "only {found} keys in them");
+        assert!(
+            missing.is_empty(),
+            "not in the catalog:\n{}",
+            missing.join("\n")
+        );
     }
 
     #[test]

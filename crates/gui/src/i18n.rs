@@ -292,9 +292,15 @@ mod tests {
             let source = std::fs::read_to_string(&path).unwrap();
             for call in ["t(", "t_args("] {
                 for (at, _) in source.match_indices(call) {
-                    // `t(` alone, not the end of a longer name such as `set(`
+                    // `t(` alone, not the end of a longer name such as `set(`, nor the text
+                    // of a string such as "t(" of this test
                     let before = source[..at].chars().next_back();
-                    if before.is_some_and(|c| c.is_alphanumeric() || c == '_') {
+                    if before.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '"') {
+                        continue;
+                    }
+                    // nor an example in a comment
+                    let line = source[..at].rsplit('\n').next().unwrap();
+                    if line.trim_start().starts_with("//") {
                         continue;
                     }
                     // a key may start on the next line
@@ -303,11 +309,14 @@ mod tests {
                         continue;
                     };
                     let key = &rest[..rest.find('"').unwrap()];
-                    // not a key: the examples in comments and the strings of this test
+                    // a call names a key of lowercase letters, digits and hyphens: a text in its
+                    // place is a mistake, not something to skip
                     let is_key = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
-                    if key == "key" || key.is_empty() || !key.chars().all(is_key) {
-                        continue;
-                    }
+                    assert!(
+                        !key.is_empty() && key.chars().all(is_key),
+                        "{}: malformed key {key:?}",
+                        path.display()
+                    );
                     used += 1;
                     assert!(english.contains_key(key), "{}: {key}", path.display());
                 }

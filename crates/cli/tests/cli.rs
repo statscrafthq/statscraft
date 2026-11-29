@@ -648,7 +648,10 @@ fn a_syntax_file_in_a_legacy_code_page_is_read_by_detection_or_by_name() {
     // without --encoding the system's legacy code page decodes the byte to one character
     dir.ok(&["run", "legacy.sps"]);
     let description = dir.json(&["describe", "out.sav", "--json"]);
-    assert_eq!(label_of(&description, "age").chars().count(), 4);
+    let label = label_of(&description, "age");
+    assert_eq!(label.chars().count(), 4);
+    // a byte no code page maps would come out as the replacement character, also one character
+    assert!(!label.contains('\u{FFFD}'), "{label}");
     let out = dir.run(&["run", "legacy.sps", "--encoding", "klingon"]);
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("unknown encoding klingon"));
