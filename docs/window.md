@@ -122,6 +122,7 @@ A right click opens a menu over what it lands on. The top of the menu names what
   - Frequencies or Descriptives (numeric variables only), run at once.
   - Rename.
   - Insert variable before: a new numeric variable `new_1`.
+  - Filter by values...: lists the distinct values of the variable with their counts (up to 2,000), a search box and a check box for each; Check shown and Uncheck shown act on the values the search shows. OK keeps the cases with a checked value through a filter variable, so no case is deleted, for example `COMPUTE filter_$ = (ANY(region, 'north', 'east')).` then `FILTER BY filter_$.`. From the command line or MCP, FREQUENCIES gives the same list of values and counts, and the syntax is the same.
   - Change to numeric, on a text column whose values are all plain numbers (such a column shows `(123)` after its name): runs `ALTER TYPE` with a format that holds every value, and blank values become missing. Ctrl+Z brings the text back. The same columns carry `numbers_as_text` in `describe` on the command line and in MCP.
   - Copy, Paste (from the first case of the first column), Delete.
 - **On a cell**:

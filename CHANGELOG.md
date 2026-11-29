@@ -6,6 +6,7 @@ no test or verification notes, no comparisons with other software, no internal h
 
 ## Unreleased
 
+- The right-click menu of a Data View column has Filter by values...: the distinct values of the variable with their counts, a search box and a check box for each. OK writes a filter variable that keeps the cases with a checked value (system-missing too, when checked) and deletes none; Ctrl+Z and `FILTER OFF` bring every case back.
 - A text column in the Data View whose values are all plain numbers shows `(123)` after its name, and its right-click menu has Change to numeric, which runs `ALTER TYPE` with a format that holds every value (a code such as 01234 is never offered, as its zero would go). `describe` on the command line and in MCP reports the same columns, with the format, as `numbers_as_text`.
 - A value label typed or pasted into a numeric cell is stored as its code when exactly one value has that label (any case, spaces at the ends left out), so cells copied with labels shown paste back; a text that is no label, or the label of two values, is still refused with the row and variable named.
 - GET DATA reads a delimited text file in UTF-16 or in a named code page a block at a time too, not as a whole: a UTF-16 file of 1,000,000 cases and 43 variables (1.5 GB) peaked at 3.7 GB and now peaks at 0.5 GB, the data itself, in 13 seconds instead of 17; a 750 MB file in windows-1252 went from 2.9 GB to 0.5 GB. The data is the same.

@@ -120,6 +120,7 @@ mod tsmodel_dialog_view;
 mod twostep_dialog;
 mod twostep_dialog_view;
 mod updates;
+mod value_filter;
 mod windows;
 
 use eframe::egui;
