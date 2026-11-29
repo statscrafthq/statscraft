@@ -104,7 +104,7 @@ fn loop_errors() {
     );
     assert_eq!(
         error(&mut session, "LOOP #i = 1 TO 2.\nCOMPUTE x = 1."),
-        "LOOP without END LOOP: close the loop with END LOOP in the same run"
+        "line 2: LOOP without END LOOP: close the loop with END LOOP in the same run"
     );
     assert_eq!(
         error(&mut session, "BREAK."),

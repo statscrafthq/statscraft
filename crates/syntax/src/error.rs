@@ -46,6 +46,16 @@ impl SyntaxError {
         self.hint = Some(hint.into());
         self
     }
+
+    /// Says the error is in the text a macro made or a file brought in, whose line and column
+    /// are not those of the source: the hint starts with where, then keeps the error's own.
+    pub(crate) fn in_origin(mut self, origin: &str) -> Self {
+        self.hint = Some(match self.hint.take() {
+            Some(own) => format!("in {origin}; {own}"),
+            None => format!("in {origin}"),
+        });
+        self
+    }
 }
 
 impl fmt::Display for SyntaxError {

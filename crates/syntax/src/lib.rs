@@ -650,8 +650,8 @@ pub fn parse_command(raw: &RawCommand) -> Result<Command, SyntaxError> {
     parse_raw(raw)
         .map_err(error)
         .map_err(|error| match &raw.origin {
-            Some(origin) if error.hint.is_none() => error.hint(format!("in {origin}")),
-            _ => error,
+            Some(origin) => error.in_origin(origin),
+            None => error,
         })
 }
 
