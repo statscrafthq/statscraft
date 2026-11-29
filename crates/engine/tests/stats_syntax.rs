@@ -564,6 +564,7 @@ const SEEDS: &[&str] = &[
 ];
 /// STATS_SYNTAX_SCAN=1 times every seed alone and prints those that take over 3 seconds.
 #[test]
+#[ignore = "manual tool: set STATS_SYNTAX_SCAN=1 and run with --ignored to time every seed"]
 fn scan_for_slow_seeds() {
     if std::env::var("STATS_SYNTAX_SCAN").is_err() {
         return;

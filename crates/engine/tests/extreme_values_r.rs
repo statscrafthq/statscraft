@@ -2,10 +2,9 @@
 //! beside system-missing, LOWEST and HIGHEST in missing ranges, and very old and far dates,
 //! written as .sav, .zsav, .por, CSV and workbook files and read back by the engine.
 //!
-//! Set `DUMP_DIR` to a folder to write the files there instead of comparing, so that R (haven,
-//! readxl and the base readers) can read them and the bits it finds can be kept below. The kept
-//! bits are a snapshot of what R was shown when the tests were written: the test itself runs
-//! neither, so it tells that a file changed or reads differently.
+//! The kept bits are a snapshot of what R (haven, readxl and the base readers) was shown when the
+//! tests were written: the test itself runs neither, so it tells that a file changed or reads
+//! differently.
 
 use statscraft_data::{Dataset, MissingValues, Values};
 use statscraft_engine::session::Session;
@@ -444,21 +443,6 @@ fn written(dir: &Path) -> Session {
         .run(&source, None)
         .unwrap_or_else(|e| panic!("{e:?}"));
     session
-}
-
-#[test]
-fn dump_the_files_for_r() {
-    let Some(dump) = std::env::var_os("DUMP_DIR") else {
-        return;
-    };
-    let dir = temp_dir("dump");
-    written(&dir);
-    std::fs::create_dir_all(&dump).unwrap();
-    for entry in std::fs::read_dir(&dir).unwrap() {
-        let entry = entry.unwrap();
-        std::fs::copy(entry.path(), Path::new(&dump).join(entry.file_name())).unwrap();
-    }
-    std::fs::remove_dir_all(&dir).ok();
 }
 
 fn bits_of(data: &Dataset, name: &str) -> Vec<String> {
