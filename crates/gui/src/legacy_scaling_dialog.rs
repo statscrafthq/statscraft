@@ -39,7 +39,7 @@ pub struct Spec {
 
 const HOMALS: Spec = Spec {
     name: "HOMALS",
-    title: "Homogeneity Analysis (HOMALS)",
+    title: "models-adv-title-homals",
     print: &[
         ("FREQ", "more-als-frequencies"),
         ("DISCRIM", "more-als-discrimination"),
@@ -61,7 +61,7 @@ const HOMALS: Spec = Spec {
 
 const PRINCALS: Spec = Spec {
     name: "PRINCALS",
-    title: "Nonlinear Principal Components (PRINCALS)",
+    title: "models-adv-title-princals",
     print: &[
         ("FREQ", "more-als-frequencies"),
         ("LOADINGS", "more-als-loadings-component"),
@@ -84,7 +84,7 @@ const PRINCALS: Spec = Spec {
 
 const OVERALS: Spec = Spec {
     name: "OVERALS",
-    title: "Nonlinear Canonical Correlation (OVERALS)",
+    title: "models-adv-title-overals",
     print: &[
         ("FREQ", "more-als-frequencies"),
         ("CENTROID", "more-mds-centroids"),
