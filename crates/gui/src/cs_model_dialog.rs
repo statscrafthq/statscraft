@@ -8,7 +8,7 @@ use crate::advanced_dialogs::{
 };
 use crate::analyze_dialogs::keywords;
 use crate::dialogs::whole;
-use crate::i18n::{t, t_args};
+use crate::i18n::{lower, t, t_args};
 use crate::stats_dialogs::{numeric, parse};
 use crate::survival_dialog::{event, saved};
 use crate::syntax_text::{number, quote, value};
@@ -1091,7 +1091,7 @@ impl SampleModel {
                         1,
                         &t_args(
                             "models-cs-the-number-of",
-                            &[("what", t(label).to_lowercase().into())],
+                            &[("what", lower(t(label)).into())],
                         ),
                     )?
                 }
@@ -1159,7 +1159,7 @@ impl SampleModel {
                     1,
                     &t_args(
                         "models-cs-the-number-of",
-                        &[("what", t(label).to_lowercase().into())],
+                        &[("what", lower(t(label)).into())],
                     ),
                 )?
                 .filter(|n| *n != 25),

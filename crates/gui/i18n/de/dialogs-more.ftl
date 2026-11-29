@@ -29,8 +29,8 @@ more-default-name = Standardname
 more-default-root = Standardstamm
 more-not-a-variable = { $name } ist keine Variable mehr
 more-not-valid-name = { $what } ist kein gültiger Variablenname
-more-what-most-iterations = die Höchstzahl an Iterationen
-more-what-number-of-dimensions = die Anzahl der Dimensionen
+more-what-most-iterations = Höchstzahl an Iterationen
+more-what-number-of-dimensions = Anzahl der Dimensionen
 more-add-series = Fügen Sie mindestens eine Reihe hinzu
 
 ## Naive Bayes
@@ -70,10 +70,10 @@ more-nb-choose-target = Wählen Sie die Zielvariable
 more-nb-percent-range = Der Trainingsanteil muss über 0 und unter 100 liegen
 more-nb-choose-partition = Wählen Sie die Partitionsvariable
 more-nb-need-partition = Die Testfälle stammen aus einer Trainingspartition; wählen Sie eine
-more-nb-what-number = die Anzahl der Prädiktoren
+more-nb-what-number = Anzahl der Prädiktoren
 more-nb-give-number = Geben Sie die Anzahl der Prädiktoren an
-more-nb-what-intervals = die Anzahl der Intervalle
-more-nb-what-value-name = der Name des vorhergesagten Werts
-more-nb-what-root = der Wahrscheinlichkeitsstamm
-more-nb-what-probabilities = die Anzahl der Wahrscheinlichkeiten
+more-nb-what-intervals = Anzahl der Intervalle
+more-nb-what-value-name = Name des vorhergesagten Werts
+more-nb-what-root = Wahrscheinlichkeitsstamm
+more-nb-what-probabilities = Anzahl der Wahrscheinlichkeiten
 more-nb-give-root = Geben Sie einen Stammnamen für die Wahrscheinlichkeiten an

@@ -196,3 +196,37 @@ same way. Add a term here when a catalog uses it for the first time.
 | Peer group | Grupo de pares |
 | Lag, Differencing | Defasagem, Diferenciação |
 | Anomaly index | Índice de anomalia |
+| Seed (random) | Semente |
+| Intercept (the model term), Constant (a regression or ARIMA constant) | Intercepto, Constante |
+| Within-subjects, Between-subjects | Intrassujeitos (invariable, also after a singular noun), Entressujeitos |
+| Subject (conjoint, repeated measures) | Sujeito |
+| Cut point, Cutoff | Ponto de corte (Threshold: Limiar) |
+| Layer (tables, split), Stratum, Strata | Camada, Estrato, Estratos |
+| Odds ratio | Razão de chances |
+| Prior, Posterior | Priori, Posteriori (in running text: a priori, a posteriori) |
+| Listwise, Pairwise | Por lista, Aos pares |
+| Stepwise, Forward, Backward, Enter, Remove | Passo a passo, Progressivo, Regressivo, Inserir, Remover |
+| Leverage | Alavancagem |
+| Rank, Ties | Posto, Empates |
+| Template, Preset, Tag (a request tag) | Modelo, Predefinição, Marca |
+| User-missing, System-missing | Ausente do usuário, Ausente do sistema |
+| Count, Effective count | Contagem, Contagem efetiva |
+| Covariate | Covariável |
+| Hazard | Risco |
+| Response rate | Taxa de resposta |
+| Bootstrap | Bootstrap |
+| Fit, Goodness of fit | Ajuste, Qualidade do ajuste |
+| Eigenvalue | Autovalor |
+| Lead | Avanço |
+
+## Fragments in sentence templates
+
+A fragment (a message with `what` in its key) is a noun phrase that the program puts into the
+`{ $what }` slot of a template. One rule for all of them:
+
+- A fragment keeps its article (o, a, os, as, um, uma, cada) and starts in lower case, like the
+  English source. Title, subtitle and footnote carry o/a as well.
+- A template never puts a preposition that contracts with the article (de, em, a, por) before
+  `{ $what }`; it uses *para* (no contraction) or a direct object (`informe { $what }`).
+- A template that states a rule uses the colon form `{ $what }: use ...` with the imperative of
+  *você*, so no verb or adjective has to agree with the gender or number of the fragment.

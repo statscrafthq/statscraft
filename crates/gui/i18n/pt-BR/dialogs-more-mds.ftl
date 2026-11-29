@@ -68,7 +68,7 @@ more-mds-residuals = Resíduos
 
 ## PROXSCAL: messages
 
-more-mds-from-0-to-1 = { $what } deve estar entre 0 e 1
+more-mds-from-0-to-1 = { $what }: use um valor de 0 a 1
 more-mds-choose-matrix-file = escolha o arquivo de matriz
 more-mds-what-proximities = as proximidades
 more-mds-one-weight-each = informe uma variável de ponderação para cada uma das { $count } variáveis de proximidade
@@ -221,7 +221,7 @@ more-mds-fixed-identity = coordenadas fixas só combinam com o modelo de identid
 more-mds-lambda-range = LAMBDA deve ser maior que 0 e no máximo 1
 more-mds-omega-negative = OMEGA não pode ser negativo
 more-mds-what-stress-change = a variação do stress
-more-mds-not-negative = { $what } não pode ser negativo
+more-mds-not-negative = { $what }: use um valor não negativo
 
 ## Optimal scaling: variables, recoding and missing values
 
@@ -270,7 +270,7 @@ more-scal-empty-root = Uma raiz vazia usa a do próprio comando
 ## Optimal scaling: messages
 
 more-scal-what-weight = a ponderação de { $name }
-more-scal-above-0 = { $what } deve ser maior que 0
+more-scal-above-0 = { $what }: use um valor maior que 0
 more-scal-what-groups = o número de grupos de { $name }
 more-scal-give-groups = informe o número de grupos de { $name }
 more-scal-groups-too-large = o número de grupos de { $name } é grande demais
@@ -278,7 +278,7 @@ more-scal-what-width = a largura do intervalo de { $name }
 more-scal-width-above-0 = a largura do intervalo de { $name } deve ser maior que 0
 more-scal-two-variables = adicione pelo menos duas variáveis de análise
 more-scal-one-active = pelo menos uma variável de análise não pode ser suplementar
-more-scal-below-limit = { $what } deve ser menor que 1000000000
+more-scal-below-limit = { $what }: use um valor menor que 1000000000
 more-scal-cases-format = informe os casos suplementares como números inteiros a partir de 1, e os intervalos como 4-9
 more-scal-range-backward = o intervalo suplementar { $first }-{ $last } está em ordem inversa
 more-scal-case-past-last = o caso suplementar { $case } passa do último caso ({ $cases })
@@ -297,8 +297,8 @@ more-scal-first-below = a primeira dimensão representada deve ser menor que o n
 more-scal-what-last-dimension = a última dimensão representada
 more-scal-last-range = a última dimensão representada deve ser maior que a primeira e no máximo { $dims }
 more-scal-bad-root = { $root } não pode iniciar nomes de variáveis
-more-scal-root-too-long = a raiz de { $what } tem no máximo { $longest } caracteres
-more-scal-own-place = { $what } precisam de um lugar próprio
+more-scal-root-too-long = { $what }: a raiz tem no máximo { $longest } caracteres
+more-scal-own-place = { $what }: cada um precisa de um lugar próprio
 
 ## Older optimal scaling commands (HOMALS, PRINCALS, OVERALS, ANACOR)
 

@@ -199,3 +199,50 @@ same way. Add a term here when a catalog uses it for the first time.
 | Peer group | Vergleichsgruppe |
 | Lag, Differencing | Lag, Differenzenbildung |
 | Anomaly index | Anomalieindex |
+
+## Fragments in sentence templates
+
+The program inserts a fragment (a message with "what" in its id, or a label) as `{ $what }` into a
+template, in any combination, so neither side may depend on gender, number or case.
+
+- A fragment is a bare noun phrase in the nominative, without article, and starts with a capital
+  ("Anzahl der Versuche", "Höchste Kategorienzahl"). Adjectives take the strong nominative
+  ending (m. -er, f. -e, n. -es, plural -e). "Jeder/Jede/Jedes" stays where English says "each";
+  "a/the" is dropped.
+- A template always puts `{ $what }` first, as a colon form with fixed text after it:
+  `{ $what }: Wert größer als 0 erforderlich`. No article, preposition, verb or adjective of a
+  template ever agrees with the fragment.
+- Where a fragment contains another fragment, it uses "von" or parentheses with a bare noun
+  ("Start von { $what }", "{ $what } (Anzahl)").
+- Known limit: some call sites in the program lower-case a label before inserting it
+  (`to_lowercase()`), which makes a German noun start with a small letter. That needs a code change.
+
+## Terms unified across the catalogs
+
+| English | German |
+|---|---|
+| Seed (random) | Startwert (Anfangswert is for initial values) |
+| Intercept, Constant | Konstante (the syntax keyword INTERCEPT stays) |
+| Within-subjects, Between-subjects | Innersubjekt-, Zwischensubjekt- (Innersubjektfaktor, Zwischensubjektfaktoren) |
+| Cut point | Trennwert |
+| Cutoff, Threshold | Schwellenwert, in compounds -schwelle (Klassifikationsschwelle, Ausreißerschwelle) |
+| Layer (neural, tables), Stratum, Strata | Schicht, Schichten (geschichtet) |
+| Subject (conjoint, repeated measures) | Subjekt |
+| Target (simulation output) | Zielgröße |
+| Odds ratio | Odds Ratio |
+| Prior, Posterior | Prior, Posterior |
+| Listwise, Pairwise | Listenweise, Paarweise |
+| Stepwise, Forward, Backward, Enter | Schrittweise, Vorwärts, Rückwärts, Einschluss |
+| Leverage | Hebelwert |
+| Rank, Ties | Rang, Bindungen |
+| Template, Preset, Tag | Vorlage, Voreinstellung, Marke |
+| User-missing, System-missing | Benutzerdefiniert fehlend, Systemdefiniert fehlend |
+| Count, Effective count | Anzahl, Effektive Anzahl |
+| Lead | Lead |
+| Case (row of data) | Fall |
+| Covariate | Kovariate |
+| Hazard | Hazard |
+| Response rate | Antwortrate |
+| Bootstrap | Bootstrap |
+| Fit, Goodness of fit | Anpassung, Anpassungsgüte |
+| Eigenvalue | Eigenwert |

@@ -1,7 +1,7 @@
 //! The MANOVA (classic), Partial Least Squares (PLS) and Nearest Neighbor (KNN) dialogs. Options
 //! left as they are add nothing to the syntax, so the command runs with its own defaults.
 
-use crate::i18n::{FluentValue, t, t_args};
+use crate::i18n::{FluentValue, lower, t, t_args};
 use crate::stats_dialogs::numeric;
 use crate::syntax_text::names;
 use statscraft_data::Dataset;
@@ -583,7 +583,7 @@ impl Knn {
                         name,
                         &t_args(
                             "stats-multivar-name-for",
-                            &[("what", t(what).to_lowercase().into())]
+                            &[("what", lower(t(what)).into())]
                         )
                     )?
                 )),

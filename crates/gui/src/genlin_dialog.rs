@@ -6,7 +6,7 @@
 use crate::advanced_dialogs::{MeansTable, Terms, covariate_values, full_factorial};
 use crate::analyze_dialogs::keywords;
 use crate::dialogs::whole;
-use crate::i18n::{t, t_args};
+use crate::i18n::{lower, t, t_args};
 use crate::stats_dialogs::{parse, percent};
 use crate::syntax_text::{number, value};
 use statscraft_data::Dataset;
@@ -587,7 +587,7 @@ impl GeneralizedLinear {
             return Err(t_args(
                 "models-genlin-link-not-with-distribution",
                 &[
-                    ("link", t(GENLIN_LINKS[self.link].1).to_lowercase().into()),
+                    ("link", lower(t(GENLIN_LINKS[self.link].1)).into()),
                     (
                         "distribution",
                         t(GENLIN_DISTRIBUTIONS[self.distribution].1)

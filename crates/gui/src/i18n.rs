@@ -135,6 +135,15 @@ pub fn t(key: &'static str) -> &'static str {
         .or_insert_with(|| Box::leak(format(language, key, None).into_boxed_str()))
 }
 
+/// A label as it reads inside a sentence: lower case, except in German, where every noun
+/// keeps its capital.
+pub fn lower(text: &str) -> String {
+    match LANGUAGES[CURRENT.get()].code {
+        "de" => text.to_string(),
+        _ => text.to_lowercase(),
+    }
+}
+
 /// A message with arguments, such as `t_args("key", &[("file", name.into())])`.
 pub fn t_args(key: &str, args: &[(&str, FluentValue)]) -> String {
     let mut fluent = FluentArgs::new();
@@ -379,5 +388,15 @@ mod tests {
         assert_eq!(t("menu-analyze"), "Analyse");
         set_language("en");
         assert_eq!(t("menu-file"), "File");
+    }
+
+    #[test]
+    fn a_label_in_a_sentence_keeps_its_capital_in_german_only() {
+        set_language("de");
+        assert_eq!(lower("Häufigkeit"), "Häufigkeit");
+        set_language("fr");
+        assert_eq!(lower("Fréquence"), "fréquence");
+        set_language("en");
+        assert_eq!(lower("Frequency"), "frequency");
     }
 }

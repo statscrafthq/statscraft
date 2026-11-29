@@ -4,7 +4,7 @@
 //! variables and written data. Each dialog adds its own tables, plots and options.
 
 use crate::dialogs::whole;
-use crate::i18n::{FluentValue, t, t_args};
+use crate::i18n::{FluentValue, lower, t, t_args};
 use crate::loglinear_dialog::optional;
 use crate::proximities_dialog::output_target;
 use crate::stats_dialogs::parse;
@@ -491,7 +491,7 @@ pub fn save_syntax(
                 return Err(t_args(
                     "more-scal-root-too-long",
                     &[
-                        ("what", t(label).to_lowercase().into()),
+                        ("what", lower(t(label)).into()),
                         ("longest", (*longest).into()),
                     ],
                 ));
@@ -517,7 +517,7 @@ pub fn outfile_syntax(
     let mut places: Vec<String> = Vec::new();
     let mut declare = String::new();
     for (i, (keyword, label)) in table.iter().enumerate() {
-        let what = t(label).to_lowercase();
+        let what = lower(t(label));
         let Some(target) = output_target(choices[i], &files[i], &datasets[i], &what)? else {
             continue;
         };
