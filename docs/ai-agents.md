@@ -95,6 +95,6 @@ The window accepts syntax only from programs of the same user on the same comput
 - At start it creates a random token and writes the address and the token to `statscraft/gui.json` in `$XDG_RUNTIME_DIR` on Linux, `%LOCALAPPDATA%` on Windows, or `~/.config` otherwise. The file is readable only by the user.
 - Every request must carry that token; a request without it is refused. The command line reads the token from the file and sends it only to a loopback address.
 - Requests larger than 64 MB are refused.
-- When the window closes, it removes its file.
+- When the window closes, it removes its file. With two windows open the later one holds the file, so the command line and MCP talk to it; when it closes, the file goes back to the earlier window if that one is still open.
 
 What this means in practice: any program running as you can drive the window, just as it could run `statscraft` itself. Syntax sent to the window can do what syntax can do: read files, and write files with `SAVE` or `AGGREGATE OUTFILE`. The same connection lets a program read and change the text of your syntax windows, open .sps files in new ones, and save a syntax window to a file; saving does not replace another existing file unless the request says so. Treat an agent that can use `-s gui` like an agent that can run commands in your shell.
