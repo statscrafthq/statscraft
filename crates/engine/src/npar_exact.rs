@@ -799,6 +799,152 @@ pub(crate) fn marginal_tail(
     Some((two.min(1.0), one.min(1.0), point))
 }
 
+/// The exact significance of the one-sample chi-square test of the cell counts `observed`
+/// against the expected proportions `share` (summing to 1): over every way the cases can fall
+/// in the cells (multinomial), the probability that the statistic reaches the observed one and
+/// the probability that it equals it (equal within 1e-7 relative counts as equal). None when
+/// there are more than `budget` ways.
+pub(crate) fn chi_square_tail(observed: &[u64], share: &[f64], budget: f64) -> Option<(f64, f64)> {
+    let k = observed.len();
+    let n: u64 = observed.iter().sum();
+    if k < 2 || ln_choose((n + k as u64 - 1) as f64, (k - 1) as f64) > budget.ln() {
+        return None;
+    }
+    let n = n as usize;
+    let mut ln_factorial = vec![0.0; n + 1];
+    for x in 1..=n {
+        ln_factorial[x] = ln_factorial[x - 1] + (x as f64).ln();
+    }
+    // a cell's part of the statistic and of the log probability for x cases
+    let term = |cell: usize, x: usize| -> (f64, f64) {
+        let e = n as f64 * share[cell];
+        let xf = x as f64;
+        (
+            (xf - e).powi(2) / e,
+            xf * share[cell].ln() - ln_factorial[x],
+        )
+    };
+    let statistic: f64 = (0..k).map(|c| term(c, observed[c] as usize).0).sum();
+    // the cells from c on with no cases left: their part of the statistic
+    let mut empty_after = vec![0.0; k + 1];
+    for c in (0..k).rev() {
+        empty_after[c] = empty_after[c + 1] + term(c, 0).0;
+    }
+    let slack = 1e-7 * statistic.abs().max(1e-300);
+    let (mut at_least, mut equal) = (0.0, 0.0);
+    // every split, walked with a stack (a deep recursion would need one frame per cell)
+    let mut stack = vec![(0, n, 0.0, ln_factorial[n])];
+    while let Some((cell, left, sum, ln_p)) = stack.pop() {
+        let (sum, ln_p) = if left == 0 {
+            (sum + empty_after[cell], ln_p)
+        } else if cell == k - 1 {
+            let (s, l) = term(cell, left);
+            (sum + s, ln_p + l)
+        } else {
+            for x in 0..=left {
+                let (s, l) = term(cell, x);
+                stack.push((cell + 1, left - x, sum + s, ln_p + l));
+            }
+            continue;
+        };
+        if sum >= statistic - slack {
+            let p = ln_p.exp();
+            at_least += p;
+            if sum <= statistic + slack {
+                equal += p;
+            }
+        }
+    }
+    Some((at_least.min(1.0), equal.min(1.0)))
+}
+
+/// P(D < d) for the one-sample Kolmogorov-Smirnov statistic D of `n` cases against a
+/// continuous distribution given in advance, by the matrix method of Marsaglia, Tsang and Wang
+/// (2003, Evaluating Kolmogorov's distribution, Journal of Statistical Software 8(18)). None
+/// when the matrix products would take more than `budget` steps.
+pub(crate) fn kolmogorov_below(n: u64, d: f64, budget: f64) -> Option<f64> {
+    type Matrix = Vec<Vec<f64>>;
+    let nd = n as f64 * d;
+    let k = nd.floor() as usize + 1;
+    let m = 2 * k - 1;
+    if (m as f64).powi(3) * 2.0 * (n as f64).log2().max(1.0) > budget {
+        return None;
+    }
+    let h = k as f64 - nd;
+    let mut a: Matrix = (0..m)
+        .map(|i| (0..m).map(|j| if i + 1 >= j { 1.0 } else { 0.0 }).collect())
+        .collect();
+    for i in 0..m {
+        a[i][0] -= h.powi(i as i32 + 1);
+        a[m - 1][i] -= h.powi((m - i) as i32);
+    }
+    if 2.0 * h - 1.0 > 0.0 {
+        a[m - 1][0] += (2.0 * h - 1.0).powi(m as i32);
+    }
+    for (i, row) in a.iter_mut().enumerate() {
+        for (j, v) in row.iter_mut().enumerate().take(i + 1) {
+            for g in 1..=(i + 1 - j) {
+                *v /= g as f64;
+            }
+        }
+    }
+    let multiply = |x: &Matrix, y: &Matrix| -> Matrix {
+        x.iter()
+            .map(|row| {
+                let mut out = vec![0.0; m];
+                for (&xl, yl) in row.iter().zip(y) {
+                    if xl != 0.0 {
+                        for (o, &v) in out.iter_mut().zip(yl) {
+                            *o += xl * v;
+                        }
+                    }
+                }
+                out
+            })
+            .collect()
+    };
+    // a matrix with its power of 1e140 kept apart, so the products do not overflow
+    let scale = |x: &mut Matrix, e: &mut i32| {
+        let largest = x.iter().flatten().fold(0.0f64, |b, v| b.max(v.abs()));
+        if largest > 1e140 {
+            x.iter_mut().flatten().for_each(|v| *v *= 1e-140);
+            *e += 1;
+        }
+    };
+    // A^n by squaring
+    let (mut result, mut result_e): (Option<Matrix>, i32) = (None, 0);
+    let (mut base, mut base_e) = (a, 0);
+    let mut left = n;
+    while left > 0 {
+        if left & 1 == 1 {
+            let mut product = match &result {
+                Some(r) => multiply(r, &base),
+                None => base.clone(),
+            };
+            result_e += base_e;
+            scale(&mut product, &mut result_e);
+            result = Some(product);
+        }
+        left >>= 1;
+        if left > 0 {
+            base = multiply(&base, &base);
+            base_e *= 2;
+            scale(&mut base, &mut base_e);
+        }
+    }
+    let mut s = result?[k - 1][k - 1];
+    // times n! / n^n, a factor at a time, rescaled before it underflows
+    let mut e = 140.0 * result_e as f64;
+    for i in 1..=n {
+        s *= i as f64 / n as f64;
+        if s < 1e-140 {
+            s *= 1e140;
+            e -= 140.0;
+        }
+    }
+    Some((s * 10f64.powf(e)).clamp(0.0, 1.0))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -847,6 +993,38 @@ mod tests {
         let (two, one, point) = marginal_tail(&[(1.0, 3.0, 4)], 12.0, 1e9).unwrap();
         assert!((one - 1.0 / 16.0).abs() < 1e-12 && (point - 1.0 / 16.0).abs() < 1e-12);
         assert!((two - 2.0 / 16.0).abs() < 1e-12, "{two}");
+    }
+
+    #[test]
+    fn chi_square_tail_by_enumeration() {
+        // R, every multinomial outcome written out (lab/oracles/npar-exact/chisq_exact.R):
+        // nine equal cells with 1 1 1 1 3 1 1 2 1 cases, and five cells with 1 3 1 1 2 cases
+        // against the proportions 1 2 3 2 1
+        let (p, point) =
+            chi_square_tail(&[1, 1, 1, 1, 3, 1, 1, 2, 1], &[1.0 / 9.0; 9], 1e7).unwrap();
+        assert!((p - 0.9821919588770102).abs() < 1e-12, "{p}");
+        assert!((point - 0.0769561777100538).abs() < 1e-12, "{point}");
+        let share = [1.0, 2.0, 3.0, 2.0, 1.0].map(|s| s / 9.0);
+        let (p, point) = chi_square_tail(&[1, 3, 1, 1, 2], &share, 1e7).unwrap();
+        assert!((p - 0.536823257687850).abs() < 1e-12, "{p}");
+        assert!((point - 0.103844007073152).abs() < 1e-12, "{point}");
+        // C(1000009, 9) ways are too many
+        assert!(chi_square_tail(&[100_000; 10], &[0.1; 10], 1e7).is_none());
+    }
+
+    #[test]
+    fn kolmogorov_distribution_by_the_matrix_method() {
+        // R 4.3 ks.test(exact = TRUE) (lab/oracles/npar-exact/ks_exact.R): 1 - p at D
+        for (n, d, p) in [
+            (12, 1.0 / 6.0, 0.839863484324105),
+            (12, 0.183192798731142, 0.751679242695428),
+            (12, 0.300671035882778, 0.185426153555534),
+            (300, 0.0625, 0.183899616100267),
+        ] {
+            let below = kolmogorov_below(n, d, 1e9).unwrap();
+            assert!((1.0 - below - p).abs() < 1e-10, "{n} {d}: {}", 1.0 - below);
+        }
+        assert!(kolmogorov_below(1_000_000, 0.01, 1e9).is_none());
     }
 
     #[test]

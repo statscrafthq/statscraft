@@ -1624,7 +1624,11 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  significances for Wilcoxon, sign, McNemar, Mann-Whitney and the runs tests (MC gives them too, as\n\
                  exact results replace simulated ones), for the two-sample K-S (every assignment of the cases to the groups), the median test of several groups (every split of the cases above the median), Kruskal-Wallis and Jonckheere-Terpstra (every labelling of the cases), marginal homogeneity (each case off the diagonal puts either value of its pair first) and for Friedman, Kendall and Cochran (every arrangement of\n\
                  each case's values over the columns, as Exact Sig. and Point Probability; too large a problem\n\
-                 keeps the asymptotic one with a warning); other tests stay asymptotic, with a warning. ANALYSIS (default)\n\
+                 keeps the asymptotic one with a warning), for CHISQUARE (every way the cases can fall in the\n\
+                 categories), the median test of two groups past 30 cases (Fisher) and the one-sample K-S against a\n\
+                 normal, uniform or exponential distribution whose parameters are given (the exact distribution of\n\
+                 the largest difference); a one-sample K-S against the Poisson or with parameters from the data keeps\n\
+                 the asymptotic significance, with a warning. ANALYSIS (default)\n\
                  leaves out cases missing on a test's variables, LISTWISE cases missing on any variable of the command.\n\
                  A weight repeats each case as often as its weight rounded to a whole number. SAMPLE and KS_SIM change\n\
                  nothing.",

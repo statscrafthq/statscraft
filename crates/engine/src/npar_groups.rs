@@ -1020,6 +1020,18 @@ fn median(
                 )),
             }
         }
+        // two groups past 30 cases, METHOD=EXACT: Fisher's exact test, as below 30
+        if run.exact && !ranged && chi.is_some() && exact.is_none() {
+            let (g1, g2) = (above[0] as u64, above[1] as u64);
+            let (p, _) = fisher(g1, n[0] as u64 - g1, g2, n[1] as u64 - g2);
+            if p.is_nan() {
+                run.warnings.push(format!(
+                    "/METHOD: the exact significance of the median test of {name} needs too many steps; the asymptotic one is shown"
+                ));
+            } else {
+                exact = Some(p);
+            }
+        }
         if let Some((low, cells)) = test.sparse {
             notes.push(format!(
                 "{name}: {low} of {cells} cells have expected frequencies less than 5."

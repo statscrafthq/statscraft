@@ -359,6 +359,56 @@ fn method_exact_adds_exact_significances() {
 }
 
 #[test]
+fn method_exact_chi_square_ks_and_median() {
+    // R (scripts in lab/oracles/npar-exact): the chi-square tails with every multinomial
+    // outcome written out, the K-S tails of ks.test(exact = TRUE), and fisher.test
+    let (tables, warnings) = small(
+        "NPAR TESTS /CHISQUARE=x /CHISQUARE=x(4,8) /EXPECTED=1 2 3 2 1
+         /K-S(UNIFORM 0 10)=x /K-S(NORMAL 5 2)=x /K-S(EXPONENTIAL 5)=x /K-S(NORMAL)=x
+         /METHOD=EXACT.",
+    );
+    let value = |t: &Table, name: &str, column: usize| {
+        let row = (0..t.rows.len()).find(|&i| label(t, i, 0) == name).unwrap();
+        num(t, row, column)
+    };
+    let chi = nth(&tables, "Chi-Square Test Statistics", 0);
+    near(value(chi, "Exact Sig.", 1), 0.9821919588770102, 12);
+    near(value(chi, "Point Probability", 1), 0.0769561777100538, 12);
+    let chi = nth(&tables, "Chi-Square Test Statistics", 1);
+    near(value(chi, "Chi-Square", 1), 3.625, 12);
+    near(value(chi, "Exact Sig.", 1), 0.536823257687850, 12);
+    near(value(chi, "Point Probability", 1), 0.103844007073152, 12);
+    for (n, p) in [
+        (0, 0.839863484324105),
+        (1, 0.751679242695428),
+        (2, 0.185426153555534),
+    ] {
+        let ks = nth(&tables, "One-Sample", n);
+        let row = (0..ks.rows.len())
+            .find(|&i| label(ks, i, 0) == "Exact Sig. (2-tailed)")
+            .unwrap();
+        near(num(ks, row, 2), p, 10);
+    }
+    // estimated parameters: no exact significance, and a warning says why
+    let ks = nth(&tables, "One-Sample", 3);
+    assert!(empty(ks, ks.rows.len() - 1, 2));
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("normal has no exact significance")),
+        "{warnings:?}"
+    );
+    // two groups of 20: past 30 cases the median test is a chi-square, and EXACT adds Fisher's
+    let (tables, _) = run("INPUT PROGRAM.\nLOOP #i = 1 TO 20.\n\
+         COMPUTE g = 1.\nCOMPUTE x = #i.\nEND CASE.\n\
+         COMPUTE g = 2.\nCOMPUTE x = #i + 10.\nEND CASE.\nEND LOOP.\nEND FILE.\n\
+         END INPUT PROGRAM.\nNPAR TESTS /MEDIAN=x BY g(2,1) /METHOD=EXACT.");
+    let median = nth(&tables, "Median Test", 1);
+    near(value(median, "Median", 1), 15.5, 12);
+    near(value(median, "Exact Sig.", 1), 0.00384752730837753, 12);
+}
+
+#[test]
 fn weights_repeat_cases() {
     let weighted = "COMPUTE w2 = RND(weight * 2).\nWEIGHT BY w2.\n";
     let tables = survey(&format!(

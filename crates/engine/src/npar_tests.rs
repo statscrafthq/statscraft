@@ -583,6 +583,10 @@ fn chi_square(
         ("df".to_string(), Vec::new()),
         ("Asymp. Sig.".to_string(), Vec::new()),
     ];
+    if run.exact {
+        stats.push(("Exact Sig.".to_string(), Vec::new()));
+        stats.push(("Point Probability".to_string(), Vec::new()));
+    }
     let mut notes = Vec::new();
     // the categories of the range, when there is one; every whole number in it is a row
     if let Some((lo, hi)) = range
@@ -695,6 +699,25 @@ fn chi_square(
         stats[2]
             .1
             .push(usable.then(|| chi_square_p(chi, k as f64 - 1.0)));
+        if run.exact {
+            // every way the cases can fall in the categories (multinomial)
+            let tail = if usable {
+                let counts: Vec<u64> = cells.iter().map(|c| c.1.round() as u64).collect();
+                let shares: Vec<f64> = (0..k).map(|i| expect(i) / n).collect();
+                let tail = crate::npar_exact::chi_square_tail(&counts, &shares, 2e7);
+                if tail.is_none() {
+                    run.warnings.push(format!(
+                        "/METHOD: the exact significance of the chi-square test of {} needs too many steps; the asymptotic one is shown",
+                        v.name()
+                    ));
+                }
+                tail
+            } else {
+                None
+            };
+            stats[3].1.push(tail.map(|t| t.0));
+            stats[4].1.push(tail.map(|t| t.1));
+        }
         if usable {
             let share = 100.0 * low as f64 / k as f64;
             notes.push(format!(
@@ -1056,6 +1079,22 @@ fn one_sample_ks(
     }
     row_labels.push(("Kolmogorov-Smirnov Z".into(), String::new()));
     row_labels.push(("Asymp. Sig. (2-tailed)".into(), String::new()));
+    // the exact distribution of D is known for a continuous distribution given in advance
+    let exact = run.exact && distribution != KsDistribution::Poisson && !parameters.is_empty();
+    if run.exact {
+        row_labels.push(("Exact Sig. (2-tailed)".into(), String::new()));
+        if !exact {
+            run.warnings.push(format!(
+                "/METHOD: the one-sample K-S test against the {} has no exact significance ({}); the asymptotic one is shown",
+                group.split(' ').next().unwrap_or_default().to_lowercase(),
+                if distribution == KsDistribution::Poisson {
+                    "a discrete distribution"
+                } else {
+                    "its parameters come from the data"
+                }
+            ));
+        }
+    }
     let mut cells: Vec<Vec<Cell>> = vec![Vec::new(); row_labels.len()];
     for v in variables {
         let cases = run.cases(&[v]);
@@ -1107,7 +1146,18 @@ fn one_sample_ks(
                 Cell::Number(z),
                 sig,
             ]);
+            if exact {
+                let below = crate::npar_exact::kolmogorov_below(n as u64, absolute, 1e10);
+                if below.is_none() {
+                    run.warnings.push(format!(
+                        "/METHOD: the exact significance of the one-sample K-S test of {} needs too many steps; the asymptotic one is shown",
+                        v.name()
+                    ));
+                }
+                column.push(number(below.map(|b| 1.0 - b)));
+            }
         }
+        column.resize(row_labels.len(), Cell::Empty);
         for (cell, value) in cells.iter_mut().zip(column) {
             cell.push(value);
         }
