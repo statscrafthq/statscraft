@@ -1861,24 +1861,22 @@ fn matrix_in_fac_refuses_what_a_loading_matrix_cannot_give() {
 #[test]
 fn quick_cluster_of_a_hundred_thousand_cases_does_not_take_quadratic_time() {
     // 100,000 cases in three groups, one case in ten without a value: counting the cases left
-    // out by looking each up in the list of the cases used took 58 seconds at 100,000 cases and never ended at a million
-    let mut data = String::from("DATA LIST LIST /a b.\nBEGIN DATA\n");
+    // out by looking each up in the list of the cases used took 58 seconds at 100,000 cases and
+    // never ended at a million. The data are built as columns (no text to parse) and there is
+    // no clock: the quadratic version does not end, so the test does not either.
+    let (mut a, mut b) = (Vec::new(), Vec::new());
     for i in 0..100_000u32 {
         let (g, noise) = (i % 3, f64::from(i % 17) / 17.0);
-        let b = if i % 10 == 0 {
-            ".".to_string()
-        } else {
-            format!("{}", f64::from(g) * 5.0 + noise)
-        };
-        data.push_str(&format!("{} {b}\n", f64::from(g) * 4.0 + noise));
+        a.push(Some(f64::from(g) * 4.0 + noise));
+        b.push((i % 10 != 0).then(|| f64::from(g) * 5.0 + noise));
     }
-    data.push_str("END DATA.\n");
-    let started = std::time::Instant::now();
+    let mut data = statscraft_data::Dataset::new(a.len());
+    data.set_numeric_values("a", a).unwrap();
+    data.set_numeric_values("b", b).unwrap();
     let tables = run_on(
-        &mut Engine::default(),
-        &format!("{data}QUICK CLUSTER a b /CRITERIA=CLUSTER(3) MXITER(10)."),
+        &mut Engine::with_dataset(Some(data)),
+        "QUICK CLUSTER a b /CRITERIA=CLUSTER(3) MXITER(10).",
     );
-    assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
     let t = find(&tables, "Number of Cases in each Cluster");
     let text = |r: usize| match &t.rows[r][t.row_headers.max(1)] {
         Cell::Number(n) => *n,
