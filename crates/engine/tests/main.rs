@@ -135,6 +135,7 @@ mod knn;
 mod lag_sample_r;
 mod large_offsets;
 mod legacy_scaling;
+mod leverage_of_unselected_cases;
 mod list_r;
 mod logic_r;
 mod logistic;

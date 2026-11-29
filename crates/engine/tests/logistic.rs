@@ -833,8 +833,10 @@ LOGISTIC REGRESSION y WITH g x /CATEGORICAL=g /SAVE=PRED PGROUP.",
 
 // Thirty cases; g = 1 selects 19 of them (one g is missing, so that case is unselected too). The
 // expected values come from glm() on the selected cases, with the classification of both groups
-// and, for the unselected cases, the leverage of the Algorithms manual, h - v h^2 / (1 + v h),
-// and the Cook's distance built on it.
+// and, for the unselected cases, the leverage the case would have if it were added, h / (1 + h)
+// with h = v x' (X'VX)^-1 x (the printed formula of the Algorithms manual has an extra factor v in
+// its second term, which lets the leverage pass 1), and the Cook's distance built on it; the
+// values are those of lab/oracles/leverage-unselected/logistic_select.R.
 const SELECT_DATA: &str = "DATA LIST FREE / g x y.
 BEGIN DATA
 1 3.32 0
@@ -923,29 +925,29 @@ fn select_fits_the_selected_cases_and_reports_both_groups() {
         (
             2,
             0.650_040_543_8,
-            0.179_133_184_8,
-            0.117_484_517_2,
+            0.157_357_632_3,
+            0.100_536_046_5,
             0.349_959_456_2,
         ),
         (
             5,
             0.708_025_303_7,
-            0.223_038_983_9,
-            0.696_121_604_9,
+            0.189_508_948_4,
+            0.567_002_625_4,
             -0.708_025_303_7,
         ),
         (
             7,
             0.288_552_145_9,
-            0.070_459_227_5,
-            0.186_890_918_7,
+            0.066_723_090_8,
+            0.176_272_437_4,
             0.711_447_854_1,
         ),
         (
             29,
             0.258_423_132_0,
-            0.079_681_025_9,
-            0.030_171_142_2,
+            0.074_859_272_8,
+            0.028_197_655_7,
             -0.258_423_132_0,
         ),
     ] {

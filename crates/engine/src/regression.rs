@@ -2138,10 +2138,12 @@ fn case_values(
             let (lever, mahal) = if in_fit[k] {
                 (h, if origin { eq.c * h } else { (eq.c - 1.0) * h })
             } else {
+                // h counts the weight once already: the leverage of the added case is
+                // ht / (1 + ht), less gk / (W + gk) when the intercept's share is taken out
                 let added = if origin {
-                    h / (1.0 + h / gk)
+                    h / (1.0 + h)
                 } else {
-                    gk * ((1.0 / eq.w + h) / (1.0 + 1.0 / eq.w + h) - 1.0 / (eq.w + 1.0))
+                    ht / (1.0 + ht) - gk / (eq.w + gk)
                 };
                 (
                     added,
