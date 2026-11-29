@@ -190,3 +190,7 @@ same way. Add a term here when a catalog uses it for the first time.
 | Peer group | Grupo de pares |
 | Lag, Differencing | Retardo, Diferenciación |
 | Anomaly index | Índice de anomalía |
+
+## Prompts under a dialog
+
+The orange line under a dialog tells the user what is missing. One form for all of them: the polite imperative of usted, starting in lower case ("añada al menos una variable", "elija la variable dependiente", "indique el nombre de la variable de destino"). All but a few of the 297 prompts are already written this way. A prompt that names a list or a field first uses the colon form with the imperative after it (`{ $what }: añada al menos una variable`).

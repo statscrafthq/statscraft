@@ -151,7 +151,7 @@ impl Advanced {
             Advanced::Correspondence(_) => t("models-adv-title-correspondence"),
             Advanced::Mca(_) => t("models-adv-title-mca"),
             Advanced::Catpca(_) => t("models-adv-title-catpca"),
-            Advanced::Homals(d) | Advanced::Princals(d) | Advanced::Overals(d) => d.spec().title,
+            Advanced::Homals(d) | Advanced::Princals(d) | Advanced::Overals(d) => t(d.spec().title),
             Advanced::Anacor(_) => t("models-adv-title-anacor"),
             Advanced::Km(_) => t("models-adv-title-km"),
             Advanced::LifeTables(_) => t("models-adv-title-life-tables"),
