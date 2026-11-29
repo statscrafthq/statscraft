@@ -1529,7 +1529,7 @@ mod tests {
         // the line sets the case
         session.run(&edit("High", false).unwrap(), None).unwrap();
         with(&session, "rate", |v| {
-            assert_eq!(cell_text(v, 0, false), "2")
+            assert_eq!(cell_text(v, 0, false), "2.00")
         });
     }
 
