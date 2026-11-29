@@ -269,6 +269,39 @@ fn typed_number(text: &str, comma: bool) -> Result<String, String> {
     value(&text.replace(',', "."), false).map_err(|_| format!("{text:?} is not a number"))
 }
 
+/// A number typed into a numeric cell, or else the text of a value label of the variable (any
+/// case, spaces at the ends left out) as the code it labels: a number is a number even when a
+/// label reads the same, and a text that is the label of two values, or of none, is refused.
+fn typed_or_labelled(variable: &Variable, text: &str, comma: bool) -> Result<String, String> {
+    let error = match typed_number(text, comma) {
+        Ok(number) => return Ok(number),
+        Err(error) => error,
+    };
+    let labels = variable.value_labels();
+    if labels.is_empty() {
+        return Err(error);
+    }
+    let wanted = text.trim().to_lowercase();
+    let mut codes = labels
+        .iter()
+        .filter(|(_, label)| label.trim().to_lowercase() == wanted)
+        .filter_map(|(code, _)| match code {
+            Value::Number(code) => Some(*code),
+            Value::String(_) => None,
+        });
+    match (codes.next(), codes.next()) {
+        (Some(code), None) => Ok(number(code)),
+        (Some(_), Some(_)) => Err(format!(
+            "{text:?} is the label of more than one value of {}",
+            variable.name()
+        )),
+        _ => Err(format!(
+            "{text:?} is not a number or a value label of {}",
+            variable.name()
+        )),
+    }
+}
+
 /// The syntax that sets one cell: `case` counts from 0, `$CASENUM` from 1. An empty numeric
 /// cell becomes system-missing. With `comma` a number is typed with a decimal comma.
 pub fn cell_edit(
@@ -292,7 +325,7 @@ pub fn cell_edit(
             None => typed_number(trimmed, comma)?,
         }
     } else {
-        typed_number(trimmed, comma)?
+        typed_or_labelled(variable, trimmed, comma)?
     };
     Ok(format!(
         "IF ($CASENUM = {}) {} = {new}.",
@@ -1450,6 +1483,54 @@ mod tests {
         });
         let error = with(&session, "age", |v| cell_edit(v, 0, "old")).unwrap_err();
         assert_eq!(error, "\"old\" is not a number");
+    }
+
+    #[test]
+    fn a_value_label_typed_into_a_numeric_cell_is_its_code_when_exactly_one_value_has_it() {
+        let mut session = survey();
+        let source = "COMPUTE rate = 1.\nVALUE LABELS rate 1 'Low' 2 'High' 3 'Mr. X' 4 'Yes, maybe' \
+            5 'Same' 6 'same' 7 '10' 8 '\u{d5}ie' 9 ' Padded '.";
+        session.run(source, None).unwrap();
+        let edit = |text: &str, comma: bool| {
+            with(&session, "rate", |v| super::cell_edit(v, 0, text, comma))
+        };
+        let set = |code: u8| Ok(format!("IF ($CASENUM = 1) rate = {code}."));
+        // any case, spaces at the ends, a letter that is not ASCII
+        for (text, code) in [
+            ("Low", 1),
+            (" low ", 1),
+            ("HIGH", 2),
+            ("\u{f5}ie", 8),
+            ("padded", 9),
+        ] {
+            assert_eq!(edit(text, false), set(code), "{text:?}");
+            assert_eq!(edit(text, true), set(code), "{text:?} with a comma");
+        }
+        // marks of the number syntax in a label do not matter: it is no number
+        for comma in [false, true] {
+            assert_eq!(edit("Mr. X", comma), set(3));
+            assert_eq!(edit("Yes, maybe", comma), set(4));
+        }
+        // a number is a number, though a label reads the same
+        assert_eq!(
+            edit("10", false),
+            Ok("IF ($CASENUM = 1) rate = 10.".to_string())
+        );
+        // two values with the label: refused, so is a text that labels none
+        let two = edit("same", false).unwrap_err();
+        assert_eq!(two, "\"same\" is the label of more than one value of rate");
+        assert_eq!(
+            edit("Medium", false).unwrap_err(),
+            "\"Medium\" is not a number or a value label of rate"
+        );
+        // a variable without labels keeps its message
+        let plain = with(&session, "age", |v| super::cell_edit(v, 0, "Low", false));
+        assert_eq!(plain.unwrap_err(), "\"Low\" is not a number");
+        // the line sets the case
+        session.run(&edit("High", false).unwrap(), None).unwrap();
+        with(&session, "rate", |v| {
+            assert_eq!(cell_text(v, 0, false), "2")
+        });
     }
 
     #[test]
