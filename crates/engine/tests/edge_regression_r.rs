@@ -489,3 +489,77 @@ fn an_empty_casewise_plot_list_keeps_the_default_instead_of_panicking() {
     );
     assert!(errors.is_empty(), "{errors:?}");
 }
+
+#[test]
+fn a_perfect_fit_keeps_its_variances_at_zero_and_its_correlations_defined() {
+    // Rounding can leave the unexplained share of a perfect fit a hair below 0. The standard
+    // errors of the standardized coefficients and the variances of the coefficients are then 0,
+    // never empty or negative, and the correlations of the coefficients do not depend on the
+    // residual variance: R, cov2cor(solve(crossprod(cbind(1, x1, x3)))).
+    let correlations = [
+        [1.0, -0.7576916956337229, -0.5983801489790348],
+        [-0.7576916956337229, 1.0, 0.0654653670707982],
+        [-0.5983801489790348, 0.0654653670707982, 1.0],
+    ];
+    let formulas = [
+        "3*x1 - 0.7*x3 + 0.1",
+        "0.3*x1 + 1.7*x3 - 2.2",
+        "x1/3 + x3/7",
+        "1.1*x1 - 0.1*x3 + 1e3",
+        "0.07*x1 + 0.13*x3 - 0.9",
+        "-5.5*x1 + 2.25*x3 + 0.3",
+    ];
+    for formula in formulas {
+        let mut engine = Engine::default();
+        let (commands, errors) = parse(&format!(
+            "{DATA}COMPUTE yp = {formula}.\nDATASET DECLARE corb.\n\
+             REGRESSION /STATISTICS=COEFF SES ZPP BCOV /DEPENDENT=yp /METHOD=ENTER x1 x3 \
+             /OUTFILE=CORB(corb)."
+        ));
+        assert!(errors.is_empty(), "{errors:?}");
+        let mut tables = Vec::new();
+        for command in &commands {
+            tables.extend(engine.execute(&command.command).expect("runs"));
+        }
+        let zero = |cell: &Cell, what: &str| {
+            assert!(
+                matches!(cell, Cell::Number(n) if (0.0..1e-8).contains(n)),
+                "{formula}: {what} is {cell:?}"
+            );
+        };
+        let coefficients = tables.iter().find(|t| t.title == "Coefficients").unwrap();
+        let ses = coefficients
+            .column_titles()
+            .iter()
+            .position(|t| t == "Standardized Coefficients / Std. Error")
+            .unwrap();
+        for row in &coefficients.rows[1..] {
+            zero(&row[ses], "SES");
+        }
+        let bcov = tables
+            .iter()
+            .find(|t| t.title == "Coefficient Correlations")
+            .unwrap();
+        // the covariance block follows the two correlation rows; its diagonal is 0
+        for (i, row) in bcov.rows[2..].iter().enumerate() {
+            zero(&row[3 + i], "a variance");
+        }
+        let (commands, _) = parse("DATASET ACTIVATE corb.");
+        engine.execute(&commands[0].command).expect("activates");
+        let data = engine.dataset().unwrap();
+        for (c, want) in correlations.iter().enumerate() {
+            let statscraft_data::Values::Numeric(v) =
+                data.variable(&format!("P{}", c + 1)).unwrap().values()
+            else {
+                panic!("P{} is a string", c + 1)
+            };
+            for (k, want) in want.iter().enumerate() {
+                let got = v.get(k).unwrap_or(f64::NAN);
+                assert!(
+                    (got - want).abs() <= 1e-9,
+                    "{formula}: CORR row {k} column {c}: {got} is not {want}"
+                );
+            }
+        }
+    }
+}

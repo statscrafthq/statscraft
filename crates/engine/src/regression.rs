@@ -504,6 +504,9 @@ struct Fit {
     df_res: f64,
     mse: f64,
     swept: Matrix,
+    /// 1 - R square from the swept matrix, never below 0 (rounding can leave a perfect fit a
+    /// hair below it).
+    unexplained: f64,
     /// b, its standard error, for the variables in the equation (in order) and the constant.
     b: Vec<(usize, f64, f64)>,
     constant: Option<(f64, f64)>,
@@ -554,6 +557,7 @@ fn fit(eq: &Equation, set: &[bool]) -> Fit {
         df_res,
         mse,
         swept: m,
+        unexplained,
         b,
         constant,
     }
@@ -563,7 +567,7 @@ impl Fit {
     /// The covariance of the coefficients of `a` and `c`.
     fn cov(&self, eq: &Equation, a: usize, c: usize) -> f64 {
         let (m, y) = (&self.swept, eq.y());
-        m[a][c] * m[y][y] * eq.var[y] / ((eq.var[a] * eq.var[c]).sqrt() * self.df_res)
+        m[a][c] * self.unexplained * eq.var[y] / ((eq.var[a] * eq.var[c]).sqrt() * self.df_res)
     }
 }
 
@@ -1710,7 +1714,7 @@ fn equation_tables(
                 }
                 if s.ses {
                     row.push(number(
-                        beta.map(|(_, j)| (m[y][y] * m[j][j] / f.df_res).sqrt()),
+                        beta.map(|(_, j)| (f.unexplained * m[j][j] / f.df_res).sqrt()),
                     ));
                 }
                 if s.coeff {
@@ -1723,7 +1727,7 @@ fn equation_tables(
                     match beta {
                         Some((beta, j)) => row.extend([
                             number(Some(eq.r[y][j])),
-                            number(Some(beta / (m[j][j] * m[y][y] + beta * beta).sqrt())),
+                            number(Some(beta / (m[j][j] * f.unexplained + beta * beta).sqrt())),
                             number(Some(beta / m[j][j].sqrt())),
                         ]),
                         None => row.extend([Cell::Empty, Cell::Empty, Cell::Empty]),
@@ -1772,7 +1776,7 @@ fn equation_tables(
                 let usable = r_kk > 1e-12;
                 let beta = usable.then(|| m[y][k] / r_kk);
                 let df = eq.c - f.k - 1.0;
-                let fv = df * m[y][k] * m[y][k] / (r_kk * m[y][y] - m[y][k] * m[y][k]);
+                let fv = df * m[y][k] * m[y][k] / (r_kk * f.unexplained - m[y][k] * m[y][k]);
                 let t = fv.sqrt() * m[y][k].signum();
                 let min_tol = (0..y)
                     .filter(|&j| model.set[j])
@@ -1784,7 +1788,7 @@ fn equation_tables(
                     number(beta),
                     number(usable.then_some(if s.f { fv } else { t })),
                     number(usable.then(|| t_p(t, df))),
-                    number(usable.then(|| m[y][k] / (m[y][y] * r_kk).sqrt())),
+                    number(usable.then(|| m[y][k] / (f.unexplained * r_kk).sqrt())),
                 ];
                 first = false;
                 if s.tol {
@@ -1964,15 +1968,29 @@ fn outfile_matrix(eq: &Equation, f: &Fit, correlations: bool) -> MatrixRows {
     let offset = usize::from(f.constant.is_some());
     let size = offset + f.b.len();
     let mut cov = vec![vec![0.0; size]; size];
+    // the correlations do not depend on the residual variance, so they leave it out and stay
+    // defined in a perfect fit, as those of the Coefficient Correlations table do
+    let unexplained = if correlations { 1.0 } else { f.unexplained };
     for (a, &(ja, ..)) in f.b.iter().enumerate() {
         for (b, &(jb, ..)) in f.b.iter().enumerate() {
-            let standardized = m[y][y] / f.df_res * m[ja][jb];
+            let standardized = unexplained / f.df_res * m[ja][jb];
             let scale = (eq.var[y] / eq.var[ja]).sqrt() * (eq.var[y] / eq.var[jb]).sqrt();
             cov[offset + a][offset + b] = standardized * scale;
         }
     }
     if let Some((_, se0)) = f.constant {
-        cov[0][0] = se0 * se0;
+        cov[0][0] = if correlations {
+            // the variance of the constant as in fit(), on the same scale
+            let mut v = eq.ss_total() / (f.df_res * eq.w);
+            for (a, &(ja, ..)) in f.b.iter().enumerate() {
+                for (b, &(jb, ..)) in f.b.iter().enumerate() {
+                    v += eq.mean[ja] * eq.mean[jb] * cov[offset + a][offset + b];
+                }
+            }
+            v
+        } else {
+            se0 * se0
+        };
         for b in 0..f.b.len() {
             let c: f64 =
                 f.b.iter()
