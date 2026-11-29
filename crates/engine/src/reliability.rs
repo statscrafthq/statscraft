@@ -1335,7 +1335,8 @@ fn mcdonald_omega(v: &[Vec<f64>], keep: &[usize]) -> Option<f64> {
     if keep.len() < 3 {
         return None;
     }
-    let mut loadings = 0.0;
+    // the size of each loading
+    let mut sizes = Vec::with_capacity(keep.len());
     for &i in keep {
         let others: Vec<usize> = keep.iter().copied().filter(|&j| j != i).collect();
         let (mut above, mut below) = (0.0, 0.0);
@@ -1349,11 +1350,52 @@ fn mcdonald_omega(v: &[Vec<f64>], keep: &[usize]) -> Option<f64> {
         if !square.is_finite() || square < 0.0 {
             return None;
         }
-        loadings += square.sqrt();
+        sizes.push(square.sqrt());
     }
+    // The covariance of two items is the product of their loadings, so the sign of a loading
+    // follows from its covariance with the item of the largest loading, whose own sign is the
+    // free choice of the factor's direction.
+    let anchor = (0..keep.len()).fold(0, |best, i| if sizes[i] > sizes[best] { i } else { best });
+    let loadings: f64 = keep
+        .iter()
+        .zip(&sizes)
+        .map(|(&i, size)| match v[keep[anchor]][i] < 0.0 {
+            true => -size,
+            false => *size,
+        })
+        .sum();
     let variance: f64 = keep
         .iter()
         .map(|&r| keep.iter().map(|&s| v[r][s]).sum::<f64>())
         .sum();
     Some(loadings * loadings / variance).filter(|o| o.is_finite())
+}
+
+#[cfg(test)]
+mod omega_tests {
+    use super::mcdonald_omega;
+
+    // Items x1 = F + e1, x2 = F + e2, x3 = -F + e3 with Var(F) = 1 and Var(e) = 0.5, so the
+    // loadings are (1, 1, -1) and omega = (1 + 1 - 1)^2 / (3 * 1.5 + 2 * (1 - 1 - 1)) = 1 / 2.5.
+    #[test]
+    fn a_reversed_item_keeps_the_sign_of_its_loading() {
+        let v = vec![
+            vec![1.5, 1.0, -1.0],
+            vec![1.0, 1.5, -1.0],
+            vec![-1.0, -1.0, 1.5],
+        ];
+        let omega = mcdonald_omega(&v, &[0, 1, 2]).unwrap();
+        assert!((omega - 0.4).abs() < 1e-12, "{omega}");
+        // loadings (1, 1, -1, -1): the summed loadings cancel, so omega is 0 and not 8
+        let w = [1.0, 1.0, -1.0, -1.0];
+        let v: Vec<Vec<f64>> = (0..4)
+            .map(|i| {
+                (0..4)
+                    .map(|j| w[i] * w[j] + if i == j { 0.5 } else { 0.0 })
+                    .collect()
+            })
+            .collect();
+        let omega = mcdonald_omega(&v, &[0, 1, 2, 3]).unwrap();
+        assert!(omega.abs() < 1e-12, "{omega}");
+    }
 }
