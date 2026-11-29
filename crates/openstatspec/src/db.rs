@@ -750,10 +750,12 @@ mod tests {
     fn uuids_are_version_7_and_in_creation_order() {
         let ids: Vec<String> = (0..5000).map(|_| uuid()).collect();
         assert!(ids.windows(2).all(|w| w[0] < w[1]));
-        let id = &ids[0];
-        assert_eq!(id.len(), 36);
-        assert_eq!(&id[14..15], "7");
-        assert!(matches!(&id[19..20], "8" | "9" | "a" | "b"));
+        // every id, so those made after the counter of one millisecond rolled over count too
+        for id in &ids {
+            assert_eq!(id.len(), 36, "{id}");
+            assert_eq!(&id[14..15], "7", "{id}");
+            assert!(matches!(&id[19..20], "8" | "9" | "a" | "b"), "{id}");
+        }
     }
 
     #[test]

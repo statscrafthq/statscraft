@@ -89,6 +89,9 @@ fn the_short_resolve_gives_what_the_plain_one_gives() {
             }
         }
     }
+    // the cuts of a short name repeat each other (and the full name): each input once
+    inputs.sort();
+    inputs.dedup();
     assert!(inputs.len() > 5000, "{} inputs", inputs.len());
     for words in &inputs {
         let words: Vec<&str> = words.iter().map(String::as_str).collect();
