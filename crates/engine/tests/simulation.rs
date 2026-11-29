@@ -186,11 +186,19 @@ fn a_sum_of_normals_has_the_exact_moments() {
         (number(&row[3]) - 7.25f64.sqrt()).abs() < 5.0 * 0.013,
         "{row:?}"
     );
-    // the same seed gives the same numbers; another seed others
-    let again = run_on(&mut Engine::default(), &source);
-    assert_eq!(find(&again, "Target Statistics").rows, stats.rows);
-    let other = run_on(&mut Engine::default(), &source.replace("12345", "54321"));
-    assert_ne!(find(&other, "Target Statistics").rows, stats.rows);
+    // the same seed gives the same numbers; another seed others (200 cases are enough for that)
+    let short = source.replace("MAXCASES=20000", "MAXCASES=200");
+    let first = run_on(&mut Engine::default(), &short);
+    let again = run_on(&mut Engine::default(), &short);
+    assert_eq!(
+        find(&again, "Target Statistics").rows,
+        find(&first, "Target Statistics").rows
+    );
+    let other = run_on(&mut Engine::default(), &short.replace("12345", "54321"));
+    assert_ne!(
+        find(&other, "Target Statistics").rows,
+        find(&first, "Target Statistics").rows
+    );
 }
 
 /// Correlated inputs through the normal-to-anything transformation: a gamma and a uniform

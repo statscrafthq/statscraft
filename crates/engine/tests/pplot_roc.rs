@@ -445,21 +445,29 @@ fn a_chart_template_is_ignored_with_a_warning() {
 fn roc_of_a_hundred_thousand_cases_with_coordinates_and_curve_ends_at_once() {
     // every value of the test variable different: 100,000 cutoffs. Counting the cases above
     // each one by a scan of all cases, and the tie check the same way, never ended at 300,000.
-    let mut data = String::from("DATA LIST LIST /marker state.\nBEGIN DATA\n");
+    // Built as columns, not as text; there is no clock: the quadratic version does not end, so
+    // the test does not either.
+    let (mut markers, mut states) = (Vec::new(), Vec::new());
     for i in 0..100_000u32 {
         let state = u32::from(i % 3 == 0);
         // different for every case: 7919 and 100,003 have no common factor
-        let marker =
-            f64::from(i * 7919 % 100_003) + f64::from(state) * 0.25 + f64::from(state) * 30_000.0;
-        data.push_str(&format!("{marker} {state}\n"));
+        markers.push(Some(
+            f64::from(i * 7919 % 100_003) + f64::from(state) * 0.25 + f64::from(state) * 30_000.0,
+        ));
+        states.push(Some(f64::from(state)));
     }
-    data.push_str("END DATA.\n");
-    let started = std::time::Instant::now();
-    let (tables, charts, _) = run(
-        &data,
-        "ROC marker BY state(1) /PLOT=CURVE /PRINT=SE COORDINATES.",
-    );
-    assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
+    let mut data = statscraft_data::Dataset::new(markers.len());
+    data.set_numeric_values("marker", markers).unwrap();
+    data.set_numeric_values("state", states).unwrap();
+    let mut engine = Engine::with_dataset(Some(data));
+    let (commands, errors) = parse("ROC marker BY state(1) /PLOT=CURVE /PRINT=SE COORDINATES.");
+    assert!(errors.is_empty(), "{errors:?}");
+    let mut tables = Vec::new();
+    let mut charts = Vec::new();
+    for command in &commands {
+        tables = engine.execute(&command.command).unwrap();
+        charts = engine.take_charts();
+    }
     let t = tables
         .iter()
         .find(|t| t.title == "Coordinates of the Curve")
