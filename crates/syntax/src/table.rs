@@ -1666,7 +1666,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  Binomial, sign and McNemar are exact up to 25 cases, Mann-Whitney for small groups, Wald-Wolfowitz\n\
                  up to 30 cases, the median test of two groups up to 30 cases (Fisher), Moses always. K-S with\n\
                  parameters from the data draws NSAMPLES samples (default 1000) from SEED for a Monte Carlo\n\
-                 significance with a MC_CILEVEL interval; NORMAL=SAMPLE(SIMULATION=FALSE) uses the Lilliefors table.\n\
+                 significance with a MC_CILEVEL interval; NORMAL=SAMPLE(SIMULATION=FALSE) uses the Lilliefors table,\n\
+                 whose \">0.200\" makes no decision at an ALPHA above 0.2.\n\
                  Jonckheere-Terpstra decides one-sided in the ORDER direction. After a rejected test of three or more\n\
                  samples, COMPARE gives pairwise comparisons (Bonferroni-adjusted) or homogeneous subsets found by\n\
                  stepwise step-down tests. Output: the hypothesis test summary (ALPHA), a confidence interval summary\n\

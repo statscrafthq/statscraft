@@ -142,32 +142,87 @@ fn sorted(mut keys: Vec<Key>) -> Vec<Key> {
     keys
 }
 
-/// Values sorted with their weights, and the weighted median as the algorithms define it.
-fn weighted_sorted(mut values: Vec<(f64, f64)>) -> Vec<(f64, f64)> {
-    values.sort_by(|a, b| a.0.total_cmp(&b.0));
-    values
+/// A double's place in the order of all doubles as a whole number, and back.
+fn order_key(x: f64) -> u64 {
+    let bits = x.to_bits();
+    if bits >> 63 == 1 {
+        !bits
+    } else {
+        bits | 1 << 63
+    }
 }
 
-/// The value at 1-based position `i` of weighted sorted values.
-fn at_position(sorted: &[(f64, f64)], i: f64) -> f64 {
-    let mut seen = 0.0;
-    for (x, w) in sorted {
-        seen += w;
-        if seen >= i - 1e-9 {
-            return *x;
+fn from_order_key(key: u64) -> f64 {
+    f64::from_bits(if key >> 63 == 1 {
+        key & !(1 << 63)
+    } else {
+        !key
+    })
+}
+
+/// The value at 1-based weighted position `i` of a set of values known only through
+/// `at_most(t)`, the weight of the values at most t, with `low` and `high` its smallest and
+/// largest: the smallest double t whose weight at most t reaches i, found by halving the order
+/// of the doubles (64 steps at most). The weight only steps up at the values, so t is one of
+/// them, and the values are never built.
+fn value_at(at_most: &dyn Fn(f64) -> f64, low: f64, high: f64, i: f64) -> f64 {
+    let (mut lo, mut hi) = (order_key(low), order_key(high));
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        if at_most(from_order_key(mid)) >= i - 1e-9 {
+            hi = mid;
+        } else {
+            lo = mid + 1;
         }
     }
-    sorted.last().map_or(f64::NAN, |v| v.0)
+    // + 0.0 turns a difference of -0 into 0
+    from_order_key(lo) + 0.0
 }
 
-fn weighted_median(sorted: &[(f64, f64)]) -> f64 {
-    let total: f64 = sorted.iter().map(|v| v.1).sum();
+/// The weighted median of `total` weight as the algorithms define it, from the value at a
+/// 1-based position.
+fn weighted_median(total: f64, at: impl Fn(f64) -> f64) -> f64 {
     let half = (total + 1.0) / 2.0;
     if total % 2.0 == 0.0 {
-        (at_position(sorted, half.floor()) + at_position(sorted, half.ceil())) / 2.0
+        (at(half.floor()) + at(half.ceil())) / 2.0
     } else {
-        at_position(sorted, half)
+        at(half)
     }
+}
+
+/// The weight of the differences x - y at most t, x from `a` and y from `b` (both sorted, with
+/// weights; a difference weighs the product), `after[j]` the weight of b from j on. For one x
+/// those differences are the y from some place on, and the place moves right as x grows, so
+/// one pass over both does it.
+fn differences_at_most(a: &[(f64, f64)], b: &[(f64, f64)], after: &[f64], t: f64) -> f64 {
+    let mut j = 0;
+    let mut sum = 0.0;
+    for &(x, f) in a {
+        while j < b.len() && x - b[j].0 > t {
+            j += 1;
+        }
+        sum += f * after[j];
+    }
+    sum
+}
+
+/// The weight of the Walsh averages (x + y) / 2 at most t of the sorted weighted values `d`
+/// (two distinct values weigh f g, a value with itself f (f + 1) / 2), `before[j]` the weight
+/// of d before j. For one first value the averages at most t end at some place, and the place
+/// moves left as the first value grows.
+fn walsh_at_most(d: &[(f64, f64)], before: &[f64], t: f64) -> f64 {
+    let mut end = d.len();
+    let mut sum = 0.0;
+    for (i, &(x, f)) in d.iter().enumerate() {
+        while end > i && (x + d[end - 1].0) / 2.0 > t {
+            end -= 1;
+        }
+        if end <= i {
+            break;
+        }
+        sum += f * (f + 1.0) / 2.0 + f * (before[end] - before[i + 1]);
+    }
+    sum
 }
 
 /// The root of a monotone `f` between `low` and `high` by halving.
@@ -899,8 +954,21 @@ impl<'d> Np<'d> {
             rows.push(("Lilliefors Sig. (2-sided test)", cell.clone()));
             let p = match &cell {
                 Cell::Number(p) => Some(*p),
-                // above the table's range: retained at any alpha below 0.2
-                Cell::Text(_) => Some(1.0),
+                // above the table's range: retained at any alpha up to 0.2
+                Cell::Text(_) if self.alpha <= 0.2 => Some(1.0),
+                // above 0.2 the table cannot tell p from alpha, so no decision
+                Cell::Text(_) => {
+                    self.warnings.push(format!(
+                        "NPTESTS: the Lilliefors table only says the significance of {name} is above 0.200, so there is no decision at ALPHA={}{}",
+                        self.alpha,
+                        if simulate {
+                            ""
+                        } else {
+                            "; SIMULATION=TRUE gives a Monte Carlo significance"
+                        }
+                    ));
+                    None
+                }
                 _ => None,
             };
             Sig {
@@ -1385,19 +1453,20 @@ impl<'d> Np<'d> {
     fn hodges_lehmann_independent(&mut self, s: &Sample) {
         let a = tally(&s.grouped.groups[0]);
         let b = tally(&s.grouped.groups[1]);
-        if a.len().saturating_mul(b.len()) > MAX_PAIRS {
-            self.too_many(&s.field);
+        let (Some(first), Some(last)) = (a.first().zip(b.last()), a.last().zip(b.first())) else {
             return;
+        };
+        let mut after = vec![0.0; b.len() + 1];
+        for j in (0..b.len()).rev() {
+            after[j] = after[j + 1] + b[j].1;
         }
-        let differences: Vec<(f64, f64)> = a
-            .iter()
-            .flat_map(|(x, f)| b.iter().map(move |(y, g)| (x - y, f * g)))
-            .collect();
-        let sorted = weighted_sorted(differences);
+        let total = a.iter().map(|v| v.1).sum::<f64>() * after[0];
         let mw = s.grouped.mann_whitney();
         let mean = mw.n[0] * mw.n[1] / 2.0;
+        let (low, high) = (first.0.0 - first.1.0, last.0.0 - last.1.0);
         self.hodges_lehmann_interval(
-            &sorted,
+            &|i| value_at(&|t| differences_at_most(&a, &b, &after, t), low, high, i),
+            total,
             mean,
             mw.variance.sqrt(),
             "Independent-Samples Hodges-Lehmann Median Difference",
@@ -1408,33 +1477,25 @@ impl<'d> Np<'d> {
         );
     }
 
-    fn too_many(&mut self, name: &str) {
-        self.warnings.push(format!(
-            "NPTESTS: {name} has too many distinct values for the Hodges-Lehmann estimate"
-        ));
-    }
-
-    /// The weighted median of `sorted` with the limits at the ranks mean -+ z sd.
+    /// The weighted median of values of `total` weight, given by the value at a 1-based
+    /// position (`at`), with the limits at the ranks mean -+ z sd.
     fn hodges_lehmann_interval(
         &mut self,
-        sorted: &[(f64, f64)],
+        at: &dyn Fn(f64) -> f64,
+        total: f64,
         mean: f64,
         sd: f64,
         kind: &str,
         parameter: String,
     ) {
-        if sorted.is_empty() {
-            return;
-        }
-        let total: f64 = sorted.iter().map(|v| v.1).sum();
         let z = normal_quantile(1.0 - (1.0 - self.cilevel / 100.0) / 2.0);
         let i1 = (1.0 + (mean - z * sd).floor()).clamp(1.0, total);
         let i2 = (mean + z * sd).ceil().clamp(1.0, total);
         self.interval(
             kind,
             parameter,
-            weighted_median(sorted),
-            [at_position(sorted, i1), at_position(sorted, i2)],
+            weighted_median(total, at),
+            [at(i1), at(i2)],
         );
     }
 
@@ -2137,22 +2198,19 @@ impl<'d> Np<'d> {
             }
             Paired::HodgesLehmann => {
                 let d = tally(&differences);
-                if d.len().saturating_mul(d.len() + 1) / 2 > MAX_PAIRS {
-                    self.too_many(&joined);
+                let (Some(low), Some(high)) = (d.first(), d.last()) else {
                     return;
+                };
+                let mut before = vec![0.0; d.len() + 1];
+                for (i, v) in d.iter().enumerate() {
+                    before[i + 1] = before[i] + v.1;
                 }
-                let mut walsh = Vec::new();
-                for (i, (a, f)) in d.iter().enumerate() {
-                    walsh.push((*a, f * (f + 1.0) / 2.0));
-                    for (b, g) in &d[i + 1..] {
-                        walsh.push(((a + b) / 2.0, f * g));
-                    }
-                }
-                let sorted = weighted_sorted(walsh);
+                let weight = before[d.len()];
                 let n = total;
                 let sd = (n * (n + 1.0) * (2.0 * n + 1.0) / 24.0).sqrt();
                 self.hodges_lehmann_interval(
-                    &sorted,
+                    &|i| value_at(&|t| walsh_at_most(&d, &before, t), low.0, high.0, i),
+                    weight * (weight + 1.0) / 2.0,
                     n * (n + 1.0) / 4.0,
                     sd,
                     "Related-Samples Hodges-Lehmann Median Difference",
@@ -2314,10 +2372,6 @@ impl<'d> Np<'d> {
     }
 }
 
-/// The most pairwise differences or Walsh averages the Hodges-Lehmann estimate builds.
-// shortcut: the pairs are built in memory; past this many, use a selection algorithm instead
-const MAX_PAIRS: usize = 5_000_000;
-
 #[derive(Clone, Copy, PartialEq)]
 enum Paired {
     Wilcoxon,
@@ -2445,14 +2499,77 @@ fn default_binomial() -> statscraft_syntax::NpBinomial {
 mod tests {
     use super::*;
 
+    /// The value at 1-based position `i` of the values written out and sorted.
+    fn written_out(values: &[(f64, f64)], i: f64) -> f64 {
+        let mut sorted = values.to_vec();
+        sorted.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut seen = 0.0;
+        sorted
+            .iter()
+            .find(|v| {
+                seen += v.1;
+                seen >= i - 1e-9
+            })
+            .unwrap()
+            .0
+    }
+
     #[test]
     fn weighted_median_by_hand() {
+        let median = |values: &[(f64, f64)]| {
+            let total = values.iter().map(|v| v.1).sum();
+            let at_most = |t: f64| values.iter().filter(|v| v.0 <= t).map(|v| v.1).sum();
+            let (low, high) = (values[0].0, values[values.len() - 1].0);
+            weighted_median(total, |i| value_at(&at_most, low, high, i))
+        };
         // 1, 2, 2, 3: the middle pair 2 and 2
-        assert_eq!(weighted_median(&[(1.0, 1.0), (2.0, 2.0), (3.0, 1.0)]), 2.0);
+        assert_eq!(median(&[(1.0, 1.0), (2.0, 2.0), (3.0, 1.0)]), 2.0);
         // 1, 4: between the two
-        assert_eq!(weighted_median(&[(1.0, 1.0), (4.0, 1.0)]), 2.5);
+        assert_eq!(median(&[(1.0, 1.0), (4.0, 1.0)]), 2.5);
         // 1, 4, 4: the middle case
-        assert_eq!(weighted_median(&[(1.0, 1.0), (4.0, 2.0)]), 4.0);
+        assert_eq!(median(&[(1.0, 1.0), (4.0, 2.0)]), 4.0);
+    }
+
+    #[test]
+    fn pairwise_positions_without_building_the_pairs() {
+        let a = [(-2.5, 1.0), (0.0, 2.0), (1.25, 1.0), (3.0, 3.0)];
+        let b = [(-1.0, 2.0), (0.0, 1.0), (1.25, 2.0), (7.0, 1.0)];
+        // the differences of the two groups, every position against the pairs written out
+        let pairs: Vec<(f64, f64)> = a
+            .iter()
+            .flat_map(|(x, f)| b.iter().map(move |(y, g)| (x - y, f * g)))
+            .collect();
+        let mut after = vec![0.0; b.len() + 1];
+        for j in (0..b.len()).rev() {
+            after[j] = after[j + 1] + b[j].1;
+        }
+        let at_most = |t| differences_at_most(&a, &b, &after, t);
+        let total: f64 = pairs.iter().map(|p| p.1).sum();
+        for i in 1..=total as usize {
+            let i = i as f64;
+            assert_eq!(value_at(&at_most, -9.5, 4.0, i), written_out(&pairs, i));
+        }
+        // the Walsh averages of one sample, a value with itself weighing f (f + 1) / 2
+        let mut walsh = Vec::new();
+        for (i, (x, f)) in a.iter().enumerate() {
+            walsh.push((*x, f * (f + 1.0) / 2.0));
+            for (y, g) in &a[i + 1..] {
+                walsh.push(((x + y) / 2.0, f * g));
+            }
+        }
+        let mut before = vec![0.0; a.len() + 1];
+        for (i, v) in a.iter().enumerate() {
+            before[i + 1] = before[i] + v.1;
+        }
+        let at_most = |t| walsh_at_most(&a, &before, t);
+        let total: f64 = walsh.iter().map(|p| p.1).sum();
+        assert_eq!(total, 7.0 * 8.0 / 2.0);
+        for i in 1..=total as usize {
+            let i = i as f64;
+            assert_eq!(value_at(&at_most, -2.5, 3.0, i), written_out(&walsh, i));
+        }
+        // a zero difference shows as 0, not -0
+        assert!(value_at(&|t| f64::from(t >= 0.0), -1.0, 0.0, 1.0).is_sign_positive());
     }
 
     #[test]
