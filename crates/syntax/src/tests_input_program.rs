@@ -2,18 +2,10 @@
 //! REPEATING DATA, FILE TYPE, RECORD TYPE, END FILE TYPE and DATA LIST END.
 
 use super::*;
-
-fn one(source: &str) -> Command {
-    let (mut parsed, errors) = parse(source);
-    assert!(errors.is_empty(), "{source}: {errors:?}");
-    assert_eq!(parsed.len(), 1, "{source}");
-    parsed.remove(0).command
-}
+use crate::test_util::{one, syntax_error};
 
 fn err(source: &str) -> String {
-    let (_, errors) = parse(source);
-    assert_eq!(errors.len(), 1, "{source}: {errors:?}");
-    errors[0].to_string()
+    syntax_error(source).to_string()
 }
 
 fn f(kind: FormatType, width: u16, decimals: u8) -> Format {

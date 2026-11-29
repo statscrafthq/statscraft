@@ -1,19 +1,7 @@
 //! Parser tests of inline data and DATA LIST.
 
 use super::*;
-
-fn one(source: &str) -> Command {
-    let (mut parsed, errors) = parse(source);
-    assert!(errors.is_empty(), "{source}: {errors:?}");
-    assert_eq!(parsed.len(), 1, "{source}");
-    parsed.remove(0).command
-}
-
-fn err(source: &str) -> SyntaxError {
-    let (_, mut errors) = parse(source);
-    assert_eq!(errors.len(), 1, "{source}: {errors:?}");
-    errors.remove(0)
-}
+use crate::test_util::{one, syntax_error as err};
 
 fn data_list(source: &str) -> DataList {
     match one(source) {

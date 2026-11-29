@@ -1,6 +1,7 @@
 //! Parser tests of CATREG.
 
 use super::*;
+use crate::test_util::err;
 
 fn catreg(source: &str) -> Catreg {
     let (mut parsed, errors) = parse(source);
@@ -9,12 +10,6 @@ fn catreg(source: &str) -> Catreg {
         Command::Catreg(c) => *c,
         other => panic!("{other:?}"),
     }
-}
-
-fn err(source: &str) -> String {
-    let (_, mut errors) = parse(source);
-    assert_eq!(errors.len(), 1, "{source}: {errors:?}");
-    errors.remove(0).message
 }
 
 fn name(s: &str) -> VarItem {

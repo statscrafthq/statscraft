@@ -1,25 +1,13 @@
 //! Parser tests of MODEL PROGRAM, DERIVATIVES, CLEAR MODEL PROGRAMS and NLR.
 
 use super::*;
-
-fn one(source: &str) -> Command {
-    let (mut parsed, errors) = parse(source);
-    assert!(errors.is_empty(), "{source}: {errors:?}");
-    assert_eq!(parsed.len(), 1, "{source}");
-    parsed.remove(0).command
-}
+use crate::test_util::{err, one};
 
 fn nlr(source: &str) -> Nlr {
     match one(source) {
         Command::Nlr(c) => *c,
         other => panic!("{other:?}"),
     }
-}
-
-fn err(source: &str) -> String {
-    let (_, errors) = parse(source);
-    assert_eq!(errors.len(), 1, "{source}: {errors:?}");
-    errors[0].message.clone()
 }
 
 fn parameter(name: &str, value: Option<f64>) -> ModelParameter {

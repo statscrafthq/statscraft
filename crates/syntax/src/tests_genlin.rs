@@ -1,6 +1,7 @@
 //! Parser tests of GENLIN.
 
 use super::*;
+use crate::test_util::err;
 
 fn genlin(source: &str) -> Genlin {
     let (mut parsed, errors) = parse(source);
@@ -10,12 +11,6 @@ fn genlin(source: &str) -> Genlin {
         Command::Genlin(g) => *g,
         other => panic!("{other:?}"),
     }
-}
-
-fn err(source: &str) -> String {
-    let (_, mut errors) = parse(source);
-    assert_eq!(errors.len(), 1, "{source}: {errors:?}");
-    errors.remove(0).message
 }
 
 #[test]

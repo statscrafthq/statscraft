@@ -2,23 +2,7 @@
 //! MATCH FILES, STAR JOIN, SUMMARIZE and CODEBOOK.
 
 use super::*;
-
-fn one(source: &str) -> Command {
-    let (mut parsed, errors) = parse(source);
-    assert!(errors.is_empty(), "{source}: {errors:?}");
-    assert_eq!(parsed.len(), 1, "{source}");
-    parsed.remove(0).command
-}
-
-fn err(source: &str) -> SyntaxError {
-    let (_, mut errors) = parse(source);
-    assert_eq!(errors.len(), 1, "{source}: {errors:?}");
-    errors.remove(0)
-}
-
-fn var(name: &str) -> VarItem {
-    VarItem::Name(name.to_string())
-}
+use crate::test_util::{one, syntax_error as err, var};
 
 #[test]
 fn descriptives() {
@@ -1836,7 +1820,7 @@ fn codebook() {
 
 #[test]
 fn oneway_matrix_in_out_none_and_never_both() {
-    let one = |source: &str| match parse(source).0.remove(0).command {
+    let one = |source: &str| match crate::test_util::one(source) {
         Command::Oneway(o) => o,
         other => panic!("{other:?}"),
     };

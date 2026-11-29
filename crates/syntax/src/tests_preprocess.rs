@@ -1,13 +1,7 @@
 //! Strings over line breaks, free-text commands, macros and inserted files.
 
 use super::*;
-
-fn one(source: &str) -> Command {
-    let (mut parsed, errors) = parse(source);
-    assert!(errors.is_empty(), "{source}: {errors:?}");
-    assert_eq!(parsed.len(), 1, "{source}");
-    parsed.remove(0).command
-}
+use crate::test_util::one;
 
 fn layout(source: &str) -> Vec<(String, u32, u32)> {
     split_commands(source)

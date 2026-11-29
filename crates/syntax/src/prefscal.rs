@@ -684,21 +684,13 @@ pub(crate) fn prefscal(p: &mut Parser) -> PResult<Command> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::parse;
+    use crate::test_util::err;
 
     fn one(source: &str) -> Prefscal {
-        let (parsed, errors) = parse(source);
-        assert!(errors.is_empty(), "{source}: {errors:?}");
-        match &parsed[0].command {
-            Command::Prefscal(p) => (**p).clone(),
+        match crate::test_util::one(source) {
+            Command::Prefscal(p) => *p,
             other => panic!("{other:?}"),
         }
-    }
-
-    fn err(source: &str) -> String {
-        let (_, errors) = parse(source);
-        assert_eq!(errors.len(), 1, "{source}: {errors:?}");
-        errors[0].message.clone()
     }
 
     #[test]

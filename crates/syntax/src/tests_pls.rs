@@ -1,6 +1,7 @@
 //! Parser tests of PLS.
 
 use super::*;
+use crate::test_util::err;
 
 fn pls(source: &str) -> Pls {
     let (mut parsed, errors) = parse(source);
@@ -10,12 +11,6 @@ fn pls(source: &str) -> Pls {
         Command::Pls(n) => *n,
         other => panic!("{other:?}"),
     }
-}
-
-fn err(source: &str) -> String {
-    let (_, mut errors) = parse(source);
-    assert_eq!(errors.len(), 1, "{source}: {errors:?}");
-    errors.remove(0).message
 }
 
 #[test]

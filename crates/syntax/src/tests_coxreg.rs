@@ -1,25 +1,13 @@
 //! Parser tests of COXREG, TIME PROGRAM and CLEAR TIME PROGRAM.
 
 use super::*;
-
-fn one(source: &str) -> Command {
-    let (mut parsed, errors) = parse(source);
-    assert!(errors.is_empty(), "{source}: {errors:?}");
-    assert_eq!(parsed.len(), 1, "{source}");
-    parsed.remove(0).command
-}
+use crate::test_util::{err, one};
 
 fn coxreg(source: &str) -> Coxreg {
     match one(source) {
         Command::Coxreg(c) => *c,
         other => panic!("{other:?}"),
     }
-}
-
-fn err(source: &str) -> String {
-    let (_, errors) = parse(source);
-    assert_eq!(errors.len(), 1, "{source}: {errors:?}");
-    errors[0].message.clone()
 }
 
 #[test]

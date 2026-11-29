@@ -1,6 +1,7 @@
 //! Parser tests of KNN.
 
 use super::*;
+use crate::test_util::err;
 
 fn knn(source: &str) -> Knn {
     let (mut parsed, errors) = parse(source);
@@ -10,12 +11,6 @@ fn knn(source: &str) -> Knn {
         Command::Knn(k) => *k,
         other => panic!("{other:?}"),
     }
-}
-
-fn err(source: &str) -> String {
-    let (_, mut errors) = parse(source);
-    assert_eq!(errors.len(), 1, "{source}: {errors:?}");
-    errors.remove(0).message
 }
 
 #[test]

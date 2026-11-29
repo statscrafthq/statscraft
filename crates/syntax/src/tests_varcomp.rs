@@ -1,6 +1,7 @@
 //! Parser tests of VARCOMP.
 
 use super::*;
+use crate::test_util::err;
 
 fn varcomp(source: &str) -> Varcomp {
     let (mut parsed, errors) = parse(source);
@@ -9,12 +10,6 @@ fn varcomp(source: &str) -> Varcomp {
         Command::Varcomp(c) => *c,
         other => panic!("{other:?}"),
     }
-}
-
-fn err(source: &str) -> String {
-    let (_, mut errors) = parse(source);
-    assert_eq!(errors.len(), 1, "{source}: {errors:?}");
-    errors.remove(0).message
 }
 
 #[test]

@@ -1,5 +1,6 @@
 //! Parser tests of NPTESTS.
 
+use crate::test_util::{err, var};
 use crate::*;
 
 fn np(source: &str) -> Nptests {
@@ -9,16 +10,6 @@ fn np(source: &str) -> Nptests {
         Command::Nptests(command) => *command,
         other => panic!("{other:?}"),
     }
-}
-
-fn err(source: &str) -> String {
-    let (_, errors) = parse(source);
-    assert_eq!(errors.len(), 1, "{source}: {errors:?}");
-    errors[0].message.clone()
-}
-
-fn var(name: &str) -> VarItem {
-    VarItem::Name(name.to_string())
 }
 
 #[test]

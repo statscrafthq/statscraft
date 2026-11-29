@@ -317,6 +317,7 @@ fn print(p: &mut Parser, command: &mut Naivebayes, seen: &mut Vec<&'static str>)
 mod tests {
     use super::*;
     use crate::parse;
+    use crate::test_util::err;
 
     fn nb(source: &str) -> Naivebayes {
         let (mut parsed, errors) = parse(source);
@@ -325,12 +326,6 @@ mod tests {
             Command::Naivebayes(n) => *n,
             other => panic!("{other:?}"),
         }
-    }
-
-    fn err(source: &str) -> String {
-        let (_, mut errors) = parse(source);
-        assert_eq!(errors.len(), 1, "{source}: {errors:?}");
-        errors.remove(0).message
     }
 
     #[test]

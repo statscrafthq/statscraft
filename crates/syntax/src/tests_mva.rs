@@ -1,6 +1,7 @@
 //! Parser tests of MVA.
 
 use super::*;
+use crate::test_util::syntax_error;
 
 fn mva(source: &str) -> Mva {
     let (mut parsed, errors) = parse(source);
@@ -12,9 +13,7 @@ fn mva(source: &str) -> Mva {
 }
 
 fn err(source: &str) -> String {
-    let (_, mut errors) = parse(source);
-    assert_eq!(errors.len(), 1, "{source}: {errors:?}");
-    let error = errors.remove(0);
+    let error = syntax_error(source);
     format!("{} {:?}", error.message, error.expected)
 }
 
