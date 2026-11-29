@@ -711,6 +711,10 @@ impl Server {
                 Some(_) if input.session.is_some() => {
                     return usage("give either file or session");
                 }
+                // the server's folder is not the agent's: a relative path would name another file
+                Some(ref file) if !std::path::Path::new(file).is_absolute() => {
+                    return usage("file must be an absolute path");
+                }
                 Some(_) => None,
                 None => Some(session_or_default(input.session)),
             };

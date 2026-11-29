@@ -222,6 +222,15 @@ fn describe_help_check_and_runs_that_build_on_each_other() {
     assert_eq!(described["structuredContent"]["case_count"], 200);
     assert_eq!(described["structuredContent"]["variable_count"], 19);
 
+    // the server's folder is not the client's, so a relative file would name another file
+    let relative = client.call("describe", json!({ "file": "survey_basic.sav" }));
+    assert_eq!(relative["isError"], true);
+    assert!(
+        text(&relative).contains("file must be an absolute path"),
+        "{}",
+        text(&relative)
+    );
+
     let help = client.call("command_help", json!({ "command": "frequencies" }));
     assert!(text(&help).starts_with("FREQUENCIES: "), "{}", text(&help));
     let list = client.call("list_commands", json!({}));
