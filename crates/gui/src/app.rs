@@ -3245,6 +3245,10 @@ impl App {
         ui.add_space(40.0);
         ui.vertical_centered(|ui| {
             ui.heading(t("data-none-yet"));
+            // the menu path as the menus themselves say it, in the window's language
+            let menu = format!("{} > {}", t("menu-file"), t("menu-open-data"));
+            ui.add_space(6.0);
+            ui.weak(t_args("data-none-hint", &[("menu", menu.into())]));
         });
     }
 

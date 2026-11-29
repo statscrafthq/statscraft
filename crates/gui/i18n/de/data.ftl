@@ -62,6 +62,7 @@ data-view = Daten
 data-variable-view = Variablen
 data-size = { $cases } Fälle, { $variables } Variablen
 data-none-yet = Noch keine Daten
+data-none-hint = Wählen Sie zum Starten { $menu }
 data-show-value-labels = Wertebeschriftungen anzeigen
 data-find-hint = Variable nach Name oder Beschriftung suchen
 data-find-none = Kein Variablenname und keine Beschriftung enthält { $text }
