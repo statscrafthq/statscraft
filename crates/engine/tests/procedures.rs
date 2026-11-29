@@ -263,6 +263,34 @@ fn descriptives_edge_cases() {
     assert!(engine.warnings().is_empty());
 }
 
+/// LISTWISE takes the cases out of the mean and standard deviation, not out of the z-scores:
+/// the manual sets a z-score missing only where its own value is. x = 1, 2, 3, 4 with y missing
+/// in case 4: the listwise mean of x is 2 and its standard deviation 1 (cases 1 to 3), so the
+/// z-score of x in case 4 is (4 - 2) / 1 = 2, and that of y stays missing there.
+#[test]
+fn descriptives_listwise_z_scores_of_a_valid_value() {
+    let mut engine = Engine::default();
+    run(
+        &mut engine,
+        "DATA LIST FREE /x y.
+BEGIN DATA.
+1 10 2 20 3 30 4 .
+END DATA.
+DESCRIPTIVES x y /MISSING=LISTWISE /SAVE.",
+    );
+    let data = engine.dataset().unwrap();
+    let z = |name: &str| -> Vec<Option<f64>> {
+        data.variable(name)
+            .unwrap()
+            .numeric()
+            .unwrap()
+            .iter()
+            .collect()
+    };
+    assert_eq!(z("Zx"), [Some(-1.0), Some(0.0), Some(1.0), Some(2.0)]);
+    assert_eq!(z("Zy"), [Some(-1.0), Some(0.0), Some(1.0), None]);
+}
+
 #[test]
 fn descriptives_save_z_scores() {
     let mut engine = survey();

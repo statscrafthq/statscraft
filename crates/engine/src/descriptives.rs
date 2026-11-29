@@ -291,11 +291,10 @@ impl Engine {
                 .map(|&index| {
                     let summary = &summaries[index];
                     let spread = summary.sd.filter(|sd| *sd > 0.0);
+                    // a z-score is missing only where the value is (Algorithms manual); a case
+                    // that LISTWISE leaves out of the statistics still gets one
                     (0..data.case_count())
-                        .map(|case| {
-                            let x = valid(index, case).filter(|_| counted(case))?;
-                            Some((x - summary.mean?) / spread?)
-                        })
+                        .map(|case| Some((valid(index, case)? - summary.mean?) / spread?))
                         .collect()
                 })
                 .collect();
