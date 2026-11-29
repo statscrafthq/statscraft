@@ -222,6 +222,44 @@ mod tests {
         }
     }
 
+    #[test]
+    fn every_english_message_is_in_every_language() {
+        // English is the fallback, so a message missing elsewhere would not fail at run time
+        // and would stay English without anyone noticing
+        for language in &LANGUAGES[1..] {
+            let have: BTreeSet<_> = catalog(language).into_iter().map(|(key, _)| key).collect();
+            let missing: Vec<_> = catalog(&LANGUAGES[0])
+                .into_iter()
+                .map(|(key, _)| key)
+                .filter(|key| !have.contains(key))
+                .collect();
+            assert!(missing.is_empty(), "{}: missing {missing:?}", language.code);
+        }
+    }
+
+    #[test]
+    fn french_keeps_a_no_break_space_before_high_punctuation() {
+        // French sets a space before : ; ? ! that must not break the line (U+00A0)
+        let french = LANGUAGES.iter().find(|l| l.code == "fr").unwrap();
+        for line in french.files.iter().flat_map(|f| f.lines()) {
+            if line.starts_with('#') {
+                continue;
+            }
+            let text = line.split_once(" =").map_or(line, |(_, text)| text);
+            // the closing space lets a mark at the end of the text be seen too
+            let chars: Vec<char> = text.chars().chain([' ']).collect();
+            for (at, pair) in chars.windows(3).enumerate() {
+                let high = matches!(pair[1], ':' | ';' | '?' | '!');
+                let before_word = at > 0 && !chars[at - 1].is_whitespace() && chars[at - 1] != '`';
+                assert!(
+                    !(pair[0] == ' ' && high && pair[2].is_whitespace() && before_word),
+                    "plain space before {} in: {line}",
+                    pair[1]
+                );
+            }
+        }
+    }
+
     /// Every `t("key")` and `t_args("key"` in the source names a message of the English catalog;
     /// a key in a variable is not seen, so the calls name their keys.
     #[test]
