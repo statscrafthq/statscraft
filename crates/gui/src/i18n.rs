@@ -62,6 +62,11 @@ pub const LANGUAGES: &[Language] = &[
         name: "Português (Brasil)",
         files: catalog!("pt-BR"),
     },
+    Language {
+        code: "de",
+        name: "Deutsch",
+        files: catalog!("de"),
+    },
 ];
 
 thread_local! {
@@ -283,6 +288,8 @@ mod tests {
         assert_eq!(language_index("pt_BR.UTF-8"), 2);
         assert_eq!(language_index("pt-PT"), 2);
         assert_eq!(language_index("pt"), 2);
+        assert_eq!(language_index("de_AT.UTF-8"), 3);
+        assert_eq!(language_index("de"), 3);
         assert_eq!(language_index("en-GB"), 0);
         assert_eq!(language_index("et-EE"), 0);
         assert_eq!(language_index(""), 0);
@@ -307,6 +314,15 @@ mod tests {
         set_language("pt-BR");
         assert_eq!(t("menu-file"), "Arquivo");
         assert_eq!(t("menu-analyze"), "Analisar");
+        set_language("en");
+        assert_eq!(t("menu-file"), "File");
+    }
+
+    #[test]
+    fn german_names_the_menus_in_german() {
+        set_language("de");
+        assert_eq!(t("menu-file"), "Datei");
+        assert_eq!(t("menu-analyze"), "Analysieren");
         set_language("en");
         assert_eq!(t("menu-file"), "File");
     }
