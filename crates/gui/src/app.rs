@@ -6142,7 +6142,12 @@ fn paint_grid(
     let at = |pos: egui::Pos2| grid::hit(pos - view.min, (sx, sy), sizes, &offsets, rows);
     let hit = response.interact_pointer_pos().and_then(at);
     // a drag held outside the cells counts as at their edge, and the scroll brings the rest
-    let inside = |pos: egui::Pos2| pos.clamp(cells_min, pos2(view.max.x - 1.0, view.max.y - 1.0));
+    // (the far corner is never before the near one, which a clamp would panic on)
+    let cells_max = pos2(
+        (view.max.x - 1.0).max(cells_min.x),
+        (view.max.y - 1.0).max(cells_min.y),
+    );
+    let inside = |pos: egui::Pos2| pos.clamp(cells_min, cells_max);
     let mut dragging_cells = false;
     let left = egui::PointerButton::Primary;
     if response.dragged_by(left) {
