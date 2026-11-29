@@ -207,12 +207,23 @@ pub fn copy(
     headers: &[String],
     cell: impl Fn(usize, usize) -> String,
 ) -> Result<String, String> {
+    copy_up_to(selection, size, headers, COPY_CAP, cell)
+}
+
+/// `copy` with the cap as a parameter, so a test can reach it with a few cells.
+fn copy_up_to(
+    selection: &Selection,
+    size: (usize, usize),
+    headers: &[String],
+    cap: usize,
+    cell: impl Fn(usize, usize) -> String,
+) -> Result<String, String> {
     let span = selection.span(size);
     let cells = span.0.len() * span.1.len();
-    if cells > COPY_CAP {
+    if cells > cap {
         return Err(t_args(
             "core-copy-too-much",
-            &[("cells", cells.into()), ("most", COPY_CAP.into())],
+            &[("cells", cells.into()), ("most", cap.into())],
         ));
     }
     if !selection.is_wide() && cells == 1 {
@@ -729,15 +740,16 @@ mod tests {
             copy(&case, (5, 2), &headers, cell).unwrap(),
             "a\tb\nr3 c0\tr3 c1\n"
         );
-        // three million cases of one column
+        // one cell more than the cap is too much, the cap itself is not; the cap is a constant
+        assert_eq!(COPY_CAP, 2_000_000);
         let mut column = Selection::cell((0, 0));
         column.click_column(0, false, false);
-        let error = copy(&column, (3_000_000, 2), &headers, cell).unwrap_err();
+        let error = copy_up_to(&column, (11, 2), &headers, 10, cell).unwrap_err();
         assert_eq!(
             error,
-            "3000000 cells is too much to copy at once; copy at most 2000000"
+            "11 cells is too much to copy at once; copy at most 10"
         );
-        assert!(copy(&column, (2_000_000, 2), &headers, |_, _| String::new()).is_ok());
+        assert!(copy_up_to(&column, (10, 2), &headers, 10, |_, _| String::new()).is_ok());
     }
 
     #[test]
