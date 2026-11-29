@@ -483,6 +483,39 @@ fn stepwise_with_f_criteria_maxsteps_and_probabilities_agree_with_r() {
 }
 
 #[test]
+fn maxsteps_bounds_the_steps_of_the_whole_equation_not_of_each_method() {
+    // MAXSTEPS is the sum over the methods of one equation: three steps in all, so the second
+    // block gets only one; without it both blocks take their two steps
+    let entered = |criteria: &str| -> Vec<Cell> {
+        let t = run(&format!(
+            "REGRESSION /CRITERIA={criteria} PIN(0.9) POUT(0.95) /DEPENDENT=y \
+             /METHOD=STEPWISE x1 x2 /METHOD=STEPWISE x3 x4."
+        ));
+        let table = t
+            .iter()
+            .find(|t| t.title == "Variables Entered/Removed")
+            .expect("entered");
+        table.rows.iter().map(|r| r[1].clone()).collect()
+    };
+    let names = |n: &[&str]| -> Vec<Cell> { n.iter().map(|s| Cell::Text((*s).into())).collect() };
+    assert_eq!(entered("MAXSTEPS(3)"), names(&["x1", "x2", "x3"]));
+    assert_eq!(
+        entered("TOLERANCE(0.0001)"),
+        names(&["x1", "x2", "x3", "x4"])
+    );
+    // the R square of x1, x2 and x3, as in the FIN(4) path above
+    let t = run(
+        "REGRESSION /CRITERIA=MAXSTEPS(3) PIN(0.9) POUT(0.95) /DEPENDENT=y \
+         /METHOD=STEPWISE x1 x2 /METHOD=STEPWISE x3 x4.",
+    );
+    near(
+        value(&t, "Model Summary", "3", "R Square"),
+        0.5886033422,
+        "R square",
+    );
+}
+
+#[test]
 fn confidence_limits_and_the_plot_data_agree_with_r() {
     let (mut engine, t) = engine_run(
         "REGRESSION /STATISTICS=COEFF CI(90) /DEPENDENT=y /METHOD=ENTER x1 x2 x3 x4 /PARTIALPLOT=x3 /RESIDUALS=NORMPROB(ZRESID).",

@@ -2387,6 +2387,39 @@ fn casewise_and_outlier_tables_list_the_cases() {
 }
 
 #[test]
+fn casewise_defaults_keep_the_default_columns_and_label_is_noted() {
+    let mut engine = data_engine(DATA);
+    let tables = run(
+        &mut engine,
+        "REGRESSION /STATISTICS=DEFAULTS LABEL /DEPENDENT=y /METHOD=ENTER x1 x2 x3 \
+         /CASEWISE=DEFAULTS ALL SRE.",
+    );
+    let casewise = tables
+        .iter()
+        .find(|t| t.title == "Casewise Diagnostics")
+        .unwrap();
+    assert_eq!(
+        casewise.columns,
+        [
+            "Case Number",
+            "Std. Residual",
+            "y",
+            "Predicted Value",
+            "Residual",
+            "Stud. Residual"
+        ]
+    );
+    assert!(
+        engine
+            .warnings()
+            .iter()
+            .any(|w| w.contains("STATISTICS LABEL changes nothing")),
+        "{:?}",
+        engine.warnings()
+    );
+}
+
+#[test]
 fn errors_and_unsupported_methods() {
     assert_eq!(
         run_error(&format!(

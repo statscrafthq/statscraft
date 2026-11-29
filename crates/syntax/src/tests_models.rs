@@ -176,7 +176,7 @@ fn regression_statistics_all_and_save_names() {
          /SAVE=PRED(p) DFBETA(d) FITS /CASEWISE=ALL SRE MAH COOK SDR /RESID=DEFAULT ID(id).",
     );
     let s = r.statistics;
-    assert!(s.selection && s.xtx && s.ses && s.label && s.bcov && !s.f);
+    assert!(s.selection && s.xtx && s.ses && !s.label && s.bcov && !s.f);
     assert_eq!(s.ci, Some(95.0));
     assert_eq!(r.save[0], (TempVar::Pred, Some("p".to_string())));
     assert_eq!(r.save[1], (TempVar::Dfbeta, Some("d".to_string())));
@@ -195,6 +195,38 @@ fn regression_statistics_all_and_save_names() {
     let residuals = r.residuals.unwrap();
     assert_eq!(residuals.outliers, [TempVar::Zresid]);
     assert_eq!(residuals.id.as_deref(), Some("id"));
+}
+
+#[test]
+fn regression_casewise_defaults_test_without_method_and_label() {
+    // DEFAULTS keeps the dependent, PRED and RESID, and the named variables join them
+    let r = regression(
+        "REGRESSION /DEPENDENT=y /METHOD=ENTER a /CASEWISE=DEFAULTS ALL SRE, MAH COOK SDR.",
+    );
+    let c = r.casewise.unwrap();
+    assert!(c.all && c.dependent);
+    assert_eq!(
+        c.listed,
+        [
+            TempVar::Pred,
+            TempVar::Resid,
+            TempVar::Sresid,
+            TempVar::Mahal,
+            TempVar::Cook,
+            TempVar::Sdresid
+        ]
+    );
+    // TEST is a method like the others, so the word METHOD may be left out before it
+    let r = regression("REGRESSION /DEPENDENT=y /ENTER c /TEST(a b)(b).");
+    assert_eq!(r.methods.len(), 2);
+    assert_eq!(r.methods[1].kind, MethodKind::Test);
+    assert_eq!(
+        r.methods[1].subsets,
+        [vec![var("a"), var("b")], vec![var("b")]]
+    );
+    // LABEL is noted only when it is named, not through ALL
+    let r = regression("REGRESSION /STATISTICS=DEFAULTS LABEL /DEPENDENT=y /METHOD=ENTER a.");
+    assert!(r.statistics.label && r.statistics.coeff);
 }
 
 #[test]

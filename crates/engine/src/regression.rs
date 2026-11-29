@@ -305,6 +305,8 @@ fn select(
     let mut set = vec![false; n];
     let mut models: Vec<Model> = Vec::new();
     let count = |set: &[bool]| set.iter().filter(|s| **s).count();
+    // MAXSTEPS bounds the steps of all the stepping methods of the equation together
+    let mut steps_taken = 0;
     for (kind, block, subsets) in blocks {
         let block: Vec<usize> = block.iter().copied().filter(|&k| k < n).collect();
         match kind {
@@ -429,7 +431,7 @@ fn select(
                     } else {
                         usize::MAX
                     },
-                    |n| n as usize,
+                    |n| (n as usize).saturating_sub(steps_taken),
                 );
                 let mut steps = 0;
                 while steps < limit {
@@ -484,6 +486,7 @@ fn select(
                         _ => break,
                     }
                 }
+                steps_taken += steps;
             }
         }
     }
@@ -1228,6 +1231,11 @@ impl Engine {
         }
         if command.template {
             warnings.push("REGRESSION: TEMPLATE is ignored; charts come as data".into());
+        }
+        if command.statistics.label {
+            warnings.push(
+                "REGRESSION: STATISTICS LABEL changes nothing; the tables show names or labels as SET TVARS says".into(),
+            );
         }
         for warning in warnings {
             self.warn(warning);
