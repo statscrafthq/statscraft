@@ -328,8 +328,9 @@ fn ordered(a: &Key, b: &Key, descending: bool) -> Ordering {
 
 /// The blocks of one table: every combination of layer categories that occurs, the last layer
 /// variable outermost. `descending` orders the rows from the highest value; columns and layers
-/// stay ascending. `/COUNT CELL` makes every cell a whole count before the totals. `fixed` gives
-/// the rows and columns of integer mode, every value of their ranges.
+/// stay ascending. `/COUNT CELL` makes every cell a whole count before the totals; without
+/// `fixed`, a row, column or layer that keeps no case then drops out. `fixed` gives the rows
+/// and columns of integer mode, every value of their ranges.
 fn blocks(
     keys: &[Vec<Option<Key>>],
     weights: Option<&[f64]>,
@@ -367,7 +368,7 @@ fn blocks(
         .map(|layer| {
             let inside: Vec<&(Vec<&Key>, f64)> =
                 cases.iter().filter(|(v, _)| v[2..] == layer[..]).collect();
-            let (rows, columns) = match fixed {
+            let (mut rows, mut columns) = match fixed {
                 Some([rows, columns]) => {
                     (distinct(rows.iter().collect(), descending), columns.clone())
                 }
@@ -393,6 +394,21 @@ fn blocks(
                     .iter_mut()
                     .flatten()
                     .for_each(|n| *n = whole(*n, truncate));
+                if fixed.is_none() {
+                    // a row or column made whole to no cases is like a value no case has
+                    let kept_columns: Vec<bool> = (0..columns.len())
+                        .map(|j| counts.iter().any(|row| row[j] > 0.0))
+                        .collect();
+                    let kept_rows: Vec<bool> = counts
+                        .iter()
+                        .map(|row| row.iter().any(|n| *n > 0.0))
+                        .collect();
+                    rows = kept(rows, &kept_rows);
+                    columns = kept(columns, &kept_columns);
+                    counts = (kept(counts, &kept_rows).into_iter())
+                        .map(|row| kept(row, &kept_columns))
+                        .collect();
+                }
             }
             Block {
                 layer: layer.into_iter().cloned().collect(),
@@ -400,6 +416,15 @@ fn blocks(
                 ..Block::two_way(rows, columns, counts)
             }
         })
+        // a layer whose every cell was made whole to 0 has no cases left
+        .filter(|b| !b.rows.is_empty())
+        .collect()
+}
+
+/// The items whose flag is set.
+fn kept<T>(items: Vec<T>, flags: &[bool]) -> Vec<T> {
+    (items.into_iter().zip(flags))
+        .filter_map(|(item, keep)| keep.then_some(item))
         .collect()
 }
 

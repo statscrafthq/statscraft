@@ -1,0 +1,149 @@
+//! CROSSTABS on small invented tables where a row, a column or a stratum holds no cases once
+//! the counts are made whole or once the statistic leaves it out. Expected values come from R
+//! (`chisq.test`, `fisher.test`) or from the formulas of the algorithms reference written out
+//! on the counts.
+
+use statscraft_engine::{Cell, Engine, Table};
+use statscraft_syntax::parse;
+
+fn run(data: &str, syntax: &str) -> (Vec<Table>, Vec<String>) {
+    let mut engine = Engine::default();
+    let (commands, errors) = parse(&format!("{data}{syntax}"));
+    assert!(errors.is_empty(), "{errors:?}");
+    let mut tables = Vec::new();
+    for command in &commands {
+        match engine.execute(&command.command) {
+            Ok(more) => tables.extend(more),
+            Err(error) => panic!("line {}: {error}", command.first_line),
+        }
+    }
+    (tables, engine.warnings().to_vec())
+}
+
+/// The row headers of a table joined with " / ", an empty one carried from the row above.
+fn row_keys(table: &Table) -> Vec<String> {
+    let mut carried = vec![String::new(); table.row_headers];
+    table
+        .rows
+        .iter()
+        .map(|row| {
+            for (slot, cell) in carried.iter_mut().zip(row) {
+                let text = match cell {
+                    Cell::Text(t) => t.clone(),
+                    Cell::Number(n) => format!("{n}"),
+                    Cell::Empty => String::new(),
+                };
+                if !text.is_empty() {
+                    *slot = text;
+                }
+            }
+            carried.join(" / ")
+        })
+        .collect()
+}
+
+fn table<'a>(tables: &'a [Table], title: &str) -> &'a Table {
+    (tables.iter())
+        .find(|t| t.title == title)
+        .unwrap_or_else(|| panic!("no table {title}"))
+}
+
+/// Each expectation: the table title, the row, the column and the value (NaN: an empty cell).
+fn check(tables: &[Table], expected: &[(&str, &str, &str, f64)]) {
+    for (title, row, column, want) in expected {
+        let t = table(tables, title);
+        let r = row_keys(t)
+            .iter()
+            .position(|k| k == row)
+            .unwrap_or_else(|| panic!("{title}: no row {row} in {:?}", row_keys(t)));
+        let c = t
+            .column_titles()
+            .iter()
+            .position(|k| k == column)
+            .unwrap_or_else(|| panic!("{title}: no column {column} in {:?}", t.column_titles()));
+        if want.is_nan() {
+            assert_eq!(t.rows[r][c], Cell::Empty, "{title} / {row} / {column}");
+            continue;
+        }
+        let Cell::Number(n) = &t.rows[r][c] else {
+            panic!("{title} / {row} / {column}: {:?}", t.rows[r][c]);
+        };
+        assert!(
+            (n - want).abs() <= 1e-8 + 1e-7 * want.abs(),
+            "{title} / {row} / {column}: {n} is not {want}"
+        );
+    }
+}
+
+/// The row of x = 1 holds one case of weight 0.3, which /COUNT=CELL ROUND makes 0: the table
+/// is the 2 x 2 one of x = 2 and 3. R (lab/oracles/crosstabs-a13/count_cell.R):
+/// chisq.test(matrix(c(5, 1, 2, 6), 2)) with and without the correction, fisher.test, and
+/// G2 = 2 sum f ln(f / E).
+#[test]
+fn a_row_rounded_to_no_cases_leaves_the_table() {
+    let data = "DATA LIST FREE /x y w.
+BEGIN DATA.
+1 1 0.3
+2 1 5
+2 2 2
+3 1 1
+3 2 6
+END DATA.
+WEIGHT BY w.
+";
+    let (t, _) = run(
+        data,
+        "CROSSTABS /TABLES=x BY y /STATISTICS=CHISQ PHI /COUNT=CELL ROUND.",
+    );
+    let chi = "Chi-Square Tests: x by y";
+    check(
+        &t,
+        &[
+            (chi, "Pearson Chi-Square", "Value", 4.66666666667),
+            (chi, "Pearson Chi-Square", "df", 1.0),
+            (
+                chi,
+                "Pearson Chi-Square",
+                "Asymptotic Sig. (2-tailed)",
+                0.0307535612593,
+            ),
+            (chi, "Likelihood Ratio", "Value", 5.00402423538),
+            (chi, "Likelihood Ratio", "df", 1.0),
+            (
+                chi,
+                "Likelihood Ratio",
+                "Asymptotic Sig. (2-tailed)",
+                0.0252884549104,
+            ),
+            (chi, "Continuity Correction", "Value", 2.625),
+            (
+                chi,
+                "Continuity Correction",
+                "Asymptotic Sig. (2-tailed)",
+                0.10519250512,
+            ),
+            (
+                chi,
+                "Fisher's Exact Test",
+                "Exact Sig. (2-sided)",
+                0.102564102564,
+            ),
+            (
+                chi,
+                "Fisher's Exact Test",
+                "Exact Sig. (1-sided)",
+                0.0512820512821,
+            ),
+            (chi, "N of Valid Cases", "Value", 14.0),
+            (
+                "Symmetric Measures: x by y",
+                "Nominal by Nominal / Phi",
+                "Value",
+                0.57735026919,
+            ),
+        ],
+    );
+    // the crosstabulation lists the rows that keep cases only
+    let rows = row_keys(table(&t, "x by y"));
+    assert!(rows.iter().all(|r| !r.starts_with("1 /")), "{rows:?}");
+}

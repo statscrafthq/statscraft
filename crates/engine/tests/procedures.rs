@@ -1467,8 +1467,11 @@ fn crosstabs_count_rounds_or_truncates_case_weights_or_cell_counts() {
     let cell_round: &[&[f64]] = &[&[3.0, 1.0, 4.0], &[3.0, 0.0, 3.0], &[6.0, 1.0, 7.0]];
     close("/COUNT ROUND CELL", cell_round);
     close("/COUNT", cell_round);
-    let cell_truncate: &[&[f64]] = &[&[2.0, 0.0, 2.0], &[2.0, 0.0, 2.0], &[4.0, 0.0, 4.0]];
-    close("/COUNT CELL TRUNCATE", cell_truncate);
+    // CELL TRUNCATE: column 2 holds 0.6 and 0.4, both cut to 0, so it drops out as under CASE
+    close(
+        "/COUNT CELL TRUNCATE",
+        &[&[2.0, 2.0], &[2.0, 2.0], &[4.0, 4.0]],
+    );
     // CASE ROUND: weights 1 1 1 3 0, so the last case drops out
     let case_round: &[&[f64]] = &[&[2.0, 1.0, 3.0], &[3.0, 0.0, 3.0], &[5.0, 1.0, 6.0]];
     close("/COUNT=CASE ROUND", case_round);
