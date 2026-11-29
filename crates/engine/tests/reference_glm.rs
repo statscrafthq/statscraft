@@ -26,17 +26,14 @@ const PRECISE: &str =
 
 static RUNS: AtomicUsize = AtomicUsize::new(0);
 
-fn setup(case: &str, fixture: &str) -> Option<(PathBuf, PathBuf)> {
-    let Some(pspp) = env::var_os("STATSCRAFT_PSPP") else {
-        eprintln!("{case}: skipped, STATSCRAFT_PSPP is not set");
-        return None;
-    };
+fn setup(fixture: &str) -> (PathBuf, PathBuf) {
+    let pspp = env::var_os("STATSCRAFT_PSPP").expect("STATSCRAFT_PSPP names the PSPP executable");
     let run = RUNS.fetch_add(1, Ordering::Relaxed);
     let dir = env::temp_dir().join(format!("statscraft-glm-{}-{run}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures");
     fs::copy(source.join(fixture), dir.join("data.sav")).unwrap();
-    Some((PathBuf::from(pspp), dir))
+    (PathBuf::from(pspp), dir)
 }
 
 fn ours(case: &str, dir: &Path, syntax: &str) -> Vec<Table> {
@@ -213,9 +210,7 @@ const GLM: &[Spec] = &[Spec {
 
 /// Compares the tables of `specs`; returns the number of cells compared.
 fn compare(case: &str, fixture: &str, syntax: &str, specs: &[Spec]) -> usize {
-    let Some((program, dir)) = setup(case, fixture) else {
-        return 0;
-    };
+    let (program, dir) = setup(fixture);
     let syntax = format!("GET FILE='{{dir}}data.sav'.\n{PRECISE}\n{syntax}\n");
     let output = pspp(case, &program, &dir, &syntax);
     let theirs = pspp_tables(&output);
@@ -283,6 +278,7 @@ fn compare(case: &str, fixture: &str, syntax: &str, specs: &[Spec]) -> usize {
         dir.display(),
         problems.join("\n")
     );
+    assert!(compared > 0, "{case}: no number was compared");
     fs::remove_dir_all(&dir).unwrap();
     compared
 }

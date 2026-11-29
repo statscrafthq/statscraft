@@ -36,10 +36,7 @@ fn folder(case: &str, who: &str) -> PathBuf {
 /// the files named in `files`: text files byte for byte (line ends aside), data files by
 /// names and values.
 fn compare(case: &str, commands: &str, files: &[&str]) {
-    let Some(pspp) = env::var_os("STATSCRAFT_PSPP") else {
-        eprintln!("{case}: skipped, STATSCRAFT_PSPP is not set");
-        return;
-    };
+    let pspp = env::var_os("STATSCRAFT_PSPP").expect("STATSCRAFT_PSPP names the PSPP executable");
     let job = format!("{DATA}{commands}\nEXECUTE.\n");
     let theirs = folder(case, "pspp");
     fs::write(theirs.join("job.sps"), &job).unwrap();

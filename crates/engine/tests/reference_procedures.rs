@@ -35,11 +35,8 @@ const EDGE: &str = "edge_cases.sav";
 static RUNS: AtomicUsize = AtomicUsize::new(0);
 
 /// A folder with the fixture as `data.sav`, or None without PSPP.
-fn setup(case: &str, fixture: &str) -> Option<(PathBuf, PathBuf)> {
-    let Some(pspp) = env::var_os("STATSCRAFT_PSPP") else {
-        eprintln!("{case}: skipped, STATSCRAFT_PSPP is not set");
-        return None;
-    };
+fn setup(fixture: &str) -> (PathBuf, PathBuf) {
+    let pspp = env::var_os("STATSCRAFT_PSPP").expect("STATSCRAFT_PSPP names the PSPP executable");
     let run = RUNS.fetch_add(1, Ordering::Relaxed);
     let dir = env::temp_dir().join(format!(
         "statscraft-procedures-{}-{run}",
@@ -48,7 +45,7 @@ fn setup(case: &str, fixture: &str) -> Option<(PathBuf, PathBuf)> {
     fs::create_dir_all(&dir).unwrap();
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures");
     fs::copy(source.join(fixture), dir.join("data.sav")).unwrap();
-    Some((PathBuf::from(pspp), dir))
+    (PathBuf::from(pspp), dir)
 }
 
 fn ours(case: &str, dir: &Path, syntax: &str) -> Vec<Table> {
@@ -342,9 +339,7 @@ fn chi_square(pspp: &[Vec<String>], ours: &Table) -> Vec<String> {
 
 /// Runs `syntax` after GET of the fixture in both programs and compares the tables.
 fn compare_tables(case: &str, fixture: &str, syntax: &str) {
-    let Some((program, dir)) = setup(case, fixture) else {
-        return;
-    };
+    let (program, dir) = setup(fixture);
     let syntax = format!("GET FILE='{{dir}}data.sav'.\n{syntax}\n");
     let output = pspp(case, &program, &dir, &syntax);
     let theirs = pspp_tables(&output);
@@ -380,9 +375,7 @@ fn compare_tables(case: &str, fixture: &str, syntax: &str) {
 /// Runs `prepare` in our engine only (to write input files), then `syntax` after GET of the
 /// fixture in both programs, and compares the datasets both end with.
 fn compare_data(case: &str, fixture: &str, prepare: &str, syntax: &str) {
-    let Some((program, dir)) = setup(case, fixture) else {
-        return;
-    };
+    let (program, dir) = setup(fixture);
     ours(case, &dir, prepare);
     let job = |out: &str| {
         format!("GET FILE='{{dir}}data.sav'.\n{syntax}\nSAVE OUTFILE='{{dir}}{out}final.sav'.\n")
@@ -926,9 +919,7 @@ fn mean_levene_only(mut table: Table) -> Table {
 /// Runs `syntax` after GET of the fixture in both programs and compares every table PSPP
 /// makes with ours, in order.
 fn compare_statistics(case: &str, fixture: &str, syntax: &str) {
-    let Some((program, dir)) = setup(case, fixture) else {
-        return;
-    };
+    let (program, dir) = setup(fixture);
     let syntax = format!("GET FILE='{{dir}}data.sav'.\n{syntax}\n");
     let output = pspp(case, &program, &dir, &syntax);
     let theirs = pspp_tables(&output);
@@ -1240,9 +1231,7 @@ fn correlations_tables() {
 /// Shapiro-Wilk alone, compared with our last three columns. Its default /STATISTICS shows no
 /// Descriptives (the manual's default does), so every case asks for the tables it compares.
 fn compare_examine(case: &str, fixture: &str, syntax: &str) {
-    let Some((program, dir)) = setup(case, fixture) else {
-        return;
-    };
+    let (program, dir) = setup(fixture);
     let syntax = format!("GET FILE='{{dir}}data.sav'.\n{PRECISE}\n{syntax}\n");
     let output = pspp(case, &program, &dir, &syntax);
     let theirs = pspp_tables(&output);
@@ -1449,9 +1438,7 @@ fn pspp_statistics(
 /// for the manual's percentiles at (W + 1) p, which it computes only with
 /// /ALGORITHM=COMPATIBLE (its default is another definition).
 fn compare_frequencies(case: &str, fixture: &str, syntax: &str, pspp_syntax: Option<&str>) {
-    let Some((program, dir)) = setup(case, fixture) else {
-        return;
-    };
+    let (program, dir) = setup(fixture);
     let job = |syntax: &str, alg: &str| {
         let syntax = syntax.replace("{alg}", alg);
         format!("GET FILE='{{dir}}data.sav'.\n{PRECISE}\n{syntax}\n")

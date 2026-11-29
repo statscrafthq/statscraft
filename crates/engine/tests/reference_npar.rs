@@ -7,8 +7,9 @@
 //!
 //! PSPP starts with `SET FORMAT=F20.10`, so most statistics come with ten decimals. Tables are
 //! paired in order (PSPP writes the Descriptive Statistics table last, we first, so that one is
-//! paired by title). Every number PSPP prints must be found among the numbers of our paired
-//! table, within half a unit of the last decimal PSPP shows. The layouts differ (several of
+//! paired by title). The numbers of each PSPP row, and of each PSPP column, must all be found
+//! in one row or column of our paired table (the one that carries the same label when there is
+//! one), within half a unit of the last decimal PSPP shows. The layouts differ (several of
 //! ours follow the variables in columns where PSPP has them in rows), and the unit tests in
 //! npar.rs check where each number stands. Labels, "." and NaN cells are skipped.
 //!
@@ -115,14 +116,69 @@ fn ours(dir: &Path, syntax: &str) -> Vec<Table> {
     tables
 }
 
+/// A row or a column of our table: the labels in it and its numbers.
+struct Line {
+    labels: Vec<String>,
+    numbers: Vec<f64>,
+}
+
+/// Every row and every column of the table. A column carries its title among its labels.
+fn lines(table: &Table) -> Vec<Line> {
+    let split = |cells: Vec<&Cell>, mut labels: Vec<String>| {
+        let mut numbers = Vec::new();
+        for cell in cells {
+            match cell {
+                Cell::Number(n) => numbers.push(*n),
+                Cell::Text(t) => labels.push(t.trim().to_string()),
+                Cell::Empty => {}
+            }
+        }
+        Line { labels, numbers }
+    };
+    let width = table.rows.iter().map(Vec::len).max().unwrap_or(0);
+    let titles = table.column_titles();
+    let mut out: Vec<Line> = table
+        .rows
+        .iter()
+        .map(|row| split(row.iter().collect(), Vec::new()))
+        .collect();
+    for c in 0..width {
+        let title = titles.get(c).cloned().into_iter().collect();
+        out.push(split(
+            table.rows.iter().filter_map(|r| r.get(c)).collect(),
+            title,
+        ));
+    }
+    out
+}
+
+/// Whether one line of ours holds every wanted number (within its tolerance). The lines
+/// that carry the label are tried first; when none carries it (the programs word a label
+/// differently) any line may hold the numbers: the layouts differ, so a row of PSPP's can be a
+/// column of ours, but its numbers must stand together.
+fn held(lines: &[Line], label: &str, wanted: &[(f64, f64)]) -> bool {
+    let holds = |line: &Line| {
+        wanted
+            .iter()
+            .all(|(v, allowed)| line.numbers.iter().any(|n| (n - v).abs() <= *allowed))
+    };
+    let labelled: Vec<&Line> = lines
+        .iter()
+        .filter(|l| !label.is_empty() && l.labels.iter().any(|x| x == label))
+        .collect();
+    if labelled.is_empty() {
+        lines.iter().any(holds)
+    } else {
+        labelled.into_iter().any(holds)
+    }
+}
+
 /// Runs `syntax` after GET of the survey in both programs and checks every number of PSPP's
 /// tables against ours, leaving out PSPP rows and columns whose label is in `skip`. Returns
 /// the number of numbers compared.
 fn compare(case: &str, syntax: &str, skip: &[&str]) -> usize {
-    let Some(program) = env::var_os("STATSCRAFT_PSPP") else {
-        eprintln!("{case}: skipped, STATSCRAFT_PSPP is not set");
-        return 0;
-    };
+    let program =
+        env::var_os("STATSCRAFT_PSPP").expect("STATSCRAFT_PSPP names the PSPP executable");
     let run = RUNS.fetch_add(1, Ordering::Relaxed);
     let dir = env::temp_dir().join(format!("statscraft-npar-{}-{run}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
@@ -166,39 +222,39 @@ fn compare(case: &str, syntax: &str, skip: &[&str]) -> usize {
     let mut problems = Vec::new();
     let mut compared = 0;
     for ((title, rows), table) in &pairs {
-        let numbers: Vec<f64> = table
-            .rows
-            .iter()
-            .flatten()
-            .filter_map(|c| match c {
-                Cell::Number(n) => Some(*n),
-                _ => None,
-            })
-            .collect();
+        let lines = lines(table);
         let header = rows.first().cloned().unwrap_or_default();
-        for (r, row) in rows.iter().enumerate() {
-            if row
+        let wanted = |r: usize, c: usize| -> Option<(f64, f64)> {
+            let cell = rows.get(r)?.get(c)?;
+            if rows[r]
                 .first()
                 .is_some_and(|label| skip.contains(&label.as_str()))
+                || header.get(c).is_some_and(|h| skip.contains(&h.as_str()))
             {
-                continue;
+                return None;
             }
-            // the first column holds labels, also when a category shows as its value
-            for (c, cell) in row.iter().enumerate().skip(1) {
-                if header.get(c).is_some_and(|h| skip.contains(&h.as_str())) {
-                    continue;
-                }
-                let Some((value, decimals)) = pspp_number(cell) else {
-                    continue;
-                };
-                compared += 1;
-                let allowed = 0.5 * 10f64.powi(-decimals) * (1.0 + 1e-9) + 1e-12 * value.abs();
-                if !numbers.iter().any(|n| (n - value).abs() <= allowed) {
-                    problems.push(format!(
-                        "{title} / {}: PSPP {cell} (row {r}, column {c}) not in our {}",
-                        table.title, table.title
-                    ));
-                }
+            let (value, decimals) = pspp_number(cell)?;
+            let allowed = 0.5 * 10f64.powi(-decimals) * (1.0 + 1e-9) + 1e-12 * value.abs();
+            Some((value, allowed))
+        };
+        // the first column holds labels, also when a category shows as its value
+        for (r, row) in rows.iter().enumerate() {
+            let cells: Vec<(f64, f64)> = (1..row.len()).filter_map(|c| wanted(r, c)).collect();
+            compared += cells.len();
+            if !cells.is_empty() && !held(&lines, row[0].trim(), &cells) {
+                problems.push(format!(
+                    "{title} / {}: PSPP row {r} ({:?}) is not a row or column of ours",
+                    table.title, row
+                ));
+            }
+        }
+        for (c, label) in header.iter().enumerate().skip(1) {
+            let cells: Vec<(f64, f64)> = (1..rows.len()).filter_map(|r| wanted(r, c)).collect();
+            if !cells.is_empty() && !held(&lines, label.trim(), &cells) {
+                problems.push(format!(
+                    "{title} / {}: PSPP column {c} ({label:?}) is not a row or column of ours",
+                    table.title
+                ));
             }
         }
     }
