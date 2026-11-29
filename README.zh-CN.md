@@ -22,7 +22,9 @@ Statscraft 是一款面向社会科学的免费开源统计软件，从第一行
 - **Windows：** 运行 `setup.exe`。它只为当前用户安装，不需要管理员权限。也提供无需安装程序的 `.zip`。
 - **macOS：** 解压 `.tar.gz`，把 `Statscraft.app` 拖到“应用程序”。第一次打开时，请在“系统设置”>“隐私与安全性”中允许它。
 - **Debian 和 Ubuntu：** `sudo apt install ./statscraft_X_amd64.deb`
-- **其他 Linux：** 解压 `.tar.gz`。
+- **其他 Linux：** 把 `.tar.gz` 解压到 `~/.local`（[步骤](docs/install.md#other-linux)，英文）。
+
+在 Linux 上，程序需要 glibc 2.39 或更新版本：Ubuntu 24.04、Debian 13 或 Fedora 40，或更高版本。较旧的系统请[从源代码构建](CONTRIBUTING.md#build-from-source)。
 
 然后从应用程序菜单打开 **Statscraft**，或用 `statscraft --version` 检查命令行程序。想用虚构数据试一试，请使用 [docs/sample](docs/sample/README.md) 中的示例文件，并按照[入门](docs/getting-started.md)（英文）操作。[安装与更新](docs/install.md)（英文）介绍了每一个步骤、卸载和更新。
 
