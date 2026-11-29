@@ -469,20 +469,13 @@ fn server_next_to(window: &Path) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dialogs::testing::TempDir;
     use statscraft_connect::{Os, Places};
     use std::fs;
-    use std::sync::atomic::{AtomicUsize, Ordering};
 
-    fn temp() -> PathBuf {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let dir = std::env::temp_dir().join(format!(
-            "statscraft-gui-connect-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::SeqCst)
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        dir
+    /// A folder of its own, removed when the test ends.
+    fn temp() -> TempDir {
+        TempDir::new("connect")
     }
 
     fn touch(path: &Path) -> PathBuf {
@@ -498,7 +491,8 @@ mod tests {
     #[test]
     fn server_in_the_same_folder() {
         // the Linux tarball and .deb (bin/), the Windows installer and ZIP, a cargo build
-        let bin = temp().join("bin");
+        let dir = temp();
+        let bin = dir.join("bin");
         let window = touch(&bin.join("statscraft-gui"));
         assert_eq!(server_next_to(&window), None);
         let server = touch(&cli(&bin));
@@ -507,7 +501,8 @@ mod tests {
 
     #[test]
     fn server_next_to_the_mac_bundle() {
-        let package = temp().join("statscraft-0.9.0-macos-universal");
+        let dir = temp();
+        let package = dir.join("statscraft-0.9.0-macos-universal");
         let window = touch(&package.join("Statscraft.app/Contents/MacOS/statscraft-gui"));
         assert_eq!(server_next_to(&window), None);
         let server = touch(&cli(&package));
@@ -648,10 +643,10 @@ mod tests {
     fn the_extension_goes_to_downloads_and_opens_with_the_system() {
         let home = temp();
         let fallback = std::env::temp_dir().join("statscraft");
-        assert_eq!(downloads(Some(home.clone())), fallback);
+        assert_eq!(downloads(Some(home.to_path_buf())), fallback);
         assert_eq!(downloads(None), fallback);
         fs::create_dir_all(home.join("Downloads")).unwrap();
-        assert_eq!(downloads(Some(home.clone())), home.join("Downloads"));
+        assert_eq!(downloads(Some(home.to_path_buf())), home.join("Downloads"));
         // only built here, never started: no real app opens in a test
         let file = home.join("Downloads/statscraft-1.0.0-linux-x86_64.mcpb");
         let command = opener(&file);
@@ -673,7 +668,7 @@ mod tests {
         fs::create_dir_all(home.join(".gemini")).unwrap();
         let places = Places {
             os: Os::Linux,
-            home: home.clone(),
+            home: home.to_path_buf(),
             appdata: None,
             local_appdata: None,
             xdg_config: None,
