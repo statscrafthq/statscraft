@@ -7,6 +7,7 @@ no test or verification notes, no comparisons with other software, no internal h
 ## Unreleased
 
 - Dragging in the Data View scrolls the grid when the pointer is held past its edge: over cells, along the column headers or the row numbers, and with the fill handle, so a selection or a fill can reach columns and cases far off screen.
+- CLUSTER (hierarchical) is much faster on a few thousand cases: 3,000 cases took 24 seconds with any of the seven methods and now take under a second, with the same schedule, coefficients and membership to the last digit.
 - With two Statscraft windows open, the command line and MCP talk to the one started last; closing it now hands them back to the first window instead of leaving them with no window.
 - The window also speaks Brazilian Portuguese, German and French: Edit > Settings > Language lists Português (Brasil), Deutsch and Français, and System picks them when the computer is set to Portuguese, German or French. The menus, dialogs, grids and messages of the window follow it; syntax, output tables and command messages stay English.
 - The Data View has a fill handle on the corner of the selected cells: drag it over more cells to repeat them or, for numbers (and dates) that step by the same amount, to continue the series. Each cell is read as if typed, a cell that does not fit stops the fill, and one Ctrl+Z takes it back.
