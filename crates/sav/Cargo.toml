@@ -6,6 +6,18 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+# The integration tests are one binary, which links once instead of once per file. A new file
+# in tests/ needs a `mod` line in tests/main.rs, or it is not built.
+autotests = false
+
+[[test]]
+name = "sav"
+path = "tests/main.rs"
+
+# The read speed of a large synthetic file: `cargo bench -p statscraft-sav --bench read_speed`.
+[[bench]]
+name = "read_speed"
+harness = false
 
 [dependencies]
 arrow = { version = "57", default-features = false }

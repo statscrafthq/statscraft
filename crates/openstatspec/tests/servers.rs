@@ -6,12 +6,12 @@
 //! STATSCRAFT_PG_URL=postgres://postgres:PASSWORD@127.0.0.1:PORT/postgres \
 //! STATSCRAFT_MYSQL_URL=mysql://root:PASSWORD@127.0.0.1:PORT/any_database \
 //! STATSCRAFT_MARIADB_URL=mysql://root:PASSWORD@127.0.0.1:PORT/any_database \
-//!   cargo test -p statscraft-openstatspec --test servers -- --ignored
+//!   cargo test -p statscraft-openstatspec --test openstatspec -- --ignored servers::
 //! ```
 //!
 //! STATSCRAFT_MARIADB10_URL, when set, names a MariaDB 10.11 server, which must be refused.
 
-mod common;
+use crate::common;
 
 use common::runner::{
     Backend, FailAt, in_place_conformance, query, round_trip_fixtures, sav_conformance,
