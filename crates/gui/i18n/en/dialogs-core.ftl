@@ -731,6 +731,7 @@ core-significance-range = the significance level must be a number between 0 and 
 core-confidence-percent = the confidence level must be a percentage between 0 and 100
 core-not-a-time = { $text } is not a time; type it as { $form }
 core-not-number-comma = { $text } is not a number; the decimal mark is a comma (SET DECIMAL=COMMA)
+core-not-number-group = { $text } reads as a thousands mark or as a decimal comma; type it without the comma (the decimal mark is a period)
 core-label-of-many = { $text } is the label of more than one value of { $variable }
 core-not-number-or-label = { $text } is not a number or a value label of { $variable }
 core-paste-file-too-large = this file is too large to paste into: even one cell would take more than { $seconds } seconds
