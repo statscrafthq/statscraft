@@ -195,23 +195,29 @@ pub fn edit_text(variable: &Variable, case: usize, comma: bool) -> String {
     match variable.values() {
         Values::Numeric(values) => match values.get(case) {
             None => String::new(),
-            Some(v) => match date_kind(variable.format()) {
-                // the form the editor reads back: yyyy-mm-dd, with hh:mm:ss for a date and time
-                Some(date_only) => {
-                    let text = format_value(v, "YMDHMS19", true);
-                    let cut = if date_only { 10 } else { text.len() };
-                    text.get(..cut).unwrap_or(&text).to_string()
-                }
-                None => match duration_kind(variable.format())
-                    .and_then(|kind| duration_text(v, kind, comma))
-                {
-                    Some(text) => text,
-                    None if comma => number(v).replace('.', ","),
-                    None => number(v),
-                },
-            },
+            Some(v) => edit_number_text(variable, v, comma),
         },
         Values::String(values) => values.get(case).to_string(),
+    }
+}
+
+/// A number as the cell editor of `variable` takes it: a date or a length of time in its own
+/// form, otherwise the number with a comma for the decimal mark under SET DECIMAL=COMMA.
+pub fn edit_number_text(variable: &Variable, v: f64, comma: bool) -> String {
+    match date_kind(variable.format()) {
+        // the form the editor reads back: yyyy-mm-dd, with hh:mm:ss for a date and time
+        Some(date_only) => {
+            let text = format_value(v, "YMDHMS19", true);
+            let cut = if date_only { 10 } else { text.len() };
+            text.get(..cut).unwrap_or(&text).to_string()
+        }
+        None => {
+            match duration_kind(variable.format()).and_then(|kind| duration_text(v, kind, comma)) {
+                Some(text) => text,
+                None if comma => number(v).replace('.', ","),
+                None => number(v),
+            }
+        }
     }
 }
 

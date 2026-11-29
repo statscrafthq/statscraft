@@ -37,6 +37,7 @@ mod edit_model;
 mod editor;
 mod edits;
 mod export_dialog;
+mod fill;
 mod fonts;
 mod forecast_more_dialog;
 mod forecast_more_dialog_view;
