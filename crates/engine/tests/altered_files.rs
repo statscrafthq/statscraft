@@ -69,6 +69,8 @@ fn a_file_that_still_reads_after_its_header_is_changed_meets_the_commands() {
                 continue;
             };
             opened += 1;
+            // a SAVE that fails must not leave the file of the last mutant for the next GET
+            let _ = std::fs::remove_file(dir.join("altered_out.zsav"));
             let work = dir.clone();
             // the commands write files with buffers of their own (4 MB): what is watched for is
             // a size of 64 MB or more, which the four cases of the file cannot ask for

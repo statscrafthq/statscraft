@@ -462,7 +462,17 @@ mod weight_total_tests {
                 .any(|e| e.contains("add up to more than 1e200")),
             "{errors:?}"
         );
-        assert!(run("1E150").is_ok());
+        let result = run("1E150").unwrap();
+        let mut numbers = 0;
+        for table in result.commands.iter().flat_map(|c| &c.tables) {
+            for cell in table.rows.iter().flatten() {
+                if let crate::Cell::Number(n) = cell {
+                    assert!(n.is_finite(), "{}: {n}", table.title);
+                    numbers += 1;
+                }
+            }
+        }
+        assert!(numbers > 0, "no number in any table");
     }
 
     /// The minimum, maximum and mean never square a weight: weights of 1E300 give them, with the

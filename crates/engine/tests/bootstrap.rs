@@ -321,6 +321,19 @@ fn column(t: &Table, title: &str) -> usize {
         .unwrap_or_else(|| panic!("no column {title} in {titles:?}"))
 }
 
+/// The column exists and holds at least one finite number above 0 (an error that is empty or
+/// zero everywhere is no bootstrap error).
+fn positive_errors(t: &Table, title: &str) {
+    let c = column(t, title);
+    assert!(
+        t.rows
+            .iter()
+            .any(|r| matches!(r[c], Cell::Number(n) if n.is_finite() && n > 0.0)),
+        "{title}: no positive number in {:?}",
+        t.rows.iter().map(|r| &r[c]).collect::<Vec<_>>()
+    );
+}
+
 /// The statistic and its four bootstrap numbers below it.
 fn below(t: &Table, row: usize, col: usize) -> Vec<f64> {
     (row..row + 5).map(|r| number(&t.rows[r][col])).collect()
@@ -524,12 +537,12 @@ fn logistic_regression_coefficients_match_boot_in_r() {
 #[test]
 fn nomreg_and_plum_estimates_get_bootstrap_results() {
     let tables = resampled(7, "NOMREG a WITH x /PRINT=PARAMETER.");
-    column(
+    positive_errors(
         first(&tables, "Parameter Estimates"),
         "B / Bootstrap / Std. Error",
     );
     let tables = resampled(7, "PLUM a WITH x.");
-    column(
+    positive_errors(
         first(&tables, "Parameter Estimates"),
         "Estimate / Bootstrap / Std. Error",
     );
