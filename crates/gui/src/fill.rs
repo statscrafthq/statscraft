@@ -5,6 +5,7 @@
 
 use crate::edits::{self, Pasted};
 use crate::grid::Selection;
+use crate::i18n::t;
 use statscraft_data::{Dataset, Values, Variable};
 use std::ops::Range;
 
@@ -153,7 +154,7 @@ pub fn fill(
     let (rows, columns) = block;
     let (new_rows, new_columns) = target;
     if new_rows.is_empty() || new_columns.is_empty() {
-        return Err("there is nothing to fill".into());
+        return Err(t("data-fill-nothing").into());
     }
     let mut lines = Vec::new();
     for r in new_rows.clone() {
