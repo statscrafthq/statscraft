@@ -1834,7 +1834,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  or 0/1 items); TUKEY adds the test for nonadditivity; HOTELLING tests that the item means are\n\
                  equal. ICC gives single and average measure coefficients with confidence intervals and F tests.\n\
                  Items without variance are dropped, with a warning, when the model or a statistic needs the\n\
-                 covariance matrix (all but ALPHA and SPLIT with DESCRIPTIVE, SCALE, ANOVA and TOTAL).\n\
+                 covariance matrix (all but ALPHA and SPLIT with DESCRIPTIVE, SCALE, ANOVA and TOTAL, and\n\
+                 without ICC and MATRIX).\n\
                  Weighted when a weight variable is set. MATRIX=OUT writes the records N, MEAN, STDDEV and CORR of\n\
                  the variables of VARIABLES, per split group, and shows the analysis unless NOPRINT is given; IN\n\
                  gives every statistic that needs no cases from such a file (all four records are required): Tukey's\n\
