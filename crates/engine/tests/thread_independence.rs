@@ -135,11 +135,12 @@ BEGIN DATA
 END DATA.
 ";
 
-fn json(source: &str) -> Option<String> {
+/// The JSON of a run, or its error: a command that fails every time must not count as repeatable.
+fn json(source: &str) -> Result<String, String> {
     Session::default()
         .run(source, None)
-        .ok()
         .map(|result| result.output_with(true, false, false))
+        .map_err(|error| format!("{error:?}"))
 }
 
 #[test]
@@ -161,7 +162,10 @@ fn a_second_run_gives_the_same_json() {
             continue;
         }
         let source = format!("{DATA}{command}\n");
-        if json(&source) != json(&source) {
+        let first = json(&source);
+        if let Err(error) = &first {
+            different.push(format!("{command} fails: {error}"));
+        } else if first != json(&source) {
             different.push(command.to_string());
         }
     }
@@ -169,7 +173,10 @@ fn a_second_run_gives_the_same_json() {
         "TUKEY", "GH", "T2", "GT2", "GABRIEL", "C", "SNK", "DUNCAN", "SCHEFFE", "WALLER",
     ] {
         let source = format!("{MANY_GROUPS}ONEWAY y BY g /POSTHOC={test}.\n");
-        if json(&source) != json(&source) {
+        let first = json(&source);
+        if let Err(error) = &first {
+            different.push(format!("ONEWAY {test} fails: {error}"));
+        } else if first != json(&source) {
             different.push(format!("ONEWAY {test}"));
         }
     }

@@ -77,8 +77,9 @@ fn shown(cell: Option<&Data>) -> String {
 
 /// Everything the three forms disagree about for the tables of one run.
 fn disagreements(what: &str, source: &str, dir: &std::path::Path) -> Vec<String> {
-    let Ok(result) = Session::default().run(source, None) else {
-        return Vec::new();
+    let result = match Session::default().run(source, None) {
+        Ok(result) => result,
+        Err(error) => return vec![format!("{what}: the run fails: {error:?}")],
     };
     let tables: Vec<&Table> = result
         .commands

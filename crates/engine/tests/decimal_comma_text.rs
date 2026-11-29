@@ -8,10 +8,20 @@ use crate::common::COMMANDS;
 use crate::common::DATA_5 as DATA;
 use statscraft_engine::session::Session;
 
+/// A period between two digits, but not in a format name such as F8.2 (a letter, digits, a period, digits):
+/// that is how a format is written whatever the decimal setting.
 fn has_period_in_a_number(text: &str) -> bool {
-    text.as_bytes()
-        .windows(3)
-        .any(|w| w[0].is_ascii_digit() && w[1] == b'.' && w[2].is_ascii_digit())
+    let b = text.as_bytes();
+    (1..b.len().saturating_sub(1)).any(|i| {
+        if !(b[i] == b'.' && b[i - 1].is_ascii_digit() && b[i + 1].is_ascii_digit()) {
+            return false;
+        }
+        let start = (0..i)
+            .rev()
+            .find(|&k| !b[k].is_ascii_digit())
+            .map_or(0, |k| k + 1);
+        !(start > 0 && b[start - 1].is_ascii_uppercase())
+    })
 }
 
 fn run(source: &str) -> Vec<statscraft_engine::session::CommandResult> {
@@ -26,8 +36,12 @@ fn no_text_of_any_command_keeps_a_period_in_a_number() {
     let mut left: Vec<String> = Vec::new();
     for command in COMMANDS {
         let source = format!("{DATA}SET DECIMAL=COMMA.\n{command}\n");
-        let Ok(result) = Session::default().run(&source, None) else {
-            continue;
+        let result = match Session::default().run(&source, None) {
+            Ok(result) => result,
+            Err(error) => {
+                left.push(format!("{command}: the run fails: {error:?}"));
+                continue;
+            }
         };
         for done in result.commands {
             for table in &done.tables {

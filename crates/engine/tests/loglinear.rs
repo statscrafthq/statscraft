@@ -121,7 +121,7 @@ fn hiloglinear_unsaturated_model_fits_its_margins() {
     let lr = row(fit, &["Likelihood Ratio"]);
     close(lr[0], 11.8760712633, 1e-8);
     assert_eq!(lr[1], 5.0);
-    close(lr[2], 0.0365, 0.05);
+    close(lr[2], 0.0365259201338, 1e-10); // R: pchisq(11.8760712633, 5, lower.tail = FALSE)
     close(row(fit, &["Pearson"])[0], 11.3104417282, 1e-8);
     let cells = find(&r.tables, "Cell Counts and Residuals");
     close(at(cells, &["print", "3", "1"], "Count"), 40.0, 1e-12);

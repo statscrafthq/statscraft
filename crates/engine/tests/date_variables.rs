@@ -57,7 +57,7 @@ END DATA.
 const COMMANDS: &[&str] = &[
     "DESCRIPTIVES d dt t /STATISTICS=MEAN STDDEV MIN MAX.",
     "FREQUENCIES d dt t /STATISTICS=MEAN MEDIAN MIN MAX /FORMAT=NOTABLE.",
-    "FREQUENCIES g /NTILES=4.",
+    "FREQUENCIES d /NTILES=4 /FORMAT=NOTABLE.",
     "MEANS d dt BY g /CELLS=MEAN COUNT STDDEV.",
     "EXAMINE d BY g /PLOT=NONE.",
     "T-TEST GROUPS=b(0,1) /VARIABLES=d dt t.",
@@ -70,9 +70,10 @@ const COMMANDS: &[&str] = &[
     "NPAR TESTS /K-W=d BY g(1,3).",
     "NPAR TESTS /M-W=dt BY b(0,1).",
     "NPAR TESTS /WILCOXON=d WITH dt.",
-    "CROSSTABS g BY b.",
-    "AGGREGATE /OUTFILE=* /BREAK=g /dmin=MIN(d) /dmax=MAX(d) /dmean=MEAN(dt) /n=N.",
-    "RANK VARIABLES=d dt.",
+    "CROSSTABS d BY b.",
+    "AGGREGATE /OUTFILE=* /BREAK=g /dmin=MIN(d) /dmax=MAX(d) /dmean=MEAN(dt) /n=N.\n\
+     DESCRIPTIVES dmin dmax dmean n /STATISTICS=MEAN MIN MAX.",
+    "RANK VARIABLES=d dt /RANK INTO rkd rkdt.\nDESCRIPTIVES rkd rkdt /STATISTICS=MEAN MIN MAX.",
     "FACTOR /VARIABLES d dt t y.",
     "CLUSTER d dt /METHOD=WARD.",
     "COXREG d /STATUS=b(1) /METHOD=ENTER y.",
@@ -126,22 +127,37 @@ fn on_the_copies(command: &str) -> String {
     out
 }
 
-fn numbers_agree(a: &[Table], b: &[Table], what: &str) {
+/// How many numbers were compared: a caller that expects numbers asserts that it is more than 0.
+fn numbers_agree(a: &[Table], b: &[Table], what: &str) -> usize {
     assert_eq!(a.len(), b.len(), "{what}: number of tables");
+    assert!(!a.is_empty(), "{what}: no table to compare");
+    let mut compared = 0;
     for (x, y) in a.iter().zip(b) {
         assert_eq!(x.rows.len(), y.rows.len(), "{what}: {}", x.title);
         for (r, (ra, rb)) in x.rows.iter().zip(&y.rows).enumerate() {
             for (c, (ca, cb)) in ra.iter().zip(rb).enumerate() {
-                if let (Cell::Number(p), Cell::Number(q)) = (ca, cb) {
-                    assert!(
-                        (p - q).abs() <= 1e-7 * p.abs().max(q.abs()).max(1e-3),
-                        "{what}: {} row {r} column {c}: {p} is not {q}",
-                        x.title
-                    );
+                match (ca, cb) {
+                    (Cell::Number(p), Cell::Number(q)) => {
+                        compared += 1;
+                        assert!(
+                            (p - q).abs() <= 1e-7 * p.abs().max(q.abs()).max(1e-3),
+                            "{what}: {} row {r} column {c}: {p} is not {q}",
+                            x.title
+                        );
+                    }
+                    // a number on one side and nothing on the other is a disagreement
+                    (Cell::Number(p), Cell::Empty) | (Cell::Empty, Cell::Number(p)) => {
+                        panic!(
+                            "{what}: {} row {r} column {c}: {p} against nothing",
+                            x.title
+                        )
+                    }
+                    _ => {}
                 }
             }
         }
     }
+    compared
 }
 
 #[test]
@@ -149,7 +165,8 @@ fn a_procedure_sees_the_seconds_of_a_date_variable() {
     for command in COMMANDS {
         let dates = run(&format!("{DATA}{command}\n"));
         let plain = run(&format!("{DATA}{COPY}{}\n", on_the_copies(command)));
-        numbers_agree(&dates, &plain, command);
+        let compared = numbers_agree(&dates, &plain, command);
+        assert!(compared > 0, "{command}: no number was compared");
     }
 }
 
@@ -164,6 +181,7 @@ fn keeps_the_values(write: &str, read: &str, name: &str) {
         write.replace("@FILE@", &format!("'{path}'")),
         read.replace("@FILE@", &format!("'{path}'")),
     ));
+    // LIST shows the values as text: the numbers it has are compared, there may be none
     numbers_agree(&before, &after, name);
     assert!(
         before[0]

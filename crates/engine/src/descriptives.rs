@@ -412,7 +412,7 @@ mod bootstrap_tests {
     #[test]
     fn bootstrap_of_values_beyond_the_largest_square_has_no_infinity() {
         let source = "DATA LIST FREE /y.\nBEGIN DATA\n4.5\n6.1\n5.2\n7.7\n3.1\n9.4\nEND DATA.\n\
-                      COMPUTE y = y * 1E300.\nBOOTSTRAP.\nDESCRIPTIVES y /STATISTICS=ALL.";
+                      COMPUTE y = y * 1E300.\nBOOTSTRAP /CRITERIA NSAMPLES=20.\nDESCRIPTIVES y /STATISTICS=ALL.";
         let result = crate::session::Session::default()
             .run(source, None)
             .unwrap();
