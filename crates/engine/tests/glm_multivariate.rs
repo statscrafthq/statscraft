@@ -723,6 +723,8 @@ fn units_of_the_dependents_do_not_matter() {
         ),
         (MV, "g / Wilks' Lambda", "F"),
         (MV, "g / Roy's Largest Root", "Hypothesis df"),
+        (MV, "g / Roy's Largest Root", "Value"),
+        (MV, "g / Pillai's Trace", "F"),
     ] {
         let a = value(&plain, title, row, column);
         let b = value(&scaled, title, row, column);
