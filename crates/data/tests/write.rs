@@ -102,8 +102,8 @@ fn a_clone_keeps_the_state_before_an_edit() {
 /// years 1 to 9999 and durations of any length.
 #[test]
 fn date_and_time_values_survive_exactly() {
-    // one case and a variable for each pair: a single write and read checks them all
-    let mut data = Dataset::new(1);
+    // a variable of 200 equal cases for each pair: a single write and read checks them all
+    let mut data = Dataset::new(200);
     let pairs = [
         ("DATE11", 13_918_176_000.0 + 12.0 * 3600.0),
         ("DATE11", -1.0e11),
@@ -118,7 +118,7 @@ fn date_and_time_values_survive_exactly() {
         ("TIME12", f64::NAN),
     ];
     for (i, (format, value)) in pairs.iter().enumerate() {
-        data.set_numeric_values(&format!("x{i}"), vec![Some(*value)])
+        data.set_numeric_values(&format!("x{i}"), vec![Some(*value); 200])
             .unwrap();
         data.set_format(&format!("x{i}"), format).unwrap();
     }
