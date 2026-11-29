@@ -102,7 +102,9 @@ fn words_whole(line: &str) -> Vec<String> {
 
 #[test]
 fn the_first_tokens_are_the_first_tokens_of_the_whole_line() {
-    let mut lines: Vec<String> = corpus()
+    // the corpus holds each source three times (plain, Windows line ends, after a macro
+    // definition), which gives the same lines again: each distinct line once
+    let mut lines: std::collections::BTreeSet<String> = corpus()
         .iter()
         .flat_map(|s| s.lines().map(String::from).collect::<Vec<_>>())
         .collect();

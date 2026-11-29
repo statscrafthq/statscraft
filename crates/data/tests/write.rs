@@ -102,8 +102,9 @@ fn a_clone_keeps_the_state_before_an_edit() {
 /// years 1 to 9999 and durations of any length.
 #[test]
 fn date_and_time_values_survive_exactly() {
-    let mut data = fixture("survey_basic.sav");
-    for (format, value) in [
+    // a variable of 200 equal cases for each pair: a single write and read checks them all
+    let mut data = Dataset::new(200);
+    let pairs = [
         ("DATE11", 13_918_176_000.0 + 12.0 * 3600.0),
         ("DATE11", -1.0e11),
         ("DATE11", 0.5),
@@ -115,12 +116,15 @@ fn date_and_time_values_survive_exactly() {
         ("DATETIME20", 13_918_176_000.094),
         ("DATETIME23.2", 1.0e12 + 0.25),
         ("TIME12", f64::NAN),
-    ] {
-        data.set_numeric_values("x", vec![Some(value); 200])
+    ];
+    for (i, (format, value)) in pairs.iter().enumerate() {
+        data.set_numeric_values(&format!("x{i}"), vec![Some(*value); 200])
             .unwrap();
-        data.set_format("x", format).unwrap();
-        let copy = assert_survives_write(&data, "dates.sav");
-        assert_eq!(copy.variable("x").unwrap().format(), format);
+        data.set_format(&format!("x{i}"), format).unwrap();
+    }
+    let copy = assert_survives_write(&data, "dates.sav");
+    for (i, (format, _)) in pairs.iter().enumerate() {
+        assert_eq!(copy.variable(&format!("x{i}")).unwrap().format(), *format);
     }
 }
 
