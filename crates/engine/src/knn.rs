@@ -27,7 +27,7 @@
 //! - Holdout cases with a factor category the training cases lack are not scored. WEIGHT is
 //!   ignored with a warning.
 
-use crate::crosstabs::{Key, categories};
+use crate::crosstabs::{Key, categories, distinct_keys};
 use crate::descriptives::case_weights;
 use crate::npar_tests::text;
 use crate::pass::default_measure;
@@ -274,18 +274,14 @@ fn same(a: &str, b: &str) -> bool {
 }
 
 fn sorted_levels(keys: impl Iterator<Item = Key>) -> Vec<Key> {
-    let mut levels: Vec<Key> = Vec::new();
-    for key in keys {
-        if !levels.iter().any(|l| l.compare(&key).is_eq()) {
-            levels.push(key);
-        }
-    }
+    let mut levels: Vec<Key> = distinct_keys(keys);
     levels.sort_by(|a, b| a.compare(b));
     levels
 }
 
 fn position(levels: &[Key], key: &Key) -> Option<usize> {
-    levels.iter().position(|l| l.compare(key).is_eq())
+    // the levels are sorted
+    levels.binary_search_by(|l| l.compare(key)).ok()
 }
 
 /// The value of a numeric variable at every case: user-missing values kept, system-missing

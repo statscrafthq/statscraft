@@ -33,13 +33,13 @@
 //!   with T_ set to that time. A missing time-dependent value there leaves the case out when it
 //!   is missing on a variable the program names; otherwise it is an error.
 
-use crate::crosstabs::{Key, categories};
+use crate::crosstabs::{Key, categories, distinct_keys};
 use crate::descriptives::{case_weights, number};
 use crate::dist::{chi_square_p, normal_quantile};
 use crate::matrix::{Matrix, inverse};
 use crate::model_terms::{
-    Covariates, clone_key, distinct_terms, expand_terms, independent_in, listed_terms, method_name,
-    prefix8, sorted, step_cell, wald,
+    Covariates, distinct_terms, expand_terms, independent_in, listed_terms, method_name, prefix8,
+    sorted, step_cell, wald,
 };
 use crate::npar_tests::text;
 use crate::regression::{plain, table};
@@ -941,12 +941,11 @@ impl Engine {
         // the strata among the valid cases, in ascending order
         let mut levels: Vec<Key> = Vec::new();
         if let Some(keys) = &strata_keys {
-            for k in (0..cases).filter(|&k| dropped[k] == 0) {
-                let key = keys[k].as_ref().expect("valid");
-                if !levels.iter().any(|l| l.compare(key).is_eq()) {
-                    levels.push(clone_key(key));
-                }
-            }
+            levels = distinct_keys(
+                (0..cases)
+                    .filter(|&k| dropped[k] == 0)
+                    .map(|k| keys[k].as_ref().expect("valid")),
+            );
             levels.sort_by(|a, b| a.compare(b));
         }
         let stratum_index: Vec<usize> = (0..cases)
