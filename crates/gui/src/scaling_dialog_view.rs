@@ -94,18 +94,18 @@ pub fn model_fields(
 ) {
     field(ui, t("more-scal-dimensions"), dimensions, 40.0);
     ui.horizontal(|ui| {
-        choice(ui, t("more-scal-normalization"), &SCALING_NORMALIZATIONS, normalization);
+        choice(
+            ui,
+            t("more-scal-normalization"),
+            &SCALING_NORMALIZATIONS,
+            normalization,
+        );
         let custom = *normalization == SCALING_NORMALIZATIONS.len() - 1;
         small_field(ui, custom, q);
     });
     ui.weak(t("more-scal-custom-range"));
     field(ui, t("more-most-iterations"), max_iterations, 50.0);
-    field(
-        ui,
-        t("more-scal-stop-fit"),
-        convergence,
-        70.0,
-    );
+    field(ui, t("more-scal-stop-fit"), convergence, 70.0);
 }
 
 /// The lists of the descriptives, quantifications and object score tables, each shown while
@@ -167,12 +167,7 @@ pub fn plot_options(
         ui.label(t("more-scal-dimensions-per-variable"));
         small_field(ui, per_on, plot_dimensions);
     });
-    field(
-        ui,
-        t("more-scal-longest-label"),
-        label_length,
-        40.0,
-    );
+    field(ui, t("more-scal-longest-label"), label_length, 40.0);
     ui.horizontal(|ui| {
         ui.checkbox(ndim, t("more-scal-only-dimensions"));
         small_field(ui, *ndim, ndim_first);
@@ -191,7 +186,10 @@ pub fn save_section(
     for (i, (_, label, longest)) in table.iter().enumerate() {
         ui.horizontal(|ui| {
             ui.checkbox(&mut flags[i], t(*label));
-            ui.label(t_args("more-scal-root-up-to", &[("longest", (*longest).into())]));
+            ui.label(t_args(
+                "more-scal-root-up-to",
+                &[("longest", (*longest).into())],
+            ));
             small_field(ui, flags[i], &mut roots[i]);
         });
     }

@@ -261,8 +261,8 @@ impl LegacyScaling {
         for s in &settings {
             let name = [("name", s.name.as_str().into())];
             let what = t_args("more-als-what-largest", &name);
-            let max = bounded(&s.max, 1, &what)?
-                .ok_or_else(|| t_args("more-als-give-largest", &name))?;
+            let max =
+                bounded(&s.max, 1, &what)?.ok_or_else(|| t_args("more-als-give-largest", &name))?;
             entries.push(format!("{}({max})", s.name));
         }
         let mut text = format!("{} VARIABLES={}", spec.name, entries.join(" "));
@@ -304,7 +304,8 @@ impl LegacyScaling {
         if dims != 2 {
             text.push_str(&format!("\n  /DIMENSION={dims}"));
         }
-        let iterations = bounded(&self.max_iterations, 1, t("more-what-most-iterations"))?.unwrap_or(100);
+        let iterations =
+            bounded(&self.max_iterations, 1, t("more-what-most-iterations"))?.unwrap_or(100);
         if iterations != 100 {
             text.push_str(&format!("\n  /MAXITER={iterations}"));
         }
@@ -378,9 +379,10 @@ impl LegacyScaling {
 /// The label length from 1 to 20, None when empty.
 fn label_length(text: &str) -> Result<Option<u32>, String> {
     match whole(text, 1, t("more-scal-what-longest-label"))? {
-        Some(n) if n > LONGEST_LABEL => {
-            Err(t_args("more-als-longest-range", &[("most", LONGEST_LABEL.into())]))
-        }
+        Some(n) if n > LONGEST_LABEL => Err(t_args(
+            "more-als-longest-range",
+            &[("most", LONGEST_LABEL.into())],
+        )),
         n => Ok(n),
     }
 }

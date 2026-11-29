@@ -249,7 +249,10 @@ impl Proxscal {
                 return Err(t("more-mds-choose-matrix-file").into());
             }
         } else {
-            text.push_str(&format!(" {}", names(&self.variables, t("more-mds-what-proximities"))?));
+            text.push_str(&format!(
+                " {}",
+                names(&self.variables, t("more-mds-what-proximities"))?
+            ));
             let (row, column) = (self.row.trim(), self.column.trim());
             let extra = [row, column, source].map(String::from);
             numeric(
@@ -321,8 +324,18 @@ impl Proxscal {
         if self.similarities {
             text.push_str("\n  /PROXIMITIES=SIMILARITIES");
         }
-        let min = count(&self.min_dimensions, 1, t("more-mds-what-fewest-dimensions"), 2)?;
-        let max = count(&self.max_dimensions, 1, t("more-mds-what-most-dimensions"), 2)?;
+        let min = count(
+            &self.min_dimensions,
+            1,
+            t("more-mds-what-fewest-dimensions"),
+            2,
+        )?;
+        let max = count(
+            &self.max_dimensions,
+            1,
+            t("more-mds-what-most-dimensions"),
+            2,
+        )?;
         if min > max {
             return Err(t("more-mds-fewest-above-most").into());
         }
@@ -360,8 +373,16 @@ impl Proxscal {
             criteria.push(format!("MAXITER({iterations})"));
         }
         for (field, keyword, what) in [
-            (&self.diff_stress, "DIFFSTRESS", t("more-mds-what-stress-improvement")),
-            (&self.min_stress, "MINSTRESS", t("more-mds-what-smallest-stress")),
+            (
+                &self.diff_stress,
+                "DIFFSTRESS",
+                t("more-mds-what-stress-improvement"),
+            ),
+            (
+                &self.min_stress,
+                "MINSTRESS",
+                t("more-mds-what-smallest-stress"),
+            ),
         ] {
             let v = fraction(field, what, 0.0001)?;
             if v != 0.0001 {
@@ -616,8 +637,18 @@ impl Alscal {
         if self.unconditional {
             text.push_str("\n  /CONDITION=UNCONDITIONAL");
         }
-        let min = count(&self.min_dimensions, 1, t("more-mds-what-fewest-dimensions"), 2)?;
-        let max = count(&self.max_dimensions, 1, t("more-mds-what-most-dimensions"), 2)?;
+        let min = count(
+            &self.min_dimensions,
+            1,
+            t("more-mds-what-fewest-dimensions"),
+            2,
+        )?;
+        let max = count(
+            &self.max_dimensions,
+            1,
+            t("more-mds-what-most-dimensions"),
+            2,
+        )?;
         if max > 6 {
             return Err(t("more-mds-most-6-dimensions").into());
         }
@@ -654,7 +685,11 @@ impl Alscal {
         if iterations != 30 {
             criteria.push(format!("ITER({iterations})"));
         }
-        let stress_min = fraction(&self.stress_min, t("more-mds-what-smallest-s-stress"), 0.005)?;
+        let stress_min = fraction(
+            &self.stress_min,
+            t("more-mds-what-smallest-s-stress"),
+            0.005,
+        )?;
         if stress_min != 0.005 {
             criteria.push(format!("STRESSMIN({})", number(stress_min)));
         }
@@ -1009,8 +1044,18 @@ impl Prefscal {
         if !penalty.is_empty() {
             text.push_str(&format!("\n  /PENALTY={}", penalty.join(" ")));
         }
-        let min = count(&self.min_dimensions, 1, t("more-mds-what-fewest-dimensions"), 2)?;
-        let max = count(&self.max_dimensions, 1, t("more-mds-what-most-dimensions"), min)?;
+        let min = count(
+            &self.min_dimensions,
+            1,
+            t("more-mds-what-fewest-dimensions"),
+            2,
+        )?;
+        let max = count(
+            &self.max_dimensions,
+            1,
+            t("more-mds-what-most-dimensions"),
+            min,
+        )?;
         if min > max {
             return Err(t("more-mds-fewest-above-most").into());
         }
@@ -1018,7 +1063,12 @@ impl Prefscal {
         if (min, max) != (2, 2) {
             criteria.push(format!("DIMENSIONS({min},{max})"));
         }
-        let iterations = count(&self.max_iterations, 0, t("more-what-most-iterations"), 5000)?;
+        let iterations = count(
+            &self.max_iterations,
+            0,
+            t("more-what-most-iterations"),
+            5000,
+        )?;
         if iterations != 5000 {
             criteria.push(format!("MAXITER({iterations})"));
         }
@@ -1029,7 +1079,12 @@ impl Prefscal {
                 t("more-mds-what-stress-change"),
                 0.000001,
             ),
-            (&self.min_stress, "MINSTRESS", t("more-mds-what-smallest-stress"), 0.0001),
+            (
+                &self.min_stress,
+                "MINSTRESS",
+                t("more-mds-what-smallest-stress"),
+                0.0001,
+            ),
         ] {
             let v = number_or(field, what, default)?;
             if v < 0.0 {

@@ -167,3 +167,8 @@ same way. Add a term here when a catalog uses it for the first time.
 | Rank Cases, Optimal Binning, Automatic Recode | Asignar rangos a casos, Agrupación óptima, Recodificación automática |
 | Pooled (imputation) | Combinados |
 | Warning | Advertencia |
+| Stress, S-stress (scaling) | stress, S-stress (sin traducir) |
+| Loadings | Saturaciones |
+| Knots (spline) | Nodos |
+| Untie (ties) | Desempatar |
+| Source (scaling) | Fuente |

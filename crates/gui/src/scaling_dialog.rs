@@ -85,7 +85,10 @@ impl<L> ScalingVariable<L> {
         if self.supplementary {
             return Ok(None);
         }
-        let what = t_args("more-scal-what-weight", &[("name", self.name.as_str().into())]);
+        let what = t_args(
+            "more-scal-what-weight",
+            &[("name", self.name.as_str().into())],
+        );
         match optional(&self.weight, &what)? {
             None => Ok(None),
             Some(w) if w <= 0.0 => Err(t_args("more-scal-above-0", &[("what", what.into())])),
@@ -441,7 +444,10 @@ pub fn per_variable(text: &str, on: bool, dims: u32) -> Result<String, String> {
     };
     Ok(match n {
         Some(n) if n > dims => {
-            return Err(t_args("more-scal-plotted-at-most", &[("dims", dims.into())]));
+            return Err(t_args(
+                "more-scal-plotted-at-most",
+                &[("dims", dims.into())],
+            ));
         }
         Some(n) if n > 1 => format!("({n})"),
         _ => String::new(),

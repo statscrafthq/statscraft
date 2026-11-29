@@ -77,12 +77,7 @@ pub fn legacy_scaling(
     egui::CollapsingHeader::new(t("more-model")).show(ui, |ui| {
         field(ui, t("more-scal-dimensions"), &mut d.dimensions, 40.0);
         field(ui, t("more-most-iterations"), &mut d.max_iterations, 50.0);
-        field(
-            ui,
-            t("more-scal-stop-fit"),
-            &mut d.convergence,
-            70.0,
-        );
+        field(ui, t("more-scal-stop-fit"), &mut d.convergence, 70.0);
         if overals {
             ui.checkbox(&mut d.random_start, t("more-als-random-start"));
         }
@@ -94,18 +89,16 @@ pub fn legacy_scaling(
         checkboxes(ui, spec.plots, &mut d.plots);
         for (i, (key, label)) in spec.plots.iter().enumerate() {
             if d.plots[i] && spec.plot_lists.contains(key) {
-                ui.label(t_args("more-als-plot-variables", &[("plot", t(*label).into())]));
+                ui.label(t_args(
+                    "more-als-plot-variables",
+                    &[("plot", t(*label).into())],
+                ));
                 ui.push_id(("plot", i), |ui| {
                     name_checkboxes(ui, &d.variables, &mut d.plot_variables[i])
                 });
             }
         }
-        field(
-            ui,
-            t("more-als-longest-label"),
-            &mut d.label_length,
-            40.0,
-        );
+        field(ui, t("more-als-longest-label"), &mut d.label_length, 40.0);
         ndim_row(ui, &mut d.ndim, &mut d.ndim_first, &mut d.ndim_last);
     });
     egui::CollapsingHeader::new(t("more-save")).show(ui, |ui| {
@@ -133,7 +126,13 @@ fn ndim_row(ui: &mut Ui, on: &mut bool, first: &mut String, last: &mut String) {
 pub fn anacor(ui: &mut Ui, data: &Dataset, d: &mut Anacor, picked: &mut Vec<String>) {
     ui.weak(t("more-als-older"));
     table_variable(ui, data, t("more-als-row-variable"), &mut d.row, picked);
-    table_variable(ui, data, t("more-als-column-variable"), &mut d.column, picked);
+    table_variable(
+        ui,
+        data,
+        t("more-als-column-variable"),
+        &mut d.column,
+        picked,
+    );
     ui.add_space(6.0);
     egui::CollapsingHeader::new(t("more-model")).show(ui, |ui| {
         field(ui, t("more-scal-dimensions"), &mut d.dimensions, 40.0);
@@ -171,12 +170,7 @@ pub fn anacor(ui: &mut Ui, data: &Dataset, d: &mut Anacor, picked: &mut Vec<Stri
                     }
                 }
             });
-        field(
-            ui,
-            t("more-als-longest-label"),
-            &mut d.label_length,
-            40.0,
-        );
+        field(ui, t("more-als-longest-label"), &mut d.label_length, 40.0);
         ndim_row(ui, &mut d.ndim, &mut d.ndim_first, &mut d.ndim_last);
     });
 }
