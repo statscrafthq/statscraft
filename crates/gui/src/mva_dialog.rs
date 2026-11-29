@@ -153,7 +153,7 @@ impl Estimation {
             if convergence != 0.0001 {
                 criteria.push(format!("CONVERGENCE={}", number(convergence)));
             }
-            let iterations = count(&self.iterations, 1, t("models-the-maximum-iterations"), 25)?;
+            let iterations = count(&self.iterations, 1, t("models-mva-the-iterations"), 25)?;
             if iterations != 25 {
                 criteria.push(format!("ITERATIONS={iterations}"));
             }

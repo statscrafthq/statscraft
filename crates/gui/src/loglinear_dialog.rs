@@ -216,7 +216,7 @@ impl ModelSelection {
                 "ITERATE",
                 self.iterations.as_str(),
                 20.0,
-                "models-the-maximum-iterations",
+                "models-loglin-the-maximum-iterations",
                 ITERATIONS,
             ),
             // no default to compare with: the command's own depends on the counts
@@ -462,7 +462,7 @@ impl GeneralLoglinear {
                 "ITERATE",
                 &self.iterations,
                 20.0,
-                "models-the-maximum-iterations",
+                "models-loglin-the-maximum-iterations",
                 ITERATIONS,
             ),
             (
