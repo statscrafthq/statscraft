@@ -147,3 +147,26 @@ WEIGHT BY w.
     let rows = row_keys(table(&t, "x by y"));
     assert!(rows.iter().all(|r| !r.starts_with("1 /")), "{rows:?}");
 }
+
+/// The second rater used one value only, so the table has one column; kappa works on the
+/// square table over both raters' values, a column of zeros added for value 2:
+/// [[3, 0], [2, 0]]. Observed agreement 3/5, chance agreement (3 * 5 + 2 * 0) / 25 = 3/5, so
+/// kappa = (3/5 - 3/5) / (1 - 3/5) = 0.
+#[test]
+fn kappa_of_a_rater_who_used_one_value() {
+    let data = "DATA LIST FREE /first second.
+BEGIN DATA.
+1 1
+1 1
+1 1
+2 1
+2 1
+END DATA.
+";
+    let (t, _) = run(data, "CROSSTABS first BY second /STATISTICS=KAPPA.");
+    let symmetric = "Symmetric Measures: first by second";
+    check(
+        &t,
+        &[(symmetric, "Measure of Agreement / Kappa", "Value", 0.0)],
+    );
+}

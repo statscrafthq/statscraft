@@ -1095,7 +1095,7 @@ fn square(block: &Block, variables: &[Variable]) -> Option<Vec<Vec<f64>>> {
 }
 
 /// The Symmetric Measures and Directional Measures tables, a block of lines per layer. A layer
-/// with one row or column has only its case count.
+/// with one row or column has only kappa and its case count.
 fn measure_tables(
     (blocks, sigs): (&[Block], &[Found]),
     variables: &[Variable],
@@ -1146,7 +1146,9 @@ fn measure_tables(
         } else {
             Vec::new()
         };
-        if usable && command.measures.contains(&CrosstabsMeasure::Kappa) {
+        // kappa takes the square table over both variables' values, so one value of either
+        // variable is enough
+        if command.measures.contains(&CrosstabsMeasure::Kappa) {
             match square(block, variables) {
                 Some(f) => lines.push(
                     Counts {
