@@ -228,7 +228,9 @@ mod tests {
         assert_eq!(decode_syntax(b"\xF0", Some("iso-8859-15")).unwrap(), "ð");
         assert_eq!(decode_syntax(b"\xF0", Some("UTF8")).unwrap(), "\u{FFFD}");
         // not UTF-8 and no encoding named: the legacy code page, whatever it is, decodes it
-        assert_eq!(decode_syntax(b"a\xE4", None).unwrap().chars().count(), 2);
+        let legacy = decode_syntax(b"a\xE4", None).unwrap();
+        assert_eq!(legacy.chars().count(), 2);
+        assert!(!legacy.contains('\u{FFFD}'), "{legacy}");
         assert_eq!(decode_syntax(b"\xFF\xFEa\x00", None).unwrap(), "a");
         assert!(decode_syntax(b"x", Some("klingon")).is_err());
     }

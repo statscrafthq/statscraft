@@ -201,6 +201,7 @@ mod tests {
         assert_eq!(sets[0].mr_type, MrType::MultipleDichotomy);
         assert_eq!(sets[0].counted_value, Some(b"1".to_vec()));
         assert_eq!(sets[0].label, b"AD6. QC Autofill");
+        assert!(!sets[0].counted_value_labels && !sets[0].label_from_variables);
         assert_eq!(sets[0].var_names, names(&["ad6r1", "ad6r2", "ad6r3"]));
     }
 
@@ -295,6 +296,8 @@ mod tests {
         assert_eq!(sets[0].mr_type, MrType::MultipleDichotomy);
         assert_eq!(sets[0].counted_value, Some(b"34".to_vec()));
         assert_eq!(sets[0].label, b"third mdgroup");
+        assert!(sets[0].counted_value_labels);
+        assert!(!sets[0].label_from_variables);
         assert_eq!(sets[0].var_names, names(&["k", "l", "m"]));
     }
 
@@ -308,6 +311,8 @@ mod tests {
         assert_eq!(sets[0].mr_type, MrType::MultipleDichotomy);
         assert_eq!(sets[0].counted_value, Some(b"choice".to_vec()));
         assert_eq!(sets[0].label, b"");
+        assert!(sets[0].counted_value_labels);
+        assert!(sets[0].label_from_variables);
         assert_eq!(sets[0].var_names, names(&["n", "o", "p"]));
     }
 
