@@ -713,10 +713,11 @@ impl Engine {
         };
         let mut tables = Vec::new();
 
-        // Case Processing Summary, unweighted
+        // Case Processing Summary, unweighted; a case without a positive weight is not counted
+        let visible = |k: usize| weight(k) > 0.0;
         let included = in_fit.iter().filter(|&&b| b).count() as f64;
-        let total = cases as f64;
-        let selected_total = selected.iter().filter(|&&b| b).count() as f64;
+        let total = (0..cases).filter(|&k| visible(k)).count() as f64;
+        let selected_total = (0..cases).filter(|&k| visible(k) && selected[k]).count() as f64;
         let unselected_total = total - selected_total;
         let percent = |n: f64| number(Some(if total > 0.0 { 100.0 * n / total } else { 0.0 }));
         tables.push(table(
@@ -795,7 +796,7 @@ impl Engine {
             initial_ll: step0.fit.ll,
         };
         if constant && let Some(n) = command.print.iter {
-            tables.push(context.iteration_history(&[&step0], n, true, &caption0));
+            tables.push(context.iteration_history(&[(0, &step0)], n, &caption0));
         }
         tables.push(context.classification(&[(0, &step0)], &caption0));
         if constant {
@@ -875,7 +876,8 @@ impl Engine {
                             removed: Vec::new(),
                         });
                     }
-                    for _ in 0..200 {
+                    // every step reaches a model not tried before, so the loop ends
+                    loop {
                         let current = steps.last().map_or(&last.fit, |s| &s.fit);
                         if !forward {
                             // removal
@@ -969,8 +971,7 @@ impl Engine {
                 .chain(steps.iter().map(|s| s.fit.parameters()))
                 .collect();
             if let Some(n) = command.print.iter {
-                let refs: Vec<&Step> = shown.iter().map(|(_, s)| *s).collect();
-                tables.push(context.iteration_history(&refs, n, false, &caption));
+                tables.push(context.iteration_history(&shown, n, &caption));
             }
             // Omnibus Tests of Model Coefficients
             let p0 = usize::from(constant);
@@ -1446,13 +1447,18 @@ struct Context<'a> {
 }
 
 impl Context<'_> {
-    fn iteration_history(&self, steps: &[&Step], every: u32, block0: bool, caption: &str) -> Table {
-        let width = steps.iter().map(|s| s.fit.parameters()).max().unwrap_or(0);
+    /// ITER(n): every nth iteration, counted from 0 (so n, 2n, ...), and the last one.
+    fn iteration_history(&self, steps: &[(usize, &Step)], every: u32, caption: &str) -> Table {
+        let width = steps
+            .iter()
+            .map(|(_, s)| s.fit.parameters())
+            .max()
+            .unwrap_or(0);
         let mut columns = plain(&["", "Iteration", "-2 Log likelihood"]);
         // the coefficients of the last step name the columns; earlier steps fill from the left
         let names = steps
             .last()
-            .map(|s| coefficient_names(self.design, &s.fit))
+            .map(|(_, s)| coefficient_names(self.design, &s.fit))
             .unwrap_or_default();
         columns.extend((0..width).map(|j| {
             (
@@ -1461,20 +1467,17 @@ impl Context<'_> {
             )
         }));
         let mut rows = Vec::new();
-        for (n, s) in steps.iter().enumerate() {
+        for &(n, s) in steps {
             let history = &s.fit.history;
+            let mut first = true;
             for (i, (m2ll, b)) in history.iter().enumerate() {
                 let iteration = i + 1;
-                if (iteration - 1) % every as usize != 0 && iteration != history.len() {
+                if iteration % every as usize != 0 && iteration != history.len() {
                     continue;
                 }
                 let mut row = vec![
-                    if rows.is_empty() || (i == 0) {
-                        text(if block0 {
-                            "Step 0".to_string()
-                        } else {
-                            format!("Step {}", n + 1)
-                        })
+                    if first {
+                        text(format!("Step {n}"))
                     } else {
                         Cell::Empty
                     },
@@ -1483,10 +1486,11 @@ impl Context<'_> {
                 ];
                 row.extend((0..width).map(|j| number(b.get(j).copied())));
                 rows.push(row);
+                first = false;
             }
         }
         let mut notes = vec![caption.to_string()];
-        notes.extend(steps.iter().map(|s| s.fit.note.clone()));
+        notes.extend(steps.iter().map(|(_, s)| s.fit.note.clone()));
         table("Iteration History", 2, columns, rows, Some(notes.join(" ")))
     }
 

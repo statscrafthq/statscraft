@@ -1048,3 +1048,53 @@ fn select_marks_unselected_cases_in_the_casewise_list_and_checks_its_variable() 
         .contains("cannot be on SELECT")
     );
 }
+
+#[test]
+fn cases_without_a_positive_weight_are_left_out_of_the_case_summary() {
+    // A19c. A case whose weight is 0 is not part of the data for a procedure: it is neither
+    // included nor missing nor in the totals. The first three cases (g = 1, 2, 1) get weight 0,
+    // so 17 of the 19 selected cases remain, 10 of the 11 unselected, 27 in all.
+    let mut engine = Engine::default();
+    let tables = run(
+        &mut engine,
+        &format!(
+            "{SELECT_DATA}COMPUTE w = ($CASENUM > 3).\nWEIGHT BY w.\n\
+             LOGISTIC REGRESSION y WITH x /SELECT g EQ 1."
+        ),
+    );
+    let n = |row: &str| number(cell(&tables, "Case Processing Summary", row, "N"));
+    assert_eq!(n("Selected Cases / Included in Analysis"), 17.0);
+    assert_eq!(n("Selected Cases / Missing Cases"), 0.0);
+    assert_eq!(n("Selected Cases / Total"), 17.0);
+    assert_eq!(n("Unselected Cases"), 10.0);
+    assert_eq!(n("Total"), 27.0);
+}
+
+#[test]
+fn iter_n_shows_every_nth_iteration_and_the_step_it_belongs_to() {
+    // A19c. ITER(n) counts the iterations from 0, so it shows iterations n, 2n, ... and the
+    // last; with SUMMARY the history is that of the last step, under its own number.
+    let mut engine = Engine::default();
+    let tables = run(
+        &mut engine,
+        &format!(
+            "{DATA}\nLOGISTIC REGRESSION y WITH x1 x2 g /CATEGORICAL=g /METHOD=BSTEP \
+             /CRITERIA=BCON(1E-10) /PRINT=SUMMARY ITER(2)."
+        ),
+    );
+    let histories: Vec<&Table> = tables
+        .iter()
+        .filter(|t| t.title == "Iteration History")
+        .collect();
+    assert_eq!(histories.len(), 2);
+    for (history, step) in histories.iter().zip(["Step 0", "Step 2"]) {
+        assert_eq!(history.rows[0][0], Cell::Text(step.into()));
+        let iterations: Vec<f64> = history.rows.iter().map(|r| number(&r[1])).collect();
+        let (last, rest) = iterations.split_last().unwrap();
+        assert!(!rest.is_empty(), "{iterations:?}");
+        for (i, it) in rest.iter().enumerate() {
+            assert_eq!(*it, 2.0 * (i + 1) as f64, "{iterations:?}");
+        }
+        assert!(*last > rest[rest.len() - 1], "{iterations:?}");
+    }
+}
