@@ -6,6 +6,8 @@ no test or verification notes, no comparisons with other software, no internal h
 
 ## Unreleased
 
+- KNN with a range of neighbors to choose from (NEIGHBORS=AUTO) finds the nearest cases once for the largest number and reads the smaller ones from it, in the cross-validation and in the feature selection alike; the choice of k, the errors and every table are the same as before.
+
 ## 0.54.0 (2026-11-29)
 
 The Data View takes pasted cells, a fill handle and value filters, the window speaks three more languages, a decimal comma works everywhere, and large files open, read, save and run with far less memory and time.
@@ -15,7 +17,6 @@ The Data View takes pasted cells, a fill handle and value filters, the window sp
 - [SET DECIMAL=COMMA](docs/commands/set.md) shows and takes a decimal comma in the data window, in the tables of every command and their exports, and in DATA LIST, GET DATA, NUMBER, STRING and WRITE.
 - Large files take far less memory and time: opening compressed .sav files, reading text with GET DATA, SAVE TRANSLATE, .zsav saving, VARSTOCASES, cell edits, long syntax files, hierarchical CLUSTER (3,000 cases in under a second instead of 24) and KNN (20,000 cases in under half a second instead of 60).
 - New: [KEYED DATA LIST](docs/commands/keyed-data-list.md), [VERIFY](docs/commands/verify.md), [GENLIN](docs/commands/genlin.md) Tweedie and ordinal `/REPEATED`, and the Waller-Duncan test in [ONEWAY](docs/commands/oneway.md).
-- KNN with a range of neighbors to choose from (NEIGHBORS=AUTO) finds the nearest cases once for the largest number and reads the smaller ones from it, in the cross-validation and in the feature selection alike; the choice of k, the errors and every table are the same as before.
 - KNN finds the nearest cases without comparing every case with every other: 20,000 cases with 3 covariates took 60 seconds and now take under half a second, 20,000 with a factor and automatic k 165 seconds and now 5, and the neighbors, ties included, and every table are the same as before. The window and the command line gain alike.
 - Dragging in the Data View scrolls the grid when the pointer is held past its edge: over cells, along the column headers or the row numbers, and with the fill handle, so a selection or a fill can reach columns and cases far off screen.
 - CLUSTER (hierarchical) is much faster on a few thousand cases: 3,000 cases took 24 seconds with any of the seven methods and now take under a second, with the same schedule, coefficients and membership to the last digit.
