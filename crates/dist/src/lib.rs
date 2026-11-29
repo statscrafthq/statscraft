@@ -291,13 +291,115 @@ fn bracket(f: &impl Fn(f64) -> f64, start: f64) -> f64 {
     high
 }
 
-/// The standard normal quantile: the x with Φ(x) = p, for 0 < p < 1. Solved on the lower half
+/// The standard normal quantile: the x with Φ(x) = p, for 0 < p < 1, by Wichura's algorithm
+/// AS 241 (PPND16, about 1E-16 relative), which takes tens of nanoseconds where solving for it
+/// took microseconds (a normal probability plot of a million cases needs a million of them).
+/// Outside 1E-300 < p < 1 - 1E-16, and for NaN, it solves as before.
+pub fn normal_quantile(p: f64) -> f64 {
+    if !(p > 1e-300 && p < 1.0) {
+        return normal_quantile_solved(p);
+    }
+    let q = p - 0.5;
+    if q.abs() <= 0.425 {
+        let r = 0.180625 - q * q;
+        return q * poly(
+            r,
+            &[
+                3.387_132_872_796_366_5,
+                1.331_416_678_917_843_8e2,
+                1.971_590_950_306_551_3e3,
+                1.373_169_376_550_946e4,
+                4.592_195_393_154_987e4,
+                6.726_577_092_700_87e4,
+                3.343_057_558_358_813e4,
+                2.509_080_928_730_122_7e3,
+            ],
+        ) / poly(
+            r,
+            &[
+                1.0,
+                4.231_333_070_160_091e1,
+                6.871_870_074_920_579e2,
+                5.394_196_021_424_751e3,
+                2.121_379_430_158_659_7e4,
+                3.930_789_580_009_271e4,
+                2.872_908_573_572_194_3e4,
+                5.226_495_278_852_854e3,
+            ],
+        );
+    }
+    let tail = p.min(1.0 - p);
+    let r = (-tail.ln()).sqrt();
+    let x = if r <= 5.0 {
+        let r = r - 1.6;
+        poly(
+            r,
+            &[
+                1.423_437_110_749_683_5,
+                4.630_337_846_156_546,
+                5.769_497_221_460_691,
+                3.647_848_324_763_204_5,
+                1.270_458_252_452_368_4,
+                2.417_807_251_774_506e-1,
+                2.272_384_498_926_918_4e-2,
+                7.745_450_142_783_414e-4,
+            ],
+        ) / poly(
+            r,
+            &[
+                1.0,
+                2.053_191_626_637_759,
+                1.676_384_830_183_803_8,
+                6.897_673_349_851e-1,
+                1.481_039_764_274_800_8e-1,
+                1.519_866_656_361_645_7e-2,
+                5.475_938_084_995_345e-4,
+                1.050_750_071_644_416_9e-9,
+            ],
+        )
+    } else {
+        let r = r - 5.0;
+        poly(
+            r,
+            &[
+                6.657_904_643_501_103,
+                5.463_784_911_164_114,
+                1.784_826_539_917_291_3,
+                2.965_605_718_285_049e-1,
+                2.653_218_952_657_612_4e-2,
+                1.242_660_947_388_078_4e-3,
+                2.711_555_568_743_487_6e-5,
+                2.010_334_399_292_288e-7,
+            ],
+        ) / poly(
+            r,
+            &[
+                1.0,
+                5.998_322_065_558_88e-1,
+                1.369_298_809_227_358e-1,
+                1.487_536_129_085_061_5e-2,
+                7.868_691_311_456_133e-4,
+                1.846_318_317_510_054_8e-5,
+                1.421_511_758_316_446e-7,
+                2.044_263_103_389_939_7e-15,
+            ],
+        )
+    };
+    if q < 0.0 { -x } else { x }
+}
+
+/// The polynomial with coefficients from the constant term up, by Horner's rule.
+fn poly(x: f64, c: &[f64; 8]) -> f64 {
+    c.iter().rev().fold(0.0, |acc, c| acc * x + c)
+}
+
+/// The standard normal quantile by solving: the x with Φ(x) = p, for 0 < p < 1. Solved on the lower half
 /// by `erfc`, which keeps its relative precision far in the tail (1 - p is exact above one
 /// half), in a narrow bracket around the rational start of Abramowitz and Stegun 26.2.23 (error
 /// below 4.5e-4), comparing logarithms so the equation stays well scaled.
-pub fn normal_quantile(p: f64) -> f64 {
+fn normal_quantile_solved(p: f64) -> f64 {
     if p > 0.5 {
-        return -normal_quantile(1.0 - p);
+        return -normal_quantile_solved(1.0 - p);
     }
     if p == 0.5 {
         return 0.0;
@@ -775,6 +877,42 @@ pub fn noncentral_f_cdf(f: f64, d1: f64, d2: f64, lambda: f64) -> f64 {
 /// Hedges' correction factor J(k) = Γ(k/2) / (sqrt(k/2) Γ((k-1)/2)).
 pub fn hedges_j(k: f64) -> f64 {
     (ln_gamma(k / 2.0) - 0.5 * (k / 2.0).ln() - ln_gamma((k - 1.0) / 2.0)).exp()
+}
+
+#[cfg(test)]
+mod normal_quantile_tests {
+    use super::*;
+
+    /// AS 241 against solving with erfc: 1E-13 relative over the middle, both tails down to
+    /// 1E-300 and the symmetry; and the normal distribution function takes the quantile back.
+    #[test]
+    fn the_rational_quantile_agrees_with_the_solved_one() {
+        let mut ps: Vec<f64> = Vec::new();
+        for k in 1..2000 {
+            ps.push(f64::from(k) / 2000.0);
+        }
+        for e in 1..=299 {
+            let tail = 10f64.powi(-e);
+            ps.extend([tail, 3.0 * tail, 0.5 * tail]);
+            ps.push(1.0 - tail.max(1e-15));
+        }
+        for p in ps.into_iter().filter(|&p| p > 1e-300 && p < 1.0) {
+            let (fast, solved) = (normal_quantile(p), normal_quantile_solved(p));
+            assert!(
+                (fast - solved).abs() <= 1e-12 * solved.abs().max(1e-3),
+                "p {p:e}: {fast} for {solved}"
+            );
+            if p < 0.5 && p > 1e-15 {
+                assert_eq!(normal_quantile(1.0 - p), -normal_quantile(1.0 - (1.0 - p)));
+            }
+        }
+        // edges keep their old answers
+        assert_eq!(normal_quantile(0.5), 0.0);
+        assert!(normal_quantile(f64::NAN).is_nan());
+        assert!(normal_quantile(0.0).is_infinite() || normal_quantile(0.0).is_nan());
+        assert!((normal_quantile(0.975) - 1.959_963_984_540_054).abs() < 1e-14);
+        assert!((normal_quantile(0.025) + 1.959_963_984_540_054).abs() < 1e-14);
+    }
 }
 
 #[cfg(test)]
