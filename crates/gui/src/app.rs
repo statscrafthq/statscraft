@@ -5916,19 +5916,29 @@ fn paint_grid(
             ui.input_mut(|i| i.smooth_scroll_delta = egui::Vec2::ZERO);
         }
     }
-    // a drag that began on a cell, or on the fill handle, scrolls the cells while the pointer
-    // is held outside them (the flag is the last frame's: the pointer moves, the grid follows)
+    // a drag that began on a cell, a header, a row number or the fill handle scrolls the cells
+    // while the pointer is held outside them, along the axes it moves on (a header drag goes
+    // sideways, a row number drag up and down); the flags are the last frame's: the pointer
+    // moves, the grid follows
     let drag_id = ui.make_persistent_id((id, "drag"));
-    let cell_drag = ui.data(|d| d.get_temp::<bool>(drag_id).unwrap_or(false));
+    let (drag_x, drag_y) = ui.data(|d| d.get_temp::<(bool, bool)>(drag_id).unwrap_or_default());
     let cells_min = view.min + vec2(number_width, header_height);
-    if cell_drag
+    if (drag_x || drag_y)
         && ui.is_enabled()
         && let Some(p) = ui.input(|i| i.pointer.latest_pos())
     {
         let seconds = f64::from(ui.input(|i| i.stable_dt).min(0.1));
         let (vx, vy) = (
-            grid::edge_speed(p.x, cells_min.x, view.max.x),
-            grid::edge_speed(p.y, cells_min.y, view.max.y),
+            if drag_x {
+                grid::edge_speed(p.x, cells_min.x, view.max.x)
+            } else {
+                0.0
+            },
+            if drag_y {
+                grid::edge_speed(p.y, cells_min.y, view.max.y)
+            } else {
+                0.0
+            },
         );
         if vx != 0.0 || vy != 0.0 {
             sx += vx * seconds;
@@ -6141,14 +6151,7 @@ fn paint_grid(
     let sizes = (number_width, header_height, row_height);
     let at = |pos: egui::Pos2| grid::hit(pos - view.min, (sx, sy), sizes, &offsets, rows);
     let hit = response.interact_pointer_pos().and_then(at);
-    // a drag held outside the cells counts as at their edge, and the scroll brings the rest
-    // (the far corner is never before the near one, which a clamp would panic on)
-    let cells_max = pos2(
-        (view.max.x - 1.0).max(cells_min.x),
-        (view.max.y - 1.0).max(cells_min.y),
-    );
-    let inside = |pos: egui::Pos2| pos.clamp(cells_min, cells_max);
-    let mut dragging_cells = false;
+    let mut dragging = (false, false);
     let left = egui::PointerButton::Primary;
     if response.dragged_by(left) {
         let from = ui.input(|i| i.pointer.press_origin()).and_then(at);
@@ -6161,11 +6164,18 @@ fn paint_grid(
                 _ => {}
             }
         }
-        dragging_cells = matches!(from, Some(grid::Hit::Cell(..)));
-        let reached = if dragging_cells {
-            response.interact_pointer_pos().map(inside).and_then(at)
-        } else {
-            hit
+        // a drag held beyond the cells counts as at their edge, and the scroll brings the rest
+        let reached = from
+            .zip(response.interact_pointer_pos())
+            .and_then(|(from, pointer)| {
+                grid::drag_point(from, pointer, view, number_width, header_height)
+            })
+            .and_then(at);
+        dragging = match from {
+            Some(grid::Hit::Cell(..)) => (true, true),
+            Some(grid::Hit::Header(_)) => (true, false),
+            Some(grid::Hit::Number(_)) => (false, true),
+            _ => (false, false),
         };
         events.dragged = from.zip(reached);
     }
@@ -6217,9 +6227,13 @@ fn paint_grid(
             if grip.hovered() || grip.dragged() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
             }
-            dragging_cells |= grip.dragged();
+            dragging = (dragging.0 || grip.dragged(), dragging.1 || grip.dragged());
             if grip.dragged() || grip.drag_stopped() {
-                let over = grip.interact_pointer_pos().map(inside).and_then(at);
+                let over = grip.interact_pointer_pos().map(|p| {
+                    let cell = grid::Hit::Cell(0, 0);
+                    grid::drag_point(cell, p, view, number_width, header_height).unwrap_or(p)
+                });
+                let over = over.and_then(at);
                 let over = match over {
                     Some(grid::Hit::Cell(r, c)) => Some((r, c)),
                     _ => None,
@@ -6228,7 +6242,7 @@ fn paint_grid(
             }
         }
     }
-    ui.data_mut(|d| d.insert_temp(drag_id, dragging_cells));
+    ui.data_mut(|d| d.insert_temp(drag_id, dragging));
     events.response = Some(response);
     events
 }
