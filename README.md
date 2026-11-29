@@ -1,10 +1,37 @@
-# Statscraft
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/banner-dark.svg">
+    <img alt="Statscraft" src="docs/images/banner-light.svg" width="720">
+  </picture>
+</p>
 
 English · [Español](README.es.md) · [简体中文](README.zh-CN.md)
 
 Statscraft is a free, open-source statistics package for the social sciences, built AI-native from the first line. It is an alternative to SPSS, PSPP, Stata and SAS: it reads .sav files and runs your existing syntax, on Windows, macOS and Linux. Two programs written in Rust share one engine: the command line `statscraft` and the desktop window `statscraft-gui`.
 
 [Download](https://statscraft.org/download.html) · [Documentation](https://docs.statscraft.org) · [Website](https://statscraft.org)
+
+![The output window of Statscraft: a custom table of satisfaction and channels by region, with significance letters](docs/images/output-window.png)
+
+## Install
+
+Download the package for your system from the [download page](https://statscraft.org/download.html); each one holds the window and the command line.
+
+- **Windows:** run the `setup.exe`. It installs for your user and needs no administrator rights. A `.zip` without an installer is there too.
+- **macOS:** unpack the `.tar.gz` and drag `Statscraft.app` to Applications. The first time, allow it under System Settings > Privacy & Security.
+- **Debian and Ubuntu:** `sudo apt install ./statscraft_X_amd64.deb`
+- **Other Linux:** unpack the `.tar.gz`.
+
+Then open **Statscraft** from your applications menu, or check the command line with `statscraft --version`. To try it on invented data, use the sample file in [docs/sample](docs/sample/README.md) and follow [Getting started](docs/getting-started.md). [Install and update](docs/install.md) has every step, uninstalling and updates.
+
+## Why use it with an AI agent
+
+- **Everything is syntax.** An agent writes commands you can read, save, run again and share, not clicks nobody can replay.
+- **Results an agent can read.** Every result comes back as JSON with the raw numbers, and an error names its line and column, often with a hint.
+- **Small steps.** A session keeps the data between runs, so an agent works in pieces. A check runs on a copy and writes nothing, and a failed run changes nothing.
+- **You watch and stay in charge.** The agent's work shows in the window as it happens, and Undo takes a step back.
+
+Run `statscraft connect` once to add Statscraft to the AI agents on your computer. [Statscraft for AI agents](docs/ai-agents.md) says how an agent should work, and [Connect your AI agent](docs/connect.md) says what the command changes.
 
 ## What it does
 

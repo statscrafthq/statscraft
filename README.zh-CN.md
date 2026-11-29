@@ -1,12 +1,39 @@
-# Statscraft
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/banner-dark.svg">
+    <img alt="Statscraft" src="docs/images/banner-light.svg" width="720">
+  </picture>
+</p>
 
 [English](README.md) · [Español](README.es.md) · 简体中文
 
-本译文对应 0.48.0 版的英文 README.md。两者不一致时，以英文为准。
+本译文对应 0.53.0 版的英文 README.md。两者不一致时，以英文为准。
 
 Statscraft 是一款面向社会科学的免费开源统计软件，从第一行代码起就为 AI 智能体而设计。它可以替代 PSPP、Stata 和 SAS：读取 .sav 文件，运行您现有的语法，支持 Windows、macOS 和 Linux。两个用 Rust 编写的程序共用一个引擎：命令行程序 `statscraft` 和桌面窗口程序 `statscraft-gui`。
 
 [下载](https://statscraft.org/download.html) · [文档](https://docs.statscraft.org) · [网站](https://statscraft.org)
+
+![Statscraft 的输出窗口：按地区列出满意度和渠道的自定义表格，带有显著性字母](docs/images/output-window.png)
+
+## 安装
+
+在[下载页面](https://statscraft.org/download.html)下载适合您系统的安装包；每个包都含有窗口程序和命令行程序。
+
+- **Windows：** 运行 `setup.exe`。它只为当前用户安装，不需要管理员权限。也提供无需安装程序的 `.zip`。
+- **macOS：** 解压 `.tar.gz`，把 `Statscraft.app` 拖到“应用程序”。第一次打开时，请在“系统设置”>“隐私与安全性”中允许它。
+- **Debian 和 Ubuntu：** `sudo apt install ./statscraft_X_amd64.deb`
+- **其他 Linux：** 解压 `.tar.gz`。
+
+然后从应用程序菜单打开 **Statscraft**，或用 `statscraft --version` 检查命令行程序。想用虚构数据试一试，请使用 [docs/sample](docs/sample/README.md) 中的示例文件，并按照[入门](docs/getting-started.md)（英文）操作。[安装与更新](docs/install.md)（英文）介绍了每一个步骤、卸载和更新。
+
+## 为什么搭配 AI 智能体使用
+
+- **一切都是语法。** 智能体写出的命令，您可以阅读、保存、重新运行和分享，而不是没人能重放的点击。
+- **智能体读得懂的结果。** 每个结果都以 JSON 返回，带有原始数字；出错时会指明行号和列号，常常还附有提示。
+- **小步前进。** 会话在多次运行之间保留数据，智能体可以分段工作。检查在副本上运行，不写入任何内容；运行失败也不会改变任何东西。
+- **您在旁观看，并掌握主动。** 智能体的工作会实时显示在窗口中，“撤销”可以退回一步。
+
+运行一次 `statscraft connect`，即可把 Statscraft 添加到您电脑上的 AI 智能体。[面向 AI 智能体的 Statscraft](docs/ai-agents.md)（英文）说明智能体应如何工作，[连接您的 AI 智能体](docs/connect.md)（英文）说明该命令会改动什么。
 
 ## 功能
 
