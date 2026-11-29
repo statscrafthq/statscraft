@@ -4,6 +4,7 @@
 
 use crate::advanced_dialogs::{Terms, ci_level};
 use crate::dialogs::whole;
+use crate::i18n::{t, t_args};
 use crate::stats_dialogs::parse;
 use crate::syntax_text::{number, quote, value};
 use statscraft_data::Dataset;
@@ -11,109 +12,103 @@ use statscraft_syntax::{GenlinDistribution as D, GenlinLink as L, link_allowed};
 
 /// The distributions, keyword and label; the first, none written, lets the target decide.
 pub const GLMM_DISTRIBUTIONS: [(&str, &str); 8] = [
-    ("", "Automatic"),
-    ("NORMAL", "Normal"),
-    ("BINOMIAL", "Binomial"),
-    ("GAMMA", "Gamma"),
-    ("INVERSE_GAUSSIAN", "Inverse Gaussian"),
-    ("POISSON", "Poisson"),
-    ("NEGATIVE_BINOMIAL", "Negative binomial"),
-    ("MULTINOMIAL", "Multinomial"),
+    ("", "models-glmm-dist-automatic"),
+    ("NORMAL", "models-genlin-dist-normal"),
+    ("BINOMIAL", "models-genlin-dist-binomial"),
+    ("GAMMA", "models-genlin-dist-gamma"),
+    ("INVERSE_GAUSSIAN", "models-genlin-dist-inverse-gaussian"),
+    ("POISSON", "models-genlin-dist-poisson"),
+    ("NEGATIVE_BINOMIAL", "models-genlin-dist-negative-binomial"),
+    ("MULTINOMIAL", "models-glmm-dist-multinomial"),
 ];
 
 /// The links, keyword and label; the first, none written, is the distribution's own.
 pub const GLMM_LINKS: [(&str, &str); 10] = [
-    ("", "Default of the distribution"),
-    ("IDENTITY", "Identity"),
-    ("LOG", "Log"),
-    ("LOGIT", "Logit"),
-    ("PROBIT", "Probit"),
-    ("CLOGLOG", "Complementary log-log"),
-    ("NLOGLOG", "Negative log-log"),
-    ("LOGC", "Log complement"),
-    ("POWER", "Power"),
+    ("", "models-glmm-link-default"),
+    ("IDENTITY", "models-genlin-link-identity"),
+    ("LOG", "models-genlin-link-log"),
+    ("LOGIT", "models-genlin-link-logit"),
+    ("PROBIT", "models-genlin-link-probit"),
+    ("CLOGLOG", "models-genlin-link-cloglog"),
+    ("NLOGLOG", "models-genlin-link-nloglog"),
+    ("LOGC", "models-genlin-link-logc"),
+    ("POWER", "models-genlin-link-power"),
     ("CAUCHIT", "Cauchit"),
 ];
 
 /// The structures of the random effects of a block; the first is the default.
 pub const GLMM_COVARIANCES: [(&str, &str); 10] = [
-    ("", "Variance components"),
-    ("IDENTITY", "Scaled identity"),
-    ("DIAGONAL", "Diagonal"),
-    ("UNSTRUCTURED", "Unstructured"),
-    ("COMPOUND_SYMMETRY", "Compound symmetry"),
-    ("AR1", "First-order autoregressive"),
-    ("ARH1", "Heterogeneous AR(1)"),
+    ("", "models-glmm-cov-vc"),
+    ("IDENTITY", "models-glmm-cov-scaled-identity"),
+    ("DIAGONAL", "models-glmm-cov-diagonal"),
+    ("UNSTRUCTURED", "models-genlin-unstructured"),
+    ("COMPOUND_SYMMETRY", "models-glmm-cov-cs"),
+    ("AR1", "models-glmm-cov-ar1"),
+    ("ARH1", "models-glmm-cov-arh1"),
     ("ARMA11", "ARMA(1,1)"),
-    ("CSH", "Heterogeneous compound symmetry"),
+    ("CSH", "models-glmm-cov-csh"),
     ("TOEPLITZ", "Toeplitz"),
 ];
 
 /// The structures of the residuals of repeated measures; the first, none written, is diagonal.
 pub const GLMM_RESIDUALS: [(&str, &str); 9] = [
-    ("", "Diagonal"),
-    ("IDENTITY", "Scaled identity"),
-    ("UNSTRUCTURED", "Unstructured"),
-    ("COMPOUND_SYMMETRY", "Compound symmetry"),
-    ("AR1", "First-order autoregressive"),
-    ("ARH1", "Heterogeneous AR(1)"),
+    ("", "models-glmm-cov-diagonal"),
+    ("IDENTITY", "models-glmm-cov-scaled-identity"),
+    ("UNSTRUCTURED", "models-genlin-unstructured"),
+    ("COMPOUND_SYMMETRY", "models-glmm-cov-cs"),
+    ("AR1", "models-glmm-cov-ar1"),
+    ("ARH1", "models-glmm-cov-arh1"),
     ("ARMA11", "ARMA(1,1)"),
-    ("CSH", "Heterogeneous compound symmetry"),
+    ("CSH", "models-glmm-cov-csh"),
     ("TOEPLITZ", "Toeplitz"),
 ];
 
 /// The contrasts of an EMMEANS among the levels of the compared factor; the first is the default.
 pub const GLMM_CONTRASTS: [(&str, &str); 4] = [
-    ("", "Pairwise"),
-    ("DEVIATION", "Deviation"),
-    ("SIMPLE", "Simple"),
-    ("NONE", "None, only the means"),
+    ("", "models-glmm-contrast-pairwise"),
+    ("DEVIATION", "models-glmm-contrast-deviation"),
+    ("SIMPLE", "models-glmm-contrast-simple"),
+    ("NONE", "models-glmm-contrast-none"),
 ];
 
 /// How the p-values of the contrasts are adjusted; the first is the default.
 pub const GLMM_ADJUSTMENTS: [(&str, &str); 3] = [
-    ("", "None (least significant difference)"),
-    ("SEQBONFERRONI", "Sequential Bonferroni"),
-    ("SEQSIDAK", "Sequential Sidak"),
+    ("", "models-glmm-adjust-none"),
+    ("SEQBONFERRONI", "models-genlin-adjust-seq-bonferroni"),
+    ("SEQSIDAK", "models-genlin-adjust-seq-sidak"),
 ];
 
 /// The fields SAVE can add: keyword and label.
 pub const GLMM_SAVES: [(&str, &str); 5] = [
-    ("PREDICTED_VALUES", "Predicted value"),
-    (
-        "PREDICTED_PROBABILITY",
-        "Predicted probability of each category",
-    ),
-    ("CONFIDENCE", "Confidence of the predicted category"),
-    ("CONFIDENCE_INTERVALS", "Interval of the predicted mean"),
-    ("PEARSON_RESIDUALS", "Pearson residual"),
+    ("PREDICTED_VALUES", "models-glmm-save-predicted"),
+    ("PREDICTED_PROBABILITY", "models-glmm-save-probability"),
+    ("CONFIDENCE", "models-glmm-save-confidence"),
+    ("CONFIDENCE_INTERVALS", "models-glmm-save-interval"),
+    ("PEARSON_RESIDUALS", "models-genlin-save-pearson"),
 ];
 
 /// How the confidence of the predicted category is measured; the first is the default.
 pub const GLMM_CONFIDENCES: [(&str, &str); 2] = [
-    ("", "Predicted probability"),
-    (
-        "PROBABILITYIMPROVEMENT",
-        "Improvement over the next category",
-    ),
+    ("", "models-glmm-conf-probability"),
+    ("PROBABILITYIMPROVEMENT", "models-glmm-conf-improvement"),
 ];
 
 /// How the denominator degrees of freedom are found; the first is the default.
 pub const GLMM_DF_METHODS: [(&str, &str); 3] = [
-    ("", "Residual"),
+    ("", "models-glmm-df-residual"),
     ("SATTERTHWAITE", "Satterthwaite"),
     ("KENWARD_ROGER", "Kenward-Roger"),
 ];
 
 /// The order of the two target values of a binomial target; the first is the default.
 pub const GLMM_ORDERS: [(&str, &str); 3] = [
-    ("", "Ascending"),
-    ("DESCENDING", "Descending"),
-    ("DATA", "As they come in the data"),
+    ("", "models-ascending"),
+    ("DESCENDING", "models-descending"),
+    ("DATA", "models-genlin-order-data"),
 ];
 
 /// Not given, a number, or a field: the form of trials and offset.
-pub const GLMM_FORMS: [&str; 3] = ["None", "Value", "Field"];
+pub const GLMM_FORMS: [&str; 3] = ["models-none", "models-value", "models-glmm-field"];
 
 /// The convergence limit of the covariance parameters the command starts from.
 const PCONVERGE: f64 = 1e-6;
@@ -264,11 +259,12 @@ fn form_text(
         0 => Ok(None),
         1 if whole_number => Ok(Some(format!(
             "VALUE({})",
-            whole(text, 1, what)?.ok_or_else(|| format!("give {what}"))?
+            whole(text, 1, what)?
+                .ok_or_else(|| t_args("models-glmm-give", &[("what", what.into())]))?
         ))),
         1 => Ok(Some(format!("VALUE({})", number(parse(text, what)?)))),
         _ => match text.trim() {
-            "" => Err(format!("choose the field of {what}")),
+            "" => Err(t_args("models-glmm-choose-field", &[("what", what.into())])),
             field => Ok(Some(format!("FIELD({field})"))),
         },
     }
@@ -323,14 +319,24 @@ impl GenlinMixed {
     pub fn syntax(&self, data: &Dataset) -> Result<String, String> {
         let target = self.target.trim();
         if target.is_empty() {
-            return Err("choose the target".into());
+            return Err(t("models-glmm-choose-target").into());
         }
         if self.subjects.is_empty() {
-            return Err("add the subject fields".into());
+            return Err(t("models-glmm-add-subjects").into());
         }
         let weight = self.weight.trim();
-        let trials = form_text(self.trials_form, &self.trials, true, "the number of trials")?;
-        let offset = form_text(self.offset_form, &self.offset, false, "the offset")?;
+        let trials = form_text(
+            self.trials_form,
+            &self.trials,
+            true,
+            t("models-genlin-what-trials"),
+        )?;
+        let offset = form_text(
+            self.offset_form,
+            &self.offset,
+            false,
+            t("models-glmm-what-offset"),
+        )?;
         let mut roles = vec![target];
         roles.extend(self.inputs.iter().map(String::as_str));
         roles.extend(Some(weight).filter(|w| !w.is_empty()));
@@ -343,12 +349,21 @@ impl GenlinMixed {
         if let Some(n) =
             (1..roles.len()).find_map(|i| roles[..i].contains(&roles[i]).then_some(roles[i]))
         {
-            return Err(format!("{n} has more than one role in the model"));
+            return Err(t_args(
+                "models-genlin-more-than-one-role",
+                &[("name", n.into())],
+            ));
         }
         if !self.link_allowed(self.link) {
-            return Err(format!(
-                "the {} link does not go with the {} distribution",
-                GLMM_LINKS[self.link].1, GLMM_DISTRIBUTIONS[self.distribution].1
+            return Err(t_args(
+                "models-genlin-link-not-with-distribution",
+                &[
+                    ("link", t(GLMM_LINKS[self.link].1).into()),
+                    (
+                        "distribution",
+                        t(GLMM_DISTRIBUTIONS[self.distribution].1).into(),
+                    ),
+                ],
             ));
         }
         let mut text = format!(
@@ -387,7 +402,7 @@ impl GenlinMixed {
             if GLMM_LINKS[self.link].0 == "POWER" {
                 options.push(format!(
                     "LINK_PARAMETER={}",
-                    number(parse(&self.power, "the exponent of the link")?)
+                    number(parse(&self.power, t("models-genlin-what-exponent"))?)
                 ));
             }
         }
@@ -404,7 +419,9 @@ impl GenlinMixed {
         let effects = match (self.custom_fixed, self.fixed.terms.is_empty()) {
             (false, _) => self.inputs.join(" "),
             (true, true) => String::new(),
-            (true, false) => self.fixed.syntax(&self.inputs, "fixed effects")?,
+            (true, false) => self
+                .fixed
+                .syntax(&self.inputs, t("models-glmm-what-fixed"))?,
         };
         if !effects.is_empty() || !self.intercept {
             text.push_str("\n  /FIXED");
@@ -417,12 +434,15 @@ impl GenlinMixed {
         }
 
         if self.random.is_empty() && self.repeated.is_empty() {
-            return Err("add a random effects block or the repeated measures fields".into());
+            return Err(t("models-glmm-add-random").into());
         }
         for (i, b) in self.random.iter().enumerate() {
             let n = i + 1;
             if let Some(s) = b.subjects.iter().find(|s| !self.subjects.contains(s)) {
-                return Err(format!("{s} in random block {n} is no longer a subject"));
+                return Err(t_args(
+                    "models-glmm-random-subject-gone",
+                    &[("name", s.as_str().into()), ("block", n.into())],
+                ));
             }
             let subjects: Vec<&str> = self
                 .subjects
@@ -431,17 +451,20 @@ impl GenlinMixed {
                 .map(String::as_str)
                 .collect();
             if subjects.is_empty() {
-                return Err(format!("tick the subjects of random block {n}"));
+                return Err(t_args("models-glmm-tick-subjects", &[("block", n.into())]));
             }
             let mut line = String::from("\n  /RANDOM");
             if !b.terms.terms.is_empty() {
-                let what = format!("random effects of block {n}");
+                let what = t_args("models-glmm-what-random", &[("block", n.into())]);
                 line.push_str(&format!(
                     " EFFECTS={}",
                     b.terms.syntax(&self.inputs, &what)?
                 ));
             } else if !b.intercept {
-                return Err(format!("random block {n} needs the intercept or a term"));
+                return Err(t_args(
+                    "models-glmm-random-needs-term",
+                    &[("block", n.into())],
+                ));
             }
             if b.intercept {
                 line.push_str(" USE_INTERCEPT=TRUE");
@@ -466,7 +489,7 @@ impl GenlinMixed {
                 GLMM_ORDERS[self.order].0
             ));
         }
-        match whole(&self.iterations, 1, "the maximum iterations")? {
+        match whole(&self.iterations, 1, t("models-glmm-what-iterations"))? {
             Some(n) if n != 100 => build.push(format!("MAX_ITERATIONS={n}")),
             _ => {}
         }
@@ -480,9 +503,9 @@ impl GenlinMixed {
         if self.robust {
             build.push("COVB=ROBUST".into());
         }
-        let limit = parse(&self.pconverge, "the convergence limit")?;
+        let limit = parse(&self.pconverge, t("models-glmm-what-convergence"))?;
         if limit < 0.0 {
-            return Err("the convergence limit must be 0 or more".into());
+            return Err(t("models-glmm-convergence-negative").into());
         }
         if limit != PCONVERGE {
             build.push(format!("PCONVERGE={}", number(limit)));
@@ -505,8 +528,9 @@ impl GenlinMixed {
         for (i, e) in self.emmeans.iter().enumerate() {
             let n = i + 1;
             if let Some(f) = e.tables.iter().find(|f| !self.inputs.contains(f)) {
-                return Err(format!(
-                    "{f} in means block {n} is no longer a fixed effect field"
+                return Err(t_args(
+                    "models-glmm-means-field-gone",
+                    &[("name", f.as_str().into()), ("block", n.into())],
                 ));
             }
             text.push_str("\n  /EMMEANS");
@@ -524,8 +548,9 @@ impl GenlinMixed {
                 continue;
             }
             if !tables.contains(&compare) {
-                return Err(format!(
-                    "{compare} is not among the factors of means block {n}"
+                return Err(t_args(
+                    "models-glmm-compare-not-factor",
+                    &[("name", compare.into()), ("block", n.into())],
                 ));
             }
             text.push_str(&format!(" COMPARE={compare}"));
@@ -537,10 +562,10 @@ impl GenlinMixed {
         for pair in self.control.split_whitespace() {
             let (name, x) = pair
                 .split_once('=')
-                .ok_or_else(|| format!("write the covariate values as name=value, not {pair}"))?;
+                .ok_or_else(|| t_args("models-glmm-name-value", &[("pair", pair.into())]))?;
             held.push(format!(
                 "{name}({})",
-                number(parse(x, "a covariate value")?)
+                number(parse(x, t("models-glmm-what-covariate-value"))?)
             ));
         }
         let mut options = Vec::new();
@@ -568,7 +593,10 @@ impl GenlinMixed {
             }
             let name = self.save_names[i].trim();
             if name.contains(|c: char| c.is_whitespace() || "()'\"".contains(c)) {
-                return Err(format!("the name of the {label} has no spaces or brackets"));
+                return Err(t_args(
+                    "models-glmm-save-name",
+                    &[("what", t(label).into())],
+                ));
             }
             items.push(match name {
                 "" => keyword.to_string(),
@@ -584,7 +612,7 @@ impl GenlinMixed {
                 GLMM_CONFIDENCES[self.confidence].0
             ));
         }
-        match whole(&self.max_categories, 1, "the most categories")? {
+        match whole(&self.max_categories, 1, t("models-glmm-what-categories"))? {
             Some(n) if n != 25 => items.push(format!("MAX_CATEGORIES({n})")),
             _ => {}
         }

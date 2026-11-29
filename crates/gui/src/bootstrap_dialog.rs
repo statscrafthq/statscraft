@@ -3,6 +3,7 @@
 //! are add nothing, so the command runs with its own defaults.
 
 use crate::app::{field, target_list};
+use crate::i18n::t;
 use eframe::egui::Ui;
 
 /// BOOTSTRAP settings of a dialog.
@@ -44,18 +45,18 @@ impl Bootstrap {
             .parse()
             .ok()
             .filter(|n| *n >= 1)
-            .ok_or("the number of samples must be a whole number of at least 1")?;
+            .ok_or(t("models-boot-samples-whole"))?;
         let level: f64 = self
             .level
             .trim()
             .parse()
             .ok()
             .filter(|l| *l > 0.0 && *l < 100.0)
-            .ok_or("the confidence level must be a number above 0 and below 100")?;
+            .ok_or(t("models-boot-level-range"))?;
         let mut text = String::from("BOOTSTRAP");
         if self.stratified {
             if self.strata.is_empty() {
-                return Err("add at least one variable to Strata".into());
+                return Err(t("models-boot-add-strata").into());
             }
             text.push_str(&format!(
                 "\n  /SAMPLING METHOD=STRATIFIED(STRATA={})",
@@ -86,22 +87,22 @@ impl Bootstrap {
 
     pub fn view(&mut self, ui: &mut Ui, picked: &mut Vec<String>) {
         ui.add_space(6.0);
-        ui.checkbox(&mut self.on, "Perform bootstrapping");
+        ui.checkbox(&mut self.on, t("models-boot-perform"));
         if !self.on {
             return;
         }
-        field(ui, "Number of samples", &mut self.samples, 60.0);
-        field(ui, "Confidence level %", &mut self.level, 50.0);
+        field(ui, t("models-boot-number-of-samples"), &mut self.samples, 60.0);
+        field(ui, t("models-boot-confidence-level"), &mut self.level, 50.0);
         ui.horizontal(|ui| {
-            ui.radio_value(&mut self.bca, false, "Percentile interval");
-            ui.radio_value(&mut self.bca, true, "BCa interval");
+            ui.radio_value(&mut self.bca, false, t("models-boot-percentile"));
+            ui.radio_value(&mut self.bca, true, t("models-boot-bca"));
         });
         ui.horizontal(|ui| {
-            ui.radio_value(&mut self.stratified, false, "Simple sampling");
-            ui.radio_value(&mut self.stratified, true, "Stratified sampling");
+            ui.radio_value(&mut self.stratified, false, t("models-boot-simple"));
+            ui.radio_value(&mut self.stratified, true, t("models-boot-stratified"));
         });
         if self.stratified {
-            target_list(ui, "Strata", &mut self.strata, picked);
+            target_list(ui, t("models-strata"), &mut self.strata, picked);
         }
     }
 }

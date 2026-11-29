@@ -5,6 +5,7 @@ use crate::advanced_dialogs::Terms;
 use crate::analyze_dialogs::keywords;
 use crate::correspondence_dialog::TableVariable;
 use crate::dialogs::whole;
+use crate::i18n::{t, t_args};
 use crate::stats_dialogs::{numeric, parse};
 use crate::survival_dialog::saved;
 use crate::syntax_text::number;
@@ -12,16 +13,16 @@ use statscraft_data::Dataset;
 
 /// The tables of HILOGLINEAR /PRINT.
 pub const HILO_PRINT: [(&str, &str); 4] = [
-    ("FREQ", "Observed and expected counts"),
-    ("RESID", "Residuals"),
-    ("ESTIM", "Parameter estimates (saturated model)"),
-    ("ASSOCIATION", "Partial associations (saturated model)"),
+    ("FREQ", "models-loglin-observed-expected"),
+    ("RESID", "models-residuals"),
+    ("ESTIM", "models-loglin-estimates-saturated"),
+    ("ASSOCIATION", "models-loglin-associations-saturated"),
 ];
 
 /// The charts of HILOGLINEAR /PLOT.
 pub const HILO_PLOTS: [(&str, &str); 2] = [
-    ("RESID", "Residuals against observed and expected counts"),
-    ("NORMPROB", "Normal plot of adjusted residuals"),
+    ("RESID", "models-loglin-residuals-against-counts"),
+    ("NORMPROB", "models-loglin-normal-adjusted"),
 ];
 
 /// The most cells the engine fits.
@@ -87,16 +88,17 @@ pub(crate) fn optional(text: &str, what: &str) -> Result<Option<f64>, String> {
     }
 }
 
-/// A check of a criterion's value, and the end of the sentence that says what is valid.
+/// A check of a criterion's value, and the key of the sentence that says what is valid, with
+/// `$what` for the criterion; a text that is no key is the end of that sentence.
 pub(crate) type Rule = (fn(f64) -> bool, &'static str);
 
-pub(crate) const POSITIVE: Rule = (|v| v > 0.0, "must be above 0");
+pub(crate) const POSITIVE: Rule = (|v| v > 0.0, "models-loglin-rule-above-0");
 pub(crate) const ITERATIONS: Rule = (
     |v| v >= 1.0 && v.fract() == 0.0,
-    "must be a whole number of at least 1",
+    "models-loglin-rule-whole-from-1",
 );
 
-/// A criterion field: keyword, text, default, what it is called and its rule.
+/// A criterion field: keyword, text, default, what it is called (a key or a text) and its rule.
 pub(crate) type Criterion<'a> = (&'a str, &'a str, f64, &'a str, Rule);
 
 /// Each criterion checked, and added as `KEYWORD(value)` when it holds a value other than the
@@ -104,11 +106,17 @@ pub(crate) type Criterion<'a> = (&'a str, &'a str, f64, &'a str, Rule);
 pub(crate) fn criteria(fields: &[Criterion]) -> Result<String, String> {
     let mut out = Vec::new();
     for &(keyword, text, default, what, (valid, rule)) in fields {
-        let Some(v) = optional(text, what)? else {
+        // t_args gives back a text that is no key, so callers may still pass plain English
+        let what = t_args(what, &[]);
+        let Some(v) = optional(text, &what)? else {
             continue;
         };
         if !valid(v) {
-            return Err(format!("{what} {rule}"));
+            let message = t_args(rule, &[("what", what.as_str().into())]);
+            return Err(match message == rule {
+                true => format!("{what} {rule}"),
+                false => message,
+            });
         }
         if v != default {
             out.push(format!("{keyword}({})", number(v)));
@@ -136,10 +144,10 @@ impl ModelSelection {
 
     pub fn syntax(&self, data: &Dataset) -> Result<String, String> {
         if self.factors.len() < 2 {
-            return Err("add at least two factors".into());
+            return Err(t("models-loglin-two-factors").into());
         }
         if self.factors.len() > 10 {
-            return Err("the command takes at most 10 factors".into());
+            return Err(t("models-loglin-ten-factors").into());
         }
         let cweight = self.cweight.trim();
         let weight = [cweight.to_string()];
@@ -148,7 +156,12 @@ impl ModelSelection {
         for name in &self.factors {
             let range = match self.range_of(name) {
                 Some(r) => r.range()?,
-                None => return Err(format!("give the range of {name}")),
+                None => {
+                    return Err(t_args(
+                        "models-loglin-give-range",
+                        &[("name", name.as_str().into())],
+                    ));
+                }
             };
             ranges.push(range);
         }
@@ -157,8 +170,9 @@ impl ModelSelection {
             .try_fold(1i64, |a, (lo, hi)| a.checked_mul(hi - lo + 1))
             .filter(|c| *c <= MOST_CELLS);
         if cells.is_none() {
-            return Err(format!(
-                "the table would have more than {MOST_CELLS} cells; narrow the ranges"
+            return Err(t_args(
+                "models-loglin-too-many-cells",
+                &[("cells", MOST_CELLS.to_string().into())],
             ));
         }
         let mut text = String::from("HILOGLINEAR");
@@ -173,7 +187,7 @@ impl ModelSelection {
         if self.backward {
             text.push_str("\n  /METHOD=BACKWARD");
         }
-        if let Some(k) = whole(&self.maxorder, 1, "the highest order")? {
+        if let Some(k) = whole(&self.maxorder, 1, t("models-loglin-the-highest-order"))? {
             text.push_str(&format!("\n  /MAXORDER={k}"));
         }
         let mut fields: Vec<Criterion> = Vec::new();
@@ -183,18 +197,18 @@ impl ModelSelection {
                 "MAXSTEPS",
                 &self.maxsteps,
                 10.0,
-                "the most steps",
+                "models-loglin-the-most-steps",
                 (
                     |v| (1.0..=99.0).contains(&v) && v.fract() == 0.0,
-                    "must be a whole number from 1 to 99",
+                    "models-loglin-rule-whole-1-to-99",
                 ),
             ));
             fields.push((
                 "P",
                 &self.probability,
                 0.05,
-                "the probability to remove",
-                (|v| v > 0.0 && v < 1.0, "must be above 0 and below 1"),
+                "models-loglin-the-probability-to-remove",
+                (|v| v > 0.0 && v < 1.0, "models-loglin-rule-between-0-and-1"),
             ));
         }
         fields.extend([
@@ -202,7 +216,7 @@ impl ModelSelection {
                 "ITERATE",
                 self.iterations.as_str(),
                 20.0,
-                "the maximum iterations",
+                "models-the-maximum-iterations",
                 ITERATIONS,
             ),
             // no default to compare with: the command's own depends on the counts
@@ -210,15 +224,15 @@ impl ModelSelection {
                 "CONVERGE",
                 &self.converge,
                 f64::NAN,
-                "the convergence criterion",
+                "models-loglin-the-convergence",
                 POSITIVE,
             ),
             (
                 "DELTA",
                 &self.delta,
                 0.5,
-                "the value added to the cells",
-                (|v| (0.0..=1.0).contains(&v), "must be from 0 to 1"),
+                "models-loglin-the-value-added",
+                (|v| (0.0..=1.0).contains(&v), "models-loglin-rule-0-to-1"),
             ),
         ]);
         text.push_str(&criteria(&fields)?);
@@ -239,7 +253,9 @@ impl ModelSelection {
         // always given: without it the command adds the saturated design with a warning
         text.push_str("\n  /DESIGN");
         if self.custom {
-            let terms = self.terms.syntax(&self.factors, "generating class")?;
+            let terms = self
+                .terms
+                .syntax(&self.factors, t("models-loglin-generating-class"))?;
             text.push_str(&format!("={terms}"));
         }
         text.push('.');
@@ -249,16 +265,16 @@ impl ModelSelection {
 
 /// The tables of GENLOG /PRINT.
 pub const GENLOG_PRINT: [(&str, &str); 10] = [
-    ("FREQ", "Observed and expected counts"),
-    ("RESID", "Residuals"),
-    ("ZRESID", "Standardized residuals"),
-    ("ADJRESID", "Adjusted residuals"),
-    ("DEV", "Deviance residuals"),
-    ("ITERATION", "Iteration history"),
-    ("COV", "Covariances of the estimates"),
-    ("DESIGN", "Design matrix"),
-    ("ESTIM", "Parameter estimates"),
-    ("CORR", "Correlations of the estimates"),
+    ("FREQ", "models-loglin-observed-expected"),
+    ("RESID", "models-residuals"),
+    ("ZRESID", "models-loglin-standardized-residuals"),
+    ("ADJRESID", "models-loglin-adjusted-residuals"),
+    ("DEV", "models-loglin-deviance-residuals"),
+    ("ITERATION", "models-iteration-history"),
+    ("COV", "models-loglin-covariances-of-estimates"),
+    ("DESIGN", "models-loglin-design-matrix"),
+    ("ESTIM", "models-parameter-estimates"),
+    ("CORR", "models-loglin-correlations-of-estimates"),
 ];
 
 /// The tables GENLOG shows without /PRINT.
@@ -268,18 +284,18 @@ const GENLOG_DEFAULT_PRINT: [bool; 10] = [
 
 /// The residuals the GENLOG plots draw.
 pub const GENLOG_PLOTTED: [(&str, &str); 3] = [
-    ("ADJRESID", "Adjusted"),
-    ("DEV", "Deviance"),
-    ("ADJRESID DEV", "Both"),
+    ("ADJRESID", "models-loglin-adjusted"),
+    ("DEV", "models-loglin-deviance"),
+    ("ADJRESID DEV", "models-loglin-both"),
 ];
 
 /// The new variables of GENLOG /SAVE.
 pub const GENLOG_SAVE: [(&str, &str); 5] = [
-    ("PRED", "Expected counts"),
-    ("RESID", "Residuals"),
-    ("ZRESID", "Standardized residuals"),
-    ("ADJRESID", "Adjusted residuals"),
-    ("DEV", "Deviance residuals"),
+    ("PRED", "models-loglin-expected-counts"),
+    ("RESID", "models-residuals"),
+    ("ZRESID", "models-loglin-standardized-residuals"),
+    ("ADJRESID", "models-loglin-adjusted-residuals"),
+    ("DEV", "models-loglin-deviance-residuals"),
 ];
 
 /// GENLOG: a general loglinear model of the factors, or a logit model of dependent factors by
@@ -374,22 +390,25 @@ impl GeneralLoglinear {
 
     pub fn syntax(&self, data: &Dataset) -> Result<String, String> {
         if self.logit && self.dependents.is_empty() {
-            return Err("add at least one dependent variable".into());
+            return Err(t("models-loglin-one-dependent").into());
         }
         if self.factors.is_empty() {
-            return Err("add at least one factor".into());
+            return Err(t("models-loglin-one-factor").into());
         }
         let model = self.model_variables();
         let factors = model.len() - self.covariates.len();
         if factors > 10 {
-            return Err("the command takes at most 10 factors".into());
+            return Err(t("models-loglin-ten-factors").into());
         }
         if let Some((_, name)) = model
             .iter()
             .enumerate()
             .find(|(i, n)| model[..*i].iter().any(|m| m.eq_ignore_ascii_case(n)))
         {
-            return Err(format!("{name} is in two lists"));
+            return Err(t_args(
+                "models-loglin-in-two-lists",
+                &[("name", name.as_str().into())],
+            ));
         }
         let cstructure = self.cstructure.trim();
         let structure = [cstructure.to_string()];
@@ -403,8 +422,9 @@ impl GeneralLoglinear {
             .iter()
             .find(|n| model[..factors].iter().any(|f| f.eq_ignore_ascii_case(n)))
         {
-            return Err(format!(
-                "{name} is a factor, so it cannot give cell weights or coefficients"
+            return Err(t_args(
+                "models-loglin-factor-not-coefficients",
+                &[("name", name.as_str().into())],
             ));
         }
         numeric(data, model.iter().chain(coefficients.iter().copied()))?;
@@ -435,31 +455,40 @@ impl GeneralLoglinear {
                 "CONVERGE",
                 &self.converge,
                 0.001,
-                "the convergence criterion",
+                "models-loglin-the-convergence",
                 POSITIVE,
             ),
             (
                 "ITERATE",
                 &self.iterations,
                 20.0,
-                "the maximum iterations",
+                "models-the-maximum-iterations",
                 ITERATIONS,
             ),
             (
                 "DELTA",
                 &self.delta,
                 0.5,
-                "the value added to the cells",
-                (|v| v >= 0.0, "cannot be negative"),
+                "models-loglin-the-value-added",
+                (|v| v >= 0.0, "models-loglin-rule-not-negative"),
             ),
             (
                 "CIN",
                 &self.ci_level,
                 95.0,
-                "the confidence level",
-                (|v| (50.0..=99.99).contains(&v), "must be from 50 to 99.99"),
+                "models-loglin-the-confidence-level",
+                (
+                    |v| (50.0..=99.99).contains(&v),
+                    "models-loglin-rule-50-to-99-99",
+                ),
             ),
-            ("EPS", &self.eps, 1e-8, "the redundancy tolerance", POSITIVE),
+            (
+                "EPS",
+                &self.eps,
+                1e-8,
+                "models-loglin-the-redundancy-tolerance",
+                POSITIVE,
+            ),
         ])?);
         if self.print != GENLOG_DEFAULT_PRINT {
             let print = keywords(&GENLOG_PRINT, &self.print);
@@ -477,10 +506,10 @@ impl GeneralLoglinear {
             text.push_str("\n  /MISSING=INCLUDE");
         }
         if self.custom {
-            let terms = self.terms.syntax(&model, "model")?;
+            let terms = self.terms.syntax(&model, t("models-loglin-model"))?;
             text.push_str(&format!("\n  /DESIGN={terms}"));
         } else if !self.covariates.is_empty() {
-            return Err("covariates enter the model only through custom terms".into());
+            return Err(t("models-loglin-covariates-custom-only").into());
         }
         text.push('.');
         Ok(text)

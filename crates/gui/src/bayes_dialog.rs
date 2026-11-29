@@ -10,7 +10,7 @@
 
 use crate::advanced_dialogs::ci_level;
 use crate::dialogs::whole;
-use crate::i18n::t;
+use crate::i18n::{t, t_args};
 use crate::loglinear_dialog::optional;
 use crate::stats_dialogs::numeric;
 use crate::survival_dialog::{numbers, saved, values};
@@ -50,20 +50,20 @@ pub fn bayes_menu() -> [(&'static str, BayesKind); 10] {
 
 /// ANALYSIS, the default first.
 pub const BAYES_ANALYSES: [(&str, &str); 3] = [
-    ("POSTERIOR", "Posterior distribution"),
-    ("BAYESFACTOR", "Bayes factor"),
-    ("BOTH", "Both"),
+    ("POSTERIOR", "models-bayes-posterior"),
+    ("BAYESFACTOR", "models-bayes-factor"),
+    ("BOTH", "models-bayes-both"),
 ];
 
 /// The prior of the variance (VARDIST) or of the precision (PRECDIST) of a normal variable.
 pub const BAYES_VARIANCE_PRIORS: [(&str, &str); 7] = [
-    ("VARDIST=DIFFUSE", "Diffuse"),
-    ("VARDIST=INVCHISQ", "Inverse chi-square (df, scale)"),
-    ("VARDIST=INVGAMMA", "Inverse gamma (shape, scale)"),
-    ("VARDIST=JEFFREYS2", "Jeffreys, 1 / variance"),
-    ("VARDIST=JEFFREYS4", "Jeffreys, 1 / variance squared"),
-    ("PRECDIST=GAMMA", "Gamma on the precision (shape, rate)"),
-    ("PRECDIST=CHISQ", "Chi-square on the precision (df)"),
+    ("VARDIST=DIFFUSE", "models-bayes-diffuse"),
+    ("VARDIST=INVCHISQ", "models-bayes-inverse-chi-square"),
+    ("VARDIST=INVGAMMA", "models-bayes-inverse-gamma"),
+    ("VARDIST=JEFFREYS2", "models-bayes-jeffreys-2"),
+    ("VARDIST=JEFFREYS4", "models-bayes-jeffreys-4"),
+    ("PRECDIST=GAMMA", "models-bayes-gamma-precision"),
+    ("PRECDIST=CHISQ", "models-bayes-chi-square-precision"),
 ];
 
 /// How many numbers each entry of `BAYES_VARIANCE_PRIORS` takes; the conjugate ones take some.
@@ -77,11 +77,11 @@ pub fn variance_parameters(prior: usize) -> usize {
 
 /// Which values of a binomial variable are successes (SUCCESS), the default first.
 pub const BAYES_SUCCESSES: [(&str, &str); 5] = [
-    ("LAST", "The highest value"),
-    ("FIRST", "The lowest value"),
-    ("MIDPOINT", "From the middle of the range up"),
-    ("CUTPOINT", "From a cut point up"),
-    ("LEVEL", "The values listed"),
+    ("LAST", "models-bayes-highest-value"),
+    ("FIRST", "models-bayes-lowest-value"),
+    ("MIDPOINT", "models-bayes-from-middle"),
+    ("CUTPOINT", "models-bayes-from-cut-point"),
+    ("LEVEL", "models-bayes-values-listed"),
 ];
 
 pub const SUCCESS_CUTPOINT: usize = 3;
@@ -89,18 +89,18 @@ pub const SUCCESS_LEVEL: usize = 4;
 
 /// How the grouping variable forms two groups (SELECT).
 pub const BAYES_SELECTS: [(&str, &str); 3] = [
-    ("LEVEL", "Two values"),
-    ("MIDPOINT", "Below the middle of the range, and the rest"),
-    ("CUTPOINT", "Below a cut point, and the rest"),
+    ("LEVEL", "models-bayes-two-values"),
+    ("MIDPOINT", "models-bayes-below-middle"),
+    ("CUTPOINT", "models-bayes-below-cut-point"),
 ];
 
 pub const SELECT_CUTPOINT: usize = 2;
 
 /// The Bayes factor of two independent means (COMPUTATION), the default first.
 pub const BAYES_FACTORS: [(&str, &str); 3] = [
-    ("ROUDER", "Rouder: Cauchy prior on the effect size"),
-    ("GONEN", "Gonen: normal prior on the effect size"),
-    ("HYPER", "Hyper-prior"),
+    ("ROUDER", "models-bayes-rouder-cauchy"),
+    ("GONEN", "models-bayes-gonen"),
+    ("HYPER", "models-bayes-hyper-prior"),
 ];
 
 pub const GONEN: usize = 1;
@@ -108,19 +108,19 @@ pub const HYPER: usize = 2;
 
 /// The prior of the common variance of two groups (VARDIST), the default first.
 pub const BAYES_GROUP_PRIORS: [(&str, &str); 3] = [
-    ("DIFFUSE", "Diffuse"),
+    ("DIFFUSE", "models-bayes-diffuse"),
     ("JEFFREYS", "Jeffreys"),
-    ("INVCHISQ", "Inverse chi-square (df, scale)"),
+    ("INVCHISQ", "models-bayes-inverse-chi-square"),
 ];
 
 pub const GROUP_INVCHISQ: usize = 2;
 
 /// The prior on g behind the Bayes factor of a one-way ANOVA or a regression (COMPUTATION).
 pub const BAYES_G_PRIORS: [(&str, &str); 4] = [
-    ("JZS", "JZS: g mixed over an inverse gamma"),
-    ("ZELLNER", "Zellner: a fixed g"),
-    ("HYPER", "Hyper-g"),
-    ("ROUDER", "Rouder: inverse gamma with a scale"),
+    ("JZS", "models-bayes-jzs"),
+    ("ZELLNER", "models-bayes-zellner"),
+    ("HYPER", "models-bayes-hyper-g"),
+    ("ROUDER", "models-bayes-rouder-scale"),
 ];
 
 pub const G_ZELLNER: usize = 1;
@@ -129,32 +129,32 @@ pub const G_ROUDER: usize = 3;
 
 /// The prior of the parameters and error variance of a linear model (TYPE).
 pub const BAYES_LINEAR_PRIORS: [(&str, &str); 2] = [
-    ("REFERENCE", "Reference: flat"),
-    ("CONJUGATE", "Conjugate: normal and inverse gamma"),
+    ("REFERENCE", "models-bayes-reference"),
+    ("CONJUGATE", "models-bayes-conjugate-normal"),
 ];
 
 /// The Bayes factor of repeated measures (COMPUTATION), the default first.
 pub const BAYES_REPEATED_FACTORS: [(&str, &str); 2] = [
-    ("BIC", "BIC approximation"),
-    ("ROUDER", "Rouder: mixed model by Monte Carlo draws"),
+    ("BIC", "models-bayes-bic"),
+    ("ROUDER", "models-bayes-rouder-mixed"),
 ];
 
 pub const REPEATED_ROUDER: usize = 1;
 
 /// What a regression saves of the predictive distribution of every case (SAVE).
 pub const BAYES_SAVE: [(&str, &str); 5] = [
-    ("MEANPRED", "Predicted mean"),
-    ("VARIANCE", "Predictive variance"),
-    ("MODE", "Predictive mode"),
-    ("CIMEANPREDL", "Lower credible bound"),
-    ("CIMEANPREDU", "Upper credible bound"),
+    ("MEANPRED", "models-bayes-predicted-mean"),
+    ("VARIANCE", "models-bayes-predictive-variance"),
+    ("MODE", "models-bayes-predictive-mode"),
+    ("CIMEANPREDL", "models-bayes-lower-bound"),
+    ("CIMEANPREDU", "models-bayes-upper-bound"),
 ];
 
 /// How the counts of a two-way table arose (MODEL), the default first.
 pub const BAYES_COUNT_MODELS: [(&str, &str); 3] = [
-    ("MULTINOMIAL", "Multinomial"),
+    ("MULTINOMIAL", "models-bayes-multinomial"),
     ("POISSON", "Poisson"),
-    ("NONPARAMETRIC", "Nonparametric"),
+    ("NONPARAMETRIC", "models-bayes-nonparametric"),
 ];
 
 pub const COUNT_MULTINOMIAL: usize = 0;
@@ -163,25 +163,25 @@ pub const COUNT_NONPARAMETRIC: usize = 2;
 
 /// The totals of a two-way table fixed by the design (FIX_MARGIN), the default first.
 pub const BAYES_MARGINS: [(&str, &str); 3] = [
-    ("TOTAL", "The grand total"),
-    ("ROW", "The row totals"),
-    ("COLUMN", "The column totals"),
+    ("TOTAL", "models-bayes-grand-total"),
+    ("ROW", "models-bayes-row-totals"),
+    ("COLUMN", "models-bayes-column-totals"),
 ];
 
 /// The prior of the Bayes factor of a multinomial table (PRIOR_TYPE), the default first.
 pub const BAYES_TABLE_PRIORS: [(&str, &str); 3] = [
-    ("CONJUGATE", "Conjugate"),
-    ("MIXTURE_DIRICHLET", "Mixture of Dirichlet priors"),
-    ("INTRINSIC", "Intrinsic (2 x 2 tables)"),
+    ("CONJUGATE", "models-bayes-conjugate"),
+    ("MIXTURE_DIRICHLET", "models-bayes-mixture-dirichlet"),
+    ("INTRINSIC", "models-bayes-intrinsic"),
 ];
 
 /// The contents of the crosstab of a two-way table (PRINT CELLS).
 pub const BAYES_CELLS: [(&str, &str); 5] = [
-    ("OBSERVED", "Observed counts"),
-    ("EXPECTED", "Expected counts"),
-    ("ROW", "Row percentages"),
-    ("COLUMN", "Column percentages"),
-    ("TOTAL", "Total percentages"),
+    ("OBSERVED", "models-bayes-observed"),
+    ("EXPECTED", "models-bayes-expected"),
+    ("ROW", "models-bayes-row-percentages"),
+    ("COLUMN", "models-bayes-column-percentages"),
+    ("TOTAL", "models-bayes-total-percentages"),
 ];
 
 /// One F test of a regression: its parameters equal the test values (0 when empty).
@@ -308,7 +308,7 @@ pub struct Bayesian {
 
 /// A required number.
 fn required(text: &str, what: &str) -> Result<f64, String> {
-    optional(text, what)?.ok_or_else(|| format!("give {what}"))
+    optional(text, what)?.ok_or_else(|| t_args("models-bayes-give", &[("what", what.into())]))
 }
 
 /// A number that must pass `ok`; None when empty or the default (NaN for a field without one).
@@ -320,7 +320,7 @@ fn setting(
     ok: impl Fn(f64) -> bool,
 ) -> Result<Option<f64>, String> {
     match optional(text, what)? {
-        Some(v) if !ok(v) => Err(format!("{what} must be {rule}")),
+        Some(v) if !ok(v) => Err(must_be(what, rule)),
         Some(v) if v != default => Ok(Some(v)),
         _ => Ok(None),
     }
@@ -335,16 +335,20 @@ fn two(
 ) -> Result<String, String> {
     match *numbers(text, what)?.as_slice() {
         [a, b] if ok(a, b) => Ok(format!("{} {}", number(a), number(b))),
-        [_, _] => Err(format!("{what} must be {rule}")),
-        _ => Err(format!("give two numbers for {what}")),
+        [_, _] => Err(must_be(what, rule)),
+        _ => Err(t_args("models-bayes-give-two", &[("what", what.into())])),
     }
 }
 
 fn positive(text: &str, what: &str) -> Result<f64, String> {
     match required(text, what)? {
         v if v > 0.0 => Ok(v),
-        _ => Err(format!("{what} must be above 0")),
+        _ => Err(t_args("models-bayes-must-be-above-0", &[("what", what.into())])),
     }
+}
+
+fn must_be(what: &str, rule: &str) -> String {
+    t_args("models-bayes-must-be", &[("what", what.into()), ("rule", rule.into())])
 }
 
 impl Bayesian {
@@ -460,16 +464,16 @@ impl Bayesian {
 
     pub fn title(&self) -> &'static str {
         match self.kind {
-            BayesKind::Normal => "Bayesian One Sample Normal",
-            BayesKind::Binomial => "Bayesian One Sample Binomial",
-            BayesKind::Poisson => "Bayesian One Sample Poisson",
-            BayesKind::Related => "Bayesian Related Samples",
-            BayesKind::Independent => "Bayesian Independent Samples",
-            BayesKind::Correlation => "Bayesian Pearson Correlation",
-            BayesKind::Anova => "Bayesian One-way ANOVA",
-            BayesKind::Regression => "Bayesian Linear Regression",
-            BayesKind::Repeated => "Bayesian Repeated Measures",
-            BayesKind::Loglinear => "Bayesian Log-Linear Models",
+            BayesKind::Normal => t("models-bayes-title-normal"),
+            BayesKind::Binomial => t("models-bayes-title-binomial"),
+            BayesKind::Poisson => t("models-bayes-title-poisson"),
+            BayesKind::Related => t("models-bayes-title-related"),
+            BayesKind::Independent => t("models-bayes-title-independent"),
+            BayesKind::Correlation => t("models-bayes-title-correlation"),
+            BayesKind::Anova => t("models-bayes-title-anova"),
+            BayesKind::Regression => t("models-bayes-title-regression"),
+            BayesKind::Repeated => t("models-bayes-title-repeated"),
+            BayesKind::Loglinear => t("models-bayes-title-loglinear"),
         }
     }
 
@@ -606,7 +610,7 @@ impl Bayesian {
     }
 
     fn onesample(&self, data: &Dataset, analysis: &str) -> Result<String, String> {
-        let list = names(&self.variables, "the test variables")?;
+        let list = names(&self.variables, t("models-bayes-the-test-variables"))?;
         let distribution = match self.kind {
             BayesKind::Binomial => "BINOMIAL",
             BayesKind::Poisson => "POISSON",
@@ -632,25 +636,25 @@ impl Bayesian {
             let (ok, rule): (fn(f64, f64) -> bool, &str) = match binomial {
                 true => (
                     |a, b| (a > 0.0 && b > 0.0) || (a == 0.0 && b == 0.0),
-                    "both above 0, or both 0",
+                    t("models-bayes-rule-both-above-0-or-0"),
                 ),
-                false => (|a, b| a > 0.0 && b > 0.0, "both above 0"),
+                false => (|a, b| a > 0.0 && b > 0.0, t("models-bayes-rule-both-above-0")),
             };
             if self.factor() {
-                let null = two(&self.null_prior, "the null hypothesis prior", rule, ok)?;
+                let null = two(&self.null_prior, t("models-bayes-the-null-prior"), rule, ok)?;
                 if null != "2 2" {
                     words.push(format!("NULLPRIORPARAM={null}"));
                 }
-                let alter = two(&self.alter_prior, "the alternative prior", rule, ok)?;
+                let alter = two(&self.alter_prior, t("models-bayes-the-alternative-prior"), rule, ok)?;
                 words.push(format!("ALTERPRIORPARAM={alter}"));
             }
             if self.posterior() {
                 let conjugate = match binomial {
-                    true => two(&self.conjugate, "the conjugate prior", rule, ok)?,
+                    true => two(&self.conjugate, t("models-bayes-the-conjugate-prior"), rule, ok)?,
                     false => two(
                         &self.conjugate,
-                        "the conjugate prior",
-                        "a shape above 0 and a rate of at least 0",
+                        t("models-bayes-the-conjugate-prior"),
+                        t("models-bayes-rule-shape-and-rate"),
                         |a, b| a > 0.0 && b >= 0.0,
                     )?,
                 };
@@ -675,13 +679,13 @@ impl Bayesian {
             0 | 1 => Ok((self.success != 0).then(|| keyword.to_string())),
             SUCCESS_LEVEL => {
                 if self.success_value.trim().is_empty() {
-                    return Err("give the values that count as a success".into());
+                    return Err(t("models-bayes-give-success-values").into());
                 }
                 // a quoted number also matches a numeric variable
                 if strings && self.variables.iter().any(|n| !string(n)) {
                     numbers(
                         &self.success_value,
-                        "each success value of a numeric variable",
+                        t("models-bayes-each-success-value"),
                     )?;
                 }
                 Ok(Some(format!(
@@ -691,11 +695,14 @@ impl Bayesian {
             }
             _ => {
                 if let Some(n) = self.variables.iter().find(|n| string(n)) {
-                    return Err(format!("{n} is a string; list its success values instead"));
+                    return Err(t_args(
+                        "models-bayes-string-list-success",
+                        &[("name", n.as_str().into())],
+                    ));
                 }
                 Ok(Some(match self.success {
                     SUCCESS_CUTPOINT => {
-                        let cut = required(&self.success_value, "the cut point")?;
+                        let cut = required(&self.success_value, t("models-bayes-the-cut-point"))?;
                         format!("CUTPOINT({})", number(cut))
                     }
                     _ => keyword.to_string(),
@@ -709,18 +716,30 @@ impl Bayesian {
         let above = |v: f64| v > 0.0;
         if let Some(v) = setting(
             &self.known_variance,
-            "the known variance",
-            "above 0",
+            t("models-bayes-the-known-variance"),
+            t("models-bayes-rule-above-0"),
             f64::NAN,
             above,
         )? {
             words.push(format!("VARIANCE={}", number(v)));
         }
         if self.factor() {
-            if let Some(v) = setting(&self.null, "the test value", "a number", 0.0, |_| true)? {
+            if let Some(v) = setting(
+                &self.null,
+                t("models-bayes-the-test-value"),
+                t("models-bayes-rule-a-number"),
+                0.0,
+                |_| true,
+            )? {
                 words.push(format!("NULLVALUE={}", number(v)));
             }
-            if let Some(v) = setting(&self.g, "the g value", "above 0", f64::NAN, above)? {
+            if let Some(v) = setting(
+                &self.g,
+                t("models-bayes-the-g-value"),
+                t("models-bayes-rule-above-0"),
+                f64::NAN,
+                above,
+            )? {
                 words.push(format!("ALTERGVALUE={}", number(v)));
             }
         }
@@ -741,32 +760,38 @@ impl Bayesian {
             words.push(match count {
                 2 => format!(
                     "{keyword}({} {})",
-                    number(positive(&self.prior_a, "the first prior parameter")?),
-                    number(positive(&self.prior_b, "the second prior parameter")?)
+                    number(positive(&self.prior_a, t("models-bayes-the-first-prior-parameter"))?),
+                    number(positive(&self.prior_b, t("models-bayes-the-second-prior-parameter"))?)
                 ),
                 1 => format!(
                     "{keyword}({})",
-                    number(positive(&self.prior_a, "the prior degrees of freedom")?)
+                    number(positive(&self.prior_a, t("models-bayes-the-prior-df"))?)
                 ),
                 _ => keyword.to_string(),
             });
         }
         if self.mean_prior_used() && self.normal_mean {
-            let mean = required(&self.prior_mean, "the prior mean")?;
+            let mean = required(&self.prior_mean, t("models-bayes-the-prior-mean"))?;
             words.push(match known {
                 true => format!(
                     "MEANDIST=NORMAL({} {})",
                     number(mean),
                     number(positive(
                         &self.prior_mean_variance,
-                        "the prior variance of the mean"
+                        t("models-bayes-the-prior-variance-of-mean")
                     )?)
                 ),
                 false => format!("MEANDIST=NORMAL({})", number(mean)),
             });
         }
         if self.kappa_used()
-            && let Some(k) = setting(&self.kappa, "kappa", "above 0", 1.0, |v| v > 0.0)?
+            && let Some(k) = setting(
+                &self.kappa,
+                t("models-bayes-kappa"),
+                t("models-bayes-rule-above-0"),
+                1.0,
+                |v| v > 0.0,
+            )?
         {
             words.push(format!("KAPPA={}", number(k)));
         }
@@ -775,7 +800,7 @@ impl Bayesian {
 
     fn related(&self, data: &Dataset, analysis: &str) -> Result<String, String> {
         if self.pairs.is_empty() {
-            return Err("add at least one pair of variables".into());
+            return Err(t("models-bayes-add-pair").into());
         }
         numeric(data, self.pairs.iter().flat_map(|(a, b)| [a, b]))?;
         let mut words = Vec::new();
@@ -798,41 +823,46 @@ impl Bayesian {
     }
 
     fn independent(&self, data: &Dataset, analysis: &str) -> Result<String, String> {
-        let list = names(&self.variables, "the test variables")?;
+        let list = names(&self.variables, t("models-bayes-the-test-variables"))?;
         numeric(data, &self.variables)?;
         if self.group.trim().is_empty() {
-            return Err("choose the grouping variable".into());
+            return Err(t("models-bayes-choose-grouping").into());
         }
         let string = match data.variable(&self.group) {
             Ok(v) => v.is_string(),
-            Err(_) => return Err(format!("{} is no longer a variable", self.group)),
+            Err(_) => {
+                return Err(t_args(
+                    "models-bayes-no-longer-a-variable",
+                    &[("name", self.group.as_str().into())],
+                ));
+            }
         };
         if self.variables.contains(&self.group) {
-            return Err(format!(
-                "{} cannot both be tested and form the groups",
-                self.group
+            return Err(t_args(
+                "models-bayes-tested-and-groups",
+                &[("name", self.group.as_str().into())],
             ));
         }
         let select = match self.select {
             0 => {
                 if self.level1.trim().is_empty() || self.level2.trim().is_empty() {
-                    return Err("give the values of both groups".into());
+                    return Err(t("models-bayes-give-both-groups").into());
                 }
                 let (a, b) = (value(&self.level1, string)?, value(&self.level2, string)?);
                 if a == b {
-                    return Err("the two groups need different values".into());
+                    return Err(t("models-bayes-groups-differ").into());
                 }
                 format!("LEVEL({a} {b})")
             }
             _ if string => {
-                return Err(format!(
-                    "{} is a string; give the values of the two groups",
-                    self.group
+                return Err(t_args(
+                    "models-bayes-string-give-groups",
+                    &[("name", self.group.as_str().into())],
                 ));
             }
             SELECT_CUTPOINT => format!(
                 "CUTPOINT({})",
-                number(required(&self.cutpoint, "the cut point")?)
+                number(required(&self.cutpoint, t("models-bayes-the-cut-point"))?)
             ),
             _ => "MIDPOINT".into(),
         };
@@ -845,21 +875,24 @@ impl Bayesian {
             if self.known_variances {
                 text.push_str(&format!(
                     " DATAVAR={} {}",
-                    number(positive(&self.variance1, "the variance of group 1")?),
-                    number(positive(&self.variance2, "the variance of group 2")?)
+                    number(positive(&self.variance1, t("models-bayes-the-variance-of-group-1"))?),
+                    number(positive(&self.variance2, t("models-bayes-the-variance-of-group-2"))?)
                 ));
                 // the group mean priors are used only with known variances
                 if self.normal_mean {
                     let mut v = Vec::new();
-                    for (i, what) in ["the prior mean of group 1", "the prior mean of group 2"]
+                    for (i, what) in [
+                        t("models-bayes-the-prior-mean-of-group-1"),
+                        t("models-bayes-the-prior-mean-of-group-2"),
+                    ]
                         .into_iter()
                         .enumerate()
                     {
                         v.push(number(required(&self.group_means[i], what)?));
                     }
                     for (i, what) in [
-                        "the prior variance of group 1",
-                        "the prior variance of group 2",
+                        t("models-bayes-the-prior-variance-of-group-1"),
+                        t("models-bayes-the-prior-variance-of-group-2"),
                     ]
                     .into_iter()
                     .enumerate()
@@ -873,8 +906,8 @@ impl Bayesian {
                 match self.variance_prior {
                     GROUP_INVCHISQ => prior.push(format!(
                         "VARDIST=INVCHISQ({} {})",
-                        number(positive(&self.prior_a, "the prior degrees of freedom")?),
-                        number(positive(&self.prior_b, "the prior scale")?)
+                        number(positive(&self.prior_a, t("models-bayes-the-prior-df"))?),
+                        number(positive(&self.prior_b, t("models-bayes-the-prior-scale"))?)
                     )),
                     0 => {}
                     i => prior.push(format!("VARDIST={}", BAYES_GROUP_PRIORS[i].0)),
@@ -884,18 +917,18 @@ impl Bayesian {
         if self.factor() {
             let computation = match self.factor {
                 GONEN => {
-                    let mean = required(&self.gonen_mean, "the prior mean of the effect size")?;
+                    let mean = required(&self.gonen_mean, t("models-bayes-the-prior-mean-of-effect"))?;
                     let variance = positive(
                         &self.gonen_variance,
-                        "the prior variance of the effect size",
+                        t("models-bayes-the-prior-variance-of-effect"),
                     )?;
                     Some(format!("GONEN({} {})", number(mean), number(variance)))
                 }
                 HYPER => {
                     let a = setting(
                         &self.hyper,
-                        "the hyper-prior value",
-                        "above -1 and at most -0.5",
+                        t("models-bayes-the-hyper-prior-value"),
+                        t("models-bayes-rule-hyper-prior"),
                         -0.75,
                         |v| v > -1.0 && v <= -0.5,
                     )?;
@@ -904,9 +937,13 @@ impl Bayesian {
                         None => "HYPER".into(),
                     })
                 }
-                _ => setting(&self.rouder, "the Rouder scale", "above 0", 1.0, |v| {
-                    v > 0.0
-                })?
+                _ => setting(
+                    &self.rouder,
+                    t("models-bayes-the-rouder-scale"),
+                    t("models-bayes-rule-above-0"),
+                    1.0,
+                    |v| v > 0.0,
+                )?
                 .map(|s| format!("ROUDER({})", number(s))),
             };
             if let Some(c) = computation {
@@ -921,7 +958,7 @@ impl Bayesian {
 
     fn correlation(&self, data: &Dataset, analysis: &str) -> Result<String, String> {
         if self.variables.len() < 2 {
-            return Err("add at least two variables".into());
+            return Err(t("models-bayes-add-two-variables").into());
         }
         numeric(data, &self.variables)?;
         let mut text = format!(
@@ -929,21 +966,27 @@ impl Bayesian {
             self.variables.join(" ")
         );
         if self.posterior()
-            && let Some(c) = setting(&self.cvalue, "the prior power", "a number", 0.0, |_| true)?
+            && let Some(c) = setting(
+                &self.cvalue,
+                t("models-bayes-the-prior-power"),
+                t("models-bayes-rule-a-number"),
+                0.0,
+                |_| true,
+            )?
         {
             text.push_str(&format!(" CVALUE={}", number(c)));
         }
         if self.factor() && self.fraction {
-            let b = required(&self.fraction_value, "the fraction")?;
+            let b = required(&self.fraction_value, t("models-bayes-the-fraction"))?;
             if !(b > 0.0 && b < 1.0) {
-                return Err("the fraction must lie above 0 and below 1".into());
+                return Err(t("models-bayes-fraction-range").into());
             }
             text.push_str(&format!("\n  /ESTBF TYPE=FRACTION({})", number(b)));
             let between = |v: f64| v > -1.0 && v < 1.0;
             if let Some(v) = setting(
                 &self.fraction_null,
-                "the null correlation",
-                "above -1 and below 1",
+                t("models-bayes-the-null-correlation"),
+                t("models-bayes-rule-correlation"),
                 0.0,
                 between,
             )? {
@@ -956,20 +999,26 @@ impl Bayesian {
     fn anova(&self, data: &Dataset, analysis: &str) -> Result<String, String> {
         let (dependent, factor) = (self.dependent.trim(), self.group.trim());
         if dependent.is_empty() {
-            return Err("choose the dependent variable".into());
+            return Err(t("models-choose-dependent").into());
         }
         if factor.is_empty() {
-            return Err("choose the factor".into());
+            return Err(t("models-bayes-choose-factor").into());
         }
         if dependent == factor {
-            return Err(format!(
-                "{factor} cannot both be the dependent and form the groups"
+            return Err(t_args(
+                "models-bayes-dependent-and-groups",
+                &[("name", factor.into())],
             ));
         }
         numeric(data, [&self.dependent])?;
         let string = match data.variable(factor) {
             Ok(v) => v.is_string(),
-            Err(_) => return Err(format!("{factor} is no longer a variable")),
+            Err(_) => {
+                return Err(t_args(
+                    "models-bayes-no-longer-a-variable",
+                    &[("name", factor.into())],
+                ));
+            }
         };
         let mut text = format!("BAYES ANOVA {dependent} BY {factor}");
         self.linear_model(data, analysis, &mut text)?;
@@ -992,18 +1041,22 @@ impl Bayesian {
     fn regression(&self, data: &Dataset, analysis: &str) -> Result<String, String> {
         let dependent = self.dependent.trim();
         if dependent.is_empty() {
-            return Err("choose the dependent variable".into());
+            return Err(t("models-choose-dependent").into());
         }
         if self.factors.is_empty() && self.covariates.is_empty() {
-            return Err("add at least one factor or covariate".into());
+            return Err(t("models-bayes-add-factor-or-covariate").into());
         }
         if self.model().any(|n| n == dependent) {
-            return Err(format!(
-                "{dependent} cannot both be the dependent and in the model"
+            return Err(t_args(
+                "models-bayes-dependent-and-model",
+                &[("name", dependent.into())],
             ));
         }
         if let Some(n) = self.factors.iter().find(|n| self.covariates.contains(n)) {
-            return Err(format!("{n} cannot be both a factor and a covariate"));
+            return Err(t_args(
+                "models-bayes-factor-and-covariate",
+                &[("name", n.as_str().into())],
+            ));
         }
         numeric(
             data,
@@ -1023,7 +1076,10 @@ impl Bayesian {
             for n in self.model() {
                 let typed = self.predict.get(n).map_or("", |v| v.trim());
                 if typed.is_empty() {
-                    return Err(format!("give a prediction value for {n}, or for none"));
+                    return Err(t_args(
+                        "models-bayes-give-prediction",
+                        &[("name", n.as_str().into())],
+                    ));
                 }
                 // a factor takes one of its categories, a covariate a number
                 let string =
@@ -1037,7 +1093,10 @@ impl Bayesian {
             text.push_str(&format!("\n  /SAVE {}", save.join(" ")));
         }
         if let Some(n) = self.plotted.iter().find(|n| !self.model().any(|m| m == *n)) {
-            return Err(format!("{n} is not in the model; remove it from the plots"));
+            return Err(t_args(
+                "models-bayes-plotted-not-in-model",
+                &[("name", n.as_str().into())],
+            ));
         }
         let pick = |list: &[String]| -> Vec<String> {
             let chosen = self.plotted.iter().filter(|n| list.contains(n));
@@ -1050,7 +1109,7 @@ impl Bayesian {
         }
         if !factors.is_empty() {
             plot.push(format!("FACTORS={}", factors.join(" ")));
-            if let Some(n) = whole(&self.max_category, 1, "the categories plotted")?
+            if let Some(n) = whole(&self.max_category, 1, t("models-bayes-the-categories-plotted"))?
                 && n != 2
             {
                 plot.push(format!("MAX_CATEGORY={n}"));
@@ -1069,16 +1128,22 @@ impl Bayesian {
             text.push_str(&format!("\n  /PLOT {}", plot.join(" ")));
         }
         for (i, test) in self.ftests.iter().enumerate() {
-            let what = format!("F test {}", i + 1);
+            let what = t_args("models-bayes-f-test-n", &[("number", (i + 1).into())]);
             if test.variables.is_empty() && !test.intercept {
-                return Err(format!("{what} needs variables or the intercept"));
+                return Err(t_args(
+                    "models-bayes-f-test-needs",
+                    &[("what", what.as_str().into())],
+                ));
             }
             if let Some(n) = test
                 .variables
                 .iter()
                 .find(|n| !self.model().any(|m| m == *n))
             {
-                return Err(format!("{what} names {n}, which is not in the model"));
+                return Err(t_args(
+                    "models-bayes-f-test-names",
+                    &[("what", what.as_str().into()), ("name", n.as_str().into())],
+                ));
             }
             let mut words = Vec::new();
             if !test.label.trim().is_empty() {
@@ -1090,7 +1155,13 @@ impl Bayesian {
             if test.intercept {
                 words.push("INTERCEPT=TRUE".into());
             }
-            let tested = numbers(&test.values, &format!("each test value of {what}"))?;
+            let tested = numbers(
+                &test.values,
+                &t_args(
+                    "models-bayes-each-test-value-of",
+                    &[("what", what.as_str().into())],
+                ),
+            )?;
             if !tested.is_empty() {
                 let tested: Vec<String> = tested.into_iter().map(number).collect();
                 words.push(format!("TESTVALUES={}", tested.join(" ")));
@@ -1102,7 +1173,7 @@ impl Bayesian {
 
     fn repeated(&self, data: &Dataset, analysis: &str) -> Result<String, String> {
         if self.variables.len() < 2 {
-            return Err("add at least two repeated variables".into());
+            return Err(t("models-bayes-add-two-repeated").into());
         }
         numeric(data, &self.variables)?;
         let mut text = format!("BAYES REPEATED {}", self.variables.join(" "));
@@ -1111,8 +1182,9 @@ impl Bayesian {
             text.push_str("\n  /ESTBF COMPUTATION=ROUDER");
         }
         if let Some(n) = self.plotted.iter().find(|n| !self.variables.contains(n)) {
-            return Err(format!(
-                "{n} is not a repeated variable; remove it from the plots"
+            return Err(t_args(
+                "models-bayes-plotted-not-repeated",
+                &[("name", n.as_str().into())],
             ));
         }
         if !self.plotted.is_empty() {
@@ -1130,10 +1202,10 @@ impl Bayesian {
     fn loglinear(&self, analysis: &str) -> Result<String, String> {
         let (row, column) = (self.row.trim(), self.column.trim());
         if row.is_empty() || column.is_empty() {
-            return Err("choose the row and the column variable".into());
+            return Err(t("models-bayes-choose-row-column").into());
         }
         if row.eq_ignore_ascii_case(column) {
-            return Err("the rows and the columns need two different variables".into());
+            return Err(t("models-bayes-row-column-differ").into());
         }
         let mut text = format!("BAYES LOGLINEAR /TABLE {row} BY {column}");
         if !analysis.is_empty() {
@@ -1147,7 +1219,7 @@ impl Bayesian {
             }
             // a Poisson model fixes no total
             if model == COUNT_NONPARAMETRIC && self.margin == 0 {
-                return Err("the nonparametric model needs fixed row or column totals".into());
+                return Err(t("models-bayes-nonparametric-needs-totals").into());
             }
             if model != COUNT_POISSON && self.margin != 0 {
                 words.push(format!("FIX_MARGIN={}", BAYES_MARGINS[self.margin].0));
@@ -1164,10 +1236,13 @@ impl Bayesian {
                     .map(str::trim)
                     .filter(|r| !r.is_empty());
                 for (i, row) in given.enumerate() {
-                    let what = format!("each shape of row {}", i + 1);
+                    let what = t_args("models-bayes-each-shape-of-row", &[("number", (i + 1).into())]);
                     let row = numbers(row, &what)?;
                     if row.is_empty() || row.iter().any(|&v| v <= 0.0) {
-                        return Err(format!("{what} must be above 0"));
+                        return Err(t_args(
+                            "models-bayes-must-be-above-0",
+                            &[("what", what.as_str().into())],
+                        ));
                     }
                     rows.push(row.into_iter().map(number).collect::<Vec<_>>().join(" "));
                 }
@@ -1175,14 +1250,20 @@ impl Bayesian {
             }
             if model == COUNT_POISSON
                 && let Some(b) =
-                    setting(&self.scale, "the scale", "above 0", f64::NAN, |v| v > 0.0)?
+                    setting(
+                        &self.scale,
+                        t("models-bayes-the-scale"),
+                        t("models-bayes-rule-above-0"),
+                        f64::NAN,
+                        |v| v > 0.0,
+                    )?
             {
                 words.push(format!("SCALEPARAM={}", number(b)));
             }
             if model == COUNT_NONPARAMETRIC && !self.lambdas.trim().is_empty() {
-                let lambdas = numbers(&self.lambdas, "each Dirichlet parameter")?;
+                let lambdas = numbers(&self.lambdas, t("models-bayes-each-dirichlet"))?;
                 if lambdas.iter().any(|&v| v <= 0.0) {
-                    return Err("each Dirichlet parameter must be above 0".into());
+                    return Err(t("models-bayes-dirichlet-above-0").into());
                 }
                 let lambdas: Vec<String> = lambdas.into_iter().map(number).collect();
                 words.push(format!("LAMBDAS={}", lambdas.join(" ")));
@@ -1202,7 +1283,7 @@ impl Bayesian {
                 .map(|((keyword, _), _)| *keyword)
                 .collect();
             if cells.is_empty() {
-                return Err("choose what the crosstab shows, or hide it".into());
+                return Err(t("models-bayes-choose-cells").into());
             }
             print.push(format!("CELLS={}", cells.join(" ")));
         }
@@ -1211,7 +1292,7 @@ impl Bayesian {
             (true, true) => print.push("STATISTICS=CHISQ LRT".into()),
             (false, true) => print.push("STATISTICS=LRT".into()),
             (false, false) => {
-                return Err("choose the chi-square, the likelihood ratio or both".into());
+                return Err(t("models-bayes-choose-statistics").into());
             }
         }
         if !print.is_empty() {
@@ -1252,20 +1333,28 @@ impl Bayesian {
         let computation = match self.factor {
             G_ZELLNER => Some(format!(
                 "ZELLNER({})",
-                number(positive(&self.g, "g of the Zellner prior")?)
+                number(positive(&self.g, t("models-bayes-zellner-g"))?)
             )),
             G_HYPER => Some(
-                match setting(&self.hyper, "the hyper-g value", "above 2", 3.0, |v| {
-                    v > 2.0
-                })? {
+                match setting(
+                    &self.hyper,
+                    t("models-bayes-the-hyper-g-value"),
+                    t("models-bayes-rule-above-2"),
+                    3.0,
+                    |v| v > 2.0,
+                )? {
                     Some(a) => format!("HYPER({})", number(a)),
                     None => "HYPER".into(),
                 },
             ),
             G_ROUDER => Some(
-                match setting(&self.rouder, "the Rouder scale", "above 0", 1.0, |v| {
-                    v > 0.0
-                })? {
+                match setting(
+                    &self.rouder,
+                    t("models-bayes-the-rouder-scale"),
+                    t("models-bayes-rule-above-0"),
+                    1.0,
+                    |v| v > 0.0,
+                )? {
                     Some(s) => format!("ROUDER({})", number(s)),
                     None => "ROUDER".into(),
                 },
@@ -1290,11 +1379,11 @@ impl Bayesian {
         if self.variance_prior == 0 {
             return Ok(String::new());
         }
-        let shape = positive(&self.prior_a, "the shape of the variance prior")?;
-        let scale = positive(&self.prior_b, "the scale of the variance prior")?;
-        let means = numbers(&self.prior_mean, "each prior mean")?;
+        let shape = positive(&self.prior_a, t("models-bayes-the-variance-prior-shape"))?;
+        let scale = positive(&self.prior_b, t("models-bayes-the-variance-prior-scale"))?;
+        let means = numbers(&self.prior_mean, t("models-bayes-each-prior-mean"))?;
         if means.is_empty() {
-            return Err("give the prior means".into());
+            return Err(t("models-bayes-give-prior-means").into());
         }
         let means: Vec<String> = means.into_iter().map(number).collect();
         let mut text = format!(
@@ -1311,14 +1400,20 @@ impl Bayesian {
             .collect();
         if !rows.is_empty() {
             if rows.len() != means.len() {
-                return Err("the prior matrix needs one row per prior mean".into());
+                return Err(t("models-bayes-matrix-rows").into());
             }
             let mut matrix = Vec::new();
             for (i, row) in rows.iter().enumerate() {
-                let what = format!("row {} of the prior matrix", i + 1);
-                let row = numbers(row, &format!("each value of {what}"))?;
+                let what = t_args("models-bayes-matrix-row-n", &[("number", (i + 1).into())]);
+                let row = numbers(
+                    row,
+                    &t_args("models-bayes-each-value-of", &[("what", what.as_str().into())]),
+                )?;
                 if row.len() != i + 1 || row[i] <= 0.0 {
-                    return Err(format!("{what} needs {} values, the last above 0", i + 1));
+                    return Err(t_args(
+                        "models-bayes-matrix-row-values",
+                        &[("what", what.as_str().into()), ("count", (i + 1).into())],
+                    ));
                 }
                 let row: Vec<String> = row.into_iter().map(number).collect();
                 matrix.push(format!("{};", row.join(" ")));
@@ -1342,15 +1437,15 @@ impl Bayesian {
             };
             let tol = setting(
                 &self.tolerance,
-                "the tolerance",
-                "above 0 and at most 0.001",
+                t("models-bayes-the-tolerance"),
+                t("models-bayes-rule-tolerance"),
                 default,
                 |v| v > 0.0 && v <= 0.001,
             )?;
             if let Some(t) = tol {
                 words.push(format!("TOL={}", number(t)));
             }
-            if let Some(n) = whole(&self.max_iterations, 1, "the most iterations")?
+            if let Some(n) = whole(&self.max_iterations, 1, t("models-the-maximum-iterations"))?
                 && n != 2000
             {
                 words.push(format!("MAXITER={n}"));
@@ -1361,13 +1456,13 @@ impl Bayesian {
             if self.monte_carlo_offered() {
                 words.push("METHOD=MCA".into());
             }
-            if let Some(seed) = whole(&self.seed, 1, "the seed")? {
+            if let Some(seed) = whole(&self.seed, 1, t("models-the-seed"))? {
                 if seed > 2_147_483_647 {
-                    return Err("the seed must be at most 2147483647".into());
+                    return Err(t("models-bayes-seed-at-most").into());
                 }
                 words.push(format!("SEED={seed}"));
             }
-            let samples = whole(&self.mc_samples, 1000, "the Monte Carlo draws")?;
+            let samples = whole(&self.mc_samples, 1000, t("models-bayes-the-mc-draws"))?;
             let default = match self.kind {
                 BayesKind::Repeated => 30_000,
                 BayesKind::Normal
@@ -1394,7 +1489,7 @@ impl Bayesian {
             };
             match samples {
                 Some(n) if n > 1_000_000 => {
-                    return Err("the Monte Carlo draws must be at most 1000000".into());
+                    return Err(t("models-bayes-mc-draws-at-most").into());
                 }
                 Some(n) if n != default => words.push(format!("{keyword}={n}")),
                 _ => {}

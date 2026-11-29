@@ -3,13 +3,14 @@
 
 use crate::analyze_dialogs::keywords;
 use crate::correspondence_dialog::TableVariable;
+use crate::i18n::{t, t_args};
 use crate::stats_dialogs::{numeric, parse};
 use crate::syntax_text::{number, value};
 use statscraft_data::{Dataset, is_valid_name};
 
 /// The tests of KM's /TEST; the log rank test alone is the default.
 pub const KM_TESTS: [(&str, &str); 3] = [
-    ("LOGRANK", "Log rank"),
+    ("LOGRANK", "models-surv-log-rank"),
     ("BRESLOW", "Breslow"),
     ("TARONE", "Tarone-Ware"),
 ];
@@ -18,26 +19,26 @@ const KM_DEFAULT_TESTS: [bool; 3] = [true, false, false];
 
 /// The ways of KM's /COMPARE; the first is the default.
 pub const KM_COMPARE: [(&str, &str); 4] = [
-    ("", "All levels at once, pooled over strata"),
-    ("OVERALL STRATA", "All levels at once, for each stratum"),
-    ("PAIRWISE POOLED", "Each pair of levels, pooled over strata"),
-    ("PAIRWISE STRATA", "Each pair of levels, for each stratum"),
+    ("", "models-surv-all-pooled"),
+    ("OVERALL STRATA", "models-surv-all-each-stratum"),
+    ("PAIRWISE POOLED", "models-surv-pairs-pooled"),
+    ("PAIRWISE STRATA", "models-surv-pairs-each-stratum"),
 ];
 
 /// The new variables of KM's /SAVE.
 pub const KM_SAVE: [(&str, &str); 4] = [
-    ("SURVIVAL", "Survival"),
-    ("SE", "Standard error of survival"),
-    ("HAZARD", "Cumulative hazard"),
-    ("CUMEVENT", "Cumulative events"),
+    ("SURVIVAL", "models-survival"),
+    ("SE", "models-surv-se-survival"),
+    ("HAZARD", "models-cumulative-hazard"),
+    ("CUMEVENT", "models-surv-cumulative-events"),
 ];
 
 /// The charts of KM's /PLOT.
 pub const KM_PLOTS: [(&str, &str); 4] = [
-    ("SURVIVAL", "Survival"),
-    ("OMS", "One minus survival"),
-    ("HAZARD", "Hazard"),
-    ("LOGSURV", "Log survival"),
+    ("SURVIVAL", "models-survival"),
+    ("OMS", "models-one-minus-survival"),
+    ("HAZARD", "models-surv-hazard"),
+    ("LOGSURV", "models-surv-log-survival"),
 ];
 
 /// KM: product-limit survival estimates of one time variable.
@@ -136,23 +137,29 @@ pub(crate) fn event(
 ) -> Result<(String, bool), String> {
     let string = match data.variable(status) {
         Ok(v) => v.is_string(),
-        Err(_) => return Err(format!("{status} is no longer a variable")),
+        Err(_) => {
+            return Err(t_args(
+                "models-surv-no-longer-variable",
+                &[("name", status.into())],
+            ));
+        }
     };
     let event = if range {
         if string {
-            return Err(format!(
-                "{status} is a string: give its event values, not a range"
+            return Err(t_args(
+                "models-surv-string-no-range",
+                &[("name", status.into())],
             ));
         }
-        let from = parse(from, "the start of the event range")?;
-        let to = parse(to, "the end of the event range")?;
+        let from = parse(from, t("models-surv-the-range-start"))?;
+        let to = parse(to, t("models-surv-the-range-end"))?;
         if from > to {
-            return Err("the event range starts above its end".into());
+            return Err(t("models-surv-range-reversed").into());
         }
         format!("{} THRU {}", number(from), number(to))
     } else {
         match values(list, string)? {
-            v if v.is_empty() => return Err("give the values that mark the event".into()),
+            v if v.is_empty() => return Err(t("models-surv-give-event-values").into()),
             v => v,
         }
     };
@@ -180,13 +187,13 @@ pub(crate) fn saved(
         }
         // a scratch name is valid elsewhere, but the command cannot save one
         if !is_valid_name(name) || name.starts_with('#') {
-            return Err(format!("{name} cannot name a variable"));
+            return Err(t_args("models-surv-not-a-name", &[("name", name.into())]));
         }
         if data.variable(name).is_ok() {
-            return Err(format!("{name} is already a variable"));
+            return Err(t_args("models-surv-already-variable", &[("name", name.into())]));
         }
         if given.iter().any(|g| g.eq_ignore_ascii_case(name)) {
-            return Err(format!("{name} names two saved variables"));
+            return Err(t_args("models-surv-name-twice", &[("name", name.into())]));
         }
         given.push(name);
         out.push(format!("{keyword}({name})"));
@@ -199,10 +206,10 @@ impl KaplanMeier {
         let time = self.time.trim();
         let status = self.status.trim();
         if time.is_empty() {
-            return Err("choose the time variable".into());
+            return Err(t("models-surv-choose-time").into());
         }
         if status.is_empty() {
-            return Err("choose the status variable".into());
+            return Err(t("models-choose-status").into());
         }
         numeric(data, [&self.time])?;
         let (event, string) = event(
@@ -241,9 +248,9 @@ impl KaplanMeier {
             (false, true) => text.push_str("\n  /PRINT=MEAN"),
             (false, false) => text.push_str("\n  /PRINT=NONE"),
         }
-        let mut percentiles = numbers(&self.percentiles, "a percentile")?;
+        let mut percentiles = numbers(&self.percentiles, t("models-surv-a-percentile"))?;
         if percentiles.iter().any(|p| !(*p > 0.0 && *p < 100.0)) {
-            return Err("percentiles lie above 0 and below 100".into());
+            return Err(t("models-surv-percentile-range").into());
         }
         if !percentiles.is_empty() {
             if self.quartiles {
@@ -271,20 +278,20 @@ impl KaplanMeier {
         if self.tests != KM_DEFAULT_TESTS {
             let tests = keywords(&KM_TESTS, &self.tests);
             if tests.is_empty() {
-                return Err("check at least one test of the factor levels".into());
+                return Err(t("models-surv-check-a-test").into());
             }
             text.push_str(&format!("\n  /TEST={}", tests.join(" ")));
         }
         match KM_COMPARE[self.compare].0 {
             "" => {}
             k if k.ends_with("STRATA") && !strata => {
-                return Err("comparing within each stratum needs a strata variable".into());
+                return Err(t("models-surv-strata-needed").into());
             }
             k => text.push_str(&format!("\n  /COMPARE={k}")),
         }
         // the trend feeds only all-levels-at-once tests; pairwise tests ignore it
         if self.trend && !self.pairwise() {
-            let weights = numbers(&self.trend_weights, "a trend weight")?;
+            let weights = numbers(&self.trend_weights, t("models-surv-a-trend-weight"))?;
             match weights.is_empty() {
                 true => text.push_str("\n  /TREND"),
                 false => {
@@ -311,16 +318,20 @@ impl KaplanMeier {
 
 /// The charts of SURVIVAL's /PLOTS.
 pub const LIFE_PLOTS: [(&str, &str); 5] = [
-    ("SURVIVAL", "Survival"),
-    ("OMS", "One minus survival"),
-    ("HAZARD", "Hazard"),
-    ("DENSITY", "Density"),
-    ("LOGSURV", "Log survival"),
+    ("SURVIVAL", "models-survival"),
+    ("OMS", "models-one-minus-survival"),
+    ("HAZARD", "models-surv-hazard"),
+    ("DENSITY", "models-surv-density"),
+    ("LOGSURV", "models-surv-log-survival"),
 ];
 
 /// How SURVIVAL compares the levels of the first factor.
 pub const LIFE_COMPARE: [(&str, &str); 3] =
-    [("", "None"), ("", "Overall"), ("PAIRWISE", "Pairwise")];
+    [
+        ("", "models-none"),
+        ("", "models-surv-overall"),
+        ("PAIRWISE", "models-surv-pairwise"),
+    ];
 
 /// SURVIVAL: actuarial life tables of one or more time variables.
 #[derive(Clone, PartialEq, Debug)]
@@ -368,26 +379,27 @@ impl Default for LifeTables {
 impl LifeTables {
     pub fn syntax(&self, data: &Dataset) -> Result<String, String> {
         if self.times.is_empty() {
-            return Err("add at least one time variable".into());
+            return Err(t("models-surv-add-time").into());
         }
         let status = self.status.trim();
         if status.is_empty() {
-            return Err("choose the status variable".into());
+            return Err(t("models-choose-status").into());
         }
         let (factor, second) = (self.factor.name.trim(), self.second.name.trim());
         if factor.is_empty() && !second.is_empty() {
-            return Err("choose the first factor before the second".into());
+            return Err(t("models-surv-first-factor-first").into());
         }
         let used = [status, factor, second].map(String::from);
         numeric(data, self.times.iter().chain(&used))?;
         for f in [factor, second].into_iter().filter(|f| !f.is_empty()) {
             if self.times.iter().any(|t| t.eq_ignore_ascii_case(f)) {
-                return Err(format!("{f} cannot be both a time variable and a factor"));
+                return Err(t_args("models-surv-time-and-factor", &[("name", f.into())]));
             }
         }
         if !second.is_empty() && factor.eq_ignore_ascii_case(second) {
-            return Err(format!(
-                "{factor} cannot be both the first and the second factor"
+            return Err(t_args(
+                "models-surv-both-factors",
+                &[("name", factor.into())],
             ));
         }
         let mut text = format!("SURVIVAL TABLES={}", self.times.join(" "));
@@ -398,13 +410,13 @@ impl LifeTables {
             }
         }
         text.push_str(&format!("\n  /INTERVAL={}", self.interval_syntax()?));
-        let from = parse(&self.event_from, "the event value")?;
+        let from = parse(&self.event_from, t("models-surv-the-event-value"))?;
         let event = match self.event_to.trim() {
             "" => number(from),
             to => {
-                let to = parse(to, "the end of the event range")?;
+                let to = parse(to, t("models-surv-the-range-end"))?;
                 if from > to {
-                    return Err("the event range starts above its end".into());
+                    return Err(t("models-surv-range-reversed").into());
                 }
                 format!("{},{}", number(from), number(to))
             }
@@ -419,7 +431,7 @@ impl LifeTables {
         }
         if self.compare > 0 {
             if factor.is_empty() {
-                return Err("comparing groups needs a first factor".into());
+                return Err(t("models-surv-compare-needs-factor").into());
             }
             text.push_str("\n  /COMPARE");
             let calculate: Vec<&str> = [
@@ -450,16 +462,16 @@ impl LifeTables {
         let mut last = 0.0;
         for (i, (end, width)) in self.intervals.iter().enumerate() {
             let row = i + 1;
-            let end = parse(end, &format!("the end of interval row {row}"))?;
-            let width = parse(width, &format!("the width of interval row {row}"))?;
+            let end = parse(end, &t_args("models-surv-the-row-end", &[("row", row.into())]))?;
+            let width = parse(width, &t_args("models-surv-the-row-width", &[("row", row.into())]))?;
             if end <= last {
-                return Err(format!(
-                    "interval row {row} must end above {}",
-                    number(last)
+                return Err(t_args(
+                    "models-surv-row-end-above",
+                    &[("row", row.into()), ("last", number(last).into())],
                 ));
             }
             if width <= 0.0 {
-                return Err(format!("the width of interval row {row} must be above 0"));
+                return Err(t_args("models-surv-row-width-positive", &[("row", row.into())]));
             }
             last = end;
             parts.push(format!("THRU {} BY {}", number(end), number(width)));
