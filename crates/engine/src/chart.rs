@@ -484,9 +484,35 @@ pub(crate) const PERCENT_FORMAT: &str = "PCT8.1";
 
 /// A number in a display format, as a footnote shows it; plain when there is none.
 pub(crate) fn number_text(value: f64, format: &str) -> String {
-    match format.is_empty() {
+    let text = match format.is_empty() {
         true if value.fract() == 0.0 => format!("{value:.0}"),
         true => format!("{value:.2}"),
         false => format_value(value, format, true),
+    };
+    // -1E-17 rounds to "-0.00": a mean of residuals is zero, not minus zero
+    let negative_zero = text
+        .trim()
+        .strip_prefix('-')
+        .is_some_and(|rest| rest.parse::<f64>() == Ok(0.0));
+    match negative_zero {
+        true => text.replacen('-', "", 1),
+        false => text,
+    }
+}
+
+#[cfg(test)]
+mod number_text_tests {
+    use super::number_text;
+
+    #[test]
+    fn a_number_that_rounds_to_zero_has_no_minus_sign() {
+        assert_eq!(number_text(-1e-17, ""), "0.00");
+        assert_eq!(number_text(-0.004, ""), "0.00");
+        assert_eq!(number_text(-0.0, ""), "0");
+        // the format leaves out the zero before the point, as the data formats do
+        assert_eq!(number_text(-0.004, "F8.2").trim(), ".00");
+        assert_eq!(number_text(-0.5, ""), "-0.50");
+        assert_eq!(number_text(-12.0, ""), "-12");
+        assert!(number_text(-0.004, "F8.3").trim().starts_with('-'));
     }
 }

@@ -162,6 +162,18 @@ impl Engine {
             }
         }
         let covariate_names = self.expand(&list.covariates)?;
+        // a variable twice would make interactions of a factor with itself, and a model that
+        // grows with the powers of the list (twelve copies of one factor took 2 GB)
+        let mut seen = std::collections::HashSet::new();
+        if let Some(twice) = factor_names
+            .iter()
+            .chain(&covariate_names)
+            .find(|name| !seen.insert(name.to_lowercase()))
+        {
+            return Err(Error(format!(
+                "ANOVA: {twice} is named twice among the factors and covariates"
+            )));
+        }
         let get = |name: &String| data.variable(name);
         let dep_vars: Vec<Variable> = dependents.iter().map(get).collect::<Result<_, _>>()?;
         let factor_vars: Vec<Variable> = factor_names.iter().map(get).collect::<Result<_, _>>()?;

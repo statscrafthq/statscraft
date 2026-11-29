@@ -24,7 +24,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 /// The data, as lines of syntax that change the base dataset.
-const DATA: &[(&str, &str)] = &[
+pub(crate) const DATA: &[(&str, &str)] = &[
     ("constant x", "COMPUTE x = 5.\n"),
     ("constant y", "COMPUTE y = 3.\n"),
     (
