@@ -405,6 +405,35 @@ fn examine_missing_values() {
 }
 
 #[test]
+fn pairwise_with_a_dependent_missing_everywhere_plots_the_others() {
+    // y1 has no valid value: under PAIRWISE it has no cell to plot, y2 still has its plots
+    let mut engine = Engine::default();
+    let tables = run(
+        &mut engine,
+        "DATA LIST FREE /g y1 y2.\nBEGIN DATA.\n\
+         1 . 3\n1 . 5\n1 . 4\n1 . 8\n2 . 6\n2 . 9\n2 . 7\n2 . 12\nEND DATA.\n\
+         EXAMINE y1 y2 BY g /MISSING=PAIRWISE /PLOT=BOXPLOT STEMLEAF SPREADLEVEL.",
+    );
+    // the summary still shows y1, with no valid case
+    let summary = &tables[0];
+    assert_eq!(summary.title, "Case Processing Summary");
+    // the first summary is of all cases: y1 with none valid, y2 with 8
+    assert_eq!(summary.rows[0][0], Cell::Text("y1".into()));
+    let valid: Vec<&Cell> = summary
+        .rows
+        .iter()
+        .map(|r| &r[summary.row_headers])
+        .collect();
+    assert_eq!(valid, [&Cell::Number(0.0), &Cell::Number(8.0)]);
+    let titles: Vec<String> = engine.take_charts().into_iter().map(|c| c.title).collect();
+    assert!(
+        titles.iter().any(|t| t == "Boxplot of y2 by g"),
+        "{titles:?}"
+    );
+    assert!(!titles.iter().any(|t| t.contains("y1")), "{titles:?}");
+}
+
+#[test]
 fn examine_refuses_a_string_dependent() {
     let mut engine = loaded("survey_basic.sav");
     let (commands, _) = parse("EXAMINE plan.");
