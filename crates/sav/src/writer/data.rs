@@ -299,7 +299,7 @@ pub(super) fn write_data_bytecode<W: Write>(
 }
 
 /// Default ZSAV block size (0x3FF000 = ~4MB uncompressed bytecode per block).
-const ZSAV_BLOCK_SIZE: usize = 0x3FF000;
+pub(super) const ZSAV_BLOCK_SIZE: usize = 0x3FF000;
 
 struct ZsavBlockInfo {
     uncompressed_offset: i64,
@@ -324,16 +324,19 @@ fn zlib_compress(data: &[u8], level: flate2::Compression) -> Result<Vec<u8>> {
 /// and written: about 64 MB of bytecode and as much compressed.
 const ZSAV_GROUP_BLOCKS: usize = 16;
 
+/// The bytecode goes into blocks of `block_size` bytes (`ZSAV_BLOCK_SIZE` in a file we write for
+/// use; a smaller one lets a test make several blocks from a few rows).
 pub(super) fn write_data_zsav<W: Write + Seek>(
     w: &mut W,
     batch: &RecordBatch,
     layout: &CaseLayout,
     level: flate2::Compression,
+    block_size: usize,
 ) -> Result<()> {
-    write_data_zsav_grouped(w, batch, layout, level, ZSAV_GROUP_BLOCKS)
+    write_data_zsav_grouped(w, batch, layout, level, block_size, ZSAV_GROUP_BLOCKS)
 }
 
-/// The bytecode goes into blocks of `ZSAV_BLOCK_SIZE`, each compressed on its own, whatever the
+/// The bytecode goes into blocks of `block_size`, each compressed on its own, whatever the
 /// group: a group only decides how many blocks wait in memory before they are compressed
 /// together and written, so the file is the same for every `group_blocks`.
 pub(super) fn write_data_zsav_grouped<W: Write + Seek>(
@@ -341,6 +344,7 @@ pub(super) fn write_data_zsav_grouped<W: Write + Seek>(
     batch: &RecordBatch,
     layout: &CaseLayout,
     level: flate2::Compression,
+    block_size: usize,
     group_blocks: usize,
 ) -> Result<()> {
     use rayon::prelude::*;
@@ -362,16 +366,16 @@ pub(super) fn write_data_zsav_grouped<W: Write + Seek>(
     let mut flush = |w: &mut W, pending: &mut Vec<u8>, last: bool| -> Result<()> {
         let take = match last {
             true => pending.len(),
-            false => pending.len() / ZSAV_BLOCK_SIZE * ZSAV_BLOCK_SIZE,
+            false => pending.len() / block_size * block_size,
         };
         if take == 0 {
             return Ok(());
         }
         let compressed: Vec<Vec<u8>> = pending[..take]
-            .par_chunks(ZSAV_BLOCK_SIZE)
+            .par_chunks(block_size)
             .map(|chunk| zlib_compress(chunk, level))
             .collect::<Result<Vec<_>>>()?;
-        for (chunk, compressed) in pending[..take].chunks(ZSAV_BLOCK_SIZE).zip(&compressed) {
+        for (chunk, compressed) in pending[..take].chunks(block_size).zip(&compressed) {
             let compressed_offset = w.stream_position().map_err(SavError::Io)? as i64;
             w.write_all(compressed)?;
             blocks.push(ZsavBlockInfo {
@@ -389,7 +393,7 @@ pub(super) fn write_data_zsav_grouped<W: Write + Seek>(
     let mut encoder = BytecodeEncoder::new(DEFAULT_BIAS);
     let chunk_rows = CHUNK_ROWS.min(nrows);
     let mut big_buf = vec![0u8; chunk_rows * row_bytes];
-    let group_bytes = ZSAV_BLOCK_SIZE.saturating_mul(group_blocks.max(1));
+    let group_bytes = block_size.saturating_mul(group_blocks.max(1));
 
     let mut row = 0;
     while row < nrows {
@@ -415,7 +419,7 @@ pub(super) fn write_data_zsav_grouped<W: Write + Seek>(
     let ztrailer_offset = w.stream_position().map_err(SavError::Io)? as i64;
     w.write_all(&(-100_i64).to_le_bytes())?; // ztrailer bias is negative per PSPP spec
     w.write_all(&0_i64.to_le_bytes())?;
-    w.write_i32_le(ZSAV_BLOCK_SIZE as i32)?;
+    w.write_i32_le(block_size as i32)?;
     w.write_i32_le(blocks.len() as i32)?;
 
     for block in &blocks {

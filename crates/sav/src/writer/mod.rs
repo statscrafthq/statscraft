@@ -130,11 +130,31 @@ fn fill_defaults_from_schema(meta: &mut SavMetadata, schema: &arrow::datatypes::
 /// - `Some(3)`: "balanced": moderate speed, moderate size
 /// - `Some(6)`: "compact": slower compression, smallest files (default)
 pub fn write_sav_to_writer<W: Write + Seek>(
+    writer: W,
+    batch: &RecordBatch,
+    metadata: &SavMetadata,
+    compression: Compression,
+    compression_level: Option<u32>,
+) -> Result<()> {
+    write_sav_with_block_size(
+        writer,
+        batch,
+        metadata,
+        compression,
+        compression_level,
+        data::ZSAV_BLOCK_SIZE,
+    )
+}
+
+/// `write_sav_to_writer` with the size of the zsav blocks as a parameter, which is
+/// `ZSAV_BLOCK_SIZE` for every file written for use.
+pub(crate) fn write_sav_with_block_size<W: Write + Seek>(
     mut writer: W,
     batch: &RecordBatch,
     metadata: &SavMetadata,
     compression: Compression,
     compression_level: Option<u32>,
+    zsav_block_size: usize,
 ) -> Result<()> {
     // Fill any missing metadata fields from the schema
     let mut meta = metadata.clone();
@@ -174,7 +194,7 @@ pub fn write_sav_to_writer<W: Write + Seek>(
         Compression::Bytecode => data::write_data_bytecode(&mut writer, batch, &layout)?,
         Compression::Zlib => {
             let level = flate2::Compression::new(compression_level.unwrap_or(6).min(9));
-            data::write_data_zsav(&mut writer, batch, &layout, level)?;
+            data::write_data_zsav(&mut writer, batch, &layout, level, zsav_block_size)?;
         }
     }
 
