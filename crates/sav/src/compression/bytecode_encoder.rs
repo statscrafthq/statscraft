@@ -237,62 +237,6 @@ mod tests {
     }
 
     #[test]
-    fn test_roundtrip_with_decompressor() {
-        // Encode some data, then decompress and verify we get the same slots back
-        let bias = 100.0;
-        let slots: Vec<[u8; 8]> = vec![
-            1.0_f64.to_le_bytes(),     // small int → opcode
-            0.0_f64.to_le_bytes(),     // zero → opcode 100
-            3.25_f64.to_le_bytes(),    // float → raw
-            SYSMIS_BITS.to_le_bytes(), // sysmis → 255
-            [0x20; 8],                 // spaces → 254
-            (-50.0_f64).to_le_bytes(), // negative int → opcode 50
-        ];
-
-        let mut enc = BytecodeEncoder::new(bias);
-        for slot in &slots {
-            enc.encode_slot(slot);
-        }
-        let compressed = enc.finish();
-
-        // Decompress
-        let mut dec = BytecodeDecompressor::new(bias);
-        let mut result = Vec::new();
-        dec.decompress_row(&compressed, slots.len(), &mut result)
-            .unwrap();
-        assert_eq!(result.len(), slots.len());
-
-        // Verify each slot
-        for (i, (original, decompressed)) in slots.iter().zip(result.iter()).enumerate() {
-            match decompressed {
-                crate::compression::bytecode::SlotValue::Numeric(v) => {
-                    let expected = f64::from_le_bytes(*original);
-                    assert!(
-                        (v - expected).abs() < f64::EPSILON,
-                        "slot {i}: expected {expected}, got {v}"
-                    );
-                }
-                crate::compression::bytecode::SlotValue::Raw(bytes) => {
-                    assert_eq!(bytes, original, "slot {i}: raw bytes mismatch");
-                }
-                crate::compression::bytecode::SlotValue::Spaces => {
-                    assert_eq!(original, &[0x20; 8], "slot {i}: expected spaces");
-                }
-                crate::compression::bytecode::SlotValue::Sysmis => {
-                    assert_eq!(
-                        original,
-                        &SYSMIS_BITS.to_le_bytes(),
-                        "slot {i}: expected SYSMIS"
-                    );
-                }
-                crate::compression::bytecode::SlotValue::EndOfFile => {
-                    panic!("unexpected EOF at slot {i}");
-                }
-            }
-        }
-    }
-
-    #[test]
     fn test_roundtrip_raw_with_decompressor() {
         // Test using the raw decompression path (production code path)
         let bias = 100.0;

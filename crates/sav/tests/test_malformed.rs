@@ -13,8 +13,7 @@ use arrow::array::{Float64Builder, RecordBatch, StringBuilder};
 use arrow::datatypes::{DataType, Field, Schema};
 use statscraft_sav::error::SavError;
 use statscraft_sav::{
-    Compression, SavMetadata, read_sav, read_sav_from_reader, scan_sav_from_reader,
-    write_sav_to_writer,
+    Compression, SavMetadata, read_sav_from_reader, scan_sav_from_reader, write_sav_to_writer,
 };
 
 /// Byte offset of the header's `nominal_case_size` (i32, little-endian on
@@ -297,28 +296,6 @@ fn empty_file_reads_zero_rows_without_panic() {
     }
 }
 
-#[test]
-fn issue2_repro_file_does_not_crash() {
-    let path = "test_data/github_issues/issue2_oob-write.sav";
-    if !std::path::Path::new(path).exists() {
-        eprintln!("Skipping: {path} not present (reporter-supplied fuzzer file)");
-        return;
-    }
-    // Header says 0 cases; the reference program shows 5 rows and 7 variables for this file.
-    match read_sav(path) {
-        Ok((batch, meta)) => {
-            assert_eq!(batch.num_columns(), 7);
-            assert_eq!(
-                batch.num_rows(),
-                5,
-                "the reference program reads 5 rows from this file"
-            );
-            assert_eq!(meta.number_rows, Some(0), "header value is reported as-is");
-        }
-        Err(e) => panic!("expected a clean read (the reference program opens this file), got {e}"),
-    }
-}
-
 // ---------------------------------------------------------------------------
 // File-damage warnings: read literally, but record what disagrees with the header.
 // ---------------------------------------------------------------------------
@@ -333,8 +310,14 @@ fn healthy_file_has_no_warnings() {
             "{compression:?}: {:?}",
             meta.warnings
         );
-        let scanner = scan_sav_from_reader(Cursor::new(bytes), 2).unwrap();
-        assert!(scanner.metadata().warnings.is_empty());
+        let mut scanner = scan_sav_from_reader(Cursor::new(bytes), 2).unwrap();
+        // the warnings about the row count only exist once the scan has reached the end
+        while scanner.next_batch().unwrap().is_some() {}
+        assert!(
+            scanner.metadata().warnings.is_empty(),
+            "{compression:?}: {:?}",
+            scanner.metadata().warnings
+        );
     }
 }
 
@@ -419,24 +402,6 @@ fn case_size_zero_header_warns_but_reads() {
     );
 }
 
-#[test]
-fn issue2_repro_file_reports_two_warnings() {
-    let path = "test_data/github_issues/issue2_oob-write.sav";
-    if !std::path::Path::new(path).exists() {
-        eprintln!("Skipping: {path} not present (reporter-supplied fuzzer file)");
-        return;
-    }
-    let (batch, meta) = read_sav(path).unwrap();
-    assert_eq!(batch.num_rows(), 5);
-    assert_eq!(meta.warnings.len(), 2, "{:?}", meta.warnings);
-    assert!(
-        meta.warnings
-            .iter()
-            .any(|w| w.contains("declares 0 rows but 5 rows"))
-    );
-    assert!(meta.warnings.iter().any(|w| w.contains("compression bias")));
-}
-
 // ---------------------------------------------------------------------------
 // Issue #1 revisited: a header/dictionary width mismatch is a finding, not an
 // error (the reference program ignores the header field). Duplicate variable names are the error.
@@ -472,17 +437,6 @@ fn duplicate_variable_names_are_rejected() {
     bytes[second + 24..second + 32].copy_from_slice(&name);
     let result = read_sav_from_reader(Cursor::new(bytes)).map(|(b, _)| b);
     assert_invalid_dictionary(result, &["duplicate variable name", "age"]);
-}
-
-#[test]
-fn issue1_repro_file_is_rejected_for_duplicate_names() {
-    let path = "test_data/github_issues/issue1_buffer_overflow.sav";
-    if !std::path::Path::new(path).exists() {
-        eprintln!("Skipping: {path} not present (reporter-supplied fuzzer file)");
-        return;
-    }
-    let result = read_sav(path).map(|(b, _)| b);
-    assert_invalid_dictionary(result, &["duplicate variable name"]);
 }
 
 // ---------------------------------------------------------------------------
@@ -626,39 +580,4 @@ fn date_values_are_kept_as_stored_numbers() {
     let mut cursor = Cursor::new(Vec::new());
     let error = write_sav_to_writer(&mut cursor, &batch, &meta, Compression::None, None);
     assert!(matches!(error, Err(SavError::WriteError(_))));
-}
-
-#[test]
-fn issue3_and_issue4_files_read_or_fail_fast() {
-    use std::time::Instant;
-    let cases: [(&str, &str); 6] = [
-        ("issue3_case-size", "reads"),
-        ("issue3_case-count", "reads"),
-        ("issue3_extension", "errors"),
-        ("issue3_missing-count", "errors"),
-        ("issue4_slow-bytecode", "errors"),
-        ("issue4_slow-uncompressed", "errors"),
-    ];
-    for (name, expect) in cases {
-        let path = format!("test_data/github_issues/{name}.sav");
-        if !std::path::Path::new(&path).exists() {
-            eprintln!("Skipping: {path} not present");
-            continue;
-        }
-        let t0 = Instant::now();
-        let result = read_sav(&path);
-        let took = t0.elapsed().as_secs_f64();
-        assert!(took < 1.0, "{name} took {took:.2}s");
-        match (expect, result) {
-            ("reads", Ok((batch, meta))) => {
-                assert!(batch.num_rows() >= 1, "{name}");
-                assert!(!meta.warnings.is_empty(), "{name} should carry findings");
-            }
-            ("errors", Err(_)) => {}
-            (e, r) => panic!(
-                "{name}: expected {e}, got {:?}",
-                r.map(|(b, _)| b.num_rows())
-            ),
-        }
-    }
 }

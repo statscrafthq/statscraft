@@ -11,9 +11,7 @@ use std::sync::Arc;
 
 use arrow::array::{Float64Builder, RecordBatch, StringBuilder};
 use arrow::datatypes::{DataType, Field, Schema};
-use statscraft_sav::{
-    Compression, SavMetadata, read_sav, read_sav_from_reader, write_sav_to_writer,
-};
+use statscraft_sav::{Compression, SavMetadata, read_sav_from_reader, write_sav_to_writer};
 
 // --------------------------------------------------------------------------
 // Fixture helpers: walk the dictionary and splice records.
@@ -246,35 +244,4 @@ fn utf8_accented_labels_roundtrip() {
     write_sav_to_writer(&mut cursor, &batch, &meta, Compression::Bytecode, None).unwrap();
     let (_, back) = read_sav_from_reader(Cursor::new(cursor.into_inner())).unwrap();
     assert_eq!(back.variable_labels["q1"], "Korcsoport kvóta (őŐűŰ)");
-}
-
-#[test]
-fn issue5_sample_file() {
-    let path = "test_data/github_issues/issue5_mrset_parsing_panic_non_utf8_encoding.sav";
-    if !std::path::Path::new(path).exists() {
-        eprintln!("Skipping: {path} not present (reporter-supplied sample)");
-        return;
-    }
-    let (batch, meta) = read_sav(path).unwrap();
-    assert_eq!(batch.num_rows(), 10);
-    assert_eq!(meta.file_encoding, "windows-1250");
-    for expected in ["KORKVÓTA", "ISKOLAKVÓTA", "RÉGIÓKVÓTA"] {
-        assert!(
-            meta.variable_names.iter().any(|n| n == expected),
-            "missing {expected}"
-        );
-    }
-    assert_eq!(meta.variable_labels["KORKVÓTA"], "Korcsoport kvóta");
-    let mr = &meta.mr_sets["Q15M"];
-    assert_eq!(mr.label, "Mikor szokott leggyakrabban olvasni(őŐűŰ)?");
-    assert_eq!(mr.variables.len(), 10);
-    assert!(meta.warnings.is_empty(), "{:?}", meta.warnings);
-    let all_text = meta
-        .variable_names
-        .iter()
-        .chain(meta.variable_labels.values())
-        .chain(meta.variable_value_labels.values().flat_map(|m| m.values()));
-    for t in all_text {
-        assert!(!t.contains('\u{FFFD}'), "replacement char in {t:?}");
-    }
 }

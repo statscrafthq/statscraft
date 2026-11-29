@@ -1036,7 +1036,10 @@ fn a_string_set_counts_a_text_that_fits_the_narrowest_variable() {
 
 #[test]
 fn invalid_multiple_response_sets_change_nothing() {
-    let mut data = fixture("survey_basic.sav");
+    // start from a file that already has sets, so a deleted or damaged set shows
+    let mut data = survey();
+    let before: Vec<_> = data.multiple_response_sets().to_vec();
+    assert_eq!(before.len(), 2);
     for (bad, message) in [
         (
             set("q5", "dichotomy", Some("1"), &["q5_1", "q5_2"]),
@@ -1086,7 +1089,7 @@ fn invalid_multiple_response_sets_change_nothing() {
         Error::UnknownVariable(_),
         "unknown variable: nope"
     );
-    assert!(data.multiple_response_sets().is_empty());
+    assert_eq!(data.multiple_response_sets(), before);
 }
 
 #[test]
