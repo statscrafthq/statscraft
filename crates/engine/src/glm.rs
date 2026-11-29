@@ -282,6 +282,9 @@ pub(crate) struct Fit {
     raw_y: Vec<f64>,
     /// What was taken from each dependent before the cross-products (0 for `new`).
     shift: Vec<f64>,
+    /// `h()`, worked out the first time it is asked for: a fit is not changed after it is made,
+    /// and the product behind it costs seconds when the design has thousands of columns.
+    h_kept: std::sync::OnceLock<Matrix>,
 }
 
 impl Fit {
@@ -371,6 +374,7 @@ impl Fit {
             eps,
             raw_y,
             shift,
+            h_kept: std::sync::OnceLock::new(),
         }
     }
 
@@ -432,6 +436,10 @@ impl Fit {
     /// (a covariate in hundred-millionths of its unit leaves residue of 1e-7 in the entries of
     /// the other columns, above any fixed tolerance a caller could use).
     pub(crate) fn h(&self) -> Matrix {
+        self.h_kept.get_or_init(|| self.work_out_h()).clone()
+    }
+
+    fn work_out_h(&self) -> Matrix {
         let xwx: Matrix = (0..self.p)
             .map(|i| self.zwz[i][..self.p].to_vec())
             .collect();
@@ -2133,7 +2141,12 @@ fn means_and_posthoc(
     warnings: &mut Vec<String>,
 ) -> Result<Vec<Table>, Error> {
     let mut out = Vec::new();
-    let h = fit.h();
+    // only the estimated marginal means use it
+    let h = if command.emmeans.is_empty() {
+        Matrix::new()
+    } else {
+        fit.h()
+    };
     let dfe = fit.df_error();
     let mse = fit.s[0][0] / dfe;
     for e in &command.emmeans {

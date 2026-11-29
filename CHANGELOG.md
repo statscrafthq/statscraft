@@ -6,6 +6,7 @@ no test or verification notes, no comparisons with other software, no internal h
 
 ## Unreleased
 
+- GLM and UNIANOVA work out the projection behind their hypothesis tests once for each fit, and only when estimated marginal means need it: a model with one factor of 1,500 levels takes 23 seconds, where it took 30, with the same output.
 - The matrix product and the sweep that GLM, UNIANOVA, REGRESSION and others compute with are about twice as fast on large matrices, with the same numbers to the last digit: a GLM with one factor of 1,500 levels takes 30 seconds, where it took 57.
 - KNN with a range of neighbors to choose from (NEIGHBORS=AUTO) finds the nearest cases once for the largest number and reads the smaller ones from it, in the cross-validation and in the feature selection alike; the choice of k, the errors and every table are the same as before.
 
