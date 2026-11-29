@@ -539,12 +539,9 @@ fn case_stats(design: &Design, fit: &Fit, i: usize, cut: f64) -> CaseStats {
         .map(|r| (0..p).map(|s| fit.cov[r][s] * x[s]).sum())
         .collect();
     let h = v * x.iter().zip(&gx).map(|(a, b)| a * b).sum::<f64>();
-    // the leverage of an unselected case, which the fit did not use, as the Algorithms manual has it
-    let h = if unselected {
-        h - v * h * h / (1.0 + v * h)
-    } else {
-        h
-    };
+    // the leverage of an unselected case, which the fit did not use: v x' C x already holds its
+    // weight v, so as an added case it has h / (1 + h)
+    let h = if unselected { h / (1.0 + h) } else { h };
     let e = y - pi;
     let ll = if y > 0.5 { pi.ln() } else { (1.0 - pi).ln() };
     let dev = (-2.0 * ll).sqrt() * if y > pi { 1.0 } else { -1.0 };
