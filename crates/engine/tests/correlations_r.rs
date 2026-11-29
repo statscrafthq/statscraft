@@ -248,3 +248,43 @@ fn partial_correlations_agree_with_r() {
         near(at(table, &[key[0], key[1], "df"], y), df, "df");
     }
 }
+
+#[test]
+fn nonpar_corr_lower_layout_shows_the_cells_of_the_full_layout_and_hides_the_rest() {
+    // the hidden cells are not computed and a pair is computed once for both of its orders:
+    // what is shown is what the full matrix shows, and the full matrix is symmetric to the bit
+    for method in ["SPEARMAN", "KENDALL"] {
+        let full = run(&format!("NONPAR CORR a b c /PRINT={method} TWOTAIL FULL."));
+        let lower = run(&format!("NONPAR CORR a b c /PRINT={method} TWOTAIL LOWER."));
+        let (f, l) = (&full[0], &lower[0]);
+        assert_eq!(
+            (f.rows.len(), f.columns.len()),
+            (l.rows.len(), l.columns.len())
+        );
+        let mut hidden = 0;
+        for (fr, lr) in f.rows.iter().zip(&l.rows) {
+            for (fc, lc) in fr.iter().zip(lr) {
+                if matches!(lc, Cell::Empty) && !matches!(fc, Cell::Empty) {
+                    hidden += 1;
+                } else {
+                    assert_eq!(fc, lc, "{method}");
+                }
+            }
+        }
+        // three variables: three cells above the diagonal, in every statistic row
+        assert!(hidden > 0 && hidden % 3 == 0, "{method}: {hidden}");
+        let table = variable_table(&full, "Correlations", 0);
+        let test = if method == "SPEARMAN" {
+            "Spearman's rho"
+        } else {
+            "Kendall's tau_b"
+        };
+        for (x, y) in [("a", "b"), ("a", "c"), ("b", "c")] {
+            let (xy, yx) = (
+                at(table, &[test, x, "Correlation Coefficient"], y),
+                at(table, &[test, y, "Correlation Coefficient"], x),
+            );
+            assert_eq!(xy.to_bits(), yx.to_bits(), "{method} {x} {y}");
+        }
+    }
+}
