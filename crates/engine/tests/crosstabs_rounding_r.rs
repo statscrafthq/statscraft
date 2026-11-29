@@ -170,3 +170,58 @@ END DATA.
         &[(symmetric, "Measure of Agreement / Kappa", "Value", 0.0)],
     );
 }
+
+/// Three strata of 2 x 2 tables; the third has no case in the first row, so Breslow-Day and
+/// Tarone leave it out and their degrees of freedom are the two strata used less one. R
+/// (lab/oracles/crosstabs-a13/breslow_day.R): theta_MH = 2.25 (as mantelhaen.test), each
+/// fitted first cell found with uniroot, B = sum (f - fitted)^2 / V, Tarone = B - (sum (f -
+/// fitted))^2 / sum V.
+#[test]
+fn breslow_day_counts_only_the_strata_it_uses() {
+    let data = "DATA LIST FREE /x y z w.
+BEGIN DATA.
+1 1 1 3
+1 2 1 2
+2 1 1 1
+2 2 1 4
+1 1 2 2
+1 2 2 3
+2 1 2 2
+2 2 2 3
+2 1 3 2
+2 2 3 3
+END DATA.
+WEIGHT BY w.
+";
+    let (t, _) = run(data, "CROSSTABS x BY y BY z /STATISTICS=CMH(1).");
+    let homogeneity = "Tests of Homogeneity of the Odds Ratio: x by y by z";
+    let sig = "Asymptotic Significance (2-sided)";
+    check(
+        &t,
+        &[
+            (homogeneity, "Breslow-Day", "Chi-Squared", 0.874023228732),
+            (homogeneity, "Breslow-Day", "df", 1.0),
+            (homogeneity, "Breslow-Day", sig, 0.349843911514),
+            (homogeneity, "Tarone's", "Chi-Squared", 0.872513684966),
+            (homogeneity, "Tarone's", "df", 1.0),
+            (homogeneity, "Tarone's", sig, 0.350260353134),
+            (
+                "Mantel-Haenszel Common Odds Ratio Estimate: x by y by z",
+                "Estimate",
+                "Value",
+                2.25,
+            ),
+        ],
+    );
+    // without layers there is one stratum and nothing to test its odds ratio against
+    let (t, _) = run(data, "CROSSTABS x BY y /STATISTICS=CMH(1).");
+    let homogeneity = "Tests of Homogeneity of the Odds Ratio: x by y";
+    check(
+        &t,
+        &[
+            (homogeneity, "Breslow-Day", "Chi-Squared", f64::NAN),
+            (homogeneity, "Breslow-Day", "df", f64::NAN),
+            (homogeneity, "Tarone's", "Chi-Squared", f64::NAN),
+        ],
+    );
+}

@@ -724,7 +724,8 @@ pub(crate) fn cmh(strata: &[[f64; 4]], null_odds: f64) -> Cmh {
     // Breslow-Day and Tarone, from the expected first cells at the common odds ratio
     let homogeneity = odds.and_then(|(theta, _, _)| {
         let (mut b, mut sum_gap, mut sum_v) = (0.0, 0.0, 0.0);
-        let mut used = false;
+        // K counts the strata the statistic uses: one it excludes adds no term and no df
+        let mut used = 0usize;
         for s in &strata {
             let (n, r1, _, c1, _) = margins(s);
             if r1 == 0.0 || c1 == 0.0 {
@@ -758,10 +759,11 @@ pub(crate) fn cmh(strata: &[[f64; 4]], null_odds: f64) -> Cmh {
             b += (s[0] - f).powi(2) / v;
             sum_gap += s[0] - f;
             sum_v += v;
-            used = true;
+            used += 1;
         }
-        let df = strata.len() as f64 - 1.0;
-        used.then(|| (b, b - sum_gap * sum_gap / sum_v, df))
+        let df = used as f64 - 1.0;
+        // one stratum has nothing to be homogeneous with: no test at 0 df
+        (used > 1).then(|| (b, b - sum_gap * sum_gap / sum_v, df))
     });
     Cmh {
         homogeneity,
