@@ -560,14 +560,15 @@ fn independent(
                     .sum::<f64>()
             })
             .sum();
-        // the pooled test and Levene's have W - 2 degrees of freedom: none to test below 2
+        // the pooled test and Levene's have W - 2 degrees of freedom: a negative number below 2
+        // (at exactly 2 the df of 0 is shown, as for two single cases, with no test)
         let levene = if w > 2.0 {
             (w - 2.0) * spread / inside
         } else {
             f64::NAN
         };
         let levene_p = crate::dist::f_p(levene, 1.0, w - 2.0);
-        let empty = m[0].w == 0.0 || m[1].w == 0.0 || w <= 2.0;
+        let empty = m[0].w == 0.0 || m[1].w == 0.0 || w < 2.0;
         let pooled = (m[0].squares + m[1].squares) / (w - 2.0);
         let pooled_se = if empty {
             f64::NAN
@@ -608,7 +609,7 @@ fn independent(
                 "no t for {}: one of the groups has no cases",
                 variable.name()
             ));
-        } else if w <= 2.0 {
+        } else if w < 2.0 {
             run.warnings.push(format!(
                 "no pooled t or Levene test for {}: the weights add up to {w}, which leaves no degrees of freedom",
                 variable.name()
