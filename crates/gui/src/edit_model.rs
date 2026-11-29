@@ -1795,6 +1795,43 @@ fn paste(
 }
 
 #[test]
+fn labels_pasted_into_a_numeric_column_are_their_codes_and_others_refuse_the_paste() {
+    let mut session = plain();
+    let grp = variable(&session, "grp");
+    // a Copy with labels shown, pasted back: the labels are the codes again
+    let pasted = paste(
+        &session,
+        (0, grp),
+        "Group B\ngroup c\n 1 \n Group A ",
+        false,
+    )
+    .unwrap();
+    assert_eq!(
+        pasted.syntax,
+        "IF ($CASENUM = 1) grp = 2.\nIF ($CASENUM = 2) grp = 3.\nIF ($CASENUM = 3) grp = 1.\nIF ($CASENUM = 4) grp = 1."
+    );
+    run(&mut session, &pasted.syntax);
+    let codes: Vec<Option<f64>> = data(&session)
+        .variable("grp")
+        .unwrap()
+        .numeric()
+        .unwrap()
+        .iter()
+        .collect();
+    assert_eq!(codes, [2.0, 3.0, 1.0, 1.0, 2.0].map(Some));
+    // one text that is no label refuses the whole paste and names its row and variable
+    let before = table(&session);
+    let error = paste(&session, (0, grp), "Group A\nGroup D", false)
+        .err()
+        .unwrap();
+    assert_eq!(
+        error,
+        "row 2, grp: \"Group D\" is not a number or a value label of grp"
+    );
+    assert!(table(&session) == before);
+}
+
+#[test]
 fn pasted_text_is_split_like_a_spreadsheet_copies_it() {
     let rows = |text: &str| edits::parse_pasted(text);
     assert_eq!(rows("a\tb\nc\td\n"), [["a", "b"], ["c", "d"]]);
