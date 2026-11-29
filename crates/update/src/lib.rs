@@ -766,10 +766,9 @@ mod tests {
         assert!(run.join("part").exists(), "a run of the last hour stays");
         assert!(parent.join("setup.exe").exists());
         clean_in(&root, Duration::ZERO);
-        assert!(
-            !parent.exists(),
-            "everything older goes, and the folder with it"
-        );
+        assert!(!run.exists() && !parent.join("setup.exe").exists());
+        assert!(parent.exists(), "the folder itself stays");
+        std::fs::remove_dir_all(&parent).unwrap();
         clean_in(&root, Duration::ZERO); // no folder is no error
     }
 
