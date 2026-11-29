@@ -10,7 +10,8 @@
 //!   list. INCLUDE makes user-missing values valid, DEPENDENT only those of the controls.
 //! - Weights are used as they are; a case with a missing, zero or negative weight is left out.
 //! - Skewness needs W >= 3, kurtosis W >= 4, both a positive standard deviation. The median is
-//!   the value at position (W + 1) / 2, interpolated. Harmonic and geometric means need
+//!   the value at position (W + 1) / 2, interpolated by the rule of FREQUENCIES (the Algorithms
+//!   manual gives MEANS the same two cases). Harmonic and geometric means need
 //!   positive values (where the manual is silent: other values leave them empty). The grouped
 //!   median follows the appendix Grouped Percentiles.
 //! - NPCT(var) and SPCT(var) take as base the cases in the row's category of that control, all
@@ -20,10 +21,10 @@
 //! - ANOVA uses the first control; it needs two groups, the test of linearity three groups of
 //!   a numeric control. What cannot be done is reported as a warning.
 
-use crate::aggregate::median;
 use crate::crosstabs::{Key, categories};
 use crate::descriptives::{Summary, case_weights_any_total, number, summarize};
 use crate::dist::f_p;
+use crate::examine::Distribution;
 use crate::format::{Stat, formats_of, procedure_format};
 use crate::shown::Shown;
 use crate::{Cell, Engine, Error, Table};
@@ -173,7 +174,7 @@ pub(crate) fn statistic(
         M::Mean => s.mean,
         M::Count => Some(w),
         M::StdDev => s.sd,
-        M::Median => median(pairs),
+        M::Median => Distribution::new(pairs).frequencies_percentile(50.0),
         M::SeMean => s.sd.map(|sd| sd / w.sqrt()),
         M::Sum => s.sum,
         M::Min => s.min,

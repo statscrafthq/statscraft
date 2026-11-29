@@ -100,7 +100,12 @@ pub(crate) fn summarize(cells: &[(f64, f64)]) -> Summary {
         se_kurtosis,
         min: cells.iter().map(|(x, _)| *x).reduce(f64::min),
         max: cells.iter().map(|(x, _)| *x).reduce(f64::max),
-        sum: Some(statistic(F::Sum, cells).unwrap_or(0.0)),
+        // the sum of no values is 0; a sum beyond the range of numbers is empty
+        sum: if cells.is_empty() {
+            Some(0.0)
+        } else {
+            statistic(F::Sum, cells)
+        },
     }
 }
 
