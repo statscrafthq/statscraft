@@ -707,7 +707,8 @@ impl Server {
         Parameters(input): Parameters<DescribeInput>,
     ) -> Result<CallToolResult, ErrorData> {
         Ok(blocking(move || {
-            let session = match input.file {
+            let file = input.file.map(local);
+            let session = match file {
                 Some(_) if input.session.is_some() => {
                     return usage("give either file or session");
                 }
@@ -718,7 +719,7 @@ impl Server {
                 Some(_) => None,
                 None => Some(session_or_default(input.session)),
             };
-            match crate::describe(input.file.map(local), session, true) {
+            match crate::describe(file, session, true) {
                 Ok(text) => json_reply(&text),
                 Err(errors) => failed(errors),
             }
