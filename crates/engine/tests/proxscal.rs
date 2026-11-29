@@ -66,6 +66,20 @@ fn run_on(engine: &mut Engine, source: &str) -> Vec<Table> {
     tables
 }
 
+/// Runs the commands of the source on the engine; every one before the last must succeed, and the
+/// last one must fail: its message.
+fn run_error(engine: &mut Engine, source: &str) -> String {
+    let (commands, errors) = parse(source);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (last, setup) = commands.split_last().unwrap();
+    for command in setup {
+        engine
+            .execute(&command.command)
+            .unwrap_or_else(|e| panic!("line {}: {e}", command.first_line));
+    }
+    engine.execute(&last.command).unwrap_err().to_string()
+}
+
 fn run(data: &str, syntax: &str) -> Vec<Table> {
     run_on(&mut Engine::default(), &format!("{data}{syntax}"))
 }
@@ -356,20 +370,12 @@ fn table_sources_are_numbered_from_the_codes_present() {
 #[test]
 fn table_codes_far_beyond_the_cases_are_an_error() {
     let mut engine = Engine::default();
-    let (commands, _) = parse(
+    let message = run_error(
+        &mut engine,
         "DATA LIST FREE /r c d.\nBEGIN DATA.\n20240101 20240102 1\n20240101 20240103 2\n20240102 20240103 3\nEND DATA.\n\
          PROXSCAL d /TABLE=r BY c.\n",
     );
-    let last = commands
-        .iter()
-        .map(|c| engine.execute(&c.command))
-        .last()
-        .unwrap();
-    assert!(
-        last.unwrap_err()
-            .to_string()
-            .contains("number the objects from 1")
-    );
+    assert!(message.contains("number the objects from 1"), "{message}");
 }
 
 #[test]
@@ -1016,23 +1022,18 @@ fn a_start_file_needs_every_coordinate() {
     );
     let short = coordinate_file(&dir, "short.sav", &["0 0", "1 3", "2 0"]);
     let mut engine = Engine::default();
-    let (commands, errors) = parse(&format!(
-        "{PLACES}PROXSCAL o1 TO o8 /INITIAL=('{file}').\nPROXSCAL o1 TO o8 /INITIAL=('{short}').\n"
-    ));
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut messages = Vec::new();
-    for command in &commands {
-        if let Err(e) = engine.execute(&command.command) {
-            messages.push(e.to_string());
-        }
-    }
-    assert!(
-        messages[0].contains("missing value among the initial"),
-        "{messages:?}"
+    let first = run_error(
+        &mut engine,
+        &format!("{PLACES}PROXSCAL o1 TO o8 /INITIAL=('{file}').\n"),
     );
+    let second = run_error(
+        &mut engine,
+        &format!("PROXSCAL o1 TO o8 /INITIAL=('{short}').\n"),
+    );
+    assert!(first.contains("missing value among the initial"), "{first}");
     assert!(
-        messages[1].contains("3 cases") && messages[1].contains("8 objects"),
-        "{messages:?}"
+        second.contains("3 cases") && second.contains("8 objects"),
+        "{second}"
     );
     std::fs::remove_dir_all(&dir).ok();
 }

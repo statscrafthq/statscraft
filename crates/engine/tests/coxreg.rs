@@ -865,17 +865,19 @@ fn time_program_edge_cases() {
     );
     // a COXREG that stops with an error leaves the program for the corrected one
     let mut engine = Engine::default();
-    let (commands, _) = parse(&format!(
-        "{DATA}TIME PROGRAM.\nCOMPUTE spend_t = spend * LN(T_ + 1).\n\
-         COXREG months WITH spend_t /STATUS=nothing(1).\n\
-         COXREG months WITH plan spend spend_t /STATUS=ended(0.5 THRU 1.5) /CATEGORICAL=plan {TIGHT}"
-    ));
-    let mut last = Vec::new();
-    for command in &commands {
-        if let Ok(tables) = engine.execute(&command.command) {
-            last = tables;
-        }
-    }
+    run(
+        &mut engine,
+        &format!("{DATA}TIME PROGRAM.\nCOMPUTE spend_t = spend * LN(T_ + 1).\n"),
+    );
+    let (failing, errors) = parse("COXREG months WITH spend_t /STATUS=nothing(1).\n");
+    assert!(errors.is_empty(), "{errors:?}");
+    engine.execute(&failing[0].command).unwrap_err();
+    let last = run(
+        &mut engine,
+        &format!(
+            "COXREG months WITH plan spend spend_t /STATUS=ended(0.5 THRU 1.5) /CATEGORICAL=plan {TIGHT}"
+        ),
+    );
     near(
         value(&last, "Variables in the Equation", "Step 1 / spend_t", "B"),
         0.04797026618358,
