@@ -320,6 +320,12 @@ fn names_keep_case_and_allow_special_characters() {
         other => panic!("{other:?}"),
     }
     assert_eq!(err("COMPUTE _x = 1.").message, "unexpected character '_'");
+    // a minus sign before a zero is no negative zero: the messages say 0
+    assert!(
+        err("QUICK CLUSTER x /CRITERIA=CLUSTER(-0).")
+            .message
+            .ends_with("got 0")
+    );
     // a character that shows as nothing is named by its code
     assert_eq!(
         err("COMPUTE x = 1\u{3}.").message,

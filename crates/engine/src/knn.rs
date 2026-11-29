@@ -34,6 +34,15 @@ use crate::npar_tests::text;
 use crate::pass::default_measure;
 use crate::twostep::{free_name, key_json, numeric_value, plain_table};
 use crate::{Cell, Engine, Error, Table};
+
+/// A number for a cell, empty when it is not finite (distances of values of 1E300 overflow).
+fn finite(x: f64) -> Cell {
+    match x.is_finite() {
+        true => Cell::Number(x),
+        false => Cell::Empty,
+    }
+}
+
 use serde_json::json;
 use statscraft_data::{Dataset, Measure, Value};
 use statscraft_syntax::{
@@ -839,7 +848,7 @@ impl Engine {
         } else {
             "Sum of Squares Error"
         };
-        let shown_error = |e: f64| Cell::Number(if classify { 100.0 * e } else { e });
+        let shown_error = |e: f64| finite(if classify { 100.0 * e } else { e });
         let mut tables = Vec::new();
         if command.print_cps {
             let held = holdout.len();
@@ -986,7 +995,7 @@ impl Engine {
                 let body = features
                     .iter()
                     .zip(&importance)
-                    .map(|(&f, &w)| vec![text(predictor_text(f)), Cell::Number(w)])
+                    .map(|(&f, &w)| vec![text(predictor_text(f)), finite(w)])
                     .collect();
                 tables.push(plain_table(
                     "Feature Importance",
@@ -1092,7 +1101,7 @@ impl Engine {
                         let mut row = vec![name(*r)];
                         row.extend((0..k).map(|i| near.get(i).map_or(Cell::Empty, |n| name(n.0))));
                         row.extend(
-                            (0..k).map(|i| near.get(i).map_or(Cell::Empty, |n| Cell::Number(n.1))),
+                            (0..k).map(|i| near.get(i).map_or(Cell::Empty, |n| finite(n.1))),
                         );
                         row
                     })

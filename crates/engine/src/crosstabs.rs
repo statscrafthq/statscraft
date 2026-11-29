@@ -1633,9 +1633,18 @@ impl Engine {
     }
 }
 
+/// The most cases of a 2 x 2 table Fisher's exact test is worked out for.
+const MOST_FISHER: f64 = 5_000_000.0;
+
 /// Fisher's exact test of the 2 x 2 table [[a, b], [c, d]]: the two-sided significance (the
 /// tables no more likely than the observed one) and the one-sided one (the smaller tail).
 pub(crate) fn fisher(a: u64, b: u64, c: u64, d: u64) -> (f64, f64) {
+    // the table of logarithms and the walk over the tables take about the number of cases: a
+    // weight of 1E20 (the sum overflows an integer, too) has no exact test, not an answer
+    let total = a as f64 + b as f64 + c as f64 + d as f64;
+    if total > MOST_FISHER {
+        return (f64::NAN, f64::NAN);
+    }
     let n = (a + b + c + d) as usize;
     let mut ln_factorial = vec![0.0; n + 1];
     for k in 1..=n {
@@ -1762,5 +1771,9 @@ mod tests {
         let (two, one) = fisher(2, 1, 2, 1);
         assert!(close(two, 1.0, 1e-12) && close(one, 0.8, 1e-12));
         assert_eq!(fisher(0, 0, 0, 5), (1.0, 1.0));
+        // a table too large for the exact test, even one that overflows a sum of integers
+        assert!(fisher(u64::MAX, 1, 2, 7).0.is_nan());
+        assert!(fisher(6_000_000, 1, 2, 7).1.is_nan());
+        assert!(fisher(2_000_000, 1, 2, 7).0.is_finite());
     }
 }

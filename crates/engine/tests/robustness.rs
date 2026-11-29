@@ -805,6 +805,11 @@ fn error_quality(source: &str, failure: &statscraft_engine::session::Failure) {
     if message != message.trim() {
         flaw!("blanks around the message: {message:?}");
     }
+    // an INSERT or INCLUDE reads another file, whose lines are not these
+    let upper = source.to_ascii_uppercase();
+    if upper.contains("INSERT") || upper.contains("INCLUDE") {
+        return;
+    }
     if message.contains(['{', '}']) && !source.contains(['{', '}']) {
         flaw!("braces in a message that the input has none of: {message}");
     }
@@ -812,11 +817,6 @@ fn error_quality(source: &str, failure: &statscraft_engine::session::Failure) {
         if LEAKS.contains(&word) && !source.contains(word) {
             flaw!("the word {word} in a message: {message}");
         }
-    }
-    // an INSERT or INCLUDE reads another file, whose lines are not these
-    let upper = source.to_ascii_uppercase();
-    if upper.contains("INSERT") || upper.contains("INCLUDE") {
-        return;
     }
     let lines: Vec<&str> = source.lines().collect();
     if failure.kind == "syntax" || failure.kind == "run" {
@@ -1264,6 +1264,18 @@ const REGRESSIONS: &[(&str, &str)] = &[
     (
         "XGRAPH ([HISTOBAR]) BY age /BIN SIZE=COUNT(2147483648).",
         "bins, more than the 100000",
+    ),
+    // Fisher's exact test of a 2 x 2 table of a weight of 1E20: an index of 2^64 - 1
+    (
+        "DATA LIST FREE /g h w.\nBEGIN DATA\n1 1 99999999999999999999\n1 2 1\n2 1 2\n2 2 7\n\
+         END DATA.\nWEIGHT BY w.\nCROSSTABS g BY h /STATISTICS=CHISQ.",
+        "ok:",
+    ),
+    (
+        "DATA LIST FREE /g h w.\nBEGIN DATA\n1 1 99999999999999999999\n1 2 1\n2 1 2\n2 2 7\n\
+         END DATA.\nWEIGHT BY w.\nBAYES LOGLINEAR /TABLE g BY h /INFERENCE ANALYSIS=BAYESFACTOR \
+         /PRINT SUPPRESS_TABLE=TRUE.",
+        "ok:",
     ),
 ];
 
@@ -1838,6 +1850,22 @@ fn a_block_left_open_at_the_end_of_a_run_names_the_last_line() {
         assert_eq!(errors.len(), 1, "{source:?}: {errors:?}");
         assert_eq!(errors[0].line, Some(line), "{source:?}: {errors:?}");
     }
+}
+
+/// A MATRIX program keeps no origin for its lines: an error in what a macro made of one has a
+/// column of the expansion, and the hint says that.
+#[test]
+fn an_error_in_the_expansion_inside_a_matrix_program_says_so() {
+    let errors = failures(
+        "DEFINE !square (m = !TOKENS(1))\nCOMPUTE !m = !m  SEPARATOR * !m.\n!ENDDEFINE.\n\
+         MATRIX.\nCOMPUTE X = {1, 1; 0, 1}.\n!square m=X.\nPRINT X.\nEND MATRIX.",
+    );
+    assert_eq!(errors[0].line, Some(6), "{errors:?}");
+    let hint = errors[0].hint.as_deref().unwrap_or("");
+    assert!(hint.starts_with("in the expansion of a macro"), "{hint}");
+    // an error on a line of the source says nothing of the kind
+    let errors = failures("MATRIX.\nCOMPUTE X = 1 SEPARATOR 2.\nEND MATRIX.");
+    assert!(errors[0].hint.is_none(), "{errors:?}");
 }
 
 #[test]
