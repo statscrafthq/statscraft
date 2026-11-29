@@ -67,6 +67,11 @@ pub const LANGUAGES: &[Language] = &[
         name: "Deutsch",
         files: catalog!("de"),
     },
+    Language {
+        code: "fr",
+        name: "Français",
+        files: catalog!("fr"),
+    },
 ];
 
 thread_local! {
@@ -290,6 +295,8 @@ mod tests {
         assert_eq!(language_index("pt"), 2);
         assert_eq!(language_index("de_AT.UTF-8"), 3);
         assert_eq!(language_index("de"), 3);
+        assert_eq!(language_index("fr_CA.UTF-8"), 4);
+        assert_eq!(language_index("fr"), 4);
         assert_eq!(language_index("en-GB"), 0);
         assert_eq!(language_index("et-EE"), 0);
         assert_eq!(language_index(""), 0);
@@ -323,6 +330,15 @@ mod tests {
         set_language("de");
         assert_eq!(t("menu-file"), "Datei");
         assert_eq!(t("menu-analyze"), "Analysieren");
+        set_language("en");
+        assert_eq!(t("menu-file"), "File");
+    }
+
+    #[test]
+    fn french_names_the_menus_in_french() {
+        set_language("fr");
+        assert_eq!(t("menu-file"), "Fichier");
+        assert_eq!(t("menu-analyze"), "Analyse");
         set_language("en");
         assert_eq!(t("menu-file"), "File");
     }
