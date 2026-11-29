@@ -6,6 +6,7 @@ no test or verification notes, no comparisons with other software, no internal h
 
 ## Unreleased
 
+- FACTOR: a `MINEIGEN` on a later `/CRITERIA` replaces an earlier `FACTORS`, and `/SELECT` no longer matches a missing value of its variable (a user-missing one only with `/MISSING=INCLUDE`); a `/SELECT` value of the wrong type, or `/SELECT` with `MATRIX=IN`, is an error instead of an analysis of no or all cases.
 - DESCRIPTIVES, FREQUENCIES, CROSSTABS, MEANS and EXAMINE take their subcommands in any order: a subcommand written before `VARIABLES=` or `TABLES=`, such as `/SORT` or `/BARCHART`, is no longer read as a variable name. EXAMINE `/PLOT` takes plots separated by commas.
 - The empty window says how to start: under "No data yet" a line names File > Open data..., in the language of the window.
 - GLM and UNIANOVA work out the projection behind their hypothesis tests once for each fit, and only when estimated marginal means need it: a model with one factor of 1,500 levels takes 23 seconds, where it took 30, with the same output.
