@@ -320,6 +320,15 @@ fn names_keep_case_and_allow_special_characters() {
         other => panic!("{other:?}"),
     }
     assert_eq!(err("COMPUTE _x = 1.").message, "unexpected character '_'");
+    // a character that shows as nothing is named by its code
+    assert_eq!(
+        err("COMPUTE x = 1\u{3}.").message,
+        "unexpected character U+0003"
+    );
+    assert_eq!(
+        err("COMPUTE x = 1\u{FFFD}.").message,
+        "unexpected character U+FFFD"
+    );
 }
 
 // Command names

@@ -303,6 +303,13 @@ fn session_file(name: &str) -> Result<PathBuf, Vec<Failure>> {
             "a session name may contain only letters, digits, - and _",
         )]);
     }
+    // the name is a folder name, and file systems stop at 255 bytes
+    if name.len() > 64 {
+        return Err(vec![Failure::plain(
+            "usage",
+            "a session name may be at most 64 characters long",
+        )]);
+    }
     let root = SESSIONS.get().map(PathBuf::as_path);
     Ok(root
         .unwrap_or(std::path::Path::new(".statscraft/sessions"))
