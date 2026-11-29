@@ -173,7 +173,11 @@ fn create_row(ui: &mut Ui, row: &mut CreateRow, remove: &mut Option<usize>, i: u
             ui.label(t(f.second));
             small_field(ui, true, &mut row.second);
         }
-        if ui.small_button("\u{d7}").on_hover_text(t("data-remove")).clicked() {
+        if ui
+            .small_button("\u{d7}")
+            .on_hover_text(t("data-remove"))
+            .clicked()
+        {
             *remove = Some(i);
         }
     });

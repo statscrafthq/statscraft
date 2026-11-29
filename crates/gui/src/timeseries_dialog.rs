@@ -1217,13 +1217,7 @@ impl ArimaModel {
                 Some(100.0),
                 Some(0.001),
             ),
-            (
-                "PAREPS",
-                &self.pareps,
-                t("more-ts-what-pareps"),
-                None,
-                None,
-            ),
+            ("PAREPS", &self.pareps, t("more-ts-what-pareps"), None, None),
         ];
         for (keyword, text, what, most, default) in limits {
             if text.trim().is_empty() {
@@ -1280,7 +1274,7 @@ fn unit_word(unit: DateUnit) -> String {
         DateUnit::Hour => "more-ts-hour",
         DateUnit::Minute => "more-ts-minute",
         DateUnit::Second => "more-ts-second",
-        DateUnit::Obs => "more-ts-observation",
+        DateUnit::Obs => "more-ts-unit-obs",
     })
     .to_lowercase()
 }
@@ -1787,7 +1781,7 @@ mod tests {
             "the data has no date variables: define dates first"
         );
         let units = [DateUnit::Year, DateUnit::Month];
-        let date = |texts: [&str; 4]| TimeRange::date(&units, &texts.map(String::from), "start");
+        let date = |texts: [&str; 4]| TimeRange::date(&units, &texts.map(String::from), false);
         assert_eq!(
             date(["", "3", "", ""]).unwrap_err(),
             "the start needs the year"
