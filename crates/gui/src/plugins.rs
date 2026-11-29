@@ -1420,10 +1420,21 @@ mod tests {
         ];
         assert_eq!(settings.global_values, kept);
         // the computer's value comes first, before an old attribute of the data file
-        let all = attributes(&settings, None);
+        let mut data = Dataset::new(0);
+        data.set_attributes(vec![(
+            "plugin_margins_population".to_string(),
+            vec!["50".to_string()],
+        )]);
+        let all = attributes(&settings, Some(&data));
         assert_eq!(
             first_value(&all, "plugin_margins_population").as_deref(),
             Some("1100000")
+        );
+        // without the computer's value the data file's own stands
+        let none = attributes(&Settings::default(), Some(&data));
+        assert_eq!(
+            first_value(&none, "plugin_margins_population").as_deref(),
+            Some("50")
         );
         // with only global settings OK writes nothing to the data
         let only = Dialog {

@@ -8247,13 +8247,26 @@ mod tests {
         window.view.selected = output::tables(&window.view.runs).map(|t| t.id).collect();
         delete_selected(&mut session, window).unwrap();
         assert!(titles(&session, &r, "again").is_empty());
-        // a window out of step with its document deletes nothing from either
+        // a window out of step with its document deletes nothing from either: the document
+        // loses its first table, so the window's last position is past the document's end
+        session.delete_output("Document1", &[0]).unwrap();
+        // the document alone now, since `titles` insists that the window agrees with it
+        let held = |session: &Session| -> Vec<String> {
+            let items = session.output_items("Document1").unwrap();
+            statscraft_engine::output_file::leaves(items)
+                .into_iter()
+                .map(|(_, item)| item.shown().0.title)
+                .collect()
+        };
+        let in_document = held(&session);
         let window = r.output_mut(r.with_document("Document1").unwrap()).unwrap();
-        window.view.selected = ids.iter().copied().collect();
-        let before = output::tables(&window.view.runs).count();
-        let positions = window.view.selected_positions();
-        assert!(session.delete_output("Document1", &[before + 3]).is_err());
-        assert_eq!(positions.len(), before);
+        window.view.selected = output::tables(&window.view.runs).map(|t| t.id).collect();
+        let in_window = output::tables(&window.view.runs).count();
+        assert_eq!(in_window, in_document.len() + 1);
+        assert!(delete_selected(&mut session, window).is_err());
+        let window = r.output(r.with_document("Document1").unwrap()).unwrap();
+        assert_eq!(output::tables(&window.view.runs).count(), in_window);
+        assert_eq!(held(&session), in_document);
     }
 
     #[test]

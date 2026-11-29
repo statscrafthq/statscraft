@@ -5,7 +5,6 @@
 use crate::macros::{Kind, tokenize, tokenize_first};
 use crate::preprocess::TOKENS_ALWAYS;
 use crate::split::{READ_STARTS_AGAIN, split_commands};
-use std::sync::atomic::Ordering::Relaxed;
 
 /// Lines and files of every kind a source can hold.
 fn corpus() -> Vec<String> {
@@ -77,14 +76,26 @@ fn skipping_work_that_changes_nothing_splits_every_source_as_the_long_way_does()
     let sources = corpus();
     assert!(sources.len() > 130);
     let split = |source: &str| format!("{:?}", split_commands(source));
-    TOKENS_ALWAYS.store(false, Relaxed);
-    READ_STARTS_AGAIN.store(false, Relaxed);
+    // Sets both switches of this thread and puts them back when dropped, a panic included.
+    struct Long;
+    impl Long {
+        fn on(on: bool) -> Self {
+            TOKENS_ALWAYS.set(on);
+            READ_STARTS_AGAIN.set(on);
+            Long
+        }
+    }
+    impl Drop for Long {
+        fn drop(&mut self) {
+            TOKENS_ALWAYS.set(false);
+            READ_STARTS_AGAIN.set(false);
+        }
+    }
     let short: Vec<String> = sources.iter().map(|s| split(s)).collect();
-    TOKENS_ALWAYS.store(true, Relaxed);
-    READ_STARTS_AGAIN.store(true, Relaxed);
-    let long: Vec<String> = sources.iter().map(|s| split(s)).collect();
-    TOKENS_ALWAYS.store(false, Relaxed);
-    READ_STARTS_AGAIN.store(false, Relaxed);
+    let long: Vec<String> = {
+        let _long = Long::on(true);
+        sources.iter().map(|s| split(s)).collect()
+    };
     for (i, (a, b)) in short.iter().zip(&long).enumerate() {
         assert_eq!(a, b, "source {i}: {:?}", sources[i]);
     }

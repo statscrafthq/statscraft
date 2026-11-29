@@ -1977,12 +1977,8 @@ fn a_paste_that_does_not_fit_changes_nothing_and_says_where() {
     assert!(paste(&session, (0, 6), "01:99:00", false).is_err());
     // nothing to paste, or a start after the empty row
     assert!(paste(&session, (0, 0), "", false).is_err());
-    assert!(
-        paste(&session, (0, 0), "\n", false)
-            .map(|p| p.rows)
-            .unwrap_or(1)
-            == 1
-    );
+    // a single empty line is one row, not an error
+    assert_eq!(paste(&session, (0, 0), "\n", false).map(|p| p.rows), Ok(1));
     assert!(paste(&session, (before.cases() + 1, 0), "1", false).is_err());
     assert!(paste(&session, (0, 0), &"1\t".repeat(10), false).is_err());
     // more cells than the time a paste may take: 200,000 is the most whatever the file

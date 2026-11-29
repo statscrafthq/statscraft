@@ -677,3 +677,31 @@ fn a_nested_effect_agree_with_r() {
         ],
     );
 }
+
+/// Type IV with an empty cell is not Type III: the cases of cell (a=3, b=2) are dropped, so the
+/// third level of a meets only the first level of b. The expected numbers come from the
+/// hypotheses written out in cell means (lab/oracles/uniano-type4/t4.R), not from Type III.
+#[test]
+fn type_four_with_an_empty_cell_agrees_with_the_hypotheses_in_cell_means() {
+    let t = run(
+        "SELECT IF NOT (a = 3 AND b = 2).\nUNIANOVA y BY a b WITH x /METHOD=SSTYPE(4) /DESIGN=a b a*b x.",
+    );
+    let title = "Tests of Between-Subjects Effects";
+    check(
+        &t,
+        &[
+            (title, "b", "Type IV Sum of Squares", 96.87855885),
+            (title, "b", "df", 1.0),
+            (title, "b", "Sig.", 0.003803217386),
+            (title, "a * b", "Type IV Sum of Squares", 1.600365069),
+            (title, "a * b", "df", 1.0),
+            (title, "x", "Type IV Sum of Squares", 382.5969752),
+            // two contrasts, a1 against a3 and a2 against a3 over the cells of b where both have data
+            // (a hypothesis the manual says may not be unique; the rows are those of its construction)
+            (title, "a", "Type IV Sum of Squares", 157.7535162),
+            (title, "a", "df", 2.0),
+            (title, "Error", "Type IV Sum of Squares", 502.5289843),
+            (title, "Error", "df", 48.0),
+        ],
+    );
+}

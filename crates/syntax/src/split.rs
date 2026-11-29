@@ -358,10 +358,11 @@ pub(crate) fn command_end(
     command_end_known(lines, from, None)
 }
 
-/// Switch for the tests: the start of a line is read again, never taken from the line.
+// Switch for the tests: the start of a line is read again, never taken from the line.
 #[cfg(test)]
-pub(crate) static READ_STARTS_AGAIN: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
+thread_local! {
+    pub(crate) static READ_STARTS_AGAIN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 
 /// `command_end` when how the command on line `from` starts is known already (`start` of that
 /// line's text, which `Line::start` holds when the preprocessing read it).
@@ -371,7 +372,7 @@ pub(crate) fn command_end_known(
     known: Option<Start>,
 ) -> (usize, Option<(usize, u32)>, Start) {
     #[cfg(test)]
-    let known = known.filter(|_| !READ_STARTS_AGAIN.load(std::sync::atomic::Ordering::Relaxed));
+    let known = known.filter(|_| !READ_STARTS_AGAIN.get());
     let kind = known.unwrap_or_else(|| start(lines[from].1).unwrap_or(Start::Code));
     // a string left open at the end of a line goes on with the next line, blank lines included
     let mut quote = None;

@@ -224,15 +224,16 @@ pub(crate) fn preprocess_with(
     pre.out
 }
 
-/// Switch for the tests: every command's tokens are made, as they were before they were skipped
-/// where nothing reads them.
+// Switch for the tests: every command's tokens are made, as they were before they were skipped
+// where nothing reads them.
 #[cfg(test)]
-pub(crate) static TOKENS_ALWAYS: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
+thread_local! {
+    pub(crate) static TOKENS_ALWAYS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 
 fn tokens_always() -> bool {
     #[cfg(test)]
-    return TOKENS_ALWAYS.load(std::sync::atomic::Ordering::Relaxed);
+    return TOKENS_ALWAYS.get();
     #[cfg(not(test))]
     false
 }
