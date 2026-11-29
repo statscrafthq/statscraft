@@ -1149,25 +1149,31 @@ fn paired_values(run: &Run, x: &Variable, y: &Variable) -> Vec<(f64, f64, f64)> 
 }
 
 /// The distribution of the sum of doubled ranks given a random sign each (Wilcoxon), or of
-/// `take` items drawn without order from `ranks` (Mann-Whitney), as probabilities by sum. None
-/// when the work would be too large.
-pub(crate) fn rank_sum_distribution(ranks: &[u64], take: Option<usize>) -> Option<Vec<f64>> {
-    let total: u64 = ranks.iter().sum();
-    let n = ranks.len();
+/// `take` items drawn without order from `ranks` (Mann-Whitney), as probabilities by sum.
+/// `ranks` holds each rank with the number of items that have it (a case's weight), so a large
+/// weight costs nothing before the size of the work is known. None when the work would be too
+/// large.
+pub(crate) fn rank_sum_distribution(ranks: &[(u64, u64)], take: Option<u64>) -> Option<Vec<f64>> {
+    let n: f64 = ranks.iter().map(|r| r.1 as f64).sum();
+    let sum: f64 = ranks.iter().map(|r| r.0 as f64 * r.1 as f64).sum();
     let work = match take {
-        None => n as f64 * total as f64,
-        Some(k) => n as f64 * k as f64 * total as f64,
+        None => n * sum,
+        Some(k) => n * k as f64 * sum,
     };
     if work > 3e8 {
         return None;
     }
-    let size = total as usize + 1;
+    let n = n as usize;
+    let size = sum as usize + 1;
+    let ranks = ranks
+        .iter()
+        .flat_map(|&(r, count)| std::iter::repeat_n(r, count as usize));
     match take {
         None => {
             let mut p = vec![0.0; size];
             p[0] = 1.0;
             let mut top = 0;
-            for &r in ranks {
+            for r in ranks {
                 let r = r as usize;
                 for s in (0..=top).rev() {
                     let half = p[s] / 2.0;
@@ -1179,11 +1185,12 @@ pub(crate) fn rank_sum_distribution(ranks: &[u64], take: Option<usize>) -> Optio
             Some(p)
         }
         Some(k) => {
+            let k = k as usize;
             // counts[j][s]: ways to choose j items with sum s, kept as fractions of C(n, k)
             let mut counts = vec![vec![0.0; size]; k + 1];
             counts[0][0] = 1.0;
             let mut top = 0;
-            for (i, &r) in ranks.iter().enumerate() {
+            for (i, r) in ranks.enumerate() {
                 let r = r as usize;
                 for j in (1..=k.min(i + 1)).rev() {
                     let (lower, upper) = counts.split_at_mut(j);
@@ -1339,10 +1346,10 @@ fn wilcoxon(run: &mut Run, pairs: &[(Variable, Variable)]) -> Vec<Table> {
         let z = (variance > 0.0).then(|| (sp.min(sn) - n * (n + 1.0) / 4.0) / variance.sqrt());
         bases.push(if sp < sn { "positive" } else { "negative" });
         let exact = if run.exact && n > 0.0 {
-            let doubled: Vec<u64> = nonzero
+            let doubled: Vec<(u64, u64)> = nonzero
                 .iter()
                 .zip(ranks)
-                .flat_map(|((_, w), r)| std::iter::repeat_n((2.0 * r).round() as u64, *w as usize))
+                .map(|((_, w), r)| ((2.0 * r).round() as u64, *w as u64))
                 .collect();
             let dist = rank_sum_distribution(&doubled, None);
             if dist.is_none() {
@@ -1350,7 +1357,7 @@ fn wilcoxon(run: &mut Run, pairs: &[(Variable, Variable)]) -> Vec<Table> {
                     "WILCOXON: {name} has too many cases for the exact test"
                 ));
             }
-            let mean = doubled.iter().sum::<u64>() as f64 / 2.0;
+            let mean = doubled.iter().map(|d| d.0 as f64 * d.1 as f64).sum::<f64>() / 2.0;
             dist.map(|p| exact_tails(&p, (2.0 * sp.min(sn)).round() as usize, mean))
         } else {
             None
@@ -1867,13 +1874,19 @@ mod tests {
     #[test]
     fn signed_rank_distribution_by_hand() {
         // ranks 1, 2, 3 doubled: sums 0..12 in steps of 2, each sign pattern 1/8
-        let p = rank_sum_distribution(&[2, 4, 6], None).unwrap();
+        let p = rank_sum_distribution(&[(2, 1), (4, 1), (6, 1)], None).unwrap();
         assert_eq!(p[0], 0.125);
         assert_eq!(p[6], 0.25);
         assert_eq!(p[12], 0.125);
         // choose 2 of ranks 1, 2, 3: sums 3, 4, 5 each 1/3
-        let q = rank_sum_distribution(&[1, 2, 3], Some(2)).unwrap();
+        let q = rank_sum_distribution(&[(1, 1), (2, 1), (3, 1)], Some(2)).unwrap();
         assert!((q[3] - 1.0 / 3.0).abs() < 1e-12 && (q[5] - 1.0 / 3.0).abs() < 1e-12);
+        // a rank held by two items counts twice: choose 2 of 1, 1, 2 gives 2 (1/3) and 3 (2/3)
+        let w = rank_sum_distribution(&[(1, 2), (2, 1)], Some(2)).unwrap();
+        assert!((w[2] - 1.0 / 3.0).abs() < 1e-12 && (w[3] - 2.0 / 3.0).abs() < 1e-12);
+        // a weight of a billion is refused from the counts, before anything is allocated
+        assert!(rank_sum_distribution(&[(2, 1_000_000_000)], None).is_none());
+        assert!(rank_sum_distribution(&[(1, 1_000_000_000), (2, 1)], Some(1)).is_none());
     }
 
     #[test]

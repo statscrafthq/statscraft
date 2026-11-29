@@ -9,6 +9,7 @@
 //! equal probability.
 
 use crate::ctables::FastMap;
+use crate::npar_tests::ln_choose;
 
 /// The probability that the sum of squared column sums is at least the observed one, and
 /// that it equals it.
@@ -213,23 +214,32 @@ fn within_case_floor(blocks: &[(Vec<i64>, u64)], budget: f64) -> f64 {
 /// cases to the groups (the cases of a tie are interchangeable) whose largest absolute gap
 /// between the two distribution functions, taken at the distinct values, is at least the
 /// observed one, and the share where it is equal to it. `gap` is the observed gap times n1 n2,
-/// a whole number.
-pub(crate) fn smirnov_exact(blocks: &[(u64, u64)], gap: i64) -> (f64, f64) {
-    let n1: u64 = blocks.iter().map(|b| b.0).sum();
-    let n2: u64 = blocks.iter().map(|b| b.1).sum();
-    let total_cases = n1 + n2;
-    // ways[t][x] = C(t, x) for the blocks' sizes, as f64
-    let choose = |t: u64, x: u64| -> f64 {
-        let mut c = 1.0;
-        for i in 0..x {
-            c = c * (t - i) as f64 / (i + 1) as f64;
+/// a whole number. None when the walk would take more than `budget` steps.
+pub(crate) fn smirnov_exact(blocks: &[(u64, u64)], gap: i64, budget: f64) -> Option<(f64, f64)> {
+    // the size of the walk is known from the counts, before any memory is taken for it
+    let n1 = blocks.iter().map(|b| b.0 as f64).sum::<f64>();
+    let total_cases = blocks.iter().map(|b| (b.0 + b.1) as f64).sum::<f64>();
+    if 2.0 * (n1 + 1.0) * (total_cases + blocks.len() as f64) > budget {
+        return None;
+    }
+    let (n1, n2) = (n1 as u64, (total_cases - n1) as u64);
+    // the probability that the next block of t of the `rest` cases left takes x of the `need`
+    // first-group places left (hypergeometric); kept as probabilities, since the counts of
+    // assignments pass the largest double from about 1030 cases
+    let step = |rest: u64, need: u64, t: u64, x: u64| -> f64 {
+        if x > need || need - x > rest - t {
+            return 0.0;
         }
-        c
+        let ln = ln_choose(t as f64, x as f64) + ln_choose((rest - t) as f64, (need - x) as f64)
+            - ln_choose(rest as f64, need as f64);
+        ln.exp()
     };
-    // the number of assignments whose gaps all stay within `limit` (inclusive)
-    let within = |limit: i64| -> f64 {
+    // the probability that some gap passes `limit`, summed where it first does, so a small
+    // tail is not one less a sum near one
+    let beyond = |limit: i64| -> f64 {
         let mut ways = vec![0.0; n1 as usize + 1];
         ways[0] = 1.0;
+        let mut out = 0.0;
         let mut seen = 0_u64;
         for &(c1, c2) in blocks {
             let t = c1 + c2;
@@ -245,23 +255,22 @@ pub(crate) fn smirnov_exact(blocks: &[(u64, u64)], gap: i64) -> (f64, f64) {
                         continue;
                     }
                     let diff = (a2 as i64 * n2 as i64 - b2 as i64 * n1 as i64).abs();
+                    let p = w * step(n1 + n2 - seen, n1 - a as u64, t, x);
                     if diff <= limit {
-                        next[a2 as usize] += w * choose(t, x);
+                        next[a2 as usize] += p;
+                    } else {
+                        out += p;
                     }
                 }
             }
             ways = next;
             seen += t;
         }
-        ways[n1 as usize]
+        out
     };
-    let all = choose(total_cases, n1);
-    let below = within(gap - 1);
-    let up_to = within(gap);
-    (
-        ((all - below) / all).clamp(0.0, 1.0),
-        ((up_to - below) / all).max(0.0),
-    )
+    let at_least = beyond(gap - 1);
+    let above = beyond(gap);
+    Some((at_least.clamp(0.0, 1.0), (at_least - above).max(0.0)))
 }
 
 /// The exact tail of the k-sample median test: the groups of sizes `sizes`, `above` of the
@@ -845,10 +854,29 @@ mod tests {
         // 2 + 2 distinct cases: of the 6 orders, AABB and BBAA reach the gap 4 (in units of
         // 1 / (n1 n2)) and the other four stop at 2
         let blocks = [(1, 0), (1, 0), (0, 1), (0, 1)];
-        let (p, point) = smirnov_exact(&blocks, 4);
+        let (p, point) = smirnov_exact(&blocks, 4, 1e9).unwrap();
         assert!((p - 2.0 / 6.0).abs() < 1e-12 && (point - 2.0 / 6.0).abs() < 1e-12);
-        let (p, _) = smirnov_exact(&blocks, 2);
+        let (p, _) = smirnov_exact(&blocks, 2, 1e9).unwrap();
         assert!((p - 1.0).abs() < 1e-12);
+        // a weight of a billion is refused from the counts, before anything is allocated
+        assert!(smirnov_exact(&[(1_000_000_000, 0), (0, 1)], 1, 1e9).is_none());
+    }
+
+    #[test]
+    fn smirnov_tail_past_the_largest_count() {
+        // 600 cases at 2, 4, ..., 1200 against 500 at 3, 5, ..., 1001 and 100 at 2001 to 2100:
+        // C(1200, 600) is past the largest double. D = 1/6; R 4.3 ks.test(exact = TRUE) gives
+        // 1.08396200470692e-07 (lab/oracles/npar-weights)
+        let mut values: Vec<(u64, bool)> = (1..=600).map(|i| (2 * i, true)).collect();
+        values.extend((1..=500).map(|i| (2 * i + 1, false)));
+        values.extend((1..=100).map(|i| (2000 + i, false)));
+        values.sort();
+        let blocks: Vec<(u64, u64)> = values
+            .iter()
+            .map(|v| if v.1 { (1, 0) } else { (0, 1) })
+            .collect();
+        let (p, _) = smirnov_exact(&blocks, 600 * 600 / 6, 1e9).unwrap();
+        assert!((p - 1.08396200470692e-07).abs() < 1e-17, "{p}");
     }
 
     /// Small synthetic cases from a fixed linear congruential sequence.

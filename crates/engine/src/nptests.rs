@@ -1343,10 +1343,7 @@ impl<'d> Np<'d> {
     fn moses(&mut self, s: &Sample, trim: Option<f64>) {
         let n = s.grouped.sizes();
         let (nc, ne) = (n[0], n[1]);
-        let control = s.grouped.control_ranks();
-        let span_of =
-            |ranks: &[f64]| -> Option<f64> { Some((ranks.last()? - ranks.first()? + 1.0).round()) };
-        let Some(span) = span_of(&control) else {
+        let Some(span) = s.grouped.control_span(0.0) else {
             return;
         };
         let p = moses_p(span, nc, ne, 0.0);
@@ -1354,8 +1351,7 @@ impl<'d> Np<'d> {
         if 2.0 * h > nc - 2.0 {
             h = ((nc - 2.0) / 2.0).floor().max(0.0);
         }
-        let kept = h as usize;
-        let trimmed = span_of(&control[kept..control.len() - kept]);
+        let trimmed = s.grouped.control_span(h);
         let trimmed_p = trimmed.map(|t| moses_p(t, nc, ne, h));
         let decide = if h > 0.0 { trimmed_p } else { Some(p) };
         self.summarize(
