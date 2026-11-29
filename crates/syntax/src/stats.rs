@@ -37,7 +37,6 @@ pub(crate) fn variables(p: &mut Parser) -> PResult<Vec<VarItem>> {
     Ok(items)
 }
 
-/// True when the word after a '/' names one of `subcommands`.
 /// `(value)` or `= value` or a bare number, for CI and ALPHA settings; must lie in (0, 1).
 fn level(p: &mut Parser, what: &str) -> PResult<f64> {
     let parenthesized = p.eat(Punct::LParen);
