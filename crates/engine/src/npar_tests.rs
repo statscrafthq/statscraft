@@ -1086,7 +1086,12 @@ fn one_sample_ks(
         if !exact {
             run.warnings.push(format!(
                 "/METHOD: the one-sample K-S test against the {} has no exact significance ({}); the asymptotic one is shown",
-                group.split(' ').next().unwrap_or_default().to_lowercase(),
+                match distribution {
+                    KsDistribution::Normal => "normal",
+                    KsDistribution::Uniform => "uniform",
+                    KsDistribution::Exponential => "exponential",
+                    KsDistribution::Poisson => "Poisson",
+                },
                 if distribution == KsDistribution::Poisson {
                     "a discrete distribution"
                 } else {

@@ -3487,6 +3487,10 @@ const MAXIMAL_WARNINGS: &[(&str, &str)] = &[
         "the fit did not converge",
     ),
     (
+        "One-Sample Kolmogorov-Smirnov Test",
+        "has no exact significance",
+    ),
+    (
         "Ordinal Regression",
         "have no cases. A cell is one category",
     ),
