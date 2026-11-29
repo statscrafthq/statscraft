@@ -2242,7 +2242,7 @@ fn means_and_posthoc(
                 .map(|l| {
                     let pairs: Vec<(f64, f64)> = (0..d.rows())
                         .filter(|&i| d.level[i][f] == l)
-                        .map(|i| (d.y[i][0], d.f[i]))
+                        .map(|i| (d.y[i][0], d.w(i)))
                         .collect();
                     group(&pairs)
                 })
