@@ -217,9 +217,24 @@ pub enum Done {
     Saved { file: PathBuf, command: String },
 }
 
-/// Our folder for downloads that are used once: the Windows installer and the tarball.
-fn temp_folder() -> PathBuf {
-    std::env::temp_dir().join("statscraft-update")
+/// How long a download folder of an earlier run stays before `clean` removes it. A run that
+/// is still downloading never takes this long, and one that is still running is never in
+/// the way of another.
+const KEEP: Duration = Duration::from_secs(3600);
+
+/// A new folder name for the downloads of one run, under `root/statscraft-update`: the
+/// process, a counter and the clock, so that two runs, even in one process, never share one.
+fn temp_folder(root: &Path) -> PathBuf {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static RUNS: AtomicU32 = AtomicU32::new(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    root.join("statscraft-update").join(format!(
+        "{}-{}-{nanos}",
+        std::process::id(),
+        RUNS.fetch_add(1, Ordering::Relaxed)
+    ))
 }
 
 /// The file name of a program on this system.
@@ -234,9 +249,14 @@ fn aside(bin: &Path, name: &str) -> PathBuf {
 
 /// Removes what an earlier update left behind, which Windows does not let a running program
 /// delete: the installer in the temporary folder, and the old programs that a portable update
-/// moved aside.
+/// moved aside. A download folder younger than an hour stays, since another run may be using
+/// it; the next start removes it.
 pub fn clean() {
-    let _ = std::fs::remove_dir_all(temp_folder());
+    clean_with(&std::env::temp_dir());
+}
+
+fn clean_with(temp: &Path) {
+    clean_in(temp, KEEP);
     if let Some(bin) = std::env::current_exe()
         .ok()
         .and_then(|e| e.parent().map(Path::to_path_buf))
@@ -245,6 +265,29 @@ pub fn clean() {
             let _ = std::fs::remove_file(aside(&bin, &program(p)));
         }
     }
+}
+
+/// Removes the entries of `root/statscraft-update` that were last changed more than `keep` ago
+/// (this includes the one fixed folder that earlier versions used), and the folder itself when
+/// that leaves it empty.
+fn clean_in(root: &Path, keep: Duration) {
+    let parent = root.join("statscraft-update");
+    let Ok(entries) = std::fs::read_dir(&parent) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let old = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|age| age >= keep);
+        if old {
+            let path = entry.path();
+            let _ = std::fs::remove_dir_all(&path).or_else(|_| std::fs::remove_file(&path));
+        }
+    }
+    let _ = std::fs::remove_dir(&parent);
 }
 
 pub struct Client {
@@ -373,6 +416,16 @@ impl Client {
 
     /// Updates this installation to the release; on Windows it only downloads the installer.
     pub fn update(&self, release: &Release, install: &Install) -> Result<Done> {
+        self.update_with_temp(release, install, &std::env::temp_dir())
+    }
+
+    /// `update` with the downloads kept under `temp` instead of the system temporary folder.
+    pub fn update_with_temp(
+        &self,
+        release: &Release,
+        install: &Install,
+        temp: &Path,
+    ) -> Result<Done> {
         let Some(name) = install.asset(&release.version) else {
             let Install::Unmanaged(dir) = install else {
                 unreachable!("every other installation has a package")
@@ -387,21 +440,22 @@ impl Client {
         };
         match install {
             Install::Windows => {
-                clean();
+                clean_with(temp);
                 Ok(Done::Installer(self.download(
                     release,
                     &name,
-                    &temp_folder(),
+                    &temp_folder(temp),
                 )?))
             }
             Install::Portable(bin) | Install::Tarball(bin) => {
-                clean();
-                let folder = temp_folder();
+                clean_with(temp);
+                let folder = temp_folder(temp);
                 let result = self
                     .download(release, &name, &folder)
                     .and_then(|file| unpack(&file, &name, &folder))
                     .and_then(|from| replace(&from, bin));
-                clean();
+                let _ = std::fs::remove_dir_all(&folder);
+                clean_with(temp);
                 result.map(|()| Done::Replaced(bin.clone()))
             }
             Install::Deb => {
@@ -689,6 +743,35 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         TempDir(dir)
+    }
+
+    #[test]
+    fn every_run_gets_its_own_download_folder() {
+        let root = temp("folders");
+        let (a, b) = (temp_folder(&root), temp_folder(&root));
+        assert_ne!(a, b);
+        assert_eq!(a.parent(), b.parent());
+        assert_eq!(a.parent().unwrap(), root.join("statscraft-update"));
+    }
+
+    #[test]
+    fn clean_removes_old_folders_and_the_old_fixed_files_and_keeps_young_ones() {
+        let root = temp("clean");
+        let parent = root.join("statscraft-update");
+        let run = temp_folder(&root);
+        std::fs::create_dir_all(&run).unwrap();
+        std::fs::write(run.join("part"), "x").unwrap();
+        // what an earlier version left directly in the folder
+        std::fs::write(parent.join("setup.exe"), "x").unwrap();
+        clean_in(&root, Duration::from_secs(3600));
+        assert!(run.join("part").exists(), "a run of the last hour stays");
+        assert!(parent.join("setup.exe").exists());
+        clean_in(&root, Duration::ZERO);
+        assert!(
+            !parent.exists(),
+            "everything older goes, and the folder with it"
+        );
+        clean_in(&root, Duration::ZERO); // no folder is no error
     }
 
     #[test]

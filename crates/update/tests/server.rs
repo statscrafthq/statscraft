@@ -197,7 +197,10 @@ fn update_from_archive(
     }
     let client = Client::at(&base);
     let release = client.latest().unwrap().unwrap();
-    let done = client.update(&release, &install(bin.clone())).unwrap();
+    let temp_root = root.join("temp");
+    let done = client
+        .update_with_temp(&release, &install(bin.clone()), &temp_root)
+        .unwrap();
     assert_eq!(done, Done::Replaced(bin.clone()));
     for p in programs {
         assert_eq!(
@@ -206,7 +209,11 @@ fn update_from_archive(
         );
     }
     assert_eq!(std::fs::read_dir(&bin).unwrap().count(), 2);
-    assert!(!std::env::temp_dir().join("statscraft-update").exists());
+    // the run's download folder is gone; the shared system folder is not touched
+    assert!(
+        std::fs::read_dir(temp_root.join("statscraft-update"))
+            .map_or(true, |mut d| d.next().is_none())
+    );
 
     // a copy that no package installed is refused
     let error = client
