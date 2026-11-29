@@ -96,24 +96,28 @@ pub(crate) fn area(cases: &[(f64, f64, bool)], negexpo: bool) -> Area {
 
 /// Whether some value occurs in both the positive and the negative group.
 fn has_ties(cases: &[(f64, f64, bool)]) -> bool {
-    let sorted = |positive: bool| {
-        let mut v: Vec<f64> = cases
+    let values = |positive: bool| -> Vec<f64> {
+        cases
             .iter()
             .filter(|c| c.2 == positive)
-            // + 0.0 makes a negative zero a zero, as == does
-            .map(|c| c.0 + 0.0)
-            .collect();
-        v.sort_by(f64::total_cmp);
-        v
+            .map(|c| c.0)
+            .collect()
     };
-    let (pos, neg) = (sorted(true), sorted(false));
-    pos.iter()
-        .any(|p| neg.binary_search_by(|n| n.total_cmp(p)).is_ok())
+    shares_a_value(&values(true), &values(false))
+}
+
+/// Whether some value of `a` is a value of `b`, by sorting `b` and searching it.
+pub(crate) fn shares_a_value(a: &[f64], b: &[f64]) -> bool {
+    // + 0.0 makes a negative zero a zero, as == does
+    let mut sorted: Vec<f64> = b.iter().map(|v| v + 0.0).collect();
+    sorted.sort_by(f64::total_cmp);
+    a.iter()
+        .any(|v| sorted.binary_search_by(|n| n.total_cmp(&(v + 0.0))).is_ok())
 }
 
 /// The values of each group in ascending order with the weight below and above each position,
-/// so that the share of a group on one side of a cutoff is found by one search.
-struct Counted {
+/// so that the weight of a group on one side of a cutoff is found by one search.
+pub(crate) struct Counted {
     /// Per group (positive, negative): the sorted values, the weight of the values before each
     /// index (one more entry than values) and the weight from each index on.
     groups: [(Vec<f64>, Vec<f64>, Vec<f64>); 2],
@@ -121,32 +125,46 @@ struct Counted {
 
 impl Counted {
     fn new(cases: &[(f64, f64, bool)]) -> Self {
-        let make = |positive: bool| {
-            let mut pairs: Vec<(f64, f64)> = cases
+        let group = |positive: bool| {
+            let pairs: Vec<(f64, f64)> = cases
                 .iter()
                 .filter(|c| c.2 == positive)
                 .map(|c| (c.0, c.1))
                 .collect();
-            pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
-            let values: Vec<f64> = pairs.iter().map(|p| p.0).collect();
-            let mut before = vec![0.0];
-            for p in &pairs {
-                before.push(before.last().copied().unwrap_or(0.0) + p.1);
-            }
-            let mut from = vec![0.0; pairs.len() + 1];
-            for (i, p) in pairs.iter().enumerate().rev() {
-                from[i] = from[i + 1] + p.1;
-            }
-            (values, before, from)
+            Self::group(pairs)
         };
         Self {
-            groups: [make(true), make(false)],
+            groups: [group(true), group(false)],
         }
     }
 
-    /// The sensitivity and the share of the negatives called positive at `cut`.
-    fn at(&self, cut: f64, small: bool, exclude: bool, totals: (f64, f64)) -> (f64, f64) {
-        let share = |g: usize, total: f64| {
+    /// From the values and weights of the positive and of the negative cases.
+    pub(crate) fn from_groups(pos: (&[f64], &[f64]), neg: (&[f64], &[f64])) -> Self {
+        let group = |(v, w): (&[f64], &[f64])| {
+            Self::group(v.iter().copied().zip(w.iter().copied()).collect())
+        };
+        Self {
+            groups: [group(pos), group(neg)],
+        }
+    }
+
+    fn group(mut pairs: Vec<(f64, f64)>) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
+        pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let values: Vec<f64> = pairs.iter().map(|p| p.0).collect();
+        let mut before = vec![0.0];
+        for p in &pairs {
+            before.push(before.last().copied().unwrap_or(0.0) + p.1);
+        }
+        let mut from = vec![0.0; pairs.len() + 1];
+        for (i, p) in pairs.iter().enumerate().rev() {
+            from[i] = from[i + 1] + p.1;
+        }
+        (values, before, from)
+    }
+
+    /// The weight of the positives and of the negatives called positive at `cut`.
+    pub(crate) fn weights_at(&self, cut: f64, small: bool, exclude: bool) -> (f64, f64) {
+        let weight = |g: usize| {
             let (values, before, from) = &self.groups[g];
             // 0.0 + keeps an empty sum (-0) from showing as -0
             0.0 + match (small, exclude) {
@@ -154,9 +172,15 @@ impl Counted {
                 (false, true) => from[values.partition_point(|&v| v <= cut)],
                 (true, false) => before[values.partition_point(|&v| v <= cut)],
                 (true, true) => before[values.partition_point(|&v| v < cut)],
-            } / total
+            }
         };
-        (share(0, totals.0), share(1, totals.1))
+        (weight(0), weight(1))
+    }
+
+    /// The sensitivity and the share of the negatives called positive at `cut`.
+    fn at(&self, cut: f64, small: bool, exclude: bool, totals: (f64, f64)) -> (f64, f64) {
+        let (pos, neg) = self.weights_at(cut, small, exclude);
+        (pos / totals.0, neg / totals.1)
     }
 }
 
