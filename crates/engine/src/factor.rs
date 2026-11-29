@@ -505,11 +505,13 @@ impl Engine {
     }
 }
 
-fn determinant_caption(det: f64) -> String {
-    match det.abs() >= 0.001 {
+/// The caption of a matrix with its determinant; none when the determinant is not a number
+/// (values of 1E300 make the sums of squares overflow).
+fn determinant_caption(det: f64) -> Option<String> {
+    det.is_finite().then(|| match det.abs() >= 0.001 {
         true => format!("Determinant = {det:.3}"),
         false => format!("Determinant = {det:.3E}"),
-    }
+    })
 }
 
 /// The squared multiple correlations, or the largest absolute correlation of each variable
@@ -1780,7 +1782,7 @@ impl Engine {
             } else {
                 let mut t = square_table("Correlation Matrix", names, &blocks);
                 if print.det {
-                    t.caption = Some(caption);
+                    t.caption = caption;
                 }
                 tables.push(t);
             }
@@ -1791,7 +1793,7 @@ impl Engine {
                     let mut t =
                         square_table("Covariance Matrix", names, &[("", cov.clone(), false)]);
                     if print.det && covariance {
-                        t.caption = Some(determinant_caption(det_shown));
+                        t.caption = determinant_caption(det_shown);
                     }
                     tables.push(t);
                 }

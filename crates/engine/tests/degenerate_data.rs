@@ -140,6 +140,44 @@ const DATA: &[(&str, &str)] = &[
         "weight on a tied outcome",
         "COMPUTE wt = w.\nRECODE x z y (ELSE=1).\nWEIGHT BY wt.\n",
     ),
+    // the kinds of variable the commands are given: text where a number is wanted and the other
+    // way round, dates and times, formats, declared levels and missing values, odd labels
+    ("text x z y", "ALTER TYPE x z y (A12).\n"),
+    ("text group", "ALTER TYPE g h (A4).\n"),
+    ("text outcome", "ALTER TYPE b o (A4).\n"),
+    ("text weight", "ALTER TYPE w (A4).\nWEIGHT BY w.\n"),
+    ("text everything", "ALTER TYPE g h x z y b o s w (A12).\n"),
+    (
+        "dates",
+        "ALTER TYPE x (DATE11).\nALTER TYPE z (TIME8).\nALTER TYPE y (DATETIME20).\n",
+    ),
+    (
+        "formats",
+        "FORMATS x (DOLLAR9.2) z (PCT8.1) y (E12.4) g h (N3) b (F1) o (F8.0).\n",
+    ),
+    (
+        "dates beyond",
+        "COMPUTE x = x * 1E300.\nCOMPUTE z = z * 1E300.\nCOMPUTE y = -y * 1E300.\n\
+         FORMATS x (DATE11) z (TIME8) y (DATETIME20).\n",
+    ),
+    (
+        "dates far",
+        "COMPUTE x = x * 1E10.\nCOMPUTE z = z * 1E12.\nCOMPUTE y = -y * 1E14.\n\
+         FORMATS x (DATE11) z (TIME8) y (DATETIME20).\n",
+    ),
+    ("nominal numbers", "VARIABLE LEVEL x z y (NOMINAL).\n"),
+    ("scale groups", "VARIABLE LEVEL g h b o (SCALE).\n"),
+    ("ordinal numbers", "VARIABLE LEVEL x z y (ORDINAL).\n"),
+    (
+        "user missing",
+        "MISSING VALUES x z y (LO THRU 3) g (1) h (2).\n",
+    ),
+    (
+        "odd labels",
+        r#"VARIABLE LABELS x 'a<b>&"c" ''q'' [x] {y} \ é 漢字 ✓' z 'ü' y 'tab	here'.
+VALUE LABELS g 1 '<tag> & "quote"' 2 'é漢' 3 '0123456789012345678901234567890123456789012345678901234567890123456789'.
+"#,
+    ),
 ];
 
 /// The data that also have their charts drawn and their tables written to a workbook: files
@@ -157,9 +195,13 @@ const EXPORTED: &[&str] = &[
     "weight fractions",
     "weight split fractions",
     "weight beyond",
+    "text group",
+    "dates",
+    "dates beyond",
+    "odd labels",
 ];
 
-enum Ended {
+pub(crate) enum Ended {
     Fine(Vec<String>),
     Hang,
 }
@@ -225,7 +267,7 @@ fn negative_df(text: &str) -> bool {
 }
 
 /// What is wrong with the numbers and the text of a table, its title, headers, caption and outline.
-fn problems(table: &Table) -> Vec<String> {
+pub(crate) fn problems(table: &Table) -> Vec<String> {
     let titles = table.column_titles();
     let mut found = Vec::new();
     let words = std::iter::once(("title", &table.title))
@@ -313,7 +355,7 @@ fn export_problems(result: &statscraft_engine::session::RunResult, files: bool) 
 }
 
 /// Runs `source` on the base dataset in a thread of a run's stack size; what is wrong with it.
-fn run(source: String, limit: Duration, files: bool) -> Ended {
+pub(crate) fn run(source: String, limit: Duration, files: bool) -> Ended {
     let (send, receive) = mpsc::channel();
     std::thread::Builder::new()
         .stack_size(2 << 20)
@@ -378,7 +420,7 @@ fn run(source: String, limit: Duration, files: bool) -> Ended {
     }
 }
 
-fn shown(source: &str) -> String {
+pub(crate) fn shown(source: &str) -> String {
     source.replace('\n', " / ").chars().take(150).collect()
 }
 
@@ -569,4 +611,41 @@ fn a_predictor_that_separates_a_binary_outcome_is_reported() {
             "{command}: {warnings:?}"
         );
     }
+}
+
+/// A date or a time too large to be told is written as the number it is, by the text and the
+/// workbook writers (it used to overflow the days, which panics in a debug build and gives a
+/// year of 17 digits in a release build).
+#[test]
+fn a_date_beyond_what_a_date_can_say_is_written_as_its_number() {
+    let dir = std::env::temp_dir().join(format!("statscraft-far-dates-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut session = Session::default();
+    session.set_base_dir(Some(dir.clone()));
+    let source = format!(
+        "CD '{}'.\nDATA LIST LIST /d t dt.\nBEGIN DATA\n1E15 1E15 1E15\n-1E15 -1E15 -1E15\n\
+         1E300 1E300 1E300\n86400 3600 90000\nEND DATA.\n\
+         FORMATS d (DATE11) t (TIME8) dt (DATETIME20).\n\
+         SAVE TRANSLATE OUTFILE='far.csv' /TYPE=CSV /REPLACE.\n\
+         SAVE TRANSLATE OUTFILE='far.xlsx' /TYPE=XLSX /REPLACE.\n\
+         GET DATA /TYPE=XLSX /FILE='far.xlsx'.\nLIST.",
+        dir.display()
+    );
+    session.run(&source, None).unwrap();
+    let text = std::fs::read_to_string(dir.join("far.csv")).unwrap();
+    let rows: Vec<&str> = text.trim_start_matches('\u{feff}').lines().collect();
+    assert_eq!(rows.len(), 4, "{text}");
+    for row in &rows[..3] {
+        // three fields, each a number: no date with a year of many digits
+        let fields: Vec<&str> = row.split(',').collect();
+        assert_eq!(fields.len(), 3, "{row}");
+        assert!(fields.iter().all(|f| f.parse::<f64>().is_ok()), "{row}");
+    }
+    // the dates the format can tell are told
+    assert!(
+        rows[3].starts_with("10/15/1582") || rows[3].contains('/'),
+        "{}",
+        rows[3]
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
 }

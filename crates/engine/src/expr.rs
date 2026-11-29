@@ -731,6 +731,14 @@ pub(crate) fn civil_from_days(days: i64) -> (i64, i64, i64) {
     (year, month, day)
 }
 
+/// (year, month, day) of a date value, seconds from 1582-10-14; None when the date lies beyond
+/// the year 900,000 either way, or the value is not a finite number: what a writer shows as the
+/// number itself, since an absurd date would only be noise (and the days would overflow).
+pub(crate) fn civil_from_seconds(x: f64) -> Option<(i64, i64, i64)> {
+    let days = (x / 86_400.0).floor();
+    (days.abs() < 3.0e8).then(|| civil_from_days(days as i64 - DAYS_TO_1970))
+}
+
 /// The text of a numeric column as a function argument that must be a number.
 fn numeric(column: Column, expr: &Expr, what: &str) -> Result<Numbers, Error> {
     match column {

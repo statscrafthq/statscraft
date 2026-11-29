@@ -74,7 +74,7 @@ const FLOOR: usize = 1 << 20;
 
 /// Runs `read` on the watched pool: Ok when it ends in a result or an error in time and asks for
 /// no allocation its file's size does not support.
-fn watched(
+pub(crate) fn watched(
     label: &str,
     size: usize,
     read: impl FnOnce() -> Result<(), String> + Send + 'static,
@@ -110,7 +110,7 @@ fn watched(
 
 const HANG: &str = "no end within 60 s";
 
-fn temp_dir(tag: &str) -> PathBuf {
+pub(crate) fn temp_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("statscraft-damaged-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -118,7 +118,7 @@ fn temp_dir(tag: &str) -> PathBuf {
 }
 
 /// Writes the files the damaged ones are made from.
-fn good_files(dir: &Path) {
+pub(crate) fn good_files(dir: &Path) {
     let mut session = Session::default();
     session.set_base_dir(Some(dir.to_path_buf()));
     let source = format!(
@@ -174,7 +174,12 @@ impl Rng {
 /// The damaged copies of `good`: empty, a byte, wrong magic, cut at many places, noise, and a
 /// four-byte field set to each extreme value at every `step`th offset of the first `span` bytes
 /// and of the last `tail` bytes.
-fn mutants(good: &[u8], span: usize, tail: usize, step: usize) -> Vec<(String, Vec<u8>)> {
+pub(crate) fn mutants(
+    good: &[u8],
+    span: usize,
+    tail: usize,
+    step: usize,
+) -> Vec<(String, Vec<u8>)> {
     mutants_with(good, span, tail, step, 6000)
 }
 

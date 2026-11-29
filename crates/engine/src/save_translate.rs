@@ -18,9 +18,9 @@
 
 use crate::dbf::{DbfLimits, dbf_names, write_dbf};
 use crate::excel::excel_number;
-use crate::expr::{DAYS_TO_1970, civil_from_days};
+use crate::expr::{civil_from_days, civil_from_seconds};
 use crate::stata::{DtaOptions, stata_encoding, stata_names, write_dta};
-use crate::workbook::clock;
+use crate::workbook::{beyond_a_time, clock};
 use crate::xport::{member_name, write_xport, xport_names};
 use crate::{Engine, Error, Table, format_value, is_date_time_or_currency};
 use rust_xlsxwriter::{Format, Formula, Workbook};
@@ -103,14 +103,24 @@ impl PlainKind {
 
     /// Appends a number as FORMAT=PLAIN writes it.
     fn write(self, text: &mut String, x: f64, comma: bool) {
-        let date = |x: f64| {
-            let (y, m, d) = civil_from_days((x / 86_400.0).floor() as i64 - DAYS_TO_1970);
-            format!("{m:02}/{d:02}/{y:04}")
+        let date = |x: f64| civil_from_seconds(x).map(|(y, m, d)| format!("{m:02}/{d:02}/{y:04}"));
+        // a time of 1E15 seconds or more, and a date beyond what a date can say, are written as
+        // the number they are
+        let kind = match self {
+            Self::Date if date(x).is_none() => Self::Number,
+            Self::DateTime if date(x).is_none() => Self::Number,
+            Self::Time if beyond_a_time(x) => Self::Number,
+            other => other,
         };
-        match self {
-            Self::Date => text.push_str(&date(x)),
+        match kind {
+            Self::Date => text.push_str(&date(x).unwrap_or_default()),
             Self::DateTime => {
-                let _ = write!(text, "{} {}", date(x), clock(x.rem_euclid(86_400.0)));
+                let _ = write!(
+                    text,
+                    "{} {}",
+                    date(x).unwrap_or_default(),
+                    clock(x.rem_euclid(86_400.0))
+                );
             }
             Self::Time => text.push_str(&clock(x)),
             Self::Number => {
