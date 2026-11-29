@@ -918,18 +918,41 @@ impl Desk {
     }
 }
 
-/// A listening window. Dropping it removes the endpoint file, if it is still this one's.
+/// A listening window. Dropping it removes the endpoint file, if it is still this one's, and
+/// gives the file back to the window that had it before, if that one still answers: a second
+/// window takes over the command line and MCP, and closing it must not leave the first,
+/// still open, unreachable.
 pub struct Server {
     file: PathBuf,
     token: String,
+    /// The endpoint file's text when this window started, if a window answered at it.
+    /// shortcut: one window back; a third window closing after the second one has already
+    /// gone finds the first gone from the file, so a chain of three can lose the oldest.
+    before: Option<String>,
 }
 
 impl Drop for Server {
     fn drop(&mut self) {
         if std::fs::read_to_string(&self.file).is_ok_and(|text| text.contains(&self.token)) {
-            let _ = std::fs::remove_file(&self.file);
+            match self.before.take().filter(|text| answers(text)) {
+                Some(text) => {
+                    let _ = write_private(&self.file, &text);
+                }
+                None => {
+                    let _ = std::fs::remove_file(&self.file);
+                }
+            }
         }
     }
+}
+
+/// Whether the endpoint in `text` is a window that accepts a connection now.
+fn answers(text: &str) -> bool {
+    let Ok(endpoint) = serde_json::from_str::<Endpoint>(text) else {
+        return false;
+    };
+    // the loopback address is only ever this machine, so a short wait is enough
+    TcpStream::connect_timeout(&endpoint.address, Duration::from_millis(300)).is_ok()
 }
 
 /// Listens on a random port of 127.0.0.1, writes the endpoint to `file` and answers each
@@ -944,13 +967,20 @@ pub fn serve(
         address: listener.local_addr()?,
         token: token.clone(),
     };
+    let before = std::fs::read_to_string(&file)
+        .ok()
+        .filter(|text| answers(text));
     write_private(&file, &serde_json::to_string(&endpoint)?)?;
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
             let _ = connection(stream, &endpoint.token, &mut handler);
         }
     });
-    Ok(Server { file, token })
+    Ok(Server {
+        file,
+        token,
+        before,
+    })
 }
 
 fn connection(
@@ -1734,6 +1764,52 @@ mod tests {
                 .message
                 .contains("unknown format docx")
         );
+    }
+
+    /// A second window takes the endpoint; when it closes the first, still open, has it again,
+    /// and a first window that is gone is not handed back.
+    #[test]
+    fn closing_the_second_window_hands_the_endpoint_back_to_the_first() {
+        let dir = folder("hand-back");
+        let endpoint = dir.join("gui.json");
+        let who = |name: &'static str| move |_: Request| Ok(name.to_string());
+        let ask = || {
+            let request = Request {
+                action: Action::OpenFiles,
+                ..Request::default()
+            };
+            send(&endpoint, request)
+        };
+        let first = serve(endpoint.clone(), who("first")).unwrap();
+        let second = serve(endpoint.clone(), who("second")).unwrap();
+        assert_eq!(ask(), Ok("second".to_string()));
+        drop(second);
+        // the first is reachable again, by its own token
+        assert_eq!(ask(), Ok("first".to_string()));
+        let text = std::fs::read_to_string(&endpoint).unwrap();
+        assert!(text.contains(&first.token), "{text}");
+        drop(first);
+        assert!(!endpoint.exists(), "the last window leaves no file");
+        // a window that closed before the second does not come back
+        let first = serve(endpoint.clone(), who("first")).unwrap();
+        let second = serve(endpoint.clone(), who("second")).unwrap();
+        let gone = std::fs::read_to_string(&endpoint).unwrap();
+        // the first window dies: its port stops answering
+        let dead = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let address = dead.local_addr().unwrap();
+        drop(dead);
+        let mut second = second;
+        second.before = Some(
+            serde_json::to_string(&Endpoint {
+                address,
+                token: "old".into(),
+            })
+            .unwrap(),
+        );
+        drop(second);
+        assert!(!endpoint.exists(), "{gone}");
+        drop(first);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The window answers at once with the files to open; only existing files given by their
