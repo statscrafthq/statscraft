@@ -268,8 +268,8 @@ fn clean_with(temp: &Path) {
 }
 
 /// Removes the entries of `root/statscraft-update` that were last changed more than `keep` ago
-/// (this includes the one fixed folder that earlier versions used), and the folder itself when
-/// that leaves it empty.
+/// (this includes the one fixed folder that earlier versions used). The folder itself stays: a
+/// run that is creating its own folder under it must not find it gone.
 fn clean_in(root: &Path, keep: Duration) {
     let parent = root.join("statscraft-update");
     let Ok(entries) = std::fs::read_dir(&parent) else {
@@ -287,7 +287,6 @@ fn clean_in(root: &Path, keep: Duration) {
             let _ = std::fs::remove_dir_all(&path).or_else(|_| std::fs::remove_file(&path));
         }
     }
-    let _ = std::fs::remove_dir(&parent);
 }
 
 pub struct Client {
