@@ -98,13 +98,19 @@ pub(crate) fn terms_editor(ui: &mut Ui, id: &str, model: &[String], terms: &mut 
         name_checkboxes(ui, model, &mut terms.building);
         ui.horizontal(|ui| {
             if ui
-                .add_enabled(!terms.building.is_empty(), egui::Button::new(t("models-main-effects")))
+                .add_enabled(
+                    !terms.building.is_empty(),
+                    egui::Button::new(t("models-main-effects")),
+                )
                 .clicked()
             {
                 terms.add(model, false);
             }
             if ui
-                .add_enabled(terms.building.len() >= 2, egui::Button::new(t("models-adv-interaction")))
+                .add_enabled(
+                    terms.building.len() >= 2,
+                    egui::Button::new(t("models-adv-interaction")),
+                )
                 .clicked()
             {
                 terms.add(model, true);
@@ -153,7 +159,11 @@ pub(crate) fn means_editor(
                 if table.factors.is_empty() {
                     ui.weak(t("models-adv-overall-mean"));
                 }
-                if ui.small_button("\u{d7}").on_hover_text(t("models-remove")).clicked() {
+                if ui
+                    .small_button("\u{d7}")
+                    .on_hover_text(t("models-remove"))
+                    .clicked()
+                {
                     remove = Some(i);
                 }
             });
@@ -170,17 +180,31 @@ pub(crate) fn means_editor(
                 ComboBox::new("compare", "")
                     .selected_text(shown)
                     .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut table.compare, String::new(), t("models-adv-no-factor"));
+                        ui.selectable_value(
+                            &mut table.compare,
+                            String::new(),
+                            t("models-adv-no-factor"),
+                        );
                         for f in factors.iter().filter(|f| table.factors.contains(f)) {
                             ui.selectable_value(&mut table.compare, f.clone(), f.as_str());
                         }
                     });
             });
             ui.add_enabled_ui(!table.compare.is_empty(), |ui| {
-                choice(ui, t("models-adv-comparison"), comparisons, &mut table.contrast);
+                choice(
+                    ui,
+                    t("models-adv-comparison"),
+                    comparisons,
+                    &mut table.contrast,
+                );
                 // none where the command adjusts every test alike
                 if !adjustments.is_empty() {
-                    choice(ui, t("models-adv-adjustment"), adjustments, &mut table.adjustment);
+                    choice(
+                        ui,
+                        t("models-adv-adjustment"),
+                        adjustments,
+                        &mut table.adjustment,
+                    );
                 }
             });
         });
@@ -216,7 +240,11 @@ pub(crate) fn tests_editor(ui: &mut Ui, tests: &mut Vec<ContrastTest>) {
                 ui.strong(t_args("models-adv-test-n", &[("n", (i + 1).into())]));
                 ui.label(t("models-label"));
                 ui.add(TextEdit::singleline(&mut test.label).desired_width(160.0));
-                if ui.small_button("\u{d7}").on_hover_text(t("models-remove")).clicked() {
+                if ui
+                    .small_button("\u{d7}")
+                    .on_hover_text(t("models-remove"))
+                    .clicked()
+                {
                     remove = Some(i);
                 }
             });
@@ -293,7 +321,7 @@ fn multinomial(ui: &mut Ui, d: &mut Multinomial, picked: &mut Vec<String>) {
     ui.horizontal(|ui| {
         ui.label(t("models-reference-category"));
         for (i, label) in NOMREG_BASES.iter().enumerate() {
-            ui.radio_value(&mut d.base, i, t(*label));
+            ui.radio_value(&mut d.base, i, t(label));
         }
         small_field(ui, d.base == 2, &mut d.base_value);
     });
@@ -308,7 +336,7 @@ fn multinomial(ui: &mut Ui, d: &mut Multinomial, picked: &mut Vec<String>) {
     egui::CollapsingHeader::new(t("models-model")).show(ui, |ui| {
         ui.horizontal(|ui| {
             for (i, label) in NOMREG_MODELS.iter().enumerate() {
-                ui.radio_value(&mut d.model, i, t(*label));
+                ui.radio_value(&mut d.model, i, t(label));
             }
         });
         ui.add_enabled_ui(d.model == 2, |ui| {
@@ -316,14 +344,24 @@ fn multinomial(ui: &mut Ui, d: &mut Multinomial, picked: &mut Vec<String>) {
             terms_editor(ui, "model", &model, &mut d.terms);
             ui.add_space(4.0);
             ui.label(t("models-adv-stepwise-hint"));
-            choice(ui, t("models-method"), &NOMREG_STEP_METHODS, &mut d.step_method);
+            choice(
+                ui,
+                t("models-method"),
+                &NOMREG_STEP_METHODS,
+                &mut d.step_method,
+            );
             terms_editor(ui, "stepwise", &model, &mut d.step_terms);
         });
         ui.checkbox(&mut d.intercept, t("models-adv-intercept-in-model"));
     });
     egui::CollapsingHeader::new(t("models-adv-stepping")).show(ui, |ui| {
         ui.add_enabled_ui(d.model == 2 && !d.step_terms.terms.is_empty(), |ui| {
-            choice(ui, t("models-adv-hierarchy-rule"), &NOMREG_STEP_RULES, &mut d.step_rule);
+            choice(
+                ui,
+                t("models-adv-hierarchy-rule"),
+                &NOMREG_STEP_RULES,
+                &mut d.step_rule,
+            );
             // only what the chosen method uses
             let [least, most, entry, removal] = d.stepping_fields();
             ui.add_enabled_ui(least, |ui| {
@@ -341,7 +379,12 @@ fn multinomial(ui: &mut Ui, d: &mut Multinomial, picked: &mut Vec<String>) {
                 });
             });
             ui.add_enabled_ui(removal, |ui| {
-                field(ui, t("models-adv-removal-probability"), &mut d.removal, 50.0);
+                field(
+                    ui,
+                    t("models-adv-removal-probability"),
+                    &mut d.removal,
+                    50.0,
+                );
                 ui.horizontal(|ui| {
                     ui.label(t("models-adv-removal-test"));
                     ui.radio_value(&mut d.wald_removal, false, t("models-adv-likelihood-ratio"));
@@ -420,10 +463,7 @@ fn mixed(ui: &mut Ui, d: &mut LinearMixed, picked: &mut Vec<String>) {
             ui.push_id("random subjects", |ui| {
                 name_checkboxes(ui, &d.subjects, &mut d.random_subjects);
             });
-            ui.checkbox(
-                &mut d.random_solution,
-                t("models-adv-random-solution"),
-            );
+            ui.checkbox(&mut d.random_solution, t("models-adv-random-solution"));
         });
     });
     egui::CollapsingHeader::new(t("models-estimation")).show(ui, |ui| {
@@ -439,7 +479,7 @@ fn mixed(ui: &mut Ui, d: &mut LinearMixed, picked: &mut Vec<String>) {
             let used = d.df_used();
             for (i, (keyword, label)) in MIXED_DF_METHODS.iter().enumerate() {
                 let enabled = !(d.ml && *keyword == "KENWARDROGER");
-                let radio = egui::RadioButton::new(used == i, t(*label));
+                let radio = egui::RadioButton::new(used == i, t(label));
                 if ui.add_enabled(enabled, radio).clicked() {
                     d.df_method = i;
                 }
@@ -506,8 +546,16 @@ fn plan(ui: &mut Ui, d: &mut SamplePlan, picked: &mut Vec<String>, folder: &mut 
     target_one(ui, t("models-adv-sample-weight"), &mut d.weight, picked);
     ui.label(t("models-adv-srs-label"));
     ui.horizontal(|ui| {
-        ui.radio_value(&mut d.srs_with_replacement, false, t("models-adv-without-replacement"));
-        ui.radio_value(&mut d.srs_with_replacement, true, t("models-adv-with-replacement"));
+        ui.radio_value(
+            &mut d.srs_with_replacement,
+            false,
+            t("models-adv-without-replacement"),
+        );
+        ui.radio_value(
+            &mut d.srs_with_replacement,
+            true,
+            t("models-adv-with-replacement"),
+        );
     });
     let mut remove = None;
     let only = d.stages.len() == 1;
@@ -528,7 +576,12 @@ fn plan(ui: &mut Ui, d: &mut SamplePlan, picked: &mut Vec<String>, folder: &mut 
             });
             target_list(ui, t("models-strata"), &mut stage.strata, picked);
             target_list(ui, t("models-adv-clusters"), &mut stage.clusters, picked);
-            choice(ui, t("models-estimation"), &STAGE_ESTIMATORS, &mut stage.estimator);
+            choice(
+                ui,
+                t("models-estimation"),
+                &STAGE_ESTIMATORS,
+                &mut stage.estimator,
+            );
             if stage.estimator == 1 {
                 choice(ui, t("models-adv-given-by"), &STAGE_RATES, &mut stage.rate);
                 ui.horizontal(|ui| {
@@ -537,7 +590,12 @@ fn plan(ui: &mut Ui, d: &mut SamplePlan, picked: &mut Vec<String>, folder: &mut 
                     ui.radio_value(&mut stage.rate_by_variable, true, t("models-variable"));
                 });
                 ui.add_enabled_ui(stage.rate_by_variable, |ui| {
-                    target_one(ui, t("models-adv-read-from"), &mut stage.rate_variable, picked);
+                    target_one(
+                        ui,
+                        t("models-adv-read-from"),
+                        &mut stage.rate_variable,
+                        picked,
+                    );
                 });
             }
         });
@@ -546,7 +604,10 @@ fn plan(ui: &mut Ui, d: &mut SamplePlan, picked: &mut Vec<String>, folder: &mut 
         d.stages.remove(i);
     }
     if ui
-        .add_enabled(d.can_add_stage(), egui::Button::new(t("models-adv-add-stage")).small())
+        .add_enabled(
+            d.can_add_stage(),
+            egui::Button::new(t("models-adv-add-stage")).small(),
+        )
         .on_disabled_hover_text(t("models-adv-stages-hint"))
         .clicked()
     {
@@ -570,18 +631,17 @@ fn sample_options(
         more(ui);
     });
     egui::CollapsingHeader::new(t("models-adv-subpopulations")).show(ui, |ui| {
-        target_list(ui, t("models-adv-subpopulations"), &mut o.subpopulations, picked);
+        target_list(
+            ui,
+            t("models-adv-subpopulations"),
+            &mut o.subpopulations,
+            picked,
+        );
         ui.checkbox(&mut o.separate, t("models-adv-separate-subpopulations"));
     });
     egui::CollapsingHeader::new(t("models-adv-missing-values")).show(ui, |ui| {
-        ui.checkbox(
-            &mut o.listwise,
-            t("models-adv-listwise"),
-        );
-        ui.checkbox(
-            &mut o.include,
-            t("models-adv-class-missing"),
-        );
+        ui.checkbox(&mut o.listwise, t("models-adv-listwise"));
+        ui.checkbox(&mut o.include, t("models-adv-class-missing"));
     });
 }
 
@@ -600,7 +660,12 @@ fn sample_descriptives(
     ui.add_space(6.0);
     egui::CollapsingHeader::new(t("models-adv-ratio")).show(ui, |ui| {
         target_list(ui, t("models-adv-numerators"), &mut d.numerators, picked);
-        target_list(ui, t("models-adv-denominators"), &mut d.denominators, picked);
+        target_list(
+            ui,
+            t("models-adv-denominators"),
+            &mut d.denominators,
+            picked,
+        );
     });
     let population_size = &mut d.population_size;
     sample_options(ui, &mut d.options, picked, |ui| {

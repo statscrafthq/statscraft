@@ -22,7 +22,12 @@ pub fn bayes(ui: &mut Ui, d: &mut Bayesian, picked: &mut Vec<String>) {
             ui.weak(t("models-bayes-paired-hint"));
         }
         BayesKind::Normal | BayesKind::Binomial | BayesKind::Poisson | BayesKind::Independent => {
-            target_list(ui, t("models-bayes-test-variables"), &mut d.variables, picked)
+            target_list(
+                ui,
+                t("models-bayes-test-variables"),
+                &mut d.variables,
+                picked,
+            )
         }
         BayesKind::Anova => {
             target_one(ui, t("models-dependent-variable"), &mut d.dependent, picked);
@@ -34,7 +39,12 @@ pub fn bayes(ui: &mut Ui, d: &mut Bayesian, picked: &mut Vec<String>) {
             target_list(ui, t("models-covariates"), &mut d.covariates, picked);
         }
         BayesKind::Repeated => {
-            target_list(ui, t("models-bayes-repeated-variables"), &mut d.variables, picked);
+            target_list(
+                ui,
+                t("models-bayes-repeated-variables"),
+                &mut d.variables,
+                picked,
+            );
             ui.weak(t("models-bayes-repeated-hint"));
         }
         BayesKind::Loglinear => {
@@ -49,10 +59,20 @@ pub fn bayes(ui: &mut Ui, d: &mut Bayesian, picked: &mut Vec<String>) {
         d.kind,
         BayesKind::Anova | BayesKind::Regression | BayesKind::Repeated
     ) {
-        target_one(ui, t("models-bayes-regression-weight"), &mut d.weight, picked);
+        target_one(
+            ui,
+            t("models-bayes-regression-weight"),
+            &mut d.weight,
+            picked,
+        );
     }
     ui.add_space(6.0);
-    choice(ui, t("models-bayes-analysis"), &BAYES_ANALYSES, &mut d.analysis);
+    choice(
+        ui,
+        t("models-bayes-analysis"),
+        &BAYES_ANALYSES,
+        &mut d.analysis,
+    );
     match d.kind {
         BayesKind::Normal | BayesKind::Related => normal(ui, d),
         BayesKind::Binomial | BayesKind::Poisson => counts(ui, d),
@@ -63,10 +83,20 @@ pub fn bayes(ui: &mut Ui, d: &mut Bayesian, picked: &mut Vec<String>) {
         BayesKind::Loglinear => loglinear(ui, d),
     }
     egui::CollapsingHeader::new(t("models-criteria")).show(ui, |ui| {
-        field(ui, t("models-bayes-credible-interval"), &mut d.ci_level, 50.0);
+        field(
+            ui,
+            t("models-bayes-credible-interval"),
+            &mut d.ci_level,
+            50.0,
+        );
         if d.numerical_offered() {
             field(ui, t("models-bayes-tolerance"), &mut d.tolerance, 80.0);
-            field(ui, t("models-bayes-most-iterations"), &mut d.max_iterations, 60.0);
+            field(
+                ui,
+                t("models-bayes-most-iterations"),
+                &mut d.max_iterations,
+                60.0,
+            );
         }
         if d.monte_carlo_offered() {
             ui.checkbox(&mut d.monte_carlo, t("models-bayes-factor-by-mc"));
@@ -78,9 +108,7 @@ pub fn bayes(ui: &mut Ui, d: &mut Bayesian, picked: &mut Vec<String>) {
             });
         }
         let label = match d.kind {
-            BayesKind::Correlation => {
-                t("models-bayes-listwise-pairs")
-            }
+            BayesKind::Correlation => t("models-bayes-listwise-pairs"),
             _ => t("models-bayes-listwise-tests"),
         };
         if d.missing_offered() {
@@ -103,7 +131,12 @@ fn linear(ui: &mut Ui, d: &mut Bayesian, picked: &mut Vec<String>) {
     let regression = d.kind == BayesKind::Regression;
     egui::CollapsingHeader::new(t("models-bayes-factor")).show(ui, |ui| {
         ui.add_enabled_ui(d.factor(), |ui| {
-            choice(ui, t("models-bayes-prior-on-g"), &BAYES_G_PRIORS, &mut d.factor);
+            choice(
+                ui,
+                t("models-bayes-prior-on-g"),
+                &BAYES_G_PRIORS,
+                &mut d.factor,
+            );
             ui.horizontal(|ui| match d.factor {
                 G_ZELLNER => {
                     ui.label("g");
@@ -120,16 +153,18 @@ fn linear(ui: &mut Ui, d: &mut Bayesian, picked: &mut Vec<String>) {
                 _ => {}
             });
             if regression {
-                ui.checkbox(
-                    &mut d.compare_full,
-                    t("models-bayes-compare-full"),
-                );
+                ui.checkbox(&mut d.compare_full, t("models-bayes-compare-full"));
             }
         });
     });
     egui::CollapsingHeader::new(t("models-prior")).show(ui, |ui| {
         ui.add_enabled_ui(d.linear_prior_used(), |ui| {
-            choice(ui, t("models-prior"), &BAYES_LINEAR_PRIORS, &mut d.variance_prior);
+            choice(
+                ui,
+                t("models-prior"),
+                &BAYES_LINEAR_PRIORS,
+                &mut d.variance_prior,
+            );
             let on = d.variance_prior == 1;
             ui.horizontal(|ui| {
                 ui.label(t("models-bayes-error-variance-shape"));
@@ -156,7 +191,12 @@ fn linear(ui: &mut Ui, d: &mut Bayesian, picked: &mut Vec<String>) {
             });
             ui.checkbox(&mut d.plot_intercept, t("models-bayes-intercept"));
         } else {
-            wide_field(ui, true, t("models-bayes-group-means-of"), &mut d.plot_values);
+            wide_field(
+                ui,
+                true,
+                t("models-bayes-group-means-of"),
+                &mut d.plot_values,
+            );
             ui.weak(t("models-bayes-group-means-hint"));
         }
         ui.checkbox(&mut d.plot_error, t("models-bayes-error-variance"));
@@ -164,7 +204,10 @@ fn linear(ui: &mut Ui, d: &mut Bayesian, picked: &mut Vec<String>) {
             let predicting = d.predicting();
             ui.add_enabled(
                 predicting,
-                Checkbox::new(&mut d.plot_prediction, t("models-bayes-predictive-distribution")),
+                Checkbox::new(
+                    &mut d.plot_prediction,
+                    t("models-bayes-predictive-distribution"),
+                ),
             );
         }
     });
@@ -182,7 +225,8 @@ fn linear(ui: &mut Ui, d: &mut Bayesian, picked: &mut Vec<String>) {
     egui::CollapsingHeader::new(t("models-save")).show(ui, |ui| {
         save_fields(ui, &BAYES_SAVE, &mut d.save, &mut d.save_names);
     });
-    egui::CollapsingHeader::new(t("models-bayes-f-tests")).show(ui, |ui| ftests(ui, &mut d.ftests, picked));
+    egui::CollapsingHeader::new(t("models-bayes-f-tests"))
+        .show(ui, |ui| ftests(ui, &mut d.ftests, picked));
 }
 
 /// The F tests of a regression, each with its own variables.
@@ -192,7 +236,11 @@ fn ftests(ui: &mut Ui, tests: &mut Vec<FTestRow>, picked: &mut Vec<String>) {
         ui.push_id(i, |ui| {
             ui.horizontal(|ui| {
                 ui.strong(t_args("models-bayes-test-n", &[("number", (i + 1).into())]));
-                if ui.small_button("\u{d7}").on_hover_text(t("models-remove")).clicked() {
+                if ui
+                    .small_button("\u{d7}")
+                    .on_hover_text(t("models-remove"))
+                    .clicked()
+                {
                     remove = Some(i);
                 }
             });
@@ -215,7 +263,12 @@ fn ftests(ui: &mut Ui, tests: &mut Vec<FTestRow>, picked: &mut Vec<String>) {
 fn repeated(ui: &mut Ui, d: &mut Bayesian, picked: &mut Vec<String>) {
     egui::CollapsingHeader::new(t("models-bayes-factor")).show(ui, |ui| {
         ui.add_enabled_ui(d.factor(), |ui| {
-            choice(ui, t("models-method"), &BAYES_REPEATED_FACTORS, &mut d.factor);
+            choice(
+                ui,
+                t("models-method"),
+                &BAYES_REPEATED_FACTORS,
+                &mut d.factor,
+            );
             let on = d.draws_used();
             ui.horizontal(|ui| {
                 ui.label(t("models-bayes-draws"));
@@ -226,7 +279,12 @@ fn repeated(ui: &mut Ui, d: &mut Bayesian, picked: &mut Vec<String>) {
         });
     });
     egui::CollapsingHeader::new(t("models-plots")).show(ui, |ui| {
-        target_list(ui, t("models-bayes-posterior-means-of"), &mut d.plotted, picked);
+        target_list(
+            ui,
+            t("models-bayes-posterior-means-of"),
+            &mut d.plotted,
+            picked,
+        );
     });
 }
 
@@ -240,7 +298,11 @@ fn pairs(ui: &mut Ui, list: &mut Vec<(String, String)>, picked: &mut Vec<String>
                 "models-bayes-pair",
                 &[("a", a.as_str().into()), ("b", b.as_str().into())],
             ));
-            if ui.small_button("\u{d7}").on_hover_text(t("models-remove")).clicked() {
+            if ui
+                .small_button("\u{d7}")
+                .on_hover_text(t("models-remove"))
+                .clicked()
+            {
                 remove = Some(i);
             }
         });
@@ -249,7 +311,10 @@ fn pairs(ui: &mut Ui, list: &mut Vec<(String, String)>, picked: &mut Vec<String>
         list.remove(i);
     }
     if ui
-        .add_enabled(picked.len() >= 2, egui::Button::new(t("models-bayes-add-pair-button")))
+        .add_enabled(
+            picked.len() >= 2,
+            egui::Button::new(t("models-bayes-add-pair-button")),
+        )
         .clicked()
     {
         let first = picked.remove(0);
@@ -259,7 +324,12 @@ fn pairs(ui: &mut Ui, list: &mut Vec<(String, String)>, picked: &mut Vec<String>
 
 /// The grouping variable and how it splits the cases into two groups.
 fn groups(ui: &mut Ui, d: &mut Bayesian, picked: &mut Vec<String>) {
-    target_one(ui, t("models-bayes-grouping-variable"), &mut d.group, picked);
+    target_one(
+        ui,
+        t("models-bayes-grouping-variable"),
+        &mut d.group,
+        picked,
+    );
     choice(ui, t("models-bayes-groups"), &BAYES_SELECTS, &mut d.select);
     ui.horizontal(|ui| match d.select {
         0 => {
@@ -288,12 +358,7 @@ fn normal(ui: &mut Ui, d: &mut Bayesian) {
         );
         ui.add_enabled_ui(d.factor(), |ui| {
             field(ui, t("models-bayes-test-value"), &mut d.null, 60.0);
-            field(
-                ui,
-                t("models-bayes-g-alternative"),
-                &mut d.g,
-                60.0,
-            );
+            field(ui, t("models-bayes-g-alternative"), &mut d.g, 60.0);
         });
         ui.weak(t("models-bayes-test-hint"));
     });
@@ -329,9 +394,7 @@ fn normal(ui: &mut Ui, d: &mut Bayesian) {
                 let kappa = d.kappa_used();
                 small_field(ui, kappa, &mut d.kappa);
             });
-            ui.weak(
-                t("models-bayes-mean-prior-hint"),
-            );
+            ui.weak(t("models-bayes-mean-prior-hint"));
         });
     });
 }
@@ -339,9 +402,19 @@ fn normal(ui: &mut Ui, d: &mut Bayesian) {
 /// The success values and the beta or gamma priors of a proportion or a rate.
 fn counts(ui: &mut Ui, d: &mut Bayesian) {
     if d.kind == BayesKind::Binomial {
-        choice(ui, t("models-bayes-success"), &BAYES_SUCCESSES, &mut d.success);
+        choice(
+            ui,
+            t("models-bayes-success"),
+            &BAYES_SUCCESSES,
+            &mut d.success,
+        );
         if matches!(d.success, SUCCESS_CUTPOINT | SUCCESS_LEVEL) {
-            field(ui, t("models-bayes-cut-point-or-values"), &mut d.success_value, 120.0);
+            field(
+                ui,
+                t("models-bayes-cut-point-or-values"),
+                &mut d.success_value,
+                120.0,
+            );
             ui.weak(t("models-bayes-string-values-hint"));
         }
     }
@@ -359,7 +432,12 @@ fn counts(ui: &mut Ui, d: &mut Bayesian) {
         ui.add_enabled_ui(d.factor(), |ui| {
             ui.label(what);
             field(ui, t("models-bayes-under-null"), &mut d.null_prior, 80.0);
-            field(ui, t("models-bayes-under-alternative"), &mut d.alter_prior, 80.0);
+            field(
+                ui,
+                t("models-bayes-under-alternative"),
+                &mut d.alter_prior,
+                80.0,
+            );
         });
     });
     egui::CollapsingHeader::new(t("models-prior")).show(ui, |ui| {
@@ -373,15 +451,26 @@ fn counts(ui: &mut Ui, d: &mut Bayesian) {
 fn independent(ui: &mut Ui, d: &mut Bayesian) {
     egui::CollapsingHeader::new(t("models-prior")).show(ui, |ui| {
         ui.add_enabled_ui(d.posterior(), |ui| {
-            ui.checkbox(&mut d.known_variances, t("models-bayes-known-group-variances"));
+            ui.checkbox(
+                &mut d.known_variances,
+                t("models-bayes-known-group-variances"),
+            );
             ui.horizontal(|ui| {
                 small_field(ui, d.known_variances, &mut d.variance1);
                 small_field(ui, d.known_variances, &mut d.variance2);
             });
             ui.add_enabled_ui(!d.known_variances, |ui| {
-                ui.checkbox(&mut d.equal_variances, t("models-bayes-equal-group-variances"));
+                ui.checkbox(
+                    &mut d.equal_variances,
+                    t("models-bayes-equal-group-variances"),
+                );
                 ui.add_enabled_ui(d.equal_variances, |ui| {
-                    choice(ui, t("models-variance"), &BAYES_GROUP_PRIORS, &mut d.variance_prior);
+                    choice(
+                        ui,
+                        t("models-variance"),
+                        &BAYES_GROUP_PRIORS,
+                        &mut d.variance_prior,
+                    );
                     let on = d.variance_prior == GROUP_INVCHISQ;
                     ui.horizontal(|ui| {
                         ui.label(t("models-bayes-parameters"));
@@ -454,9 +543,19 @@ fn correlation(ui: &mut Ui, d: &mut Bayesian) {
 fn loglinear(ui: &mut Ui, d: &mut Bayesian) {
     egui::CollapsingHeader::new(t("models-bayes-factor")).show(ui, |ui| {
         ui.add_enabled_ui(d.factor(), |ui| {
-            choice(ui, t("models-model"), &BAYES_COUNT_MODELS, &mut d.count_model);
+            choice(
+                ui,
+                t("models-model"),
+                &BAYES_COUNT_MODELS,
+                &mut d.count_model,
+            );
             ui.add_enabled_ui(d.count_model != COUNT_POISSON, |ui| {
-                choice(ui, t("models-bayes-fixed-by-design"), &BAYES_MARGINS, &mut d.margin);
+                choice(
+                    ui,
+                    t("models-bayes-fixed-by-design"),
+                    &BAYES_MARGINS,
+                    &mut d.margin,
+                );
             });
             ui.add_enabled_ui(d.count_model == COUNT_MULTINOMIAL, |ui| {
                 choice(ui, t("models-prior"), &BAYES_TABLE_PRIORS, &mut d.factor);
@@ -468,10 +567,13 @@ fn loglinear(ui: &mut Ui, d: &mut Bayesian) {
                 small_field(ui, d.count_model == COUNT_POISSON, &mut d.scale);
             });
             let nonparametric = d.count_model == COUNT_NONPARAMETRIC;
-            wide_field(ui, nonparametric, t("models-bayes-dirichlet-parameters"), &mut d.lambdas);
-            ui.weak(
-                t("models-bayes-shapes-hint"),
+            wide_field(
+                ui,
+                nonparametric,
+                t("models-bayes-dirichlet-parameters"),
+                &mut d.lambdas,
             );
+            ui.weak(t("models-bayes-shapes-hint"));
         });
     });
     egui::CollapsingHeader::new(t("models-bayes-posterior-header")).show(ui, |ui| {

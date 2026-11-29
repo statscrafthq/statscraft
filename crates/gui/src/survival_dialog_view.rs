@@ -39,7 +39,7 @@ pub(crate) fn save_fields(
 ) {
     for (i, (_, label)) in options.iter().enumerate() {
         ui.horizontal(|ui| {
-            ui.checkbox(&mut flags[i], t(*label));
+            ui.checkbox(&mut flags[i], t(label));
             ui.label(t("models-surv-name"));
             small_field(ui, flags[i], &mut names[i]);
         });
@@ -92,7 +92,12 @@ pub fn kaplan_meier(ui: &mut Ui, d: &mut KaplanMeier, picked: &mut Vec<String>) 
         ui.checkbox(&mut d.table, t("models-surv-survival-table"));
         ui.checkbox(&mut d.mean, t("models-surv-mean-median"));
         ui.checkbox(&mut d.quartiles, t("models-surv-quartiles"));
-        field(ui, t("models-surv-more-percentiles"), &mut d.percentiles, 140.0);
+        field(
+            ui,
+            t("models-surv-more-percentiles"),
+            &mut d.percentiles,
+            140.0,
+        );
         ui.label(t("models-plots"));
         checkboxes(ui, &KM_PLOTS, &mut d.plots);
     });
@@ -115,7 +120,12 @@ pub fn life_tables(ui: &mut Ui, data: &Dataset, d: &mut LifeTables, picked: &mut
                 ui.add(TextEdit::singleline(end).desired_width(50.0));
                 ui.label(t("models-surv-by"));
                 ui.add(TextEdit::singleline(width).desired_width(50.0));
-                if rows > 1 && ui.small_button("\u{d7}").on_hover_text(t("models-remove")).clicked() {
+                if rows > 1
+                    && ui
+                        .small_button("\u{d7}")
+                        .on_hover_text(t("models-remove"))
+                        .clicked()
+                {
                     remove = Some(i);
                 }
             });
@@ -137,8 +147,20 @@ pub fn life_tables(ui: &mut Ui, data: &Dataset, d: &mut LifeTables, picked: &mut
     });
     ui.weak(t("models-surv-single-value"));
     ui.add_space(6.0);
-    table_variable(ui, data, t("models-surv-first-factor"), &mut d.factor, picked);
-    table_variable(ui, data, t("models-surv-second-factor"), &mut d.second, picked);
+    table_variable(
+        ui,
+        data,
+        t("models-surv-first-factor"),
+        &mut d.factor,
+        picked,
+    );
+    table_variable(
+        ui,
+        data,
+        t("models-surv-second-factor"),
+        &mut d.second,
+        picked,
+    );
     ui.add_space(6.0);
     egui::CollapsingHeader::new(t("models-options")).show(ui, |ui| {
         ui.checkbox(&mut d.table, t("models-surv-life-tables"));
@@ -156,16 +178,8 @@ pub fn life_tables(ui: &mut Ui, data: &Dataset, d: &mut LifeTables, picked: &mut
         );
     });
     egui::CollapsingHeader::new(t("models-surv-missing-values")).show(ui, |ui| {
-        ui.radio_value(
-            &mut d.listwise,
-            false,
-            t("models-surv-exclude-per-table"),
-        );
-        ui.radio_value(
-            &mut d.listwise,
-            true,
-            t("models-surv-exclude-listwise"),
-        );
+        ui.radio_value(&mut d.listwise, false, t("models-surv-exclude-per-table"));
+        ui.radio_value(&mut d.listwise, true, t("models-surv-exclude-listwise"));
         ui.checkbox(&mut d.include, t("models-include-user-missing"));
     });
 }

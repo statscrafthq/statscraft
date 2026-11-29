@@ -521,13 +521,12 @@ impl ContrastTest {
                     || terms.iter().any(|term| same_term(term, t))
             })?;
             if let Some(after) = after {
-                let (random_terms, random_intercept) =
-                    random.map_err(|why| {
-                        t_args(
-                            "models-adv-test-bar-random",
-                            &[("n", n.into()), ("why", why.into())],
-                        )
-                    })?;
+                let (random_terms, random_intercept) = random.map_err(|why| {
+                    t_args(
+                        "models-adv-test-bar-random",
+                        &[("n", n.into()), ("why", why.into())],
+                    )
+                })?;
                 // values straight after `|` are for every random parameter, as after ALL
                 let effect = t("models-adv-a-random-effect");
                 let part = row_part(after, n, true, false, effect, &|t| {
@@ -688,7 +687,10 @@ pub(crate) fn model_variables(
         return Err(t("models-choose-dependent").into());
     }
     if factors.iter().chain(covariates).any(|n| n == dependent) {
-        return Err(t_args("models-adv-is-dependent", &[("name", dependent.into())]));
+        return Err(t_args(
+            "models-adv-is-dependent",
+            &[("name", dependent.into())],
+        ));
     }
     if let Some(n) = factors.iter().find(|n| covariates.contains(n)) {
         return Err(t_args(
@@ -834,11 +836,15 @@ impl Ordinal {
             text.push_str(&format!("\n  /LINK={}", PLUM_LINKS[self.link].0));
         }
         if self.custom_location {
-            let terms = self.location.syntax(&model, t("models-adv-location-model"))?;
+            let terms = self
+                .location
+                .syntax(&model, t("models-adv-location-model"))?;
             text.push_str(&format!("\n  /LOCATION={terms}"));
         }
         if self.scale {
-            let terms = self.scale_terms.syntax(&model, t("models-adv-scale-model"))?;
+            let terms = self
+                .scale_terms
+                .syntax(&model, t("models-adv-scale-model"))?;
             text.push_str(&format!("\n  /SCALE={terms}"));
         }
         // PLUM takes 0 iterations: the starting estimates only
@@ -902,12 +908,7 @@ impl Ordinal {
         terms.extend(scale.iter().cloned());
         for (i, test) in self.tests.iter().enumerate() {
             // the thresholds are always there
-            text.push_str(&test.syntax(
-                &terms,
-                true,
-                Err(t("models-adv-why-ordinal")),
-                i + 1,
-            )?);
+            text.push_str(&test.syntax(&terms, true, Err(t("models-adv-why-ordinal")), i + 1)?);
         }
         text.push('.');
         Ok(text)
@@ -1418,7 +1419,10 @@ impl LinearMixed {
         let dependent = self.dependent.trim();
         let mut design = self.subjects.iter().chain(&self.repeated);
         if let Some(n) = design.find(|n| n.as_str() == dependent) {
-            return Err(t_args("models-adv-is-dependent", &[("name", n.as_str().into())]));
+            return Err(t_args(
+                "models-adv-is-dependent",
+                &[("name", n.as_str().into())],
+            ));
         }
         if let Some(n) = self.repeated.iter().find(|n| self.subjects.contains(n)) {
             return Err(t_args(

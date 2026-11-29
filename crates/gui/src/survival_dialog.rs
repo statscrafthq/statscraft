@@ -190,7 +190,10 @@ pub(crate) fn saved(
             return Err(t_args("models-surv-not-a-name", &[("name", name.into())]));
         }
         if data.variable(name).is_ok() {
-            return Err(t_args("models-surv-already-variable", &[("name", name.into())]));
+            return Err(t_args(
+                "models-surv-already-variable",
+                &[("name", name.into())],
+            ));
         }
         if given.iter().any(|g| g.eq_ignore_ascii_case(name)) {
             return Err(t_args("models-surv-name-twice", &[("name", name.into())]));
@@ -326,12 +329,11 @@ pub const LIFE_PLOTS: [(&str, &str); 5] = [
 ];
 
 /// How SURVIVAL compares the levels of the first factor.
-pub const LIFE_COMPARE: [(&str, &str); 3] =
-    [
-        ("", "models-none"),
-        ("", "models-surv-overall"),
-        ("PAIRWISE", "models-surv-pairwise"),
-    ];
+pub const LIFE_COMPARE: [(&str, &str); 3] = [
+    ("", "models-none"),
+    ("", "models-surv-overall"),
+    ("PAIRWISE", "models-surv-pairwise"),
+];
 
 /// SURVIVAL: actuarial life tables of one or more time variables.
 #[derive(Clone, PartialEq, Debug)]
@@ -462,8 +464,14 @@ impl LifeTables {
         let mut last = 0.0;
         for (i, (end, width)) in self.intervals.iter().enumerate() {
             let row = i + 1;
-            let end = parse(end, &t_args("models-surv-the-row-end", &[("row", row.into())]))?;
-            let width = parse(width, &t_args("models-surv-the-row-width", &[("row", row.into())]))?;
+            let end = parse(
+                end,
+                &t_args("models-surv-the-row-end", &[("row", row.into())]),
+            )?;
+            let width = parse(
+                width,
+                &t_args("models-surv-the-row-width", &[("row", row.into())]),
+            )?;
             if end <= last {
                 return Err(t_args(
                     "models-surv-row-end-above",
@@ -471,7 +479,10 @@ impl LifeTables {
                 ));
             }
             if width <= 0.0 {
-                return Err(t_args("models-surv-row-width-positive", &[("row", row.into())]));
+                return Err(t_args(
+                    "models-surv-row-width-positive",
+                    &[("row", row.into())],
+                ));
             }
             last = end;
             parts.push(format!("THRU {} BY {}", number(end), number(width)));

@@ -53,7 +53,11 @@ fn rows<T: Default>(
         ui.push_id((title, i), |ui| {
             ui.horizontal_wrapped(|ui| {
                 draw(ui, row);
-                if ui.small_button("\u{d7}").on_hover_text(t("models-remove")).clicked() {
+                if ui
+                    .small_button("\u{d7}")
+                    .on_hover_text(t("models-remove"))
+                    .clicked()
+                {
                     remove = Some(i);
                 }
             });
@@ -75,12 +79,12 @@ fn input_row(ui: &mut Ui, row: &mut SimInputRow) {
         .selected_text(t(SIM_DISTRIBUTIONS[row.dist].1))
         .show_ui(ui, |ui| {
             for (i, (_, label, _)) in SIM_DISTRIBUTIONS.iter().enumerate() {
-                ui.selectable_value(&mut row.dist, i, t(*label));
+                ui.selectable_value(&mut row.dist, i, t(label));
             }
         });
     let params = SIM_DISTRIBUTIONS[row.dist].2;
     for ((_, label), value) in params.iter().zip(&mut row.params) {
-        ui.label(t(*label));
+        ui.label(t(label));
         small(ui, value, 70.0);
     }
     if !params.is_empty() && can_cut(SIM_DISTRIBUTIONS[row.dist].0) {
@@ -99,10 +103,21 @@ fn plan(ui: &mut Ui, d: &mut SimPlan, folder: &Option<PathBuf>) {
             .desired_rows(3)
             .desired_width(420.0),
     );
-    file_row(ui, t("models-sim-model-file"), &mut d.model_file, true, folder);
+    file_row(
+        ui,
+        t("models-sim-model-file"),
+        &mut d.model_file,
+        true,
+        folder,
+    );
     ui.weak(t("models-sim-model-file-hint"));
     ui.add_space(6.0);
-    rows(ui, t("models-sim-simulated-inputs"), &mut d.inputs, input_row);
+    rows(
+        ui,
+        t("models-sim-simulated-inputs"),
+        &mut d.inputs,
+        input_row,
+    );
     ui.weak(t("models-sim-fit-hint"));
     ui.add_space(6.0);
     rows(
@@ -142,12 +157,24 @@ fn plan(ui: &mut Ui, d: &mut SimPlan, folder: &Option<PathBuf>) {
         small(ui, &mut d.stop_width, 60.0);
     });
     ui.add_space(6.0);
-    file_row(ui, t("models-sim-save-plan-to"), &mut d.plan_file, true, folder);
+    file_row(
+        ui,
+        t("models-sim-save-plan-to"),
+        &mut d.plan_file,
+        true,
+        folder,
+    );
     ui.checkbox(&mut d.quiet, t("models-sim-leave-plan-out"));
 }
 
 fn run(ui: &mut Ui, d: &mut SimRun, folder: &Option<PathBuf>) {
-    file_row(ui, t("models-sim-plan-file"), &mut d.plan_file, false, folder);
+    file_row(
+        ui,
+        t("models-sim-plan-file"),
+        &mut d.plan_file,
+        false,
+        folder,
+    );
     ui.add_space(6.0);
     field(ui, t("models-sim-seed"), &mut d.seed, 100.0);
     ui.weak(t("models-sim-seed-hint"));
@@ -156,34 +183,19 @@ fn run(ui: &mut Ui, d: &mut SimRun, folder: &Option<PathBuf>) {
     ui.checkbox(&mut d.pdf, t("models-sim-histogram"));
     ui.checkbox(&mut d.cdf, t("models-sim-cumulative"));
     ui.checkbox(&mut d.boxplot, t("models-sim-boxplot"));
-    ui.checkbox(
-        &mut d.scatter,
-        t("models-sim-scatterplots"),
-    );
+    ui.checkbox(&mut d.scatter, t("models-sim-scatterplots"));
     ui.add_space(6.0);
     ui.strong(t("models-sim-sensitivity"));
-    ui.checkbox(
-        &mut d.tornado_corr,
-        t("models-sim-tornado-corr"),
-    );
+    ui.checkbox(&mut d.tornado_corr, t("models-sim-tornado-corr"));
     ui.horizontal(|ui| {
-        ui.checkbox(
-            &mut d.tornado_delta,
-            t("models-sim-tornado-delta"),
-        );
+        ui.checkbox(&mut d.tornado_delta, t("models-sim-tornado-delta"));
         small(ui, &mut d.delta, 40.0);
         ui.label(t("models-sim-standard-deviations"));
     });
-    ui.checkbox(
-        &mut d.tornado_variance,
-        t("models-sim-tornado-variance"),
-    );
+    ui.checkbox(&mut d.tornado_variance, t("models-sim-tornado-variance"));
     ui.add_space(6.0);
     ui.strong(t("models-sim-tables"));
-    ui.checkbox(
-        &mut d.descriptives,
-        t("models-sim-descriptives"),
-    );
+    ui.checkbox(&mut d.descriptives, t("models-sim-descriptives"));
     field(ui, t("models-sim-confidence-level"), &mut d.level, 60.0);
     ui.weak(t("models-sim-level-hint"));
     ui.checkbox(&mut d.percentiles, t("models-sim-percentiles-of-targets"));
@@ -193,7 +205,11 @@ fn run(ui: &mut Ui, d: &mut SimRun, folder: &Option<PathBuf>) {
     ui.add_space(6.0);
     ui.strong(t("models-sim-save-cases"));
     ui.radio_value(&mut d.save, SaveCases::No, t("models-sim-do-not-save"));
-    ui.radio_value(&mut d.save, SaveCases::Active, t("models-sim-replace-active"));
+    ui.radio_value(
+        &mut d.save,
+        SaveCases::Active,
+        t("models-sim-replace-active"),
+    );
     ui.radio_value(&mut d.save, SaveCases::File, t("models-sim-write-to-file"));
     if d.save == SaveCases::File {
         file_row(ui, t("models-sim-file"), &mut d.out_file, true, folder);

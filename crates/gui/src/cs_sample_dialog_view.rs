@@ -49,7 +49,10 @@ pub fn sampling_plan(
         d.stages.remove(i);
     }
     if ui
-        .add_enabled(d.can_add_stage(), egui::Button::new(t("models-cs-add-stage")).small())
+        .add_enabled(
+            d.can_add_stage(),
+            egui::Button::new(t("models-cs-add-stage")).small(),
+        )
         .on_disabled_hover_text(t("models-cs-second-stage-hint"))
         .clicked()
     {
@@ -67,7 +70,12 @@ fn stage_method(ui: &mut Ui, stage: &mut SamplingStage, first: bool, picked: &mu
     if stage.method >= count {
         stage.method = 0;
     }
-    choice(ui, t("models-method"), &SAMPLING_METHODS[..count], &mut stage.method);
+    choice(
+        ui,
+        t("models-method"),
+        &SAMPLING_METHODS[..count],
+        &mut stage.method,
+    );
     ui.horizontal(|ui| {
         ui.radio_value(&mut stage.by_rate, false, t("models-cs-number-of-units"));
         ui.radio_value(&mut stage.by_rate, true, t("models-cs-share-of-units"));
@@ -86,10 +94,19 @@ fn stage_method(ui: &mut Ui, stage: &mut SamplingStage, first: bool, picked: &mu
         ui.horizontal(|ui| {
             ui.label(t("models-cs-measure-of-size"));
             ui.radio_value(&mut stage.mos_from_data, false, t("models-variable"));
-            ui.radio_value(&mut stage.mos_from_data, true, t("models-cs-cases-in-cluster"));
+            ui.radio_value(
+                &mut stage.mos_from_data,
+                true,
+                t("models-cs-cases-in-cluster"),
+            );
         });
         ui.add_enabled_ui(!stage.mos_from_data, |ui| {
-            target_one(ui, t("models-cs-size-variable"), &mut stage.mos_variable, picked);
+            target_one(
+                ui,
+                t("models-cs-size-variable"),
+                &mut stage.mos_variable,
+                picked,
+            );
         });
         ui.horizontal(|ui| {
             ui.label(t("models-cs-size-at-least"));
@@ -116,24 +133,13 @@ pub fn select_sample(ui: &mut Ui, d: &mut SampleSelection, folder: &mut Option<P
     });
     ui.add_space(6.0);
     ui.strong(t("models-cs-selected-cases"));
-    ui.radio_value(
-        &mut d.to_file,
-        false,
-        t("models-cs-weights-to-data"),
-    );
-    ui.radio_value(
-        &mut d.to_file,
-        true,
-        t("models-cs-selected-to-file"),
-    );
+    ui.radio_value(&mut d.to_file, false, t("models-cs-weights-to-data"));
+    ui.radio_value(&mut d.to_file, true, t("models-cs-selected-to-file"));
     ui.weak(t("models-cs-wr-needs-file"));
     ui.add_enabled_ui(d.to_file, |ui| {
         data_file(ui, t("models-cs-file"), &mut d.outfile, folder)
     });
-    ui.checkbox(
-        &mut d.rename,
-        t("models-cs-rename"),
-    );
+    ui.checkbox(&mut d.rename, t("models-cs-rename"));
     ui.add_space(6.0);
     egui::CollapsingHeader::new(t("models-cs-joint-probabilities")).show(ui, |ui| {
         ui.weak(t("models-cs-joint-hint"));

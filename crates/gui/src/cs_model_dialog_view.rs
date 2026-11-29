@@ -23,12 +23,7 @@ pub fn sample_model(
 ) {
     plan_path(ui, &mut d.plan, false, folder);
     if let Some(c) = &mut d.cox {
-        target_one(
-            ui,
-            t("models-cs-start-time"),
-            &mut c.start,
-            picked,
-        );
+        target_one(ui, t("models-cs-start-time"), &mut c.start, picked);
         target_one(ui, t("models-cs-end-time"), &mut d.dependent, picked);
         target_one(ui, t("models-status"), &mut c.status, picked);
         event_fields(
@@ -44,15 +39,12 @@ pub fn sample_model(
         target_one(ui, t("models-dependent-variable"), &mut d.dependent, picked);
     }
     if let Some(o) = &mut d.ordinal {
-        ui.checkbox(
-            &mut o.descending,
-            t("models-cs-order-descending"),
-        );
+        ui.checkbox(&mut o.descending, t("models-cs-order-descending"));
     } else if d.logistic {
         ui.horizontal(|ui| {
             ui.label(t("models-reference-category"));
             for (i, label) in CS_LEVELS.iter().enumerate() {
-                ui.radio_value(&mut d.reference, i, t(*label));
+                ui.radio_value(&mut d.reference, i, t(label));
             }
             small_field(ui, d.reference == 2, &mut d.reference_value);
         });
@@ -68,12 +60,17 @@ pub fn sample_model(
     let cox = d.cox.is_some();
     egui::CollapsingHeader::new(t("models-model")).show(ui, |ui| {
         if let Some(o) = &mut d.ordinal {
-            choice(ui, t("models-cs-link-function"), &ORDINAL_LINKS, &mut o.link);
+            choice(
+                ui,
+                t("models-cs-link-function"),
+                &ORDINAL_LINKS,
+                &mut o.link,
+            );
         }
         ui.add_enabled_ui(d.intercept != 2 || ordinal, |ui| {
             ui.horizontal(|ui| {
                 for (i, label) in GENLIN_MODELS.iter().enumerate() {
-                    ui.radio_value(&mut d.model, i, t(*label));
+                    ui.radio_value(&mut d.model, i, t(label));
                 }
             });
             ui.add_enabled_ui(d.model == 2, |ui| {
@@ -83,7 +80,12 @@ pub fn sample_model(
         // the thresholds of an ordinal model take the intercept's place, and the baseline
         // hazard of a survival model does
         if !ordinal && !cox {
-            choice(ui, t("models-cs-intercept"), &CS_INTERCEPTS, &mut d.intercept);
+            choice(
+                ui,
+                t("models-cs-intercept"),
+                &CS_INTERCEPTS,
+                &mut d.intercept,
+            );
             ui.add_enabled_ui(d.intercept == 0, |ui| {
                 ui.checkbox(&mut d.show_intercept, t("models-cs-show-intercept"));
             });
@@ -97,7 +99,12 @@ pub fn sample_model(
             &CS_STATISTICS[..statistics],
             &mut d.statistics[..statistics],
         );
-        choice(ui, t("models-cs-test-statistic"), &CS_TESTS, &mut d.test_type);
+        choice(
+            ui,
+            t("models-cs-test-statistic"),
+            &CS_TESTS,
+            &mut d.test_type,
+        );
         choice(
             ui,
             t("models-cs-p-adjustment"),
@@ -132,34 +139,36 @@ pub fn sample_model(
         });
     }
     egui::CollapsingHeader::new(t("models-options")).show(ui, |ui| {
-        field(ui, t("models-confidence-interval-percent"), &mut d.ci_level, 50.0);
         field(
             ui,
-            t("models-cs-df-field"),
-            &mut d.df,
+            t("models-confidence-interval-percent"),
+            &mut d.ci_level,
             50.0,
         );
+        field(ui, t("models-cs-df-field"), &mut d.df, 50.0);
         if let Some(c) = &mut d.cox {
             choice(ui, t("models-cs-tied-times"), &COX_TIES, &mut c.ties);
         }
         if d.logistic || cox {
             field(ui, t("models-maximum-iterations"), &mut d.iterations, 50.0);
             field(ui, t("models-cs-max-step-halving"), &mut d.halvings, 50.0);
-            field(ui, t("models-cs-parameter-convergence"), &mut d.pconverge, 80.0);
-            field(ui, t("models-cs-loglik-convergence"), &mut d.lconverge, 80.0);
-        }
-        if d.logistic {
             field(
                 ui,
-                t("models-cs-separation-from"),
-                &mut d.separation,
-                50.0,
+                t("models-cs-parameter-convergence"),
+                &mut d.pconverge,
+                80.0,
+            );
+            field(
+                ui,
+                t("models-cs-loglik-convergence"),
+                &mut d.lconverge,
+                80.0,
             );
         }
-        ui.checkbox(
-            &mut d.include,
-            t("models-cs-user-missing-valid"),
-        );
+        if d.logistic {
+            field(ui, t("models-cs-separation-from"), &mut d.separation, 50.0);
+        }
+        ui.checkbox(&mut d.include, t("models-cs-user-missing-valid"));
     });
     if let Some(o) = &mut d.ordinal {
         egui::CollapsingHeader::new(t("models-cs-parallel-lines")).show(ui, |ui| {
@@ -187,7 +196,7 @@ pub fn sample_model(
         if let Some(o) = &mut d.ordinal {
             for (i, (_, label)) in ORDINAL_SAVE.iter().enumerate() {
                 ui.horizontal(|ui| {
-                    ui.checkbox(&mut o.save[i], t(*label));
+                    ui.checkbox(&mut o.save[i], t(label));
                     ui.label(if i < 2 {
                         t("models-cs-root")
                     } else {
@@ -210,7 +219,7 @@ pub fn sample_model(
         let options = if d.logistic { LOGISTIC_SAVE } else { GLM_SAVE };
         for (i, (_, label)) in options.iter().enumerate() {
             ui.horizontal(|ui| {
-                ui.checkbox(&mut d.save[i], t(*label));
+                ui.checkbox(&mut d.save[i], t(label));
                 ui.label(if d.logistic && i == 0 {
                     t("models-cs-root")
                 } else {
@@ -239,7 +248,12 @@ fn cox_sections(ui: &mut Ui, c: &mut CsCox, factors: &[String], picked: &mut Vec
         });
     });
     egui::CollapsingHeader::new(t("models-cs-baseline-functions")).show(ui, |ui| {
-        choice(ui, t("models-cs-estimated-by"), &COX_BASELINES, &mut c.baseline);
+        choice(
+            ui,
+            t("models-cs-estimated-by"),
+            &COX_BASELINES,
+            &mut c.baseline,
+        );
         choice(
             ui,
             t("models-cs-interval-on"),
@@ -295,7 +309,11 @@ fn odds_editor(ui: &mut Ui, d: &mut SampleModel) {
                             }
                         }
                     });
-                if ui.small_button("\u{d7}").on_hover_text(t("models-remove")).clicked() {
+                if ui
+                    .small_button("\u{d7}")
+                    .on_hover_text(t("models-remove"))
+                    .clicked()
+                {
                     remove = Some(i);
                 }
             });
@@ -306,7 +324,13 @@ fn odds_editor(ui: &mut Ui, d: &mut SampleModel) {
                 field(ui, t("models-cs-changes"), &mut o.reference, 80.0);
             } else {
                 ui.push_id("reference", |ui| {
-                    level_choice(ui, t("models-cs-reference"), false, &mut o.level, &mut o.reference);
+                    level_choice(
+                        ui,
+                        t("models-cs-reference"),
+                        false,
+                        &mut o.level,
+                        &mut o.reference,
+                    );
                 });
             }
             o.control.retain(|h| model.contains(&h.name));

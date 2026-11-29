@@ -79,7 +79,10 @@ pub const CS_PRINT: [(&str, &str); 8] = [
 const DEFAULT_PRINT: [bool; 8] = [true, true, true, false, false, false, false, false];
 
 /// The variables of SAVE, keyword and label, for CSGLM and for CSLOGISTIC.
-pub const GLM_SAVE: [(&str, &str); 2] = [("PRED", "models-cs-predicted-values"), ("RESID", "models-residuals")];
+pub const GLM_SAVE: [(&str, &str); 2] = [
+    ("PRED", "models-cs-predicted-values"),
+    ("RESID", "models-residuals"),
+];
 pub const LOGISTIC_SAVE: [(&str, &str); 2] = [
     ("PREDPROB", "models-cs-predicted-probabilities"),
     ("PREDVAL", "models-predicted-category"),
@@ -464,7 +467,10 @@ impl SampleModel {
         // values are quoted for strings and for dates and times
         let quoted = |name: &str| match data.variable(name) {
             Ok(v) => Ok(v.is_string() || crate::edits::shows_date(v.format())),
-            Err(_) => Err(t_args("models-surv-no-longer-variable", &[("name", name.into())])),
+            Err(_) => Err(t_args(
+                "models-surv-no-longer-variable",
+                &[("name", name.into())],
+            )),
         };
 
         let mut text = format!("{command} {dependent}");
@@ -618,10 +624,18 @@ impl SampleModel {
             return Ok(String::new());
         }
         if others.contains(&domain) || self.model_variables().iter().any(|n| n == domain) {
-            return Err(t_args("models-cs-domain-in-model", &[("name", domain.into())]));
+            return Err(t_args(
+                "models-cs-domain-in-model",
+                &[("name", domain.into())],
+            ));
         }
         let given = match self.domain_value.trim() {
-            "" => return Err(t_args("models-cs-give-domain-value", &[("name", domain.into())])),
+            "" => {
+                return Err(t_args(
+                    "models-cs-give-domain-value",
+                    &[("name", domain.into())],
+                ));
+            }
             given => value(given, quoted(domain)?)?,
         };
         Ok(format!("\n  /DOMAIN VARIABLE={domain}({given})"))
@@ -643,7 +657,10 @@ impl SampleModel {
         for (i, table) in self.means.iter().enumerate() {
             let (crossed, compare) = table.checked(&self.factors, i + 1)?;
             if let Some(f) = crossed.iter().find(|f| !in_model(f)) {
-                return Err(t_args("models-cs-means-not-in-model", &[("name", (*f).into()), ("n", (i + 1).into())]));
+                return Err(t_args(
+                    "models-cs-means-not-in-model",
+                    &[("name", (*f).into()), ("n", (i + 1).into())],
+                ));
             }
             let mut parts = Vec::new();
             if !crossed.is_empty() {
@@ -683,7 +700,10 @@ impl SampleModel {
                 0 => Ok(None),
                 1 => Ok(Some("LOW".into())),
                 _ => match given.trim() {
-                    "" => Err(t_args("models-cs-give-odds-value", &[("name", name.into()), ("n", n.into())])),
+                    "" => Err(t_args(
+                        "models-cs-give-odds-value",
+                        &[("name", name.into()), ("n", n.into())],
+                    )),
                     given => value(given, quoted(name)?).map(Some),
                 },
             }
@@ -695,7 +715,10 @@ impl SampleModel {
                 .any(|m| m == name)
         };
         if listed(variable) && !in_model(variable) {
-            return Err(t_args("models-cs-odds-not-in-model", &[("name", variable.into()), ("n", n.into())]));
+            return Err(t_args(
+                "models-cs-odds-not-in-model",
+                &[("name", variable.into()), ("n", n.into())],
+            ));
         }
         let mut text = if self.factors.iter().any(|f| f == variable) {
             match level(variable, o.level, &o.reference)? {
@@ -705,9 +728,18 @@ impl SampleModel {
         } else if self.covariates.iter().any(|c| c == variable) {
             let mut changes = Vec::new();
             for change in o.reference.split_whitespace() {
-                let c = parse(change, &t_args("models-cs-the-change", &[("name", variable.into()), ("n", n.into())]))?;
+                let c = parse(
+                    change,
+                    &t_args(
+                        "models-cs-the-change",
+                        &[("name", variable.into()), ("n", n.into())],
+                    ),
+                )?;
                 if c == 0.0 {
-                    return Err(t_args("models-cs-change-zero", &[("name", variable.into()), ("n", n.into())]));
+                    return Err(t_args(
+                        "models-cs-change-zero",
+                        &[("name", variable.into()), ("n", n.into())],
+                    ));
                 }
                 changes.push(number(c));
             }
@@ -718,7 +750,10 @@ impl SampleModel {
         } else if variable.is_empty() {
             return Err(t_args("models-cs-choose-odds-variable", &[("n", n.into())]));
         } else {
-            return Err(t_args("models-cs-odds-gone", &[("name", variable.into()), ("n", n.into())]));
+            return Err(t_args(
+                "models-cs-odds-gone",
+                &[("name", variable.into()), ("n", n.into())],
+            ));
         };
         let mut control = Vec::new();
         for name in self.model_variables().iter().filter(|m| *m != variable) {
@@ -728,11 +763,17 @@ impl SampleModel {
             let written = if self.factors.contains(name) {
                 level(name, held.level, &held.value)?
             } else if held.level == 1 {
-                return Err(t_args("models-cs-odds-covariate-held", &[("name", name.into()), ("n", n.into())]));
+                return Err(t_args(
+                    "models-cs-odds-covariate-held",
+                    &[("name", name.into()), ("n", n.into())],
+                ));
             } else if held.level == 2 {
                 Some(number(parse(
                     &held.value,
-                    &t_args("models-cs-the-held-value", &[("name", name.into()), ("n", n.into())]),
+                    &t_args(
+                        "models-cs-the-held-value",
+                        &[("name", name.into()), ("n", n.into())],
+                    ),
                 )?))
             } else {
                 None
@@ -741,7 +782,10 @@ impl SampleModel {
                 continue;
             };
             if !in_model(name) {
-                return Err(t_args("models-cs-odds-holds", &[("name", name.into()), ("n", n.into())]));
+                return Err(t_args(
+                    "models-cs-odds-holds",
+                    &[("name", name.into()), ("n", n.into())],
+                ));
             }
             control.push(format!("{name}({written})"));
         }
@@ -786,7 +830,13 @@ impl SampleModel {
                 100,
                 t("models-the-maximum-iterations"),
             ),
-            ("MXSTEP", &self.halvings, 1, 5, t("models-cs-the-step-halving")),
+            (
+                "MXSTEP",
+                &self.halvings,
+                1,
+                5,
+                t("models-cs-the-step-halving"),
+            ),
         ];
         for (keyword, text, least, default, what) in numbers {
             // a time-to-event model has no separation check
@@ -862,7 +912,14 @@ impl SampleModel {
                 .iter()
                 .find(|(b, _)| b.eq_ignore_ascii_case(name))
             {
-                return Err(t_args("models-cs-both-roles", &[("name", (*name).into()), ("other", (*other).into()), ("role", (*role).into())]));
+                return Err(t_args(
+                    "models-cs-both-roles",
+                    &[
+                        ("name", (*name).into()),
+                        ("other", (*other).into()),
+                        ("role", (*role).into()),
+                    ],
+                ));
             }
         }
         let variables = model_variables(end, &self.factors, &self.covariates)?;
@@ -871,7 +928,10 @@ impl SampleModel {
         numeric(data, &self.covariates)?;
         let quoted = |name: &str| match data.variable(name) {
             Ok(v) => Ok(v.is_string() || crate::edits::shows_date(v.format())),
-            Err(_) => Err(t_args("models-surv-no-longer-variable", &[("name", name.into())])),
+            Err(_) => Err(t_args(
+                "models-surv-no-longer-variable",
+                &[("name", name.into())],
+            )),
         };
         let (events, _) = event(
             data,
@@ -977,7 +1037,10 @@ impl SampleModel {
                 return Err(t_args("models-cs-pattern-line", &[("line", line.into())]));
             };
             if !model.iter().any(|m| m == name) {
-                return Err(t_args("models-cs-pattern-not-model", &[("name", name.into())]));
+                return Err(t_args(
+                    "models-cs-pattern-not-model",
+                    &[("name", name.into())],
+                ));
             }
             if parts.iter().any(|p| p.starts_with(&format!("{name}("))) {
                 return Err(t_args("models-cs-pattern-twice", &[("name", name.into())]));
@@ -990,7 +1053,10 @@ impl SampleModel {
                 return Err(t_args("models-cs-by-not-factor", &[("name", by.into())]));
             }
             if parts.iter().any(|p| p.starts_with(&format!("{by}("))) {
-                return Err(t_args("models-cox-separate-no-value", &[("name", by.into())]));
+                return Err(t_args(
+                    "models-cox-separate-no-value",
+                    &[("name", by.into())],
+                ));
             }
             parts.push(format!("BY {by}"));
         }
@@ -1020,13 +1086,23 @@ impl SampleModel {
                     } else {
                         &o.category_count
                     };
-                    whole(text, 1, &t_args("models-cs-the-number-of", &[("what", t(*label).to_lowercase().into())]))?
+                    whole(
+                        text,
+                        1,
+                        &t_args(
+                            "models-cs-the-number-of",
+                            &[("what", t(label).to_lowercase().into())],
+                        ),
+                    )?
                 }
                 _ => None,
             };
             if !name.is_empty() && i > 1 {
                 if data.variable(name).is_ok() {
-                    return Err(t_args("models-surv-already-variable", &[("name", name.into())]));
+                    return Err(t_args(
+                        "models-surv-already-variable",
+                        &[("name", name.into())],
+                    ));
                 }
                 if given.iter().any(|g| g.eq_ignore_ascii_case(name)) {
                     return Err(t_args("models-surv-name-twice", &[("name", name.into())]));
@@ -1067,7 +1143,10 @@ impl SampleModel {
             // a root gets suffixes, so only full names must be free
             if !name.is_empty() && !root {
                 if data.variable(name).is_ok() {
-                    return Err(t_args("models-surv-already-variable", &[("name", name.into())]));
+                    return Err(t_args(
+                        "models-surv-already-variable",
+                        &[("name", name.into())],
+                    ));
                 }
                 if given.iter().any(|g| g.eq_ignore_ascii_case(name)) {
                     return Err(t_args("models-surv-name-twice", &[("name", name.into())]));
@@ -1078,7 +1157,10 @@ impl SampleModel {
                 true => whole(
                     &self.probabilities,
                     1,
-                    &t_args("models-cs-the-number-of", &[("what", t(*label).to_lowercase().into())]),
+                    &t_args(
+                        "models-cs-the-number-of",
+                        &[("what", t(label).to_lowercase().into())],
+                    ),
                 )?
                 .filter(|n| *n != 25),
                 false => None,
@@ -1087,7 +1169,10 @@ impl SampleModel {
                 // the command names the variables root_1, root_2, ... up to the count
                 let most = count.unwrap_or(25);
                 if !is_valid_name(&format!("{name}_{most}")) {
-                    return Err(t_args("models-cs-root-too-long", &[("name", name.into()), ("most", most.into())]));
+                    return Err(t_args(
+                        "models-cs-root-too-long",
+                        &[("name", name.into()), ("most", most.into())],
+                    ));
                 }
                 let prefix = format!("{}_", name.to_uppercase());
                 let derived = |n: &str| {
@@ -1102,7 +1187,10 @@ impl SampleModel {
                     .find(|n| derived(n))
                     .or((self.save[1] && derived(other)).then_some(other));
                 if let Some(n) = taken {
-                    return Err(t_args("models-cs-root-taken", &[("name", name.into()), ("taken", n.into())]));
+                    return Err(t_args(
+                        "models-cs-root-taken",
+                        &[("name", name.into()), ("taken", n.into())],
+                    ));
                 }
             }
             out.push(match (name, count) {
@@ -1137,10 +1225,17 @@ fn custom(
             Some((l, v)) => (l, Some(v)),
             None => (line, None),
         };
-        let row = row_part(l, n, false, false, crate::i18n::t("models-cs-an-effect"), &|e| {
-            (intercept && e.eq_ignore_ascii_case("INTERCEPT"))
-                || terms.iter().any(|t| same_term(t, e))
-        })?;
+        let row = row_part(
+            l,
+            n,
+            false,
+            false,
+            crate::i18n::t("models-cs-an-effect"),
+            &|e| {
+                (intercept && e.eq_ignore_ascii_case("INTERCEPT"))
+                    || terms.iter().any(|t| same_term(t, e))
+            },
+        )?;
         if row.is_empty() {
             if against.is_some() {
                 return Err(t_args("models-cs-test-equals-row", &[("n", n.into())]));

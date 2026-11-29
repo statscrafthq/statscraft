@@ -91,7 +91,12 @@ impl Bootstrap {
         if !self.on {
             return;
         }
-        field(ui, t("models-boot-number-of-samples"), &mut self.samples, 60.0);
+        field(
+            ui,
+            t("models-boot-number-of-samples"),
+            &mut self.samples,
+            60.0,
+        );
         field(ui, t("models-boot-confidence-level"), &mut self.level, 50.0);
         ui.horizontal(|ui| {
             ui.radio_value(&mut self.bca, false, t("models-boot-percentile"));

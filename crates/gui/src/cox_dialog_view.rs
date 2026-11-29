@@ -26,7 +26,10 @@ pub fn cox(ui: &mut Ui, data: &Dataset, d: &mut Cox, picked: &mut Vec<String>) {
     // the picked variables as one interaction term, before Add takes them one by one
     let term = picked.join(" BY ");
     if ui
-        .add_enabled(picked.len() >= 2, egui::Button::new(t("models-cox-add-interaction")).small())
+        .add_enabled(
+            picked.len() >= 2,
+            egui::Button::new(t("models-cox-add-interaction")).small(),
+        )
         .on_hover_text(t("models-cox-add-interaction-hint"))
         .clicked()
         && !block.variables.contains(&term)

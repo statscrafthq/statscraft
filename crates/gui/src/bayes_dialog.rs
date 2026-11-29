@@ -343,12 +343,18 @@ fn two(
 fn positive(text: &str, what: &str) -> Result<f64, String> {
     match required(text, what)? {
         v if v > 0.0 => Ok(v),
-        _ => Err(t_args("models-bayes-must-be-above-0", &[("what", what.into())])),
+        _ => Err(t_args(
+            "models-bayes-must-be-above-0",
+            &[("what", what.into())],
+        )),
     }
 }
 
 fn must_be(what: &str, rule: &str) -> String {
-    t_args("models-bayes-must-be", &[("what", what.into()), ("rule", rule.into())])
+    t_args(
+        "models-bayes-must-be",
+        &[("what", what.into()), ("rule", rule.into())],
+    )
 }
 
 impl Bayesian {
@@ -638,19 +644,32 @@ impl Bayesian {
                     |a, b| (a > 0.0 && b > 0.0) || (a == 0.0 && b == 0.0),
                     t("models-bayes-rule-both-above-0-or-0"),
                 ),
-                false => (|a, b| a > 0.0 && b > 0.0, t("models-bayes-rule-both-above-0")),
+                false => (
+                    |a, b| a > 0.0 && b > 0.0,
+                    t("models-bayes-rule-both-above-0"),
+                ),
             };
             if self.factor() {
                 let null = two(&self.null_prior, t("models-bayes-the-null-prior"), rule, ok)?;
                 if null != "2 2" {
                     words.push(format!("NULLPRIORPARAM={null}"));
                 }
-                let alter = two(&self.alter_prior, t("models-bayes-the-alternative-prior"), rule, ok)?;
+                let alter = two(
+                    &self.alter_prior,
+                    t("models-bayes-the-alternative-prior"),
+                    rule,
+                    ok,
+                )?;
                 words.push(format!("ALTERPRIORPARAM={alter}"));
             }
             if self.posterior() {
                 let conjugate = match binomial {
-                    true => two(&self.conjugate, t("models-bayes-the-conjugate-prior"), rule, ok)?,
+                    true => two(
+                        &self.conjugate,
+                        t("models-bayes-the-conjugate-prior"),
+                        rule,
+                        ok,
+                    )?,
                     false => two(
                         &self.conjugate,
                         t("models-bayes-the-conjugate-prior"),
@@ -683,10 +702,7 @@ impl Bayesian {
                 }
                 // a quoted number also matches a numeric variable
                 if strings && self.variables.iter().any(|n| !string(n)) {
-                    numbers(
-                        &self.success_value,
-                        t("models-bayes-each-success-value"),
-                    )?;
+                    numbers(&self.success_value, t("models-bayes-each-success-value"))?;
                 }
                 Ok(Some(format!(
                     "LEVEL({})",
@@ -760,8 +776,14 @@ impl Bayesian {
             words.push(match count {
                 2 => format!(
                     "{keyword}({} {})",
-                    number(positive(&self.prior_a, t("models-bayes-the-first-prior-parameter"))?),
-                    number(positive(&self.prior_b, t("models-bayes-the-second-prior-parameter"))?)
+                    number(positive(
+                        &self.prior_a,
+                        t("models-bayes-the-first-prior-parameter")
+                    )?),
+                    number(positive(
+                        &self.prior_b,
+                        t("models-bayes-the-second-prior-parameter")
+                    )?)
                 ),
                 1 => format!(
                     "{keyword}({})",
@@ -875,8 +897,14 @@ impl Bayesian {
             if self.known_variances {
                 text.push_str(&format!(
                     " DATAVAR={} {}",
-                    number(positive(&self.variance1, t("models-bayes-the-variance-of-group-1"))?),
-                    number(positive(&self.variance2, t("models-bayes-the-variance-of-group-2"))?)
+                    number(positive(
+                        &self.variance1,
+                        t("models-bayes-the-variance-of-group-1")
+                    )?),
+                    number(positive(
+                        &self.variance2,
+                        t("models-bayes-the-variance-of-group-2")
+                    )?)
                 ));
                 // the group mean priors are used only with known variances
                 if self.normal_mean {
@@ -885,8 +913,8 @@ impl Bayesian {
                         t("models-bayes-the-prior-mean-of-group-1"),
                         t("models-bayes-the-prior-mean-of-group-2"),
                     ]
-                        .into_iter()
-                        .enumerate()
+                    .into_iter()
+                    .enumerate()
                     {
                         v.push(number(required(&self.group_means[i], what)?));
                     }
@@ -917,7 +945,8 @@ impl Bayesian {
         if self.factor() {
             let computation = match self.factor {
                 GONEN => {
-                    let mean = required(&self.gonen_mean, t("models-bayes-the-prior-mean-of-effect"))?;
+                    let mean =
+                        required(&self.gonen_mean, t("models-bayes-the-prior-mean-of-effect"))?;
                     let variance = positive(
                         &self.gonen_variance,
                         t("models-bayes-the-prior-variance-of-effect"),
@@ -1109,8 +1138,11 @@ impl Bayesian {
         }
         if !factors.is_empty() {
             plot.push(format!("FACTORS={}", factors.join(" ")));
-            if let Some(n) = whole(&self.max_category, 1, t("models-bayes-the-categories-plotted"))?
-                && n != 2
+            if let Some(n) = whole(
+                &self.max_category,
+                1,
+                t("models-bayes-the-categories-plotted"),
+            )? && n != 2
             {
                 plot.push(format!("MAX_CATEGORY={n}"));
             }
@@ -1236,7 +1268,10 @@ impl Bayesian {
                     .map(str::trim)
                     .filter(|r| !r.is_empty());
                 for (i, row) in given.enumerate() {
-                    let what = t_args("models-bayes-each-shape-of-row", &[("number", (i + 1).into())]);
+                    let what = t_args(
+                        "models-bayes-each-shape-of-row",
+                        &[("number", (i + 1).into())],
+                    );
                     let row = numbers(row, &what)?;
                     if row.is_empty() || row.iter().any(|&v| v <= 0.0) {
                         return Err(t_args(
@@ -1249,14 +1284,13 @@ impl Bayesian {
                 words.push(format!("SHAPEPARAMS={}", rows.join("; ")));
             }
             if model == COUNT_POISSON
-                && let Some(b) =
-                    setting(
-                        &self.scale,
-                        t("models-bayes-the-scale"),
-                        t("models-bayes-rule-above-0"),
-                        f64::NAN,
-                        |v| v > 0.0,
-                    )?
+                && let Some(b) = setting(
+                    &self.scale,
+                    t("models-bayes-the-scale"),
+                    t("models-bayes-rule-above-0"),
+                    f64::NAN,
+                    |v| v > 0.0,
+                )?
             {
                 words.push(format!("SCALEPARAM={}", number(b)));
             }
@@ -1407,7 +1441,10 @@ impl Bayesian {
                 let what = t_args("models-bayes-matrix-row-n", &[("number", (i + 1).into())]);
                 let row = numbers(
                     row,
-                    &t_args("models-bayes-each-value-of", &[("what", what.as_str().into())]),
+                    &t_args(
+                        "models-bayes-each-value-of",
+                        &[("what", what.as_str().into())],
+                    ),
                 )?;
                 if row.len() != i + 1 || row[i] <= 0.0 {
                     return Err(t_args(

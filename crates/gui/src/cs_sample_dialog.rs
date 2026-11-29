@@ -150,8 +150,14 @@ impl SamplingPlan {
                     return Err(t_args("models-cs-rate-range", &[("n", n.into())]));
                 }
                 text.push_str(&format!("\n  /RATE VALUE={}", number(value)));
-                let min = optional(&stage.min_size, &t_args("models-cs-the-min-size", &[("n", n.into())]))?;
-                let max = optional(&stage.max_size, &t_args("models-cs-the-max-size", &[("n", n.into())]))?;
+                let min = optional(
+                    &stage.min_size,
+                    &t_args("models-cs-the-min-size", &[("n", n.into())]),
+                )?;
+                let max = optional(
+                    &stage.max_size,
+                    &t_args("models-cs-the-max-size", &[("n", n.into())]),
+                )?;
                 if let Some(min) = min {
                     text.push_str(&format!(" MINSIZE={min}"));
                 }

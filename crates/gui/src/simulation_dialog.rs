@@ -23,36 +23,69 @@ pub const SIM_DISTRIBUTIONS: [SimDistribution; 13] = [
         "models-sim-normal",
         &[("MEAN", "models-mean"), ("STDDEV", "models-sim-std-dev")],
     ),
-    ("UNIFORM", "models-sim-uniform", &[("MIN", "models-sim-min"), ("MAX", "models-sim-max")]),
+    (
+        "UNIFORM",
+        "models-sim-uniform",
+        &[("MIN", "models-sim-min"), ("MAX", "models-sim-max")],
+    ),
     (
         "TRIANGULAR",
         "models-sim-triangular",
-        &[("MIN", "models-sim-min"), ("MAX", "models-sim-max"), ("MODE", "models-sim-mode")],
+        &[
+            ("MIN", "models-sim-min"),
+            ("MAX", "models-sim-max"),
+            ("MODE", "models-sim-mode"),
+        ],
     ),
     (
         "LNORMAL",
         "models-sim-lognormal",
         &[("A", "models-sim-median"), ("B", "models-sim-std-dev-log")],
     ),
-    ("EXP", "models-sim-exponential", &[("SCALE", "models-sim-rate")]),
-    ("GAMMA", "Gamma", &[("SHAPE", "models-sim-shape"), ("SCALE", "models-sim-rate")]),
+    (
+        "EXP",
+        "models-sim-exponential",
+        &[("SCALE", "models-sim-rate")],
+    ),
+    (
+        "GAMMA",
+        "Gamma",
+        &[("SHAPE", "models-sim-shape"), ("SCALE", "models-sim-rate")],
+    ),
     (
         "BETA",
         "Beta",
-        &[("SHAPE1", "models-sim-shape-1"), ("SHAPE2", "models-sim-shape-2")],
+        &[
+            ("SHAPE1", "models-sim-shape-1"),
+            ("SHAPE2", "models-sim-shape-2"),
+        ],
     ),
-    ("WEIBULL", "Weibull", &[("A", "models-scale"), ("B", "models-sim-shape")]),
-    ("BERNOULLI", "Bernoulli", &[("PROB", "models-sim-probability")]),
+    (
+        "WEIBULL",
+        "Weibull",
+        &[("A", "models-scale"), ("B", "models-sim-shape")],
+    ),
+    (
+        "BERNOULLI",
+        "Bernoulli",
+        &[("PROB", "models-sim-probability")],
+    ),
     (
         "BINOM",
         "models-sim-binomial",
-        &[("N", "models-sim-trials"), ("PROB", "models-sim-probability")],
+        &[
+            ("N", "models-sim-trials"),
+            ("PROB", "models-sim-probability"),
+        ],
     ),
     ("POISSON", "Poisson", &[("MEAN", "models-mean")]),
     (
         "CATEGORICAL",
         "models-sim-categorical",
-        &[("CATS", "models-sim-values"), ("PROBS", "models-sim-probabilities")],
+        &[
+            ("CATS", "models-sim-values"),
+            ("PROBS", "models-sim-probabilities"),
+        ],
     ),
 ];
 
@@ -233,7 +266,10 @@ fn list(text: &str, what: &str) -> Result<String, String> {
         .filter(|t| !t.is_empty())
         .collect();
     if items.is_empty() {
-        return Err(t_args("models-sim-needs-a-number", &[("what", what.into())]));
+        return Err(t_args(
+            "models-sim-needs-a-number",
+            &[("what", what.into())],
+        ));
     }
     let numbers: Result<Vec<String>, String> =
         items.iter().map(|t| finite(t, what).map(number)).collect();
@@ -254,15 +290,21 @@ fn name(text: &str, what: &str) -> Result<String, String> {
 
 impl SimInputRow {
     fn syntax(&self) -> Result<String, String> {
-        let who = t_args("models-sim-input-named", &[("name", self.name.trim().into())]);
-        let mut text = format!("  /SIMINPUT INPUT={}", name(&self.name, t("models-sim-an-input"))?);
+        let who = t_args(
+            "models-sim-input-named",
+            &[("name", self.name.trim().into())],
+        );
+        let mut text = format!(
+            "  /SIMINPUT INPUT={}",
+            name(&self.name, t("models-sim-an-input"))?
+        );
         let (keyword, _, params) = SIM_DISTRIBUTIONS[self.dist];
         if keyword.is_empty() {
             return Ok(text);
         }
         let mut given = Vec::new();
         for ((p, label), value) in params.iter().zip(&self.params) {
-            let what = format!("{who}: {}", t(*label));
+            let what = format!("{who}: {}", t(label));
             let value = if keyword == "CATEGORICAL" {
                 list(value, &what)?
             } else {
