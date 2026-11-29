@@ -228,6 +228,7 @@ mod save_codepage;
 mod save_dbf;
 mod save_sas;
 mod save_translate;
+mod scaled_inverses;
 mod scratch;
 mod selecting_cases;
 mod series_r;

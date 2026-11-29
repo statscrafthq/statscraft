@@ -4407,7 +4407,7 @@ fn auxiliary_fit(z: &[Vec<f64>], f: &[f64], u: &[f64]) -> (f64, usize) {
             }
         }
     }
-    let (g, rank) = ginverse(&ztz, 1e-10);
+    let (g, rank) = ginverse_scaled(&ztz, 1e-10);
     let ssr = (0..q)
         .map(|a| ztu[a] * (0..q).map(|b| g[a][b] * ztu[b]).sum::<f64>())
         .sum();
@@ -4452,10 +4452,19 @@ fn heteroskedasticity_tests(
     }
     // the auxiliary models hold a row for every case
     let what = format!("{} heteroskedasticity test", command.command);
+    let centre = (0..d.rows()).map(|i| d.f[i] * fitted[i]).sum::<f64>() / n;
     let auxiliary = |given: &Option<Vec<Term>>| -> Result<(Vec<Vec<f64>>, String), Error> {
         match given {
+            // the fitted values are centred first: the same column space, but 1, y and y^2 of
+            // values near 50000 are nearly collinear and lose their digits in the sweep
             None => Ok((
-                fitted.iter().map(|&y| vec![1.0, y, y * y]).collect(),
+                fitted
+                    .iter()
+                    .map(|&y| {
+                        let c = y - centre;
+                        vec![1.0, c, c * c]
+                    })
+                    .collect(),
                 "Intercept + predicted values + squared predicted values".to_string(),
             )),
             // a constant joins the model of DESIGN (a duplicate falls out with the rank)

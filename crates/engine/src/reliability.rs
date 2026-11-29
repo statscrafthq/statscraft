@@ -21,7 +21,7 @@
 
 use crate::descriptives::{case_weights, number};
 use crate::dist::{chi_square_p, f_p, f_quantile};
-use crate::matrix::{Matrix, inverse};
+use crate::matrix::{Matrix, inverse, inverse_scaled};
 use crate::matrix_file::{Materials, MatrixRows};
 use crate::means::is_valid;
 use crate::npar_tests::text;
@@ -949,7 +949,7 @@ impl Engine {
             let y: Vec<f64> = (0..last)
                 .map(|i| scale.mean[i] - scale.mean[last])
                 .collect();
-            match inverse(&b).filter(|(_, det)| det.abs() >= 1e-30 && w >= kf) {
+            match inverse_scaled(&b).filter(|_| w >= kf) {
                 Some((inv, _)) => {
                     let quad: f64 = (0..last)
                         .map(|i| (0..last).map(|j| y[i] * inv[i][j] * y[j]).sum::<f64>())
