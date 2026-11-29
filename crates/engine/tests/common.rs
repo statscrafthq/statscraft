@@ -261,3 +261,35 @@ pub fn values(engine: &Engine, name: &str) -> Vec<Option<f64>> {
         Values::String(_) => panic!("{name} is a string"),
     }
 }
+
+/// Carries the row headers down a table: each of the first `carried.len()` cells of the row that
+/// shows something (text, or a number as its text) replaces the header of its level and clears
+/// the headers of the levels under it, so that an inner header never outlives the outer one it
+/// was shown under. The copies of this loop in the tests did not clear the inner levels.
+pub fn carry_headers(carried: &mut [String], row: &[Cell]) {
+    for level in 0..carried.len() {
+        let Some(cell) = row.get(level) else { break };
+        let shown = match cell {
+            Cell::Text(t) if !t.is_empty() => t.clone(),
+            Cell::Number(n) => format!("{n}"),
+            _ => continue,
+        };
+        carried[level] = shown;
+        for deeper in carried.iter_mut().skip(level + 1) {
+            deeper.clear();
+        }
+    }
+}
+
+#[test]
+fn carry_headers_clears_the_inner_levels() {
+    let row = |a: &str, b: &str| vec![Cell::Text(a.into()), Cell::Text(b.into())];
+    let mut carried = vec![String::new(); 2];
+    carry_headers(&mut carried, &row("x", "p"));
+    assert_eq!(carried, ["x", "p"]);
+    carry_headers(&mut carried, &row("", "q"));
+    assert_eq!(carried, ["x", "q"]);
+    // the copies of the loop kept the inner header of the row above here
+    carry_headers(&mut carried, &row("y", ""));
+    assert_eq!(carried, ["y", ""]);
+}

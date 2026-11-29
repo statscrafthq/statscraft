@@ -8,6 +8,7 @@
 //! scale (the dependent an exact linear function of the predictors) has no negative residual sum
 //! of squares and no F. Scripts in lab/oracles/stab-r2.
 
+use crate::common::carry_headers;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
 
@@ -67,16 +68,7 @@ fn row_keys(table: &Table) -> Vec<String> {
         .rows
         .iter()
         .map(|row| {
-            for (slot, cell) in carried.iter_mut().zip(row) {
-                let text = match cell {
-                    Cell::Text(t) => t.clone(),
-                    Cell::Number(n) => format!("{n}"),
-                    Cell::Empty => String::new(),
-                };
-                if !text.is_empty() {
-                    *slot = text;
-                }
-            }
+            carry_headers(&mut carried, row);
             carried.join(" / ")
         })
         .collect()

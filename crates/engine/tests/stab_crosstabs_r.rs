@@ -5,6 +5,7 @@
 //! formulas of the algorithms reference written out in R, to nine digits. The significances
 //! underflow and are not compared. Scripts in lab/oracles/stab-r3.
 
+use crate::common::carry_headers;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
 
@@ -58,16 +59,7 @@ fn row_keys(table: &Table) -> Vec<String> {
         .rows
         .iter()
         .map(|row| {
-            for (slot, cell) in carried.iter_mut().zip(row) {
-                let text = match cell {
-                    Cell::Text(t) => t.clone(),
-                    Cell::Number(n) => format!("{n}"),
-                    Cell::Empty => String::new(),
-                };
-                if !text.is_empty() {
-                    *slot = text;
-                }
-            }
+            carry_headers(&mut carried, row);
             carried.join(" / ")
         })
         .collect()
