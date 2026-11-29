@@ -119,17 +119,31 @@ impl Grouped {
         blocks.iter().map(|b| (b.1, b.2)).collect()
     }
 
-    /// The joint average ranks of the first (control) group's cases, one per unit of weight,
-    /// sorted.
-    pub fn control_ranks(&self) -> Vec<f64> {
+    /// The span of the first (control) group's joint average ranks, each case counted as often
+    /// as its weight, once `h` of those units are trimmed from each end: the highest rank left
+    /// less the lowest plus one, rounded. None when no unit is left.
+    pub fn control_span(&self, h: f64) -> Option<f64> {
+        let h = h.trunc();
         let (ranked, _) = self.ranked();
-        let mut control: Vec<f64> = ranked
+        let mut control: Vec<(f64, f64)> = ranked
             .iter()
-            .filter(|r| r.2 == 0)
-            .flat_map(|r| std::iter::repeat_n(r.3, r.1 as usize))
+            .filter(|r| r.2 == 0 && r.1 > 0.0)
+            .map(|r| (r.3, r.1))
             .collect();
-        control.sort_by(f64::total_cmp);
-        control
+        control.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let units: f64 = control.iter().map(|c| c.1).sum();
+        if units <= 2.0 * h {
+            return None;
+        }
+        // the rank of the unit at 0-based position k, from the weights without copying them
+        let at = |k: f64| {
+            let mut seen = 0.0;
+            control.iter().find(|c| {
+                seen += c.1;
+                seen > k
+            })
+        };
+        Some((at(units - 1.0 - h)?.0 - at(h)?.0 + 1.0).round())
     }
 
     /// The exact Kruskal-Wallis tail (significance, point probability) of the groups that have
@@ -300,8 +314,8 @@ impl Grouped {
         let u = u1.min(product - u1);
         let exact = small
             .then(|| {
-                let ranks: Vec<u64> = (1..=total as u64).collect();
-                rank_sum_distribution(&ranks, Some(n[0] as usize)).map(|p| {
+                let ranks: Vec<(u64, u64)> = (1..=total as u64).map(|r| (r, 1)).collect();
+                rank_sum_distribution(&ranks, Some(n[0] as u64)).map(|p| {
                     // U of n1 drawn ranks is their sum less n1 (n1 + 1) / 2
                     let offset = (n[0] * (n[0] + 1.0) / 2.0) as usize;
                     let lower: f64 = p.iter().skip(offset).take(u.floor() as usize + 1).sum();
@@ -535,7 +549,7 @@ pub(crate) fn groups(
             let mut exact_stats: Vec<Vec<Option<f64>>> = vec![Vec::new(); 2];
             let mut labels = Vec::new();
             let mut sizes = Vec::new();
-            for d in &data {
+            for (d, name) in data.iter().zip(&names) {
                 let n = d.sizes();
                 labels.push([label(run, d.keys[0]), label(run, d.keys[1])]);
                 sizes.push([n[0], n[1]]);
@@ -545,15 +559,23 @@ pub(crate) fn groups(
                     s.push(usable.then_some(value));
                 }
                 // the exact tail of the absolute gap, from the counts of each distinct value
-                let tail = (run.exact && usable).then(|| {
+                let tail = if run.exact && usable {
                     let blocks: Vec<(u64, u64)> = d
                         .blocks()
                         .iter()
                         .map(|b| (b.0.round() as u64, b.1.round() as u64))
                         .collect();
                     let gap = (values[0] * n[0] * n[1]).round() as i64;
-                    crate::npar_exact::smirnov_exact(&blocks, gap)
-                });
+                    let tail = crate::npar_exact::smirnov_exact(&blocks, gap, 3e8);
+                    if tail.is_none() {
+                        run.warnings.push(format!(
+                            "/METHOD: the exact significance of the two-sample Kolmogorov-Smirnov test of {name} needs too many steps; the asymptotic one is shown"
+                        ));
+                    }
+                    tail
+                } else {
+                    None
+                };
                 exact_stats[0].push(tail.map(|t| t.0));
                 exact_stats[1].push(tail.map(|t| t.1));
             }
@@ -650,22 +672,13 @@ pub(crate) fn groups(
                     format!("{} (Experimental)", label(run, d.keys[1])),
                 ]);
                 sizes.push([n[0], n[1]]);
-                let control = d.control_ranks();
                 let (nc, ne) = (n[0], n[1]);
                 let h = match trim {
                     Some(h) if h.trunc() >= 1.0 => h.trunc(),
                     _ => (0.05 * nc).floor().max(1.0),
                 };
-                let span_of = |ranks: &[f64]| -> Option<f64> {
-                    Some((ranks.last()? - ranks.first()? + 1.0).round())
-                };
-                let span = span_of(&control);
-                let kept = h as usize;
-                let trimmed = if control.len() > 2 * kept {
-                    span_of(&control[kept..control.len() - kept])
-                } else {
-                    None
-                };
+                let span = d.control_span(0.0);
+                let trimmed = d.control_span(h);
                 let values = [
                     span,
                     span.map(|s| moses_p(s, nc, ne, 0.0)),
@@ -893,12 +906,11 @@ fn mann_whitney(run: &mut Run, names: &[String], data: &[Grouped], group: &Varia
         let exact_default = mw.exact;
         let exact = if run.exact && usable {
             let (ranked, _) = d.ranked();
-            let doubled: Vec<(u64, usize)> = ranked
+            let ranks: Vec<(u64, u64)> = ranked
                 .iter()
-                .flat_map(|r| std::iter::repeat_n(((2.0 * r.3).round() as u64, r.2), r.1 as usize))
+                .map(|r| ((2.0 * r.3).round() as u64, r.1 as u64))
                 .collect();
-            let ranks: Vec<u64> = doubled.iter().map(|d| d.0).collect();
-            let found = rank_sum_distribution(&ranks, Some(n[0] as usize));
+            let found = rank_sum_distribution(&ranks, Some(n[0] as u64));
             if found.is_none() {
                 run.warnings
                     .push(format!("M-W: {name} has too many cases for the exact test"));

@@ -844,3 +844,48 @@ NPAR TESTS /K-W=x BY g(1,4) /J-T=x BY g(1,4) /COCHRAN=p1 p2 p3 p4 p5 /MH=a WITH 
         );
     }
 }
+
+#[test]
+fn large_weights_are_counted_not_copied() {
+    // a weight of 3 gives what the cases written out three times give
+    let rows = SMALL
+        .split_once("BEGIN DATA\n")
+        .and_then(|(_, rest)| rest.split_once("END DATA."))
+        .unwrap()
+        .0;
+    let tripled = format!(
+        "DATA LIST LIST /x y g.\nBEGIN DATA\n{}END DATA.",
+        rows.repeat(3)
+    );
+    let tests = "NPAR TESTS /MOSES=x BY g(1,2) /M-W=x BY g(1,2) /WILCOXON=x WITH y /METHOD=EXACT.";
+    let (weighted, _) = small(&format!("COMPUTE w = 3.\nWEIGHT BY w.\n{tests}"));
+    let (written, _) = run(&format!("{tripled}\n{tests}"));
+    for title in [
+        "Moses Test",
+        "Mann-Whitney Test",
+        "Wilcoxon Signed Ranks Test",
+    ] {
+        let (a, b) = (nth(&weighted, title, 0), nth(&written, title, 0));
+        assert_eq!(a.rows, b.rows, "{title}");
+    }
+    // a weight of a billion: the exact tests say they are too large, from the counts alone
+    let (tables, warnings) = small(
+        "COMPUTE w = 1E9.\nWEIGHT BY w.\n\
+         NPAR TESTS /M-W=x BY g(1,2) /WILCOXON=x WITH y /K-S=x BY g(1,2) /METHOD=EXACT.",
+    );
+    for warning in ["M-W: x has too many", "WILCOXON: x - y has too many"] {
+        assert!(
+            warnings.iter().any(|w| w.starts_with(warning)),
+            "{warning}: {warnings:?}"
+        );
+    }
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("two-sample Kolmogorov-Smirnov test of x needs too many steps")),
+        "{warnings:?}"
+    );
+    let ks = nth(&tables, "Two-Sample", 0);
+    near(num(ks, 0, 2), 2.0 / 3.0, 12);
+    assert!(empty(ks, 5, 2));
+}
