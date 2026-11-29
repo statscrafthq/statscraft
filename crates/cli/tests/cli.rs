@@ -1,18 +1,9 @@
 //! End-to-end tests of the command line, each in its own temporary working directory.
 
-use std::path::PathBuf;
+use crate::common::{Workdir, fixture, workbook_parts};
 use std::process::{Command, Output};
 
-struct Workdir(PathBuf);
-
 impl Workdir {
-    fn new(tag: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("statscraft-cli-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        Self(dir)
-    }
-
     fn run(&self, args: &[&str]) -> Output {
         Command::new(env!("CARGO_BIN_EXE_statscraft"))
             .args(args)
@@ -36,17 +27,8 @@ impl Workdir {
     }
 }
 
-impl Drop for Workdir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 fn get_fixture(name: &str) -> String {
-    format!(
-        "GET FILE='{}/../../tests/fixtures/{name}'.",
-        env!("CARGO_MANIFEST_DIR")
-    )
+    format!("GET FILE='{}'.", fixture(name))
 }
 
 fn label_of(description: &serde_json::Value, variable: &str) -> String {
@@ -384,23 +366,6 @@ SELECT IF q1_satisfaction > 3.";
     assert_eq!(description["variable_count"], 23);
 }
 
-/// The parts of a workbook, without docProps/core.xml, which holds the time it was written.
-fn workbook_parts(path: &std::path::Path) -> Vec<(String, String)> {
-    use std::io::Read;
-    let mut zip = zip::ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap();
-    let mut parts = Vec::new();
-    for i in 0..zip.len() {
-        let mut file = zip.by_index(i).unwrap();
-        let mut text = String::new();
-        file.read_to_string(&mut text).unwrap();
-        let name = file.name().unwrap().to_string();
-        if name != "docProps/core.xml" {
-            parts.push((name, text));
-        }
-    }
-    parts
-}
-
 fn sheet_names(path: &std::path::Path) -> Vec<String> {
     let parts = workbook_parts(path);
     let (_, workbook) = parts.iter().find(|(n, _)| n == "xl/workbook.xml").unwrap();
@@ -459,7 +424,12 @@ fn xlsx_no_titles_leaves_out_the_title_rows_and_keeps_the_sheet_names() {
 
 /// A made-up plugin at version 1.0.0 that offers updates: its update check prints `answer`.
 #[cfg(unix)]
-fn updating_plugin(dir: &std::path::Path, name: &str, updates: bool, answer: &str) -> PathBuf {
+fn updating_plugin(
+    dir: &std::path::Path,
+    name: &str,
+    updates: bool,
+    answer: &str,
+) -> std::path::PathBuf {
     use std::os::unix::fs::PermissionsExt;
     let plugin = dir.join(name);
     let script = format!(
@@ -1153,21 +1123,30 @@ fn a_file_session_keeps_which_output_document_is_designated() {
 }
 
 /// Every command example that reads the sample file runs on it without an error or a warning,
-/// and still prints the output its page shows.
+/// and still prints the output its page shows. In this process, through the session the command
+/// line runs its syntax in: `statscraft run` prints what `output_with` makes, and reading the
+/// file and the arguments are tested by the tests of the command line above.
 #[test]
 fn examples_on_the_sample_file_run() {
     let sample = format!(
         "{}/../../docs/sample/survey.sav",
         env!("CARGO_MANIFEST_DIR")
     );
-    let specs = statscraft_syntax::command_specs()
+    let specs: Vec<_> = statscraft_syntax::command_specs()
         .iter()
-        .filter(|spec| spec.example.contains("survey.sav"));
+        .filter(|spec| spec.example.contains("survey.sav"))
+        .collect();
+    assert!(!specs.is_empty(), "no command example reads survey.sav");
     for spec in specs {
+        // a folder of its own for each, as the example may write files
         let dir = Workdir::new(&format!("example-{}", spec.name.replace(' ', "-")));
         std::fs::copy(&sample, dir.0.join("survey.sav")).unwrap();
-        std::fs::write(dir.0.join("example.sps"), spec.example).unwrap();
-        let out = dir.ok(&["run", "example.sps"]);
+        let mut session = statscraft_engine::session::Session::default();
+        session.set_work_dir(dir.0.clone()).unwrap();
+        let result = session
+            .run(spec.example, None)
+            .unwrap_or_else(|e| panic!("{}: {e:?}", spec.name));
+        let out = result.output_with(false, false, false);
         assert!(!out.contains("warning:"), "{}: {out}", spec.name);
         if let Some(expected) = statscraft_syntax::example_output(spec.name) {
             assert!(
