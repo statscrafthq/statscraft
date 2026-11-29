@@ -4,6 +4,7 @@
 //! transformed proximities. Exact cases: distances of points in a plane, plain and with
 //! dimension weights per source, are recovered with stress 0.
 
+use crate::common::JUDGES;
 use crate::common::{number, table};
 use statscraft_data::Values;
 use statscraft_engine::{Cell, Engine, Table};
@@ -20,34 +21,6 @@ BEGIN DATA.
 6.96 10.63 5.91 10.83 8.17 0 10.55 7.51
 1.91 3.82 5.6 1.89 0.84 10.55 0 2.03
 1.98 4.64 2.8 2.62 3.13 7.51 2.03 0
-END DATA.
-";
-
-/// Three judges' distances among seven items, each judge stretching the two axes of one
-/// layout differently, with noise.
-const JUDGES: &str = "DATA LIST FREE /a1 TO a7.
-BEGIN DATA.
-0 6.92 12.24 3.57 2.46 7.61 5.11
-6.92 0 6.47 6.38 8.96 4.19 3.82
-12.24 6.47 0 10.21 11.19 3.72 7.02
-3.57 6.38 10.21 0 3.14 6.9 4.69
-2.46 8.96 11.19 3.14 0 9.43 6.03
-7.61 4.19 3.72 6.9 9.43 0 2.81
-5.11 3.82 7.02 4.69 6.03 2.81 0
-0 4.1 10.87 7.72 4.45 7.66 4.04
-4.1 0 11.67 9.22 7.39 8.68 5.62
-10.87 11.67 0 4.88 9.05 3.45 6.6
-7.72 9.22 4.88 0 2.98 3.33 4.68
-4.45 7.39 9.05 2.98 0 4.8 3.43
-7.66 8.68 3.45 3.33 4.8 0 3.51
-4.04 5.62 6.6 4.68 3.43 3.51 0
-0 5.83 9.05 5.15 3.56 6.41 4.46
-5.83 0 8.8 8.89 7.29 6.54 4.04
-9.05 8.8 0 5.77 8.56 3.58 5.93
-5.15 8.89 5.77 0 3.09 4.06 3.8
-3.56 7.29 8.56 3.09 0 6.35 4.59
-6.41 6.54 3.58 4.06 6.35 0 2.88
-4.46 4.04 5.93 3.8 4.59 2.88 0
 END DATA.
 ";
 
