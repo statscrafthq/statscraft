@@ -1305,10 +1305,8 @@ impl Engine {
                 let dj = d.only(j);
                 let fj = Fit::new_centered(&dj, effects.clone(), &dj.y, command.eps);
                 let mut out = univariate(command, &dj, &fj, text, &label_of, &mut warnings)?;
-                if j > 0 {
-                    // the Between-Subjects Factors table is the same for every dependent
-                    out.remove(0);
-                }
+                // the Between-Subjects Factors table is the same for every dependent
+                out.retain(|t| j == 0 || t.title != "Between-Subjects Factors");
                 tables.extend(out);
                 let charts = plots(command, &dj, &fj, text, &label_of)?;
                 self.charts.extend(charts);
