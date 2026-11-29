@@ -74,15 +74,12 @@ const ANY: usize = usize::MAX;
 
 static RUNS: AtomicUsize = AtomicUsize::new(0);
 
-fn setup(case: &str) -> Option<(PathBuf, PathBuf)> {
-    let Some(pspp) = env::var_os("STATSCRAFT_PSPP") else {
-        eprintln!("{case}: skipped, STATSCRAFT_PSPP is not set");
-        return None;
-    };
+fn setup() -> (PathBuf, PathBuf) {
+    let pspp = env::var_os("STATSCRAFT_PSPP").expect("STATSCRAFT_PSPP names the PSPP executable");
     let run = RUNS.fetch_add(1, Ordering::Relaxed);
     let dir = env::temp_dir().join(format!("statscraft-factor-{}-{run}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
-    Some((PathBuf::from(pspp), dir))
+    (PathBuf::from(pspp), dir)
 }
 
 fn ours(case: &str, dir: &Path, syntax: &str) -> Vec<Table> {
@@ -201,9 +198,7 @@ type Skip = (&'static str, usize, usize);
 
 /// `skip` holds the cells left out.
 fn compare_factor(case: &str, syntax: &str, skip: &[Skip]) {
-    let Some((program, dir)) = setup(case) else {
-        return;
-    };
+    let (program, dir) = setup();
     let syntax = format!("{DATA}{syntax}\n");
     let output = pspp(case, &program, &dir, &syntax);
     let mine = ours(case, &dir, &syntax);
@@ -391,9 +386,7 @@ fn quick_cluster_centers_and_saved_values() {
         ("two", "", "CLUSTERS(2) MXITER(20)"),
         ("four", "", "CLUSTERS(4) MXITER(30)"),
     ] {
-        let Some((program, dir)) = setup(case) else {
-            return;
-        };
+        let (program, dir) = setup();
         let job = |out: &str| {
             format!(
                 "{DATA}{prefix}QUICK CLUSTER x1 x2 x4 x5 /CRITERIA={criteria} /SAVE=CLUSTER(cl) DISTANCE(di).\n\
