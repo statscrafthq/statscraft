@@ -678,8 +678,9 @@ fn descriptives_missing_options_sort_and_weighted_z_scores_agree_with_r() {
     );
     assert_eq!(order("DESCRIPTIVES x y z /SORT=NAME(D)."), ["z", "y", "x"]);
     assert_eq!(order("DESCRIPTIVES x y z /SORT=MEAN(D)."), ["x", "y", "z"]);
-    // weighted, listwise: the z-scores of the listwise cases use the weighted mean and sd; a case
-    // missing on any variable gets none
+    // weighted, listwise: the z-scores use the weighted mean and sd of the listwise cases; a case
+    // gets none only where its own value is missing (Algorithms manual), so a case left out of
+    // the statistics by another variable still gets (value - mean) / sd
     let (engine, t) = engine_run("WEIGHT BY w.\nDESCRIPTIVES x y z /MISSING=LISTWISE /SAVE.");
     near(
         value(&t, "Descriptive Statistics", "Valid N (listwise)", "N"),
@@ -723,8 +724,21 @@ fn descriptives_missing_options_sort_and_weighted_z_scores_agree_with_r() {
                 &format!("{name} case {case}"),
             );
         }
-        // case 3 is missing x, case 8 is missing y, case 14 is missing z: none gets a score
-        assert_eq!(col.get(2), None);
-        assert_eq!(col.get(7), None);
+        // case 3 is missing x (y 4.4, z 14.0), case 8 is missing y (x 53, z 13.3)
+        let (own3, own8) = [
+            (None, Some(53.0)),
+            (Some(4.4), None),
+            (Some(14.0), Some(13.3)),
+        ][columns.iter().position(|c| c == name).unwrap()];
+        for (case, own) in [(2usize, own3), (7, own8)] {
+            match own {
+                None => assert_eq!(col.get(case), None, "{name} case {case}"),
+                Some(v) => near(
+                    col.get(case).expect("a z-score"),
+                    (v - mean_sd.0) / mean_sd.1,
+                    &format!("{name} case {case}"),
+                ),
+            }
+        }
     }
 }
