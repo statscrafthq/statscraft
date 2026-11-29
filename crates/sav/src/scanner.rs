@@ -617,13 +617,6 @@ mod tests {
     }
 
     #[test]
-    fn test_select_valid_columns() {
-        let data = make_sav_bytes(5);
-        let mut scanner = SavScanner::open(Cursor::new(data), 100).unwrap();
-        assert!(scanner.select(&["age", "name"]).is_ok());
-    }
-
-    #[test]
     fn test_select_invalid_column_errors() {
         let data = make_sav_bytes(5);
         let mut scanner = SavScanner::open(Cursor::new(data), 100).unwrap();

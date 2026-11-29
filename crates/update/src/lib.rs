@@ -563,12 +563,18 @@ mod tests {
     }
 
     #[test]
-    fn versions_compare_as_semver() {
-        let v = |s: &str| Version::parse(s).unwrap();
-        assert!(v("0.10.0") > v("0.9.0"));
-        assert!(v("1.0.0") > v("1.0.0-rc.1"));
-        assert!(v("0.2.1") > v("0.2.0"));
-        assert!(v("0.2.0") <= v("0.2.0"));
+    fn a_release_is_newer_only_above_the_running_version() {
+        let release = |v: Version| Release::files(DOWNLOADS, v, &[]);
+        assert!(release(Version::new(99, 0, 0)).is_newer());
+        assert!(!release(Version::new(0, 0, 0)).is_newer());
+        // the running version itself is not an update, its next patch release is
+        let now = current();
+        assert!(!release(now.clone()).is_newer());
+        // a release candidate of the running version comes before it
+        let candidate = Version::parse(&format!("{now}-rc.1")).unwrap();
+        assert!(!release(candidate).is_newer());
+        let next = Version::new(now.major, now.minor, now.patch + 1);
+        assert!(release(next).is_newer());
     }
 
     #[test]
@@ -587,8 +593,6 @@ mod tests {
                 .ends_with(".deb")
         );
         assert!(release.url("missing.exe").is_err());
-        // the workspace version is below 0.2.0 until a release bumps it
-        assert_eq!(release.is_newer(), Version::new(0, 2, 0) > current());
         // drafts and prereleases are not updates; a tag that is no version is an error
         let draft = SAMPLE.replace(r#""draft": false"#, r#""draft": true"#);
         assert_eq!(Release::parse(&draft).unwrap(), None);

@@ -382,6 +382,16 @@ fn unknown_command_gets_a_did_you_mean_hint() {
 fn every_recognised_command_runs() {
     // every command the language has runs: none is recognised without running
     assert!(crate::unsupported_commands().is_empty());
+    // and each supported command is found again by its own full name
+    for spec in crate::command_specs() {
+        let words: Vec<&str> = spec.name.split(' ').collect();
+        assert_eq!(
+            crate::command_name(&words),
+            Some((spec.name, words.len())),
+            "{}",
+            spec.name
+        );
+    }
 }
 
 #[test]

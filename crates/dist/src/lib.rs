@@ -909,7 +909,9 @@ mod normal_quantile_tests {
         // edges keep their old answers
         assert_eq!(normal_quantile(0.5), 0.0);
         assert!(normal_quantile(f64::NAN).is_nan());
-        assert!(normal_quantile(0.0).is_infinite() || normal_quantile(0.0).is_nan());
+        // the ends of the range have no finite quantile and give NaN today, not an infinity
+        assert!(normal_quantile(0.0).is_nan());
+        assert!(normal_quantile(1.0).is_nan());
         assert!((normal_quantile(0.975) - 1.959_963_984_540_054).abs() < 1e-14);
         assert!((normal_quantile(0.025) + 1.959_963_984_540_054).abs() < 1e-14);
     }
