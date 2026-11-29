@@ -232,6 +232,7 @@ mod series_r;
 mod settings;
 mod shift_values;
 mod simulation;
+mod small_weights;
 mod spchart;
 mod split_filter;
 mod stab_basic_r;

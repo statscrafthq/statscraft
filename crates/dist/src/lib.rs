@@ -424,7 +424,8 @@ pub fn t_quantile(upper: f64, df: f64) -> f64 {
 
 /// The probability of an F with `d1` and `d2` degrees of freedom above `f`.
 pub fn f_p(f: f64, d1: f64, d2: f64) -> f64 {
-    if f.is_nan() {
+    // an F needs positive degrees of freedom; a weight that leaves none has no test
+    if f.is_nan() || d1.is_nan() || d2.is_nan() || d1 <= 0.0 || d2 <= 0.0 {
         return f64::NAN;
     }
     if f <= 0.0 {
@@ -1180,6 +1181,11 @@ mod tests {
         // the parameter search inverts the distribution function
         let delta = noncentral_t_parameter(2.5, 30.0, 0.975);
         assert!((noncentral_t_cdf(2.5, 30.0, delta) - 0.975).abs() < 1e-12);
+        // an F with no positive degrees of freedom has no probability; F(1, 1) exceeds 1 half
+        // of the time (the median of the ratio of two chi-square(1) is 1)
+        assert!(f_p(1.0, 1.0, -0.8).is_nan() && f_p(0.0, 1.0, 0.0).is_nan());
+        assert!(f_p(-1.0, 0.0, 3.0).is_nan());
+        assert!(close(f_p(1.0, 1.0, 1.0), 0.5, 1e-12));
         assert!(close(hedges_j(10.0), HEDGES_10, 1e-13));
         // J(k) needs k > 1: Gamma(0) has no value, so J(1) is not 0
         assert!(hedges_j(1.0).is_nan() && hedges_j(0.0).is_nan() && hedges_j(-3.0).is_nan());

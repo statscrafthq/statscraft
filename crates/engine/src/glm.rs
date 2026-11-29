@@ -2576,12 +2576,22 @@ pub(crate) fn levene_of(groups: &[Vec<(f64, f64)>]) -> (f64, f64, f64, f64) {
         .map(|(g, s)| g.iter().map(|p| p.1 * (p.0 - s.1).powi(2)).sum())
         .collect();
     let within: f64 = u.iter().sum();
-    let statistic = (w - k) / (k - 1.0) * between / within;
-    let v = within * within
-        / u.iter()
-            .zip(&stats)
-            .map(|(u, s)| u * u / (s.0 - 1.0))
-            .sum::<f64>();
+    // the weights must exceed the number of groups for the error degrees of freedom to be positive
+    let statistic = if w > k {
+        (w - k) / (k - 1.0) * between / within
+    } else {
+        f64::NAN
+    };
+    // a group of weight 1 or less has no degrees of freedom of its own
+    let v = if stats.iter().any(|s| s.0 <= 1.0) {
+        f64::NAN
+    } else {
+        within * within
+            / u.iter()
+                .zip(&stats)
+                .map(|(u, s)| u * u / (s.0 - 1.0))
+                .sum::<f64>()
+    };
     (statistic, k - 1.0, w - k, v)
 }
 
@@ -2614,7 +2624,7 @@ fn levene(d: &Data, fit: &Fit) -> Option<Table> {
             text(name),
             number(Some(statistic)),
             number(Some(df1)),
-            number(Some(df2_shown)),
+            number(Some(df2_shown).filter(|d| *d > 0.0)),
             number(Some(f_p(statistic, df1, df2_shown))),
         ]);
     };

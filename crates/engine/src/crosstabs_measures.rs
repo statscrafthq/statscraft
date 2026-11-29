@@ -493,7 +493,11 @@ impl Counts<'_> {
             }
         }
         let ase = (4.0 / delta.powi(4) * s).sqrt();
-        let x = (w - 1.0) * (c as f64 - 1.0) * tau;
+        let x = if w > 1.0 {
+            (w - 1.0) * (c as f64 - 1.0) * tau
+        } else {
+            f64::NAN
+        };
         (tau, ase, x, ((r - 1) * (c - 1)) as f64)
     }
 
@@ -572,7 +576,12 @@ impl Counts<'_> {
             }
         }
         let ase = (var / scale.powi(4)).sqrt();
-        let t = rho * (w - 2.0).sqrt() / (1.0 - rho * rho).sqrt();
+        // W - 2 degrees of freedom: none to test at W = 2 or less
+        let t = if w > 2.0 {
+            rho * (w - 2.0).sqrt() / (1.0 - rho * rho).sqrt()
+        } else {
+            f64::NAN
+        };
         Line {
             ase: Some(ase),
             t: t.is_finite().then_some(t),

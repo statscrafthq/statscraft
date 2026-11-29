@@ -1027,7 +1027,11 @@ impl Engine {
                     .zip(&z)
                     .map(|(d, g)| d.iter().map(|(x, w)| w * (x - g.mean).powi(2)).sum::<f64>())
                     .sum();
-                let statistic = (w - k) * spread / ((k - 1.0) * inside);
+                let statistic = if w > k {
+                    (w - k) * spread / ((k - 1.0) * inside)
+                } else {
+                    f64::NAN
+                };
                 let mut levene_row = |label: &str, statistic: f64, df1: f64, df2: f64| {
                     levene.push(vec![
                         if levene.len() % 4 == 0 {
@@ -1038,7 +1042,7 @@ impl Engine {
                         Cell::Text(label.into()),
                         number(Some(statistic)),
                         number(Some(df1)),
-                        number(Some(df2)),
+                        number(Some(df2).filter(|d| *d > 0.0)),
                         number(Some(f_p(statistic, df1, df2))),
                     ]);
                 };
