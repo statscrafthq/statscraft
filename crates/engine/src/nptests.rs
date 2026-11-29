@@ -1420,8 +1420,8 @@ impl<'d> Np<'d> {
             h = ((nc - 2.0) / 2.0).floor().max(0.0);
         }
         let trimmed = s.grouped.control_span(h);
-        let trimmed_p = trimmed.map(|t| moses_p(t, nc, ne, h));
-        let decide = if h > 0.0 { trimmed_p } else { Some(p) };
+        let trimmed_p = trimmed.and_then(|t| moses_p(t, nc, ne, h));
+        let decide = if h > 0.0 { trimmed_p } else { p };
         self.summarize(
             s.same("range"),
             "Independent-Samples Moses Test of Extreme Reaction",
@@ -1436,7 +1436,10 @@ impl<'d> Np<'d> {
             vec![
                 ("Total N", Cell::Number(nc + ne)),
                 ("Observed Control Group Span", Cell::Number(span)),
-                ("Exact Sig. (1-sided test), Observed", Cell::Number(p)),
+                (
+                    "Exact Sig. (1-sided test), Observed",
+                    crate::descriptives::number(p),
+                ),
                 (
                     "Trimmed Control Group Span",
                     crate::descriptives::number(trimmed),

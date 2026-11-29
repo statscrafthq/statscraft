@@ -366,18 +366,22 @@ fn choose(n: f64, k: f64) -> f64 {
 }
 
 /// The exact one-tailed probability of a Moses span at most `span` with `h` trimmed from each
-/// end of `nc` control and `ne` experimental cases.
-pub(crate) fn moses_p(span: f64, nc: f64, ne: f64, h: f64) -> f64 {
+/// end of `nc` control and `ne` experimental cases. None unless at least 2 control cases are
+/// left after the trimming: with one the span is always 1 and the formula has no meaning.
+pub(crate) fn moses_p(span: f64, nc: f64, ne: f64, h: f64) -> Option<f64> {
+    if nc - 2.0 * h < 2.0 {
+        return None;
+    }
     let g = span - (nc - 2.0 * h);
     if g < 0.0 {
-        return 0.0;
+        return Some(0.0);
     }
     let mut sum = 0.0;
     for i in 0..=(g as i64) {
         let i = i as f64;
         sum += choose(i + nc - 2.0 * h - 2.0, i) * choose(ne + 2.0 * h + 1.0 - i, ne - i);
     }
-    (sum / choose(nc + ne, nc)).min(1.0)
+    Some((sum / choose(nc + ne, nc)).min(1.0))
 }
 
 /// The fewest and the most runs of two groups over sorted blocks of tied values, each block
@@ -681,9 +685,9 @@ pub(crate) fn groups(
                 let trimmed = d.control_span(h);
                 let values = [
                     span,
-                    span.map(|s| moses_p(s, nc, ne, 0.0)),
+                    span.and_then(|s| moses_p(s, nc, ne, 0.0)),
                     trimmed,
-                    trimmed.map(|s| moses_p(s, nc, ne, h)),
+                    trimmed.and_then(|s| moses_p(s, nc, ne, h)),
                     Some(h),
                 ];
                 for (s, value) in stats.iter_mut().zip(values) {
@@ -1157,9 +1161,12 @@ mod tests {
     #[test]
     fn moses_distribution_sums_to_one() {
         // spans of 3 control cases among 7: from 3 to 7
-        let all = moses_p(7.0, 3.0, 4.0, 0.0);
+        let all = moses_p(7.0, 3.0, 4.0, 0.0).unwrap();
         assert!((all - 1.0).abs() < 1e-12);
         // span 3: the controls adjacent, 5 of the C(7, 3) = 35 placements
-        assert!((moses_p(3.0, 3.0, 4.0, 0.0) - 5.0 / 35.0).abs() < 1e-12);
+        assert!((moses_p(3.0, 3.0, 4.0, 0.0).unwrap() - 5.0 / 35.0).abs() < 1e-12);
+        // one control case left after the trimming, or none: no probability
+        assert_eq!(moses_p(1.0, 3.0, 3.0, 1.0), None);
+        assert_eq!(moses_p(1.0, 1.0, 5.0, 0.0), None);
     }
 }
