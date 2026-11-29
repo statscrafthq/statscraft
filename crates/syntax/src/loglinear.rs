@@ -247,6 +247,9 @@ pub(crate) fn weight_matrix(p: &mut Parser) -> PResult<Vec<f64>> {
     value_matrix(p, "cell weight", "CWEIGHT needs the cell weights")
 }
 
+/// The most values a parenthesised list may hold, repeats counted.
+const MOST_VALUES: f64 = 1_000_000.0;
+
 /// `(v v n*v ...)`: numbers where `n*v` repeats v n times; `noun` names a value in messages.
 pub(crate) fn value_matrix(p: &mut Parser, noun: &str, empty: &str) -> PResult<Vec<f64>> {
     p.expect(Punct::LParen)?;
@@ -262,6 +265,13 @@ pub(crate) fn value_matrix(p: &mut Parser, noun: &str, empty: &str) -> PResult<V
                 start,
                 first >= 1.0 && first.fract() == 0.0,
                 "the repeat count before * is a positive whole number",
+            )?;
+            // a repeat of 2^31 would be 16 GB of numbers
+            check(
+                p,
+                start,
+                out.len() as f64 + first <= MOST_VALUES,
+                "a list of values holds at most 1000000",
             )?;
             let Some(w) = p.number() else {
                 return Err(p.unexpected(&[&format!("a {noun}")]));

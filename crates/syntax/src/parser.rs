@@ -210,7 +210,7 @@ impl<'a> Parser<'a> {
             }
             (Some(TokenKind::Punct(Punct::Minus)), Some(TokenKind::Number(n))) => {
                 self.pos += 2;
-                Some(-n)
+                Some(0.0 - n)
             }
             _ => None,
         }

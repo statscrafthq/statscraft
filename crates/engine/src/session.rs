@@ -175,6 +175,13 @@ impl<'a> SourceLines<'a> {
         Self(text.lines().collect())
     }
 
+    /// The number of characters of line `number`, counted from 1.
+    pub fn width(&self, number: u32) -> Option<usize> {
+        self.0
+            .get((number as usize).checked_sub(1)?)
+            .map(|line| line.chars().count())
+    }
+
     /// Lines `first` to `last`, counted from 1, joined by line breaks: `source_lines`.
     pub fn get(&self, first: u32, last: u32) -> String {
         let from = (first.saturating_sub(1) as usize).min(self.0.len());
@@ -1023,6 +1030,30 @@ impl<T> RunQueue<T> {
     }
 }
 
+/// A syntax error as a failure. A column beyond the end of its line is the column of the text a
+/// macro made of that line (a MATRIX program, which keeps no origin of its lines, reports so):
+/// the hint says it, as that of an error in an expansion that has one does.
+fn syntax_failure(e: SyntaxError, lines: &SourceLines) -> Failure {
+    let mut failure = Failure::syntax(e);
+    let beyond = match (failure.line, failure.column) {
+        (Some(line), Some(column)) => lines
+            .width(line)
+            .is_some_and(|width| column as usize > width + 1),
+        _ => false,
+    };
+    let known = failure
+        .hint
+        .as_deref()
+        .is_some_and(|h| h.starts_with("in "));
+    if beyond && !known {
+        failure.hint = Some(match failure.hint.take() {
+            Some(own) => format!("in the expansion of a macro; {own}"),
+            None => "in the expansion of a macro".into(),
+        });
+    }
+    failure
+}
+
 fn run(
     mut engine: Engine,
     source: &str,
@@ -1031,6 +1062,7 @@ fn run(
     // macros of earlier runs serve this one; those of the lines that run are kept after it
     let start = engine.macros().clone();
     let mut macros = start.clone();
+    let source_lines = SourceLines::new(source);
     let all = statscraft_syntax::split_commands_with(
         source,
         // INSERT and INCLUDE read their files here, from where the run's commands would look
@@ -1038,10 +1070,10 @@ fn run(
         &mut macros,
         lines,
     )
-    .map_err(|e| vec![Failure::syntax(e)])?;
+    .map_err(|e| vec![syntax_failure(e, &source_lines)])?;
     let selected: &[RawCommand] = match lines {
         Some((first, last)) => statscraft_syntax::select_lines(&all, first, last)
-            .map_err(|e| vec![Failure::syntax(e)])?,
+            .map_err(|e| vec![syntax_failure(e, &source_lines)])?,
         None => &all,
     };
     let mut commands: Vec<(RawCommand, Command)> = Vec::new();
@@ -1056,7 +1088,7 @@ fn run(
                 };
                 commands.push((raw, command));
             }
-            Err(e) => errors.push(Failure::syntax(e)),
+            Err(e) => errors.push(syntax_failure(e, &source_lines)),
         }
     }
     if !errors.is_empty() {

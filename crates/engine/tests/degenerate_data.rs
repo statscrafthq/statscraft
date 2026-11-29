@@ -289,6 +289,8 @@ pub(crate) fn problems(table: &Table) -> Vec<String> {
                 Cell::Number(n) if *n < 0.0 && titles[c] == "df" => {
                     found.push(format!("{} row {r}: df {n}", table.title));
                 }
+                // the stem of the values between -1 and 0 is "-0" in a stem-and-leaf plot
+                Cell::Text(t) if table.title.starts_with("Stem-and-leaf") && t.trim() == "-0" => {}
                 Cell::Text(t) if !clean(t) => {
                     found.push(format!("{} row {r}: text {t:?}", table.title));
                 }
