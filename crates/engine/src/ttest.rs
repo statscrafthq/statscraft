@@ -735,7 +735,7 @@ fn paired(run: &mut Run, command: &TTest, pairs: &[(Variable, Variable)]) -> Vec
         }
         let w = mx.w;
         let r = sxy / (mx.sd() * my.sd());
-        let tr = r * ((w - 2.0) / (1.0 - r * r)).sqrt();
+        let tr = r * ((w - 2.0) / (1.0 - r * r).max(0.0)).sqrt();
         correlations.push(vec![
             pair.clone(),
             Cell::Text(format!(

@@ -41,6 +41,11 @@ pub fn gamma_q(a: f64, x: f64) -> f64 {
     if x <= 0.0 {
         return 1.0;
     }
+    // the whole upper tail lies below an infinite x (erfc of an infinite z, a t of a perfect
+    // correlation)
+    if x == f64::INFINITY {
+        return 0.0;
+    }
     let front = (-x + a * x.ln() - ln_gamma(a)).exp();
     if x < a + 1.0 {
         return (1.0 - gamma_series(a, x) * front).max(0.0);
@@ -56,6 +61,9 @@ pub fn gamma_p(a: f64, x: f64) -> f64 {
     }
     if x <= 0.0 {
         return 0.0;
+    }
+    if x == f64::INFINITY {
+        return 1.0;
     }
     let front = (-x + a * x.ln() - ln_gamma(a)).exp();
     if x < a + 1.0 {
@@ -796,6 +804,13 @@ fn noncentral_t_sum(t: f64, df: f64, delta: f64) -> f64 {
     if top.is_nan() || top + 1.0 == top {
         return if delta > 0.0 { 0.0 } else { 1.0 };
     }
+    // the sum takes at most 100,000 terms on each side of the largest, which holds 6 standard
+    // deviations of the Poisson weights (sqrt(lambda) terms each) only up to lambda of 2.7E8;
+    // beyond that a loop that stops early is missing most of the mass (36% at delta 3E5), so
+    // there is no value
+    if 6.0 * lambda.sqrt() > 100_000.0 {
+        return f64::NAN;
+    }
     let mut sum = 0.0;
     for k in 0..=100_000 {
         let j = top - f64::from(k);
@@ -828,8 +843,20 @@ pub fn noncentral_t_parameter(t: f64, df: f64, p: f64) -> f64 {
     } else {
         2.0 + t.abs()
     };
-    while (f(t - width) < 0.0 || f(t + width) > 0.0) && width < 1e6 {
+    // no ceiling on the bracket: one that stopped at 1E6 handed a wrong limit to the solver; a
+    // noncentrality the sum cannot evaluate (see `noncentral_t_sum`) is no limit at all
+    loop {
+        let (low, high) = (f(t - width), f(t + width));
+        if low.is_nan() || high.is_nan() {
+            return f64::NAN;
+        }
+        if low >= 0.0 && high <= 0.0 {
+            break;
+        }
         width *= 2.0;
+        if !width.is_finite() {
+            return f64::NAN;
+        }
     }
     solve(f, t - width, t + width)
 }
@@ -1264,5 +1291,23 @@ mod tests {
         assert!(close(got, 2.758_996_978_373_59, 1e-9), "{got}");
         let got = dunnett_quantile(0.05, &equal, 10.0, false);
         assert!(close(got, 2.337_559_069_576_3, 1e-9), "{got}");
+    }
+}
+
+#[cfg(test)]
+mod infinite_and_huge_tests {
+    use super::*;
+
+    // The upper tail of an infinite x is empty and its lower tail is everything (a perfect
+    // correlation has t = infinity). The sum for the noncentral t takes 100,000 terms a side,
+    // which holds the Poisson weights only up to a noncentrality of about 23,000: beyond it
+    // there is no value (it had 36% of the mass at 3E5), and a limit that needs one has none.
+    #[test]
+    fn infinite_arguments_and_noncentralities_beyond_the_sum_are_handled() {
+        assert_eq!(gamma_q(0.5, f64::INFINITY), 0.0);
+        assert_eq!(gamma_p(0.5, f64::INFINITY), 1.0);
+        assert_eq!(t_p(f64::INFINITY, 2e7), 0.0);
+        assert!(noncentral_t_cdf(3e5, 2.0, 3e5).is_nan());
+        assert!(noncentral_t_parameter(173_207.0, 2.0, 0.975).is_nan());
     }
 }

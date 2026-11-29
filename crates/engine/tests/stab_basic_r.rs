@@ -283,7 +283,8 @@ fn correlations_of_values_far_from_zero_and_very_small() {
                 0.955600550211704,
             ),
             ("Correlations", "big / Pearson Correlation", "tiny", 1.0),
-            ("Correlations", "big / Sig. (2-tailed)", "tiny", f64::NAN),
+            // a perfect correlation: t is infinite and the significance 0 (R's cor.test), not empty
+            ("Correlations", "big / Sig. (2-tailed)", "tiny", 0.0),
             (
                 "Correlations",
                 "big2 / Pearson Correlation",
@@ -309,7 +310,7 @@ fn correlations_of_values_far_from_zero_and_very_small() {
                 0.955600550211704,
             ),
             ("Correlations", "tiny / Pearson Correlation", "big", 1.0),
-            ("Correlations", "tiny / Sig. (2-tailed)", "big", f64::NAN),
+            ("Correlations", "tiny / Sig. (2-tailed)", "big", 0.0),
             (
                 "Correlations",
                 "tiny / Pearson Correlation",

@@ -171,6 +171,7 @@ mod nlr;
 mod no_valid_cases;
 mod nomreg;
 mod nomreg_plum_r;
+mod noncentral_range;
 mod npar;
 mod npar_r;
 mod nptests;
