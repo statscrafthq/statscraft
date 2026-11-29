@@ -134,6 +134,7 @@ mod km_survival;
 mod knn;
 mod lag_sample_r;
 mod large_offsets;
+mod large_weights_rank_tests;
 mod legacy_scaling;
 mod leverage_of_unselected_cases;
 mod list_r;

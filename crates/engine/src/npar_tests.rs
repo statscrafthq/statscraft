@@ -171,16 +171,22 @@ pub(crate) fn tied_ranks(pairs: &[(f64, f64)]) -> (Vec<f64>, f64) {
     (ranks, ties[1] + 3.0 * ties[0])
 }
 
+/// The standard deviation of the number of runs, None when it is not a positive finite number.
+/// The variance 2 n1 n2 (2 n1 n2 - n) / (n^2 (n - 1)) is taken in factors, so weights up to
+/// 1E150 do not overflow in the product, and one that still does is no standard deviation, not
+/// a reason for a Z of 0.
+pub(crate) fn runs_sd(n1: f64, n2: f64) -> Option<f64> {
+    let n = n1 + n2;
+    let variance = 2.0 * (n1 / n) * (n2 / n) * (2.0 * n1 * (n2 / (n - 1.0)) - n / (n - 1.0));
+    (variance > 0.0 && variance.is_finite()).then(|| variance.sqrt())
+}
+
 /// Z of a runs count with mean and standard deviation of the runs test; below 50 cases
 /// corrected by 0.5 toward the mean.
 pub(crate) fn runs_z(runs: f64, n1: f64, n2: f64) -> Option<f64> {
     let n = n1 + n2;
     let mean = 2.0 * n1 * n2 / n + 1.0;
-    let variance = 2.0 * n1 * n2 * (2.0 * n1 * n2 - n) / (n * n * (n - 1.0));
-    if variance.is_nan() || variance <= 0.0 {
-        return None;
-    }
-    let sd = variance.sqrt();
+    let sd = runs_sd(n1, n2)?;
     let d = runs - mean;
     Some(if n >= 50.0 {
         d / sd
@@ -1454,7 +1460,8 @@ fn wilcoxon(run: &mut Run, pairs: &[(Variable, Variable)]) -> Vec<Table> {
             Cell::Empty,
         ]);
         let variance = signed.variance();
-        let z = (variance > 0.0).then(|| (sp.min(sn) - n * (n + 1.0) / 4.0) / variance.sqrt());
+        let z = (variance > 0.0 && variance.is_finite())
+            .then(|| (sp.min(sn) - n * (n + 1.0) / 4.0) / variance.sqrt());
         bases.push(if sp < sn { "positive" } else { "negative" });
         let exact = if run.exact && n > 0.0 {
             let doubled: Vec<(u64, u64)> = nonzero
@@ -1692,7 +1699,7 @@ fn marginal_homogeneity(run: &mut Run, pairs: &[(Variable, Variable)]) -> Vec<Ta
             continue;
         }
         let [observed, mean, sd, off] = marginal_statistic(&cases);
-        let z = (sd > 0.0).then(|| (observed - mean) / sd);
+        let z = (sd > 0.0 && sd.is_finite()).then(|| (observed - mean) / sd);
         // METHOD: each off-diagonal case puts either value of its pair first with probability
         // one half, given the pairs
         let exact = if run.exact && sd > 0.0 {

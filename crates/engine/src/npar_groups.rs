@@ -797,7 +797,7 @@ pub(crate) fn groups(
                 let n = d.sizes();
                 let total: f64 = n.iter().sum();
                 let [t, mean, sd] = d.jonckheere();
-                let usable = d.keys.len() >= 2 && sd > 0.0;
+                let usable = d.keys.len() >= 2 && sd > 0.0 && sd.is_finite();
                 let z = usable.then(|| (t - mean) / sd);
                 let mut row = vec![text(name.clone())];
                 row.extend(
@@ -906,7 +906,8 @@ fn mann_whitney(run: &mut Run, names: &[String], data: &[Grouped], group: &Varia
             (u1, s[1])
         };
         let variance = mw.variance;
-        let z = (usable && variance > 0.0).then(|| (u - product / 2.0) / variance.sqrt());
+        let z = (usable && variance > 0.0 && variance.is_finite())
+            .then(|| (u - product / 2.0) / variance.sqrt());
         let exact_default = mw.exact;
         let exact = if run.exact && usable {
             let (ranked, _) = d.ranked();

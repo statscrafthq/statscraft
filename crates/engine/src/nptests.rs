@@ -41,7 +41,7 @@ use crate::means::is_valid;
 use crate::npar_groups::{Grouped, moses_p, run_bounds};
 use crate::npar_tests::{
     SignedRanks, cochran, friedman, ks_cdf, ks_extremes, ks_problem, marginal_statistic, middle,
-    runs_exact, runs_z, sign_exact, smirnov_p_pi, tally, text,
+    runs_exact, runs_sd, runs_z, sign_exact, smirnov_p_pi, tally, text,
 };
 use crate::random::{Random, time_seed};
 use crate::shown::Shown;
@@ -458,9 +458,9 @@ impl<'d> Np<'d> {
         self.intervals.push(vec![
             text(kind),
             text(parameter),
-            Cell::Number(estimate),
-            Cell::Number(limits[0]),
-            Cell::Number(limits[1]),
+            crate::descriptives::number(Some(estimate)),
+            crate::descriptives::number(Some(limits[0])),
+            crate::descriptives::number(Some(limits[1])),
         ]);
     }
 
@@ -1298,31 +1298,33 @@ impl<'d> Np<'d> {
         let total = n1 + n2;
         let (fewest, most) = run_bounds(&s.grouped.blocks());
         let mean = 2.0 * n1 * n2 / total + 1.0;
-        let sd = (2.0 * n1 * n2 * (2.0 * n1 * n2 - total) / (total * total * (total - 1.0))).sqrt();
-        // below 50 cases a half run toward the lower tail, which the one-sided test looks at
-        let z = |r: f64| {
+        let sd = runs_sd(n1, n2);
+        // below 50 cases a half run toward the lower tail, which the one-sided test looks at;
+        // None when the standard deviation is not a positive finite number
+        let z = |r: f64| -> Option<f64> {
+            let sd = sd?;
             let d = r - mean;
-            if total >= 50.0 {
+            Some(if total >= 50.0 {
                 d / sd
             } else if d.abs() >= 0.5 {
                 (d + 0.5) / sd
             } else {
                 0.0
-            }
+            })
         };
         let exact = total <= 30.0;
-        let p = |r: f64| {
+        let p = |r: f64| -> Option<f64> {
             if exact {
-                runs_exact(r, n1, n2)[0]
+                Some(runs_exact(r, n1, n2)[0])
             } else {
-                normal_cdf(z(r))
+                z(r).map(normal_cdf)
             }
         };
         let kind = if exact { "Exact" } else { "Asymptotic" };
         self.summarize(
             s.same("distribution"),
             "Independent-Samples Wald-Wolfowitz Runs Test",
-            Sig::new(Some(p(most)), kind),
+            Sig::new(p(most), kind),
         );
         let label = if exact {
             "Exact Sig. (1-sided test)"
@@ -1333,8 +1335,11 @@ impl<'d> Np<'d> {
         if fewest == most {
             rows.extend([
                 ("Number of Runs", Cell::Number(most)),
-                ("Standardized Test Statistic", Cell::Number(z(most))),
-                (label, Cell::Number(p(most))),
+                (
+                    "Standardized Test Statistic",
+                    crate::descriptives::number(z(most)),
+                ),
+                (label, crate::descriptives::number(p(most))),
             ]);
         } else {
             let (low_label, high_label) = if exact {
@@ -1353,14 +1358,14 @@ impl<'d> Np<'d> {
                 ("Most Possible Runs", Cell::Number(most)),
                 (
                     "Standardized Test Statistic, Fewest Runs",
-                    Cell::Number(z(fewest)),
+                    crate::descriptives::number(z(fewest)),
                 ),
                 (
                     "Standardized Test Statistic, Most Runs",
-                    Cell::Number(z(most)),
+                    crate::descriptives::number(z(most)),
                 ),
-                (low_label, Cell::Number(p(fewest))),
-                (high_label, Cell::Number(p(most))),
+                (low_label, crate::descriptives::number(p(fewest))),
+                (high_label, crate::descriptives::number(p(most))),
             ]);
         }
         self.detail(
@@ -1453,6 +1458,12 @@ impl<'d> Np<'d> {
         kind: &str,
         parameter: String,
     ) {
+        // a spread that overflowed leaves no way to pick the limits: they are empty, not the
+        // extremes of the differences
+        if !(sd.is_finite() && sd >= 0.0) {
+            self.interval(kind, parameter, weighted_median(total, at), [f64::NAN; 2]);
+            return;
+        }
         let z = normal_quantile(1.0 - (1.0 - self.cilevel / 100.0) / 2.0);
         let i1 = (1.0 + (mean - z * sd).floor()).clamp(1.0, total);
         let i2 = (mean + z * sd).ceil().clamp(1.0, total);
@@ -2380,7 +2391,7 @@ struct Pair {
 impl Pair {
     /// A difference over its standard error with a two-sided normal significance.
     fn z(j: usize, k: usize, statistic: f64, se: f64) -> Pair {
-        let z = (se > 0.0).then(|| statistic / se);
+        let z = (se > 0.0 && se.is_finite()).then(|| statistic / se);
         Pair {
             j,
             k,
