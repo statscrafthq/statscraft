@@ -20,7 +20,9 @@ Download the package for your system from the [download page](https://statscraft
 - **Windows:** run the `setup.exe`. It installs for your user and needs no administrator rights. A `.zip` without an installer is there too.
 - **macOS:** unpack the `.tar.gz` and drag `Statscraft.app` to Applications. The first time, allow it under System Settings > Privacy & Security.
 - **Debian and Ubuntu:** `sudo apt install ./statscraft_X_amd64.deb`
-- **Other Linux:** unpack the `.tar.gz`.
+- **Other Linux:** unpack the `.tar.gz` into `~/.local` ([the steps](docs/install.md#other-linux)).
+
+On Linux the programs need glibc 2.39 or newer: Ubuntu 24.04, Debian 13 or Fedora 40, or any later version. On an older system, [build from source](CONTRIBUTING.md#build-from-source).
 
 Then open **Statscraft** from your applications menu, or check the command line with `statscraft --version`. To try it on invented data, use the sample file in [docs/sample](docs/sample/README.md) and follow [Getting started](docs/getting-started.md). [Install and update](docs/install.md) has every step, uninstalling and updates.
 

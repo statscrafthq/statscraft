@@ -10,9 +10,9 @@ Download the package for your system from the [download page](https://statscraft
 
 **macOS.** Double-click `statscraft-X-macos-universal.tar.gz` to unpack it, and drag `Statscraft.app` to **Applications**. The first time you open it, macOS says it cannot verify the app: click **Done**, then open **System Settings > Privacy & Security** and click **Open Anyway** next to the message about Statscraft.
 
-**Debian and Ubuntu.** Install the package with `sudo apt install ./statscraft_X_amd64.deb`. Statscraft is then in the applications menu.
+**Debian and Ubuntu.** Install the package with `sudo apt install ./statscraft_X_amd64.deb`. Statscraft is then in the applications menu. It needs Ubuntu 24.04 or Debian 13, or a later version.
 
-**Other Linux.** Unpack the tarball into `~/.local`: `tar -xzf statscraft-X-linux-x86_64.tar.gz --strip-components=1 -C ~/.local`.
+**Other Linux.** Unpack the tarball into `~/.local`: `mkdir -p ~/.local` and then `tar -xzf statscraft-X-linux-x86_64.tar.gz --strip-components=1 -C ~/.local`. The programs need glibc 2.39 or newer (Fedora 40, for one).
 
 [Install and update](install.md) has the details: the portable Windows version, the command line on macOS, how to uninstall and how updates work.
 

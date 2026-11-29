@@ -7,7 +7,7 @@
 
 [English](README.md) · Español · [简体中文](README.zh-CN.md)
 
-Esta traducción sigue el README.md en inglés de la versión 0.53.0. Si los dos textos no coinciden, vale el inglés.
+Esta traducción sigue el README.md en inglés de la versión 0.54.0. Si los dos textos no coinciden, vale el inglés.
 
 Statscraft es un programa de estadística libre y de código abierto para las ciencias sociales, pensado desde la primera línea para trabajar con agentes de IA. Es una alternativa a PSPP, Stata y SAS: lee archivos .sav y ejecuta la sintaxis que ya tiene, en Windows, macOS y Linux. Dos programas escritos en Rust comparten un mismo motor: la línea de comandos `statscraft` y la ventana de escritorio `statscraft-gui`.
 
@@ -22,7 +22,9 @@ Descargue el paquete para su sistema en la [página de descargas](https://statsc
 - **Windows:** ejecute el `setup.exe`. Se instala para su usuario y no pide derechos de administrador. También hay un `.zip` sin instalador.
 - **macOS:** descomprima el `.tar.gz` y arrastre `Statscraft.app` a Aplicaciones. La primera vez, permítalo en Ajustes del Sistema > Privacidad y seguridad.
 - **Debian y Ubuntu:** `sudo apt install ./statscraft_X_amd64.deb`
-- **Otros Linux:** descomprima el `.tar.gz`.
+- **Otros Linux:** descomprima el `.tar.gz` en `~/.local` ([los pasos](docs/install.md#other-linux), en inglés).
+
+En Linux los programas necesitan glibc 2.39 o posterior: Ubuntu 24.04, Debian 13 o Fedora 40, o una versión más reciente. En un sistema más antiguo, [compílelo desde el código fuente](CONTRIBUTING.md#build-from-source).
 
 Después abra **Statscraft** desde el menú de aplicaciones, o compruebe la línea de comandos con `statscraft --version`. Para probarlo con datos inventados, use el archivo de ejemplo de [docs/sample](docs/sample/README.md) y siga [Primeros pasos](docs/getting-started.md) (en inglés). [Instalar y actualizar](docs/install.md) (en inglés) tiene todos los pasos, la desinstalación y las actualizaciones.
 
