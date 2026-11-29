@@ -731,6 +731,7 @@ core-significance-range = el nivel de significación debe ser un número entre 0
 core-confidence-percent = el nivel de confianza debe ser un porcentaje entre 0 y 100
 core-not-a-time = { $text } no es una hora; escríbala como { $form }
 core-not-number-comma = { $text } no es un número; la marca decimal es la coma (SET DECIMAL=COMMA)
+core-not-number-group = { $text } se lee como marca de millares o como coma decimal; escríbalo sin la coma (la marca decimal es el punto)
 core-label-of-many = { $text } es la etiqueta de más de un valor de { $variable }
 core-not-number-or-label = { $text } no es un número ni la etiqueta de un valor de { $variable }
 core-paste-file-too-large = este archivo es demasiado grande para pegar: incluso una sola celda tardaría más de { $seconds } segundos

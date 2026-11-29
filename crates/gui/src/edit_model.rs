@@ -1339,7 +1339,8 @@ fn a_comma_typed_under_set_decimal_comma_is_stored_to_the_bit() {
 #[test]
 fn under_a_decimal_comma_a_period_or_a_second_comma_is_refused_with_the_reason() {
     let session = comma_session(false);
-    for text in ["3.5", "1.234,5", "1,2,3", "abc", "1;5"] {
+    // "1.234,5" is no longer here: proper thousands marks are read (see edits.rs)
+    for text in ["3.5", "1.23,5", "1,2,3", "abc", "1;5"] {
         assert!(comma_edit(&session, "income", 0, text).is_err(), "{text:?}");
     }
     let message = comma_edit(&session, "income", 0, "3.5").unwrap_err();
