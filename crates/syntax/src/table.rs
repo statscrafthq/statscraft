@@ -2473,8 +2473,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  ROTATION and SAVE before it, with a warning. Tables: Descriptive Statistics (UNIVARIATE),\n\
                  Correlation Matrix (CORRELATION, SIG, DET), Inverse of Correlation Matrix (INV), Covariance Matrix,\n\
                  KMO and Bartlett's Test (KMO), Anti-image Matrices (AIC), Communalities, Total Variance Explained,\n\
-                 Component or Factor Matrix, Goodness-of-fit Test (ML, GLS), Reproduced Correlations (REPR), the\n\
-                 rotated matrix with its transformation matrix, or Pattern, Structure and factor correlation\n\
+                 Component or Factor Matrix, Goodness-of-fit Test (ML, GLS), Reproduced Correlations (REPR;\n\
+                 Reproduced Covariances with METHOD=COVARIANCE), the rotated matrix with its transformation matrix, or Pattern, Structure and factor correlation\n\
                  matrices for OBLIMIN and PROMAX, Score Coefficient and Score Covariance Matrix (FSCORE). SORT\n\
                  orders the variables by the factor of their largest loading; BLANK(n) leaves out loadings below\n\
                  n in absolute value. SAVE adds scores by regression, Bartlett or Anderson-Rubin, named FAC1_1,\n\
@@ -2485,7 +2485,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  is a rotation) on the first two factors, with the third as depth when there are three or more, or\n\
                  one plot per pair given. METHOD=COVARIANCE analyzes the covariance matrix (with PC, PAF or IMAGE\n\
                  only; it needs the standard deviations in a correlation matrix file): the tables show the raw\n\
-                 loadings and communalities beside the rescaled ones, and MINEIGEN(n) counts in mean variances.\n\
+                 loadings and communalities beside the rescaled ones, the initial eigenvalues are those of the\n\
+                 covariance matrix, and MINEIGEN(n) counts in mean variances (mean image variances for IMAGE).\n\
                  MATRIX=OUT(COR=file) or OUT(COV=file) writes the means, standard deviations, counts\n\
                  and the matrix (a file, a dataset or * for the active dataset), OUT(FAC=file) the loadings and\n\
                  OUT(FSC=file) the means, deviations and score coefficients. MATRIX=IN(FAC=file) reads a\n\

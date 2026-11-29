@@ -1179,6 +1179,99 @@ fn covariance_image_factoring_is_the_correlation_analysis_scaled() {
 }
 
 #[test]
+fn covariance_image_eigenvalues_and_mineigen_are_on_the_covariance_scale() {
+    // R (lab/oracles/factor-cov-a15): the eigenvalues of cov(X) and their percents of its
+    // trace; the total image variance, sum of var(i) (1 - 1 / r^ii), is 256.798, so
+    // MINEIGEN(n) is n times 51.3596
+    let factors = |mineigen: &str| {
+        let tables = on_scales(&format!(
+            "FACTOR VARIABLES=x1 TO x5 /METHOD=COVARIANCE /PRINT=INITIAL EXTRACTION \
+             /CRITERIA=MINEIGEN({mineigen}) /EXTRACTION=IMAGE /ROTATION=NOROTATE."
+        ));
+        let v = find(&tables, "Total Variance Explained");
+        check(
+            &row(v, "1")[..3],
+            &[785.982055196670, 87.0111149142376, 87.0111149142376],
+            1e-9,
+            "first initial eigenvalue",
+        );
+        check(
+            &matrix_rows(v, "3")[0][..2],
+            &[6.98924657590174, 0.773735396322194],
+            1e-9,
+            "third initial eigenvalue",
+        );
+        (find(&tables, "Factor Matrix").columns.len() - 1) / 2
+    };
+    // 1.5 times 51.36 is 77.04: two eigenvalues above it (the correlation eigenvalues, 2.13
+    // and 1.32, had one above 1.5); 3 times 51.36 is 154.08: one
+    assert_eq!(factors("1.5"), 2);
+    assert_eq!(factors("3"), 1);
+}
+
+/// The numbers of every row labelled `name` in a matrix table, an empty cell as NaN.
+fn matrix_rows(table: &Table, name: &str) -> Vec<Vec<f64>> {
+    let h = table.row_headers;
+    table
+        .rows
+        .iter()
+        .filter(|r| label(&r[h - 1]) == name)
+        .map(|r| {
+            r[h..]
+                .iter()
+                .map(|c| match c {
+                    Cell::Empty => f64::NAN,
+                    c => number(c),
+                })
+                .collect()
+        })
+        .collect()
+}
+
+#[test]
+fn covariance_repr_reproduces_the_covariances() {
+    // R: the raw loadings L of two components of cov(X), L L' and cov(X) - L L'; residuals
+    // divided by the two standard deviations above 0.05: 3 of 10
+    let tables = on_scales(
+        "FACTOR VARIABLES=x1 TO x5 /METHOD=COVARIANCE /PRINT=REPR /CRITERIA=FACTORS(2) \
+         /ROTATION=NOROTATE.",
+    );
+    let t = find(&tables, "Reproduced Covariances");
+    let x1 = matrix_rows(t, "x1");
+    check(
+        &x1[0],
+        &[
+            0.0692508803206785,
+            0.222329697809789,
+            2.35833515195246,
+            0.0595307652844517,
+            6.27481811717622,
+        ],
+        1e-9,
+        "reproduced x1",
+    );
+    check(
+        &x1[1][1..],
+        &[
+            1.39514466116457,
+            -0.053591562208871,
+            -0.0610512781049645,
+            -0.0386642710223688,
+        ],
+        1e-9,
+        "residual x1",
+    );
+    let x3 = matrix_rows(t, "x3");
+    check(&[x3[0][4]], &[115.157214618576], 1e-9, "reproduced x3 x5");
+    check(&[x3[1][1]], &[-0.220965939050186], 1e-9, "residual x3 x2");
+    let caption = t.caption.as_deref().unwrap();
+    assert!(
+        caption.contains("There are 3 (30%) nonredundant residuals"),
+        "{caption}"
+    );
+}
+
+#[test]
 fn covariance_varimax_rotates_the_rescaled_loadings() {
     let tables = on_scales(
         "FACTOR VARIABLES=x1 TO x5 /METHOD=COVARIANCE /PRINT=EXTRACTION ROTATION \

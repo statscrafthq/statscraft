@@ -7,6 +7,8 @@
 //!   value never matches, a user-missing one does with INCLUDE; not with MATRIX=IN). Weights:
 //!   W is the total case weight; covariances divide by W - 1.
 //! - The number of factors is FACTORS(n), else the count of eigenvalues of R above MINEIGEN.
+//!   METHOD=COVARIANCE: the eigenvalues of the covariance matrix above MINEIGEN times the mean
+//!   variance (for IMAGE the mean image variance); REPR reproduces the covariances.
 //! - PC: loadings are the eigenvectors times the square roots of the eigenvalues. PAF iterates
 //!   the communalities on the diagonal from the squared multiple correlations (or DIAGONAL).
 //!   ALPHA and IMAGE follow Kaiser's formulas. ML, GLS and ULS minimize their fit function by
@@ -1709,10 +1711,7 @@ impl Engine {
             _ => r,
         };
         let var: Vec<f64> = (0..p).map(|i| sigma[i][i]).collect();
-        // the factors of image factoring are the same for covariances and correlations, so
-        // its initial eigenvalues are those of R
         let image = command.extraction == Extraction::Image;
-        let on_sigma = covariance && !image;
         // raw = rescaled times `scale`, with the variances `var_scale` for communalities
         let scale: Vec<f64> = match covariance {
             true => var.iter().map(|v| v.sqrt()).collect(),
@@ -1721,7 +1720,7 @@ impl Engine {
         let var_scale: Vec<f64> = scale.iter().map(|s| s * s).collect();
         let trace: f64 = var.iter().sum();
         // what a percent of variance is a percent of: the total variance of the raw solution
-        let total_variance = if on_sigma { trace } else { p as f64 };
+        let total_variance = if covariance { trace } else { p as f64 };
         let pc = command.extraction == Extraction::PrincipalComponents;
         let word = if pc { "Component" } else { "Factor" };
         let inv = inverse(r);
@@ -1941,14 +1940,21 @@ impl Engine {
         }
 
         // the extraction
-        let initial_pairs = symmetric_eigen(if on_sigma { sigma } else { r });
+        // with covariances the initial eigenvalues are those of the covariance matrix, for
+        // every extraction (the image factors themselves do not depend on the scale)
+        let initial_pairs = symmetric_eigen(if covariance { sigma } else { r });
         let eigenvalues: Vec<f64> = initial_pairs.iter().map(|p| p.0).collect();
         let c = &command.extraction_criteria;
-        // with covariances MINEIGEN(n) is n times the mean variance
-        let threshold = if on_sigma {
-            c.min_eigen * trace / p as f64
-        } else {
-            c.min_eigen
+        // with covariances MINEIGEN(n) is n times the mean variance; for IMAGE the mean image
+        // variance, each variance times its squared multiple correlation (1 - 1 / r^ii)
+        let threshold = match (covariance, image, &inv) {
+            (false, _, _) => c.min_eigen,
+            (true, true, Some(inv)) => {
+                let images: f64 = (0..p).map(|i| var[i] * (1.0 - 1.0 / inv[i][i])).sum();
+                c.min_eigen * images / p as f64
+            }
+            // IMAGE without the inverse stops below
+            (true, _, _) => c.min_eigen * trace / p as f64,
         };
         let mut m = c
             .factors
@@ -2309,27 +2315,42 @@ impl Engine {
             }
         }
         if print.repr {
-            let reproduced = multiply(loadings, &transpose(loadings));
+            // with covariances the raw loadings reproduce the covariance matrix
+            let raw_loadings = raw(loadings, &scale);
+            let reproduced = multiply(&raw_loadings, &transpose(&raw_loadings));
             let residual: Matrix = (0..p)
-                .map(|i| (0..p).map(|j| r[i][j] - reproduced[i][j]).collect())
+                .map(|i| (0..p).map(|j| sigma[i][j] - reproduced[i][j]).collect())
                 .collect();
+            // 0.05 is a size on the correlation scale: covariance residuals are divided by the
+            // two standard deviations first
             let large = (0..p)
                 .flat_map(|i| (0..i).map(move |j| (i, j)))
-                .filter(|&(i, j)| residual[i][j].abs() > 0.05)
+                .filter(|&(i, j)| (residual[i][j] / (scale[i] * scale[j])).abs() > 0.05)
                 .count();
             let pairs = p * (p - 1) / 2;
+            let percent = (100.0 * large as f64 / pairs as f64).round();
+            let (title, block, text) = match covariance {
+                false => (
+                    "Reproduced Correlations",
+                    "Reproduced Correlation",
+                    format!(
+                        "Residuals are computed between observed and reproduced correlations. There are {large} ({percent}%) nonredundant residuals with absolute values greater than 0.05. The diagonal of the reproduced correlations holds the communalities."
+                    ),
+                ),
+                true => (
+                    "Reproduced Covariances",
+                    "Reproduced Covariance",
+                    format!(
+                        "Residuals are computed between observed and reproduced covariances. There are {large} ({percent}%) nonredundant residuals whose absolute values, divided by the standard deviations of their two variables, are greater than 0.05. The diagonal of the reproduced covariances holds the raw communalities."
+                    ),
+                ),
+            };
             let mut t = square_table(
-                "Reproduced Correlations",
+                title,
                 names,
-                &[
-                    ("Reproduced Correlation", reproduced, false),
-                    ("Residual", residual, true),
-                ],
+                &[(block, reproduced, false), ("Residual", residual, true)],
             );
-            t.caption = Some(format!(
-                "{extraction_caption} Residuals are computed between observed and reproduced correlations. There are {large} ({}%) nonredundant residuals with absolute values greater than 0.05. The diagonal of the reproduced correlations holds the communalities.",
-                (100.0 * large as f64 / pairs as f64).round()
-            ));
+            t.caption = Some(format!("{extraction_caption} {text}"));
             tables.push(t);
         }
         if let (true, Some(rot)) = (print.rotation, &rotated) {
