@@ -292,9 +292,10 @@ impl Fit {
         Fit::build(data, effects, y, eps, false)
     }
 
-    /// As `new`, but with each dependent taken from its first value when there is an
+    /// As `new`, but with each dependent taken from its weighted mean when there is an
     /// intercept: the cross-products are then of deviations, so dependents far from 0 and close
-    /// together keep their digits (a raw sum of squares at 1e18 loses every one of them). A
+    /// together keep their digits (a raw sum of squares at 1e18 loses every one of them), and
+    /// an outlier in the first case does not move every other case away from the shift. A
     /// constant added to a dependent only moves the intercept, so the intercept's
     /// coefficient gets the shift back and nothing else changes.
     pub(crate) fn new_centered(data: &Data, effects: Vec<Effect>, y: &[Vec<f64>], eps: f64) -> Fit {
@@ -306,15 +307,17 @@ impl Fit {
         let p = effects.last().map_or(0, |e| e.start + e.cells.len());
         let r = y.first().map_or(0, Vec::len);
         let has_intercept = effects.first().is_some_and(Effect::is_intercept);
+        let used = || (0..data.rows()).filter(|&i| data.w(i) > 0.0);
+        let total_w: f64 = used().map(|i| data.w(i)).sum();
         let shift: Vec<f64> = (0..r)
             .map(|j| {
-                if center && has_intercept {
-                    (0..data.rows())
-                        .find(|&i| data.w(i) > 0.0)
-                        .map_or(0.0, |i| y[i][j])
-                } else {
-                    0.0
-                }
+                let Some(first) = used().next().filter(|_| center && has_intercept) else {
+                    return 0.0;
+                };
+                // the weighted mean, as the first value plus the mean of the deviations from
+                // it, so values far from 0 and close together keep their digits
+                let first = y[first][j];
+                first + used().map(|i| data.w(i) * (y[i][j] - first)).sum::<f64>() / total_w
             })
             .collect();
         let mut raw_y = vec![0.0; r];

@@ -749,3 +749,28 @@ fn values_near_one_billion_leave_every_effect_but_the_intercept_unchanged() {
         ],
     );
 }
+
+// An outlier in the first case: the cross-products are taken about a shift, and a shift by the
+// first value put every other case 100000 away from it, so the error sum of squares of the
+// other group lost its digits. Group 2 holds 1 to 10 a thousand times, so its error sum of
+// squares is 1000 times the sum of (k - 5.5)^2 over k = 1..10: 82500 on 9999 df (written out,
+// no program needed); group 1 is the outlier alone and adds nothing.
+#[test]
+fn an_outlier_in_the_first_case_keeps_the_error_sum_of_squares() {
+    let data = "INPUT PROGRAM.\nLOOP #i = 0 TO 10000.\nCOMPUTE g = 1 + (#i > 0).\n\
+                COMPUTE y = 1.37 + MOD(#i - 1, 10).\nIF (#i = 0) y = 1000000.\nEND CASE.\nEND LOOP.\n\
+                END FILE.\nEND INPUT PROGRAM.\n";
+    let t = run_on(data, "UNIANOVA y BY g.");
+    check(
+        &t,
+        &[
+            (
+                "Tests of Between-Subjects Effects",
+                "Error",
+                "Type III Sum of Squares",
+                82500.0,
+            ),
+            ("Tests of Between-Subjects Effects", "Error", "df", 9999.0),
+        ],
+    );
+}
