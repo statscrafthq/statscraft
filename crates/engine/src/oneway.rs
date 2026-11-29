@@ -144,6 +144,8 @@ fn subsets(test: Posthoc, sorted: &[Group], within: f64, df: f64, alpha: f64) ->
     // the Waller-Duncan critical difference, the same for every range: t_B s sqrt(2/n) with the
     // F ratio of the one-way analysis
     let waller = match test {
+        // no spread within the groups: any difference of means is beyond doubt
+        Posthoc::Waller(_) if within <= 0.0 => 0.0,
         Posthoc::Waller(ratio) => {
             let w: f64 = sorted.iter().map(|g| g.w).sum();
             let grand = sorted.iter().map(|g| g.w * g.mean).sum::<f64>() / w;
@@ -205,7 +207,8 @@ fn subsets(test: Posthoc, sorted: &[Group], within: f64, df: f64, alpha: f64) ->
                 let critical = (quantiles[j - i + 1] + quantiles[k]) / 2.0;
                 return (None, q > critical);
             }
-            Posthoc::Waller(_) => return (None, range >= waller),
+            // equal means are never told apart, even when the critical difference is 0
+            Posthoc::Waller(_) => return (None, range > 0.0 && range >= waller),
             _ => unreachable!("not a range test"),
         };
         let sig = sig.clamp(0.0, 1.0);

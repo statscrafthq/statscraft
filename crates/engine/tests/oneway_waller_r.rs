@@ -248,51 +248,63 @@ const DESIGNS: &[(&str, &[(u32, &str)])] = &[
     ),
 ];
 
+/// The number of groups of `cases` (written `value:group`) and, for every two groups, whether
+/// they share a homogeneous subset of WALLER(`k`).
+fn shares(cases: &str, k: u32) -> (usize, Vec<Vec<bool>>) {
+    let mut data = String::from("DATA LIST FREE /y g.\nBEGIN DATA.\n");
+    let mut groups = 0usize;
+    for case in cases.split(' ') {
+        let (y, g) = case.split_once(':').unwrap();
+        data.push_str(&format!("{y} {g}\n"));
+        groups = groups.max(g.parse().unwrap());
+    }
+    data.push_str("END DATA.\n");
+    let (commands, errors) = parse(&format!("{data}ONEWAY y BY g /POSTHOC=WALLER({k})."));
+    assert!(errors.is_empty(), "{errors:?}");
+    let mut engine = Engine::default();
+    let mut table = None;
+    for command in &commands {
+        for t in engine.execute(&command.command).expect("runs") {
+            if t.title == "Homogeneous Subsets: y" {
+                table = Some(t);
+            }
+        }
+    }
+    let table = table.expect("the subsets");
+    // the subsets each group belongs to, from the columns after N
+    let mut member = vec![vec![false; table.columns.len()]; groups + 1];
+    for row in &table.rows {
+        let group = match &row[1] {
+            Cell::Number(g) => Some(*g as usize),
+            Cell::Text(t) => t.trim().parse::<usize>().ok(),
+            Cell::Empty => None,
+        };
+        if let Some(g) = group {
+            for (c, cell) in row.iter().enumerate().skip(3) {
+                member[g][c] = matches!(cell, Cell::Number(_));
+            }
+        }
+    }
+    let relation = (1..=groups)
+        .map(|i| {
+            (1..=groups)
+                .map(|j| (0..table.columns.len()).any(|c| member[i][c] && member[j][c]))
+                .collect()
+        })
+        .collect();
+    (groups, relation)
+}
+
 #[test]
 fn the_waller_duncan_subsets_agree_with_agricolae() {
     for (design, (cases, ratios)) in DESIGNS.iter().enumerate() {
-        let mut data = String::from("DATA LIST FREE /y g.\nBEGIN DATA.\n");
-        let mut groups = 0usize;
-        for case in cases.split(' ') {
-            let (y, g) = case.split_once(':').unwrap();
-            data.push_str(&format!("{y} {g}\n"));
-            groups = groups.max(g.parse().unwrap());
-        }
-        data.push_str("END DATA.\n");
         for (k, relation) in *ratios {
-            let (commands, errors) = parse(&format!("{data}ONEWAY y BY g /POSTHOC=WALLER({k})."));
-            assert!(errors.is_empty(), "{errors:?}");
-            let mut engine = Engine::default();
-            let mut table = None;
-            for command in &commands {
-                for t in engine.execute(&command.command).expect("runs") {
-                    if t.title == "Homogeneous Subsets: y" {
-                        table = Some(t);
-                    }
-                }
-            }
-            let table = table.expect("the subsets");
-            // the subsets each group belongs to, from the columns after N
-            let mut member = vec![vec![false; table.columns.len()]; groups + 1];
-            for row in &table.rows {
-                let group = match &row[1] {
-                    Cell::Number(g) => Some(*g as usize),
-                    Cell::Text(t) => t.trim().parse::<usize>().ok(),
-                    Cell::Empty => None,
-                };
-                if let Some(g) = group {
-                    for (c, cell) in row.iter().enumerate().skip(3) {
-                        member[g][c] = matches!(cell, Cell::Number(_));
-                    }
-                }
-            }
-            for j in 0..groups {
-                for i in 0..groups {
-                    let share =
-                        (0..table.columns.len()).any(|c| member[i + 1][c] && member[j + 1][c]);
+            let (groups, share) = shares(cases, *k);
+            for (i, row) in share.iter().enumerate() {
+                for (j, &shared) in row.iter().enumerate() {
                     let want = relation.as_bytes()[i + j * groups] == b'1';
                     assert_eq!(
-                        share,
+                        shared,
                         want,
                         "design {design}, k-ratio {k}, groups {} and {}",
                         i + 1,
@@ -302,4 +314,20 @@ fn the_waller_duncan_subsets_agree_with_agricolae() {
             }
         }
     }
+}
+
+/// No spread within the groups (mean square within 0): any two different means differ beyond
+/// doubt and two equal means cannot be told apart, so groups 1 and 2 (both 5) share a subset
+/// and group 3 (8) stands alone.
+#[test]
+fn without_spread_within_groups_equal_means_share_a_subset() {
+    let (_, share) = shares("5:1 5:1 5:1 5:2 5:2 5:2 8:3 8:3 8:3", 100);
+    assert_eq!(
+        share,
+        [
+            [true, true, false],
+            [true, true, false],
+            [false, false, true]
+        ]
+    );
 }
