@@ -136,6 +136,9 @@ fn fill(text: &str, chart: &str) -> String {
         .replace(")CHART", chart)
 }
 
+/// The most bins a histogram may have (a bin is a number of 8 bytes and a bar of the chart).
+const MOST_BINS: usize = 100_000;
+
 /// The start, width and number (when fixed) of the bins of HISTOBAR over all valid values.
 fn bin_layout(c: &Xgraph, data: &Dataset, name: &str) -> Result<(f64, f64, Option<usize>), Error> {
     let variable = numeric(data, name, "HISTOBAR")?;
@@ -619,7 +622,14 @@ impl Context<'_> {
             let i = ((v - start) / width + 1e-9).floor().max(0.0) as usize;
             bins.map_or(i, |n| i.min(n - 1))
         };
-        let mut counts = vec![0.0; bins.unwrap_or(index(pairs[pairs.len() - 1].0) + 1)];
+        let count = bins.unwrap_or_else(|| index(pairs[pairs.len() - 1].0).saturating_add(1));
+        if count > MOST_BINS {
+            return Err(Error(format!(
+                "GRAPH: {name} would have {count} bins, more than the {MOST_BINS} a histogram \
+                 holds: give a wider WIDTH or a smaller COUNT"
+            )));
+        }
+        let mut counts = vec![0.0; count];
         for &(v, w) in &pairs {
             counts[index(v)] += w;
         }

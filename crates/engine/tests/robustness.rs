@@ -1255,6 +1255,16 @@ const REGRESSIONS: &[(&str, &str)] = &[
         "DATA LIST FREE /y.\nBEGIN DATA\n1\nEND DATA.\nCOMPUTE x = IDF.F(0.5, 1e300, 1e300).\nLIST x.",
         "ok:",
     ),
+    // a sum of 100,000 incomplete betas of a shape the fraction cannot take: minutes (the sum is
+    // NaN with its first term now)
+    (
+        "DATA LIST FREE /y.\nBEGIN DATA\n1\nEND DATA.\nCOMPUTE x = NCDF.BETA(0.5, 1e300, 1, 123456789).\nLIST x.",
+        "ok:",
+    ),
+    (
+        "XGRAPH ([HISTOBAR]) BY age /BIN SIZE=COUNT(2147483648).",
+        "bins, more than the 100000",
+    ),
 ];
 
 /// Nesting past the limits that keep a run's thread from overflowing its stack (2000 levels
