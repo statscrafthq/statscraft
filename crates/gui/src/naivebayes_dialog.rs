@@ -274,9 +274,18 @@ mod tests {
     /// of i18n.rs does not see: every "more-..." string in the source must be an English key.
     #[test]
     fn every_more_key_in_the_source_is_in_the_catalog() {
-        let catalog = include_str!("../i18n/en/dialogs-more.ftl");
+        // the shared messages and the parts of the dialogs
+        let catalog = [
+            include_str!("../i18n/en/dialogs-more.ftl"),
+            include_str!("../i18n/en/dialogs-more-ts.ftl"),
+            include_str!("../i18n/en/dialogs-more-mds.ftl"),
+            include_str!("../i18n/en/dialogs-more-graph.ftl"),
+            include_str!("../i18n/en/dialogs-more-mining.ftl"),
+            include_str!("../i18n/en/dialogs-more-conj.ftl"),
+        ];
         let keys: std::collections::HashSet<&str> = catalog
-            .lines()
+            .iter()
+            .flat_map(|part| part.lines())
             .filter_map(|l| l.split_once(" =").map(|(k, _)| k))
             .collect();
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
