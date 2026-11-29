@@ -2,7 +2,6 @@
 
 ## Data mining: messages and the words they are built from.
 
-more-nn-give = indique { $what }
 more-mine-above-at-most = { $what } debe ser mayor que { $low } y como máximo { $high }
 more-mine-at-least-at-most = { $what } debe ser como mínimo { $low } y como máximo { $high }
 more-mine-listed-twice = { $name } aparece dos veces en { $what }
@@ -18,7 +17,6 @@ more-mine-rank-lr = Significación de la chi-cuadrado de la razón de verosimili
 more-mine-rank-cramer = V de Cramer
 more-mine-rank-lambda = Lambda
 more-mine-predictor-ranking = Clasificación de predictores
-more-nn-level-data = Según los datos
 more-mine-set-target = indique el destino
 more-mine-what-predictors = los predictores
 more-mine-target-not-predictor = { $name } es el destino, no un predictor
@@ -75,10 +73,8 @@ more-mine-confidence = Nivel de confianza, porcentaje
 more-mine-bonferroni = Ajustar el nivel según el número de grupos (Bonferroni)
 more-mine-hide-not-significant = Omitir de los gráficos lo que no es significativo
 more-mine-reference-lines = Mostrar valores críticos o la media global
-more-nn-charts = Gráficos
 more-mine-category-plot = Proporciones de categorías dentro de los grupos
 more-mine-group-sizes = Tamaños de grupo
-more-nn-none = Ninguno
 more-mine-bars = Barras
 more-mine-pie = Circular
 more-mine-error-bar = Medias de grupo con sus intervalos
@@ -146,7 +142,6 @@ more-mine-z-scores = Puntuaciones Z
 more-mine-min-max = Mínimo y máximo
 more-mine-as-they-are = Sin cambios
 more-mine-from = de
-more-two-to = a
 more-mine-box-cox = Transformación de Box-Cox de un destino continuo
 more-mine-using-target = Usando el destino
 more-mine-merge-supervised = Fusionar las categorías que se relacionan igual con el destino
@@ -168,7 +163,6 @@ more-tsm-winters-additive = Aditivo de Winters
 more-tsm-winters-multiplicative = Multiplicativo de Winters
 more-tsm-transform-none = Ninguna
 more-tsm-square-root = Raíz cuadrada
-more-tsm-natural-log = Logaritmo natural
 more-tsm-additive = Aditivo
 more-tsm-level-shift = Cambio de nivel
 more-tsm-innovational = Innovacional

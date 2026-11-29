@@ -2,7 +2,6 @@
 
 ## Data mining: messages and the words they are built from.
 
-more-nn-give = give { $what }
 more-mine-above-at-most = { $what } must be above { $low } and at most { $high }
 more-mine-at-least-at-most = { $what } must be at least { $low } and at most { $high }
 more-mine-listed-twice = { $name } is listed twice in { $what }
@@ -18,7 +17,6 @@ more-mine-rank-lr = Likelihood-ratio chi-square significance
 more-mine-rank-cramer = Cramer's V
 more-mine-rank-lambda = Lambda
 more-mine-predictor-ranking = Predictor ranking
-more-nn-level-data = From the data
 more-mine-set-target = set the target
 more-mine-what-predictors = the predictors
 more-mine-target-not-predictor = { $name } is the target, not a predictor
@@ -75,10 +73,8 @@ more-mine-confidence = Confidence level, percent
 more-mine-bonferroni = Adjust the level for the number of groups (Bonferroni)
 more-mine-hide-not-significant = Leave what is not significant out of the charts
 more-mine-reference-lines = Show critical values or the overall mean
-more-nn-charts = Charts
 more-mine-category-plot = Category shares within the groups
 more-mine-group-sizes = Group sizes
-more-nn-none = None
 more-mine-bars = Bars
 more-mine-pie = Pie
 more-mine-error-bar = Group means with their intervals
@@ -146,7 +142,6 @@ more-mine-z-scores = Z scores
 more-mine-min-max = Minimum and maximum
 more-mine-as-they-are = As they are
 more-mine-from = from
-more-two-to = to
 more-mine-box-cox = Box-Cox transformation of a continuous target
 more-mine-using-target = Using the target
 more-mine-merge-supervised = Merge categories that relate alike to the target
@@ -168,7 +163,6 @@ more-tsm-winters-additive = Winters' additive
 more-tsm-winters-multiplicative = Winters' multiplicative
 more-tsm-transform-none = None
 more-tsm-square-root = Square root
-more-tsm-natural-log = Natural log
 more-tsm-additive = Additive
 more-tsm-level-shift = Level shift
 more-tsm-innovational = Innovational
