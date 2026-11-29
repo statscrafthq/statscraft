@@ -175,7 +175,8 @@ impl Random {
     /// Hormann's transformed rejection (BTRS, exact) up to a billion trials, and the normal
     /// law, whose skew is then below 0.003, for more successes than that.
     pub(crate) fn binomial(&mut self, n: f64, p: f64) -> f64 {
-        if n < 1.0 || p <= 0.0 {
+        // a probability that is not above 0 (or is NaN) draws nothing
+        if n < 1.0 || p.is_nan() || p <= 0.0 {
             return 0.0;
         }
         if p >= 1.0 {
