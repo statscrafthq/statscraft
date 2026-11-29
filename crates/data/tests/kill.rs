@@ -2,7 +2,7 @@
 //! file it was writing as it was; the part of the write stays beside it until the next write of
 //! the same file, which removes it.
 
-use std::io::{BufRead, Write};
+use std::io::{BufRead, Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -13,6 +13,16 @@ impl Drop for Child {
     fn drop(&mut self) {
         let _ = self.0.kill();
         let _ = self.0.wait();
+    }
+}
+
+/// A folder under the target folder of the build, removed again when the test ends however it
+/// ends.
+struct TempDir(std::path::PathBuf);
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
@@ -34,21 +44,27 @@ fn a_killed_write_leaves_the_old_file_and_the_next_write_removes_the_part() {
             part.flush().unwrap();
             println!("@@writing");
             std::io::stdout().flush().unwrap();
-            std::thread::sleep(std::time::Duration::from_secs(600));
+            // stay here until the parent lets go of our stdin, which it does when it is killed
+            // or the test ends: no child is left behind for minutes
+            let _ = std::io::stdin().read(&mut [0u8; 1]);
             Ok(())
         })
         .unwrap();
         return;
     }
-    let dir = std::env::temp_dir().join(format!("statscraft-kill-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let guard = TempDir(
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("kill-{}", std::process::id())),
+    );
+    let dir = &guard.0;
+    let _ = std::fs::remove_dir_all(dir);
+    std::fs::create_dir_all(dir).unwrap();
     let file = dir.join("data.sav");
     std::fs::write(&file, b"the old file").unwrap();
     let mut child = Child(
         Command::new(std::env::current_exe().unwrap())
             .args(["--exact", TEST, "--nocapture"])
             .env("DATA_KILL_CHILD", &file)
+            .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
@@ -68,7 +84,7 @@ fn a_killed_write_leaves_the_old_file_and_the_next_write_removes_the_part() {
     child.0.kill().unwrap();
     child.0.wait().unwrap();
     assert_eq!(std::fs::read(&file).unwrap(), b"the old file");
-    let left = parts(&dir);
+    let left = parts(dir);
     assert_eq!(left.len(), 1, "{left:?}");
     assert_eq!(
         std::fs::metadata(dir.join(&left[0])).unwrap().len(),
@@ -78,7 +94,6 @@ fn a_killed_write_leaves_the_old_file_and_the_next_write_removes_the_part() {
     statscraft_data::write_bytes(&file, b"new").unwrap();
     assert_eq!(std::fs::read(&file).unwrap(), b"new");
     if cfg!(target_os = "linux") {
-        assert!(parts(&dir).is_empty(), "{:?}", parts(&dir));
+        assert!(parts(dir).is_empty(), "{:?}", parts(dir));
     }
-    std::fs::remove_dir_all(&dir).ok();
 }
