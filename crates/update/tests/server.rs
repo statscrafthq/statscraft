@@ -5,7 +5,7 @@ use statscraft_update::{Client, Done, Install, Release};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Serves `routes` (path to status and body) on a random local port; returns its base URL.
 fn serve(routes: impl FnOnce(&str) -> HashMap<String, (u16, Vec<u8>)>) -> String {
@@ -60,12 +60,36 @@ fn release_json(base: &str, names: &[&str]) -> Vec<u8> {
 
 const LATEST: &str = "/repos/statscrafthq/statscraft/releases/latest";
 
-fn temp(tag: &str) -> PathBuf {
-    let dir =
-        std::env::temp_dir().join(format!("statscraft-update-it-{tag}-{}", std::process::id()));
+/// A folder that is removed again when the test ends, also when it fails.
+struct TempDir(PathBuf);
+
+impl std::ops::Deref for TempDir {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl AsRef<Path> for TempDir {
+    fn as_ref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A private folder under the target folder of the build.
+fn temp(tag: &str) -> TempDir {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("update-it-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    dir
+    TempDir(dir)
 }
 
 #[test]
@@ -121,7 +145,6 @@ fn a_download_is_kept_only_when_it_matches_sha256sums() {
     };
     let error = client.download(&release, "extra.tar.gz", &dir).unwrap_err();
     assert!(error.contains("does not list"), "{error}");
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 /// An update from download to replaced programs, from a release with the archive `name` that
@@ -187,13 +210,12 @@ fn update_from_archive(
 
     // a copy that no package installed is refused
     let error = client
-        .update(&release, &Install::Unmanaged(root.clone()))
+        .update(&release, &Install::Unmanaged(root.to_path_buf()))
         .unwrap_err();
     assert!(
         error.contains("update it the way you installed it"),
         "{error}"
     );
-    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[cfg(unix)]
@@ -253,5 +275,4 @@ fn the_bundle_of_a_known_version_is_checked_against_sha256sums() {
     let error = client.download(&release, "other.mcpb", &dir).unwrap_err();
     assert!(error.contains("does not match SHA256SUMS"), "{error}");
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
-    std::fs::remove_dir_all(dir).unwrap();
 }

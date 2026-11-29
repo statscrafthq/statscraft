@@ -658,14 +658,37 @@ mod tests {
         );
     }
 
-    fn temp(tag: &str) -> PathBuf {
+    /// A folder that is removed again when the test ends, also when it fails.
+    struct TempDir(PathBuf);
+
+    impl std::ops::Deref for TempDir {
+        type Target = Path;
+
+        fn deref(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl AsRef<Path> for TempDir {
+        fn as_ref(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn temp(tag: &str) -> TempDir {
         let dir = std::env::temp_dir().join(format!(
             "statscraft-update-test-{tag}-{}",
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        dir
+        TempDir(dir)
     }
 
     #[test]
@@ -732,7 +755,6 @@ mod tests {
             windows.asset(&v).unwrap(),
             "statscraft-1.2.3-windows-x86_64-setup.exe"
         );
-        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -783,7 +805,6 @@ mod tests {
                 "new"
             );
         }
-        std::fs::remove_dir_all(root).unwrap();
     }
 
     /// Windows does not let a running program be overwritten; replace renames it aside.
@@ -813,7 +834,6 @@ mod tests {
         assert!(aside(&bin, &program("statscraft")).is_file());
         running.kill().unwrap();
         running.wait().unwrap();
-        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -853,6 +873,5 @@ mod tests {
             "new gui"
         );
         assert_eq!(std::fs::read_dir(&bin).unwrap().count(), 2);
-        std::fs::remove_dir_all(root).unwrap();
     }
 }
