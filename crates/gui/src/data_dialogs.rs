@@ -817,7 +817,7 @@ impl Restructure {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dialogs::testing::{fixture, open, run_in, v};
+    use crate::dialogs::testing::{TempDir, fixture, open, run_in, v};
     use statscraft_engine::session::Session;
 
     #[test]
@@ -1092,10 +1092,8 @@ mod tests {
 
         d.to = AggregateTo::File;
         assert_eq!(d.syntax().unwrap_err(), "choose the file to write");
-        let path = std::env::temp_dir().join(format!(
-            "statscraft-gui-aggregate-{}.sav",
-            std::process::id()
-        ));
+        let dir = TempDir::new("aggregate");
+        let path = dir.join("aggregate.sav");
         d.path = path.to_string_lossy().into_owned();
         d.count_name = "groups".into();
         d.breaks.clear();
@@ -1107,7 +1105,6 @@ mod tests {
         let mut session = open("survey_basic.sav");
         run_in(&mut session, &syntax);
         assert!(path.exists());
-        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]
@@ -1247,10 +1244,7 @@ mod tests {
 
     #[test]
     fn open_a_text_file_export_a_workbook_and_open_it() {
-        let dir =
-            std::env::temp_dir().join(format!("statscraft-gui-import-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = TempDir::new("import");
         let csv = dir.join("wave.csv");
         std::fs::write(&csv, "id;First name;score\n1;Ann;1,5\n2;Bob;2\n").unwrap();
         let d = ImportData::new(&csv);
@@ -1338,6 +1332,5 @@ mod tests {
         // KEEP kept the order of the dataset
         assert_eq!(data.variable_names().collect::<Vec<_>>(), ["id", "score"]);
         assert_eq!(data.case_count(), 1);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

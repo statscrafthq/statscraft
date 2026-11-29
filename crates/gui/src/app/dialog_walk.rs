@@ -27,7 +27,7 @@ use crate::data_dialogs::{
     SplitMode, WeightCases,
 };
 use crate::data_tools_dialog::{DataValidation, DatasetComparison, DictionaryCopy};
-use crate::dialogs::testing::{fixture, open, v};
+use crate::dialogs::testing::{TempDir, fixture, open, s, v};
 use crate::dialogs::{
     Adjust, Autorecode, Categories, Compute, Count, Crosstabs, CrosstabsMethod, CustomTables,
     Descriptives, Frequencies, Letters, NewValue, OldValue, Rank, Recode, RecodeRule, Subtotal,
@@ -72,10 +72,6 @@ use crate::twostep_dialog::{Anomaly, TwoStep};
 use statscraft_engine::session::{RunResult, Session};
 use std::path::Path;
 use std::sync::OnceLock;
-
-fn s(text: &str) -> String {
-    text.to_string()
-}
 
 fn table_variable(name: &str, min: &str, max: &str, roles: &[(i64, Role)]) -> TableVariable {
     TableVariable {
@@ -3606,12 +3602,10 @@ fn minimal_syntaxes() -> &'static Vec<(String, String)> {
         let out = folder("walk-min-syntax");
         std::fs::write(out.join("in.csv"), "a,b\n1,x\n2,y\n").unwrap();
         let data = walk_data();
-        let syntaxes = minimal(&out)
+        minimal(&out)
             .into_iter()
             .map(|d| (d.title().to_string(), d.syntax(&data).unwrap()))
-            .collect();
-        std::fs::remove_dir_all(out).unwrap();
-        syntaxes
+            .collect()
     })
 }
 
@@ -3813,7 +3807,6 @@ fn the_scaling_dialogs_write_syntax_that_runs() {
         let after = session.dataset().unwrap();
         assert_eq!(after.variable_count(), before, "{syntax}");
     }
-    std::fs::remove_dir_all(out).unwrap();
 }
 
 /// Missing Value Analysis on the survey file, whose ratings have user-missing codes and whose
@@ -3941,7 +3934,6 @@ fn the_missing_value_dialog_writes_syntax_that_runs() {
         cases,
     );
     assert!(Path::new(&file).exists());
-    std::fs::remove_dir_all(out).unwrap();
 }
 
 /// Invented bakery shifts: hours worked, loaves baked, kilograms thrown away, the oven used and
@@ -4099,7 +4091,6 @@ fn the_imputation_dialogs_write_syntax_that_runs() {
     );
     assert!(Path::new(&imputed).exists());
     assert!(Path::new(&history).exists());
-    std::fs::remove_dir_all(out).unwrap();
 }
 
 /// Case Summaries and Codebook on the survey file with a set of mentions: the syntax is as
@@ -5221,8 +5212,7 @@ fn the_forecasting_dialogs_write_syntax_that_runs() {
 /// Create Models writes a model file and Apply Models reads it, with and without estimating
 /// again; both forecast past the 48 of the series (the saved variables add cases, so Apply goes further) and save the predicted values.
 fn tsmodel_then_tsapply(program: &str) {
-    let folder = std::env::temp_dir().join(format!("statscraft_tsmodel_{}", std::process::id()));
-    std::fs::create_dir_all(&folder).unwrap();
+    let folder = folder("tsmodel");
     let file = folder
         .join("it's models.json")
         .to_string_lossy()
@@ -5294,7 +5284,6 @@ fn tsmodel_then_tsapply(program: &str) {
             assert!(data.variable("fc_loaves_Model_1").is_ok(), "{create}");
         }
     }
-    std::fs::remove_dir_all(&folder).unwrap();
 }
 
 /// Invented records: trainees of three schools passing a test after hours of practice (with
@@ -6416,7 +6405,6 @@ fn the_multiple_correspondence_dialog_writes_syntax_that_runs() {
         cases,
     );
     assert!(Path::new(&recoded).exists());
-    std::fs::remove_dir_all(out).unwrap();
 }
 
 /// The Categorical Principal Components dialog on the invented garden members: the syntax is
@@ -6631,7 +6619,6 @@ fn the_categorical_principal_components_dialog_writes_syntax_that_runs() {
         cases,
     );
     assert!(Path::new(&recoded).exists());
-    std::fs::remove_dir_all(out).unwrap();
 }
 
 /// The conjoint dialogs in a chain: the plan is generated, shown as cards and then analysed
@@ -6749,14 +6736,11 @@ fn the_conjoint_dialogs_write_syntax_that_runs() {
              /FACTORS=price (LINEAR LESS) brand (DISCRETE)."
         )
     );
-    std::fs::remove_dir_all(out).unwrap();
 }
 
 /// A folder of its own for the files a test writes.
-fn folder(name: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("statscraft-gui-{name}-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+fn folder(name: &str) -> TempDir {
+    TempDir::new(name)
 }
 
 #[test]
@@ -6768,7 +6752,6 @@ fn every_dialog_with_the_least_it_needs_writes_syntax_that_runs() {
     let walked = walk(dialogs, MINIMAL_WARNINGS);
     assert_eq!(walked.len(), count);
     eprintln!("walked {count} dialogs with the least they need");
-    std::fs::remove_dir_all(out).unwrap();
 }
 
 /// The family of a dialog in the walk with every option on, which is split into a test per
@@ -6864,7 +6847,6 @@ fn walk_family(number: usize) {
         .map(|(title, syntax)| format!("{title}: {syntax}"))
         .collect();
     assert!(same.is_empty(), "options lost:\n{}", same.join("\n\n"));
-    std::fs::remove_dir_all(out).unwrap();
 }
 
 #[test]

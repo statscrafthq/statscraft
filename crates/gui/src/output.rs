@@ -363,11 +363,8 @@ pub fn clipboard_html(tables: &[&Table]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dialogs::testing::s;
     use statscraft_engine::Cell;
-
-    fn s(text: &str) -> String {
-        text.to_string()
-    }
 
     /// Two row header columns, then Gender (Male, Female) with Count and %, then Total.
     fn table() -> Table {

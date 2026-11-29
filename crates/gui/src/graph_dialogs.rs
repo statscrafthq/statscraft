@@ -806,7 +806,7 @@ impl RocCurve {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dialogs::testing::{open, v};
+    use crate::dialogs::testing::{open, s, v};
 
     const MEAN: usize = 4;
 
@@ -819,10 +819,6 @@ mod tests {
             .run(syntax, None)
             .unwrap_or_else(|e| panic!("{syntax}\n{e:?}"));
         result.commands.iter().map(|o| o.charts.len()).sum()
-    }
-
-    fn s(text: &str) -> String {
-        text.to_string()
     }
 
     #[test]

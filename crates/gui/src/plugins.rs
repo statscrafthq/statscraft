@@ -1207,6 +1207,7 @@ fn attribute_values<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dialogs::testing::TempDir;
 
     /// Save puts the preset edited in its own place, renamed and with its new value; Save as
     /// new adds it last; either way the name is left on one preset of the setting only.
@@ -1254,8 +1255,7 @@ mod tests {
     fn a_row_offers_a_newer_version_only() {
         use crate::settings::Plugin;
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("statscraft-rows-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = TempDir::new("rows");
         let script = |name: &str, updates: bool| {
             let path = dir.join(name);
             let describe = format!(
@@ -1297,16 +1297,13 @@ mod tests {
         assert_eq!(plugins.row(&offers, &settings).available, None);
         let missing = plugins.row(&dir.join("missing"), &settings);
         assert!(missing.line.starts_with("Not usable"), "{}", missing.line);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Values chosen for a data file come back when the file is read again without its new
     /// attributes; the data's own attributes win over them.
     #[test]
     fn values_remembered_for_a_file_hold_after_it_is_read_again() {
-        let dir =
-            std::env::temp_dir().join(format!("statscraft-plugin-values-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = TempDir::new("plugin-values");
         let file = dir.join("survey.sav");
         let mut session = statscraft_engine::session::Session::default();
         let make = "DATA LIST FREE / a.\nBEGIN DATA\n1 2\nEND DATA.\n";
@@ -1341,7 +1338,6 @@ mod tests {
         // the settings file keeps them
         let read = Settings::parse(&settings.text());
         assert_eq!(read.file_values, settings.file_values);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// An answer asked before the settings changed is dropped; one asked after is kept.
@@ -1822,8 +1818,7 @@ mod tests {
     fn two_plugins_decorate_the_same_table() {
         use crate::settings::Plugin;
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("statscraft-plugins-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = TempDir::new("plugins");
         // a plugin as a shell script that styles cell (0, 1) of table 4
         let script = |name: &str, cell: &str| {
             let path = dir.join(name);
@@ -1869,7 +1864,6 @@ mod tests {
             .receiver
             .recv_timeout(std::time::Duration::from_secs(60))
             .unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(done.errors.len(), 1, "{:?}", done.errors);
         assert!(done.errors[0].starts_with("missing: "), "{:?}", done.errors);
         assert!(done.errors[0].contains("cannot start"), "{:?}", done.errors);

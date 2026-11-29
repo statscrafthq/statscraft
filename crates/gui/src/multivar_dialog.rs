@@ -600,10 +600,7 @@ impl Knn {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn v(list: &[&str]) -> Vec<String> {
-        list.iter().map(|s| s.to_string()).collect()
-    }
+    use crate::dialogs::testing::v;
 
     #[test]
     fn manova_within_subjects_and_transform() {
