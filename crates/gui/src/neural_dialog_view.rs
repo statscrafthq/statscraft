@@ -1,11 +1,11 @@
 //! Drawing of the Multilayer Perceptron and Radial Basis Function dialogs.
 
 use crate::app::{checkboxes, choice, field, target_list, target_one};
+use crate::i18n::t;
 use crate::neural_dialog::{
     COVARIATE_RESCALE, Common, DEPENDENT_RESCALE, HIDDEN, LEVELS, Mlp, OPTIMIZATION, OUTPUT, PLOT,
     PRINT, RBF_HIDDEN, Rbf, TRAINING,
 };
-use crate::i18n::t;
 use crate::stats_dialogs_view::small_field;
 use eframe::egui::{self, Ui};
 
@@ -40,13 +40,14 @@ fn body(ui: &mut Ui, d: &mut Common, picked: &mut Vec<String>, middle: impl FnOn
             ui.label(t("more-nn-holdout"));
             small_field(ui, !d.by_variable, &mut d.holdout);
         });
-        ui.radio_value(
-            &mut d.by_variable,
-            true,
-            t("more-nn-by-variable"),
-        );
+        ui.radio_value(&mut d.by_variable, true, t("more-nn-by-variable"));
         if d.by_variable {
-            target_one(ui, t("more-nb-partition-variable"), &mut d.partition_variable, picked);
+            target_one(
+                ui,
+                t("more-nb-partition-variable"),
+                &mut d.partition_variable,
+                picked,
+            );
         }
     });
     middle(ui);
@@ -60,26 +61,13 @@ fn body(ui: &mut Ui, d: &mut Common, picked: &mut Vec<String>, middle: impl FnOn
     egui::CollapsingHeader::new(t("more-save")).show(ui, |ui| {
         ui.checkbox(&mut d.save_predicted, t("more-nn-predicted"));
         ui.add_enabled_ui(d.save_predicted, |ui| {
-            field(
-                ui,
-                t("more-nn-names"),
-                &mut d.predicted_names,
-                160.0,
-            );
+            field(ui, t("more-nn-names"), &mut d.predicted_names, 160.0);
         })
         .response
         .on_hover_text(t("more-nn-names-hint"));
-        ui.checkbox(
-            &mut d.save_probabilities,
-            t("more-nn-pseudoprob"),
-        );
+        ui.checkbox(&mut d.save_probabilities, t("more-nn-pseudoprob"));
         ui.add_enabled_ui(d.save_probabilities, |ui| {
-            field(
-                ui,
-                t("more-nn-roots"),
-                &mut d.probability_roots,
-                160.0,
-            );
+            field(ui, t("more-nn-roots"), &mut d.probability_roots, 160.0);
         })
         .response
         .on_hover_text(t("more-nn-names-hint"));

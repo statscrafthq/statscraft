@@ -49,8 +49,16 @@ impl TableVariable {
                     .ok_or_else(|| named(whole)),
             }
         };
-        let min = bound(&self.min, "more-corr-give-smallest", "more-corr-smallest-whole")?;
-        let max = bound(&self.max, "more-corr-give-largest", "more-corr-largest-whole")?;
+        let min = bound(
+            &self.min,
+            "more-corr-give-smallest",
+            "more-corr-smallest-whole",
+        )?;
+        let max = bound(
+            &self.max,
+            "more-corr-give-largest",
+            "more-corr-largest-whole",
+        )?;
         if min > max {
             return Err(named("more-corr-smallest-above"));
         }
@@ -266,7 +274,8 @@ impl Correspondence {
             s => text.push_str(&format!("\n  /MEASURE=EUCLID\n  /STANDARDIZE={s}")),
         }
         // the engine lowers more dimensions than the table allows, empty categories left out
-        let dims = whole(&self.dimensions, 1, t("more-what-number-of-dimensions"))?.unwrap_or(2) as usize;
+        let dims =
+            whole(&self.dimensions, 1, t("more-what-number-of-dimensions"))?.unwrap_or(2) as usize;
         // the syntax takes no larger number
         if dims >= 1_000_000_000 {
             return Err(t("more-corr-dimensions-below").into());
@@ -293,11 +302,7 @@ impl Correspondence {
                 .map(String::from)
                 .collect();
             if self.permutation {
-                match whole(
-                    &self.permutation_dims,
-                    1,
-                    t("more-corr-what-permuted"),
-                )? {
+                match whole(&self.permutation_dims, 1, t("more-corr-what-permuted"))? {
                     Some(n) if n >= 1_000_000_000 => {
                         return Err(t("more-corr-permuted-below").into());
                     }

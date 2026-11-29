@@ -84,10 +84,7 @@ pub const OPTIMIZATION: [(&str, &str); 3] = [
 ];
 
 /// The activation of the hidden units of an RBF; the first is the command's own default.
-pub const RBF_HIDDEN: [(&str, &str); 2] = [
-    ("NRBF", "more-nn-nrbf"),
-    ("ORBF", "more-nn-orbf"),
-];
+pub const RBF_HIDDEN: [(&str, &str); 2] = [("NRBF", "more-nn-nrbf"), ("ORBF", "more-nn-orbf")];
 
 /// What both networks take: the variables, rescaling, partition, output and save choices.
 #[derive(Clone, PartialEq, Debug)]
@@ -182,7 +179,10 @@ impl Common {
             .enumerate()
             .find(|(i, n)| all[..*i].iter().any(|m| m.eq_ignore_ascii_case(n)))
         {
-            return Err(t_args("more-nn-two-roles", &[("name", name.as_str().into())]));
+            return Err(t_args(
+                "more-nn-two-roles",
+                &[("name", name.as_str().into())],
+            ));
         }
         let mut text = String::from(command);
         for dependent in &self.dependents {
@@ -198,7 +198,10 @@ impl Common {
             text.push_str(&format!(" BY {}", names(&self.factors, t("more-factors"))?));
         }
         if !self.covariates.is_empty() {
-            text.push_str(&format!(" WITH {}", names(&self.covariates, t("more-covariates"))?));
+            text.push_str(&format!(
+                " WITH {}",
+                names(&self.covariates, t("more-covariates"))?
+            ));
         }
         let mut rescale = Vec::new();
         if self.rescale_covariates != 0 {
@@ -219,7 +222,8 @@ impl Common {
             ));
         } else {
             let share = |text: &str, least, what| {
-                whole(text, least, what)?.ok_or_else(|| t_args("more-nn-give", &[("what", what.into())]))
+                whole(text, least, what)?
+                    .ok_or_else(|| t_args("more-nn-give", &[("what", what.into())]))
             };
             let shares = (
                 share(&self.training, 1, t("more-nn-what-training"))?,

@@ -18,7 +18,12 @@ use eframe::egui::{self, ComboBox, Ui};
 use std::path::PathBuf;
 
 pub fn catpca(ui: &mut Ui, d: &mut Catpca, picked: &mut Vec<String>, folder: &mut Option<PathBuf>) {
-    target_list(ui, t("more-catpca-analysis-variables"), &mut d.variables, picked);
+    target_list(
+        ui,
+        t("more-catpca-analysis-variables"),
+        &mut d.variables,
+        picked,
+    );
     variable_grid(
         ui,
         &d.variables,
@@ -42,9 +47,19 @@ pub fn catpca(ui: &mut Ui, d: &mut Catpca, picked: &mut Vec<String>, folder: &mu
         },
     );
     ui.weak(t("more-catpca-spline-hint"));
-    target_list(ui, t("more-catpca-labeling-variables"), &mut d.labels, picked);
+    target_list(
+        ui,
+        t("more-catpca-labeling-variables"),
+        &mut d.labels,
+        picked,
+    );
     ui.weak(t("more-catpca-labeling-hint"));
-    field(ui, t("more-catpca-supplementary-cases"), &mut d.objects, 160.0);
+    field(
+        ui,
+        t("more-catpca-supplementary-cases"),
+        &mut d.objects,
+        160.0,
+    );
     ui.weak(t("more-catpca-cases-hint"));
     ui.add_space(6.0);
     let all = d.all_variables();
@@ -75,7 +90,12 @@ pub fn catpca(ui: &mut Ui, d: &mut Catpca, picked: &mut Vec<String>, folder: &mu
         }
     });
     egui::CollapsingHeader::new(t("more-catpca-rotation")).show(ui, |ui| {
-        choice(ui, t("more-catpca-method"), &CATPCA_ROTATIONS, &mut d.rotation);
+        choice(
+            ui,
+            t("more-catpca-method"),
+            &CATPCA_ROTATIONS,
+            &mut d.rotation,
+        );
         ui.horizontal(|ui| {
             ui.label("Kappa");
             small_field(ui, d.rotation == PROMAX, &mut d.kappa);
@@ -149,10 +169,7 @@ fn plots(ui: &mut Ui, d: &mut Catpca, all: &[String]) {
             continue;
         }
         if i == BIPLOT {
-            ui.checkbox(
-                &mut d.biplot_centroids,
-                t("more-catpca-biplot-centroids"),
-            );
+            ui.checkbox(&mut d.biplot_centroids, t("more-catpca-biplot-centroids"));
         }
         if i == PROJCENTR {
             ui.horizontal(|ui| {
@@ -181,10 +198,7 @@ fn plots(ui: &mut Ui, d: &mut Catpca, all: &[String]) {
         });
         match i {
             LOADING => {
-                ui.checkbox(
-                    &mut d.loading_centroids,
-                    t("more-catpca-loading-centroids"),
-                );
+                ui.checkbox(&mut d.loading_centroids, t("more-catpca-loading-centroids"));
                 if d.loading_centroids {
                     ui.push_id("centroids", |ui| {
                         name_checkboxes(ui, &multiple, &mut d.centroids)

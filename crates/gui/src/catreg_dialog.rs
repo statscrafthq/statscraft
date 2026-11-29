@@ -78,7 +78,8 @@ impl CatregSetting {
             &self.knots,
             0,
             &t_args("more-catpca-what-knots", &[("name", name.into())]),
-        )?.unwrap_or(2);
+        )?
+        .unwrap_or(2);
         let mut words = Vec::new();
         if self.level != 0 {
             words.push(format!("LEVEL={keyword}"));
@@ -320,7 +321,8 @@ impl CategoricalRegression {
         if self.initial > 0 {
             text.push_str(&format!("\n  /INITIAL={}", CATREG_INITIALS[self.initial].0));
         }
-        let iterations = bounded(&self.max_iterations, 1, t("more-what-most-iterations"))?.unwrap_or(100);
+        let iterations =
+            bounded(&self.max_iterations, 1, t("more-what-most-iterations"))?.unwrap_or(100);
         if iterations != 100 {
             text.push_str(&format!("\n  /MAXITER={iterations}"));
         }

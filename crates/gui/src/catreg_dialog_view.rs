@@ -14,7 +14,12 @@ use eframe::egui::{self, ComboBox, Ui};
 
 pub fn catreg(ui: &mut Ui, d: &mut CategoricalRegression, picked: &mut Vec<String>) {
     target_one(ui, t("more-catreg-dependent"), &mut d.dependent, picked);
-    target_list(ui, t("more-catreg-independents"), &mut d.independents, picked);
+    target_list(
+        ui,
+        t("more-catreg-independents"),
+        &mut d.independents,
+        picked,
+    );
     let all = d.variables();
     for name in &all {
         if !d.settings.iter().any(|s| &s.name == name) {
@@ -86,15 +91,15 @@ pub fn catreg(ui: &mut Ui, d: &mut CategoricalRegression, picked: &mut Vec<Strin
     ui.add_space(6.0);
     egui::CollapsingHeader::new(t("more-model")).show(ui, |ui| {
         field(ui, t("more-most-iterations"), &mut d.max_iterations, 50.0);
-        field(
-            ui,
-            t("more-catreg-stop-fit"),
-            &mut d.convergence,
-            70.0,
-        );
+        field(ui, t("more-catreg-stop-fit"), &mut d.convergence, 70.0);
         ui.weak(t("more-catreg-convergence-hint"));
         choice(ui, t("more-catreg-start"), &CATREG_INITIALS, &mut d.initial);
-        choice(ui, t("more-catreg-penalty"), &CATREG_PENALTIES, &mut d.penalty);
+        choice(
+            ui,
+            t("more-catreg-penalty"),
+            &CATREG_PENALTIES,
+            &mut d.penalty,
+        );
         if d.penalized() {
             if d.penalty != 2 {
                 range_fields(
@@ -124,7 +129,12 @@ pub fn catreg(ui: &mut Ui, d: &mut CategoricalRegression, picked: &mut Vec<Strin
             }
             ui.weak(t("more-catreg-range-hint"));
         }
-        choice(ui, t("more-catreg-prediction-error"), &CATREG_RESAMPLES, &mut d.resample);
+        choice(
+            ui,
+            t("more-catreg-prediction-error"),
+            &CATREG_RESAMPLES,
+            &mut d.resample,
+        );
         if d.resample > 0 {
             field(
                 ui,
@@ -169,12 +179,7 @@ pub fn catreg(ui: &mut Ui, d: &mut CategoricalRegression, picked: &mut Vec<Strin
             egui::Checkbox::new(&mut d.plot_regu, t("more-catreg-coefficients-penalty")),
         );
         ui.weak(t("more-catreg-none-checked-list"));
-        field(
-            ui,
-            t("more-corr-longest-label"),
-            &mut d.label_length,
-            40.0,
-        );
+        field(ui, t("more-corr-longest-label"), &mut d.label_length, 40.0);
     });
     egui::CollapsingHeader::new(t("more-save")).show(ui, |ui| {
         save_section(ui, &CATREG_SAVE, &mut d.save, &mut d.save_roots);
@@ -184,7 +189,10 @@ pub fn catreg(ui: &mut Ui, d: &mut CategoricalRegression, picked: &mut Vec<Strin
 /// The start, stop and step of a penalty.
 fn range_fields(ui: &mut Ui, label: &str, values: &mut [String; 3]) {
     ui.horizontal(|ui| {
-        ui.label(t_args("more-catreg-range-from", &[("penalty", label.into())]));
+        ui.label(t_args(
+            "more-catreg-range-from",
+            &[("penalty", label.into())],
+        ));
         small_field(ui, true, &mut values[0]);
         ui.label(t("more-corr-to"));
         small_field(ui, true, &mut values[1]);

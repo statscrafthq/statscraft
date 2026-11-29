@@ -147,6 +147,12 @@ same way. Add a term here when a catalog uses it for the first time.
 | Multidimensional Scaling, Unfolding | Escalamiento multidimensional, Despliegue multidimensional |
 | Weighted Kappa | Kappa ponderada |
 | Conjoint | Análisis conjunto |
+| Profile, Card, Utility (conjoint) | Perfil, Tarjeta, Utilidad |
+| Holdout, Training, Testing | Reserva, Entrenamiento, Prueba |
+| Component loadings | Saturaciones de componentes |
+| Category quantifications | Cuantificaciones de categorías |
+| Variance accounted for | Varianza explicada |
+| Penalty (regression), Folds | Penalización, Pliegues |
 | Nonparametric Tests | Pruebas no paramétricas |
 | One Sample, Independent Samples, Related Samples | Una muestra, Muestras independientes, Muestras relacionadas |
 | Chi-square, Runs | Chi-cuadrado, Rachas |

@@ -12,11 +12,26 @@ use eframe::egui::{self, Ui};
 use std::path::PathBuf;
 
 pub fn mca(ui: &mut Ui, d: &mut Mca, picked: &mut Vec<String>, folder: &mut Option<PathBuf>) {
-    target_list(ui, t("more-catpca-analysis-variables"), &mut d.variables, picked);
+    target_list(
+        ui,
+        t("more-catpca-analysis-variables"),
+        &mut d.variables,
+        picked,
+    );
     variable_grid(ui, &d.variables, &mut d.settings, &[], |_, _| {});
-    target_list(ui, t("more-catpca-labeling-variables"), &mut d.labels, picked);
+    target_list(
+        ui,
+        t("more-catpca-labeling-variables"),
+        &mut d.labels,
+        picked,
+    );
     ui.weak(t("more-catpca-labeling-hint"));
-    field(ui, t("more-catpca-supplementary-cases"), &mut d.objects, 160.0);
+    field(
+        ui,
+        t("more-catpca-supplementary-cases"),
+        &mut d.objects,
+        160.0,
+    );
     ui.weak(t("more-catpca-cases-hint"));
     ui.add_space(6.0);
     let all = d.all_variables();

@@ -21,7 +21,10 @@ fn factor_name(text: &str, what: &str) -> Result<String, String> {
         return Err(t_args("more-conj-give-name", &[("what", what.into())]));
     }
     if !is_valid_name(name) || is_bookkeeping(name) {
-        return Err(t_args("more-conj-bad-factor-name", &[("name", name.into())]));
+        return Err(t_args(
+            "more-conj-bad-factor-name",
+            &[("name", name.into())],
+        ));
     }
     Ok(name.to_string())
 }
@@ -132,12 +135,21 @@ impl OrthogonalPlan {
         let mut items = Vec::new();
         let (mut total, mut full) = (0, 1.0_f64);
         for (i, f) in self.factors.iter().enumerate() {
-            let name = factor_name(&f.name, &t_args("more-conj-factor-n", &[("n", (i + 1).into())]))?;
+            let name = factor_name(
+                &f.name,
+                &t_args("more-conj-factor-n", &[("n", (i + 1).into())]),
+            )?;
             if seen.iter().any(|n| n.eq_ignore_ascii_case(&name)) {
-                return Err(t_args("more-conj-named-twice", &[("name", name.as_str().into())]));
+                return Err(t_args(
+                    "more-conj-named-twice",
+                    &[("name", name.as_str().into())],
+                ));
             }
             if !(2..=9).contains(&f.levels.len()) {
-                return Err(t_args("more-conj-levels-count", &[("name", name.as_str().into())]));
+                return Err(t_args(
+                    "more-conj-levels-count",
+                    &[("name", name.as_str().into())],
+                ));
             }
             let mut values = Vec::new();
             let mut text = name.clone();
@@ -161,7 +173,10 @@ impl OrthogonalPlan {
                 if values.contains(&value) {
                     return Err(t_args(
                         "more-conj-level-twice",
-                        &[("name", name.as_str().into()), ("value", number(value).into())],
+                        &[
+                            ("name", name.as_str().into()),
+                            ("value", number(value).into()),
+                        ],
                     ));
                 }
                 values.push(value);
@@ -273,7 +288,10 @@ impl PlanCards {
     pub fn syntax(&self, data: &Dataset) -> Result<String, String> {
         for name in &self.factors {
             if data.variable(name).is_err() {
-                return Err(t_args("more-not-a-variable", &[("name", name.as_str().into())]));
+                return Err(t_args(
+                    "more-not-a-variable",
+                    &[("name", name.as_str().into())],
+                ));
             }
         }
         let mut text = String::from("PLANCARDS");
@@ -302,10 +320,7 @@ impl PlanCards {
 pub const CONJOINT_RECORDS: [(&str, &str); 3] = [
     ("SCORE", "more-conj-record-score"),
     ("RANK", "more-conj-record-rank"),
-    (
-        "SEQUENCE",
-        "more-conj-record-sequence",
-    ),
+    ("SEQUENCE", "more-conj-record-sequence"),
 ];
 
 /// The models of a factor, as the keyword and the words in the dialog.
@@ -404,7 +419,10 @@ impl ConjointAnalysis {
         }
         for w in &words {
             if !w.eq_ignore_ascii_case("TO") && !is_valid_name(w) {
-                return Err(t_args("more-conj-not-variable-name", &[("name", (*w).into())]));
+                return Err(t_args(
+                    "more-conj-not-variable-name",
+                    &[("name", (*w).into())],
+                ));
             }
         }
         Ok(words.join(" "))
@@ -439,7 +457,10 @@ impl ConjointAnalysis {
         let subject = self.subject.trim();
         if !subject.is_empty() {
             if !is_valid_name(subject) {
-                return Err(t_args("more-conj-not-variable-name", &[("name", subject.into())]));
+                return Err(t_args(
+                    "more-conj-not-variable-name",
+                    &[("name", subject.into())],
+                ));
             }
             text.push_str(&format!("\n  /SUBJECT={subject}"));
         }

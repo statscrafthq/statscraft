@@ -17,7 +17,13 @@ pub fn correspondence(
     picked: &mut Vec<String>,
 ) {
     table_variable(ui, data, t("more-corr-row-variable"), &mut d.row, picked);
-    table_variable(ui, data, t("more-corr-column-variable"), &mut d.column, picked);
+    table_variable(
+        ui,
+        data,
+        t("more-corr-column-variable"),
+        &mut d.column,
+        picked,
+    );
     ui.add_space(6.0);
     for (title, v) in [
         (t("more-corr-row-categories"), &mut d.row),
@@ -62,12 +68,7 @@ pub fn correspondence(
                 }
             }
         });
-        field(
-            ui,
-            t("more-corr-longest-label"),
-            &mut d.label_length,
-            40.0,
-        );
+        field(ui, t("more-corr-longest-label"), &mut d.label_length, 40.0);
         ui.horizontal(|ui| {
             ui.checkbox(&mut d.ndim, t("more-corr-only-dimensions"));
             small_field(ui, d.ndim, &mut d.ndim_first);

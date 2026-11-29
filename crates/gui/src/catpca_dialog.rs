@@ -73,7 +73,8 @@ impl Level {
             &self.knots,
             0,
             &t_args("more-catpca-what-knots", &[("name", name.into())]),
-        )?.unwrap_or(2);
+        )?
+        .unwrap_or(2);
         if self.level == 0 && degree == 2 && knots == 2 {
             return Ok(None);
         }
