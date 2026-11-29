@@ -1,7 +1,6 @@
 //! End-to-end tests of the command line, each in its own temporary working directory.
 
 use crate::common::{Workdir, fixture, workbook_parts};
-use std::path::PathBuf;
 use std::process::{Command, Output};
 
 impl Workdir {
@@ -425,7 +424,12 @@ fn xlsx_no_titles_leaves_out_the_title_rows_and_keeps_the_sheet_names() {
 
 /// A made-up plugin at version 1.0.0 that offers updates: its update check prints `answer`.
 #[cfg(unix)]
-fn updating_plugin(dir: &std::path::Path, name: &str, updates: bool, answer: &str) -> PathBuf {
+fn updating_plugin(
+    dir: &std::path::Path,
+    name: &str,
+    updates: bool,
+    answer: &str,
+) -> std::path::PathBuf {
     use std::os::unix::fs::PermissionsExt;
     let plugin = dir.join(name);
     let script = format!(
