@@ -436,7 +436,9 @@ fn extremes() -> Vec<String> {
         "\u{feff}FREQUENCIES age.".to_string(),
         "FREQUENCIES age.\u{0}\u{1}\u{7f}".to_string(),
         "FREQ\u{0}UENCIES age.".to_string(),
-        format!("FREQUENCIES {}.", "age ".repeat(20000)),
+        // a list of 5000 names: each is a table of its own, 36 KB in a release build and
+        // several times that in a debug one, so 20000 of them fill the memory by their output
+        format!("FREQUENCIES {}.", "age ".repeat(5000)),
         format!("FREQUENCIES {}.", "x".repeat(100000)),
         format!("COMPUTE {} = 1.", "x".repeat(100000)),
         format!("VARIABLE LABELS age '{}'.", "a".repeat(1_000_000)),
@@ -1083,6 +1085,11 @@ fn spawn_child(from: usize, memory_kib: usize) -> (mpsc::Receiver<String>, std::
             "robustness::mutated_syntax_never_crashes",
         ])
         .env("FUZZ_CHILD", from.to_string())
+        // the limit counts address space, and the allocator gives every thread that allocates an
+        // arena of 64 MB of it (the sixteen threads of the engine's pool take 1 GB of the 1.5
+        // GB, so an input that needs 100 MB aborted with no fault of its own); two arenas keep
+        // the limit meaning what it says
+        .env("MALLOC_ARENA_MAX", "2")
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
         .spawn()
