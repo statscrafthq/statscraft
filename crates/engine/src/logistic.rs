@@ -341,9 +341,31 @@ fn score_test(design: &Design, fit: &Fit, extra: &[usize]) -> f64 {
         vec![vec![0.0; q]; q],
     );
     let mut l = vec![0.0; q];
-    for i in (0..design.x.len()).filter(|&i| design.fitted(i)) {
+    // With a constant in the model the statistic does not change when a tested column is moved
+    // by a constant, and a column at 1E9 with a spread of 10 loses every digit in its sums of
+    // squares: the columns are taken as deviations from their weighted mean.
+    let fitted: Vec<usize> = (0..design.x.len()).filter(|&i| design.fitted(i)).collect();
+    let weight: f64 = fitted.iter().map(|&i| design.c[i]).sum();
+    let centre: Vec<f64> = extra
+        .iter()
+        .map(|&j| match fit.constant && weight > 0.0 {
+            true => {
+                fitted
+                    .iter()
+                    .map(|&i| design.c[i] * design.x[i][j])
+                    .sum::<f64>()
+                    / weight
+            }
+            false => 0.0,
+        })
+        .collect();
+    for &i in &fitted {
         let x = design.row(i, &fit.cols, fit.constant);
-        let g: Vec<f64> = extra.iter().map(|&j| design.x[i][j]).collect();
+        let g: Vec<f64> = extra
+            .iter()
+            .zip(&centre)
+            .map(|(&j, c)| design.x[i][j] - c)
+            .collect();
         let pi = fit.pi(design, i);
         let v = design.c[i] * pi * (1.0 - pi);
         for r in 0..q {
