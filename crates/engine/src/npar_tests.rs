@@ -1417,7 +1417,7 @@ fn sign(run: &mut Run, pairs: &[(Variable, Variable)]) -> Vec<Table> {
             rows.push(vec![first, text(label), Cell::Number(value)]);
         }
         let small = n <= 25.0;
-        let z = (!small).then(|| (np.max(nn) - 0.5 * n - 0.5) / (0.5 * n.sqrt()));
+        let z = (!small).then(|| (np.max(nn) - 0.5 * n - 0.5).max(0.0) / (0.5 * n.sqrt()));
         let exact = (small || run.exact).then(|| sign_exact(np, nn));
         let values = [
             z,
@@ -1497,7 +1497,7 @@ fn mcnemar(run: &mut Run, pairs: &[(Variable, Variable)]) -> Vec<Table> {
         let n = n1 + n2;
         let total: f64 = cases.iter().map(|c| c.2).sum();
         let small = n <= 25.0;
-        let chi = (!small).then(|| ((n1 - n2).abs() - 1.0).powi(2) / n);
+        let chi = (!small).then(|| ((n1 - n2).abs() - 1.0).max(0.0).powi(2) / n);
         let exact = (small || run.exact).then(|| sign_exact(n1, n2));
         let values = [
             Some(total),

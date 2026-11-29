@@ -36,6 +36,7 @@ mod cnlr;
 mod combined_mutations;
 mod complex_samples;
 mod conjoint;
+mod continuity_correction;
 mod correlations_r;
 mod correspondence;
 mod coxreg;
