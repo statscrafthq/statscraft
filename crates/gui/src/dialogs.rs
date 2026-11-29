@@ -1312,13 +1312,51 @@ mod tests {
             edits::FORMAT_KINDS.iter().map(|k| k.label).collect(),
             vec!["core-percentile-groups-label"],
         ];
-        let is_key =
-            |s: &str| s.contains('-') && s.chars().all(|c| c.is_ascii_lowercase() || c == '-');
+        // a key is lowercase letters, digits and hyphens with a hyphen in it; an entry that holds
+        // ready text is not one
+        let is_key = |s: &str| {
+            s.contains('-')
+                && s.starts_with(|c: char| c.is_ascii_lowercase())
+                && s.chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        };
         let keys: Vec<&str> = lists.concat().into_iter().filter(|s| is_key(s)).collect();
         assert!(keys.len() > 100, "only {} keys", keys.len());
         for key in keys {
             assert_ne!(crate::i18n::t(key), key, "{key} is not in the catalog");
         }
+        // the tables of every dialog file, not only the ones listed above: each text of the
+        // code of a *dialog*.rs file (before its tests) that is shaped like a key is in the
+        // catalog. The files are the ones in the folder, so a new dialog is checked at once.
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let (mut files, mut found) = (0, 0);
+        let mut missing = Vec::new();
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if !name.ends_with(".rs") || !name.contains("dialog") {
+                continue;
+            }
+            let source = std::fs::read_to_string(&path).unwrap();
+            let code = source.split("#[cfg(test)]").next().unwrap();
+            files += 1;
+            // the texts between quotes are the odd parts of the split
+            for text in code.split('"').skip(1).step_by(2).filter(|s| is_key(s)) {
+                found += 1;
+                // `t` wants a key that lives for the whole run
+                let key: &'static str = Box::leak(text.to_string().into_boxed_str());
+                if crate::i18n::t(key) == key {
+                    missing.push(format!("{name}: {text}"));
+                }
+            }
+        }
+        assert!(files > 30, "only {files} dialog files");
+        assert!(found > 500, "only {found} keys in them");
+        assert!(
+            missing.is_empty(),
+            "not in the catalog:\n{}",
+            missing.join("\n")
+        );
     }
 
     #[test]
