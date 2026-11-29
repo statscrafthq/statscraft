@@ -1281,6 +1281,37 @@ mod tests {
     use super::testing::{open, run_in, runs, v};
     use super::*;
 
+    /// The texts between quotes of Rust code, leaving out comments and the character literal
+    /// '"'; an escaped quote does not end a text. (A raw string with a quote in it is not
+    /// handled: the dialog files have none.)
+    fn string_literals(code: &str) -> Vec<&str> {
+        let bytes = code.as_bytes();
+        let (mut out, mut i) = (Vec::new(), 0);
+        while i < bytes.len() {
+            match bytes[i] {
+                b'/' if bytes.get(i + 1) == Some(&b'/') => {
+                    while i < bytes.len() && bytes[i] != b'\n' {
+                        i += 1;
+                    }
+                }
+                b'\'' if bytes.get(i + 1) == Some(&b'"') && bytes.get(i + 2) == Some(&b'\'') => {
+                    i += 3;
+                }
+                b'"' => {
+                    let start = i + 1;
+                    i = start;
+                    while i < bytes.len() && bytes[i] != b'"' {
+                        i += if bytes[i] == b'\\' { 2 } else { 1 };
+                    }
+                    out.push(&code[start..i.min(bytes.len())]);
+                    i += 1;
+                }
+                _ => i += 1,
+            }
+        }
+        out
+    }
+
     /// The option tables of the window's own dialogs hold catalog keys where they hold no
     /// ready text; each key is in the English catalog (`t` gives the key back for one that is
     /// not).
@@ -1340,8 +1371,7 @@ mod tests {
             let source = std::fs::read_to_string(&path).unwrap();
             let code = source.split("#[cfg(test)]").next().unwrap();
             files += 1;
-            // the texts between quotes are the odd parts of the split
-            for text in code.split('"').skip(1).step_by(2).filter(|s| is_key(s)) {
+            for text in string_literals(code).into_iter().filter(|s| is_key(s)) {
                 found += 1;
                 // `t` wants a key that lives for the whole run
                 let key: &'static str = Box::leak(text.to_string().into_boxed_str());
