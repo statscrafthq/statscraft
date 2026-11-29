@@ -1250,7 +1250,11 @@ impl Engine {
                 ));
             }
         }
-        if command.robust.is_some() && (!command.wsfactors.is_empty() || dependents.len() > 1) {
+        // RANDOM makes each dependent a univariate model, where ROBUST applies
+        if command.robust.is_some()
+            && (!command.wsfactors.is_empty()
+                || (dependents.len() > 1 && command.random.is_empty()))
+        {
             warnings.push(format!(
                 "{name}: ROBUST applies to a model with one dependent variable and is ignored"
             ));
@@ -1295,18 +1299,22 @@ impl Engine {
                 }
             }
         } else if !command.random.is_empty() && dependents.len() > 1 {
-            // RANDOM is always a univariate mixed-model analysis: one for each dependent
-            tables.push(between_factors(&d));
+            // RANDOM is always a univariate mixed-model analysis: the whole univariate output
+            // for each dependent
             for (j, text) in dependent_texts.iter().enumerate() {
                 let dj = d.only(j);
                 let fj = Fit::new_centered(&dj, effects.clone(), &dj.y, command.eps);
-                tables.extend(crate::glm_random::random_tables(
-                    command,
-                    &dj,
-                    &fj,
-                    text,
-                    &mut warnings,
-                )?);
+                let mut out = univariate(command, &dj, &fj, text, &label_of, &mut warnings)?;
+                if j > 0 {
+                    // the Between-Subjects Factors table is the same for every dependent
+                    out.remove(0);
+                }
+                tables.extend(out);
+                let charts = plots(command, &dj, &fj, text, &label_of)?;
+                self.charts.extend(charts);
+                if !command.save.is_empty() {
+                    self.save_glm(command, &dj, &fj, (j, &dependents[j]), cases)?;
+                }
             }
         } else if dependents.len() > 1 {
             tables.extend(self.multivariate_model(
@@ -1750,7 +1758,7 @@ fn univariate(
     ] {
         if given {
             warnings.push(format!(
-                "{what} applies only to GLM with several dependent variables and is ignored"
+                "{what} applies only to GLM with several dependent variables and no RANDOM, and is ignored"
             ));
         }
     }

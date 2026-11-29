@@ -2142,13 +2142,65 @@ fn random_needs_factors_and_no_within_subjects_factor_and_treats_several_depende
         &mut engine,
         &format!("{RANDOM_BALANCED}COMPUTE y2 = y * 2."),
     );
-    let t = run(&mut engine, "GLM y y2 BY A B /RANDOM=B /DESIGN=A B A*B.");
-    let tests = t
-        .iter()
-        .filter(|t| t.title == "Tests of Between-Subjects Effects")
-        .count();
-    assert_eq!(tests, 2, "a univariate mixed model for each dependent");
+    let t = run(
+        &mut engine,
+        "GLM y y2 BY A B /RANDOM=B /PRINT=DESCRIPTIVE PARAMETER /EMMEANS=TABLES(A) \
+         /PLOT=PROFILE(A) /SAVE=PRED /DESIGN=A B A*B.",
+    );
+    let count = |title: &str| t.iter().filter(|t| t.title == title).count();
+    assert_eq!(
+        count("Tests of Between-Subjects Effects"),
+        2,
+        "a univariate mixed model for each dependent"
+    );
     assert!(t.iter().all(|t| !t.title.contains("Multivariate")));
+    // the univariate output of each dependent, the factor table once
+    assert_eq!(count("Between-Subjects Factors"), 1);
+    for title in [
+        "Descriptive Statistics",
+        "Parameter Estimates",
+        "Expected Mean Squares",
+    ] {
+        assert_eq!(count(title), 2, "{title}");
+    }
+    assert_eq!(count("Estimated Marginal Means: A"), 2, "EMMEANS of each");
+    assert_eq!(engine.take_charts().len(), 2, "a profile plot of each");
+    // y2 = 2 y, so its estimates and predictions are twice those of y
+    let estimates: Vec<&Table> = t
+        .iter()
+        .filter(|t| t.title == "Parameter Estimates")
+        .collect();
+    let first = |table: &Table| number(&table.rows[0][1]);
+    assert!(close(first(estimates[1]), 2.0 * first(estimates[0])));
+    let (p1, p2) = (values(&engine, "PRE_1"), values(&engine, "PRE_2"));
+    assert_eq!(p1.len(), 36);
+    for (a, b) in p1.iter().zip(&p2) {
+        assert!(close(b.unwrap(), 2.0 * a.unwrap()));
+    }
+}
+
+// ETASQ and OPOWER under RANDOM measure each effect against its error term: partial eta
+// squared F df1 / (F df1 + df2), the noncentrality F df1 and the power of F; expected values
+// from the F and the degrees of freedom of the balanced test above with R's pf and qf.
+#[test]
+fn random_gives_partial_eta_squared_and_observed_power_against_the_error_term() {
+    let mut engine = Engine::default();
+    let t = run(
+        &mut engine,
+        &format!(
+            "{RANDOM_BALANCED}UNIANOVA y BY A B /RANDOM=B /PRINT=ETASQ OPOWER /DESIGN=A B A*B."
+        ),
+    );
+    for (source, eta, ncp, power) in [
+        ("A", 0.605999489074, 9.22840664824, 0.544743393496),
+        ("B", 0.746186984557, 17.6394496536, 0.718027703731),
+        ("A * B", 0.256622467467, 8.28507581904, 0.43425036266),
+    ] {
+        let at = |c| mixed(&t, source, "Hypothesis", c);
+        assert!(close(at("Partial Eta Squared"), eta), "{source} eta");
+        assert!(close(at("Noncent. Parameter"), ncp), "{source} ncp");
+        assert!(close(at("Observed Power"), power), "{source} power");
+    }
 }
 
 /// Two measures (A and B) over three times, 14 subjects in two equal groups; the expected

@@ -662,7 +662,7 @@ fn errors_name_the_problem() {
     );
     let mut engine = Engine::default();
     run(&mut engine, &format!("{DATA}\nGLM y1 BY g /PRINT=RSSCP."));
-    let want = "PRINT RSSCP applies only to GLM with several dependent variables and is ignored";
+    let want = "PRINT RSSCP applies only to GLM with several dependent variables and no RANDOM, and is ignored";
     assert!(
         engine.warnings().iter().any(|w| w.ends_with(want)),
         "{:?}",

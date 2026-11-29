@@ -16,9 +16,12 @@
 //!   when no exact solution exists; a random effect without degrees of freedom has q = 0.
 //! - The degrees of freedom of the error term are Satterthwaite's: its mean square squared
 //!   over the sum of (q_i MS_i)^2 / s_i.
+//! - ETASQ and OPOWER measure each effect against its error term: the partial eta squared is
+//!   SS / (SS + the error term's SS), that is F df / (F df + error df); the noncentrality is
+//!   F df and the power that of F on the effect's and the error term's degrees of freedom.
 
 use crate::dist::f_p;
-use crate::glm::{Data, Fit, Part, effect_sscp, ginverse, roman};
+use crate::glm::{Data, Fit, Part, effect_sscp, ginverse, power_f, roman};
 use crate::matrix::{Matrix, multiply, transpose};
 use crate::npar_tests::text;
 use crate::regression::{plain, table};
@@ -234,7 +237,7 @@ pub(crate) fn random_tables(
                 "GLM RANDOM: the error term of {label} is not a positive mean square; its F is left out"
             ));
         }
-        rows.push(vec![
+        let mut hypothesis = vec![
             text(label.clone()),
             text("Hypothesis"),
             Cell::Number(t.ms * t.df),
@@ -242,8 +245,8 @@ pub(crate) fn random_tables(
             Cell::Number(t.ms),
             f.map_or(Cell::Empty, Cell::Number),
             sig.map_or(Cell::Empty, Cell::Number),
-        ]);
-        rows.push(vec![
+        ];
+        let mut error = vec![
             Cell::Empty,
             text("Error"),
             Cell::Number(ms_error * df_error),
@@ -251,7 +254,21 @@ pub(crate) fn random_tables(
             Cell::Number(ms_error),
             Cell::Empty,
             Cell::Empty,
-        ]);
+        ];
+        let tested = f.filter(|_| sig.is_some());
+        if command.print.etasq {
+            let eta = tested.map(|_| t.ms * t.df / (t.ms * t.df + ms_error * df_error));
+            hypothesis.push(eta.map_or(Cell::Empty, Cell::Number));
+            error.push(Cell::Empty);
+        }
+        if command.print.opower {
+            let power = tested.map(|f| power_f(f, t.df, df_error, command.alpha));
+            hypothesis.push(power.map_or(Cell::Empty, |p| Cell::Number(p.0)));
+            hypothesis.push(power.map_or(Cell::Empty, |p| Cell::Number(p.1)));
+            error.extend([Cell::Empty, Cell::Empty]);
+        }
+        rows.push(hypothesis);
+        rows.push(error);
         notes.push(format!(
             "{label}: {}",
             pieces.join(" + ").replace("+ -", "- ")
@@ -299,17 +316,28 @@ pub(crate) fn random_tables(
                 "F",
                 "Sig.",
             ]));
+            if command.print.etasq {
+                c.extend(plain(&["Partial Eta Squared"]));
+            }
+            if command.print.opower {
+                c.extend(plain(&["Noncent. Parameter", "Observed Power"]));
+            }
             c
         },
         rows,
         Some(format!(
-            "Dependent Variable: {dependent}. Random effects: {}. The error term of each effect is the combination of mean squares that has its expected mean square under the null hypothesis; the degrees of freedom of the Error row are Satterthwaite's. Error terms: {}.",
+            "Dependent Variable: {dependent}. Random effects: {}. The error term of each effect is the combination of mean squares that has its expected mean square under the null hypothesis; the degrees of freedom of the Error row are Satterthwaite's. Error terms: {}.{}",
             randoms
                 .iter()
                 .map(|&k| fit.effects[k].label.clone())
                 .collect::<Vec<_>>()
                 .join(", "),
-            notes.join("; ")
+            notes.join("; "),
+            if command.print.opower {
+                format!(" Computed using alpha = {}.", command.alpha)
+            } else {
+                String::new()
+            }
         )),
     );
     tests.row_headers = 2;
