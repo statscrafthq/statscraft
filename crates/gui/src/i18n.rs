@@ -222,8 +222,6 @@ mod tests {
         }
     }
 
-    /// Every `t("key")` and `t_args("key"` in the source names a message of the English catalog;
-    /// a key in a variable is not seen, so the calls name their keys.
     #[test]
     fn every_english_message_is_in_every_language() {
         // English is the fallback, so a message missing elsewhere would not fail at run time
@@ -262,6 +260,8 @@ mod tests {
         }
     }
 
+    /// Every `t("key")` and `t_args("key"` in the source names a message of the English catalog;
+    /// a key in a variable is not seen, so the calls name their keys.
     #[test]
     fn every_key_in_the_code_is_in_the_english_catalog() {
         let english: HashMap<_, _> = catalog(&LANGUAGES[0]).into_iter().collect();
