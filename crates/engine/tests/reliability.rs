@@ -2036,3 +2036,47 @@ fn omega_drops_an_item_without_variance_first() {
     assert_eq!(number(&t.rows[0][1]), 5.0);
     assert!(engine.warnings()[0].contains("flat has no variance"));
 }
+
+#[test]
+fn icc_and_a_matrix_file_use_the_covariance_method_too() {
+    // A19e. The intraclass correlations and a matrix read or written need the covariance
+    // matrix, so an item without variance leaves the scale and the squared multiple correlation
+    // is given. For two items it is their squared correlation, 0.737033699765723 (R:
+    // cor(a1, a2)^2), and alpha is that of a1 and a2 alone, 0.92258064516129.
+    for extra in ["/ICC=MODEL(MIXED)", "/MATRIX=OUT(*)"] {
+        let mut engine = Engine::default();
+        let tables = run(
+            &mut engine,
+            &format!(
+                "{DATA}\nCOMPUTE c = 3.\nRELIABILITY /VARIABLES=a1 a2 c /SUMMARY=TOTAL {extra}."
+            ),
+        );
+        assert!(
+            engine
+                .warnings()
+                .iter()
+                .any(|w| w.contains("c has no variance and is dropped")),
+            "{extra}: {:?}",
+            engine.warnings()
+        );
+        assert_eq!(
+            row_keys(find(&tables, "Item-Total Statistics")),
+            ["a1", "a2"],
+            "{extra}"
+        );
+        let smc = number(cell(
+            &tables,
+            "Item-Total Statistics",
+            "a1",
+            "Squared Multiple Correlation",
+        ));
+        assert!(close(smc, 0.737033699765723), "{extra}: {smc}");
+        let alpha = number(cell(
+            &tables,
+            "Reliability Statistics",
+            "",
+            "Cronbach's Alpha",
+        ));
+        assert!(close(alpha, 0.92258064516129), "{extra}: {alpha}");
+    }
+}

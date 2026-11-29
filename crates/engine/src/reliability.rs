@@ -419,7 +419,11 @@ impl Engine {
             || s.variances
             || s.covariances
             || s.correlations
-            || command.covariance_method;
+            || command.covariance_method
+            // the intraclass correlations and a matrix read or written need the covariances too
+            || command.icc.is_some()
+            || command.matrix.input.is_some()
+            || command.matrix.output.is_some();
         if method2 {
             let constant: Vec<usize> = (0..scale.k())
                 .filter(|&i| scale.v[i][i].is_nan() || scale.v[i][i] <= 0.0)

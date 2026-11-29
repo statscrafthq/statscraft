@@ -6,6 +6,7 @@ no test or verification notes, no comparisons with other software, no internal h
 
 ## Unreleased
 
+- RELIABILITY with `/ICC` or `/MATRIX=IN` or `OUT` works from the covariance matrix, as the manual asks: an item without variance leaves the scale with a warning, and `SUMMARY=TOTAL` gives the squared multiple correlations.
 - MVA says "MVA does not use case weights" when a weight is in effect, as PPLOT already did. Before, it ignored the weight without a word; the results are the same.
 - FACTOR with `/METHOD=COVARIANCE` rotates the raw loadings, as the manual describes, and derives the rescaled rotated loadings from them: with `NOKAISER` or `PROMAX` the rotated loadings change; with the default Kaiser normalization only the order and signs of the factors can.
 - LOGISTIC REGRESSION: FSTEP and BSTEP run until no variable enters or leaves, with no hidden limit of 200 steps; a case without a positive weight is left out of the Case Processing Summary instead of counted as missing; PRINT=ITER(n) shows iterations n, 2n, ... and the last, under the right step number with SUMMARY.
