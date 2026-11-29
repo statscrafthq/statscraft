@@ -2000,7 +2000,7 @@ impl<'d> Np<'d> {
         let (chi, p, kind) = if changes <= 25.0 {
             (None, sign_exact(n1, n2)[0], "Exact")
         } else {
-            let chi = ((n1 - n2).abs() - 1.0).powi(2) / changes;
+            let chi = ((n1 - n2).abs() - 1.0).max(0.0).powi(2) / changes;
             (Some(chi), chi_square_p(chi, 1.0), "Asymptotic")
         };
         let joined = self.joined(fields);
@@ -2077,7 +2077,7 @@ impl<'d> Np<'d> {
                 let (z, p, kind) = if n <= 25.0 {
                     (None, sign_exact(np, nn)[0], "Exact")
                 } else {
-                    let z = (np.max(nn) - 0.5 * n - 0.5) / (0.5 * n.sqrt());
+                    let z = (np.max(nn) - 0.5 * n - 0.5).max(0.0) / (0.5 * n.sqrt());
                     (Some(z), normal_p(z), "Asymptotic")
                 };
                 self.summarize(

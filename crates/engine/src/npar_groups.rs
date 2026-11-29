@@ -247,7 +247,10 @@ impl Grouped {
                     exact = Some(p);
                 } else {
                     chi = Some(
-                        ((g1 * (n2 - g2) - g2 * (n1 - g1)).abs() - total / 2.0).powi(2) * total
+                        ((g1 * (n2 - g2) - g2 * (n1 - g1)).abs() - total / 2.0)
+                            .max(0.0)
+                            .powi(2)
+                            * total
                             / ((g1 + g2) * (n1 + n2 - g1 - g2) * n1 * n2),
                     );
                 }

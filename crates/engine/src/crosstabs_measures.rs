@@ -700,7 +700,7 @@ pub(crate) fn cmh(strata: &[[f64; 4]], null_odds: f64) -> Cmh {
         }
     }
     let cochran = cochran_any.then(|| gap * gap / cochran_var);
-    let mantel = mh_any.then(|| (mh_gap.abs() - 0.5).powi(2) / mh_var);
+    let mantel = mh_any.then(|| (mh_gap.abs() - 0.5).max(0.0).powi(2) / mh_var);
 
     // the Mantel-Haenszel common odds ratio and the variance of its log (Robins and others)
     let (mut r, mut s_, mut pr, mut ps_qr, mut qs) = (0.0, 0.0, 0.0, 0.0, 0.0);
