@@ -7,7 +7,7 @@
 
 use crate::dialogs::whole;
 use crate::forecast_more_dialog::{Areg, Spectra, TwoSls};
-use crate::i18n::{t, t_args};
+use crate::i18n::{lower, t, t_args};
 use crate::stats_dialogs::{numeric, parse, percent};
 use crate::syntax_text::number;
 use crate::tsmodel_dialog::{Tsapply, Tsmodel};
@@ -407,7 +407,7 @@ impl CreateRow {
                 t_args(
                     "more-ts-what-fn-part",
                     &[
-                        ("part", t(label).to_lowercase().into()),
+                        ("part", lower(t(label)).into()),
                         ("function", f.keyword.into()),
                     ],
                 )
@@ -707,10 +707,7 @@ impl Dates {
             } else {
                 (written, effect)
             };
-            let what = t_args(
-                "more-ts-what-first",
-                &[("part", t(label).to_lowercase().into())],
-            );
+            let what = t_args("more-ts-what-first", &[("part", lower(t(label)).into())]);
             let start = match label {
                 "" => None,
                 _ => whole(&self.starts[i], 0, &what)?,

@@ -3,7 +3,7 @@
 //! its own defaults.
 
 use crate::dialogs::whole;
-use crate::i18n::{t, t_args};
+use crate::i18n::{lower, t, t_args};
 use crate::stats_dialogs::{parse, percent};
 use crate::syntax_text::{names, number, quote, value};
 
@@ -632,7 +632,7 @@ impl ProbabilityPlot {
         let mut given = Vec::new();
         for (text, label) in self.parameters.iter().zip(labels) {
             if !label.is_empty() {
-                given.push(parse(text, &t(label).to_lowercase())?);
+                given.push(parse(text, &lower(t(label)))?);
             }
         }
         let ok = match (keyword, given.as_slice()) {

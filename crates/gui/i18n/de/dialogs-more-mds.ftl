@@ -68,26 +68,26 @@ more-mds-residuals = Residuen
 
 ## PROXSCAL: messages
 
-more-mds-from-0-to-1 = { $what } muss zwischen 0 und 1 liegen
+more-mds-from-0-to-1 = { $what }: Wert von 0 bis 1 erforderlich
 more-mds-choose-matrix-file = Wählen Sie die Matrixdatei
-more-mds-what-proximities = die Proximitäten
+more-mds-what-proximities = Proximitäten
 more-mds-one-weight-each = Geben Sie für jede der { $count } Proximitätsvariablen eine Gewichtsvariable an
 more-mds-square-cases = Quadratische Matrizen aus { $n } Variablen brauchen ein Vielfaches von { $n } Fällen; es sind { $cases }
 more-mds-choose-row-column = Wählen Sie die Zeilen- und die Spaltenvariable
 more-mds-source-one-proximity = Eine Quellenvariable funktioniert nur mit einer Proximitätsvariablen
 more-mds-least-objects = Die Skalierung braucht mindestens { $least } Objekte; es sind { $count }
-more-mds-what-random-starts = die Anzahl der zufälligen Starts
-more-mds-what-fewest-dimensions = die kleinste Dimensionszahl
-more-mds-what-most-dimensions = die größte Dimensionszahl
+more-mds-what-random-starts = Anzahl der zufälligen Starts
+more-mds-what-fewest-dimensions = Kleinste Dimensionszahl
+more-mds-what-most-dimensions = Größte Dimensionszahl
 more-mds-fewest-above-most = die kleinste Dimensionszahl ist größer als die größte
 more-mds-objects-allow = { $objects } Objekte erlauben höchstens { $dims } Dimensionen
-more-mds-what-rank = der Rang
+more-mds-what-rank = Rang
 more-mds-rank-below = der Rang muss kleiner sein als die größte Dimensionszahl
-more-mds-what-stress-improvement = die Stressverbesserung
-more-mds-what-smallest-stress = der kleinste Stress
-more-mds-what-spline-degree = der Grad des Splines
+more-mds-what-stress-improvement = Stressverbesserung
+more-mds-what-smallest-stress = Kleinster Stress
+more-mds-what-spline-degree = Grad des Splines
 more-mds-spline-degree-range = der Grad des Splines liegt zwischen 1 und 3
-more-mds-what-interior-knots = die Anzahl der inneren Knoten
+more-mds-what-interior-knots = Anzahl der inneren Knoten
 
 ## ALSCAL
 
@@ -133,15 +133,15 @@ more-mds-cutoff = Proximitäten darunter sind fehlend
 more-mds-show-data = Daten anzeigen
 more-mds-show-model = Modell und seine Optionen anzeigen
 more-mds-save-coordinates = Koordinaten speichern in
-more-mds-what-degree = der Grad
+more-mds-what-degree = Grad
 more-mds-degree-range = der Grad liegt zwischen 1 und 4
 more-mds-most-6-dimensions = der Befehl skaliert höchstens 6 Dimensionen
 more-mds-indscal-dimensions = das Modell der individuellen Unterschiede braucht mindestens 2 Dimensionen
 more-mds-indscal-matrices = das Modell der individuellen Unterschiede braucht mehrere Matrizen; es gibt eine
-more-mds-what-convergence = die Konvergenz
+more-mds-what-convergence = Konvergenz
 more-mds-convergence-negative = die Konvergenz darf nicht negativ sein
-more-mds-what-smallest-s-stress = der kleinste S-Stress
-more-mds-what-cutoff = der Schwellenwert
+more-mds-what-smallest-s-stress = Kleinster S-Stress
+more-mds-what-cutoff = Schwellenwert
 
 ## PREFSCAL
 
@@ -206,22 +206,22 @@ more-mds-charts = Diagramme
 
 ## PREFSCAL: messages
 
-more-mds-not-valid-name-for = { $name } ist kein gültiger Variablenname für { $what }
-more-mds-what-preference-table = die Präferenztabelle
+more-mds-not-valid-name-for = { $what }: { $name } ist kein gültiger Variablenname
+more-mds-what-preference-table = Präferenztabelle
 more-mds-choose-layout-variable = Wählen Sie die Variable des Layouts
-more-mds-what-layout-number = die Layoutnummer
+more-mds-what-layout-number = Layoutnummer
 more-mds-give-layout-number = Geben Sie die Nummer des Layouts an
 more-mds-choose-start-file = Wählen Sie die Datei der Startkoordinaten
-more-mds-what-start-coordinates = die Startkoordinaten
-more-mds-what-starts = die Anzahl der Starts
-more-mds-what-inner-knots = die Anzahl der inneren Knoten
-more-mds-what-fixed-rows = die festen Zeilenkoordinaten
-more-mds-what-fixed-columns = die festen Spaltenkoordinaten
+more-mds-what-start-coordinates = Startkoordinaten
+more-mds-what-starts = Anzahl der Starts
+more-mds-what-inner-knots = Anzahl der inneren Knoten
+more-mds-what-fixed-rows = Feste Zeilenkoordinaten
+more-mds-what-fixed-columns = Feste Spaltenkoordinaten
 more-mds-fixed-identity = feste Koordinaten gehen nur mit dem Identitätsmodell
 more-mds-lambda-range = LAMBDA muss über 0 und höchstens 1 liegen
 more-mds-omega-negative = OMEGA darf nicht negativ sein
-more-mds-what-stress-change = die Stressänderung
-more-mds-not-negative = { $what } darf nicht negativ sein
+more-mds-what-stress-change = Stressänderung
+more-mds-not-negative = { $what }: kein negativer Wert zulässig
 
 ## Optimal scaling: variables, recoding and missing values
 
@@ -269,36 +269,36 @@ more-scal-empty-root = Ein leerer Stamm verwendet den eigenen des Befehls
 
 ## Optimal scaling: messages
 
-more-scal-what-weight = das Gewicht von { $name }
-more-scal-above-0 = { $what } muss über 0 liegen
-more-scal-what-groups = die Gruppenanzahl von { $name }
+more-scal-what-weight = Gewicht von { $name }
+more-scal-above-0 = { $what }: Wert größer als 0 erforderlich
+more-scal-what-groups = Gruppenanzahl von { $name }
 more-scal-give-groups = Geben Sie die Gruppenanzahl von { $name } an
 more-scal-groups-too-large = die Gruppenanzahl von { $name } ist zu groß
-more-scal-what-width = die Intervallbreite von { $name }
+more-scal-what-width = Intervallbreite von { $name }
 more-scal-width-above-0 = die Intervallbreite von { $name } muss über 0 liegen
 more-scal-two-variables = Fügen Sie mindestens zwei Analysevariablen hinzu
 more-scal-one-active = mindestens eine Analysevariable darf nicht ergänzend sein
-more-scal-below-limit = { $what } muss unter 1000000000 liegen
+more-scal-below-limit = { $what }: Wert unter 1000000000 erforderlich
 more-scal-cases-format = Geben Sie ergänzende Fälle als ganze Zahlen ab 1 an, Bereiche als 4-9
 more-scal-range-backward = der ergänzende Bereich { $first }-{ $last } läuft rückwärts
 more-scal-case-past-last = der ergänzende Fall { $case } liegt hinter dem letzten Fall ({ $cases })
 more-scal-supplementary-listwise = die ergänzende Variable { $name } darf bei fehlenden Werten keine Fälle auslassen
 more-scal-three-active-cases = mindestens drei Fälle müssen außerhalb der ergänzenden bleiben
-more-scal-what-normalization = der Normalisierungswert
+more-scal-what-normalization = Normalisierungswert
 more-scal-normalization-range = der Normalisierungswert liegt zwischen -1 und 1
-more-scal-what-convergence = das Konvergenzkriterium
+more-scal-what-convergence = Konvergenzkriterium
 more-scal-convergence-above-0 = das Konvergenzkriterium muss über 0 liegen
-more-scal-what-longest-label = die längste Beschriftung
-more-scal-what-plotted-dimensions = die dargestellten Dimensionen
+more-scal-what-longest-label = Längste Beschriftung
+more-scal-what-plotted-dimensions = Dargestellte Dimensionen
 more-scal-plotted-at-most = die dargestellten Dimensionen je Variable dürfen höchstens { $dims } sein
 more-scal-range-needs-two = für einen Dimensionsbereich sind mindestens zwei nötig
-more-scal-what-first-dimension = die erste dargestellte Dimension
+more-scal-what-first-dimension = Erste dargestellte Dimension
 more-scal-first-below = die erste dargestellte Dimension muss unter der Dimensionszahl ({ $dims }) liegen
-more-scal-what-last-dimension = die letzte dargestellte Dimension
+more-scal-what-last-dimension = Letzte dargestellte Dimension
 more-scal-last-range = die letzte dargestellte Dimension muss über der ersten und höchstens bei { $dims } liegen
 more-scal-bad-root = { $root } kann nicht als Anfang von Variablennamen dienen
-more-scal-root-too-long = der Stamm der { $what } hat höchstens { $longest } Zeichen
-more-scal-own-place = { $what } brauchen einen eigenen Platz
+more-scal-root-too-long = { $what }: Der Stamm hat höchstens { $longest } Zeichen
+more-scal-own-place = { $what }: je ein eigener Platz erforderlich
 
 ## Older optimal scaling commands (HOMALS, PRINCALS, OVERALS, ANACOR)
 
@@ -328,14 +328,14 @@ more-als-dimensions = Dimensionen
 more-als-save-hint = Ein leerer Stamm verwendet den eigenen des Befehls, eine leere Anzahl speichert jede Dimension
 more-als-last-dimension = Eine leere letzte Dimension stellt bis zur höchsten dar
 more-als-two-variables = Fügen Sie mindestens zwei Variablen hinzu
-more-als-what-largest = die größte Kategorie von { $name }
+more-als-what-largest = Größte Kategorie von { $name }
 more-als-give-largest = Geben Sie die größte Kategorie von { $name } an
-more-als-what-sets = die Anzahl der Mengen
+more-als-what-sets = Anzahl der Mengen
 more-als-give-sets = Geben Sie die Anzahl der Mengen an
 more-als-set-too-high = { $name } liegt in Menge { $set }, aber es gibt nur { $sets } Mengen
 more-als-empty-set = Menge { $set } hat keine Variable
 more-als-save-root = der Stamm der gespeicherten Werte ist ein Name mit bis zu 6 Zeichen
-more-als-what-saved-dimensions = die gespeicherten Dimensionen
+more-als-what-saved-dimensions = Gespeicherte Dimensionen
 more-als-saved-at-most = die gespeicherten Dimensionen dürfen höchstens { $dims } sein
 more-als-longest-range = die längste Beschriftung liegt zwischen 1 und { $most }
 

@@ -199,3 +199,43 @@ same way. Add a term here when a catalog uses it for the first time.
 | Peer group | Groupe de pairs |
 | Lag, Differencing | Décalage, Différenciation |
 | Anomaly index | Indice d'anomalie |
+| Seed (random seed) | Graine |
+| Intercept, Constant | Constante |
+| Within-subjects, Between-subjects | Intra-sujets, Inter-sujets |
+| Within-groups, Between-groups | Intra-groupes, Inter-groupes |
+| Cut point | Point de coupure |
+| Cutoff, Threshold | Seuil |
+| Layer (tables, networks, reports) | Couche |
+| Stratum, Strata | Strate, Strates |
+| Subject (conjoint, repeated measures) | Sujet |
+| Odds ratio | Rapport de cotes |
+| Prior, Posterior | A priori, A posteriori |
+| Listwise, Pairwise | Par liste, Par paires |
+| Stepwise, Forward, Backward, Enter | Pas à pas, Ascendant, Descendant, Entrée |
+| Leverage | Valeurs de levier |
+| Rank, Ties | Rang, Ex aequo |
+| Template, Preset, Tag | Modèle, Préréglage, Étiquette |
+| User-missing, System-missing | Manquantes utilisateur, Manquantes système |
+| Count, Effective count | Effectif, Effectif effectif |
+| Lead | Avance |
+| Covariate | Covariable |
+| Hazard, Cumulative hazard | Risque instantané, Risque cumulé |
+| Response rate | Taux de réponse |
+| Bootstrap | Bootstrap |
+| Goodness of fit | Qualité d'ajustement |
+| Eigenvalue | Valeur propre |
+
+## Fragments in sentence templates
+
+The program passes a fragment (a message with `what` in its key) as `{ $what }` into a sentence
+template, so a template must work for any fragment, whatever its gender, number or first letter.
+One rule for all of them:
+
+- A fragment keeps its article (le, la, l', les, un, une, chaque), in lower case, and never starts
+  with a preposition. Every fragment has an article, none is a bare noun.
+- A template never puts `{ $what }` after à, de, du, au or any word that contracts or elides with
+  the article, and never makes a verb or adjective agree with it. It uses `{ $what } :` (with U+00A0
+  before the colon) followed by wording that does not depend on the fragment ("la valeur doit être
+  supérieure à 0"), or places the fragment as a direct object after an invariant verb ("indiquez
+  { $what }"), or after pour or dans, which never contract.
+- A fragment that wraps another fragment uses pour, not de ("le début pour { $what }").

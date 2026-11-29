@@ -35,7 +35,7 @@ more-mds-scaling-model = Modèle de positionnement
 more-mds-rank = rang
 more-mds-transformation = Transformation
 more-mds-untie-proximities = Départager les proximités à égalité
-more-mds-spline-degree = Degré du spline
+more-mds-spline-degree = Degré de la spline
 more-mds-interior-knots = nœuds intérieurs
 more-mds-within-source = Transformer à l'intérieur de chaque source
 more-mds-across-sources = Sur l'ensemble des sources
@@ -68,7 +68,7 @@ more-mds-residuals = Résidus
 
 ## PROXSCAL: messages
 
-more-mds-from-0-to-1 = { $what } doit être compris entre 0 et 1
+more-mds-from-0-to-1 = { $what } : la valeur doit être comprise entre 0 et 1
 more-mds-choose-matrix-file = choisissez le fichier de matrice
 more-mds-what-proximities = les proximités
 more-mds-one-weight-each = indiquez une variable de pondération pour chacune des { $count } variables de proximité
@@ -85,8 +85,8 @@ more-mds-what-rank = le rang
 more-mds-rank-below = le rang doit être inférieur au nombre maximal de dimensions
 more-mds-what-stress-improvement = l'amélioration du stress
 more-mds-what-smallest-stress = le stress minimal
-more-mds-what-spline-degree = le degré du spline
-more-mds-spline-degree-range = le degré du spline va de 1 à 3
+more-mds-what-spline-degree = le degré de la spline
+more-mds-spline-degree-range = le degré de la spline va de 1 à 3
 more-mds-what-interior-knots = le nombre de nœuds intérieurs
 
 ## ALSCAL
@@ -221,7 +221,7 @@ more-mds-fixed-identity = les coordonnées fixes vont uniquement avec le modèle
 more-mds-lambda-range = LAMBDA doit être supérieur à 0 et au plus égal à 1
 more-mds-omega-negative = OMEGA ne peut pas être négatif
 more-mds-what-stress-change = la variation du stress
-more-mds-not-negative = { $what } ne peut pas être négatif
+more-mds-not-negative = { $what } : la valeur ne peut pas être négative
 
 ## Optimal scaling: variables, recoding and missing values
 
@@ -270,7 +270,7 @@ more-scal-empty-root = Une racine vide utilise celle de la commande
 ## Optimal scaling: messages
 
 more-scal-what-weight = la pondération de { $name }
-more-scal-above-0 = { $what } doit être supérieur à 0
+more-scal-above-0 = { $what } : la valeur doit être supérieure à 0
 more-scal-what-groups = le nombre de groupes de { $name }
 more-scal-give-groups = indiquez le nombre de groupes de { $name }
 more-scal-groups-too-large = le nombre de groupes de { $name } est trop grand
@@ -278,7 +278,7 @@ more-scal-what-width = la largeur d'intervalle de { $name }
 more-scal-width-above-0 = la largeur d'intervalle de { $name } doit être supérieure à 0
 more-scal-two-variables = ajoutez au moins deux variables d'analyse
 more-scal-one-active = au moins une variable d'analyse ne doit pas être supplémentaire
-more-scal-below-limit = { $what } doit être inférieur à 1000000000
+more-scal-below-limit = { $what } : la valeur doit être inférieure à 1000000000
 more-scal-cases-format = indiquez les observations supplémentaires par des nombres entiers à partir de 1, les plages sous la forme 4-9
 more-scal-range-backward = la plage supplémentaire { $first }-{ $last } va à l'envers
 more-scal-case-past-last = l'observation supplémentaire { $case } dépasse la dernière observation ({ $cases })
@@ -297,8 +297,8 @@ more-scal-first-below = la première dimension tracée doit être inférieure au
 more-scal-what-last-dimension = la dernière dimension tracée
 more-scal-last-range = la dernière dimension tracée doit être supérieure à la première et au plus { $dims }
 more-scal-bad-root = { $root } ne peut pas commencer des noms de variables
-more-scal-root-too-long = pour { $what }, la racine compte au plus { $longest } caractères
-more-scal-own-place = pour { $what }, il faut un emplacement distinct
+more-scal-root-too-long = { $what } : la racine compte au plus { $longest } caractères
+more-scal-own-place = { $what } : il faut un emplacement distinct
 
 ## Older optimal scaling commands (HOMALS, PRINCALS, OVERALS, ANACOR)
 

@@ -36,7 +36,7 @@ status-redone = rétabli : { $syntax }
 status-wait-to-delete-output = attendez la fin de l'exécution pour supprimer les résultats
 status-wait-for-new-data = attendez la fin de l'exécution pour créer de nouvelles données
 status-opening = Ouverture de { $file }
-status-running = Exécution de { $what }
+status-running = Exécution : { $what }
 status-waiting = { $count } en attente
 status-warnings =
     { $count ->

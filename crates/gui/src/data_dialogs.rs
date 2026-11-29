@@ -1,7 +1,7 @@
 //! The Data menu dialogs: multiple response sets, sorting cases and variables, splitting,
 //! selecting and weighting cases, aggregating, merging files and restructuring.
 
-use crate::i18n::{t, t_args};
+use crate::i18n::{lower, t, t_args};
 use crate::syntax_text::{names, quote, value};
 use std::path::Path;
 
@@ -353,7 +353,7 @@ impl Aggregate {
                     &[
                         (
                             "function",
-                            t(AGGREGATE_FUNCTIONS[v.function].1).to_lowercase().into(),
+                            lower(t(AGGREGATE_FUNCTIONS[v.function].1)).into(),
                         ),
                         ("variable", v.source.as_str().into()),
                     ],

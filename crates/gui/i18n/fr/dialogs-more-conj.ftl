@@ -6,7 +6,7 @@
 more-conj-title-generate = Générer un plan orthogonal
 more-conj-title-display = Afficher un plan orthogonal
 more-conj-title-conjoint = Analyse conjointe
-more-conj-give-name = donnez un nom à { $what }
+more-conj-give-name = { $what } : donnez un nom
 more-conj-bad-factor-name = { $name } ne peut pas servir de nom de facteur
 more-conj-factor-n = facteur { $n }
 more-conj-named-twice = { $name } est utilisé comme nom deux fois
@@ -18,7 +18,7 @@ more-conj-what-minimum-cases = le nombre minimal d'observations
 more-conj-what-holdout-cases = le nombre d'observations de réserve
 more-conj-what-minimum = le minimum
 more-conj-what-holdout = l'effectif de réserve
-more-conj-more-than-combinations = { $what } dépasse les { $full } combinaisons des niveaux
+more-conj-more-than-combinations = { $what } : la valeur dépasse les { $full } combinaisons des niveaux
 more-conj-what-seed = la graine
 more-conj-seed-max = la graine doit valoir 1999999999 au plus
 more-conj-choose-plan-out = choisissez le fichier du plan

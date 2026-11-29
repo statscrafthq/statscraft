@@ -2,8 +2,8 @@
 
 ## Data mining: messages and the words they are built from.
 
-more-mine-above-at-most = { $what } doit être supérieur à { $low } et au plus égal à { $high }
-more-mine-at-least-at-most = { $what } doit être au moins égal à { $low } et au plus égal à { $high }
+more-mine-above-at-most = { $what } : la valeur doit être supérieure à { $low } et au plus égale à { $high }
+more-mine-at-least-at-most = { $what } : la valeur doit être au moins égale à { $low } et au plus égale à { $high }
 more-mine-listed-twice = { $name } figure deux fois dans { $what }
 more-mine-set-group = indiquez la variable de regroupement
 more-two-need-variables = ajoutez au moins une variable à Catégorielles ou à Continues
@@ -45,7 +45,7 @@ more-mine-day = Jour
 more-mine-hour = Heure
 more-mine-minute = Minute
 more-mine-second = Seconde
-more-mine-three-numbers = { $what } exige trois nombres, par exemple 2025-01-31
+more-mine-three-numbers = { $what } : trois nombres requis, par exemple 2025-01-31
 more-mine-need-inputs = ajoutez au moins une variable à Entrées
 more-mine-inputs = Entrées
 more-mine-input-clash = { $name } ne peut pas être à la fois une entrée et la cible ou la pondération
@@ -67,7 +67,7 @@ more-mine-what-smallest-share = la plus petite part d'observations
 ## Data mining: group comparison (DMCLUSTER) window.
 
 more-mine-group-variable = Variable de regroupement (par exemple une classe enregistrée)
-more-two-include-missing = Inclure les valeurs manquantes définies par l'utilisateur
+more-two-include-missing = Inclure les valeurs manquantes utilisateur
 more-mine-criteria = Critères
 more-mine-confidence = Niveau de confiance, en pourcentage
 more-mine-bonferroni = Ajuster le niveau au nombre de groupes (Bonferroni)
@@ -104,7 +104,7 @@ more-mine-pcutoff = Conserver seulement les prédicteurs de signification infér
 more-mine-rank-by = Classer par
 more-mine-show-unselected = Autres prédicteurs non sélectionnés à afficher
 more-mine-timer = Limite de temps en minutes (0 pour aucune)
-more-mine-include-missing = Inclure les valeurs manquantes définies par l'utilisateur des catégories
+more-mine-include-missing = Inclure les valeurs manquantes utilisateur des catégories
 more-mine-ranking-chart = Graphique du classement
 
 ## Data mining: data preparation window.
