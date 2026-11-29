@@ -1,6 +1,7 @@
 //! OMS, OMSEND, OMSINFO and OMSLOG: which output each request takes, what stays in the
 //! results, and the files the requests write, read back value by value.
 
+use crate::common::titles;
 use statscraft_data::{Dataset, Values};
 use statscraft_engine::session::Session;
 use statscraft_engine::{Table, cell_text};
@@ -23,10 +24,6 @@ fn run(session: &mut Session, source: &str) -> (Vec<Table>, Vec<String>) {
     let tables = result.commands.iter().flat_map(|c| c.tables.clone());
     let warnings = result.commands.iter().flat_map(|c| c.warnings.clone());
     (tables.collect(), warnings.collect())
-}
-
-fn titles(tables: &[Table]) -> Vec<&str> {
-    tables.iter().map(|t| t.title.as_str()).collect()
 }
 
 /// Every case of a data file as name=value pairs.

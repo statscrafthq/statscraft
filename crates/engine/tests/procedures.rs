@@ -2,6 +2,7 @@
 //! were printed by the reference program with ten decimals; `reference_procedures.rs` repeats
 //! the comparison on many more cases when that program is at hand.
 
+use crate::common::{number, run};
 use statscraft_data::Dataset;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
@@ -15,19 +16,6 @@ fn crosstabs(engine: &mut Engine, source: &str) -> Vec<Table> {
     let mut tables = run(engine, source);
     assert_eq!(tables[0].title, "Case Processing Summary");
     tables.remove(0);
-    tables
-}
-
-fn run(engine: &mut Engine, source: &str) -> Vec<Table> {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
     tables
 }
 
@@ -53,13 +41,6 @@ fn survey() -> Engine {
 /// The survey with `weight` as the weight variable.
 fn weighted() -> Engine {
     loaded("survey_basic_phpwriter.sav")
-}
-
-fn number(cell: &Cell) -> f64 {
-    match cell {
-        Cell::Number(n) => *n,
-        other => panic!("not a number: {other:?}"),
-    }
 }
 
 /// Every number of `row` (from column `from` on) against the expected values, which the

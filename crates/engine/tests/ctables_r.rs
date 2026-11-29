@@ -14,6 +14,7 @@
 //! missing x, whatever their a); and the Total N percentage of the Total
 //! column takes the cases of the row category whose b is user-missing as well.
 
+use crate::common::near;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
 
@@ -170,13 +171,6 @@ fn value(t: &Table, row: &str, column: &str) -> f64 {
         Cell::Number(n) => *n,
         other => panic!("{row} / {column}: {other:?}"),
     }
-}
-
-fn near(actual: f64, expected: f64, what: &str) {
-    assert!(
-        (actual - expected).abs() <= 1e-8 + 1e-7 * expected.abs(),
-        "{what}: {actual} is not {expected}"
-    );
 }
 
 fn first(tables: &[Table]) -> &Table {

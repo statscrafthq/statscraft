@@ -19,6 +19,7 @@
 //! the step-down adjustments written out, and the saved predictions with the prediction error
 //! variance from the mixed model equations.
 
+use crate::common::table;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
 
@@ -78,13 +79,6 @@ fn run_err(source: &str) -> String {
         }
     }
     panic!("no error");
-}
-
-fn table<'a>(tables: &'a [Table], title: &str) -> &'a Table {
-    tables
-        .iter()
-        .find(|t| t.title == title)
-        .unwrap_or_else(|| panic!("no table {title}"))
 }
 
 /// The numbers of the row whose first cell starts with `first`, by column title.

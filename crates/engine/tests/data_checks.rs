@@ -1,6 +1,7 @@
 //! COMPARE DATASETS and VALIDATEDATA on small invented files: gym members visiting, pupils
 //! with test scores, households with ages. Every expected value is counted by hand.
 
+use crate::common::titled;
 use statscraft_engine::session::Session;
 use statscraft_engine::{Cell, Table};
 use std::path::PathBuf;
@@ -43,13 +44,6 @@ fn expect(table: &Table, expected: &[&[&str]]) {
         .map(|r| r.iter().map(|c| c.to_string()).collect())
         .collect();
     assert_eq!(rows, expected, "{}", table.title);
-}
-
-fn titled<'a>(tables: &'a [Table], title: &str) -> &'a Table {
-    tables
-        .iter()
-        .find(|t| t.title == title)
-        .unwrap_or_else(|| panic!("no table {title}"))
 }
 
 /// The values of one column of the last LIST.

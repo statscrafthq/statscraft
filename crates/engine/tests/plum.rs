@@ -5,34 +5,9 @@
 //! numerical second derivative of the log-likelihood, and the pooled goodness-of-fit sums,
 //! the multinomial constant and the pseudo R-squares written out from their formulas.
 
+use crate::common::{number, run, run_error, values};
 use statscraft_data::Values;
 use statscraft_engine::{Cell, Engine, Table};
-use statscraft_syntax::parse;
-
-fn run(engine: &mut Engine, source: &str) -> Vec<Table> {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    tables
-}
-
-fn run_error(source: &str) -> String {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut engine = Engine::default();
-    for command in &commands {
-        if let Err(error) = engine.execute(&command.command) {
-            return error.0;
-        }
-    }
-    panic!("no error");
-}
 
 /// The row headers joined with " / ", an empty header taking the one above it.
 fn row_keys(table: &Table) -> Vec<String> {
@@ -76,26 +51,11 @@ fn cell<'t>(tables: &'t [Table], title: &str, row: &str, column: &str) -> &'t Ce
     &table.rows[r][c]
 }
 
-fn number(cell: &Cell) -> f64 {
-    match cell {
-        Cell::Number(n) => *n,
-        other => panic!("not a number: {other:?}"),
-    }
-}
-
 fn assert_close(actual: f64, expected: f64, tolerance: f64, what: &str) {
     assert!(
         (actual - expected).abs() <= tolerance * expected.abs().max(1.0),
         "{what}: {actual} against {expected}"
     );
-}
-
-fn values(engine: &Engine, name: &str) -> Vec<Option<f64>> {
-    let data = engine.dataset().unwrap();
-    match data.variable(name).unwrap().values() {
-        Values::Numeric(v) => (0..data.case_count()).map(|k| v.get(k)).collect(),
-        Values::String(_) => panic!("{name} is a string"),
-    }
 }
 
 /// Parcel delivery delay class (1 on time to 4 very late) by region, service plan and

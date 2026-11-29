@@ -16,6 +16,7 @@
 //! - Bonferroni multiplies by the number of comparisons in a row of a subtable, Benjamini-Hochberg
 //!   is the step-up rule; uppercase letters below the smaller level, lowercase below the larger.
 
+use crate::common::number;
 use statscraft_data::Dataset;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
@@ -41,13 +42,6 @@ fn text(cell: &Cell) -> String {
         Cell::Text(t) => t.clone(),
         Cell::Empty => String::new(),
         Cell::Number(n) => panic!("a number where text was expected: {n}"),
-    }
-}
-
-fn number(cell: &Cell) -> f64 {
-    match cell {
-        Cell::Number(n) => *n,
-        other => panic!("not a number: {other:?}"),
     }
 }
 

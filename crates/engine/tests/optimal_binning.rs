@@ -4,7 +4,7 @@
 //! accept when gain > (log2(N - 1) + delta) / N with
 //! delta = log2(3^k - 2) - (k Ent(S) - k1 Ent(S1) - k2 Ent(S2)).
 
-use statscraft_data::Values;
+use crate::common::{fails, saved};
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
 
@@ -59,18 +59,6 @@ fn run(source: &str) -> (Engine, Vec<Table>) {
     (engine, tables)
 }
 
-fn fails(source: &str) -> String {
-    let mut engine = Engine::default();
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?}");
-    for command in &commands {
-        if let Err(error) = engine.execute(&command.command) {
-            return error.to_string();
-        }
-    }
-    panic!("{source} ran without an error");
-}
-
 fn find<'t>(tables: &'t [Table], title: &str) -> &'t Table {
     tables
         .iter()
@@ -99,14 +87,6 @@ fn numbers(table: &Table, from: usize) -> Vec<Vec<Option<f64>>> {
 /// each variable, in order.
 fn ends(table: &Table) -> Vec<f64> {
     numbers(table, 3).iter().filter_map(|r| r[0]).collect()
-}
-
-fn saved(engine: &Engine, name: &str) -> Vec<Option<f64>> {
-    let data = engine.dataset().unwrap();
-    let Values::Numeric(values) = data.variable(name).unwrap().values() else {
-        panic!("{name} is not numeric")
-    };
-    (0..data.case_count()).map(|c| values.get(c)).collect()
 }
 
 fn close(a: f64, b: f64) -> bool {

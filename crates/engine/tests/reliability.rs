@@ -7,21 +7,9 @@
 //! McGraw and Wong (1996). The parallel models are checked against the manual's formulas with
 //! the determinant of the covariance matrix. PSPP comparisons are in reference_procedures.rs.
 
+use crate::common::{number, run};
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
-
-fn run(engine: &mut Engine, source: &str) -> Vec<Table> {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    tables
-}
 
 /// The row headers of every row joined with " / ", an empty header taking the one above it as
 /// long as the headers before it stay the same.
@@ -73,13 +61,6 @@ fn cell<'t>(tables: &'t [Table], title: &str, row: &str, column: &str) -> &'t Ce
         .position(|t| t == column)
         .unwrap_or_else(|| panic!("{title}: no column {column} in {:?}", table.column_titles()));
     &table.rows[r][c]
-}
-
-fn number(cell: &Cell) -> f64 {
-    match cell {
-        Cell::Number(n) => *n,
-        other => panic!("not a number: {other:?}"),
-    }
 }
 
 fn close(actual: f64, expected: f64) -> bool {

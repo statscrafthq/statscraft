@@ -3,6 +3,7 @@
 //! sale missing (mean 45); all five sales sum to 150 (mean 30). Hours open are 4, 6 and
 //! missing in the North, 8, 9 and 7 in the South.
 
+use crate::common::titled;
 use statscraft_engine::session::Session;
 use statscraft_engine::{Cell, Table};
 
@@ -65,13 +66,6 @@ fn expect(table: &Table, expected: &[&[&str]]) {
         .map(|r| r.iter().map(|c| c.to_string()).collect())
         .collect();
     assert_eq!(rows(table), expected, "{}", table.title);
-}
-
-fn titled<'a>(tables: &'a [Table], title: &str) -> &'a Table {
-    tables
-        .iter()
-        .find(|t| t.title == title)
-        .unwrap_or_else(|| panic!("no table {title}"))
 }
 
 #[test]

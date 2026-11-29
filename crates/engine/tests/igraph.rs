@@ -1,5 +1,6 @@
 //! IGRAPH: the numbers of its charts on small made-up workshop data, worked out by hand.
 
+use crate::common::{close, labels, names};
 use statscraft_engine::chart::{ChartKind, Grouping, Orientation, Statistic};
 use statscraft_engine::plot::{Plot, ReferenceLine};
 use statscraft_engine::{Chart, Engine};
@@ -49,21 +50,6 @@ fn one(source: &str) -> Chart {
 
 fn error(source: &str) -> String {
     engine(&format!("{DATA}{source}")).1.expect_err("an error")
-}
-
-fn labels(chart: &Chart) -> Vec<&str> {
-    chart.categories.iter().map(|c| c.label.as_str()).collect()
-}
-
-fn names(chart: &Chart) -> Vec<&str> {
-    chart.series.iter().map(|s| s.name.as_str()).collect()
-}
-
-fn close(got: &[f64], want: &[f64]) {
-    assert_eq!(got.len(), want.len(), "{got:?} against {want:?}");
-    for (g, w) in got.iter().zip(want) {
-        assert!((g - w).abs() < 1e-9, "{got:?} against {want:?}");
-    }
 }
 
 #[test]

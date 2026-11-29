@@ -10,9 +10,9 @@
 //! model gives; haven and labelled read the very files the engine saved to the same table (set
 //! `APPLY_DIR` to keep them for that check; the test itself does not run R).
 
+use crate::common::execute_all;
 use statscraft_data::{MissingValues, Value};
 use statscraft_engine::Engine;
-use statscraft_syntax::parse;
 
 struct Case {
     label: &'static str,
@@ -291,19 +291,6 @@ const CASES: &[Case] = &[
         ],
     },
 ];
-
-fn execute_all(engine: &mut Engine, source: &str) -> Result<(), String> {
-    let (commands, errors) = parse(source);
-    if !errors.is_empty() {
-        return Err(format!("{errors:?}"));
-    }
-    for command in &commands {
-        engine
-            .execute(&command.command)
-            .map_err(|e| format!("line {}: {e}", command.first_line))?;
-    }
-    Ok(())
-}
 
 fn number(x: f64) -> String {
     if x < -1e300 {

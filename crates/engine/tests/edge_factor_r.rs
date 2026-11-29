@@ -7,6 +7,7 @@
 //! signs are arbitrary, so the absolute value), the KMO measure and Bartlett's test of
 //! sphericity (the KMO of R's psych package and the determinant formula). Scripts in lab/oracles/edge-fa.
 
+use crate::common::run_on;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
 
@@ -43,20 +44,6 @@ END DATA.
 
 fn run(syntax: &str) -> Vec<Table> {
     run_on(DATA, syntax)
-}
-
-fn run_on(data: &str, syntax: &str) -> Vec<Table> {
-    let mut engine = Engine::default();
-    let (commands, errors) = parse(&format!("{data}{syntax}"));
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    tables
 }
 
 /// The first cell of each row (carried from the row above when empty), with the second when it

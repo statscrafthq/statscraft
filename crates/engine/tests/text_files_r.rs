@@ -12,7 +12,7 @@
 //! values are numbers. Also dates, dollar amounts, a decimal comma, Windows line ends and a last
 //! line without a line end.
 
-use statscraft_data::Values;
+use crate::common::show;
 use statscraft_engine::Engine;
 use statscraft_syntax::parse;
 
@@ -423,23 +423,6 @@ lines|plain"####,
         ],
     },
 ];
-
-fn show(engine: &Engine, name: &str) -> Option<String> {
-    let data = engine.dataset()?;
-    Some(match data.variable(name).ok()?.values() {
-        Values::Numeric(values) => {
-            let text = values
-                .iter()
-                .map(|v| v.map_or(".".into(), |v| v.to_string()));
-            text.collect::<Vec<_>>().join(" ")
-        }
-        Values::String(values) => values
-            .iter()
-            .map(str::trim_end)
-            .collect::<Vec<_>>()
-            .join("|"),
-    })
-}
 
 fn run(case: &Case, path: &std::path::Path) -> Result<Engine, String> {
     std::fs::write(path, case.file).unwrap();

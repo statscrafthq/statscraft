@@ -4,6 +4,7 @@
 //! transformed proximities. Exact cases: distances of points in a plane, plain and with
 //! dimension weights per source, are recovered with stress 0.
 
+use crate::common::{number, table};
 use statscraft_data::Values;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
@@ -82,20 +83,6 @@ fn run_error(engine: &mut Engine, source: &str) -> String {
 
 fn run(data: &str, syntax: &str) -> Vec<Table> {
     run_on(&mut Engine::default(), &format!("{data}{syntax}"))
-}
-
-fn number(cell: &Cell) -> f64 {
-    match cell {
-        Cell::Number(n) => *n,
-        other => panic!("not a number: {other:?}"),
-    }
-}
-
-fn table<'a>(tables: &'a [Table], title: &str) -> &'a Table {
-    tables
-        .iter()
-        .find(|t| t.title == title)
-        .unwrap_or_else(|| panic!("no table {title}"))
 }
 
 fn stress(tables: &[Table], title: &str) -> f64 {

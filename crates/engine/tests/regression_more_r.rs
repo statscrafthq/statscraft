@@ -6,7 +6,7 @@
 //! plots. The stepwise paths are written out in R with the F-to-enter and F-to-remove of the
 //! manual (the partial F of each candidate). Scripts in lab/oracles/regression-r3.
 
-use statscraft_data::Values;
+use crate::common::{near, values};
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
 
@@ -146,21 +146,6 @@ fn value(tables: &[Table], title: &str, row: &str, column: &str) -> f64 {
     match cell(tables, title, 0, row, column) {
         Cell::Number(n) => *n,
         other => panic!("{title} / {row} / {column}: {other:?}"),
-    }
-}
-
-fn near(actual: f64, expected: f64, what: &str) {
-    assert!(
-        (actual - expected).abs() <= 1e-8 + 1e-7 * expected.abs(),
-        "{what}: {actual} is not {expected}"
-    );
-}
-
-fn values(engine: &Engine, name: &str) -> Vec<Option<f64>> {
-    let data = engine.dataset().unwrap();
-    match data.variable(name).unwrap().values() {
-        Values::Numeric(v) => (0..data.case_count()).map(|k| v.get(k)).collect(),
-        Values::String(_) => panic!("{name} is a string"),
     }
 }
 

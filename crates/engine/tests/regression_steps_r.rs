@@ -6,6 +6,7 @@
 //! unit-length scaled cross-products, condition indices and variance proportions) and the
 //! Durbin-Watson statistic.
 
+use crate::common::table;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
 
@@ -90,13 +91,6 @@ fn near(got: f64, want: f64, what: &str) {
         (got - want).abs() <= 1e-9 * want.abs().max(1e-3),
         "{what}: {got} vs {want}"
     );
-}
-
-fn table<'a>(tables: &'a [Table], title: &str) -> &'a Table {
-    tables
-        .iter()
-        .find(|t| t.title == title)
-        .unwrap_or_else(|| panic!("no table {title}"))
 }
 
 fn text(cell: &Cell) -> &str {

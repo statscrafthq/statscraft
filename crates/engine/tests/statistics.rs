@@ -5,24 +5,12 @@
 //! does not do (medians, the analysis of variance of MEANS, the Welch and Brown-Forsythe tests,
 //! Tamhane's T2, effect sizes).
 
+use crate::common::{number, run, text};
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
 
 fn fixture(name: &str) -> String {
     format!("{}/../../tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"))
-}
-
-fn run(engine: &mut Engine, source: &str) -> Vec<Table> {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    tables
 }
 
 fn loaded(name: &str) -> Engine {
@@ -40,21 +28,6 @@ fn survey() -> Engine {
 /// The survey with `weight` as the weight variable.
 fn weighted() -> Engine {
     loaded("survey_basic_phpwriter.sav")
-}
-
-fn number(cell: &Cell) -> f64 {
-    match cell {
-        Cell::Number(n) => *n,
-        other => panic!("not a number: {other:?}"),
-    }
-}
-
-fn text(cell: &Cell) -> &str {
-    match cell {
-        Cell::Text(t) => t,
-        Cell::Empty => "",
-        other => panic!("not text: {other:?}"),
-    }
 }
 
 /// `actual` against `expected`, which was printed with `decimals` decimals.

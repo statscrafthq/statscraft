@@ -3,6 +3,7 @@
 //! three ways to give the degrees of freedom and a PREDICT period inside the series; and the
 //! default series after ARIMA.
 
+use crate::common::error;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
 
@@ -35,18 +36,6 @@ fn run_on(data: &str, syntax: &str) -> Vec<Table> {
         tables.extend(engine.execute(&command.command).expect("runs"));
     }
     tables
-}
-
-fn error(data: &str, syntax: &str) -> String {
-    let (commands, errors) = parse(&format!("{data}{syntax}"));
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut engine = Engine::default();
-    for command in &commands {
-        if let Err(e) = engine.execute(&command.command) {
-            return e.to_string();
-        }
-    }
-    panic!("no error");
 }
 
 fn fit_table(tables: &[Table]) -> &Table {

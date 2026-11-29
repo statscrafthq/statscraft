@@ -7,6 +7,7 @@
 //! rotations; oblimin by gradient projection (Bernaards and Jennrich); promax from the
 //! varimax solution; k-means by Lloyd's algorithm. PSPP comparisons are in reference_factor.rs.
 
+use crate::common::{label, number};
 use statscraft_data::Values;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
@@ -81,21 +82,6 @@ fn find<'t>(tables: &'t [Table], title: &str) -> &'t Table {
             tables.iter().map(|t| &t.title).collect::<Vec<_>>()
         )
     })
-}
-
-fn number(cell: &Cell) -> f64 {
-    match cell {
-        Cell::Number(n) => *n,
-        other => panic!("not a number: {other:?}"),
-    }
-}
-
-fn label(cell: &Cell) -> String {
-    match cell {
-        Cell::Text(t) => t.clone(),
-        Cell::Number(n) => n.to_string(),
-        Cell::Empty => String::new(),
-    }
 }
 
 /// The numbers of the row whose last row header is `row` (the first such row).

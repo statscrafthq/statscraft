@@ -6,6 +6,7 @@
 //! behaviour of the draws against expectations computed in a general statistics package, and
 //! pooled results against a published implementation of Rubin's rules.
 
+use crate::common::find;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
 
@@ -86,15 +87,6 @@ fn fails(source: &str) -> String {
     }
     let last = &commands.last().unwrap().command;
     engine.execute(last).unwrap_err().0
-}
-
-fn find<'a>(tables: &'a [Table], title: &str) -> &'a Table {
-    tables.iter().find(|t| t.title == title).unwrap_or_else(|| {
-        panic!(
-            "no table {title}: {:?}",
-            tables.iter().map(|t| &t.title).collect::<Vec<_>>()
-        )
-    })
 }
 
 fn num(cell: &Cell) -> f64 {

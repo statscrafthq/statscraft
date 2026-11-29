@@ -10,6 +10,7 @@
 //! tails are read off by boot.ci's percentile interpolation. (boot.ci's own BCa counts t* < t0
 //! over B and so differs slightly: 4.45277 to 5.79621 for the mean.)
 
+use crate::common::{number, run, table};
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
 
@@ -30,35 +31,8 @@ BEGIN DATA.
 END DATA.
 ";
 
-fn run(engine: &mut Engine, source: &str) -> Vec<Table> {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    tables
-}
-
-fn number(cell: &Cell) -> f64 {
-    match cell {
-        Cell::Number(n) => *n,
-        other => panic!("not a number: {other:?}"),
-    }
-}
-
 fn close(got: f64, want: f64) {
     assert!((got - want).abs() < 1e-10, "got {got}, want {want}");
-}
-
-fn table<'a>(tables: &'a [Table], title: &str) -> &'a Table {
-    tables
-        .iter()
-        .find(|t| t.title == title)
-        .unwrap_or_else(|| panic!("no table {title}"))
 }
 
 /// The four numbers right of column `col` in row `row`: bias, error, lower, upper.

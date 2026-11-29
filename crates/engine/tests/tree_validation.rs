@@ -5,6 +5,7 @@
 //! training cases selected, no validation), for every method: any difference means a test case
 //! took part in growing. The risk of the test sample is computed here from the saved predictions.
 
+use crate::common::{number, run, table};
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
 
@@ -163,19 +164,6 @@ BEGIN DATA
 END DATA.
 ";
 
-fn run(engine: &mut Engine, source: &str) -> Vec<Table> {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    tables
-}
-
 fn error(engine: &mut Engine, source: &str) -> String {
     let (commands, errors) = parse(source);
     assert!(errors.is_empty(), "{errors:?}");
@@ -191,20 +179,6 @@ fn engine() -> Engine {
     let mut engine = Engine::default();
     run(&mut engine, DATA);
     engine
-}
-
-fn number(cell: &Cell) -> f64 {
-    match cell {
-        Cell::Number(n) => *n,
-        other => panic!("not a number: {other:?}"),
-    }
-}
-
-fn table<'a>(tables: &'a [Table], title: &str) -> &'a Table {
-    tables
-        .iter()
-        .find(|t| t.title == title)
-        .unwrap_or_else(|| panic!("no table {title}"))
 }
 
 fn close(actual: f64, expected: f64, tolerance: f64) {

@@ -4,34 +4,10 @@
 //! and F tests between refitted equations for the stepwise paths; not the sweep of the
 //! Algorithms manual that the engine uses. PSPP comparisons are in reference_procedures.rs.
 
+use crate::common::{number, run, run_error, titles};
 use statscraft_data::Values;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
-
-fn run(engine: &mut Engine, source: &str) -> Vec<Table> {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    tables
-}
-
-fn run_error(source: &str) -> String {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut engine = Engine::default();
-    for command in &commands {
-        if let Err(error) = engine.execute(&command.command) {
-            return error.0;
-        }
-    }
-    panic!("no error");
-}
 
 /// The row headers of every row joined with " / ", an empty header taking the one above it as
 /// long as the headers before it stay the same.
@@ -77,13 +53,6 @@ fn cell<'t>(tables: &'t [Table], title: &str, row: &str, column: &str) -> &'t Ce
         .position(|t| t == column)
         .unwrap_or_else(|| panic!("{title}: no column {column} in {:?}", table.column_titles()));
     &table.rows[r][c]
-}
-
-fn number(cell: &Cell) -> f64 {
-    match cell {
-        Cell::Number(n) => *n,
-        other => panic!("not a number: {other:?}"),
-    }
 }
 
 fn close(actual: f64, expected: f64) -> bool {
@@ -2176,10 +2145,6 @@ fn data_engine(data: &str) -> Engine {
     let mut engine = Engine::default();
     run(&mut engine, data);
     engine
-}
-
-fn titles(tables: &[Table]) -> Vec<&str> {
-    tables.iter().map(|t| t.title.as_str()).collect()
 }
 
 #[test]

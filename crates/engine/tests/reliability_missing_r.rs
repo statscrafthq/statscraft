@@ -10,6 +10,7 @@
 //! true value of 0.3 (the F test against it), the absolute agreement type. Scripts in
 //! lab/oracles/reliability-r2.
 
+use crate::common::near;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
 
@@ -96,13 +97,6 @@ fn number(t: &[Table], title: &str, row: &str, column: &str) -> f64 {
         Cell::Number(n) => *n,
         other => panic!("{title} / {row} / {column}: {other:?}"),
     }
-}
-
-fn near(actual: f64, expected: f64, what: &str) {
-    assert!(
-        (actual - expected).abs() <= 1e-8 + 1e-7 * expected.abs(),
-        "{what}: {actual} is not {expected}"
-    );
 }
 
 /// The numbers of `alpha_tab` in R: alpha, standardized alpha, N, then for each item the scale

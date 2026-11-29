@@ -1,6 +1,7 @@
 //! GRAPH: the numbers of its charts on a small made-up set of cafe receipts, with weights,
 //! missing values in both roles, the MISSING options and SPLIT FILE.
 
+use crate::common::{labels, names};
 use statscraft_engine::chart::{ChartKind, Grouping, Statistic, Tier};
 use statscraft_engine::plot::Plot;
 use statscraft_engine::{Cell, Chart, Engine};
@@ -54,14 +55,6 @@ fn one(source: &str) -> Chart {
 
 fn error(source: &str) -> String {
     engine(source).1.expect_err("an error")
-}
-
-fn labels(chart: &Chart) -> Vec<&str> {
-    chart.categories.iter().map(|c| c.label.as_str()).collect()
-}
-
-fn names(chart: &Chart) -> Vec<&str> {
-    chart.series.iter().map(|s| s.name.as_str()).collect()
 }
 
 fn close(got: &[f64], want: &[f64]) {

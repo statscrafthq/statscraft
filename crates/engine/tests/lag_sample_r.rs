@@ -11,7 +11,7 @@
 //! SAMPLE before SELECT IF gives a count inside the hypergeometric limits; N OF CASES with SAMPLE
 //! gives n whichever comes first; TEMPORARY SAMPLE leaves every case in the file.
 
-use statscraft_data::Values;
+use crate::common::{execute_all, same, show};
 use statscraft_engine::Engine;
 use statscraft_syntax::parse;
 
@@ -279,52 +279,6 @@ SELECT IF (id <= 2000)."####,
         even: false,
     },
 ];
-
-fn show(engine: &Engine, name: &str) -> Option<String> {
-    let data = engine.dataset()?;
-    Some(match data.variable(name).ok()?.values() {
-        Values::Numeric(values) => {
-            let text = values
-                .iter()
-                .map(|v| v.map_or(".".into(), |v| v.to_string()));
-            text.collect::<Vec<_>>().join(" ")
-        }
-        Values::String(values) => values
-            .iter()
-            .map(str::trim_end)
-            .collect::<Vec<_>>()
-            .join("|"),
-    })
-}
-
-/// The same values: numbers to 12 significant digits (R shows 15), anything else exactly.
-fn same(got: &str, want: &str) -> bool {
-    let (got_numbers, want_numbers): (Vec<&str>, Vec<&str>) =
-        (got.split(' ').collect(), want.split(' ').collect());
-    let number = |t: &&str| *t == "." || t.parse::<f64>().is_ok();
-    if got_numbers.len() == want_numbers.len() && got_numbers.iter().all(number) {
-        return got_numbers.iter().zip(&want_numbers).all(|(g, w)| {
-            match (g.parse::<f64>(), w.parse::<f64>()) {
-                (Ok(g), Ok(w)) => (g - w).abs() <= 1e-12 * w.abs().max(1.0),
-                _ => g == w,
-            }
-        });
-    }
-    got == want
-}
-
-fn execute_all(engine: &mut Engine, source: &str) -> Result<(), String> {
-    let (commands, errors) = parse(source);
-    if !errors.is_empty() {
-        return Err(format!("{errors:?}"));
-    }
-    for command in &commands {
-        engine
-            .execute(&command.command)
-            .map_err(|e| format!("line {}: {e}", command.first_line))?;
-    }
-    Ok(())
-}
 
 #[test]
 fn lag_casenum_and_n_of_cases_agree_with_r() {

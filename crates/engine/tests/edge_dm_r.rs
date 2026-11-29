@@ -11,9 +11,9 @@
 //! break (R's `summarise` gives one row with N 0; an output case needs an input case); a group of
 //! zero weights has N 0 and sum 0 (its values are there, each weighing nothing) and no mean.
 
+use crate::common::execute_all;
 use statscraft_data::Values;
 use statscraft_engine::Engine;
-use statscraft_syntax::parse;
 
 struct Case {
     label: &'static str,
@@ -369,19 +369,6 @@ fn same(got: &str, want: &str) -> bool {
             });
     }
     got == want
-}
-
-fn execute_all(engine: &mut Engine, source: &str) -> Result<(), String> {
-    let (commands, errors) = parse(source);
-    if !errors.is_empty() {
-        return Err(format!("{errors:?}"));
-    }
-    for command in &commands {
-        engine
-            .execute(&command.command)
-            .map_err(|e| format!("line {}: {e}", command.first_line))?;
-    }
-    Ok(())
 }
 
 #[test]

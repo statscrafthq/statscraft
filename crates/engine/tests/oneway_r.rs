@@ -14,8 +14,8 @@
 //! The Dunnett t two-sided significance is twice the one-sided one less the overlap of the two
 //! tails, which is far below the precision of the comparison here (1e-10).
 
-use statscraft_engine::{Cell, Engine, Table};
-use statscraft_syntax::parse;
+use crate::common::{row_keys, run_on};
+use statscraft_engine::{Cell, Table};
 
 const DATA: &str = "DATA LIST FREE /g y y2.
 BEGIN DATA.
@@ -98,52 +98,8 @@ BEGIN DATA.
 END DATA.
 ";
 
-fn run_on(data: &str, syntax: &str) -> Vec<Table> {
-    let mut engine = Engine::default();
-    let (commands, errors) = parse(&format!("{data}{syntax}"));
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    tables
-}
-
 fn run(syntax: &str) -> Vec<Table> {
     run_on(DATA, syntax)
-}
-
-/// The row headers joined with " / ", an empty header taking the one above it.
-fn row_keys(table: &Table) -> Vec<String> {
-    let mut carried = vec![String::new(); table.row_headers];
-    table
-        .rows
-        .iter()
-        .map(|row| {
-            for (level, cell) in row.iter().take(table.row_headers).enumerate() {
-                let shown = match cell {
-                    Cell::Text(t) if !t.is_empty() => Some(t.clone()),
-                    Cell::Number(n) => Some(format!("{n}")),
-                    _ => None,
-                };
-                if let Some(t) = shown {
-                    carried[level] = t;
-                    for deeper in carried.iter_mut().skip(level + 1) {
-                        deeper.clear();
-                    }
-                }
-            }
-            carried
-                .iter()
-                .filter(|s| !s.is_empty())
-                .cloned()
-                .collect::<Vec<_>>()
-                .join(" / ")
-        })
-        .collect()
 }
 
 fn cell<'t>(tables: &'t [Table], title: &str, row: &str, column: &str) -> &'t Cell {

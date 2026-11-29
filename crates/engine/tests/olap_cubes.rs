@@ -5,6 +5,7 @@
 //! against GNU PSPP 2.0.0's MEANS run as a black box on the same data (weighted and
 //! unweighted); the sums, percentages and differences are worked out by hand in comments.
 
+use crate::common::titled;
 use statscraft_engine::session::Session;
 use statscraft_engine::{Cell, Table};
 
@@ -73,13 +74,6 @@ fn expect(table: &Table, expected: &[&[&str]]) {
         .map(|r| r.iter().map(|c| c.to_string()).collect())
         .collect();
     assert_eq!(rows(table), expected, "{}", table.title);
-}
-
-fn titled<'a>(tables: &'a [Table], title: &str) -> &'a Table {
-    tables
-        .iter()
-        .find(|t| t.title == title)
-        .unwrap_or_else(|| panic!("no table {title}"))
 }
 
 #[test]

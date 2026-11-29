@@ -7,6 +7,7 @@
 //! dimension, the gradient at the minimum below 1e-8): S-stress is the root of one minus the
 //! squared cosine of the squared distances and the squared data over the whole rectangle.
 
+use crate::common::{number, table};
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
 
@@ -22,20 +23,6 @@ fn run(data: &str, syntax: &str) -> Vec<Table> {
         }
     }
     tables
-}
-
-fn number(cell: &Cell) -> f64 {
-    match cell {
-        Cell::Number(n) => *n,
-        other => panic!("not a number: {other:?}"),
-    }
-}
-
-fn table<'a>(tables: &'a [Table], title: &str) -> &'a Table {
-    tables
-        .iter()
-        .find(|t| t.title == title)
-        .unwrap_or_else(|| panic!("no table {title}"))
 }
 
 fn final_sstress(tables: &[Table]) -> f64 {

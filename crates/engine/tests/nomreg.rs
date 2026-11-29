@@ -4,34 +4,10 @@
 //! the reference; the multinomial constant, the goodness-of-fit sums and the intercept-only
 //! likelihood were written out separately from the fitted probabilities.
 
+use crate::common::{run, run_error, values};
 use statscraft_data::Values;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
-
-fn run(engine: &mut Engine, source: &str) -> Vec<Table> {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    tables
-}
-
-fn run_error(source: &str) -> String {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut engine = Engine::default();
-    for command in &commands {
-        if let Err(error) = engine.execute(&command.command) {
-            return error.0;
-        }
-    }
-    panic!("no error");
-}
 
 /// The row headers of every row joined with " / ", an empty header taking the one above it.
 fn row_keys(table: &Table) -> Vec<String> {
@@ -92,14 +68,6 @@ fn check(tables: &[Table], title: &str, row: &str, column: &str, expected: f64) 
         (actual - expected).abs() <= 1e-6 * expected.abs().max(1.0),
         "{title} / {row} / {column}: {actual} != {expected}"
     );
-}
-
-fn values(engine: &Engine, name: &str) -> Vec<Option<f64>> {
-    let data = engine.dataset().unwrap();
-    match data.variable(name).unwrap().values() {
-        Values::Numeric(v) => (0..data.case_count()).map(|k| v.get(k)).collect(),
-        Values::String(_) => panic!("{name} is a string"),
-    }
 }
 
 /// How 84 invented commuters get to work: mode (1 walk, 2 bike, 3 bus), district (1 to 3, 9

@@ -2,6 +2,7 @@
 //! package used as a black box: its distance function (Euclidean, Manhattan, binary), its
 //! column scaling and its correlation matrix, on the same values.
 
+use crate::common::number;
 use statscraft_data::{Value, Values};
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
@@ -49,13 +50,6 @@ fn run_error(engine: &mut Engine, source: &str) -> String {
 
 fn run(syntax: &str) -> Vec<Table> {
     run_on(&mut Engine::default(), &format!("{DATA}{syntax}"))
-}
-
-fn number(cell: &Cell) -> f64 {
-    match cell {
-        Cell::Number(n) => *n,
-        other => panic!("not a number: {other:?}"),
-    }
 }
 
 fn matrix(tables: &[Table]) -> (&Table, Vec<Vec<f64>>) {

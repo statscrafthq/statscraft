@@ -4,6 +4,7 @@
 //! of squares as the difference of the error sums of squares of the two models the manual's
 //! tables name; MCA deviations from the dummy-coded main-effects fits, centered.
 
+use crate::common::label;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
 
@@ -54,14 +55,6 @@ fn run_on(engine: &mut Engine, source: &str) -> Vec<Table> {
 
 fn run(syntax: &str) -> Vec<Table> {
     run_on(&mut Engine::default(), &format!("{DATA}{syntax}"))
-}
-
-fn label(cell: &Cell) -> String {
-    match cell {
-        Cell::Text(t) => t.clone(),
-        Cell::Number(n) => n.to_string(),
-        Cell::Empty => String::new(),
-    }
 }
 
 /// The numbers of the row: `group` is the first row header, `name` the second ("" for none).

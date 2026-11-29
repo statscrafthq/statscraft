@@ -2,6 +2,7 @@
 //! Expected kappas and z values were checked against a general statistics package run as a
 //! black box; the ratio statistics were worked out by hand from the formulas.
 
+use crate::common::titled;
 use statscraft_engine::session::Session;
 use statscraft_engine::{Cell, Table};
 
@@ -75,13 +76,6 @@ fn fails(source: &str) -> String {
         .map(|e| e.text())
         .collect::<Vec<_>>()
         .join(" | ")
-}
-
-fn titled<'a>(tables: &'a [Table], title: &str) -> &'a Table {
-    tables
-        .iter()
-        .find(|t| t.title == title)
-        .unwrap_or_else(|| panic!("no table {title}"))
 }
 
 fn value(cell: &Cell) -> f64 {
