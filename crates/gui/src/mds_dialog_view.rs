@@ -1,6 +1,7 @@
 //! Drawing of the Multidimensional Scaling dialogs.
 
 use crate::app::{checkboxes, choice, field, file_dialog, target_list, target_one};
+use crate::i18n::{t, t_args};
 use crate::mds_dialog::{
     ALSCAL_LEVELS, ALSCAL_MEASURES, ALSCAL_PLOTS, ALSCAL_STANDARDIZE, Alscal, PREFSCAL_CONDITIONS,
     PREFSCAL_LAYOUTS, PREFSCAL_MODELS, PREFSCAL_PLOT, PREFSCAL_PRINT, PREFSCAL_START_FILE,
@@ -26,11 +27,11 @@ pub(crate) fn data_path(
         ui.label(label);
         ui.add(TextEdit::singleline(path).desired_width(220.0));
         if ui
-            .push_id(label, |ui| ui.button("Browse..."))
+            .push_id(label, |ui| ui.button(t("more-browse")))
             .inner
             .clicked()
         {
-            let dialog = file_dialog(folder).add_filter("Data file", &["sav"]);
+            let dialog = file_dialog(folder).add_filter(t("filter-data-file"), &["sav"]);
             let chosen = match save {
                 true => dialog.save_file(),
                 false => dialog.pick_file(),
@@ -49,7 +50,7 @@ fn radios(ui: &mut Ui, options: &[&str], supported: usize, index: &mut usize) {
         for (i, label) in options.iter().enumerate() {
             if ui
                 .add_enabled(i < supported, egui::RadioButton::new(*index == i, *label))
-                .on_disabled_hover_text("Not supported yet")
+                .on_disabled_hover_text(t("more-mds-not-supported"))
                 .clicked()
             {
                 *index = i;
@@ -65,89 +66,89 @@ pub fn proxscal(
     picked: &mut Vec<String>,
     folder: &mut Option<PathBuf>,
 ) {
-    ui.strong("Data format");
+    ui.strong(t("more-mds-data-format"));
     for (i, label) in PROXSCAL_FORMATS.iter().enumerate() {
-        ui.radio_value(&mut d.format, i, *label);
+        ui.radio_value(&mut d.format, i, t(*label));
     }
     ui.add_space(6.0);
     match d.format {
-        2 => data_path(ui, "Matrix file", &mut d.matrix_file, false, folder),
+        2 => data_path(ui, t("more-mds-matrix-file"), &mut d.matrix_file, false, folder),
         _ => {
             let title = match d.format {
-                0 => "Objects (matrix columns)",
-                _ => "Proximities",
+                0 => t("more-mds-objects"),
+                _ => t("more-mds-proximities"),
             };
             target_list(ui, title, &mut d.variables, picked);
             if d.format == 1 {
-                target_one(ui, "Row object", &mut d.row, picked);
-                target_one(ui, "Column object", &mut d.column, picked);
+                target_one(ui, t("more-mds-row-object"), &mut d.row, picked);
+                target_one(ui, t("more-mds-column-object"), &mut d.column, picked);
             }
             // kept enabled, so a source set before more proximities came can still be removed
-            target_one(ui, "Sources (optional)", &mut d.source, picked);
+            target_one(ui, t("more-mds-sources-optional"), &mut d.source, picked);
             if !d.source_applies() {
-                ui.weak("Several proximity variables are the sources themselves");
+                ui.weak(t("more-mds-sources-themselves"));
             }
-            target_list(ui, "Weights (optional)", &mut d.weights, picked);
-            ui.weak("One weight variable for each proximity variable, in the same order");
-            choice(ui, "Matrix shape", &PROXSCAL_SHAPES, &mut d.shape);
+            target_list(ui, t("more-mds-weights-optional"), &mut d.weights, picked);
+            ui.weak(t("more-mds-weight-each"));
+            choice(ui, t("more-mds-matrix-shape"), &PROXSCAL_SHAPES, &mut d.shape);
         }
     }
-    ui.checkbox(&mut d.similarities, "Proximities are similarities");
+    ui.checkbox(&mut d.similarities, t("more-mds-are-similarities"));
     ui.add_space(6.0);
-    egui::CollapsingHeader::new("Model").show(ui, |ui| {
+    egui::CollapsingHeader::new(t("more-model")).show(ui, |ui| {
         ui.horizontal(|ui| {
-            choice(ui, "Scaling model", &PROXSCAL_MODELS, &mut d.model);
-            ui.label("rank");
+            choice(ui, t("more-mds-scaling-model"), &PROXSCAL_MODELS, &mut d.model);
+            ui.label(t("more-mds-rank"));
             small_field(ui, d.model == 3, &mut d.rank);
         });
         choice(
             ui,
-            "Transformation",
+            t("more-mds-transformation"),
             &PROXSCAL_TRANSFORMATIONS,
             &mut d.transformation,
         );
         ui.add_enabled(
             d.transformation == 2,
-            egui::Checkbox::new(&mut d.untie, "Untie tied proximities"),
+            egui::Checkbox::new(&mut d.untie, t("more-mds-untie-proximities")),
         );
         ui.horizontal(|ui| {
             let spline = d.transformation == 3;
-            ui.label("Spline degree");
+            ui.label(t("more-mds-spline-degree"));
             small_field(ui, spline, &mut d.degree);
-            ui.label("interior knots");
+            ui.label(t("more-mds-interior-knots"));
             small_field(ui, spline, &mut d.knots);
         });
         ui.horizontal(|ui| {
-            ui.radio_value(&mut d.unconditional, false, "Transform within each source");
-            ui.radio_value(&mut d.unconditional, true, "Across all sources");
+            ui.radio_value(&mut d.unconditional, false, t("more-mds-within-source"));
+            ui.radio_value(&mut d.unconditional, true, t("more-mds-across-sources"));
         });
         ui.horizontal(|ui| {
-            ui.label("Dimensions from");
+            ui.label(t("more-mds-dimensions-from"));
             small_field(ui, true, &mut d.min_dimensions);
-            ui.label("to");
+            ui.label(t("more-mds-to"));
             small_field(ui, true, &mut d.max_dimensions);
         });
     });
-    egui::CollapsingHeader::new("Options").show(ui, |ui| {
+    egui::CollapsingHeader::new(t("more-options")).show(ui, |ui| {
         ui.horizontal(|ui| {
-            choice(ui, "Start", &PROXSCAL_STARTS, &mut d.start);
-            ui.label("starts");
+            choice(ui, t("more-mds-start"), &PROXSCAL_STARTS, &mut d.start);
+            ui.label(t("more-mds-starts"));
             small_field(ui, d.start == 2, &mut d.random_starts);
         });
-        field(ui, "Most iterations", &mut d.max_iterations, 50.0);
+        field(ui, t("more-most-iterations"), &mut d.max_iterations, 50.0);
         field(
             ui,
-            "Stop when stress improves less than",
+            t("more-mds-stop-stress-improves"),
             &mut d.diff_stress,
             70.0,
         );
-        field(ui, "Stop when stress is below", &mut d.min_stress, 70.0);
-        ui.checkbox(&mut d.acceleration, "Relaxed updates (faster)");
+        field(ui, t("more-mds-stop-stress-below"), &mut d.min_stress, 70.0);
+        ui.checkbox(&mut d.acceleration, t("more-mds-relaxed"));
     });
-    egui::CollapsingHeader::new("Output").show(ui, |ui| {
-        ui.label("Tables");
+    egui::CollapsingHeader::new(t("more-output")).show(ui, |ui| {
+        ui.label(t("more-mds-tables"));
         checkboxes(ui, &PROXSCAL_PRINT, &mut d.print);
-        ui.label("Plots");
+        ui.label(t("more-plots"));
         checkboxes(ui, &PROXSCAL_PLOT, &mut d.plot);
         let sources = match d.plot[3..].contains(&true) {
             true => d.sources(data),
@@ -155,71 +156,82 @@ pub fn proxscal(
         };
         for i in 0..3 {
             if d.plot[i + 3] && sources.len() > 1 {
-                ui.label(format!("{} of", PROXSCAL_PLOT[i + 3].1));
+                ui.label(t_args(
+                    "more-mds-plot-of",
+                    &[("plot", t(PROXSCAL_PLOT[i + 3].1).into())],
+                ));
                 ui.push_id(i, |ui| {
                     name_checkboxes(ui, &sources, &mut d.plot_sources[i])
                 });
             }
         }
-        ui.weak("No source checked plots every source");
+        ui.weak(t("more-mds-every-source"));
     });
-    egui::CollapsingHeader::new("Save to Files").show(ui, |ui| {
+    egui::CollapsingHeader::new(t("more-mds-save-to-files")).show(ui, |ui| {
         for (i, (_, label)) in PROXSCAL_OUTFILE.iter().enumerate() {
-            data_path(ui, label, &mut d.outfiles[i], true, folder);
+            data_path(ui, t(*label), &mut d.outfiles[i], true, folder);
         }
     });
 }
 
 pub fn alscal(ui: &mut Ui, d: &mut Alscal, picked: &mut Vec<String>, folder: &mut Option<PathBuf>) {
-    target_list(ui, "Variables", &mut d.variables, picked);
+    target_list(ui, t("more-variables"), &mut d.variables, picked);
     ui.radio_value(
         &mut d.from_data,
         false,
-        "The variables hold square matrices of proximities",
+        t("more-mds-square-matrices"),
     );
-    ui.radio_value(&mut d.from_data, true, "Create distances from the data");
+    ui.radio_value(&mut d.from_data, true, t("more-mds-from-data"));
     if d.from_data {
         ui.indent("from data", |ui| {
             ui.horizontal(|ui| {
-                ui.radio_value(&mut d.between_cases, false, "Between variables");
-                ui.radio_value(&mut d.between_cases, true, "Between cases");
+                ui.radio_value(&mut d.between_cases, false, t("more-mds-between-variables"));
+                ui.radio_value(&mut d.between_cases, true, t("more-mds-between-cases"));
             });
-            choice(ui, "Measure", &ALSCAL_MEASURES, &mut d.measure);
-            choice(ui, "Standardize", &ALSCAL_STANDARDIZE, &mut d.standardize);
+            choice(ui, t("more-mds-measure"), &ALSCAL_MEASURES, &mut d.measure);
+            choice(ui, t("more-mds-standardize"), &ALSCAL_STANDARDIZE, &mut d.standardize);
         });
     }
     ui.add_space(6.0);
-    egui::CollapsingHeader::new("Model").show(ui, |ui| {
-        ui.label("Matrix shape");
+    egui::CollapsingHeader::new(t("more-model")).show(ui, |ui| {
+        ui.label(t("more-mds-matrix-shape"));
         let mut shape = 0;
         radios(
             ui,
-            &["Symmetric", "Asymmetric", "Rectangular"],
+            &[
+                t("more-mds-symmetric"),
+                t("more-mds-asymmetric-shape"),
+                t("more-mds-rectangular"),
+            ],
             1,
             &mut shape,
         );
-        choice(ui, "Level of measurement", &ALSCAL_LEVELS, &mut d.level);
+        choice(ui, t("more-mds-level"), &ALSCAL_LEVELS, &mut d.level);
         ui.horizontal(|ui| {
             let ordinal = d.level == 0;
-            ui.add_enabled(ordinal, egui::Checkbox::new(&mut d.untie, "Untie ties"));
-            ui.add_enabled(ordinal, egui::Checkbox::new(&mut d.similar, "Similarities"));
-            ui.label("degree");
+            ui.add_enabled(ordinal, egui::Checkbox::new(&mut d.untie, t("more-mds-untie-ties")));
+            ui.add_enabled(ordinal, egui::Checkbox::new(&mut d.similar, t("more-mds-similarities")));
+            ui.label(t("more-mds-degree"));
             small_field(ui, d.level == 1 || d.level == 2, &mut d.degree);
         });
-        ui.label("Conditionality");
+        ui.label(t("more-mds-conditionality"));
         let mut condition = usize::from(d.unconditional);
-        radios(ui, &["Matrix", "Unconditional", "Row"], 2, &mut condition);
+        radios(ui, &[
+                t("more-mds-matrix"),
+                t("more-mds-unconditional"),
+                t("more-mds-row"),
+            ], 2, &mut condition);
         d.unconditional = condition == 1;
-        ui.label("Scaling model");
+        ui.label(t("more-mds-scaling-model"));
         let mut model = usize::from(d.indscal);
         radios(
             ui,
             &[
-                "Euclidean distance",
-                "Individual differences (INDSCAL)",
-                "Asymmetric",
-                "Asymmetric individual differences",
-                "Generalized",
+                t("more-mds-euclidean"),
+                t("more-mds-indscal"),
+                t("more-mds-asymmetric-model"),
+                t("more-mds-asymmetric-indscal"),
+                t("more-mds-generalized"),
             ],
             2,
             &mut model,
@@ -227,34 +239,34 @@ pub fn alscal(ui: &mut Ui, d: &mut Alscal, picked: &mut Vec<String>, folder: &mu
         d.indscal = model == 1;
         ui.add_enabled(
             d.indscal,
-            egui::Checkbox::new(&mut d.negative, "Allow negative subject weights"),
+            egui::Checkbox::new(&mut d.negative, t("more-mds-negative-weights")),
         );
         ui.horizontal(|ui| {
-            ui.label("Dimensions from");
+            ui.label(t("more-mds-dimensions-from"));
             small_field(ui, true, &mut d.min_dimensions);
-            ui.label("to");
+            ui.label(t("more-mds-to"));
             small_field(ui, true, &mut d.max_dimensions);
         });
     });
-    egui::CollapsingHeader::new("Options").show(ui, |ui| {
+    egui::CollapsingHeader::new(t("more-options")).show(ui, |ui| {
         field(
             ui,
-            "Stop when S-stress improves less than",
+            t("more-mds-stop-s-stress-improves"),
             &mut d.converge,
             70.0,
         );
-        field(ui, "Stop when S-stress is below", &mut d.stress_min, 70.0);
-        field(ui, "Most iterations", &mut d.iterations, 50.0);
+        field(ui, t("more-mds-stop-s-stress-below"), &mut d.stress_min, 70.0);
+        field(ui, t("more-most-iterations"), &mut d.iterations, 50.0);
         field(
             ui,
-            "Proximities below this are missing",
+            t("more-mds-cutoff"),
             &mut d.cutoff,
             70.0,
         );
-        ui.checkbox(&mut d.print_data, "Show the data");
-        ui.checkbox(&mut d.print_header, "Show the model and its options");
-        choice(ui, "Plots", &ALSCAL_PLOTS, &mut d.plot);
-        data_path(ui, "Save coordinates to", &mut d.outfile, true, folder);
+        ui.checkbox(&mut d.print_data, t("more-mds-show-data"));
+        ui.checkbox(&mut d.print_header, t("more-mds-show-model"));
+        choice(ui, t("more-plots"), &ALSCAL_PLOTS, &mut d.plot);
+        data_path(ui, t("more-mds-save-coordinates"), &mut d.outfile, true, folder);
     });
 }
 
@@ -266,109 +278,109 @@ pub fn prefscal(
 ) {
     target_list(
         ui,
-        "Variables (the columns of the preference table)",
+        t("more-mds-preference-columns"),
         &mut d.variables,
         picked,
     );
-    ui.weak("Each case is one row of the table");
+    ui.weak(t("more-mds-case-row"));
     ui.add_space(6.0);
-    egui::CollapsingHeader::new("Input")
+    egui::CollapsingHeader::new(t("more-mds-input"))
         .default_open(true)
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label("Cases form sources by");
+                ui.label(t("more-mds-sources-by"));
                 egui::ComboBox::new("prefscal layout", "")
-                    .selected_text(PREFSCAL_LAYOUTS[d.layout])
+                    .selected_text(t(PREFSCAL_LAYOUTS[d.layout]))
                     .show_index(ui, &mut d.layout, PREFSCAL_LAYOUTS.len(), |i| {
-                        PREFSCAL_LAYOUTS[i]
+                        t(PREFSCAL_LAYOUTS[i])
                     });
             });
             match d.layout {
                 0 => {}
-                1 | 2 => field(ui, "Number", &mut d.layout_value, 50.0),
-                _ => target_one(ui, "Variable", &mut d.layout_value, picked),
+                1 | 2 => field(ui, t("more-mds-number"), &mut d.layout_value, 50.0),
+                _ => target_one(ui, t("more-mds-variable"), &mut d.layout_value, picked),
             }
             ui.horizontal(|ui| {
-                ui.label("The values are");
-                ui.radio_value(&mut d.similarities, false, "Dissimilarities");
-                ui.radio_value(&mut d.similarities, true, "Similarities");
+                ui.label(t("more-mds-values-are"));
+                ui.radio_value(&mut d.similarities, false, t("more-mds-dissimilarities"));
+                ui.radio_value(&mut d.similarities, true, t("more-mds-similarities"));
             });
         });
-    egui::CollapsingHeader::new("Model").show(ui, |ui| {
+    egui::CollapsingHeader::new(t("more-model")).show(ui, |ui| {
         choice(
             ui,
-            "Transformation",
+            t("more-mds-transformation"),
             &PREFSCAL_TRANSFORMATIONS,
             &mut d.transformation,
         );
         match d.transformation {
             0 | 1 => {
-                ui.checkbox(&mut d.intercept, "Include an intercept");
+                ui.checkbox(&mut d.intercept, t("more-mds-intercept"));
             }
             2 => {
-                ui.checkbox(&mut d.untie, "Untie tied values");
+                ui.checkbox(&mut d.untie, t("more-mds-untie-values"));
             }
             _ => {
-                ui.checkbox(&mut d.intercept, "Include an intercept");
-                field(ui, "Degree (1 to 3)", &mut d.degree, 40.0);
-                field(ui, "Inner knots", &mut d.knots, 40.0);
+                ui.checkbox(&mut d.intercept, t("more-mds-intercept"));
+                field(ui, t("more-mds-degree-1-3"), &mut d.degree, 40.0);
+                field(ui, t("more-mds-inner-knots"), &mut d.knots, 40.0);
             }
         }
         choice(
             ui,
-            "Apply the transformation by",
+            t("more-mds-transformation-by"),
             &PREFSCAL_CONDITIONS,
             &mut d.condition,
         );
-        choice(ui, "Scaling model", &PREFSCAL_MODELS, &mut d.model);
-        ui.weak("The weighted and generalized models need several sources");
+        choice(ui, t("more-mds-scaling-model"), &PREFSCAL_MODELS, &mut d.model);
+        ui.weak(t("more-mds-several-sources"));
         ui.horizontal(|ui| {
-            ui.label("Dimensions from");
+            ui.label(t("more-mds-dimensions-from"));
             small_field(ui, true, &mut d.min_dimensions);
-            ui.label("to");
+            ui.label(t("more-mds-to"));
             small_field(ui, true, &mut d.max_dimensions);
         });
-        choice(ui, "Start from", &PREFSCAL_STARTS, &mut d.start);
+        choice(ui, t("more-mds-start-from"), &PREFSCAL_STARTS, &mut d.start);
         if matches!(d.start, 4 | 5) {
-            field(ui, "Number of starts or choices", &mut d.start_count, 50.0);
+            field(ui, t("more-mds-start-count"), &mut d.start_count, 50.0);
         }
         if d.start == PREFSCAL_START_FILE {
-            data_path(ui, "Start file", &mut d.start_file, false, folder);
-            field(ui, "Its variables", &mut d.start_variables, 160.0);
-            ui.weak("One case per row object, then per column; empty: the first numeric variables");
+            data_path(ui, t("more-mds-start-file"), &mut d.start_file, false, folder);
+            field(ui, t("more-mds-its-variables"), &mut d.start_variables, 160.0);
+            ui.weak(t("more-mds-start-file-hint"));
         }
     });
-    egui::CollapsingHeader::new("Restrictions").show(ui, |ui| {
+    egui::CollapsingHeader::new(t("more-mds-restrictions")).show(ui, |ui| {
         ui.weak(
-            "Fixed coordinates from a file, one case per object; a missing value leaves one free",
+            t("more-mds-fixed-hint"),
         );
-        for ((file, variables), label) in d.fixed.iter_mut().zip(["Rows", "Columns"]) {
+        for ((file, variables), label) in d.fixed.iter_mut().zip([t("more-mds-rows"), t("more-mds-columns")]) {
             data_path(ui, label, file, false, folder);
-            ui.push_id(label, |ui| field(ui, "Their variables", variables, 160.0));
+            ui.push_id(label, |ui| field(ui, t("more-mds-their-variables"), variables, 160.0));
         }
-        ui.weak("Empty: free. Fixed coordinates need the identity model");
+        ui.weak(t("more-mds-fixed-empty"));
     });
-    egui::CollapsingHeader::new("Penalty and stopping").show(ui, |ui| {
-        field(ui, "Strength (lambda, above 0 to 1)", &mut d.lambda, 60.0);
+    egui::CollapsingHeader::new(t("more-mds-penalty")).show(ui, |ui| {
+        field(ui, t("more-mds-lambda"), &mut d.lambda, 60.0);
         field(
             ui,
-            "Range (omega, 0 turns the penalty off)",
+            t("more-mds-omega"),
             &mut d.omega,
             60.0,
         );
-        field(ui, "Most iterations", &mut d.max_iterations, 60.0);
+        field(ui, t("more-most-iterations"), &mut d.max_iterations, 60.0);
         field(
             ui,
-            "Stop when stress falls by less than",
+            t("more-mds-stop-stress-falls"),
             &mut d.diff_stress,
             80.0,
         );
-        field(ui, "Stop when stress is below", &mut d.min_stress, 80.0);
+        field(ui, t("more-mds-stop-stress-below"), &mut d.min_stress, 80.0);
     });
-    egui::CollapsingHeader::new("Tables").show(ui, |ui| {
+    egui::CollapsingHeader::new(t("more-mds-tables")).show(ui, |ui| {
         checkboxes(ui, &PREFSCAL_PRINT, &mut d.print);
     });
-    egui::CollapsingHeader::new("Charts").show(ui, |ui| {
+    egui::CollapsingHeader::new(t("more-mds-charts")).show(ui, |ui| {
         checkboxes(ui, &PREFSCAL_PLOT, &mut d.plot);
     });
 }

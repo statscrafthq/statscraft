@@ -5,6 +5,7 @@
 //! syntax, so the command runs with its own defaults.
 
 use crate::dialogs::whole;
+use crate::i18n::{t, t_args};
 use crate::loglinear_dialog::optional;
 use crate::scaling_dialog::{
     ScalingVariable, bounded, label_length, paren, save_syntax, setting, still,
@@ -14,18 +15,18 @@ use crate::syntax_text::number;
 
 /// The scaling levels; the first is the default, the first two are splines.
 pub const CATREG_LEVELS: [(&str, &str); 5] = [
-    ("SPORD", "Spline ordinal"),
-    ("SPNOM", "Spline nominal"),
-    ("ORDI", "Ordinal"),
-    ("NOMI", "Nominal"),
-    ("NUME", "Numeric"),
+    ("SPORD", "more-catpca-spline-ordinal"),
+    ("SPNOM", "more-catpca-spline-nominal"),
+    ("ORDI", "more-ordinal"),
+    ("NOMI", "more-nominal"),
+    ("NUME", "more-catpca-numeric"),
 ];
 
 /// What a variable with missing values does; the first is the command's own.
 pub const CATREG_MISSING: [(&str, &str); 3] = [
-    ("LISTWISE", "Leave the case out"),
-    ("MODEIMPU", "Fill in the mode"),
-    ("EXTRACAT", "Fill in an extra category"),
+    ("LISTWISE", "more-catreg-leave-out"),
+    ("MODEIMPU", "more-catreg-fill-mode"),
+    ("EXTRACAT", "more-catreg-fill-category"),
 ];
 
 /// The highest spline degree the dialog takes; higher ones only cost time.
@@ -65,12 +66,19 @@ impl CatregSetting {
         if !self.spline() {
             return Ok(format!("LEVEL={keyword}"));
         }
-        let what = format!("the spline degree of {name}");
+        let what = t_args("more-catpca-what-degree", &[("name", name.into())]);
         let degree = bounded(&self.degree, 1, &what)?.unwrap_or(2);
         if degree > MOST_DEGREE {
-            return Err(format!("{what} goes from 1 to {MOST_DEGREE}"));
+            return Err(t_args(
+                "more-catpca-degree-range",
+                &[("name", name.into()), ("most", MOST_DEGREE.into())],
+            ));
         }
-        let knots = bounded(&self.knots, 0, &format!("the interior knots of {name}"))?.unwrap_or(2);
+        let knots = bounded(
+            &self.knots,
+            0,
+            &t_args("more-catpca-what-knots", &[("name", name.into())]),
+        )?.unwrap_or(2);
         let mut words = Vec::new();
         if self.level != 0 {
             words.push(format!("LEVEL={keyword}"));
@@ -90,36 +98,36 @@ pub type CatregVariable = ScalingVariable<CatregSetting>;
 
 /// How the iterations start, the first being the command's own.
 pub const CATREG_INITIALS: [(&str, &str); 2] = [
-    ("NUMERICAL", "Fit every variable as numeric first"),
-    ("RANDOM", "From the standardized codes"),
+    ("NUMERICAL", "more-catreg-numerical-first"),
+    ("RANDOM", "more-catreg-standardized"),
 ];
 
 /// The penalties; the first is none.
 pub const CATREG_PENALTIES: [(&str, &str); 4] = [
-    ("NONE", "None"),
+    ("NONE", "more-catreg-penalty-none"),
     ("RIDGE", "Ridge"),
     ("LASSO", "Lasso"),
-    ("ENET", "Elastic net"),
+    ("ENET", "more-catreg-elastic-net"),
 ];
 pub const ENET: usize = 3;
 
 pub const CATREG_RESAMPLES: [(&str, &str); 3] = [
-    ("NONE", "None"),
-    ("CROSSVAL", "Cross validation"),
+    ("NONE", "more-catreg-resample-none"),
+    ("CROSSVAL", "more-catreg-cross-validation"),
     ("BOOTSTRAP", "Bootstrap"),
 ];
 
 /// The tables of /PRINT; QUANT takes a variable list.
 pub const CATREG_PRINT: [(&str, &str); 9] = [
-    ("R", "Model summary"),
-    ("COEFF", "Coefficients"),
-    ("DESCRIP", "Descriptives"),
-    ("HISTORY", "Iteration history"),
-    ("ANOVA", "Analysis of variance"),
-    ("CORR", "Correlations of quantified predictors"),
-    ("OCORR", "Correlations of original predictors"),
-    ("QUANT", "Category quantifications"),
-    ("REGU", "Penalty table (with a penalty)"),
+    ("R", "more-catreg-model-summary"),
+    ("COEFF", "more-catreg-coefficients"),
+    ("DESCRIP", "more-catpca-descriptives"),
+    ("HISTORY", "more-iteration-history"),
+    ("ANOVA", "more-catreg-anova"),
+    ("CORR", "more-catreg-corr-quantified"),
+    ("OCORR", "more-catreg-corr-original"),
+    ("QUANT", "more-catpca-quantifications"),
+    ("REGU", "more-catreg-penalty-table"),
 ];
 const CATREG_DEFAULT_PRINT: [bool; 9] = [true, true, true, false, true, false, false, false, false];
 pub const PRINT_QUANT: usize = 7;
@@ -127,9 +135,9 @@ pub const PRINT_REGU: usize = 8;
 
 /// The variables /SAVE adds, with the longest root the command keeps.
 pub const CATREG_SAVE: [(&str, &str, usize); 3] = [
-    ("TRDATA", "Quantified variables", 5),
-    ("PRED", "Predicted values", 5),
-    ("RES", "Residuals", 5),
+    ("TRDATA", "more-catpca-quantified-variables", 5),
+    ("PRED", "more-catreg-predicted", 5),
+    ("RES", "more-catpca-residuals", 5),
 ];
 
 /// CATREG: regression of a quantified response on quantified predictors.
@@ -202,16 +210,18 @@ impl Default for CategoricalRegression {
 
 /// `(start, stop, step)` of a penalty, checked as the command does.
 fn penalty_range(values: &[String; 3], what: &str) -> Result<(f64, f64, f64), String> {
-    let get =
-        |i: usize, part: &str| parse(&values[i], &format!("the {part} of the {what} penalty"));
-    let (a, b, c) = (get(0, "start")?, get(1, "stop")?, get(2, "step")?);
+    let penalty = [("penalty", what.into())];
+    let get = |i: usize, key: &str| parse(&values[i], &t_args(key, &penalty));
+    let (a, b, c) = (
+        get(0, "more-catreg-what-start")?,
+        get(1, "more-catreg-what-stop")?,
+        get(2, "more-catreg-what-step")?,
+    );
     if a < 0.0 || b < a || c < 0.0 || (c == 0.0 && b != a) {
-        return Err(format!(
-            "the {what} penalties need 0 <= start <= stop and a positive step (0 only when stop equals start)"
-        ));
+        return Err(t_args("more-catreg-penalty-range", &penalty));
     }
     if c > 0.0 && (b - a) / c > 100_000.0 {
-        return Err(format!("the {what} penalties have too many values"));
+        return Err(t_args("more-catreg-penalty-many", &penalty));
     }
     Ok((a, b, c))
 }
@@ -263,18 +273,19 @@ impl CategoricalRegression {
     pub fn syntax(&self) -> Result<String, String> {
         let dependent = self.dependent.trim();
         if dependent.is_empty() {
-            return Err("set the dependent variable".into());
+            return Err(t("more-catreg-set-dependent").into());
         }
         if self.independents.is_empty() {
-            return Err("add at least one independent variable".into());
+            return Err(t("more-catreg-add-independent").into());
         }
         if self
             .independents
             .iter()
             .any(|n| n.eq_ignore_ascii_case(dependent))
         {
-            return Err(format!(
-                "{dependent} cannot also be an independent variable"
+            return Err(t_args(
+                "more-catreg-dependent-twice",
+                &[("name", dependent.into())],
             ));
         }
         let all = self.variables();
@@ -309,13 +320,13 @@ impl CategoricalRegression {
         if self.initial > 0 {
             text.push_str(&format!("\n  /INITIAL={}", CATREG_INITIALS[self.initial].0));
         }
-        let iterations = bounded(&self.max_iterations, 1, "the most iterations")?.unwrap_or(100);
+        let iterations = bounded(&self.max_iterations, 1, t("more-what-most-iterations"))?.unwrap_or(100);
         if iterations != 100 {
             text.push_str(&format!("\n  /MAXITER={iterations}"));
         }
-        if let Some(c) = optional(&self.convergence, "the convergence criterion")? {
+        if let Some(c) = optional(&self.convergence, t("more-catreg-what-convergence"))? {
             if !(0.000001..=0.1).contains(&c) {
-                return Err("the convergence criterion lies from 0.000001 to 0.1".into());
+                return Err(t("more-catreg-convergence-range").into());
             }
             if c != 0.00001 {
                 text.push_str(&format!("\n  /CRITITER={}", number(c)));
@@ -327,9 +338,9 @@ impl CategoricalRegression {
             i => {
                 let default = if i == 1 { 10 } else { 50 };
                 let what = if i == 1 {
-                    "the number of folds"
+                    t("more-catreg-what-folds")
                 } else {
-                    "the number of samples"
+                    t("more-catreg-what-samples")
                 };
                 let n = whole(&self.resample_count, 2, what)?.unwrap_or(default);
                 let keyword = CATREG_RESAMPLES[i].0;

@@ -2,37 +2,38 @@
 //! the command runs with its own defaults.
 
 use crate::dialogs::whole;
+use crate::i18n::{t, t_args};
 use crate::stats_dialogs::{numeric, percent};
 use crate::syntax_text::quote;
 use statscraft_data::{Dataset, is_valid_name};
 
 /// How the predictors are chosen.
 pub const NB_SELECTION: [&str; 4] = [
-    "Choose automatically",
-    "Add predictors up to a largest number",
-    "Add exactly this many predictors",
-    "Use every predictor",
+    "more-nb-select-auto",
+    "more-nb-select-up-to",
+    "more-nb-select-exactly",
+    "more-nb-select-all",
 ];
 
 /// What picks the best of the subsets passed; the first is the command's own rule.
 pub const NB_BEST: [&str; 3] = [
-    "The command's choice (test cases when the data are split)",
-    "Lowest pseudo-BIC",
-    "Best fit to the test cases",
+    "more-nb-best-command",
+    "more-nb-best-bic",
+    "more-nb-best-test",
 ];
 
 pub const NB_PARTITIONS: [&str; 3] = [
-    "Use all cases to train",
-    "Draw the training cases at random",
-    "Training cases are those where a variable is 1",
+    "more-nb-train-all",
+    "more-nb-train-random",
+    "more-nb-train-variable",
 ];
 
 pub const NB_PRINT: [(&str, &str); 5] = [
-    ("CPS", "Case processing summary"),
-    ("EXCLUDED", "Excluded predictors"),
-    ("SUMMARY", "Selection summary"),
-    ("SELECTED", "Selected predictors"),
-    ("CLASSIFICATION", "Classification table"),
+    ("CPS", "more-case-processing-summary"),
+    ("EXCLUDED", "more-nb-excluded"),
+    ("SUMMARY", "more-nb-selection-summary"),
+    ("SELECTED", "more-nb-selected"),
+    ("CLASSIFICATION", "more-nb-classification"),
 ];
 
 #[derive(Clone, PartialEq, Debug)]
@@ -94,7 +95,7 @@ fn new_variable(text: &str, what: &str) -> Result<Option<String>, String> {
     match (t.is_empty(), is_valid_name(t)) {
         (true, _) => Ok(None),
         (false, true) => Ok(Some(t.to_string())),
-        _ => Err(format!("{what} is not a valid variable name")),
+        _ => Err(t_args("more-not-valid-name", &[("what", what.into())])),
     }
 }
 
@@ -102,7 +103,7 @@ impl NaiveBayes {
     pub fn syntax(&self, data: &Dataset) -> Result<String, String> {
         let target = self.target.trim();
         if target.is_empty() {
-            return Err("choose the target variable".into());
+            return Err(t("more-nb-choose-target").into());
         }
         numeric(data, &self.covariates)?;
         let mut text = format!("NAIVEBAYES {target}");
@@ -115,13 +116,13 @@ impl NaiveBayes {
         match self.partition {
             1 => {
                 let p = percent(&self.percent)
-                    .map_err(|_| "the training percent must be above 0 and below 100")?;
+                    .map_err(|_| t("more-nb-percent-range"))?;
                 text.push_str(&format!("\n  /TRAININGSAMPLE PERCENT={p}"));
             }
             2 => {
                 let v = self.partition_variable.trim();
                 if v.is_empty() {
-                    return Err("choose the partition variable".into());
+                    return Err(t("more-nb-choose-partition").into());
                 }
                 numeric(data, [&self.partition_variable])?;
                 text.push_str(&format!("\n  /TRAININGSAMPLE VARIABLE={v}"));
@@ -132,21 +133,21 @@ impl NaiveBayes {
             1 => " (BESTSUBSET=PSEUDOBIC)",
             // the best subset only applies when the number of predictors is chosen
             2 if self.partition == 0 && self.selection < 2 => {
-                return Err("the test cases come from a training partition; choose one".into());
+                return Err(t("more-nb-need-partition").into());
             }
             2 => " (BESTSUBSET=TESTDATA)",
             _ => "",
         };
-        let size = whole(&self.size, 1, "the number of predictors")?;
+        let size = whole(&self.size, 1, t("more-nb-what-number"))?;
         match (self.selection, size) {
-            (1 | 2, None) => return Err("give the number of predictors".into()),
+            (1 | 2, None) => return Err(t("more-nb-give-number").into()),
             (1, Some(n)) => text.push_str(&format!("\n  /SUBSET MAXSIZE={n}{best}")),
             (2, Some(n)) => text.push_str(&format!("\n  /SUBSET EXACTSIZE={n}")),
             (3, _) => text.push_str("\n  /SUBSET NOSELECTION"),
             _ if !best.is_empty() => text.push_str(&format!("\n  /SUBSET MAXSIZE=AUTO{best}")),
             _ => {}
         }
-        if let Some(bins) = whole(&self.bins, 2, "the number of intervals")? {
+        if let Some(bins) = whole(&self.bins, 2, t("more-nb-what-intervals"))? {
             text.push_str(&format!("\n  /CRITERIA BINS={bins}"));
         }
         if self.include_missing {
@@ -167,21 +168,21 @@ impl NaiveBayes {
         let mut saves = Vec::new();
         if self.save_value {
             saves.push(
-                match new_variable(&self.value_name, "the predicted value name")? {
+                match new_variable(&self.value_name, t("more-nb-what-value-name"))? {
                     Some(n) => format!("PREDVAL({n})"),
                     None => "PREDVAL".into(),
                 },
             );
         }
         if self.save_probability {
-            let root = new_variable(&self.probability_root, "the probability root")?;
-            let count = whole(&self.probability_count, 1, "the number of probabilities")?;
+            let root = new_variable(&self.probability_root, t("more-nb-what-root"))?;
+            let count = whole(&self.probability_count, 1, t("more-nb-what-probabilities"))?;
             saves.push(match (root, count) {
                 (None, None) => "PREDPROB".into(),
                 (Some(root), None) => format!("PREDPROB({root})"),
                 (Some(root), Some(n)) => format!("PREDPROB({root}:{n})"),
                 (None, Some(_)) => {
-                    return Err("give a root name for the probabilities".into());
+                    return Err(t("more-nb-give-root").into());
                 }
             });
         }
@@ -268,5 +269,32 @@ mod tests {
             })
             .contains("above 0")
         );
+    }
+
+    /// Option tables hold catalog keys that `t()` reads at drawing time, which the catalog test
+    /// of i18n.rs does not see: every "more-..." string in the source must be an English key.
+    #[test]
+    fn every_more_key_in_the_source_is_in_the_catalog() {
+        let catalog = include_str!("../i18n/en/dialogs-more.ftl");
+        let keys: std::collections::HashSet<&str> = catalog
+            .lines()
+            .filter_map(|l| l.split_once(" =").map(|(k, _)| k))
+            .collect();
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut found = 0;
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            let source = std::fs::read_to_string(&path).unwrap();
+            for (at, _) in source.match_indices("\"more-") {
+                let rest = &source[at + 1..];
+                let key = &rest[..rest.find('"').unwrap()];
+                let is_key = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
+                if key.chars().all(is_key) {
+                    found += 1;
+                    assert!(keys.contains(key), "{}: {key}", path.display());
+                }
+            }
+        }
+        assert!(found > 20, "only {found} keys found");
     }
 }

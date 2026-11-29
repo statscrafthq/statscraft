@@ -3,12 +3,13 @@
 //! run with their own defaults.
 
 use crate::dialogs::whole;
+use crate::i18n::{t, t_args};
 use crate::stats_dialogs::parse;
 use crate::syntax_text::{names, number, quote};
 
 /// A whole number the command needs, from text.
 fn count(text: &str, least: u32, what: &str) -> Result<u32, String> {
-    whole(text, least, what)?.ok_or_else(|| format!("give {what}"))
+    whole(text, least, what)?.ok_or_else(|| t_args("more-nn-give", &[("what", what.into())]))
 }
 
 /// A number above `low` (or at least `low` when not `open`) and at most `high`, from text.
@@ -17,11 +18,18 @@ fn within(text: &str, what: &str, low: f64, open: bool, high: f64) -> Result<f64
     if n <= high && (n > low || (!open && n == low)) {
         return Ok(n);
     }
-    let bound = if open { "above" } else { "at least" };
-    Err(format!(
-        "{what} must be {bound} {} and at most {}",
-        number(low),
-        number(high)
+    let key = if open {
+        "more-mine-above-at-most"
+    } else {
+        "more-mine-at-least-at-most"
+    };
+    Err(t_args(
+        key,
+        &[
+            ("what", what.into()),
+            ("low", number(low).into()),
+            ("high", number(high).into()),
+        ],
     ))
 }
 
@@ -42,7 +50,10 @@ fn once_only(lists: &[&Vec<String>], what: &str) -> Result<(), String> {
     for name in lists.iter().flat_map(|l| l.iter()) {
         let lower = name.to_lowercase();
         if seen.contains(&lower) {
-            return Err(format!("{name} is listed twice in {what}"));
+            return Err(t_args(
+                "more-mine-listed-twice",
+                &[("name", name.as_str().into()), ("what", what.into())],
+            ));
         }
         seen.push(lower);
     }
@@ -97,36 +108,37 @@ impl Aim {
     pub fn syntax(&self) -> Result<String, String> {
         let group = self.group.trim();
         if group.is_empty() {
-            return Err("set the grouping variable".into());
+            return Err(t("more-mine-set-group").into());
         }
         if self.categorical.is_empty() && self.continuous.is_empty() {
-            return Err("add at least one variable to Categorical or Continuous".into());
+            return Err(t("more-two-need-variables").into());
         }
-        once_only(&[&self.categorical, &self.continuous], "the variables")?;
+        once_only(&[&self.categorical, &self.continuous], t("more-mine-what-variables"))?;
         if self
             .categorical
             .iter()
             .chain(&self.continuous)
             .any(|n| n.eq_ignore_ascii_case(group))
         {
-            return Err(format!(
-                "{group} is the grouping variable, not an analysis variable"
+            return Err(t_args(
+                "more-mine-group-not-analysis",
+                &[("name", group.into())],
             ));
         }
         let mut text = format!("AIM {group}");
         if !self.categorical.is_empty() {
             text.push_str(&format!(
                 "\n  /CATEGORICAL {}",
-                names(&self.categorical, "Categorical")?
+                names(&self.categorical, t("more-two-categorical"))?
             ));
         }
         if !self.continuous.is_empty() {
             text.push_str(&format!(
                 "\n  /CONTINUOUS {}",
-                names(&self.continuous, "Continuous")?
+                names(&self.continuous, t("more-two-continuous"))?
             ));
         }
-        let ci = within(&self.ci, "the confidence level", 0.0, true, 99.999)?;
+        let ci = within(&self.ci, t("more-mine-what-confidence"), 0.0, true, 99.999)?;
         let mut criteria = Vec::new();
         if !self.bonferroni {
             criteria.push("ADJUST=NONE".to_string());
@@ -177,26 +189,26 @@ impl Aim {
 
 /// The rankings SELECTPRED knows, in the order shown.
 pub const RANKINGS: [(&str, &str); 4] = [
-    ("PEARSONCHISQ", "Pearson chi-square significance"),
-    ("LRCHISQ", "Likelihood-ratio chi-square significance"),
-    ("CRAMERSV", "Cramer's V"),
-    ("LAMBDA", "Lambda"),
+    ("PEARSONCHISQ", "more-mine-rank-pearson"),
+    ("LRCHISQ", "more-mine-rank-lr"),
+    ("CRAMERSV", "more-mine-rank-cramer"),
+    ("LAMBDA", "more-mine-rank-lambda"),
 ];
 
 /// The tables SELECTPRED prints, in the order shown; all are on by default.
 pub const SELECT_PRINT: [(&str, &str); 4] = [
-    ("CPS", "Case processing summary"),
-    ("EXCLUDED", "Excluded predictors"),
-    ("SELECTED", "Selected predictors"),
-    ("SUMMARY", "Predictor ranking"),
+    ("CPS", "more-case-processing-summary"),
+    ("EXCLUDED", "more-nb-excluded"),
+    ("SELECTED", "more-nb-selected"),
+    ("SUMMARY", "more-mine-predictor-ranking"),
 ];
 
 /// The measurement level of the target: the label and the letter SELECTPRED takes.
 pub const TARGET_LEVELS: [(&str, &str); 4] = [
-    ("", "From the data"),
-    ("S", "Scale"),
-    ("O", "Ordinal"),
-    ("N", "Nominal"),
+    ("", "more-nn-level-data"),
+    ("S", "more-scale"),
+    ("O", "more-ordinal"),
+    ("N", "more-nominal"),
 ];
 
 /// SELECTPRED: screens and ranks predictors of a target.
@@ -259,16 +271,16 @@ impl FeatureSelection {
     pub fn syntax(&self) -> Result<String, String> {
         let target = self.target.trim();
         if target.is_empty() {
-            return Err("set the target".into());
+            return Err(t("more-mine-set-target").into());
         }
-        once_only(&[&self.factors, &self.covariates], "the predictors")?;
+        once_only(&[&self.factors, &self.covariates], t("more-mine-what-predictors"))?;
         if self
             .factors
             .iter()
             .chain(&self.covariates)
             .any(|n| n.eq_ignore_ascii_case(target))
         {
-            return Err(format!("{target} is the target, not a predictor"));
+            return Err(t_args("more-mine-target-not-predictor", &[("name", target.into())]));
         }
         let mut text = format!("SELECTPRED {target}");
         if self.level != 0 {
@@ -294,29 +306,29 @@ impl FeatureSelection {
                 }
                 Ok::<(), String>(())
             };
-            percent(&self.pct_missing, "the percent missing", "PCTMISSING", 70.0)?;
+            percent(&self.pct_missing, t("more-mine-what-percent-missing"), "PCTMISSING", 70.0)?;
             percent(
                 &self.pct_equal,
-                "the percent in one category",
+                t("more-mine-what-percent-one-category"),
                 "PCTEQUAL",
                 95.0,
             )?;
             percent(
                 &self.pct_unequal,
-                "the percent of single-case categories",
+                t("more-mine-what-percent-single-case"),
                 "PCTUNEQUAL",
                 90.0,
             )?;
-            let sd = parse(&self.min_sd, "the smallest standard deviation")?;
+            let sd = parse(&self.min_sd, t("more-mine-what-smallest-sd"))?;
             if sd < 0.0 {
-                return Err("the smallest standard deviation must be at least 0".into());
+                return Err(t("more-mine-sd-negative").into());
             }
             if sd != 0.0 {
                 screening.push(format!("STDDEV={}", number(sd)));
             }
-            let cv = parse(&self.min_cv, "the smallest coefficient of variation")?;
+            let cv = parse(&self.min_cv, t("more-mine-what-smallest-cv"))?;
             if cv <= 0.0 {
-                return Err("the smallest coefficient of variation must be above 0".into());
+                return Err(t("more-mine-cv-positive").into());
             }
             if cv != 0.001 {
                 screening.push(format!("CV={}", number(cv)));
@@ -325,10 +337,10 @@ impl FeatureSelection {
         sub(&mut text, "SCREENING", screening);
         let mut criteria = Vec::new();
         if !self.auto_size {
-            let n = count(&self.size, 1, "the number of predictors to keep")?;
+            let n = count(&self.size, 1, t("more-mine-what-predictors-to-keep"))?;
             criteria.push(format!("SIZE={n}"));
         }
-        let cutoff = within(&self.pcutoff, "the significance cutoff", 0.0, true, 1.0)?;
+        let cutoff = within(&self.pcutoff, t("more-mine-what-significance-cutoff"), 0.0, true, 1.0)?;
         if cutoff != 0.05 {
             criteria.push(format!("PCUTOFF={}", number(cutoff)));
         }
@@ -338,14 +350,14 @@ impl FeatureSelection {
         let extra = whole(
             &self.show_unselected,
             0,
-            "the number of unselected predictors to show",
+            t("more-mine-what-unselected"),
         )?;
         if let Some(n) = extra.filter(|n| *n != 0) {
             criteria.push(format!("SHOWUNSELECTED={n}"));
         }
-        let timer = parse(&self.timer, "the time limit")?;
+        let timer = parse(&self.timer, t("more-mine-what-time-limit"))?;
         if timer < 0.0 {
-            return Err("the time limit must be at least 0".into());
+            return Err(t("more-mine-time-negative").into());
         }
         if timer != 5.0 {
             criteria.push(format!("TIMER={}", number(timer)));
@@ -378,26 +390,26 @@ impl FeatureSelection {
 /// The units of the time since a date, then since a time of day; the first is chosen by the
 /// command.
 pub const DATE_UNITS: [(&str, &str); 4] = [
-    ("AUTO", "Automatic"),
-    ("YEARS", "Years"),
-    ("MONTHS", "Months"),
-    ("DAYS", "Days"),
+    ("AUTO", "more-mine-automatic"),
+    ("YEARS", "more-mine-years"),
+    ("MONTHS", "more-mine-months"),
+    ("DAYS", "more-mine-days"),
 ];
 pub const TIME_UNITS: [(&str, &str); 4] = [
-    ("AUTO", "Automatic"),
-    ("HOURS", "Hours"),
-    ("MINUTES", "Minutes"),
-    ("SECONDS", "Seconds"),
+    ("AUTO", "more-mine-automatic"),
+    ("HOURS", "more-mine-hours"),
+    ("MINUTES", "more-mine-minutes"),
+    ("SECONDS", "more-mine-seconds"),
 ];
 
 /// The parts of a date or time that can become fields of their own.
 pub const EXTRACTS: [(&str, &str); 6] = [
-    ("EXTRACTYEAR", "Year"),
-    ("EXTRACTMONTH", "Month"),
-    ("EXTRACTDAY", "Day"),
-    ("EXTRACTHOUR", "Hour"),
-    ("EXTRACTMINUTE", "Minute"),
-    ("EXTRACTSECOND", "Second"),
+    ("EXTRACTYEAR", "more-mine-year"),
+    ("EXTRACTMONTH", "more-mine-month"),
+    ("EXTRACTDAY", "more-mine-day"),
+    ("EXTRACTHOUR", "more-mine-hour"),
+    ("EXTRACTMINUTE", "more-mine-minute"),
+    ("EXTRACTSECOND", "more-mine-second"),
 ];
 
 /// Three whole numbers in quotes, as `YMD('2025-01-31')` or `HMS('12:30:00')` wants them.
@@ -408,9 +420,7 @@ fn stamp(text: &str, what: &str) -> Result<String, String> {
         .count();
     match parts == 3 {
         true => Ok(quote(text.trim())),
-        false => Err(format!(
-            "{what} needs three numbers, for example 2025-01-31"
-        )),
+        false => Err(t_args("more-mine-three-numbers", &[("what", what.into())])),
     }
 }
 
@@ -564,20 +574,21 @@ fn limit(
 impl PrepareData {
     pub fn syntax(&self) -> Result<String, String> {
         if self.inputs.is_empty() {
-            return Err("add at least one variable to Inputs".into());
+            return Err(t("more-mine-need-inputs").into());
         }
         let target = self.target.trim();
         let weight = self.weight.trim();
-        once_only(&[&self.inputs], "Inputs")?;
+        once_only(&[&self.inputs], t("more-mine-inputs"))?;
         if let Some(clash) = self.inputs.iter().find(|n| {
             n.eq_ignore_ascii_case(target) || (!weight.is_empty() && n.eq_ignore_ascii_case(weight))
         }) {
-            return Err(format!(
-                "{clash} cannot be an input and also the target or the weight"
+            return Err(t_args(
+                "more-mine-input-clash",
+                &[("name", clash.as_str().into())],
             ));
         }
         if self.outfile.trim().is_empty() {
-            return Err("give the file the preparation syntax is written to".into());
+            return Err(t("more-mine-need-outfile").into());
         }
         let mut text = String::from("ADP /FIELDS");
         if !target.is_empty() {
@@ -597,7 +608,7 @@ impl PrepareData {
                 &self.date_reference,
                 DATE_UNITS[self.date_unit].0,
             ),
-            ("YMD", "the reference date"),
+            ("YMD", t("more-mine-what-reference-date")),
         )?;
         duration(
             &mut dates,
@@ -607,7 +618,7 @@ impl PrepareData {
                 &self.time_reference,
                 TIME_UNITS[self.time_unit].0,
             ),
-            ("HMS", "the reference time"),
+            ("HMS", t("more-mine-what-reference-time")),
         )?;
         for ((keyword, _), on) in EXTRACTS.iter().zip(self.extract) {
             if on {
@@ -621,7 +632,7 @@ impl PrepareData {
         let missing = match self.screen_missing {
             true => number(within(
                 &self.max_missing,
-                "the percent missing",
+                t("more-mine-what-percent-missing"),
                 0.0,
                 false,
                 100.0,
@@ -635,7 +646,7 @@ impl PrepareData {
             ("MAXPCT", missing, "50"),
         );
         let categories = match self.screen_categories {
-            true => count(&self.max_categories, 1, "the most categories")?.to_string(),
+            true => count(&self.max_categories, 1, t("more-mine-what-most-categories"))?.to_string(),
             false => "100".into(),
         };
         limit(
@@ -647,7 +658,7 @@ impl PrepareData {
         let single = match self.screen_single {
             true => number(within(
                 &self.max_single,
-                "the percent in one category",
+                t("more-mine-what-percent-one-category"),
                 0.0,
                 false,
                 100.0,
@@ -665,17 +676,14 @@ impl PrepareData {
         let mut level = Vec::new();
         flag(&mut level, "INPUT", self.adjust_input, true);
         flag(&mut level, "TARGET", self.adjust_target, true);
-        let ordinal = count(&self.max_ordinal, 1, "the most values of an ordinal field")?;
+        let ordinal = count(&self.max_ordinal, 1, t("more-mine-what-most-ordinal"))?;
         let continuous = count(
             &self.min_continuous,
             1,
-            "the fewest values of a continuous field",
+            t("more-mine-what-fewest-continuous"),
         )?;
         if continuous > ordinal {
-            return Err(
-                "the fewest values of a continuous field cannot be above the most values of an ordinal one"
-                    .into(),
-            );
+            return Err(t("more-mine-continuous-above-ordinal").into());
         }
         if ordinal != 10 {
             level.push(format!("MAXVALORDINAL={ordinal}"));
@@ -688,9 +696,9 @@ impl PrepareData {
         let mut outliers = Vec::new();
         flag(&mut outliers, "INPUT", self.outlier_input, true);
         flag(&mut outliers, "TARGET", self.outlier_target, true);
-        let cutoff = parse(&self.cutoff, "the outlier cutoff")?;
+        let cutoff = parse(&self.cutoff, t("more-mine-what-outlier-cutoff"))?;
         if cutoff <= 0.0 {
-            return Err("the outlier cutoff must be above 0".into());
+            return Err(t("more-mine-outlier-positive").into());
         }
         if cutoff != 3.0 {
             outliers.push(format!("CUTOFF=SD({})", number(cutoff)));
@@ -713,10 +721,10 @@ impl PrepareData {
         let mut rescale = Vec::new();
         match self.rescale_input {
             1 => {
-                let min = parse(&self.min, "the minimum")?;
-                let max = parse(&self.max, "the maximum")?;
+                let min = parse(&self.min, t("more-mine-what-minimum"))?;
+                let max = parse(&self.max, t("more-mine-what-maximum"))?;
                 if max <= min {
-                    return Err("the maximum must be above the minimum".into());
+                    return Err(t("more-mine-max-above-min").into());
                 }
                 rescale.push(format!(
                     "INPUT=MINMAX(MIN={} MAX={})",
@@ -734,7 +742,7 @@ impl PrepareData {
 
         // the three tests on the target share one p value; each is on by default
         let p = match self.merge_supervised || self.binning || self.selection {
-            true => within(&self.pvalue, "the p value", 0.0, true, 1.0)?,
+            true => within(&self.pvalue, t("more-mine-what-p-value"), 0.0, true, 1.0)?,
             false => 0.05,
         };
         let mut transform = Vec::new();
@@ -751,7 +759,7 @@ impl PrepareData {
         if self.merge_unsupervised {
             let pct = within(
                 &self.min_pct,
-                "the smallest share of cases",
+                t("more-mine-what-smallest-share"),
                 0.0,
                 false,
                 100.0,

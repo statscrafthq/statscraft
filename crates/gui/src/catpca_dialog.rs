@@ -4,6 +4,7 @@
 //! data. What it shares with Multiple Correspondence is in `scaling_dialog`. Options left as
 //! they are add nothing to the syntax, so the command runs with its own defaults.
 
+use crate::i18n::{t, t_args};
 use crate::loglinear_dialog::optional;
 use crate::scaling_dialog::{
     INDEPENDENT, PrintLists, ScalingVariable, all_variables, analysis_list, analysis_settings,
@@ -15,12 +16,12 @@ use statscraft_data::Dataset;
 
 /// The optimal scaling levels; the first is the default, the first two are splines.
 pub const CATPCA_LEVELS: [(&str, &str); 6] = [
-    ("SPORD", "Spline ordinal"),
-    ("SPNOM", "Spline nominal"),
-    ("ORDI", "Ordinal"),
-    ("NOMI", "Nominal"),
-    ("MNOM", "Multiple nominal"),
-    ("NUME", "Numeric"),
+    ("SPORD", "more-catpca-spline-ordinal"),
+    ("SPNOM", "more-catpca-spline-nominal"),
+    ("ORDI", "more-ordinal"),
+    ("NOMI", "more-nominal"),
+    ("MNOM", "more-catpca-multiple-nominal"),
+    ("NUME", "more-catpca-numeric"),
 ];
 
 pub const MNOM: usize = 4;
@@ -59,13 +60,20 @@ impl Level {
         if !self.spline() {
             return Ok(Some(format!("LEVEL={keyword}")));
         }
-        let what = format!("the spline degree of {name}");
+        let what = t_args("more-catpca-what-degree", &[("name", name.into())]);
         let degree = bounded(&self.degree, 1, &what)?.unwrap_or(2);
         if degree > MOST_DEGREE {
-            return Err(format!("{what} goes from 1 to {MOST_DEGREE}"));
+            return Err(t_args(
+                "more-catpca-degree-range",
+                &[("name", name.into()), ("most", MOST_DEGREE.into())],
+            ));
         }
         // the command lowers more knots than the categories allow
-        let knots = bounded(&self.knots, 0, &format!("the interior knots of {name}"))?.unwrap_or(2);
+        let knots = bounded(
+            &self.knots,
+            0,
+            &t_args("more-catpca-what-knots", &[("name", name.into())]),
+        )?.unwrap_or(2);
         if self.level == 0 && degree == 2 && knots == 2 {
             return Ok(None);
         }
@@ -86,20 +94,20 @@ pub type CatpcaVariable = ScalingVariable<Level>;
 /// Where the objects start: from the command's own start, or a file's coordinates as a start
 /// or fixed.
 pub const CATPCA_CONFIGURATIONS: [(&str, &str); 3] = [
-    ("", "The command's own start"),
-    ("INITIAL", "Start from a file"),
-    ("FIXED", "Fixed to a file"),
+    ("", "more-catpca-own-start"),
+    ("INITIAL", "more-catpca-start-file"),
+    ("FIXED", "more-catpca-fixed-file"),
 ];
 
 const FIXED: usize = 2;
 
 pub const CATPCA_ROTATIONS: [(&str, &str); 6] = [
-    ("", "None"),
+    ("", "more-catpca-rotation-none"),
     ("VARIMAX", "Varimax"),
     ("EQUAMAX", "Equamax"),
     ("QUARTIMAX", "Quartimax"),
     ("PROMAX", "Promax"),
-    ("OBLIMIN", "Direct oblimin"),
+    ("OBLIMIN", "more-catpca-direct-oblimin"),
 ];
 
 pub const PROMAX: usize = 4;
@@ -107,14 +115,14 @@ pub const OBLIMIN: usize = 5;
 
 /// The tables of /PRINT; DESCRIP, OBJECT and QUANT take variable lists.
 pub const CATPCA_PRINT: [(&str, &str); 8] = [
-    ("CORR", "Correlations of quantified variables"),
-    ("DESCRIP", "Descriptives"),
-    ("HISTORY", "Iteration history"),
-    ("LOADING", "Component loadings"),
-    ("OBJECT", "Object scores"),
-    ("OCORR", "Correlations of original variables"),
-    ("QUANT", "Category quantifications"),
-    ("VAF", "Variance accounted for"),
+    ("CORR", "more-catpca-corr-quantified"),
+    ("DESCRIP", "more-catpca-descriptives"),
+    ("HISTORY", "more-iteration-history"),
+    ("LOADING", "more-catpca-loadings"),
+    ("OBJECT", "more-object-scores"),
+    ("OCORR", "more-catpca-corr-original"),
+    ("QUANT", "more-catpca-quantifications"),
+    ("VAF", "more-catpca-vaf"),
 ];
 
 const CATPCA_DEFAULT_PRINT: [bool; 8] = [true, true, false, true, false, false, false, false];
@@ -125,16 +133,16 @@ pub const PRINT_QUANT: usize = 6;
 
 /// The charts of /PLOT.
 pub const CATPCA_PLOTS: [(&str, &str); 10] = [
-    ("OBJECT", "Object points"),
-    ("LOADING", "Component loadings"),
-    ("CATEGORY", "Category points"),
-    ("JOINTCAT", "Joint category points"),
-    ("TRANS", "Transformations"),
-    ("RESID", "Residuals"),
-    ("BIPLOT", "Biplot"),
-    ("TRIPLOT", "Triplot"),
-    ("PROJCENTR", "Projected centroids"),
-    ("VAF", "Variance accounted for"),
+    ("OBJECT", "more-catpca-object-points"),
+    ("LOADING", "more-catpca-loadings"),
+    ("CATEGORY", "more-catpca-category-points"),
+    ("JOINTCAT", "more-catpca-joint-category-points"),
+    ("TRANS", "more-catpca-transformations"),
+    ("RESID", "more-catpca-residuals"),
+    ("BIPLOT", "more-catpca-biplot"),
+    ("TRIPLOT", "more-catpca-triplot"),
+    ("PROJCENTR", "more-catpca-projected-centroids"),
+    ("VAF", "more-catpca-vaf"),
 ];
 
 const CATPCA_DEFAULT_PLOTS: [bool; 10] = [
@@ -151,17 +159,17 @@ pub const VAF: usize = 9;
 
 /// The variables /SAVE adds, with the longest root the command keeps.
 pub const CATPCA_SAVE: [(&str, &str, usize); 3] = [
-    ("TRDATA", "Quantified variables", 5),
-    ("OBJECT", "Object scores", 5),
-    ("APPROX", "Approximations", 5),
+    ("TRDATA", "more-catpca-quantified-variables", 5),
+    ("OBJECT", "more-object-scores", 5),
+    ("APPROX", "more-catpca-approximations", 5),
 ];
 
 /// The data /OUTFILE writes.
 pub const CATPCA_OUTFILE: [(&str, &str); 4] = [
-    ("DISCRDATA", "Recoded data"),
-    ("TRDATA", "Quantified variables"),
-    ("OBJECT", "Object scores"),
-    ("APPROX", "Approximations"),
+    ("DISCRDATA", "more-catpca-recoded-data"),
+    ("TRDATA", "more-catpca-quantified-variables"),
+    ("OBJECT", "more-object-scores"),
+    ("APPROX", "more-catpca-approximations"),
 ];
 
 /// CATPCA: principal components of variables quantified by optimal scaling.
@@ -334,16 +342,16 @@ impl Catpca {
         let fixed = self.configuration == FIXED;
         // a fixed configuration places every variable after it and keeps every case
         if fixed && !self.objects.trim().is_empty() {
-            return Err("a fixed configuration takes no supplementary cases".into());
+            return Err(t("more-catpca-fixed-no-cases").into());
         }
         if fixed && settings.iter().any(|s| s.supplementary) {
-            return Err("a fixed configuration takes no supplementary variables".into());
+            return Err(t("more-catpca-fixed-no-variables").into());
         }
         text.push_str(&data_subcommands(&settings, &self.objects, data)?);
         if self.configuration > 0 {
             let file = self.configuration_file.trim();
             if file.is_empty() {
-                return Err("choose the configuration file".into());
+                return Err(t("more-catpca-choose-configuration").into());
             }
             text.push_str(&format!(
                 "\n  /CONFIGURATION={}({})",
@@ -360,7 +368,7 @@ impl Catpca {
         )?;
         // the scores of a fixed configuration keep their own scale
         if fixed && model.contains("/NORMALIZATION") {
-            return Err("a fixed configuration keeps its own scale; leave the normalization at variable principal".into());
+            return Err(t("more-catpca-fixed-scale").into());
         }
         text.push_str(&model);
         text.push_str(&self.rotation_syntax(&settings, dims)?);
@@ -397,23 +405,21 @@ impl Catpca {
         }
         // the command skips a rotation it cannot do, with a warning
         if dims < 2 {
-            return Err("a rotation needs at least two dimensions".into());
+            return Err(t("more-catpca-rotation-dimensions").into());
         }
         let loaded = settings
             .iter()
             .filter(|s| !s.supplementary && s.level.level != MNOM)
             .count();
         if loaded < 2 {
-            return Err(
-                "a rotation needs two active variables that are not multiple nominal".into(),
-            );
+            return Err(t("more-catpca-rotation-variables").into());
         }
         let mut word = CATPCA_ROTATIONS[self.rotation].0.to_string();
         match self.rotation {
             PROMAX => {
-                if let Some(k) = optional(&self.kappa, "the kappa of promax")? {
+                if let Some(k) = optional(&self.kappa, t("more-catpca-what-kappa"))? {
                     if !(1.0..10000.0).contains(&k) {
-                        return Err("the kappa of promax lies from 1 to below 10000".into());
+                        return Err(t("more-catpca-kappa-range").into());
                     }
                     if k != 4.0 {
                         word.push_str(&format!("({})", number(k)));
@@ -421,9 +427,9 @@ impl Catpca {
                 }
             }
             OBLIMIN => {
-                if let Some(delta) = optional(&self.delta, "the delta of oblimin")? {
+                if let Some(delta) = optional(&self.delta, t("more-catpca-what-delta"))? {
                     if delta > 0.8 {
-                        return Err("the delta of oblimin is at most 0.8".into());
+                        return Err(t("more-catpca-delta-range").into());
                     }
                     if delta != 0.0 {
                         word.push_str(&format!("({})", number(delta)));
@@ -509,14 +515,14 @@ impl Catpca {
                 }
                 PROJCENTR => {
                     if !self.variables.contains(&self.projected) {
-                        return Err("choose the variable whose centroids are projected".into());
+                        return Err(t("more-catpca-choose-projected").into());
                     }
                     let onto = match list.is_empty() {
                         true => self.by_level(false),
                         false => list.clone(),
                     };
                     if onto.is_empty() {
-                        return Err("projected centroids need a variable that is not multiple nominal to project onto".into());
+                        return Err(t("more-catpca-projected-onto").into());
                     }
                     format!("PROJCENTR({}, {}){length}", self.projected, onto.join(" "))
                 }

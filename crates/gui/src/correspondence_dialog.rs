@@ -3,6 +3,7 @@
 
 use crate::analyze_dialogs::keywords;
 use crate::dialogs::whole;
+use crate::i18n::{t, t_args};
 use crate::stats_dialogs::parse;
 use crate::syntax_text::number;
 use statscraft_data::Dataset;
@@ -37,28 +38,24 @@ impl TableVariable {
     /// The smallest and the largest category value, checked.
     pub fn range(&self) -> Result<(i64, i64), String> {
         let name = self.name.trim();
-        let bound = |text: &str, what: &str| -> Result<i64, String> {
+        let named = |key: &str| t_args(key, &[("name", name.into())]);
+        let bound = |text: &str, give: &str, whole: &str| -> Result<i64, String> {
             match text.trim() {
-                "" => Err(format!("give the {what} category value of {name}")),
+                "" => Err(named(give)),
                 t => t
                     .parse::<i64>()
                     .ok()
                     .filter(|n| n.abs() < 1_000_000_000)
-                    .ok_or_else(|| {
-                        format!("the {what} category value of {name} must be a whole number")
-                    }),
+                    .ok_or_else(|| named(whole)),
             }
         };
-        let (min, max) = (bound(&self.min, "smallest")?, bound(&self.max, "largest")?);
+        let min = bound(&self.min, "more-corr-give-smallest", "more-corr-smallest-whole")?;
+        let max = bound(&self.max, "more-corr-give-largest", "more-corr-largest-whole")?;
         if min > max {
-            return Err(format!(
-                "the smallest category value of {name} is above the largest"
-            ));
+            return Err(named("more-corr-smallest-above"));
         }
         if max - min >= 10_000 {
-            return Err(format!(
-                "the range of {name} holds more than 10000 categories"
-            ));
+            return Err(named("more-corr-too-many"));
         }
         Ok((min, max))
     }
@@ -87,25 +84,25 @@ impl TableVariable {
         }
         // the manual's limits for a variable
         if supplementary.len() > 200 {
-            return Err(format!("{name} has more than 200 supplementary categories"));
+            return Err(t_args(
+                "more-corr-supplementary-many",
+                &[("name", name.into())],
+            ));
         }
         let merged_points: usize = groups.values().map(Vec::len).sum();
         if merged_points > 200 {
-            return Err(format!(
-                "{name} has more than 200 categories in equal groups"
-            ));
+            return Err(t_args("more-corr-equal-many", &[("name", name.into())]));
         }
         if let Some((g, _)) = groups.iter().find(|(_, members)| members.len() < 2) {
-            return Err(format!(
-                "equal group {g} of {name} needs at least two categories"
+            return Err(t_args(
+                "more-corr-group-two",
+                &[("group", (*g).into()), ("name", name.into())],
             ));
         }
         let merged: usize = groups.values().map(|g| g.len() - 1).sum();
         let active = (range.1 - range.0 + 1) as usize - supplementary.len() - merged;
         if active < 2 {
-            return Err(format!(
-                "{name} needs at least two active categories (an equal group counts as one)"
-            ));
+            return Err(t_args("more-corr-two-active", &[("name", name.into())]));
         }
         Ok(Checked {
             range,
@@ -117,46 +114,43 @@ impl TableVariable {
 
 /// The distance measures with their standardization; the first is the default.
 pub const CA_DISTANCES: [(&str, &str); 6] = [
-    ("", "Chi-square"),
-    ("RCMEAN", "Euclidean, row and column means removed"),
-    ("RMEAN", "Euclidean, row means removed"),
-    ("CMEAN", "Euclidean, column means removed"),
-    ("RSUM", "Euclidean, equal row totals, row means removed"),
-    (
-        "CSUM",
-        "Euclidean, equal column totals, column means removed",
-    ),
+    ("", "more-corr-chi-square"),
+    ("RCMEAN", "more-corr-euclid-both"),
+    ("RMEAN", "more-corr-euclid-row"),
+    ("CMEAN", "more-corr-euclid-column"),
+    ("RSUM", "more-corr-euclid-row-totals"),
+    ("CSUM", "more-corr-euclid-column-totals"),
 ];
 
 /// The normalizations; the last takes a value from -1 to 1.
 pub const CA_NORMALIZATIONS: [(&str, &str); 5] = [
-    ("SYMMETRICAL", "Symmetrical"),
-    ("PRINCIPAL", "Principal"),
-    ("RPRINCIPAL", "Row principal"),
-    ("CPRINCIPAL", "Column principal"),
-    ("", "Custom value"),
+    ("SYMMETRICAL", "more-corr-symmetrical"),
+    ("PRINCIPAL", "more-corr-principal"),
+    ("RPRINCIPAL", "more-corr-row-principal"),
+    ("CPRINCIPAL", "more-corr-column-principal"),
+    ("", "more-corr-custom"),
 ];
 
 /// The tables on /PRINT, besides the permuted tables.
 pub const CA_PRINT: [(&str, &str); 7] = [
-    ("TABLE", "Correspondence table"),
-    ("RPROFILES", "Row profiles"),
-    ("CPROFILES", "Column profiles"),
-    ("RPOINTS", "Overview of row points"),
-    ("CPOINTS", "Overview of column points"),
-    ("RCONF", "Confidence of row points"),
-    ("CCONF", "Confidence of column points"),
+    ("TABLE", "more-corr-table"),
+    ("RPROFILES", "more-corr-row-profiles"),
+    ("CPROFILES", "more-corr-column-profiles"),
+    ("RPOINTS", "more-corr-row-overview"),
+    ("CPOINTS", "more-corr-column-overview"),
+    ("RCONF", "more-corr-row-confidence"),
+    ("CCONF", "more-corr-column-confidence"),
 ];
 
 const CA_DEFAULT_PRINT: [bool; 7] = [true, false, false, true, true, false, false];
 
 /// The plots on /PLOT.
 pub const CA_PLOTS: [(&str, &str); 5] = [
-    ("BIPLOT", "Biplot"),
-    ("RPOINTS", "Row points"),
-    ("CPOINTS", "Column points"),
-    ("TRROWS", "Transformed row categories"),
-    ("TRCOLUMNS", "Transformed column categories"),
+    ("BIPLOT", "more-catpca-biplot"),
+    ("RPOINTS", "more-corr-row-points"),
+    ("CPOINTS", "more-corr-column-points"),
+    ("TRROWS", "more-corr-row-transformed"),
+    ("TRCOLUMNS", "more-corr-column-transformed"),
 ];
 
 const CA_DEFAULT_PLOTS: [bool; 5] = [true, false, false, false, false];
@@ -218,24 +212,25 @@ impl Correspondence {
     }
 
     pub fn syntax(&self, data: &Dataset) -> Result<String, String> {
-        for (v, what) in [(&self.row, "row"), (&self.column, "column")] {
+        for (v, choose) in [
+            (&self.row, t("more-corr-choose-row")),
+            (&self.column, t("more-corr-choose-column")),
+        ] {
             let name = v.name.trim();
             if name.is_empty() {
-                return Err(format!("choose the {what} variable"));
+                return Err(choose.into());
             }
             match data.variable(name) {
-                Err(_) => return Err(format!("{name} is no longer a variable")),
+                Err(_) => return Err(t_args("more-not-a-variable", &[("name", name.into())])),
                 Ok(var) if var.is_string() => {
-                    return Err(format!("{name} is a string; the command needs numbers"));
+                    return Err(t_args("more-corr-string", &[("name", name.into())]));
                 }
                 Ok(_) => {}
             }
         }
         let (row, column) = (self.row.name.trim(), self.column.name.trim());
         if row.eq_ignore_ascii_case(column) {
-            return Err(format!(
-                "{row} cannot be both the row and the column variable"
-            ));
+            return Err(t_args("more-corr-both", &[("name", row.into())]));
         }
         let (r, c) = (self.row.checked()?, self.column.checked()?);
         let mut text = format!(
@@ -271,10 +266,10 @@ impl Correspondence {
             s => text.push_str(&format!("\n  /MEASURE=EUCLID\n  /STANDARDIZE={s}")),
         }
         // the engine lowers more dimensions than the table allows, empty categories left out
-        let dims = whole(&self.dimensions, 1, "the number of dimensions")?.unwrap_or(2) as usize;
+        let dims = whole(&self.dimensions, 1, t("more-what-number-of-dimensions"))?.unwrap_or(2) as usize;
         // the syntax takes no larger number
         if dims >= 1_000_000_000 {
-            return Err("the number of dimensions must be below 1000000000".into());
+            return Err(t("more-corr-dimensions-below").into());
         }
         if dims != 2 {
             text.push_str(&format!("\n  /DIMENSION={dims}"));
@@ -282,9 +277,9 @@ impl Correspondence {
         match CA_NORMALIZATIONS[self.normalization].0 {
             "SYMMETRICAL" => {}
             "" => {
-                let q = parse(&self.q, "the normalization value")?;
+                let q = parse(&self.q, t("more-corr-what-normalization"))?;
                 if !(-1.0..=1.0).contains(&q) {
-                    return Err("the normalization value lies from -1 to 1".into());
+                    return Err(t("more-corr-normalization-range").into());
                 }
                 if q != 0.0 {
                     text.push_str(&format!("\n  /NORMALIZATION={}", number(q)));
@@ -301,12 +296,10 @@ impl Correspondence {
                 match whole(
                     &self.permutation_dims,
                     1,
-                    "the dimensions of the permuted tables",
+                    t("more-corr-what-permuted"),
                 )? {
                     Some(n) if n >= 1_000_000_000 => {
-                        return Err(
-                            "the dimensions of the permuted tables must be below 1000000000".into(),
-                        );
+                        return Err(t("more-corr-permuted-below").into());
                     }
                     // the command keeps to the dimensions it computes
                     Some(n) if n > 1 => print.push(format!("PERMUTATION({n})")),
@@ -337,10 +330,10 @@ impl Correspondence {
         }
         let length = match self.label_length.trim() {
             "" => None,
-            t => match t.parse::<u32>() {
+            text => match text.parse::<u32>() {
                 // the command treats a longer length as 60
                 Ok(n) => Some(n.min(60)),
-                _ => return Err("the label length is a whole number of 0 or more".into()),
+                _ => return Err(t("more-corr-label-length").into()),
             },
         };
         let mut words: Vec<String> = chosen
@@ -352,21 +345,17 @@ impl Correspondence {
             .collect();
         if self.ndim {
             if dims < 2 {
-                return Err("plotting a range of dimensions needs at least two".into());
+                return Err(t("more-corr-range-two").into());
             }
-            let first = whole(&self.ndim_first, 1, "the first plotted dimension")?.unwrap_or(1);
+            let first = whole(&self.ndim_first, 1, t("more-corr-what-first"))?.unwrap_or(1);
             if first as usize >= dims {
-                return Err(format!(
-                    "the first plotted dimension must be below the number of dimensions ({dims})"
-                ));
+                return Err(t_args("more-corr-first-below", &[("dims", dims.into())]));
             }
-            let last = match whole(&self.ndim_last, 1, "the last plotted dimension")? {
+            let last = match whole(&self.ndim_last, 1, t("more-corr-what-last"))? {
                 None => "MAX".to_string(),
                 Some(l) if l > first && l as usize <= dims => l.to_string(),
                 Some(_) => {
-                    return Err(format!(
-                        "the last plotted dimension must be above the first and at most {dims}"
-                    ));
+                    return Err(t_args("more-corr-last-range", &[("dims", dims.into())]));
                 }
             };
             words.push(format!("NDIM({first},{last})"));

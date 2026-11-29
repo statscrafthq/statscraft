@@ -1,80 +1,81 @@
 //! Drawing of the Naive Bayes dialog.
 
 use crate::app::{field, file_dialog, target_list, target_one};
+use crate::i18n::{t, t_args};
 use crate::naivebayes_dialog::{NB_BEST, NB_PARTITIONS, NB_PRINT, NB_SELECTION, NaiveBayes};
 use crate::stats_dialogs_view::small_field;
 use eframe::egui::{self, ComboBox, Ui};
 
-fn combo(ui: &mut Ui, label: &str, options: &[&str], index: &mut usize) {
+fn combo(ui: &mut Ui, label: &str, options: &[&'static str], index: &mut usize) {
     ui.horizontal(|ui| {
         ui.label(label);
         ComboBox::new(label, "")
-            .selected_text(options[*index])
-            .show_index(ui, index, options.len(), |i| options[i]);
+            .selected_text(t(options[*index]))
+            .show_index(ui, index, options.len(), |i| t(options[i]));
     });
 }
 
 pub fn naive_bayes(ui: &mut Ui, d: &mut NaiveBayes, picked: &mut Vec<String>) {
-    target_one(ui, "Target", &mut d.target, picked);
-    target_list(ui, "Factors", &mut d.factors, picked);
-    target_list(ui, "Covariates", &mut d.covariates, picked);
-    ui.weak("With no factors and covariates, every other variable is a predictor");
+    target_one(ui, t("more-target"), &mut d.target, picked);
+    target_list(ui, t("more-factors"), &mut d.factors, picked);
+    target_list(ui, t("more-covariates"), &mut d.covariates, picked);
+    ui.weak(t("more-nb-all-predictors"));
     ui.add_space(6.0);
-    egui::CollapsingHeader::new("Predictors").show(ui, |ui| {
-        combo(ui, "Selection", &NB_SELECTION, &mut d.selection);
+    egui::CollapsingHeader::new(t("more-nb-predictors")).show(ui, |ui| {
+        combo(ui, t("more-nb-selection"), &NB_SELECTION, &mut d.selection);
         ui.horizontal(|ui| {
-            ui.label("Number of predictors");
+            ui.label(t("more-nb-number"));
             small_field(ui, matches!(d.selection, 1 | 2), &mut d.size);
         });
-        combo(ui, "Best subset by", &NB_BEST, &mut d.best);
+        combo(ui, t("more-nb-best-by"), &NB_BEST, &mut d.best);
         ui.horizontal(|ui| {
-            ui.label("Intervals for a scale predictor");
+            ui.label(t("more-nb-intervals"));
             small_field(ui, true, &mut d.bins);
         });
-        ui.weak("Empty: 10");
+        ui.weak(t_args("more-empty-default", &[("value", 10.into())]));
     });
-    egui::CollapsingHeader::new("Partition").show(ui, |ui| {
-        combo(ui, "Training cases", &NB_PARTITIONS, &mut d.partition);
+    egui::CollapsingHeader::new(t("more-nb-partition")).show(ui, |ui| {
+        combo(ui, t("more-nb-training-cases"), &NB_PARTITIONS, &mut d.partition);
         match d.partition {
-            1 => field(ui, "Training percent", &mut d.percent, 50.0),
-            2 => target_one(ui, "Partition variable", &mut d.partition_variable, picked),
+            1 => field(ui, t("more-nb-training-percent"), &mut d.percent, 50.0),
+            2 => target_one(ui, t("more-nb-partition-variable"), &mut d.partition_variable, picked),
             _ => {}
         }
-        ui.weak("The cases left out of training test the model");
+        ui.weak(t("more-nb-test-cases"));
     });
-    egui::CollapsingHeader::new("Output").show(ui, |ui| {
+    egui::CollapsingHeader::new(t("more-output")).show(ui, |ui| {
         for ((_, label), flag) in NB_PRINT.iter().zip(&mut d.print) {
-            ui.checkbox(flag, *label);
+            ui.checkbox(flag, t(label));
         }
-        ui.checkbox(&mut d.include_missing, "Keep user-missing categories");
+        ui.checkbox(&mut d.include_missing, t("more-nb-keep-missing"));
     });
-    egui::CollapsingHeader::new("Save").show(ui, |ui| {
+    egui::CollapsingHeader::new(t("more-save")).show(ui, |ui| {
         ui.horizontal(|ui| {
-            ui.checkbox(&mut d.save_value, "Predicted category");
+            ui.checkbox(&mut d.save_value, t("more-nb-predicted-category"));
             ui.add_enabled(
                 d.save_value,
                 egui::TextEdit::singleline(&mut d.value_name)
-                    .hint_text("default name")
+                    .hint_text(t("more-default-name"))
                     .desired_width(110.0),
             );
         });
         ui.horizontal(|ui| {
-            ui.checkbox(&mut d.save_probability, "Predicted probabilities");
+            ui.checkbox(&mut d.save_probability, t("more-nb-predicted-probabilities"));
             ui.add_enabled(
                 d.save_probability,
                 egui::TextEdit::singleline(&mut d.probability_root)
-                    .hint_text("default root")
+                    .hint_text(t("more-default-root"))
                     .desired_width(110.0),
             );
-            ui.label("for the first");
+            ui.label(t("more-nb-for-first"));
             small_field(ui, d.save_probability, &mut d.probability_count);
-            ui.label("categories");
+            ui.label(t("more-nb-categories"));
         });
         ui.horizontal(|ui| {
-            ui.strong("Model file");
-            if ui.button("Browse...").clicked()
+            ui.strong(t("more-model-file"));
+            if ui.button(t("more-browse")).clicked()
                 && let Some(mut chosen) = file_dialog(&None)
-                    .add_filter("Model file", &["json"])
+                    .add_filter(t("more-model-file"), &["json"])
                     .save_file()
             {
                 if chosen.extension().is_none() {
@@ -84,6 +85,6 @@ pub fn naive_bayes(ui: &mut Ui, d: &mut NaiveBayes, picked: &mut Vec<String>) {
             }
         });
         ui.add(egui::TextEdit::singleline(&mut d.model_file).desired_width(360.0));
-        ui.weak("Empty: the model is not saved");
+        ui.weak(t("more-nb-not-saved"));
     });
 }

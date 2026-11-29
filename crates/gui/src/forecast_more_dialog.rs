@@ -3,6 +3,7 @@
 //! own defaults and the session's TSET settings.
 
 use crate::dialogs::whole;
+use crate::i18n::{t, t_args};
 use crate::stats_dialogs::{numeric, parse};
 use crate::syntax_text::number;
 use statscraft_data::{Dataset, is_valid_name};
@@ -13,48 +14,48 @@ pub const SPECTRA_WINDOWS: [(&str, &str); 7] = [
     ("TUKEY", "Tukey"),
     ("PARZEN", "Parzen"),
     ("BARTLETT", "Bartlett"),
-    ("UNIT", "Unit (equal weights)"),
+    ("UNIT", "more-fc-window-unit"),
     ("DANIELL", "Daniell"),
-    ("NONE", "None (the raw periodogram)"),
+    ("NONE", "more-fc-window-none"),
 ];
 pub const SPECTRA_NO_WINDOW: usize = 6;
 
 /// The charts of SPECTRA /PLOT; from `SPECTRA_CROSS_PLOTS` on they need the cross-spectrum.
 pub const SPECTRA_PLOTS: [(&str, &str); 8] = [
-    ("P", "Periodogram"),
-    ("S", "Spectral density"),
-    ("CS", "Cospectral density"),
-    ("QS", "Quadrature spectrum"),
-    ("PH", "Phase spectrum"),
-    ("A", "Cross amplitude"),
-    ("G", "Gain"),
-    ("K", "Squared coherency"),
+    ("P", "more-fc-periodogram"),
+    ("S", "more-fc-spectral-density"),
+    ("CS", "more-fc-cospectral"),
+    ("QS", "more-fc-quadrature"),
+    ("PH", "more-fc-phase"),
+    ("A", "more-fc-cross-amplitude"),
+    ("G", "more-fc-gain"),
+    ("K", "more-fc-coherency"),
 ];
 pub const SPECTRA_CROSS_PLOTS: usize = 2;
 
 pub const SPECTRA_AXES: [(&str, &str); 3] = [
-    ("", "Both by frequency and by period"),
-    ("FREQ", "By frequency"),
-    ("PERIOD", "By period"),
+    ("", "more-fc-axis-both"),
+    ("FREQ", "more-fc-by-frequency"),
+    ("PERIOD", "more-fc-by-period"),
 ];
 
 /// The variables of SPECTRA /SAVE: keyword, label and the root a new dialog starts with; from
 /// `SPECTRA_CROSS_SAVES` on they need the cross-spectrum.
 pub const SPECTRA_SAVES: [(&str, &str, &str); 14] = [
-    ("FREQ", "Frequency", "freq"),
-    ("PER", "Period", "per"),
-    ("SIN", "Sine coefficient", "sin"),
-    ("COS", "Cosine coefficient", "cos"),
-    ("P", "Periodogram", "p"),
-    ("S", "Spectral density", "s"),
-    ("RC", "Real part of the cross-periodogram", "rc"),
-    ("IC", "Imaginary part of the cross-periodogram", "ic"),
-    ("CS", "Cospectral density", "cs"),
-    ("QS", "Quadrature spectrum", "qs"),
-    ("PH", "Phase spectrum", "ph"),
-    ("A", "Cross amplitude", "a"),
-    ("G", "Gain", "g"),
-    ("K", "Squared coherency", "k"),
+    ("FREQ", "more-fc-frequency", "freq"),
+    ("PER", "more-fc-period", "per"),
+    ("SIN", "more-fc-sine", "sin"),
+    ("COS", "more-fc-cosine", "cos"),
+    ("P", "more-fc-periodogram", "p"),
+    ("S", "more-fc-spectral-density", "s"),
+    ("RC", "more-fc-real-cross", "rc"),
+    ("IC", "more-fc-imaginary-cross", "ic"),
+    ("CS", "more-fc-cospectral", "cs"),
+    ("QS", "more-fc-quadrature", "qs"),
+    ("PH", "more-fc-phase", "ph"),
+    ("A", "more-fc-cross-amplitude", "a"),
+    ("G", "more-fc-gain", "g"),
+    ("K", "more-fc-coherency", "k"),
 ];
 pub const SPECTRA_CROSS_SAVES: usize = 6;
 
@@ -98,7 +99,7 @@ impl Default for Spectra {
 impl Spectra {
     pub fn syntax(&self, data: &Dataset) -> Result<String, String> {
         if self.variables.is_empty() {
-            return Err("add at least one series".into());
+            return Err(t("more-add-series").into());
         }
         numeric(data, &self.variables)?;
         let mut text = format!("SPECTRA VARIABLES={}", self.variables.join(" "));
@@ -115,7 +116,7 @@ impl Spectra {
         // no window has no span; a leftover entry in the greyed-out box is ignored
         let span = match self.window {
             SPECTRA_NO_WINDOW => None,
-            _ => whole(&self.span, 1, "the span")?,
+            _ => whole(&self.span, 1, t("more-fc-what-span"))?,
         };
         match (self.window, span) {
             (0, None) => {}
@@ -148,7 +149,7 @@ impl Spectra {
             }
             let root = root.trim();
             if !is_valid_name(root) {
-                return Err(format!("the root of the {label} is not a valid name"));
+                return Err(t_args("more-fc-bad-root", &[("label", t(label).into())]));
             }
             saves.push(format!("{keyword}({root})"));
         }
@@ -164,14 +165,14 @@ impl Spectra {
 pub const AREG_METHODS: [(&str, &str); 3] = [
     ("PW", "Prais-Winsten"),
     ("CO", "Cochrane-Orcutt"),
-    ("ML", "Exact maximum likelihood"),
+    ("ML", "more-fc-exact-ml"),
 ];
 
 /// CONSTANT or NOCONSTANT, the TSET setting first.
 pub const CONSTANT_CHOICES: [(&str, &str); 3] = [
-    ("", "As the TSET setting says"),
-    ("CONSTANT", "In the model"),
-    ("NOCONSTANT", "Not in the model"),
+    ("", "more-fc-constant-tset"),
+    ("CONSTANT", "more-fc-in-model"),
+    ("NOCONSTANT", "more-fc-not-in-model"),
 ];
 
 /// AREG: a regression whose errors follow a first-order autoregressive process.
@@ -192,15 +193,15 @@ pub struct Areg {
 impl Areg {
     pub fn syntax(&self, data: &Dataset) -> Result<String, String> {
         if self.dependent.is_empty() {
-            return Err("set the dependent series".into());
+            return Err(t("more-ts-set-dependent").into());
         }
         if self.independents.is_empty() {
-            return Err("add at least one independent variable".into());
+            return Err(t("more-fc-add-independent").into());
         }
         if self.independents.contains(&self.dependent) {
-            return Err(format!(
-                "{} is both the dependent and an independent variable",
-                self.dependent
+            return Err(t_args(
+                "more-fc-dependent-and-independent",
+                &[("name", self.dependent.as_str().into())],
             ));
         }
         numeric(
@@ -221,11 +222,11 @@ impl Areg {
         if !self.rho.trim().is_empty() {
             let rho = parse(&self.rho, "rho")?;
             if rho <= -1.0 || rho >= 1.0 {
-                return Err("rho must be above -1 and below 1".into());
+                return Err(t("more-fc-rho-range").into());
             }
             text.push_str(&format!("\n  /RHO={}", number(rho)));
         }
-        if let Some(n) = whole(&self.mxiter, 1, "the most iterations")? {
+        if let Some(n) = whole(&self.mxiter, 1, t("more-what-most-iterations"))? {
             text.push_str(&format!("\n  /MXITER={n}"));
         }
         text.push('.');
@@ -250,21 +251,21 @@ pub struct TwoSls {
 impl TwoSls {
     pub fn syntax(&self, data: &Dataset) -> Result<String, String> {
         if self.dependent.is_empty() {
-            return Err("set the dependent variable".into());
+            return Err(t("more-fc-set-dependent-variable").into());
         }
         if self.explanatory.is_empty() {
-            return Err("add at least one explanatory variable".into());
+            return Err(t("more-fc-add-explanatory").into());
         }
         if self.explanatory.contains(&self.dependent) {
-            return Err(format!(
-                "{} is both the dependent and an explanatory variable",
-                self.dependent
+            return Err(t_args(
+                "more-fc-dependent-and-explanatory",
+                &[("name", self.dependent.as_str().into())],
             ));
         }
         if self.instruments.len() < self.explanatory.len() {
-            return Err(format!(
-                "add at least as many instrumental variables as explanatory ones ({})",
-                self.explanatory.len()
+            return Err(t_args(
+                "more-fc-instruments-count",
+                &[("count", self.explanatory.len().into())],
             ));
         }
         numeric(

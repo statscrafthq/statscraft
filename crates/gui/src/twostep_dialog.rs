@@ -4,36 +4,37 @@
 
 use crate::analyze_dialogs::keywords;
 use crate::dialogs::whole;
+use crate::i18n::{t, t_args};
 use crate::stats_dialogs::parse;
 use crate::syntax_text::{names, number};
 use statscraft_data::is_valid_name;
 
 /// The tables TWOSTEP CLUSTER prints on request.
 pub const TWOSTEP_PRINT: [(&str, &str); 3] = [
-    ("IC", "Information criterion for each number of clusters"),
-    ("COUNT", "Cluster sizes"),
-    ("SUMMARY", "Cluster profiles"),
+    ("IC", "more-two-print-ic"),
+    ("COUNT", "more-two-print-count"),
+    ("SUMMARY", "more-two-print-summary"),
 ];
 
 /// The variables DETECTANOMALY saves, in the order shown.
 pub const ANOMALY_SAVE: [(&str, &str); 8] = [
-    ("ANOMALY", "Anomaly index"),
-    ("PEERID", "Peer group"),
-    ("PEERSIZE", "Peer group size"),
-    ("PEERPCTSIZE", "Peer group size in percent"),
-    ("REASONVAR", "Reason: variable"),
-    ("REASONMEASURE", "Reason: variable impact"),
-    ("REASONVALUE", "Reason: the case's value"),
-    ("REASONNORM", "Reason: the peer group's norm"),
+    ("ANOMALY", "more-two-save-anomaly"),
+    ("PEERID", "more-two-save-peerid"),
+    ("PEERSIZE", "more-two-save-peersize"),
+    ("PEERPCTSIZE", "more-two-save-peerpctsize"),
+    ("REASONVAR", "more-two-save-reasonvar"),
+    ("REASONMEASURE", "more-two-save-reasonmeasure"),
+    ("REASONVALUE", "more-two-save-reasonvalue"),
+    ("REASONNORM", "more-two-save-reasonnorm"),
 ];
 
 /// The tables DETECTANOMALY prints, in the order shown; the list of unusual cases is the default.
 pub const ANOMALY_PRINT: [(&str, &str); 5] = [
-    ("CPS", "Case processing summary"),
-    ("ANOMALYLIST", "List of unusual cases"),
-    ("NORMS", "Norms of the variables"),
-    ("ANOMALYSUMMARY", "Anomaly index summary"),
-    ("REASONSUMMARY", "Reason summary"),
+    ("CPS", "more-case-processing-summary"),
+    ("ANOMALYLIST", "more-two-print-list"),
+    ("NORMS", "more-two-print-norms"),
+    ("ANOMALYSUMMARY", "more-two-print-anomaly-summary"),
+    ("REASONSUMMARY", "more-two-print-reason-summary"),
 ];
 
 /// TWOSTEP CLUSTER: groups of cases from categorical and continuous variables.
@@ -83,37 +84,37 @@ impl Default for TwoStep {
 impl TwoStep {
     pub fn syntax(&self) -> Result<String, String> {
         if self.categorical.is_empty() && self.continuous.is_empty() {
-            return Err("add at least one variable to Categorical or Continuous".into());
+            return Err(t("more-two-need-variables").into());
         }
         if self.euclidean && !self.categorical.is_empty() {
-            return Err("Euclidean distance takes continuous variables only".into());
+            return Err(t("more-two-euclidean-continuous").into());
         }
         let mut text = String::from("TWOSTEP CLUSTER");
         if !self.continuous.is_empty() {
             text.push_str(&format!(
                 "\n  /CONTINUOUS VARIABLES={}",
-                names(&self.continuous, "Continuous")?
+                names(&self.continuous, t("more-two-continuous"))?
             ));
         }
         if !self.categorical.is_empty() {
             text.push_str(&format!(
                 "\n  /CATEGORICAL VARIABLES={}",
-                names(&self.categorical, "Categorical")?
+                names(&self.categorical, t("more-two-categorical"))?
             ));
         }
         if self.euclidean {
             text.push_str("\n  /DISTANCE=EUCLIDEAN");
         }
         if self.auto {
-            let max = whole(&self.max, 1, "the largest number of clusters")?
-                .ok_or("give the largest number of clusters")?;
+            let max = whole(&self.max, 1, t("more-two-what-largest-clusters"))?
+                .ok_or(t("more-two-give-largest-clusters"))?;
             if (max, self.aic) != (15, false) {
                 let method = if self.aic { " AIC" } else { "" };
                 text.push_str(&format!("\n  /NUMCLUSTERS=AUTO {max}{method}"));
             }
         } else {
-            let fixed = whole(&self.fixed, 1, "the number of clusters")?
-                .ok_or("give the number of clusters")?;
+            let fixed = whole(&self.fixed, 1, t("more-two-what-clusters"))?
+                .ok_or(t("more-two-give-clusters"))?;
             text.push_str(&format!("\n  /NUMCLUSTERS=FIXED={fixed}"));
         }
         if let Some(name) = self
@@ -121,17 +122,17 @@ impl TwoStep {
             .iter()
             .find(|n| !self.continuous.contains(n))
         {
-            return Err(format!("{name} is not a continuous variable"));
+            return Err(t_args("more-two-not-continuous", &[("name", name.as_str().into())]));
         }
         if !self.unstandardized.is_empty() {
             text.push_str(&format!(
                 "\n  /NOSTANDARDIZE VARIABLES={}",
-                names(&self.unstandardized, "Not standardized")?
+                names(&self.unstandardized, t("more-two-not-standardized"))?
             ));
         }
-        let noise = parse(&self.noise, "the noise percentage")?;
+        let noise = parse(&self.noise, t("more-two-what-noise"))?;
         if !(0.0..=100.0).contains(&noise) {
-            return Err("the noise percentage must be from 0 to 100".into());
+            return Err(t("more-two-noise-range").into());
         }
         if noise != 0.0 {
             text.push_str(&format!("\n  /HANDLENOISE={}", number(noise)));
@@ -151,7 +152,7 @@ impl TwoStep {
             let name = self.save_name.trim();
             if !name.is_empty() {
                 if !is_valid_name(name) {
-                    return Err(format!("{name} cannot name a variable"));
+                    return Err(t_args("more-two-bad-name", &[("name", name.into())]));
                 }
                 text.push_str(&format!(" VARIABLE={name}"));
             }
@@ -212,16 +213,16 @@ impl Default for Anomaly {
 impl Anomaly {
     pub fn syntax(&self) -> Result<String, String> {
         if self.categorical.is_empty() && self.scale.is_empty() {
-            return Err("add at least one variable to Categorical or Scale".into());
+            return Err(t("more-two-need-anomaly-variables").into());
         }
         let mut text = String::from("DETECTANOMALY\n  /VARIABLES");
         if !self.scale.is_empty() {
-            text.push_str(&format!(" SCALE={}", names(&self.scale, "Scale")?));
+            text.push_str(&format!(" SCALE={}", names(&self.scale, t("more-scale"))?));
         }
         if !self.categorical.is_empty() {
             text.push_str(&format!(
                 " CATEGORICAL={}",
-                names(&self.categorical, "Categorical")?
+                names(&self.categorical, t("more-two-categorical"))?
             ));
         }
         let id = self.id.trim();
@@ -235,10 +236,10 @@ impl Anomaly {
             }
         }
         let mut criteria = Vec::new();
-        let min = whole(&self.min_peers, 1, "the fewest peer groups")?.unwrap_or(1);
-        let max = whole(&self.max_peers, 1, "the most peer groups")?.unwrap_or(15);
+        let min = whole(&self.min_peers, 1, t("more-two-what-fewest-peers"))?.unwrap_or(1);
+        let max = whole(&self.max_peers, 1, t("more-two-what-most-peers"))?.unwrap_or(15);
         if min > max {
-            return Err("the fewest peer groups is above the most".into());
+            return Err(t("more-two-peers-order").into());
         }
         if min != 1 {
             criteria.push(format!("MINNUMPEERS={min}"));
@@ -246,27 +247,27 @@ impl Anomaly {
         if max != 15 {
             criteria.push(format!("MAXNUMPEERS={max}"));
         }
-        match whole(&self.reasons, 0, "the number of reasons")?.unwrap_or(1) {
+        match whole(&self.reasons, 0, t("more-two-what-reasons"))?.unwrap_or(1) {
             1 => {}
             n => criteria.push(format!("NUMREASONS={n}")),
         }
         if self.by_number {
-            let n = whole(&self.number, 0, "the number of cases")?
-                .ok_or("give the number of cases to list")?;
+            let n = whole(&self.number, 0, t("more-two-what-cases"))?
+                .ok_or(t("more-two-give-cases"))?;
             criteria.push(format!("NUMANOMALOUSCASES={n}"));
         } else {
-            let percent = parse(&self.percent, "the percentage of cases")?;
+            let percent = parse(&self.percent, t("more-two-what-percent"))?;
             if !(0.0..=100.0).contains(&percent) {
-                return Err("the percentage of cases must be from 0 to 100".into());
+                return Err(t("more-two-percent-range").into());
             }
             if percent != 5.0 {
                 criteria.push(format!("PCTANOMALOUSCASES={}", number(percent)));
             }
         }
         if self.use_cutoff {
-            let cutoff = parse(&self.cutoff, "the anomaly index cutoff")?;
+            let cutoff = parse(&self.cutoff, t("more-two-what-cutoff"))?;
             if cutoff < 0.0 {
-                return Err("the anomaly index cutoff cannot be below 0".into());
+                return Err(t("more-two-cutoff-negative").into());
             }
             if cutoff != 2.0 {
                 criteria.push(format!("ANOMALYCUTPOINT={}", number(cutoff)));

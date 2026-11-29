@@ -2,6 +2,7 @@
 //! share.
 
 use crate::app::{choice, field};
+use crate::i18n::{t, t_args};
 use crate::model_dialogs_view::name_checkboxes;
 use crate::mva_dialog::MVA_OUTPUT;
 use crate::proximities_dialog_view::output_picker;
@@ -32,12 +33,16 @@ pub fn variable_grid<L: Default>(
     egui::Grid::new("scaling variables")
         .num_columns(5 + headers.len())
         .show(ui, |ui| {
-            ui.strong("Variable");
-            ui.strong("Weight");
+            ui.strong(t("more-scal-variable"));
+            ui.strong(t("more-scal-weight"));
             for label in headers {
                 ui.strong(*label);
             }
-            for label in ["Recode", "Missing values", "Supplementary"] {
+            for label in [
+                t("more-scal-recode"),
+                t("more-missing-values"),
+                t("more-scal-supplementary"),
+            ] {
                 ui.strong(label);
             }
             ui.end_row();
@@ -50,32 +55,32 @@ pub fn variable_grid<L: Default>(
                 extra(ui, s);
                 ui.horizontal(|ui| {
                     ComboBox::from_id_salt((name, "recode"))
-                        .selected_text(SCALING_DISCRETIZE[s.discretize].1)
+                        .selected_text(t(SCALING_DISCRETIZE[s.discretize].1))
                         .show_index(ui, &mut s.discretize, SCALING_DISCRETIZE.len(), |i| {
-                            SCALING_DISCRETIZE[i].1
+                            t(SCALING_DISCRETIZE[i].1)
                         });
                     match s.discretize {
                         1 => {
                             small_field(ui, true, &mut s.groups);
-                            ui.checkbox(&mut s.uniform, "even counts");
+                            ui.checkbox(&mut s.uniform, t("more-scal-even-counts"));
                         }
                         2 => {
-                            ui.label("width");
+                            ui.label(t("more-scal-width"));
                             small_field(ui, true, &mut s.width);
                         }
                         _ => {}
                     }
                 });
                 ComboBox::from_id_salt((name, "missing"))
-                    .selected_text(SCALING_MISSING[s.missing].1)
+                    .selected_text(t(SCALING_MISSING[s.missing].1))
                     .show_index(ui, &mut s.missing, SCALING_MISSING.len(), |i| {
-                        SCALING_MISSING[i].1
+                        t(SCALING_MISSING[i].1)
                     });
                 ui.checkbox(&mut s.supplementary, "");
                 ui.end_row();
             }
         });
-    ui.weak("Groups follow a normal curve unless even counts is checked");
+    ui.weak(t("more-scal-groups-normal"));
 }
 
 /// The number of dimensions, the normalization and the iteration criteria.
@@ -87,17 +92,17 @@ pub fn model_fields(
     max_iterations: &mut String,
     convergence: &mut String,
 ) {
-    field(ui, "Dimensions in the solution", dimensions, 40.0);
+    field(ui, t("more-scal-dimensions"), dimensions, 40.0);
     ui.horizontal(|ui| {
-        choice(ui, "Normalization", &SCALING_NORMALIZATIONS, normalization);
+        choice(ui, t("more-scal-normalization"), &SCALING_NORMALIZATIONS, normalization);
         let custom = *normalization == SCALING_NORMALIZATIONS.len() - 1;
         small_field(ui, custom, q);
     });
-    ui.weak("A custom value runs from -1 (variable principal) to 1 (object principal)");
-    field(ui, "Most iterations", max_iterations, 50.0);
+    ui.weak(t("more-scal-custom-range"));
+    field(ui, t("more-most-iterations"), max_iterations, 50.0);
     field(
         ui,
-        "Stop when the fit improves less than",
+        t("more-scal-stop-fit"),
         convergence,
         70.0,
     );
@@ -119,33 +124,33 @@ pub fn print_lists(
     lists: PrintListsMut,
 ) {
     if on[0] {
-        ui.label("Descriptives of");
+        ui.label(t("more-scal-descriptives-of"));
         ui.push_id("descrip", |ui| name_checkboxes(ui, all, lists.descrip));
     }
     if on[1] {
-        ui.label("Quantifications of");
+        ui.label(t("more-scal-quantifications-of"));
         ui.push_id("quant", |ui| name_checkboxes(ui, analysis, lists.quant));
     }
     if on[2] {
         let label = lists.label;
         ui.horizontal(|ui| {
-            ui.label("Label object scores by");
+            ui.label(t("more-scal-label-by"));
             ComboBox::from_id_salt("object label")
                 .selected_text(match all.contains(label) {
                     true => label.as_str(),
-                    false => "case number",
+                    false => t("more-scal-case-number"),
                 })
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(label, String::new(), "case number");
+                    ui.selectable_value(label, String::new(), t("more-scal-case-number"));
                     for name in all {
                         ui.selectable_value(label, name.clone(), name);
                     }
                 });
         });
-        ui.label("List beside the object scores");
+        ui.label(t("more-scal-list-beside"));
         ui.push_id("shown", |ui| name_checkboxes(ui, all, lists.shown));
     }
-    ui.weak("No variable checked: the analysis variables (none beside the object scores)");
+    ui.weak(t("more-scal-no-variable-checked"));
 }
 
 /// The dimensions per variable in transformation and residual plots (editable while `per_on`),
@@ -159,19 +164,19 @@ pub fn plot_options(
     ndim_last: &mut String,
 ) {
     ui.horizontal(|ui| {
-        ui.label("Dimensions per variable in transformation and residual plots");
+        ui.label(t("more-scal-dimensions-per-variable"));
         small_field(ui, per_on, plot_dimensions);
     });
     field(
         ui,
-        "Longest label, empty for full labels",
+        t("more-scal-longest-label"),
         label_length,
         40.0,
     );
     ui.horizontal(|ui| {
-        ui.checkbox(ndim, "Only dimensions from");
+        ui.checkbox(ndim, t("more-scal-only-dimensions"));
         small_field(ui, *ndim, ndim_first);
-        ui.label("to");
+        ui.label(t("more-mds-to"));
         small_field(ui, *ndim, ndim_last);
     });
 }
@@ -179,30 +184,30 @@ pub fn plot_options(
 /// A checkbox and root per entry of `table` (keyword, label, longest root).
 pub fn save_section(
     ui: &mut Ui,
-    table: &[(&str, &str, usize)],
+    table: &[(&str, &'static str, usize)],
     flags: &mut [bool],
     roots: &mut [String],
 ) {
     for (i, (_, label, longest)) in table.iter().enumerate() {
         ui.horizontal(|ui| {
-            ui.checkbox(&mut flags[i], *label);
-            ui.label(format!("root (up to {longest} characters)"));
+            ui.checkbox(&mut flags[i], t(*label));
+            ui.label(t_args("more-scal-root-up-to", &[("longest", (*longest).into())]));
             small_field(ui, flags[i], &mut roots[i]);
         });
     }
-    ui.weak("An empty root uses the command's own");
+    ui.weak(t("more-scal-empty-root"));
 }
 
 /// A place to write each entry of `table`: nowhere, a data file or a new dataset.
 pub fn outfile_section(
     ui: &mut Ui,
-    table: &[(&str, &str)],
+    table: &[(&str, &'static str)],
     choices: &mut [usize],
     (files, datasets): (&mut [String], &mut [String]),
     folder: &mut Option<PathBuf>,
 ) {
     for (i, (_, label)) in table.iter().enumerate() {
-        ui.label(*label);
+        ui.label(t(*label));
         ui.push_id(("outfile", i), |ui| {
             output_picker(
                 ui,

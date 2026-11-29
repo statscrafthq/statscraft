@@ -1,6 +1,7 @@
 //! Drawing of the time series dialogs.
 
 use crate::app::{choice, field, target_list, target_one};
+use crate::i18n::{t, t_args};
 use crate::stats_dialogs_view::small_field;
 use crate::timeseries_dialog::{
     ARIMA_APPLY, ARIMA_CONSTANT, ARIMA_FORECAST, ARIMA_LAGS, ARIMA_LOG, ArimaModel, CHART_JOIN,
@@ -40,21 +41,21 @@ fn transform(
     sdiff_order: &mut String,
     period: &mut String,
 ) {
-    egui::CollapsingHeader::new("Transform")
+    egui::CollapsingHeader::new(t("more-ts-transform"))
         .default_open(true)
         .show(ui, |ui| {
-            ui.checkbox(ln, "Natural log (before differencing)");
+            ui.checkbox(ln, t("more-ts-natural-log-before"));
             ui.horizontal(|ui| {
-                ui.checkbox(diff, "Difference, degree");
+                ui.checkbox(diff, t("more-ts-difference-degree"));
                 small_field(ui, *diff, diff_order);
             });
             ui.horizontal(|ui| {
-                ui.checkbox(sdiff, "Seasonal difference, degree");
+                ui.checkbox(sdiff, t("more-ts-seasonal-difference-degree"));
                 small_field(ui, *sdiff, sdiff_order);
-                ui.label("period");
+                ui.label(t("more-ts-period-lower"));
                 small_field(ui, *sdiff, period);
             });
-            ui.weak("An empty period takes TSET PERIOD or the date variables");
+            ui.weak(t("more-ts-empty-period-tset"));
         });
 }
 
@@ -67,14 +68,14 @@ fn number(ui: &mut Ui, label: &str, on: bool, text: &mut String) {
 }
 
 fn correlogram(ui: &mut Ui, d: &mut Correlogram, picked: &mut Vec<String>) {
-    target_list(ui, "Series", &mut d.variables, picked);
+    target_list(ui, t("more-ts-series"), &mut d.variables, picked);
     if d.cross {
-        ui.weak("Each series is paired with each one after it");
+        ui.weak(t("more-ts-paired"));
     } else {
         ui.horizontal(|ui| {
-            ui.label("Show");
+            ui.label(t("more-ts-show"));
             for (i, label) in CORRELOGRAM_DISPLAY.iter().enumerate() {
-                ui.radio_value(&mut d.display, i, *label);
+                ui.radio_value(&mut d.display, i, t(label));
             }
         });
     }
@@ -88,46 +89,42 @@ fn correlogram(ui: &mut Ui, d: &mut Correlogram, picked: &mut Vec<String>) {
         &mut d.sdiff_order,
         &mut d.period,
     );
-    egui::CollapsingHeader::new("Options").show(ui, |ui| {
-        number(ui, "Most lags", true, &mut d.max_lag);
+    egui::CollapsingHeader::new(t("more-options")).show(ui, |ui| {
+        number(ui, t("more-ts-most-lags"), true, &mut d.max_lag);
         ui.weak(if d.cross {
-            "Empty: the TSET setting, at first 7"
+            t("more-ts-empty-tset-7")
         } else {
-            "Empty: the TSET setting, at first 16"
+            t("more-ts-empty-tset-16")
         });
         if !d.cross {
             ui.add_enabled_ui(d.display != 1, |ui| {
-                ui.label("Standard errors of the autocorrelations");
-                ui.radio_value(&mut d.ma_errors, false, "Independence (white noise)");
-                ui.radio_value(&mut d.ma_errors, true, "Bartlett (moving average)");
+                ui.label(t("more-ts-se-autocorrelations"));
+                ui.radio_value(&mut d.ma_errors, false, t("more-ts-independence"));
+                ui.radio_value(&mut d.ma_errors, true, t("more-ts-bartlett-ma"));
             });
         }
     });
 }
 
 fn season(ui: &mut Ui, d: &mut Season, picked: &mut Vec<String>) {
-    target_list(ui, "Series", &mut d.variables, picked);
+    target_list(ui, t("more-ts-series"), &mut d.variables, picked);
     ui.add_space(6.0);
     ui.horizontal(|ui| {
-        ui.label("Model");
-        ui.radio_value(&mut d.additive, false, "Multiplicative");
-        ui.radio_value(&mut d.additive, true, "Additive");
+        ui.label(t("more-model"));
+        ui.radio_value(&mut d.additive, false, t("more-ts-multiplicative"));
+        ui.radio_value(&mut d.additive, true, t("more-ts-additive"));
     });
-    ui.label("Moving average for an even period");
-    ui.radio_value(
-        &mut d.equal,
-        false,
-        "Over the period plus 1, half weight at both ends",
-    );
-    ui.radio_value(&mut d.equal, true, "Over the period, equal weights");
-    number(ui, "Period", true, &mut d.period);
-    ui.weak("Empty: TSET PERIOD or the date variables");
+    ui.label(t("more-ts-ma-even"));
+    ui.radio_value(&mut d.equal, false, t("more-ts-ma-plus-one"));
+    ui.radio_value(&mut d.equal, true, t("more-ts-ma-equal"));
+    number(ui, t("more-ts-period"), true, &mut d.period);
+    ui.weak(t("more-ts-empty-tset-period"));
 }
 
 fn create(ui: &mut Ui, d: &mut CreateSeries, picked: &mut Vec<String>) {
-    ui.strong("New series");
+    ui.strong(t("more-ts-new-series"));
     if d.rows.is_empty() {
-        ui.weak("none yet: pick series, choose a function and add them");
+        ui.weak(t("more-ts-none-yet"));
     }
     let mut remove = None;
     for (i, row) in d.rows.iter_mut().enumerate() {
@@ -136,19 +133,19 @@ fn create(ui: &mut Ui, d: &mut CreateSeries, picked: &mut Vec<String>) {
     if let Some(i) = remove {
         d.rows.remove(i);
     }
-    ui.weak("Names are separated by blanks: FFT makes two, a range of lags one per order");
+    ui.weak(t("more-ts-names-blanks"));
     ui.add_space(6.0);
     ui.horizontal(|ui| {
         ComboBox::new("function", "")
-            .selected_text(SERIES_FUNCTIONS[d.function].label)
+            .selected_text(t(SERIES_FUNCTIONS[d.function].label))
             .show_index(ui, &mut d.function, SERIES_FUNCTIONS.len(), |i| {
-                SERIES_FUNCTIONS[i].label
+                t(SERIES_FUNCTIONS[i].label)
             });
         // IFFT reads the picked series in pairs: a real part, then an imaginary part
         let ifft = d.function == IFFT;
         let ready = !picked.is_empty() && (!ifft || picked.len().is_multiple_of(2));
         if ui
-            .add_enabled(ready, egui::Button::new("Add picked series"))
+            .add_enabled(ready, egui::Button::new(t("more-ts-add-picked")))
             .clicked()
         {
             let size = if ifft { 2 } else { 1 };
@@ -159,7 +156,7 @@ fn create(ui: &mut Ui, d: &mut CreateSeries, picked: &mut Vec<String>) {
         }
     });
     if d.function == IFFT {
-        ui.weak("Pick the real and imaginary parts in pairs");
+        ui.weak(t("more-ts-pick-pairs"));
     }
 }
 
@@ -169,137 +166,125 @@ fn create_row(ui: &mut Ui, row: &mut CreateRow, remove: &mut Option<usize>, i: u
         ui.add(TextEdit::singleline(&mut row.names).desired_width(150.0));
         ui.monospace(format!("= {}({})", f.keyword, row.sources.join(", ")));
         if !f.first.is_empty() {
-            ui.label(f.first);
+            ui.label(t(f.first));
             small_field(ui, true, &mut row.first);
         }
         if !f.second.is_empty() {
-            ui.label(f.second);
+            ui.label(t(f.second));
             small_field(ui, true, &mut row.second);
         }
-        if ui.small_button("\u{d7}").on_hover_text("Remove").clicked() {
+        if ui.small_button("\u{d7}").on_hover_text(t("data-remove")).clicked() {
             *remove = Some(i);
         }
     });
 }
 
 fn options(ui: &mut Ui, d: &mut SeriesOptions) {
-    ui.weak("Only the settings you change are written; the others keep their session values");
-    ui.checkbox(
-        &mut d.reset,
-        "First put every setting back to its starting value",
-    );
+    ui.weak(t("more-ts-only-changed"));
+    ui.checkbox(&mut d.reset, t("more-ts-reset-first"));
     ui.add_space(6.0);
-    choice(ui, "New variables", &TSET_NEWVAR, &mut d.newvar);
-    number(
-        ui,
-        "Most new variables per procedure",
-        true,
-        &mut d.mxnewvars,
-    );
-    number(ui, "Most autocorrelation lags", true, &mut d.mxauto);
-    number(ui, "Most cross-correlation lags", true, &mut d.mxcross);
-    number(ui, "Period", true, &mut d.period);
-    number(ui, "Confidence level (%)", true, &mut d.cin);
-    ui.checkbox(&mut d.include, "Treat user-missing values as valid");
-    ui.checkbox(
-        &mut d.acfse_ma,
-        "Bartlett standard errors for autocorrelations",
-    );
-    choice(ui, "Output", &TSET_PRINT, &mut d.print);
+    choice(ui, t("more-ts-new-variables"), &TSET_NEWVAR, &mut d.newvar);
+    number(ui, t("more-ts-most-new-vars"), true, &mut d.mxnewvars);
+    number(ui, t("more-ts-most-auto-lags"), true, &mut d.mxauto);
+    number(ui, t("more-ts-most-cross-lags"), true, &mut d.mxcross);
+    number(ui, t("more-ts-period"), true, &mut d.period);
+    number(ui, t("more-ts-confidence"), true, &mut d.cin);
+    ui.checkbox(&mut d.include, t("more-user-missing-valid"));
+    ui.checkbox(&mut d.acfse_ma, t("more-ts-bartlett-se"));
+    choice(ui, t("more-output"), &TSET_PRINT, &mut d.print);
 }
 
 fn dates(ui: &mut Ui, d: &mut Dates) {
     let before = d.case;
     ui.horizontal(|ui| {
-        ui.label("Cases are");
+        ui.label(t("more-ts-cases-are"));
         ComboBox::new("cases", "")
-            .selected_text(DATE_CASES[d.case].0)
-            .show_index(ui, &mut d.case, DATE_CASES.len(), |i| DATE_CASES[i].0);
+            .selected_text(t(DATE_CASES[d.case].0))
+            .show_index(ui, &mut d.case, DATE_CASES.len(), |i| t(DATE_CASES[i].0));
     });
     if d.case != before {
         d.starts = Default::default();
     }
     ui.add_space(6.0);
-    ui.strong("First case");
+    ui.strong(t("more-ts-first-case"));
     for (i, (keyword, label, _, _)) in DATE_CASES[d.case].1.iter().enumerate() {
         if !label.is_empty() {
-            number(ui, label, true, &mut d.starts[i]);
+            number(ui, t(label), true, &mut d.starts[i]);
         }
         if *keyword == "OBS" {
-            number(ui, "Observations per cycle", true, &mut d.period);
+            number(ui, t("more-ts-obs-per-cycle"), true, &mut d.period);
         }
     }
-    ui.weak("Empty: the first value of its kind. Earlier date variables are replaced.");
+    ui.weak(t("more-ts-dates-note"));
 }
 
 /// What APPLY does, under its checkbox.
-const APPLY_NOTE: &str = "What you set here replaces its settings; the rest is kept";
+const APPLY_NOTE: &str = "more-ts-apply-note";
 
 fn smoothing(ui: &mut Ui, d: &mut ExpSmoothing, picked: &mut Vec<String>) {
-    target_list(ui, "Series", &mut d.variables, picked);
+    target_list(ui, t("more-ts-series"), &mut d.variables, picked);
     ui.add_space(6.0);
-    choice(ui, "Model", &SMOOTHING_MODELS, &mut d.model);
+    choice(ui, t("more-model"), &SMOOTHING_MODELS, &mut d.model);
     if d.seasonal() {
-        number(ui, "Period", true, &mut d.period);
-        ui.weak("Empty: TSET PERIOD or the date variables");
-        field(ui, "Initial seasonal factors", &mut d.factors, 200.0);
-        ui.weak(
-            "Empty: computed from the series. Else one number per case of the period, or a \
-             variable that holds them, such as one SEASON saved",
-        );
+        number(ui, t("more-ts-period"), true, &mut d.period);
+        ui.weak(t("more-ts-empty-tset-period"));
+        field(ui, t("more-ts-initial-factors"), &mut d.factors, 200.0);
+        ui.weak(t("more-ts-factors-note"));
     }
     ui.add_space(6.0);
-    ui.strong("Smoothing parameters");
+    ui.strong(t("more-ts-smoothing-parameters"));
     let uses = d.uses();
     for (((_, label), p), used) in SMOOTHING_PARAMETERS.iter().zip(&mut d.parameters).zip(uses) {
         if used {
-            ui.push_id(label, |ui| parameter(ui, label, p));
+            ui.push_id(label, |ui| parameter(ui, t(label), p));
         }
     }
-    ui.weak(
-        "The model uses only the parameters shown. A grid with empty fields takes its own range.",
-    );
+    ui.weak(t("more-ts-parameters-note"));
     ui.add_space(6.0);
     ui.horizontal(|ui| {
-        ui.checkbox(&mut d.initial, "Start level");
+        ui.checkbox(&mut d.initial, t("more-ts-start-level"));
         small_field(ui, d.initial, &mut d.start);
-        ui.label("and trend");
+        ui.label(t("more-ts-and-trend"));
         small_field(ui, d.initial, &mut d.trend);
     });
-    ui.weak("Off: computed from the first cases");
-    ui.checkbox(&mut d.apply, "Apply the previous exponential smoothing");
-    ui.weak(APPLY_NOTE);
+    ui.weak(t("more-ts-off-computed"));
+    ui.checkbox(&mut d.apply, t("more-ts-apply-smoothing"));
+    ui.weak(t(APPLY_NOTE));
 }
 
 /// One smoothing parameter: a value, or a grid from, to and by.
 fn parameter(ui: &mut Ui, label: &str, p: &mut Parameter) {
     ui.horizontal(|ui| {
         ui.label(label);
-        ui.radio_value(&mut p.grid, false, "Value");
+        ui.radio_value(&mut p.grid, false, t("more-ts-value"));
         small_field(ui, !p.grid, &mut p.value);
-        ui.radio_value(&mut p.grid, true, "Grid from");
+        ui.radio_value(&mut p.grid, true, t("more-ts-grid-from"));
         small_field(ui, p.grid, &mut p.from);
-        ui.label("to");
+        ui.label(t("more-ts-to"));
         small_field(ui, p.grid, &mut p.to);
-        ui.label("by");
+        ui.label(t("more-ts-by"));
         small_field(ui, p.grid, &mut p.step);
     });
 }
 
 fn arima(ui: &mut Ui, d: &mut ArimaModel, picked: &mut Vec<String>) {
-    target_one(ui, "Dependent series", &mut d.dependent, picked);
-    target_list(ui, "Regressors", &mut d.regressors, picked);
+    target_one(ui, t("more-ts-dependent-series"), &mut d.dependent, picked);
+    target_list(ui, t("more-ts-regressors"), &mut d.regressors, picked);
     ui.add_space(6.0);
-    ui.strong("Model");
+    ui.strong(t("more-model"));
     egui::Grid::new("orders").show(ui, |ui| {
         ui.label("");
-        for heading in ["Autoregressive", "Difference", "Moving average"] {
+        for heading in [
+            t("more-ts-autoregressive"),
+            t("more-ts-fn-diff"),
+            t("more-ts-moving-average"),
+        ] {
             ui.label(heading);
         }
         ui.end_row();
         for (label, orders) in [
-            ("Nonseasonal", &mut d.orders),
-            ("Seasonal", &mut d.seasonal),
+            (t("more-ts-nonseasonal"), &mut d.orders),
+            (t("more-ts-seasonal"), &mut d.seasonal),
         ] {
             ui.label(label);
             for order in orders.iter_mut() {
@@ -308,38 +293,33 @@ fn arima(ui: &mut Ui, d: &mut ArimaModel, picked: &mut Vec<String>) {
             ui.end_row();
         }
     });
-    number(ui, "Period of the seasonal part", true, &mut d.period);
-    ui.weak("Empty: TSET PERIOD or the date variables");
-    choice(ui, "Constant", &ARIMA_CONSTANT, &mut d.constant);
-    choice(ui, "Transform the dependent", &ARIMA_LOG, &mut d.log);
-    egui::CollapsingHeader::new("Lags to fit").show(ui, |ui| {
+    number(ui, t("more-ts-seasonal-period"), true, &mut d.period);
+    ui.weak(t("more-ts-empty-tset-period"));
+    choice(ui, t("more-ts-constant"), &ARIMA_CONSTANT, &mut d.constant);
+    choice(ui, t("more-ts-transform-dependent"), &ARIMA_LOG, &mut d.log);
+    egui::CollapsingHeader::new(t("more-ts-lags-to-fit")).show(ui, |ui| {
         for ((_, label), lags) in ARIMA_LAGS.iter().zip(&mut d.lags) {
-            field(ui, label, lags, 120.0);
+            field(ui, t(label), lags, 120.0);
         }
-        ui.weak("Only these lags, separated by blanks; empty: every lag up to the order");
+        ui.weak(t("more-ts-lags-note"));
     });
-    egui::CollapsingHeader::new("Criteria").show(ui, |ui| {
-        number(ui, "Most iterations", true, &mut d.mxiter);
-        number(ui, "Largest Marquardt constant", true, &mut d.mxlamb);
-        number(
-            ui,
-            "Stop when the sum of squares changes less than (%)",
-            true,
-            &mut d.ssqpct,
-        );
-        number(ui, "Stop when no estimate changes by", true, &mut d.pareps);
-        number(ui, "Confidence level (%)", true, &mut d.cinpct);
-        ui.weak("Empty change or level: the TSET setting");
+    egui::CollapsingHeader::new(t("more-ts-criteria")).show(ui, |ui| {
+        number(ui, t("more-most-iterations"), true, &mut d.mxiter);
+        number(ui, t("more-ts-marquardt"), true, &mut d.mxlamb);
+        number(ui, t("more-ts-stop-ssq"), true, &mut d.ssqpct);
+        number(ui, t("more-ts-stop-estimates"), true, &mut d.pareps);
+        number(ui, t("more-ts-confidence"), true, &mut d.cinpct);
+        ui.weak(t("more-ts-criteria-note"));
     });
     choice(
         ui,
-        "Fitted values and forecasts",
+        t("more-ts-fitted-forecasts"),
         &ARIMA_FORECAST,
         &mut d.forecast,
     );
-    choice(ui, "Apply the previous ARIMA", &ARIMA_APPLY, &mut d.apply);
+    choice(ui, t("more-ts-apply-arima"), &ARIMA_APPLY, &mut d.apply);
     if d.apply > 0 {
-        ui.weak(APPLY_NOTE);
+        ui.weak(t(APPLY_NOTE));
     }
 }
 
@@ -349,21 +329,19 @@ fn range(ui: &mut Ui, data: &Dataset, d: &mut TimeRange) {
         d.by_date = false;
     }
     ui.label(if d.predict {
-        "Exponential smoothing and ARIMA forecast these cases. When they save variables, \
-         cases past the end of the file are added to hold the forecasts."
+        t("more-ts-forecast-note")
     } else {
-        "The time series procedures that follow use only these cases; the others stay in the \
-         file unless you delete them."
+        t("more-ts-use-note")
     });
     ui.horizontal(|ui| {
-        ui.label("Give the range by");
-        ui.radio_value(&mut d.by_date, false, "Case numbers");
+        ui.label(t("more-ts-range-by"));
+        ui.radio_value(&mut d.by_date, false, t("more-ts-case-numbers"));
         ui.add_enabled_ui(!units.is_empty(), |ui| {
-            ui.radio_value(&mut d.by_date, true, "Dates");
+            ui.radio_value(&mut d.by_date, true, t("more-ts-dates"));
         });
     });
     if units.is_empty() {
-        ui.weak("Dates need date variables: Data > Define Dates");
+        ui.weak(t("more-ts-dates-need"));
     }
     if d.by_date {
         egui::Grid::new("dates").show(ui, |ui| {
@@ -372,7 +350,10 @@ fn range(ui: &mut Ui, data: &Dataset, d: &mut TimeRange) {
                 ui.label(unit.name());
             }
             ui.end_row();
-            for (label, values) in [("Start", &mut d.start_date), ("End", &mut d.end_date)] {
+            for (label, values) in [
+                (t("more-ts-start"), &mut d.start_date),
+                (t("more-ts-end"), &mut d.end_date),
+            ] {
                 ui.label(label);
                 for value in values.iter_mut().take(units.len()) {
                     small_field(ui, true, value);
@@ -380,19 +361,19 @@ fn range(ui: &mut Ui, data: &Dataset, d: &mut TimeRange) {
                 ui.end_row();
             }
         });
-        ui.weak(format!(
-            "A date needs its {}; the parts after it may stay empty",
-            units[0].name()
+        ui.weak(t_args(
+            "more-ts-date-needs",
+            &[("unit", units[0].name().into())],
         ));
     } else {
-        number(ui, "Start case", true, &mut d.start);
-        number(ui, "End case", true, &mut d.end);
+        number(ui, t("more-ts-start-case"), true, &mut d.start);
+        number(ui, t("more-ts-end-case"), true, &mut d.end);
     }
     if d.predict {
-        ui.weak("Empty start: right after the historical period (USE). Empty end: the last case.");
+        ui.weak(t("more-ts-predict-empty"));
         return;
     }
-    ui.weak("Empty start: the first case. Empty end: the last case. Both empty: every case.");
+    ui.weak(t("more-ts-use-empty"));
     let open = match d.by_date {
         true => d
             .start_date
@@ -406,15 +387,15 @@ fn range(ui: &mut Ui, data: &Dataset, d: &mut TimeRange) {
     }
     ui.add_enabled(
         !open,
-        egui::Checkbox::new(&mut d.permanent, "Delete the cases outside the range"),
+        egui::Checkbox::new(&mut d.permanent, t("more-ts-delete-outside")),
     );
 }
 
 fn chart(ui: &mut Ui, d: &mut SeriesChart, picked: &mut Vec<String>) {
-    target_list(ui, "Series", &mut d.variables, picked);
-    target_one(ui, "Case labels", &mut d.id, picked);
-    ui.weak("Empty: TSET ID, the date variables or the case numbers");
-    target_one(ui, "Mark where this variable changes", &mut d.mark, picked);
+    target_list(ui, t("more-ts-series"), &mut d.variables, picked);
+    target_one(ui, t("more-ts-case-labels"), &mut d.id, picked);
+    ui.weak(t("more-ts-case-labels-note"));
+    target_one(ui, t("more-ts-mark"), &mut d.mark, picked);
     ui.add_space(6.0);
     transform(
         ui,
@@ -425,31 +406,31 @@ fn chart(ui: &mut Ui, d: &mut SeriesChart, picked: &mut Vec<String>) {
         &mut d.sdiff_order,
         &mut d.period,
     );
-    egui::CollapsingHeader::new("Format")
+    egui::CollapsingHeader::new(t("more-ts-format"))
         .default_open(true)
         .show(ui, |ui| match d.variables.len() {
             0 => {
-                ui.weak("The choices depend on the number of series");
+                ui.weak(t("more-ts-choices-depend"));
             }
             1 => {
                 ui.checkbox(
                     &mut d.fill,
                     if d.casewise {
-                        "Fill the area left of the line"
+                        t("more-ts-fill-left")
                     } else {
-                        "Fill the area under the line"
+                        t("more-ts-fill-under")
                     },
                 );
                 ui.horizontal(|ui| {
-                    ui.label("Reference line");
-                    ui.radio_value(&mut d.reference, 0, "None");
-                    ui.radio_value(&mut d.reference, 1, "At the mean");
-                    ui.radio_value(&mut d.reference, 2, "At");
+                    ui.label(t("more-ts-reference-line"));
+                    ui.radio_value(&mut d.reference, 0, t("more-ts-ref-none"));
+                    ui.radio_value(&mut d.reference, 1, t("more-ts-at-mean"));
+                    ui.radio_value(&mut d.reference, 2, t("more-ts-at"));
                     small_field(ui, d.reference == 2, &mut d.reference_value);
                 });
             }
-            _ => choice(ui, "Several series", &CHART_JOIN, &mut d.join),
+            _ => choice(ui, t("more-ts-several-series"), &CHART_JOIN, &mut d.join),
         });
-    ui.checkbox(&mut d.apply, "Apply the previous chart of this kind");
-    ui.weak(APPLY_NOTE);
+    ui.checkbox(&mut d.apply, t("more-ts-apply-chart"));
+    ui.weak(t(APPLY_NOTE));
 }
