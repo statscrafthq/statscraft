@@ -7,8 +7,9 @@
 //! correlations from the t values and the reduced fits, tolerance and VIF from the
 //! regressions of each predictor on the others, and the collinearity diagnostics from the
 //! eigenvalues of X'X scaled to unit columns (the variance proportions from the eigenvectors).
-//! The last tests cover regression weights (REGWGT: lm with weights, the weighted diagnostics in
-//! the manual's own formulas, which differ from R's where the manual leaves out the weight),
+//! The last tests cover regression weights (REGWGT: lm with weights and R's weighted
+//! diagnostics; the manual prints the deleted standard deviation and SDFIT without the weight,
+//! taken as a slip, see the A25 test),
 //! mean substitution (lm on the filled-in data), pairwise deletion (the normal equations from
 //! the pairwise correlations with each variable's own mean and deviation) and regression
 //! through the origin (lm without an intercept).
@@ -553,8 +554,9 @@ fn regression_weights_agree_with_weighted_lm_and_the_manuals_diagnostics() {
         1.904010104744,
         "Durbin-Watson",
     );
-    // the saved values at cases 1, 7, 20 and 38: R's fitted, resid, rstandard, hatvalues,
-    // cooks.distance and dfbeta, and the manual's formulas for the rest
+    // the saved values at cases 1, 7, 20 and 38: R's fitted, resid, rstandard, rstudent,
+    // hatvalues, cooks.distance, dfbeta, dfbetas and covratio, and the manual's formulas for the
+    // rest (lab/oracles/regression-a25 for rstudent, dfbetas, dffits and covratio)
     let expected: [(&str, [f64; 4]); 14] = [
         ("p", [13.88102518, 12.83969471, 14.60042977, 15.53179611]),
         ("e", [0.9889748212, 7.650305286, -2.330429773, -3.781796114]),
@@ -562,7 +564,7 @@ fn regression_weights_agree_with_weighted_lm_and_the_manuals_diagnostics() {
         ("dr", [1.105833142, 8.001842173, -2.459129609, -4.011778336]),
         (
             "sdr",
-            [0.4564640235, 4.163744414, -1.05835037, -1.769291535],
+            [0.7953679846, 4.163744414, -1.05835037, -1.769291535],
         ),
         ("ap", [13.76416686, 12.48815783, 14.72912961, 15.76177834]),
         (
@@ -589,13 +591,18 @@ fn regression_weights_agree_with_weighted_lm_and_the_manuals_diagnostics() {
         ),
         (
             "sdb1",
-            [-0.0743298029, -0.01680034663, -0.201709447, -0.005939258791],
+            [
+                -0.07477628853,
+                -0.01680034663,
+                -0.201709447,
+                -0.005939258791,
+            ],
         ),
         (
             "dff",
             [0.1168583205, 0.3515368867, -0.1286998361, -0.2299822223],
         ),
-        ("cr", [1.222168861, 0.2341497154, 1.041260421, 0.8428760546]),
+        ("cr", [1.164994354, 0.2341497154, 1.041260421, 0.8428760546]),
     ];
     for (name, want) in expected {
         let got = saved(&engine, name);
@@ -607,7 +614,7 @@ fn regression_weights_agree_with_weighted_lm_and_the_manuals_diagnostics() {
     for (case, want) in
         [0usize, 6, 19, 37]
             .iter()
-            .zip([0.1569075195, 0.8925450199, -0.2487141265, -0.4363123208])
+            .zip([0.2734042796, 0.8925450199, -0.2487141265, -0.4363123208])
     {
         near(sdf[*case], want, &format!("sdf[{case}]"));
     }
@@ -618,6 +625,93 @@ fn regression_weights_agree_with_weighted_lm_and_the_manuals_diagnostics() {
             panic!("{name} is not numeric")
         };
         assert!((0..data.case_count()).all(|c| v.get(c).is_none()), "{name}");
+    }
+}
+
+#[test]
+fn a_small_regression_weight_keeps_the_deleted_residuals_defined() {
+    // A25. The fifth case lies far off the line with the regression weight 0.01. The manual
+    // prints s*(i) without the weight g of the case; then the root of the fifth case is -126.4
+    // (no value), while the deleted variance of weighted least squares, which carries g as the
+    // manual's SRESID and Cook's distance do, is positive. R: lm(y ~ x, weights = g) with
+    // rstudent, dffits, covratio and dfbetas (lab/oracles/regression-a25).
+    let data = "DATA LIST FREE /x y g.
+BEGIN DATA
+1 2.6 1  2 2.9 1  3 3.6 1  4 4.1 1  5 34.4 0.01  6 4.8 1  7 5.6 1  8 5.9 1  9 6.6 1  10 6.9 1
+END DATA.
+";
+    let (engine, _) = run_on(
+        data,
+        "REGRESSION /REGWGT=g /DEPENDENT=y /METHOD=ENTER x /SAVE=SDRESID(sdr) SDFIT(sdf) \
+         COVRATIO(cr) SDBETA(sdb).",
+    );
+    let expected: [(&str, [f64; 10]); 4] = [
+        (
+            "sdr",
+            [
+                0.01467556788,
+                -0.17995443977,
+                0.03599570363,
+                0.04608745046,
+                23.59742395111,
+                -0.21374401373,
+                0.07938187607,
+                -0.10182351232,
+                0.10950164136,
+                -0.08851593301,
+            ],
+        ),
+        (
+            "sdf",
+            [
+                0.01108592257,
+                -0.10796616704,
+                0.01745480358,
+                0.01862537670,
+                0.79975727277,
+                -0.07644158026,
+                0.03154587046,
+                -0.04830250470,
+                0.06411914546,
+                -0.06513657777,
+            ],
+        ),
+        (
+            "cr",
+            [
+                2.0513075862412,
+                1.7599484329496,
+                1.6126485015371,
+                1.5185193283741,
+                0.0002015436934,
+                1.4541326837179,
+                1.5096684995777,
+                1.5953117533862,
+                1.7479640470919,
+                2.0089019875312,
+            ],
+        ),
+        (
+            "sdb1",
+            [
+                -0.009238714312,
+                0.082272463838,
+                -0.011271630414,
+                -0.008523996384,
+                -0.144496172740,
+                -0.011141563539,
+                0.013612705077,
+                -0.030388456799,
+                0.048209473680,
+                -0.053872817970,
+            ],
+        ),
+    ];
+    for (name, want) in expected {
+        let got = saved(&engine, name);
+        for (case, want) in want.iter().enumerate() {
+            near(got[case], *want, &format!("{name}[{case}]"));
+        }
     }
 }
 

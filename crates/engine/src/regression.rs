@@ -2168,16 +2168,19 @@ fn case_values(
             if in_fit[k] {
                 out.sresid = e / (s * ((1.0 - ht) / gk).sqrt());
                 out.dresid = e / (1.0 - ht);
-                let star = (((eq.c - k_coef) * s2 / (1.0 - ht) - out.dresid * out.dresid)
+                // the manual prints s*(i) and SDRESID without the regression weight g; with it
+                // they are those of weighted least squares (as SRESID and COOK already carry g),
+                // and the root no longer goes negative for a case with a small g
+                let star = (((eq.c - k_coef) * s2 / (1.0 - ht) - gk * out.dresid * out.dresid)
                     / (eq.c - k_coef - 1.0))
                     .sqrt();
-                out.sdresid = out.dresid / star;
+                out.sdresid = gk.sqrt() * out.dresid / star;
                 out.adjpred = yv - out.dresid;
                 out.cook = out.dresid * out.dresid * ht * gk / (s2 * k_coef);
                 if c[k] >= 1.0 {
                     let s_i = star * (1.0 - ht).sqrt();
                     out.dffit = ht * e / (1.0 - ht);
-                    out.sdfit = out.dffit / (s_i * ht.sqrt());
+                    out.sdfit = out.dffit / (s_i * (ht / gk).sqrt());
                     out.covratio = (s_i / s).powf(2.0 * k_coef) / (1.0 - ht);
                     if let Some(inv) = &xtwx_inv {
                         let xt: Vec<f64> = std::iter::repeat_n(1.0, usize::from(!origin))
