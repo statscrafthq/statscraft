@@ -14,26 +14,26 @@ use crate::scaling_dialog::{LISTWISE, case_numbers};
 
 /// The tables of /PRINT; DESCRIP, OBJECT and QUANT take variable lists.
 pub const MCA_PRINT: [(&str, &str); 7] = [
-    ("CORR", "Correlations of quantified variables"),
-    ("DESCRIP", "Descriptives"),
-    ("DISCRIM", "Discrimination measures"),
-    ("HISTORY", "Iteration history"),
-    ("OBJECT", "Object scores"),
-    ("OCORR", "Correlations of original variables"),
-    ("QUANT", "Category quantifications"),
+    ("CORR", "more-catpca-corr-quantified"),
+    ("DESCRIP", "more-catpca-descriptives"),
+    ("DISCRIM", "more-mca-discrimination"),
+    ("HISTORY", "more-iteration-history"),
+    ("OBJECT", "more-object-scores"),
+    ("OCORR", "more-catpca-corr-original"),
+    ("QUANT", "more-catpca-quantifications"),
 ];
 
 const MCA_DEFAULT_PRINT: [bool; 7] = [true, true, true, false, false, false, false];
 
 /// The charts of /PLOT; every one but the biplot takes one list of variables.
 pub const MCA_PLOTS: [(&str, &str); 7] = [
-    ("OBJECT", "Object points"),
-    ("CATEGORY", "Category points"),
-    ("JOINTCAT", "Joint category points"),
-    ("DISCRIM", "Discrimination measures"),
-    ("BIPLOT", "Objects and centroids"),
-    ("TRANS", "Transformations"),
-    ("RESID", "Residuals"),
+    ("OBJECT", "more-catpca-object-points"),
+    ("CATEGORY", "more-catpca-category-points"),
+    ("JOINTCAT", "more-catpca-joint-category-points"),
+    ("DISCRIM", "more-mca-discrimination"),
+    ("BIPLOT", "more-mca-objects-centroids"),
+    ("TRANS", "more-catpca-transformations"),
+    ("RESID", "more-catpca-residuals"),
 ];
 
 const MCA_DEFAULT_PLOTS: [bool; 7] = [true, false, false, true, false, false, false];
@@ -41,15 +41,15 @@ pub const BIPLOT: usize = 4;
 
 /// The variables /SAVE adds, with the longest root the command keeps.
 pub const MCA_SAVE: [(&str, &str, usize); 2] = [
-    ("TRDATA", "Quantified variables", 3),
-    ("OBJECT", "Object scores", 5),
+    ("TRDATA", "more-catpca-quantified-variables", 3),
+    ("OBJECT", "more-object-scores", 5),
 ];
 
 /// The data /OUTFILE writes.
 pub const MCA_OUTFILE: [(&str, &str); 3] = [
-    ("DISCRDATA", "Recoded data"),
-    ("TRDATA", "Quantified variables"),
-    ("OBJECT", "Object scores"),
+    ("DISCRDATA", "more-catpca-recoded-data"),
+    ("TRDATA", "more-catpca-quantified-variables"),
+    ("OBJECT", "more-object-scores"),
 ];
 
 /// The settings of one analysis variable.

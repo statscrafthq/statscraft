@@ -1,6 +1,7 @@
 //! Drawing of the Attribute Importance, Feature Selection and Prepare Data for Modeling dialogs.
 
 use crate::app::{checkboxes, field, target_list, target_one};
+use crate::i18n::t;
 use crate::mining_dialog::{
     Aim, DATE_UNITS, EXTRACTS, FeatureSelection, PrepareData, RANKINGS, SELECT_PRINT,
     TARGET_LEVELS, TIME_UNITS,
@@ -9,297 +10,201 @@ use crate::stats_dialogs_view::small_field;
 use eframe::egui::{self, Ui};
 
 pub fn aim(ui: &mut Ui, d: &mut Aim, picked: &mut Vec<String>) {
-    target_one(
-        ui,
-        "Grouping variable (for example a saved cluster)",
-        &mut d.group,
-        picked,
-    );
-    target_list(ui, "Categorical", &mut d.categorical, picked);
-    target_list(ui, "Continuous", &mut d.continuous, picked);
+    target_one(ui, t("more-mine-group-variable"), &mut d.group, picked);
+    target_list(ui, t("more-two-categorical"), &mut d.categorical, picked);
+    target_list(ui, t("more-two-continuous"), &mut d.continuous, picked);
     ui.add_space(6.0);
-    ui.checkbox(&mut d.include, "Include user-missing values");
-    egui::CollapsingHeader::new("Criteria").show(ui, |ui| {
-        field(ui, "Confidence level, percent", &mut d.ci, 50.0);
-        ui.checkbox(
-            &mut d.bonferroni,
-            "Adjust the level for the number of groups (Bonferroni)",
-        );
+    ui.checkbox(&mut d.include, t("more-two-include-missing"));
+    egui::CollapsingHeader::new(t("more-mine-criteria")).show(ui, |ui| {
+        field(ui, t("more-mine-confidence"), &mut d.ci, 50.0);
+        ui.checkbox(&mut d.bonferroni, t("more-mine-bonferroni"));
         ui.checkbox(
             &mut d.hide_not_significant,
-            "Leave what is not significant out of the charts",
+            t("more-mine-hide-not-significant"),
         );
-        ui.checkbox(
-            &mut d.reference_lines,
-            "Show critical values or the overall mean",
-        );
+        ui.checkbox(&mut d.reference_lines, t("more-mine-reference-lines"));
     });
-    egui::CollapsingHeader::new("Charts").show(ui, |ui| {
-        ui.checkbox(&mut d.category_plot, "Category shares within the groups");
+    egui::CollapsingHeader::new(t("more-nn-charts")).show(ui, |ui| {
+        ui.checkbox(&mut d.category_plot, t("more-mine-category-plot"));
         ui.horizontal(|ui| {
-            ui.label("Group sizes");
-            ui.radio_value(&mut d.cluster_plot, 0, "None");
-            ui.radio_value(&mut d.cluster_plot, 1, "Bars");
-            ui.radio_value(&mut d.cluster_plot, 2, "Pie");
+            ui.label(t("more-mine-group-sizes"));
+            ui.radio_value(&mut d.cluster_plot, 0, t("more-nn-none"));
+            ui.radio_value(&mut d.cluster_plot, 1, t("more-mine-bars"));
+            ui.radio_value(&mut d.cluster_plot, 2, t("more-mine-pie"));
         });
-        ui.checkbox(&mut d.error_bar, "Group means with their intervals");
-        ui.checkbox(&mut d.importance, "Importance of the variables");
+        ui.checkbox(&mut d.error_bar, t("more-mine-error-bar"));
+        ui.checkbox(&mut d.importance, t("more-mine-importance"));
         ui.add_enabled_ui(d.importance, |ui| {
             ui.horizontal(|ui| {
-                ui.radio_value(&mut d.by_variable, false, "One chart per variable");
-                ui.radio_value(&mut d.by_variable, true, "One chart per group");
+                ui.radio_value(&mut d.by_variable, false, t("more-mine-per-variable"));
+                ui.radio_value(&mut d.by_variable, true, t("more-mine-per-group"));
             });
             ui.horizontal(|ui| {
-                ui.radio_value(&mut d.pvalue, false, "Test statistic");
-                ui.radio_value(&mut d.pvalue, true, "Minus log of the significance");
+                ui.radio_value(&mut d.pvalue, false, t("more-mine-test-statistic"));
+                ui.radio_value(&mut d.pvalue, true, t("more-mine-minus-log"));
             });
         });
     });
 }
 
 pub fn feature_selection(ui: &mut Ui, d: &mut FeatureSelection, picked: &mut Vec<String>) {
-    target_one(ui, "Target", &mut d.target, picked);
+    target_one(ui, t("more-target"), &mut d.target, picked);
     ui.horizontal(|ui| {
-        ui.label("Target level");
+        ui.label(t("more-mine-target-level"));
         for (i, (_, label)) in TARGET_LEVELS.iter().enumerate() {
-            ui.radio_value(&mut d.level, i, *label);
+            ui.radio_value(&mut d.level, i, t(label));
         }
     });
     ui.add_space(6.0);
-    target_list(
-        ui,
-        "Predictors that are categories (factors)",
-        &mut d.factors,
-        picked,
-    );
-    target_list(
-        ui,
-        "Predictors that are numbers (covariates)",
-        &mut d.covariates,
-        picked,
-    );
-    target_list(ui, "Variables to leave out", &mut d.except, picked);
-    ui.label("With both predictor lists empty, every other variable is a predictor.");
+    target_list(ui, t("more-mine-factors"), &mut d.factors, picked);
+    target_list(ui, t("more-mine-covariates"), &mut d.covariates, picked);
+    target_list(ui, t("more-mine-leave-out"), &mut d.except, picked);
+    ui.label(t("more-mine-all-predictors"));
     ui.add_space(6.0);
-    egui::CollapsingHeader::new("Screening").show(ui, |ui| {
-        ui.checkbox(&mut d.screening, "Drop unusable predictors first");
+    egui::CollapsingHeader::new(t("more-mine-screening-header")).show(ui, |ui| {
+        ui.checkbox(&mut d.screening, t("more-mine-screening"));
         ui.add_enabled_ui(d.screening, |ui| {
-            field(ui, "Most percent missing", &mut d.pct_missing, 50.0);
-            field(
-                ui,
-                "Most percent of cases in one category",
-                &mut d.pct_equal,
-                50.0,
-            );
-            field(
-                ui,
-                "Most percent of categories with a single case",
-                &mut d.pct_unequal,
-                50.0,
-            );
-            field(ui, "Smallest standard deviation", &mut d.min_sd, 50.0);
-            field(ui, "Smallest coefficient of variation", &mut d.min_cv, 60.0);
+            field(ui, t("more-mine-pct-missing"), &mut d.pct_missing, 50.0);
+            field(ui, t("more-mine-pct-equal"), &mut d.pct_equal, 50.0);
+            field(ui, t("more-mine-pct-unequal"), &mut d.pct_unequal, 50.0);
+            field(ui, t("more-mine-min-sd"), &mut d.min_sd, 50.0);
+            field(ui, t("more-mine-min-cv"), &mut d.min_cv, 60.0);
         });
     });
-    egui::CollapsingHeader::new("Selection")
+    egui::CollapsingHeader::new(t("more-nb-selection"))
         .default_open(true)
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.radio_value(&mut d.auto_size, true, "Keep a number chosen automatically");
-                ui.radio_value(&mut d.auto_size, false, "Keep");
+                ui.radio_value(&mut d.auto_size, true, t("more-mine-auto-size"));
+                ui.radio_value(&mut d.auto_size, false, t("more-mine-keep"));
                 small_field(ui, !d.auto_size, &mut d.size);
             });
-            field(
-                ui,
-                "Keep only predictors with a significance below",
-                &mut d.pcutoff,
-                50.0,
-            );
-            ui.strong("Rank by");
+            field(ui, t("more-mine-pcutoff"), &mut d.pcutoff, 50.0);
+            ui.strong(t("more-mine-rank-by"));
             for (i, (_, label)) in RANKINGS.iter().enumerate() {
-                ui.radio_value(&mut d.ranking, i, *label);
+                ui.radio_value(&mut d.ranking, i, t(label));
             }
             field(
                 ui,
-                "Further unselected predictors to show",
+                t("more-mine-show-unselected"),
                 &mut d.show_unselected,
                 50.0,
             );
-            field(ui, "Time limit in minutes (0 for none)", &mut d.timer, 50.0);
-            ui.checkbox(&mut d.include, "Include user-missing values of categories");
+            field(ui, t("more-mine-timer"), &mut d.timer, 50.0);
+            ui.checkbox(&mut d.include, t("more-mine-include-missing"));
         });
-    egui::CollapsingHeader::new("Output").show(ui, |ui| {
+    egui::CollapsingHeader::new(t("more-output")).show(ui, |ui| {
         checkboxes(ui, &SELECT_PRINT, &mut d.print);
-        ui.checkbox(&mut d.plot, "Chart of the ranking");
+        ui.checkbox(&mut d.plot, t("more-mine-ranking-chart"));
     });
 }
 
 pub fn prepare_data(ui: &mut Ui, d: &mut PrepareData, picked: &mut Vec<String>) {
-    target_one(ui, "Target (optional)", &mut d.target, picked);
-    target_list(ui, "Inputs", &mut d.inputs, picked);
-    target_one(ui, "Analysis weight (optional)", &mut d.weight, picked);
+    target_one(ui, t("more-mine-target-optional"), &mut d.target, picked);
+    target_list(ui, t("more-mine-inputs"), &mut d.inputs, picked);
+    target_one(ui, t("more-mine-weight-optional"), &mut d.weight, picked);
     ui.add_space(6.0);
-    field(
-        ui,
-        "Write the preparation syntax to the file",
-        &mut d.outfile,
-        220.0,
-    );
+    field(ui, t("more-mine-outfile"), &mut d.outfile, 220.0);
     ui.horizontal(|ui| {
-        ui.label("Name added to a prepared target");
+        ui.label(t("more-mine-suffix-target"));
         ui.add(egui::TextEdit::singleline(&mut d.suffix_target).desired_width(100.0));
-        ui.label("and input");
+        ui.label(t("more-mine-and-input"));
         ui.add(egui::TextEdit::singleline(&mut d.suffix_input).desired_width(100.0));
     });
     ui.add_space(6.0);
-    egui::CollapsingHeader::new("Dates and times").show(ui, |ui| {
-        ui.checkbox(
-            &mut d.date_duration,
-            "Time since a date, in place of the date",
-        );
+    egui::CollapsingHeader::new(t("more-mine-dates-times")).show(ui, |ui| {
+        ui.checkbox(&mut d.date_duration, t("more-mine-date-duration"));
         ui.add_enabled_ui(d.date_duration, |ui| {
             field(
                 ui,
-                "Reference date (year-month-day, empty for today)",
+                t("more-mine-date-reference"),
                 &mut d.date_reference,
                 100.0,
             );
             ui.horizontal(|ui| {
                 for (i, (_, label)) in DATE_UNITS.iter().enumerate() {
-                    ui.radio_value(&mut d.date_unit, i, *label);
+                    ui.radio_value(&mut d.date_unit, i, t(label));
                 }
             });
         });
-        ui.checkbox(
-            &mut d.time_duration,
-            "Time since a time of day, in place of the time",
-        );
+        ui.checkbox(&mut d.time_duration, t("more-mine-time-duration"));
         ui.add_enabled_ui(d.time_duration, |ui| {
             field(
                 ui,
-                "Reference time (hour:minute:second, empty for now)",
+                t("more-mine-time-reference"),
                 &mut d.time_reference,
                 100.0,
             );
             ui.horizontal(|ui| {
                 for (i, (_, label)) in TIME_UNITS.iter().enumerate() {
-                    ui.radio_value(&mut d.time_unit, i, *label);
+                    ui.radio_value(&mut d.time_unit, i, t(label));
                 }
             });
         });
-        ui.strong("Also make a field of the");
+        ui.strong(t("more-mine-extract"));
         checkboxes(ui, &EXTRACTS, &mut d.extract);
     });
-    egui::CollapsingHeader::new("Screening").show(ui, |ui| {
+    egui::CollapsingHeader::new(t("more-mine-screening-header")).show(ui, |ui| {
         ui.horizontal(|ui| {
-            ui.checkbox(
-                &mut d.screen_missing,
-                "Drop fields with more percent missing than",
-            );
+            ui.checkbox(&mut d.screen_missing, t("more-mine-screen-missing"));
             small_field(ui, d.screen_missing, &mut d.max_missing);
         });
         ui.horizontal(|ui| {
-            ui.checkbox(
-                &mut d.screen_categories,
-                "Drop nominal fields with more categories than",
-            );
+            ui.checkbox(&mut d.screen_categories, t("more-mine-screen-categories"));
             small_field(ui, d.screen_categories, &mut d.max_categories);
         });
         ui.horizontal(|ui| {
-            ui.checkbox(
-                &mut d.screen_single,
-                "Drop fields with more percent in one category than",
-            );
+            ui.checkbox(&mut d.screen_single, t("more-mine-screen-single"));
             small_field(ui, d.screen_single, &mut d.max_single);
         });
     });
-    egui::CollapsingHeader::new("Levels, outliers and missing values").show(ui, |ui| {
-        ui.checkbox(
-            &mut d.adjust_input,
-            "Adjust the level of inputs by their number of values",
-        );
-        ui.checkbox(&mut d.adjust_target, "Adjust the level of the target");
+    egui::CollapsingHeader::new(t("more-mine-levels-header")).show(ui, |ui| {
+        ui.checkbox(&mut d.adjust_input, t("more-mine-adjust-input"));
+        ui.checkbox(&mut d.adjust_target, t("more-mine-adjust-target"));
+        field(ui, t("more-mine-max-ordinal"), &mut d.max_ordinal, 50.0);
         field(
             ui,
-            "Most values of an ordinal field",
-            &mut d.max_ordinal,
-            50.0,
-        );
-        field(
-            ui,
-            "Fewest values of a continuous field",
+            t("more-mine-min-continuous"),
             &mut d.min_continuous,
             50.0,
         );
         ui.add_space(4.0);
-        ui.checkbox(&mut d.outlier_input, "Handle outliers of inputs");
-        ui.checkbox(&mut d.outlier_target, "Handle outliers of the target");
-        field(
-            ui,
-            "Outlier cutoff, in standard deviations",
-            &mut d.cutoff,
-            50.0,
-        );
-        ui.checkbox(
-            &mut d.outliers_to_missing,
-            "Make outliers missing instead of the cutoff value",
-        );
+        ui.checkbox(&mut d.outlier_input, t("more-mine-outlier-input"));
+        ui.checkbox(&mut d.outlier_target, t("more-mine-outlier-target"));
+        field(ui, t("more-mine-cutoff"), &mut d.cutoff, 50.0);
+        ui.checkbox(&mut d.outliers_to_missing, t("more-mine-outliers-missing"));
         ui.add_space(4.0);
-        ui.checkbox(
-            &mut d.replace_input,
-            "Replace missing values of inputs (mean, median or mode)",
-        );
-        ui.checkbox(
-            &mut d.replace_target,
-            "Replace missing values of the target",
-        );
+        ui.checkbox(&mut d.replace_input, t("more-mine-replace-input"));
+        ui.checkbox(&mut d.replace_target, t("more-mine-replace-target"));
     });
-    egui::CollapsingHeader::new("Transformations").show(ui, |ui| {
-        ui.checkbox(
-            &mut d.reorder_input,
-            "Renumber nominal inputs by their count",
-        );
-        ui.checkbox(
-            &mut d.reorder_target,
-            "Renumber a nominal target by its count",
-        );
+    egui::CollapsingHeader::new(t("more-mine-transformations")).show(ui, |ui| {
+        ui.checkbox(&mut d.reorder_input, t("more-mine-reorder-input"));
+        ui.checkbox(&mut d.reorder_target, t("more-mine-reorder-target"));
         ui.add_space(4.0);
-        ui.strong("Continuous inputs");
+        ui.strong(t("more-mine-continuous-inputs"));
         ui.horizontal(|ui| {
-            ui.radio_value(&mut d.rescale_input, 0, "Z scores");
-            ui.radio_value(&mut d.rescale_input, 1, "Minimum and maximum");
-            ui.radio_value(&mut d.rescale_input, 2, "As they are");
+            ui.radio_value(&mut d.rescale_input, 0, t("more-mine-z-scores"));
+            ui.radio_value(&mut d.rescale_input, 1, t("more-mine-min-max"));
+            ui.radio_value(&mut d.rescale_input, 2, t("more-mine-as-they-are"));
         });
         ui.add_enabled_ui(d.rescale_input == 1, |ui| {
             ui.horizontal(|ui| {
-                ui.label("from");
+                ui.label(t("more-mine-from"));
                 small_field(ui, true, &mut d.min);
-                ui.label("to");
+                ui.label(t("more-two-to"));
                 small_field(ui, true, &mut d.max);
             });
         });
-        ui.checkbox(
-            &mut d.box_cox,
-            "Box-Cox transformation of a continuous target",
-        );
+        ui.checkbox(&mut d.box_cox, t("more-mine-box-cox"));
         ui.add_space(4.0);
-        ui.strong("Using the target");
-        ui.checkbox(
-            &mut d.merge_supervised,
-            "Merge categories that relate alike to the target",
-        );
-        ui.checkbox(
-            &mut d.binning,
-            "Bin continuous inputs by the target's classes",
-        );
-        ui.checkbox(&mut d.selection, "Drop inputs not related to the target");
-        field(ui, "Significance level of these tests", &mut d.pvalue, 50.0);
+        ui.strong(t("more-mine-using-target"));
+        ui.checkbox(&mut d.merge_supervised, t("more-mine-merge-supervised"));
+        ui.checkbox(&mut d.binning, t("more-mine-binning"));
+        ui.checkbox(&mut d.selection, t("more-mine-selection"));
+        field(ui, t("more-mine-pvalue"), &mut d.pvalue, 50.0);
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            ui.checkbox(
-                &mut d.merge_unsupervised,
-                "Merge small categories until each holds percent",
-            );
+            ui.checkbox(&mut d.merge_unsupervised, t("more-mine-merge-unsupervised"));
             small_field(ui, d.merge_unsupervised, &mut d.min_pct);
         });
     });

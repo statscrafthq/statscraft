@@ -7,7 +7,7 @@
 
 use crate::dialogs::whole;
 use crate::forecast_more_dialog::{Areg, Spectra, TwoSls};
-use crate::i18n::t;
+use crate::i18n::{t, t_args};
 use crate::stats_dialogs::{numeric, parse, percent};
 use crate::syntax_text::number;
 use crate::tsmodel_dialog::{Tsapply, Tsmodel};
@@ -84,23 +84,23 @@ pub fn forecasting_menu() -> [(&'static str, TimeSeries); 12] {
 impl TimeSeries {
     pub fn title(&self) -> &'static str {
         match self {
-            TimeSeries::Correlogram(d) if d.cross => "Cross-Correlations",
-            TimeSeries::Correlogram(_) => "Autocorrelations",
-            TimeSeries::Season(_) => "Seasonal Decomposition",
-            TimeSeries::Create(_) => "Create Time Series",
-            TimeSeries::Options(_) => "Time Series Options",
-            TimeSeries::Dates(_) => "Define Dates",
-            TimeSeries::Smoothing(_) => "Exponential Smoothing",
+            TimeSeries::Correlogram(d) if d.cross => t("more-ts-title-cross"),
+            TimeSeries::Correlogram(_) => t("more-ts-title-auto"),
+            TimeSeries::Season(_) => t("more-ts-title-season"),
+            TimeSeries::Create(_) => t("more-ts-title-create"),
+            TimeSeries::Options(_) => t("more-ts-title-options"),
+            TimeSeries::Dates(_) => t("more-ts-title-dates"),
+            TimeSeries::Smoothing(_) => t("more-ts-title-smoothing"),
             TimeSeries::Arima(_) => "ARIMA",
-            TimeSeries::Range(d) if d.predict => "Forecast Period",
-            TimeSeries::Range(_) => "Select Cases by Time Range",
-            TimeSeries::Chart(d) if d.casewise => "Case Plots",
-            TimeSeries::Chart(_) => "Sequence Charts",
-            TimeSeries::Spectra(_) => "Spectral Analysis",
-            TimeSeries::Areg(_) => "Autoregression",
-            TimeSeries::TwoSls(_) => "2-Stage Least Squares",
-            TimeSeries::Tsmodel(_) => "Create Models",
-            TimeSeries::Tsapply(_) => "Apply Models",
+            TimeSeries::Range(d) if d.predict => t("more-ts-title-forecast"),
+            TimeSeries::Range(_) => t("more-ts-title-range"),
+            TimeSeries::Chart(d) if d.casewise => t("more-ts-title-case-plots"),
+            TimeSeries::Chart(_) => t("more-ts-title-sequence"),
+            TimeSeries::Spectra(_) => t("more-ts-title-spectra"),
+            TimeSeries::Areg(_) => t("more-ts-title-areg"),
+            TimeSeries::TwoSls(_) => t("more-ts-title-2sls"),
+            TimeSeries::Tsmodel(_) => t("more-ts-title-tsmodel"),
+            TimeSeries::Tsapply(_) => t("more-ts-title-tsapply"),
         }
     }
 
@@ -145,7 +145,11 @@ impl TimeSeries {
 }
 
 /// What the Autocorrelations dialog shows; the second runs PACF instead of ACF.
-pub const CORRELOGRAM_DISPLAY: [&str; 3] = ["Autocorrelations", "Partial autocorrelations", "Both"];
+pub const CORRELOGRAM_DISPLAY: [&str; 3] = [
+    "more-ts-autocorrelations",
+    "more-ts-partial",
+    "more-ts-both",
+];
 
 /// ACF, PACF or (`cross`) CCF, on series that may be logged and differenced first.
 #[derive(Clone, PartialEq, Debug)]
@@ -193,10 +197,10 @@ impl Correlogram {
 
     pub fn syntax(&self, data: &Dataset) -> Result<String, String> {
         if self.cross && self.variables.len() < 2 {
-            return Err("add at least two series".into());
+            return Err(t("more-ts-two-series").into());
         }
         if self.variables.is_empty() {
-            return Err("add at least one series".into());
+            return Err(t("more-add-series").into());
         }
         numeric(data, &self.variables)?;
         let command = match (self.cross, self.display) {
@@ -212,7 +216,7 @@ impl Correlogram {
             self.sdiff.then_some(&self.sdiff_order),
             &self.period,
         )?;
-        if let Some(n) = whole(&self.max_lag, 1, "the maximum lag")? {
+        if let Some(n) = whole(&self.max_lag, 1, t("more-ts-what-max-lag"))? {
             let keyword = if self.cross { "MXCROSS" } else { "MXAUTO" };
             text.push_str(&format!("\n  /{keyword}={n}"));
         }
@@ -242,13 +246,13 @@ fn transforms(
         text.push_str("\n  /LN");
     }
     if let Some(order) = diff {
-        let n = whole(order, 1, "the degree of differencing")?.unwrap_or(1);
+        let n = whole(order, 1, t("more-ts-what-diff"))?.unwrap_or(1);
         text.push_str(&format!("\n  /DIFF={n}"));
     }
     if let Some(order) = sdiff {
-        let n = whole(order, 1, "the degree of seasonal differencing")?.unwrap_or(1);
+        let n = whole(order, 1, t("more-ts-what-sdiff"))?.unwrap_or(1);
         text.push_str(&format!("\n  /SDIFF={n}"));
-        if let Some(p) = whole(period, 2, "the period")? {
+        if let Some(p) = whole(period, 2, t("more-ts-what-period"))? {
             text.push_str(&format!("\n  /PERIOD={p}"));
         }
     }
@@ -269,7 +273,7 @@ pub struct Season {
 impl Season {
     pub fn syntax(&self, data: &Dataset) -> Result<String, String> {
         if self.variables.is_empty() {
-            return Err("add at least one series".into());
+            return Err(t("more-add-series").into());
         }
         numeric(data, &self.variables)?;
         let mut text = format!("SEASON VARIABLES={}", self.variables.join(" "));
@@ -279,7 +283,7 @@ impl Season {
         if self.equal {
             text.push_str("\n  /MA=EQUAL");
         }
-        if let Some(p) = whole(&self.period, 2, "the period")? {
+        if let Some(p) = whole(&self.period, 2, t("more-ts-what-period"))? {
             text.push_str(&format!("\n  /PERIOD={p}"));
         }
         text.push('.');
@@ -314,17 +318,47 @@ const fn function(
 }
 
 pub const SERIES_FUNCTIONS: [SeriesFunction; 11] = [
-    function("CSUM", "Running total", "", "", ""),
-    function("DIFF", "Difference", "Order", "", "1"),
-    function("SDIFF", "Seasonal difference", "Order", "Period", "1"),
-    function("LAG", "Lag", "Order", "Last order", "1"),
-    function("LEAD", "Lead", "Order", "Last order", "1"),
-    function("MA", "Centered moving average", "Span", "Minimum span", "3"),
-    function("RMED", "Running median", "Span", "Minimum span", "3"),
-    function("PMA", "Prior moving average", "Span", "", "3"),
-    function("T4253H", "Smoothing (T4253H)", "", "", ""),
-    function("FFT", "Fast Fourier transform", "", "", ""),
-    function("IFFT", "Inverse Fourier transform", "", "", ""),
+    function("CSUM", "more-ts-fn-csum", "", "", ""),
+    function("DIFF", "more-ts-fn-diff", "more-ts-order", "", "1"),
+    function(
+        "SDIFF",
+        "more-ts-fn-sdiff",
+        "more-ts-order",
+        "more-ts-period",
+        "1",
+    ),
+    function(
+        "LAG",
+        "more-ts-fn-lag",
+        "more-ts-order",
+        "more-ts-last-order",
+        "1",
+    ),
+    function(
+        "LEAD",
+        "more-ts-fn-lead",
+        "more-ts-order",
+        "more-ts-last-order",
+        "1",
+    ),
+    function(
+        "MA",
+        "more-ts-fn-ma",
+        "more-ts-span",
+        "more-ts-min-span",
+        "3",
+    ),
+    function(
+        "RMED",
+        "more-ts-fn-rmed",
+        "more-ts-span",
+        "more-ts-min-span",
+        "3",
+    ),
+    function("PMA", "more-ts-fn-pma", "more-ts-span", "", "3"),
+    function("T4253H", "more-ts-fn-t4253h", "", "", ""),
+    function("FFT", "more-ts-fn-fft", "", "", ""),
+    function("IFFT", "more-ts-fn-ifft", "", "", ""),
 ];
 
 /// The index of IFFT, which reads a real and an imaginary series.
@@ -369,17 +403,32 @@ impl CreateRow {
         let mut made = 1;
         if !f.first.is_empty() {
             let lag = matches!(f.keyword, "LAG" | "LEAD");
-            let what = format!("the {} of {}", f.first.to_lowercase(), f.keyword);
+            let part = |label| {
+                t_args(
+                    "more-ts-what-fn-part",
+                    &[
+                        ("part", t(label).to_lowercase().into()),
+                        ("function", f.keyword.into()),
+                    ],
+                )
+            };
+            let what = part(f.first);
             let first = whole(&self.first, u32::from(!lag), &what)?
-                .ok_or_else(|| format!("type {what}"))?;
+                .ok_or_else(|| t_args("more-ts-type-what", &[("what", what.as_str().into())]))?;
             numbers.push(first);
-            let what = format!("the {} of {}", f.second.to_lowercase(), f.keyword);
+            let what = part(f.second);
             if let Some(second) = whole(&self.second, u32::from(!lag), &what)? {
                 if lag && second < first {
-                    return Err(format!("{what} must be at least the order"));
+                    return Err(t_args(
+                        "more-ts-at-least-order",
+                        &[("what", what.as_str().into())],
+                    ));
                 }
                 if matches!(f.keyword, "MA" | "RMED") && second > first {
-                    return Err(format!("{what} must be at most the span"));
+                    return Err(t_args(
+                        "more-ts-at-most-span",
+                        &[("what", what.as_str().into())],
+                    ));
                 }
                 if lag {
                     made = second - first + 1;
@@ -395,22 +444,28 @@ impl CreateRow {
             .filter(|n| !n.is_empty())
             .collect();
         if names.len() as u32 != made {
-            let plural = if made == 1 { "" } else { "s" };
-            return Err(format!(
-                "{} of {} makes {made} series: give {made} new name{plural}",
-                f.keyword, self.sources[0]
+            return Err(t_args(
+                "more-ts-give-names",
+                &[
+                    ("function", f.keyword.into()),
+                    ("series", self.sources[0].as_str().into()),
+                    ("count", made.into()),
+                ],
             ));
         }
         for name in &names {
             // the command makes no scratch or system variables
             if !is_valid_name(name) || name.starts_with(['#', '$']) {
-                return Err(format!("{name} cannot name a variable"));
+                return Err(t_args("more-ts-cannot-name", &[("name", (*name).into())]));
             }
             if data.variable(name).is_ok() {
-                return Err(format!("{name} is already a variable"));
+                return Err(t_args(
+                    "more-ts-already-variable",
+                    &[("name", (*name).into())],
+                ));
             }
             if taken.iter().any(|t| t.eq_ignore_ascii_case(name)) {
-                return Err(format!("{name} is given twice"));
+                return Err(t_args("more-ts-given-twice", &[("name", (*name).into())]));
             }
             taken.push(name.to_string());
         }
@@ -440,7 +495,7 @@ pub struct CreateSeries {
 impl CreateSeries {
     pub fn syntax(&self, data: &Dataset) -> Result<String, String> {
         if self.rows.is_empty() {
-            return Err("add at least one new series".into());
+            return Err(t("more-ts-one-new-series").into());
         }
         let mut taken = Vec::new();
         let equations = self
@@ -454,19 +509,16 @@ impl CreateSeries {
 
 /// NEWVAR choices, the starting one first.
 pub const TSET_NEWVAR: [(&str, &str); 3] = [
-    (
-        "CURRENT",
-        "Save them, replacing those of the last procedure",
-    ),
-    ("NONE", "Do not save them"),
-    ("ALL", "Save them, keeping the earlier ones"),
+    ("CURRENT", "more-ts-newvar-current"),
+    ("NONE", "more-ts-newvar-none"),
+    ("ALL", "more-ts-newvar-all"),
 ];
 
 /// PRINT choices, the starting one first.
 pub const TSET_PRINT: [(&str, &str); 3] = [
-    ("DEFAULT", "Default"),
-    ("BRIEF", "Brief"),
-    ("DETAILED", "Detailed"),
+    ("DEFAULT", "more-ts-print-default"),
+    ("BRIEF", "more-ts-print-brief"),
+    ("DETAILED", "more-ts-print-detailed"),
 ];
 
 /// TSET: the settings the time series procedures read. The session does not show its current
@@ -518,21 +570,16 @@ impl SeriesOptions {
             items.push(format!("NEWVAR={}", TSET_NEWVAR[self.newvar].0));
         }
         for (keyword, text, start, what) in [
-            ("MXNEWVARS", &self.mxnewvars, 60, "the most new variables"),
-            ("MXAUTO", &self.mxauto, 16, "the most autocorrelation lags"),
-            (
-                "MXCROSS",
-                &self.mxcross,
-                7,
-                "the most cross-correlation lags",
-            ),
+            ("MXNEWVARS", &self.mxnewvars, 60, t("more-ts-what-most-new")),
+            ("MXAUTO", &self.mxauto, 16, t("more-ts-what-most-auto")),
+            ("MXCROSS", &self.mxcross, 7, t("more-ts-what-most-cross")),
         ] {
             match whole(text, 1, what)? {
                 Some(n) if n != start => items.push(format!("{keyword}={n}")),
                 _ => {}
             }
         }
-        if let Some(p) = whole(&self.period, 1, "the period")? {
+        if let Some(p) = whole(&self.period, 1, t("more-ts-what-period"))? {
             items.push(format!("PERIOD={p}"));
         }
         if !self.cin.trim().is_empty() {
@@ -551,7 +598,7 @@ impl SeriesOptions {
             items.push(format!("PRINT={}", TSET_PRINT[self.print].0));
         }
         if items.is_empty() {
-            return Err("change a setting, or start from the defaults".into());
+            return Err(t("more-ts-change-setting").into());
         }
         Ok(format!("TSET {}.", items.join(" ")))
     }
@@ -562,66 +609,78 @@ impl SeriesOptions {
 /// first value and the period in effect, which bounds the first value.
 pub type DatePart = (&'static str, &'static str, Option<u32>, Option<u32>);
 
-const YEAR: DatePart = ("YEAR", "Year", None, None);
-const WEEK: DatePart = ("WEEK", "Week", None, None);
-const DAY: DatePart = ("DAY", "Day", None, None);
-const DAY_OF_WEEK: DatePart = ("DAY", "Day", None, Some(7));
-const WORK_DAY: DatePart = ("DAY", "Day", Some(5), Some(5));
-const HOUR: DatePart = ("HOUR", "Hour", None, None);
-const HOUR_OF_DAY: DatePart = ("HOUR", "Hour", None, Some(24));
-const MINUTE: DatePart = ("MINUTE", "Minute", None, None);
-const MINUTE_OF_HOUR: DatePart = ("MINUTE", "Minute", None, Some(60));
-const SECOND_OF_MINUTE: DatePart = ("SECOND", "Second", None, Some(60));
+const YEAR: DatePart = ("YEAR", "more-ts-year", None, None);
+const WEEK: DatePart = ("WEEK", "more-ts-week", None, None);
+const DAY: DatePart = ("DAY", "more-ts-day", None, None);
+const DAY_OF_WEEK: DatePart = ("DAY", "more-ts-day", None, Some(7));
+const WORK_DAY: DatePart = ("DAY", "more-ts-day", Some(5), Some(5));
+const HOUR: DatePart = ("HOUR", "more-ts-hour", None, None);
+const HOUR_OF_DAY: DatePart = ("HOUR", "more-ts-hour", None, Some(24));
+const MINUTE: DatePart = ("MINUTE", "more-ts-minute", None, None);
+const MINUTE_OF_HOUR: DatePart = ("MINUTE", "more-ts-minute", None, Some(60));
+const SECOND_OF_MINUTE: DatePart = ("SECOND", "more-ts-second", None, Some(60));
 
 /// The case structures Define Dates offers, each a label and its date variables, highest
 /// first. The last one has a period of the user's own.
 pub const DATE_CASES: [(&str, &[DatePart]); 20] = [
-    ("Years", &[YEAR]),
+    ("more-ts-cases-years", &[YEAR]),
     (
-        "Years, quarters",
-        &[YEAR, ("QUARTER", "Quarter", None, Some(4))],
+        "more-ts-cases-years-quarters",
+        &[YEAR, ("QUARTER", "more-ts-quarter", None, Some(4))],
     ),
-    ("Years, months", &[YEAR, ("MONTH", "Month", None, Some(12))]),
     (
-        "Years, quarters, months",
+        "more-ts-cases-years-months",
+        &[YEAR, ("MONTH", "more-ts-month", None, Some(12))],
+    ),
+    (
+        "more-ts-cases-years-quarters-months",
         &[
             YEAR,
             ("QUARTER", "", None, Some(4)),
-            ("MONTH", "Month", None, Some(12)),
+            ("MONTH", "more-ts-month", None, Some(12)),
         ],
     ),
-    ("Days", &[DAY]),
-    ("Weeks, days", &[WEEK, DAY_OF_WEEK]),
-    ("Weeks, work days (5)", &[WEEK, WORK_DAY]),
+    ("more-ts-cases-days", &[DAY]),
+    ("more-ts-cases-weeks-days", &[WEEK, DAY_OF_WEEK]),
+    ("more-ts-cases-weeks-workdays-5", &[WEEK, WORK_DAY]),
     (
-        "Weeks, work days (6)",
-        &[WEEK, ("DAY", "Day", Some(6), Some(6))],
+        "more-ts-cases-weeks-workdays-6",
+        &[WEEK, ("DAY", "more-ts-day", Some(6), Some(6))],
     ),
-    ("Hours", &[HOUR]),
-    ("Days, hours", &[DAY, HOUR_OF_DAY]),
+    ("more-ts-cases-hours", &[HOUR]),
+    ("more-ts-cases-days-hours", &[DAY, HOUR_OF_DAY]),
     (
-        "Days, work hours (8)",
-        &[DAY, ("HOUR", "Hour", Some(8), Some(8))],
+        "more-ts-cases-days-workhours",
+        &[DAY, ("HOUR", "more-ts-hour", Some(8), Some(8))],
     ),
-    ("Weeks, days, hours", &[WEEK, DAY_OF_WEEK, HOUR_OF_DAY]),
     (
-        "Weeks, work days (5), hours (8)",
-        &[WEEK, WORK_DAY, ("HOUR", "Hour", Some(8), Some(8))],
+        "more-ts-cases-weeks-days-hours",
+        &[WEEK, DAY_OF_WEEK, HOUR_OF_DAY],
     ),
-    ("Minutes", &[MINUTE]),
-    ("Hours, minutes", &[HOUR, MINUTE_OF_HOUR]),
-    ("Days, hours, minutes", &[DAY, HOUR_OF_DAY, MINUTE_OF_HOUR]),
-    ("Seconds", &[("SECOND", "Second", None, None)]),
-    ("Minutes, seconds", &[MINUTE, SECOND_OF_MINUTE]),
     (
-        "Hours, minutes, seconds",
+        "more-ts-cases-weeks-workdays-hours",
+        &[WEEK, WORK_DAY, ("HOUR", "more-ts-hour", Some(8), Some(8))],
+    ),
+    ("more-ts-cases-minutes", &[MINUTE]),
+    ("more-ts-cases-hours-minutes", &[HOUR, MINUTE_OF_HOUR]),
+    (
+        "more-ts-cases-days-hours-minutes",
+        &[DAY, HOUR_OF_DAY, MINUTE_OF_HOUR],
+    ),
+    (
+        "more-ts-cases-seconds",
+        &[("SECOND", "more-ts-second", None, None)],
+    ),
+    ("more-ts-cases-minutes-seconds", &[MINUTE, SECOND_OF_MINUTE]),
+    (
+        "more-ts-cases-hours-minutes-seconds",
         &[HOUR, MINUTE_OF_HOUR, SECOND_OF_MINUTE],
     ),
     (
-        "Cycles of a period you choose",
+        "more-ts-cases-cycles",
         &[
-            ("CYCLE", "Cycle", None, None),
-            ("OBS", "Observation", None, None),
+            ("CYCLE", "more-ts-cycle", None, None),
+            ("OBS", "more-ts-observation", None, None),
         ],
     ),
 ];
@@ -642,13 +701,16 @@ impl Dates {
         let mut words = Vec::new();
         for (i, &(keyword, label, written, effect)) in DATE_CASES[self.case].1.iter().enumerate() {
             let (written, effect) = if keyword == "OBS" {
-                let p = whole(&self.period, 1, "the period of the cycle")?
-                    .ok_or("type the period of the cycle")?;
+                let p = whole(&self.period, 1, t("more-ts-what-cycle-period"))?
+                    .ok_or(t("more-ts-type-cycle-period"))?;
                 (Some(p), Some(p))
             } else {
                 (written, effect)
             };
-            let what = format!("the first {}", label.to_lowercase());
+            let what = t_args(
+                "more-ts-what-first",
+                &[("part", t(label).to_lowercase().into())],
+            );
             let start = match label {
                 "" => None,
                 _ => whole(&self.starts[i], 0, &what)?,
@@ -657,7 +719,14 @@ impl Dates {
             if let (Some(s), Some(p)) = (start, effect)
                 && (s < base || s > base + p - 1)
             {
-                return Err(format!("{what} must be from {base} to {}", base + p - 1));
+                return Err(t_args(
+                    "more-ts-from-to",
+                    &[
+                        ("what", what.as_str().into()),
+                        ("low", base.into()),
+                        ("high", (base + p - 1).into()),
+                    ],
+                ));
             }
             words.push(keyword.to_string());
             // a period follows a first value
@@ -684,9 +753,9 @@ pub fn date_units(data: &Dataset) -> Vec<DateUnit> {
 /// The period of a seasonal model; empty takes TSET PERIOD or the date variables. The window
 /// cannot see TSET, so without date variables the period has to be typed.
 fn seasonal_period(data: &Dataset, period: &str) -> Result<Option<u32>, String> {
-    let p = whole(period, 2, "the period")?;
+    let p = whole(period, 2, t("more-ts-what-period"))?;
     if p.is_none() && date_units(data).is_empty() {
-        return Err("a seasonal model needs a period: type it, or define dates first".into());
+        return Err(t("more-ts-needs-period").into());
     }
     Ok(p)
 }
@@ -704,18 +773,18 @@ fn command(head: String, subcommands: Vec<String>) -> String {
 /// EXSMOOTH models, keyword and label. The trend is the index divided by 3 (none, linear,
 /// exponential, damped), the season the rest (none, additive, multiplicative).
 pub const SMOOTHING_MODELS: [(&str, &str); 12] = [
-    ("NN", "Simple: no trend, no season"),
-    ("NA", "No trend, additive season"),
-    ("NM", "No trend, multiplicative season"),
-    ("LN", "Holt: linear trend, no season"),
-    ("LA", "Linear trend, additive season"),
-    ("LM", "Winters: linear trend, multiplicative season"),
-    ("EN", "Exponential trend, no season"),
-    ("EA", "Exponential trend, additive season"),
-    ("EM", "Exponential trend, multiplicative season"),
-    ("DN", "Damped trend, no season"),
-    ("DA", "Damped trend, additive season"),
-    ("DM", "Damped trend, multiplicative season"),
+    ("NN", "more-ts-model-nn"),
+    ("NA", "more-ts-model-na"),
+    ("NM", "more-ts-model-nm"),
+    ("LN", "more-ts-model-ln"),
+    ("LA", "more-ts-model-la"),
+    ("LM", "more-ts-model-lm"),
+    ("EN", "more-ts-model-en"),
+    ("EA", "more-ts-model-ea"),
+    ("EM", "more-ts-model-em"),
+    ("DN", "more-ts-model-dn"),
+    ("DA", "more-ts-model-da"),
+    ("DM", "more-ts-model-dm"),
 ];
 
 /// The index of EM, whose ALPHA cannot be 0 alone.
@@ -723,10 +792,10 @@ const EM: usize = 8;
 
 /// The smoothing parameters: keyword and what each one smooths.
 pub const SMOOTHING_PARAMETERS: [(&str, &str); 4] = [
-    ("ALPHA", "Level"),
-    ("GAMMA", "Trend"),
-    ("DELTA", "Season"),
-    ("PHI", "Trend damping"),
+    ("ALPHA", "more-ts-level"),
+    ("GAMMA", "more-ts-trend"),
+    ("DELTA", "more-ts-season"),
+    ("PHI", "more-ts-trend-damping"),
 ];
 
 /// One smoothing parameter: a value, or a grid of values to try.
@@ -765,18 +834,17 @@ impl Parameter {
                 (0.0..=1.0).contains(&v)
             }
         };
-        let bounds = if open {
-            "above 0 and below 1"
-        } else {
-            "from 0 to 1"
-        };
         if !self.grid {
             if self.value.trim().is_empty() {
                 return Ok(None);
             }
             let v = parse(&self.value, name)?;
             if !inside(v) {
-                return Err(format!("{name} must be {bounds}"));
+                let key = match open {
+                    true => "more-ts-param-open",
+                    false => "more-ts-param-closed",
+                };
+                return Err(t_args(key, &[("name", name.into())]));
             }
             return Ok((v != 0.1).then(|| format!("{name}={}", number(v))));
         }
@@ -784,25 +852,25 @@ impl Parameter {
         if fields.iter().all(|f| f.trim().is_empty()) {
             return Ok(Some(format!("{name}=GRID")));
         }
-        let what = format!("the {name} grid");
+        let what = t_args("more-ts-what-grid", &[("name", name.into())]);
+        let with_what = |key| t_args(key, &[("what", what.as_str().into())]);
         if fields.iter().any(|f| f.trim().is_empty()) {
-            return Err(format!(
-                "give the start, end and step of {what}, or none of them"
-            ));
+            return Err(with_what("more-ts-grid-all-or-none"));
         }
-        let from = parse(&self.from, &format!("the start of {what}"))?;
-        let to = parse(&self.to, &format!("the end of {what}"))?;
-        let step = parse(&self.step, &format!("the step of {what}"))?;
+        let from = parse(&self.from, &with_what("more-ts-what-grid-start"))?;
+        let to = parse(&self.to, &with_what("more-ts-what-grid-end"))?;
+        let step = parse(&self.step, &with_what("more-ts-what-grid-step"))?;
         if !inside(from) || !inside(to) {
-            return Err(format!("{what} must start and end {bounds}"));
+            return Err(match open {
+                true => with_what("more-ts-grid-open"),
+                false => with_what("more-ts-grid-closed"),
+            });
         }
         if to < from {
-            return Err(format!("{what} must end at or above its start"));
+            return Err(with_what("more-ts-grid-order"));
         }
         if step <= 0.0 || (to > from && step > to - from) {
-            return Err(format!(
-                "the step of {what} must be above 0 and at most its end less its start"
-            ));
+            return Err(with_what("more-ts-grid-step"));
         }
         Ok(Some(format!(
             "{name}=GRID({} {} {})",
@@ -865,7 +933,7 @@ impl ExpSmoothing {
 
     pub fn syntax(&self, data: &Dataset) -> Result<String, String> {
         if self.variables.is_empty() && !self.apply {
-            return Err("add at least one series".into());
+            return Err(t("more-add-series").into());
         }
         numeric(data, &self.variables)?;
         let mut subs = Vec::new();
@@ -891,11 +959,11 @@ impl ExpSmoothing {
             }
         }
         if self.model == EM && self.parameters[0].highest() == Some(0.0) {
-            return Err("ALPHA must go above 0 in the exponential multiplicative model".into());
+            return Err(t("more-ts-alpha-em").into());
         }
         if self.initial {
-            let start = parse(&self.start, "the start level")?;
-            let trend = parse(&self.trend, "the start trend")?;
+            let start = parse(&self.start, t("more-ts-what-start-level"))?;
+            let trend = parse(&self.trend, t("more-ts-what-start-trend"))?;
             subs.push(format!("INITIAL=({}, {})", number(start), number(trend)));
         }
         if self.apply {
@@ -931,21 +999,19 @@ impl ExpSmoothing {
             if let Some(p) = period
                 && values.len() != p as usize
             {
-                return Err(format!(
-                    "give {p} seasonal factors, one for each case of the period"
-                ));
+                return Err(t_args("more-ts-factor-count", &[("period", p.into())]));
             }
             if self.model % 3 == 2 && values.iter().any(|v| *v <= 0.0) {
-                return Err("multiplicative seasonal factors must be above 0".into());
+                return Err(t("more-ts-factors-positive").into());
             }
             let list: Vec<String> = values.into_iter().map(number).collect();
             return Ok(Some(format!("SEASFACT=({})", list.join(" "))));
         }
         let [name] = words[..] else {
-            return Err("the seasonal factors are numbers, or the name of one variable".into());
+            return Err(t("more-ts-factors-form").into());
         };
         if data.variable(name).is_err() {
-            return Err(format!("{name} is not a variable"));
+            return Err(t_args("more-ts-not-variable", &[("name", name.into())]));
         }
         numeric(data, [&name.to_string()])?;
         Ok(Some(format!("SEASFACT={name}")))
@@ -954,42 +1020,39 @@ impl ExpSmoothing {
 
 /// CONSTANT on MODEL; the first writes nothing.
 pub const ARIMA_CONSTANT: [(&str, &str); 3] = [
-    ("", "As TSET says (at first included)"),
-    ("CONSTANT", "Included"),
-    ("NOCONSTANT", "Left out"),
+    ("", "more-ts-constant-tset"),
+    ("CONSTANT", "more-ts-constant-in"),
+    ("NOCONSTANT", "more-ts-constant-out"),
 ];
 
 /// The log transformation on MODEL; the first writes nothing.
 pub const ARIMA_LOG: [(&str, &str); 3] = [
-    ("NOLOG", "None"),
-    ("LG10", "Base-10 log"),
-    ("LN", "Natural log"),
+    ("NOLOG", "more-ts-log-none"),
+    ("LG10", "more-ts-log-10"),
+    ("LN", "more-ts-log-natural"),
 ];
 
 /// FORECAST; the first writes nothing.
 pub const ARIMA_FORECAST: [(&str, &str); 3] = [
-    ("EXACT", "Exact, by the Kalman filter"),
-    ("CLS", "Conditional least squares"),
-    (
-        "AUTOINIT",
-        "Conditional least squares, first values fit themselves",
-    ),
+    ("EXACT", "more-ts-forecast-exact"),
+    ("CLS", "more-ts-forecast-cls"),
+    ("AUTOINIT", "more-ts-forecast-autoinit"),
 ];
 
 /// APPLY and what it takes from the previous ARIMA; the first writes nothing.
 pub const ARIMA_APPLY: [(&str, &str); 4] = [
-    ("", "No, a new model"),
-    ("", "Its model, estimated again"),
-    ("INITIAL", "Its estimates as starting values"),
-    ("FIT", "Its estimates as they are"),
+    ("", "more-ts-apply-no"),
+    ("", "more-ts-apply-model"),
+    ("INITIAL", "more-ts-apply-initial"),
+    ("FIT", "more-ts-apply-fit"),
 ];
 
 /// The lag lists: keyword and label.
 pub const ARIMA_LAGS: [(&str, &str); 4] = [
-    ("P", "Autoregressive"),
-    ("Q", "Moving average"),
-    ("SP", "Seasonal autoregressive"),
-    ("SQ", "Seasonal moving average"),
+    ("P", "more-ts-autoregressive"),
+    ("Q", "more-ts-moving-average"),
+    ("SP", "more-ts-seasonal-autoregressive"),
+    ("SQ", "more-ts-seasonal-moving-average"),
 ];
 
 /// ARIMA: one dependent series, with regressors.
@@ -1049,10 +1112,10 @@ impl ArimaModel {
     pub fn syntax(&self, data: &Dataset) -> Result<String, String> {
         if self.dependent.is_empty() {
             if self.apply == 0 {
-                return Err("set the dependent series".into());
+                return Err(t("more-ts-set-dependent").into());
             }
             if !self.regressors.is_empty() {
-                return Err("set the dependent series to go with the regressors".into());
+                return Err(t("more-ts-set-dependent-regressors").into());
             }
         }
         numeric(
@@ -1060,9 +1123,9 @@ impl ArimaModel {
             std::iter::once(&self.dependent).chain(&self.regressors),
         )?;
         if self.regressors.contains(&self.dependent) {
-            return Err(format!(
-                "{} is both the dependent series and a regressor",
-                self.dependent
+            return Err(t_args(
+                "more-ts-dependent-and-regressor",
+                &[("name", self.dependent.as_str().into())],
             ));
         }
         let orders = |texts: &[String; 3], names: [&str; 3]| -> Result<[u32; 3], String> {
@@ -1070,7 +1133,7 @@ impl ArimaModel {
             for ((slot, text), what) in out.iter_mut().zip(texts).zip(names) {
                 *slot = whole(text, 0, what)?.unwrap_or(0);
                 if *slot > 1000 {
-                    return Err(format!("{what} must be at most 1000"));
+                    return Err(t_args("more-ts-at-most-1000", &[("what", what.into())]));
                 }
             }
             Ok(out)
@@ -1078,17 +1141,17 @@ impl ArimaModel {
         let o = orders(
             &self.orders,
             [
-                "the autoregressive order",
-                "the degree of differencing",
-                "the moving average order",
+                t("more-ts-what-ar"),
+                t("more-ts-what-diff"),
+                t("more-ts-what-ma"),
             ],
         )?;
         let s = orders(
             &self.seasonal,
             [
-                "the seasonal autoregressive order",
-                "the degree of seasonal differencing",
-                "the seasonal moving average order",
+                t("more-ts-what-sar"),
+                t("more-ts-what-sdiff"),
+                t("more-ts-what-sma"),
             ],
         )?;
         let mut lags = Vec::new();
@@ -1098,8 +1161,9 @@ impl ArimaModel {
                 match word.parse::<u32>() {
                     Ok(n) if (1..=1000).contains(&n) => list.push(n.to_string()),
                     _ => {
-                        return Err(format!(
-                            "the lags of {keyword} must be whole numbers from 1 to 1000"
+                        return Err(t_args(
+                            "more-ts-lags-range",
+                            &[("keyword", (*keyword).into())],
                         ));
                     }
                 }
@@ -1132,7 +1196,7 @@ impl ArimaModel {
                 subs.push(format!("{keyword}=({})", list.join(", ")));
             }
         }
-        if let Some(n) = whole(&self.mxiter, 0, "the most iterations")?
+        if let Some(n) = whole(&self.mxiter, 0, t("more-what-most-iterations"))?
             && n != 10
         {
             subs.push(format!("MXITER={n}"));
@@ -1142,24 +1206,18 @@ impl ArimaModel {
             (
                 "MXLAMB",
                 &self.mxlamb,
-                "the largest Marquardt constant",
+                t("more-ts-what-marquardt"),
                 None,
                 Some(1e9),
             ),
             (
                 "SSQPCT",
                 &self.ssqpct,
-                "the change in the sum of squares (%)",
+                t("more-ts-what-ssq"),
                 Some(100.0),
                 Some(0.001),
             ),
-            (
-                "PAREPS",
-                &self.pareps,
-                "the change in the estimates",
-                None,
-                None,
-            ),
+            ("PAREPS", &self.pareps, t("more-ts-what-pareps"), None, None),
         ];
         for (keyword, text, what, most, default) in limits {
             if text.trim().is_empty() {
@@ -1168,9 +1226,14 @@ impl ArimaModel {
             let v = parse(text, what)?;
             match most {
                 Some(m) if v <= 0.0 || v > m => {
-                    return Err(format!("{what} must be above 0 and at most {m}"));
+                    return Err(t_args(
+                        "more-ts-above-0-at-most",
+                        &[("what", what.into()), ("most", m.to_string().into())],
+                    ));
                 }
-                None if v <= 0.0 => return Err(format!("{what} must be above 0")),
+                None if v <= 0.0 => {
+                    return Err(t_args("more-ts-above-0", &[("what", what.into())]));
+                }
                 _ => {}
             }
             if Some(v) != default {
@@ -1197,6 +1260,23 @@ impl ArimaModel {
         }
         Ok(command(head, subs))
     }
+}
+
+/// A date unit in words, lower case, for messages.
+fn unit_word(unit: DateUnit) -> String {
+    t(match unit {
+        DateUnit::Cycle => "more-ts-cycle",
+        DateUnit::Year => "more-ts-year",
+        DateUnit::Quarter => "more-ts-quarter",
+        DateUnit::Month => "more-ts-month",
+        DateUnit::Week => "more-ts-week",
+        DateUnit::Day => "more-ts-day",
+        DateUnit::Hour => "more-ts-hour",
+        DateUnit::Minute => "more-ts-minute",
+        DateUnit::Second => "more-ts-second",
+        DateUnit::Obs => "more-ts-unit-obs",
+    })
+    .to_lowercase()
 }
 
 /// USE (the historical period) or, with `predict`, PREDICT (the forecast period): from a
@@ -1227,13 +1307,17 @@ impl TimeRange {
     fn date(
         units: &[DateUnit],
         texts: &[String; 4],
-        what: &str,
+        end: bool,
     ) -> Result<Option<(String, Vec<u32>)>, String> {
         let mut words = Vec::new();
         let mut values = Vec::new();
         for (unit, text) in units.iter().zip(texts) {
-            let label = unit.name().to_lowercase();
-            if let Some(v) = whole(text, 0, &format!("the {label} of the {what}"))? {
+            let word = unit_word(*unit);
+            let what = match end {
+                false => t_args("more-ts-what-start-unit", &[("unit", word.into())]),
+                true => t_args("more-ts-what-end-unit", &[("unit", word.into())]),
+            };
+            if let Some(v) = whole(text, 0, &what)? {
                 words.push(format!("{} {v}", unit.name()));
                 values.push(v);
             }
@@ -1243,10 +1327,11 @@ impl TimeRange {
         }
         // lower parts may be left out, the highest not
         if texts[0].trim().is_empty() {
-            return Err(format!(
-                "the {what} needs the {}",
-                units[0].name().to_lowercase()
-            ));
+            let unit = [("unit", unit_word(units[0]).into())];
+            return Err(match end {
+                false => t_args("more-ts-start-needs", &unit),
+                true => t_args("more-ts-end-needs", &unit),
+            });
         }
         Ok(Some((words.join(" "), values)))
     }
@@ -1255,10 +1340,10 @@ impl TimeRange {
         let (start, end) = if self.by_date {
             let units = date_units(data);
             if units.is_empty() {
-                return Err("the data has no date variables: define dates first".into());
+                return Err(t("more-ts-no-dates").into());
             }
-            let start = Self::date(&units, &self.start_date, "start")?;
-            let end = Self::date(&units, &self.end_date, "end")?;
+            let start = Self::date(&units, &self.start_date, false)?;
+            let end = Self::date(&units, &self.end_date, true)?;
             // dates naming the same parts compare part by part, the highest first
             let same_parts = |a: &[String; 4], b: &[String; 4]| {
                 a.iter()
@@ -1269,23 +1354,23 @@ impl TimeRange {
                 && same_parts(&self.start_date, &self.end_date)
                 && b < a
             {
-                return Err("the end comes before the start".into());
+                return Err(t("more-ts-end-before-start").into());
             }
             (start.map(|s| s.0), end.map(|e| e.0))
         } else {
-            let start = whole(&self.start, 1, "the first case")?;
-            let end = whole(&self.end, 1, "the last case")?;
+            let start = whole(&self.start, 1, t("more-ts-what-first-case"))?;
+            let end = whole(&self.end, 1, t("more-ts-what-last-case"))?;
             if let (Some(a), Some(b)) = (start, end)
                 && b < a
             {
-                return Err("the last case comes before the first".into());
+                return Err(t("more-ts-last-before-first").into());
             }
             let cases = data.case_count();
             if !self.predict
                 && let Some(a) = start
                 && a as usize > cases
             {
-                return Err(format!("the first case must be at most {cases}"));
+                return Err(t_args("more-ts-first-at-most", &[("cases", cases.into())]));
             }
             (start.map(|n| n.to_string()), end.map(|n| n.to_string()))
         };
@@ -1315,9 +1400,9 @@ impl TimeRange {
 
 /// How several series are drawn: FORMAT keyword and label; the first writes nothing.
 pub const CHART_JOIN: [(&str, &str); 3] = [
-    ("NOJOIN", "Each series on its own"),
-    ("JOIN", "Join the values of each case"),
-    ("HILO", "Only the highest and lowest of each case"),
+    ("NOJOIN", "more-ts-join-none"),
+    ("JOIN", "more-ts-join"),
+    ("HILO", "more-ts-hilo"),
 ];
 
 /// TSPLOT or, `casewise`, CASEPLOT: series over the cases, which may be logged and
@@ -1371,7 +1456,7 @@ impl SeriesChart {
 
     pub fn syntax(&self, data: &Dataset) -> Result<String, String> {
         if self.variables.is_empty() && !self.apply {
-            return Err("add at least one series".into());
+            return Err(t("more-add-series").into());
         }
         numeric(
             data,
@@ -1407,7 +1492,7 @@ impl SeriesChart {
                 match self.reference {
                     1 => format.push("REFERENCE".into()),
                     2 => {
-                        let v = parse(&self.reference_value, "the reference value")?;
+                        let v = parse(&self.reference_value, t("more-ts-what-reference"))?;
                         format.push(format!("REFERENCE({})", number(v)));
                     }
                     _ => {}
@@ -1415,7 +1500,7 @@ impl SeriesChart {
             }
             n if n > 1 && self.join > 0 => {
                 if self.join == 2 && n > 3 {
-                    return Err("the highest and lowest are shown for two or three series".into());
+                    return Err(t("more-ts-hilo-count").into());
                 }
                 format.push(CHART_JOIN[self.join].0.into());
             }
@@ -1696,7 +1781,7 @@ mod tests {
             "the data has no date variables: define dates first"
         );
         let units = [DateUnit::Year, DateUnit::Month];
-        let date = |texts: [&str; 4]| TimeRange::date(&units, &texts.map(String::from), "start");
+        let date = |texts: [&str; 4]| TimeRange::date(&units, &texts.map(String::from), false);
         assert_eq!(
             date(["", "3", "", ""]).unwrap_err(),
             "the start needs the year"

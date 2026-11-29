@@ -3,6 +3,7 @@
 //! its own defaults.
 
 use crate::dialogs::whole;
+use crate::i18n::{t, t_args};
 use crate::stats_dialogs::{parse, percent};
 use crate::syntax_text::{names, number, quote, value};
 
@@ -47,21 +48,21 @@ impl ChartKind {
 
     pub fn label(self) -> &'static str {
         match self {
-            ChartKind::SimpleBar => "Bar: simple",
-            ChartKind::ClusteredBar => "Bar: clustered",
-            ChartKind::StackedBar => "Bar: stacked",
-            ChartKind::SimpleLine => "Line: simple",
-            ChartKind::MultipleLine => "Line: multiple",
-            ChartKind::Area => "Area",
-            ChartKind::Pie => "Pie",
-            ChartKind::Histogram => "Histogram",
-            ChartKind::SimpleScatter => "Scatter: simple",
-            ChartKind::GroupedScatter => "Scatter: grouped",
-            ChartKind::OverlayScatter => "Scatter: overlay",
-            ChartKind::MatrixScatter => "Scatter: matrix",
-            ChartKind::ErrorBar => "Error bar",
-            ChartKind::Pareto => "Pareto",
-            ChartKind::HighLow => "High-low",
+            ChartKind::SimpleBar => t("more-graph-bar-simple"),
+            ChartKind::ClusteredBar => t("more-graph-bar-clustered"),
+            ChartKind::StackedBar => t("more-graph-bar-stacked"),
+            ChartKind::SimpleLine => t("more-graph-line-simple"),
+            ChartKind::MultipleLine => t("more-graph-line-multiple"),
+            ChartKind::Area => t("more-graph-area"),
+            ChartKind::Pie => t("more-graph-pie"),
+            ChartKind::Histogram => t("more-graph-histogram"),
+            ChartKind::SimpleScatter => t("more-graph-scatter-simple"),
+            ChartKind::GroupedScatter => t("more-graph-scatter-grouped"),
+            ChartKind::OverlayScatter => t("more-graph-scatter-overlay"),
+            ChartKind::MatrixScatter => t("more-graph-scatter-matrix"),
+            ChartKind::ErrorBar => t("more-graph-error-bar"),
+            ChartKind::Pareto => t("more-graph-pareto"),
+            ChartKind::HighLow => t("more-graph-high-low"),
         }
     }
 
@@ -94,10 +95,12 @@ impl ChartKind {
     /// chart has one.
     pub fn group(self) -> Option<&'static str> {
         match self {
-            ChartKind::ClusteredBar | ChartKind::ErrorBar => Some("Clusters by"),
-            ChartKind::StackedBar | ChartKind::Area | ChartKind::Pareto => Some("Stacks by"),
-            ChartKind::MultipleLine => Some("Lines by"),
-            ChartKind::GroupedScatter | ChartKind::MatrixScatter => Some("Groups of points by"),
+            ChartKind::ClusteredBar | ChartKind::ErrorBar => Some(t("more-graph-clusters-by")),
+            ChartKind::StackedBar | ChartKind::Area | ChartKind::Pareto => {
+                Some(t("more-graph-stacks-by"))
+            }
+            ChartKind::MultipleLine => Some(t("more-graph-lines-by")),
+            ChartKind::GroupedScatter | ChartKind::MatrixScatter => Some(t("more-graph-groups-by")),
             _ => None,
         }
     }
@@ -125,28 +128,28 @@ impl ChartKind {
 /// Keyword, label and the number of numbers each function of GRAPH takes. The count functions
 /// come first.
 pub const GRAPH_FUNCTIONS: [(&str, &str, usize); 22] = [
-    ("COUNT", "Number of cases", 0),
-    ("PCT", "Percentage of cases", 0),
-    ("CUFREQ", "Cumulative number of cases", 0),
-    ("CUPCT", "Cumulative percentage of cases", 0),
-    ("MEAN", "Mean", 0),
-    ("MEDIAN", "Median", 0),
-    ("MODE", "Mode", 0),
-    ("N", "Number of valid values", 0),
-    ("SUM", "Sum", 0),
-    ("CUSUM", "Cumulative sum", 0),
-    ("MINIMUM", "Minimum", 0),
-    ("MAXIMUM", "Maximum", 0),
-    ("STDDEV", "Standard deviation", 0),
-    ("VARIANCE", "Variance", 0),
-    ("GMEDIAN", "Grouped median", 0),
-    ("PTILE", "Percentile", 1),
-    ("PLT", "Percentage below a value", 1),
-    ("PGT", "Percentage above a value", 1),
-    ("NLT", "Number below a value", 1),
-    ("NGT", "Number above a value", 1),
-    ("PIN", "Percentage within a range", 2),
-    ("NIN", "Number within a range", 2),
+    ("COUNT", "more-graph-fn-count", 0),
+    ("PCT", "more-graph-fn-pct", 0),
+    ("CUFREQ", "more-graph-fn-cufreq", 0),
+    ("CUPCT", "more-graph-fn-cupct", 0),
+    ("MEAN", "more-graph-fn-mean", 0),
+    ("MEDIAN", "more-graph-fn-median", 0),
+    ("MODE", "more-graph-fn-mode", 0),
+    ("N", "more-graph-fn-n", 0),
+    ("SUM", "more-graph-fn-sum", 0),
+    ("CUSUM", "more-graph-fn-cusum", 0),
+    ("MINIMUM", "more-graph-fn-minimum", 0),
+    ("MAXIMUM", "more-graph-fn-maximum", 0),
+    ("STDDEV", "more-graph-fn-stddev", 0),
+    ("VARIANCE", "more-graph-fn-variance", 0),
+    ("GMEDIAN", "more-graph-fn-gmedian", 0),
+    ("PTILE", "more-graph-fn-ptile", 1),
+    ("PLT", "more-graph-fn-plt", 1),
+    ("PGT", "more-graph-fn-pgt", 1),
+    ("NLT", "more-graph-fn-nlt", 1),
+    ("NGT", "more-graph-fn-ngt", 1),
+    ("PIN", "more-graph-fn-pin", 2),
+    ("NIN", "more-graph-fn-nin", 2),
 ];
 
 /// COUNT, PCT, CUFREQ and CUPCT count cases and summarize no variable.
@@ -155,9 +158,9 @@ const SUM: usize = 8;
 
 /// Keyword and label of what an error bar spans.
 pub const ERROR_BARS: [(&str, &str); 3] = [
-    ("CI", "Confidence interval of the mean, level %"),
-    ("STERROR", "Standard errors of the mean, how many"),
-    ("STDDEV", "Standard deviations, how many"),
+    ("CI", "more-graph-bars-ci"),
+    ("STERROR", "more-graph-bars-sterror"),
+    ("STDDEV", "more-graph-bars-stddev"),
 ];
 
 /// GRAPH: one chart of the active dataset.
@@ -240,7 +243,7 @@ impl Default for ChartBuilder {
 /// One variable from a slot, or an error naming the slot.
 fn one(slot: &str, what: &str) -> Result<String, String> {
     match slot.trim() {
-        "" => Err(format!("set {what}")),
+        "" => Err(t_args("more-graph-set", &[("what", what.into())])),
         name => Ok(name.to_string()),
     }
 }
@@ -249,7 +252,7 @@ fn one(slot: &str, what: &str) -> Result<String, String> {
 pub(crate) fn line(text: &str, what: &str) -> Result<Option<String>, String> {
     let text = text.trim();
     if text.chars().count() > 72 {
-        return Err(format!("the {what} has at most 72 characters"));
+        return Err(t_args("more-graph-at-most-72", &[("what", what.into())]));
     }
     Ok((!text.is_empty()).then(|| quote(text)))
 }
@@ -279,27 +282,26 @@ impl ChartBuilder {
         let kind = self.kind;
         if !kind.functions().contains(&self.function) {
             return Err(match kind {
-                ChartKind::Pareto => "a Pareto chart shows the number of cases or a sum".into(),
-                _ => "a high-low chart summarizes variables; choose a function other than a count"
-                    .into(),
+                ChartKind::Pareto => t("more-graph-pareto-functions").into(),
+                _ => t("more-graph-high-low-functions").into(),
             });
         }
         let (keyword, _, numbers) = GRAPH_FUNCTIONS[self.function];
         let counts = self.function < COUNT_FUNCTIONS;
         let mut spec = keyword.to_string();
         if !counts {
-            let mut inside = names(&self.variables, "Variables")?;
+            let mut inside = names(&self.variables, t("more-variables"))?;
             if numbers == 1 {
-                let x = parse(&self.low, "the value of the function")?;
+                let x = parse(&self.low, t("more-graph-what-function-value"))?;
                 if keyword == "PTILE" && !(x > 0.0 && x < 100.0) {
-                    return Err("the percentile must be between 0 and 100".into());
+                    return Err(t("more-graph-percentile-range").into());
                 }
                 inside.push_str(&format!(",{}", number(x)));
             } else if numbers == 2 {
-                let low = parse(&self.low, "the lower end of the range")?;
-                let high = parse(&self.high, "the upper end of the range")?;
+                let low = parse(&self.low, t("more-graph-what-low-end"))?;
+                let high = parse(&self.high, t("more-graph-what-high-end"))?;
                 if low > high {
-                    return Err("the lower end of the range comes first".into());
+                    return Err(t("more-graph-low-first").into());
                 }
                 inside.push_str(&format!(",{},{}", number(low), number(high)));
             }
@@ -307,37 +309,35 @@ impl ChartBuilder {
         }
         let many = self.many();
         match kind {
-            ChartKind::Pie if many => return Err("a pie summarizes one variable".into()),
+            ChartKind::Pie if many => return Err(t("more-graph-pie-one").into()),
             ChartKind::SimpleBar | ChartKind::SimpleLine if many => {
-                return Err(
-                    "by a category axis, a simple chart summarizes one variable; pick clustered bars or multiple lines for more"
-                        .into(),
-                );
+                return Err(t("more-graph-simple-one").into());
             }
             ChartKind::HighLow if !(2..=3).contains(&self.variables.len()) => {
-                return Err(
-                    "a high-low chart takes two or three variables: high, low and close".into(),
-                );
+                return Err(t("more-graph-high-low-variables").into());
             }
             _ => {}
         }
         let what = match kind {
-            ChartKind::Pie => "the variable of the slices",
-            _ => "the variable of the category axis",
+            ChartKind::Pie => t("more-graph-what-slices"),
+            _ => t("more-graph-what-category"),
         };
         spec.push_str(&format!(" BY {}", one(&self.category, what)?));
         let group = self.group.trim();
         match kind.group() {
             Some(title) if !group.is_empty() => {
                 if many {
-                    return Err(format!("with {title} set, summarize one variable"));
+                    return Err(t_args(
+                        "more-graph-with-group-one",
+                        &[("title", title.into())],
+                    ));
                 }
                 spec.push_str(&format!(" BY {group}"));
             }
             Some(title) if kind.needs_series() && !many => {
                 return Err(match counts {
-                    true => format!("set {title}"),
-                    false => format!("set {title}, or summarize two variables or more"),
+                    true => t_args("more-graph-set", &[("what", title.into())]),
+                    false => t_args("more-graph-set-or-two", &[("title", title.into())]),
                 });
             }
             _ => {}
@@ -373,39 +373,42 @@ impl ChartBuilder {
             }
             ChartKind::Histogram => {
                 let normal = if self.normal { "(NORMAL)" } else { "" };
-                format!("HISTOGRAM{normal}={}", one(&self.x, "the variable")?)
+                format!(
+                    "HISTOGRAM{normal}={}",
+                    one(&self.x, t("more-graph-what-variable"))?
+                )
             }
             ChartKind::SimpleScatter | ChartKind::GroupedScatter => {
                 let mut spec = format!(
                     "SCATTERPLOT(BIVARIATE)={} WITH {}",
-                    one(&self.x, "the X axis")?,
-                    one(&self.y, "the Y axis")?
+                    one(&self.x, t("more-graph-what-x"))?,
+                    one(&self.y, t("more-graph-what-y"))?
                 );
                 if self.kind == ChartKind::GroupedScatter {
-                    spec.push_str(&format!(" BY {}", one(group, "Groups of points by")?));
+                    spec.push_str(&format!(" BY {}", one(group, t("more-graph-groups-by"))?));
                 }
                 spec + &self.labels()
             }
             ChartKind::OverlayScatter => {
-                let x = names(&self.variables, "X axis variables")?;
-                let y = names(&self.y_variables, "Y axis variables")?;
+                let x = names(&self.variables, t("more-graph-x-variables"))?;
+                let y = names(&self.y_variables, t("more-graph-y-variables"))?;
                 let (nx, ny) = (self.variables.len(), self.y_variables.len());
                 if nx == 1 && ny == 1 {
-                    return Err("an overlay needs a second variable on one of the axes".into());
+                    return Err(t("more-graph-overlay-second").into());
                 }
                 let pair = if self.pair { " (PAIR)" } else { "" };
                 if self.pair && nx != ny {
-                    return Err("pairs in order need as many Y as X variables".into());
+                    return Err(t("more-graph-pairs-equal").into());
                 }
                 format!("SCATTERPLOT(OVERLAY)={x} WITH {y}{pair}{}", self.labels())
             }
             ChartKind::MatrixScatter => {
                 if self.variables.len() < 2 {
-                    return Err("a scatterplot matrix needs two variables or more".into());
+                    return Err(t("more-graph-matrix-two").into());
                 }
                 let mut spec = format!(
                     "SCATTERPLOT(MATRIX)={}",
-                    names(&self.variables, "Variables")?
+                    names(&self.variables, t("more-variables"))?
                 );
                 if !group.is_empty() {
                     spec.push_str(&format!(" BY {group}"));
@@ -413,25 +416,25 @@ impl ChartBuilder {
                 spec + &self.labels()
             }
             ChartKind::ErrorBar => {
-                let mut spec = names(&self.variables, "Variables")?;
+                let mut spec = names(&self.variables, t("more-variables"))?;
                 let category = self.category.trim();
                 if !category.is_empty() {
                     spec.push_str(&format!(" BY {category}"));
                 }
                 if !group.is_empty() {
                     if category.is_empty() {
-                        return Err("set the variable of the category axis first".into());
+                        return Err(t("more-graph-category-first").into());
                     }
                     if self.variables.len() > 1 {
-                        return Err("with Clusters by set, add one variable".into());
+                        return Err(t("more-graph-clusters-one").into());
                     }
                     spec.push_str(&format!(" BY {group}"));
                 }
                 let bars = match ERROR_BARS[self.error_bar].0 {
                     "CI" => {
-                        let level = parse(&self.level, "the confidence level")?;
+                        let level = parse(&self.level, t("more-graph-what-level"))?;
                         if !(50.0..=99.9).contains(&level) {
-                            return Err("the confidence level must be from 50 to 99.9".into());
+                            return Err(t("more-graph-level-range").into());
                         }
                         match level == 95.0 {
                             true => String::new(),
@@ -443,9 +446,9 @@ impl ChartBuilder {
                             "STDDEV" => &self.deviations,
                             _ => &self.multiplier,
                         };
-                        let n = parse(given, "the multiplier")?;
+                        let n = parse(given, t("more-graph-what-multiplier"))?;
                         if n <= 0.0 {
-                            return Err("the multiplier must be above 0".into());
+                            return Err(t("more-graph-multiplier-positive").into());
                         }
                         format!("({keyword} {})", number(n))
                     }
@@ -455,9 +458,9 @@ impl ChartBuilder {
         };
         let mut text = format!("GRAPH /{chart}");
         for (keyword, given, what) in [
-            ("TITLE", &self.title, "title"),
-            ("SUBTITLE", &self.subtitle, "subtitle"),
-            ("FOOTNOTE", &self.footnote, "footnote"),
+            ("TITLE", &self.title, t("more-graph-what-title")),
+            ("SUBTITLE", &self.subtitle, t("more-graph-what-subtitle")),
+            ("FOOTNOTE", &self.footnote, t("more-graph-what-footnote")),
         ] {
             if let Some(quoted) = line(given, what)? {
                 text.push_str(&format!("\n  /{keyword}={quoted}"));
@@ -491,19 +494,55 @@ impl ChartBuilder {
 /// Keyword, label and the names of the parameters of each test distribution of PPLOT; an
 /// empty name for a distribution with one parameter.
 pub const PPLOT_DISTRIBUTIONS: [(&str, &str, [&str; 2]); 13] = [
-    ("NORMAL", "Normal", ["Location", "Scale"]),
-    ("EXPONENTIAL", "Exponential", ["Rate", ""]),
-    ("WEIBULL", "Weibull", ["Scale", "Shape"]),
-    ("PARETO", "Pareto", ["Threshold", "Shape"]),
-    ("LNORMAL", "Lognormal", ["Scale", "Shape"]),
-    ("BETA", "Beta", ["Shape 1", "Shape 2"]),
-    ("GAMMA", "Gamma", ["Shape", "Rate"]),
-    ("LOGISTIC", "Logistic", ["Location", "Scale"]),
-    ("LAPLACE", "Laplace", ["Location", "Scale"]),
-    ("UNIFORM", "Uniform", ["Minimum", "Maximum"]),
-    ("HNORMAL", "Half-normal", ["Scale", ""]),
-    ("CHI", "Chi-square", ["Degrees of freedom", ""]),
-    ("STUDENT", "Student t", ["Degrees of freedom", ""]),
+    (
+        "NORMAL",
+        "Normal",
+        ["more-graph-location", "more-graph-scale"],
+    ),
+    (
+        "EXPONENTIAL",
+        "more-graph-exponential",
+        ["more-graph-rate", ""],
+    ),
+    (
+        "WEIBULL",
+        "Weibull",
+        ["more-graph-scale", "more-graph-shape"],
+    ),
+    (
+        "PARETO",
+        "Pareto",
+        ["more-graph-threshold", "more-graph-shape"],
+    ),
+    (
+        "LNORMAL",
+        "Lognormal",
+        ["more-graph-scale", "more-graph-shape"],
+    ),
+    ("BETA", "Beta", ["more-graph-shape-1", "more-graph-shape-2"]),
+    ("GAMMA", "Gamma", ["more-graph-shape", "more-graph-rate"]),
+    (
+        "LOGISTIC",
+        "more-graph-logistic",
+        ["more-graph-location", "more-graph-scale"],
+    ),
+    (
+        "LAPLACE",
+        "Laplace",
+        ["more-graph-location", "more-graph-scale"],
+    ),
+    (
+        "UNIFORM",
+        "more-graph-uniform",
+        ["more-graph-fn-minimum", "more-graph-fn-maximum"],
+    ),
+    (
+        "HNORMAL",
+        "more-graph-half-normal",
+        ["more-graph-scale", ""],
+    ),
+    ("CHI", "more-graph-chi-square", ["more-graph-df", ""]),
+    ("STUDENT", "more-graph-student", ["more-graph-df", ""]),
 ];
 
 pub const PPLOT_FRACTIONS: [(&str, &str); 4] = [
@@ -514,16 +553,16 @@ pub const PPLOT_FRACTIONS: [(&str, &str); 4] = [
 ];
 
 pub const PPLOT_TIES: [(&str, &str); 4] = [
-    ("MEAN", "Mean rank"),
-    ("HIGH", "Highest rank"),
-    ("LOW", "Lowest rank"),
-    ("BREAK", "Dense: each distinct value one step up"),
+    ("MEAN", "more-graph-mean-rank"),
+    ("HIGH", "more-graph-highest-rank"),
+    ("LOW", "more-graph-lowest-rank"),
+    ("BREAK", "more-graph-dense-rank"),
 ];
 
 pub const PPLOT_PLOTS: [(&str, &str); 3] = [
-    ("BOTH", "Plot and detrended plot"),
-    ("NORMAL", "Plot only"),
-    ("DETRENDED", "Detrended plot only"),
+    ("BOTH", "more-graph-plot-both"),
+    ("NORMAL", "more-graph-plot-only"),
+    ("DETRENDED", "more-graph-detrended-only"),
 ];
 
 /// PPLOT of the variables, P-P or Q-Q.
@@ -573,7 +612,11 @@ impl ProbabilityPlot {
     }
 
     pub fn title(&self) -> &'static str {
-        if self.pp { "P-P Plots" } else { "Q-Q Plots" }
+        if self.pp {
+            t("more-graph-pp-plots")
+        } else {
+            t("more-graph-qq-plots")
+        }
     }
 
     /// The degrees of freedom of chi-square and Student t cannot be estimated.
@@ -589,7 +632,7 @@ impl ProbabilityPlot {
         let mut given = Vec::new();
         for (text, label) in self.parameters.iter().zip(labels) {
             if !label.is_empty() {
-                given.push(parse(text, &label.to_lowercase())?);
+                given.push(parse(text, &t(label).to_lowercase())?);
             }
         }
         let ok = match (keyword, given.as_slice()) {
@@ -599,9 +642,9 @@ impl ProbabilityPlot {
         };
         if !ok {
             return Err(match keyword {
-                "UNIFORM" => "the minimum must be below the maximum".into(),
-                "NORMAL" | "LOGISTIC" | "LAPLACE" => "the scale must be positive".into(),
-                _ => "the parameters must be positive".into(),
+                "UNIFORM" => t("more-graph-min-below-max").into(),
+                "NORMAL" | "LOGISTIC" | "LAPLACE" => t("more-graph-scale-positive").into(),
+                _ => t("more-graph-parameters-positive").into(),
             });
         }
         let given: Vec<String> = given.into_iter().map(number).collect();
@@ -609,7 +652,10 @@ impl ProbabilityPlot {
     }
 
     pub fn syntax(&self) -> Result<String, String> {
-        let mut text = format!("PPLOT /VARIABLES={}", names(&self.variables, "Variables")?);
+        let mut text = format!(
+            "PPLOT /VARIABLES={}",
+            names(&self.variables, t("more-variables"))?
+        );
         if self.pp {
             text.push_str("\n  /TYPE=P-P");
         }
@@ -634,13 +680,13 @@ impl ProbabilityPlot {
             text.push_str("\n  /STANDARDIZE");
         }
         if self.diff {
-            let n = whole(&self.diff_degree, 1, "the degree of differencing")?.unwrap_or(1);
+            let n = whole(&self.diff_degree, 1, t("more-graph-what-diff"))?.unwrap_or(1);
             text.push_str(&format!("\n  /DIFF={n}"));
         }
         if self.sdiff {
-            let n = whole(&self.sdiff_degree, 1, "the degree of seasonal differencing")?;
-            let Some(period) = whole(&self.period, 1, "the period")? else {
-                return Err("give the period of the seasonal differencing".into());
+            let n = whole(&self.sdiff_degree, 1, t("more-graph-what-sdiff"))?;
+            let Some(period) = whole(&self.period, 1, t("more-graph-what-period"))? else {
+                return Err(t("more-graph-give-period").into());
             };
             text.push_str(&format!(
                 "\n  /SDIFF={}\n  /PERIOD={period}",
@@ -697,10 +743,10 @@ impl Default for RocCurve {
 impl RocCurve {
     /// `string` tells whether the state variable is a string variable.
     pub fn syntax(&self, string: bool) -> Result<String, String> {
-        let tests = names(&self.tests, "Test variables")?;
-        let state = one(&self.state, "the state variable")?;
+        let tests = names(&self.tests, t("more-graph-test-variables"))?;
+        let state = one(&self.state, t("more-graph-what-state"))?;
         if self.value.trim().is_empty() {
-            return Err("give the value of the positive state".into());
+            return Err(t("more-graph-give-positive").into());
         }
         // the engine compares string values without their trailing blanks only
         let given = if string {

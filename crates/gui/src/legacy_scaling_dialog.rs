@@ -6,6 +6,7 @@
 use crate::analyze_dialogs::keywords;
 use crate::correspondence_dialog::TableVariable;
 use crate::dialogs::whole;
+use crate::i18n::{t, t_args};
 use crate::loglinear_dialog::optional;
 use crate::scaling_dialog::{bounded, ndim, still};
 use crate::stats_dialogs::{numeric, parse};
@@ -40,17 +41,17 @@ const HOMALS: Spec = Spec {
     name: "HOMALS",
     title: "Homogeneity Analysis (HOMALS)",
     print: &[
-        ("FREQ", "Frequencies"),
-        ("DISCRIM", "Discrimination measures"),
-        ("QUANT", "Category quantifications"),
-        ("OBJECT", "Object scores"),
-        ("HISTORY", "Iteration history"),
+        ("FREQ", "more-als-frequencies"),
+        ("DISCRIM", "more-als-discrimination"),
+        ("QUANT", "more-als-quantifications"),
+        ("OBJECT", "more-object-scores"),
+        ("HISTORY", "more-iteration-history"),
     ],
     print_default: &[true, true, true, false, false],
     plots: &[
-        ("QUANT", "Category points"),
-        ("OBJECT", "Object points"),
-        ("DISCRIM", "Discrimination measures"),
+        ("QUANT", "more-als-category-points"),
+        ("OBJECT", "more-als-object-points"),
+        ("DISCRIM", "more-als-discrimination"),
     ],
     plots_default: &[true, true, false],
     plot_lists: &["QUANT", "OBJECT"],
@@ -62,18 +63,18 @@ const PRINCALS: Spec = Spec {
     name: "PRINCALS",
     title: "Nonlinear Principal Components (PRINCALS)",
     print: &[
-        ("FREQ", "Frequencies"),
-        ("LOADINGS", "Component loadings"),
-        ("QUANT", "Category quantifications"),
-        ("CORRELATION", "Correlations of quantified variables"),
-        ("OBJECT", "Object scores"),
-        ("HISTORY", "Iteration history"),
+        ("FREQ", "more-als-frequencies"),
+        ("LOADINGS", "more-als-loadings-component"),
+        ("QUANT", "more-als-quantifications"),
+        ("CORRELATION", "more-als-correlations"),
+        ("OBJECT", "more-object-scores"),
+        ("HISTORY", "more-iteration-history"),
     ],
     print_default: &[true, true, false, false, false, false],
     plots: &[
-        ("QUANT", "Category points"),
-        ("OBJECT", "Object points"),
-        ("LOADINGS", "Component loadings"),
+        ("QUANT", "more-als-category-points"),
+        ("OBJECT", "more-als-object-points"),
+        ("LOADINGS", "more-als-loadings-component"),
     ],
     plots_default: &[true, true, false],
     plot_lists: &["QUANT", "OBJECT"],
@@ -85,21 +86,21 @@ const OVERALS: Spec = Spec {
     name: "OVERALS",
     title: "Nonlinear Canonical Correlation (OVERALS)",
     print: &[
-        ("FREQ", "Frequencies"),
-        ("CENTROID", "Centroids"),
-        ("WEIGHTS", "Weights and loadings"),
-        ("FIT", "Fit measures"),
-        ("QUANT", "Category quantifications"),
-        ("OBJECT", "Object scores"),
-        ("HISTORY", "Iteration history"),
+        ("FREQ", "more-als-frequencies"),
+        ("CENTROID", "more-mds-centroids"),
+        ("WEIGHTS", "more-als-weights-loadings"),
+        ("FIT", "more-als-fit"),
+        ("QUANT", "more-als-quantifications"),
+        ("OBJECT", "more-object-scores"),
+        ("HISTORY", "more-iteration-history"),
     ],
     print_default: &[true, true, true, false, false, false, false],
     plots: &[
-        ("OBJECT", "Object points"),
-        ("LOADINGS", "Loadings"),
-        ("QUANT", "Category coordinates"),
-        ("TRANS", "Transformations"),
-        ("CENTROID", "Centroids"),
+        ("OBJECT", "more-als-object-points"),
+        ("LOADINGS", "more-als-loadings"),
+        ("QUANT", "more-als-category-coordinates"),
+        ("TRANS", "more-mds-transformations"),
+        ("CENTROID", "more-mds-centroids"),
     ],
     plots_default: &[true, true, false, false, false],
     plot_lists: &["OBJECT", "QUANT", "TRANS", "CENTROID"],
@@ -119,10 +120,10 @@ impl ScalingKind {
 
 /// The scaling levels of the variables; the first is the default.
 pub const LEGACY_LEVELS: [(&str, &str); 4] = [
-    ("ORDI", "Ordinal"),
-    ("SNOM", "Single nominal"),
-    ("MNOM", "Multiple nominal"),
-    ("NUME", "Numerical"),
+    ("ORDI", "more-ordinal"),
+    ("SNOM", "more-als-single-nominal"),
+    ("MNOM", "more-als-multiple-nominal"),
+    ("NUME", "more-als-numerical"),
 ];
 
 /// The longest label a chart of these commands takes.
@@ -251,26 +252,32 @@ impl LegacyScaling {
     pub fn syntax(&self, data: &Dataset) -> Result<String, String> {
         let spec = self.spec();
         if self.variables.len() < 2 {
-            return Err("add at least two variables".into());
+            return Err(t("more-als-two-variables").into());
         }
         numeric(data, &self.variables)?;
         let settings: Vec<LegacyVariable> =
             self.variables.iter().map(|n| self.setting(n)).collect();
         let mut entries = Vec::new();
         for s in &settings {
-            let what = format!("the largest category of {}", s.name);
-            let max = bounded(&s.max, 1, &what)?.ok_or_else(|| format!("give {what}"))?;
+            let name = [("name", s.name.as_str().into())];
+            let what = t_args("more-als-what-largest", &name);
+            let max =
+                bounded(&s.max, 1, &what)?.ok_or_else(|| t_args("more-als-give-largest", &name))?;
             entries.push(format!("{}({max})", s.name));
         }
         let mut text = format!("{} VARIABLES={}", spec.name, entries.join(" "));
         let mut ordered: Vec<&LegacyVariable> = settings.iter().collect();
         if self.kind == ScalingKind::Overals {
-            let sets = bounded(&self.sets, 2, "the number of sets")?
-                .ok_or("give the number of sets")? as usize;
+            let sets = bounded(&self.sets, 2, t("more-als-what-sets"))?
+                .ok_or(t("more-als-give-sets"))? as usize;
             if let Some(s) = settings.iter().find(|s| s.set > sets) {
-                return Err(format!(
-                    "{} is in set {}, but there are only {sets} sets",
-                    s.name, s.set
+                return Err(t_args(
+                    "more-als-set-too-high",
+                    &[
+                        ("name", s.name.as_str().into()),
+                        ("set", s.set.into()),
+                        ("sets", sets.into()),
+                    ],
                 ));
             }
             // the sets are consecutive variables of ANALYSIS
@@ -279,7 +286,7 @@ impl LegacyScaling {
                 .map(|k| settings.iter().filter(|s| s.set == k).count())
                 .collect();
             if let Some(k) = sizes.iter().position(|n| *n == 0) {
-                return Err(format!("set {} has no variable", k + 1));
+                return Err(t_args("more-als-empty-set", &[("set", (k + 1).into())]));
             }
             let sizes: Vec<String> = sizes.iter().map(usize::to_string).collect();
             text.push_str(&format!(
@@ -293,17 +300,18 @@ impl LegacyScaling {
         } else if spec.levels && settings.iter().any(|s| s.level != 0) {
             text.push_str(&format!("\n  /ANALYSIS={}", Self::analysis(&ordered)));
         }
-        let dims = bounded(&self.dimensions, 1, "the number of dimensions")?.unwrap_or(2);
+        let dims = bounded(&self.dimensions, 1, t("more-what-number-of-dimensions"))?.unwrap_or(2);
         if dims != 2 {
             text.push_str(&format!("\n  /DIMENSION={dims}"));
         }
-        let iterations = bounded(&self.max_iterations, 1, "the most iterations")?.unwrap_or(100);
+        let iterations =
+            bounded(&self.max_iterations, 1, t("more-what-most-iterations"))?.unwrap_or(100);
         if iterations != 100 {
             text.push_str(&format!("\n  /MAXITER={iterations}"));
         }
-        if let Some(c) = optional(&self.convergence, "the convergence criterion")? {
+        if let Some(c) = optional(&self.convergence, t("more-scal-what-convergence"))? {
             if c <= 0.0 {
-                return Err("the convergence criterion must be above 0".into());
+                return Err(t("more-scal-convergence-above-0").into());
             }
             if c != 0.00001 {
                 text.push_str(&format!("\n  /CONVERGENCE={}", number(c)));
@@ -355,11 +363,11 @@ impl LegacyScaling {
         if !root.is_empty()
             && (!is_valid_name(root) || root.starts_with('#') || root.chars().count() > 6)
         {
-            return Err("the root of the saved scores is a name of up to 6 characters".into());
+            return Err(t("more-als-save-root").into());
         }
-        let count = match bounded(&self.save_dims, 1, "the saved dimensions")? {
+        let count = match bounded(&self.save_dims, 1, t("more-als-what-saved-dimensions"))? {
             Some(n) if n > dims => {
-                return Err(format!("the saved dimensions must be at most {dims}"));
+                return Err(t_args("more-als-saved-at-most", &[("dims", dims.into())]));
             }
             Some(n) => format!("({n})"),
             None => String::new(),
@@ -370,10 +378,11 @@ impl LegacyScaling {
 
 /// The label length from 1 to 20, None when empty.
 fn label_length(text: &str) -> Result<Option<u32>, String> {
-    match whole(text, 1, "the longest label")? {
-        Some(n) if n > LONGEST_LABEL => {
-            Err(format!("the longest label lies from 1 to {LONGEST_LABEL}"))
-        }
+    match whole(text, 1, t("more-scal-what-longest-label"))? {
+        Some(n) if n > LONGEST_LABEL => Err(t_args(
+            "more-als-longest-range",
+            &[("most", LONGEST_LABEL.into())],
+        )),
         n => Ok(n),
     }
 }
@@ -399,29 +408,29 @@ fn plot_syntax(any: bool, words: &[String]) -> String {
 
 /// The normalizations of ANACOR; the last takes a value from -2 to 2.
 pub const ANACOR_NORMALIZATIONS: [(&str, &str); 5] = [
-    ("CANONICAL", "Canonical"),
-    ("PRINCIPAL", "Principal"),
-    ("RPRINCIPAL", "Row principal"),
-    ("CPRINCIPAL", "Column principal"),
-    ("", "Custom value"),
+    ("CANONICAL", "more-als-canonical"),
+    ("PRINCIPAL", "more-als-principal"),
+    ("RPRINCIPAL", "more-als-row-principal"),
+    ("CPRINCIPAL", "more-als-column-principal"),
+    ("", "more-scal-custom-value"),
 ];
 
 pub const ANACOR_PRINT: [(&str, &str); 5] = [
-    ("TABLE", "Correspondence table"),
-    ("PROFILES", "Row and column profiles"),
-    ("SCORES", "Overview of row and column points"),
-    ("CONTRIBUTIONS", "Contributions of the points"),
-    ("PERMUTATION", "Permuted table"),
+    ("TABLE", "more-als-correspondence-table"),
+    ("PROFILES", "more-als-profiles"),
+    ("SCORES", "more-als-overview"),
+    ("CONTRIBUTIONS", "more-als-contributions"),
+    ("PERMUTATION", "more-als-permuted"),
 ];
 
 const ANACOR_DEFAULT_PRINT: [bool; 5] = [true, false, true, true, false];
 
 pub const ANACOR_PLOTS: [(&str, &str); 5] = [
-    ("ROWS", "Row points"),
-    ("COLUMNS", "Column points"),
-    ("JOINT", "Row and column points together"),
-    ("TRROWS", "Transformed row categories"),
-    ("TRCOLUMNS", "Transformed column categories"),
+    ("ROWS", "more-als-row-points"),
+    ("COLUMNS", "more-als-column-points"),
+    ("JOINT", "more-als-joint"),
+    ("TRROWS", "more-als-transformed-rows"),
+    ("TRCOLUMNS", "more-als-transformed-columns"),
 ];
 
 const ANACOR_DEFAULT_PLOTS: [bool; 5] = [true, true, false, false, false];
@@ -478,45 +487,46 @@ impl Anacor {
     }
 
     pub fn syntax(&self, data: &Dataset) -> Result<String, String> {
-        for (v, what) in [(&self.row, "row"), (&self.column, "column")] {
+        for (v, choose) in [
+            (&self.row, t("more-als-choose-row")),
+            (&self.column, t("more-als-choose-column")),
+        ] {
             let name = v.name.trim();
             if name.is_empty() {
-                return Err(format!("choose the {what} variable"));
+                return Err(choose.into());
             }
             match data.variable(name) {
-                Err(_) => return Err(format!("{name} is no longer a variable")),
+                Err(_) => return Err(t_args("more-not-a-variable", &[("name", name.into())])),
                 Ok(var) if var.is_string() => {
-                    return Err(format!("{name} is a string; the command needs numbers"));
+                    return Err(t_args("more-als-string", &[("name", name.into())]));
                 }
                 Ok(_) => {}
             }
         }
         let (row, column) = (self.row.name.trim(), self.column.name.trim());
         if row.eq_ignore_ascii_case(column) {
-            return Err(format!(
-                "{row} cannot be both the row and the column variable"
-            ));
+            return Err(t_args("more-als-row-and-column", &[("name", row.into())]));
         }
         let (r, c) = (self.row.range()?, self.column.range()?);
         for ((min, max), name) in [(r, row), (c, column)] {
             if min == max {
-                return Err(format!("{name} needs at least two categories"));
+                return Err(t_args("more-als-two-categories", &[("name", name.into())]));
             }
         }
         let mut text = format!(
             "ANACOR TABLE={row}({},{}) BY {column}({},{})",
             r.0, r.1, c.0, c.1
         );
-        let dims = bounded(&self.dimensions, 1, "the number of dimensions")?.unwrap_or(2);
+        let dims = bounded(&self.dimensions, 1, t("more-what-number-of-dimensions"))?.unwrap_or(2);
         if dims != 2 {
             text.push_str(&format!("\n  /DIMENSION={dims}"));
         }
         match ANACOR_NORMALIZATIONS[self.normalization].0 {
             "CANONICAL" => {}
             "" => {
-                let q = parse(&self.q, "the normalization value")?;
+                let q = parse(&self.q, t("more-scal-what-normalization"))?;
                 if !(-2.0..=2.0).contains(&q) {
-                    return Err("the normalization value lies from -2 to 2".into());
+                    return Err(t("more-als-normalization-range").into());
                 }
                 if q != 0.0 {
                     text.push_str(&format!("\n  /NORMALIZATION={}", number(q)));

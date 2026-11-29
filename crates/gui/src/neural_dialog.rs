@@ -4,89 +4,87 @@
 
 use crate::analyze_dialogs::keywords;
 use crate::dialogs::whole;
+use crate::i18n::{t, t_args};
 use crate::stats_dialogs::parse;
 use crate::syntax_text::{names, number};
 use statscraft_data::is_valid_name;
 
 /// How the dependents are treated; the keyword is empty to use the level the data gives.
 pub const LEVELS: [(&str, &str); 4] = [
-    ("", "From the data"),
-    ("S", "Scale"),
-    ("O", "Ordinal"),
-    ("N", "Nominal"),
+    ("", "more-nn-level-data"),
+    ("S", "more-scale"),
+    ("O", "more-ordinal"),
+    ("N", "more-nominal"),
 ];
 
 /// How the covariates are rescaled; the first is the command's own default.
 pub const COVARIATE_RESCALE: [(&str, &str); 4] = [
-    ("STANDARDIZED", "Standardized"),
-    ("NORMALIZED", "Normalized (0 to 1)"),
-    ("ADJNORMALIZED", "Adjusted normalized (-1 to 1)"),
-    ("NONE", "None"),
+    ("STANDARDIZED", "more-nn-standardized"),
+    ("NORMALIZED", "more-nn-normalized"),
+    ("ADJNORMALIZED", "more-nn-adjnormalized"),
+    ("NONE", "more-nn-none"),
 ];
 
 /// How the dependents are rescaled; the first leaves the choice to the command.
 pub const DEPENDENT_RESCALE: [(&str, &str); 5] = [
-    ("", "Default"),
-    ("STANDARDIZED", "Standardized"),
-    ("NORMALIZED", "Normalized (0 to 1)"),
-    ("ADJNORMALIZED", "Adjusted normalized (-1 to 1)"),
-    ("NONE", "None"),
+    ("", "more-nn-default"),
+    ("STANDARDIZED", "more-nn-standardized"),
+    ("NORMALIZED", "more-nn-normalized"),
+    ("ADJNORMALIZED", "more-nn-adjnormalized"),
+    ("NONE", "more-nn-none"),
 ];
 
 /// The tables on request, in the order shown.
 pub const PRINT: [(&str, &str); 6] = [
-    ("CPS", "Case processing summary"),
-    ("NETWORKINFO", "Network information"),
-    ("SUMMARY", "Model summary"),
-    ("CLASSIFICATION", "Classification"),
-    ("SOLUTION", "Parameter estimates"),
-    ("IMPORTANCE", "Variable importance"),
+    ("CPS", "more-case-processing-summary"),
+    ("NETWORKINFO", "more-nn-network-info"),
+    ("SUMMARY", "more-nn-model-summary"),
+    ("CLASSIFICATION", "more-nn-classification"),
+    ("SOLUTION", "more-nn-parameter-estimates"),
+    ("IMPORTANCE", "more-nn-importance"),
 ];
 
 /// The charts on request, in the order shown.
 pub const PLOT: [(&str, &str); 6] = [
-    ("NETWORK", "Network diagram"),
-    ("PREDICTED", "Predicted by observed"),
-    ("RESIDUAL", "Residual by predicted"),
-    ("ROC", "ROC curve"),
-    ("GAIN", "Cumulative gains"),
-    ("LIFT", "Lift"),
+    ("NETWORK", "more-nn-network-diagram"),
+    ("PREDICTED", "more-nn-predicted-by-observed"),
+    ("RESIDUAL", "more-nn-residual-by-predicted"),
+    ("ROC", "more-nn-roc"),
+    ("GAIN", "more-nn-gain"),
+    ("LIFT", "more-nn-lift"),
 ];
 
 const PRINT_DEFAULT: [bool; 6] = [true, true, true, true, false, false];
 const PLOT_DEFAULT: [bool; 6] = [true, false, false, false, false, false];
 
 /// The activation of the hidden units of an MLP.
-pub const HIDDEN: [(&str, &str); 2] = [("TANH", "Hyperbolic tangent"), ("SIGMOID", "Sigmoid")];
+pub const HIDDEN: [(&str, &str); 2] = [("TANH", "more-nn-tanh"), ("SIGMOID", "more-nn-sigmoid")];
 
 /// The activation of the output units; the first leaves the choice to the command.
 pub const OUTPUT: [(&str, &str); 5] = [
-    ("", "Default for the dependents"),
-    ("IDENTITY", "Identity"),
-    ("SIGMOID", "Sigmoid"),
-    ("SOFTMAX", "Softmax"),
-    ("TANH", "Hyperbolic tangent"),
+    ("", "more-nn-default-dependents"),
+    ("IDENTITY", "more-nn-identity"),
+    ("SIGMOID", "more-nn-sigmoid"),
+    ("SOFTMAX", "more-nn-softmax"),
+    ("TANH", "more-nn-tanh"),
 ];
 
 /// How an MLP is trained; the first is the command's own default.
 pub const TRAINING: [(&str, &str); 3] = [
-    ("BATCH", "Batch"),
-    ("ONLINE", "Online"),
-    ("MINIBATCH", "Mini-batch"),
+    ("BATCH", "more-nn-batch"),
+    ("ONLINE", "more-nn-online"),
+    ("MINIBATCH", "more-nn-minibatch"),
 ];
 
 /// How an MLP is optimized; the first leaves the choice to the training type.
 pub const OPTIMIZATION: [(&str, &str); 3] = [
-    ("", "Default for the training type"),
-    ("GRADIENTDESCENT", "Gradient descent"),
-    ("SCALEDCONJUGATE", "Scaled conjugate gradient"),
+    ("", "more-nn-default-training"),
+    ("GRADIENTDESCENT", "more-nn-gradient-descent"),
+    ("SCALEDCONJUGATE", "more-nn-scaled-conjugate"),
 ];
 
 /// The activation of the hidden units of an RBF; the first is the command's own default.
-pub const RBF_HIDDEN: [(&str, &str); 2] = [
-    ("NRBF", "Normalized radial basis function"),
-    ("ORBF", "Ordinary radial basis function"),
-];
+pub const RBF_HIDDEN: [(&str, &str); 2] = [("NRBF", "more-nn-nrbf"), ("ORBF", "more-nn-orbf")];
 
 /// What both networks take: the variables, rescaling, partition, output and save choices.
 #[derive(Clone, PartialEq, Debug)]
@@ -147,7 +145,10 @@ impl Default for Common {
 fn new_names(text: &str, what: &str) -> Result<Vec<String>, String> {
     let list: Vec<String> = text.split_whitespace().map(String::from).collect();
     match list.iter().find(|n| !is_valid_name(n)) {
-        Some(bad) => Err(format!("{bad} cannot name {what}")),
+        Some(bad) => Err(t_args(
+            "more-nn-bad-name",
+            &[("name", bad.as_str().into()), ("what", what.into())],
+        )),
         None => Ok(list),
     }
 }
@@ -156,10 +157,10 @@ impl Common {
     /// The command name, the variables, the rescaling and the partition.
     fn head(&self, command: &str) -> Result<String, String> {
         if self.dependents.is_empty() {
-            return Err("add at least one dependent variable".into());
+            return Err(t("more-nn-need-dependent").into());
         }
         if self.factors.is_empty() && self.covariates.is_empty() {
-            return Err("add at least one factor or covariate".into());
+            return Err(t("more-nn-need-predictor").into());
         }
         let mut all: Vec<&String> = self
             .dependents
@@ -169,7 +170,7 @@ impl Common {
             .collect();
         if self.by_variable {
             if self.partition_variable.trim().is_empty() {
-                return Err("choose the partition variable".into());
+                return Err(t("more-nb-choose-partition").into());
             }
             all.push(&self.partition_variable);
         }
@@ -178,23 +179,29 @@ impl Common {
             .enumerate()
             .find(|(i, n)| all[..*i].iter().any(|m| m.eq_ignore_ascii_case(n)))
         {
-            return Err(format!("{name} has two roles; keep it in one"));
+            return Err(t_args(
+                "more-nn-two-roles",
+                &[("name", name.as_str().into())],
+            ));
         }
         let mut text = String::from(command);
         for dependent in &self.dependents {
             text.push_str(&format!(
                 " {}",
-                names(std::slice::from_ref(dependent), "Dependent variables")?
+                names(std::slice::from_ref(dependent), t("more-nn-dependents"))?
             ));
             if self.level != 0 {
                 text.push_str(&format!(" (MLEVEL={})", LEVELS[self.level].0));
             }
         }
         if !self.factors.is_empty() {
-            text.push_str(&format!(" BY {}", names(&self.factors, "Factors")?));
+            text.push_str(&format!(" BY {}", names(&self.factors, t("more-factors"))?));
         }
         if !self.covariates.is_empty() {
-            text.push_str(&format!(" WITH {}", names(&self.covariates, "Covariates")?));
+            text.push_str(&format!(
+                " WITH {}",
+                names(&self.covariates, t("more-covariates"))?
+            ));
         }
         let mut rescale = Vec::new();
         if self.rescale_covariates != 0 {
@@ -215,12 +222,13 @@ impl Common {
             ));
         } else {
             let share = |text: &str, least, what| {
-                whole(text, least, what)?.ok_or_else(|| format!("give {what}"))
+                whole(text, least, what)?
+                    .ok_or_else(|| t_args("more-nn-give", &[("what", what.into())]))
             };
             let shares = (
-                share(&self.training, 1, "the training share")?,
-                share(&self.testing, 0, "the testing share")?,
-                share(&self.holdout, 0, "the holdout share")?,
+                share(&self.training, 1, t("more-nn-what-training"))?,
+                share(&self.testing, 0, t("more-nn-what-testing"))?,
+                share(&self.holdout, 0, t("more-nn-what-holdout"))?,
             );
             if shares != (70, 30, 0) {
                 text.push_str(&format!(
@@ -254,14 +262,14 @@ impl Common {
         }
         let mut save = Vec::new();
         if self.save_predicted {
-            let list = new_names(&self.predicted_names, "a predicted value")?;
+            let list = new_names(&self.predicted_names, t("more-nn-what-predicted"))?;
             save.push(match list.is_empty() {
                 true => "PREDVAL".to_string(),
                 false => format!("PREDVAL({})", list.join(" ")),
             });
         }
         if self.save_probabilities {
-            let list = new_names(&self.probability_roots, "a pseudo-probability")?;
+            let list = new_names(&self.probability_roots, t("more-nn-what-pseudoprob"))?;
             save.push(match list.is_empty() {
                 true => "PSEUDOPROB".to_string(),
                 false => format!("PSEUDOPROB({})", list.join(" ")),
@@ -330,10 +338,10 @@ impl Mlp {
     pub fn syntax(&self) -> Result<String, String> {
         let mut text = self.common.head("MLP")?;
         if self.automatic {
-            let min = whole(&self.min_units, 1, "the fewest units")?.unwrap_or(1);
-            let max = whole(&self.max_units, 1, "the most units")?.unwrap_or(50);
+            let min = whole(&self.min_units, 1, t("more-nn-what-fewest-units"))?.unwrap_or(1);
+            let max = whole(&self.max_units, 1, t("more-nn-what-most-units"))?.unwrap_or(50);
             if min >= max {
-                return Err("the fewest units must be below the most".into());
+                return Err(t("more-nn-units-order").into());
             }
             if (min, max) != (1, 50) {
                 text.push_str(&format!(
@@ -348,8 +356,8 @@ impl Mlp {
             if !self.auto_units {
                 let mut units = Vec::new();
                 for unit in &self.units[..self.layers] {
-                    let n = whole(unit, 1, "the number of units")?
-                        .ok_or("give the number of units of each layer")?;
+                    let n = whole(unit, 1, t("more-nn-what-units"))?
+                        .ok_or(t("more-nn-give-layer-units"))?;
                     units.push(n.to_string());
                 }
                 text.push_str(&format!(" (NUMUNITS={})", units.join(", ")));
@@ -365,11 +373,11 @@ impl Mlp {
         if self.training != 0 {
             criteria.push(format!("TRAINING={}", TRAINING[self.training].0));
             if self.optimization == 2 {
-                return Err("online and mini-batch training use gradient descent".into());
+                return Err(t("more-nn-online-gradient").into());
             }
         }
         if self.training == 2
-            && let Some(n) = whole(&self.batch_size, 2, "the mini-batch size")?
+            && let Some(n) = whole(&self.batch_size, 2, t("more-nn-what-batch"))?
         {
             criteria.push(format!("MINIBATCHSIZE={n}"));
         }
@@ -383,16 +391,16 @@ impl Mlp {
             text.push_str(&format!("\n  /CRITERIA {}", criteria.join(" ")));
         }
         let mut stop = Vec::new();
-        let steps = whole(&self.error_steps, 1, "the steps without improvement")?.unwrap_or(1);
+        let steps = whole(&self.error_steps, 1, t("more-nn-what-steps"))?.unwrap_or(1);
         if steps != 1 {
             stop.push(format!("ERRORSTEPS={steps}"));
         }
-        match whole(&self.max_minutes, 1, "the time limit")? {
+        match whole(&self.max_minutes, 1, t("more-nn-what-time"))? {
             Some(15) => {}
             Some(n) => stop.push(format!("TRAININGTIMER=ON (MAXTIME={n})")),
             None => stop.push("TRAININGTIMER=OFF".into()),
         }
-        if let Some(n) = whole(&self.max_epochs, 1, "the most passes")? {
+        if let Some(n) = whole(&self.max_epochs, 1, t("more-nn-what-passes"))? {
             stop.push(format!("MAXEPOCHS={n}"));
         }
         if !stop.is_empty() {
@@ -439,18 +447,18 @@ impl Rbf {
         let mut text = self.common.head("RBF")?;
         let mut architecture = Vec::new();
         if self.automatic {
-            let min = whole(&self.min_units, 1, "the fewest units")?;
-            let max = whole(&self.max_units, 1, "the most units")?;
+            let min = whole(&self.min_units, 1, t("more-nn-what-fewest-units"))?;
+            let max = whole(&self.max_units, 1, t("more-nn-what-most-units"))?;
             if min.is_some() || max.is_some() {
                 if min.zip(max).is_some_and(|(a, b)| a > b) {
-                    return Err("the fewest units is above the most".into());
+                    return Err(t("more-nn-units-above").into());
                 }
                 let part = |n: Option<u32>| n.map_or("AUTO".to_string(), |n| n.to_string());
                 architecture.push(format!("MINUNITS={} MAXUNITS={}", part(min), part(max)));
             }
         } else {
             let n =
-                whole(&self.units, 1, "the number of units")?.ok_or("give the number of units")?;
+                whole(&self.units, 1, t("more-nn-what-units"))?.ok_or(t("more-nn-give-units"))?;
             architecture.push(format!("NUMUNITS={n}"));
         }
         if self.hidden != 0 {
@@ -460,9 +468,9 @@ impl Rbf {
             text.push_str(&format!("\n  /ARCHITECTURE {}", architecture.join(" ")));
         }
         if !self.overlap.trim().is_empty() {
-            let overlap = parse(&self.overlap, "the overlap")?;
+            let overlap = parse(&self.overlap, t("more-nn-what-overlap"))?;
             if overlap <= 0.0 {
-                return Err("the overlap must be above 0".into());
+                return Err(t("more-nn-overlap-positive").into());
             }
             text.push_str(&format!("\n  /CRITERIA OVERLAP={}", number(overlap)));
         }

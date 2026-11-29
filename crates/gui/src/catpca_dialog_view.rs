@@ -6,6 +6,7 @@ use crate::catpca_dialog::{
     CATPCA_ROTATIONS, CATPCA_SAVE, Catpca, LOADING, OBJECT, OBLIMIN, PRINT_DESCRIP, PRINT_LOADING,
     PRINT_OBJECT, PRINT_QUANT, PROJCENTR, PROMAX, RESID, TRANS, TRIPLOT, VAF,
 };
+use crate::i18n::{t, t_args};
 use crate::mds_dialog_view::data_path;
 use crate::model_dialogs_view::name_checkboxes;
 use crate::scaling_dialog_view::{
@@ -17,37 +18,52 @@ use eframe::egui::{self, ComboBox, Ui};
 use std::path::PathBuf;
 
 pub fn catpca(ui: &mut Ui, d: &mut Catpca, picked: &mut Vec<String>, folder: &mut Option<PathBuf>) {
-    target_list(ui, "Analysis variables", &mut d.variables, picked);
+    target_list(
+        ui,
+        t("more-catpca-analysis-variables"),
+        &mut d.variables,
+        picked,
+    );
     variable_grid(
         ui,
         &d.variables,
         &mut d.settings,
-        &["Scaling level"],
+        &[t("more-catpca-scaling-level")],
         |ui, s| {
             let level = &mut s.level;
             ui.horizontal(|ui| {
                 ComboBox::from_id_salt((&s.name, "level"))
-                    .selected_text(CATPCA_LEVELS[level.level].1)
+                    .selected_text(t(CATPCA_LEVELS[level.level].1))
                     .show_index(ui, &mut level.level, CATPCA_LEVELS.len(), |i| {
-                        CATPCA_LEVELS[i].1
+                        t(CATPCA_LEVELS[i].1)
                     });
                 if level.spline() {
-                    ui.label("degree");
+                    ui.label(t("more-catpca-degree"));
                     small_field(ui, true, &mut level.degree);
-                    ui.label("knots");
+                    ui.label(t("more-catpca-knots"));
                     small_field(ui, true, &mut level.knots);
                 }
             });
         },
     );
-    ui.weak("A spline has a degree from 1 and interior knots from 0");
-    target_list(ui, "Labeling variables (optional)", &mut d.labels, picked);
-    ui.weak("Not analyzed; they label objects or are listed beside the object scores");
-    field(ui, "Supplementary cases", &mut d.objects, 160.0);
-    ui.weak("Case numbers, ranges as 4-9; they are placed after the fit");
+    ui.weak(t("more-catpca-spline-hint"));
+    target_list(
+        ui,
+        t("more-catpca-labeling-variables"),
+        &mut d.labels,
+        picked,
+    );
+    ui.weak(t("more-catpca-labeling-hint"));
+    field(
+        ui,
+        t("more-catpca-supplementary-cases"),
+        &mut d.objects,
+        160.0,
+    );
+    ui.weak(t("more-catpca-cases-hint"));
     ui.add_space(6.0);
     let all = d.all_variables();
-    egui::CollapsingHeader::new("Model").show(ui, |ui| {
+    egui::CollapsingHeader::new(t("more-model")).show(ui, |ui| {
         model_fields(
             ui,
             &mut d.dimensions,
@@ -58,39 +74,44 @@ pub fn catpca(ui: &mut Ui, d: &mut Catpca, picked: &mut Vec<String>, folder: &mu
         );
         choice(
             ui,
-            "Object scores",
+            t("more-object-scores"),
             &CATPCA_CONFIGURATIONS,
             &mut d.configuration,
         );
         if d.configuration > 0 {
             data_path(
                 ui,
-                "Configuration file",
+                t("more-catpca-configuration-file"),
                 &mut d.configuration_file,
                 false,
                 folder,
             );
-            ui.weak("Its first numeric variables give the scores, one per dimension and case");
+            ui.weak(t("more-catpca-configuration-hint"));
         }
     });
-    egui::CollapsingHeader::new("Rotation").show(ui, |ui| {
-        choice(ui, "Method", &CATPCA_ROTATIONS, &mut d.rotation);
+    egui::CollapsingHeader::new(t("more-catpca-rotation")).show(ui, |ui| {
+        choice(
+            ui,
+            t("more-catpca-method"),
+            &CATPCA_ROTATIONS,
+            &mut d.rotation,
+        );
         ui.horizontal(|ui| {
             ui.label("Kappa");
             small_field(ui, d.rotation == PROMAX, &mut d.kappa);
             ui.label("Delta");
             small_field(ui, d.rotation == OBLIMIN, &mut d.delta);
         });
-        ui.weak("Promax kappa from 1 to below 10000; oblimin delta at most 0.8");
+        ui.weak(t("more-catpca-rotation-hint"));
         ui.add_enabled(
             d.rotation > 0,
-            egui::Checkbox::new(&mut d.kaiser, "Kaiser normalization"),
+            egui::Checkbox::new(&mut d.kaiser, t("more-catpca-kaiser")),
         );
     });
-    egui::CollapsingHeader::new("Statistics").show(ui, |ui| {
+    egui::CollapsingHeader::new(t("more-statistics")).show(ui, |ui| {
         checkboxes(ui, &CATPCA_PRINT, &mut d.print);
         if d.print[PRINT_LOADING] {
-            ui.checkbox(&mut d.sort_loadings, "Sort loadings by size");
+            ui.checkbox(&mut d.sort_loadings, t("more-catpca-sort-loadings"));
         }
         print_lists(
             ui,
@@ -108,12 +129,12 @@ pub fn catpca(ui: &mut Ui, d: &mut Catpca, picked: &mut Vec<String>, folder: &mu
             },
         );
     });
-    egui::CollapsingHeader::new("Plots").show(ui, |ui| plots(ui, d, &all));
-    egui::CollapsingHeader::new("Save").show(ui, |ui| {
+    egui::CollapsingHeader::new(t("more-plots")).show(ui, |ui| plots(ui, d, &all));
+    egui::CollapsingHeader::new(t("more-save")).show(ui, |ui| {
         save_section(ui, &CATPCA_SAVE, &mut d.save, &mut d.save_roots);
-        ui.weak("Multiple nominal variables keep 3 characters of the root of quantified variables");
+        ui.weak(t("more-catpca-root-hint"));
     });
-    egui::CollapsingHeader::new("Write to Files").show(ui, |ui| {
+    egui::CollapsingHeader::new(t("more-catpca-write-files")).show(ui, |ui| {
         outfile_section(
             ui,
             &CATPCA_OUTFILE,
@@ -134,8 +155,8 @@ fn plots(ui: &mut Ui, d: &mut Catpca, all: &[String]) {
                 let on = joint || (i != BIPLOT && i != TRIPLOT);
                 let mut off = false;
                 let flag = if on { &mut d.plots[i] } else { &mut off };
-                ui.add_enabled(on, egui::Checkbox::new(flag, *label))
-                    .on_disabled_hover_text("Not drawn with independent normalization");
+                ui.add_enabled(on, egui::Checkbox::new(flag, t(label)))
+                    .on_disabled_hover_text(t("more-catpca-not-independent"));
                 if i % 2 == 1 {
                     ui.end_row();
                 }
@@ -148,18 +169,15 @@ fn plots(ui: &mut Ui, d: &mut Catpca, all: &[String]) {
             continue;
         }
         if i == BIPLOT {
-            ui.checkbox(
-                &mut d.biplot_centroids,
-                "Biplot with centroids instead of loadings",
-            );
+            ui.checkbox(&mut d.biplot_centroids, t("more-catpca-biplot-centroids"));
         }
         if i == PROJCENTR {
             ui.horizontal(|ui| {
-                ui.label("Project the centroids of");
+                ui.label(t("more-catpca-project-centroids"));
                 ComboBox::from_id_salt("projected")
                     .selected_text(match d.variables.contains(&d.projected) {
                         true => d.projected.as_str(),
-                        false => "choose",
+                        false => t("more-catpca-choose"),
                     })
                     .show_ui(ui, |ui| {
                         for name in &d.variables {
@@ -169,10 +187,10 @@ fn plots(ui: &mut Ui, d: &mut Catpca, all: &[String]) {
             });
         }
         match i {
-            OBJECT => ui.label("Object points labeled by (none: case numbers)"),
-            LOADING => ui.label("Loadings of"),
-            PROJCENTR => ui.label("Onto the vectors of"),
-            _ => ui.label(format!("{label} of")),
+            OBJECT => ui.label(t("more-catpca-object-labels")),
+            LOADING => ui.label(t("more-catpca-loadings-of")),
+            PROJCENTR => ui.label(t("more-catpca-onto")),
+            _ => ui.label(t_args("more-catpca-plot-of", &[("plot", t(label).into())])),
         };
         let options = d.plot_options(i);
         ui.push_id(("plot", i), |ui| {
@@ -180,10 +198,7 @@ fn plots(ui: &mut Ui, d: &mut Catpca, all: &[String]) {
         });
         match i {
             LOADING => {
-                ui.checkbox(
-                    &mut d.loading_centroids,
-                    "With centroids of multiple nominal variables",
-                );
+                ui.checkbox(&mut d.loading_centroids, t("more-catpca-loading-centroids"));
                 if d.loading_centroids {
                     ui.push_id("centroids", |ui| {
                         name_checkboxes(ui, &multiple, &mut d.centroids)
@@ -191,13 +206,13 @@ fn plots(ui: &mut Ui, d: &mut Catpca, all: &[String]) {
                 }
             }
             BIPLOT => {
-                ui.label("Biplot objects labeled by (none: case numbers)");
+                ui.label(t("more-catpca-biplot-labels"));
                 ui.push_id("biplot labels", |ui| {
                     name_checkboxes(ui, all, &mut d.biplot_labels)
                 });
             }
             TRIPLOT => {
-                ui.label("Triplot objects labeled by (none: case numbers)");
+                ui.label(t("more-catpca-triplot-labels"));
                 ui.push_id("triplot labels", |ui| {
                     name_checkboxes(ui, all, &mut d.triplot_labels)
                 });
@@ -205,7 +220,7 @@ fn plots(ui: &mut Ui, d: &mut Catpca, all: &[String]) {
             _ => {}
         }
     }
-    ui.weak("No variable checked plots every variable the plot can show");
+    ui.weak(t("more-catpca-none-checked"));
     plot_options(
         ui,
         (d.plots[TRANS] || d.plots[RESID], &mut d.plot_dimensions),
@@ -214,5 +229,5 @@ fn plots(ui: &mut Ui, d: &mut Catpca, all: &[String]) {
         &mut d.ndim_first,
         &mut d.ndim_last,
     );
-    ui.weak("Only multiple nominal variables have more than one dimension to plot");
+    ui.weak(t("more-catpca-dimensions-hint"));
 }

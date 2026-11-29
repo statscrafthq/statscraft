@@ -27,6 +27,12 @@ macro_rules! catalog {
             include_str!(concat!("../i18n/", $code, "/dialogs-core.ftl")),
             include_str!(concat!("../i18n/", $code, "/dialogs-stats.ftl")),
             include_str!(concat!("../i18n/", $code, "/dialogs-models.ftl")),
+            include_str!(concat!("../i18n/", $code, "/dialogs-more.ftl")),
+            include_str!(concat!("../i18n/", $code, "/dialogs-more-ts.ftl")),
+            include_str!(concat!("../i18n/", $code, "/dialogs-more-mds.ftl")),
+            include_str!(concat!("../i18n/", $code, "/dialogs-more-graph.ftl")),
+            include_str!(concat!("../i18n/", $code, "/dialogs-more-mining.ftl")),
+            include_str!(concat!("../i18n/", $code, "/dialogs-more-conj.ftl")),
         ]
     };
 }

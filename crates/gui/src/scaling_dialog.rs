@@ -4,6 +4,7 @@
 //! variables and written data. Each dialog adds its own tables, plots and options.
 
 use crate::dialogs::whole;
+use crate::i18n::{FluentValue, t, t_args};
 use crate::loglinear_dialog::optional;
 use crate::proximities_dialog::output_target;
 use crate::stats_dialogs::parse;
@@ -12,31 +13,31 @@ use statscraft_data::{Dataset, is_valid_name};
 
 /// How a variable is recoded before the analysis; the first leaves the command's own coding.
 pub const SCALING_DISCRETIZE: [(&str, &str); 5] = [
-    ("", "As coded"),
-    ("GROUPING", "Groups"),
-    ("EQINTV", "Equal intervals"),
-    ("RANKING", "Ranks"),
-    ("MULTIPLYING", "Scaled z-scores"),
+    ("", "more-scal-as-coded"),
+    ("GROUPING", "more-scal-groups"),
+    ("EQINTV", "more-scal-equal-intervals"),
+    ("RANKING", "more-scal-ranks"),
+    ("MULTIPLYING", "more-scal-scaled-z"),
 ];
 
 /// How the missing values of a variable are handled; the first is the default.
 pub const SCALING_MISSING: [(&str, &str); 6] = [
-    ("PASSIVE MODEIMPU", "Passive"),
-    ("PASSIVE EXTRACAT", "Passive, own category in correlations"),
-    ("ACTIVE MODEIMPU", "Fill in the mode"),
-    ("ACTIVE EXTRACAT", "Fill in an extra category"),
-    ("ACTIVE RANDIMPU", "Fill in a random category"),
-    ("LISTWISE", "Leave the case out"),
+    ("PASSIVE MODEIMPU", "more-scal-passive"),
+    ("PASSIVE EXTRACAT", "more-scal-passive-category"),
+    ("ACTIVE MODEIMPU", "more-scal-fill-mode"),
+    ("ACTIVE EXTRACAT", "more-scal-fill-extra"),
+    ("ACTIVE RANDIMPU", "more-scal-fill-random"),
+    ("LISTWISE", "more-scal-leave-out"),
 ];
 
 pub const LISTWISE: usize = 5;
 
 pub const SCALING_NORMALIZATIONS: [(&str, &str); 5] = [
-    ("VPRINCIPAL", "Variable principal"),
-    ("OPRINCIPAL", "Object principal"),
-    ("SYMMETRICAL", "Symmetrical"),
-    ("INDEPENDENT", "Independent"),
-    ("", "Custom value"),
+    ("VPRINCIPAL", "more-scal-variable-principal"),
+    ("OPRINCIPAL", "more-scal-object-principal"),
+    ("SYMMETRICAL", "more-scal-symmetrical"),
+    ("INDEPENDENT", "more-scal-independent"),
+    ("", "more-scal-custom-value"),
 ];
 
 pub const INDEPENDENT: usize = 3;
@@ -84,10 +85,13 @@ impl<L> ScalingVariable<L> {
         if self.supplementary {
             return Ok(None);
         }
-        let what = format!("the weight of {}", self.name);
+        let what = t_args(
+            "more-scal-what-weight",
+            &[("name", self.name.as_str().into())],
+        );
         match optional(&self.weight, &what)? {
             None => Ok(None),
-            Some(w) if w <= 0.0 => Err(format!("{what} must be above 0")),
+            Some(w) if w <= 0.0 => Err(t_args("more-scal-above-0", &[("what", what.into())])),
             Some(1.0) => Ok(None),
             Some(w) => Ok(Some(format!("WEIGHT={}", number(w)))),
         }
@@ -99,10 +103,12 @@ impl<L> ScalingVariable<L> {
         Ok(match self.discretize {
             0 => None,
             1 => {
-                let n = whole(&self.groups, 1, &format!("the number of groups of {name}"))?
-                    .ok_or_else(|| format!("give the number of groups of {name}"))?;
+                let args = [("name", FluentValue::from(name.as_str()))];
+                let what = t_args("more-scal-what-groups", &args);
+                let n = whole(&self.groups, 1, &what)?
+                    .ok_or_else(|| t_args("more-scal-give-groups", &args))?;
                 if n >= 1_000_000_000 {
-                    return Err(format!("the number of groups of {name} is too large"));
+                    return Err(t_args("more-scal-groups-too-large", &args));
                 }
                 Some(match self.uniform {
                     true => format!("GROUPING NCAT={n} DISTR=UNIFORM"),
@@ -110,9 +116,10 @@ impl<L> ScalingVariable<L> {
                 })
             }
             2 => {
-                let width = parse(&self.width, &format!("the interval width of {name}"))?;
+                let args = [("name", FluentValue::from(name.as_str()))];
+                let width = parse(&self.width, &t_args("more-scal-what-width", &args))?;
                 if width <= 0.0 {
-                    return Err(format!("the interval width of {name} must be above 0"));
+                    return Err(t_args("more-scal-width-above-0", &args));
                 }
                 Some(format!("GROUPING EQINTV={}", number(width)))
             }
@@ -139,11 +146,11 @@ pub fn analysis_settings<L: Clone + Default>(
     settings: &[ScalingVariable<L>],
 ) -> Result<Vec<ScalingVariable<L>>, String> {
     if variables.len() < 2 {
-        return Err("add at least two analysis variables".into());
+        return Err(t("more-scal-two-variables").into());
     }
     let out: Vec<ScalingVariable<L>> = variables.iter().map(|n| setting(settings, n)).collect();
     if out.iter().all(|s| s.supplementary) {
-        return Err("at least one analysis variable must not be supplementary".into());
+        return Err(t("more-scal-one-active").into());
     }
     Ok(out)
 }
@@ -171,7 +178,9 @@ pub fn still(offered: &[String], chosen: &[String]) -> Vec<String> {
 /// A whole number of at least `least` and below the syntax's limit, or None for an empty field.
 pub fn bounded(text: &str, least: u32, what: &str) -> Result<Option<u32>, String> {
     match whole(text, least, what)? {
-        Some(n) if n >= 1_000_000_000 => Err(format!("{what} must be below 1000000000")),
+        Some(n) if n >= 1_000_000_000 => {
+            Err(t_args("more-scal-below-limit", &[("what", what.into())]))
+        }
         n => Ok(n),
     }
 }
@@ -179,7 +188,7 @@ pub fn bounded(text: &str, least: u32, what: &str) -> Result<Option<u32>, String
 /// Case numbers and ranges such as `3 8 10-12`, as the syntax writes them, checked against the
 /// number of cases; also the number of cases they name.
 pub fn case_numbers(text: &str, cases: usize) -> Result<(String, usize), String> {
-    let wrong = || "give supplementary cases as whole numbers from 1, ranges as 4-9".to_string();
+    let wrong = || t("more-scal-cases-format").to_string();
     let spaced = text.replace(',', " ").replace('-', " - ");
     let mut tokens = spaced.split_whitespace().peekable();
     let mut named = vec![false; cases];
@@ -196,13 +205,15 @@ pub fn case_numbers(text: &str, cases: usize) -> Result<(String, usize), String>
             None => first,
         };
         if last < first {
-            return Err(format!(
-                "the supplementary range {first}-{last} runs backward"
+            return Err(t_args(
+                "more-scal-range-backward",
+                &[("first", first.into()), ("last", last.into())],
             ));
         }
         if last > cases {
-            return Err(format!(
-                "supplementary case {last} is past the last case ({cases})"
+            return Err(t_args(
+                "more-scal-case-past-last",
+                &[("case", last.into()), ("cases", cases.into())],
             ));
         }
         named[first - 1..last].iter_mut().for_each(|n| *n = true);
@@ -255,9 +266,9 @@ pub fn data_subcommands<L>(
             discretization.push(format!("{}({how})", s.name));
         }
         if s.supplementary && s.missing == LISTWISE {
-            return Err(format!(
-                "supplementary variable {} cannot leave cases out for missing values",
-                s.name
+            return Err(t_args(
+                "more-scal-supplementary-listwise",
+                &[("name", s.name.as_str().into())],
             ));
         }
         if s.missing > 0 {
@@ -276,7 +287,7 @@ pub fn data_subcommands<L>(
         let (list, count) = case_numbers(objects, cases)?;
         // the command needs three active cases
         if cases.saturating_sub(count) < 3 {
-            return Err("at least three cases must stay out of the supplementary ones".into());
+            return Err(t("more-scal-three-active-cases").into());
         }
         supplementary.push(format!("OBJECT({list})"));
     }
@@ -305,16 +316,16 @@ pub fn model_subcommands(
 ) -> Result<(String, u32), String> {
     let mut text = String::new();
     // the command lowers more dimensions than the data allow, with a warning
-    let dims = bounded(dimensions, 1, "the number of dimensions")?.unwrap_or(2);
+    let dims = bounded(dimensions, 1, t("more-what-number-of-dimensions"))?.unwrap_or(2);
     if dims != 2 {
         text.push_str(&format!("\n  /DIMENSION={dims}"));
     }
     match normalization {
         0 => {}
         4 => {
-            let q = parse(q, "the normalization value")?;
+            let q = parse(q, t("more-scal-what-normalization"))?;
             if !(-1.0..=1.0).contains(&q) {
-                return Err("the normalization value lies from -1 to 1".into());
+                return Err(t("more-scal-normalization-range").into());
             }
             if q != -1.0 {
                 text.push_str(&format!("\n  /NORMALIZATION={}", number(q)));
@@ -325,13 +336,13 @@ pub fn model_subcommands(
             SCALING_NORMALIZATIONS[i].0
         )),
     }
-    let iterations = bounded(max_iterations, 1, "the most iterations")?.unwrap_or(100);
+    let iterations = bounded(max_iterations, 1, t("more-what-most-iterations"))?.unwrap_or(100);
     if iterations != 100 {
         text.push_str(&format!("\n  /MAXITER={iterations}"));
     }
-    if let Some(c) = optional(convergence, "the convergence criterion")? {
+    if let Some(c) = optional(convergence, t("more-scal-what-convergence"))? {
         if c <= 0.0 {
-            return Err("the convergence criterion must be above 0".into());
+            return Err(t("more-scal-convergence-above-0").into());
         }
         if c != 0.00001 {
             text.push_str(&format!("\n  /CRITITER={}", number(c)));
@@ -417,7 +428,7 @@ pub fn paren(list: &[String]) -> String {
 /// labels in full.
 pub fn label_length(text: &str, labeled: bool) -> Result<String, String> {
     let length = match labeled {
-        true => whole(text, 0, "the longest label")?,
+        true => whole(text, 0, t("more-scal-what-longest-label"))?,
         false => None,
     };
     // the command lowers a longer length to its own limit
@@ -428,13 +439,14 @@ pub fn label_length(text: &str, labeled: bool) -> Result<String, String> {
 /// while such a plot is on.
 pub fn per_variable(text: &str, on: bool, dims: u32) -> Result<String, String> {
     let n = match on {
-        true => bounded(text, 1, "the plotted dimensions")?,
+        true => bounded(text, 1, t("more-scal-what-plotted-dimensions"))?,
         false => None,
     };
     Ok(match n {
         Some(n) if n > dims => {
-            return Err(format!(
-                "the plotted dimensions per variable must be at most {dims}"
+            return Err(t_args(
+                "more-scal-plotted-at-most",
+                &[("dims", dims.into())],
             ));
         }
         Some(n) if n > 1 => format!("({n})"),
@@ -445,19 +457,15 @@ pub fn per_variable(text: &str, on: bool, dims: u32) -> Result<String, String> {
 /// NDIM(first,last), checked against the number of dimensions.
 pub fn ndim(first: &str, last: &str, dims: u32) -> Result<String, String> {
     if dims < 2 {
-        return Err("plotting a range of dimensions needs at least two".into());
+        return Err(t("more-scal-range-needs-two").into());
     }
-    let first = whole(first, 1, "the first plotted dimension")?.unwrap_or(1);
+    let first = whole(first, 1, t("more-scal-what-first-dimension"))?.unwrap_or(1);
     if first >= dims {
-        return Err(format!(
-            "the first plotted dimension must be below the number of dimensions ({dims})"
-        ));
+        return Err(t_args("more-scal-first-below", &[("dims", dims.into())]));
     }
-    let last = whole(last, 1, "the last plotted dimension")?.unwrap_or(dims);
+    let last = whole(last, 1, t("more-scal-what-last-dimension"))?.unwrap_or(dims);
     if last <= first || last > dims {
-        return Err(format!(
-            "the last plotted dimension must be above the first and at most {dims}"
-        ));
+        return Err(t_args("more-scal-last-range", &[("dims", dims.into())]));
     }
     Ok(format!("NDIM({first},{last})"))
 }
@@ -465,7 +473,7 @@ pub fn ndim(first: &str, last: &str, dims: u32) -> Result<String, String> {
 /// /SAVE of the checked entries of `table` (keyword, label, longest root), each with its root;
 /// an empty root is the command's own.
 pub fn save_syntax(
-    table: &[(&str, &str, usize)],
+    table: &[(&str, &'static str, usize)],
     flags: &[bool],
     roots: &[String],
 ) -> Result<String, String> {
@@ -477,12 +485,15 @@ pub fn save_syntax(
         match roots[i].trim() {
             "" => saves.push(keyword.to_string()),
             root if !is_valid_name(root) || root.starts_with('#') => {
-                return Err(format!("{root} cannot start variable names"));
+                return Err(t_args("more-scal-bad-root", &[("root", root.into())]));
             }
             root if root.chars().count() > *longest => {
-                return Err(format!(
-                    "the root of the {} has at most {longest} characters",
-                    label.to_lowercase()
+                return Err(t_args(
+                    "more-scal-root-too-long",
+                    &[
+                        ("what", t(label).to_lowercase().into()),
+                        ("longest", (*longest).into()),
+                    ],
                 ));
             }
             root => saves.push(format!("{keyword}({root})")),
@@ -497,7 +508,7 @@ pub fn save_syntax(
 /// /OUTFILE of the entries of `table` given a place: nowhere (0), a data file (1) or a new
 /// dataset (2); also the DATASET DECLARE commands that go before the command.
 pub fn outfile_syntax(
-    table: &[(&str, &str)],
+    table: &[(&str, &'static str)],
     choices: &[usize],
     files: &[String],
     datasets: &[String],
@@ -506,7 +517,7 @@ pub fn outfile_syntax(
     let mut places: Vec<String> = Vec::new();
     let mut declare = String::new();
     for (i, (keyword, label)) in table.iter().enumerate() {
-        let what = label.to_lowercase();
+        let what = t(label).to_lowercase();
         let Some(target) = output_target(choices[i], &files[i], &datasets[i], &what)? else {
             continue;
         };
@@ -516,7 +527,7 @@ pub fn outfile_syntax(
             _ => datasets[i].trim().to_lowercase(),
         };
         if places.contains(&place) {
-            return Err(format!("the {what} need a place of their own"));
+            return Err(t_args("more-scal-own-place", &[("what", what.into())]));
         }
         places.push(place);
         // the command writes into a dataset only when one of that name exists
