@@ -6,7 +6,7 @@
 //! significance for one or two pairs, none for a constant variable; a Spearman rho of 1 or -1
 //! has the significance 0. Scripts in lab/oracles/edge-nc.
 
-use crate::common::run_on;
+use crate::common::{carry_headers, run_on};
 use statscraft_engine::{Cell, Table};
 
 const DATA: &str = "DATA LIST FREE /x y z c m w (6F14.2).
@@ -49,13 +49,7 @@ fn row_keys(table: &Table) -> Vec<String> {
         .rows
         .iter()
         .map(|row| {
-            for (slot, cell) in carried.iter_mut().zip(row) {
-                if let Cell::Text(t) = cell
-                    && !t.is_empty()
-                {
-                    slot.clone_from(t);
-                }
-            }
+            carry_headers(&mut carried, row);
             let last = match &row[2] {
                 Cell::Text(t) => t.clone(),
                 _ => String::new(),

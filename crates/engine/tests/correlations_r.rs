@@ -4,6 +4,7 @@
 //! definitions; the partial correlations from the residuals of `lm` with the t test on
 //! N - 2 - k degrees of freedom).
 
+use crate::common::carry_headers;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
 
@@ -60,13 +61,6 @@ fn near(got: f64, want: f64, what: &str) {
     );
 }
 
-fn text(cell: &Cell) -> &str {
-    match cell {
-        Cell::Text(s) => s,
-        _ => "",
-    }
-}
-
 /// The number in column `column` (a variable) of the row whose leading labels are `key`: the
 /// leading cells of a row repeat the label above when they are empty.
 fn at(table: &Table, key: &[&str], column: &str) -> f64 {
@@ -78,11 +72,7 @@ fn at(table: &Table, key: &[&str], column: &str) -> f64 {
     let at = titles.iter().position(|c| c == column).expect("the column");
     let mut carried = vec![String::new(); lead];
     for row in &table.rows {
-        for (i, label) in carried.iter_mut().enumerate() {
-            if !text(&row[i]).is_empty() {
-                *label = text(&row[i]).to_string();
-            }
-        }
+        carry_headers(&mut carried, row);
         if carried == key {
             return match row[at] {
                 Cell::Number(n) => n,
