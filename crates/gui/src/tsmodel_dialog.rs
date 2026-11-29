@@ -428,9 +428,7 @@ impl Tsmodel {
         }
         numeric(data, self.dependents.iter().chain(&self.independents))?;
         if self.method == 1 && !self.independents.is_empty() {
-            return Err(
-                t("more-tsm-smoothing-no-predictors").into(),
-            );
+            return Err(t("more-tsm-smoothing-no-predictors").into());
         }
         let (predict, mut lines) = self.outputs.parts(false)?;
         let mut model = format!("/MODEL DEPENDENT={}", self.dependents.join(" "));

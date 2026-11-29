@@ -68,7 +68,12 @@ pub fn areg(ui: &mut Ui, d: &mut Areg, picked: &mut Vec<String>) {
     target_list(ui, t("more-fc-independents"), &mut d.independents, picked);
     ui.add_space(6.0);
     choice(ui, t("more-fc-method"), &AREG_METHODS, &mut d.method);
-    choice(ui, t("more-ts-constant"), &CONSTANT_CHOICES, &mut d.constant);
+    choice(
+        ui,
+        t("more-ts-constant"),
+        &CONSTANT_CHOICES,
+        &mut d.constant,
+    );
     field(ui, t("more-fc-starting-rho"), &mut d.rho, 60.0);
     ui.weak(t("more-fc-rho-note"));
     field(ui, t("more-most-iterations"), &mut d.mxiter, 60.0);
@@ -81,7 +86,12 @@ pub fn two_sls(ui: &mut Ui, d: &mut TwoSls, picked: &mut Vec<String>) {
     target_list(ui, t("more-fc-instrumental"), &mut d.instruments, picked);
     ui.weak(t("more-fc-instruments-note"));
     ui.add_space(6.0);
-    choice(ui, t("more-ts-constant"), &CONSTANT_CHOICES, &mut d.constant);
+    choice(
+        ui,
+        t("more-ts-constant"),
+        &CONSTANT_CHOICES,
+        &mut d.constant,
+    );
     ui.checkbox(&mut d.covariances, t("more-fc-covariances"));
     ui.checkbox(&mut d.save_predicted, t("more-fc-save-predicted"));
     ui.checkbox(&mut d.save_residuals, t("more-fc-save-residuals"));

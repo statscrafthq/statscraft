@@ -78,15 +78,9 @@ pub fn anomaly(ui: &mut Ui, d: &mut Anomaly, picked: &mut Vec<String>) {
     });
     ui.add_space(6.0);
     egui::CollapsingHeader::new(t("more-missing-values")).show(ui, |ui| {
-        ui.checkbox(
-            &mut d.apply_missing,
-            t("more-two-keep-missing"),
-        );
+        ui.checkbox(&mut d.apply_missing, t("more-two-keep-missing"));
         ui.add_enabled_ui(d.apply_missing, |ui| {
-            ui.checkbox(
-                &mut d.missing_share,
-                t("more-two-missing-share"),
-            );
+            ui.checkbox(&mut d.missing_share, t("more-two-missing-share"));
         });
     });
     egui::CollapsingHeader::new(t("more-output")).show(ui, |ui| {

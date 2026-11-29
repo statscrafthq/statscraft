@@ -117,12 +117,32 @@ fn transfers(ui: &mut Ui, d: &mut Tsmodel) {
                 ui.strong(name);
                 field(ui, t("more-tsm-numerator"), &mut row.num, 80.0);
                 field(ui, t("more-tsm-denominator"), &mut row.den, 80.0);
-                field(ui, t("more-tsm-seasonal-numerator"), &mut row.num_seasonal, 80.0);
-                field(ui, t("more-tsm-seasonal-denominator"), &mut row.den_seasonal, 80.0);
+                field(
+                    ui,
+                    t("more-tsm-seasonal-numerator"),
+                    &mut row.num_seasonal,
+                    80.0,
+                );
+                field(
+                    ui,
+                    t("more-tsm-seasonal-denominator"),
+                    &mut row.den_seasonal,
+                    80.0,
+                );
                 field(ui, t("more-tsm-differencing"), &mut row.diff, 50.0);
-                field(ui, t("more-tsm-seasonal-differencing"), &mut row.diff_seasonal, 50.0);
+                field(
+                    ui,
+                    t("more-tsm-seasonal-differencing"),
+                    &mut row.diff_seasonal,
+                    50.0,
+                );
                 field(ui, t("more-tsm-delay"), &mut row.delay, 50.0);
-                choice(ui, t("more-tsm-transform"), &TS_TRANSFORMS, &mut row.transform);
+                choice(
+                    ui,
+                    t("more-tsm-transform"),
+                    &TS_TRANSFORMS,
+                    &mut row.transform,
+                );
             });
         }
     });
@@ -158,7 +178,12 @@ fn known_outliers(ui: &mut Ui, d: &mut Tsmodel) {
 }
 
 pub fn tsmodel(ui: &mut Ui, d: &mut Tsmodel, picked: &mut Vec<String>) {
-    target_list(ui, t("more-tsm-dependent-series"), &mut d.dependents, picked);
+    target_list(
+        ui,
+        t("more-tsm-dependent-series"),
+        &mut d.dependents,
+        picked,
+    );
     target_list(ui, t("more-tsm-independents"), &mut d.independents, picked);
     ui.weak(t("more-tsm-predictors-hint"));
     ui.add_space(6.0);
@@ -171,7 +196,12 @@ pub fn tsmodel(ui: &mut Ui, d: &mut Tsmodel, picked: &mut Vec<String>) {
         }
         1 => {
             choice(ui, t("more-tsm-type"), &TS_SMOOTHING, &mut d.smoothing);
-            choice(ui, t("more-tsm-transform"), &TS_TRANSFORMS, &mut d.transform);
+            choice(
+                ui,
+                t("more-tsm-transform"),
+                &TS_TRANSFORMS,
+                &mut d.transform,
+            );
         }
         _ => {
             ui.weak(t("more-tsm-orders-hint"));
@@ -180,9 +210,19 @@ pub fn tsmodel(ui: &mut Ui, d: &mut Tsmodel, picked: &mut Vec<String>) {
             field(ui, t("more-tsm-seasonal-ar"), &mut d.ar_seasonal, 80.0);
             field(ui, t("more-tsm-seasonal-ma"), &mut d.ma_seasonal, 80.0);
             field(ui, t("more-tsm-differencing"), &mut d.diff, 50.0);
-            field(ui, t("more-tsm-seasonal-differencing"), &mut d.diff_seasonal, 50.0);
+            field(
+                ui,
+                t("more-tsm-seasonal-differencing"),
+                &mut d.diff_seasonal,
+                50.0,
+            );
             ui.checkbox(&mut d.constant, t("more-tsm-constant"));
-            choice(ui, t("more-tsm-transform"), &TS_TRANSFORMS, &mut d.transform);
+            choice(
+                ui,
+                t("more-tsm-transform"),
+                &TS_TRANSFORMS,
+                &mut d.transform,
+            );
             transfers(ui, d);
             known_outliers(ui, d);
         }
@@ -208,10 +248,7 @@ pub fn tsmodel(ui: &mut Ui, d: &mut Tsmodel, picked: &mut Vec<String>) {
 pub fn tsapply(ui: &mut Ui, d: &mut Tsapply) {
     model_file(ui, t("more-model-file"), &mut d.file, false);
     ui.add_space(6.0);
-    ui.checkbox(
-        &mut d.reestimate,
-        t("more-tsm-reestimate"),
-    );
+    ui.checkbox(&mut d.reestimate, t("more-tsm-reestimate"));
     ui.weak(t("more-tsm-reestimate-hint"));
     field(ui, t("more-tsm-models"), &mut d.models, 200.0);
     ui.horizontal(|ui| {

@@ -184,3 +184,10 @@ same way. Add a term here when a catalog uses it for the first time.
 | Target (of a process, with specification limits) | Valor objetivo |
 | Subgroup, Moving range | Subgrupo, Rango móvil |
 | Nonconforming, Conforming | No conforme, Conforme |
+| Standard deviation | Desviación típica |
+| Outlier | Valor atípico |
+| Target (of a model) | Destino |
+| Predictor | Predictor |
+| Peer group | Grupo de pares |
+| Lag, Differencing | Retardo, Diferenciación |
+| Anomaly index | Índice de anomalía |

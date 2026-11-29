@@ -122,7 +122,10 @@ impl TwoStep {
             .iter()
             .find(|n| !self.continuous.contains(n))
         {
-            return Err(t_args("more-two-not-continuous", &[("name", name.as_str().into())]));
+            return Err(t_args(
+                "more-two-not-continuous",
+                &[("name", name.as_str().into())],
+            ));
         }
         if !self.unstandardized.is_empty() {
             text.push_str(&format!(

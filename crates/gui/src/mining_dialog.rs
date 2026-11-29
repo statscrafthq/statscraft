@@ -113,7 +113,10 @@ impl Aim {
         if self.categorical.is_empty() && self.continuous.is_empty() {
             return Err(t("more-two-need-variables").into());
         }
-        once_only(&[&self.categorical, &self.continuous], t("more-mine-what-variables"))?;
+        once_only(
+            &[&self.categorical, &self.continuous],
+            t("more-mine-what-variables"),
+        )?;
         if self
             .categorical
             .iter()
@@ -273,14 +276,20 @@ impl FeatureSelection {
         if target.is_empty() {
             return Err(t("more-mine-set-target").into());
         }
-        once_only(&[&self.factors, &self.covariates], t("more-mine-what-predictors"))?;
+        once_only(
+            &[&self.factors, &self.covariates],
+            t("more-mine-what-predictors"),
+        )?;
         if self
             .factors
             .iter()
             .chain(&self.covariates)
             .any(|n| n.eq_ignore_ascii_case(target))
         {
-            return Err(t_args("more-mine-target-not-predictor", &[("name", target.into())]));
+            return Err(t_args(
+                "more-mine-target-not-predictor",
+                &[("name", target.into())],
+            ));
         }
         let mut text = format!("SELECTPRED {target}");
         if self.level != 0 {
@@ -306,7 +315,12 @@ impl FeatureSelection {
                 }
                 Ok::<(), String>(())
             };
-            percent(&self.pct_missing, t("more-mine-what-percent-missing"), "PCTMISSING", 70.0)?;
+            percent(
+                &self.pct_missing,
+                t("more-mine-what-percent-missing"),
+                "PCTMISSING",
+                70.0,
+            )?;
             percent(
                 &self.pct_equal,
                 t("more-mine-what-percent-one-category"),
@@ -340,18 +354,20 @@ impl FeatureSelection {
             let n = count(&self.size, 1, t("more-mine-what-predictors-to-keep"))?;
             criteria.push(format!("SIZE={n}"));
         }
-        let cutoff = within(&self.pcutoff, t("more-mine-what-significance-cutoff"), 0.0, true, 1.0)?;
+        let cutoff = within(
+            &self.pcutoff,
+            t("more-mine-what-significance-cutoff"),
+            0.0,
+            true,
+            1.0,
+        )?;
         if cutoff != 0.05 {
             criteria.push(format!("PCUTOFF={}", number(cutoff)));
         }
         if self.ranking != 0 {
             criteria.push(format!("RANKING={}", RANKINGS[self.ranking].0));
         }
-        let extra = whole(
-            &self.show_unselected,
-            0,
-            t("more-mine-what-unselected"),
-        )?;
+        let extra = whole(&self.show_unselected, 0, t("more-mine-what-unselected"))?;
         if let Some(n) = extra.filter(|n| *n != 0) {
             criteria.push(format!("SHOWUNSELECTED={n}"));
         }
@@ -646,7 +662,9 @@ impl PrepareData {
             ("MAXPCT", missing, "50"),
         );
         let categories = match self.screen_categories {
-            true => count(&self.max_categories, 1, t("more-mine-what-most-categories"))?.to_string(),
+            true => {
+                count(&self.max_categories, 1, t("more-mine-what-most-categories"))?.to_string()
+            }
             false => "100".into(),
         };
         limit(
