@@ -364,12 +364,12 @@ impl Fit {
             .collect();
         let mut raw_y = vec![0.0; r];
         let mut zwz = vec![vec![0.0; p + r]; p + r];
-        for i in 0..data.rows() {
+        for (i, yi) in y.iter().enumerate().take(data.rows()) {
             let w = data.w(i);
             for j in 0..r {
-                raw_y[j] += w * y[i][j] * y[i][j];
+                raw_y[j] += w * yi[j] * yi[j];
             }
-            let shifted: Vec<f64> = y[i].iter().zip(&shift).map(|(v, s)| v - s).collect();
+            let shifted: Vec<f64> = yi.iter().zip(&shift).map(|(v, s)| v - s).collect();
             let z: Vec<f64> = design_row(data, &effects, i)
                 .into_iter()
                 .chain(shifted)

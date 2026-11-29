@@ -175,6 +175,7 @@ fn a_variable_with_a_value_for_every_case_is_refused_at_once() {
 /// 300 x 3334 x 0.25 = 250050 on 1,000,200 - 300 df and the group sum of squares is
 /// 3334 x sum((g - 150.5)^2) / 100 = 33.34 x 300 (300^2 - 1) / 12 = 75014166.5 on 299 df.
 #[test]
+#[ignore = "a million cases take minutes in a debug build; run with --ignored"]
 fn a_design_long_in_cases_is_fitted_when_its_cross_products_fit() {
     let source = "INPUT PROGRAM.\nLOOP #i = 0 TO 1000199.\nCOMPUTE g = 1 + MOD(#i, 300).\n\
                   COMPUTE y = g / 10 + MOD(TRUNC(#i / 300), 2).\nEND CASE.\nEND LOOP.\nEND FILE.\n\
