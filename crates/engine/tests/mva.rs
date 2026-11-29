@@ -1129,3 +1129,23 @@ fn empty_and_switched_off_cases_say_why() {
         "{warnings:?}"
     );
 }
+
+/// MVA works on cases, not frequencies: a weight changes nothing in the tables, and the run
+/// says so (a rule the command's manual leaves open; recorded in the planning notes).
+#[test]
+fn a_weight_is_not_applied_and_the_run_says_so() {
+    let (plain, plain_warnings) = run(&format!(
+        "{VARS} /LISTWISE /PAIRWISE /TTEST /CROSSTAB /MISMATCH."
+    ));
+    assert!(plain_warnings.is_empty(), "{plain_warnings:?}");
+    let (weighted, warnings) = run(&format!(
+        "COMPUTE w = 1 + MOD(resp, 3).\nWEIGHT BY w.\n{VARS} /LISTWISE /PAIRWISE /TTEST /CROSSTAB /MISMATCH."
+    ));
+    assert_eq!(format!("{plain:?}"), format!("{weighted:?}"));
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w == "MVA does not use case weights"),
+        "{warnings:?}"
+    );
+}
