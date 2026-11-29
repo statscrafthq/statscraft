@@ -399,6 +399,12 @@ impl Engine {
         }
         if let Some(part) = matrix_file {
             self.matrix_parts.1.push(part);
+        } else if command.matrix.output.is_some() {
+            // the manual: a rectangular matrix (a list with WITH) is never written
+            self.warn(
+                "CORRELATIONS /MATRIX=OUT: every variable list uses WITH, and a matrix of a list \
+                 with WITH cannot be written, so nothing is written; add a list without WITH",
+            );
         }
         Ok(out)
     }

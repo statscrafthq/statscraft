@@ -1541,7 +1541,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  MATRIX writes the last list without WITH as a matrix data file (ROWTYPE_ MEAN, STDDEV, N and CORR,\n\
                  VARNAME_; N is one record under LISTWISE, a record per variable under PAIRWISE unless every pair has\n\
                  the same count; one set per SPLIT FILE group); the tables are still shown, and with * the file\n\
-                 replaces the active dataset.\n\
+                 replaces the active dataset. When every list has WITH, nothing is written and a warning says so.\n\
                  A list alone gives a square matrix, WITH a rectangular one (left variables in rows). NOSIG marks\n\
                  coefficients significant at 0.05 with * and at 0.01 with **. XPROD adds cross-products and\n\
                  covariances; DESCRIPTIVES a table of means, standard deviations and counts. PAIRWISE (default)\n\
