@@ -804,9 +804,10 @@ fn the_system_runner_reads_both_outputs_of_a_real_program() {
     let (ok, text) =
         statscraft_connect::system_runner()(Path::new("rustc"), &["--version"]).unwrap();
     assert!(ok && text.starts_with("rustc "), "{text}");
-    let (ok, _) =
+    // the failure is reported on stderr, which the runner also reads
+    let (ok, err) =
         statscraft_connect::system_runner()(Path::new("rustc"), &["--no-such-flag"]).unwrap();
-    assert!(!ok);
+    assert!(!ok && err.contains("no-such-flag"), "{err}");
 }
 
 /// A window started from a desktop menu may lack the user's own program folders on PATH, so

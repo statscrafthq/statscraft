@@ -416,7 +416,9 @@ fn insert_and_include_read_files_relative_to_the_including_file() {
     // more.sps is read as UTF-8 since it names no encoding and the byte is not UTF-8:
     // the legacy code page decodes it to one character
     let label = &raw[3].tokens[3];
-    assert!(matches!(&label.kind, TokenKind::Str(s) if s.chars().count() == 1));
+    assert!(
+        matches!(&label.kind, TokenKind::Str(s) if s.chars().count() == 1 && !s.contains('\u{FFFD}'))
+    );
     // a file that inserts itself is an error; a missing one is left to the run
     std::fs::write(dir.join("loop.sps"), "INSERT FILE='loop.sps'.\n").unwrap();
     let error = split_commands_in("INSERT FILE='loop.sps'.", Some(&dir)).unwrap_err();

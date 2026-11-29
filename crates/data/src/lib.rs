@@ -795,11 +795,17 @@ mod name_index_tests {
             .or_else(|| names.iter().position(|n| same_name(n, name)))
     }
 
+    /// The names the random run renames to and sets, in both cases and with non-ASCII letters.
+    const POOL: [&str; 12] = ["a", "A", "b", "B", "c", "C", "d", "D", "õ", "Õ", "e1", "E1"];
+
     fn agrees(data: &Dataset) {
         let probes = ["ID", "id", "Id", "iD", "b", "B", "c", "õ", "Õ", "nope", "x"];
-        for name in data.variable_names().chain(probes) {
+        for name in data.variable_names().chain(probes).chain(POOL) {
             assert_eq!(data.variable_index(name), scan(data, name), "{name}");
         }
+        // the lookups above used the index, not the scan that a stale one falls back to
+        let names = data.dict.names.0.get().expect("a lookup builds the index");
+        assert_eq!(names.built_for, data.variable_count());
     }
 
     #[test]
@@ -831,7 +837,7 @@ mod name_index_tests {
                 .wrapping_add(1442695040888963407);
             ((seed >> 33) as usize) % n
         };
-        let pool = ["a", "A", "b", "B", "c", "C", "d", "D", "õ", "Õ", "e1", "E1"];
+        let pool = POOL;
         for _ in 0..300 {
             agrees(&data);
             let count = data.variable_count();
