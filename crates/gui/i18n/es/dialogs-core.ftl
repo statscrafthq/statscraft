@@ -729,3 +729,14 @@ core-not-number = { $text } no es un número
 core-add-variable-to = añada al menos una variable a { $what }
 core-significance-range = el nivel de significación debe ser un número entre 0 y 1
 core-confidence-percent = el nivel de confianza debe ser un porcentaje entre 0 y 100
+core-not-a-time = { $text } no es una hora; escríbala como { $form }
+core-not-number-comma = { $text } no es un número; la marca decimal es la coma (SET DECIMAL=COMMA)
+core-label-of-many = { $text } es la etiqueta de más de un valor de { $variable }
+core-not-number-or-label = { $text } no es un número ni la etiqueta de un valor de { $variable }
+core-paste-file-too-large = este archivo es demasiado grande para pegar: incluso una sola celda tardaría más de { $seconds } segundos
+core-paste-too-many = pegue como máximo { $most } celdas a la vez en un archivo con tantos casos; el texto tiene { $cells }
+core-paste-nothing = no hay dónde pegar
+core-paste-columns = el texto tiene { $width } columnas, y solo quedan { $left } variables desde { $first }
+core-paste-where = pegue en un caso, o en la fila vacía bajo el último
+core-name-needed = una variable necesita un nombre
+core-paste-row-variable = fila { $row }, { $variable }: { $message }

@@ -729,3 +729,14 @@ core-not-number = { $text } is not a number
 core-add-variable-to = add at least one variable to { $what }
 core-significance-range = the significance level must be a number between 0 and 1
 core-confidence-percent = the confidence level must be a percentage between 0 and 100
+core-not-a-time = { $text } is not a time; type it as { $form }
+core-not-number-comma = { $text } is not a number; the decimal mark is a comma (SET DECIMAL=COMMA)
+core-label-of-many = { $text } is the label of more than one value of { $variable }
+core-not-number-or-label = { $text } is not a number or a value label of { $variable }
+core-paste-file-too-large = this file is too large to paste into: even one cell would take more than { $seconds } seconds
+core-paste-too-many = paste at most { $most } cells at once into a file of this many cases; the text has { $cells }
+core-paste-nothing = there is nothing to paste into
+core-paste-columns = the text has { $width } columns, and only { $left } variables are left from { $first }
+core-paste-where = paste in a case, or in the empty row under the last one
+core-name-needed = a variable needs a name
+core-paste-row-variable = row { $row }, { $variable }: { $message }

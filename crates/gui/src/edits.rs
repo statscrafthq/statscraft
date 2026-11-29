@@ -83,7 +83,10 @@ fn duration_literal(text: &str, kind: Duration, comma: bool) -> Result<Option<St
             Duration::Minutes => "mm:ss",
             Duration::Days => "d hh:mm:ss",
         };
-        format!("{text:?} is not a time; type it as {form}")
+        t_args(
+            "core-not-a-time",
+            &[("text", format!("{text:?}").into()), ("form", form.into())],
+        )
     };
     let text = text.trim();
     if !text.contains(':') {
@@ -268,11 +271,13 @@ fn typed_number(text: &str, comma: bool) -> Result<String, String> {
     }
     let text = text.trim();
     if text.contains('.') {
-        return Err(format!(
-            "{text:?} is not a number; the decimal mark is a comma (SET DECIMAL=COMMA)"
+        return Err(t_args(
+            "core-not-number-comma",
+            &[("text", format!("{text:?}").into())],
         ));
     }
-    value(&text.replace(',', "."), false).map_err(|_| format!("{text:?} is not a number"))
+    value(&text.replace(',', "."), false)
+        .map_err(|_| t_args("core-not-number", &[("text", format!("{text:?}").into())]))
 }
 
 /// A number typed into a numeric cell, or else the text of a value label of the variable (any
@@ -297,13 +302,19 @@ fn typed_or_labelled(variable: &Variable, text: &str, comma: bool) -> Result<Str
         });
     match (codes.next(), codes.next()) {
         (Some(code), None) => Ok(number(code)),
-        (Some(_), Some(_)) => Err(format!(
-            "{text:?} is the label of more than one value of {}",
-            variable.name()
+        (Some(_), Some(_)) => Err(t_args(
+            "core-label-of-many",
+            &[
+                ("text", format!("{text:?}").into()),
+                ("variable", variable.name().into()),
+            ],
         )),
-        _ => Err(format!(
-            "{text:?} is not a number or a value label of {}",
-            variable.name()
+        _ => Err(t_args(
+            "core-not-number-or-label",
+            &[
+                ("text", format!("{text:?}").into()),
+                ("variable", variable.name().into()),
+            ],
         )),
     }
 }
@@ -442,9 +453,9 @@ pub(crate) fn refusal(cells: usize, cost: u64, floor: u64) -> Option<String> {
         return None;
     }
     if floor > PASTE_BUDGET_NS {
-        return Some(format!(
-            "this file is too large to paste into: even one cell would take more than {} seconds",
-            PASTE_BUDGET_NS / 1_000_000_000
+        return Some(t_args(
+            "core-paste-file-too-large",
+            &[("seconds", (PASTE_BUDGET_NS / 1_000_000_000).into())],
         ));
     }
     let by_time = match cost > PASTE_BUDGET_NS {
@@ -455,8 +466,9 @@ pub(crate) fn refusal(cells: usize, cost: u64, floor: u64) -> Option<String> {
         false => cells as u128,
     };
     let most = by_time.min(PASTE_CAP as u128);
-    Some(format!(
-        "paste at most {most} cells at once into a file of this many cases; the text has {cells}"
+    Some(t_args(
+        "core-paste-too-many",
+        &[("most", most.to_string().into()), ("cells", cells.into())],
     ))
 }
 
@@ -483,7 +495,7 @@ pub fn paste_cells(
     let mut rows = parse_pasted(text);
     let variables = data.variable_count();
     if rows.is_empty() || column >= variables {
-        return Err("there is nothing to paste into".into());
+        return Err(t("core-paste-nothing").into());
     }
     let named = |c: usize| data.variable_at(column + c).name().to_string();
     if rows.len() > 1
@@ -494,15 +506,18 @@ pub fn paste_cells(
     }
     let width = rows.iter().map(Vec::len).max().unwrap_or(0);
     if column + width > variables {
-        return Err(format!(
-            "the text has {width} columns, and only {} variables are left from {}",
-            variables - column,
-            named(0)
+        return Err(t_args(
+            "core-paste-columns",
+            &[
+                ("width", width.into()),
+                ("left", (variables - column).into()),
+                ("first", named(0).into()),
+            ],
         ));
     }
     let cases = data.case_count();
     if row > cases {
-        return Err("paste in a case, or in the empty row under the last one".into());
+        return Err(t("core-paste-where").into());
     }
     let cells = rows.len().saturating_mul(width);
     let cost = paste_cost(data, column, row, rows.len(), width);
@@ -513,8 +528,16 @@ pub fn paste_cells(
     for (r, fields) in rows.iter().enumerate() {
         for (c, field) in fields.iter().enumerate() {
             let variable = data.variable_at(column + c);
-            let line = cell_edit(&variable, row + r, field, comma)
-                .map_err(|message| format!("row {}, {}: {message}", r + 1, variable.name()))?;
+            let line = cell_edit(&variable, row + r, field, comma).map_err(|message| {
+                t_args(
+                    "core-paste-row-variable",
+                    &[
+                        ("row", (r + 1).into()),
+                        ("variable", variable.name().into()),
+                        ("message", message.into()),
+                    ],
+                )
+            })?;
             lines.push(line);
         }
     }
@@ -664,7 +687,7 @@ fn capitalized(word: &str) -> String {
 
 /// A Variable View value as the window shows it: the words of Type, Align, Measure and Role in
 /// the window's language. The cell editor and the syntax keep the English words.
-pub fn shown(field: Field, text: String) -> String {
+pub fn shown_field(field: Field, text: String) -> String {
     let shown = match (field, text.as_str()) {
         (Field::Type, "String") => t("core-type-string"),
         (Field::Type, "Date") => t("core-type-date"),
@@ -1232,7 +1255,7 @@ pub fn listed(names: &[String]) -> String {
 /// a numeric variable, F8.2 as Insert variable gives, at the end of the dictionary.
 pub fn new_variable(name: &str) -> Result<String, String> {
     match name.trim() {
-        "" => Err("a variable needs a name".into()),
+        "" => Err(t("core-name-needed").into()),
         name => Ok(format!("NUMERIC {name} (F8.2).")),
     }
 }

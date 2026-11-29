@@ -152,7 +152,7 @@ pub fn to_numeric(
 ) -> Result<Action, String> {
     to_numeric_syntax(data, &columns(data, target), offers)
         .map(Action::Run)
-        .ok_or_else(|| "no variable here holds numbers as text".to_string())
+        .ok_or_else(|| t("data-no-numbers-as-text").to_string())
 }
 
 /// A question asked before an action runs: what it will do, the syntax, and the button that

@@ -100,3 +100,5 @@ data-up-to-three = Hasta tres valores
 data-range-and-one = Un rango y un valor más
 data-through = hasta
 data-and = y
+data-fill-nothing = no hay nada que rellenar
+data-no-numbers-as-text = ninguna variable de aquí guarda números como texto

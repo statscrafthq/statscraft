@@ -4315,7 +4315,8 @@ impl App {
             let Some(data) = data.filter(|_| r < count) else {
                 return (Some(String::new()), Align::Min);
             };
-            let text = edits::shown(field, edits::field_text(&data.variable_at(r), field, comma));
+            let text =
+                edits::shown_field(field, edits::field_text(&data.variable_at(r), field, comma));
             let right = matches!(field, Field::Width | Field::Decimals | Field::Columns);
             (Some(text), if right { Align::Max } else { Align::Min })
         };
@@ -4343,11 +4344,11 @@ impl App {
                 };
                 ui.scope_builder(UiBuilder::new().max_rect(rect), |ui| {
                     ComboBox::new("choice_edit", "")
-                        .selected_text(edits::shown(field, e.text.clone()))
+                        .selected_text(edits::shown_field(field, e.text.clone()))
                         .width(rect.width() - 8.0)
                         .show_ui(ui, |ui| {
                             for &level in choices {
-                                let text = edits::shown(field, level.to_string());
+                                let text = edits::shown_field(field, level.to_string());
                                 if ui.selectable_label(e.text == level, text).clicked() {
                                     e.text = level.into();
                                     commit = true;
