@@ -1,34 +1,13 @@
 //! `statscraft mcp` end to end: the real binary, spoken to in JSON-RPC over its standard input
 //! and output, as an agent's client does.
 
+use crate::common::{Workdir, fixture};
 use serde_json::{Value, json};
 use statscraft_engine::live;
 use statscraft_engine::session::Session;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
-
-struct Workdir(PathBuf);
-
-impl Workdir {
-    fn new(tag: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("statscraft-mcp-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        Self(dir)
-    }
-
-    /// Where the server looks for a window.
-    fn endpoint(&self) -> PathBuf {
-        self.0.join("runtime/statscraft/gui.json")
-    }
-}
-
-impl Drop for Workdir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 struct Client {
     child: Child,
@@ -118,10 +97,6 @@ impl Drop for Client {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
-}
-
-fn fixture(name: &str) -> String {
-    format!("{}/../../tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"))
 }
 
 fn text(result: &Value) -> &str {
