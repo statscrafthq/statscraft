@@ -115,11 +115,22 @@ fn one_sample_normal_bayes_factors() {
 
 #[test]
 fn monte_carlo_factor_is_close_and_repeatable() {
-    let source = "BAYES ONESAMPLE /INFERENCE DISTRIBUTION=NORMAL VARIABLES=growth ANALYSIS=BAYESFACTOR\n\
-         /DATA VARIABLES=growth NULLVALUE=5 /CRITERIA METHOD=MCA SEED=4242 MCSAMPLES=200000.";
-    let first = at(&run(source).0[0], 0, "Bayes Factor");
-    close(first, 2.38001970605, 0.01);
-    assert_eq!(first, at(&run(source).0[0], 0, "Bayes Factor"));
+    let source = |samples: u32| {
+        format!(
+            "BAYES ONESAMPLE /INFERENCE DISTRIBUTION=NORMAL VARIABLES=growth ANALYSIS=BAYESFACTOR\n\
+             /DATA VARIABLES=growth NULLVALUE=5 /CRITERIA METHOD=MCA SEED=4242 MCSAMPLES={samples}."
+        )
+    };
+    // 20000 draws: the error of the estimate is about 0.4%, so 3% is some seven of them (it
+    // was 200000 draws and 1%); the repeat needs no accuracy, so it takes 1000, the least the
+    // command accepts
+    close(
+        at(&run(&source(20_000)).0[0], 0, "Bayes Factor"),
+        2.38001970605,
+        0.03,
+    );
+    let first = at(&run(&source(1_000)).0[0], 0, "Bayes Factor");
+    assert_eq!(first, at(&run(&source(1_000)).0[0], 0, "Bayes Factor"));
 }
 
 #[test]
