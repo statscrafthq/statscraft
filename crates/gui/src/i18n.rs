@@ -57,6 +57,11 @@ pub const LANGUAGES: &[Language] = &[
         name: "Español",
         files: catalog!("es"),
     },
+    Language {
+        code: "pt-BR",
+        name: "Português (Brasil)",
+        files: catalog!("pt-BR"),
+    },
 ];
 
 thread_local! {
@@ -275,6 +280,9 @@ mod tests {
         assert_eq!(language_index("es_MX.UTF-8"), 1);
         assert_eq!(language_index("es-ES"), 1);
         assert_eq!(language_index("ES"), 1);
+        assert_eq!(language_index("pt_BR.UTF-8"), 2);
+        assert_eq!(language_index("pt-PT"), 2);
+        assert_eq!(language_index("pt"), 2);
         assert_eq!(language_index("en-GB"), 0);
         assert_eq!(language_index("et-EE"), 0);
         assert_eq!(language_index(""), 0);
@@ -290,6 +298,15 @@ mod tests {
             t_args("status-saved-syntax", &[("file", "a.sps".into())]),
             "sintaxis guardada en a.sps"
         );
+        set_language("en");
+        assert_eq!(t("menu-file"), "File");
+    }
+
+    #[test]
+    fn portuguese_names_the_menus_in_portuguese() {
+        set_language("pt-BR");
+        assert_eq!(t("menu-file"), "Arquivo");
+        assert_eq!(t("menu-analyze"), "Analisar");
         set_language("en");
         assert_eq!(t("menu-file"), "File");
     }
