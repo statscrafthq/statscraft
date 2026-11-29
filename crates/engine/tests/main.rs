@@ -123,6 +123,7 @@ mod glm;
 mod glm_multivariate;
 mod glm_posthoc_r;
 mod graph;
+mod hedges_small_samples;
 mod igraph;
 mod inline_data;
 mod input_program;

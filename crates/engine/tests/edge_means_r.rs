@@ -780,7 +780,8 @@ fn independent_two_cases_against_one() {
                 "Independent Samples Effect Sizes",
                 "y / Hedges' correction",
                 "Point Estimate",
-                0.0,
+                // J(1) does not exist (one degree of freedom), so there is no corrected d
+                f64::NAN,
             ),
             (
                 "Independent Samples Effect Sizes",
