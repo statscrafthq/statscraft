@@ -707,14 +707,19 @@ impl Server {
         Parameters(input): Parameters<DescribeInput>,
     ) -> Result<CallToolResult, ErrorData> {
         Ok(blocking(move || {
-            let session = match input.file {
+            let file = input.file.map(local);
+            let session = match file {
                 Some(_) if input.session.is_some() => {
                     return usage("give either file or session");
+                }
+                // the server's folder is not the agent's: a relative path would name another file
+                Some(ref file) if !std::path::Path::new(file).is_absolute() => {
+                    return usage("file must be an absolute path");
                 }
                 Some(_) => None,
                 None => Some(session_or_default(input.session)),
             };
-            match crate::describe(input.file.map(local), session, true) {
+            match crate::describe(file, session, true) {
                 Ok(text) => json_reply(&text),
                 Err(errors) => failed(errors),
             }
