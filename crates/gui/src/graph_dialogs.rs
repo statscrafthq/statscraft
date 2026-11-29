@@ -96,7 +96,9 @@ impl ChartKind {
     pub fn group(self) -> Option<&'static str> {
         match self {
             ChartKind::ClusteredBar | ChartKind::ErrorBar => Some(t("more-graph-clusters-by")),
-            ChartKind::StackedBar | ChartKind::Area | ChartKind::Pareto => Some(t("more-graph-stacks-by")),
+            ChartKind::StackedBar | ChartKind::Area | ChartKind::Pareto => {
+                Some(t("more-graph-stacks-by"))
+            }
             ChartKind::MultipleLine => Some(t("more-graph-lines-by")),
             ChartKind::GroupedScatter | ChartKind::MatrixScatter => Some(t("more-graph-groups-by")),
             _ => None,
@@ -325,7 +327,10 @@ impl ChartBuilder {
         match kind.group() {
             Some(title) if !group.is_empty() => {
                 if many {
-                    return Err(t_args("more-graph-with-group-one", &[("title", title.into())]));
+                    return Err(t_args(
+                        "more-graph-with-group-one",
+                        &[("title", title.into())],
+                    ));
                 }
                 spec.push_str(&format!(" BY {group}"));
             }
@@ -368,7 +373,10 @@ impl ChartBuilder {
             }
             ChartKind::Histogram => {
                 let normal = if self.normal { "(NORMAL)" } else { "" };
-                format!("HISTOGRAM{normal}={}", one(&self.x, t("more-graph-what-variable"))?)
+                format!(
+                    "HISTOGRAM{normal}={}",
+                    one(&self.x, t("more-graph-what-variable"))?
+                )
             }
             ChartKind::SimpleScatter | ChartKind::GroupedScatter => {
                 let mut spec = format!(
@@ -486,17 +494,53 @@ impl ChartBuilder {
 /// Keyword, label and the names of the parameters of each test distribution of PPLOT; an
 /// empty name for a distribution with one parameter.
 pub const PPLOT_DISTRIBUTIONS: [(&str, &str, [&str; 2]); 13] = [
-    ("NORMAL", "Normal", ["more-graph-location", "more-graph-scale"]),
-    ("EXPONENTIAL", "more-graph-exponential", ["more-graph-rate", ""]),
-    ("WEIBULL", "Weibull", ["more-graph-scale", "more-graph-shape"]),
-    ("PARETO", "Pareto", ["more-graph-threshold", "more-graph-shape"]),
-    ("LNORMAL", "Lognormal", ["more-graph-scale", "more-graph-shape"]),
+    (
+        "NORMAL",
+        "Normal",
+        ["more-graph-location", "more-graph-scale"],
+    ),
+    (
+        "EXPONENTIAL",
+        "more-graph-exponential",
+        ["more-graph-rate", ""],
+    ),
+    (
+        "WEIBULL",
+        "Weibull",
+        ["more-graph-scale", "more-graph-shape"],
+    ),
+    (
+        "PARETO",
+        "Pareto",
+        ["more-graph-threshold", "more-graph-shape"],
+    ),
+    (
+        "LNORMAL",
+        "Lognormal",
+        ["more-graph-scale", "more-graph-shape"],
+    ),
     ("BETA", "Beta", ["more-graph-shape-1", "more-graph-shape-2"]),
     ("GAMMA", "Gamma", ["more-graph-shape", "more-graph-rate"]),
-    ("LOGISTIC", "more-graph-logistic", ["more-graph-location", "more-graph-scale"]),
-    ("LAPLACE", "Laplace", ["more-graph-location", "more-graph-scale"]),
-    ("UNIFORM", "more-graph-uniform", ["more-graph-fn-minimum", "more-graph-fn-maximum"]),
-    ("HNORMAL", "more-graph-half-normal", ["more-graph-scale", ""]),
+    (
+        "LOGISTIC",
+        "more-graph-logistic",
+        ["more-graph-location", "more-graph-scale"],
+    ),
+    (
+        "LAPLACE",
+        "Laplace",
+        ["more-graph-location", "more-graph-scale"],
+    ),
+    (
+        "UNIFORM",
+        "more-graph-uniform",
+        ["more-graph-fn-minimum", "more-graph-fn-maximum"],
+    ),
+    (
+        "HNORMAL",
+        "more-graph-half-normal",
+        ["more-graph-scale", ""],
+    ),
     ("CHI", "more-graph-chi-square", ["more-graph-df", ""]),
     ("STUDENT", "more-graph-student", ["more-graph-df", ""]),
 ];
@@ -608,7 +652,10 @@ impl ProbabilityPlot {
     }
 
     pub fn syntax(&self) -> Result<String, String> {
-        let mut text = format!("PPLOT /VARIABLES={}", names(&self.variables, t("more-variables"))?);
+        let mut text = format!(
+            "PPLOT /VARIABLES={}",
+            names(&self.variables, t("more-variables"))?
+        );
         if self.pp {
             text.push_str("\n  /TYPE=P-P");
         }

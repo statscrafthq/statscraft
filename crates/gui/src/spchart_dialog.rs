@@ -433,11 +433,19 @@ impl ControlCharts {
                 both
             };
             if !fits {
-                return Err(t_args("more-spc-needs-limits", &[("label", t(label).into())]));
+                return Err(t_args(
+                    "more-spc-needs-limits",
+                    &[("label", t(label).into())],
+                ));
             }
             if matches!(*k, "CPM" | "PPM") {
                 match (target, lsl, usl) {
-                    (None, ..) => return Err(t_args("more-spc-needs-target", &[("label", t(label).into())])),
+                    (None, ..) => {
+                        return Err(t_args(
+                            "more-spc-needs-target",
+                            &[("label", t(label).into())],
+                        ));
+                    }
                     (Some(goal), Some(l), Some(u)) if goal < l || goal > u => {
                         return Err(t("more-spc-target-between").into());
                     }

@@ -71,10 +71,7 @@ pub fn chart_builder(ui: &mut Ui, d: &mut ChartBuilder, picked: &mut Vec<String>
         ChartKind::OverlayScatter => {
             target_list(ui, t("more-graph-x-variables"), &mut d.variables, picked);
             target_list(ui, t("more-graph-y-variables"), &mut d.y_variables, picked);
-            ui.checkbox(
-                &mut d.pair,
-                t("more-graph-pair"),
-            );
+            ui.checkbox(&mut d.pair, t("more-graph-pair"));
         }
         ChartKind::MatrixScatter => target_list(ui, t("more-variables"), &mut d.variables, picked),
         ChartKind::ErrorBar => {
@@ -122,16 +119,8 @@ pub fn chart_builder(ui: &mut Ui, d: &mut ChartBuilder, picked: &mut Vec<String>
         target_list(ui, t("more-graph-rows-by"), &mut d.panel_rows, picked);
     });
     egui::CollapsingHeader::new(t("more-missing-values")).show(ui, |ui| {
-        ui.radio_value(
-            &mut d.by_variable,
-            false,
-            t("more-graph-listwise"),
-        );
-        ui.radio_value(
-            &mut d.by_variable,
-            true,
-            t("more-graph-variablewise"),
-        );
+        ui.radio_value(&mut d.by_variable, false, t("more-graph-listwise"));
+        ui.radio_value(&mut d.by_variable, true, t("more-graph-variablewise"));
         ui.checkbox(&mut d.report, t("more-graph-missing-categories"));
         ui.checkbox(&mut d.include, t("more-user-missing-valid"));
     });
@@ -164,7 +153,12 @@ pub fn probability_plot(ui: &mut Ui, d: &mut ProbabilityPlot, picked: &mut Vec<S
     });
     ui.add_space(6.0);
     egui::CollapsingHeader::new(t("more-graph-ranks-plots")).show(ui, |ui| {
-        choice(ui, t("more-graph-proportion-formula"), &PPLOT_FRACTIONS, &mut d.fraction);
+        choice(
+            ui,
+            t("more-graph-proportion-formula"),
+            &PPLOT_FRACTIONS,
+            &mut d.fraction,
+        );
         choice(ui, t("more-graph-ties"), &PPLOT_TIES, &mut d.ties);
         choice(ui, t("more-graph-show-plots"), &PPLOT_PLOTS, &mut d.plot);
     });
@@ -194,26 +188,17 @@ pub fn roc(ui: &mut Ui, d: &mut RocCurve, picked: &mut Vec<String>) {
     ui.add_enabled_ui(d.curve, |ui| {
         ui.checkbox(&mut d.reference, t("more-graph-reference-line"));
     });
-    ui.checkbox(
-        &mut d.se,
-        t("more-graph-area-se"),
-    );
+    ui.checkbox(&mut d.se, t("more-graph-area-se"));
     ui.add_enabled_ui(d.se, |ui| {
         ui.checkbox(&mut d.model_quality, t("more-graph-model-quality"));
     });
-    ui.checkbox(
-        &mut d.coordinates,
-        t("more-graph-coordinates"),
-    );
+    ui.checkbox(&mut d.coordinates, t("more-graph-coordinates"));
     ui.add_space(6.0);
     egui::CollapsingHeader::new(t("more-options")).show(ui, |ui| {
         ui.label(t("more-graph-positive-is"));
         ui.radio_value(&mut d.small_positive, false, t("more-graph-larger"));
         ui.radio_value(&mut d.small_positive, true, t("more-graph-smaller"));
-        ui.checkbox(
-            &mut d.exclude_cutoff,
-            t("more-graph-cutoff-negative"),
-        );
+        ui.checkbox(&mut d.exclude_cutoff, t("more-graph-cutoff-negative"));
         // both only shape the standard error part, so they wait for it
         ui.add_enabled_ui(d.se, |ui| {
             field(ui, t("more-graph-confidence-level"), &mut d.level, 50.0);

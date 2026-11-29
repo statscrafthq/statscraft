@@ -21,11 +21,18 @@ pub fn control_charts(ui: &mut Ui, d: &mut ControlCharts, picked: &mut Vec<Strin
     ui.add_space(6.0);
     let shape = d.shape();
     let (process, group) = match d.chart {
-        crate::spchart_dialog::P | crate::spchart_dialog::NP => {
-            (t("more-spc-status-variable"), t("more-spc-subgroup-variable"))
-        }
-        C | U => (t("more-spc-defects-variable"), t("more-spc-subgroup-variable")),
-        _ => (t("more-spc-process-variable"), t("more-spc-subgroup-variable")),
+        crate::spchart_dialog::P | crate::spchart_dialog::NP => (
+            t("more-spc-status-variable"),
+            t("more-spc-subgroup-variable"),
+        ),
+        C | U => (
+            t("more-spc-defects-variable"),
+            t("more-spc-subgroup-variable"),
+        ),
+        _ => (
+            t("more-spc-process-variable"),
+            t("more-spc-subgroup-variable"),
+        ),
     };
     match shape {
         Shape::Units => {
@@ -33,7 +40,12 @@ pub fn control_charts(ui: &mut Ui, d: &mut ControlCharts, picked: &mut Vec<Strin
             target_one(ui, group, &mut d.group, picked);
         }
         Shape::Subgroups => {
-            target_list(ui, t("more-spc-subgroup-variables"), &mut d.variables, picked);
+            target_list(
+                ui,
+                t("more-spc-subgroup-variables"),
+                &mut d.variables,
+                picked,
+            );
             ui.weak(t("more-spc-subgroup-hint"));
         }
         Shape::Single => target_one(ui, process, &mut d.process, picked),
@@ -100,7 +112,7 @@ pub fn control_charts(ui: &mut Ui, d: &mut ControlCharts, picked: &mut Vec<Strin
         egui::CollapsingHeader::new(t("more-spc-spec-limits")).show(ui, |ui| {
             field(ui, t("more-spc-lower-limit"), &mut d.lsl, 70.0);
             field(ui, t("more-spc-upper-limit"), &mut d.usl, 70.0);
-            field(ui, t("more-target"), &mut d.target, 70.0);
+            field(ui, t("more-spc-target"), &mut d.target, 70.0);
             if d.chart == CAPABILITY {
                 ui.weak(t("more-spc-both-limits"));
             }
@@ -128,7 +140,12 @@ pub fn control_charts(ui: &mut Ui, d: &mut ControlCharts, picked: &mut Vec<Strin
     }
     if d.chart == CAPABILITY {
         egui::CollapsingHeader::new(t("more-spc-capability-chart")).show(ui, |ui| {
-            choice(ui, t("more-graph-normal-curve"), &SPCHART_NORMALS, &mut d.normal);
+            choice(
+                ui,
+                t("more-graph-normal-curve"),
+                &SPCHART_NORMALS,
+                &mut d.normal,
+            );
             choice(
                 ui,
                 t("more-spc-reference"),

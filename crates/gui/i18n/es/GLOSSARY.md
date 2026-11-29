@@ -172,3 +172,9 @@ same way. Add a term here when a catalog uses it for the first time.
 | Knots (spline) | Nodos |
 | Untie (ties) | Desempatar |
 | Source (scaling) | Fuente |
+| Standard deviation, Standard error | Desviación estándar, Error estándar |
+| Confidence interval, Confidence level | Intervalo de confianza, Nivel de confianza |
+| Pie chart (slices) | Gráfico de sectores (Sectores) |
+| Target (of a process, with specification limits) | Valor objetivo |
+| Subgroup, Moving range | Subgrupo, Rango móvil |
+| Nonconforming, Conforming | No conforme, Conforme |
