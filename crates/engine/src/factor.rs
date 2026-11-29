@@ -3,7 +3,8 @@
 //! Rules from the Command Syntax Reference (FACTOR) and the Algorithms manual (FACTOR):
 //! - LISTWISE uses the cases valid on every variable of VARIABLES, PAIRWISE each pair's cases
 //!   (each variable's mean and deviation from its own cases), MEANSUB every case with the mean in
-//!   place of a missing value. SELECT limits the matrix to the cases with that value. Weights:
+//!   place of a missing value. SELECT limits the matrix to the cases with that value (a missing
+//!   value never matches, a user-missing one does with INCLUDE; not with MATRIX=IN). Weights:
 //!   W is the total case weight; covariances divide by W - 1.
 //! - The number of factors is FACTORS(n), else the count of eigenvalues of R above MINEIGEN.
 //! - PC: loadings are the eigenvectors times the square roots of the eigenvalues. PAF iterates
@@ -147,11 +148,28 @@ fn analysis_names(list: &[String], items: &[VarItem]) -> Result<Vec<String>, Err
     Ok(out)
 }
 
-fn matches_value(variable: &Variable, case: usize, value: &Value) -> bool {
+/// SELECT: whether the case has the value; a missing value never matches (a user-missing one
+/// does with MISSING=INCLUDE).
+fn matches_value(
+    variable: &Variable,
+    case: usize,
+    value: &Value,
+    include: bool,
+) -> Result<bool, Error> {
+    let valid = is_valid(variable, case, include);
     match (variable.values(), value) {
-        (Values::Numeric(values), Value::Number(n)) => values.get(case) == Some(*n),
-        (Values::String(values), Value::String(s)) => values.get(case).trim_end() == s.trim_end(),
-        _ => false,
+        (Values::Numeric(values), Value::Number(n)) => Ok(valid && values.get(case) == Some(*n)),
+        (Values::String(values), Value::String(s)) => {
+            Ok(valid && values.get(case).trim_end() == s.trim_end())
+        }
+        (Values::Numeric(_), _) => Err(Error(format!(
+            "FACTOR /SELECT: {} is numeric, so its value must be a number, not quoted text",
+            variable.name()
+        ))),
+        (Values::String(_), _) => Err(Error(format!(
+            "FACTOR /SELECT: {} is a string variable, so its value must be quoted text",
+            variable.name()
+        ))),
     }
 }
 
@@ -180,7 +198,9 @@ impl Engine {
             None => vec![true; cases],
             Some((name, value)) => {
                 let v = data.variable(name)?;
-                (0..cases).map(|k| matches_value(&v, k, value)).collect()
+                (0..cases)
+                    .map(|k| matches_value(&v, k, value, command.include))
+                    .collect::<Result<_, _>>()?
             }
         };
         let w: Vec<f64> = (0..cases)
@@ -1630,6 +1650,11 @@ impl Engine {
             .iter()
             .map(|s| format!("FACTOR: {s} is ignored, since a later subcommand cancels it"))
             .collect();
+        if command.matrix_in.is_some() && command.select.is_some() {
+            return Err(Error(
+                "FACTOR /SELECT needs the cases; it cannot be used with MATRIX=IN".into(),
+            ));
+        }
         if let Some((MatrixKind::Loadings, source)) = &command.matrix_in {
             return self.factor_from_loadings(command, source.as_ref(), warnings);
         }

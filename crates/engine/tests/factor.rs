@@ -549,6 +549,58 @@ fn missing_values_weights_and_select() {
     assert!(scores.get(25).is_some() && scores.get(3).is_none());
 }
 
+/// The message of the first command that fails.
+fn error_of(syntax: &str) -> String {
+    let (commands, errors) = parse(&format!("{DATA}{syntax}"));
+    assert!(errors.is_empty(), "{errors:?}");
+    let mut engine = Engine::default();
+    for command in &commands {
+        if let Err(error) = engine.execute(&command.command) {
+            return error.to_string();
+        }
+    }
+    panic!("no error from {syntax}");
+}
+
+#[test]
+fn select_skips_missing_values_and_refuses_a_value_of_the_wrong_type() {
+    // g = 2 is user-missing: no case has a valid 2, so nothing is left for the matrix
+    let message = error_of("MISSING VALUES g (2).\nFACTOR VARIABLES=x1 TO x6 /SELECT=g(2).");
+    assert!(message.contains("too few cases"), "{message}");
+    // with INCLUDE it counts: the 20 cases of group 2, none of them missing an item
+    let tables = run(
+        "MISSING VALUES g (2).\nFACTOR VARIABLES=x1 TO x6 /MISSING=INCLUDE /SELECT=g(2) /PRINT=UNIVARIATE.",
+    );
+    assert_eq!(row(find(&tables, "Descriptive Statistics"), "x2")[2], 20.0);
+    // quoted text for a numeric variable selected nothing, silently
+    let message = error_of("FACTOR VARIABLES=x1 TO x6 /SELECT=g('1').");
+    assert!(
+        message.contains("SELECT") && message.contains("numeric"),
+        "{message}"
+    );
+    // the manual: SELECT is not valid with matrix input
+    let message = error_of("FACTOR MATRIX=IN(COR=*) /SELECT=g(1).");
+    assert!(message.contains("MATRIX=IN"), "{message}");
+}
+
+#[test]
+fn a_later_mineigen_replaces_an_earlier_factors() {
+    // the eigenvalues of R are 3.27, 1.55, 0.49, ...: two are above 1
+    let factors = |syntax: &str| {
+        let tables = run(&format!(
+            "FACTOR VARIABLES=x1 TO x6 {syntax} /PRINT=EXTRACTION."
+        ));
+        find(&tables, "Component Matrix").columns.len() - 1
+    };
+    assert_eq!(factors("/CRITERIA=FACTORS(1) /CRITERIA=MINEIGEN(1)"), 2);
+    assert_eq!(factors("/CRITERIA=MINEIGEN(1) /CRITERIA=FACTORS(3)"), 3);
+    // within one CRITERIA, FACTORS overrides MINEIGEN in either order
+    assert_eq!(factors("/CRITERIA=FACTORS(1) MINEIGEN(1)"), 1);
+    assert_eq!(factors("/CRITERIA=MINEIGEN(1) FACTORS(1)"), 1);
+    // another criterion leaves FACTORS alone
+    assert_eq!(factors("/CRITERIA=FACTORS(3) /CRITERIA=ITERATE(50)"), 3);
+}
+
 #[test]
 fn analysis_order_sort_blank_and_matrix_input() {
     // ANALYSIS: TO runs in the order of VARIABLES; LISTWISE still uses every VARIABLES variable

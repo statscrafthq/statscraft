@@ -2460,9 +2460,11 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  The analysis is of the correlation matrix of the ANALYSIS variables (default all of VARIABLES).\n\
                  LISTWISE (default) uses the cases valid on every variable of VARIABLES; PAIRWISE each pair's own\n\
                  cases; MEANSUB puts the mean in place of a missing value. SELECT computes the matrix from the\n\
-                 cases with that value, while scores are saved for all cases. CRITERIA applies to the EXTRACTION\n\
-                 and ROTATION that follow it. The number of factors is FACTORS(n), else the count of eigenvalues\n\
-                 above MINEIGEN. Without EXTRACTION the extraction is PC with VARIMAX; with EXTRACTION but no\n\
+                 cases with that value (a missing value never matches, a user-missing one does with INCLUDE; SELECT\n\
+                 cannot go with MATRIX=IN), while scores are saved for all cases. CRITERIA applies to the\n\
+                 EXTRACTION and ROTATION that follow it. The number of factors is FACTORS(n), else the count of\n\
+                 eigenvalues above MINEIGEN; FACTORS wins within one CRITERIA, and a MINEIGEN on a later CRITERIA\n\
+                 replaces an earlier FACTORS. Without EXTRACTION the extraction is PC with VARIMAX; with EXTRACTION but no\n\
                  ROTATION the factors are not rotated. A later ANALYSIS cancels the PRINT, DIAGONAL, EXTRACTION,\n\
                  ROTATION and SAVE before it, with a warning. Tables: Descriptive Statistics (UNIVARIATE),\n\
                  Correlation Matrix (CORRELATION, SIG, DET), Inverse of Correlation Matrix (INV), Covariance Matrix,\n\
