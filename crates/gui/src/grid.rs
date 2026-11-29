@@ -332,6 +332,21 @@ pub fn scroll_to(start: f64, end: f64, len: f64, scroll: f64) -> f64 {
     .min(start)
 }
 
+/// How fast a grid scrolls, in points a second, while a drag holds the pointer at `pos` along
+/// one axis of the cells' view `low` to `high`: nothing inside, and outward the further the
+/// pointer is out (negative before `low`, positive past `high`), up to a top speed.
+pub fn edge_speed(pos: f32, low: f32, high: f32) -> f64 {
+    let out = if pos < low {
+        pos - low
+    } else if pos > high {
+        pos - high
+    } else {
+        return 0.0;
+    };
+    let speed = (60.0 + 12.0 * f64::from(out.abs())).min(2000.0);
+    speed.copysign(f64::from(out))
+}
+
 /// A scroll kept within the cells: never before the first, never past showing the last.
 pub fn clamp_scroll(scroll: f64, content: f64, view: f64) -> f64 {
     scroll.min(content - view).max(0.0)
@@ -364,6 +379,23 @@ pub fn width_command(name: &str, width: f32, char_width: f32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_drag_inside_the_cells_does_not_scroll_and_one_outside_does_toward_the_pointer() {
+        assert_eq!(edge_speed(300.0, 100.0, 500.0), 0.0);
+        assert_eq!(edge_speed(100.0, 100.0, 500.0), 0.0);
+        assert_eq!(edge_speed(500.0, 100.0, 500.0), 0.0);
+        assert!(edge_speed(510.0, 100.0, 500.0) > 0.0);
+        assert!(edge_speed(90.0, 100.0, 500.0) < 0.0);
+        // further out is faster, the same on both sides, and there is a top speed
+        assert!(edge_speed(540.0, 100.0, 500.0) > edge_speed(510.0, 100.0, 500.0));
+        assert_eq!(
+            edge_speed(560.0, 100.0, 500.0),
+            -edge_speed(40.0, 100.0, 500.0)
+        );
+        assert_eq!(edge_speed(1.0e6, 100.0, 500.0), 2000.0);
+        assert_eq!(edge_speed(-1.0e6, 100.0, 500.0), -2000.0);
+    }
 
     #[test]
     fn only_the_rows_in_view_are_visible() {

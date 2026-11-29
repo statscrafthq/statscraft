@@ -6,6 +6,7 @@ no test or verification notes, no comparisons with other software, no internal h
 
 ## Unreleased
 
+- Dragging in the Data View scrolls the grid when the pointer is held past its edge, for a selection and for the fill handle, so a fill or a selection can reach cases that are far off screen.
 - The window also speaks Brazilian Portuguese, German and French: Edit > Settings > Language lists Português (Brasil), Deutsch and Français, and System picks them when the computer is set to Portuguese, German or French. The menus, dialogs, grids and messages of the window follow it; syntax, output tables and command messages stay English.
 - The Data View has a fill handle on the corner of the selected cells: drag it over more cells to repeat them or, for numbers (and dates) that step by the same amount, to continue the series. Each cell is read as if typed, a cell that does not fit stops the fill, and one Ctrl+Z takes it back.
 - The right-click menu of a Data View column has Filter by values...: the distinct values of the variable with their counts, a search box and a check box for each. OK writes a filter variable that keeps the cases with a checked value (system-missing too, when checked) and deletes none; Ctrl+Z and `FILTER OFF` bring every case back.
