@@ -3598,11 +3598,10 @@ fn minimal_syntaxes() -> &'static Vec<(String, String)> {
         let out = folder("walk-min-syntax");
         std::fs::write(out.join("in.csv"), "a,b\n1,x\n2,y\n").unwrap();
         let data = walk_data();
-        let syntaxes = minimal(&out)
+        minimal(&out)
             .into_iter()
             .map(|d| (d.title().to_string(), d.syntax(&data).unwrap()))
-            .collect();
-        syntaxes
+            .collect()
     })
 }
 
