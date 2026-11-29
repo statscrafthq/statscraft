@@ -19,7 +19,7 @@
 //!   normalization unless NOKAISER, until the simplicity criterion changes by at most
 //!   RCONVERGE; factors with a negative sum are reflected and the factors are ordered by their
 //!   sums of squares. OBLIMIN is direct oblimin (Jennrich and Sampson); PROMAX starts from
-//!   varimax.
+//!   varimax. With covariances the raw loadings are rotated (the manual's factor pattern).
 //! - Factor score coefficients: regression, Bartlett or Anderson-Rubin as the manual gives
 //!   them; scores are computed from the z-scores of every case with the values it needs, also
 //!   the cases SELECT leaves out of the matrix.
@@ -2111,11 +2111,18 @@ impl Engine {
                 ));
                 None
             }
-            (Some(e), rotation) => Some(match rotation {
-                Rotation::Oblimin(delta) => oblimin(&e.loadings, delta, rc, &mut warnings),
-                Rotation::Promax(kappa) => promax(&e.loadings, kappa, rc, &mut warnings),
-                kind => orthogonal(&e.loadings, kind, rc, &mut warnings),
-            }),
+            (Some(e), rotation) => {
+                // the manual rotates the factor pattern matrix, with covariances the raw
+                // loadings; the rescaled rotated loadings follow from them
+                let a = raw(&e.loadings, &scale);
+                let mut rot = match rotation {
+                    Rotation::Oblimin(delta) => oblimin(&a, delta, rc, &mut warnings),
+                    Rotation::Promax(kappa) => promax(&a, kappa, rc, &mut warnings),
+                    kind => orthogonal(&a, kind, rc, &mut warnings),
+                };
+                rot.pattern = rescaled(rot.pattern, &scale);
+                Some(rot)
+            }
         };
         let rotation_caption = format!(
             "{extraction_caption} Rotation Method: {}.",

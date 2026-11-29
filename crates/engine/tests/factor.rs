@@ -1272,7 +1272,60 @@ fn covariance_repr_reproduces_the_covariances() {
 }
 
 #[test]
-fn covariance_varimax_rotates_the_rescaled_loadings() {
+fn covariance_rotations_turn_the_raw_loadings() {
+    // R (lab/oracles/factor-cov-a15): the raw loadings of two components of cov(X), turned by
+    // varimax(normalize = FALSE), and by promax as the manual gives it (varimax with Kaiser
+    // normalization, the target from the rows divided by their length, power 4). Turning the
+    // rescaled loadings instead gives other numbers (x1 0.2007 and 0.1912 below).
+    let rotated = |syntax: &str| {
+        on_scales(&format!(
+            "FACTOR VARIABLES=x1 TO x5 /METHOD=COVARIANCE /PRINT=ROTATION \
+             /CRITERIA=FACTORS(2) RCONVERGE(0.0000000001) ITERATE(1000) {syntax}."
+        ))
+    };
+    let names = ["x1", "x2", "x3", "x4", "x5"];
+    let tables = rotated("NOKAISER /ROTATION=VARIMAX");
+    let t = find(&tables, "Rotated Component Matrix");
+    let raw = [
+        [0.224106996602413, 0.137938154237776],
+        [0.781944830562076, 0.341387708019968],
+        [3.94697970919368, 10.6844215207773],
+        [0.201841971957100, 0.103644761957545],
+        [27.6528792084606, 0.562675430794991],
+    ];
+    for (i, name) in names.iter().enumerate() {
+        check(&row(t, name)[..2], &raw[i], 1e-6, "NOKAISER varimax raw");
+    }
+    check(
+        &row(t, "x1")[2..],
+        &[0.227422972907438, 0.139979142060316],
+        1e-6,
+        "NOKAISER varimax rescaled x1",
+    );
+    let tables = rotated("/ROTATION=PROMAX");
+    let t = find(&tables, "Pattern Matrix");
+    let raw = [
+        [0.184992130551018, 0.139945999925672],
+        [0.686470039368774, 0.341748977387993],
+        [0.838628000978257, 11.1118487726372],
+        [0.172647634163981, 0.104475263729997],
+        [27.6500039039121, 0.028784638891905],
+    ];
+    for (i, name) in names.iter().enumerate() {
+        check(&row(t, name)[..2], &raw[i], 1e-6, "PROMAX raw pattern");
+    }
+    check(
+        &row(t, "x1")[2..],
+        &[0.187729347732201, 0.142016696632031],
+        1e-6,
+        "PROMAX rescaled x1",
+    );
+    let phi = find(&tables, "Component Correlation Matrix");
+    check(&row(phi, "1"), &[1.0, 0.29827269363871], 1e-6, "PROMAX phi");
+}
+
+#[test]
+fn covariance_varimax_with_kaiser_normalization_matches_r() {
     let tables = on_scales(
         "FACTOR VARIABLES=x1 TO x5 /METHOD=COVARIANCE /PRINT=EXTRACTION ROTATION \
          /CRITERIA=FACTORS(2) RCONVERGE(0.0000000001) ITERATE(1000) /ROTATION=VARIMAX.",

@@ -2486,7 +2486,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  one plot per pair given. METHOD=COVARIANCE analyzes the covariance matrix (with PC, PAF or IMAGE\n\
                  only; it needs the standard deviations in a correlation matrix file): the tables show the raw\n\
                  loadings and communalities beside the rescaled ones, the initial eigenvalues are those of the\n\
-                 covariance matrix, and MINEIGEN(n) counts in mean variances (mean image variances for IMAGE).\n\
+                 covariance matrix, MINEIGEN(n) counts in mean variances (mean image variances for IMAGE), and\n\
+                 the rotation turns the raw loadings.\n\
                  MATRIX=OUT(COR=file) or OUT(COV=file) writes the means, standard deviations, counts\n\
                  and the matrix (a file, a dataset or * for the active dataset), OUT(FAC=file) the loadings and\n\
                  OUT(FSC=file) the means, deviations and score coefficients. MATRIX=IN(FAC=file) reads a\n\
