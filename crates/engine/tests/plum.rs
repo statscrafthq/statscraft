@@ -709,3 +709,29 @@ fn test_gives_wald_tests_of_combinations() {
         .contains("not a LOCATION or SCALE effect")
     );
 }
+
+// A scale model with 300 categories: the second derivatives of the 299 linear predictors were
+// held as one dense matrix each (about 220 MB for every subpopulation at each evaluation, and
+// 8 GB at 1000 categories). Both groups hold each category once, so g changes nothing: the
+// location and scale estimates are 0 and threshold j is the logit of the cumulative share,
+// ln(j / (300 - j)).
+#[test]
+fn a_scale_model_with_many_categories_gives_the_cumulative_logits() {
+    let mut engine = Engine::default();
+    let tables = run(
+        &mut engine,
+        "INPUT PROGRAM.\nLOOP #i = 0 TO 599.\nCOMPUTE y = 1 + MOD(#i, 300).\n\
+         COMPUTE g = 1 + (#i >= 300).\nEND CASE.\nEND LOOP.\nEND FILE.\nEND INPUT PROGRAM.\n\
+         PLUM y BY g /SCALE=g /PRINT=PARAMETER.",
+    );
+    for j in [1, 150, 299] {
+        let row = format!("Threshold / [y={j}]");
+        let est = number(cell(&tables, "Parameter Estimates", &row, "Estimate"));
+        let want = (f64::from(j) / f64::from(300 - j)).ln();
+        assert_close(est, want, 1e-5, &row);
+    }
+    for row in ["Location / [g=1]", "Scale / [g=1]"] {
+        let est = number(cell(&tables, "Parameter Estimates", row, "Estimate"));
+        assert_close(est, 0.0, 1e-5, row);
+    }
+}

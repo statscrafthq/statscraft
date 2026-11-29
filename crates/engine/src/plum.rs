@@ -148,10 +148,9 @@ impl Model<'_> {
         self.k() + self.location_size() + self.pz()
     }
 
-    /// The linear predictors of subpopulation i and their first and second derivatives (the
-    /// second only with a scale part).
-    #[allow(clippy::type_complexity)]
-    fn predictors(&self, b: &[f64], i: usize) -> (Vec<f64>, Vec<Vec<f64>>, Vec<Option<Matrix>>) {
+    /// The linear predictors of subpopulation i, their first derivatives and the scale factor
+    /// exp(-z'tau) that their second derivatives need.
+    fn predictors(&self, b: &[f64], i: usize) -> (Vec<f64>, Vec<Vec<f64>>, f64) {
         let (k, px, pz, n) = (self.k(), self.px(), self.pz(), self.size());
         let x = &self.x[i];
         let start_z = k + self.location_size();
@@ -163,7 +162,6 @@ impl Model<'_> {
         };
         let mut eta = Vec::with_capacity(k);
         let mut first = Vec::with_capacity(k);
-        let mut second = Vec::with_capacity(k);
         for j in 0..k {
             let offset = if self.parallel { k } else { k + j * px };
             let xb: f64 = (0..px).map(|c| x[c] * b[offset + c]).sum();
@@ -177,27 +175,36 @@ impl Model<'_> {
             for q in 0..pz {
                 d[start_z + q] = -self.z[i][q] * e;
             }
-            let dd = (pz > 0).then(|| {
-                let mut m = vec![vec![0.0; n]; n];
-                for q in 0..pz {
-                    let zq = self.z[i][q];
-                    m[j][start_z + q] = -zq * s;
-                    m[start_z + q][j] = -zq * s;
-                    for c in 0..px {
-                        m[offset + c][start_z + q] = x[c] * zq * s;
-                        m[start_z + q][offset + c] = x[c] * zq * s;
-                    }
-                    for r in 0..pz {
-                        m[start_z + q][start_z + r] = zq * self.z[i][r] * e;
-                    }
-                }
-                m
-            });
             eta.push(e);
             first.push(d);
-            second.push(dd);
         }
-        (eta, first, second)
+        (eta, first, s)
+    }
+
+    /// Adds `w` times the second derivative of eta_j of subpopulation i to `hessian`: with a
+    /// scale part it is nonzero only where a scale parameter meets threshold j, its location
+    /// parameters or another scale parameter, so it is added there and never held as a matrix
+    /// (one matrix per threshold took the square of the parameter count for each of them).
+    fn add_second(&self, hessian: &mut Matrix, w: f64, (i, j): (usize, usize), e: f64, s: f64) {
+        let (k, px, pz) = (self.k(), self.px(), self.pz());
+        if pz == 0 {
+            return;
+        }
+        let start_z = k + self.location_size();
+        let offset = if self.parallel { k } else { k + j * px };
+        let (x, z) = (&self.x[i], &self.z[i]);
+        for q in 0..pz {
+            let (zq, at) = (z[q], start_z + q);
+            hessian[j][at] += w * (-zq * s);
+            hessian[at][j] += w * (-zq * s);
+            for c in 0..px {
+                hessian[offset + c][at] += w * (x[c] * zq * s);
+                hessian[at][offset + c] += w * (x[c] * zq * s);
+            }
+            for r in 0..pz {
+                hessian[at][start_z + r] += w * (zq * z[r] * e);
+            }
+        }
     }
 
     /// The cumulative probabilities of subpopulation i, J-1 of them.
@@ -218,7 +225,7 @@ impl Model<'_> {
             if total <= 0.0 {
                 continue;
             }
-            let (eta, first, second) = self.predictors(b, i);
+            let (eta, first, s) = self.predictors(b, i);
             let gamma: Vec<f64> = eta.iter().map(|&e| cdf(self.link, e)).collect();
             let f: Vec<f64> = eta.iter().map(|&e| pdf(self.link, e)).collect();
             let g: Vec<f64> = eta.iter().map(|&e| pdf_slope(self.link, e)).collect();
@@ -269,13 +276,7 @@ impl Model<'_> {
                             hessian[a][bb] += w * g[j] * first[j][a] * first[j][bb];
                         }
                     }
-                    if let Some(m) = &second[j] {
-                        for a in 0..n {
-                            for bb in 0..n {
-                                hessian[a][bb] += w * f[j] * m[a][bb];
-                            }
-                        }
-                    }
+                    self.add_second(&mut hessian, w * f[j], (i, j), eta[j], s);
                 };
                 if c < k {
                     add(c, 1.0);
