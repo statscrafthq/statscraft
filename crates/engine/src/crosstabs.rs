@@ -1438,6 +1438,34 @@ fn block_significances(
     (random, warnings): (&mut Random, &mut Vec<String>),
 ) -> Found {
     use CrosstabsMeasure as M;
+    // statistics shown here that METHOD does not compute: said, not left blank without a word
+    let usable = block.rows.len() >= 2 && block.columns.len() >= 2;
+    // the McNemar-Bowker test of a square table larger than 2 x 2, as the chi-square table has it
+    let bowker = command.measures.contains(&M::Mcnemar)
+        && block.rows.len() == block.columns.len()
+        && block.rows.len() > 2
+        && (block.rows.iter()).all(|r| block.columns.iter().any(|c| c.compare(r).is_eq()))
+        && variables[0].is_string() == variables[1].is_string();
+    let lacking = [
+        (usable && command.measures.contains(&M::Gamma), "gamma"),
+        (
+            usable && command.measures.contains(&M::Lambda),
+            "the symmetric lambda",
+        ),
+        (bowker, "the McNemar-Bowker test"),
+    ];
+    let (keyword, kind) = match method {
+        CrosstabsMethod::Exact { .. } => ("EXACT", "exact"),
+        CrosstabsMethod::MonteCarlo { .. } => ("MC", "Monte Carlo"),
+    };
+    for (_, name) in lacking.iter().filter(|(shown, _)| *shown) {
+        let warning = format!(
+            "CROSSTABS: METHOD={keyword} gives no {kind} significance for {name}; only its asymptotic significance is shown"
+        );
+        if !warnings.contains(&warning) {
+            warnings.push(warning);
+        }
+    }
     let mut stats = Vec::new();
     if command.chisq {
         stats.extend([Stat::Pearson, Stat::Ratio, Stat::Fisher, Stat::Linear]);

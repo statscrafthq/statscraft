@@ -1352,7 +1352,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  lambda. TIMER(minutes) bounds each statistic (0: no bound); one that runs over or needs too much\n\
                  memory keeps only its asymptotic value, with a warning. MC instead draws SAMPLES random tables with\n\
                  those totals from the SET SEED generator and shows the share at least as extreme, with its interval\n\
-                 at CIN percent. McNemar-Bowker and CMH stay asymptotic.",
+                 at CIN percent. McNemar-Bowker and CMH stay asymptotic. A warning names gamma, the symmetric lambda\n\
+                 and McNemar-Bowker when they are shown without the asked significance.",
         example: "GET FILE='survey.sav'.\n\
                  CROSSTABS /TABLES=recommend BY region.\n\
                  CROSSTABS /TABLES=switching BY age_group /CELLS=COUNT COLUMN /STATISTICS=CHISQ.\n\

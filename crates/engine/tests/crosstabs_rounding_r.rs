@@ -263,6 +263,46 @@ END DATA.
     );
 }
 
+/// METHOD computes no exact or Monte Carlo significance for gamma, the symmetric lambda and
+/// the McNemar-Bowker test of a 3 x 3 table: a warning names each, and none comes for a
+/// statistic it does compute.
+#[test]
+fn method_names_the_statistics_it_leaves_asymptotic() {
+    let data = "DATA LIST FREE /a b.
+BEGIN DATA.
+1 1
+1 2
+2 2
+2 3
+3 3
+3 1
+1 1
+2 2
+END DATA.
+";
+    for (method, kind) in [("EXACT", "exact"), ("MC SAMPLES(200)", "Monte Carlo")] {
+        let (_, warnings) = run(
+            data,
+            &format!("CROSSTABS a BY b /STATISTICS=GAMMA LAMBDA MCNEMAR /METHOD={method}."),
+        );
+        for name in ["gamma", "the symmetric lambda", "the McNemar-Bowker test"] {
+            let said = format!("gives no {kind} significance for {name};");
+            assert!(
+                warnings.iter().any(|w| w.contains(&said)),
+                "{said} {warnings:?}"
+            );
+        }
+        let (_, warnings) = run(
+            data,
+            &format!("CROSSTABS a BY b /STATISTICS=CHISQ BTAU /METHOD={method}."),
+        );
+        assert!(
+            warnings.iter().all(|w| !w.contains("gives no")),
+            "{warnings:?}"
+        );
+    }
+}
+
 /// Integer mode with MISSING=REPORT: the bar chart takes the user-missing value 9 that occurs,
 /// marked, and none of the empty values 3 to 8 of the range.
 #[test]
