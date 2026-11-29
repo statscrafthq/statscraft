@@ -332,3 +332,30 @@ fn design_errors() {
             .contains("both states")
     );
 }
+
+#[test]
+fn roc_analysis_of_a_hundred_thousand_cases_ends_at_once() {
+    // a different value for every case: 100,000 cutoffs. A scan of every case at each cutoff,
+    // and the check for values in both groups the same way, never ended at 300,000 cases.
+    let mut data = String::from("DATA LIST LIST /marker state.\nBEGIN DATA\n");
+    for i in 0..100_000u32 {
+        let state = u32::from(i % 3 == 0);
+        // 7919 and 100,003 have no common factor: the values differ; the positives sit higher
+        let marker = f64::from(i * 7919 % 100_003) + f64::from(state) * 0.25 + f64::from(state);
+        data.push_str(&format!("{marker} {state}\n"));
+    }
+    data.push_str("END DATA.\n");
+    let (commands, errors) = parse(&format!(
+        "{data}ROC ANALYSIS marker BY state (1) /PRINT SE=TRUE COORDINATES=ROC PR \
+         /PLOT CURVE=ROC(REFERENCE) PR."
+    ));
+    assert!(errors.is_empty(), "{errors:?}");
+    let started = std::time::Instant::now();
+    let mut engine = Engine::default();
+    let mut tables = Vec::new();
+    for command in &commands {
+        tables = engine.execute(&command.command).unwrap();
+    }
+    assert!(started.elapsed().as_secs() < 30, "{:?}", started.elapsed());
+    assert!(tables.iter().any(|t| t.title.contains("Coordinates")));
+}
