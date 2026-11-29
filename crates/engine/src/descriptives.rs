@@ -9,8 +9,32 @@ use statscraft_syntax::{AggregateFunction as F, DescriptiveStatistic as Stat, De
 const MAX_NAME_BYTES: usize = 64;
 
 /// The weight of every case, or None without a weight variable. A missing, zero or negative
-/// weight is 0, so the case counts for nothing.
+/// weight is 0, so the case counts for nothing. For the procedures whose statistics square or
+/// multiply weights: their total may not pass 1E200 (my limit, see `planning/README.md`).
 pub(crate) fn case_weights(data: &Dataset) -> Result<Option<Vec<f64>>, Error> {
+    let weights = summed_weights(data)?;
+    // squares and products of weights run past what a number holds from about 1E154 on; a
+    // total of 1E200 leaves every statistic that sums them as infinity or NaN
+    if let (Some(name), Some((_, total))) = (data.weight_variable(), &weights)
+        && *total > MOST_WEIGHT
+    {
+        return Err(Error(format!(
+            "the weights of {name} add up to more than {MOST_WEIGHT:e}, which the statistics cannot sum"
+        )));
+    }
+    Ok(weights.map(|(weights, _)| weights))
+}
+
+/// `case_weights` without the limit on their total, for the summary statistics of DESCRIPTIVES,
+/// FREQUENCIES and MEANS: each is empty where it passes the range of numbers, and the minimum,
+/// maximum and median do not sum weights at all. Only a total beyond the largest number is an
+/// error, since not even the count of cases can be shown then.
+pub(crate) fn case_weights_any_total(data: &Dataset) -> Result<Option<Vec<f64>>, Error> {
+    Ok(summed_weights(data)?.map(|(weights, _)| weights))
+}
+
+/// The weights of `case_weights` and their total, which must be a number.
+fn summed_weights(data: &Dataset) -> Result<Option<(Vec<f64>, f64)>, Error> {
     let Some(name) = data.weight_variable() else {
         return Ok(None);
     };
@@ -18,15 +42,13 @@ pub(crate) fn case_weights(data: &Dataset) -> Result<Option<Vec<f64>>, Error> {
     let usable = |v: Option<f64>| v.filter(|v| !variable.is_user_missing(*v));
     let values = variable.numeric()?.iter();
     let weights: Vec<f64> = values.map(|v| usable(v).unwrap_or(0.0).max(0.0)).collect();
-    // squares and products of weights run past what a number holds from about 1E154 on; a
-    // total of 1E200 leaves every statistic that sums them as infinity or NaN
     let total: f64 = weights.iter().sum();
-    if total.is_nan() || total > MOST_WEIGHT {
+    if !total.is_finite() {
         return Err(Error(format!(
-            "the weights of {name} add up to more than {MOST_WEIGHT:e}, which the statistics cannot sum"
+            "the weights of {name} add up to more than the largest number"
         )));
     }
-    Ok(Some(weights))
+    Ok(Some((weights, total)))
 }
 
 /// The most the weights of the cases may add up to.
@@ -147,7 +169,7 @@ impl Engine {
                 "DESCRIPTIVES needs a numeric variable, but {names} {verb}"
             )));
         }
-        let weights = case_weights(data)?;
+        let weights = case_weights_any_total(data)?;
         let weight = |case: usize| weights.as_ref().map_or(1.0, |w| w[case]);
         let numbers: Vec<_> = columns_of.iter().map(|v| v.numeric().ok()).collect();
         let valid = |index: usize, case: usize| {
@@ -436,5 +458,63 @@ mod weight_total_tests {
             "{errors:?}"
         );
         assert!(run("1E150").is_ok());
+    }
+
+    /// The minimum, maximum and mean never square a weight: weights of 1E300 give them, with the
+    /// warning about the size of the weights.
+    #[test]
+    fn statistics_that_never_square_a_weight_take_any_total() {
+        let source = "DATA LIST FREE /y.\nBEGIN DATA\n4.5\n6.1\n5.2\nEND DATA.\n\
+                      COMPUTE wt = 1E300.\nWEIGHT BY wt.\n\
+                      DESCRIPTIVES y /STATISTICS=MIN MAX MEAN.\n\
+                      FREQUENCIES y /FORMAT=NOTABLE /STATISTICS=MEDIAN.";
+        let result = Session::default().run(source, None).unwrap();
+        let descriptives = &result.commands[result.commands.len() - 2];
+        let row = &descriptives.tables[0].rows[0];
+        let numbers: Vec<f64> = row
+            .iter()
+            .filter_map(|c| match c {
+                crate::Cell::Number(n) => Some(*n),
+                _ => None,
+            })
+            .collect();
+        // N, then the mean (5.26...), the minimum and the maximum
+        assert_eq!(numbers.len(), 4, "{row:?}");
+        assert!((numbers[1] - 15.8 / 3.0).abs() < 1e-12, "{numbers:?}");
+        assert_eq!(numbers[2..], [4.5, 6.1]);
+        assert!(
+            descriptives
+                .warnings
+                .iter()
+                .any(|w| w.contains("wt has values beyond 1E100"))
+        );
+        let frequencies = result.commands.last().unwrap();
+        let median = frequencies.tables[0]
+            .rows
+            .iter()
+            .find(|r| r[0] == crate::Cell::Text("Median".into()))
+            .unwrap();
+        assert_eq!(median.last(), Some(&crate::Cell::Number(5.2)));
+    }
+
+    /// The warning about extreme values looks at every case of the variables the command names,
+    /// and only at those.
+    #[test]
+    fn extreme_values_are_found_in_any_case_of_a_named_variable_only() {
+        let rows: String = (1..=1200).map(|i| format!("{i}\n")).collect();
+        let source = format!(
+            "DATA LIST FREE /x.\nBEGIN DATA\n{rows}END DATA.\n\
+             COMPUTE y = x.\nIF ($CASENUM = 1100) x = 1E200.\nCOMPUTE z = 1E200.\n\
+             DESCRIPTIVES y.\nDESCRIPTIVES x."
+        );
+        let result = Session::default().run(&source, None).unwrap();
+        let n = result.commands.len();
+        let warned = |i: usize| result.commands[i].warnings.join(" ");
+        assert!(!warned(n - 2).contains("beyond 1E100"), "{}", warned(n - 2));
+        assert!(
+            warned(n - 1).contains("x has values beyond 1E100"),
+            "{}",
+            warned(n - 1)
+        );
     }
 }

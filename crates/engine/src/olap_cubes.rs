@@ -22,7 +22,7 @@
 //! - Under HIDESMALLCOUNTS a difference of counts is empty when either count is hidden.
 
 use crate::crosstabs::{Key, categories};
-use crate::descriptives::{case_weights, number, summarize};
+use crate::descriptives::{case_weights_any_total, number, summarize};
 use crate::format::procedure_format;
 use crate::means::{Group, cell_name, combinations, distinct, is_valid, kind, members, statistic};
 use crate::{Cell, Engine, Error, Table};
@@ -152,7 +152,7 @@ impl Engine {
             }
             None => None,
         };
-        let weights = case_weights(data)?;
+        let weights = case_weights_any_total(data)?;
         let weight = |case: usize| weights.as_ref().map_or(1.0, |w| w[case]);
         let counted: Vec<usize> = (0..data.case_count())
             .filter(|&c| weight(c) > 0.0)

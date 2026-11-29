@@ -22,7 +22,7 @@
 
 use crate::aggregate::median;
 use crate::crosstabs::{Key, categories};
-use crate::descriptives::{Summary, case_weights, number, summarize};
+use crate::descriptives::{Summary, case_weights_any_total, number, summarize};
 use crate::dist::f_p;
 use crate::format::{Stat, formats_of, procedure_format};
 use crate::shown::Shown;
@@ -363,7 +363,7 @@ impl Engine {
     pub(crate) fn means(&mut self, command: &Means) -> Result<Vec<Table>, Error> {
         let data = self.active()?;
         let (shown, outline) = (self.shown(), self.outline());
-        let weights = case_weights(data)?;
+        let weights = case_weights_any_total(data)?;
         let weight = |case: usize| weights.as_ref().map_or(1.0, |w| w[case]);
         let counted: Vec<usize> = (0..data.case_count())
             .filter(|&c| weight(c) > 0.0)

@@ -35,7 +35,7 @@ use crate::chart::{
     self, Axis, Category, Chart, NormalCurve, Orientation, Series, Statistic, Tier,
 };
 use crate::crosstabs::Key;
-use crate::descriptives::{case_weights, number, summarize};
+use crate::descriptives::{case_weights_any_total, number, summarize};
 use crate::examine::{Distribution, short};
 use crate::format::{Stat, formats_of, procedure_format};
 use crate::shown::{Show, Shown, drop_label_column};
@@ -767,7 +767,7 @@ impl Engine {
         }
         let data = self.active()?;
         let (shown, outline) = (self.shown(), self.outline());
-        let weights = case_weights(data)?;
+        let weights = case_weights_any_total(data)?;
         let mut analyses: Vec<Analysis> = names
             .iter()
             .map(|name| analyse(data, (&shown, &outline), name, &weights, command.include))

@@ -1077,7 +1077,7 @@ impl Engine {
     pub fn execute(&mut self, command: &Command) -> Result<Vec<Table>, Error> {
         let mut tables = self.execute_inner(command)?;
         if !tables.is_empty() {
-            self.warn_extreme_values();
+            self.warn_extreme_values(command);
         }
         // a sum over no cases is -0.0 in floating point; it shows as 0
         for cell in tables.iter_mut().flat_map(|t| t.rows.iter_mut().flatten()) {
@@ -1091,19 +1091,19 @@ impl Engine {
     }
 
     /// Sums of squares of values beyond about 1e100 overflow, and below about 1e-100 vanish, so
-    /// a statistic over such a variable can be empty or lose its digits. The first thousand
-    /// cases of each numeric variable are looked at: a variable in such units has them in its
-    /// first cases too, and the look costs nothing against the analysis it follows.
-    fn warn_extreme_values(&mut self) {
+    /// a statistic over such a variable can be empty or lose its digits. Every case of the
+    /// variables the command names, and of the weight variable, is looked at.
+    fn warn_extreme_values(&mut self, command: &Command) {
         let Some(dataset) = self.dataset.as_ref() else {
             return;
         };
         let extreme = |v: f64| v.is_finite() && v != 0.0 && !(1e-100..=1e100).contains(&v.abs());
-        let names: Vec<String> = dataset
-            .variables()
+        let names: Vec<String> = named_variables(command, dataset)
+            .into_iter()
+            .map(|index| dataset.variable_at(index))
             .filter(|v| {
                 v.numeric()
-                    .is_ok_and(|values| values.iter().take(1000).flatten().any(extreme))
+                    .is_ok_and(|values| values.iter().flatten().any(extreme))
             })
             .map(|v| v.name().to_string())
             .take(3)
@@ -2095,6 +2095,56 @@ impl Engine {
         }
         Ok(())
     }
+}
+
+/// The variables `command` names, in dictionary order: each quoted name in its description that
+/// is a variable of `data`, every variable from one end of `a TO b` to the other, all of them
+/// after ALL, and the weight variable. A word that only looks like a name (a title, another
+/// keyword ALL) adds variables, never leaves one out.
+fn named_variables(command: &Command, data: &Dataset) -> Vec<usize> {
+    let text = format!("{command:?}");
+    let mut named = vec![false; data.variable_count()];
+    let whole_word = |at: usize, len: usize| {
+        let part = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+        !part(text[..at].chars().next_back()) && !part(text[at + len..].chars().next())
+    };
+    if text
+        .match_indices("All")
+        .any(|(at, word)| whole_word(at, word.len()))
+    {
+        named.fill(true);
+    }
+    let mut range_start: Option<usize> = None;
+    let mut chars = text.char_indices();
+    while let Some((at, c)) = chars.next() {
+        if c != '"' {
+            continue;
+        }
+        let mut word = String::new();
+        while let Some((_, c)) = chars.next() {
+            match c {
+                '\\' => word.extend(chars.next().map(|(_, c)| c)),
+                '"' => break,
+                _ => word.push(c),
+            }
+        }
+        let index = data.variable_index(&word);
+        if let Some(index) = index {
+            named[index] = true;
+        }
+        // `Range("a", "b")`: the first name opens the range, the next one closes it
+        if let (Some(first), Some(last)) = (range_start.take(), index) {
+            for flag in named.iter_mut().take(last + 1).skip(first) {
+                *flag = true;
+            }
+        } else if text[..at].ends_with("Range(") {
+            range_start = index;
+        }
+    }
+    if let Some(index) = data.weight_variable().and_then(|w| data.variable_index(w)) {
+        named[index] = true;
+    }
+    (0..named.len()).filter(|&i| named[i]).collect()
 }
 
 /// Scratch variables have no dictionary entries of their own and no part in procedures.
