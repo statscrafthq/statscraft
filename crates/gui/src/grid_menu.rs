@@ -37,6 +37,7 @@ pub enum Item {
     DeleteCase,
     Edit,
     ClearValue,
+    ToNumeric,
     Filter,
     FilterOff,
     KeepOnlyDialog,
@@ -82,6 +83,75 @@ impl Entry {
 /// The menu of the Variable View, which takes no pasted text: only the Data View has Paste.
 pub fn without_paste(entries: &mut Vec<Option<Entry>>) {
     entries.retain(|e| e.as_ref().is_none_or(|e| e.item != Item::Paste));
+}
+
+/// For each variable, the format a change to numeric would give it when it is a text variable
+/// whose values are all plain numbers; see `Variable::numeric_format_of_text`. `comma` is
+/// SET DECIMAL=COMMA.
+pub fn numbers_as_text(data: &Dataset, comma: bool) -> Vec<Option<String>> {
+    data.variables()
+        .map(|v| v.numeric_format_of_text(comma))
+        .collect()
+}
+
+/// The ALTER TYPE that makes the variables among `columns` that hold numbers as text numeric,
+/// each in its own format; None when none does. `offers` is `numbers_as_text`.
+fn to_numeric_syntax(
+    data: &Dataset,
+    columns: &[usize],
+    offers: &[Option<String>],
+) -> Option<String> {
+    let groups: Vec<String> = columns
+        .iter()
+        .filter_map(|&c| Some(format!("{} ({})", name(data, c), offers.get(c)?.as_ref()?)))
+        .collect();
+    (!groups.is_empty()).then(|| format!("ALTER TYPE {}.", groups.join(" ")))
+}
+
+/// Adds "Change to numeric" to the menu over variables when one of them holds numbers as text,
+/// after the items about the variable itself.
+pub fn offer_numeric(
+    entries: &mut Vec<Option<Entry>>,
+    data: &Dataset,
+    target: &Target,
+    offers: &[Option<String>],
+    busy: bool,
+) {
+    let Target::Variables(_) = target else {
+        return;
+    };
+    let Some(syntax) = to_numeric_syntax(data, &columns(data, target), offers) else {
+        return;
+    };
+    let runs = match busy {
+        true => Err(t("data-wait-for-run").into()),
+        false => Ok(()),
+    };
+    let mut item = entry(Item::ToNumeric, t("data-to-numeric")).ready(&runs);
+    if item.enabled {
+        item.hover = Some(t_args(
+            "data-to-numeric-hover",
+            &[("syntax", syntax.into())],
+        ));
+    }
+    // before the Copy item, whose separator stays above it
+    let at = entries
+        .iter()
+        .position(|e| e.as_ref().is_some_and(|e| e.item == Item::Copy))
+        .unwrap_or(entries.len());
+    entries.insert(at, Some(item));
+    entries.insert(at + 1, None);
+}
+
+/// What "Change to numeric" runs over `target`.
+pub fn to_numeric(
+    data: &Dataset,
+    target: &Target,
+    offers: &[Option<String>],
+) -> Result<Action, String> {
+    to_numeric_syntax(data, &columns(data, target), offers)
+        .map(Action::Run)
+        .ok_or_else(|| "no variable here holds numbers as text".to_string())
 }
 
 /// A question asked before an action runs: what it will do, the syntax, and the button that
@@ -521,6 +591,7 @@ pub fn action(data: &Dataset, target: &Target, item: Item) -> Result<Action, Str
         Item::DeleteCase
         | Item::Edit
         | Item::ClearValue
+        | Item::ToNumeric
         | Item::Filter
         | Item::FilterOff
         | Item::KeepOnlyDialog => return Err("this item belongs to another menu".into()),
@@ -1367,5 +1438,75 @@ mod tests {
             action(data(&session), &field, Item::Frequencies),
             Ok(Action::Run(s)) if s == "FREQUENCIES VARIABLES=age."
         ));
+    }
+    const TEXT_NUMBERS: &str = "DATA LIST LIST /price (A6) qty (A3) zip (A5) name (A4).
+BEGIN DATA
+1.5 7 01234 ab
+'20.25' 12 98765 cd
+END DATA.
+";
+
+    fn offers(session: &Session) -> Vec<Option<String>> {
+        numbers_as_text(data(session), false)
+    }
+
+    #[test]
+    fn text_made_of_numbers_gets_a_change_to_numeric_that_keeps_the_numbers() {
+        let mut session = Session::default();
+        run_in(&mut session, TEXT_NUMBERS);
+        // prices and quantities are numbers; a code with a leading zero and a name are not
+        let offered = offers(&session);
+        assert_eq!(
+            offered,
+            [Some("F5.2".into()), Some("F2".into()), None, None]
+        );
+
+        let all = target(&session, &["price", "qty", "zip", "name"]);
+        let mut menu = entries(data(&session), &all, false);
+        offer_numeric(&mut menu, data(&session), &all, &offered, false);
+        let items: Vec<Item> = menu.iter().flatten().map(|e| e.item).collect();
+        let at = items.iter().position(|i| *i == Item::ToNumeric).unwrap();
+        assert_eq!(items[at + 1], Item::Copy);
+        let hover = menu.iter().flatten().find(|e| e.item == Item::ToNumeric);
+        let hover = hover.unwrap().hover.clone().unwrap();
+        assert!(
+            hover.contains("ALTER TYPE price (F5.2) qty (F2)."),
+            "{hover}"
+        );
+
+        let Ok(Action::Run(syntax)) = to_numeric(data(&session), &all, &offered) else {
+            panic!("the change runs at once")
+        };
+        assert_eq!(syntax, "ALTER TYPE price (F5.2) qty (F2).");
+        run_in(&mut session, &syntax);
+        assert_eq!(numbers(&session, "price"), [Some(1.5), Some(20.25)]);
+        assert_eq!(numbers(&session, "qty"), [Some(7.0), Some(12.0)]);
+        // the other two stay text, and nothing is offered any more
+        assert!(data(&session).variable("zip").unwrap().is_string());
+        assert!(offers(&session).iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn the_change_is_offered_over_variables_only_and_waits_for_a_run() {
+        let mut session = Session::default();
+        run_in(&mut session, TEXT_NUMBERS);
+        let offered = offers(&session);
+        // not over a cell, nor over variables that hold no numbers as text
+        for target in [
+            cell(&session, 0, "price"),
+            target(&session, &["zip", "name"]),
+        ] {
+            let mut menu = entries(data(&session), &target, false);
+            let before = menu.len();
+            offer_numeric(&mut menu, data(&session), &target, &offered, false);
+            assert_eq!(menu.len(), before);
+        }
+        assert!(to_numeric(data(&session), &target(&session, &["zip"]), &offered).is_err());
+        // a run going on switches it off, with the reason
+        let one = target(&session, &["qty"]);
+        let mut menu = entries(data(&session), &one, true);
+        offer_numeric(&mut menu, data(&session), &one, &offered, true);
+        let item = menu.iter().flatten().find(|e| e.item == Item::ToNumeric);
+        assert!(!item.unwrap().enabled);
     }
 }

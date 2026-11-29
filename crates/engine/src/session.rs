@@ -332,9 +332,13 @@ pub fn describe_output(dataset: &Dataset, json: bool) -> String {
     if json {
         return serde_json::to_string_pretty(&d).expect("plain data") + "\n";
     }
+    describe_text(&d)
+}
+
+fn describe_text(d: &statscraft_data::Description) -> String {
     let mut out = format!("{} cases, {} variables\n", d.case_count, d.variable_count);
     for v in &d.variables {
-        let _ = writeln!(
+        let _ = write!(
             out,
             "{}\t{}\t{}\tvalid {}\t{}",
             v.name,
@@ -343,6 +347,10 @@ pub fn describe_output(dataset: &Dataset, json: bool) -> String {
             v.n_valid,
             v.label.as_deref().unwrap_or("")
         );
+        if let Some(format) = &v.numbers_as_text {
+            let _ = write!(out, "\tnumbers as text: ALTER TYPE {} ({format}).", v.name);
+        }
+        out.push('\n');
     }
     out
 }
@@ -618,6 +626,7 @@ impl Session {
         if dataset.is_none() && state == SessionState::default() {
             return None;
         }
+        let comma = self.setting("DECIMAL").eq_ignore_ascii_case("COMMA");
         if json {
             #[derive(Serialize)]
             struct Described<'a> {
@@ -626,14 +635,14 @@ impl Session {
                 session: &'a SessionState,
             }
             let described = Described {
-                dataset: dataset.map(Dataset::describe),
+                dataset: dataset.map(|d| d.describe_with(comma)),
                 session: &state,
             };
             return Some(serde_json::to_string_pretty(&described).expect("plain data") + "\n");
         }
         let mut out = dataset.map_or_else(
             || "no active dataset\n".into(),
-            |d| describe_output(d, false),
+            |d| describe_text(&d.describe_with(comma)),
         );
         let settings: Vec<String> = state
             .settings
