@@ -6,6 +6,8 @@ no test or verification notes, no comparisons with other software, no internal h
 
 ## Unreleased
 
+- KNN with a range of neighbors to choose from (NEIGHBORS=AUTO) finds the nearest cases once for the largest number and reads the smaller ones from it, in the cross-validation and in the feature selection alike; the choice of k, the errors and every table are the same as before.
+
 ## 0.54.0 (2026-11-29)
 
 The Data View takes pasted cells, a fill handle and value filters, the window speaks three more languages, a decimal comma works everywhere, and large files open, read, save and run with far less memory and time.
