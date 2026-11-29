@@ -874,8 +874,12 @@ pub fn noncentral_f_cdf(f: f64, d1: f64, d2: f64, lambda: f64) -> f64 {
     sum.clamp(0.0, 1.0)
 }
 
-/// Hedges' correction factor J(k) = Γ(k/2) / (sqrt(k/2) Γ((k-1)/2)).
+/// Hedges' correction factor J(k) = Γ(k/2) / (sqrt(k/2) Γ((k-1)/2)), defined for k > 1; NaN
+/// otherwise (at k = 1 the second gamma has no value).
 pub fn hedges_j(k: f64) -> f64 {
+    if k.is_nan() || k <= 1.0 {
+        return f64::NAN;
+    }
     (ln_gamma(k / 2.0) - 0.5 * (k / 2.0).ln() - ln_gamma((k - 1.0) / 2.0)).exp()
 }
 
@@ -1175,6 +1179,14 @@ mod tests {
         let delta = noncentral_t_parameter(2.5, 30.0, 0.975);
         assert!((noncentral_t_cdf(2.5, 30.0, delta) - 0.975).abs() < 1e-12);
         assert!(close(hedges_j(10.0), HEDGES_10, 1e-13));
+        // J(k) needs k > 1: Gamma(0) has no value, so J(1) is not 0
+        assert!(hedges_j(1.0).is_nan() && hedges_j(0.0).is_nan() && hedges_j(-3.0).is_nan());
+        // and J(2) = Gamma(1) / (sqrt(1) Gamma(1/2)) = 1 / sqrt(pi)
+        assert!(close(
+            hedges_j(2.0),
+            1.0 / std::f64::consts::PI.sqrt(),
+            1e-13
+        ));
     }
 
     // Studentized maximum modulus and Dunnett's distribution: R's integrate() of the same
