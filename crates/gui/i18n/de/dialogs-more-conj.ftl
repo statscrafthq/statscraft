@@ -6,7 +6,7 @@
 more-conj-title-generate = Orthogonales Design erzeugen
 more-conj-title-display = Orthogonales Design anzeigen
 more-conj-title-conjoint = Conjoint-Analyse
-more-conj-give-name = { $what }: Name erforderlich
+more-conj-give-name = { $what }: geben Sie einen Namen an
 more-conj-bad-factor-name = { $name } kann kein Faktorname sein
 more-conj-factor-n = Faktor { $n }
 more-conj-named-twice = { $name } ist doppelt benannt
@@ -146,7 +146,7 @@ more-nn-need-dependent = fügen Sie mindestens eine abhängige Variable hinzu
 more-nn-need-predictor = fügen Sie mindestens einen Faktor oder eine Kovariate hinzu
 more-nn-two-roles = { $name } hat zwei Rollen; behalten Sie sie nur in einer
 more-nn-dependents = Abhängige Variablen
-more-nn-give = { $what }: Angabe erforderlich
+more-nn-give = { $what }: geben Sie einen Wert an
 more-nn-what-training = Trainingsanteil
 more-nn-what-testing = Testanteil
 more-nn-what-holdout = Holdout-Anteil

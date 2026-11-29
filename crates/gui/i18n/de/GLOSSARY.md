@@ -246,3 +246,9 @@ template, in any combination, so neither side may depend on gender, number or ca
 | Bootstrap | Bootstrap |
 | Fit, Goodness of fit | Anpassung, Anpassungsgüte |
 | Eigenvalue | Eigenwert |
+
+## Prompts under a dialog
+
+The orange line under a dialog tells the user what is missing. One form for all of them: the polite imperative with Sie, starting in lower case ("fügen Sie mindestens eine Variable hinzu", "wählen Sie die abhängige Variable", "geben Sie die Nummer des Layouts an"). This is the form 146 of the 297 prompts already had; the others were infinitives or bare nouns.
+
+A prompt that names a list or a field first uses the colon form with the imperative after the colon: `{ $what }: fügen Sie mindestens eine Variable hinzu`, `Zeilen oder Mittelwerte: fügen Sie mindestens eine Variable hinzu`.

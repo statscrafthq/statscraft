@@ -230,3 +230,7 @@ A fragment (a message with `what` in its key) is a noun phrase that the program 
   `{ $what }`; it uses *para* (no contraction) or a direct object (`informe { $what }`).
 - A template that states a rule uses the colon form `{ $what }: use ...` with the imperative of
   *você*, so no verb or adjective has to agree with the gender or number of the fragment.
+
+## Prompts under a dialog
+
+The orange line under a dialog tells the user what is missing. One form for all of them: the imperative of você, starting in lower case ("adicione pelo menos uma variável", "escolha a variável dependente", "informe o nome da variável-alvo"). All but a few of the 297 prompts are already written this way. A prompt that names a list or a field first uses the colon form with the imperative after it (`{ $what }: adicione pelo menos uma variável`).

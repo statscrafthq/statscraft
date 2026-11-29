@@ -239,3 +239,7 @@ One rule for all of them:
   supérieure à 0"), or places the fragment as a direct object after an invariant verb ("indiquez
   { $what }"), or after pour or dans, which never contract.
 - A fragment that wraps another fragment uses pour, not de ("le début pour { $what }").
+
+## Prompts under a dialog
+
+The orange line under a dialog tells the user what is missing. One form for all of them: the polite imperative with vous, starting in lower case ("ajoutez au moins une variable", "choisissez la variable dépendante", "indiquez le nom de la variable cible"). 286 of the 297 prompts are already written this way. A prompt that names a list or a field first uses the colon form, with U+00A0 before the colon and the imperative after it (`{ $what } : ajoutez au moins une variable`).
