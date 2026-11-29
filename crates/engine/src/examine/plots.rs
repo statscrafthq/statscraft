@@ -532,10 +532,10 @@ fn levene_table(rows: Vec<Vec<(f64, f64)>>, r: &CellResult, power: Option<f64>) 
         out.push(vec![
             Cell::Text(r.labels[0].clone()),
             Cell::Text(name.into()),
-            Cell::Number(stat),
+            crate::descriptives::number(Some(stat)),
             Cell::Number(df1),
-            Cell::Number(df2),
-            Cell::Number(f_p(stat, df1, df2)),
+            crate::descriptives::number(Some(df2).filter(|d| *d > 0.0)),
+            crate::descriptives::number(Some(f_p(stat, df1, df2))),
         ]);
     };
     line("Based on Mean", levene_of(mean), false);

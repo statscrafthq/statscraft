@@ -560,9 +560,14 @@ fn independent(
                     .sum::<f64>()
             })
             .sum();
-        let levene = (w - 2.0) * spread / inside;
+        // the pooled test and Levene's have W - 2 degrees of freedom: none to test below 2
+        let levene = if w > 2.0 {
+            (w - 2.0) * spread / inside
+        } else {
+            f64::NAN
+        };
         let levene_p = crate::dist::f_p(levene, 1.0, w - 2.0);
-        let empty = m[0].w == 0.0 || m[1].w == 0.0;
+        let empty = m[0].w == 0.0 || m[1].w == 0.0 || w <= 2.0;
         let pooled = (m[0].squares + m[1].squares) / (w - 2.0);
         let pooled_se = if empty {
             f64::NAN
@@ -603,12 +608,17 @@ fn independent(
                 "no t for {}: one of the groups has no cases",
                 variable.name()
             ));
+        } else if w <= 2.0 {
+            run.warnings.push(format!(
+                "no pooled t or Levene test for {}: the weights add up to {w}, which leaves no degrees of freedom",
+                variable.name()
+            ));
         }
         if command.effect_sizes {
             let r = [0, 1].map(|g| moments(&run.pairs(variable, &cases[g], true)));
             let d = r[0].mean - r[1].mean;
             let df = r[0].w + r[1].w - 2.0;
-            let sp = if r[0].w == 0.0 || r[1].w == 0.0 {
+            let sp = if r[0].w == 0.0 || r[1].w == 0.0 || df <= 0.0 {
                 f64::NAN
             } else {
                 ((r[0].squares + r[1].squares) / df).sqrt()

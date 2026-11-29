@@ -306,11 +306,13 @@ impl Block {
                 sxy += n * dx * dy;
             }
             let r = sxy / (sxx * syy).sqrt();
-            rows.push(asymptotic(
-                "Linear-by-Linear Association",
-                (self.total - 1.0) * r * r,
-                1.0,
-            ));
+            // N - 1 is the multiplier: a total of 1 or less leaves nothing to test
+            let value = if self.total > 1.0 {
+                (self.total - 1.0) * r * r
+            } else {
+                f64::NAN
+            };
+            rows.push(asymptotic("Linear-by-Linear Association", value, 1.0));
         }
         rows.push(n_row);
         rows

@@ -256,7 +256,8 @@ impl Engine {
                     if command.one_tailed {
                         sig /= 2.0;
                     }
-                    let sig = (!same && r.is_finite()).then_some(sig);
+                    // the test has W - 2 degrees of freedom: none to test at W = 2 or less
+                    let sig = (!same && r.is_finite() && p.w > 2.0).then_some(sig);
                     let r_cell = match sig {
                         Some(s) if command.flag && s < 0.05 => {
                             flagged = true;
@@ -268,7 +269,7 @@ impl Engine {
                     let mut values = vec![r_cell, number(sig)];
                     if command.xprod {
                         values.push(number(Some(p.cross)));
-                        values.push(number(Some(p.cross / (p.w - 1.0))));
+                        values.push(number((p.w > 1.0).then(|| p.cross / (p.w - 1.0))));
                     }
                     if !command.listwise {
                         values.push(Cell::Number(p.w));
