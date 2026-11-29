@@ -391,7 +391,10 @@ fn method_exact_chi_square_ks_and_median() {
     }
     // estimated parameters: no exact significance, and a warning says why
     let ks = nth(&tables, "One-Sample", 3);
-    assert!(empty(ks, ks.rows.len() - 1, 2));
+    let row = (0..ks.rows.len())
+        .find(|&i| label(ks, i, 0) == "Exact Sig. (2-tailed)")
+        .unwrap();
+    assert!(empty(ks, row, 2));
     assert!(
         warnings
             .iter()
@@ -938,4 +941,55 @@ fn large_weights_are_counted_not_copied() {
     let ks = nth(&tables, "Two-Sample", 0);
     near(num(ks, 0, 2), 2.0 / 3.0, 12);
     assert!(empty(ks, 5, 2));
+}
+
+/// The upper tails of D of the twelve x values (D 0.1267, 0.1667 and 0.2832) under a
+/// million samples of the fitted normal, uniform and exponential in R.
+const P_NORMAL: f64 = 0.857383;
+const P_UNIFORM: f64 = 0.849088;
+const P_EXPONENTIAL: f64 = 0.074253;
+
+#[test]
+fn ks_sim_monte_carlo_significance() {
+    let syntax = "NPAR TESTS /K-S(NORMAL)=x /K-S(UNIFORM)=x /K-S(EXPONENTIAL)=x /K-S(POISSON)=x
+         /K-S(NORMAL 5 2)=x";
+    let (tables, _) = small(&format!("{syntax}."));
+    let row_of = |t: &Table, name: &str| (0..t.rows.len()).find(|&i| label(t, i, 0) == name);
+    // the upper tail of D from a million samples in R (lab/oracles/npar-kssim): 10000 samples
+    // land within four standard errors, and the interval is p -+ z(0.995) SE
+    for (n, truth) in [(0, P_NORMAL), (1, P_UNIFORM), (2, P_EXPONENTIAL)] {
+        let ks = nth(&tables, "One-Sample", n);
+        let at = row_of(ks, "Monte Carlo Sig. (2-tailed)").unwrap();
+        let p = num(ks, at, 2);
+        let se = (truth * (1.0 - truth) / 10_000.0).sqrt();
+        assert!((p - truth).abs() < 4.0 * se, "{n}: {p} against {truth}");
+        let half = 2.5758293035489004 * (p * (1.0 - p) / 10_000.0).sqrt();
+        assert_eq!(label(ks, at + 1, 1), "99% Confidence Interval Lower Bound");
+        near(num(ks, at + 1, 2), (p - half).max(0.0), 12);
+        near(num(ks, at + 2, 2), (p + half).min(1.0), 12);
+    }
+    // no simulation against the Poisson or with the parameters given
+    for n in [3, 4] {
+        assert!(row_of(nth(&tables, "One-Sample", n), "Monte Carlo Sig. (2-tailed)").is_none());
+    }
+    // NONORMAL leaves the normal out; SAMPLES and CIN set the draws and the level
+    let (tables, _) = small(&format!("{syntax} /KS_SIM NONORMAL SAMPLES(2000) CIN(95)."));
+    assert!(row_of(nth(&tables, "One-Sample", 0), "Monte Carlo Sig. (2-tailed)").is_none());
+    let ks = nth(&tables, "One-Sample", 1);
+    let at = row_of(ks, "Monte Carlo Sig. (2-tailed)").unwrap();
+    let p = num(ks, at, 2);
+    // a share of 2000 draws
+    near(p * 2000.0, (p * 2000.0).round(), 9);
+    assert_eq!(label(ks, at + 2, 1), "95% Confidence Interval Upper Bound");
+    // each test starts at the SET SEED value: the command twice gives the same numbers, and
+    // another seed other draws
+    let (twice, _) = small(&format!("{syntax}.\n{syntax}."));
+    let (seeded, _) = small(&format!("SET SEED=4321.\n{syntax}."));
+    let rows = |tables: &[Table], from: usize| -> Vec<Vec<Cell>> {
+        (from..from + 3)
+            .flat_map(|n| nth(tables, "One-Sample", n).rows.clone())
+            .collect()
+    };
+    assert_eq!(rows(&twice, 0), rows(&twice, 5));
+    assert_ne!(rows(&twice, 0), rows(&seeded, 0));
 }

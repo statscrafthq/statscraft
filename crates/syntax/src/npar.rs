@@ -23,6 +23,13 @@ pub struct NparTests {
     pub include: bool,
     /// `/METHOD=EXACT` or `/METHOD=MC`: exact significances where they are computed.
     pub exact: bool,
+    /// `/KS_SIM SAMPLES`: the Monte Carlo samples of a one-sample K-S test whose normal,
+    /// uniform or exponential parameters come from the data (10000).
+    pub ks_samples: usize,
+    /// `/KS_SIM CIN`: the confidence level of that Monte Carlo significance, in percent (99).
+    pub ks_level: f64,
+    /// `/KS_SIM NONORMAL` clears it: the normal distribution is simulated too.
+    pub ks_normal: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -283,6 +290,9 @@ pub(crate) fn npar_tests(p: &mut Parser) -> PResult<Command> {
         listwise: false,
         include: false,
         exact: false,
+        ks_samples: 10_000,
+        ks_level: 99.0,
+        ks_normal: true,
     };
     let start = p.pos;
     let mut once: Vec<&str> = Vec::new();
@@ -443,16 +453,39 @@ pub(crate) fn npar_tests(p: &mut Parser) -> PResult<Command> {
             // sampling applies only when the cases do not fit in memory, which they always do
             only_once(p, "SAMPLE")?;
         } else if p.eat_keyword("KS_SIM") {
-            // the Lilliefors significance is computed from its approximation, not simulated
             only_once(p, "KS_SIM")?;
             while !at_end(p) {
-                if p.eat_keyword("CIN") || p.eat_keyword("SAMPLES") {
-                    if p.at(Punct::LParen) || p.at(Punct::Eq) {
-                        setting(p)?;
+                let cin = p.eat_keyword("CIN");
+                if cin || p.eat_keyword("SAMPLES") {
+                    let at = p.pos;
+                    // the value may be left out (the default stays), or written bare
+                    let value = if p.at(Punct::LParen) || p.at(Punct::Eq) {
+                        Some(setting(p)?)
                     } else {
-                        p.number();
+                        p.number()
+                    };
+                    match value {
+                        Some(level) if cin && level > 0.0 && level < 100.0 => {
+                            command.ks_level = level;
+                        }
+                        Some(samples) if !cin && samples >= 1.0 && samples.fract() == 0.0 => {
+                            command.ks_samples = samples.min(usize::MAX as f64) as usize;
+                        }
+                        Some(value) => {
+                            let message = if cin {
+                                format!("KS_SIM CIN must lie between 0 and 100, got {value}")
+                            } else {
+                                format!(
+                                    "KS_SIM SAMPLES must be a whole number of at least 1, got {value}"
+                                )
+                            };
+                            return Err(SyntaxError::new(p.span_from(at), message));
+                        }
+                        None => {}
                     }
-                } else if !p.eat_keyword("NONORMAL") {
+                } else if p.eat_keyword("NONORMAL") {
+                    command.ks_normal = false;
+                } else {
                     return Err(p.unexpected(&["CIN", "SAMPLES", "NONORMAL"]));
                 }
             }

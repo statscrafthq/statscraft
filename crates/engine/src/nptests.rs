@@ -926,9 +926,11 @@ impl<'d> Np<'d> {
             NpParameters::Custom(_) => false,
         };
         let size = n.round() as usize;
-        let sig = if simulate && size.saturating_mul(spec.samples) <= 200_000_000 {
+        let sig = if simulate && size.saturating_mul(spec.samples) <= MOST_KS_DRAWS {
+            let mut random = Random::default();
+            random.seed = self.seed;
             let [p, lower, upper] = monte_carlo(
-                self.simulate(distribution, size, spec.samples, absolute),
+                ks_simulate(&mut random, distribution, size, spec.samples, absolute),
                 spec.samples,
                 spec.mc_cilevel,
             );
@@ -999,46 +1001,6 @@ impl<'d> Np<'d> {
         );
         self.summarize(null, "One-Sample Kolmogorov-Smirnov Test", sig);
         self.detail(&title, name, rows);
-    }
-
-    /// The number of `samples` simulated samples of `size` from the standard member of the
-    /// family whose statistic, with the parameters estimated again, reaches `observed`.
-    fn simulate(
-        &self,
-        distribution: KsDistribution,
-        size: usize,
-        samples: usize,
-        observed: f64,
-    ) -> usize {
-        let mut random = Random::default();
-        random.seed = self.seed;
-        let mut count = 0;
-        let mut draws = vec![0.0; size];
-        for _ in 0..samples {
-            for d in draws.iter_mut() {
-                *d = match distribution {
-                    KsDistribution::Normal => random.normal(),
-                    KsDistribution::Exponential => -(1.0 - random.uniform()).max(1e-300).ln(),
-                    _ => random.uniform(),
-                };
-            }
-            draws.sort_by(f64::total_cmp);
-            let values = tally(&draws.iter().map(|d| (*d, 1.0)).collect::<Vec<_>>());
-            let params = estimate(distribution, &values);
-            if ks_problem(distribution, &params, &values).is_some() {
-                continue;
-            }
-            let [d, _, _] = ks_extremes(
-                &values,
-                size as f64,
-                |x| ks_cdf(distribution, &params, x),
-                false,
-            );
-            if d >= observed - 1e-12 {
-                count += 1;
-            }
-        }
-        count
     }
 
     fn runs(
@@ -2463,6 +2425,49 @@ impl Sample {
                 .collect(),
         }
     }
+}
+
+/// The most draws (cases times samples) a K-S Monte Carlo significance takes.
+// shortcut: the work is the draws times a sort, with no faster way; past this the tabled or
+// asymptotic significance is shown with a warning (recorded in planning/README.md)
+pub(crate) const MOST_KS_DRAWS: usize = 200_000_000;
+
+/// The number of `samples` simulated samples of `size` from the standard member of the
+/// family whose statistic, with the parameters estimated again, reaches `observed`.
+pub(crate) fn ks_simulate(
+    random: &mut Random,
+    distribution: KsDistribution,
+    size: usize,
+    samples: usize,
+    observed: f64,
+) -> usize {
+    let mut count = 0;
+    let mut draws = vec![0.0; size];
+    for _ in 0..samples {
+        for d in draws.iter_mut() {
+            *d = match distribution {
+                KsDistribution::Normal => random.normal(),
+                KsDistribution::Exponential => -(1.0 - random.uniform()).max(1e-300).ln(),
+                _ => random.uniform(),
+            };
+        }
+        draws.sort_by(f64::total_cmp);
+        let values = tally(&draws.iter().map(|d| (*d, 1.0)).collect::<Vec<_>>());
+        let params = estimate(distribution, &values);
+        if ks_problem(distribution, &params, &values).is_some() {
+            continue;
+        }
+        let [d, _, _] = ks_extremes(
+            &values,
+            size as f64,
+            |x| ks_cdf(distribution, &params, x),
+            false,
+        );
+        if d >= observed - 1e-12 {
+            count += 1;
+        }
+    }
+    count
 }
 
 /// The parameters estimated from distinct weighted values: normal mean and SD, uniform minimum

@@ -35,6 +35,8 @@ use crate::examine::{Distribution, lilliefors};
 use crate::format::Currencies;
 use crate::means::is_valid;
 use crate::nonpar_corr::ranks;
+use crate::nptests::{MOST_KS_DRAWS, ks_simulate, monte_carlo};
+use crate::random::{DEFAULT_SEED, Random};
 use crate::shown::Shown;
 use crate::{Cell, Engine, Error, Table};
 use statscraft_data::{Dataset, Values, Variable};
@@ -431,6 +433,8 @@ impl Engine {
             warnings,
         };
         let var = |name: &str| data.variable(name);
+        // KS_SIM starts each simulation at the SET SEED value (2000000 unless set)
+        let seed = self.setting_str("SEED").parse().unwrap_or(DEFAULT_SEED);
         let mut out = Vec::new();
         if command.descriptives || command.quartiles {
             let refs: Vec<&Variable> = variables.iter().collect();
@@ -453,7 +457,13 @@ impl Engine {
                             distribution,
                             parameters,
                             ..
-                        } => one_sample_ks(&mut run, &vars, *distribution, parameters),
+                        } => one_sample_ks(
+                            &mut run,
+                            &vars,
+                            (*distribution, parameters),
+                            command,
+                            seed,
+                        ),
                         _ => unreachable!("single-variable tests"),
                     });
                 }
@@ -1050,8 +1060,9 @@ pub(crate) fn ks_extremes(
 fn one_sample_ks(
     run: &mut Run,
     variables: &[Variable],
-    distribution: KsDistribution,
-    parameters: &[f64],
+    (distribution, parameters): (KsDistribution, &[f64]),
+    command: &NparTests,
+    seed: u64,
 ) -> Vec<Table> {
     let (group, labels): (&str, &[&str]) = match distribution {
         KsDistribution::Normal => ("Normal Parameters", &["Mean", "Std. Deviation"]),
@@ -1099,6 +1110,26 @@ fn one_sample_ks(
                 }
             ));
         }
+    }
+    // KS_SIM: Lilliefors' Monte Carlo significance for a continuous distribution fitted to the
+    // data (the normal unless NONORMAL), samples drawn from the fitted family
+    let simulate = parameters.is_empty()
+        && match distribution {
+            KsDistribution::Normal => command.ks_normal,
+            KsDistribution::Uniform | KsDistribution::Exponential => true,
+            KsDistribution::Poisson => false,
+        };
+    if simulate {
+        let level = command.ks_level;
+        row_labels.push(("Monte Carlo Sig. (2-tailed)".into(), "Sig.".into()));
+        row_labels.push((
+            String::new(),
+            format!("{level}% Confidence Interval Lower Bound"),
+        ));
+        row_labels.push((
+            String::new(),
+            format!("{level}% Confidence Interval Upper Bound"),
+        ));
     }
     let mut cells: Vec<Vec<Cell>> = vec![Vec::new(); row_labels.len()];
     for v in variables {
@@ -1160,6 +1191,23 @@ fn one_sample_ks(
                     ));
                 }
                 column.push(number(below.map(|b| 1.0 - b)));
+            } else if run.exact {
+                column.push(Cell::Empty);
+            }
+            if simulate {
+                let (size, samples) = (n.round() as usize, command.ks_samples);
+                if size.saturating_mul(samples) <= MOST_KS_DRAWS {
+                    let mut random = Random::default();
+                    random.seed = seed;
+                    let count = ks_simulate(&mut random, distribution, size, samples, absolute);
+                    let [p, lower, upper] = monte_carlo(count, samples, command.ks_level);
+                    column.extend([p, lower, upper].map(Cell::Number));
+                } else {
+                    run.warnings.push(format!(
+                        "KS_SIM: {} has too many cases for {samples} Monte Carlo samples (more than {MOST_KS_DRAWS} draws); no Monte Carlo significance",
+                        v.name()
+                    ));
+                }
             }
         }
         column.resize(row_labels.len(), Cell::Empty);
@@ -1177,12 +1225,20 @@ fn one_sample_ks(
         })
         .collect();
     let mut t = table("One-Sample Kolmogorov-Smirnov Test", 2, columns, rows);
+    let mut notes = Vec::new();
     if lilliefors_used {
-        t.caption = Some(
+        notes.push(
             "The significance is the Lilliefors significance, since the normal parameters come from the data."
-                .into(),
+                .to_string(),
         );
     }
+    if simulate {
+        notes.push(format!(
+            "The Monte Carlo significance counts how often {} samples of the fitted distribution, with its parameters estimated again in each, reach the observed difference (starting seed {seed}).",
+            command.ks_samples
+        ));
+    }
+    t.caption = (!notes.is_empty()).then(|| notes.join(" "));
     vec![t]
 }
 

@@ -143,10 +143,26 @@ fn related_and_group_tests() {
         }
     );
     assert!(c.quartiles && !c.descriptives && c.exact);
-    // ALL is both, and the KS_SIM settings are accepted
+    // ALL is both; KS_SIM sets the simulation, with or without parentheses
     let c =
-        npar("NPAR TESTS K-S(NORMAL)=a /KS_SIM CIN(99) SAMPLES(10000) NONORMAL /STATISTICS=ALL.");
+        npar("NPAR TESTS K-S(NORMAL)=a /KS_SIM CIN(95) SAMPLES(20000) NONORMAL /STATISTICS=ALL.");
     assert!(c.descriptives && c.quartiles);
+    assert_eq!(
+        (c.ks_samples, c.ks_level, c.ks_normal),
+        (20_000, 95.0, false)
+    );
+    let c = npar("NPAR TESTS K-S(UNIFORM)=a /KS_SIM CIN 90 SAMPLES=5000.");
+    assert_eq!((c.ks_samples, c.ks_level, c.ks_normal), (5000, 90.0, true));
+    let c = npar("NPAR TESTS K-S(UNIFORM)=a /KS_SIM CIN SAMPLES.");
+    assert_eq!((c.ks_samples, c.ks_level), (10_000, 99.0));
+    assert_eq!(
+        err("NPAR TESTS K-S(UNIFORM)=a /KS_SIM CIN(100).").message,
+        "KS_SIM CIN must lie between 0 and 100, got 100"
+    );
+    assert_eq!(
+        err("NPAR TESTS K-S(UNIFORM)=a /KS_SIM SAMPLES(2.5).").message,
+        "KS_SIM SAMPLES must be a whole number of at least 1, got 2.5"
+    );
 }
 
 #[test]
