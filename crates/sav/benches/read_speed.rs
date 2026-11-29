@@ -1,5 +1,5 @@
-//! Read speed of a large synthetic file. Run with
-//! `cargo test --release -p statscraft-sav --test read_speed -- --ignored --nocapture`.
+//! Read speed of a large synthetic file (300 000 rows, 50 numbers and some strings), in each of
+//! the three compressions. Run with `cargo bench -p statscraft-sav --bench read_speed`.
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -50,9 +50,7 @@ fn batch() -> (RecordBatch, SavMetadata) {
     (batch, meta)
 }
 
-#[test]
-#[ignore]
-fn read_speed() {
+fn main() {
     let (batch, meta) = batch();
     for (compression, name) in [
         (Compression::None, "speed_none.sav"),

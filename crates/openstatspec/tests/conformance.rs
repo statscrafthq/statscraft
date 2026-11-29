@@ -3,7 +3,7 @@
 //! through OPENSTATSPEC_DIR or as `openStatSpec/specification` beside an ancestor of this
 //! crate; without it the tests skip with a message (CI checks it out and fails instead).
 
-mod common;
+use crate::common;
 
 use common::{cases, load, with_spec};
 use serde_json::Value;

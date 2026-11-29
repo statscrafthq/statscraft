@@ -2,7 +2,7 @@
 //! and the in-place binding manifests (see `common::runner`). Without a specification
 //! checkout the manifest tests skip with a message.
 
-mod common;
+use crate::common;
 
 use common::runner::{Backend, in_place_conformance, query, round_trip_fixtures, sav_conformance};
 use common::with_spec;

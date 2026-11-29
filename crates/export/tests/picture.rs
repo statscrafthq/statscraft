@@ -2,7 +2,8 @@
 //! few charts against files kept beside this test, and the PNG they render to.
 //!
 //! After a deliberate change to the drawing, `STATSCRAFT_BLESS=1 cargo test -p
-//! statscraft-export --test picture` writes the files again; look at them before committing.
+//! statscraft-export --test export picture::` writes the files again; look at them before
+//! committing.
 
 use statscraft_engine::Chart;
 use statscraft_engine::session::Session;
