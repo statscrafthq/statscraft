@@ -251,7 +251,7 @@ impl Engine {
                     } else {
                         p.r
                     };
-                    let t = r * ((p.w - 2.0) / (1.0 - r * r)).sqrt();
+                    let t = r * ((p.w - 2.0) / (1.0 - r * r).max(0.0)).sqrt();
                     let mut sig = t_p(t, p.w - 2.0);
                     if command.one_tailed {
                         sig /= 2.0;
