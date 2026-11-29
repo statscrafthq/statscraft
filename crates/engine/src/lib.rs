@@ -67,6 +67,7 @@ mod input;
 mod keyed_data_list;
 mod km;
 mod knn;
+mod knn_search;
 mod legacy_scaling;
 mod life_table;
 pub mod live;

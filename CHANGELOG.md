@@ -6,6 +6,7 @@ no test or verification notes, no comparisons with other software, no internal h
 
 ## Unreleased
 
+- KNN finds the nearest cases without comparing every case with every other: 20,000 cases with 3 covariates took 60 seconds and now take under half a second, 20,000 with a factor and automatic k 165 seconds and now 5, and the neighbors, ties included, and every table are the same as before. The window and the command line gain alike.
 - Dragging in the Data View scrolls the grid when the pointer is held past its edge: over cells, along the column headers or the row numbers, and with the fill handle, so a selection or a fill can reach columns and cases far off screen.
 - CLUSTER (hierarchical) is much faster on a few thousand cases: 3,000 cases took 24 seconds with any of the seven methods and now take under a second, with the same schedule, coefficients and membership to the last digit.
 - With two Statscraft windows open, the command line and MCP talk to the one started last; closing it now hands them back to the first window instead of leaving them with no window.
