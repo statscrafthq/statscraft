@@ -129,10 +129,12 @@ fn a_failed_read_leaves_the_active_dataset_as_it_was() {
                     .collect::<Vec<_>>()
             )
         });
+        let mut failed = 0;
         for (label, copy) in damaged(&bytes, &other) {
             std::fs::write(dir.join(name), &copy).unwrap();
             match session.run(reader, None) {
                 Err(failures) => {
+                    failed += 1;
                     let message = failures
                         .iter()
                         .map(|f| f.message.clone())
@@ -151,6 +153,7 @@ fn a_failed_read_leaves_the_active_dataset_as_it_was() {
                 }
             }
         }
+        assert!(failed > 0, "{good}: no damaged copy failed to read");
     }
     assert!(troubles.is_empty(), "{}", troubles.join("\n"));
     let _ = std::fs::remove_dir_all(&dir);
