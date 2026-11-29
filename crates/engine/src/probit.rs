@@ -959,7 +959,7 @@ mod separation_tests {
         let result = crate::session::Session::default()
             .run(source, None)
             .unwrap();
-        let mut tables = 0;
+        let (mut tables, mut numbers) = (0, 0);
         for command in &result.commands {
             for t in &command.tables {
                 tables += 1;
@@ -967,11 +967,13 @@ mod separation_tests {
                     for cell in row {
                         if let crate::Cell::Number(n) = cell {
                             assert!(n.is_finite(), "{}: {row:?}", t.title);
+                            numbers += 1;
                         }
                     }
                 }
             }
         }
         assert!(tables > 4);
+        assert!(numbers > 0, "no number in any table");
     }
 }

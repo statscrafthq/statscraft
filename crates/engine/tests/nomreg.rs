@@ -896,6 +896,7 @@ fn nomreg_cellprob_of_a_factor_alone_fits_every_cell_exactly() {
         .find(|t| t.title == "Observed and Predicted Frequencies")
         .expect("the table");
     // with a factor alone the model is saturated: predicted = observed, residuals 0
+    let mut residuals = 0;
     for row in &table.rows {
         let (Cell::Number(observed), Cell::Number(predicted)) = (&row[2], &row[3]) else {
             panic!("{row:?}")
@@ -903,9 +904,13 @@ fn nomreg_cellprob_of_a_factor_alone_fits_every_cell_exactly() {
         assert!((observed - predicted).abs() < 1e-6, "{row:?}");
         if let Cell::Number(raw) = &row[6] {
             assert!(raw.abs() < 1e-6);
+            residuals += 1;
+        } else {
+            assert_eq!(row[6], Cell::Empty, "{row:?}");
         }
     }
     assert!(table.rows.len() >= 6);
+    assert!(residuals > 0, "no residual was checked");
 }
 
 // A single coefficient tested alone: the Wald of its logit is the Wald of the Parameter Estimates

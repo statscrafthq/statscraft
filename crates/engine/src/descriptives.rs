@@ -391,15 +391,22 @@ mod bootstrap_tests {
             .run(source, None)
             .unwrap();
         let last = result.commands.last().unwrap();
+        let (mut numbers, mut empty) = (0, 0);
         for t in &last.tables {
             for row in &t.rows {
                 for cell in row {
-                    if let crate::Cell::Number(n) = cell {
-                        assert!(n.is_finite(), "{}: {row:?}", t.title);
+                    match cell {
+                        crate::Cell::Number(n) => {
+                            assert!(n.is_finite(), "{}: {row:?}", t.title);
+                            numbers += 1;
+                        }
+                        crate::Cell::Empty => empty += 1,
+                        crate::Cell::Text(_) => {}
                     }
                 }
             }
         }
+        assert!(numbers > 0 && empty > 0, "{numbers} numbers, {empty} empty");
         assert!(last.warnings.iter().any(|w| w.contains("beyond 1E100")));
     }
 }
