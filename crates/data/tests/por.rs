@@ -52,8 +52,13 @@ fn every_fixture_survives_a_portable_file() {
         assert_eq!(copy.case_count(), original.case_count(), "{shown}");
         let names = portable_names(original.variable_names());
         assert_eq!(copy.variable_names().collect::<Vec<_>>(), names, "{shown}");
-        for ((before, after), (_, numbers, strings)) in
-            original.variables().zip(copy.variables()).zip(cases(&copy))
+        // the values of both, once: variable by variable the three lists run in step
+        for (((before, after), (_, numbers, strings)), (_, original_bits, original_strings)) in
+            original
+                .variables()
+                .zip(copy.variables())
+                .zip(cases(&copy))
+                .zip(cases(&original))
         {
             let what = format!("{shown}: {}", before.name());
             assert_eq!(
@@ -69,11 +74,7 @@ fn every_fixture_survives_a_portable_file() {
                 Some(width) => {
                     let width = width.min(255);
                     assert_eq!(after.string_width(), Some(width), "{what}");
-                    let cut: Vec<String> = cases(&original)
-                        .into_iter()
-                        .find(|(n, _, _)| n == before.name())
-                        .unwrap()
-                        .2
+                    let cut: Vec<String> = original_strings
                         .iter()
                         .map(|s| {
                             let text = portable(s);
@@ -85,11 +86,6 @@ fn every_fixture_survives_a_portable_file() {
                 None => {
                     assert_eq!(after.format(), before.format(), "{what}");
                     assert_eq!(after.write_format(), before.write_format(), "{what}");
-                    let original_bits = cases(&original)
-                        .into_iter()
-                        .find(|(n, _, _)| n == before.name())
-                        .unwrap()
-                        .1;
                     assert_eq!(numbers, original_bits, "{what}");
                     let labels: Vec<(Value, String)> = before
                         .value_labels()
