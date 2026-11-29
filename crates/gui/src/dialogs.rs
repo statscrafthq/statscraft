@@ -1167,7 +1167,10 @@ pub fn label_command(name: &str, label: &str) -> Option<String> {
 #[cfg(test)]
 pub(crate) mod testing {
     use crate::syntax_text::quote;
+    use statscraft_data::Dataset;
     use statscraft_engine::session::Session;
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
 
     pub fn v(names: &[&str]) -> Vec<String> {
         names.iter().map(|n| n.to_string()).collect()
@@ -1178,30 +1181,46 @@ pub(crate) mod testing {
         format!("{}/../../tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"))
     }
 
+    /// A session over a dataset read once: every call gets a copy, so no test sees another's
+    /// changes, and the file is not read and parsed again for each of hundreds of tests.
+    fn cached(key: &str, read: impl FnOnce() -> Dataset) -> Session {
+        static CACHE: OnceLock<Mutex<HashMap<String, Dataset>>> = OnceLock::new();
+        let mut cache = CACHE
+            .get_or_init(Default::default)
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let data = cache.entry(key.to_string()).or_insert_with(read).clone();
+        Session::with_dataset(Some(data))
+    }
+
     /// Our synthetic panel: 30 people, each measured in up to four waves.
     pub fn waves() -> Session {
-        let csv = include_str!("../../../tests/fixtures/mixed_waves.csv");
-        let rows: Vec<&str> = csv.lines().skip(1).collect();
-        let mut session = Session::default();
-        session
-            .run(
-                &format!(
-                    "DATA LIST LIST(\",\") /person arm wave dose level.\nBEGIN DATA\n{}\nEND DATA.",
-                    rows.join("\n")
-                ),
-                None,
-            )
-            .unwrap();
-        session
+        cached("waves", || {
+            let csv = include_str!("../../../tests/fixtures/mixed_waves.csv");
+            let rows: Vec<&str> = csv.lines().skip(1).collect();
+            let mut session = Session::default();
+            session
+                .run(
+                    &format!(
+                        "DATA LIST LIST(\",\") /person arm wave dose level.\nBEGIN DATA\n{}\nEND DATA.",
+                        rows.join("\n")
+                    ),
+                    None,
+                )
+                .unwrap();
+            session.dataset().unwrap().clone()
+        })
     }
 
     /// A session with a fixture open.
     pub fn open(name: &str) -> Session {
-        let mut session = Session::default();
-        session
-            .run(&format!("GET FILE={}.", quote(&fixture(name))), None)
-            .unwrap();
-        session
+        cached(name, || {
+            let mut session = Session::default();
+            session
+                .run(&format!("GET FILE={}.", quote(&fixture(name))), None)
+                .unwrap();
+            session.dataset().unwrap().clone()
+        })
     }
 
     /// Runs the syntax in the session and returns the number of tables it made.
