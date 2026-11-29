@@ -349,45 +349,28 @@ mod tests {
         assert_eq!(language_index(""), 0);
     }
 
+    /// Each window language names the menus in its own words, and goes back to English.
     #[test]
-    fn spanish_names_the_menus_in_spanish() {
+    fn each_language_names_the_menus_in_its_own_words() {
         // the language is per thread, so this does not reach the other tests
-        set_language("es");
-        assert_eq!(t("menu-file"), "Archivo");
-        assert_eq!(t("menu-analyze"), "Analizar");
-        assert_eq!(
-            t_args("status-saved-syntax", &[("file", "a.sps".into())]),
-            "sintaxis guardada en a.sps"
-        );
-        set_language("en");
-        assert_eq!(t("menu-file"), "File");
-    }
-
-    #[test]
-    fn portuguese_names_the_menus_in_portuguese() {
-        set_language("pt-BR");
-        assert_eq!(t("menu-file"), "Arquivo");
-        assert_eq!(t("menu-analyze"), "Analisar");
-        set_language("en");
-        assert_eq!(t("menu-file"), "File");
-    }
-
-    #[test]
-    fn german_names_the_menus_in_german() {
-        set_language("de");
-        assert_eq!(t("menu-file"), "Datei");
-        assert_eq!(t("menu-analyze"), "Analysieren");
-        set_language("en");
-        assert_eq!(t("menu-file"), "File");
-    }
-
-    #[test]
-    fn french_names_the_menus_in_french() {
-        set_language("fr");
-        assert_eq!(t("menu-file"), "Fichier");
-        assert_eq!(t("menu-analyze"), "Analyse");
-        set_language("en");
-        assert_eq!(t("menu-file"), "File");
+        for (code, file, analyze) in [
+            ("es", "Archivo", "Analizar"),
+            ("pt-BR", "Arquivo", "Analisar"),
+            ("de", "Datei", "Analysieren"),
+            ("fr", "Fichier", "Analyse"),
+        ] {
+            set_language(code);
+            assert_eq!(t("menu-file"), file, "{code}");
+            assert_eq!(t("menu-analyze"), analyze, "{code}");
+            if code == "es" {
+                assert_eq!(
+                    t_args("status-saved-syntax", &[("file", "a.sps".into())]),
+                    "sintaxis guardada en a.sps"
+                );
+            }
+            set_language("en");
+            assert_eq!(t("menu-file"), "File", "{code}");
+        }
     }
 
     #[test]
