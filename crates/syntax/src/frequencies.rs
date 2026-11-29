@@ -20,7 +20,7 @@ use crate::ast::{
 use crate::error::SyntaxError;
 use crate::lexer::{Punct, TokenKind};
 use crate::parser::{PResult, Parser};
-use crate::procedures::{at_end, names};
+use crate::procedures::{at_end, bare_list_first, names};
 use crate::table::matches_keyword;
 
 const SUBCOMMANDS: [&str; 11] = [
@@ -319,11 +319,24 @@ pub(crate) fn frequencies(p: &mut Parser) -> PResult<Command> {
         charts: Vec::new(),
         by_variable: false,
     };
-    p.eat(Punct::Slash);
     let mut more = true;
-    // a word is a subcommand only when '=' follows, so the bare form `FREQUENCIES var.` works
-    // even for a variable whose name looks like a keyword
-    if p.peek_at(1) != Some(&TokenKind::Punct(Punct::Eq)) {
+    // a word is a subcommand only when '=' follows or a slash comes before it, so the bare
+    // form `FREQUENCIES var.` works even for a variable whose name looks like a keyword
+    const NAMED: [&str; 12] = [
+        "VARIABLES",
+        "FORMAT",
+        "MISSING",
+        "STATISTICS",
+        "STATS",
+        "PERCENTILES",
+        "NTILES",
+        "GROUPED",
+        "ORDER",
+        "BARCHART",
+        "PIECHART",
+        "HISTOGRAM",
+    ];
+    if bare_list_first(p, &NAMED) {
         if p.eat_word("VARIABLES") {
             return Err(p.unexpected(&["'='"]));
         }

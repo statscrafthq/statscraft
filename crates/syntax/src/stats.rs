@@ -9,7 +9,7 @@ use crate::ast::{
 use crate::error::SyntaxError;
 use crate::lexer::{Punct, TokenKind};
 use crate::parser::{PResult, Parser};
-use crate::procedures::{at_end, keyword_error, keywords, names};
+use crate::procedures::{at_end, at_subcommand, bare_list_first, keyword_error, keywords, names};
 use crate::table::matches_keyword;
 
 /// A variable list that ends at BY, WITH, a parenthesis or the end of a subcommand.
@@ -38,10 +38,6 @@ pub(crate) fn variables(p: &mut Parser) -> PResult<Vec<VarItem>> {
 }
 
 /// True when the word after a '/' names one of `subcommands`.
-fn at_subcommand(p: &Parser, subcommands: &[&str]) -> bool {
-    matches!(p.peek(), Some(TokenKind::Word(w)) if subcommands.iter().any(|s| matches_keyword(w, s)))
-}
-
 /// `(value)` or `= value` or a bare number, for CI and ALPHA settings; must lie in (0, 1).
 fn level(p: &mut Parser, what: &str) -> PResult<f64> {
     let parenthesized = p.eat(Punct::LParen);
@@ -183,9 +179,8 @@ pub(crate) fn means(p: &mut Parser) -> PResult<Command> {
         within: Vec::new(),
     };
     let mut cells: Option<Vec<M>> = None;
-    p.eat(Punct::Slash);
     let mut more = true;
-    if !p.at_keyword("TABLES") {
+    if bare_list_first(p, &MEANS_SUBCOMMANDS) && !p.at_keyword("TABLES") {
         command.tables.push(means_table(p)?);
         more = p.eat(Punct::Slash);
     }

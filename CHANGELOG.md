@@ -6,6 +6,7 @@ no test or verification notes, no comparisons with other software, no internal h
 
 ## Unreleased
 
+- DESCRIPTIVES, FREQUENCIES, CROSSTABS, MEANS and EXAMINE take their subcommands in any order: a subcommand written before `VARIABLES=` or `TABLES=`, such as `/SORT` or `/BARCHART`, is no longer read as a variable name. EXAMINE `/PLOT` takes plots separated by commas.
 - The empty window says how to start: under "No data yet" a line names File > Open data..., in the language of the window.
 - GLM and UNIANOVA work out the projection behind their hypothesis tests once for each fit, and only when estimated marginal means need it: a model with one factor of 1,500 levels takes 23 seconds, where it took 30, with the same output.
 - The matrix product and the sweep that GLM, UNIANOVA, REGRESSION and others compute with are about twice as fast on large matrices, with the same numbers to the last digit: a GLM with one factor of 1,500 levels takes 30 seconds, where it took 57.

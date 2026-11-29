@@ -1852,3 +1852,63 @@ fn oneway_matrix_in_out_none_and_never_both() {
     let (_, errors) = parse("ONEWAY y BY g /MATRIX=IN(*) OUT(*).");
     assert!(errors[0].message.contains("not both"), "{errors:?}");
 }
+
+#[test]
+fn a_subcommand_after_a_leading_slash_is_not_a_variable() {
+    // subcommands come in any order once VARIABLES= or TABLES= is written out
+    let Command::Descriptives(d) = one("DESCRIPTIVES /SORT /VARIABLES=x.") else {
+        panic!()
+    };
+    assert_eq!(d.variables, [(var("x"), None)]);
+    assert!(d.sort.is_some());
+    let Command::Descriptives(d) = one("DESCRIPTIVES /SORT MAX(D) /VARIABLES=x y.") else {
+        panic!()
+    };
+    assert_eq!(d.variables.len(), 2);
+    let Command::Frequencies(f) = one("FREQUENCIES /BARCHART /VARIABLES=x.") else {
+        panic!()
+    };
+    assert_eq!((f.variables, f.charts.len()), (vec![var("x")], 1));
+    let Command::Frequencies(f) = one("FREQUENCIES /FORMAT NOTABLE /VARIABLES=x.") else {
+        panic!()
+    };
+    assert!(f.notable && f.variables == [var("x")]);
+    let Command::Crosstabs(c) = one("CROSSTABS /BARCHART /TABLES=a BY b.") else {
+        panic!()
+    };
+    assert!(c.barchart && c.tables == [vec![vec![var("a")], vec![var("b")]]]);
+    let Command::Means(m) = one("MEANS /CELLS=SUM /TABLES=y BY g.") else {
+        panic!()
+    };
+    assert_eq!(m.tables, [vec![vec![var("y")], vec![var("g")]]]);
+    assert_eq!(m.cells, [MeansCell::Sum]);
+    let Command::Examine(e) = one("EXAMINE /PLOT HISTOGRAM /VARIABLES=y.") else {
+        panic!()
+    };
+    assert_eq!(
+        (e.dependents, e.plots),
+        (vec![var("y")], vec!["HISTOGRAM".to_string()])
+    );
+    let Command::Examine(e) = one("EXAMINE /PERCENTILES(10)=WAVERAGE /VARIABLES=y.") else {
+        panic!()
+    };
+    assert_eq!(e.dependents, [var("y")]);
+    // without a slash first, or with a word that names no subcommand, the words stay variables
+    let Command::Descriptives(d) = one("DESCRIPTIVES sort.") else {
+        panic!()
+    };
+    assert_eq!(d.variables, [(var("sort"), None)]);
+    let Command::Frequencies(f) = one("FREQUENCIES /x y.") else {
+        panic!()
+    };
+    assert_eq!(f.variables, [var("x"), var("y")]);
+}
+
+#[test]
+fn examine_plots_may_be_separated_by_commas() {
+    let Command::Examine(e) = one("EXAMINE y /PLOT=BOXPLOT, HISTOGRAM, NPPLOT.") else {
+        panic!()
+    };
+    assert_eq!(e.plots, ["BOXPLOT", "HISTOGRAM"]);
+    assert!(e.normality);
+}
