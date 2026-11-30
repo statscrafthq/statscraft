@@ -30,6 +30,7 @@ fn pls_dependents_with_levels_references_and_predictors() {
     assert_eq!(p.factors, vec![VarItem::Name("shop".into())]);
     assert_eq!(p.covariates, vec![VarItem::Name("price".into())]);
     assert_eq!(p.latent_factors, 5);
+    assert!(!p.latent_factors_given);
     assert!(p.model.is_none() && p.id.is_none() && !p.empty_by && !p.empty_with);
 }
 
@@ -67,6 +68,7 @@ fn pls_subcommands() {
     assert_eq!(p.out_factors.as_deref(), Some("f1"));
     assert_eq!(p.out_predictors.as_deref(), Some("p1"));
     assert_eq!(p.latent_factors, 3);
+    assert!(p.latent_factors_given);
 }
 
 #[test]

@@ -3413,7 +3413,6 @@ const MINIMAL_WARNINGS: &[(&str, &str)] = &[
         "Nonlinear Canonical Correlation (OVERALS)",
         "DIMENSION is 2, but these data allow at most 1",
     ),
-    ("Partial Least Squares", "fewer than the 5 asked for"),
     ("Reliability Analysis", "McDonald's omega is not estimated"),
 ];
 
