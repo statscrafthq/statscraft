@@ -356,8 +356,29 @@ fn export_problems(result: &statscraft_engine::session::RunResult, files: bool) 
     found
 }
 
+/// How a run ended: the messages of its errors, or its warnings and how many tables it made.
+pub(crate) enum Seen {
+    Errors(Vec<String>),
+    Result {
+        warnings: Vec<String>,
+        tables: usize,
+    },
+}
+
 /// Runs `source` on the base dataset in a thread of a run's stack size; what is wrong with it.
 pub(crate) fn run(source: String, limit: Duration, files: bool) -> Ended {
+    match run_seen(source, limit, files) {
+        Some((found, _)) => Ended::Fine(found),
+        None => Ended::Hang,
+    }
+}
+
+/// `run`, with how the run ended; None when it did not end within `limit`.
+pub(crate) fn run_seen(
+    source: String,
+    limit: Duration,
+    files: bool,
+) -> Option<(Vec<String>, Seen)> {
     let (send, receive) = mpsc::channel();
     std::thread::Builder::new()
         .stack_size(2 << 20)
@@ -369,8 +390,17 @@ pub(crate) fn run(source: String, limit: Duration, files: bool) -> Ended {
                 WATCHING.with(|w| w.set(true));
                 BIGGEST.store(0, Ordering::Relaxed);
                 let mut found = Vec::new();
+                let seen;
                 match session.run(&source, None) {
                     Ok(result) => {
+                        seen = Seen::Result {
+                            warnings: result
+                                .commands
+                                .iter()
+                                .flat_map(|c| c.warnings.clone())
+                                .collect(),
+                            tables: result.commands.iter().map(|c| c.tables.len()).sum(),
+                        };
                         found.extend(export_problems(&result, files));
                         for command in &result.commands {
                             found.extend(command.tables.iter().flat_map(problems));
@@ -391,11 +421,12 @@ pub(crate) fn run(source: String, limit: Duration, files: bool) -> Ended {
                         }
                     }
                     Err(errors) => {
-                        for e in errors {
+                        for e in &errors {
                             if !clean(&e.text()) {
                                 found.push(format!("error {:?}", e.text()));
                             }
                         }
+                        seen = Seen::Errors(errors.iter().map(|e| e.text()).collect());
                     }
                 }
                 WATCHING.with(|w| w.set(false));
@@ -403,7 +434,7 @@ pub(crate) fn run(source: String, limit: Duration, files: bool) -> Ended {
                 if size > BIG {
                     found.push(format!("one allocation of {} MB", size >> 20));
                 }
-                found
+                (found, seen)
             }));
             let found = result.unwrap_or_else(|panic| {
                 let text = panic
@@ -411,15 +442,15 @@ pub(crate) fn run(source: String, limit: Duration, files: bool) -> Ended {
                     .cloned()
                     .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
                     .unwrap_or_default();
-                vec![format!("panic: {text}")]
+                (
+                    vec![format!("panic: {text}")],
+                    Seen::Errors(vec!["panic".to_string()]),
+                )
             });
             let _ = send.send(found);
         })
         .unwrap();
-    match receive.recv_timeout(limit) {
-        Ok(found) => Ended::Fine(found),
-        Err(_) => Ended::Hang,
-    }
+    receive.recv_timeout(limit).ok()
 }
 
 pub(crate) fn shown(source: &str) -> String {
