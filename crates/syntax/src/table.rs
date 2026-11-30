@@ -5683,7 +5683,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  two-sided test of area 0.5 and the CI interval; COORDINATES lists sensitivity and\n\
                  1 - specificity at every cutoff. CURVE draws the curves in one chart, REFERENCE adds the\n\
                  diagonal; MODELQUALITY adds a bar chart of the lower bounds of the intervals.\n\
-                 DMROC is another name for the command.",
+                 A subcommand given twice counts once, the last, and a keyword that contradicts an earlier\n\
+                 one of its subcommand overrides it; each is said in a warning. DMROC is another name for\n\
+                 the command.",
         example: "ROC risk_score lab_index BY relapsed (1) /PLOT=CURVE(REFERENCE) /PRINT=SE COORDINATES.",
         parse: pplot::roc,
     },

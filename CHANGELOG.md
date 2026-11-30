@@ -6,6 +6,8 @@ no test or verification notes, no comparisons with other software, no internal h
 
 ## Unreleased
 
+- [ROC](docs/commands/roc.md) honors only the last of a subcommand given twice, warns about it and about contradicting keywords in one subcommand.
+
 - [CROSSTABS](docs/commands/crosstabs.md) /METHOD=MC now gives a Monte Carlo significance for gamma, the symmetric lambda and the McNemar-Bowker test, and /METHOD=EXACT an exact one for McNemar-Bowker.
 
 ## 0.55.0 (2026-11-30)

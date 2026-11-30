@@ -201,6 +201,16 @@ pub(crate) fn cutoffs(values: &[f64]) -> Vec<f64> {
 
 impl Engine {
     pub(crate) fn roc(&mut self, command: &Roc) -> Result<Vec<Table>, Error> {
+        for name in &command.repeated {
+            self.warn(format!(
+                "ROC: {name} is given more than once; the last one counts"
+            ));
+        }
+        for name in &command.contradictions {
+            self.warn(format!(
+                "ROC: {name} has contradicting keywords; the later one counts"
+            ));
+        }
         let data = self.active()?;
         let shown = self.shown();
         let names = self.expand(&command.tests)?;

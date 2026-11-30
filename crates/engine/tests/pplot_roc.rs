@@ -479,3 +479,58 @@ fn roc_of_a_hundred_thousand_cases_with_coordinates_and_curve_ends_at_once() {
     assert!(matches!(last[2], Cell::Number(s) if s == 0.0), "{last:?}");
     assert_eq!(charts.len(), 1);
 }
+
+/// ROC: a subcommand given twice counts once, the last one, and the run says so; a keyword that
+/// contradicts an earlier one in the same subcommand overrides it, also with a warning. The
+/// first PRINT is not honored when a second one follows.
+#[test]
+fn a_repeated_roc_subcommand_is_the_last_one_and_warns() {
+    let command = |tail: &str| format!("ROC marker BY relapse(1) {tail}.");
+    let (alone, _, quiet) = run(RELAPSE, &command("/PRINT=COORDINATES"));
+    assert!(quiet.is_empty(), "{quiet:?}");
+    let (twice, _, warnings) = run(RELAPSE, &command("/PRINT=SE /PRINT=COORDINATES"));
+    assert_eq!(format!("{twice:?}"), format!("{alone:?}"));
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("PRINT") && w.contains("more than once")),
+        "{warnings:?}"
+    );
+    // the same for CRITERIA and MISSING, which no PLOT or PRINT default hides
+    let (small, _, _) = run(RELAPSE, &command("/CRITERIA=TESTPOS(SMALL)"));
+    let (twice, _, warnings) = run(
+        RELAPSE,
+        &command("/CRITERIA=CUTOFF(EXCLUDE) /CRITERIA=TESTPOS(SMALL)"),
+    );
+    assert_eq!(format!("{twice:?}"), format!("{small:?}"));
+    assert!(
+        warnings.iter().any(|w| w.contains("CRITERIA")),
+        "{warnings:?}"
+    );
+    let (_, _, warnings) = run(RELAPSE, &command("/MISSING=INCLUDE /MISSING=EXCLUDE"));
+    assert!(
+        warnings.iter().any(|w| w.contains("MISSING")),
+        "{warnings:?}"
+    );
+    // contradicting keywords in one subcommand: the later one wins, with a warning
+    let (_, charts, warnings) = run(RELAPSE, &command("/PLOT=CURVE NONE"));
+    assert!(charts.is_empty(), "the later NONE wins");
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("PLOT") && w.contains("contradict")),
+        "{warnings:?}"
+    );
+    let (large_small, _, warnings) =
+        run(RELAPSE, &command("/CRITERIA=TESTPOS(LARGE) TESTPOS(SMALL)"));
+    assert_eq!(format!("{large_small:?}"), format!("{small:?}"));
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("CRITERIA") && w.contains("contradict")),
+        "{warnings:?}"
+    );
+    // a plain command stays quiet
+    let (_, _, warnings) = run(RELAPSE, &command("/PLOT=CURVE /PRINT=SE /CRITERIA=CI(90)"));
+    assert!(warnings.is_empty(), "{warnings:?}");
+}

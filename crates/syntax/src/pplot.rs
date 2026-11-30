@@ -318,6 +318,10 @@ pub struct Roc {
     pub se: bool,
     pub model_quality: bool,
     pub coordinates: bool,
+    /// Subcommands given more than once, upper case: the last one counts.
+    pub repeated: Vec<String>,
+    /// Subcommands that got contradicting keywords: the later keyword counts.
+    pub contradictions: Vec<String>,
 }
 
 /// `(KEYWORD)` from `choices`.
@@ -353,20 +357,50 @@ pub(crate) fn roc(p: &mut Parser) -> PResult<Command> {
         se: false,
         model_quality: false,
         coordinates: false,
+        repeated: Vec::new(),
+        contradictions: Vec::new(),
+    };
+    let mut seen: Vec<&str> = Vec::new();
+    let note = |list: &mut Vec<String>, name: &str| {
+        if !list.iter().any(|n| n == name) {
+            list.push(name.to_string());
+        }
     };
     while p.eat(Punct::Slash) {
+        // a subcommand given again replaces the earlier one whole
+        for name in ["MISSING", "CRITERIA", "PLOT", "PRINT"] {
+            if p.at_keyword(name) {
+                if seen.contains(&name) {
+                    note(&mut command.repeated, name);
+                }
+                seen.push(name);
+            }
+        }
         if p.eat_keyword("MISSING") {
             command.include = choice(p, &[("EXCLUDE", false), ("INCLUDE", true)])?;
         } else if p.eat_keyword("CRITERIA") {
             p.eat(Punct::Eq);
+            (command.exclude_cutoff, command.small_positive) = (false, false);
+            (command.negexpo, command.ci) = (false, 95.0);
+            // the value each keyword took in this subcommand, for a later one to contradict
+            let mut given: [Option<f64>; 4] = [None; 4];
+            let mut set = |k: usize, v: f64, command: &mut Roc| {
+                if given[k].is_some_and(|earlier| earlier != v) {
+                    note(&mut command.contradictions, "CRITERIA");
+                }
+                given[k] = Some(v);
+            };
             while !at_end(p) {
                 if p.eat_keyword("CUTOFF") {
                     command.exclude_cutoff =
                         in_parens(p, &[("INCLUDE", false), ("EXCLUDE", true)])?;
+                    set(0, f64::from(u8::from(command.exclude_cutoff)), &mut command);
                 } else if p.eat_keyword("TESTPOS") {
                     command.small_positive = in_parens(p, &[("LARGE", false), ("SMALL", true)])?;
+                    set(1, f64::from(u8::from(command.small_positive)), &mut command);
                 } else if p.eat_keyword("DISTRIBUTION") {
                     command.negexpo = in_parens(p, &[("FREE", false), ("NEGEXPO", true)])?;
+                    set(2, f64::from(u8::from(command.negexpo)), &mut command);
                 } else if p.eat_word("CI") {
                     p.expect(Punct::LParen)?;
                     let start = p.pos;
@@ -381,6 +415,7 @@ pub(crate) fn roc(p: &mut Parser) -> PResult<Command> {
                     }
                     p.expect(Punct::RParen)?;
                     command.ci = level;
+                    set(3, level, &mut command);
                 } else {
                     return Err(p.unexpected(&["CUTOFF", "TESTPOS", "CI", "DISTRIBUTION"]));
                 }
@@ -388,8 +423,11 @@ pub(crate) fn roc(p: &mut Parser) -> PResult<Command> {
             }
         } else if p.eat_keyword("PLOT") {
             p.eat(Punct::Eq);
+            (command.curve, command.reference) = (true, false);
+            let (mut curve, mut none) = (false, false);
             while !at_end(p) {
                 if p.eat_keyword("CURVE") {
+                    curve = true;
                     command.curve = true;
                     command.reference = false;
                     if p.eat(Punct::LParen) {
@@ -400,14 +438,19 @@ pub(crate) fn roc(p: &mut Parser) -> PResult<Command> {
                         command.reference = true;
                     }
                 } else if p.eat_keyword("NONE") {
+                    none = true;
                     command.curve = false;
                 } else {
                     return Err(p.unexpected(&["CURVE", "NONE"]));
                 }
                 p.eat(Punct::Comma);
             }
+            if curve && none {
+                note(&mut command.contradictions, "PLOT");
+            }
         } else if p.eat_keyword("PRINT") {
             p.eat(Punct::Eq);
+            (command.se, command.model_quality, command.coordinates) = (false, false, false);
             while !at_end(p) {
                 if p.eat_word("SE") {
                     command.se = true;
