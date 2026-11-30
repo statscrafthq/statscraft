@@ -452,7 +452,7 @@ pub fn parse_pasted(text: &str) -> Vec<Vec<String>> {
 /// 16 for a string), and the cells after it change it in place. A case that the paste adds
 /// copies each column's bitmap of missing values, about 0.015 nanoseconds a case and variable.
 pub const PASTE_CAP: usize = 200_000;
-const PASTE_BUDGET_NS: u64 = 12_000_000_000;
+pub(crate) const PASTE_BUDGET_NS: u64 = 12_000_000_000;
 const CELL_NS: u64 = 40_000;
 const NUMBER_CASE_NS: u64 = 2;
 const STRING_CASE_NS: u64 = 20;
@@ -491,24 +491,26 @@ fn paste_cost(
     cost.saturating_add(copies.saturating_mul(cases_after))
 }
 
-/// Why a paste of `cells` cells that takes `cost` nanoseconds is refused, or None. `floor` is the
-/// cost of pasting one cell at the same place: what the file costs before any cell. The cost
-/// grows with the cells by a constant and parts that do not fall, so the line from one cell to
-/// all of them lies above it, and the number of cells on that line at the budget fits.
-pub(crate) fn refusal(cells: usize, cost: u64, floor: u64) -> Option<String> {
-    if cells <= PASTE_CAP && cost <= PASTE_BUDGET_NS {
+/// Why a paste of `cells` cells that takes `cost` nanoseconds is refused, or None, when a paste
+/// may take `budget` nanoseconds (the program's is `PASTE_BUDGET_NS`; a test may use a small
+/// one). `floor` is the cost of pasting one cell at the same place: what the file costs before
+/// any cell. The cost grows with the cells by a constant and parts that do not fall, so the line
+/// from one cell to all of them lies above it, and the number of cells on that line at the
+/// budget fits.
+pub(crate) fn refusal(cells: usize, cost: u64, floor: u64, budget: u64) -> Option<String> {
+    if cells <= PASTE_CAP && cost <= budget {
         return None;
     }
-    if floor > PASTE_BUDGET_NS {
+    if floor > budget {
         return Some(t_args(
             "core-paste-file-too-large",
-            &[("seconds", (PASTE_BUDGET_NS / 1_000_000_000).into())],
+            &[("seconds", (budget / 1_000_000_000).into())],
         ));
     }
-    let by_time = match cost > PASTE_BUDGET_NS {
+    let by_time = match cost > budget {
         true => {
             let more = cells.max(1) as u128 - 1;
-            1 + more * u128::from(PASTE_BUDGET_NS - floor) / u128::from(cost - floor)
+            1 + more * u128::from(budget - floor) / u128::from(cost - floor)
         }
         false => cells as u128,
     };
@@ -535,9 +537,21 @@ pub struct Pasted {
 /// window's Copy puts them, are no data.
 pub fn paste_cells(
     data: &statscraft_data::Dataset,
+    at: (usize, usize),
+    text: &str,
+    comma: bool,
+) -> Result<Pasted, String> {
+    paste_cells_within(data, at, text, comma, PASTE_BUDGET_NS)
+}
+
+/// `paste_cells` with the time a paste may take given in nanoseconds (for a test with a small
+/// one); the program's own pastes use `PASTE_BUDGET_NS`.
+pub(crate) fn paste_cells_within(
+    data: &statscraft_data::Dataset,
     (row, column): (usize, usize),
     text: &str,
     comma: bool,
+    budget: u64,
 ) -> Result<Pasted, String> {
     let mut rows = parse_pasted(text);
     let variables = data.variable_count();
@@ -568,7 +582,8 @@ pub fn paste_cells(
     }
     let cells = rows.len().saturating_mul(width);
     let cost = paste_cost(data, column, row, rows.len(), width);
-    if let Some(message) = refusal(cells, cost, paste_cost(data, column, row, 1, 1)) {
+    let floor = paste_cost(data, column, row, 1, 1);
+    if let Some(message) = refusal(cells, cost, floor, budget) {
         return Err(message);
     }
     let mut lines = vec!["ADD CASE.".to_string(); (row + rows.len()).saturating_sub(cases)];
