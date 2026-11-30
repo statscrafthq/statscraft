@@ -6,6 +6,7 @@ no test or verification notes, no comparisons with other software, no internal h
 
 ## Unreleased
 
+- Two Statscraft updates running at the same time no longer share one download folder, so one can no longer delete the other's file; a download folder of an earlier run is removed at the next start once it is an hour old.
 - RELIABILITY with `/ICC` or `/MATRIX=IN` or `OUT` works from the covariance matrix, as the manual asks: an item without variance leaves the scale with a warning, and `SUMMARY=TOTAL` gives the squared multiple correlations.
 - EXAMINE no longer stops with an internal error when, under `/MISSING=PAIRWISE`, a dependent has no valid value, and its stem-and-leaf display shows values below 1E-12 with a leaf unit of their own size.
 - CROSSTABS: a row or column that `/COUNT=CELL` rounds to no cases leaves the table, so chi-square, phi and V are no longer empty and the df are right; KAPPA shows when one variable takes a single value; Breslow-Day and Tarone count only the strata they use in their df; an integer-mode range of more than 1000 values lists the values that occur instead of being refused; with `/MISSING=REPORT` the bar chart shows user-missing values; `/METHOD` warns when gamma, the symmetric lambda or McNemar-Bowker stay asymptotic.
