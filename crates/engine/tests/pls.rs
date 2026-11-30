@@ -194,12 +194,15 @@ fn pls_one_dependent_tables_and_case_results() {
     let source = format!("{DATA}PLS y1 WITH x1 x2 x3 /OUTDATASET CASES=scores.");
     let tables = run(&mut engine, &source);
     check(&tables, &A, &XS, &["y1"]);
-    // five factors asked for, three possible with three predictors
+    // the default of five is an upper limit: three are possible with three predictors, and
+    // nothing is said about it
     assert!(
-        engine
+        !engine
             .warnings()
             .iter()
-            .any(|w| w.contains("extracted 3 latent factors"))
+            .any(|w| w.contains("latent factors")),
+        "{:?}",
+        engine.warnings()
     );
     let scores = named(&engine, "scores");
     // the fifteen cases of the fit and the one without outcomes; not the one missing x3
@@ -973,4 +976,28 @@ fn pls_outdataset_split_variable_cannot_share_a_name_with_an_output_variable() {
          PLS y WITH x1 x2 x3 /OUTDATASET CASES=cases."
     );
     assert!(run_error(&source).contains("split variable DModX"));
+}
+
+// Two predictors allow two latent factors. The default of five is an upper limit (the manual: the
+// number extracted may be fewer, limited by the cases and the predictors), so nothing is said when
+// the number was not asked for; a number the user gave and the data cannot meet is still reported.
+#[test]
+fn the_default_number_of_latent_factors_is_not_a_warning_but_a_given_one_is() {
+    let mut engine = Engine::default();
+    let tables = run(&mut engine, &format!("{DATA}PLS y1 WITH x1 x2."));
+    assert!(!tables.is_empty());
+    assert!(engine.warnings().is_empty(), "{:?}", engine.warnings());
+    let mut engine = Engine::default();
+    run(
+        &mut engine,
+        &format!("{DATA}PLS y1 WITH x1 x2 /CRITERIA LATENTFACTORS=5."),
+    );
+    assert!(
+        engine
+            .warnings()
+            .iter()
+            .any(|w| w.contains("extracted 2 latent factors, fewer than the 5 asked for")),
+        "{:?}",
+        engine.warnings()
+    );
 }

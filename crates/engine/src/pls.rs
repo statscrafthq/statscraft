@@ -555,7 +555,8 @@ impl Engine {
             ));
         }
         let mut warnings = Vec::new();
-        if factors < command.latent_factors {
+        // the default of 5 is an upper limit nobody asked for: only a number given is reported
+        if command.latent_factors_given && factors < command.latent_factors {
             warnings.push(format!(
                 "PLS extracted {factors} latent factors, fewer than the {} asked for: no more are possible with these predictors and cases",
                 command.latent_factors
