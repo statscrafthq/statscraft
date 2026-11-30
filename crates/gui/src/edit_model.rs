@@ -2019,20 +2019,21 @@ fn a_paste_that_does_not_fit_changes_nothing_and_says_where() {
 fn a_paste_is_refused_by_the_time_it_takes_with_words_that_fit_and_never_at_most_one_of_one() {
     use edits::refusal;
     let seconds = 1_000_000_000u64;
+    let budget = edits::PASTE_BUDGET_NS;
     // within the time and the cap: no reason
-    assert!(refusal(1, 5 * seconds, 5 * seconds).is_none());
-    assert!(refusal(edits::PASTE_CAP, 11 * seconds, seconds).is_none());
+    assert!(refusal(1, 5 * seconds, 5 * seconds, budget).is_none());
+    assert!(refusal(edits::PASTE_CAP, 11 * seconds, seconds, budget).is_none());
     // one cell in a file so large that the file alone takes too long: say that, not "at most 1"
-    let one = refusal(1, 13 * seconds, 13 * seconds).unwrap();
+    let one = refusal(1, 13 * seconds, 13 * seconds, budget).unwrap();
     assert!(
         one.contains("too large") && !one.contains("at most"),
         "{one}"
     );
     // more cells than the time allows: the number on the line from one cell to all of them
-    let many = refusal(1_000, 24 * seconds, seconds).unwrap();
+    let many = refusal(1_000, 24 * seconds, seconds, budget).unwrap();
     assert!(many.contains("at most 478 cells"), "{many}");
     // more than the cap, within the time: the cap
-    let capped = refusal(edits::PASTE_CAP + 1, seconds, 0).unwrap();
+    let capped = refusal(edits::PASTE_CAP + 1, seconds, 0, budget).unwrap();
     assert!(capped.contains("at most 200000 cells"), "{capped}");
 }
 

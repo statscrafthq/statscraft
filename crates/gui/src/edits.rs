@@ -452,7 +452,7 @@ pub fn parse_pasted(text: &str) -> Vec<Vec<String>> {
 /// 16 for a string), and the cells after it change it in place. A case that the paste adds
 /// copies each column's bitmap of missing values, about 0.015 nanoseconds a case and variable.
 pub const PASTE_CAP: usize = 200_000;
-const PASTE_BUDGET_NS: u64 = 12_000_000_000;
+pub(crate) const PASTE_BUDGET_NS: u64 = 12_000_000_000;
 const CELL_NS: u64 = 40_000;
 const NUMBER_CASE_NS: u64 = 2;
 const STRING_CASE_NS: u64 = 20;
@@ -491,17 +491,13 @@ fn paste_cost(
     cost.saturating_add(copies.saturating_mul(cases_after))
 }
 
-/// Why a paste of `cells` cells that takes `cost` nanoseconds is refused, or None. `floor` is the
-/// cost of pasting one cell at the same place: what the file costs before any cell. The cost
-/// grows with the cells by a constant and parts that do not fall, so the line from one cell to
-/// all of them lies above it, and the number of cells on that line at the budget fits.
-pub(crate) fn refusal(cells: usize, cost: u64, floor: u64) -> Option<String> {
-    refusal_within(cells, cost, floor, PASTE_BUDGET_NS)
-}
-
-/// `refusal` with the time a paste may take given in nanoseconds, so that a test can use a small
-/// one; a paste of the program always uses `PASTE_BUDGET_NS`.
-fn refusal_within(cells: usize, cost: u64, floor: u64, budget: u64) -> Option<String> {
+/// Why a paste of `cells` cells that takes `cost` nanoseconds is refused, or None, when a paste
+/// may take `budget` nanoseconds (the program's is `PASTE_BUDGET_NS`; a test may use a small
+/// one). `floor` is the cost of pasting one cell at the same place: what the file costs before
+/// any cell. The cost grows with the cells by a constant and parts that do not fall, so the line
+/// from one cell to all of them lies above it, and the number of cells on that line at the
+/// budget fits.
+pub(crate) fn refusal(cells: usize, cost: u64, floor: u64, budget: u64) -> Option<String> {
     if cells <= PASTE_CAP && cost <= budget {
         return None;
     }
@@ -587,7 +583,7 @@ pub(crate) fn paste_cells_within(
     let cells = rows.len().saturating_mul(width);
     let cost = paste_cost(data, column, row, rows.len(), width);
     let floor = paste_cost(data, column, row, 1, 1);
-    if let Some(message) = refusal_within(cells, cost, floor, budget) {
+    if let Some(message) = refusal(cells, cost, floor, budget) {
         return Err(message);
     }
     let mut lines = vec!["ADD CASE.".to_string(); (row + rows.len()).saturating_sub(cases)];
