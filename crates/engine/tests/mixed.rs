@@ -2292,3 +2292,28 @@ fn frequency_weights_of_1e150_are_an_answer_or_an_error_not_a_panic() {
         let _ = engine.execute(&command.command);
     }
 }
+
+// A28: with one case per subject, a random intercept and the residual enter V only as their
+// sum, so the expected information of the covariance parameters is singular. Kenward-Roger needs
+// its inverse (1997: the covariance of the covariance parameters), so the tests fall back on
+// Satterthwaite's and the warning says why; the manual is silent on this case.
+#[test]
+fn kenward_roger_with_a_singular_expected_information_falls_back_with_a_warning() {
+    let data = "DATA LIST FREE /s g x y.\nBEGIN DATA\n\
+        1 1 1.0 2.1  2 1 2.0 3.9  3 1 3.0 6.2  4 1 4.0 7.8  5 2 1.5 3.4  6 2 2.5 5.1\n\
+        7 2 3.5 7.3  8 2 4.5 8.6  9 1 5.0 10.3  10 2 5.5 11.4\n\
+        END DATA.\n";
+    let (engine, t) = run(&format!(
+        "{data}MIXED y BY g WITH x /FIXED=g x /RANDOM=INTERCEPT | SUBJECT(s) /CRITERIA=DFMETHOD(KENWARDROGER)."
+    ));
+    assert!(
+        engine.warnings().iter().any(
+            |w| w.contains("the Kenward-Roger adjustment cannot be made")
+                && w.contains("so the degrees of freedom are Satterthwaite's")
+        ),
+        "{:?}",
+        engine.warnings()
+    );
+    // the tests are still made, with Satterthwaite's degrees of freedom
+    assert!(cell(&t, "Type III Tests of Fixed Effects", "x", "F").is_some());
+}
