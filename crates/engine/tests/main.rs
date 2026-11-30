@@ -158,6 +158,7 @@ mod merge_reshape_r;
 mod meta_r;
 mod missing_split_r;
 mod mixed;
+mod mixed_weights;
 mod moses_small_control;
 mod mrset_delete;
 mod mult_response;
