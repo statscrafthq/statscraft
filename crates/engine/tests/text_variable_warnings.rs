@@ -181,3 +181,24 @@ fn mva_does_not_report_a_mean_for_a_text_variable_and_says_nothing() {
     assert_eq!(number(&tag[0]), 8.0);
     assert!(matches!(tag[1], Cell::Empty));
 }
+
+#[test]
+fn means_statistics_of_a_text_variable_say_they_are_not_computed() {
+    let (tables, warnings) = run("MEANS TABLES=tag BY grp /CELLS=MEAN COUNT FIRST.");
+    assert_eq!(about_tag(&warnings).len(), 1, "{warnings:?}");
+    // the report stays: group 1 holds four cases and the first of them is red
+    let report = tables
+        .iter()
+        .find(|t| t.title.starts_with("Report"))
+        .unwrap();
+    let group_one = row(report, "1");
+    assert!(matches!(group_one[0], Cell::Empty));
+    assert_eq!(number(&group_one[1]), 4.0);
+    assert_eq!(text(&group_one[2]), "red");
+}
+
+#[test]
+fn means_counts_first_and_last_of_a_text_variable_say_nothing() {
+    let (_, warnings) = run("MEANS TABLES=tag BY grp /CELLS=COUNT FIRST LAST NPCT.");
+    assert!(warnings.is_empty(), "{warnings:?}");
+}

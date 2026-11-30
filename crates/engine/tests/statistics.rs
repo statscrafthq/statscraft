@@ -253,9 +253,17 @@ fn means_string_dependent_and_warnings() {
     assert_eq!(number(&report.rows[3][1]), 200.0);
     assert_eq!(report.rows[3][2], Cell::Empty);
     assert!(matches!(report.rows[3][3], Cell::Text(_)));
+    // MEAN is asked of a string dependent: its cell stays empty and the run names it
+    let warnings = engine.warnings();
+    assert_eq!(warnings.len(), 2, "{warnings:?}");
+    assert!(
+        warnings[0].starts_with("MEANS: plan is a string variable")
+            && warnings[0].contains("for Mean are left empty"),
+        "{warnings:?}"
+    );
     assert_eq!(
-        engine.warnings(),
-        ["no analysis of variance for plan by gender: plan is a string variable"]
+        warnings[1],
+        "no analysis of variance for plan by gender: plan is a string variable"
     );
     run(
         &mut engine,

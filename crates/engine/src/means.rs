@@ -226,6 +226,30 @@ pub(crate) fn string_statistic(
     }
 }
 
+/// The cells a string dependent cannot have (it gets counts, first and last values and the
+/// percentages of N only), as one warning naming the variable; None when every requested cell is
+/// one of those.
+pub(crate) fn string_dependent_warning(
+    command: &str,
+    variable: &Variable,
+    cells: &[M],
+    within: &[String],
+) -> Option<String> {
+    let left_out: Vec<String> = cells
+        .iter()
+        .filter(|c| !matches!(c, M::Count | M::Npct | M::NpctIn(_) | M::First | M::Last))
+        .map(|&c| cell_name(c, within))
+        .collect();
+    (!left_out.is_empty()).then(|| {
+        format!(
+            "{command}: {} is a string variable, so its cells for {} are left empty; a string \
+             variable has counts, first and last values and percentages of N only",
+            variable.name(),
+            left_out.join(", ")
+        )
+    })
+}
+
 /// One row of a report: for each control its category, None for Total.
 pub(crate) type Group = Vec<Option<Key>>;
 
@@ -385,6 +409,16 @@ impl Engine {
                 .map(|items| self.expand(items))
                 .collect::<Result<_, _>>()?;
             let dependents = &dimensions[0];
+            for name in dependents {
+                let warning = data.variable(name).ok().and_then(|v| {
+                    v.is_string()
+                        .then(|| {
+                            string_dependent_warning("MEANS", &v, &command.cells, &command.within)
+                        })
+                        .flatten()
+                });
+                warnings.extend(warning.filter(|w| !warnings.contains(w)));
+            }
             let combos = combinations(&dimensions[1..]);
             for name in &command.within {
                 let control = |v: &String| v.eq_ignore_ascii_case(name);
