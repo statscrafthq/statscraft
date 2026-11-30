@@ -82,6 +82,8 @@ pub struct Codebook {
     pub fileinfo: Vec<CodebookFile>,
     /// Empty for NONE.
     pub statistics: Vec<CodebookStatistic>,
+    /// STATISTICS was written; without it the statistics are the defaults.
+    pub statistics_given: bool,
     pub maxcats: usize,
     /// None: VARLIST with a list, else FILE.
     pub order: Option<CodebookOrder>,
@@ -192,6 +194,7 @@ pub(crate) fn codebook(p: &mut Parser) -> PResult<Command> {
             .iter()
             .flat_map(|(_, s)| s.iter().copied())
             .collect(),
+        statistics_given: false,
         maxcats: 200,
         order: None,
         descending: false,
@@ -219,6 +222,7 @@ pub(crate) fn codebook(p: &mut Parser) -> PResult<Command> {
             "STATISTICS" => {
                 let (mut none, mut words) = (false, 0);
                 command.statistics = Vec::new();
+                command.statistics_given = true;
                 while !at_end(p) {
                     let found = STATISTICS.iter().find(|(name, _)| p.at_keyword(name));
                     let Some((keyword, chosen)) = found else {

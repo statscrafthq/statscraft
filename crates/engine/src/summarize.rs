@@ -34,7 +34,7 @@ use crate::means::{
 use crate::shown::Shown;
 use crate::{Cell, Engine, Error, Table};
 use statscraft_data::{Values, Variable};
-use statscraft_syntax::{Summarize, SummarizeMissing};
+use statscraft_syntax::{MeansCell, Summarize, SummarizeMissing};
 
 /// What every Case Summaries table of one command shares.
 struct Layout<'a> {
@@ -151,6 +151,15 @@ impl Engine {
                     variable,
                 })
                 .collect();
+            for d in dependents.iter().filter(|d| d.variable.is_string()) {
+                let warning = string_dependent_warning(
+                    "SUMMARIZE",
+                    &d.variable,
+                    &command.cells,
+                    &command.within,
+                );
+                warnings.extend(warning.filter(|w| !warnings.contains(w)));
+            }
             let all_valid = |case: usize| dependents.iter().all(|d| d.valid[case]);
             let mut summary_rows = Vec::new();
             let mut reports = Vec::new();
@@ -238,6 +247,39 @@ impl Engine {
         }
         Ok(out)
     }
+}
+
+/// The cells a string dependent cannot have (it gets counts, first and last values and the
+/// percentages of N only), as one warning naming the variable; None when every requested cell is
+/// one of those.
+fn string_dependent_warning(
+    command: &str,
+    variable: &Variable,
+    cells: &[MeansCell],
+    within: &[String],
+) -> Option<String> {
+    let left_out: Vec<String> = cells
+        .iter()
+        .filter(|c| {
+            !matches!(
+                c,
+                MeansCell::Count
+                    | MeansCell::Npct
+                    | MeansCell::NpctIn(_)
+                    | MeansCell::First
+                    | MeansCell::Last
+            )
+        })
+        .map(|&c| cell_name(c, within))
+        .collect();
+    (!left_out.is_empty()).then(|| {
+        format!(
+            "{command}: {} is a string variable, so its cells for {} are left empty; a string \
+             variable has counts, first and last values and percentages of N only",
+            variable.name(),
+            left_out.join(", ")
+        )
+    })
 }
 
 /// One Case Summaries table: the dependents by one combination of controls.
