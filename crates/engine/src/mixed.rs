@@ -582,6 +582,11 @@ struct Model {
     repeated: Option<(Vec<usize>, Vec<usize>)>,
     /// Regression weights.
     g: Vec<f64>,
+    /// How many identical copies of each row the frequency weights stand for; empty when every
+    /// row stands for one. A row of f copies is one row whose x, y and z are scaled by sqrt(f)
+    /// (the mean of the copies) plus f - 1 contrasts that carry only the residual: they enter
+    /// the log determinant and the traces, nowhere else. V is never built at the weighted size.
+    mult: Vec<f64>,
     /// Sets of cases that no covariance links: V is block diagonal over them.
     groups: Vec<Vec<usize>>,
     /// The group of every case, and for each RANDOM the cases of each subject.
@@ -594,7 +599,7 @@ struct Model {
     case_blocks: Option<CaseBlocks>,
     /// N of the constant of the likelihood: the cases, fewer than the rows of a multinomial
     /// target, which has a row per category but the last.
-    cases: usize,
+    cases: f64,
 }
 
 /// The residual blocks of a multinomial target: row a is at position `pos[a]` of the block
@@ -727,6 +732,134 @@ fn add_to(acc: &mut Matrix, m: &Matrix) {
 }
 
 impl Model {
+    /// The copies of row i.
+    fn copies(&self, i: usize) -> f64 {
+        self.mult.get(i).copied().unwrap_or(1.0)
+    }
+
+    /// The scale of row i in the space of its mean: sqrt of its copies.
+    fn root(&self, i: usize) -> f64 {
+        self.copies(i).sqrt()
+    }
+
+    /// What the f - 1 contrasts of each row of `cases` add to log |V| (what = Value), to
+    /// tr(V^-1 V_s) (what = D1(s)), to tr(V^-1 V_s V^-1 V_t) (what = D1(s), other = D1(t)) and
+    /// to tr(V^-1 V_st) (what = D2(s, t)): they carry only the residual entry r of their own
+    /// row, so each adds (f - 1) times the same expression of r and its derivatives.
+    fn contrasts(&self, th: &[f64], cases: &[usize], what: What, other: Option<What>) -> f64 {
+        let mut sum = 0.0;
+        for &i in cases {
+            let extra = self.copies(i) - 1.0;
+            if extra == 0.0 {
+                continue;
+            }
+            let r0 = self.residual_entry(th, i, i, What::Value);
+            let term = match (what, other) {
+                (What::Value, _) => r0.ln(),
+                (w, Some(o)) => {
+                    self.residual_entry(th, i, i, w) * self.residual_entry(th, i, i, o) / (r0 * r0)
+                }
+                (w, None) => self.residual_entry(th, i, i, w) / r0,
+            };
+            sum += extra * term;
+        }
+        sum
+    }
+
+    /// V^-1 and log |V| of a group with copies, from V = D + Z G Z' with D diagonal:
+    /// V^-1 = D^-1 - D^-1 Z (I + G K)^-1 G Z' D^-1 and |V| = |D| |I + G K|, K = Z' D^-1 Z. With
+    /// copies, the entries of Z G Z' are in the millions beside a D of 1, and the elimination of
+    /// V itself loses the small pivots; here nothing is subtracted from anything larger than
+    /// itself. None when there are no copies, R is not diagonal, or the small matrix is singular
+    /// (the caller then eliminates V).
+    fn woodbury(&self, th: &[f64], cases: &[usize]) -> Option<(Matrix, f64)> {
+        if self.mult.is_empty() || self.repeated.is_some() || self.case_blocks.is_some() {
+            return None;
+        }
+        let m = cases.len();
+        let d: Vec<f64> = cases
+            .iter()
+            .map(|&i| self.residual_entry(th, i, i, What::Value))
+            .collect();
+        if !d.iter().all(|v| *v > 0.0 && v.is_finite()) {
+            return None;
+        }
+        // the columns of Z of this group: (RANDOM, subject, column of its block)
+        let mut at: HashMap<(usize, usize, usize), usize> = HashMap::new();
+        let mut z: Vec<Vec<(usize, f64)>> = Vec::with_capacity(m);
+        for &i in cases {
+            let mut row = Vec::new();
+            for (k, nz) in self.nz.iter().enumerate() {
+                for &(col, v) in &nz[i] {
+                    let next = at.len();
+                    let j = *at.entry((k, self.subject[k][i], col)).or_insert(next);
+                    row.push((j, v * self.root(i)));
+                }
+            }
+            z.push(row);
+        }
+        let q = at.len();
+        if q == 0 {
+            let ld = d.iter().map(|v| v.ln()).sum();
+            return Some((
+                (0..m)
+                    .map(|a| {
+                        (0..m)
+                            .map(|b| if a == b { 1.0 / d[a] } else { 0.0 })
+                            .collect()
+                    })
+                    .collect(),
+                ld,
+            ));
+        }
+        let mut g = vec![vec![0.0; q]; q];
+        for (&(k, s, c1), &j1) in &at {
+            for (&(k2, s2, c2), &j2) in &at {
+                if k == k2 && s == s2 {
+                    g[j1][j2] = self.blocks[k + 1].value(th, c1, c2, What::Value);
+                }
+            }
+        }
+        // D^-1 Z, and K = Z' D^-1 Z
+        let mut dz = vec![vec![0.0; q]; m];
+        for (a, row) in z.iter().enumerate() {
+            for &(j, v) in row {
+                dz[a][j] += v / d[a];
+            }
+        }
+        let mut k_mat = vec![vec![0.0; q]; q];
+        for (a, row) in z.iter().enumerate() {
+            for &(j, v) in row {
+                for (c, x) in k_mat[j].iter_mut().enumerate() {
+                    *x += v * dz[a][c];
+                }
+            }
+        }
+        let mut gk = product(&g, &k_mat);
+        for (j, row) in gk.iter_mut().enumerate() {
+            row[j] += 1.0;
+        }
+        let (inv, det) = crate::matrix::inverse(&gk)?;
+        if !(det > 0.0 && det.is_finite()) {
+            return None;
+        }
+        let w = product(&inv, &g);
+        let dzw = product(&dz, &w);
+        let mut vi = vec![vec![0.0; m]; m];
+        for a in 0..m {
+            for b in 0..=a {
+                let mut v = -dot(&dzw[a], &dz[b]);
+                if a == b {
+                    v += 1.0 / d[a];
+                }
+                vi[a][b] = v;
+                vi[b][a] = v;
+            }
+        }
+        let ld = d.iter().map(|v| v.ln()).sum::<f64>() + det.ln();
+        Some((vi, ld))
+    }
+
     /// Entry (a, c) of R, or of its derivative.
     fn residual_entry(&self, th: &[f64], a: usize, c: usize, what: What) -> f64 {
         if let Some(b) = &self.case_blocks {
@@ -759,13 +892,14 @@ impl Model {
     /// Entry (a, c) of V = Z G Z' + R, or of its derivative.
     fn entry(&self, th: &[f64], a: usize, c: usize, what: What) -> f64 {
         let mut v = self.residual_entry(th, a, c, what);
+        let scale = self.root(a) * self.root(c);
         for (k, block) in self.blocks[1..].iter().enumerate() {
             if !block.touches(what) || self.subject[k][a] != self.subject[k][c] {
                 continue;
             }
             for &(u, za) in &self.nz[k][a] {
                 for &(w, zc) in &self.nz[k][c] {
-                    v += za * zc * block.value(th, u, w, what);
+                    v += scale * za * zc * block.value(th, u, w, what);
                 }
             }
         }
@@ -831,26 +965,31 @@ impl Model {
     /// positive definite.
     fn evaluate(&self, th: &[f64], depth: Depth) -> Option<Eval> {
         let p = self.p;
-        let n = self.cases as f64;
+        let n = self.cases;
         let mut logdet = 0.0;
         let mut a = vec![vec![0.0; p]; p];
         let mut c = vec![0.0; p];
-        let mut yy = 0.0;
         let mut vis = Vec::with_capacity(self.groups.len());
         let mut us = Vec::with_capacity(self.groups.len());
         for cases in &self.groups {
-            let v = self.matrix(cases, th, What::Value);
-            let (vi, ld) = cholesky_inverse(&v)?;
-            logdet += ld;
-            let xb: Matrix = cases.iter().map(|&i| self.x[i].clone()).collect();
-            let yb: Vec<f64> = cases.iter().map(|&i| self.y[i] - self.y_shift).collect();
+            let (vi, ld) = match self.woodbury(th, cases) {
+                Some(done) => done,
+                None => cholesky_inverse(&self.matrix(cases, th, What::Value))?,
+            };
+            logdet += ld + self.contrasts(th, cases, What::Value, None);
+            let xb: Matrix = cases
+                .iter()
+                .map(|&i| self.x[i].iter().map(|x| x * self.root(i)).collect())
+                .collect();
+            let yb: Vec<f64> = cases
+                .iter()
+                .map(|&i| (self.y[i] - self.y_shift) * self.root(i))
+                .collect();
             let u = product(&vi, &xb);
-            let vy = mat_vec(&vi, &yb);
             add_to(&mut a, &cross(&xb, &u));
             for (j, cj) in c.iter_mut().enumerate() {
                 *cj += u.iter().zip(&yb).map(|(row, y)| row[j] * y).sum::<f64>();
             }
-            yy += dot(&yb, &vy);
             vis.push(vi);
             us.push(u);
         }
@@ -860,7 +999,16 @@ impl Model {
             (Vec::new(), 0.0)
         };
         let mut beta = mat_vec(&a_inv, &c);
-        let rvr = yy - dot(&c, &beta);
+        // (y - X b)' V^-1 (y - X b) from the residuals: y'V^-1 y - c'b subtracts two numbers of
+        // the size of N and loses the digits that matter once the weights add up to millions
+        let mut rvr = 0.0;
+        for (cases, vi) in self.groups.iter().zip(&vis) {
+            let r: Vec<f64> = cases
+                .iter()
+                .map(|&i| (self.y[i] - self.y_shift - dot(&self.x[i], &beta)) * self.root(i))
+                .collect();
+            rvr += dot(&r, &mat_vec(vi, &r));
+        }
         if self.y_shift != 0.0 && !beta.is_empty() {
             beta[0] += self.y_shift;
         }
@@ -903,7 +1051,7 @@ impl Model {
             let u = &us[gi];
             let r: Vec<f64> = cases
                 .iter()
-                .map(|&i| self.y[i] - dot(&self.x[i], &out.beta))
+                .map(|&i| (self.y[i] - dot(&self.x[i], &out.beta)) * self.root(i))
                 .collect();
             let q = mat_vec(vi, &r);
             let mut ws = Vec::new();
@@ -913,7 +1061,7 @@ impl Model {
             let mut vias = Vec::new();
             for s in 0..k {
                 let dv = self.matrix(cases, th, What::D1(s));
-                tr[s] += trace_product(vi, &dv);
+                tr[s] += trace_product(vi, &dv) + self.contrasts(th, cases, What::D1(s), None);
                 let a_s = mat_vec(&dv, &q);
                 qvq[s] += dot(&q, &a_s);
                 let d_s = product(&dv, u);
@@ -934,7 +1082,8 @@ impl Model {
             }
             for s in 0..k {
                 for t in s..k {
-                    t1[s][t] += trace_product(&ws[s], &ws[t]);
+                    t1[s][t] += trace_product(&ws[s], &ws[t])
+                        + self.contrasts(th, cases, What::D1(s), Some(What::D1(t)));
                     add_to(&mut t2[s][t], &cross(&ds[s], &es[t]));
                     avia[s][t] += dot(&avs[s], &vias[t]);
                     // the expected Hessian has no second derivatives of V
@@ -942,7 +1091,8 @@ impl Model {
                         && self.blocks[self.block_of(s)].touches(What::D2(s, t))
                     {
                         let dv2 = self.matrix(cases, th, What::D2(s, t));
-                        tr2[s][t] += trace_product(vi, &dv2);
+                        tr2[s][t] += trace_product(vi, &dv2)
+                            + self.contrasts(th, cases, What::D2(s, t), None);
                         qv2q[s][t] += dot(&q, &mat_vec(&dv2, &q));
                         add_to(&mut uv2u[s][t], &cross(u, &product(&dv2, u)));
                     }
@@ -1353,7 +1503,7 @@ impl Model {
         for (&(k, s), g) in &gl {
             for &i in &self.members[k][s] {
                 *w.entry(i).or_insert(0.0) +=
-                    self.nz[k][i].iter().map(|&(c, z)| z * g[c]).sum::<f64>();
+                    self.root(i) * self.nz[k][i].iter().map(|&(c, z)| z * g[c]).sum::<f64>();
                 touched.insert(self.group_of[i]);
             }
         }
@@ -1369,11 +1519,12 @@ impl Model {
             let v = mat_vec(&e.vi[g], &wg);
             for (a, &i) in cases.iter().enumerate() {
                 vw.insert(i, v[a]);
+                let root = self.root(i);
                 for (uj, xj) in u.iter_mut().zip(&self.x[i]) {
-                    *uj += xj * v[a];
+                    *uj += xj * root * v[a];
                 }
                 // l_r u = l_r G Z' V^-1 (y - X b) = (V^-1 w)' (y - X b)
-                estimate += v[a] * (self.y[i] - dot(&self.x[i], &e.beta));
+                estimate += v[a] * root * (self.y[i] - dot(&self.x[i], &e.beta));
             }
         }
         Combo {
@@ -2376,8 +2527,11 @@ impl Engine {
             .iter()
             .map(|v| categories(v, command.include))
             .collect();
-        // a case counts as many times as its rounded weight
+        // a case counts as many times as its rounded weight: MIXED holds it once with that many
+        // copies (see Model::mult); the working model of GENLINMIXED holds it that many times
+        let collapse = glmm.is_none();
         let mut rows: Vec<usize> = Vec::new();
+        let mut copies: Vec<f64> = Vec::new();
         for k in 0..cases {
             let f = weights.as_ref().map_or(1.0, |w| w[k].round());
             let g = match &regwgt {
@@ -2396,12 +2550,17 @@ impl Engine {
                         "MIXED with REPEATED takes no frequency weight other than 1".into(),
                     ));
                 }
-                if rows.len() as f64 + f > MOST_CASES {
-                    return Err(Error(format!(
-                        "MIXED: the frequency weights add up to more than {MOST_CASES} cases, which is more than the model can hold"
-                    )));
+                if collapse {
+                    rows.push(k);
+                    copies.push(f);
+                } else {
+                    if rows.len() as f64 + f > MOST_CASES {
+                        return Err(Error(format!(
+                            "MIXED: the frequency weights add up to more than {MOST_CASES} cases, which is more than the model can hold"
+                        )));
+                    }
+                    rows.extend(std::iter::repeat_n(k, f as usize));
                 }
-                rows.extend(std::iter::repeat_n(k, f as usize));
             }
         }
         if rows.is_empty() {
@@ -2415,6 +2574,16 @@ impl Engine {
                 distinct_keys(rows.iter().map(|&k| col[k].as_ref().expect("valid")));
             found.sort_by(|a, b| a.compare(b));
             levels.push(found);
+        }
+        if copies.is_empty() {
+            copies = vec![1.0; rows.len()];
+        }
+        // N: the cases the rows stand for
+        let total: f64 = copies.iter().sum();
+        if !total.is_finite() {
+            return Err(Error(
+                "MIXED: the frequency weights add up to more than the largest number".into(),
+            ));
         }
         let labels = Shown::labels(shown.currencies.clone());
         let mut d = Data {
@@ -2459,7 +2628,7 @@ impl Engine {
                 .iter()
                 .map(|&k| vec![target(k).expect("valid")])
                 .collect(),
-            f: vec![1.0; rows.len()],
+            f: copies.clone(),
             g: rows
                 .iter()
                 .map(|&k| {
@@ -2500,9 +2669,9 @@ impl Engine {
         let fixed = Fit::new_centered(&d, fixed_effects, &d.y, command.singular);
         let kept: Vec<usize> = (0..fixed.p).filter(|&j| !fixed.redundant[j]).collect();
         let p = kept.len();
-        if n <= p {
+        if total <= p as f64 {
             return Err(Error(format!(
-                "MIXED: {n} cases are too few for {p} fixed parameters"
+                "MIXED: {total} cases are too few for {p} fixed parameters"
             )));
         }
         // the random part
@@ -2685,26 +2854,31 @@ impl Engine {
                 .as_ref()
                 .map(|(subj, level, ..)| (subj.clone(), level.clone())),
             g: d.g.clone(),
+            mult: if copies.iter().any(|&f| f != 1.0) {
+                copies.clone()
+            } else {
+                Vec::new()
+            },
             group_of,
             members,
             groups,
             np,
             case_blocks: None,
-            cases: n,
+            cases: total,
         };
         // a multinomial target: a row per category but the last, with its own fixed columns
         let multi = glmm.and_then(|g| g.multi.as_ref());
         if let Some(m) = multi {
             m.expand(&mut model);
-            if n <= model.p {
+            if total <= model.p as f64 {
                 return Err(Error(format!(
-                    "MIXED: {n} cases are too few for {} fixed parameters",
+                    "MIXED: {total} cases are too few for {} fixed parameters",
                     model.p
                 )));
             }
         }
         // start: the least squares residual variance shared out
-        let s2 = fixed.s[0][0] / (n - p) as f64;
+        let s2 = fixed.s[0][0] / (total - p as f64);
         if s2.is_nan() || s2 <= 0.0 {
             return Err(Error(
                 "MIXED: the fixed effects fit the dependent variable exactly".into(),
@@ -2739,7 +2913,7 @@ impl Engine {
         let caption = format!("Dependent Variable: {dep_text}.");
         let e = &fitted.eval;
         let sigma = fitted.sigma.as_ref();
-        let residual_df = (n - p) as f64;
+        let residual_df = total - p as f64;
         let kr = if command.df_method == DfMethod::KenwardRoger {
             // W is the inverse of the expected information, as the method was published
             let w = cholesky_inverse(&e.hess_expected).map(|(inv, _)| {
@@ -2828,6 +3002,7 @@ impl Engine {
                 let (_, members) = index_by(&rows, &[col]);
                 for (m, list) in members.iter().enumerate() {
                     let key = col[rows[list[0]]].as_ref().expect("valid");
+                    let count: f64 = list.iter().map(|&i| copies[i]).sum();
                     out.push(vec![
                         text(if m == 0 {
                             shown.variable(var)
@@ -2835,15 +3010,15 @@ impl Engine {
                             String::new()
                         }),
                         text(shown.value(var, key)),
-                        Cell::Number(list.len() as f64),
-                        Cell::Number(100.0 * list.len() as f64 / n as f64),
+                        Cell::Number(count),
+                        Cell::Number(100.0 * count / total),
                     ]);
                 }
             }
             out.push(vec![
                 text("Total"),
                 Cell::Empty,
-                Cell::Number(n as f64),
+                Cell::Number(total),
                 Cell::Number(100.0),
             ]);
             tables.push(table(
@@ -2871,11 +3046,14 @@ impl Engine {
                 vars.push((t.clone(), d.cov.iter().map(|row| row[c]).collect()));
             }
             let stats = |members: &[usize]| -> Vec<Cell> {
-                let m = members.len() as f64;
+                let m: f64 = members.iter().map(|&i| copies[i]).sum();
                 let mut row = vec![Cell::Number(m)];
                 for (_, values) in &vars {
-                    let mean = members.iter().map(|&i| values[i]).sum::<f64>() / m;
-                    let ss: f64 = members.iter().map(|&i| (values[i] - mean).powi(2)).sum();
+                    let mean = members.iter().map(|&i| copies[i] * values[i]).sum::<f64>() / m;
+                    let ss: f64 = members
+                        .iter()
+                        .map(|&i| copies[i] * (values[i] - mean).powi(2))
+                        .sum();
                     row.push(Cell::Number(mean));
                     row.push(number((m > 1.0).then(|| (ss / (m - 1.0)).sqrt())));
                 }
@@ -3090,9 +3268,9 @@ impl Engine {
         // Information Criteria
         let m2ll = e.f;
         let (nn, dd) = if command.ml {
-            (n as f64, (p + np) as f64)
+            (total, (p + np) as f64)
         } else {
-            ((n - p) as f64, np as f64)
+            (total - p as f64, np as f64)
         };
         let criteria = [
             (
@@ -3655,10 +3833,11 @@ impl Engine {
             for (gi, cases) in model.groups.iter().enumerate() {
                 let r: Vec<f64> = cases
                     .iter()
-                    .map(|&i| model.y[i] - dot(&model.x[i], &e.beta))
+                    .map(|&i| (model.y[i] - dot(&model.x[i], &e.beta)) * model.root(i))
                     .collect();
                 let q = mat_vec(&e.vi[gi], &r);
-                // y - PRED = R V^-1 r, since Z G Z' = V - R
+                // y - PRED = R V^-1 r, since Z G Z' = V - R; r and q are in the scale of the
+                // row's mean (sqrt of its copies), which the division below takes off
                 let resid: Vec<f64> = cases
                     .iter()
                     .map(|&i| {
@@ -3668,7 +3847,8 @@ impl Engine {
                             .map(|(&j, qj)| {
                                 model.residual_entry(&fitted.th, i, j, What::Value) * qj
                             })
-                            .sum()
+                            .sum::<f64>()
+                            / model.root(i)
                     })
                     .collect();
                 for (a, &i) in cases.iter().enumerate() {
