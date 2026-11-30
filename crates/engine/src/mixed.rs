@@ -920,6 +920,23 @@ impl Model {
     }
 
     fn valid(&self, th: &[f64]) -> bool {
+        // With the residual fixed at W^-1 (GENLINMIXED) the weights change between outer
+        // iterations, and a covariance matrix of the random effects that is not positive
+        // semidefinite, though V = W^-1 + Z G Z' was positive definite for the old weights, is
+        // not for the new: each block must be positive semidefinite (to rounding).
+        if (self.unit_residual || self.case_blocks.is_some())
+            && self.blocks.iter().skip(1).any(|b| {
+                let g: Matrix = (0..b.dim)
+                    .map(|i| (0..b.dim).map(|j| b.value(th, i, j, What::Value)).collect())
+                    .collect();
+                let scale = g.iter().flatten().fold(0.0_f64, |m, v| m.max(v.abs()));
+                symmetric_eigen(&g)
+                    .iter()
+                    .any(|(e, _)| *e < -1e-10 * scale.max(f64::MIN_POSITIVE))
+            })
+        {
+            return false;
+        }
         self.blocks.iter().all(|b| {
             b.kinds()
                 .iter()
@@ -937,10 +954,6 @@ impl Model {
     /// The parameters that are variances (not standard deviations) and so stay at or above 0.
     fn non_negative(&self) -> Vec<bool> {
         let mut out = vec![false; self.np];
-        // with the residual fixed at W^-1 (GENLINMIXED) a matrix of variances at 0 may be singular
-        if self.unit_residual || self.case_blocks.is_some() {
-            return out;
-        }
         for b in &self.blocks {
             // only a block of variances alone: a variance of 0 beside covariances that are not
             // would leave the matrix without a positive definite value
@@ -2343,7 +2356,7 @@ fn fit_model(
         }
         let Some((next, f_next)) = accepted else {
             warnings.push(format!(
-                "MIXED stopped at iteration {iteration}: no step of up to MXSTEP halvings improved the likelihood. The estimates may not be final."
+                "MIXED stopped at iteration {iteration}: no step of up to MXSTEP halvings improved the likelihood. This is what a covariance parameter at its bound does (a variance at 0, a correlation of -1 or 1), and then the estimates are the maximum on that bound; otherwise they may not be final."
             ));
             break;
         };
