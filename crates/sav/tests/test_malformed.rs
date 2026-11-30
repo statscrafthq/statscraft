@@ -16,6 +16,8 @@ use statscraft_sav::{
     Compression, SavMetadata, read_sav_from_reader, scan_sav_from_reader, write_sav_to_writer,
 };
 
+use crate::common::layout;
+
 /// Byte offset of the header's `nominal_case_size` (i32, little-endian on
 /// files written by ambers): magic (4) + product name (60) + layout_code (4).
 const CASE_SIZE_OFFSET: usize = 68;
@@ -94,67 +96,6 @@ const ALL_COMPRESSIONS: [Compression; 3] =
 fn with_bias(mut bytes: Vec<u8>, value: f64) -> Vec<u8> {
     bytes[BIAS_OFFSET..BIAS_OFFSET + 8].copy_from_slice(&value.to_le_bytes());
     bytes
-}
-
-/// Offsets of interest in a file written by ambers, found by walking the
-/// dictionary records (same structure the reader parses).
-struct Layout {
-    /// (record offset, short name) for every type 2 record, in order.
-    type2: Vec<(usize, String)>,
-    /// (record offset, subtype) for every type 7 (info) record, in order.
-    info: Vec<(usize, i32)>,
-    /// First byte of the data section (after the type 999 record).
-    data_start: usize,
-}
-
-fn layout(bytes: &[u8]) -> Layout {
-    let i32_at = |o: usize| i32::from_le_bytes(bytes[o..o + 4].try_into().unwrap());
-    let mut pos = 176;
-    let mut type2 = Vec::new();
-    let mut info = Vec::new();
-    loop {
-        match i32_at(pos) {
-            2 => {
-                let has_label = i32_at(pos + 8);
-                let nmiss = i32_at(pos + 12);
-                let name = String::from_utf8_lossy(&bytes[pos + 24..pos + 32])
-                    .trim_end()
-                    .to_string();
-                type2.push((pos, name));
-                pos += 32;
-                if has_label == 1 {
-                    let ll = i32_at(pos) as usize;
-                    pos += 4 + ll.div_ceil(4) * 4;
-                }
-                pos += 8 * nmiss.unsigned_abs() as usize;
-            }
-            3 => {
-                let n = i32_at(pos + 4) as usize;
-                pos += 8;
-                for _ in 0..n {
-                    pos += 8;
-                    let ll = bytes[pos] as usize;
-                    pos += (ll + 1).div_ceil(8) * 8;
-                }
-            }
-            4 => pos += 8 + 4 * i32_at(pos + 4) as usize,
-            6 => pos += 8 + 80 * i32_at(pos + 4) as usize,
-            7 => {
-                info.push((pos, i32_at(pos + 4)));
-                let sz = i32_at(pos + 8) as usize;
-                let cnt = i32_at(pos + 12) as usize;
-                pos += 16 + sz * cnt;
-            }
-            999 => {
-                return Layout {
-                    type2,
-                    info,
-                    data_start: pos + 8,
-                };
-            }
-            other => panic!("unexpected record type {other} at {pos}"),
-        }
-    }
 }
 
 fn type2_offset(bytes: &[u8], short_name: &str) -> usize {
@@ -509,8 +450,8 @@ fn oversized_info_record_is_rejected_before_allocation() {
     let off = layout(&bytes)
         .info
         .into_iter()
-        .find(|&(_, sub)| sub == 13)
-        .map(|(o, _)| o)
+        .find(|&(_, sub, _)| sub == 13)
+        .map(|(o, _, _)| o)
         .expect("long names record");
     put_i32(&mut bytes, off + 8, 1); // size
     put_i32(&mut bytes, off + 12, 1_300_000_000); // count -> 1.3 GB declared
