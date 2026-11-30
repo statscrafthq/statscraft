@@ -948,6 +948,15 @@ impl Engine {
         ];
         if !analysis.numeric {
             cells.resize(2 + statistics.len() + percentiles.len(), Cell::Empty);
+            // the manual: STATISTICS is ignored for a string variable, and percentiles are for
+            // numeric ones; the cells stay empty, and the run says why
+            if !statistics.is_empty() || !percentiles.is_empty() {
+                warnings.push(format!(
+                    "{} is a string variable: the statistics and percentiles asked for are not \
+                     computed for it",
+                    analysis.name
+                ));
+            }
             return (cells, false);
         }
         let pairs = &analysis.pairs;

@@ -4158,7 +4158,8 @@ fn the_report_dialogs_write_syntax_that_runs() {
         (Advanced::Codebook(Codebook::default()), "CODEBOOK."),
         (
             Advanced::Codebook(Codebook {
-                variables: v(&["region", "$mentions", "age", "plan"]),
+                // a string variable has no mean or quartiles: the run would warn, see `CODEBOOK.` above
+                variables: v(&["region", "$mentions", "age", "q1_satisfaction"]),
                 varinfo,
                 fileinfo,
                 statistics: [true, false, true, false, true],
@@ -4167,7 +4168,7 @@ fn the_report_dialogs_write_syntax_that_runs() {
                 descending: true,
                 ..Default::default()
             }),
-            "CODEBOOK region $mentions age plan\n  \
+            "CODEBOOK region $mentions age q1_satisfaction\n  \
              /VARINFO=LABEL TYPE FORMAT MEASURE ATTRIBUTES VALUELABELS MISSING RESERVEDATTRIBUTES\n  \
              /FILEINFO=CASECOUNT WEIGHT\n  /STATISTICS=COUNT MEAN QUARTILES\n  \
              /OPTIONS MAXCATS=4 VARORDER=MEASURE SORT=DESCENDING.",
