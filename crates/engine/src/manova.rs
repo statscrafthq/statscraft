@@ -46,6 +46,20 @@ use statscraft_syntax::{
 const EPS: f64 = 1e-8;
 const MAX_CELLS: usize = 100_000;
 
+/// The cells of the factors must fit the tables (the same limit for data and matrix input).
+fn check_cells(factors: &[Factor]) -> Result<(), Error> {
+    factors
+        .iter()
+        .try_fold(1usize, |a, f| a.checked_mul(f.k))
+        .filter(|&c| c <= MAX_CELLS)
+        .map(|_| ())
+        .ok_or_else(|| {
+            err(format!(
+                "MANOVA: more than {MAX_CELLS} cells; narrow the ranges"
+            ))
+        })
+}
+
 struct Factor {
     name: String,
     min: f64,
@@ -416,7 +430,7 @@ impl Engine {
         let mut factors = Vec::new();
         for g in &c.factors {
             for name in self.expand(&g.names)? {
-                let k = (g.max - g.min) as usize + 1;
+                let k = ((g.max - g.min) as usize).saturating_add(1);
                 factors.push(Factor {
                     name,
                     min: g.min,
@@ -432,15 +446,7 @@ impl Engine {
             }
             seen.push(n);
         }
-        factors
-            .iter()
-            .try_fold(1usize, |a, f| a.checked_mul(f.k))
-            .filter(|&c| c <= MAX_CELLS)
-            .ok_or_else(|| {
-                err(format!(
-                    "MANOVA: more than {MAX_CELLS} cells; narrow the ranges"
-                ))
-            })?;
+        check_cells(&factors)?;
         let vars: Vec<_> = cont
             .iter()
             .chain(factors.iter().map(|f| &f.name))
