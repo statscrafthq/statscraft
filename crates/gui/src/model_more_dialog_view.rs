@@ -100,9 +100,13 @@ pub fn variance_components(ui: &mut Ui, d: &mut VarianceComponents, picked: &mut
         ui.weak(t("stats-modelmore-criteria-hint"));
     });
     egui::CollapsingHeader::new(t("stats-modelmore-output")).show(ui, |ui| {
-        ui.checkbox(&mut d.sums, t("stats-modelmore-sums-of-squares"));
+        let anova = VARCOMP_ANOVA.contains(&d.method);
         ui.add_enabled(
-            VARCOMP_ANOVA.contains(&d.method),
+            anova,
+            egui::Checkbox::new(&mut d.sums, t("stats-modelmore-sums-of-squares")),
+        );
+        ui.add_enabled(
+            anova,
             egui::Checkbox::new(&mut d.expected, t("stats-modelmore-expected-mean-squares")),
         );
         ui.horizontal(|ui| {

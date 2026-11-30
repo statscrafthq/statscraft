@@ -293,10 +293,11 @@ impl VarianceComponents {
             text.push_str(&format!("\n  /CRITERIA={}", criteria.join(" ")));
         }
         let mut print = Vec::new();
-        if self.sums {
+        // sums of squares and expected mean squares belong to the ANOVA estimators, the history
+        // to the iterating ones
+        if self.sums && VARCOMP_ANOVA.contains(&self.method) {
             print.push("SS".to_string());
         }
-        // expected mean squares belong to the ANOVA estimators, the history to the iterating ones
         if self.expected && VARCOMP_ANOVA.contains(&self.method) {
             print.push("EMS".into());
         }
@@ -519,13 +520,13 @@ mod tests {
         d.history = true;
         d.every = "5".into();
         d.expected = true;
+        d.sums = true; // only the ANOVA estimators print sums of squares
         assert_eq!(
             d.syntax().unwrap(),
             "VARCOMP strength BY mixture batch WITH temp\n  /RANDOM=batch\n  /METHOD=REML\n  \
              /INTERCEPT=EXCLUDE\n  /CRITERIA=CONVERGE(0.000001) ITERATE(30)\n  /PRINT=HISTORY(5)."
         );
         d.method = 4;
-        d.sums = true;
         assert_eq!(
             d.syntax().unwrap(),
             "VARCOMP strength BY mixture batch WITH temp\n  /RANDOM=batch\n  /METHOD=SSTYPE(3)\n  \

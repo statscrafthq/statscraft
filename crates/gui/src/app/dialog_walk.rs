@@ -3538,10 +3538,6 @@ const MAXIMAL_WARNINGS: &[(&str, &str)] = &[
         "no analysis variable has a single-variable rule",
     ),
     ("Validate Data", "no validation rule applies"),
-    (
-        "Variance Components",
-        "PRINT EMS and SS apply to METHOD=SSTYPE only",
-    ),
 ];
 
 /// The syntax of each dialog is Ok, parses without an error, holds at least one command and runs
