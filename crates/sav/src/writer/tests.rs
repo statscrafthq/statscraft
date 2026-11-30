@@ -44,23 +44,6 @@ fn test_write_header_size() {
 }
 
 #[test]
-fn test_write_and_read_back() {
-    let batch = make_simple_batch();
-    let meta = SavMetadata::from_arrow_schema(batch.schema().as_ref());
-
-    let mut cursor = Cursor::new(Vec::new());
-    write_sav_to_writer(&mut cursor, &batch, &meta, Compression::None, None).unwrap();
-
-    // Verify it's a valid SAV file by reading back
-    let reader = Cursor::new(cursor.into_inner());
-    let (batch2, meta2) = crate::read_sav_from_reader(reader).unwrap();
-
-    assert_eq!(batch2.num_rows(), 3);
-    assert_eq!(batch2.num_columns(), 2);
-    assert_eq!(meta2.variable_names.len(), 2);
-}
-
-#[test]
 fn test_format_roundtrip() {
     let formats = [
         "F8.2",
@@ -117,12 +100,114 @@ fn test_missing_values_roundtrip() {
     }
 }
 
+const EVERY_COMPRESSION: [Compression; 3] =
+    [Compression::None, Compression::Bytecode, Compression::Zlib];
+
+/// Writes the batch in `compression` and reads the file back.
+fn round_trip(
+    batch: &RecordBatch,
+    meta: &SavMetadata,
+    compression: Compression,
+) -> (RecordBatch, SavMetadata) {
+    let mut cursor = Cursor::new(Vec::new());
+    write_sav_to_writer(&mut cursor, batch, meta, compression, None).unwrap();
+    crate::read_sav_from_reader(Cursor::new(cursor.into_inner())).unwrap()
+}
+
 // -----------------------------------------------------------------------
-// Real-file round-trip tests
+// The same file in each of the three compressions
 // -----------------------------------------------------------------------
 
 #[test]
-fn test_write_with_value_labels() {
+fn test_write_and_read_back_in_every_compression() {
+    let batch = make_simple_batch();
+    let meta = SavMetadata::from_arrow_schema(batch.schema().as_ref());
+    for compression in EVERY_COMPRESSION {
+        let (batch2, meta2) = round_trip(&batch, &meta, compression);
+        assert_eq!(batch2.num_rows(), 3, "{compression:?}");
+        assert_eq!(batch2.num_columns(), 2, "{compression:?}");
+        assert_eq!(meta2.variable_names.len(), 2, "{compression:?}");
+        assert_eq!(meta2.compression, compression);
+    }
+}
+
+#[test]
+fn test_numeric_accuracy_in_every_compression() {
+    let schema = Arc::new(Schema::new(vec![Field::new("x", DataType::Float64, true)]));
+    let values = vec![0.0, 1.0, -1.0, 3.25, 1e10, -1e10, 0.001, -99.0, 42.0, 151.0];
+    let mut builder = Float64Builder::new();
+    for &v in &values {
+        builder.append_value(v);
+    }
+    let batch = RecordBatch::try_new(schema, vec![Arc::new(builder.finish())]).unwrap();
+    let meta = SavMetadata::from_arrow_schema(batch.schema().as_ref());
+    for compression in EVERY_COMPRESSION {
+        let (batch2, _) = round_trip(&batch, &meta, compression);
+        let col = batch2
+            .column(0)
+            .as_any()
+            .downcast_ref::<Float64Array>()
+            .unwrap();
+        for (i, &expected) in values.iter().enumerate() {
+            let actual = col.value(i);
+            assert!(
+                (actual - expected).abs() < 1e-15,
+                "{compression:?} row {i}: expected {expected}, got {actual}"
+            );
+        }
+    }
+}
+
+#[test]
+fn test_nulls_in_every_compression() {
+    let schema = Arc::new(Schema::new(vec![
+        Field::new("a", DataType::Float64, true),
+        Field::new("b", DataType::Utf8, true),
+    ]));
+    let mut a_builder = Float64Builder::new();
+    a_builder.append_value(1.0);
+    a_builder.append_null();
+    a_builder.append_value(3.0);
+    a_builder.append_null();
+    let mut b_builder = StringBuilder::new();
+    b_builder.append_value("hello");
+    b_builder.append_null();
+    b_builder.append_null();
+    b_builder.append_value("world");
+
+    let batch = RecordBatch::try_new(
+        schema,
+        vec![Arc::new(a_builder.finish()), Arc::new(b_builder.finish())],
+    )
+    .unwrap();
+    let meta = SavMetadata::from_arrow_schema(batch.schema().as_ref());
+    for compression in EVERY_COMPRESSION {
+        let (batch2, _) = round_trip(&batch, &meta, compression);
+        assert_eq!(batch2.num_rows(), 4, "{compression:?}");
+        let col_a = batch2
+            .column(0)
+            .as_any()
+            .downcast_ref::<Float64Array>()
+            .unwrap();
+        assert!(!col_a.is_null(0), "{compression:?}");
+        assert!(col_a.is_null(1), "{compression:?}");
+        assert!(!col_a.is_null(2), "{compression:?}");
+        assert!(col_a.is_null(3), "{compression:?}");
+        // a text value has no system-missing in the file: the two nulls come back blank
+        let col_b = batch2
+            .column(1)
+            .as_any()
+            .downcast_ref::<StringViewArray>()
+            .unwrap();
+        assert_eq!(col_b.value(0), "hello", "{compression:?}");
+        assert_eq!(col_b.value(1).trim_end(), "", "{compression:?}");
+        assert_eq!(col_b.value(2).trim_end(), "", "{compression:?}");
+        assert_eq!(col_b.value(3), "world", "{compression:?}");
+    }
+}
+
+#[test]
+fn test_value_labels_in_every_compression() {
     let schema = Arc::new(Schema::new(vec![Field::new(
         "gender",
         DataType::Float64,
@@ -143,308 +228,32 @@ fn test_write_with_value_labels() {
     meta.variable_labels
         .insert("gender".to_string(), "Respondent gender".to_string());
 
-    let mut cursor = Cursor::new(Vec::new());
-    write_sav_to_writer(&mut cursor, &batch, &meta, Compression::None, None).unwrap();
-
-    let reader = Cursor::new(cursor.into_inner());
-    let (batch2, meta2) = crate::read_sav_from_reader(reader).unwrap();
-
-    assert_eq!(batch2.num_rows(), 3);
-    // Verify value labels survived
-    let gender_labels = meta2.variable_value_labels.get("gender");
-    assert!(gender_labels.is_some(), "value labels missing");
-    let labels = gender_labels.unwrap();
-    assert_eq!(labels.len(), 2);
-    assert_eq!(labels.get(&Value::Numeric(1.0)), Some(&"Male".to_string()));
-    // Verify variable label survived
-    assert_eq!(
-        meta2.variable_labels.get("gender"),
-        Some(&"Respondent gender".to_string())
-    );
-}
-
-#[test]
-fn test_write_numeric_data_accuracy() {
-    let schema = Arc::new(Schema::new(vec![Field::new("x", DataType::Float64, true)]));
-    let values = vec![0.0, 1.0, -1.0, 3.25, 1e10, -1e10, 0.001];
-    let mut builder = Float64Builder::new();
-    for &v in &values {
-        builder.append_value(v);
-    }
-    let batch = RecordBatch::try_new(schema, vec![Arc::new(builder.finish())]).unwrap();
-    let meta = SavMetadata::from_arrow_schema(batch.schema().as_ref());
-
-    let mut cursor = Cursor::new(Vec::new());
-    write_sav_to_writer(&mut cursor, &batch, &meta, Compression::None, None).unwrap();
-
-    let reader = Cursor::new(cursor.into_inner());
-    let (batch2, _) = crate::read_sav_from_reader(reader).unwrap();
-
-    let col = batch2
-        .column(0)
-        .as_any()
-        .downcast_ref::<Float64Array>()
-        .unwrap();
-    for (i, &expected) in values.iter().enumerate() {
-        let actual = col.value(i);
-        assert!(
-            (actual - expected).abs() < 1e-15,
-            "row {i}: expected {expected}, got {actual}"
+    for compression in EVERY_COMPRESSION {
+        let (batch2, meta2) = round_trip(&batch, &meta, compression);
+        assert_eq!(batch2.num_rows(), 3, "{compression:?}");
+        // value labels survived
+        let labels = meta2
+            .variable_value_labels
+            .get("gender")
+            .unwrap_or_else(|| panic!("{compression:?}: value labels missing"));
+        assert_eq!(labels.len(), 2, "{compression:?}");
+        assert_eq!(
+            labels.get(&Value::Numeric(1.0)),
+            Some(&"Male".to_string()),
+            "{compression:?}"
         );
-    }
-}
-
-// -----------------------------------------------------------------------
-// Bytecode compression tests
-// -----------------------------------------------------------------------
-
-#[test]
-fn test_bytecode_write_and_read_back() {
-    let batch = make_simple_batch();
-    let meta = SavMetadata::from_arrow_schema(batch.schema().as_ref());
-
-    let mut cursor = Cursor::new(Vec::new());
-    write_sav_to_writer(&mut cursor, &batch, &meta, Compression::Bytecode, None).unwrap();
-
-    let reader = Cursor::new(cursor.into_inner());
-    let (batch2, meta2) = crate::read_sav_from_reader(reader).unwrap();
-
-    assert_eq!(batch2.num_rows(), 3);
-    assert_eq!(batch2.num_columns(), 2);
-    assert_eq!(meta2.variable_names.len(), 2);
-    assert_eq!(meta2.compression, Compression::Bytecode);
-}
-
-#[test]
-fn test_bytecode_numeric_accuracy() {
-    let schema = Arc::new(Schema::new(vec![Field::new("x", DataType::Float64, true)]));
-    let values = vec![0.0, 1.0, -1.0, 3.25, 1e10, -1e10, 0.001, -99.0, 42.0, 151.0];
-    let mut builder = Float64Builder::new();
-    for &v in &values {
-        builder.append_value(v);
-    }
-    let batch = RecordBatch::try_new(schema, vec![Arc::new(builder.finish())]).unwrap();
-    let meta = SavMetadata::from_arrow_schema(batch.schema().as_ref());
-
-    let mut cursor = Cursor::new(Vec::new());
-    write_sav_to_writer(&mut cursor, &batch, &meta, Compression::Bytecode, None).unwrap();
-
-    let reader = Cursor::new(cursor.into_inner());
-    let (batch2, _) = crate::read_sav_from_reader(reader).unwrap();
-
-    let col = batch2
-        .column(0)
-        .as_any()
-        .downcast_ref::<Float64Array>()
-        .unwrap();
-    for (i, &expected) in values.iter().enumerate() {
-        let actual = col.value(i);
-        assert!(
-            (actual - expected).abs() < 1e-15,
-            "row {i}: expected {expected}, got {actual}"
+        // and the variable label
+        assert_eq!(
+            meta2.variable_labels.get("gender"),
+            Some(&"Respondent gender".to_string()),
+            "{compression:?}"
         );
     }
 }
 
 #[test]
-fn test_bytecode_with_nulls() {
-    let schema = Arc::new(Schema::new(vec![
-        Field::new("a", DataType::Float64, true),
-        Field::new("b", DataType::Utf8, true),
-    ]));
-    let mut a_builder = Float64Builder::new();
-    a_builder.append_value(1.0);
-    a_builder.append_null();
-    a_builder.append_value(3.0);
-    a_builder.append_null();
-    let mut b_builder = StringBuilder::new();
-    b_builder.append_value("hello");
-    b_builder.append_null();
-    b_builder.append_null();
-    b_builder.append_value("world");
-
-    let batch = RecordBatch::try_new(
-        schema,
-        vec![Arc::new(a_builder.finish()), Arc::new(b_builder.finish())],
-    )
-    .unwrap();
-    let meta = SavMetadata::from_arrow_schema(batch.schema().as_ref());
-
-    let mut cursor = Cursor::new(Vec::new());
-    write_sav_to_writer(&mut cursor, &batch, &meta, Compression::Bytecode, None).unwrap();
-
-    let reader = Cursor::new(cursor.into_inner());
-    let (batch2, _) = crate::read_sav_from_reader(reader).unwrap();
-
-    assert_eq!(batch2.num_rows(), 4);
-    let col_a = batch2
-        .column(0)
-        .as_any()
-        .downcast_ref::<Float64Array>()
-        .unwrap();
-    assert!(!col_a.is_null(0));
-    assert!(col_a.is_null(1));
-    assert!(!col_a.is_null(2));
-    assert!(col_a.is_null(3));
-}
-
-#[test]
-fn test_bytecode_with_value_labels() {
-    let schema = Arc::new(Schema::new(vec![Field::new(
-        "gender",
-        DataType::Float64,
-        true,
-    )]));
-    let mut builder = Float64Builder::new();
-    builder.append_value(1.0);
-    builder.append_value(2.0);
-    builder.append_value(1.0);
-    let batch = RecordBatch::try_new(schema, vec![Arc::new(builder.finish())]).unwrap();
-
-    let mut meta = SavMetadata::from_arrow_schema(batch.schema().as_ref());
-    let mut labels = IndexMap::new();
-    labels.insert(Value::Numeric(1.0), "Male".to_string());
-    labels.insert(Value::Numeric(2.0), "Female".to_string());
-    meta.variable_value_labels
-        .insert("gender".to_string(), labels);
-
-    let mut cursor = Cursor::new(Vec::new());
-    write_sav_to_writer(&mut cursor, &batch, &meta, Compression::Bytecode, None).unwrap();
-
-    let reader = Cursor::new(cursor.into_inner());
-    let (batch2, meta2) = crate::read_sav_from_reader(reader).unwrap();
-
-    assert_eq!(batch2.num_rows(), 3);
-    let gender_labels = meta2.variable_value_labels.get("gender").unwrap();
-    assert_eq!(gender_labels.len(), 2);
-    assert_eq!(
-        gender_labels.get(&Value::Numeric(1.0)),
-        Some(&"Male".to_string())
-    );
-}
-
-#[test]
-fn test_bytecode_smaller_than_uncompressed() {
-    // Bytecode should produce smaller output for typical data
-    let schema = Arc::new(Schema::new(vec![Field::new("x", DataType::Float64, true)]));
-    let mut builder = Float64Builder::new();
-    // Many small integers that will compress to 1-byte opcodes
-    for i in 0..100 {
-        builder.append_value((i % 50) as f64);
-    }
-    let batch = RecordBatch::try_new(schema, vec![Arc::new(builder.finish())]).unwrap();
-    let meta = SavMetadata::from_arrow_schema(batch.schema().as_ref());
-
-    let mut c_none = Cursor::new(Vec::new());
-    write_sav_to_writer(&mut c_none, &batch, &meta, Compression::None, None).unwrap();
-
-    let mut c_bytecode = Cursor::new(Vec::new());
-    write_sav_to_writer(&mut c_bytecode, &batch, &meta, Compression::Bytecode, None).unwrap();
-
-    let len_none = c_none.into_inner().len();
-    let len_bytecode = c_bytecode.into_inner().len();
-    assert!(
-        len_bytecode < len_none,
-        "bytecode ({len_bytecode}) should be smaller than uncompressed ({len_none})",
-    );
-}
-
-// -----------------------------------------------------------------------
-// Zlib/ZSAV compression tests
-// -----------------------------------------------------------------------
-
-#[test]
-fn test_zsav_write_and_read_back() {
-    let batch = make_simple_batch();
-    let meta = SavMetadata::from_arrow_schema(batch.schema().as_ref());
-
-    let mut cursor = Cursor::new(Vec::new());
-    write_sav_to_writer(&mut cursor, &batch, &meta, Compression::Zlib, None).unwrap();
-
-    let reader = Cursor::new(cursor.into_inner());
-    let (batch2, meta2) = crate::read_sav_from_reader(reader).unwrap();
-
-    assert_eq!(batch2.num_rows(), 3);
-    assert_eq!(batch2.num_columns(), 2);
-    assert_eq!(meta2.variable_names.len(), 2);
-    assert_eq!(meta2.compression, Compression::Zlib);
-}
-
-#[test]
-fn test_zsav_numeric_accuracy() {
-    let schema = Arc::new(Schema::new(vec![Field::new("x", DataType::Float64, true)]));
-    let values = vec![0.0, 1.0, -1.0, 3.25, 1e10, -1e10, 0.001, -99.0, 42.0, 151.0];
-    let mut builder = Float64Builder::new();
-    for &v in &values {
-        builder.append_value(v);
-    }
-    let batch = RecordBatch::try_new(schema, vec![Arc::new(builder.finish())]).unwrap();
-    let meta = SavMetadata::from_arrow_schema(batch.schema().as_ref());
-
-    let mut cursor = Cursor::new(Vec::new());
-    write_sav_to_writer(&mut cursor, &batch, &meta, Compression::Zlib, None).unwrap();
-
-    let reader = Cursor::new(cursor.into_inner());
-    let (batch2, _) = crate::read_sav_from_reader(reader).unwrap();
-
-    let col = batch2
-        .column(0)
-        .as_any()
-        .downcast_ref::<Float64Array>()
-        .unwrap();
-    for (i, &expected) in values.iter().enumerate() {
-        let actual = col.value(i);
-        assert!(
-            (actual - expected).abs() < 1e-15,
-            "row {i}: expected {expected}, got {actual}"
-        );
-    }
-}
-
-#[test]
-fn test_zsav_with_nulls() {
-    let schema = Arc::new(Schema::new(vec![
-        Field::new("a", DataType::Float64, true),
-        Field::new("b", DataType::Utf8, true),
-    ]));
-    let mut a_builder = Float64Builder::new();
-    a_builder.append_value(1.0);
-    a_builder.append_null();
-    a_builder.append_value(3.0);
-    a_builder.append_null();
-    let mut b_builder = StringBuilder::new();
-    b_builder.append_value("hello");
-    b_builder.append_null();
-    b_builder.append_null();
-    b_builder.append_value("world");
-
-    let batch = RecordBatch::try_new(
-        schema,
-        vec![Arc::new(a_builder.finish()), Arc::new(b_builder.finish())],
-    )
-    .unwrap();
-    let meta = SavMetadata::from_arrow_schema(batch.schema().as_ref());
-
-    let mut cursor = Cursor::new(Vec::new());
-    write_sav_to_writer(&mut cursor, &batch, &meta, Compression::Zlib, None).unwrap();
-
-    let reader = Cursor::new(cursor.into_inner());
-    let (batch2, _) = crate::read_sav_from_reader(reader).unwrap();
-
-    assert_eq!(batch2.num_rows(), 4);
-    let col_a = batch2
-        .column(0)
-        .as_any()
-        .downcast_ref::<Float64Array>()
-        .unwrap();
-    assert!(!col_a.is_null(0));
-    assert!(col_a.is_null(1));
-    assert!(!col_a.is_null(2));
-    assert!(col_a.is_null(3));
-}
-
-#[test]
-fn test_zsav_smaller_than_uncompressed() {
+fn test_compressed_files_are_smaller_than_uncompressed() {
+    // many small integers: one-byte opcodes in bytecode, and runs for zlib
     let schema = Arc::new(Schema::new(vec![Field::new("x", DataType::Float64, true)]));
     let mut builder = Float64Builder::new();
     for i in 0..100 {
@@ -455,25 +264,17 @@ fn test_zsav_smaller_than_uncompressed() {
 
     let mut c_none = Cursor::new(Vec::new());
     write_sav_to_writer(&mut c_none, &batch, &meta, Compression::None, None).unwrap();
-
-    let mut c_zlib = Cursor::new(Vec::new());
-    write_sav_to_writer(&mut c_zlib, &batch, &meta, Compression::Zlib, None).unwrap();
-
     let len_none = c_none.into_inner().len();
-    let len_zlib = c_zlib.into_inner().len();
-    assert!(
-        len_zlib < len_none,
-        "zsav ({len_zlib}) should be smaller than uncompressed ({len_none})",
-    );
+    for compression in [Compression::Bytecode, Compression::Zlib] {
+        let mut cursor = Cursor::new(Vec::new());
+        write_sav_to_writer(&mut cursor, &batch, &meta, compression, None).unwrap();
+        let len = cursor.into_inner().len();
+        assert!(
+            len < len_none,
+            "{compression:?} ({len}) should be smaller than uncompressed ({len_none})",
+        );
+    }
 }
-
-// -----------------------------------------------------------------------
-// Medium file round-trip tests (streaming validation)
-// -----------------------------------------------------------------------
-
-// -----------------------------------------------------------------------
-// Large file round-trip tests (VLS segment correctness)
-// -----------------------------------------------------------------------
 
 // -----------------------------------------------------------------------
 // VLS (Very Long String) segment layout tests
@@ -697,30 +498,34 @@ fn many_numbers(rows: usize) -> RecordBatch {
 
 #[test]
 fn a_zsav_file_is_the_same_whatever_number_of_blocks_wait_before_they_are_written() {
-    // 500,000 rows of three numbers make about 12 MB of bytecode: three blocks of 4 MB, the
-    // last one short
-    let batch = many_numbers(500_000);
+    // blocks of 4 KiB, not the 4 MiB of a real file: 1,000 rows of three numbers make about 27 KB
+    // of bytecode, so six whole blocks and a short last one
+    const BLOCK: usize = 4096;
+    let batch = many_numbers(1_000);
     let meta = SavMetadata::from_arrow_schema(batch.schema().as_ref());
     let layout = layout::compute_layout(&batch, &meta, encoding_rs::UTF_8).unwrap();
     let level = flate2::Compression::new(1);
     let written = |group: usize| {
         let mut cursor = Cursor::new(Vec::new());
-        data::write_data_zsav_grouped(&mut cursor, &batch, &layout, level, group).unwrap();
+        data::write_data_zsav_grouped(&mut cursor, &batch, &layout, level, BLOCK, group).unwrap();
         cursor.into_inner()
     };
     let everything_at_the_end = written(usize::MAX);
-    assert!(everything_at_the_end.len() > 4 * 1024 * 1024);
+    // the block count is in the trailer, whose place is the second number of the header
+    let at = i64::from_le_bytes(everything_at_the_end[8..16].try_into().unwrap()) as usize;
+    let blocks = i32::from_le_bytes(everything_at_the_end[at + 20..at + 24].try_into().unwrap());
+    assert_eq!(blocks, 7);
     for group in [1, 2, 3, 16] {
         assert!(
             written(group) == everything_at_the_end,
             "groups of {group} blocks"
         );
     }
-    // and the file reads back to the numbers that went in
+    // and the whole file, several blocks long, reads back to the numbers that went in
     let mut file = Cursor::new(Vec::new());
-    write_sav_to_writer(&mut file, &batch, &meta, Compression::Zlib, Some(1)).unwrap();
+    write_sav_with_block_size(&mut file, &batch, &meta, Compression::Zlib, Some(1), BLOCK).unwrap();
     let (back, _) = crate::read_sav_from_reader(Cursor::new(file.into_inner())).unwrap();
-    assert_eq!(back.num_rows(), 500_000);
+    assert_eq!(back.num_rows(), 1_000);
     let column = |b: &RecordBatch, i: usize| {
         b.column(i)
             .as_any()
