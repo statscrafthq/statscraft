@@ -554,6 +554,21 @@ impl Engine {
                             cells.entry((b, a)).or_default().push((t, e, weight(c)));
                         }
                     }
+                    if cells.is_empty() {
+                        let by: Vec<&str> = [second, first]
+                            .iter()
+                            .filter_map(|cv| cv.map(|cv| cv.variable.name()))
+                            .collect();
+                        let by = match by.is_empty() {
+                            true => String::new(),
+                            false => format!(" by {}", by.join(" and ")),
+                        };
+                        warnings.push(format!(
+                            "{time_name}{by}: no case has a positive weight, a valid time, a valid \
+                             status and a control value inside its range, so there is no table \
+                             for it"
+                        ));
+                    }
                     let mut second_values: Vec<Option<i64>> = cells.keys().map(|k| k.0).collect();
                     second_values.dedup();
                     // every first order value of this pass, so that each keeps its plot color
