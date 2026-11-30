@@ -395,6 +395,12 @@ fn descriptives_percentiles_extremes_and_normality_of_every_cell() {
                 at("Kolmogorov-Smirnov / Sig."),
                 &Cell::Text(">0.200".into())
             ),
+            // The one place where the engine and the R script of the oracle part on purpose: the
+            // script interpolates between the 0.2 point of the manual's three-digit table (0.200
+            // for 12 cases) and the 0.1 point, while the engine uses the four-digit values of
+            // Molin and Abdi (see the Lilliefors note at the top of examine.rs). The oracle's
+            // 0.1718 in the table above is therefore not compared; the engine's own
+            // interpolation is pinned, and the two agree to the second decimal.
             "1" => near(
                 number(at("Kolmogorov-Smirnov / Sig.")),
                 0.1730494304531777,
