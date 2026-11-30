@@ -34,9 +34,11 @@ pub(crate) fn name_checkboxes(ui: &mut Ui, options: &[String], chosen: &mut Vec<
     });
 }
 
-/// The post hoc tests of One-Way ANOVA and Univariate.
+/// The post hoc tests of One-Way ANOVA and Univariate. The tests for unequal variances are
+/// offered only when `separate_variances` (a model with one factor).
 pub(crate) fn post_hoc_tests(
     ui: &mut Ui,
+    separate_variances: bool,
     flags: &mut [bool; 16],
     dunnett: &mut bool,
     dunnett_first: &mut bool,
@@ -59,7 +61,9 @@ pub(crate) fn post_hoc_tests(
         });
     });
     ui.weak(t("stats-model-equal-variances-not-assumed"));
-    checkboxes(ui, unequal, unequal_flags);
+    ui.add_enabled_ui(separate_variances, |ui| {
+        checkboxes(ui, unequal, unequal_flags);
+    });
 }
 
 /// The checkboxes of saved variables in their groups.
@@ -588,6 +592,7 @@ pub fn univariate(ui: &mut Ui, d: &mut Univariate, picked: &mut Vec<String>) {
         name_checkboxes(ui, &d.factors, &mut d.post_hoc_factors);
         post_hoc_tests(
             ui,
+            d.separate_variance_tests(),
             &mut d.post_hoc,
             &mut d.dunnett,
             &mut d.dunnett_first,

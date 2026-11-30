@@ -3481,10 +3481,6 @@ const MAXIMAL_WARNINGS: &[(&str, &str)] = &[
         "ASSOCIATION needs a dependent variable with two categories",
     ),
     (
-        "Multivariate",
-        "needs a model with one factor and is not run",
-    ),
-    (
         "Nonlinear Canonical Correlation (OVERALS)",
         "the fit did not converge",
     ),
@@ -3526,7 +3522,6 @@ const MAXIMAL_WARNINGS: &[(&str, &str)] = &[
         "Two Related Samples Tests",
         "needs too many steps; the asymptotic one is shown",
     ),
-    ("Univariate", "needs a model with one factor and is not run"),
     (
         "Univariate",
         "keep the error mean square of the fixed-effects model",

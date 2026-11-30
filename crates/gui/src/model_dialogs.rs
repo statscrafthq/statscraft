@@ -3,7 +3,7 @@
 //! add nothing to the syntax, so the command runs with its own defaults.
 
 use crate::advanced_dialogs::coefficient;
-use crate::analyze_dialogs::{DUNNETT_SIDES, POST_HOC_TESTS, keywords};
+use crate::analyze_dialogs::{DUNNETT_SIDES, EQUAL_VARIANCE_TESTS, POST_HOC_TESTS, keywords};
 use crate::bootstrap_dialog::Bootstrap;
 use crate::dialogs::whole;
 use crate::i18n::{t, t_args};
@@ -1261,6 +1261,11 @@ impl Default for Univariate {
 }
 
 impl Univariate {
+    /// Tamhane's T2 and T3, Games-Howell and Dunnett's C are for a model with one factor.
+    pub fn separate_variance_tests(&self) -> bool {
+        self.factors.len() <= 1
+    }
+
     /// The Multivariate dialog.
     pub fn multivariate() -> Self {
         Self {
@@ -1413,7 +1418,13 @@ impl Univariate {
             };
             text.push_str(&format!("\n  /CONTRAST({f})={keyword}{first}"));
         }
-        let mut tests: Vec<String> = keywords(&POST_HOC_TESTS, &self.post_hoc)
+        // the tests for unequal variances are invalid with more than one factor (the manual
+        // ignores them with a warning), so a model like that does not write them
+        let mut flags = self.post_hoc;
+        if !self.separate_variance_tests() {
+            flags[EQUAL_VARIANCE_TESTS..].fill(false);
+        }
+        let mut tests: Vec<String> = keywords(&POST_HOC_TESTS, &flags)
             .into_iter()
             .map(str::to_string)
             .collect();
@@ -2251,6 +2262,38 @@ mod tests {
                 .unwrap_err()
                 .starts_with("the probability to enter must be above 0")
         );
+    }
+
+    #[test]
+    fn tests_for_unequal_variances_are_written_only_with_one_factor() {
+        for multivariate in [false, true] {
+            let mut d = match multivariate {
+                true => Univariate::multivariate(),
+                false => Univariate::default(),
+            };
+            d.dependent = "monthly_spend".into();
+            d.dependents = v(&["monthly_spend", "age"]);
+            d.factors = v(&["region"]);
+            d.post_hoc_factors = v(&["region"]);
+            d.post_hoc[7] = true; // Tukey
+            d.post_hoc[EQUAL_VARIANCE_TESTS..].fill(true); // T2, T3, GH, C
+            assert!(d.separate_variance_tests());
+            let one = d.syntax().unwrap();
+            assert!(one.contains("/POSTHOC=region(TUKEY T2 T3 GH C)"), "{one}");
+            // a second factor: the four are not written, the others are
+            d.factors = v(&["region", "gender"]);
+            assert!(!d.separate_variance_tests());
+            let two = d.syntax().unwrap();
+            assert!(two.contains("/POSTHOC=region(TUKEY)"), "{two}");
+            assert!(!two.contains("T2") && !two.contains(" GH"), "{two}");
+            // with nothing but those four ticked, no test is left to write
+            d.post_hoc = [false; 16];
+            d.post_hoc[EQUAL_VARIANCE_TESTS..].fill(true);
+            assert_eq!(
+                d.syntax().unwrap_err(),
+                t("stats-model-choose-post-hoc-test")
+            );
+        }
     }
 
     #[test]
