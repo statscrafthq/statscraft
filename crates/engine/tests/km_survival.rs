@@ -675,7 +675,7 @@ fn survival_says_so_when_no_case_is_left_for_a_table() {
     assert!(tables.is_empty());
     assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert!(
-        warnings[0].starts_with("weeks by plan: no case has a valid time, a valid status and a"),
+        warnings[0].starts_with("weeks by plan: no case has a positive weight, a valid time"),
         "{warnings:?}"
     );
     // a range that holds the cases gives the table and no warning

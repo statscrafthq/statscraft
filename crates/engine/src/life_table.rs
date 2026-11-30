@@ -564,8 +564,9 @@ impl Engine {
                             false => format!(" by {}", by.join(" and ")),
                         };
                         warnings.push(format!(
-                            "{time_name}{by}: no case has a valid time, a valid status and a \
-                             control value inside its range, so there is no table for it"
+                            "{time_name}{by}: no case has a positive weight, a valid time, a valid \
+                             status and a control value inside its range, so there is no table \
+                             for it"
                         ));
                     }
                     let mut second_values: Vec<Option<i64>> = cells.keys().map(|k| k.0).collect();
