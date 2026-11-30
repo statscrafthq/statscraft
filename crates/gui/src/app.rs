@@ -6887,6 +6887,7 @@ fn dialog_body(
             egui::CollapsingHeader::new(t("core-post-hoc")).show(ui, |ui| {
                 model_dialogs_view::post_hoc_tests(
                     ui,
+                    true,
                     &mut d.post_hoc,
                     &mut d.dunnett,
                     &mut d.dunnett_first,
