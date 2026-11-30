@@ -1218,8 +1218,24 @@ impl Engine {
             for (title, k) in [("ANOVA", p as f64), ("ANOVA (Optimal Scaling df)", df_sum)] {
                 let (ss_reg, ss_res) = (n_w * r2, n_w * (1.0 - r2));
                 let df_res = n_w - 1.0 - k;
-                let (ms_reg, ms_res) = (ss_reg / k, ss_res / df_res);
+                // weights that add up to too little leave no residual degrees of freedom: no mean
+                // square, F or significance, and a degrees of freedom below 0 is not printed
+                let (ms_reg, ms_res) = (
+                    ss_reg / k,
+                    if df_res > 0.0 {
+                        ss_res / df_res
+                    } else {
+                        f64::NAN
+                    },
+                );
                 let f = ms_reg / ms_res;
+                let df_cell = |df: f64| {
+                    if df >= 0.0 {
+                        Cell::Number(df)
+                    } else {
+                        Cell::Empty
+                    }
+                };
                 tables.push(plain_table(
                     title,
                     names(&["", "Sum of Squares", "df", "Mean Square", "F", "Sig."]),
@@ -1235,7 +1251,7 @@ impl Engine {
                         vec![
                             text("Residual"),
                             Cell::Number(ss_res),
-                            Cell::Number(df_res),
+                            df_cell(df_res),
                             num(ms_res),
                             Cell::Empty,
                             Cell::Empty,
@@ -1243,7 +1259,7 @@ impl Engine {
                         vec![
                             text("Total"),
                             Cell::Number(n_w),
-                            Cell::Number(n_w - 1.0),
+                            df_cell(n_w - 1.0),
                             Cell::Empty,
                             Cell::Empty,
                             Cell::Empty,

@@ -798,12 +798,10 @@ fn merge(names: &[String], group: Vec<(Vec<String>, Table)>) -> Table {
                 0 => values.iter().cloned().map(Cell::Text).collect(),
                 _ => vec![Cell::Empty; k],
             };
-            cells.extend(row[..headers].iter().cloned());
-            cells.extend(
-                places
-                    .iter()
-                    .map(|p| p.map_or(Cell::Empty, |c| row[c].clone())),
-            );
+            // a row may be shorter than the columns (a sub-heading row): the cells it lacks are empty
+            let at = |c: usize| row.get(c).cloned().unwrap_or(Cell::Empty);
+            cells.extend((0..headers).map(at));
+            cells.extend(places.iter().map(|p| p.map_or(Cell::Empty, at)));
             table.rows.push(cells);
             if formatted {
                 let format = |c: usize| {
