@@ -3408,7 +3408,6 @@ const MINIMAL_WARNINGS: &[(&str, &str)] = &[
         "Define Multiple Response Sets",
         "label the value 1 differently",
     ),
-    ("Generalized Linear Mixed Models", "stopped at iteration 1"),
     (
         "Nonlinear Canonical Correlation (OVERALS)",
         "DIMENSION is 2, but these data allow at most 1",

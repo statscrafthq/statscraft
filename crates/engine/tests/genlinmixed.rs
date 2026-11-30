@@ -1334,3 +1334,32 @@ fn the_normal_target_equals_lmer_and_the_pseudo_likelihood_fits_stay_near_glmer(
         "poisson time",
     );
 }
+
+// A27: six identical clusters of four cases (lab/oracles/glmm-boundary/glm.R). The working
+// responses of the pseudo likelihood are the same in every cluster, so the REML variance of
+// the cluster intercept is 0 (the likelihood only falls from the start; glmmPQL's optimizer
+// gets 2E-13), and the fit is the Poisson regression: glm() gives the intercept 0.189335767943
+// (SE 0.3035219423550) and the slope 0.471889448890 (SE 0.0942104102413). The variance stays
+// at the bound 0 instead of stopping a hair above it with a warning that no step improved.
+#[test]
+fn a_variance_at_its_bound_is_found_and_not_a_warning() {
+    let data = "DATA LIST FREE /c x y.\nBEGIN DATA\n\
+        1 1 2 1 2 3 1 3 5 1 4 8  2 1 2 2 2 3 2 3 5 2 4 8  3 1 2 3 2 3 3 3 5 3 4 8\n\
+        4 1 2 4 2 3 4 3 5 4 4 8  5 1 2 5 2 3 5 3 5 5 4 8  6 1 2 6 2 3 6 3 5 6 4 8\n\
+        END DATA.\nVARIABLE LEVEL x y (SCALE).\n";
+    let (engine, t) = run_engine(&format!(
+        "{data}GENLINMIXED /DATA_STRUCTURE SUBJECTS=c /FIELDS TARGET=y\n\
+         /TARGET_OPTIONS DISTRIBUTION=POISSON LINK=LOG /FIXED EFFECTS=x\n\
+         /RANDOM USE_INTERCEPT=TRUE SUBJECTS=c."
+    ));
+    estimates(
+        &t,
+        &[
+            ("Intercept", 0.189335767943, 0.3035219423550),
+            ("x", 0.471889448890, 0.0942104102413),
+        ],
+    );
+    let cov = table(&t, "Estimates of Covariance Parameters");
+    assert_eq!(cov.rows[0][2], Cell::Number(0.0), "{:?}", cov.rows);
+    assert!(engine.warnings().is_empty(), "{:?}", engine.warnings());
+}
