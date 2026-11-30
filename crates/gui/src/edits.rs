@@ -496,19 +496,25 @@ fn paste_cost(
 /// grows with the cells by a constant and parts that do not fall, so the line from one cell to
 /// all of them lies above it, and the number of cells on that line at the budget fits.
 pub(crate) fn refusal(cells: usize, cost: u64, floor: u64) -> Option<String> {
-    if cells <= PASTE_CAP && cost <= PASTE_BUDGET_NS {
+    refusal_within(cells, cost, floor, PASTE_BUDGET_NS)
+}
+
+/// `refusal` with the time a paste may take given in nanoseconds, so that a test can use a small
+/// one; a paste of the program always uses `PASTE_BUDGET_NS`.
+fn refusal_within(cells: usize, cost: u64, floor: u64, budget: u64) -> Option<String> {
+    if cells <= PASTE_CAP && cost <= budget {
         return None;
     }
-    if floor > PASTE_BUDGET_NS {
+    if floor > budget {
         return Some(t_args(
             "core-paste-file-too-large",
-            &[("seconds", (PASTE_BUDGET_NS / 1_000_000_000).into())],
+            &[("seconds", (budget / 1_000_000_000).into())],
         ));
     }
-    let by_time = match cost > PASTE_BUDGET_NS {
+    let by_time = match cost > budget {
         true => {
             let more = cells.max(1) as u128 - 1;
-            1 + more * u128::from(PASTE_BUDGET_NS - floor) / u128::from(cost - floor)
+            1 + more * u128::from(budget - floor) / u128::from(cost - floor)
         }
         false => cells as u128,
     };
@@ -535,9 +541,21 @@ pub struct Pasted {
 /// window's Copy puts them, are no data.
 pub fn paste_cells(
     data: &statscraft_data::Dataset,
+    at: (usize, usize),
+    text: &str,
+    comma: bool,
+) -> Result<Pasted, String> {
+    paste_cells_within(data, at, text, comma, PASTE_BUDGET_NS)
+}
+
+/// `paste_cells` with the time a paste may take given in nanoseconds (for a test with a small
+/// one); the program's own pastes use `PASTE_BUDGET_NS`.
+pub(crate) fn paste_cells_within(
+    data: &statscraft_data::Dataset,
     (row, column): (usize, usize),
     text: &str,
     comma: bool,
+    budget: u64,
 ) -> Result<Pasted, String> {
     let mut rows = parse_pasted(text);
     let variables = data.variable_count();
@@ -568,7 +586,8 @@ pub fn paste_cells(
     }
     let cells = rows.len().saturating_mul(width);
     let cost = paste_cost(data, column, row, rows.len(), width);
-    if let Some(message) = refusal(cells, cost, paste_cost(data, column, row, 1, 1)) {
+    let floor = paste_cost(data, column, row, 1, 1);
+    if let Some(message) = refusal_within(cells, cost, floor, budget) {
         return Err(message);
     }
     let mut lines = vec!["ADD CASE.".to_string(); (row + rows.len()).saturating_sub(cases)];
