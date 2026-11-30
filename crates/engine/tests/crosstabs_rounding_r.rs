@@ -263,9 +263,10 @@ END DATA.
     );
 }
 
-/// METHOD computes no exact or Monte Carlo significance for gamma, the symmetric lambda and
-/// the McNemar-Bowker test of a 3 x 3 table: a warning names each, and none comes for a
-/// statistic it does compute.
+/// METHOD=MC estimates gamma, the symmetric lambda and the McNemar-Bowker test of a 3 x 3 table,
+/// and METHOD=EXACT the McNemar-Bowker test; the exact test of gamma and of the symmetric lambda
+/// is not there, and a warning names each of those two. A statistic with an exact test gets no
+/// warning.
 #[test]
 fn method_names_the_statistics_it_leaves_asymptotic() {
     let data = "DATA LIST FREE /a b.
@@ -280,18 +281,38 @@ BEGIN DATA.
 2 2
 END DATA.
 ";
-    for (method, kind) in [("EXACT", "exact"), ("MC SAMPLES(200)", "Monte Carlo")] {
-        let (_, warnings) = run(
-            data,
-            &format!("CROSSTABS a BY b /STATISTICS=GAMMA LAMBDA MCNEMAR /METHOD={method}."),
+    let statistics = "/STATISTICS=GAMMA LAMBDA MCNEMAR";
+    let (tables, warnings) = run(
+        data,
+        &format!("CROSSTABS a BY b {statistics} /METHOD=EXACT."),
+    );
+    for name in ["gamma", "symmetric lambda"] {
+        let said = format!("gives no exact significance for {name};");
+        assert!(
+            warnings.iter().any(|w| w.contains(&said)),
+            "{said} {warnings:?}"
         );
-        for name in ["gamma", "the symmetric lambda", "the McNemar-Bowker test"] {
-            let said = format!("gives no {kind} significance for {name};");
-            assert!(
-                warnings.iter().any(|w| w.contains(&said)),
-                "{said} {warnings:?}"
-            );
-        }
+    }
+    assert!(
+        warnings.iter().all(|w| !w.contains("McNemar-Bowker")),
+        "{warnings:?}"
+    );
+    // the McNemar-Bowker line of the chi-square table has its exact significance
+    let chi = (tables.iter())
+        .find(|t| t.title.starts_with("Chi-Square Tests"))
+        .expect("chi-square table");
+    let at = chi
+        .column_titles()
+        .iter()
+        .position(|c| c == "Exact Sig. (2-sided)");
+    let bowker = (chi.rows.iter())
+        .find(|row| row.contains(&Cell::Text("McNemar-Bowker Test".into())))
+        .expect("McNemar-Bowker row");
+    assert!(
+        matches!(bowker[at.expect("column")], Cell::Number(_)),
+        "{bowker:?}"
+    );
+    for method in ["EXACT", "MC SAMPLES(200)"] {
         let (_, warnings) = run(
             data,
             &format!("CROSSTABS a BY b /STATISTICS=CHISQ BTAU /METHOD={method}."),
@@ -299,6 +320,57 @@ END DATA.
         assert!(
             warnings.iter().all(|w| !w.contains("gives no")),
             "{warnings:?}"
+        );
+    }
+    let (tables, warnings) = run(
+        data,
+        &format!("CROSSTABS a BY b {statistics} /METHOD=MC SAMPLES(200)."),
+    );
+    assert!(
+        warnings.iter().all(|w| !w.contains("gives no")),
+        "{warnings:?}"
+    );
+    // each of the three has a Monte Carlo significance with its interval in [0, 1]
+    let shown = |title: &str, name: &str, first: &str| -> Vec<f64> {
+        let t = (tables.iter())
+            .find(|t| t.title.starts_with(title))
+            .unwrap_or_else(|| panic!("no table {title}"));
+        let start = t
+            .column_titles()
+            .iter()
+            .position(|c| c == first)
+            .expect("column");
+        let row = (t.rows.iter())
+            .find(|row| row.iter().any(|c| c == &Cell::Text(name.into())))
+            .unwrap_or_else(|| panic!("no row {name}"));
+        (row[start..start + 3].iter())
+            .map(|c| match c {
+                Cell::Number(n) => *n,
+                other => panic!("{name}: {other:?}"),
+            })
+            .collect()
+    };
+    for (title, name, first) in [
+        (
+            "Symmetric Measures",
+            "Gamma",
+            "Monte Carlo Significance / Significance",
+        ),
+        (
+            "Directional Measures",
+            "Lambda",
+            "Monte Carlo Significance / Significance",
+        ),
+        (
+            "Chi-Square Tests",
+            "McNemar-Bowker Test",
+            "Monte Carlo Sig. (2-sided) / Significance",
+        ),
+    ] {
+        let v = shown(title, name, first);
+        assert!(
+            v.iter().all(|x| (0.0..=1.0).contains(x)) && v[1] <= v[0] && v[0] <= v[2],
+            "{name}: {v:?}"
         );
     }
 }

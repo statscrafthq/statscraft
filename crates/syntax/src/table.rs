@@ -1347,13 +1347,15 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  METHOD adds significances from the tables with the observed row and column totals, next to the\n\
                  asymptotic ones, on whole counts (rounded, or truncated with TRUNCATE). EXACT enumerates those\n\
                  tables: the chi-square table gets the exact two-sided significance and point probability of\n\
-                 Pearson, likelihood ratio, Fisher's test (any size) and linear-by-linear (also one-sided), and the\n\
-                 measures tables an Exact Significance column for every measure except gamma, eta and the symmetric\n\
-                 lambda. TIMER(minutes) bounds each statistic (0: no bound); one that runs over or needs too much\n\
-                 memory keeps only its asymptotic value, with a warning. MC instead draws SAMPLES random tables with\n\
-                 those totals from the SET SEED generator and shows the share at least as extreme, with its interval\n\
-                 at CIN percent. McNemar-Bowker and CMH stay asymptotic. A warning names gamma, the symmetric lambda\n\
-                 and McNemar-Bowker when they are shown without the asked significance.",
+                 Pearson, likelihood ratio, Fisher's test (any size) and linear-by-linear (also one-sided), the\n\
+                 McNemar-Bowker line of the chi-square table, and the measures tables an Exact Significance column\n\
+                 for every measure except gamma, eta and the symmetric lambda. TIMER(minutes) bounds each statistic\n\
+                 (0: no bound); one that runs over or needs too much memory keeps only its asymptotic value, with a\n\
+                 warning. MC instead draws SAMPLES random tables with those totals from the SET SEED generator and\n\
+                 shows the share at least as extreme, with its interval at CIN percent; this covers gamma and the\n\
+                 symmetric lambda too. McNemar-Bowker tests symmetry, so its draws split each pair of mirror cells\n\
+                 by a fair coin, as its exact test does, and do not keep the totals. CMH stays asymptotic. A warning\n\
+                 names gamma and the symmetric lambda under EXACT, where they are shown without an exact value.",
         example: "GET FILE='survey.sav'.\n\
                  CROSSTABS /TABLES=recommend BY region.\n\
                  CROSSTABS /TABLES=switching BY age_group /CELLS=COUNT COLUMN /STATISTICS=CHISQ.\n\

@@ -6,6 +6,8 @@ no test or verification notes, no comparisons with other software, no internal h
 
 ## Unreleased
 
+- [CROSSTABS](docs/commands/crosstabs.md) /METHOD=MC now gives a Monte Carlo significance for gamma, the symmetric lambda and the McNemar-Bowker test, and /METHOD=EXACT an exact one for McNemar-Bowker.
+
 ## 0.55.0 (2026-11-30)
 
 A review of the procedures against the manual corrects results and edge cases in regression, factor analysis, crosstabs and the descriptive procedures, and GLM and KNN run faster.
