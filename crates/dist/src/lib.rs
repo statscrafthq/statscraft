@@ -302,8 +302,15 @@ fn bracket(f: &impl Fn(f64) -> f64, start: f64) -> f64 {
 /// The standard normal quantile: the x with Φ(x) = p, for 0 < p < 1, by Wichura's algorithm
 /// AS 241 (PPND16, about 1E-16 relative), which takes tens of nanoseconds where solving for it
 /// took microseconds (a normal probability plot of a million cases needs a million of them).
-/// Outside 1E-300 < p < 1 - 1E-16, and for NaN, it solves as before.
+/// p = 0 and p = 1 give minus and plus infinity (the quantiles there); below 0, above 1 and for
+/// NaN there is none (NaN). Below 1E-300 and from 1 - 1E-16 up it solves as before.
 pub fn normal_quantile(p: f64) -> f64 {
+    if p == 0.0 {
+        return f64::NEG_INFINITY;
+    }
+    if p == 1.0 {
+        return f64::INFINITY;
+    }
     if !(p > 1e-300 && p < 1.0) {
         return normal_quantile_solved(p);
     }
@@ -941,9 +948,11 @@ mod normal_quantile_tests {
         // edges keep their old answers
         assert_eq!(normal_quantile(0.5), 0.0);
         assert!(normal_quantile(f64::NAN).is_nan());
-        // the ends of the range have no finite quantile and give NaN today, not an infinity
-        assert!(normal_quantile(0.0).is_nan());
-        assert!(normal_quantile(1.0).is_nan());
+        // the ends of the range are minus and plus infinity; outside it there is no quantile
+        assert_eq!(normal_quantile(0.0), f64::NEG_INFINITY);
+        assert_eq!(normal_quantile(1.0), f64::INFINITY);
+        assert!(normal_quantile(-0.1).is_nan());
+        assert!(normal_quantile(1.1).is_nan());
         assert!((normal_quantile(0.975) - 1.959_963_984_540_054).abs() < 1e-14);
         assert!((normal_quantile(0.025) + 1.959_963_984_540_054).abs() < 1e-14);
     }
