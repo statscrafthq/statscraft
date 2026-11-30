@@ -6,31 +6,15 @@ no test or verification notes, no comparisons with other software, no internal h
 
 ## Unreleased
 
-- Univariate and Multivariate windows: the post hoc tests for unequal variances (Tamhane's T2, Dunnett's T3, Games-Howell, Dunnett's C) are available only with one factor in the model, as the manual says they are invalid with several; before, they were written to the syntax and the engine left them out with a warning.
-- Variance Components window: the Sums of squares option is available only with the ANOVA methods, as Expected mean squares already was; with another method it was written to the syntax and the engine left it out with a warning.
-- Two Statscraft updates running at the same time no longer share one download folder, so one can no longer delete the other's file; a download folder of an earlier run is removed at the next start once it is an hour old.
-- RELIABILITY with `/ICC` or `/MATRIX=IN` or `OUT` works from the covariance matrix, as the manual asks: an item without variance leaves the scale with a warning, and `SUMMARY=TOTAL` gives the squared multiple correlations.
-- EXAMINE no longer stops with an internal error when, under `/MISSING=PAIRWISE`, a dependent has no valid value, and its stem-and-leaf display shows values below 1E-12 with a leaf unit of their own size.
-- CROSSTABS: a row or column that `/COUNT=CELL` rounds to no cases leaves the table, so chi-square, phi and V are no longer empty and the df are right; KAPPA shows when one variable takes a single value; Breslow-Day and Tarone count only the strata they use in their df; an integer-mode range of more than 1000 values lists the values that occur instead of being refused; with `/MISSING=REPORT` the bar chart shows user-missing values; `/METHOD` warns when gamma, the symmetric lambda or McNemar-Bowker stay asymptotic.
-- MVA says "MVA does not use case weights" when a weight is in effect, as PPLOT already did. Before, it ignored the weight without a word; the results are the same.
-- FACTOR with `/METHOD=COVARIANCE` rotates the raw loadings, as the manual describes, and derives the rescaled rotated loadings from them: with `NOKAISER` or `PROMAX` the rotated loadings change; with the default Kaiser normalization only the order and signs of the factors can.
-- LOGISTIC REGRESSION: FSTEP and BSTEP run until no variable enters or leaves, with no hidden limit of 200 steps; a case without a positive weight is left out of the Case Processing Summary instead of counted as missing; PRINT=ITER(n) shows iterations n, 2n, ... and the last, under the right step number with SUMMARY.
-- DESCRIPTIVES `/MISSING=LISTWISE /SAVE` gives a z-score to every valid value, from the listwise mean and standard deviation; a case that another variable leaves out of the statistics no longer loses it.
-- DESCRIPTIVES, FREQUENCIES, MEANS, SUMMARIZE and OLAP CUBES run under weights of any size (the limit of 1E200 on their total stays for the procedures that square weights), and the warning about values beyond 1E100 looks at every case of the variables a command names and of the weight variable, no longer at the first thousand cases of every variable.
-- ONEWAY `/POSTHOC=WALLER` keeps groups with equal means in one subset when there is no spread within the groups.
-- A number typed or pasted into a cell may carry thousands marks in groups of three (1,234,567, or 1.234.567,5 under SET DECIMAL=COMMA). A single mark with nothing after it, such as 1,234, reads both as a thousands mark and as a decimal comma, so it is refused with a message that says so.
-- REGRESSION: `/CASEWISE=DEFAULTS` with more temporary variables keeps the dependent, PRED and RESID columns; `/TEST(...)` works without the word METHOD; `CRITERIA=MAXSTEPS(n)` bounds the steps of the whole equation, not of each method; `STATISTICS=LABEL` says in a warning that it changes nothing.
-- REGRESSION: in a perfect fit the standard errors of the standardized coefficients (SES) and the variances of the coefficients (BCOV, OUTFILE COVB) are 0 instead of empty or a hair below 0, and the correlations of OUTFILE CORB keep their values.
-- FACTOR with `/METHOD=COVARIANCE`: `/PRINT=REPR` shows the reproduced covariances and their residuals, and `/EXTRACTION=IMAGE` shows the eigenvalues of the covariance matrix and counts `MINEIGEN` in mean image variances, as the other extractions do on the covariance scale.
-- REGRESSION with REGWGT: the studentized deleted residual (SDRESID), SDFIT, SDBETA and COVRATIO carry the regression weight of the case, as weighted least squares has them; a case with a small weight no longer gets no value.
-- FACTOR: a `MINEIGEN` on a later `/CRITERIA` replaces an earlier `FACTORS`, and `/SELECT` no longer matches a missing value of its variable (a user-missing one only with `/MISSING=INCLUDE`); a `/SELECT` value of the wrong type, or `/SELECT` with `MATRIX=IN`, is an error instead of an analysis of no or all cases.
-- DESCRIPTIVES, FREQUENCIES, CROSSTABS, MEANS and EXAMINE take their subcommands in any order: a subcommand written before `VARIABLES=` or `TABLES=`, such as `/SORT` or `/BARCHART`, is no longer read as a variable name. EXAMINE `/PLOT` takes plots separated by commas.
-- MEANS `/STATISTICS=LINEARITY ANOVA` keeps the test of linearity (ANOVA named after it turned it off), and a later ONEWAY `/STATISTICS=NONE` clears the statistics an earlier one asked for.
-- MEANS, SUMMARIZE and OLAP CUBES give the median of FREQUENCIES under weights below 1 (they divided the last step by the weight). A sum beyond the largest number is an empty cell in DESCRIPTIVES, FREQUENCIES and MEANS, where it showed 0.
-- The empty window says how to start: under "No data yet" a line names File > Open data..., in the language of the window.
-- GLM and UNIANOVA work out the projection behind their hypothesis tests once for each fit, and only when estimated marginal means need it: a model with one factor of 1,500 levels takes 23 seconds, where it took 30, with the same output.
-- The matrix product and the sweep that GLM, UNIANOVA, REGRESSION and others compute with are about twice as fast on large matrices, with the same numbers to the last digit: a GLM with one factor of 1,500 levels takes 30 seconds, where it took 57.
-- KNN with a range of neighbors to choose from (NEIGHBORS=AUTO) finds the nearest cases once for the largest number and reads the smaller ones from it, in the cross-validation and in the feature selection alike; the choice of k, the errors and every table are the same as before.
+## 0.55.0 (2026-11-30)
+
+A review of the procedures against the manual corrects results and edge cases in regression, factor analysis, crosstabs and the descriptive procedures, and GLM and KNN run faster.
+
+- [REGRESSION](docs/commands/regression.md), [LOGISTIC REGRESSION](docs/commands/logistic-regression.md) and [FACTOR](docs/commands/factor.md) give the right values in perfect fits, under regression weights and with covariance matrices, and step without a hidden limit.
+- [CROSSTABS](docs/commands/crosstabs.md), [DESCRIPTIVES](docs/commands/descriptives.md), FREQUENCIES, MEANS and EXAMINE take their subcommands in any order and handle empty rows, large weights and missing values as the manual says; [RELIABILITY](docs/commands/reliability.md) works from the covariance matrix.
+- [GLM](docs/commands/glm.md), UNIANOVA and REGRESSION compute about twice as fast on large models, and [KNN](docs/commands/knn.md) with a range of neighbors finds them once.
+- A number typed or pasted into a cell may carry thousands marks (1,234,567), and the dialogs offer only the options that apply, such as the post hoc tests for unequal variances with one factor.
+- The empty window says how to start, and two updates running at once no longer share a download folder.
 
 ## 0.54.0 (2026-11-29)
 
