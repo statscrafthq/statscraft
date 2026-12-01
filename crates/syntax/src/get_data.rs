@@ -144,7 +144,7 @@ const SHEET_ONLY: [&str; 6] = [
 const DATABASE_ONLY: [&str; 3] = ["DATABASE", "DATASET", "ALLOWLOSS"];
 
 /// A server URL with a password in it, as `user:secret@host` or a password parameter.
-fn holds_password(url: &str) -> bool {
+pub fn holds_password(url: &str) -> bool {
     let lower = url.to_ascii_lowercase();
     let rest = lower.split_once("://").map_or(lower.as_str(), |(_, r)| r);
     let authority = rest.split(['/', '?']).next().unwrap_or("");

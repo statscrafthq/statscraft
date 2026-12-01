@@ -8,6 +8,7 @@ no test or verification notes, no comparisons with other software, no internal h
 
 - The OpenStatSpec driver follows Conformance Supplement 0.6 of specification v0.6.0: slash-separated RECODE and FORMATS groups, `F8` for `F8.0`, stricter request and plan checks, a numeric target for a RECODE whose results are all system missing, and catalogs that record `spec_version` 1.0, LOWEST missing-range endpoints by name and attributes in name order.
 - [GET DATA](docs/commands/get-data.md) /TYPE=OPENSTATSPEC reads a dataset of an OpenStatSpec database (SQLite, PostgreSQL, MySQL or MariaDB, Dolt) as the active dataset, as `statscraft db import` does, from `run`, the window and the MCP server. The password comes from STATSCRAFT_DB_PASSWORD, never from the syntax.
+- MCP: apply_plan previews or applies a bounded OpenStatSpec transformation plan in place to a dataset in a SQLite, PostgreSQL, MySQL or Dolt database, as `statscraft plan --apply` does: one transaction, one audit row, no commit on Dolt, and a URL with a password refused.
 
 ## 0.56.0 (2026-12-01)
 
