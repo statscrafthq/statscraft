@@ -363,7 +363,7 @@ A note under the table names the test, the level and the adjustment.
 
 A multiple response set is one question with several answers allowed, stored as several variables. In the sample file, five yes or no variables record which channels a customer used, and the set `$channels` groups them.
 
-- Define a set with **Data > Define Multiple Response Sets...**. A dichotomy set counts one value (such as 1 for "used") across its variables. A category set gathers the codes of several variables (first answer, second answer and so on). Saving the data keeps the set in the file.
+- Define a set with **Data > Define Multiple Response Sets...**. A dichotomy set counts one value (such as 1 for "used") across its variables. A category set gathers the codes of several variables (first answer, second answer and so on). Saving the data keeps the set in the file. The dialog lists the sets already in the dataset under **Defined sets** with their type, label and variables. Click a set or **Edit** to load it into the form, change it and save it under the same name.
 - Put the set in **Rows** or **Columns** like a variable. Each answer becomes a row or column.
 - Percentages of a set are of the respondents, so a column can add up to more than 100%. A respondent who gave none of the answers is left out of the set.
 - The tests work with sets too. A note under the table says how they take into account that one respondent can be in several categories.

@@ -41,6 +41,49 @@ impl Default for Mrsets {
 }
 
 impl Mrsets {
+    /// Fills the define form from an already defined set so the user can change and replace it.
+    pub fn edit(set: &statscraft_data::MultipleResponseSet) -> Self {
+        let dichotomy = set.kind == "dichotomy";
+        let counted_value_labels = dichotomy && set.counted_value_labels;
+        Self {
+            delete: false,
+            dichotomy,
+            name: set.name.clone(),
+            label: set.label.clone(),
+            variables: set.variables.clone(),
+            value: set.counted_value.clone().unwrap_or_else(|| "1".into()),
+            counted_value_labels,
+            label_from_variables: counted_value_labels && set.label_from_variables,
+            sets: Vec::new(),
+        }
+    }
+
+    /// Joins variable names with commas, cutting at whole names with `...` past `limit` chars.
+    pub(crate) fn short_variables(variables: &[String], limit: usize) -> String {
+        let full = variables.join(", ");
+        if full.chars().count() <= limit {
+            return full;
+        }
+        let mut out = String::new();
+        for name in variables {
+            let added = if out.is_empty() {
+                name.chars().count()
+            } else {
+                out.chars().count() + 2 + name.chars().count()
+            };
+            // keep at least the first variable so the list is never just "..."
+            if !out.is_empty() && added + 5 > limit {
+                out.push_str(", ...");
+                break;
+            }
+            if !out.is_empty() {
+                out.push_str(", ");
+            }
+            out.push_str(name);
+        }
+        out
+    }
+
     /// `string` tells whether the variables are string variables, so the value gets quotes.
     pub fn syntax(&self, string: bool) -> Result<String, String> {
         if self.delete {
@@ -914,6 +957,90 @@ mod tests {
         let sets = session.dataset().unwrap().multiple_response_sets();
         assert_eq!(sets.len(), 1);
         assert_eq!(sets[0].name, "$mentions");
+    }
+
+    #[test]
+    fn editing_a_defined_set_reproduces_its_syntax() {
+        let mut session = open("survey_basic.sav");
+        run_in(
+            &mut session,
+            "VALUE LABELS q5_1 1 'Phone' / q5_2 1 'Email' / q5_3 1 'Live chat'.",
+        );
+
+        let cases = [
+            (
+                Mrsets {
+                    name: "$channels".into(),
+                    label: "Contact channels".into(),
+                    variables: v(&["q5_1", "q5_2", "q5_3"]),
+                    value: "1".into(),
+                    ..Default::default()
+                },
+                false,
+            ),
+            (
+                Mrsets {
+                    name: "$counted".into(),
+                    variables: v(&["q5_1", "q5_2", "q5_3"]),
+                    value: "1".into(),
+                    counted_value_labels: true,
+                    label_from_variables: true,
+                    ..Default::default()
+                },
+                false,
+            ),
+            (
+                Mrsets {
+                    dichotomy: false,
+                    name: "$mentions".into(),
+                    label: "Providers".into(),
+                    variables: v(&["q6_mention1", "q6_mention2", "q6_mention3"]),
+                    ..Default::default()
+                },
+                false,
+            ),
+            (
+                Mrsets {
+                    name: "$plans".into(),
+                    variables: v(&["plan", "q3_comment"]),
+                    value: "BASIC".into(),
+                    ..Default::default()
+                },
+                true,
+            ),
+        ];
+
+        for (form, string) in cases {
+            let syntax = form.syntax(string).unwrap();
+            run_in(&mut session, &syntax);
+            let set = session
+                .dataset()
+                .unwrap()
+                .multiple_response_sets()
+                .iter()
+                .find(|s| s.name == form.name)
+                .unwrap()
+                .clone();
+            assert_eq!(Mrsets::edit(&set).syntax(string).unwrap(), syntax);
+        }
+
+        // changing an edited set and running it again replaces it in place
+        let set = session.dataset().unwrap().multiple_response_sets()[0].clone();
+        let mut edited = Mrsets::edit(&set);
+        edited.label = "Updated channels".into();
+        edited.variables.push("q5_4".into());
+        run_in(&mut session, &edited.syntax(false).unwrap());
+        let sets = session.dataset().unwrap().multiple_response_sets();
+        assert_eq!(sets.len(), 4);
+        assert_eq!(sets[0].name, "$channels");
+        assert_eq!(sets[0].label, "Updated channels");
+        assert_eq!(sets[0].variables, v(&["q5_1", "q5_2", "q5_3", "q5_4"]));
+
+        assert_eq!(Mrsets::short_variables(&v(&["x1", "x2"]), 30), "x1, x2");
+        assert_eq!(
+            Mrsets::short_variables(&v(&["q6_mention1", "q6_mention2", "q6_mention3"]), 30),
+            "q6_mention1, q6_mention2, ..."
+        );
     }
 
     #[test]

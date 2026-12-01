@@ -6987,12 +6987,57 @@ fn dialog_body(
             if !(from_variables && d.label_from_variables) {
                 field(ui, t("data-label"), &mut d.label, 260.0);
             }
-            if !sets.is_empty() {
-                let names: Vec<&str> = sets.iter().map(|s| s.name.as_str()).collect();
-                ui.weak(t_args(
-                    "core-sets-now",
-                    &[("names", names.join(", ").into())],
-                ));
+            ui.add_space(6.0);
+            ui.separator();
+            ui.strong(t("core-defined-sets"));
+            if sets.is_empty() {
+                ui.weak(t("core-no-defined-sets"));
+            } else {
+                let typed = d.name.trim();
+                let typed = typed.strip_prefix('$').unwrap_or(typed);
+                let mut edit = None;
+                egui::Grid::new("mrsets_defined")
+                    .spacing([8.0, 4.0])
+                    .show(ui, |ui| {
+                        for (i, set) in sets.iter().enumerate() {
+                            let existing = set.name.strip_prefix('$').unwrap_or(&set.name);
+                            let selected =
+                                !typed.is_empty() && typed.eq_ignore_ascii_case(existing);
+                            if ui.selectable_label(selected, &set.name).clicked() {
+                                edit = Some(i);
+                            }
+                            let kind = if set.kind == "dichotomy" {
+                                t_args(
+                                    "core-set-dichotomy",
+                                    &[("value", set.counted_value.as_deref().unwrap_or("").into())],
+                                )
+                            } else {
+                                t("core-set-category").to_string()
+                            };
+                            ui.weak(kind);
+                            let short_label = grid_menu::short(&set.label, 24);
+                            let label_resp = ui.label(&short_label);
+                            if short_label != set.label {
+                                label_resp.on_hover_text(&set.label);
+                            }
+                            let full_vars = set.variables.join(", ");
+                            let short_vars = Mrsets::short_variables(&set.variables, 30);
+                            let vars_resp = ui.weak(&short_vars);
+                            if short_vars != full_vars {
+                                vars_resp.on_hover_text(full_vars);
+                            }
+                            if ui
+                                .push_id(i, |ui| ui.small_button(t("data-edit")).clicked())
+                                .inner
+                            {
+                                edit = Some(i);
+                            }
+                            ui.end_row();
+                        }
+                    });
+                if let Some(i) = edit {
+                    *d = Mrsets::edit(&sets[i]);
+                }
             }
         }
         Dialog::SortCases(d) => {
