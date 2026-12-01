@@ -15,8 +15,9 @@ use std::collections::HashSet;
 pub const CONTRACT_ID: &str = "openstatspec-strict-wide-table-v1";
 /// Version of the catalog DDL below. The specification does not number catalog schemas.
 pub const SCHEMA_VERSION: i64 = 1;
-/// Written to `dataset.spec_version`: the profile the dataset follows.
-pub const SPEC_VERSION: &str = crate::wire::SAV_PROFILE;
+/// Written to `dataset.spec_version`, as Conformance Supplement 0.6 defines it. Releases before
+/// it wrote the profile name instead; readers do not check the value, so both stay readable.
+pub const SPEC_VERSION: &str = "1.0";
 
 /// The catalog relations, in creation order.
 pub const CATALOG_TABLES: [&str; 18] = [
@@ -385,7 +386,8 @@ pub(crate) fn split_format(format: &str) -> (String, Option<i64>, Option<i64>) {
     (family.to_string(), width.parse().ok(), decimals)
 }
 
-const LOWEST: f64 = f64::from_bits(0xffef_ffff_ffff_fffe);
+// LOWEST and HIGHEST as the data model holds them; the .sav writer turns LOWEST into the file's bits
+const LOWEST: f64 = f64::MIN;
 const HIGHEST: f64 = f64::MAX;
 
 fn measure_text(m: Measure) -> Option<&'static str> {
@@ -1129,15 +1131,20 @@ pub fn read_dataset(
     })
 }
 
-/// Attribute rows in insertion order: the catalog has no ordinal for attribute names, and
-/// the ids are time-ordered.
+/// Attributes ordered by name, compared by code point whatever the server's collation, and
+/// then by array ordinal: the export order of Conformance Supplement 0.6.
 fn attributes(db: &mut dyn Db, sql: &str, id: &str) -> Result<Vec<(String, Vec<String>)>> {
+    let mut rows = db
+        .query(sql, args![id])?
+        .iter()
+        .map(|r| Ok((r[0].text()?, r[1].int()?, r[2].text()?)))
+        .collect::<Result<Vec<_>>>()?;
+    rows.sort();
     let mut attributes: Vec<(String, Vec<String>)> = vec![];
-    for r in db.query(sql, args![id])? {
-        let (name, value) = (r[0].text()?, r[1].text()?);
-        match attributes.iter_mut().find(|(n, _)| *n == name) {
-            Some((_, values)) => values.push(value),
-            None => attributes.push((name, vec![value])),
+    for (name, _, value) in rows {
+        match attributes.last_mut() {
+            Some((n, values)) if *n == name => values.push(value),
+            _ => attributes.push((name, vec![value])),
         }
     }
     Ok(attributes)
@@ -1263,8 +1270,8 @@ fn load(db: &mut dyn Db, name: &str) -> Result<(Dataset, Vec<String>, String)> {
         )?;
         let attributes = attributes(
             db,
-            "SELECT attribute_name, attribute_value FROM variable_attribute
-             WHERE variable_id = ? ORDER BY variable_attribute_id",
+            "SELECT attribute_name, array_ordinal, attribute_value FROM variable_attribute
+             WHERE variable_id = ?",
             &v.id,
         )?;
         dataset.set_variable_attributes(&v.name, attributes)?;
@@ -1287,8 +1294,8 @@ fn load(db: &mut dyn Db, name: &str) -> Result<(Dataset, Vec<String>, String)> {
     }
     dataset.set_attributes(attributes(
         db,
-        "SELECT attribute_name, attribute_value FROM dataset_attribute
-         WHERE dataset_id = ? ORDER BY dataset_attribute_id",
+        "SELECT attribute_name, array_ordinal, attribute_value FROM dataset_attribute
+         WHERE dataset_id = ?",
         &id,
     )?);
     let members = |db: &mut dyn Db, table: &str, key: &str, set_id: &str| -> Result<Vec<String>> {
