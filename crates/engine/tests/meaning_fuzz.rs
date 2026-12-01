@@ -400,7 +400,8 @@ fn every_command_with_a_wrong_meaning_ends_in_a_result_or_a_clear_error() {
 
 /// Commands whose manual says that of a repeated subcommand the last one wins, without a warning
 /// (CURVEFIT: "another subcommand given twice keeps the last"): the command up to the subcommand
-/// (never empty, and it holds what the contradiction needs), the subcommand as it is meant, and
+/// (never empty, and it holds what the contradiction needs; a "{}" in it marks the place of the
+/// subcommands when the command goes on after them), the subcommand as it is meant, and
 /// contradicting subcommands to put before it. A saved variable shows in the LIST that follows.
 const LAST_WINS: &[(&str, &str, &[&str])] = &[
     // CORRESPONDENCE: any subcommand
@@ -509,6 +510,153 @@ const LAST_WINS: &[(&str, &str, &[&str])] = &[
     ("CURVEFIT y WITH x", "SAVE=PRED", &["SAVE=RESID"]),
     ("CURVEFIT y WITH x", "PLOT=NONE", &["PLOT=FIT"]),
     ("CURVEFIT y WITH x", "ID=g", &["ID=h"]),
+    // the commands from M to Z. The manual: REGRESSION CRITERIA, STATISTICS, ORIGIN and REGWGT:
+    // the last in effect (RESIDUALS is not among them: the manual is silent on a repeat)
+    (
+        "REGRESSION{} /DEPENDENT y /METHOD=STEPWISE x z",
+        "CRITERIA=PIN(0.5) POUT(0.9)",
+        &["CRITERIA=PIN(0.0001) POUT(0.001)"],
+    ),
+    (
+        "REGRESSION{} /DEPENDENT y /METHOD=ENTER x z",
+        "STATISTICS=COEFF R",
+        &["STATISTICS=ANOVA CHANGE"],
+    ),
+    (
+        "REGRESSION{} /DEPENDENT y /METHOD=ENTER x z",
+        "ORIGIN",
+        &["NOORIGIN"],
+    ),
+    (
+        "REGRESSION{} /DEPENDENT y /METHOD=ENTER x z",
+        "NOORIGIN",
+        &["ORIGIN"],
+    ),
+    (
+        "REGRESSION{} /DEPENDENT y /METHOD=ENTER x z",
+        "REGWGT=w",
+        &["REGWGT=s"],
+    ),
+    // ONEWAY POLYNOMIAL and POSTHOC
+    ("ONEWAY y BY g", "POLYNOMIAL=1", &["POLYNOMIAL=2"]),
+    ("ONEWAY y BY g", "POSTHOC=LSD", &["POSTHOC=TUKEY"]),
+    // UNIANOVA DESIGN, MISSING, ROBUST, REGWGT, PRINT, KMATRIX
+    (
+        "UNIANOVA y BY g h WITH x",
+        "DESIGN=g h x",
+        &["DESIGN=g", "DESIGN=g*h"],
+    ),
+    (
+        "UNIANOVA y BY g h WITH x",
+        "MISSING=EXCLUDE",
+        &["MISSING=INCLUDE"],
+    ),
+    ("UNIANOVA y BY g h WITH x", "ROBUST=HC3", &["ROBUST=HC0"]),
+    ("UNIANOVA y BY g h WITH x", "REGWGT=w", &["REGWGT=s"]),
+    (
+        "UNIANOVA y BY g h WITH x",
+        "PRINT=PARAMETER",
+        &["PRINT=DESCRIPTIVE"],
+    ),
+    (
+        "UNIANOVA y BY g /LMATRIX=g 1 -1 0",
+        "KMATRIX=0",
+        &["KMATRIX=1"],
+    ),
+    // MIXED: all but RANDOM and TEST
+    ("MIXED y BY g h WITH x /RANDOM=h", "FIXED=g x", &["FIXED=g"]),
+    (
+        "MIXED y BY g h WITH x /FIXED=g x /RANDOM=h",
+        "METHOD=ML",
+        &["METHOD=REML"],
+    ),
+    (
+        "MIXED y BY g h WITH x /FIXED=g x /RANDOM=h",
+        "PRINT=SOLUTION",
+        &["PRINT=G"],
+    ),
+    (
+        "MIXED y BY g h WITH x /FIXED=g x /RANDOM=h /PRINT=SOLUTION",
+        "CRITERIA=CIN(90)",
+        &["CRITERIA=CIN(99)"],
+    ),
+    (
+        "MIXED y BY g h WITH x /FIXED=g x /RANDOM=h",
+        "REGWGT=w",
+        &["REGWGT=s"],
+    ),
+    (
+        "MIXED y BY g h WITH x /FIXED=g x /RANDOM=h",
+        "MISSING=EXCLUDE",
+        &["MISSING=INCLUDE"],
+    ),
+    // VARCOMP METHOD, INTERCEPT, MISSING, REGWGT, DESIGN
+    ("VARCOMP y BY g h /RANDOM=g", "METHOD=ML", &["METHOD=REML"]),
+    (
+        "VARCOMP y BY g h /RANDOM=g",
+        "INTERCEPT=EXCLUDE",
+        &["INTERCEPT=INCLUDE"],
+    ),
+    (
+        "VARCOMP y BY g h /RANDOM=g",
+        "MISSING=EXCLUDE",
+        &["MISSING=INCLUDE"],
+    ),
+    ("VARCOMP y BY g h /RANDOM=g", "REGWGT=w", &["REGWGT=s"]),
+    ("VARCOMP y BY g h /RANDOM=g", "DESIGN=g h", &["DESIGN=g"]),
+    // NOMREG MODEL
+    ("NOMREG o BY g WITH x", "MODEL=g x", &["MODEL=x"]),
+    // SURVIVAL INTERVALS
+    (
+        "SURVIVAL TABLE=y /STATUS=b(1)",
+        "INTERVALS=THRU 100 BY 10",
+        &["INTERVALS=THRU 100 BY 25"],
+    ),
+    // TWOSTEP CLUSTER and RATIO STATISTICS: the last one is used
+    (
+        "TWOSTEP CLUSTER /CONTINUOUS VARIABLES=x z y",
+        "DISTANCE=EUCLIDEAN",
+        &["DISTANCE=LIKELIHOOD"],
+    ),
+    (
+        "TWOSTEP CLUSTER /CONTINUOUS VARIABLES=x z y",
+        "NUMCLUSTERS=FIXED=3",
+        &["NUMCLUSTERS=FIXED=2"],
+    ),
+    (
+        "TWOSTEP CLUSTER /CONTINUOUS VARIABLES=x z y",
+        "PRINT=COUNT",
+        &["PRINT=SUMMARY"],
+    ),
+    ("RATIO STATISTICS x WITH z", "PRINT=MEAN", &["PRINT=MEDIAN"]),
+    (
+        "RATIO STATISTICS x WITH z",
+        "MISSING=EXCLUDE",
+        &["MISSING=INCLUDE"],
+    ),
+    // PPLOT: all but VARIABLES, the last counts
+    (
+        "PPLOT /VARIABLES=y",
+        "DISTRIBUTION=NORMAL",
+        &["DISTRIBUTION=EXPONENTIAL"],
+    ),
+    ("PPLOT /VARIABLES=y", "FRACTION=BLOM", &["FRACTION=RANKIT"]),
+    ("PPLOT /VARIABLES=y", "TIES=MEAN", &["TIES=HIGH"]),
+    ("PPLOT /VARIABLES=y", "TYPE=Q-Q", &["TYPE=P-P"]),
+    ("PPLOT /VARIABLES=y", "PLOT=NORMAL", &["PLOT=DETRENDED"]),
+    ("PPLOT /VARIABLES=y", "STANDARDIZE", &["NOSTANDARDIZE"]),
+    ("PPLOT /VARIABLES=y", "DIFF=1", &["DIFF=2"]),
+    // OVERALS: the last
+    (
+        "OVERALS VARIABLES=g(3) h(2) o(4) /ANALYSIS=g h o /SETS=3(1,1,1)",
+        "DIMENSION=1",
+        &["DIMENSION=2"],
+    ),
+    (
+        "OVERALS VARIABLES=g(3) h(2) o(4) /ANALYSIS=g h o /SETS=3(1,1,1)",
+        "MAXITER=2",
+        &["MAXITER=50"],
+    ),
     // CLUSTER: a subcommand as a whole
     (
         "CLUSTER x z y /METHOD=BAVERAGE",
@@ -612,8 +760,14 @@ fn of_a_repeated_subcommand_the_last_one_wins_where_the_manual_says_so() {
                     " /"
                 }
             };
-            let baseline = format!("{head}{}{meant}.", slash(meant));
-            let mutant = format!("{head}{}{other}{}{meant}.", slash(other), slash(meant));
+            // "{}" marks the place of the pair when it is not the end of the command
+            let (before, after) = head.split_once("{}").unwrap_or((head, ""));
+            let baseline = format!("{before}{}{meant}{after}.", slash(meant));
+            let mutant = format!(
+                "{before}{}{other}{}{meant}{after}.",
+                slash(other),
+                slash(meant)
+            );
             if baseline == mutant || !statscraft_syntax::parse(&mutant).1.is_empty() {
                 failures.push(format!("not valid syntax: {}", shown(&mutant)));
                 continue;
