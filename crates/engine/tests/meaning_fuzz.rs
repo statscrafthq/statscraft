@@ -13,15 +13,22 @@
 //!   (an option silently left out);
 //! - the same of a repeated subcommand: it is an error or a result, never lost output.
 //!
+//! A second test goes further for the commands whose manual says the last of a repeated
+//! subcommand (or keyword) wins: it puts a contradicting one first and the original last, and the
+//! result must be the original run's, table for table (the plain repeat above cannot tell a
+//! first-wins command, as both copies are the same).
+//!
 //! The default test takes every third command. The ignored test takes every MEANING_EVERY-th
 //! (default 1: all), and MEANING_REPORT=1 prints every mutant that was accepted without a
 //! warning, to read: `MEANING_REPORT=1 cargo test -p statscraft-engine --test engine --
 //! --ignored --nocapture meaning`.
 
+use crate::damaged_files::ONE_AT_A_TIME;
 use crate::degenerate_data::{Seen, run_seen, shown};
 use crate::no_valid_cases::COMMANDS;
 use crate::robustness::Rng;
-use crate::stats_syntax::valid_seeds;
+use crate::stats_syntax::{BASE, valid_seeds};
+use statscraft_engine::session::Session;
 use std::time::Duration;
 
 /// The variables of the base data.
@@ -389,4 +396,238 @@ fn commands_with_a_wrong_meaning_end_in_a_result_or_a_clear_error() {
 #[ignore = "run by hand: every command"]
 fn every_command_with_a_wrong_meaning_ends_in_a_result_or_a_clear_error() {
     go(number("MEANING_EVERY", 1));
+}
+
+/// Commands whose manual says that of a repeated subcommand the last one wins, without a warning
+/// (CURVEFIT: "another subcommand given twice keeps the last"): the command up to the subcommand
+/// (never empty, and it holds what the contradiction needs), the subcommand as it is meant, and
+/// contradicting subcommands to put before it. A saved variable shows in the LIST that follows.
+const LAST_WINS: &[(&str, &str, &[&str])] = &[
+    // CORRESPONDENCE: any subcommand
+    (
+        "CORRESPONDENCE TABLE=g(1,3) BY o(1,4)",
+        "PRINT=RPROFILES",
+        &["PRINT=CPROFILES", "PRINT=NONE"],
+    ),
+    (
+        "CORRESPONDENCE TABLE=g(1,3) BY o(1,4)",
+        "MEASURE=CHISQ",
+        &["MEASURE=EUCLID"],
+    ),
+    (
+        "CORRESPONDENCE TABLE=g(1,3) BY o(1,4) /MEASURE=EUCLID",
+        "STANDARDIZE=RSUM",
+        &["STANDARDIZE=CMEAN"],
+    ),
+    (
+        "CORRESPONDENCE TABLE=g(1,3) BY o(1,4)",
+        "DIMENSION=1",
+        &["DIMENSION=2"],
+    ),
+    (
+        "CORRESPONDENCE TABLE=g(1,3) BY o(1,4)",
+        "NORMALIZATION=PRINCIPAL",
+        &["NORMALIZATION=SYMMETRICAL", "NORMALIZATION=RPRINCIPAL"],
+    ),
+    (
+        "CORRESPONDENCE TABLE=g(1,3) BY o(1,4)",
+        "PLOT=NONE",
+        &["PLOT=BIPLOT"],
+    ),
+    (
+        "CORRESPONDENCE TABLE=g(1,3) BY o(1,4)",
+        "SUPPLEMENTARY=g(3)",
+        &["SUPPLEMENTARY=g(1)"],
+    ),
+    // FACTOR: EXTRACTION, PLOT, DIAGONAL, SAVE
+    (
+        "FACTOR /VARIABLES x z y",
+        "EXTRACTION=PC",
+        &["EXTRACTION=PAF", "EXTRACTION=ML"],
+    ),
+    ("FACTOR /VARIABLES x z y", "PLOT=EIGEN", &["PLOT=ROTATION"]),
+    (
+        "FACTOR /VARIABLES x z y /EXTRACTION=PAF",
+        "DIAGONAL=0.4 0.5 0.6",
+        &["DIAGONAL=0.9 0.9 0.9"],
+    ),
+    (
+        "FACTOR /VARIABLES x z y",
+        "SAVE=REG(ALL)",
+        &["SAVE=BART(ALL)", "SAVE=AR(1)"],
+    ),
+    // GENLOG: MODEL, CRITERIA, PRINT, CSTRUCTURE, GRESID, GLOR
+    (
+        "GENLOG g h /DESIGN=g h",
+        "MODEL=POISSON",
+        &["MODEL=MULTINOMIAL"],
+    ),
+    (
+        "GENLOG g h /PRINT=ESTIM /DESIGN=g h",
+        "CRITERIA=CIN(90)",
+        &["CRITERIA=CIN(99)"],
+    ),
+    (
+        "GENLOG g h /DESIGN=g h",
+        "PRINT=FREQ",
+        &["PRINT=ESTIM", "PRINT=NONE"],
+    ),
+    ("GENLOG g h /DESIGN=g h", "CSTRUCTURE=w", &["CSTRUCTURE=s"]),
+    ("GENLOG g h /DESIGN=g h", "GRESID=x", &["GRESID=z"]),
+    ("GENLOG g h /DESIGN=g h", "GLOR=x", &["GLOR=z"]),
+    // GLM: DESIGN, MISSING, PRINT, KMATRIX, SAVE
+    (
+        "GLM y BY g h WITH x",
+        "DESIGN=g h x",
+        &["DESIGN=g", "DESIGN=g*h"],
+    ),
+    (
+        "GLM y BY g h WITH x",
+        "MISSING=EXCLUDE",
+        &["MISSING=INCLUDE"],
+    ),
+    (
+        "GLM y BY g h WITH x",
+        "PRINT=PARAMETER",
+        &["PRINT=DESCRIPTIVE"],
+    ),
+    ("GLM y BY g /LMATRIX=g 1 -1 0", "KMATRIX=0", &["KMATRIX=1"]),
+    ("GLM y BY g h WITH x", "SAVE=PRED", &["SAVE=RESID"]),
+    // CURVEFIT: every subcommand but VARIABLES
+    (
+        "CURVEFIT y WITH x",
+        "MODEL=LINEAR",
+        &["MODEL=CUBIC", "MODEL=QUADRATIC GROWTH"],
+    ),
+    ("CURVEFIT y WITH x", "NOCONSTANT", &["CONSTANT"]),
+    (
+        "CURVEFIT y WITH x /MODEL=LGSTIC",
+        "UPPERBOUND=40",
+        &["UPPERBOUND=90"],
+    ),
+    ("CURVEFIT y WITH x /SAVE=CIN", "CIN=90", &["CIN=99"]),
+    ("CURVEFIT y WITH x", "SAVE=PRED", &["SAVE=RESID"]),
+    ("CURVEFIT y WITH x", "PLOT=NONE", &["PLOT=FIT"]),
+    ("CURVEFIT y WITH x", "ID=g", &["ID=h"]),
+    // CLUSTER: a subcommand as a whole
+    (
+        "CLUSTER x z y /METHOD=BAVERAGE",
+        "PRINT=CLUSTER(3)",
+        &["PRINT=CLUSTER(2)", "PRINT=DISTANCE"],
+    ),
+    (
+        "CLUSTER x z y /METHOD=BAVERAGE",
+        "PLOT=VICICLE",
+        &["PLOT=HICICLE", "PLOT=DENDROGRAM"],
+    ),
+];
+
+/// The same inside one subcommand: the baseline and the command with a contradicting keyword
+/// put before the one that is meant (CLUSTER: the CLUSTER keyword, the range of VICICLE or HICICLE).
+const LAST_KEYWORD_WINS: &[(&str, &str)] = &[
+    (
+        "CLUSTER x z y /METHOD=BAVERAGE /PRINT=CLUSTER(3).",
+        "CLUSTER x z y /METHOD=BAVERAGE /PRINT=CLUSTER(2) CLUSTER(3).",
+    ),
+    // the manual: only the last range of VICICLE or HICICLE is used, for both, and a last one
+    // with no range brings the defaults back
+    (
+        "CLUSTER x z y /METHOD=BAVERAGE /PLOT=VICICLE(1,3).",
+        "CLUSTER x z y /METHOD=BAVERAGE /PLOT=VICICLE(1,5) VICICLE(1,3).",
+    ),
+    (
+        "CLUSTER x z y /METHOD=BAVERAGE /PLOT=HICICLE(1,3) VICICLE(1,3).",
+        "CLUSTER x z y /METHOD=BAVERAGE /PLOT=HICICLE(1,5) VICICLE(1,3).",
+    ),
+    (
+        "CLUSTER x z y /METHOD=BAVERAGE /PLOT=VICICLE.",
+        "CLUSTER x z y /METHOD=BAVERAGE /PLOT=VICICLE(1,5) VICICLE.",
+    ),
+    (
+        "CLUSTER x z y /METHOD=BAVERAGE /PLOT=VICICLE HICICLE.",
+        "CLUSTER x z y /METHOD=BAVERAGE /PLOT=VICICLE(1,5) HICICLE.",
+    ),
+];
+
+/// What a run made, as text without its warnings (tables and the data of the charts), or what
+/// the error said.
+fn made(source: &str) -> Result<String, String> {
+    let source = format!("{BASE}{source}\nLIST.\n");
+    let (send, receive) = std::sync::mpsc::channel();
+    std::thread::Builder::new()
+        .stack_size(2 << 20)
+        .spawn(move || {
+            let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+            let out = Session::default()
+                .run(&source, None)
+                .map(|result| {
+                    let commands: Vec<_> = result
+                        .commands
+                        .iter()
+                        .map(|c| (&c.name, &c.tables, &c.charts))
+                        .collect();
+                    serde_json::to_string(&commands).expect("plain data")
+                })
+                .map_err(|errors| {
+                    errors
+                        .iter()
+                        .map(|e| e.text())
+                        .collect::<Vec<_>>()
+                        .join(" | ")
+                });
+            let _ = send.send(out);
+        })
+        .unwrap();
+    receive
+        .recv_timeout(Duration::from_secs(120))
+        .unwrap_or_else(|_| Err("no end within 120 s".into()))
+}
+
+/// Runs the plain command and the one with a contradiction first; a difference is a failure.
+fn last_one_must_win(baseline: &str, mutant: &str, failures: &mut Vec<String>) {
+    match (made(baseline), made(mutant)) {
+        (Err(e), _) => failures.push(format!(
+            "the plain command fails ({e}): {}",
+            shown(baseline)
+        )),
+        (Ok(_), Err(e)) => failures.push(format!("refused ({e}): {}", shown(mutant))),
+        (Ok(a), Ok(b)) if a != b => failures.push(format!(
+            "the first one counted, the last one did not: {}",
+            shown(mutant)
+        )),
+        _ => {}
+    }
+}
+
+#[test]
+fn of_a_repeated_subcommand_the_last_one_wins_where_the_manual_says_so() {
+    let mut failures = Vec::new();
+    for (head, meant, others) in LAST_WINS {
+        for other in *others {
+            // TABLE= is the first subcommand and has no slash
+            let slash = |part: &str| {
+                if part.starts_with("TABLE=") {
+                    " "
+                } else {
+                    " /"
+                }
+            };
+            let baseline = format!("{head}{}{meant}.", slash(meant));
+            let mutant = format!("{head}{}{other}{}{meant}.", slash(other), slash(meant));
+            if baseline == mutant || !statscraft_syntax::parse(&mutant).1.is_empty() {
+                failures.push(format!("not valid syntax: {}", shown(&mutant)));
+                continue;
+            }
+            last_one_must_win(&baseline, &mutant, &mut failures);
+        }
+    }
+    for (baseline, mutant) in LAST_KEYWORD_WINS {
+        last_one_must_win(baseline, mutant, &mut failures);
+    }
+    assert!(
+        failures.is_empty(),
+        "{} troubles:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
 }
