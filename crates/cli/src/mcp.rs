@@ -64,9 +64,10 @@ WSL, wsl_distro. Tool arguments then take Linux paths too; the server translates
 inside the syntax (GET FILE, SAVE and so on) are read as written: on a Windows server write them \
 as Windows paths, such as C:\\data\\survey.sav, or \\\\wsl$\\DISTRO\\home\\... for a file inside WSL.
 OpenStatSpec databases: apply_plan edits a dataset stored in one in place, with only the \
-commands its syntax argument lists. Preview first (apply false), then apply. After applying, read \
-the dataset back from the database instead of assuming what the edit did. On Dolt, put all \
-edits into one plan: an apply needs a clean working set, and it never commits.";
+commands its syntax argument lists. Preview first (apply false), then apply with actor naming who \
+makes the change. After applying, read the dataset back from the database instead of \
+assuming what the edit did. On Dolt, put all edits into one plan: an apply needs a clean working \
+set, and it never commits.";
 
 /// What `describe` takes.
 #[derive(Deserialize, JsonSchema)]
@@ -309,7 +310,7 @@ struct PlanInput {
     /// Apply the plan to the dataset in place, in one transaction with one audit row.
     /// Default: false, a preview that writes nothing.
     apply: Option<bool>,
-    /// Who applies the plan, for the audit row. Default: the user the server runs as.
+    /// Who applies the plan, named in the audit row. Required when apply is true.
     actor: Option<String>,
     /// Dolt only, needed to apply: the branch the database must be on.
     expected_branch: Option<String>,
@@ -735,48 +736,12 @@ fn window_call(request: Request) -> CallToolResult {
 /// with its JSON. A diagnostic with a position is a normal result for the agent to fix.
 fn apply_plan(input: PlanInput) -> CallToolResult {
     let dolt = input.database == Database::Dolt;
-    if !dolt && (input.expected_branch.is_some() || input.expected_head.is_some()) {
-        return usage("expected_branch and expected_head are for dolt only");
-    }
-    let profile = input.profile.unwrap_or_else(|| "0.3".into());
-    if !["0.1", "0.2", "0.3"].contains(&profile.as_str()) {
-        return usage("profile must be 0.1, 0.2 or 0.3");
-    }
-    // Target::open is the driver's db::open, as for `statscraft plan`
-    let mut target = crate::db::Target::default();
-    match input.database {
-        Database::Sqlite => {
-            let path = PathBuf::from(local(input.location));
-            if !path.is_absolute() {
-                return usage("location of a sqlite database must be an absolute path");
-            }
-            target.sqlite = Some(path);
-        }
-        _ if statscraft_syntax::holds_password(&input.location) => {
-            return usage(&format!(
-                "location must not carry a password: set {PASSWORD_VARIABLE} for the server instead"
-            ));
-        }
-        Database::Postgres => target.postgres = Some(input.location),
-        Database::Mysql => target.mysql = Some(input.location),
-        Database::Dolt => target.dolt = Some(input.location),
-    }
     let apply = input.apply.unwrap_or(false);
-    let args = crate::plan::PlanArgs {
-        file: None,
-        text: Some(input.syntax),
-        input_schema: None,
-        session: None,
-        target,
-        name: Some(input.dataset),
-        apply,
-        expected_branch: input.expected_branch,
-        expected_head: input.expected_head,
-        actor: input.actor,
-        profile,
-        alias: "input".into(),
+    let mut value = match plan_args(input, apply) {
+        Ok(args) => crate::plan::output(&args),
+        // the shape of the plan's own errors, so that the agent reads one error.code
+        Err(message) => json!({"ok": false, "error": {"code": "usage", "message": message}}),
     };
-    let mut value = crate::plan::output(&args);
     let ok = value["ok"] == true;
     let note = match (ok, apply) {
         (true, false) => "preview only: nothing was written; give apply true to apply this plan",
@@ -795,6 +760,59 @@ fn apply_plan(input: PlanInput) -> CallToolResult {
     };
     reply.content = vec![ContentBlock::text(text)];
     reply
+}
+
+/// The `statscraft plan` arguments of an apply_plan call, or why it is refused before anything
+/// connects.
+fn plan_args(input: PlanInput, apply: bool) -> Result<crate::plan::PlanArgs, String> {
+    if input.database != Database::Dolt
+        && (input.expected_branch.is_some() || input.expected_head.is_some())
+    {
+        return Err("expected_branch and expected_head are for dolt only".into());
+    }
+    let profile = input.profile.unwrap_or_else(|| "0.3".into());
+    if !["0.1", "0.2", "0.3"].contains(&profile.as_str()) {
+        return Err("profile must be 0.1, 0.2 or 0.3".into());
+    }
+    if apply && input.actor.as_deref().is_none_or(|a| a.trim().is_empty()) {
+        return Err(
+            "actor is required when apply is true: it names who made the change in the audit row"
+                .into(),
+        );
+    }
+    // Target::open is the driver's db::open, as for `statscraft plan`
+    let mut target = crate::db::Target::default();
+    match input.database {
+        Database::Sqlite => {
+            let path = PathBuf::from(local(input.location));
+            if !path.is_absolute() {
+                return Err("location of a sqlite database must be an absolute path".into());
+            }
+            target.sqlite = Some(path);
+        }
+        _ if statscraft_syntax::holds_password(&input.location) => {
+            return Err(format!(
+                "location must not carry a password: set {PASSWORD_VARIABLE} for the server instead"
+            ));
+        }
+        Database::Postgres => target.postgres = Some(input.location),
+        Database::Mysql => target.mysql = Some(input.location),
+        Database::Dolt => target.dolt = Some(input.location),
+    }
+    Ok(crate::plan::PlanArgs {
+        file: None,
+        text: Some(input.syntax),
+        input_schema: None,
+        session: None,
+        target,
+        name: Some(input.dataset),
+        apply,
+        expected_branch: input.expected_branch,
+        expected_head: input.expected_head,
+        actor: input.actor,
+        profile,
+        alias: "input".into(),
+    })
 }
 
 #[tool_router]
@@ -1361,10 +1379,10 @@ impl Server {
     /// PostgreSQL, MySQL or Dolt), in place: the same dataset and table, no copy. The syntax is
     /// lowered to a transformation plan; the reply has the plan, plan_hash and source_hash, and
     /// after an apply also applied (apply_id, dataset_id, operation_count). Preview first, then
-    /// apply. After applying, read the dataset back instead of assuming the result. It never
-    /// commits, branches or resets on Dolt, and an apply there needs a clean working set, so
-    /// put all edits into one plan. Errors have a stable code, and line and column when the
-    /// syntax is at fault.
+    /// apply; an apply needs actor, who is named in the audit row. After applying, read the
+    /// dataset back instead of assuming the result. It never commits, branches or resets on
+    /// Dolt, and an apply there needs a clean working set, so put all edits into one plan.
+    /// Errors have a stable code, and line and column when the syntax is at fault.
     #[tool(
         title = "Apply OpenStatSpec plan",
         annotations(

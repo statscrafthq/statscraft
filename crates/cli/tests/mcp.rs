@@ -1098,12 +1098,13 @@ fn apply_plan_previews_then_applies_in_place_to_a_sqlite_dataset() {
         .output()
         .unwrap();
     assert!(exported.status.success(), "{exported:?}");
-    let audit_rows = || {
+    let actors = || {
         let mut db = sqlite::open(&db, false).unwrap();
-        db.query("SELECT count(*) FROM transformation_apply", &[])
-            .unwrap()[0][0]
-            .int()
-            .unwrap()
+        let rows = db.query("SELECT actor FROM transformation_apply", &[]);
+        rows.unwrap()
+            .iter()
+            .map(|r| r[0].text().unwrap())
+            .collect::<Vec<_>>()
     };
     let (mut client, _) = Client::start(&dir, &dir.0);
     let call = |client: &mut Client, syntax: &str, apply: bool| {
@@ -1122,7 +1123,24 @@ fn apply_plan_previews_then_applies_in_place_to_a_sqlite_dataset() {
     assert_eq!(result["plan_hash"].as_str().unwrap().len(), 64);
     assert!(result["applied"].is_null());
     assert!(text(&preview).starts_with("preview only"));
-    assert_eq!(audit_rows(), 0, "a preview writes nothing");
+    assert!(actors().is_empty(), "a preview writes nothing");
+
+    // an apply names who made the change: without an actor it is refused before anything runs
+    for actor in [json!(null), json!(" ")] {
+        let refused = client.call(
+            "apply_plan",
+            json!({ "syntax": syntax, "database": "sqlite", "location": db.to_str().unwrap(),
+                "dataset": "survey", "apply": true, "actor": actor }),
+        );
+        assert_eq!(refused["isError"], true, "{refused}");
+        let error = &refused["structuredContent"]["error"];
+        assert_eq!(error["code"], "usage", "{refused}");
+        assert!(
+            error["message"].as_str().unwrap().contains("actor"),
+            "{refused}"
+        );
+    }
+    assert!(actors().is_empty());
 
     let applied = call(&mut client, syntax, true);
     let result = &applied["structuredContent"];
@@ -1132,7 +1150,7 @@ fn apply_plan_previews_then_applies_in_place_to_a_sqlite_dataset() {
         result["plan_hash"],
         preview["structuredContent"]["plan_hash"]
     );
-    assert_eq!(audit_rows(), 1);
+    assert_eq!(actors(), ["tester"]);
     let (data, _) =
         catalog::read_dataset(&mut sqlite::open(&db, false).unwrap(), "survey", false).unwrap();
     let ages = data.variable("age").unwrap().numeric().unwrap();
@@ -1157,7 +1175,7 @@ fn apply_plan_previews_then_applies_in_place_to_a_sqlite_dataset() {
         unknown["structuredContent"]["error"]["code"],
         "unknown_variable"
     );
-    assert_eq!(audit_rows(), 1);
+    assert_eq!(actors(), ["tester"]);
 
     // a password in a URL, in the user part or as a parameter, is refused before anything connects
     for location in [
@@ -1170,6 +1188,7 @@ fn apply_plan_previews_then_applies_in_place_to_a_sqlite_dataset() {
                 "location": location }),
         );
         assert_eq!(password["isError"], true);
+        assert_eq!(password["structuredContent"]["error"]["code"], "usage");
         assert!(!password.to_string().contains("secret"), "{password}");
     }
 }
