@@ -635,7 +635,7 @@ pub fn capabilities() -> Value {
         "specification_commit": SPECIFICATION_COMMIT,
         "specification_status": "released",
         "specification_release": SPECIFICATION_RELEASE,
-        "source_profile": crate::catalog::SPEC_VERSION,
+        "source_profile": crate::wire::SAV_PROFILE,
         "directions": ["import", "export", "semantic_round_trip"],
         "transformation_bindings": [
             "openstatspec-in-place-transformation-v0.1",
@@ -698,8 +698,7 @@ pub fn capabilities() -> Value {
 
 /// A time-ordered version 7 UUID (RFC 9562): 48 bits of Unix milliseconds, a 12-bit counter
 /// that keeps ids of one process in creation order, and 62 bits from the process's random
-/// hash keys. Catalog rows without an ordinal of their own (attribute names) are read back in
-/// id order, which is insertion order.
+/// hash keys.
 pub fn uuid() -> String {
     static LAST: Mutex<(u64, u64)> = Mutex::new((0, 0));
     let now = SystemTime::now()

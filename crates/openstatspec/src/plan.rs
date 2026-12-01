@@ -364,11 +364,19 @@ fn check_semantics(op: &Op) -> Result<(), PlanError> {
     };
     match op {
         Op::Recode {
+            source,
             target,
+            target_mode,
             rules,
             unmatched,
-            ..
         } => {
+            // plans carry exact catalog names, so the comparison is exact
+            if *target_mode == TargetMode::Replace && target != source {
+                return fail(
+                    "target_already_exists",
+                    format!("a replace recode must target its source {source}, not {target}"),
+                );
+            }
             reserved(target)?;
             for rule in rules {
                 if let Match::Range {

@@ -472,12 +472,8 @@ fn step(
                             "the results mix numbers and strings".into(),
                         );
                     }
-                    let Some(&string) = kinds.iter().next() else {
-                        return fail(
-                            "target_type_ambiguous",
-                            format!("the results do not determine the storage kind of {target}"),
-                        );
-                    };
+                    // results that are all system missing make a numeric target
+                    let string = kinds.contains(&true);
                     // a new string target is as wide as its widest possible result
                     let width = string.then(|| {
                         results
@@ -820,13 +816,15 @@ mod tests {
         let sysmis = json!({"kind": "system_missing"});
         let copy = json!({"kind": "copy"});
         let only_sysmis = json!([{"match": {"kind": "system_missing"}, "result": sysmis}]);
-        assert_eq!(
-            code(
-                &mut conn,
-                recode("a", "n", "create", only_sysmis.clone(), sysmis.clone())
-            ),
-            "target_type_ambiguous"
-        );
+        // results that are all system missing create a numeric target of system missing values
+        let mut fresh = setup();
+        let all_sysmis = recode("a", "n", "create", only_sysmis.clone(), sysmis.clone());
+        apply_plan(&mut fresh, "d", &all_sysmis, HASH, "t", None).unwrap();
+        let (back, _) = read_dataset(&mut fresh, "d", false).unwrap();
+        assert!(matches!(
+            back.variable("n").unwrap().values(),
+            statscraft_data::Values::Numeric(v) if v.iter().all(|x| x.is_none())
+        ));
         assert_eq!(
             code(
                 &mut conn,

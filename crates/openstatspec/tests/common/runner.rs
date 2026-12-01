@@ -16,7 +16,7 @@
 
 use super::{cases, differences, load, via_sav};
 use serde_json::{Map, Value, json};
-use statscraft_data::{Dataset, MissingValues};
+use statscraft_data::{Dataset, MissingValues, Values};
 use statscraft_openstatspec::apply::{DoltContext, apply_plan};
 use statscraft_openstatspec::catalog::{input_schema, read_dataset, write_dataset};
 use statscraft_openstatspec::db::{Db, Dialect, Limits, Result, Sql, uuid};
@@ -337,34 +337,191 @@ fn preflight_problems(backend: &dyn Backend) -> Vec<String> {
     problems
 }
 
-/// Runs the manifest of the .sav/.zsav profile; every fixture must pass.
+/// Runs the manifest of the .sav/.zsav profile and its supplement manifest; every fixture must
+/// pass.
 pub fn sav_conformance(backend: &dyn Backend, dir: &Path) {
-    let manifest = load(dir, wire::SAV_MANIFEST);
     let scratch = scratch("sav-conf");
-    let fixtures = manifest["fixtures"].as_array().unwrap();
+    let profile = backend.fresh().dialect().profile;
     let mut failed: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    let mut profile = "";
-    for fixture in fixtures {
-        let id = fixture["id"].as_str().unwrap();
-        let problems = if id == "preflight-failure" {
-            preflight_problems(backend)
-        } else {
-            let mut db = backend.fresh();
-            profile = db.dialect().profile;
-            sav_fixture_problems(db.as_mut(), dir, fixture, &scratch)
-        };
-        if !problems.is_empty() {
-            failed.insert(id.to_string(), problems);
+    for name in [wire::SAV_MANIFEST, wire::SAV_SUPPLEMENT] {
+        let manifest = load(dir, name);
+        let fixtures = manifest["fixtures"].as_array().unwrap();
+        let mut passed = 0;
+        for fixture in fixtures {
+            let id = fixture["id"].as_str().unwrap();
+            let problems = match (name, id) {
+                (wire::SAV_MANIFEST, "preflight-failure") => preflight_problems(backend),
+                (wire::SAV_MANIFEST, _) => {
+                    sav_fixture_problems(backend.fresh().as_mut(), dir, fixture, &scratch)
+                }
+                _ => sav_supplement_problems(backend, dir, fixture, &scratch),
+            };
+            if problems.is_empty() {
+                passed += 1;
+            } else {
+                failed.insert(format!("{name} {id}"), problems);
+            }
         }
+        println!(
+            "{name} on {profile}: {passed} of {} fixtures pass",
+            fixtures.len()
+        );
     }
     std::fs::remove_dir(&scratch).unwrap();
-    println!(
-        "{} on {profile}: {} of {} fixtures pass",
-        wire::SAV_MANIFEST,
-        fixtures.len() - failed.len(),
-        fixtures.len()
-    );
     assert!(failed.is_empty(), "failing fixtures: {failed:#?}");
+}
+
+/// One fixture of the supplement manifest: identity values, vocabularies, NULL endpoints and
+/// the physical table schema in the catalog, the attribute order of the export, and the special
+/// values of the two generated fixtures.
+fn sav_supplement_problems(
+    backend: &dyn Backend,
+    dir: &Path,
+    fixture: &Value,
+    scratch: &Path,
+) -> Vec<String> {
+    let mut db = backend.fresh();
+    let db = db.as_mut();
+    let file = fixture["source"]
+        .as_str()
+        .unwrap()
+        .trim_start_matches("fixtures/");
+    // generated as fixtures/README.md asks: positive zero, negative zero and 1; 1, NaN and 2
+    match fixture["id"].as_str().unwrap() {
+        "negative-zero" => {
+            return special_value_problems(db, [0, 1 << 63, 0x3ff << 52], scratch, file);
+        }
+        "nan" => {
+            return special_value_problems(
+                db,
+                [0x3ff << 52, 0x7ff8 << 48, 0x400 << 52],
+                scratch,
+                file,
+            );
+        }
+        _ => {}
+    }
+    // the import, the export and the round trip as for a fixture of the profile manifest
+    let mut problems =
+        sav_fixture_problems(db, dir, &json!({"source": fixture["source"]}), scratch);
+    let expected = &fixture["expected_catalog"];
+    for table in ["dataset", "catalog_identity"] {
+        for (column, want) in expected[table].as_object().into_iter().flatten() {
+            let got = scalar(db, &format!("SELECT {column} FROM {table}"), &[]);
+            expect(&mut problems, &format!("{table}.{column}"), got, want);
+        }
+    }
+    let rows = [
+        ("variables", "variable", "variable", "source_name = ?"),
+        (
+            "multiple_response_sets",
+            "multiple_response_set",
+            "name",
+            "set_name = ?",
+        ),
+        (
+            "missing_rules",
+            "missing_rule JOIN variable USING (variable_id)",
+            "variable",
+            "source_name = ? AND ordinal = ?",
+        ),
+    ];
+    for (key, from, name, filter) in rows {
+        for row in expected[key].as_array().into_iter().flatten() {
+            let mut params = vec![text(row[name].as_str().unwrap())];
+            if let Some(ordinal) = row.get("ordinal") {
+                params.push(Sql::Int(ordinal.as_i64().unwrap()));
+            }
+            for (column, want) in row.as_object().unwrap() {
+                if column == name || column == "ordinal" {
+                    continue;
+                }
+                let sql = format!("SELECT {column} FROM {from} WHERE {filter}");
+                let got = scalar(db, &sql, &params);
+                expect(
+                    &mut problems,
+                    &format!("{key} {} {column}", row[name]),
+                    got,
+                    want,
+                );
+            }
+        }
+    }
+    if fixture["expects"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("physical_table_schema_rule"))
+    {
+        // NULL is the catalog namespace; a name is the schema or database of the data table
+        let got = scalar(db, "SELECT physical_table_schema FROM dataset", &[]);
+        let sqlite = db.dialect().profile == "sqlite";
+        if !(got.is_null() || (!sqlite && got == json!(db.namespace()))) {
+            problems.push(format!("physical_table_schema {got}"));
+        }
+    }
+    if let Some(want) = expected.get("dataset_attribute_export_order") {
+        let (back, _) = read_dataset(db, "fixture", false).unwrap();
+        let names: Vec<&String> = back.attributes().iter().map(|a| &a.0).collect();
+        expect(&mut problems, "dataset attribute order", json!(names), want);
+        for e in expected["variable_attribute_export_order"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            let variable = back.variable(e["variable"].as_str().unwrap()).unwrap();
+            let names: Vec<&String> = variable.attributes().iter().map(|a| &a.0).collect();
+            expect(
+                &mut problems,
+                "variable attribute order",
+                json!(names),
+                &e["names"],
+            );
+        }
+    }
+    problems
+}
+
+/// A generated fixture with one numeric variable `value` (F8.2) of three cases with these bits.
+/// The binding stores every bit or refuses the import before any change; it has no declared
+/// reader policy that turns NaN into NULL and reports no loss for negative zero.
+fn special_value_problems(
+    db: &mut dyn Db,
+    bits: [u64; 3],
+    scratch: &Path,
+    file: &str,
+) -> Vec<String> {
+    let mut d = Dataset::new(3);
+    let values = bits.iter().map(|b| Some(f64::from_bits(*b))).collect();
+    d.set_numeric_values("value", values).unwrap();
+    d.set_format("value", "F8.2").unwrap();
+    let original = via_sav(&d, scratch, file);
+    let Values::Numeric(written) = original.variable("value").unwrap().values() else {
+        panic!("{file}: value is not numeric");
+    };
+    let written: Vec<Option<u64>> = written.iter().map(|v| v.map(f64::to_bits)).collect();
+    assert_eq!(written, bits.map(Some), "{file} as written");
+    let tables = db.objects().unwrap().len();
+    match write_dataset(db, &original, "fixture") {
+        Ok(_) => match read_dataset(db, "fixture", false) {
+            Ok((back, _)) => differences(&original, &back),
+            Err(e) => vec![format!("export: {e}")],
+        },
+        Err(_) => {
+            let mut problems = vec![];
+            let state = json!([
+                scalar(db, "SELECT count(*) FROM dataset", &[]),
+                db.objects().unwrap().len(),
+                query(db, "SELECT operation_kind, status FROM operation", &[]),
+            ]);
+            expect(
+                &mut problems,
+                "state after the refusal",
+                state,
+                &json!([0, tables, [["import", "failed"]]]),
+            );
+            problems
+        }
+    }
 }
 
 fn sav_fixture_problems(
@@ -1230,7 +1387,112 @@ enum Run {
     CreateFails,
     DoltReject,
     DoltChanged,
+    SysmisTarget,
     NotApplicable,
+}
+
+/// The supplement case: a RECODE INTO whose results are all system missing creates one numeric
+/// target of NULLs where DDL is atomic, and elsewhere fails with `schema_change_not_atomic`
+/// before any change. The audit copies the dataset's `physical_table_schema`.
+fn sysmis_target_problems(backend: &dyn Backend, case: &Value) -> Vec<String> {
+    let mut db = backend.fresh();
+    let db = db.as_mut();
+    let rows: Vec<Value> = (1..=3)
+        .map(|i| json!({"__case_ordinal": i, "q1": i}))
+        .collect();
+    let dataset_id = make_dataset(db, "survey", &rows, &Value::Null);
+    let request = json!({
+        "contract": wire::FRONTEND_CONTRACTS[0],
+        "input_alias": "input",
+        "input_schema": input_schema(db, "survey", false).unwrap(),
+        "source_text": case["source_text"],
+    });
+    let out = compile_request(&request);
+    let compiled = match out.result {
+        Ok(c) => c,
+        Err(d) => return vec![format!("frontend: {} {}", d.code, d.message)],
+    };
+    let after = &case["after"];
+    let target = after["created_target"].as_str().unwrap();
+    let dolt = provision(db);
+    let snap = snapshot(backend, db);
+    let versioned = dolt.is_some().then(|| dolt_state(db));
+    let source_hash = out.source_hash.unwrap();
+    let applied = apply_plan(
+        db,
+        "survey",
+        &compiled.plan,
+        &source_hash,
+        "runner",
+        dolt.as_ref(),
+    );
+    let mut problems = vec![];
+    expect(
+        &mut problems,
+        "dataset, tables and temporary objects",
+        snapshot(backend, db),
+        &snap,
+    );
+    if !db.dialect().atomic_schema_change {
+        match applied {
+            Ok(_) => problems.push("a create-target plan was applied".into()),
+            Err(e) => expect(
+                &mut problems,
+                "code",
+                json!(e.code),
+                &json!("schema_change_not_atomic"),
+            ),
+        }
+        if backend
+            .columns(db, "data_survey")
+            .iter()
+            .any(|c| c == target)
+        {
+            problems.push(format!("column {target} was created"));
+        }
+        if let Some(before) = versioned {
+            expect(&mut problems, "Dolt state", dolt_state(db), &before);
+        }
+        return problems;
+    }
+    if let Err(e) = applied {
+        problems.push(format!("apply: {e}"));
+        return problems;
+    }
+    if let Some(before) = &versioned {
+        problems.extend(dolt_after(db, before));
+    }
+    let kind = scalar(
+        db,
+        "SELECT storage_kind FROM variable WHERE source_name = ?",
+        &[text(target)],
+    );
+    expect(
+        &mut problems,
+        "storage kind",
+        kind,
+        &after["created_target_storage_kind"],
+    );
+    let like = [json!({"__case_ordinal": 0, target: 0})];
+    let values = table_rows(db, "data_survey", &like);
+    let all_null = values
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r[target].is_null());
+    expect(
+        &mut problems,
+        "all system missing",
+        json!(all_null),
+        &after["created_target_all_system_missing"],
+    );
+    let audit = json!({"required_audit_fields": case["required_audit_fields"],
+        "expected_audit": {"contract_id": "openstatspec-in-place-transformation-v0.1", "plan_hash": compiled.plan_hash,
+                           "status": "succeeded", "physical_table_name": "data_survey",
+                           "physical_table_schema": after["audit_physical_table_schema"],
+                           "actor": "runner"}});
+    problems.extend(audit_problems(db, &audit, &dataset_id, dolt.as_ref()));
+    problems
 }
 
 fn plan_for(case: &Value, profile: &str, atomic: bool) -> Run {
@@ -1244,6 +1506,7 @@ fn plan_for(case: &Value, profile: &str, atomic: bool) -> Run {
         "mysql-recode-and-labels-preserve-dataset-and-table-identity"
         | "dolt-recode-and-labels-preserve-controlled-context" => Run::Binding01,
         "dolt-context-changed-after-mutation-rolls-back" => Run::DoltChanged,
+        "sqlite-sysmis-only-recode-creates-numeric-target" => Run::SysmisTarget,
         _ if case.get("observed_context").is_some() => Run::DoltReject,
         "dolt-empty-actor-fails-before-mutation" => Run::EmptyActor,
         _ if case["expected_error"] == "schema_change_not_atomic" => {
@@ -1261,7 +1524,7 @@ fn plan_for(case: &Value, profile: &str, atomic: bool) -> Run {
     }
 }
 
-/// Runs both in-place manifests; every applicable case must pass.
+/// Runs both in-place manifests and the 0.1 supplement manifest; every applicable case must pass.
 pub fn in_place_conformance(backend: &dyn Backend, dir: &Path) {
     let (profile, atomic) = {
         let db = backend.fresh();
@@ -1271,6 +1534,7 @@ pub fn in_place_conformance(backend: &dyn Backend, dir: &Path) {
     for name in [
         "in-place-transformation-0.1.json",
         "in-place-transformation-0.2.json",
+        "in-place-transformation-0.1-supplement-1.json",
     ] {
         let manifest = load(dir, name);
         let (mut native, mut adapted, mut passed_native, mut passed_adapted) = (0, 0, 0, 0);
@@ -1284,6 +1548,7 @@ pub fn in_place_conformance(backend: &dyn Backend, dir: &Path) {
                 Run::CreateFails => create_fails_problems(backend, dir, case),
                 Run::DoltReject => dolt_reject_problems(backend, case),
                 Run::DoltChanged => dolt_changed_problems(backend, case),
+                Run::SysmisTarget => sysmis_target_problems(backend, case),
                 Run::NotApplicable => {
                     not_applicable.push(id);
                     continue;
