@@ -7,6 +7,7 @@ no test or verification notes, no comparisons with other software, no internal h
 ## Unreleased
 
 - The OpenStatSpec driver follows Conformance Supplement 0.6 of specification v0.6.0: slash-separated RECODE and FORMATS groups, `F8` for `F8.0`, stricter request and plan checks, a numeric target for a RECODE whose results are all system missing, and catalogs that record `spec_version` 1.0, LOWEST missing-range endpoints by name and attributes in name order.
+- [GET DATA](docs/commands/get-data.md) /TYPE=OPENSTATSPEC reads a dataset of an OpenStatSpec database (SQLite, PostgreSQL, MySQL or MariaDB, Dolt) as the active dataset, as `statscraft db import` does, from `run`, the window and the MCP server. The password comes from STATSCRAFT_DB_PASSWORD, never from the syntax.
 
 ## 0.56.0 (2026-12-01)
 

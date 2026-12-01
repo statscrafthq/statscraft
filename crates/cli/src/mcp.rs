@@ -35,7 +35,9 @@ CTABLES and so on) on the user's data files. Work in this loop:
 5. Read ok, errors (with line, column, expected and hint) and the warnings of each command. Fix the \
 line an error points to and run the same syntax again; a failed run changes nothing.
 6. Report numbers exactly as the result tables give them. Never compute statistics yourself.
-Nothing is written to disk unless the syntax says so (SAVE, AGGREGATE OUTFILE, the xlsx argument). \
+Nothing is written to disk unless the syntax says so (SAVE, AGGREGATE OUTFILE, the xlsx argument); \
+GET DATA from an OpenStatSpec database on SQLite, PostgreSQL, MySQL or MariaDB records the read \
+as an operation row in that database. \
 When the Statscraft window is open, calls go to it by default and the person sees every result.
 Every successful run leaves its syntax for the person: in the open window it is added to the \
 syntax window Agent, in a file session to the file the result names under trail. Say where it is.
