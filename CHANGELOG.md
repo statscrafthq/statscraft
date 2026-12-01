@@ -6,10 +6,14 @@ no test or verification notes, no comparisons with other software, no internal h
 
 ## Unreleased
 
+## 0.57.0 (2026-12-01)
+
+The multiple response sets dialog shows the sets already defined, and data in an OpenStatSpec database can be read with GET DATA and changed in place from the MCP server.
+
 - **Data > Define Multiple Response Sets...** now lists the sets already in the dataset under the form, with their type, label and variables, and lets you load any of them into the form to edit.
-- The OpenStatSpec driver follows Conformance Supplement 0.6 of specification v0.6.0: slash-separated RECODE and FORMATS groups, `F8` for `F8.0`, stricter request and plan checks, a numeric target for a RECODE whose results are all system missing, and catalogs that record `spec_version` 1.0, LOWEST missing-range endpoints by name and attributes in name order.
-- [GET DATA](docs/commands/get-data.md) /TYPE=OPENSTATSPEC reads a dataset of an OpenStatSpec database (SQLite, PostgreSQL, MySQL or MariaDB, Dolt) as the active dataset, as `statscraft db import` does, from `run`, the window and the MCP server. The password comes from STATSCRAFT_DB_PASSWORD, never from the syntax.
-- MCP: apply_plan previews or applies a bounded OpenStatSpec transformation plan in place to a dataset in a SQLite, PostgreSQL, MySQL or Dolt database, as `statscraft plan --apply` does: one transaction, one audit row naming the required actor, no commit on Dolt, and a URL with a password refused.
+- [GET DATA](docs/commands/get-data.md) /TYPE=OPENSTATSPEC reads a dataset of an OpenStatSpec database (SQLite, PostgreSQL, MySQL or MariaDB, Dolt) as the active dataset, from `run`, the window and the MCP server. The password comes from STATSCRAFT_DB_PASSWORD, never from the syntax.
+- MCP: apply_plan previews or applies an OpenStatSpec transformation plan in place to a dataset in a database, as `statscraft plan --apply` does, in one transaction with an audit row.
+- The [OpenStatSpec](docs/databases.md) driver follows specification v0.6.0 with its Conformance Supplement 0.6.
 
 ## 0.56.0 (2026-12-01)
 
