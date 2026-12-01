@@ -316,6 +316,7 @@ pub use genlin::{
     link_allowed, link_keyword,
 };
 pub use genlinmixed::{GenLinMixed, GlmmContrast, GlmmEmmeans, GlmmRandom, GlmmSave};
+pub use get_data::holds_password;
 pub use ggraph::{
     Bounds, ErrorFn, Ggraph, GplExpr, GplProgram, GplStatement, GraphDataset, GraphItem, GraphSpec,
     GraphStat, ToCases, read_gpl,

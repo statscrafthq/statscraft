@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 /// The database: exactly one of these.
-#[derive(Args)]
+#[derive(Args, Default)]
 pub struct Target {
     /// OpenStatSpec SQLite database file
     #[arg(long, value_name = "DB")]
