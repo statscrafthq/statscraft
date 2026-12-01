@@ -6,9 +6,14 @@ no test or verification notes, no comparisons with other software, no internal h
 
 ## Unreleased
 
-- [ROC](docs/commands/roc.md) honors only the last of a subcommand given twice, warns about it and about contradicting keywords in one subcommand.
+## 0.56.0 (2026-12-01)
+
+A small release: CROSSTABS gets Monte Carlo and exact significance for more measures, and several procedures say plainly when a request cannot apply.
 
 - [CROSSTABS](docs/commands/crosstabs.md) /METHOD=MC now gives a Monte Carlo significance for gamma, the symmetric lambda and the McNemar-Bowker test, and /METHOD=EXACT an exact one for McNemar-Bowker.
+- [FREQUENCIES](docs/commands/frequencies.md), [CODEBOOK](docs/commands/codebook.md), [SUMMARIZE](docs/commands/summarize.md) and [MEANS](docs/commands/means.md) warn, naming the variable, when a string variable is asked for statistics it cannot have.
+- [ROC](docs/commands/roc.md) honors only the last of a subcommand given twice, warns about it and about contradicting keywords in one subcommand.
+- [SURVIVAL](docs/commands/survival.md) warns when no case is left for a table.
 
 ## 0.55.0 (2026-11-30)
 
