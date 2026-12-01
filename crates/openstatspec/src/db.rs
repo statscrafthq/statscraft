@@ -608,7 +608,7 @@ impl Dialect {
 /// The OpenStatSpec commit this adapter is tested against: the pin CI checks out.
 pub const SPECIFICATION_COMMIT: &str = include_str!("../spec-commit").trim_ascii();
 /// The published release whose tag targets [`SPECIFICATION_COMMIT`]; change both together.
-pub const SPECIFICATION_RELEASE: &str = "v0.5.1";
+pub const SPECIFICATION_RELEASE: &str = "v0.6.0";
 
 /// The adapter's machine-readable capability declaration: per SQL profile the claimed and
 /// tested server versions, the effective limits with their units and sources, and the
