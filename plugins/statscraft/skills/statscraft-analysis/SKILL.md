@@ -53,7 +53,7 @@ When the person wants their custom tables (CTABLES) styled by a plugin, give `ru
 
 ## Files
 
-Nothing is written to disk unless the syntax asks for it: SAVE, XSAVE, AGGREGATE OUTFILE, OUTPUT EXPORT, or the `xlsx` argument of `run_syntax`. Write files only when the person asks, and never overwrite their source data file; save to a new name.
+Nothing is written to disk unless the syntax asks for it: SAVE, XSAVE, AGGREGATE OUTFILE, OUTPUT EXPORT, or the `xlsx` argument of `run_syntax`. GET DATA from an OpenStatSpec database on SQLite, PostgreSQL, MySQL or MariaDB also records the read as an operation row in that database. Write files only when the person asks, and never overwrite their source data file; save to a new name.
 
 ## A short example
 
