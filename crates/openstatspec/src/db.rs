@@ -517,6 +517,15 @@ impl Dialect {
         }
     }
 
+    /// System missing as a numeric result: PostgreSQL types a bare NULL in a CASE whose
+    /// branches are all NULL as text, which a DOUBLE PRECISION column does not take.
+    pub fn null_number(&self) -> &'static str {
+        match self.profile {
+            "postgresql" => "CAST(NULL AS DOUBLE PRECISION)",
+            _ => "NULL",
+        }
+    }
+
     /// A CHECK that `column` holds 64 lowercase hex digits.
     fn hex64(&self, column: &str) -> String {
         match self.profile {
@@ -805,6 +814,13 @@ mod tests {
     fn identifiers_are_quoted_with_doubled_quotes() {
         assert_eq!(SQLITE.quote("a\"b"), "\"a\"\"b\"");
         assert_eq!(MYSQL.quote("a`b"), "`a``b`");
+    }
+
+    #[test]
+    fn system_missing_is_a_typed_null_on_postgresql_only() {
+        assert_eq!(POSTGRESQL.null_number(), "CAST(NULL AS DOUBLE PRECISION)");
+        assert_eq!(SQLITE.null_number(), "NULL");
+        assert_eq!(MYSQL.null_number(), "NULL");
     }
 
     #[test]

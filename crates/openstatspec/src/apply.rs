@@ -543,7 +543,8 @@ fn step(
             let src_sql = quote(&src.physical);
             let result = |o: &Outcome, params: &mut Vec<Sql>| match o {
                 Outcome::Literal { value } => literal(value, params, dialect),
-                Outcome::SystemMissing {} => "NULL".to_string(),
+                // only numeric targets take system missing (checked above)
+                Outcome::SystemMissing {} => dialect.null_number().to_string(),
                 Outcome::Copy {} => src_sql.clone(),
             };
             let mut case = String::from("CASE");
