@@ -492,7 +492,7 @@ fn every_command_meets_degenerate_data_with_a_result_or_a_clear_error() {
                         "[{name}] no end within {HANG_LIMIT} s: {}",
                         shown(&source)
                     ));
-                    // the thread still holds the run lock: stop here rather than wait on it
+                    // the thread is still running: stop here rather than start more beside it
                     break 'all;
                 }
             }
