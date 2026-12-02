@@ -373,3 +373,78 @@ fn constant_covariate_is_left_out() {
         "{keys:?}"
     );
 }
+
+#[test]
+fn covariate_in_tens_of_millions_is_iterated_to_the_end() {
+    // a coefficient counts as near 0 below 1e-3 of one unit of the covariate's spread: before,
+    // the floor of 1e-3 made the first step of 6.5e-8 look converged. R coxph with x in units,
+    // B and SE divided by 1e7 (lab/oracles/scaled-inverse/coxreg.R)
+    let data = "DATA LIST FREE / time status x.
+BEGIN DATA
+1 1 10 2 1 9 3 1 8 4 1 7 5 1 6 6 1 5 7 1 4 8 1 3 9 1 2 10 1 1 3 1 6 8 1 5
+END DATA.
+COMPUTE x = x * 10000000.
+";
+    let t = run_on(data, "COXREG time WITH x /STATUS=status(1).");
+    let eq = "Variables in the Equation";
+    check(
+        &t,
+        &[
+            (eq, "Step 1 / x", "Wald", 9.57059418),
+            (eq, "Step 1 / x", "Exp(B)", (1.13797149e-07_f64).exp()),
+            (
+                "Omnibus Tests of Model Coefficients",
+                "Step 1",
+                "-2 Log Likelihood",
+                20.64489302,
+            ),
+        ],
+    );
+}
+
+#[test]
+fn factor_beside_a_covariate_in_tens_of_millions() {
+    // the information is inverted on its correlation form: before, the factor's information (8)
+    // fell below 1e-13 of the covariate's (8e14) and the model was called singular. R coxph with
+    // an indicator of g = 1: B 0.5108256238 SE 0.7302967433, x B -2.554128119e-08 SE
+    // 3.651483717e-08. COXREG's default deviation coding is +1 and -1 for two categories, which
+    // halves B and SE of g(1)
+    let data = "DATA LIST FREE / time status g x.
+BEGIN DATA
+1 1 1 -1 1 1 2 -1 1 0 1 1 1 0 2 1
+2 1 1 -1 2 0 2 -1 2 1 1 1 2 0 2 1
+3 1 1 -1 3 1 2 -1 3 1 1 1 3 1 2 1
+END DATA.
+COMPUTE x = x * 10000000.
+";
+    let t = run_on(
+        data,
+        "COXREG time WITH g x /CATEGORICAL=g /STATUS=status(1).",
+    );
+    let eq = "Variables in the Equation";
+    check(
+        &t,
+        &[
+            (eq, "Step 1 / g(1)", "B", 0.5108256238 / 2.0),
+            (eq, "Step 1 / g(1)", "SE", 0.7302967433 / 2.0),
+            (
+                eq,
+                "Step 1 / x",
+                "Wald",
+                (2.554128119e-08_f64 / 3.651483717e-08).powi(2),
+            ),
+            (
+                "Omnibus Tests of Model Coefficients",
+                "Step 1",
+                "-2 Log Likelihood",
+                28.3370615,
+            ),
+            (
+                "Omnibus Tests of Model Coefficients",
+                "Step 1",
+                "Overall (score) / Chi-square",
+                1.0,
+            ),
+        ],
+    );
+}

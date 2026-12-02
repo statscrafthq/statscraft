@@ -65,7 +65,7 @@ use crate::dist::{chi_square_p, f_p, t_p, t_quantile};
 use crate::genlin::value_matches;
 use crate::glm::{
     Data, Fit, Part, combinations, covariate_note, covariate_values, effects_of, emmeans_l,
-    gef_basis, ginverse, ginverse_scaled, intercept_term, key_value_text, l_row,
+    gef_basis, ginverse_scaled, intercept_term, key_value_text, l_row,
 };
 use crate::matrix::{Matrix, inverse_scaled, multiply, transpose};
 use crate::npar_tests::text;
@@ -416,7 +416,7 @@ fn information_inverse(name: &str, info: &Matrix, warnings: &mut Vec<String>) ->
             if !warnings.contains(&note) {
                 warnings.push(note);
             }
-            ginverse(info, 1e-12).0
+            ginverse_scaled(info, 1e-12).0
         }
     }
 }
@@ -2840,6 +2840,7 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::glm::ginverse;
 
     #[test]
     fn the_estimable_functions_of_a_factor_a_covariate_and_their_interaction() {

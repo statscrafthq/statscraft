@@ -31,7 +31,7 @@ use crate::glm::{
     Data, Effect, design, effects_of, find_effect, ginverse, ginverse_scaled, key_value_text,
     parameter_name,
 };
-use crate::matrix::{Matrix, inverse, multiply, transpose};
+use crate::matrix::{Matrix, inverse_scaled, multiply, transpose};
 use crate::npar_tests::text;
 use crate::regression::{plain, table};
 use crate::shown::Shown;
@@ -329,8 +329,10 @@ fn order_thresholds(b: &mut [f64], k: usize) {
     }
 }
 
+/// a^-1 v, with a judged on its correlation form so a parameter in large units is not taken for
+/// a singular one.
 pub(crate) fn solve(a: &Matrix, v: &[f64]) -> Option<Vec<f64>> {
-    let (inv, _) = inverse(a)?;
+    let (inv, _) = inverse_scaled(a)?;
     Some(
         inv.iter()
             .map(|row| row.iter().zip(v).map(|(x, y)| x * y).sum())

@@ -1486,3 +1486,84 @@ fn a_covariate_in_other_units_gives_the_same_wald_tests() {
         }
     }
 }
+
+/// Thirteen invented cases in which g2 = 1 holds only successes (and censored times), so the
+/// information matrix is singular. With x in units or in tens of millions, the generalized
+/// inverse is judged on the correlation form of the information: before, the covariate's
+/// information (near 1e14) put every other parameter below the cut, so [f=0] lost its standard
+/// error and its test, and CSORDINAL's Newton step failed for x7 and fell back to Fisher scoring.
+/// In CSCOXREG the estimate of g2 grows without end and stops where the criterion is met, so
+/// only the standard error of [f=0] is compared there.
+#[test]
+fn a_covariate_in_other_units_beside_a_singular_information_matrix() {
+    let dir =
+        std::env::temp_dir().join(format!("statscraft-csreg-singular-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let data = format!(
+        "DATA LIST FREE / str psu w f g2 x ybin yord t status.\n\
+         BEGIN DATA\n\
+         1 1 2 0 0 -2 0 1 2 1  1 1 2 1 0 -1 0 1 4 1  1 2 2 0 0 0 0 2 5 1  1 2 2 1 0 1 1 2 6 0\n\
+         1 3 2 0 0 2 1 3 8 1  1 3 2 1 0 3 1 3 9 1  2 1 3 0 0 -2 1 1 3 1  2 1 3 1 0 -1 0 2 2 1\n\
+         2 2 3 0 0 0 0 2 6 0  2 2 3 1 0 1 1 3 7 1  2 3 3 0 0 2 1 3 10 1  2 3 3 1 1 0 1 3 15 0\n\
+         2 3 3 0 1 1 1 3 16 0\n\
+         END DATA.\nCD '{}'.\n\
+         CSPLAN ANALYSIS /PLAN FILE='plan.json' /PLANVARS ANALYSISWEIGHT=w\n\
+         \x20 /DESIGN STRATA=str CLUSTER=psu /ESTIMATOR TYPE=WR.\n",
+        dir.display()
+    );
+    for command in [
+        "CSLOGISTIC ybin BY f g2 WITH x /PLAN FILE='plan.json' /MODEL f g2 x
+         /STATISTICS PARAMETER SE.",
+        "CSCOXREG t BY f g2 WITH x /VARIABLES STATUS=status(1) /PLAN FILE='plan.json' /MODEL f g2 x
+         /STATISTICS PARAMETER SE.",
+        "CSORDINAL yord WITH x /PLAN FILE='plan.json' /MODEL x /PRINT HISTORY(1).",
+    ] {
+        let (_, base) = run(&format!("{data}{command}\n"));
+        let (_, scaled) = run(&format!("{data}COMPUTE x = x * 10000000.\n{command}\n"));
+        // the tests of the effects, and the standard error of [f=0] where f is in the model
+        let (a, b) = (
+            find(&scaled, "Tests of Model Effects", 0),
+            find(&base, "Tests of Model Effects", 0),
+        );
+        assert_eq!(a.rows.len(), b.rows.len(), "{command}");
+        let mut pairs: Vec<(Cell, Cell)> = if command.starts_with("CSCOXREG") {
+            Vec::new()
+        } else {
+            a.rows
+                .iter()
+                .flatten()
+                .cloned()
+                .zip(b.rows.iter().flatten().cloned())
+                .collect()
+        };
+        if command.contains(" f ") {
+            let se = |t: &[Table]| {
+                let p = find(t, "Parameter Estimates", 0);
+                let key = row_keys(p)
+                    .into_iter()
+                    .find(|k| k.ends_with("[f=0]"))
+                    .unwrap();
+                cell(p, &key, "Std. Error").clone()
+            };
+            let (sa, sb) = (se(&scaled), se(&base));
+            assert!(
+                matches!(sb, Cell::Number(n) if n > 0.0),
+                "{command}: {sb:?}"
+            );
+            pairs.push((sa, sb));
+        }
+        for (x, y) in pairs {
+            match (x, y) {
+                (Cell::Number(x), Cell::Number(y)) => assert!(
+                    (x - y).abs() <= 1e-6 * y.abs().max(1e-3),
+                    "{command}: {x} is not {y}"
+                ),
+                (x, y) => assert_eq!(x, y, "{command}"),
+            }
+        }
+        if command.starts_with("CSORDINAL") {
+            let history = |t: &[Table]| find(t, "Iteration History", 0).rows.len();
+            assert_eq!(history(&scaled), history(&base), "{command}");
+        }
+    }
+}

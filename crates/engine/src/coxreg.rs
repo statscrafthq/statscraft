@@ -36,7 +36,7 @@
 use crate::crosstabs::{Key, categories, distinct_keys};
 use crate::descriptives::{case_weights, number};
 use crate::dist::{chi_square_p, normal_quantile};
-use crate::matrix::{Matrix, inverse};
+use crate::matrix::{Matrix, inverse_scaled};
 use crate::model_terms::{
     Covariates, distinct_terms, expand_terms, independent_in, listed_terms, method_name, prefix8,
     sorted, step_cell, wald,
@@ -237,11 +237,25 @@ fn fit(rows: &[Row], strata: usize, cols: &[usize], criteria: &CoxregCriteria) -
     let (mut ll, mut u, mut info) = derivatives(rows, strata, cols, &b);
     let mut converged = p == 0;
     let mut problem = None;
+    // the spread of each (centred) column: a coefficient counts as near 0 below 1e-3 of one
+    // unit of spread, so the units of a covariate do not decide when BCON is met
+    let total_w: f64 = rows.iter().map(|r| r.w).sum();
+    let near_zero: Vec<f64> = cols
+        .iter()
+        .map(|&c| {
+            let s = (rows.iter().map(|r| r.w * r.x[c] * r.x[c]).sum::<f64>() / total_w).sqrt();
+            if s.is_finite() && s > 0.0 {
+                1e-3 / s
+            } else {
+                1e-3
+            }
+        })
+        .collect();
     for _ in 0..criteria.iterate {
         if p == 0 {
             break;
         }
-        let Some((inv, _)) = inverse(&info) else {
+        let Some((inv, _)) = inverse_scaled(&info) else {
             problem = Some(
                 "the information matrix is singular, so a covariate cannot be estimated; the estimates are not reliable"
                     .to_string(),
@@ -277,7 +291,8 @@ fn fit(rows: &[Row], strata: usize, cols: &[usize], criteria: &CoxregCriteria) -
         let relative = b
             .iter()
             .zip(&delta)
-            .map(|(old, d)| d.abs() / old.abs().max(1e-3))
+            .zip(&near_zero)
+            .map(|((old, d), floor)| d.abs() / old.abs().max(*floor))
             .fold(0.0, f64::max);
         let ll_change = ((nll - ll) / ll.abs().max(f64::MIN_POSITIVE)).abs();
         b = nb;
@@ -291,7 +306,7 @@ fn fit(rows: &[Row], strata: usize, cols: &[usize], criteria: &CoxregCriteria) -
             break;
         }
     }
-    let cov = inverse(&info).map_or_else(|| vec![vec![f64::NAN; p]; p], |(inv, _)| inv);
+    let cov = inverse_scaled(&info).map_or_else(|| vec![vec![f64::NAN; p]; p], |(inv, _)| inv);
     Fit {
         cols: cols.to_vec(),
         b,
@@ -328,7 +343,7 @@ fn score_test(rows: &[Row], strata: usize, fit: &Fit, extra: &[usize]) -> f64 {
     }
     if m > 0 {
         let i11: Matrix = (0..m).map(|r| info[r][..m].to_vec()).collect();
-        let Some((inv11, _)) = inverse(&i11) else {
+        let Some((inv11, _)) = inverse_scaled(&i11) else {
             return 0.0;
         };
         for r in 0..q {
@@ -343,7 +358,7 @@ fn score_test(rows: &[Row], strata: usize, fit: &Fit, extra: &[usize]) -> f64 {
             }
         }
     }
-    let Some((inv, det)) = inverse(&s) else {
+    let Some((inv, det)) = inverse_scaled(&s) else {
         return 0.0;
     };
     if det <= 0.0 {
@@ -426,7 +441,7 @@ impl Model<'_> {
                     .iter()
                     .map(|&r| positions.iter().map(|&s| fit.cov[r][s]).collect())
                     .collect();
-                let Some((inv, _)) = inverse(&c22) else {
+                let Some((inv, _)) = inverse_scaled(&c22) else {
                     return (f64::NAN, df);
                 };
                 let beta: Vec<f64> = positions.iter().map(|&r| fit.b[r]).collect();
