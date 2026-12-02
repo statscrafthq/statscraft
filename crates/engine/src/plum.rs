@@ -28,7 +28,8 @@ use crate::crosstabs::{Key, categories, distinct_keys};
 use crate::descriptives::{case_weights, number};
 use crate::dist::{chi_square_p, ln_gamma, normal_cdf, normal_quantile};
 use crate::glm::{
-    Data, Effect, design, effects_of, find_effect, ginverse, key_value_text, parameter_name,
+    Data, Effect, design, effects_of, find_effect, ginverse, ginverse_scaled, key_value_text,
+    parameter_name,
 };
 use crate::matrix::{Matrix, inverse, multiply, transpose};
 use crate::npar_tests::text;
@@ -511,7 +512,7 @@ pub(crate) fn wald_tests(
                 .collect()
         })
         .collect();
-    let (inv, rank) = ginverse(&lcl, 1e-10);
+    let (inv, rank) = ginverse_scaled(&lcl, 1e-10);
     let d: Vec<f64> = l
         .iter()
         .zip(&c)
@@ -565,14 +566,17 @@ type SaveColumn = (
 /// The location columns centred and scaled to unit spread for the fit, so that the information
 /// matrix is well conditioned whatever the size of the values. The linear predictor is
 /// (theta_j - x'b) times the scale: with x = m + s x' the thresholds become theta_j - m'b and the
-/// location coefficients s b, which `back` undoes (b = T b').
+/// location coefficients s b, which `back` undoes (b = T b'). The scale columns z enter as
+/// exp(-z'tau) with no intercept to absorb a mean, so they are only divided by their root mean
+/// square r, and tau = tau' / r.
 struct Rescale {
     mean: Vec<f64>,
     spread: Vec<f64>,
+    z_size: Vec<f64>,
 }
 
 impl Rescale {
-    fn new(x: &[Vec<f64>], w: &[f64]) -> Rescale {
+    fn new(x: &[Vec<f64>], z: &[Vec<f64>], w: &[f64]) -> Rescale {
         let p = x.first().map_or(0, Vec::len);
         let total: f64 = w.iter().sum::<f64>().max(f64::MIN_POSITIVE);
         let mut mean = Vec::with_capacity(p);
@@ -599,7 +603,29 @@ impl Rescale {
             mean.push(m);
             spread.push(if s.is_finite() && s > 0.0 { s } else { 1.0 });
         }
-        Rescale { mean, spread }
+        let z_size = (0..z.first().map_or(0, Vec::len))
+            .map(|j| {
+                let r = (z
+                    .iter()
+                    .zip(w)
+                    .map(|(row, wi)| wi * row[j] * row[j])
+                    .sum::<f64>()
+                    / total)
+                    .sqrt();
+                if r.is_finite() && r > 0.0 { r } else { 1.0 }
+            })
+            .collect();
+        Rescale {
+            mean,
+            spread,
+            z_size,
+        }
+    }
+
+    fn apply_z(&self, z: &[Vec<f64>]) -> Vec<Vec<f64>> {
+        z.iter()
+            .map(|row| row.iter().zip(&self.z_size).map(|(v, r)| v / r).collect())
+            .collect()
     }
 
     fn apply(&self, x: &[Vec<f64>]) -> Vec<Vec<f64>> {
@@ -641,6 +667,10 @@ impl Rescale {
             for c in 0..px {
                 row[at + c] += self.mean[c] / self.spread[c];
             }
+        }
+        let at = k + model.location_size();
+        for c in 0..model.pz() {
+            t[at + c][at + c] = 1.0 / self.z_size[c];
         }
         t
     }
@@ -915,8 +945,9 @@ impl Engine {
             .collect();
         let k = jn - 1;
         let weights: Vec<f64> = observed.iter().map(|row| row.iter().sum()).collect();
-        let rescale = Rescale::new(&x, &weights);
+        let rescale = Rescale::new(&x, &z, &weights);
         let x_scaled = rescale.apply(&x);
+        let z_scaled = rescale.apply_z(&z);
         let total: f64 = counts.iter().flatten().sum();
         let mut cumulative = 0.0;
         let start: Vec<f64> = (0..k)
@@ -930,7 +961,7 @@ impl Engine {
             link: command.link,
             counts: &counts,
             x: &x_scaled,
-            z: &z,
+            z: &z_scaled,
             parallel: true,
             scale: false,
         };
@@ -969,11 +1000,11 @@ impl Engine {
         let size = model.size();
         let (covariance, rank) = {
             let observed_info = negated(&fit.eval.hessian);
-            let (g, rank) = ginverse(&observed_info, criteria.singular);
+            let (g, rank) = ginverse_scaled(&observed_info, criteria.singular);
             if (0..size).all(|i| g[i][i] > 0.0) {
                 (g, rank)
             } else {
-                ginverse(&fit.eval.information, criteria.singular)
+                ginverse_scaled(&fit.eval.information, criteria.singular)
             }
         };
         if rank < size {
@@ -995,7 +1026,11 @@ impl Engine {
         for step in &mut fit.history {
             step.b = apply_t(&step.b);
         }
-        let model = &Model { x: &x, ..*model };
+        let model = &Model {
+            x: &x,
+            z: &z,
+            ..*model
+        };
         let constant = if command.print.is_some_and(|p| p.kernel) {
             0.0
         } else {

@@ -359,3 +359,119 @@ fn constant_covariate_is_left_out() {
     assert_eq!(table.rows[k][2], Cell::Number(0.0));
     assert_eq!(table.rows[k][3], Cell::Empty);
 }
+
+/// Two groups of seven cases, x = 10000001..10000007 in each: g matters, x does not.
+const FAR: &str = "DATA LIST FREE / y g x.
+BEGIN DATA
+1 1 1 1 1 2 1 1 3 1 1 4 1 1 5 1 1 6 2 1 7
+2 2 1 2 2 2 2 2 3 2 2 4 2 2 5 2 2 6 1 2 7
+END DATA.
+COMPUTE x = x + 10000000.
+";
+
+#[test]
+fn wald_removal_keeps_a_factor_beside_a_covariate_far_from_0() {
+    // the Wald tests use the covariance of the fit on centred columns: before, the raw
+    // information was inverted again and g was removed with a chi-square of 0. R glm: the
+    // model with g alone has -2LL 11.48325691 (lab/oracles/scaled-inverse/nomreg.R)
+    let t = run_on(
+        FAR,
+        "NOMREG y (BASE=LAST) BY g WITH x /MODEL | BACKWARD = g x
+          /STEPWISE = REMOVALMETHOD(WALD) POUT(0.10) /PRINT = STEP.",
+    );
+    let step = "Step Summary";
+    let m2ll = "Model Fitting Criteria / -2 Log Likelihood";
+    let keys = row_keys(t.iter().find(|t| t.title == step).unwrap());
+    assert_eq!(keys, ["0 / Entered", "1 / Removed"]);
+    check(&t, &[(step, "1 / Removed", m2ll, 11.48325691)]);
+    let table = t.iter().find(|t| t.title == step).unwrap();
+    assert_eq!(table.rows[1][2], Cell::Text("x".into()));
+}
+
+#[test]
+fn score_entry_of_a_covariate_far_from_0() {
+    // the score statistic is found on centred columns of unit spread; R: the Rao score test
+    // of x in a binomial glm, 4.727272727, and -2LL 11.1481882 with x
+    let data = "DATA LIST FREE / y x.
+BEGIN DATA
+2 1 2 2 2 3 1 4 2 5 2 6 1 7 1 8 2 9 1 10 1 11 1 12
+END DATA.
+COMPUTE x = x + 10000000.
+";
+    let t = run_on(
+        data,
+        "NOMREG y (BASE=LAST) WITH x /MODEL | FORWARD = x
+          /STEPWISE = ENTRYMETHOD(SCORE) PIN(0.05) /PRINT = STEP.",
+    );
+    let step = "Step Summary";
+    check(
+        &t,
+        &[
+            (
+                step,
+                "1 / Entered",
+                "Effect Selection Tests / Chi-Square",
+                4.727272727,
+            ),
+            (
+                step,
+                "1 / Entered",
+                "Model Fitting Criteria / -2 Log Likelihood",
+                11.1481882,
+            ),
+        ],
+    );
+}
+
+#[test]
+fn joint_test_of_a_factor_and_a_covariate_in_millions() {
+    // L C L' is judged on its correlation form, so the row of x (variance near 1e-13) stays in
+    // the joint test. R nnet::multinom with x in units: logit 1 4.567077463, logit 2
+    // 2.510508811, both 4.835858307
+    let data = "DATA LIST FREE / y g x.
+BEGIN DATA
+1 1 -10 1 1 -5 1 2 -10 1 2 -5 2 1 0 2 1 2 2 2 0 2 2 2
+3 1 5 3 1 10 3 2 5 3 2 10 1 2 5 2 1 -5 3 2 0
+END DATA.
+COMPUTE x = x * 1000000.
+";
+    let t = run_on(
+        data,
+        "NOMREG y (BASE=LAST) BY g WITH x /TEST = 'joint' g 1 -1; x 1 /PRINT = PARAMETER.",
+    );
+    check(
+        &t,
+        &[
+            ("joint", "1", "Wald", 4.567077463),
+            ("joint", "1", "df", 2.0),
+            ("joint", "2", "Wald", 2.510508811),
+            ("joint", "All logits", "Wald", 4.835858307),
+            ("joint", "All logits", "df", 4.0),
+        ],
+    );
+}
+
+#[test]
+fn covariate_in_tiny_units_is_not_stopped_by_its_gradient() {
+    // the gradient criterion is min(LCONVERGE, PCONVERGE), off at the default LCONVERGE of 0:
+    // before, a gradient below 1e-6 (x in units of 1e-7) stopped the fit after one iteration.
+    // R nnet::multinom with x in units, coefficients times 1e7
+    let data = "DATA LIST FREE / y x.
+BEGIN DATA
+1 -5 1 -4 1 -3 1 -2 2 -1 2 0 2 1 2 2 3 3 3 4 3 5 3 6 1 2 3 -2
+END DATA.
+COMPUTE x = x / 10000000.
+";
+    let t = run_on(
+        data,
+        "NOMREG y (BASE=LAST) WITH x /INTERCEPT=EXCLUDE /PRINT = PARAMETER.",
+    );
+    let p = "Parameter Estimates";
+    check(
+        &t,
+        &[
+            (p, "1 / x", "B", -7971682.327),
+            (p, "2 / x", "B", -3220710.285),
+        ],
+    );
+}

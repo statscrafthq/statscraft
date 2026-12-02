@@ -413,3 +413,63 @@ fn constant_covariate_is_left_out() {
     assert_eq!(table.rows[k][2], Cell::Number(0.0));
     assert_eq!(table.rows[k][3], Cell::Empty);
 }
+
+#[test]
+fn scale_covariate_in_millions() {
+    // the scale columns are divided by their root mean square for the fit: before, z of 0 or
+    // 5000000 failed with "a cell with cases has no probability". R ordinal::clm with z of 0
+    // or 1, tau divided by 5e6 (lab/oracles/scaled-inverse/plum.R)
+    let data = "DATA LIST FREE / y x z.
+BEGIN DATA
+1 1 0 1 2 0 1 3 0 2 2 0 2 3 0 2 4 0 3 4 0 3 5 0 3 6 0
+1 1 5000000 1 3 5000000 1 5 5000000 2 2 5000000 2 4 5000000 2 5 5000000
+3 2 5000000 3 4 5000000 3 6 5000000
+END DATA.
+";
+    let t = run_on(
+        data,
+        "PLUM y WITH x z /LOCATION = x /SCALE = z /CRITERIA = PCONVERGE(1E-10)
+          /PRINT = PARAMETER.",
+    );
+    let p = "Parameter Estimates";
+    check(
+        &t,
+        &[
+            (p, "Threshold / [y=1]", "Estimate", 4.740453841),
+            (p, "Threshold / [y=2]", "Estimate", 8.611796381),
+            (p, "Location / x", "Estimate", 2.020037307),
+            (p, "Location / x", "Std. Error", 1.099691914),
+            (p, "Scale / z", "Estimate", 2.469863482e-07),
+            (
+                p,
+                "Scale / z",
+                "Wald",
+                (2.469863482e-07_f64 / 1.375430829e-07).powi(2),
+            ),
+        ],
+    );
+}
+
+#[test]
+fn joint_test_of_a_factor_and_a_covariate_in_tens_of_millions() {
+    // L C L' is judged on its correlation form: before, the row of x was dropped and the joint
+    // test had 1 df. R MASS::polr with x in units: 6.138737871 on 2 df
+    let data = "DATA LIST FREE / y g x.
+BEGIN DATA
+1 1 1 1 1 2 1 2 1 2 2 2 2 1 3 2 1 4 2 2 3 3 2 4
+3 1 5 3 1 6 3 2 5 3 2 6 1 2 4 2 1 1 3 2 2
+END DATA.
+COMPUTE x = x * 10000000.
+";
+    let t = run_on(
+        data,
+        "PLUM y BY g WITH x /TEST = 'joint' g 1 -1; x 1 /PRINT = PARAMETER.",
+    );
+    check(
+        &t,
+        &[
+            ("Test Results", "joint", "Wald", 6.138737871),
+            ("Test Results", "joint", "df", 2.0),
+        ],
+    );
+}

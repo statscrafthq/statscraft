@@ -50,7 +50,7 @@ use crate::descriptives::{case_weights, number};
 use crate::dist::{chi_square_p, ln_gamma, normal_quantile};
 use crate::format::category_text;
 use crate::glm::{
-    Effect, Part, default_terms, effects_of, ginverse, intercept_term, sweep_in_order,
+    Effect, Part, default_terms, effects_of, ginverse_scaled, intercept_term, sweep_in_order,
 };
 use crate::matrix::{Matrix, inverse, multiply, transpose};
 use crate::npar_tests::text;
@@ -421,10 +421,11 @@ impl Model {
         let mut b = rescale.to_scaled(&raw);
         let mut ll = model.log_likelihood(&cols, &b);
         let mut history = vec![(ll, rescale.to_raw(&b))];
-        let gradient_tolerance = [c.lconverge, c.pconverge]
-            .into_iter()
-            .filter(|&v| v > 0.0)
-            .reduce(f64::min);
+        // the gradient criterion is min(LCONVERGE, PCONVERGE), so it is in use only when both
+        // are: by default (LCONVERGE 0) the gradient, whose size follows the covariates' units,
+        // does not stop the iterations
+        let gradient_tolerance =
+            (c.lconverge > 0.0 && c.pconverge > 0.0).then(|| c.lconverge.min(c.pconverge));
         let mut converged = false;
         let mut iterations = 0;
         loop {
@@ -666,8 +667,11 @@ fn select(
                 for l in 0..l_count {
                     b[l * q1..l * q1 + q0].copy_from_slice(&fit.b[l * q0..(l + 1) * q0]);
                 }
-                let (info, g) = model.information(&cols, &b);
-                let (inv, _) = ginverse(&info, 1e-10);
+                // on centred columns of unit spread: the statistic is the same in any
+                // parameterisation, and a covariate far from 0 or in other units keeps its place
+                let (rescale, scaled) = Rescale::new(model, &cols, intercept);
+                let (info, g) = scaled.information(&cols, &rescale.to_scaled(&b));
+                let (inv, _) = ginverse_scaled(&info, 1e-10);
                 let score: f64 = (0..g.len())
                     .map(|i| (0..g.len()).map(|j| g[i] * inv[i][j] * g[j]).sum::<f64>())
                     .sum();
@@ -711,8 +715,11 @@ fn select(
             no_number.set(true);
             return None;
         }
+        // the covariance of the fit, found on centred columns of unit spread
         let cov = if rules.wald_removal {
-            ginverse(&fit.info, 1e-10).0
+            fit.cov
+                .clone()
+                .unwrap_or_else(|| ginverse_scaled(&fit.info, 1e-10).0)
         } else {
             Vec::new()
         };
@@ -736,7 +743,7 @@ fn select(
                     .iter()
                     .map(|&i| at.iter().map(|&j| cov[i][j]).collect())
                     .collect();
-                let (inv, rank) = ginverse(&sub, 1e-10);
+                let (inv, rank) = ginverse_scaled(&sub, 1e-10);
                 let b: Vec<f64> = at.iter().map(|&i| fit.b[i]).collect();
                 let wald: f64 = (0..b.len())
                     .map(|i| (0..b.len()).map(|j| b[i] * inv[i][j] * b[j]).sum::<f64>())
@@ -1855,7 +1862,7 @@ impl Engine {
                             .collect()
                     })
                     .collect();
-                let (inv, rank) = ginverse(&lcl, 1e-10);
+                let (inv, rank) = ginverse_scaled(&lcl, 1e-10);
                 let statistic: f64 = (0..d.len())
                     .map(|i| (0..d.len()).map(|j| d[i] * inv[i][j] * d[j]).sum::<f64>())
                     .sum();
