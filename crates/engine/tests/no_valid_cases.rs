@@ -229,32 +229,33 @@ fn run_check(source: &str) -> (bool, Vec<String>, Vec<statscraft_engine::Table>)
     (erred, engine.warnings().to_vec(), tables)
 }
 
-/// Regression pin: HOMALS must exclude user-missing values just as it excludes system-missing ones.
-#[test]
-#[ignore = "engine bug: HOMALS ignores user-missing values (crates/engine/src/multiple_correspondence.rs)"]
-fn homals_excludes_user_missing_values() {
-    let (erred, warnings, tables) = run_check(&format!(
-        "{DATA}MISSING VALUES g h x z y b o s w (LOWEST THRU HIGHEST).\n\
-         HOMALS VARIABLES=g(3) h(2) o(4).\n"
+/// HOMALS and OVERALS ignore user-missing declarations, as the manual says: a declared value
+/// from 1 to the largest category stays a valid category. Declaring every value user-missing
+/// must leave every table as it is.
+fn same_without_declaration(command: &str) {
+    let (plain_erred, _, plain) = run_check(&format!("{DATA}{command}\n"));
+    let (declared_erred, _, declared) = run_check(&format!(
+        "{DATA}MISSING VALUES g h x z y b o s w (LOWEST THRU HIGHEST).\n{command}\n"
     ));
-    assert!(
-        erred || !warnings.is_empty() || !tables.iter().any(|t| t.title == "Model Summary"),
-        "HOMALS fitted a Model Summary with all values user-missing"
-    );
+    assert!(!plain_erred && !declared_erred, "{command} failed");
+    let text = |tables: &[statscraft_engine::Table]| {
+        tables
+            .iter()
+            .map(|t| format!("{} {:?}", t.title, t.rows))
+            .collect::<Vec<_>>()
+    };
+    assert!(!plain.is_empty(), "{command} gave no table");
+    assert_eq!(text(&plain), text(&declared), "{command}");
 }
 
-/// Regression pin: OVERALS must exclude user-missing values just as it excludes system-missing ones.
 #[test]
-#[ignore = "engine bug: OVERALS ignores user-missing values (crates/engine/src/overals.rs)"]
-fn overals_excludes_user_missing_values() {
-    let (erred, warnings, tables) = run_check(&format!(
-        "{DATA}MISSING VALUES g h x z y b o s w (LOWEST THRU HIGHEST).\n\
-         OVERALS VARIABLES=g(3) h(2) o(4) /ANALYSIS=g h o /SETS=3(1,1,1).\n"
-    ));
-    assert!(
-        erred || !warnings.is_empty() || !tables.iter().any(|t| t.title == "Summary of Analysis"),
-        "OVERALS fitted a Summary of Analysis with all values user-missing"
-    );
+fn homals_ignores_user_missing_declarations() {
+    same_without_declaration("HOMALS VARIABLES=g(3) h(2) o(4).");
+}
+
+#[test]
+fn overals_ignores_user_missing_declarations() {
+    same_without_declaration("OVERALS VARIABLES=g(3) h(2) o(4) /ANALYSIS=g h o /SETS=3(1,1,1).");
 }
 
 /// Regression pin: GENLOG with all zero case weights must not fit a model without an error or warning.
