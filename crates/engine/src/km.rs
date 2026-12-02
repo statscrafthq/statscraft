@@ -66,8 +66,8 @@ pub(crate) struct Curve {
     pub longest: f64,
     /// The longest time holds both an event and a censored case.
     pub tied_at_end: bool,
-    /// The number of cases, whatever their weights.
-    pub cases: usize,
+    /// The total weight of the group: the number of cases, a weight counting as repeated cases.
+    pub weight: f64,
 }
 
 pub(crate) fn curve(obs: &[Obs]) -> Curve {
@@ -75,7 +75,7 @@ pub(crate) fn curve(obs: &[Obs]) -> Curve {
     sort_obs(&mut sorted);
     let mut c = Curve {
         longest: sorted.last().map_or(0.0, |o| o.time),
-        cases: sorted.len(),
+        weight: sorted.iter().map(|o| o.weight).sum(),
         ..Curve::default()
     };
     // those still at risk from each case on, summed from the end so the last ones are exact
@@ -706,8 +706,9 @@ impl Engine {
             for (mut row, c) in all_curves() {
                 let (mean, mut se) = c.mean();
                 limited |= c.times.last().is_none_or(|&t| t < c.longest);
-                // one case says nothing about spread: no standard error, no interval
-                let one = c.cases == 1;
+                // one case (a total weight of 1 or less) says nothing about spread: no standard
+                // error, no interval
+                let one = c.weight <= 1.0;
                 single |= one;
                 if one {
                     se = None;
@@ -729,7 +730,7 @@ impl Engine {
             }
             if single {
                 warnings.push(
-                    "PRINT=MEAN: a group of one case has no standard error or confidence interval for its mean and median; they are left empty".into(),
+                    "PRINT=MEAN: a group of one case (weights summing to 1 or less) has no standard error or confidence interval for its mean and median; they are left empty".into(),
                 );
             }
             let caption = limited
@@ -1123,19 +1124,7 @@ mod tests {
             obs(3.0, false),
             obs(5.0, true),
         ];
-        // the curves are the same; only the count of rows differs (3 rows, 5 repeated cases)
-        let (weighted, unweighted) = (curve(&heavy), curve(&repeated));
-        assert_eq!((weighted.cases, unweighted.cases), (3, 5));
-        assert_eq!(
-            Curve {
-                cases: 0,
-                ..weighted
-            },
-            Curve {
-                cases: 0,
-                ..unweighted
-            }
-        );
+        assert_eq!(curve(&heavy), curve(&repeated));
         // fractional weights that all have the event end the curve at exactly 0
         let tenths: Vec<Obs> = (0..3)
             .map(|k| Obs {

@@ -190,3 +190,44 @@ END DATA.
     }
     assert!(warnings.iter().any(|w| w.contains("one case")));
 }
+
+#[test]
+fn a_km_group_is_judged_by_its_total_weight() {
+    // a weight counts as repeated cases: one row of weight 2 is two cases and keeps its standard
+    // error; weights that sum to 1 or less leave it empty, like a single case
+    let data = |w: &str| {
+        format!(
+            "DATA LIST FREE / t status g w.
+BEGIN DATA
+1 1 1 1
+3 1 1 1
+5 1 2 {w}
+END DATA.
+WEIGHT BY w.
+"
+        )
+    };
+    let second = |w: &str| {
+        let (tables, warnings) = run(&format!(
+            "{}KM t BY g /STATUS=status(1) /PRINT=MEAN.",
+            data(w)
+        ));
+        let t = table(&tables, "Means and Medians for Survival Time");
+        (
+            t.rows[1][t.row_headers..]
+                .iter()
+                .map(number)
+                .collect::<Vec<_>>(),
+            warnings,
+        )
+    };
+    let (heavy, warnings) = second("2");
+    assert!(
+        heavy[1].is_some(),
+        "two cases keep the standard error: {heavy:?}"
+    );
+    assert!(warnings.iter().all(|w| !w.contains("one case")));
+    let (light, warnings) = second("0.5");
+    assert_eq!([light[1], light[2], light[3]], [None; 3]);
+    assert!(warnings.iter().any(|w| w.contains("one case")));
+}

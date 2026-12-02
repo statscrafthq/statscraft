@@ -9,7 +9,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - LOGISTIC REGRESSION, ARIMA, TSMODEL (ARIMA with regressors), NLR, CNLR and GENLOG (cell covariates) no longer depend on the units of a covariate: a covariate in millions gives the same score tests, estimates and standard errors as the same covariate in units.
 - [CTABLES](docs/commands/ctables.md) keeps a TOTALN, or a percentage of it, that is above zero when FORMAT EMPTY blanks the empty cells, shows MEAN.SE and SUM.SE for a cell whose weight is between 1 and 1.5, and takes a category as empty (EMPTY=EXCLUDE) when only cases without weight fall in it.
 - [CTABLES](docs/commands/ctables.md) CATEGORIES KEY=LABEL puts values without a label after the labelled ones in both orders, and the chi-square test and the column proportion test leave out a table whose rows and columns are one variable or, with weights, a table without weighted counts or weighted row or column percentages, with the reason in the note.
-- [KM](docs/commands/km.md) leaves the standard error and confidence interval of the mean and median empty for a group of one case, with a warning.
+- [KM](docs/commands/km.md) leaves the standard error and confidence interval of the mean and median empty for a group of one case (weights summing to 1 or less), with a warning.
 - The complex samples commands ([CSTABULATE](docs/commands/cstabulate.md), [CSGLM](docs/commands/csglm.md) and the other models) leave standard errors, intervals and tests empty, with a warning, when the Yates-Grundy variance of an UNEQUAL_WOR design is negative, instead of showing 0 or a zero-width interval; a design with one sampling unit in every stratum warns that no degrees of freedom are left.
 
 ## 0.60.0 (2026-12-02)
