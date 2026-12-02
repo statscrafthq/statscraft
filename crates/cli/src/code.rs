@@ -3,6 +3,7 @@
 //! no files, network, modules, timers, environment or processes. The script only orders tool
 //! calls; data still change only through syntax.
 
+use rquickjs::allocator::{Allocator, RustAllocator};
 use rquickjs::{CatchResultExt, CaughtError, Context, Ctx, Function, Runtime, Value as Js};
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
@@ -70,41 +71,35 @@ fn sandboxed(
     logs: Rc<RefCell<Vec<String>>>,
 ) -> Result<Value, Value> {
     let failed = |message: String| json!({ "message": message });
-    let runtime = Runtime::new().map_err(|e| failed(e.to_string()))?;
-    runtime.set_memory_limit(limits.heap);
+    let reached = Reached::default();
+    let heap = Capped {
+        used: 0,
+        limit: limits.heap,
+        reached: reached.heap.clone(),
+    };
+    let runtime = Runtime::new_with_alloc(heap).map_err(|e| failed(e.to_string()))?;
     runtime.set_max_stack_size(limits.stack);
     let start = Instant::now();
     let in_tools = Rc::new(Cell::new(Duration::ZERO));
-    let timed_out = Rc::new(Cell::new(false));
     {
-        let (in_tools, timed_out) = (in_tools.clone(), timed_out.clone());
+        let (in_tools, time) = (in_tools.clone(), reached.time.clone());
         runtime.set_interrupt_handler(Some(Box::new(move || {
             let over = start.elapsed().saturating_sub(in_tools.get()) > limits.time;
-            timed_out.set(timed_out.get() || over);
+            time.set(time.get() || over);
             over
         })));
     }
     // Context::full has no std or os module: those exist only in QuickJS's own command line
     let context = Context::full(&runtime).map_err(|e| failed(e.to_string()))?;
     context.with(|ctx| {
-        let limit_error = |message: String| {
-            let mut error = failed(message);
-            if timed_out.get() {
-                error = failed(format!(
-                    "the script ran longer than its limit of {} s of its own time (time inside \
-                     tool calls does not count)",
-                    limits.time.as_secs_f64()
-                ));
-            }
-            error
-        };
+        let script_error = |e| caught(e, &limits, &reached);
         install(&ctx, tools, call, in_tools.clone(), logs)
             .catch(&ctx)
             .map_err(|e| failed(format!("{e}")))?;
         let function: Js = ctx
             .eval_with_options(format!("({code}\n)"), options())
             .catch(&ctx)
-            .map_err(|e| caught(e, &limits, &limit_error))?;
+            .map_err(script_error)?;
         let Some(function) = function.into_function() else {
             return Err(failed(
                 "code must be an async arrow function, such as async () => { ... }".into(),
@@ -123,12 +118,12 @@ fn sandboxed(
                         .into(),
                 ));
             }
-            Err(e) => return Err(caught(e, &limits, &limit_error)),
+            Err(e) => return Err(script_error(e)),
         };
         let text = ctx
             .json_stringify(result)
             .catch(&ctx)
-            .map_err(|e| caught(e, &limits, &limit_error))?;
+            .map_err(script_error)?;
         match text {
             Some(text) => {
                 serde_json::from_str(&text.to_string().map_err(|e| failed(e.to_string()))?)
@@ -175,8 +170,84 @@ fn install<'js>(
     ctx.eval_with_options::<(), _>(PRELUDE, options)
 }
 
+/// Which limits the script reached: the error then names the limit, whatever QuickJS threw (out
+/// of memory it may not manage to make an Error at all).
+#[derive(Default)]
+struct Reached {
+    time: Rc<Cell<bool>>,
+    heap: Rc<Cell<bool>>,
+}
+
+/// QuickJS's memory, with the heap limit kept here instead of by QuickJS, so that reaching it
+/// is known for certain.
+struct Capped {
+    used: usize,
+    limit: usize,
+    reached: Rc<Cell<bool>>,
+}
+
+impl Capped {
+    fn fits(&mut self, more: usize) -> bool {
+        let fits = self.used.saturating_add(more) <= self.limit;
+        if !fits {
+            self.reached.set(true);
+        }
+        fits
+    }
+}
+
+// SAFETY: every block comes from RustAllocator and goes back to it; this only counts sizes.
+// QuickJS never passes a null pointer to dealloc or realloc (rquickjs and js_realloc_rt
+// handle null before).
+unsafe impl Allocator for Capped {
+    fn alloc(&mut self, size: usize) -> *mut u8 {
+        if !self.fits(size) {
+            return std::ptr::null_mut();
+        }
+        let block = RustAllocator.alloc(size);
+        if !block.is_null() {
+            self.used += unsafe { RustAllocator::usable_size(block) };
+        }
+        block
+    }
+
+    fn calloc(&mut self, count: usize, size: usize) -> *mut u8 {
+        if !self.fits(count.saturating_mul(size)) {
+            return std::ptr::null_mut();
+        }
+        let block = RustAllocator.calloc(count, size);
+        if !block.is_null() {
+            self.used += unsafe { RustAllocator::usable_size(block) };
+        }
+        block
+    }
+
+    unsafe fn dealloc(&mut self, block: *mut u8) {
+        unsafe {
+            self.used -= RustAllocator::usable_size(block);
+            RustAllocator.dealloc(block);
+        }
+    }
+
+    unsafe fn realloc(&mut self, block: *mut u8, size: usize) -> *mut u8 {
+        let old = unsafe { RustAllocator::usable_size(block) };
+        if size > old && !self.fits(size - old) {
+            return std::ptr::null_mut();
+        }
+        let moved = unsafe { RustAllocator.realloc(block, size) };
+        if !moved.is_null() {
+            self.used = self.used - old + unsafe { RustAllocator::usable_size(moved) };
+        }
+        moved
+    }
+
+    unsafe fn usable_size(block: *mut u8) -> usize {
+        unsafe { RustAllocator::usable_size(block) }
+    }
+}
+
 /// The error of a script that threw or broke a limit, with its position in `code`.
-fn caught(error: CaughtError<'_>, limits: &Limits, limit_error: &dyn Fn(String) -> Value) -> Value {
+fn caught(error: CaughtError<'_>, limits: &Limits, reached: &Reached) -> Value {
     let (message, stack) = match &error {
         CaughtError::Exception(e) => (
             e.message().unwrap_or_default(),
@@ -194,6 +265,15 @@ fn caught(error: CaughtError<'_>, limits: &Limits, limit_error: &dyn Fn(String) 
         CaughtError::Error(e) => (e.to_string(), String::new()),
     };
     let message = match message.as_str() {
+        _ if reached.time.get() => format!(
+            "the script ran longer than its limit of {} s of its own time (time inside tool \
+             calls does not count)",
+            limits.time.as_secs_f64()
+        ),
+        _ if reached.heap.get() => format!(
+            "the script used more than its limit of {} MB of memory",
+            limits.heap >> 20
+        ),
         "out of memory" => format!(
             "the script used more than its limit of {} MB of memory",
             limits.heap >> 20
@@ -205,7 +285,7 @@ fn caught(error: CaughtError<'_>, limits: &Limits, limit_error: &dyn Fn(String) 
         ),
         _ => message,
     };
-    let mut error = limit_error(message);
+    let mut error = json!({ "message": message });
     if let Some((line, column)) = position(&stack) {
         error["line"] = line.into();
         error["column"] = column.into();
@@ -363,7 +443,7 @@ mod tests {
                 ..quick()
             },
         );
-        assert_eq!(out["ok"], false);
+        assert_eq!(out["ok"], false, "{out}");
         let message = out["error"]["message"].as_str().unwrap();
         assert!(message.contains("16 MB of memory"), "{message}");
     }
