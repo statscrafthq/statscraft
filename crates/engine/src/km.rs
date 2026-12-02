@@ -66,6 +66,8 @@ pub(crate) struct Curve {
     pub longest: f64,
     /// The longest time holds both an event and a censored case.
     pub tied_at_end: bool,
+    /// The number of cases, whatever their weights.
+    pub cases: usize,
 }
 
 pub(crate) fn curve(obs: &[Obs]) -> Curve {
@@ -73,6 +75,7 @@ pub(crate) fn curve(obs: &[Obs]) -> Curve {
     sort_obs(&mut sorted);
     let mut c = Curve {
         longest: sorted.last().map_or(0.0, |o| o.time),
+        cases: sorted.len(),
         ..Curve::default()
     };
     // those still at risk from each case on, summed from the end so the last ones are exact
@@ -699,9 +702,16 @@ impl Engine {
             }
             let mut rows = Vec::new();
             let mut limited = false;
+            let mut single = false;
             for (mut row, c) in all_curves() {
-                let (mean, se) = c.mean();
+                let (mean, mut se) = c.mean();
                 limited |= c.times.last().is_none_or(|&t| t < c.longest);
+                // one case says nothing about spread: no standard error, no interval
+                let one = c.cases == 1;
+                single |= one;
+                if one {
+                    se = None;
+                }
                 let bounds = |e: f64, se: Option<f64>| -> [Cell; 4] {
                     [
                         Cell::Number(e),
@@ -712,10 +722,15 @@ impl Engine {
                 };
                 row.extend(bounds(mean, se));
                 match c.percentile(0.5) {
-                    (Some(m), se) => row.extend(bounds(m, se)),
+                    (Some(m), se) => row.extend(bounds(m, se.filter(|_| !one))),
                     (None, _) => row.extend(std::iter::repeat_n(Cell::Empty, 4)),
                 }
                 rows.push(row);
+            }
+            if single {
+                warnings.push(
+                    "PRINT=MEAN: a group of one case has no standard error or confidence interval for its mean and median; they are left empty".into(),
+                );
             }
             let caption = limited
                 .then(|| "Where the longest time is censored, the mean stops at it.".to_string());

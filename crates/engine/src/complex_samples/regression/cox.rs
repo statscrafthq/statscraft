@@ -37,7 +37,7 @@
 //!   deviance and Cox-Snell from it, Schoenfeld w (x - xbar) at the event, score w U, DFBETA
 //!   w J^-1 U.
 
-use super::super::{Design, key_part, keys_of, numbers};
+use super::super::{Design, key_part, keys_of, numbers, sd};
 use super::{
     Estimates, Saved, Wald, information_inverse, padjust, padjust_note, parameter_names,
     test_cells, test_columns, test_values, wald,
@@ -460,7 +460,7 @@ impl Base {
                 var += gm * gl * c[m + 1][l + 1];
             }
         }
-        (self.h[j] * r, self.s[j].powf(r), r * var.max(0.0).sqrt())
+        (self.h[j] * r, self.s[j].powf(r), r * sd(var))
     }
 }
 
@@ -1202,7 +1202,7 @@ impl Engine {
                     (lo.min(x[j]), hi.max(x[j]))
                 });
             let bj = est.b[j].abs();
-            if bj * (hi - lo) >= 10.0 && est.v[j][j].max(0.0).sqrt() >= 3.0 * bj {
+            if bj * (hi - lo) >= 10.0 && sd(est.v[j][j]) >= 3.0 * bj {
                 warnings.push(format!(
                     "{NAME}: the estimate of {} may be infinite (perhaps no event in a group), so tests involving it are not reliable",
                     names[j]
@@ -1584,7 +1584,7 @@ impl Engine {
                     continue;
                 }
                 let mut row = vec![text(names[j].clone())];
-                let se = est.v[j][j].max(0.0).sqrt();
+                let se = sd(est.v[j][j]);
                 let (lo, hi) = (b - tq * se, b + tq * se);
                 if s.parameter {
                     row.push(number(Some(b)));
@@ -1702,7 +1702,7 @@ impl Engine {
             let mut out: Vec<Vec<Cell>> = Vec::new();
             for (i, row) in l.iter().enumerate() {
                 let e = est.estimate(row);
-                let se = est.quad(&est.v, row).max(0.0).sqrt();
+                let se = sd(est.quad(&est.v, row));
                 let k = k_values[i];
                 let mut cells = vec![
                     text(format!("Contrast {}", i + 1)),
@@ -2382,6 +2382,7 @@ impl Engine {
                 Some(out)
             }
         };
+        warnings.extend(design.notes().into_iter().map(|n| format!("{NAME}: {n}")));
         Ok(Outputs {
             tables,
             saved,
@@ -2485,7 +2486,7 @@ fn path_curve(
                 .map(|i| v0[i] - (0..q).map(|m| big_g[m] * ws[m][i]).sum::<f64>())
                 .collect();
             let var = design.covariance(&[influence])[0][0];
-            out.push((g, t.time, h, s, var.max(0.0).sqrt()));
+            out.push((g, t.time, h, s, sd(var)));
         }
     }
     out
@@ -2664,7 +2665,7 @@ fn prophazard_tables(
                 vec![
                     text(names[j].clone()),
                     number(Some(est.b[j])),
-                    number(Some(est.v[j][j].max(0.0).sqrt())),
+                    number(Some(sd(est.v[j][j]))),
                 ]
             })
             .collect();
