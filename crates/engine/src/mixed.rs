@@ -2501,6 +2501,8 @@ fn to_factor(model: &Model, blocks: &[usize], th: &[f64], floor: f64) -> Vec<f64
         let b = &model.blocks[k];
         let g = block_matrix(b, th);
         let scale = g.iter().flatten().fold(0.0_f64, |m, v| m.max(v.abs()));
+        // a block of zeros starts from a small identity
+        let scale = if scale > 0.0 { scale } else { 1.0 };
         let d = b.dim;
         let mut l = vec![vec![0.0; d]; d];
         for j in 0..d {
