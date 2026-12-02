@@ -375,7 +375,8 @@ fn fit_logistic(rows: &[Vec<f64>], y: &[usize], w: &[f64], k: usize, singular: f
     // separation leaves the information singular; a small ridge keeps the draw defined
     let cov = inverse_scaled(&info).map(|(m, _)| m).unwrap_or_else(|| {
         for (i, row) in info.iter_mut().enumerate() {
-            row[i] += 1e-8 * row[i].abs();
+            // relative to the diagonal, so the unit of a predictor does not matter; 1e-8 where it is 0
+            row[i] += if row[i] > 0.0 { 1e-8 * row[i] } else { 1e-8 };
         }
         inverse_scaled(&info).map_or_else(|| vec![vec![0.0; size]; size], |(m, _)| m)
     });
