@@ -13,7 +13,8 @@
 
 use crate::damaged_files::watch_own;
 use crate::no_valid_cases::COMMANDS;
-use crate::stats_syntax::{BASE, BIG, valid_seeds};
+use crate::stats_syntax::{BIG, base_dataset, valid_seeds};
+use statscraft_data::Dataset;
 use statscraft_engine::office::Item;
 use statscraft_engine::picture;
 use statscraft_engine::session::Session;
@@ -367,7 +368,12 @@ pub(crate) enum Seen {
 
 /// Runs `source` on the base dataset in a thread of a run's stack size; what is wrong with it.
 pub(crate) fn run(source: String, limit: Duration, files: bool) -> Ended {
-    match run_seen(source, limit, files) {
+    run_on(base_dataset().clone(), source, limit, files)
+}
+
+/// Runs `source` on `data` in a thread of a run's stack size; what is wrong with it.
+pub(crate) fn run_on(data: Dataset, source: String, limit: Duration, files: bool) -> Ended {
+    match run_seen_on(data, source, limit, files) {
         Some((found, _)) => Ended::Fine(found),
         None => Ended::Hang,
     }
@@ -379,13 +385,21 @@ pub(crate) fn run_seen(
     limit: Duration,
     files: bool,
 ) -> Option<(Vec<String>, Seen)> {
+    run_seen_on(base_dataset().clone(), source, limit, files)
+}
+
+fn run_seen_on(
+    data: Dataset,
+    source: String,
+    limit: Duration,
+    files: bool,
+) -> Option<(Vec<String>, Seen)> {
     let (send, receive) = mpsc::channel();
     std::thread::Builder::new()
         .stack_size(2 << 20)
         .spawn(move || {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let mut session = Session::default();
-                session.run(BASE, None).unwrap();
+                let mut session = Session::with_dataset(Some(data));
                 // no lock: the watch counts this thread's allocations only
                 let ((mut found, seen), size) = watch_own(|| {
                     let mut found = Vec::new();
@@ -510,8 +524,7 @@ fn every_command_meets_degenerate_data_with_a_result_or_a_clear_error() {
 
 /// The tables and warnings of a run of `source` on the base dataset.
 fn run_base(source: &str) -> (Vec<Table>, Vec<String>) {
-    let mut session = Session::default();
-    session.run(BASE, None).unwrap();
+    let mut session = Session::with_dataset(Some(base_dataset().clone()));
     let result = session
         .run(source, None)
         .unwrap_or_else(|e| panic!("{:?}", e.iter().map(|e| e.text()).collect::<Vec<_>>()));

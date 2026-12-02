@@ -88,35 +88,40 @@ fn disagreements(what: &str, source: &str, dir: &std::path::Path) -> Vec<String>
         .filter(|t| !t.hidden)
         .collect();
     let mut bad: Vec<String> = Vec::new();
-    let charts: usize = result.commands.iter().map(|c| c.charts.len()).sum();
 
-    // Markdown
+    // Markdown: visible tables and each chart's data table, in command order
+    let md_tables: Vec<Table> = result
+        .commands
+        .iter()
+        .flat_map(|c| {
+            c.tables
+                .iter()
+                .filter(|t| !t.hidden)
+                .cloned()
+                .chain(c.charts.iter().map(|ch| ch.data_table()))
+        })
+        .collect();
     let parsed = markdown_tables(&result.output_with(false, false, false));
-    if charts == 0 {
-        if parsed.len() != tables.len() {
-            bad.push(format!(
-                "{what}: {} Markdown tables for {}",
-                parsed.len(),
-                tables.len()
-            ));
-        } else {
-            for (t, (title, header, rows)) in tables.iter().zip(&parsed) {
-                if &t.title != title
-                    || header.len() != t.columns.len()
-                    || rows.len() != t.rows.len()
-                {
-                    bad.push(format!("{what}: Markdown shape of {}", t.title));
-                    continue;
-                }
-                for (r, row) in rows.iter().enumerate() {
-                    for (c, got) in row.iter().enumerate() {
-                        let want = cell_text(t, r, c);
-                        if got != &want {
-                            bad.push(format!(
-                                "{what}: Markdown {} r{r}c{c}: {want:?} is {got:?}",
-                                t.title
-                            ));
-                        }
+    if parsed.len() != md_tables.len() {
+        bad.push(format!(
+            "{what}: {} Markdown tables for {}",
+            parsed.len(),
+            md_tables.len()
+        ));
+    } else {
+        for (t, (title, header, rows)) in md_tables.iter().zip(&parsed) {
+            if &t.title != title || header.len() != t.columns.len() || rows.len() != t.rows.len() {
+                bad.push(format!("{what}: Markdown shape of {}", t.title));
+                continue;
+            }
+            for (r, row) in rows.iter().enumerate() {
+                for (c, got) in row.iter().enumerate() {
+                    let want = cell_text(t, r, c);
+                    if got != &want {
+                        bad.push(format!(
+                            "{what}: Markdown {} r{r}c{c}: {want:?} is {got:?}",
+                            t.title
+                        ));
                     }
                 }
             }

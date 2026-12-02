@@ -18,10 +18,10 @@ use std::time::Duration;
 struct Watch;
 
 thread_local! {
-    pub(crate) static WATCHING: Cell<bool> = const { Cell::new(false) };
+    static WATCHING: Cell<bool> = const { Cell::new(false) };
 }
 
-pub(crate) static BIGGEST: AtomicUsize = AtomicUsize::new(0);
+static BIGGEST: AtomicUsize = AtomicUsize::new(0);
 
 thread_local! {
     /// The largest allocation of this thread so far while `watch_own` runs, None otherwise.
@@ -72,7 +72,7 @@ unsafe impl GlobalAlloc for Watch {
 static WATCHED: Watch = Watch;
 
 /// One read at a time: the number noted is the biggest of that read.
-pub(crate) static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
 /// The pool the reads run on, its workers watched.
 fn pool() -> &'static rayon::ThreadPool {

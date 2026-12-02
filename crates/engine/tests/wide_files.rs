@@ -4,7 +4,9 @@
 //! no NaN or infinity in a cell or a message. Invented data (the 30 cases of the other tests
 //! with variables v1 to vN made from them).
 
-use crate::degenerate_data::{Ended, run, shown};
+use crate::degenerate_data::{Ended, run_on, shown};
+use crate::stats_syntax::base_dataset;
+use statscraft_engine::session::Session;
 use std::time::Duration;
 
 /// `{v}` stands for the list of the made variables.
@@ -69,10 +71,13 @@ fn run_wide(n: usize, commands: &[&str]) {
     // the files the commands write go to a folder of their own
     let dir = std::env::temp_dir().join(format!("statscraft-wide-{n}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let made = format!("CD '{}'.\n{}", dir.display(), wide(n));
+    let mut setup = Session::with_dataset(Some(base_dataset().clone()));
+    setup.run(&wide(n), None).unwrap();
+    let data = setup.dataset().unwrap().clone();
+    let cd = format!("CD '{}'.\n", dir.display());
     for command in commands {
-        let source = format!("{made}{}\n", command.replace("{v}", &format!("v1 TO v{n}")));
-        match run(source.clone(), Duration::from_secs(30), false) {
+        let source = format!("{cd}{}\n", command.replace("{v}", &format!("v1 TO v{n}")));
+        match run_on(data.clone(), source.clone(), Duration::from_secs(30), false) {
             Ended::Fine(found) => failures.extend(
                 found
                     .into_iter()

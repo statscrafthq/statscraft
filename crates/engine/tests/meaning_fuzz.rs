@@ -23,11 +23,10 @@
 //! warning, to read: `MEANING_REPORT=1 cargo test -p statscraft-engine --test engine --
 //! --ignored --nocapture meaning`.
 
-use crate::damaged_files::ONE_AT_A_TIME;
 use crate::degenerate_data::{Seen, run_seen, shown};
 use crate::no_valid_cases::COMMANDS;
 use crate::robustness::Rng;
-use crate::stats_syntax::{BASE, valid_seeds};
+use crate::stats_syntax::{base_dataset, valid_seeds};
 use statscraft_engine::session::Session;
 use std::time::Duration;
 
@@ -700,13 +699,13 @@ const LAST_KEYWORD_WINS: &[(&str, &str)] = &[
 /// What a run made, as text without its warnings (tables and the data of the charts), or what
 /// the error said.
 fn made(source: &str) -> Result<String, String> {
-    let source = format!("{BASE}{source}\nLIST.\n");
+    let source = format!("{source}\nLIST.\n");
+    let data = base_dataset().clone();
     let (send, receive) = std::sync::mpsc::channel();
     std::thread::Builder::new()
         .stack_size(2 << 20)
         .spawn(move || {
-            let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
-            let out = Session::default()
+            let out = Session::with_dataset(Some(data))
                 .run(&source, None)
                 .map(|result| {
                     let commands: Vec<_> = result

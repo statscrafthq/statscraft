@@ -5,14 +5,13 @@
 //! seeds (a JSON array of strings) from outside the repository. Each mutant must end in a result or a
 //! clear error within the time limit, never in a panic, with no one allocation of a size the
 //! input does not call for, and after an error the active dataset is the one the run began
-//! with (the allocations are watched by the allocator of damaged_files.rs, one run at a time).
+//! with (the allocations of each run are watched per thread by the allocator of damaged_files.rs).
 //! STATS_SYNTAX_MUTANTS=n gives each seed n mutants (20 by default).
 
-use crate::damaged_files::{BIGGEST, ONE_AT_A_TIME, WATCHING};
+use crate::damaged_files::watch_own;
 use statscraft_data::Dataset;
 use statscraft_engine::session::Session;
-use std::sync::atomic::Ordering;
-use std::sync::mpsc;
+use std::sync::{OnceLock, mpsc};
 use std::time::Duration;
 
 /// The most one allocation may ask for in a run on 30 cases.
@@ -253,10 +252,18 @@ fn mutate(seed: &str, rng: &mut Rng) -> (String, String) {
     (name.to_string(), toks.concat())
 }
 
+/// The base dataset, parsed once and cloned into each run.
+pub(crate) fn base_dataset() -> &'static Dataset {
+    static DATA: OnceLock<Dataset> = OnceLock::new();
+    DATA.get_or_init(|| {
+        let mut session = Session::default();
+        session.run(BASE, None).unwrap_or_else(|e| panic!("{e:?}"));
+        session.dataset().unwrap().clone()
+    })
+}
+
 fn base() -> Session {
-    let mut session = Session::default();
-    session.run(BASE, None).unwrap_or_else(|e| panic!("{e:?}"));
-    session
+    Session::with_dataset(Some(base_dataset().clone()))
 }
 
 /// What a run of `source` came to.
@@ -276,13 +283,10 @@ fn run_on_base(source: String, limit: Duration) -> Ended {
         .stack_size(2 << 20)
         .spawn(move || {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                // the watch counts one run at a time (the reads of damaged_files.rs use it too)
-                let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
                 let mut session = base();
                 let before: Dataset = session.dataset().unwrap().clone();
-                WATCHING.with(|w| w.set(true));
-                BIGGEST.store(0, Ordering::Relaxed);
-                let ended = match session.run(&source, None) {
+                // no lock: the watch counts this thread's allocations only
+                let (ended, size) = watch_own(|| match session.run(&source, None) {
                     Ok(_) => Ended::Ok,
                     Err(errors) => {
                         let text = errors
@@ -295,9 +299,8 @@ fn run_on_base(source: String, limit: Duration) -> Ended {
                             _ => Ended::Panic(format!("the dataset changed after: {text}")),
                         }
                     }
-                };
-                WATCHING.with(|w| w.set(false));
-                match BIGGEST.load(Ordering::Relaxed) {
+                });
+                match size {
                     size if size > BIG => Ended::Big(size),
                     _ => ended,
                 }

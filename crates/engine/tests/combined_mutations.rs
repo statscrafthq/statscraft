@@ -68,7 +68,7 @@ fn go(every: usize, variants: usize, changes: usize) {
                     ),
                     Ended::Hang => {
                         failures.push(format!("[{name}] no end within 30 s: {}", shown(&source)));
-                        // the thread still holds the run lock: stop here rather than wait on it
+                        // the thread is still running: stop here rather than start more beside it
                         break 'all;
                     }
                 }

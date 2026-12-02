@@ -11,8 +11,8 @@ use statscraft_syntax::parse;
 const EMPTIES: &[&str] = &[
     "SELECT IF x > 100.\n",
     "COMPUTE keep = 0.\nFILTER BY keep.\n",
-    "MISSING VALUES g h x z y b o s (LOWEST THRU HIGHEST).\n",
-    "RECODE g h x z y b o s (ELSE=SYSMIS).\n",
+    "MISSING VALUES g h x z y b o s w (LOWEST THRU HIGHEST).\n",
+    "RECODE g h x z y b o s w (ELSE=SYSMIS).\n",
     "COMPUTE none = 0.\nWEIGHT BY none.\n",
     "SPLIT FILE BY g.\nSELECT IF x > 100.\n",
 ];
@@ -209,4 +209,64 @@ fn a_command_without_a_valid_case_says_so() {
     failures.sort();
     failures.dedup();
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+fn run_check(source: &str) -> (bool, Vec<String>, Vec<statscraft_engine::Table>) {
+    let (commands, errors) = parse(source);
+    assert!(errors.is_empty(), "{errors:?}");
+    let mut engine = Engine::default();
+    let mut tables = Vec::new();
+    let mut erred = false;
+    for c in &commands {
+        match engine.execute(&c.command) {
+            Ok(more) => tables.extend(more),
+            Err(_) => {
+                erred = true;
+                break;
+            }
+        }
+    }
+    (erred, engine.warnings().to_vec(), tables)
+}
+
+/// Regression pin: HOMALS must exclude user-missing values just as it excludes system-missing ones.
+#[test]
+#[ignore = "engine bug: HOMALS ignores user-missing values (crates/engine/src/multiple_correspondence.rs)"]
+fn homals_excludes_user_missing_values() {
+    let (erred, warnings, tables) = run_check(&format!(
+        "{DATA}MISSING VALUES g h x z y b o s w (LOWEST THRU HIGHEST).\n\
+         HOMALS VARIABLES=g(3) h(2) o(4).\n"
+    ));
+    assert!(
+        erred || !warnings.is_empty() || !tables.iter().any(|t| t.title == "Model Summary"),
+        "HOMALS fitted a Model Summary with all values user-missing"
+    );
+}
+
+/// Regression pin: OVERALS must exclude user-missing values just as it excludes system-missing ones.
+#[test]
+#[ignore = "engine bug: OVERALS ignores user-missing values (crates/engine/src/overals.rs)"]
+fn overals_excludes_user_missing_values() {
+    let (erred, warnings, tables) = run_check(&format!(
+        "{DATA}MISSING VALUES g h x z y b o s w (LOWEST THRU HIGHEST).\n\
+         OVERALS VARIABLES=g(3) h(2) o(4) /ANALYSIS=g h o /SETS=3(1,1,1).\n"
+    ));
+    assert!(
+        erred || !warnings.is_empty() || !tables.iter().any(|t| t.title == "Summary of Analysis"),
+        "OVERALS fitted a Summary of Analysis with all values user-missing"
+    );
+}
+
+/// Regression pin: GENLOG with all zero case weights must not fit a model without an error or warning.
+#[test]
+#[ignore = "engine bug: GENLOG fits a Poisson model when every case weight is 0 (crates/engine/src/genlog.rs)"]
+fn genlog_with_zero_weights_does_not_fit_a_model() {
+    let (erred, warnings, tables) = run_check(&format!(
+        "{DATA}COMPUTE none = 0.\nWEIGHT BY none.\n\
+         GENLOG g h /MODEL=POISSON /DESIGN=g h.\n"
+    ));
+    assert!(
+        erred || !warnings.is_empty() || !tables.iter().any(|t| t.title == "Goodness-of-Fit Tests"),
+        "GENLOG fitted Goodness-of-Fit Tests with zero total weight"
+    );
 }
