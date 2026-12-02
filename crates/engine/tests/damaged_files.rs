@@ -7,21 +7,20 @@
 use statscraft_data::Dataset;
 use statscraft_engine::session::Session;
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::cell::Cell;
+use std::cell::{Cell, OnceCell};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, OnceLock, mpsc};
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
-/// Notes the largest single allocation of the threads that are being watched: the one that runs
-/// a read and the workers of the pool it uses. Other threads of the test binary are not watched.
+/// Notes the largest single allocation of the threads that are being watched: the workers of the
+/// pool a read runs on. Other threads of the test binary are not watched.
 struct Watch;
 
 thread_local! {
-    static WATCHING: Cell<bool> = const { Cell::new(false) };
+    /// The number of the watched pool this thread is a worker of; None on other threads.
+    static WATCHING: Cell<Option<&'static AtomicUsize>> = const { Cell::new(None) };
 }
-
-static BIGGEST: AtomicUsize = AtomicUsize::new(0);
 
 thread_local! {
     /// The largest allocation of this thread so far while `watch_own` runs, None otherwise.
@@ -29,8 +28,8 @@ thread_local! {
 }
 
 fn note(size: usize) {
-    if WATCHING.try_with(Cell::get).unwrap_or(false) {
-        BIGGEST.fetch_max(size, Ordering::Relaxed);
+    if let Some(biggest) = WATCHING.try_with(Cell::get).ok().flatten() {
+        biggest.fetch_max(size, Ordering::Relaxed);
     }
     let _ = OWN.try_with(|own| {
         if let Some(biggest) = own.get() {
@@ -40,8 +39,8 @@ fn note(size: usize) {
 }
 
 /// Runs `f` on this thread and returns its result with the largest single allocation this thread
-/// asked for meanwhile. Unlike BIGGEST it needs no lock: other runs and the pool workers do not
-/// change the number, so runs that stay on their own thread may overlap.
+/// asked for meanwhile. Unlike the number of a watched pool it counts this thread only: the pool
+/// workers do not change it, so runs that stay on their own thread may overlap.
 pub(crate) fn watch_own<T>(f: impl FnOnce() -> T) -> (T, usize) {
     OWN.with(|own| own.set(Some(0)));
     let result = f();
@@ -71,19 +70,31 @@ unsafe impl GlobalAlloc for Watch {
 #[global_allocator]
 static WATCHED: Watch = Watch;
 
-/// One read at a time: the number noted is the biggest of that read.
-static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+/// A pool whose workers note their largest allocation in `biggest`.
+struct Pool {
+    workers: rayon::ThreadPool,
+    biggest: &'static AtomicUsize,
+}
 
-/// The pool the reads run on, its workers watched.
-fn pool() -> &'static rayon::ThreadPool {
-    static POOL: OnceLock<rayon::ThreadPool> = OnceLock::new();
-    POOL.get_or_init(|| {
-        rayon::ThreadPoolBuilder::new()
-            .num_threads(4)
-            .stack_size(64 << 20)
-            .start_handler(|_| WATCHING.with(|w| w.set(true)))
-            .build()
-            .unwrap()
+/// The pool of the calling thread. Each test reads on a pool of its own, one read at a time, so
+/// the number noted is the biggest of that read, also while other tests read beside it.
+fn pool() -> Arc<Pool> {
+    thread_local! {
+        static POOL: OnceCell<Arc<Pool>> = const { OnceCell::new() };
+    }
+    POOL.with(|pool| {
+        pool.get_or_init(|| {
+            // one number per test thread, kept for the life of the binary
+            let biggest: &'static AtomicUsize = Box::leak(Box::new(AtomicUsize::new(0)));
+            let workers = rayon::ThreadPoolBuilder::new()
+                .num_threads(4)
+                .stack_size(64 << 20)
+                .start_handler(move |_| WATCHING.with(|w| w.set(Some(biggest))))
+                .build()
+                .unwrap();
+            Arc::new(Pool { workers, biggest })
+        })
+        .clone()
     })
 }
 
@@ -99,12 +110,14 @@ pub(crate) fn watched(
     size: usize,
     read: impl FnOnce() -> Result<(), String> + Send + 'static,
 ) -> Result<(), String> {
-    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
-    BIGGEST.store(0, Ordering::Relaxed);
+    let pool = pool();
+    pool.biggest.store(0, Ordering::Relaxed);
     let (send, receive) = mpsc::channel();
+    let runs_on = pool.clone();
     std::thread::spawn(move || {
-        let result =
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| pool().install(read)));
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            runs_on.workers.install(read)
+        }));
         let _ = send.send(result);
     });
     match receive.recv_timeout(Duration::from_secs(60)) {
@@ -119,7 +132,7 @@ pub(crate) fn watched(
         }
         Err(_) => return Err(format!("{label}: {HANG}")),
     }
-    let biggest = BIGGEST.load(Ordering::Relaxed);
+    let biggest = pool.biggest.load(Ordering::Relaxed);
     if biggest > size * PER_BYTE + FLOOR {
         return Err(format!(
             "{label}: one allocation of {biggest} bytes for a file of {size}"
@@ -492,4 +505,32 @@ fn the_watch_sees_the_allocations_of_the_pool_workers() {
     });
     assert!(outcome.unwrap_err().contains("one allocation"));
     assert!(watched("small", 100, || Ok(())).is_ok());
+}
+
+#[test]
+fn two_watched_reads_at_once_see_their_own_allocations_only() {
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+    let (big, small) = std::thread::scope(|scope| {
+        let at = barrier.clone();
+        let big = scope.spawn(move || {
+            watched("big", 100, move || {
+                // the other read is running while this allocation is made
+                at.wait();
+                std::hint::black_box(vec![1u8; 8 << 20]);
+                at.wait();
+                Ok(())
+            })
+        });
+        let at = barrier.clone();
+        let small = scope.spawn(move || {
+            watched("small", 100, move || {
+                at.wait();
+                at.wait();
+                Ok(())
+            })
+        });
+        (big.join().unwrap(), small.join().unwrap())
+    });
+    assert!(big.unwrap_err().contains("one allocation"));
+    assert!(small.is_ok(), "{small:?}");
 }

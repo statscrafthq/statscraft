@@ -54,31 +54,29 @@ fn meet_the_commands(dir: &Path, data: Dataset) -> Result<(), String> {
     }
 }
 
-#[test]
-fn a_file_that_still_reads_after_its_header_is_changed_meets_the_commands() {
-    let dir = temp_dir("altered");
+/// The mutants of `file` (one of the good files) at every `step`th offset meet the commands.
+fn altered_file_meets_the_commands(file: &str, step: usize) {
+    let dir = temp_dir(&format!("altered-{file}"));
     good_files(&dir);
     let path = dir.join("altered.sav");
     let mut troubles = Vec::new();
     let mut opened = 0;
-    for (file, step) in [("good_plain.sav", 4), ("good.sav", 12), ("good.zsav", 12)] {
-        let good = std::fs::read(dir.join(file)).unwrap();
-        for (label, bytes) in mutants(&good, 1800, 64, step) {
-            std::fs::write(&path, &bytes).unwrap();
-            let Ok(data) = Dataset::read_sav(&path) else {
-                continue;
-            };
-            opened += 1;
-            // a SAVE that fails must not leave the file of the last mutant for the next GET
-            let _ = std::fs::remove_file(dir.join("altered_out.zsav"));
-            let work = dir.clone();
-            // the commands write files with buffers of their own (4 MB): what is watched for is
-            // a size of 64 MB or more, which the four cases of the file cannot ask for
-            if let Err(trouble) = watched(&format!("{file} {label}"), 1 << 20, move || {
-                meet_the_commands(&work, data)
-            }) {
-                troubles.push(trouble);
-            }
+    let good = std::fs::read(dir.join(file)).unwrap();
+    for (label, bytes) in mutants(&good, 1800, 64, step) {
+        std::fs::write(&path, &bytes).unwrap();
+        let Ok(data) = Dataset::read_sav(&path) else {
+            continue;
+        };
+        opened += 1;
+        // a SAVE that fails must not leave the file of the last mutant for the next GET
+        let _ = std::fs::remove_file(dir.join("altered_out.zsav"));
+        let work = dir.clone();
+        // the commands write files with buffers of their own (4 MB): what is watched for is
+        // a size of 64 MB or more, which the four cases of the file cannot ask for
+        if let Err(trouble) = watched(&format!("{file} {label}"), 1 << 20, move || {
+            meet_the_commands(&work, data)
+        }) {
+            troubles.push(trouble);
         }
     }
     std::fs::remove_dir_all(&dir).unwrap();
@@ -94,4 +92,19 @@ fn a_file_that_still_reads_after_its_header_is_changed_meets_the_commands() {
             .collect::<Vec<_>>()
             .join("\n")
     );
+}
+
+#[test]
+fn a_plain_sav_that_still_reads_after_its_header_is_changed_meets_the_commands() {
+    altered_file_meets_the_commands("good_plain.sav", 4);
+}
+
+#[test]
+fn a_compressed_sav_that_still_reads_after_its_header_is_changed_meets_the_commands() {
+    altered_file_meets_the_commands("good.sav", 12);
+}
+
+#[test]
+fn a_zsav_that_still_reads_after_its_header_is_changed_meets_the_commands() {
+    altered_file_meets_the_commands("good.zsav", 12);
 }

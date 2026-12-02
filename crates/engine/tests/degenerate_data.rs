@@ -24,162 +24,179 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::time::Duration;
 
-/// The data, as lines of syntax that change the base dataset.
-pub(crate) const DATA: &[(&str, &str)] = &[
-    ("constant x", "COMPUTE x = 5.\n"),
-    ("constant y", "COMPUTE y = 3.\n"),
-    (
+/// Declares DATA and, in the module `every_command_meets_degenerate_data_with_a_result_or_a_clear_error`,
+/// one test per data variant, so that libtest can run the variants on threads of their own.
+macro_rules! variants {
+    ($($test:ident: ($name:literal, $transform:expr $(,)?),)*) => {
+        /// The data, as lines of syntax that change the base dataset.
+        pub(crate) const DATA: &[(&str, &str)] = &[$(($name, $transform)),*];
+
+        mod every_command_meets_degenerate_data_with_a_result_or_a_clear_error {
+            $(
+                #[test]
+                fn $test() {
+                    super::every_command_meets($name, $transform);
+                }
+            )*
+        }
+    };
+}
+
+variants! {
+    constant_x: ("constant x", "COMPUTE x = 5.\n"),
+    constant_y: ("constant y", "COMPUTE y = 3.\n"),
+    constant_x_z_y: (
         "constant x z y",
         "COMPUTE x = 5.\nCOMPUTE z = 2.\nCOMPUTE y = 3.\n",
     ),
-    ("constant group", "COMPUTE g = 1.\nCOMPUTE h = 1.\n"),
-    ("no x", "RECODE x (ELSE=SYSMIS).\n"),
-    ("no y", "RECODE y (ELSE=SYSMIS).\n"),
-    ("no x z y", "RECODE x z y (ELSE=SYSMIS).\n"),
-    ("no group", "RECODE g h (ELSE=SYSMIS).\n"),
-    ("one case", "SELECT IF $CASENUM = 1.\n"),
-    ("two cases", "SELECT IF $CASENUM <= 2.\n"),
-    (
+    constant_group: ("constant group", "COMPUTE g = 1.\nCOMPUTE h = 1.\n"),
+    no_x: ("no x", "RECODE x (ELSE=SYSMIS).\n"),
+    no_y: ("no y", "RECODE y (ELSE=SYSMIS).\n"),
+    no_x_z_y: ("no x z y", "RECODE x z y (ELSE=SYSMIS).\n"),
+    no_group: ("no group", "RECODE g h (ELSE=SYSMIS).\n"),
+    one_case: ("one case", "SELECT IF $CASENUM = 1.\n"),
+    two_cases: ("two cases", "SELECT IF $CASENUM <= 2.\n"),
+    two_cases_of_one_group: (
         "two cases of one group",
         "SELECT IF $CASENUM = 1 OR $CASENUM = 7.\n",
     ),
-    ("three cases", "SELECT IF $CASENUM <= 3.\n"),
-    ("z twice x", "COMPUTE z = 2 * x + 1.\n"),
-    ("h is g", "COMPUTE h = g.\n"),
-    ("x equals y", "COMPUTE x = y.\n"),
-    ("x separates b", "COMPUTE b = x > 5.\n"),
-    ("g separates o", "COMPUTE o = g.\nCOMPUTE b = g > 1.\n"),
-    ("every value tied", "RECODE x z y (ELSE=1).\n"),
-    ("two values", "RECODE x z y (LO THRU 6 = 1) (ELSE = 2).\n"),
-    ("empty group", "SELECT IF g <> 3.\n"),
-    ("one group", "SELECT IF g = 1.\n"),
-    (
+    three_cases: ("three cases", "SELECT IF $CASENUM <= 3.\n"),
+    z_twice_x: ("z twice x", "COMPUTE z = 2 * x + 1.\n"),
+    h_is_g: ("h is g", "COMPUTE h = g.\n"),
+    x_equals_y: ("x equals y", "COMPUTE x = y.\n"),
+    x_separates_b: ("x separates b", "COMPUTE b = x > 5.\n"),
+    g_separates_o: ("g separates o", "COMPUTE o = g.\nCOMPUTE b = g > 1.\n"),
+    every_value_tied: ("every value tied", "RECODE x z y (ELSE=1).\n"),
+    two_values: ("two values", "RECODE x z y (LO THRU 6 = 1) (ELSE = 2).\n"),
+    empty_group: ("empty group", "SELECT IF g <> 3.\n"),
+    one_group: ("one group", "SELECT IF g = 1.\n"),
+    empty_split_part: (
         "empty split part",
         "IF (g = 2) x = $SYSMIS.\nIF (g = 2) y = $SYSMIS.\nSPLIT FILE BY g.\n",
     ),
-    (
+    split_by_two: (
         "split by two",
         "SPLIT FILE BY g h.\nSELECT IF NOT (g = 3 AND h = 2).\n",
     ),
-    (
+    huge: (
         "huge",
         "COMPUTE x = x * 1E150.\nCOMPUTE z = z * 1E150.\nCOMPUTE y = y * 1E150.\n",
     ),
-    (
+    tiny: (
         "tiny",
         "COMPUTE x = x * 1E-150.\nCOMPUTE z = z * 1E-150.\nCOMPUTE y = y * 1E-150.\n",
     ),
-    ("mixed", "COMPUTE x = x * 1E150.\nCOMPUTE y = y * 1E-150.\n"),
-    ("beyond", "COMPUTE y = y * 1E300.\n"),
-    (
+    mixed: ("mixed", "COMPUTE x = x * 1E150.\nCOMPUTE y = y * 1E-150.\n"),
+    beyond: ("beyond", "COMPUTE y = y * 1E300.\n"),
+    far_from_zero: (
         "far from zero",
         "COMPUTE x = x + 1E12.\nCOMPUTE y = y + 1E12.\n",
     ),
-    ("weight by w", "WEIGHT BY w.\n"),
-    (
+    weight_by_w: ("weight by w", "WEIGHT BY w.\n"),
+    weight_zero_in_a_group: (
         "weight zero in a group",
         "COMPUTE wt = (g <> 2).\nWEIGHT BY wt.\n",
     ),
-    ("weight zero everywhere", "COMPUTE wt = 0.\nWEIGHT BY wt.\n"),
-    (
+    weight_zero_everywhere: ("weight zero everywhere", "COMPUTE wt = 0.\nWEIGHT BY wt.\n"),
+    weight_negative: (
         "weight negative",
         "COMPUTE wt = 1 - 2 * (g = 2).\nWEIGHT BY wt.\n",
     ),
-    ("weight all negative", "COMPUTE wt = -1.\nWEIGHT BY wt.\n"),
-    (
+    weight_all_negative: ("weight all negative", "COMPUTE wt = -1.\nWEIGHT BY wt.\n"),
+    weight_missing: (
         "weight missing",
         "COMPUTE wt = 1.\nIF (g = 2) wt = $SYSMIS.\nWEIGHT BY wt.\n",
     ),
-    (
+    weight_all_missing: (
         "weight all missing",
         "COMPUTE wt = $SYSMIS.\nWEIGHT BY wt.\n",
     ),
-    ("weight fractions", "COMPUTE wt = w / 4.\nWEIGHT BY wt.\n"),
-    (
+    weight_fractions: ("weight fractions", "COMPUTE wt = w / 4.\nWEIGHT BY wt.\n"),
+    weight_tiny_fractions: (
         "weight tiny fractions",
         "COMPUTE wt = w * 1E-6.\nWEIGHT BY wt.\n",
     ),
-    (
+    weight_sum_below_one: (
         "weight sum below one",
         "COMPUTE wt = 0.01.\nWEIGHT BY wt.\n",
     ),
-    (
+    weight_one_case_only: (
         "weight one case only",
         "COMPUTE wt = ($CASENUM = 4).\nWEIGHT BY wt.\n",
     ),
-    (
+    weight_one_case_fraction: (
         "weight one case fraction",
         "COMPUTE wt = 0.4 * ($CASENUM = 4).\nWEIGHT BY wt.\n",
     ),
-    ("weight huge", "COMPUTE wt = w * 1E150.\nWEIGHT BY wt.\n"),
-    ("weight beyond", "COMPUTE wt = w * 1E300.\nWEIGHT BY wt.\n"),
-    (
+    weight_huge: ("weight huge", "COMPUTE wt = w * 1E150.\nWEIGHT BY wt.\n"),
+    weight_beyond: ("weight beyond", "COMPUTE wt = w * 1E300.\nWEIGHT BY wt.\n"),
+    weight_mixed_sizes: (
         "weight mixed sizes",
         "COMPUTE wt = 1E-9 + (g = 1) * 1E9.\nWEIGHT BY wt.\n",
     ),
-    (
+    weight_split_zero_part: (
         "weight split zero part",
         "COMPUTE wt = (g <> 2).\nWEIGHT BY wt.\nSPLIT FILE BY g.\n",
     ),
-    (
+    weight_split_negative_part: (
         "weight split negative part",
         "COMPUTE wt = 1 - 2 * (g = 2).\nWEIGHT BY wt.\nSPLIT FILE BY g.\n",
     ),
-    (
+    weight_split_fractions: (
         "weight split fractions",
         "COMPUTE wt = w / 4.\nWEIGHT BY wt.\nSPLIT FILE BY g.\n",
     ),
-    (
+    weight_split_one_case_parts: (
         "weight split one case parts",
         "COMPUTE wt = ($CASENUM <= 3).\nWEIGHT BY wt.\nSPLIT FILE BY g h.\n",
     ),
-    (
+    weight_constant_with_constant_variable: (
         "weight constant with constant variable",
         "COMPUTE wt = 2.\nCOMPUTE x = 5.\nWEIGHT BY wt.\n",
     ),
-    (
+    weight_on_a_tied_outcome: (
         "weight on a tied outcome",
         "COMPUTE wt = w.\nRECODE x z y (ELSE=1).\nWEIGHT BY wt.\n",
     ),
     // the kinds of variable the commands are given: text where a number is wanted and the other
     // way round, dates and times, formats, declared levels and missing values, odd labels
-    ("text x z y", "ALTER TYPE x z y (A12).\n"),
-    ("text group", "ALTER TYPE g h (A4).\n"),
-    ("text outcome", "ALTER TYPE b o (A4).\n"),
-    ("text weight", "ALTER TYPE w (A4).\nWEIGHT BY w.\n"),
-    ("text everything", "ALTER TYPE g h x z y b o s w (A12).\n"),
-    (
+    text_x_z_y: ("text x z y", "ALTER TYPE x z y (A12).\n"),
+    text_group: ("text group", "ALTER TYPE g h (A4).\n"),
+    text_outcome: ("text outcome", "ALTER TYPE b o (A4).\n"),
+    text_weight: ("text weight", "ALTER TYPE w (A4).\nWEIGHT BY w.\n"),
+    text_everything: ("text everything", "ALTER TYPE g h x z y b o s w (A12).\n"),
+    dates: (
         "dates",
         "ALTER TYPE x (DATE11).\nALTER TYPE z (TIME8).\nALTER TYPE y (DATETIME20).\n",
     ),
-    (
+    formats: (
         "formats",
         "FORMATS x (DOLLAR9.2) z (PCT8.1) y (E12.4) g h (N3) b (F1) o (F8.0).\n",
     ),
-    (
+    dates_beyond: (
         "dates beyond",
         "COMPUTE x = x * 1E300.\nCOMPUTE z = z * 1E300.\nCOMPUTE y = -y * 1E300.\n\
          FORMATS x (DATE11) z (TIME8) y (DATETIME20).\n",
     ),
-    (
+    dates_far: (
         "dates far",
         "COMPUTE x = x * 1E10.\nCOMPUTE z = z * 1E12.\nCOMPUTE y = -y * 1E14.\n\
          FORMATS x (DATE11) z (TIME8) y (DATETIME20).\n",
     ),
-    ("nominal numbers", "VARIABLE LEVEL x z y (NOMINAL).\n"),
-    ("scale groups", "VARIABLE LEVEL g h b o (SCALE).\n"),
-    ("ordinal numbers", "VARIABLE LEVEL x z y (ORDINAL).\n"),
-    (
+    nominal_numbers: ("nominal numbers", "VARIABLE LEVEL x z y (NOMINAL).\n"),
+    scale_groups: ("scale groups", "VARIABLE LEVEL g h b o (SCALE).\n"),
+    ordinal_numbers: ("ordinal numbers", "VARIABLE LEVEL x z y (ORDINAL).\n"),
+    user_missing: (
         "user missing",
         "MISSING VALUES x z y (LO THRU 3) g (1) h (2).\n",
     ),
-    (
+    odd_labels: (
         "odd labels",
         r#"VARIABLE LABELS x 'a<b>&"c" ''q'' [x] {y} \ é 漢字 ✓' z 'ü' y 'tab	here'.
 VALUE LABELS g 1 '<tag> & "quote"' 2 'é漢' 3 '0123456789012345678901234567890123456789012345678901234567890123456789'.
 "#,
     ),
-];
+}
 
 /// The data that also have their charts drawn and their tables written to a workbook: files
 /// take most of the time of a run, the JSON and the Markdown are checked for all.
@@ -475,8 +492,8 @@ pub(crate) fn shown(source: &str) -> String {
 /// build shares the cores with other work; a command that really hangs does not end in 120 s either.
 const HANG_LIMIT: u64 = 120;
 
-#[test]
-fn every_command_meets_degenerate_data_with_a_result_or_a_clear_error() {
+/// Every command on one data variant (the tests are made by `variants!`).
+fn every_command_meets(name: &str, transform: &str) {
     let mut commands: Vec<&str> = COMMANDS.to_vec();
     for seed in valid_seeds() {
         if !commands.contains(&seed) {
@@ -484,31 +501,29 @@ fn every_command_meets_degenerate_data_with_a_result_or_a_clear_error() {
         }
     }
     let mut failures = Vec::new();
-    'all: for (name, transform) in DATA {
-        for command in &commands {
-            // the neural network and the like take minutes in a debug build on their own
-            if command.starts_with("MLP") {
-                continue;
-            }
-            let source = format!("{transform}{command}\n");
-            match run(
-                source.clone(),
-                Duration::from_secs(HANG_LIMIT),
-                EXPORTED.contains(name),
-            ) {
-                Ended::Fine(found) => failures.extend(
-                    found
-                        .into_iter()
-                        .map(|f| format!("[{name}] {f}: {}", shown(&source))),
-                ),
-                Ended::Hang => {
-                    failures.push(format!(
-                        "[{name}] no end within {HANG_LIMIT} s: {}",
-                        shown(&source)
-                    ));
-                    // the thread is still running: stop here rather than start more beside it
-                    break 'all;
-                }
+    for command in &commands {
+        // the neural network and the like take minutes in a debug build on their own
+        if command.starts_with("MLP") {
+            continue;
+        }
+        let source = format!("{transform}{command}\n");
+        match run(
+            source.clone(),
+            Duration::from_secs(HANG_LIMIT),
+            EXPORTED.contains(&name),
+        ) {
+            Ended::Fine(found) => failures.extend(
+                found
+                    .into_iter()
+                    .map(|f| format!("[{name}] {f}: {}", shown(&source))),
+            ),
+            Ended::Hang => {
+                failures.push(format!(
+                    "[{name}] no end within {HANG_LIMIT} s: {}",
+                    shown(&source)
+                ));
+                // the thread is still running: stop this variant rather than start more beside it
+                break;
             }
         }
     }
