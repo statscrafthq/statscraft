@@ -144,6 +144,7 @@ pub(super) fn set_categories(
     set: &Set,
     spec: Option<&Categories>,
     shown: &Shown,
+    weights: Option<&[f64]>,
 ) -> Result<CategoryList, Error> {
     let names = spec
         .and_then(|s| s.values.as_ref())
@@ -155,7 +156,7 @@ pub(super) fn set_categories(
                 set.name
             )));
         }
-        return categories(set.name, &set.variables, spec, None, shown);
+        return categories(set.name, &set.variables, spec, None, shown, weights);
     };
     let label = |v: &Variable| {
         let counted_label = v.value_labels().iter().find_map(|(value, label)| {
@@ -215,12 +216,18 @@ pub(super) fn set_categories(
         }
     };
     if spec.is_some_and(|s| s.exclude_empty) {
+        // a case that weighs nothing, or has a negative or missing weight, is out of every result
+        let live = |case: usize| weights.is_none_or(|w| w[case] > 0.0);
         order.retain(
             |i| match i.as_ref().map(|i| (set.variables[*i].values(), counted)) {
-                Ok((Values::Numeric(values), Key::Number(n))) => {
-                    values.iter().any(|x| x == Some(*n))
-                }
-                Ok((Values::String(values), Key::Text(t))) => values.iter().any(|s| s == t),
+                Ok((Values::Numeric(values), Key::Number(n))) => values
+                    .iter()
+                    .enumerate()
+                    .any(|(case, x)| x == Some(*n) && live(case)),
+                Ok((Values::String(values), Key::Text(t))) => values
+                    .iter()
+                    .enumerate()
+                    .any(|(case, s)| s == t && live(case)),
                 Ok(_) => false,
                 Err(_) => true,
             },

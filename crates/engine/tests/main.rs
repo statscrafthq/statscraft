@@ -55,6 +55,7 @@ mod ctables;
 mod ctables_categories;
 mod ctables_mrsets;
 mod ctables_sigtest;
+mod ctables_wave1;
 mod damaged_files;
 mod data_checks;
 mod data_commands;
