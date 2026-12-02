@@ -52,6 +52,8 @@ Good habits:
 
 A dataset stored in an OpenStatSpec database is edited in place with `statscraft plan` and a database, or the MCP tool `apply_plan`: preview the plan first, then apply it with `actor` naming who makes the change, then read the dataset back with `statscraft db import` instead of assuming the result. On Dolt, put the edits of one step into one plan, since an apply needs a clean working set and never commits. See [plan](databases.md#transformation-plans-plan) and [Editing a dataset in a database](mcp.md#editing-a-dataset-in-a-database).
 
+When one step depends on the numbers of another, or a run returns far more than you need, write the steps as one JavaScript function and run it with `statscraft code` (or the MCP tool `run_code`): it calls the same tools, keeps only what you return, and still leaves every run's syntax in the session's trail. See [Code mode](mcp.md#code-mode).
+
 ## Working in the open window
 
 When the person has the Statscraft window open, the agent can work in it instead of a file session: the session name `gui` sends the syntax to the window, which runs it like its own Run button. The person sees each table appear in the output window and each command in the log, and can keep working in the window between the agent's runs. [The live window session](command-line.md#the-live-window-session) says how it behaves.

@@ -1192,3 +1192,107 @@ fn apply_plan_previews_then_applies_in_place_to_a_sqlite_dataset() {
         assert!(!password.to_string().contains("secret"), "{password}");
     }
 }
+
+#[test]
+fn run_code_calls_the_tools_and_returns_only_what_the_script_picks() {
+    let dir = Workdir::new("code");
+    let (mut client, _) = Client::start(&dir, &dir.0);
+    let tools = client.request("tools/list", json!({}))["tools"].clone();
+    let run_code = tools
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "run_code")
+        .unwrap()
+        .clone();
+    assert_eq!(run_code["annotations"]["destructiveHint"], true);
+    assert_eq!(run_code["inputSchema"]["required"], json!(["code"]));
+
+    let syntax = format!(
+        "GET FILE='{}'.\nFREQUENCIES age.\n",
+        fixture("survey_basic.sav")
+    );
+    let code = format!(
+        "async () => {{
+  const d = statscraft.describe({{ file: {file} }});
+  const r = statscraft.run_syntax({{ session: 'c1', syntax: {syntax} }});
+  console.log('ran', r.commands.length, 'commands');
+  const bad = statscraft.run_syntax({{ session: 'c1', syntax: 'FREQUENCIES nosuchvariable.' }});
+  let thrown = null;
+  try {{ statscraft.describe({{ file: 'relative.sav' }}); }} catch (e) {{ thrown = e.message; }}
+  return {{ cases: d.case_count, first: r.commands[1].tables[0], bad: bad.ok, thrown,
+           nested: typeof statscraft.run_code }};
+}}",
+        file = json!(fixture("survey_basic.sav")),
+        syntax = json!(syntax),
+    );
+    let reply = client.call("run_code", json!({ "code": code }));
+    assert_eq!(reply["isError"], false, "{reply}");
+    let result = &reply["structuredContent"];
+    assert_eq!(result["ok"], true, "{result}");
+    assert_eq!(result["logs"], json!(["ran 2 commands"]));
+    let value = &result["value"];
+    assert_eq!(value["cases"], 200);
+    assert_eq!(value["bad"], false, "a failed run is returned, not thrown");
+    assert!(
+        value["thrown"]
+            .as_str()
+            .unwrap()
+            .contains("file must be an absolute path"),
+        "{value}"
+    );
+    assert_eq!(value["nested"], "undefined");
+
+    // the numbers are those of the same syntax run directly (JavaScript writes 18.0 as 18)
+    fn floats(value: &Value) -> Value {
+        match value {
+            Value::Number(n) => json!(n.as_f64().unwrap()),
+            Value::Array(items) => items.iter().map(floats).collect(),
+            Value::Object(map) => map.iter().map(|(k, v)| (k.clone(), floats(v))).collect(),
+            other => other.clone(),
+        }
+    }
+    let direct = client.call("run_syntax", json!({ "session": "c2", "syntax": syntax }));
+    assert_eq!(
+        floats(&value["first"]),
+        floats(&direct["structuredContent"]["commands"][1]["tables"][0])
+    );
+
+    // the script's run kept its syntax in the session's trail, as a direct run does; the
+    // failed one did not
+    let trail = dir
+        .0
+        .join("data")
+        .join(if cfg!(windows) {
+            "Statscraft"
+        } else {
+            "statscraft"
+        })
+        .join("sessions/c1/syntax.sps");
+    let kept = std::fs::read_to_string(&trail).unwrap();
+    assert!(kept.contains("FREQUENCIES age."), "{kept}");
+    assert!(!kept.contains("nosuchvariable"), "{kept}");
+}
+
+#[test]
+fn run_code_reports_a_script_error_with_its_line() {
+    let dir = Workdir::new("code-error");
+    let (mut client, _) = Client::start(&dir, &dir.0);
+    let reply = client.call(
+        "run_code",
+        json!({ "code": "async () => {\n  const t = statscraft.window_status({});\n  return t.no.such;\n}" }),
+    );
+    let result = &reply["structuredContent"];
+    assert_eq!(result["ok"], false, "{result}");
+    assert_eq!(result["error"]["line"], 3, "{result}");
+    assert!(result["error"]["message"].is_string());
+
+    let reply = client.call(
+        "run_code",
+        json!({ "code": "statscraft.window_status({})" }),
+    );
+    let message = reply["structuredContent"]["error"]["message"]
+        .as_str()
+        .unwrap();
+    assert!(message.contains("async arrow function"), "{message}");
+}

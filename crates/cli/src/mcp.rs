@@ -14,6 +14,7 @@ use rmcp::schemars::{self, JsonSchema};
 use rmcp::{ErrorData, ServerHandler, ServiceExt, prompt, prompt_handler, prompt_router};
 use rmcp::{tool, tool_handler, tool_router};
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use statscraft_connect::{WSL_DISTRO_ENV, linux_to_windows, windows_to_linux};
 use statscraft_engine::live::{self, Action, Edit, Request};
@@ -63,6 +64,10 @@ Paths: window_status gives the platform the server runs on and, when the agent w
 WSL, wsl_distro. Tool arguments then take Linux paths too; the server translates them. File names \
 inside the syntax (GET FILE, SAVE and so on) are read as written: on a Windows server write them \
 as Windows paths, such as C:\\data\\survey.sav, or \\\\wsl$\\DISTRO\\home\\... for a file inside WSL.
+Code mode: run_code runs a JavaScript async arrow function in which every other tool is a \
+function of the object statscraft, with the same arguments. Use it for several steps in one \
+call, when the next step depends on a result, or to return only the numbers you need from \
+large output; for one command, run_syntax is simpler and shows the person the tables.
 OpenStatSpec databases: apply_plan edits a dataset stored in one in place, with only the \
 commands its syntax argument lists. Preview first (apply false), then apply with actor naming who \
 makes the change. After applying, read the dataset back from the database instead of \
@@ -330,6 +335,18 @@ enum Database {
     Dolt,
 }
 
+/// What `run_code` takes.
+#[derive(Deserialize, JsonSchema)]
+struct CodeInput {
+    /// A JavaScript async arrow function, such as async () => { ... }. What it returns comes
+    /// back as JSON under value.
+    code: String,
+}
+
+/// The arguments of a tool that takes none, for code mode's calls.
+#[derive(Deserialize)]
+struct NoInput {}
+
 #[derive(Clone)]
 struct Server {
     tool_router: ToolRouter<Self>,
@@ -372,7 +389,7 @@ pub fn serve() -> ExitCode {
 
 /// The per-user data folder for file sessions: clients start servers in any folder, so the
 /// command line's `.statscraft/sessions` would scatter them.
-fn sessions_folder() -> PathBuf {
+pub fn sessions_folder() -> PathBuf {
     let env = |name| {
         std::env::var_os(name)
             .filter(|v| !v.is_empty())
@@ -1070,6 +1087,90 @@ fn window_status() -> CallToolResult {
     }))
 }
 
+/// A tool by name with its arguments as JSON, on the caller's thread: what the `statscraft`
+/// object of code mode calls. The caller holds `BUSY` already. None for a name that is no tool
+/// here; `run_code` is not one, so a script cannot start another.
+fn call_tool(name: &str, args: Value) -> Option<CallToolResult> {
+    fn with<T: DeserializeOwned>(
+        name: &str,
+        args: Value,
+        tool: impl FnOnce(T) -> CallToolResult,
+    ) -> CallToolResult {
+        let args = if args.is_null() { json!({}) } else { args };
+        match serde_json::from_value(args) {
+            Ok(input) => tool(input),
+            Err(e) => usage(&format!("arguments of {name}: {e}")),
+        }
+    }
+    let none = |tool: fn() -> CallToolResult| move |_: NoInput| tool();
+    Some(match name {
+        "describe" => with(name, args, describe),
+        "list_commands" => with(name, args, none(list_commands)),
+        "command_help" => with(name, args, command_help),
+        "check_syntax" => with(name, args, check_syntax),
+        "run_syntax" => with(name, args, run_syntax),
+        "describe_plugin" => with(name, args, describe_plugin),
+        "check_plugin_update" => with(name, args, check_plugin_update),
+        "add_chart" => with(name, args, add_chart),
+        "list_syntax_windows" => with(name, args, none(list_syntax_windows)),
+        "read_syntax" => with(name, args, read_syntax),
+        "edit_syntax" => with(name, args, edit_syntax),
+        "new_syntax_window" => with(name, args, new_syntax_window),
+        "open_syntax_file" => with(name, args, open_syntax_file),
+        "save_syntax" => with(name, args, save_syntax),
+        "close_syntax" => with(name, args, close_syntax),
+        "export_output" => with(name, args, export_output),
+        "read_output" => with(name, args, read_output),
+        "undo" => with(name, args, none(undo)),
+        "redo" => with(name, args, none(redo)),
+        "apply_plan" => with(name, args, apply_plan),
+        "window_status" => with(name, args, none(window_status)),
+        _ => return None,
+    })
+}
+
+/// A tool call from a script: the structured result, or the text of a tool that gives only
+/// text; a tool error becomes the message the script gets thrown.
+fn code_call(name: &str, args: Value) -> Result<Value, String> {
+    let reply = call_tool(name, args).ok_or_else(|| format!("no tool {name}"))?;
+    let text = reply
+        .content
+        .iter()
+        .filter_map(|c| match c {
+            ContentBlock::Text(t) => Some(t.text.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    if reply.is_error == Some(true) {
+        let text = text.strip_prefix("ok: false\n").unwrap_or(&text);
+        return Err(format!("{name}: {}", text.trim_end()));
+    }
+    Ok(reply.structured_content.unwrap_or(Value::String(text)))
+}
+
+/// The names `statscraft` gets: every tool but `run_code`.
+fn code_tools() -> Vec<String> {
+    Server::tool_router()
+        .list_all()
+        .into_iter()
+        .map(|tool| tool.name.to_string())
+        .filter(|name| name != "run_code")
+        .collect()
+}
+
+/// Runs a script in the sandbox: the same for `run_code` and `statscraft code`.
+pub fn code_result(code: &str) -> Value {
+    crate::code::run(code, &code_tools(), code_call, crate::code::LIMITS)
+}
+
+fn run_code(input: CodeInput) -> CallToolResult {
+    let value = code_result(&input.code);
+    let mut reply = CallToolResult::structured(value.clone());
+    reply.content = vec![ContentBlock::text(value.to_string())];
+    reply
+}
+
 #[tool_router]
 impl Server {
     /// Shows the dictionary of a data file or of a session: every variable with its type,
@@ -1476,6 +1577,40 @@ impl Server {
     async fn window_status(&self) -> Result<CallToolResult, ErrorData> {
         Ok(blocking(window_status).await)
     }
+    /// Code mode: runs a JavaScript async arrow function, such as async () => { ... }, in a
+    /// sandbox where every other tool of this server is a function of the object statscraft,
+    /// with the tool's name and its arguments as one object: statscraft.describe({file}),
+    /// statscraft.run_syntax({syntax, session}), statscraft.read_output({}) and so on for
+    /// describe, list_commands, command_help, check_syntax, run_syntax, describe_plugin,
+    /// check_plugin_update, add_chart, list_syntax_windows, read_syntax, edit_syntax,
+    /// new_syntax_window, open_syntax_file, save_syntax, close_syntax, export_output,
+    /// read_output, undo, redo, apply_plan and window_status. Each returns the tool's
+    /// structured result (run_syntax: ok, errors, and commands[].tables[] with title, columns
+    /// and rows of raw numbers), or its text when it gives only text; a result with ok false
+    /// is returned, a tool error is thrown. Use it to run several steps in one call, to decide
+    /// the next step from a result, and to return only the numbers you need from large output.
+    /// For one command, run_syntax is simpler and shows the person the tables. The reply has
+    /// ok, value (what the function returned, as JSON), logs (console.log lines) and error
+    /// (message, line and column in code). The sandbox has no files, network, modules or
+    /// timers; the script may run 60 s of its own time (tool calls do not count) and use 512
+    /// MB of memory and a 1 MB stack. Every run_syntax it makes keeps its syntax in the trail,
+    /// as a direct call does.
+    #[tool(
+        title = "Run code",
+        annotations(
+            title = "Run code",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn run_code(
+        &self,
+        Parameters(input): Parameters<CodeInput>,
+    ) -> Result<CallToolResult, ErrorData> {
+        Ok(blocking(move || run_code(input)).await)
+    }
 }
 
 #[prompt_router]
@@ -1501,5 +1636,29 @@ impl ServerHandler for Server {
                     .with_title("Statscraft"),
             )
             .with_instructions(INSTRUCTIONS)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Code mode reaches every tool but itself, and run_code's description names each one.
+    #[test]
+    fn every_tool_is_a_function_of_code_mode() {
+        let router = Server::tool_router();
+        let description = router.get("run_code").unwrap().description.clone().unwrap();
+        let names = code_tools();
+        assert_eq!(names.len() + 1, router.list_all().len());
+        for name in &names {
+            // arguments no tool takes: the call is answered without running anything
+            let reply = call_tool(name, json!(42)).unwrap_or_else(|| panic!("no call for {name}"));
+            assert_eq!(reply.is_error, Some(true), "{name}");
+            assert!(
+                description.contains(name.as_str()),
+                "run_code does not name {name}"
+            );
+        }
+        assert!(call_tool("run_code", json!({})).is_none());
     }
 }

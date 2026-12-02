@@ -6,6 +6,7 @@ use std::io::Read;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+mod code;
 mod connect;
 mod db;
 mod mcp;
@@ -98,6 +99,17 @@ enum Cmd {
     },
     /// Serve the tools of this program to an AI agent over MCP (standard input and output)
     Mcp,
+    /// Run a JavaScript async arrow function in code mode, as the MCP tool run_code does: every
+    /// MCP tool is a function of the object statscraft, with the same arguments, the same
+    /// default session and the same file sessions as `statscraft mcp`. Prints what the
+    /// function returns as JSON; console.log lines go to standard error
+    Code {
+        /// The script file, or - for standard input
+        file: String,
+        /// Print ok, value, logs and error as JSON instead of the value alone
+        #[arg(long)]
+        json: bool,
+    },
     /// Connect Statscraft's MCP server to the AI agents on this computer (Claude, ChatGPT and
     /// Codex, Cursor, Copilot, Gemini); --list only shows them, --remove takes it out again
     Connect(connect::ConnectArgs),
@@ -256,6 +268,7 @@ fn main() -> ExitCode {
         Cmd::Plan(args) => return plan::run(args),
         Cmd::Db(args) => return db::run(args),
         Cmd::Mcp => return mcp::serve(),
+        Cmd::Code { file, json } => return code(&file, json),
         Cmd::Connect(args) => return connect::run(args),
         Cmd::Update {
             json,
@@ -285,6 +298,53 @@ fn main() -> ExitCode {
             }
             ExitCode::FAILURE
         }
+    }
+}
+
+/// `statscraft code`: the script's result, as the MCP tool run_code gives it.
+fn code(file: &str, json: bool) -> ExitCode {
+    let text = match file {
+        "-" => std::io::read_to_string(std::io::stdin()),
+        _ => std::fs::read_to_string(file),
+    };
+    let code = match text {
+        Ok(code) => code,
+        Err(e) => {
+            eprintln!("error: {file}: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let _ = SESSIONS.set(mcp::sessions_folder());
+    let result = mcp::code_result(&code);
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&result).expect("plain data")
+        );
+    } else {
+        for line in result["logs"].as_array().into_iter().flatten() {
+            eprintln!("{}", line.as_str().unwrap_or_default());
+        }
+        if result["ok"] == true {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&result["value"]).expect("plain data")
+            );
+        } else {
+            let error = &result["error"];
+            let message = error["message"].as_str().unwrap_or_default();
+            match (error["line"].as_u64(), error["column"].as_u64()) {
+                (Some(line), Some(column)) => {
+                    eprintln!("error: line {line}, column {column}: {message}");
+                }
+                _ => eprintln!("error: {message}"),
+            }
+        }
+    }
+    if result["ok"] == true {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
     }
 }
 

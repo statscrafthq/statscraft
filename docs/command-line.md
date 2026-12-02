@@ -366,6 +366,16 @@ It fails when no window is open, and when there is nothing to do again.
 
 `statscraft mcp` serves describe, help, check and run as MCP tools over standard input and output, for agent apps that start local MCP servers. It runs until the app closes the connection. [The MCP server](mcp.md) lists the tools and says where their sessions live.
 
+## code
+
+`statscraft code FILE` runs a JavaScript async arrow function as the MCP tool `run_code` does ([Code mode](mcp.md#code-mode)): every MCP tool is a function of the object `statscraft`, with the same arguments, the same default session `work` and the same file sessions as `statscraft mcp`. Give `-` for FILE to read the script from standard input.
+
+It prints what the function returns as pretty JSON and writes the `console.log` lines to standard error. With `--json` it prints the whole reply instead: `ok`, `value`, `logs` and `error`. When the script throws or reaches a limit, it writes `error: line L, column C: MESSAGE` to standard error and exits with 1.
+
+```
+statscraft code count.js
+```
+
 ## JSON output
 
 `run`, `check` and `describe` print pretty JSON with `--json`. `plan` and `db` always print one line of JSON.

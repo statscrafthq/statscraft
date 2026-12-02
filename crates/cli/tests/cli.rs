@@ -1201,3 +1201,84 @@ fn bad_files_and_names_give_messages_that_say_what_is_wrong() {
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+/// `statscraft code`: a script from a file and from standard input, with the file sessions of
+/// `statscraft mcp`; the home, data and runtime folders are the test's own, so no open window
+/// is reached.
+#[test]
+fn code_runs_a_script_from_a_file_and_from_standard_input() {
+    use std::io::Write;
+    let dir = Workdir::new("code");
+    std::fs::create_dir_all(dir.0.join("home")).unwrap();
+    let command = || {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_statscraft"));
+        command
+            .current_dir(&dir.0)
+            .env("HOME", dir.0.join("home"))
+            .env("USERPROFILE", dir.0.join("home"))
+            .env("XDG_DATA_HOME", dir.0.join("data"))
+            .env("LOCALAPPDATA", dir.0.join("data"))
+            .env("XDG_RUNTIME_DIR", dir.0.join("runtime"));
+        command
+    };
+    let script = dir.0.join("count.js");
+    std::fs::write(
+        &script,
+        format!(
+            "async () => {{\n  console.log('counting');\n  return statscraft.describe({{ file: {} }}).case_count;\n}}\n",
+            serde_json::json!(fixture("survey_basic.sav"))
+        ),
+    )
+    .unwrap();
+    let out = command().arg("code").arg(&script).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "200");
+    assert_eq!(String::from_utf8_lossy(&out.stderr).trim(), "counting");
+
+    let out = command()
+        .args(["code", "--json", script.to_str().unwrap()])
+        .output()
+        .unwrap();
+    let result: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(result["ok"], true);
+    assert_eq!(result["value"], 200);
+    assert_eq!(result["logs"], serde_json::json!(["counting"]));
+
+    // standard input, a file session kept where the MCP server keeps it
+    let mut child = command()
+        .args(["code", "-"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    write!(
+        child.stdin.take().unwrap(),
+        "async () => statscraft.run_syntax({{ session: 's', syntax: {} }}).ok",
+        serde_json::json!(format!("GET FILE='{}'.\n", fixture("survey_basic.sav")))
+    )
+    .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "true");
+    assert!(
+        dir.0
+            .join("data")
+            .join(if cfg!(windows) {
+                "Statscraft"
+            } else {
+                "statscraft"
+            })
+            .join("sessions/s/syntax.sps")
+            .exists()
+    );
+
+    // an error names its line and fails
+    std::fs::write(&script, "async () => {\n  throw new Error('stop');\n}\n").unwrap();
+    let out = command().arg("code").arg(&script).output().unwrap();
+    assert!(!out.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr).trim(),
+        "error: line 2, column 13: stop"
+    );
+}

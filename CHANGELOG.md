@@ -6,6 +6,8 @@ no test or verification notes, no comparisons with other software, no internal h
 
 ## Unreleased
 
+- Code mode for agents: the MCP tool run_code and `statscraft code` run a JavaScript function in which every MCP tool is a function, so an agent runs several steps in one call, decides from the results and returns only the numbers it needs. See [Code mode](docs/mcp.md#code-mode).
+
 ## 0.57.0 (2026-12-01)
 
 The multiple response sets dialog shows the sets already defined, and data in an OpenStatSpec database can be read with GET DATA and changed in place from the MCP server.
