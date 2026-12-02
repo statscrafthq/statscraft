@@ -258,6 +258,12 @@ impl Engine {
         if used_cells == 0 {
             return Err(Error("GENLOG: every cell is a structural zero".into()));
         }
+        // a case of weight 0 counts for nothing, so a total of 0 leaves no data to fit
+        if weighted_valid <= 0.0 {
+            return Err(Error(
+                "GENLOG: the cases to fit have a total weight of 0".into(),
+            ));
+        }
         let factor_vars = &vars[..nf];
         let category_text = |f: usize, l: usize| shown.number(&factor_vars[f], categories[f][l]);
         let cell_text = |i: usize| -> Vec<String> {

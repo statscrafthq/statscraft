@@ -259,7 +259,6 @@ fn overals_excludes_user_missing_values() {
 
 /// Regression pin: GENLOG with all zero case weights must not fit a model without an error or warning.
 #[test]
-#[ignore = "engine bug: GENLOG fits a Poisson model when every case weight is 0 (crates/engine/src/genlog.rs)"]
 fn genlog_with_zero_weights_does_not_fit_a_model() {
     let (erred, warnings, tables) = run_check(&format!(
         "{DATA}COMPUTE none = 0.\nWEIGHT BY none.\n\

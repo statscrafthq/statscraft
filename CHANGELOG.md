@@ -7,6 +7,7 @@ no test or verification notes, no comparisons with other software, no internal h
 ## Unreleased
 
 - [GLM](docs/commands/glm.md) and UNIANOVA keep Type III and IV tests scale-invariant when a covariate is collinear with a factor, and GLM /RANDOM scales its error-term solver for large weights and never places a random effect's own mean square in its error denominator.
+- GENLOG stops with an error when every case has a weight of 0, instead of fitting a model to empty cells.
 
 ## 0.58.0 (2026-12-02)
 
