@@ -28,7 +28,8 @@ pub(crate) enum Key {
 impl Key {
     pub(crate) fn compare(&self, other: &Key) -> Ordering {
         match (self, other) {
-            (Key::Number(a), Key::Number(b)) => a.total_cmp(b),
+            // adding 0 turns -0 into 0: the two are one value, so one category
+            (Key::Number(a), Key::Number(b)) => (a + 0.0).total_cmp(&(b + 0.0)),
             (Key::Text(a), Key::Text(b)) => a.cmp(b),
             // the values of one variable all have its type
             _ => Ordering::Equal,
@@ -49,7 +50,7 @@ pub(crate) fn distinct_keys<K: std::borrow::Borrow<Key>>(
         let key: &Key = key.borrow();
         // the same test as `compare` (the bits of a number, the characters of a text)
         let new = match key {
-            Key::Number(n) => numbers.insert(n.to_bits()),
+            Key::Number(n) => numbers.insert((n + 0.0).to_bits()),
             Key::Text(t) => !texts.contains(t.as_str()) && texts.insert(t.clone()),
         };
         if new {

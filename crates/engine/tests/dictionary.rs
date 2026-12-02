@@ -66,6 +66,35 @@ fn labels_documents_and_display_settings() {
     assert!(s.dataset().unwrap().documents().is_empty());
 }
 
+// -0 is the value 0: a missing value, a value label and a data value show it as 0, and a -0
+// in the data is the category 0 that a label names
+#[test]
+fn negative_zero_shows_as_zero_and_is_one_category_with_zero() {
+    let mut s = Session::default();
+    let result = run(
+        &mut s,
+        "DATA LIST LIST /tries (F4) wait (F6.2).\n\
+         BEGIN DATA\n-0 1.5\n2 -0\nEND DATA.\n\
+         VALUE LABELS tries -0 'None' 2 'Two'.\n\
+         MISSING VALUES wait (-4 THRU -0).\n\
+         DISPLAY DICTIONARY.\n\
+         CODEBOOK tries wait.",
+    );
+    let data = s.dataset().unwrap();
+    assert!(numbers(data, "tries")[0].unwrap().is_sign_negative());
+    let text = result.output(false, false);
+    for line in [
+        "| wait | 2 |  | scale | input |  | right | F7.2 | F7.2 | -4 THRU 0 |",
+        "| tries | 0 | None |",
+        "|  | Missing Values | -4 THRU 0 |  |  |",
+        "| Valid Values | 0 | None | 1 | 50 |\n|  | 2 | Two | 1 | 50 |",
+        "| Missing Values | 0 |  | 1 | 50 |",
+    ] {
+        assert!(text.contains(line), "{line}\n{text}");
+    }
+    assert!(!text.contains("-0"), "{text}");
+}
+
 #[test]
 fn attributes_set_arrays_and_delete() {
     let mut s = session();

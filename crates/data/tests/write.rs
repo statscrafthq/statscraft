@@ -115,7 +115,6 @@ fn date_and_time_values_survive_exactly() {
         ("DTIME14.3", -0.000_001),
         ("DATETIME20", 13_918_176_000.094),
         ("DATETIME23.2", 1.0e12 + 0.25),
-        ("TIME12", f64::NAN),
     ];
     for (i, (format, value)) in pairs.iter().enumerate() {
         data.set_numeric_values(&format!("x{i}"), vec![Some(*value); 200])
@@ -126,6 +125,27 @@ fn date_and_time_values_survive_exactly() {
     for (i, (format, _)) in pairs.iter().enumerate() {
         assert_eq!(copy.variable(&format!("x{i}")).unwrap().format(), *format);
     }
+}
+
+/// NaN is no legal value: a time variable that holds it is written, and the reader gives it
+/// back as system-missing and says so.
+#[test]
+fn a_time_that_is_not_a_number_reads_back_as_system_missing() {
+    let mut data = Dataset::new(2);
+    data.set_numeric_values("t", vec![Some(f64::NAN), Some(1.5)])
+        .unwrap();
+    data.set_format("t", "TIME12").unwrap();
+    let path = scratch("nan_time.sav");
+    data.write_sav(&path).unwrap();
+    let copy = Dataset::read_sav(&path).unwrap();
+    let values = copy.variable("t").unwrap().numeric().unwrap();
+    assert_eq!(values.iter().collect::<Vec<_>>(), [None, Some(1.5)]);
+    assert_eq!(
+        copy.warnings(),
+        [
+            "numeric values in the data that were not finite numbers (NaN or infinity) were read as system-missing: 1"
+        ]
+    );
 }
 
 #[test]

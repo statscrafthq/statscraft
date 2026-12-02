@@ -64,6 +64,8 @@ pub struct SavScanner<R: Read + Seek> {
     /// to cap buffer sizes so a header can never make us allocate more than
     /// the file could possibly contain.
     data_len: usize,
+    /// Numeric values that were NaN or infinite, read as system-missing so far.
+    not_finite: usize,
 }
 
 impl<R: Read + Seek> SavScanner<R> {
@@ -154,6 +156,7 @@ impl<R: Read + Seek> SavScanner<R> {
             state,
             eof: false,
             data_len,
+            not_finite: 0,
         })
     }
 
@@ -237,10 +240,17 @@ impl<R: Read + Seek> SavScanner<R> {
     }
 
     /// Called once when the data section is exhausted: record findings in the
-    /// metadata (a header case count that disagrees with the rows actually
-    /// read). The header value is only a hint, so this is a warning, not an
-    /// error. Skipped when a row limit was set (a mismatch is then expected).
+    /// metadata (values that were not finite numbers; a header case count that
+    /// disagrees with the rows actually read). The header value is only a hint,
+    /// so this is a warning, not an error. The count check is skipped when a row
+    /// limit was set (a mismatch is then expected).
     fn note_end_of_data_findings(&mut self) {
+        if self.not_finite > 0 {
+            self.dict.metadata.warnings.push(format!(
+                "numeric values in the data that were not finite numbers (NaN or infinity) were read as system-missing: {}",
+                self.not_finite
+            ));
+        }
         if self.row_limit.is_some() {
             return;
         }
@@ -555,6 +565,7 @@ impl<R: Read + Seek> SavScanner<R> {
             }
         }
 
+        self.not_finite += builder.not_finite();
         if builder.len() > 0 {
             Ok(Some(builder.finish()?))
         } else {

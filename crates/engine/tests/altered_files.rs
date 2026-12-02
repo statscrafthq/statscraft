@@ -73,9 +73,12 @@ fn altered_file_meets_the_commands(file: &str, step: usize) {
         let work = dir.clone();
         // the commands write files with buffers of their own (4 MB): what is watched for is
         // a size of 64 MB or more, which the four cases of the file cannot ask for
+        // the problems in the commands' tables are troubles as much as a hang or a panic
         if let Err(trouble) = watched(&format!("{file} {label}"), 1 << 20, move || {
             meet_the_commands(&work, data)
-        }) {
+        })
+        .and_then(|found| found.map_err(|found| format!("{file} {label}: {found}")))
+        {
             troubles.push(trouble);
         }
     }

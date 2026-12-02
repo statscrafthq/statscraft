@@ -522,3 +522,80 @@ fn date_values_are_kept_as_stored_numbers() {
     let error = write_sav_to_writer(&mut cursor, &batch, &meta, Compression::None, None);
     assert!(matches!(error, Err(SavError::WriteError(_))));
 }
+
+/// NaN and the infinities are no value a case can hold: in the data they read as system-missing,
+/// as a missing value or the key of a value label they are left out, and the reader says so.
+#[test]
+fn values_that_are_not_finite_numbers_are_read_as_missing_and_reported() {
+    use statscraft_sav::{MissingSpec, Value};
+    let schema = Arc::new(Schema::new(vec![
+        Field::new("x", DataType::Float64, true),
+        Field::new("y", DataType::Float64, true),
+    ]));
+    let mut x = Float64Builder::new();
+    let mut y = Float64Builder::new();
+    for value in [3.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 8.0] {
+        x.append_value(value);
+        y.append_value(2.5);
+    }
+    let batch =
+        RecordBatch::try_new(schema, vec![Arc::new(x.finish()), Arc::new(y.finish())]).unwrap();
+    let mut meta = SavMetadata::from_arrow_schema(batch.schema().as_ref());
+    let missing = &mut meta.variable_missing_values;
+    missing.insert(
+        "x".into(),
+        vec![MissingSpec::Value(f64::NAN), MissingSpec::Value(6.0)],
+    );
+    let range = MissingSpec::Range {
+        lo: f64::NAN,
+        hi: 0.0,
+    };
+    missing.insert("y".into(), vec![range, MissingSpec::Value(7.0)]);
+    let labels = [
+        (Value::Numeric(f64::NAN), "Broken"),
+        (Value::Numeric(3.0), "Three"),
+    ];
+    let labels = labels
+        .into_iter()
+        .map(|(v, l)| (v, l.to_string()))
+        .collect();
+    meta.variable_value_labels.insert("x".into(), labels);
+    for compression in ALL_COMPRESSIONS {
+        let mut cursor = Cursor::new(Vec::new());
+        write_sav_to_writer(&mut cursor, &batch, &meta, compression, None).unwrap();
+        let (read, read_meta) = read_sav_from_reader(Cursor::new(cursor.into_inner())).unwrap();
+        let x = read
+            .column(0)
+            .as_any()
+            .downcast_ref::<arrow::array::Float64Array>()
+            .unwrap();
+        let x: Vec<Option<f64>> = x.iter().collect();
+        assert_eq!(
+            x,
+            [Some(3.0), None, None, None, Some(8.0)],
+            "{compression:?}"
+        );
+        let found = &read_meta.variable_missing_values;
+        assert!(
+            matches!(found["x"][..], [MissingSpec::Value(v)] if v == 6.0),
+            "{found:?}"
+        );
+        assert!(
+            matches!(found["y"][..], [MissingSpec::Value(v)] if v == 7.0),
+            "{found:?}"
+        );
+        let labels = &read_meta.variable_value_labels["x"];
+        assert_eq!(labels.len(), 1);
+        assert_eq!(labels[&Value::Numeric(3.0)], "Three");
+        assert_eq!(
+            read_meta.warnings,
+            [
+                "variable \"X\" declares a missing value that is not a finite number; it was left out",
+                "variable \"Y\" declares a missing value that is not a finite number; it was left out",
+                "value labels of x for a value that is not a finite number were left out: 1",
+                "numeric values in the data that were not finite numbers (NaN or infinity) were read as system-missing: 3",
+            ],
+            "{compression:?}"
+        );
+    }
+}

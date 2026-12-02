@@ -113,7 +113,8 @@ impl VariableRecord {
         };
 
         // Missing values
-        let missing_values = parse_missing_values(reader, n_missing_values, &var_type)?;
+        let missing_values =
+            parse_missing_values(reader, n_missing_values, &var_type, &name_for_msg, warnings)?;
 
         // Formats
         let print_format = SavFormat::from_packed(print_packed);
@@ -158,6 +159,8 @@ fn parse_missing_values<R: Read>(
     reader: &mut SavReader<R>,
     n_missing: i32,
     var_type: &VarType,
+    name: &str,
+    warnings: &mut Vec<String>,
 ) -> Result<MissingValues> {
     if n_missing == 0 {
         return Ok(MissingValues::None);
@@ -179,23 +182,31 @@ fn parse_missing_values<R: Read>(
             for _ in 0..abs_n {
                 values.push(reader.read_f64()?);
             }
-
-            if is_range {
-                match abs_n {
-                    2 => Ok(MissingValues::Range {
-                        low: values[0],
-                        high: values[1],
-                    }),
-                    3 => Ok(MissingValues::RangeAndValue {
-                        low: values[0],
-                        high: values[1],
-                        value: values[2],
-                    }),
-                    _ => Ok(MissingValues::DiscreteNumeric(values)),
-                }
-            } else {
-                Ok(MissingValues::DiscreteNumeric(values))
+            // NaN or an infinity matches no value a case can hold (those read as system-missing),
+            // so such a value, or a range with such a bound, is left out and the reader says so
+            if values.iter().any(|v| !v.is_finite()) {
+                warnings.push(format!(
+                    "variable {name:?} declares a missing value that is not a finite number; it was left out"
+                ));
             }
+            let extra = values.get(2).copied().filter(|v| v.is_finite());
+            Ok(match values[..] {
+                [low, high, ..] if is_range && low.is_finite() && high.is_finite() => match extra {
+                    Some(value) => MissingValues::RangeAndValue { low, high, value },
+                    None => MissingValues::Range { low, high },
+                },
+                [_, _, ..] if is_range => extra.map_or(MissingValues::None, |v| {
+                    MissingValues::DiscreteNumeric(vec![v])
+                }),
+                _ => {
+                    values.retain(|v| v.is_finite());
+                    if values.is_empty() {
+                        MissingValues::None
+                    } else {
+                        MissingValues::DiscreteNumeric(values)
+                    }
+                }
+            })
         }
         VarType::String(_) => {
             let mut values = Vec::with_capacity(abs_n);

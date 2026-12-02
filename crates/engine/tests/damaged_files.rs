@@ -103,13 +103,14 @@ fn pool() -> Arc<Pool> {
 const PER_BYTE: usize = 64;
 const FLOOR: usize = 1 << 20;
 
-/// Runs `read` on the watched pool: Ok when it ends in a result or an error in time and asks for
-/// no allocation its file's size does not support.
-pub(crate) fn watched(
+/// Runs `read` on the watched pool: Ok with what `read` gave when it ends in time and asks for no
+/// allocation its file's size does not support. An error `read` returns is its own answer, kept
+/// inside the Ok for the caller to judge.
+pub(crate) fn watched<T: Send + 'static>(
     label: &str,
     size: usize,
-    read: impl FnOnce() -> Result<(), String> + Send + 'static,
-) -> Result<(), String> {
+    read: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, String> {
     let pool = pool();
     pool.biggest.store(0, Ordering::Relaxed);
     let (send, receive) = mpsc::channel();
@@ -120,8 +121,8 @@ pub(crate) fn watched(
         }));
         let _ = send.send(result);
     });
-    match receive.recv_timeout(Duration::from_secs(60)) {
-        Ok(Ok(_)) => {}
+    let answer = match receive.recv_timeout(Duration::from_secs(60)) {
+        Ok(Ok(answer)) => answer,
         Ok(Err(panic)) => {
             let text = panic
                 .downcast_ref::<String>()
@@ -131,14 +132,14 @@ pub(crate) fn watched(
             return Err(format!("{label}: panic: {text}"));
         }
         Err(_) => return Err(format!("{label}: {HANG}")),
-    }
+    };
     let biggest = pool.biggest.load(Ordering::Relaxed);
     if biggest > size * PER_BYTE + FLOOR {
         return Err(format!(
             "{label}: one allocation of {biggest} bytes for a file of {size}"
         ));
     }
-    Ok(())
+    Ok(answer)
 }
 
 const HANG: &str = "no end within 60 s";
@@ -501,10 +502,9 @@ fn the_watch_sees_the_allocations_of_the_pool_workers() {
     let outcome = watched("probe", 100, || {
         let (big, _) = rayon::join(|| vec![1u8; 8 << 20], || 1);
         std::hint::black_box(big);
-        Ok(())
     });
     assert!(outcome.unwrap_err().contains("one allocation"));
-    assert!(watched("small", 100, || Ok(())).is_ok());
+    assert!(watched("small", 100, || ()).is_ok());
 }
 
 #[test]
@@ -518,7 +518,6 @@ fn two_watched_reads_at_once_see_their_own_allocations_only() {
                 at.wait();
                 std::hint::black_box(vec![1u8; 8 << 20]);
                 at.wait();
-                Ok(())
             })
         });
         let at = barrier.clone();
@@ -526,7 +525,6 @@ fn two_watched_reads_at_once_see_their_own_allocations_only() {
             watched("small", 100, move || {
                 at.wait();
                 at.wait();
-                Ok(())
             })
         });
         (big.join().unwrap(), small.join().unwrap())

@@ -529,7 +529,8 @@ pub(crate) fn formats_of(
 /// number. `format` is the variable's format as `Currencies::resolve` gives it.
 pub(crate) fn category_text(value: f64, format: &str) -> String {
     match scale(format) {
-        Scale::Plain => value.to_string(),
+        // adding 0 turns -0 into 0, which is the same value
+        Scale::Plain => (value + 0.0).to_string(),
         _ => format_value(value, format, true),
     }
 }

@@ -12,6 +12,7 @@ GLM and UNIANOVA give more reliable Type III and IV tests when a covariate overl
 
 - [GLM](docs/commands/glm.md) and UNIANOVA keep Type III and IV tests scale-invariant when a covariate is collinear with a factor, and GLM /RANDOM scales its error-term solver for large weights and never places a random effect's own mean square in its error denominator.
 - GENLOG stops with an error when every case has a weight of 0, instead of fitting a model to empty cells.
+- A .sav file with NaN or infinite numbers opens with a warning: such data values become system-missing and such missing values and value labels are left out; -0 shows as 0 and counts as the same category as 0.
 
 ## 0.58.0 (2026-12-02)
 

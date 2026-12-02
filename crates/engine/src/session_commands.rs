@@ -103,7 +103,8 @@ fn simple_format(value: &str) -> Option<(u32, u32)> {
 }
 
 pub(crate) fn missing_text(missing: &MissingValues) -> String {
-    let n = |v: f64| format!("{v}");
+    // adding 0 turns -0 into 0, which is the same value
+    let n = |v: f64| format!("{}", v + 0.0);
     let bound = |v: f64| match v {
         v if v == f64::MIN => "LOWEST".to_string(),
         v if v == f64::MAX => "HIGHEST".to_string(),
