@@ -815,6 +815,261 @@ fn plan_args(input: PlanInput, apply: bool) -> Result<crate::plan::PlanArgs, Str
     })
 }
 
+// The tools themselves, one plain function each; the router below runs them one at a time.
+
+fn describe(input: DescribeInput) -> CallToolResult {
+    let file = input.file.map(local);
+    let session = match file {
+        Some(_) if input.session.is_some() => {
+            return usage("give either file or session");
+        }
+        // the server's folder is not the agent's: a relative path would name another file
+        Some(ref file) if !std::path::Path::new(file).is_absolute() => {
+            return usage("file must be an absolute path");
+        }
+        Some(_) => None,
+        None => Some(session_or_default(input.session)),
+    };
+    match crate::describe(file, session, true) {
+        Ok(text) => json_reply(&text),
+        Err(errors) => failed(errors),
+    }
+}
+
+fn list_commands() -> CallToolResult {
+    match crate::help("") {
+        Ok(text) => text_reply(text),
+        Err(errors) => failed(errors),
+    }
+}
+
+fn command_help(input: HelpInput) -> CallToolResult {
+    match crate::help(input.command.trim()) {
+        Ok(text) => text_reply(text),
+        Err(errors) => failed(errors),
+    }
+}
+
+fn check_syntax(input: SyntaxInput) -> CallToolResult {
+    check_or_run(input, true, Outputs::default())
+}
+
+fn run_syntax(mut input: RunInput) -> CallToolResult {
+    match input.window.take() {
+        Some(window) => run_window(input, window),
+        None => check_or_run(input.syntax, false, input.out),
+    }
+}
+
+fn describe_plugin(input: PluginInput) -> CallToolResult {
+    let program = PathBuf::from(local(input.program));
+    if !program.is_absolute() {
+        return usage("program must be an absolute path");
+    }
+    match statscraft_engine::plugin::describe(&program) {
+        Ok(description) => plugin_reply(&description),
+        Err(e) => failed(vec![Failure::plain("plugin", e)]),
+    }
+}
+
+fn check_plugin_update(input: PluginInput) -> CallToolResult {
+    let program = PathBuf::from(local(input.program));
+    if !program.is_absolute() {
+        return usage("program must be an absolute path");
+    }
+    match crate::update::PluginCheck::of(&program) {
+        Ok(check) => {
+            let mut reply = CallToolResult::structured(check.json());
+            reply.content = vec![ContentBlock::text(check.text())];
+            reply
+        }
+        Err(e) => failed(vec![Failure::plain("plugin", e)]),
+    }
+}
+
+fn add_chart(input: ChartInput) -> CallToolResult {
+    let json = serde_json::to_string_pretty(&input.chart).expect("plain data");
+    let syntax = SyntaxInput {
+        syntax: Some(crate::chart_syntax(&json)),
+        file: None,
+        lines: None,
+        session: input.session,
+        folder: None,
+        vega_lite: input.vega_lite,
+        encoding: None,
+    };
+    let mut reply = check_or_run(syntax, false, Outputs::default());
+    let document = reply
+        .structured_content
+        .as_ref()
+        .and_then(|v| v["commands"][0]["document"].as_str())
+        .map(str::to_string);
+    if let (Some(document), Some(ContentBlock::Text(t))) = (document, reply.content.first_mut()) {
+        t.text = format!("chart added to output document {document}\n{}", t.text);
+    }
+    reply
+}
+
+fn list_syntax_windows() -> CallToolResult {
+    window_call(Request {
+        action: Action::Windows,
+        ..Request::default()
+    })
+}
+
+fn read_syntax(input: WindowInput) -> CallToolResult {
+    window_call(Request {
+        action: Action::Read,
+        window: Some(input.window),
+        ..Request::default()
+    })
+}
+
+fn edit_syntax(input: EditInput) -> CallToolResult {
+    let text = input.text;
+    let edit = match input.mode {
+        EditMode::Replace => {
+            let Some(lines) = input.lines else {
+                return usage("replace needs lines, for example \"12-14\"");
+            };
+            match crate::parse_lines(&lines) {
+                Ok(lines) => Edit::Replace { lines, text },
+                Err(errors) => return failed(errors),
+            }
+        }
+        EditMode::Insert => match input.before {
+            Some(before) => Edit::Insert { before, text },
+            None => return usage("insert needs before, the line the text goes before"),
+        },
+        EditMode::Append => Edit::Append { text },
+        EditMode::ReplaceAll => Edit::ReplaceAll { text },
+    };
+    window_call(Request {
+        action: Action::Edit,
+        window: Some(input.window),
+        edit: Some(edit),
+        ..Request::default()
+    })
+}
+
+fn new_syntax_window(input: NewInput) -> CallToolResult {
+    window_call(Request {
+        action: Action::New,
+        name: input.name,
+        source: input.text.unwrap_or_default(),
+        ..Request::default()
+    })
+}
+
+fn open_syntax_file(input: OpenInput) -> CallToolResult {
+    // the window refuses a relative path
+    window_call(Request {
+        action: Action::Open,
+        path: Some(local(input.path).into()),
+        ..Request::default()
+    })
+}
+
+fn save_syntax(input: SaveInput) -> CallToolResult {
+    window_call(Request {
+        action: Action::Save,
+        window: Some(input.window),
+        path: input.path.map(local).map(PathBuf::from),
+        overwrite: input.overwrite.unwrap_or(false),
+        ..Request::default()
+    })
+}
+
+fn close_syntax(input: CloseInput) -> CallToolResult {
+    window_call(Request {
+        action: Action::Close,
+        window: Some(input.window),
+        discard: input.discard.unwrap_or(false),
+        ..Request::default()
+    })
+}
+
+fn export_output(input: ExportInput) -> CallToolResult {
+    let args = crate::ExportArgs {
+        file: local(input.path).into(),
+        format: input.format,
+        one_sheet: input.one_sheet.unwrap_or(false),
+        selected: input.selected.unwrap_or(false),
+        hidden: input.hidden.unwrap_or(false),
+    };
+    let folder = input.folder.map(local).map(PathBuf::from);
+    match crate::export(args, folder) {
+        Ok(path) => {
+            let (shown, linux) = both(&path);
+            let mut value = json!({ "ok": true, "exported": path });
+            if let Some(linux) = linux {
+                value["exported_wsl"] = linux.into();
+            }
+            let mut reply = CallToolResult::structured(value);
+            reply.content = vec![ContentBlock::text(format!("output exported to {shown}"))];
+            reply
+        }
+        Err(errors) => failed(errors),
+    }
+}
+
+fn read_output(input: ReadOutputInput) -> CallToolResult {
+    match crate::read_output(input.document) {
+        Ok((value, contents)) => {
+            let mut reply = CallToolResult::structured(value);
+            reply.content = vec![ContentBlock::text(contents.text())];
+            reply
+        }
+        Err(errors) => failed(errors),
+    }
+}
+
+fn undo() -> CallToolResult {
+    match crate::undo() {
+        Ok(syntax) => {
+            let mut reply = CallToolResult::structured(json!({ "undone": syntax }));
+            reply.content = vec![ContentBlock::text(format!("undone:\n{syntax}\n"))];
+            reply
+        }
+        Err(errors) => failed(errors),
+    }
+}
+
+fn redo() -> CallToolResult {
+    match crate::redo() {
+        Ok(syntax) => {
+            let mut reply = CallToolResult::structured(json!({ "redone": syntax }));
+            reply.content = vec![ContentBlock::text(format!("redone:\n{syntax}\n"))];
+            reply
+        }
+        Err(errors) => failed(errors),
+    }
+}
+
+fn window_status() -> CallToolResult {
+    let platform = std::env::consts::OS;
+    let wsl_distro = wsl_distro();
+    let file = live::endpoint_file();
+    if !live::running(&file) {
+        return CallToolResult::structured(json!({
+            "running": false,
+            "platform": platform,
+            "wsl_distro": wsl_distro,
+        }));
+    }
+    let window = crate::describe(None, Some(live::SESSION.into()), true);
+    let state = window.map_or(Value::Null, |text| {
+        serde_json::from_str(&text).unwrap_or(Value::Null)
+    });
+    // a window without data or output yet has nothing to describe
+    CallToolResult::structured(json!({
+        "running": true,
+        "window": state,
+        "platform": platform,
+        "wsl_distro": wsl_distro,
+    }))
+}
+
 #[tool_router]
 impl Server {
     /// Shows the dictionary of a data file or of a session: every variable with its type,
@@ -835,25 +1090,7 @@ impl Server {
         &self,
         Parameters(input): Parameters<DescribeInput>,
     ) -> Result<CallToolResult, ErrorData> {
-        Ok(blocking(move || {
-            let file = input.file.map(local);
-            let session = match file {
-                Some(_) if input.session.is_some() => {
-                    return usage("give either file or session");
-                }
-                // the server's folder is not the agent's: a relative path would name another file
-                Some(ref file) if !std::path::Path::new(file).is_absolute() => {
-                    return usage("file must be an absolute path");
-                }
-                Some(_) => None,
-                None => Some(session_or_default(input.session)),
-            };
-            match crate::describe(file, session, true) {
-                Ok(text) => json_reply(&text),
-                Err(errors) => failed(errors),
-            }
-        })
-        .await)
+        Ok(blocking(move || describe(input)).await)
     }
 
     /// Lists every command Statscraft supports, each with a one-line summary, and the general
@@ -867,10 +1104,7 @@ impl Server {
         )
     )]
     async fn list_commands(&self) -> Result<CallToolResult, ErrorData> {
-        Ok(match crate::help("") {
-            Ok(text) => text_reply(text),
-            Err(errors) => failed(errors),
-        })
+        Ok(list_commands())
     }
 
     /// Shows the syntax of one command: its subcommands and keywords, defaults, rules and an
@@ -883,10 +1117,7 @@ impl Server {
         &self,
         Parameters(input): Parameters<HelpInput>,
     ) -> Result<CallToolResult, ErrorData> {
-        Ok(match crate::help(input.command.trim()) {
-            Ok(text) => text_reply(text),
-            Err(errors) => failed(errors),
-        })
+        Ok(command_help(input))
     }
 
     /// Checks syntax without keeping or writing anything: every command is parsed and run on a
@@ -901,7 +1132,7 @@ impl Server {
         &self,
         Parameters(input): Parameters<SyntaxInput>,
     ) -> Result<CallToolResult, ErrorData> {
-        Ok(blocking(move || check_or_run(input, true, Outputs::default())).await)
+        Ok(blocking(move || check_syntax(input)).await)
     }
 
     /// Runs syntax in a session and keeps the result there, so the next call builds on it. The
@@ -924,13 +1155,9 @@ impl Server {
     )]
     async fn run_syntax(
         &self,
-        Parameters(mut input): Parameters<RunInput>,
+        Parameters(input): Parameters<RunInput>,
     ) -> Result<CallToolResult, ErrorData> {
-        Ok(blocking(move || match input.window.take() {
-            Some(window) => run_window(input, window),
-            None => check_or_run(input.syntax, false, input.out),
-        })
-        .await)
+        Ok(blocking(move || run_syntax(input)).await)
     }
 
     /// Describes a plugin program: its name, version and settings, each with its kind, default
@@ -950,17 +1177,7 @@ impl Server {
         &self,
         Parameters(input): Parameters<PluginInput>,
     ) -> Result<CallToolResult, ErrorData> {
-        Ok(blocking(move || {
-            let program = PathBuf::from(local(input.program));
-            if !program.is_absolute() {
-                return usage("program must be an absolute path");
-            }
-            match statscraft_engine::plugin::describe(&program) {
-                Ok(description) => plugin_reply(&description),
-                Err(e) => failed(vec![Failure::plain("plugin", e)]),
-            }
-        })
-        .await)
+        Ok(blocking(move || describe_plugin(input)).await)
     }
 
     /// Asks a plugin program whether a newer version of it exists, as statscraft update --check
@@ -979,21 +1196,7 @@ impl Server {
         &self,
         Parameters(input): Parameters<PluginInput>,
     ) -> Result<CallToolResult, ErrorData> {
-        Ok(blocking(move || {
-            let program = PathBuf::from(local(input.program));
-            if !program.is_absolute() {
-                return usage("program must be an absolute path");
-            }
-            match crate::update::PluginCheck::of(&program) {
-                Ok(check) => {
-                    let mut reply = CallToolResult::structured(check.json());
-                    reply.content = vec![ContentBlock::text(check.text())];
-                    reply
-                }
-                Err(e) => failed(vec![Failure::plain("plugin", e)]),
-            }
-        })
-        .await)
+        Ok(blocking(move || check_plugin_update(input)).await)
     }
 
     /// Adds a chart of your own to the output, drawn the Statscraft way: in the open window it
@@ -1018,31 +1221,7 @@ impl Server {
         &self,
         Parameters(input): Parameters<ChartInput>,
     ) -> Result<CallToolResult, ErrorData> {
-        Ok(blocking(move || {
-            let json = serde_json::to_string_pretty(&input.chart).expect("plain data");
-            let syntax = SyntaxInput {
-                syntax: Some(crate::chart_syntax(&json)),
-                file: None,
-                lines: None,
-                session: input.session,
-                folder: None,
-                vega_lite: input.vega_lite,
-                encoding: None,
-            };
-            let mut reply = check_or_run(syntax, false, Outputs::default());
-            let document = reply
-                .structured_content
-                .as_ref()
-                .and_then(|v| v["commands"][0]["document"].as_str())
-                .map(str::to_string);
-            if let (Some(document), Some(ContentBlock::Text(t))) =
-                (document, reply.content.first_mut())
-            {
-                t.text = format!("chart added to output document {document}\n{}", t.text);
-            }
-            reply
-        })
-        .await)
+        Ok(blocking(move || add_chart(input)).await)
     }
 
     /// Lists the syntax windows of the open Statscraft window: id, name, file, whether it has
@@ -1058,13 +1237,7 @@ impl Server {
         )
     )]
     async fn list_syntax_windows(&self) -> Result<CallToolResult, ErrorData> {
-        Ok(blocking(|| {
-            window_call(Request {
-                action: Action::Windows,
-                ..Request::default()
-            })
-        })
-        .await)
+        Ok(blocking(list_syntax_windows).await)
     }
 
     /// Reads the text of a syntax window in the open window, each line with its number, as
@@ -1082,14 +1255,7 @@ impl Server {
         &self,
         Parameters(input): Parameters<WindowInput>,
     ) -> Result<CallToolResult, ErrorData> {
-        Ok(blocking(move || {
-            window_call(Request {
-                action: Action::Read,
-                window: Some(input.window),
-                ..Request::default()
-            })
-        })
-        .await)
+        Ok(blocking(move || read_syntax(input)).await)
     }
 
     /// Changes the text of a syntax window in the open window: replaces lines, inserts or
@@ -1111,33 +1277,7 @@ impl Server {
         &self,
         Parameters(input): Parameters<EditInput>,
     ) -> Result<CallToolResult, ErrorData> {
-        Ok(blocking(move || {
-            let text = input.text;
-            let edit = match input.mode {
-                EditMode::Replace => {
-                    let Some(lines) = input.lines else {
-                        return usage("replace needs lines, for example \"12-14\"");
-                    };
-                    match crate::parse_lines(&lines) {
-                        Ok(lines) => Edit::Replace { lines, text },
-                        Err(errors) => return failed(errors),
-                    }
-                }
-                EditMode::Insert => match input.before {
-                    Some(before) => Edit::Insert { before, text },
-                    None => return usage("insert needs before, the line the text goes before"),
-                },
-                EditMode::Append => Edit::Append { text },
-                EditMode::ReplaceAll => Edit::ReplaceAll { text },
-            };
-            window_call(Request {
-                action: Action::Edit,
-                window: Some(input.window),
-                edit: Some(edit),
-                ..Request::default()
-            })
-        })
-        .await)
+        Ok(blocking(move || edit_syntax(input)).await)
     }
 
     /// Opens a new syntax window in the open Statscraft window, empty or with a text, where
@@ -1156,15 +1296,7 @@ impl Server {
         &self,
         Parameters(input): Parameters<NewInput>,
     ) -> Result<CallToolResult, ErrorData> {
-        Ok(blocking(move || {
-            window_call(Request {
-                action: Action::New,
-                name: input.name,
-                source: input.text.unwrap_or_default(),
-                ..Request::default()
-            })
-        })
-        .await)
+        Ok(blocking(move || new_syntax_window(input)).await)
     }
 
     /// Opens a .sps syntax file in a syntax window of the open Statscraft window, or gives the
@@ -1183,15 +1315,7 @@ impl Server {
         &self,
         Parameters(input): Parameters<OpenInput>,
     ) -> Result<CallToolResult, ErrorData> {
-        // the window refuses a relative path
-        Ok(blocking(move || {
-            window_call(Request {
-                action: Action::Open,
-                path: Some(local(input.path).into()),
-                ..Request::default()
-            })
-        })
-        .await)
+        Ok(blocking(move || open_syntax_file(input)).await)
     }
 
     /// Saves a syntax window of the open Statscraft window to its own file, or to path. It
@@ -1211,16 +1335,7 @@ impl Server {
         &self,
         Parameters(input): Parameters<SaveInput>,
     ) -> Result<CallToolResult, ErrorData> {
-        Ok(blocking(move || {
-            window_call(Request {
-                action: Action::Save,
-                window: Some(input.window),
-                path: input.path.map(local).map(PathBuf::from),
-                overwrite: input.overwrite.unwrap_or(false),
-                ..Request::default()
-            })
-        })
-        .await)
+        Ok(blocking(move || save_syntax(input)).await)
     }
 
     /// Closes a syntax window of the open Statscraft window, as its File > Close does. It
@@ -1240,15 +1355,7 @@ impl Server {
         &self,
         Parameters(input): Parameters<CloseInput>,
     ) -> Result<CallToolResult, ErrorData> {
-        Ok(blocking(move || {
-            window_call(Request {
-                action: Action::Close,
-                window: Some(input.window),
-                discard: input.discard.unwrap_or(false),
-                ..Request::default()
-            })
-        })
-        .await)
+        Ok(blocking(move || close_syntax(input)).await)
     }
 
     /// Exports the output of the open Statscraft window to an Excel workbook, a web page or a
@@ -1269,30 +1376,7 @@ impl Server {
         &self,
         Parameters(input): Parameters<ExportInput>,
     ) -> Result<CallToolResult, ErrorData> {
-        Ok(blocking(move || {
-            let args = crate::ExportArgs {
-                file: local(input.path).into(),
-                format: input.format,
-                one_sheet: input.one_sheet.unwrap_or(false),
-                selected: input.selected.unwrap_or(false),
-                hidden: input.hidden.unwrap_or(false),
-            };
-            let folder = input.folder.map(local).map(PathBuf::from);
-            match crate::export(args, folder) {
-                Ok(path) => {
-                    let (shown, linux) = both(&path);
-                    let mut value = json!({ "ok": true, "exported": path });
-                    if let Some(linux) = linux {
-                        value["exported_wsl"] = linux.into();
-                    }
-                    let mut reply = CallToolResult::structured(value);
-                    reply.content = vec![ContentBlock::text(format!("output exported to {shown}"))];
-                    reply
-                }
-                Err(errors) => failed(errors),
-            }
-        })
-        .await)
+        Ok(blocking(move || export_output(input)).await)
     }
 
     /// Reads an output window of the open Statscraft window: every command heading and every
@@ -1311,15 +1395,7 @@ impl Server {
         &self,
         Parameters(input): Parameters<ReadOutputInput>,
     ) -> Result<CallToolResult, ErrorData> {
-        Ok(blocking(move || match crate::read_output(input.document) {
-            Ok((value, contents)) => {
-                let mut reply = CallToolResult::structured(value);
-                reply.content = vec![ContentBlock::text(contents.text())];
-                reply
-            }
-            Err(errors) => failed(errors),
-        })
-        .await)
+        Ok(blocking(move || read_output(input)).await)
     }
 
     /// Takes back the last run that changed the data in the open Statscraft window, as its
@@ -1338,15 +1414,7 @@ impl Server {
         )
     )]
     async fn undo(&self) -> Result<CallToolResult, ErrorData> {
-        Ok(blocking(|| match crate::undo() {
-            Ok(syntax) => {
-                let mut reply = CallToolResult::structured(json!({ "undone": syntax }));
-                reply.content = vec![ContentBlock::text(format!("undone:\n{syntax}\n"))];
-                reply
-            }
-            Err(errors) => failed(errors),
-        })
-        .await)
+        Ok(blocking(undo).await)
     }
 
     /// Does again the run that the last `undo` took back in the open Statscraft window, as its
@@ -1364,15 +1432,7 @@ impl Server {
         )
     )]
     async fn redo(&self) -> Result<CallToolResult, ErrorData> {
-        Ok(blocking(|| match crate::redo() {
-            Ok(syntax) => {
-                let mut reply = CallToolResult::structured(json!({ "redone": syntax }));
-                reply.content = vec![ContentBlock::text(format!("redone:\n{syntax}\n"))];
-                reply
-            }
-            Err(errors) => failed(errors),
-        })
-        .await)
+        Ok(blocking(redo).await)
     }
 
     /// Previews or applies edits to a dataset stored in an OpenStatSpec database (SQLite,
@@ -1414,30 +1474,7 @@ impl Server {
         )
     )]
     async fn window_status(&self) -> Result<CallToolResult, ErrorData> {
-        Ok(blocking(|| {
-            let platform = std::env::consts::OS;
-            let wsl_distro = wsl_distro();
-            let file = live::endpoint_file();
-            if !live::running(&file) {
-                return CallToolResult::structured(json!({
-                    "running": false,
-                    "platform": platform,
-                    "wsl_distro": wsl_distro,
-                }));
-            }
-            let window = crate::describe(None, Some(live::SESSION.into()), true);
-            let state = window.map_or(Value::Null, |text| {
-                serde_json::from_str(&text).unwrap_or(Value::Null)
-            });
-            // a window without data or output yet has nothing to describe
-            CallToolResult::structured(json!({
-                "running": true,
-                "window": state,
-                "platform": platform,
-                "wsl_distro": wsl_distro,
-            }))
-        })
-        .await)
+        Ok(blocking(window_status).await)
     }
 }
 
