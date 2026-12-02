@@ -4007,3 +4007,21 @@ fn goodness_of_fit_df_is_empty_below_zero() {
         engine.warnings()
     );
 }
+
+#[test]
+fn the_units_of_a_predictor_do_not_move_the_separation_stop() {
+    // the quasi-complete data of separation_stops_the_iterations_from_checksep_on with the
+    // dummy of g = 1 as a covariate of 0.0001: the stop stays at iteration 15, the slope 10000
+    // times larger (lab/oracles/genlin-edges/oracle.R)
+    let t = tables_of(
+        "DATA LIST FREE / d ybin.\nBEGIN DATA\n0.0001 0 0.0001 0 0 0 0 1\nEND DATA.\n\
+         GENLIN ybin WITH d /MODEL d DISTRIBUTION=BINOMIAL LINK=LOGIT\n\
+         /CRITERIA CHECKSEP=5 /PRINT SOLUTION.",
+    );
+    close(
+        get(&t, PE, "d", B) * 1e-4,
+        17.5660684863591,
+        1e-7,
+        "B at iteration 15",
+    );
+}

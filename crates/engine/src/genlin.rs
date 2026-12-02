@@ -680,7 +680,7 @@ fn fit_beta(
     let tol = crit.singular;
     let separated = |mu: &[f64], h: &Matrix| {
         (crit.checksep > 0 && spec.family == Family::Binomial)
-            .then(|| binomial_separation(c, mu, h))
+            .then(|| binomial_separation(c, x, mu, h))
             .flatten()
     };
     for iteration in 0..crit.maxiterations {
@@ -4484,8 +4484,15 @@ fn not_converged(crit: &GenlinCriteria, halving_failed: bool) -> String {
 /// probability of any response, `information` -H. Complete separation (Some(true)) when every
 /// case gets its response with a probability above 0.99; quasi-complete (Some(false)) when some
 /// case does, or a probability is below 0.001, and the Cholesky factor of -H has a diagonal
-/// element below sqrt(1E-7).
-fn separation(own: &[Option<f64>], smallest: f64, information: &Matrix) -> Option<bool> {
+/// element below sqrt(1E-7). -H is taken with each predictor scaled to a root mean square of
+/// 1 (`rms`), so that its units do not decide (the manual compares the raw values, the same for
+/// an intercept and predictors of unit size).
+fn separation(
+    own: &[Option<f64>],
+    smallest: f64,
+    information: &Matrix,
+    rms: &[f64],
+) -> Option<bool> {
     let p_min = own
         .iter()
         .map(|p| p.unwrap_or(0.0))
@@ -4494,7 +4501,25 @@ fn separation(own: &[Option<f64>], smallest: f64, information: &Matrix) -> Optio
     if p_min > 0.99 {
         return Some(true);
     }
-    ((p_max > 0.99 || smallest < 0.001) && small_pivot(information)).then_some(false)
+    let scaled: Matrix = information
+        .iter()
+        .zip(rms)
+        .map(|(row, a)| row.iter().zip(rms).map(|(v, b)| v / (a * b)).collect())
+        .collect();
+    ((p_max > 0.99 || smallest < 0.001) && small_pivot(&scaled)).then_some(false)
+}
+
+/// The root mean square of each column of `x` over the frequency weights `f` (1 for a column of
+/// zeros).
+fn root_mean_squares(x: &[Vec<f64>], f: &[f64]) -> Vec<f64> {
+    let q = x.first().map_or(0, Vec::len);
+    let total: f64 = f.iter().sum();
+    (0..q)
+        .map(|j| {
+            let ms = x.iter().zip(f).map(|(r, w)| w * r[j] * r[j]).sum::<f64>() / total;
+            if ms > 0.0 { ms.sqrt() } else { 1.0 }
+        })
+        .collect()
 }
 
 /// Whether the Cholesky factor of `a` has a diagonal element below sqrt(1E-7) (or `a` is not
@@ -4515,7 +4540,12 @@ fn small_pivot(a: &Matrix) -> bool {
     false
 }
 
-fn binomial_separation(c: &Cases, mu: &[f64], information: &Matrix) -> Option<bool> {
+fn binomial_separation(
+    c: &Cases,
+    x: &[Vec<f64>],
+    mu: &[f64],
+    information: &Matrix,
+) -> Option<bool> {
     let own: Vec<Option<f64>> = (0..c.n())
         .map(|i| {
             if c.y[i] == 1.0 {
@@ -4528,7 +4558,7 @@ fn binomial_separation(c: &Cases, mu: &[f64], information: &Matrix) -> Option<bo
         })
         .collect();
     let smallest = mu.iter().fold(f64::INFINITY, |m, v| m.min(v.min(1.0 - v)));
-    separation(&own, smallest, information)
+    separation(&own, smallest, information, &root_mean_squares(x, &c.f))
 }
 
 fn ordinal_separation(
@@ -4546,7 +4576,11 @@ fn ordinal_separation(
             Some(p[o.category[i]])
         })
         .collect();
-    separation(&own, smallest, information)
+    // the thresholds are intercepts
+    let rms: Vec<f64> = std::iter::repeat_n(1.0, o.j - 1)
+        .chain(root_mean_squares(x, &o.f))
+        .collect();
+    separation(&own, smallest, information, &rms)
 }
 
 /// The category probabilities from the J-1 cumulative ones.
