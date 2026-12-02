@@ -270,6 +270,7 @@ fn caught(error: CaughtError<'_>, limits: &Limits, reached: &Reached) -> Value {
              calls does not count)",
             limits.time.as_secs_f64()
         ),
+        // QuickJS-ng's out of memory cannot be caught, so a refusal always ends the script here
         _ if reached.heap.get() => format!(
             "the script used more than its limit of {} MB of memory",
             limits.heap >> 20
@@ -446,6 +447,24 @@ mod tests {
         assert_eq!(out["ok"], false, "{out}");
         let message = out["error"]["message"].as_str().unwrap();
         assert!(message.contains("16 MB of memory"), "{message}");
+    }
+
+    #[test]
+    fn the_script_cannot_catch_the_memory_limit() {
+        let out = run(
+            "async () => { const grow = () => { const a = []; while (true) a.push('x'.repeat(1000) + a.length); }; \
+             try { grow(); } catch (e) { return 'caught'; } }",
+            &tools(),
+            call,
+            Limits {
+                time: Duration::from_secs(60),
+                ..quick()
+            },
+        );
+        assert_eq!(
+            out["error"]["message"], "the script used more than its limit of 16 MB of memory",
+            "{out}"
+        );
     }
 
     #[test]
