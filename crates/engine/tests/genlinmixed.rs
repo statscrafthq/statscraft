@@ -259,6 +259,47 @@ fn normal_identity_is_mixed_itself() {
         m2(&mixed, "-2 Restricted Log Likelihood"),
         "-2 REPL",
     );
+    // the maximum has the random intercept and slope correlated 1 (G singular), as lme4::lmer
+    // finds it (lab/oracles/mixed-boundary); G is never allowed past positive semidefinite
+    close(
+        m2(&mixed, "-2 Restricted Log Likelihood"),
+        189.811109473977,
+        "-2 REML",
+    );
+    let cov = "Estimates of Covariance Parameters";
+    for (i, want) in [
+        0.919957440882883,
+        1.909821966375816,
+        0.819716883819833,
+        0.351831626952328,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        close(
+            nth(&mixed, cov, i, "Estimate"),
+            want,
+            "covariance parameter",
+        );
+    }
+    let fixed = "Estimates of Fixed Effects";
+    for (i, (est, se)) in [
+        (10.368325251358119, 0.690473673764696),
+        (0.403444735379051, 0.974850656503120),
+        (1.519571428571418, 0.408173558979426),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        // the redundant [treat=2] row sits between treat=1 and time
+        let row = if i == 2 { 3 } else { i };
+        close(nth(&mixed, fixed, row, "Estimate"), est, "fixed effect");
+        close(
+            nth(&mixed, fixed, row, "Std. Error"),
+            se,
+            "its standard error",
+        );
+    }
 }
 
 #[test]
@@ -1374,7 +1415,8 @@ fn the_normal_target_equals_lmer_and_the_pseudo_likelihood_fits_stay_near_glmer(
 // the cluster intercept is 0 (the likelihood only falls from the start; glmmPQL's optimizer
 // gets 2E-13), and the fit is the Poisson regression: glm() gives the intercept 0.189335767943
 // (SE 0.3035219423550) and the slope 0.471889448890 (SE 0.0942104102413). The variance stays
-// at the bound 0 instead of stopping a hair above it with a warning that no step improved.
+// at the bound 0 instead of stopping a hair above it with a warning that no step improved;
+// the only warning names it as redundant, without a standard error.
 #[test]
 fn a_variance_at_its_bound_is_found_and_not_a_warning() {
     let data = "DATA LIST FREE /c x y.\nBEGIN DATA\n\
@@ -1395,5 +1437,9 @@ fn a_variance_at_its_bound_is_found_and_not_a_warning() {
     );
     let cov = table(&t, "Estimates of Covariance Parameters");
     assert_eq!(cov.rows[0][2], Cell::Number(0.0), "{:?}", cov.rows);
-    assert!(engine.warnings().is_empty(), "{:?}", engine.warnings());
+    let warnings = engine.warnings();
+    assert!(
+        warnings.len() == 1 && warnings[0].contains("Intercept [subject = c] is at the bound 0"),
+        "{warnings:?}"
+    );
 }

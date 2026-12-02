@@ -7,7 +7,8 @@
 //! Scripts in lab/oracles/edge-mx.
 
 use crate::common::run_on;
-use statscraft_engine::{Cell, Table};
+use statscraft_engine::{Cell, Engine, Table};
+use statscraft_syntax::parse;
 
 const DATA: &str = "DATA LIST FREE /y x s t (4F14.2).
 BEGIN DATA.
@@ -283,5 +284,104 @@ END DATA.
             ("Test Results", "joint", "Denominator df", 5.0),
             ("Test Results", "joint", "F", 16089.27063),
         ],
+    );
+}
+
+/// The tables and the warnings of a run.
+fn run_warned(data: &str, syntax: &str) -> (Vec<Table>, Vec<String>) {
+    let (commands, errors) = parse(&format!("{data}{syntax}"));
+    assert!(errors.is_empty(), "{errors:?}");
+    let mut engine = Engine::default();
+    let (mut tables, mut warnings) = (Vec::new(), Vec::new());
+    for command in &commands {
+        tables.extend(engine.execute(&command.command).expect("runs"));
+        warnings.extend(engine.warnings().iter().cloned());
+    }
+    (tables, warnings)
+}
+
+const LEVELS: &str = "DATA LIST FREE / grp y x.\nBEGIN DATA\n1 10 1 1 12 2 1 11 3\n2 10.5 1 2 11.5 2 2 11.2 3\n3 10.2 1 3 11.8 2 3 11.1 3\n4 10.1 1 4 11.9 2 4 11.0 3\nEND DATA.\n";
+
+#[test]
+fn a_variance_at_zero_leaves_the_rest_of_the_inference() {
+    // the intercept variance rests at 0, so it is left out of 2 H^-1: the residual keeps its
+    // standard error and the fixed effects the degrees of freedom of least squares, n - p = 10;
+    // R's lm(y ~ x) and lme4::lmer give the numbers (lab/oracles/mixed-boundary)
+    let (t, warnings) = run_warned(
+        LEVELS,
+        "MIXED y WITH x /FIXED=x /RANDOM=INTERCEPT | SUBJECT(grp) /PRINT=SOLUTION TESTCOV.",
+    );
+    let fixed = "Estimates of Fixed Effects";
+    let cov = "Estimates of Covariance Parameters";
+    check(
+        &t,
+        &[
+            (fixed, "Intercept", "Std. Error", 0.477657042238466),
+            (fixed, "Intercept", "df", 10.0),
+            (fixed, "Intercept", "Sig.", 1.18575474048253e-09),
+            (
+                fixed,
+                "Intercept",
+                "95% Confidence Interval / Lower Bound",
+                9.085713786263632,
+            ),
+            (
+                fixed,
+                "Intercept",
+                "95% Confidence Interval / Upper Bound",
+                11.214286213736383,
+            ),
+            (fixed, "x", "df", 10.0),
+            (fixed, "x", "Sig.", 7.60453235064344e-02),
+            (
+                fixed,
+                "x",
+                "95% Confidence Interval / Lower Bound",
+                -0.0551687842939823,
+            ),
+            (cov, "Residual", "Estimate", 0.391125),
+            (cov, "Residual", "Std. Error", 0.174916417539921),
+            (cov, "Intercept [subject = grp]", "Estimate", 0.0),
+            (cov, "Intercept [subject = grp]", "Std. Error", f64::NAN),
+            (
+                cov,
+                "Intercept [subject = grp]",
+                "95% Confidence Interval / Lower Bound",
+                f64::NAN,
+            ),
+        ],
+    );
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("Intercept [subject = grp] Variance is at the bound 0")),
+        "{warnings:?}"
+    );
+}
+
+#[test]
+fn aicc_is_empty_when_n_is_not_above_d_plus_one() {
+    // ML with 4 cases and 4 parameters: 2dn / (n - d - 1) has a denominator of -1
+    let (t, warnings) = run_warned(
+        "DATA LIST FREE / grp y x.\nBEGIN DATA\n1 10 1 1 12 2 2 14 3 2 15 4\nEND DATA.\n",
+        "MIXED y WITH x /FIXED=x /RANDOM=INTERCEPT | SUBJECT(grp) /METHOD=ML.",
+    );
+    let ic = "Information Criteria";
+    check(
+        &t,
+        &[
+            (ic, "-2 Log Likelihood", "Value", 0.99043960385407),
+            (
+                ic,
+                "Akaike's Information Criterion (AIC)",
+                "Value",
+                8.99043960385407,
+            ),
+            (ic, "Hurvich and Tsai's Criterion (AICC)", "Value", f64::NAN),
+        ],
+    );
+    assert!(
+        warnings.iter().any(|w| w.contains("AICC is left empty")),
+        "{warnings:?}"
     );
 }

@@ -39,8 +39,14 @@
 //!   inverse of the expected information of the covariance parameters, as published. An F test
 //!   of q rows is scaled by lambda and has m denominator df, both from A1 and A2 of the paper
 //!   (Theta built with C); for one row lambda is 1 and m is 2 / A2.
-//! - Information criteria from -2LL: AIC + 2d, AICC + 2dn / (n - d - 1), BIC + d ln n,
-//!   CAIC + d (ln n + 1); REML: n less the fixed parameters and d the covariance parameters;
+//! - Each random-effects block must stay positive semidefinite (the manual's step check asks for
+//!   valid covariance matrices). An unstructured block whose maximum lies where it is singular is
+//!   fitted on to it in its Cholesky factor (G = L L'). For 2 H^-1 a variance at its bound 0 is
+//!   left out (no standard error; the df take it as fixed), and a singular unstructured block
+//!   is taken in L without the directions that leave G unchanged, mapped back by the delta
+//!   method.
+//! - Information criteria from -2LL: AIC + 2d, AICC + 2dn / (n - d - 1) (empty unless
+//!   n > d + 1), BIC + d ln n, CAIC + d (ln n + 1); REML: n less the fixed parameters and d the covariance parameters;
 //!   ML: n all cases and d both kinds.
 //! - Wald intervals: variances on the log scale, correlations on the Fisher z scale, other
 //!   parameters as they are.
@@ -920,21 +926,19 @@ impl Model {
     }
 
     fn valid(&self, th: &[f64]) -> bool {
-        // With the residual fixed at W^-1 (GENLINMIXED) the weights change between outer
-        // iterations, and a covariance matrix of the random effects that is not positive
-        // semidefinite, though V = W^-1 + Z G Z' was positive definite for the old weights, is
-        // not for the new: each block must be positive semidefinite (to rounding).
-        if (self.unit_residual || self.case_blocks.is_some())
-            && self.blocks.iter().skip(1).any(|b| {
-                let g: Matrix = (0..b.dim)
-                    .map(|i| (0..b.dim).map(|j| b.value(th, i, j, What::Value)).collect())
-                    .collect();
-                let scale = g.iter().flatten().fold(0.0_f64, |m, v| m.max(v.abs()));
-                symmetric_eigen(&g)
-                    .iter()
-                    .any(|(e, _)| *e < -1e-10 * scale.max(f64::MIN_POSITIVE))
-            })
-        {
+        // G is the covariance matrix of the random effects, so each of its blocks must be
+        // positive semidefinite (to rounding), though V = R + Z G Z' can stay positive definite
+        // without it; with the residual fixed at W^-1 (GENLINMIXED) the weights also change
+        // between outer iterations, and V would not stay positive definite for the new ones.
+        if self.blocks.iter().skip(1).any(|b| {
+            let g: Matrix = (0..b.dim)
+                .map(|i| (0..b.dim).map(|j| b.value(th, i, j, What::Value)).collect())
+                .collect();
+            let scale = g.iter().flatten().fold(0.0_f64, |m, v| m.max(v.abs()));
+            symmetric_eigen(&g)
+                .iter()
+                .any(|(e, _)| *e < -1e-10 * scale.max(f64::MIN_POSITIVE))
+        }) {
             return false;
         }
         self.blocks.iter().all(|b| {
@@ -2257,6 +2261,11 @@ struct Fitted {
     th: Vec<f64>,
     eval: Eval,
     sigma: Option<Matrix>,
+    /// Variances at their bound 0, left out of `sigma` (their rows are 0).
+    at_bound: Vec<bool>,
+    /// Unstructured random-effects blocks (index in `blocks`) whose matrix is singular at the
+    /// estimate, with `sigma` taken along that boundary.
+    singular: Vec<usize>,
     history: Vec<Step>,
 }
 
@@ -2427,25 +2436,301 @@ fn fit_model(
             }
         }
     }
+    // a step that would leave an unstructured block not positive semidefinite is refused, so a
+    // maximum on that boundary is reached in its Cholesky factor
+    if let Some((next, done)) = boundary_fit(model, &th, command, !converged, &mut history) {
+        th = next;
+        if done {
+            warnings.retain(|w| !w.starts_with("MIXED stopped") && !w.starts_with("MIXED reached"));
+        }
+    }
     let eval = model
         .evaluate(&th, Depth::Hessian { expected: false })
         .ok_or_else(|| {
             Error("MIXED: the final covariance matrix is not positive definite".into())
         })?;
-    let sigma = cholesky_inverse(&eval.hess).map(|(inv, _)| {
-        inv.iter()
-            .map(|row| row.iter().map(|v| 2.0 * v).collect())
-            .collect()
-    });
+    let (sigma, at_bound, singular) = estimate_covariance(model, &th, &eval);
     Ok((
         Fitted {
             th,
             eval,
             sigma,
+            at_bound,
+            singular,
             history,
         },
         warnings,
     ))
+}
+
+/// The unstructured random-effects blocks of more than one level whose matrix is singular (to
+/// rounding) at θ.
+fn singular_un_blocks(model: &Model, th: &[f64]) -> Vec<usize> {
+    (1..model.blocks.len())
+        .filter(|&k| {
+            let b = &model.blocks[k];
+            if b.covtype != CovType::Un || b.dim < 2 {
+                return false;
+            }
+            let g = block_matrix(b, th);
+            let scale = g.iter().flatten().fold(0.0_f64, |m, v| m.max(v.abs()));
+            symmetric_eigen(&g)
+                .iter()
+                .any(|(e, _)| *e <= 1e-6 * scale.max(f64::MIN_POSITIVE))
+        })
+        .collect()
+}
+
+fn block_matrix(b: &Block, th: &[f64]) -> Matrix {
+    (0..b.dim)
+        .map(|i| (0..b.dim).map(|j| b.value(th, i, j, What::Value)).collect())
+        .collect()
+}
+
+/// Place of entry (i, j), i >= j, in a packed lower triangle (the order of an unstructured block).
+fn packed(i: usize, j: usize) -> usize {
+    i * (i + 1) / 2 + j
+}
+
+/// φ: θ with each listed unstructured block replaced by the packed Cholesky factor L of its
+/// matrix (G = L L'). A pivot below `floor` times the largest entry is raised to that floor, or
+/// with a floor of 0 set to 0 with the rest of its column.
+fn to_factor(model: &Model, blocks: &[usize], th: &[f64], floor: f64) -> Vec<f64> {
+    let mut phi = th.to_vec();
+    for &k in blocks {
+        let b = &model.blocks[k];
+        let g = block_matrix(b, th);
+        let scale = g.iter().flatten().fold(0.0_f64, |m, v| m.max(v.abs()));
+        let d = b.dim;
+        let mut l = vec![vec![0.0; d]; d];
+        for j in 0..d {
+            let s = g[j][j] - (0..j).map(|m| l[j][m] * l[j][m]).sum::<f64>();
+            l[j][j] = if s > 1e-12 * scale {
+                s.max(floor * scale).sqrt()
+            } else {
+                (floor * scale).sqrt()
+            };
+            for i in j + 1..d {
+                l[i][j] = if l[j][j] > 0.0 {
+                    (g[i][j] - (0..j).map(|m| l[i][m] * l[j][m]).sum::<f64>()) / l[j][j]
+                } else {
+                    0.0
+                };
+            }
+        }
+        for i in 0..d {
+            for j in 0..=i {
+                phi[b.start + packed(i, j)] = l[i][j];
+            }
+        }
+    }
+    phi
+}
+
+/// θ of φ, dθ/dφ, and for a gradient g the curvature Σ_k g_k d²θ_k/dφ dφ'.
+fn from_factor(
+    model: &Model,
+    blocks: &[usize],
+    phi: &[f64],
+    grad: Option<&[f64]>,
+) -> (Vec<f64>, Matrix, Matrix) {
+    let n = phi.len();
+    let mut th = phi.to_vec();
+    let mut jac: Matrix = (0..n)
+        .map(|a| (0..n).map(|c| f64::from(u8::from(a == c))).collect())
+        .collect();
+    let mut curve = vec![vec![0.0; n]; n];
+    for &k in blocks {
+        let b = &model.blocks[k];
+        let at = |i: usize, j: usize| b.start + packed(i, j);
+        for i in 0..b.dim {
+            for j in 0..=i {
+                let t = at(i, j);
+                th[t] = 0.0;
+                jac[t][t] = 0.0;
+            }
+        }
+        // θ_ij = Σ_{m <= j} L_im L_jm
+        for i in 0..b.dim {
+            for j in 0..=i {
+                let t = at(i, j);
+                for m in 0..=j {
+                    let (u, w) = (at(i, m), at(j, m));
+                    th[t] += phi[u] * phi[w];
+                    jac[t][u] += phi[w];
+                    jac[t][w] += phi[u];
+                    if let Some(g) = grad {
+                        curve[u][w] += g[t];
+                        curve[w][u] += g[t];
+                    }
+                }
+            }
+        }
+    }
+    (th, jac, curve)
+}
+
+/// J' H J + C, the Hessian in φ.
+fn hessian_in_factor(jac: &Matrix, hess: &Matrix, curve: &Matrix) -> Matrix {
+    let n = jac.len();
+    let hj: Matrix = (0..n)
+        .map(|a| {
+            (0..n)
+                .map(|c| (0..n).map(|t| hess[a][t] * jac[t][c]).sum())
+                .collect()
+        })
+        .collect();
+    (0..n)
+        .map(|a| {
+            (0..n)
+                .map(|c| (0..n).map(|t| jac[t][a] * hj[t][c]).sum::<f64>() + curve[a][c])
+                .collect()
+        })
+        .collect()
+}
+
+/// Continues a fit that stopped, or ended with a singular unstructured block, by Newton steps
+/// in the Cholesky factors of the unstructured blocks, which keep them positive semidefinite.
+/// Gives the new θ when it improved the likelihood, and whether it converged.
+fn boundary_fit(
+    model: &Model,
+    th: &[f64],
+    command: &Mixed,
+    stopped: bool,
+    history: &mut Vec<Step>,
+) -> Option<(Vec<f64>, bool)> {
+    if !stopped && singular_un_blocks(model, th).is_empty() {
+        return None;
+    }
+    let blocks: Vec<usize> = (1..model.blocks.len())
+        .filter(|&k| model.blocks[k].covtype == CovType::Un && model.blocks[k].dim > 1)
+        .collect();
+    if blocks.is_empty() {
+        return None;
+    }
+    let f_start = model.evaluate(th, Depth::Objective)?.f;
+    // a pivot of 0 has no gradient: start just inside, from where a maximum on the boundary is
+    // reached again
+    let mut phi = to_factor(model, &blocks, th, 1e-6);
+    let mut done = false;
+    let first = history.last().map_or(0, |h| h.iteration) + 1;
+    for iteration in first..first + command.mxiter.max(1) {
+        let (t, _, _) = from_factor(model, &blocks, &phi, None);
+        let e = model.evaluate(&t, Depth::Hessian { expected: false })?;
+        let (_, jac, curve) = from_factor(model, &blocks, &phi, Some(&e.grad));
+        let n = phi.len();
+        let grad: Vec<f64> = (0..n)
+            .map(|c| (0..n).map(|a| jac[a][c] * e.grad[a]).sum())
+            .collect();
+        let zero = vec![vec![0.0; n]; n];
+        let step = solve_pd(&hessian_in_factor(&jac, &e.hess, &curve), &grad)
+            .or_else(|| solve_pd(&hessian_in_factor(&jac, &e.hess_expected, &zero), &grad))?;
+        let mut rho = 1.0;
+        let mut accepted = None;
+        for halvings in 0..=command.mxstep {
+            let candidate: Vec<f64> = phi.iter().zip(&step).map(|(p, d)| p - rho * d).collect();
+            let (tc, _, _) = from_factor(model, &blocks, &candidate, None);
+            if model.valid(&tc)
+                && let Some(o) = model.evaluate(&tc, Depth::Objective)
+                && o.f <= e.f + 1e-10 * e.f.abs().max(1.0)
+            {
+                history.push(Step {
+                    iteration,
+                    update: "Newton",
+                    halvings,
+                    f: o.f,
+                    th: tc.clone(),
+                    beta: o.beta,
+                });
+                accepted = Some((candidate, tc, o.f));
+                break;
+            }
+            rho /= 2.0;
+        }
+        let Some((next, tc, f_next)) = accepted else {
+            break;
+        };
+        let pc = command.pconverge;
+        let change = t
+            .iter()
+            .zip(&tc)
+            .map(|(a, b)| {
+                let d = (b - a).abs();
+                if pc.relative {
+                    d / if *a == 0.0 { 1.0 } else { a.abs() }
+                } else {
+                    d
+                }
+            })
+            .fold(0.0_f64, f64::max);
+        let lc = command.lconverge;
+        let l_now = -e.f / 2.0;
+        let mut l_change = ((f_next - e.f) / 2.0).abs();
+        if lc.relative {
+            l_change /= if l_now == 0.0 { 1.0 } else { l_now.abs() };
+        }
+        phi = next;
+        if (pc.value > 0.0 && change < pc.value) || (lc.value > 0.0 && l_change < lc.value) {
+            done = true;
+            break;
+        }
+    }
+    let (t, _, _) = from_factor(model, &blocks, &phi, None);
+    let f = model.evaluate(&t, Depth::Objective)?.f;
+    (f < f_start).then_some((t, done))
+}
+
+/// The covariance of the covariance parameter estimates, 2 H^-1. A variance at its bound 0 is
+/// left out (its row is 0), and a singular unstructured block is taken in its Cholesky factor
+/// without the directions that do not move its matrix: the covariance along the boundary.
+fn estimate_covariance(
+    model: &Model,
+    th: &[f64],
+    eval: &Eval,
+) -> (Option<Matrix>, Vec<bool>, Vec<usize>) {
+    let nonneg = model.non_negative();
+    let at_bound: Vec<bool> = (0..th.len()).map(|j| nonneg[j] && th[j] == 0.0).collect();
+    let singular = singular_un_blocks(model, th);
+    let twice = |inv: Matrix| -> Matrix {
+        inv.iter()
+            .map(|row| row.iter().map(|v| 2.0 * v).collect())
+            .collect()
+    };
+    if singular.is_empty() && !at_bound.contains(&true) {
+        let sigma = cholesky_inverse(&eval.hess).map(|(inv, _)| twice(inv));
+        return (sigma, at_bound, singular);
+    }
+    let phi = to_factor(model, &singular, th, 0.0);
+    let (_, jac, curve) = from_factor(model, &singular, &phi, Some(&eval.grad));
+    let hess = hessian_in_factor(&jac, &eval.hess, &curve);
+    let n = th.len();
+    let keep: Vec<usize> = (0..n)
+        .filter(|&c| !at_bound[c] && jac.iter().any(|row| row[c] != 0.0))
+        .collect();
+    let reduced: Matrix = keep
+        .iter()
+        .map(|&a| keep.iter().map(|&c| hess[a][c]).collect())
+        .collect();
+    let sigma = cholesky_inverse(&reduced).map(|(inv, _)| {
+        let inv = twice(inv);
+        // J S J' over the kept directions
+        (0..n)
+            .map(|a| {
+                (0..n)
+                    .map(|c| {
+                        let mut v = 0.0;
+                        for (x, &u) in keep.iter().enumerate() {
+                            for (y, &w) in keep.iter().enumerate() {
+                                v += jac[a][u] * inv[x][y] * jac[c][w];
+                            }
+                        }
+                        v
+                    })
+                    .collect()
+            })
+            .collect()
+    });
+    (sigma, at_bound, singular)
 }
 
 fn ci_title(cin: f64) -> String {
@@ -3309,6 +3594,11 @@ impl Engine {
         } else {
             (total - p as f64, np as f64)
         };
+        if nn - dd - 1.0 <= 0.0 {
+            warnings.push(format!(
+                "MIXED: AICC is left empty: it needs n > d + 1, and here n is {nn} and d is {dd}"
+            ));
+        }
         let criteria = [
             (
                 if command.ml {
@@ -3323,7 +3613,12 @@ impl Engine {
             ("Akaike's Information Criterion (AIC)", m2ll + 2.0 * dd),
             (
                 "Hurvich and Tsai's Criterion (AICC)",
-                m2ll + 2.0 * dd * nn / (nn - dd - 1.0),
+                // defined only for n > d + 1
+                if nn - dd - 1.0 > 0.0 {
+                    m2ll + 2.0 * dd * nn / (nn - dd - 1.0)
+                } else {
+                    f64::NAN
+                },
             ),
             ("Bozdogan's Criterion (CAIC)", m2ll + dd * (nn.ln() + 1.0)),
             ("Schwarz's Bayesian Criterion (BIC)", m2ll + dd * nn.ln()),
@@ -3702,6 +3997,7 @@ impl Engine {
         }
         let z = normal_quantile(1.0 - alpha / 2.0);
         let mut cov_rows = Vec::new();
+        let mut bound_names = Vec::new();
         let mut push_block = |block: &Block, groups: Vec<String>| {
             let names = block.names();
             let kinds = block.kinds();
@@ -3720,11 +4016,22 @@ impl Engine {
                     } else {
                         String::new()
                     }),
-                    text(name),
+                    text(name.clone()),
                     number(Some(est)),
                 ];
+                if fitted.at_bound[s] {
+                    let what = if name.is_empty() {
+                        groups[i].clone()
+                    } else {
+                        format!("{} {}", groups[i], name)
+                    };
+                    bound_names.push(what);
+                }
                 if command.print.testcov {
-                    let se = sigma.map_or(f64::NAN, |m| m[s][s].sqrt());
+                    // a variance at its bound has no standard error: it was left out of 2 H^-1
+                    let se = sigma
+                        .filter(|_| !fitted.at_bound[s])
+                        .map_or(f64::NAN, |m| m[s][s].sqrt());
                     let wald = est / se;
                     let (lo, hi) = match kinds[i] {
                         Kind::Variance => {
@@ -3754,6 +4061,26 @@ impl Engine {
         );
         for (k, groups) in random_groups.iter().enumerate() {
             push_block(&model.blocks[k + 1], groups.clone());
+        }
+        if !bound_names.is_empty() {
+            let (one, verb) = if bound_names.len() == 1 {
+                ("parameter", "is")
+            } else {
+                ("parameters", "are")
+            };
+            warnings.push(format!(
+                "MIXED: the covariance {one} {} {verb} at the bound 0 (redundant): no standard error, Wald test or confidence interval, and the degrees of freedom take it as fixed at 0",
+                bound_names.join(", ")
+            ));
+        }
+        for &k in &fitted.singular {
+            warnings.push(format!(
+                "MIXED: the covariance matrix of {} is singular at the estimate (the maximum is on the boundary of positive semidefinite matrices); its standard errors and the degrees of freedom are taken along that boundary",
+                random_groups[k - 1][0]
+            ));
+        }
+        if sigma.is_none() && (command.print.testcov || command.df_method != DfMethod::Residual) {
+            warnings.push("MIXED: the Hessian of the covariance parameters is not positive definite at the estimate, so their standard errors and the degrees of freedom that need them (with Sig. and confidence intervals) are left empty".into());
         }
         // a generalized linear model with fixed effects only and a fixed scale has none
         if !cov_rows.is_empty() {
