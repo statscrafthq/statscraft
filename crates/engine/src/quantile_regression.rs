@@ -340,8 +340,8 @@ impl Back {
     fn matrix(&self) -> Matrix {
         let q = self.spread.len();
         let mut t = vec![vec![0.0; q]; q];
-        for j in 0..q {
-            t[j][j] = 1.0 / self.spread[j];
+        for (j, (row, s)) in t.iter_mut().zip(&self.spread).enumerate() {
+            row[j] = 1.0 / s;
         }
         if let Some(c) = self.intercept {
             for j in (0..q).filter(|&j| j != c) {

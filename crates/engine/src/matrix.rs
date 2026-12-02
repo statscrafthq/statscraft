@@ -60,10 +60,14 @@ pub(crate) fn lower_inverse(l: &Matrix) -> Matrix {
     let n = l.len();
     let mut inv = vec![vec![0.0; n]; n];
     for j in 0..n {
+        let mut col = vec![0.0; n];
         for i in j..n {
-            let rest: f64 = (j..i).map(|k| l[i][k] * inv[k][j]).sum();
+            let rest: f64 = (j..i).map(|k| l[i][k] * col[k]).sum();
             let unit = if i == j { 1.0 } else { 0.0 };
-            inv[i][j] = (unit - rest) / l[i][i];
+            col[i] = (unit - rest) / l[i][i];
+        }
+        for (row, v) in inv.iter_mut().zip(&col) {
+            row[j] = *v;
         }
     }
     inv

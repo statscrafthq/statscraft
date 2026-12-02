@@ -874,9 +874,11 @@ pub(crate) fn kolmogorov_below(n: u64, d: f64, budget: f64) -> Option<f64> {
     let mut a: Matrix = (0..m)
         .map(|i| (0..m).map(|j| if i + 1 >= j { 1.0 } else { 0.0 }).collect())
         .collect();
-    for i in 0..m {
-        a[i][0] -= h.powi(i as i32 + 1);
-        a[m - 1][i] -= h.powi((m - i) as i32);
+    for (i, row) in a.iter_mut().enumerate() {
+        row[0] -= h.powi(i as i32 + 1);
+    }
+    for (i, v) in a[m - 1].iter_mut().enumerate() {
+        *v -= h.powi((m - i) as i32);
     }
     if 2.0 * h - 1.0 > 0.0 {
         a[m - 1][0] += (2.0 * h - 1.0).powi(m as i32);
