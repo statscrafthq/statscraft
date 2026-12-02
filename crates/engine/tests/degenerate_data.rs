@@ -11,7 +11,7 @@
 //! (the pictures and the workbook for a fifth of the data variants, they take much of the time).
 //! Invented data (the 30 cases of the other tests).
 
-use crate::damaged_files::{BIGGEST, ONE_AT_A_TIME, WATCHING};
+use crate::damaged_files::watch_own;
 use crate::no_valid_cases::COMMANDS;
 use crate::stats_syntax::{BASE, BIG, valid_seeds};
 use statscraft_engine::office::Item;
@@ -384,53 +384,52 @@ pub(crate) fn run_seen(
         .stack_size(2 << 20)
         .spawn(move || {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
                 let mut session = Session::default();
                 session.run(BASE, None).unwrap();
-                WATCHING.with(|w| w.set(true));
-                BIGGEST.store(0, Ordering::Relaxed);
-                let mut found = Vec::new();
-                let seen;
-                match session.run(&source, None) {
-                    Ok(result) => {
-                        seen = Seen::Result {
-                            warnings: result
-                                .commands
-                                .iter()
-                                .flat_map(|c| c.warnings.clone())
-                                .collect(),
-                            tables: result.commands.iter().map(|c| c.tables.len()).sum(),
-                        };
-                        found.extend(export_problems(&result, files));
-                        for command in &result.commands {
-                            found.extend(command.tables.iter().flat_map(problems));
-                            // a chart's numbers, as the tables behind it
-                            found.extend(
-                                command
-                                    .charts
+                // no lock: the watch counts this thread's allocations only
+                let ((mut found, seen), size) = watch_own(|| {
+                    let mut found = Vec::new();
+                    let seen;
+                    match session.run(&source, None) {
+                        Ok(result) => {
+                            seen = Seen::Result {
+                                warnings: result
+                                    .commands
                                     .iter()
-                                    .flat_map(|chart| problems(&chart.data_table())),
-                            );
-                            found.extend(
-                                command
-                                    .warnings
-                                    .iter()
-                                    .filter(|w| !clean(w))
-                                    .map(|w| format!("warning {w:?}")),
-                            );
-                        }
-                    }
-                    Err(errors) => {
-                        for e in &errors {
-                            if !clean(&e.text()) {
-                                found.push(format!("error {:?}", e.text()));
+                                    .flat_map(|c| c.warnings.clone())
+                                    .collect(),
+                                tables: result.commands.iter().map(|c| c.tables.len()).sum(),
+                            };
+                            found.extend(export_problems(&result, files));
+                            for command in &result.commands {
+                                found.extend(command.tables.iter().flat_map(problems));
+                                // a chart's numbers, as the tables behind it
+                                found.extend(
+                                    command
+                                        .charts
+                                        .iter()
+                                        .flat_map(|chart| problems(&chart.data_table())),
+                                );
+                                found.extend(
+                                    command
+                                        .warnings
+                                        .iter()
+                                        .filter(|w| !clean(w))
+                                        .map(|w| format!("warning {w:?}")),
+                                );
                             }
                         }
-                        seen = Seen::Errors(errors.iter().map(|e| e.text()).collect());
+                        Err(errors) => {
+                            for e in &errors {
+                                if !clean(&e.text()) {
+                                    found.push(format!("error {:?}", e.text()));
+                                }
+                            }
+                            seen = Seen::Errors(errors.iter().map(|e| e.text()).collect());
+                        }
                     }
-                }
-                WATCHING.with(|w| w.set(false));
-                let size = BIGGEST.load(Ordering::Relaxed);
+                    (found, seen)
+                });
                 if size > BIG {
                     found.push(format!("one allocation of {} MB", size >> 20));
                 }

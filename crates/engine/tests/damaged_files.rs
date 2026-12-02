@@ -23,10 +23,30 @@ thread_local! {
 
 pub(crate) static BIGGEST: AtomicUsize = AtomicUsize::new(0);
 
+thread_local! {
+    /// The largest allocation of this thread so far while `watch_own` runs, None otherwise.
+    static OWN: Cell<Option<usize>> = const { Cell::new(None) };
+}
+
 fn note(size: usize) {
     if WATCHING.try_with(Cell::get).unwrap_or(false) {
         BIGGEST.fetch_max(size, Ordering::Relaxed);
     }
+    let _ = OWN.try_with(|own| {
+        if let Some(biggest) = own.get() {
+            own.set(Some(biggest.max(size)));
+        }
+    });
+}
+
+/// Runs `f` on this thread and returns its result with the largest single allocation this thread
+/// asked for meanwhile. Unlike BIGGEST it needs no lock: other runs and the pool workers do not
+/// change the number, so runs that stay on their own thread may overlap.
+pub(crate) fn watch_own<T>(f: impl FnOnce() -> T) -> (T, usize) {
+    OWN.with(|own| own.set(Some(0)));
+    let result = f();
+    let biggest = OWN.with(|own| own.replace(None)).unwrap_or(0);
+    (result, biggest)
 }
 
 // SAFETY: every call goes to the system allocator unchanged; only a number is noted.
@@ -431,6 +451,36 @@ fn damaged_workbooks_give_an_error_and_no_huge_allocation() {
     }
     report(troubles);
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_own_watch_counts_the_allocations_of_its_thread_only() {
+    let barrier = std::sync::Barrier::new(2);
+    let (big, small) = std::thread::scope(|scope| {
+        let big = scope.spawn(|| {
+            watch_own(|| {
+                // the other thread is inside its own watch while this allocation is made
+                barrier.wait();
+                std::hint::black_box(vec![1u8; 8 << 20]);
+                barrier.wait();
+            })
+            .1
+        });
+        let small = scope.spawn(|| {
+            watch_own(|| {
+                barrier.wait();
+                barrier.wait();
+                std::hint::black_box(vec![1u8; 1 << 10]);
+            })
+            .1
+        });
+        (big.join().unwrap(), small.join().unwrap())
+    });
+    assert!(big >= 8 << 20, "{big}");
+    assert!((1 << 10..1 << 20).contains(&small), "{small}");
+    // outside a watch nothing is counted and the next watch starts from zero
+    std::hint::black_box(vec![1u8; 4 << 20]);
+    assert!(watch_own(|| ()).1 < 1 << 20);
 }
 
 #[test]
