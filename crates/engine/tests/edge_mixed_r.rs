@@ -258,3 +258,30 @@ fn a_variance_on_the_boundary_is_zero_and_the_rest_is_least_squares() {
         ],
     );
 }
+
+#[test]
+fn joint_test_of_a_factor_and_a_covariate_in_hundred_thousands() {
+    // the rank of L C L' is judged on its correlation form: before, the row of x (variance near
+    // 3e-13 beside 8e-3) was taken for a dependent one and the test had 1 df and F 521. With no
+    // random effect the model is the linear model: R lm and the F of L b = 0
+    // (lab/oracles/scaled-inverse/mixed.R)
+    let data = "DATA LIST FREE / g x y.
+BEGIN DATA
+1 100000 10.1 1 200000 20.2 1 300000 30.0
+2 100000 12.1 2 200000 22.0 2 300000 32.3
+1 150000 15.2 2 250000 27.1
+END DATA.
+";
+    let t = run_on(
+        data,
+        "MIXED y BY g WITH x /FIXED = g x /TEST = 'joint' g 1 -1; x 1.",
+    );
+    check(
+        &t,
+        &[
+            ("Test Results", "joint", "Numerator df", 2.0),
+            ("Test Results", "joint", "Denominator df", 5.0),
+            ("Test Results", "joint", "F", 16089.27063),
+        ],
+    );
+}

@@ -1324,14 +1324,38 @@ impl Kr {
     }
 }
 
-/// The eigenvalues and eigenvectors of L C L' that carry a direction: those above 1e-8 of the
-/// largest.
+/// The eigenvalues and eigenvectors of L C L' that carry a direction: the largest, as many as
+/// the rank of its correlation form (its eigenvalues above 1e-8 of the largest).
 fn directions(lcl: &Matrix) -> Vec<(f64, Vec<f64>)> {
     let pairs = symmetric_eigen(lcl);
-    let top = pairs.first().map_or(0.0, |p| p.0);
+    // the rank is judged on the correlation form of L C L', so a row about a covariate in large
+    // or small units is not taken for a dependent one; the directions stay those of L C L'
+    let d: Vec<f64> = (0..lcl.len())
+        .map(|i| {
+            let v = lcl[i][i].abs().sqrt();
+            if v > 0.0 && v.is_finite() { v } else { 1.0 }
+        })
+        .collect();
+    let scaled: Matrix = lcl
+        .iter()
+        .enumerate()
+        .map(|(i, row)| {
+            row.iter()
+                .enumerate()
+                .map(|(j, v)| v / (d[i] * d[j]))
+                .collect()
+        })
+        .collect();
+    let values = symmetric_eigen(&scaled);
+    let top = values.first().map_or(0.0, |p| p.0);
+    let rank = values
+        .iter()
+        .filter(|(v, _)| top > 0.0 && *v > 1e-8 * top)
+        .count();
     pairs
         .into_iter()
-        .filter(|(d, _)| top > 0.0 && *d > 1e-8 * top)
+        .take(rank)
+        .filter(|(v, _)| *v > 0.0)
         .collect()
 }
 
