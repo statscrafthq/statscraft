@@ -4075,8 +4075,13 @@ impl Engine {
         }
         for &k in &fitted.singular {
             warnings.push(format!(
-                "MIXED: the covariance matrix of {} is singular at the estimate (the maximum is on the boundary of positive semidefinite matrices); its standard errors and the degrees of freedom are taken along that boundary",
-                random_groups[k - 1][0]
+                "MIXED: the covariance matrix of {} is singular at the estimate (the maximum is on the boundary of positive semidefinite matrices){}",
+                random_groups[k - 1][0],
+                if sigma.is_some() {
+                    "; its standard errors and the degrees of freedom are taken along that boundary"
+                } else {
+                    ""
+                }
             ));
         }
         if sigma.is_none() && (command.print.testcov || command.df_method != DfMethod::Residual) {

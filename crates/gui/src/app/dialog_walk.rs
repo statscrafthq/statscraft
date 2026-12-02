@@ -3413,6 +3413,11 @@ const MINIMAL_WARNINGS: &[(&str, &str)] = &[
         "DIMENSION is 2, but these data allow at most 1",
     ),
     ("Reliability Analysis", "McDonald's omega is not estimated"),
+    // the walk's few regions leave a random intercept variance at 0
+    (
+        "Generalized Linear Mixed Models",
+        "is at the bound 0 (redundant)",
+    ),
 ];
 
 /// The warnings of the walk with every option on, as (dialog title, a part of the warning).
@@ -3465,6 +3470,19 @@ const MAXIMAL_WARNINGS: &[(&str, &str)] = &[
     ("Feature Selection", "RANKING=CRAMERSV cannot rank"),
     ("Frequencies", "DVALUE, AFREQ and DFREQ are ignored"),
     ("Generalized Linear Mixed Models", "stopped at iteration 1"),
+    // five regions: a variance rests at 0, the unstructured block is singular at its maximum
+    (
+        "Generalized Linear Mixed Models",
+        "is at the bound 0 (redundant)",
+    ),
+    (
+        "Generalized Linear Mixed Models",
+        "is singular at the estimate",
+    ),
+    (
+        "Generalized Linear Mixed Models",
+        "the Hessian of the covariance parameters is not positive definite",
+    ),
     ("Generalized Linear Models", "PRINT LAGRANGE needs"),
     (
         "Linear Mixed Models",
