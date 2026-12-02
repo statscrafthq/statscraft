@@ -1508,6 +1508,7 @@ fn fit_ordinal(
     let mut halving_failed = false;
     let mut separation = None;
     let mut newton_forced = false;
+    let mut fisher = true;
     for iteration in 0..crit.maxiterations {
         let use_fisher = !newton_forced
             && match crit.method {
@@ -1562,6 +1563,7 @@ fn fit_ordinal(
         ll = l;
         s = s2;
         info = ordinal_eval(o, x, link, &b, true)?.2;
+        fisher = use_fisher;
         // from iteration CHECKSEP on, separation stops the iterations
         if crit.checksep > 0 && iteration + 1 >= crit.checksep {
             let h = if use_fisher {
@@ -1597,7 +1599,12 @@ fn fit_ordinal(
     }
     // and it is always checked after the last iteration
     if crit.checksep > 0 && separation.is_none() {
-        separation = ordinal_separation(o, x, link, &b, &info);
+        let h = if fisher {
+            None
+        } else {
+            ordinal_observed(o, x, link, &b)
+        };
+        separation = ordinal_separation(o, x, link, &b, h.as_ref().unwrap_or(&info));
     }
     let hessian_ok = crit.hconverge.value > 0.0
         || b.is_empty()
@@ -4471,7 +4478,6 @@ fn not_converged(crit: &GenlinCriteria, halving_failed: bool) -> String {
     }
 }
 
-/// The category probabilities from the J-1 cumulative ones.
 /// The manual's check for separation of a binomial or ordinal multinomial model: `own` holds
 /// each case's fitted probability of its observed response (None for a proportion strictly
 /// between 0 and 1, which no fit predicts with certainty), `smallest` the smallest fitted
@@ -4543,6 +4549,7 @@ fn ordinal_separation(
     separation(&own, smallest, information)
 }
 
+/// The category probabilities from the J-1 cumulative ones.
 fn cell_probabilities(gamma: &[f64]) -> Vec<f64> {
     let mut out = Vec::with_capacity(gamma.len() + 1);
     let mut lower = 0.0;
