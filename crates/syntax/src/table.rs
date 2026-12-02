@@ -1182,7 +1182,10 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  HSUBTOTAL standing for those it hides; CATEGORIES=SUBTOTALS puts every subtotal in place of its\n\
                  categories. With a weight variable they round the weighted cell counts, column totals or category\n\
                  weights. SIGTEST TYPE=CHISQUARE (required) gives the Pearson chi-square, without empty rows and\n\
-                 columns.\n\
+                 columns. The chi-square test and COMPARETEST TYPE=PROP need two different variables on the rows\n\
+                 and the columns, and cell counts or row or column percentages of the counts in the table\n\
+                 (weighted ones when the cases are weighted); a table that lacks them is left out, with a reason\n\
+                 in the note.\n\
                  COMPARETEST TYPE=PROP gives two-sided pairwise z-tests of column proportions, TYPE=MEAN t-tests of\n\
                  column means (a scale variable with MEAN in the rows), in every row of a subtable; a table may have\n\
                  one of each. The letter of the smaller column appears in the larger one: uppercase below the smaller\n\
