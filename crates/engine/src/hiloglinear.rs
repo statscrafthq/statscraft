@@ -37,7 +37,7 @@
 use crate::chart::{Axis, ChartKind};
 use crate::descriptives::{case_weights, number};
 use crate::dist::{chi_square_p, normal_p, normal_quantile};
-use crate::glm::ginverse;
+use crate::glm::ginverse_scaled;
 use crate::npar_tests::text;
 use crate::plot::{Plot, Point, PointGroup, ReferenceLine};
 use crate::regression::{plain, table};
@@ -73,7 +73,7 @@ pub(crate) fn hat_values(x: &[Vec<f64>], m: &[f64], used: &[bool]) -> Vec<f64> {
             }
         }
     }
-    let (inv, _) = ginverse(&xmx, 1e-10);
+    let (inv, _) = ginverse_scaled(&xmx, 1e-10);
     x.iter()
         .enumerate()
         .map(|(i, row)| {

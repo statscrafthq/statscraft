@@ -1238,7 +1238,32 @@ pub(crate) fn newton(
         }
         h
     };
-    let invert = |h: &Matrix| inverse(h).map_or_else(|| ginverse(h, 1e-12).0, |(inv, _)| inv);
+    // The unit of a cell covariate is divided out: each column is judged per unit of its largest
+    // design value (1 for an indicator column, so a design of indicators is inverted as it is),
+    // for the inversion and for the score that ends the iterations.
+    let column_size: Vec<f64> = (0..p)
+        .map(|a| {
+            let size = x.iter().map(|row| row[a].abs()).fold(0.0, f64::max);
+            if size > 0.0 { size } else { 1.0 }
+        })
+        .collect();
+    let invert = |h: &Matrix| -> Matrix {
+        let unit: Matrix = (0..p)
+            .map(|a| {
+                (0..p)
+                    .map(|b| h[a][b] / (column_size[a] * column_size[b]))
+                    .collect()
+            })
+            .collect();
+        let inv = inverse(&unit).map_or_else(|| ginverse(&unit, 1e-12).0, |(inv, _)| inv);
+        (0..p)
+            .map(|a| {
+                (0..p)
+                    .map(|b| inv[a][b] / (column_size[a] * column_size[b]))
+                    .collect()
+            })
+            .collect()
+    };
     let mut beta = vec![0.0; p];
     let mut steps = Vec::new();
     let mut converged = false;
@@ -1282,7 +1307,7 @@ pub(crate) fn newton(
                         .filter(|&i| in_use[i])
                         .map(|i| (n[i] - next[i]) * x[i][a])
                         .sum();
-                    g * g
+                    (g / column_size[a]).powi(2)
                 })
                 .sum();
             (sum / scored.len() as f64).sqrt()
