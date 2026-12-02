@@ -113,8 +113,8 @@ impl Section {
                 } else {
                     (w.round(), deviations / (w - 1.0))
                 };
-                // the standard error needs a rounded weight of 1 or more (as SEMEAN does); only
-                // the t quantile of a limit needs more than 1, for its degrees of freedom
+                // the standard error needs a rounded weight of 1 or more (as SEMEAN does), an
+                // effective base above 1; only the t quantile of a limit needs more than 1
                 let limit = estimate != Estimate::StdError;
                 if !(n >= 1.0 && variance.is_finite()) || (limit || self.effective) && n <= 1.0 {
                     return None;

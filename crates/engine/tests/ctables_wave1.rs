@@ -198,6 +198,9 @@ WEIGHT BY w.
     );
     assert_eq!(row_keys(&exclude[0]), ["g / 1.00", "g / 2.00", "g / 6.00"]);
     assert_eq!(cells(&exclude[0], 2), [Some(2.0)]);
+    // the default EMPTY=INCLUDE still lists every value that is in the data
+    let include = run_on(data, "CTABLES /TABLE g [COUNT].");
+    assert_eq!(row_keys(&include[0]).len(), 6);
 }
 
 #[test]
