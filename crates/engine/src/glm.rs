@@ -614,7 +614,11 @@ impl Fit {
     pub(crate) fn type34(&self, e: usize, type4: bool) -> Matrix {
         let p = self.p;
         let h = self.h();
-        let spread: Vec<f64> = (0..p).map(|i| self.spread(i)).collect();
+        // Powers of two, so scaling and mapping back lose no bits: a factor-only model gives the
+        // same coefficients as without scaling (a whole -1 stays -1, not -0.9999999999999999).
+        let spread: Vec<f64> = (0..p)
+            .map(|i| 2f64.powi(self.spread(i).log2().round() as i32))
+            .collect();
         // Eliminate and zero in column-spread units (D H D^-1) so a covariate on a very large or
         // small scale keeps O(1) entries against factors, then map each surviving row back.
         let mut rows: Matrix = (0..p)
