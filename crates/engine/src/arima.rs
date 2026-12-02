@@ -1060,7 +1060,9 @@ pub(crate) fn estimate(
                     })
                     .collect()
             });
-            unit.and_then(|u| hessian(&f, &theta, &u)).and_then(|h| {
+            // without a Jacobian the step floor is the same 0.1 for every parameter
+            let unit = unit.unwrap_or_else(|| vec![1e-1; k]);
+            hessian(&f, &theta, &unit).and_then(|h| {
                 let (inv, _) = inverse_scaled(&h)?;
                 (0..k).all(|i| inv[i][i] > 0.0).then_some(inv)
             })
