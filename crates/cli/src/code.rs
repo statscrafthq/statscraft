@@ -38,7 +38,11 @@ const PRELUDE: &str = r#"(() => {
   delete globalThis.__log;
   const statscraft = {};
   for (const name of JSON.parse(globalThis.__tools)) {
-    statscraft[name] = (args) => JSON.parse(call(name, JSON.stringify(args === undefined ? {} : args)));
+    statscraft[name] = (args) => {
+      const text = JSON.stringify(args === undefined ? {} : args);
+      if (text === undefined) throw new TypeError(`the arguments of ${name} must be an object`);
+      return JSON.parse(call(name, text));
+    };
   }
   delete globalThis.__tools;
   globalThis.statscraft = Object.freeze(statscraft);
@@ -257,6 +261,20 @@ mod tests {
         assert_eq!(out["ok"], true, "{out}");
         assert_eq!(out["value"], 3);
         assert_eq!(out["logs"], json!(["a 1 {\"b\":2}"]));
+    }
+
+    #[test]
+    fn arguments_that_are_no_json_are_refused_by_name() {
+        let out = run(
+            "async () => statscraft.echo(() => 1)",
+            &tools(),
+            call,
+            LIMITS,
+        );
+        assert_eq!(
+            out["error"]["message"], "the arguments of echo must be an object",
+            "{out}"
+        );
     }
 
     #[test]

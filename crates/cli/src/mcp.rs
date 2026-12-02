@@ -1088,7 +1088,8 @@ fn window_status() -> CallToolResult {
 }
 
 /// A tool by name with its arguments as JSON, on the caller's thread: what the `statscraft`
-/// object of code mode calls. The caller holds `BUSY` already. None for a name that is no tool
+/// object of code mode calls. In the server the caller holds `BUSY` already; `statscraft code`
+/// is one call in its own process and needs no lock. None for a name that is no tool
 /// here; `run_code` is not one, so a script cannot start another.
 fn call_tool(name: &str, args: Value) -> Option<CallToolResult> {
     fn with<T: DeserializeOwned>(
