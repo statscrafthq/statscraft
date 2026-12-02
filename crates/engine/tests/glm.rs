@@ -2084,6 +2084,139 @@ fn random_three_way_synthesizes_an_error_term_with_a_negative_coefficient() {
     assert!(close(ems(&t, "A * B * C", "Var(A * B * C)"), 2.0));
 }
 
+// Balanced two-way random model with population frequency weights (w = 1e6): E'E has diagonal
+// entries from 1 to ~1e14, so unscaled ginverse dropped MS(Error) and broke the F tests.
+// Expected values from lab/oracles/glm-thresholds-r/oracle.R.
+#[test]
+fn random_weighted_balanced_two_way_keeps_error_term_at_population_weights() {
+    let data = "DATA LIST FREE /A B y.
+BEGIN DATA
+1 1 12
+1 1 14
+1 1 13
+1 2 18
+1 2 20
+1 2 19
+1 3 15
+1 3 17
+1 3 16
+1 4 22
+1 4 24
+1 4 23
+2 1 15
+2 1 17
+2 1 16
+2 2 20
+2 2 22
+2 2 21
+2 3 19
+2 3 21
+2 3 20
+2 4 25
+2 4 27
+2 4 26
+3 1 11
+3 1 13
+3 1 12
+3 2 16
+3 2 18
+3 2 17
+3 3 14
+3 3 16
+3 3 15
+3 4 23
+3 4 25
+3 4 24
+END DATA.
+COMPUTE w = 1000000.
+WEIGHT BY w.
+UNIANOVA y BY A B /RANDOM=B /DESIGN=A B A*B.
+";
+    let mut engine = Engine::default();
+    let t = run(&mut engine, data);
+    assert!(engine.warnings().is_empty(), "{:?}", engine.warnings());
+    for (source, f, df, ms_err) in [
+        ("Intercept", 68.576994434137, 3.0, 179_666_666.66666675),
+        ("A", 24.652173913043, 6.0, 1_916_666.666666667),
+        ("B", 93.739130434783, 6.0, 1_916_666.666666667),
+        ("A * B", 2_874_999.0416666665, 35_999_988.0, 0.666666888889),
+    ] {
+        assert!(close(mixed(&t, source, "Hypothesis", "F"), f), "{source} F");
+        assert!(close(mixed(&t, source, "Error", "df"), df), "{source} df");
+        assert!(
+            close(mixed(&t, source, "Error", "Mean Square"), ms_err),
+            "{source} MS_err"
+        );
+    }
+}
+
+// 2x2 design with empty cell (2,2): A*B is random with 0 df (so q(A*B) = 0), while Var(A*B)
+// still enters the expected mean squares of A and B. When testing B, B's own mean square must be
+// excluded from its error denominator (giving MS(Error), not 0.5*MS(B) + 0.5*MS(Error)).
+// Expected values from lab/oracles/glm-thresholds-r/oracle.R.
+#[test]
+fn random_excludes_own_mean_square_when_interaction_has_zero_df() {
+    let data = "DATA LIST FREE /A B y.
+BEGIN DATA
+1 1 10.0
+1 1 11.2
+1 1 9.8
+1 2 14.5
+1 2 15.1
+1 2 14.8
+2 1 12.1
+2 1 11.9
+2 1 12.6
+END DATA.
+UNIANOVA y BY A B /RANDOM=B /DESIGN=A B A*B.
+";
+    let mut engine = Engine::default();
+    let t = run(&mut engine, data);
+    assert!(close(ems(&t, "A", "Var(A * B)"), 3.0));
+    assert!(close(ems(&t, "B", "Var(B)"), 3.0));
+    assert!(close(ems(&t, "B", "Var(A * B)"), 3.0));
+    assert!(close(
+        mixed(&t, "B", "Error", "Mean Square"),
+        0.264444444444
+    ));
+    assert!(close(mixed(&t, "B", "Error", "df"), 6.0));
+    assert!(close(mixed(&t, "B", "Hypothesis", "F"), 113.168067226891));
+    assert!(close(
+        mixed(&t, "B", "Hypothesis", "Sig."),
+        4.066299757787e-5
+    ));
+    let tests = t
+        .iter()
+        .find(|t| t.title == "Tests of Between-Subjects Effects")
+        .unwrap();
+    let caption = tests.caption.as_deref().unwrap_or("");
+    let b_note = caption
+        .split("Error terms: ")
+        .nth(1)
+        .and_then(|rest| rest.split("; ").find(|part| part.starts_with("B:")))
+        .expect("B error note");
+    assert!(
+        !b_note.contains("MS(B)"),
+        "B used itself as error: {b_note}"
+    );
+    assert!(b_note.contains("MS(Error)"), "B error note: {b_note}");
+    assert!(close(
+        mixed(&t, "A", "Error", "Mean Square"),
+        15.095555555556
+    ));
+    assert!(close(mixed(&t, "A", "Error", "df"), 1.017737667572));
+    assert!(close(mixed(&t, "A", "Hypothesis", "F"), 0.346238775210));
+    assert!(close(mixed(&t, "A", "Hypothesis", "Sig."), 0.6600207903726));
+    assert!(
+        engine
+            .warnings()
+            .iter()
+            .any(|w| w.contains("expected mean square of B")),
+        "{:?}",
+        engine.warnings()
+    );
+}
+
 #[test]
 fn random_needs_factors_and_no_within_subjects_factor_and_treats_several_dependents_apart() {
     let message = run_error(&format!(

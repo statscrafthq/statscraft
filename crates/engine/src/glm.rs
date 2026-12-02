@@ -506,15 +506,18 @@ impl Fit {
         self.h_kept.get_or_init(|| self.work_out_h()).clone()
     }
 
+    fn spread(&self, i: usize) -> f64 {
+        match self.zwz[i][i].abs().sqrt() {
+            v if v > 0.0 && v.is_finite() => v,
+            _ => 1.0,
+        }
+    }
+
     fn work_out_h(&self) -> Matrix {
         let xwx: Matrix = (0..self.p)
             .map(|i| self.zwz[i][..self.p].to_vec())
             .collect();
         let mut h = multiply(&self.ginv, &xwx);
-        let spread = |i: usize| match xwx[i][i].abs().sqrt() {
-            v if v > 0.0 && v.is_finite() => v,
-            _ => 1.0,
-        };
         for (r, row) in h
             .iter_mut()
             .enumerate()
@@ -523,7 +526,7 @@ impl Fit {
             for (c, v) in row.iter_mut().enumerate() {
                 if !self.redundant[c] {
                     *v = f64::from(u8::from(r == c));
-                } else if (*v * spread(r) / spread(c)).abs() <= 1e-10 {
+                } else if (*v * self.spread(r) / self.spread(c)).abs() <= 1e-10 {
                     *v = 0.0;
                 } else if (*v - v.round()).abs() <= 1e-12 * v.abs() {
                     // a whole number, as the coefficients of a factor column are
@@ -556,7 +559,7 @@ impl Fit {
             }
         }
         let lgl = multiply(&multiply(l, &self.ginv), &transpose(l));
-        let (inv, rank) = ginverse(&lgl, 1e-10);
+        let (inv, rank) = ginverse_scaled(&lgl, 1e-10);
         let ssh = multiply(&multiply(&transpose(&lb), &inv), &lb);
         (ssh, rank)
     }
@@ -611,10 +614,15 @@ impl Fit {
     pub(crate) fn type34(&self, e: usize, type4: bool) -> Matrix {
         let p = self.p;
         let h = self.h();
-        let tol: Vec<f64> = (0..p)
-            .map(|c| 1e-8 * (0..p).fold(1.0_f64, |m, r| m.max(h[r][c].abs())))
+        let spread: Vec<f64> = (0..p).map(|i| self.spread(i)).collect();
+        // Eliminate and zero in column-spread units (D H D^-1) so a covariate on a very large or
+        // small scale keeps O(1) entries against factors, then map each surviving row back.
+        let mut rows: Matrix = (0..p)
+            .map(|r| (0..p).map(|c| h[r][c] * spread[r] / spread[c]).collect())
             .collect();
-        let mut rows = h;
+        let tol: Vec<f64> = (0..p)
+            .map(|c| 1e-8 * (0..p).fold(1.0_f64, |m, r| m.max(rows[r][c].abs())))
+            .collect();
         let mut alive = vec![true; p];
         let eliminate = |rows: &mut Matrix, r: usize, c: usize| {
             let pivot = rows[r][c];
@@ -651,15 +659,28 @@ impl Fit {
                 used[r] = true;
             }
         }
-        let small = |v: f64| v.abs() <= 1e-9;
         let rows: Matrix = rows
             .into_iter()
+            .filter(|row| row.iter().enumerate().any(|(c, v)| v.abs() > 0.1 * tol[c]))
             .map(|row| {
-                row.into_iter()
-                    .map(|v| if small(v) { 0.0 } else { v })
-                    .collect::<Vec<f64>>()
+                let mut unscaled: Vec<f64> = row
+                    .into_iter()
+                    .enumerate()
+                    .map(|(c, v)| {
+                        if v.abs() <= 0.1 * tol[c] {
+                            0.0
+                        } else {
+                            v * spread[c]
+                        }
+                    })
+                    .collect();
+                if let Some(pivot) = unscaled.iter().copied().find(|v| *v != 0.0) {
+                    for v in &mut unscaled {
+                        *v /= pivot;
+                    }
+                }
+                unscaled
             })
-            .filter(|row| row.iter().any(|v| *v != 0.0))
             .collect();
         let containing: Vec<usize> = (0..self.effects.len())
             .filter(|&j| self.effects[j].contains(effect))
@@ -681,7 +702,7 @@ impl Fit {
         }
         // G1 orthogonal to G0: G1 - G1 G0' (G0 G0')^- G0
         let g0t = transpose(&g0);
-        let (inv, _) = ginverse(&multiply(&g0, &g0t), 1e-10);
+        let (inv, _) = ginverse_scaled(&multiply(&g0, &g0t), 1e-10);
         let projection = multiply(&multiply(&g0t, &inv), &g0);
         let correction = multiply(&g1, &projection);
         g1.iter()

@@ -102,3 +102,75 @@ fn a_covariate_in_hundred_millions_agrees_with_r() {
 fn a_covariate_in_hundred_millionths_agrees_with_r() {
     check(&run("COMPUTE x = x * 1E-8.\n"), "small");
 }
+
+// A covariate collinear with a factor (x = scale * g) in DESIGN=x g leaves H with entries of
+// order 1 / scale in the redundant factor columns. Type III elimination and zeroing must work on
+// the column spreads, so x keeps 0 df and g keeps the 1 df of deviation from linearity at any
+// scale. Expected values from lab/oracles/glm-thresholds-r/oracle.R.
+#[test]
+fn a_collinear_large_scale_covariate_has_zero_type_iii_df() {
+    let data = "DATA LIST FREE /g y.
+BEGIN DATA
+1 10.1
+1 9.8
+1 10.4
+1 9.9
+1 10.2
+2 15.0
+2 14.7
+2 15.3
+2 14.9
+2 15.1
+3 12.2
+3 11.8
+3 12.1
+3 11.9
+3 12.0
+END DATA.
+";
+    for (label, scale) in [("unit", "1"), ("1e10", "1E10"), ("1e-10", "1E-10")] {
+        let mut engine = Engine::default();
+        let (commands, errors) = parse(&format!(
+            "{data}COMPUTE x = g * {scale}.\nUNIANOVA y BY g WITH x /DESIGN=x g."
+        ));
+        assert!(errors.is_empty(), "{label}: {errors:?}");
+        let mut tables = Vec::new();
+        for command in &commands {
+            tables.extend(
+                engine
+                    .execute(&command.command)
+                    .unwrap_or_else(|e| panic!("{label}: {e}")),
+            );
+        }
+        let table = tables
+            .iter()
+            .find(|t| t.title == "Tests of Between-Subjects Effects")
+            .expect("Tests of Between-Subjects Effects");
+        let row = |name: &str| {
+            let r = table
+                .rows
+                .iter()
+                .find(|r| matches!(&r[0], Cell::Text(t) if t == name))
+                .unwrap_or_else(|| panic!("{label}: no row {name}"));
+            let (Cell::Number(ss), Cell::Number(df)) = (&r[1], &r[2]) else {
+                panic!("{label}: {name}: {r:?}");
+            };
+            (*ss, *df)
+        };
+        let (x_ss, x_df) = row("x");
+        assert_eq!(x_df, 0.0, "{label}: x df");
+        assert!(x_ss.abs() <= 1e-10, "{label}: x SS {x_ss}");
+        let (g_ss, g_df) = row("g");
+        assert_eq!(g_df, 1.0, "{label}: g df");
+        assert!(
+            (g_ss - 52.272).abs() <= 1e-8 * 52.272,
+            "{label}: g SS {g_ss}"
+        );
+        let (e_ss, e_df) = row("Error");
+        assert_eq!(e_df, 12.0, "{label}: Error df");
+        assert!(
+            (e_ss - 0.528).abs() <= 1e-8 * 0.528,
+            "{label}: Error SS {e_ss}"
+        );
+    }
+}
