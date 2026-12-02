@@ -289,6 +289,12 @@ fn caught(error: CaughtError<'_>, limits: &Limits, reached: &Reached) -> Value {
     let mut error = json!({ "message": message });
     if let Some((line, column)) = position(&stack) {
         error["line"] = line.into();
+        // line 1 of the evaluated text starts with the "(" that wraps the code
+        let column = if line == 1 {
+            column.saturating_sub(1).max(1)
+        } else {
+            column
+        };
         error["column"] = column.into();
     }
     error
@@ -380,6 +386,18 @@ mod tests {
         assert_eq!(out["ok"], false);
         assert_eq!(out["error"]["message"], "no 1");
         assert_eq!(out["error"]["line"], 3, "{out}");
+    }
+
+    #[test]
+    fn a_column_on_the_first_line_is_that_of_the_code() {
+        let out = run(
+            "async () => { throw new Error('x'); }",
+            &tools(),
+            call,
+            LIMITS,
+        );
+        assert_eq!(out["error"]["line"], 1, "{out}");
+        assert_eq!(out["error"]["column"], 25, "{out}");
     }
 
     #[test]
