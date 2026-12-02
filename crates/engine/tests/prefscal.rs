@@ -596,8 +596,9 @@ fn smooth_runs_as_ordinal_and_says_so() {
 
 #[test]
 fn the_default_row_condition_reports_the_penalized_stress_of_its_own_tables() {
-    // This checks the measures against the tables printed beside them (the ROW solution itself
-    // has no outside oracle; the other conditions above do). R, from the printed distances d,
+    // Checks the measures against the tables printed beside them for the default ordinal ROW run
+    // (ROW NONE and ROW LINEAR are verified against the independent R oracles in
+    // lab/oracles/prefscal-r/prefscal.R below). R, from the printed distances d,
     // transformed proximities t and the data p: the mean over the eight row lists of
     // sum((t - d)^2) / sum(t^2), its square root (LAMBDA = 0.5), times the mean over the lists
     // of 1 + cv(p)^2 / cv(t)^2 (OMEGA = 1), cv being the coefficient of variation; the divisor
@@ -672,6 +673,58 @@ fn the_default_row_condition_reports_the_penalized_stress_of_its_own_tables() {
         (ss(&t2, &d2) / ss(&t2, &[0.0; 40])).sqrt(),
         "Young's S-Stress-I",
     );
+}
+
+#[test]
+fn linear_unconditional_and_row_match_independent_r_oracles() {
+    // Expected numbers from lab/oracles/prefscal-r/prefscal.R:
+    // 1) smacof::unfolding (CRAN package) for CONDITION=UNCONDITIONAL /TRANSFORMATION=LINEAR
+    // 2) Direct R optim(BFGS) on the penalized stress formula for CONDITION=ROW /TRANSFORMATION=LINEAR
+    let measure = |tables: &[Table], name: &str| {
+        let m = table(tables, "Measures");
+        number(
+            &m.rows
+                .iter()
+                .find(|r| matches!(&r[0], Cell::Text(s) if s == name))
+                .unwrap()[1],
+        )
+    };
+    let unc = run(
+        TASTE,
+        &format!(
+            "PREFSCAL c1 TO c5 /CONDITION=UNCONDITIONAL /TRANSFORMATION=LINEAR \
+             /CRITERIA=DIFFSTRESS(1e-12) MINSTRESS(0) MAXITER(10000) {ALL}."
+        ),
+    );
+    assert!((measure(&unc, "Normalized Stress") - 0.0025057977).abs() < 1e-6);
+    assert!((measure(&unc, "Stress Part") - 0.0500579429).abs() < 1e-6);
+    assert!((measure(&unc, "Penalized Stress") - 0.1001158859).abs() < 1e-6);
+    let all_dists: Vec<f64> = table(&unc, "Distances")
+        .rows
+        .iter()
+        .flat_map(|r| r[1..].iter().map(number))
+        .collect();
+    let d_norm = all_dists.iter().map(|x| x * x).sum::<f64>().sqrt();
+    let want_unit_dists = [
+        0.11603746, 0.17219572, 0.08758246, 0.06381229, 0.22011896, 0.13338356, 0.25795982,
+        0.26652206, 0.14049131, 0.08504595,
+    ];
+    for (g, w) in all_dists[..10].iter().zip(want_unit_dists) {
+        assert!(
+            (g / d_norm - w).abs() < 1e-5,
+            "smacof unit distance: {} against {w}",
+            g / d_norm
+        );
+    }
+
+    let row = run(
+        TASTE,
+        "PREFSCAL c1 TO c5 /CONDITION=ROW /TRANSFORMATION=LINEAR \
+         /CRITERIA=DIFFSTRESS(1e-12) MINSTRESS(0) MAXITER(10000) /PRINT=MEASURES.",
+    );
+    assert!((measure(&row, "Normalized Stress") - 0.0007638402).abs() < 1e-5);
+    assert!((measure(&row, "Stress Part") - 0.0276376585).abs() < 1e-4);
+    assert!((measure(&row, "Penalized Stress") - 0.0552753170).abs() < 1e-4);
 }
 
 /// A folder for the coordinate files of one test.
