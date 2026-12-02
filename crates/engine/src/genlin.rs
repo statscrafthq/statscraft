@@ -37,7 +37,7 @@ use crate::crosstabs::{Key, categories, distinct_keys};
 use crate::descriptives::{case_weights, number};
 use crate::dist::{chi_square_p, f_p, ln_gamma, normal_cdf, normal_quantile};
 use crate::glm::{
-    Data, Fit, combinations, effects_of, emmeans_l, gef_basis, ginverse, intercept_term,
+    Data, Fit, combinations, effects_of, emmeans_l, gef_basis, ginverse_scaled, intercept_term,
     key_value_text, l_prime_table, parameter_name, percent_title,
 };
 use crate::matrix::{Matrix, symmetric_eigen};
@@ -606,7 +606,7 @@ fn start_values(
             }
         }
     }
-    let (g, _) = ginverse(&xwx, 1e-12);
+    let (g, _) = ginverse_scaled(&xwx, 1e-12);
     mat_vec(&g, &xwz)
 }
 
@@ -684,7 +684,7 @@ fn fit_beta(
                 GenlinMethod::Newton => false,
             };
         let solve = |h: &Matrix| -> Option<Vec<f64>> {
-            let (g, rank) = ginverse(h, tol);
+            let (g, rank) = ginverse_scaled(h, tol);
             let d = mat_vec(&g, &s);
             (rank == q && dot(&d, &s) >= 0.0).then_some(d)
         };
@@ -692,7 +692,7 @@ fn fit_beta(
         let (direction, used_fisher) = match newton {
             Some(d) => (d, false),
             None => (
-                solve(&expected).unwrap_or_else(|| mat_vec(&ginverse(&expected, tol).0, &s)),
+                solve(&expected).unwrap_or_else(|| mat_vec(&ginverse_scaled(&expected, tol).0, &s)),
                 true,
             ),
         };
@@ -738,7 +738,7 @@ fn fit_beta(
         (s, expected, observed) = derivatives(c, x, spec, k, &mu);
         let hc = if crit.hconverge.value > 0.0 {
             let h = if fisher { &expected } else { &observed };
-            let quad = dot(&s, &mat_vec(&ginverse(h, tol).0, &s)) / scale_now;
+            let quad = dot(&s, &mat_vec(&ginverse_scaled(h, tol).0, &s)) / scale_now;
             if crit.hconverge.relative {
                 quad / (ll_model.abs() + 1e-6)
             } else {
@@ -762,7 +762,7 @@ fn fit_beta(
     let hessian_ok = q == 0 || crit.hconverge.value > 0.0 || crit.maxiterations == 0 || {
         let h = if fisher { &expected } else { &observed };
         let scale_now = criteria_phi(c, spec, &mu);
-        dot(&s, &mat_vec(&ginverse(h, tol).0, &s)) / scale_now < 1e-4
+        dot(&s, &mat_vec(&ginverse_scaled(h, tol).0, &s)) / scale_now < 1e-4
     };
     Some(BetaFit {
         beta,
@@ -914,7 +914,7 @@ fn lagrange_test(
             .map(|(a, b)| (a - b) / (2.0 * h))
             .collect();
     let (_, _, observed) = derivatives(c, x, spec, k, mu);
-    let g = ginverse(&observed, spec.criteria.singular).0;
+    let g = ginverse_scaled(&observed, spec.criteria.singular).0;
     let s = first(tau).0;
     Lagrange::Statistic(s * s / (-d2 - dot(&cross, &mat_vec(&g, &cross))))
 }
@@ -1105,12 +1105,12 @@ fn fit_glm(c: &Cases, x: &[Vec<f64>], spec: &Spec, start: Option<&[f64]>) -> Opt
     // the observed information unless every iteration is Fisher scoring; the expected one
     // where the observed is not positive definite
     let observed_ok = {
-        let (g, rank) = ginverse(&bf.observed, spec.criteria.singular);
+        let (g, rank) = ginverse_scaled(&bf.observed, spec.criteria.singular);
         rank == q && (0..q).all(|j| g[j][j] > 0.0)
     };
     let fisher = expected_information(spec.criteria) || !observed_ok;
     let info = if fisher { &bf.expected } else { &bf.observed };
-    let mut cov = ginverse(info, spec.criteria.singular).0;
+    let mut cov = ginverse_scaled(info, spec.criteria.singular).0;
     if spec.family == Family::NegBin && spec.k.is_none() && q > 0 {
         // the joint information of b and tau: the tau column numerically from the scores
         let tau = k.ln();
@@ -1141,7 +1141,7 @@ fn fit_glm(c: &Cases, x: &[Vec<f64>], spec: &Spec, start: Option<&[f64]>) -> Opt
             full[q][j] = cross;
         }
         full[q][q] = -(tu - td) / (2.0 * h);
-        let inv = ginverse(&full, spec.criteria.singular).0;
+        let inv = ginverse_scaled(&full, spec.criteria.singular).0;
         cov = (0..q).map(|j| inv[j][..q].to_vec()).collect();
         log_variance = Some(inv[q][q]);
     }
@@ -1480,7 +1480,7 @@ fn fit_ordinal(
                 GenlinMethod::Newton => false,
             };
         let solve = |h: &Matrix| -> Option<Vec<f64>> {
-            let (g, rank) = ginverse(h, crit.singular);
+            let (g, rank) = ginverse_scaled(h, crit.singular);
             let d = mat_vec(&g, &s);
             (rank == b.len() && dot(&d, &s) >= 0.0).then_some(d)
         };
@@ -1493,7 +1493,7 @@ fn fit_ordinal(
             .as_ref()
             .and_then(solve)
             .or_else(|| solve(&info))
-            .unwrap_or_else(|| mat_vec(&ginverse(&info, crit.singular).0, &s));
+            .unwrap_or_else(|| mat_vec(&ginverse_scaled(&info, crit.singular).0, &s));
         let mut step = 1.0;
         let mut accepted = None;
         for _ in 0..crit.maxstephalving {
@@ -1527,7 +1527,7 @@ fn fit_ordinal(
         s = s2;
         info = ordinal_eval(o, x, link, &b, true)?.2;
         let hc = if crit.hconverge.value > 0.0 {
-            let quad = dot(&s, &mat_vec(&ginverse(&info, crit.singular).0, &s)) / phi;
+            let quad = dot(&s, &mat_vec(&ginverse_scaled(&info, crit.singular).0, &s)) / phi;
             if crit.hconverge.relative {
                 quad / (ll.abs() / phi + 1e-6)
             } else {
@@ -1550,16 +1550,16 @@ fn fit_ordinal(
     let hessian_ok = crit.hconverge.value > 0.0
         || b.is_empty()
         || crit.maxiterations == 0
-        || dot(&s, &mat_vec(&ginverse(&info, crit.singular).0, &s)) / phi < 1e-4;
+        || dot(&s, &mat_vec(&ginverse_scaled(&info, crit.singular).0, &s)) / phi < 1e-4;
     let positive = |m: &Matrix| {
-        let (g, rank) = ginverse(m, crit.singular);
+        let (g, rank) = ginverse_scaled(m, crit.singular);
         rank == m.len() && (0..m.len()).all(|j| g[j][j] > 0.0)
     };
     let information = match ordinal_observed(o, x, link, &b) {
         Some(h) if !expected_information(crit) && positive(&h) => h,
         _ => info,
     };
-    let cov = ginverse(&information, crit.singular).0;
+    let cov = ginverse_scaled(&information, crit.singular).0;
     Some(OrdinalFit {
         b,
         ll,
@@ -1628,7 +1628,7 @@ fn wald(l: &Matrix, b: &[f64], v: &Matrix) -> (f64, usize) {
         .iter()
         .map(|row| l.iter().map(|r2| dot(row, r2)).collect())
         .collect();
-    let (g, rank) = ginverse(&lvl, 1e-10);
+    let (g, rank) = ginverse_scaled(&lvl, 1e-10);
     (dot(&lb, &mat_vec(&g, &lb)), rank)
 }
 
@@ -2699,7 +2699,7 @@ impl Engine {
             let expected = ordinal_eval(&ordinal, &x, ord_link, &result.b, true)
                 .ok_or_else(failed)?
                 .2;
-            let bread = ginverse(&expected, crit.singular).0;
+            let bread = ginverse_scaled(&expected, crit.singular).0;
             result.cov = if r.robust {
                 let q = result.b.len();
                 let mut meat = vec![vec![0.0; q]; q];
@@ -4938,7 +4938,7 @@ fn emmeans_tables(cx: EmmContext, warnings: &mut Vec<String>) -> Result<Vec<Tabl
                     .collect()
             })
             .collect();
-        let (g, rank) = ginverse(&cvc, 1e-10);
+        let (g, rank) = ginverse_scaled(&cvc, 1e-10);
         let chi = dot(&cv, &mat_vec(&g, &cv));
         let mut row = Vec::new();
         other_cells(&mut row, true);
@@ -5203,7 +5203,7 @@ fn save_columns(s: &SaveContext, warnings: &mut Vec<String>) -> Vec<Saved> {
     let inverse = if s.gee {
         Vec::new()
     } else {
-        ginverse(&xwx, s.command.criteria.singular).0
+        ginverse_scaled(&xwx, s.command.criteria.singular).0
     };
     let leverage = |i: usize| {
         if s.gee {

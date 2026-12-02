@@ -308,3 +308,88 @@ fn constant_covariate_is_left_out() {
     assert_eq!(table.rows[k][1], Cell::Number(0.0));
     assert_eq!(table.rows[k][2], Cell::Empty);
 }
+
+/// Invented data with a centred covariate in units of ten million, orthogonal to the intercept.
+const MILLIONS: &str = "DATA LIST FREE / id t x y yp.
+BEGIN DATA
+1 1 -20000000 10.2 2
+1 2 -10000000 11.8 3
+2 1 0 14.5 5
+2 2 10000000 15.1 7
+3 1 20000000 18.4 9
+3 2 -20000000 12.1 3
+4 1 -10000000 13.9 4
+4 2 0 16.0 6
+5 1 10000000 17.8 8
+5 2 20000000 20.2 11
+END DATA.
+";
+
+#[test]
+fn covariate_in_tens_of_millions_keeps_the_intercept() {
+    // a pivot is judged against its own variable: before, the intercept (information 10) fell
+    // below 1e-12 of the covariate's (1e15) and was left out. R glm, geepack::geeglm
+    // (lab/oracles/scaled-inverse/genlin.R); the normal scale and its covariance are the
+    // maximum likelihood ones (deviance / n).
+    let t = run_on(
+        MILLIONS,
+        "GENLIN y WITH x /MODEL x DISTRIBUTION=NORMAL LINK=IDENTITY /PRINT SOLUTION.",
+    );
+    check(
+        &t,
+        &[
+            ("Parameter Estimates", "(Intercept)", "B", 15.0),
+            (
+                "Parameter Estimates",
+                "(Intercept)",
+                "Std. Error",
+                0.3376092416,
+            ),
+            ("Parameter Estimates", "x", "B", 1.99e-7),
+            ("Parameter Estimates", "x", "Std. Error", 2.387257841e-8),
+            (
+                "Parameter Estimates",
+                "x",
+                "Hypothesis Test / Wald Chi-Square",
+                69.48762941,
+            ),
+            ("Parameter Estimates", "(Scale)", "B", 1.1398),
+        ],
+    );
+    let t = run_on(
+        MILLIONS,
+        "GENLIN yp WITH x /MODEL x DISTRIBUTION=POISSON LINK=LOG /PRINT SOLUTION.",
+    );
+    check(
+        &t,
+        &[
+            ("Parameter Estimates", "(Intercept)", "B", 1.642369595),
+            (
+                "Parameter Estimates",
+                "(Intercept)",
+                "Std. Error",
+                0.1467372056,
+            ),
+            ("Parameter Estimates", "x", "B", 3.440781094e-8),
+            ("Parameter Estimates", "x", "Std. Error", 9.997576093e-9),
+            (
+                "Parameter Estimates",
+                "x",
+                "Hypothesis Test / Wald Chi-Square",
+                11.84471594,
+            ),
+        ],
+    );
+    let t = run_on(
+        MILLIONS,
+        "GENLIN y WITH x /MODEL x DISTRIBUTION=NORMAL LINK=IDENTITY
+          /REPEATED SUBJECT=id WITHINSUBJECT=t CORRTYPE=EXCHANGEABLE /PRINT SOLUTION.",
+    );
+    check(
+        &t,
+        &[
+            ("Parameter Estimates", "(Intercept)", "B", 15.0),
+            ("Parameter Estimates", "x", "B", 1.65167673e-7),
+        ],
+    );
+}

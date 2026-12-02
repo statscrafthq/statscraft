@@ -6,6 +6,7 @@ no test or verification notes, no comparisons with other software, no internal h
 
 ## Unreleased
 
+- GENLIN, its GEE models and the negative binomial k of GENLINMIXED no longer drop the intercept or other terms when a covariate is measured in large units, such as amounts in millions.
 - A .sav file with NaN or infinite numbers opens with a warning; FREQUENCIES and CODEBOOK count such data values as system-missing, and such missing values and value labels are left out. -0 shows as 0 and is the same category as 0.
 
 ## 0.59.0 (2026-12-02)

@@ -34,7 +34,7 @@
 
 use super::{Cases, Family, link_d1, link_inverse, mat_vec, mu_valid, variance};
 use crate::crosstabs::Key;
-use crate::glm::ginverse;
+use crate::glm::ginverse_scaled;
 use crate::matrix::{Matrix, multiply, symmetric_eigen};
 use crate::restructure::compare_keys as compare;
 use statscraft_syntax::{GenlinCorrelation, GenlinLink, GenlinTolerance};
@@ -414,7 +414,7 @@ fn parts(
                 .iter()
                 .map(|&(_, u)| m.iter().map(|&(_, v)| r[u][v]).collect())
                 .collect();
-            ginverse(&sub, 1e-12).0
+            ginverse_scaled(&sub, 1e-12).0
         };
         // shortcut: at most CACHED patterns are kept, so many distinct patterns do not fill memory
         let own;
@@ -511,7 +511,7 @@ pub(super) fn fit(
     // the inverse of R over the positions of a subject, once per pattern while R stays
     let mut inverses: HashMap<Vec<usize>, Matrix> = HashMap::new();
     let (mut score, mut h, mut meat) = parts(c, x, s, set, &mu, &r, phi, &mut inverses);
-    let mut inverse = ginverse(&h, set.singular).0;
+    let mut inverse = ginverse_scaled(&h, set.singular).0;
     let quadratic =
         |score: &[f64], inverse: &Matrix| super::dot(score, &mat_vec(inverse, score)).abs();
     let mut converged = set.maxiterations == 0 || q == 0;
@@ -560,7 +560,7 @@ pub(super) fn fit(
         beta = next;
         history.push(beta.clone());
         (score, h, meat) = parts(c, x, s, set, &mu, &r, phi, &mut inverses);
-        inverse = ginverse(&h, set.singular).0;
+        inverse = ginverse_scaled(&h, set.singular).0;
         // a shortened step says nothing about convergence
         let p_met = set.pconverge.value == 0.0 || (size == 1.0 && change < set.pconverge.value);
         let h_met = set.hconverge == 0.0 || quadratic(&score, &inverse) < set.hconverge;
@@ -639,7 +639,7 @@ pub(super) fn score_statistic(
         constrained.phi,
         &mut inverses,
     );
-    let model = ginverse(&h, set.singular).0;
+    let model = ginverse_scaled(&h, set.singular).0;
     let robust = multiply(&multiply(&model, &meat), &model);
     let ms = mat_vec(&model, &score);
     let lms: Vec<f64> = l.iter().map(|row| super::dot(row, &ms)).collect();
@@ -651,7 +651,7 @@ pub(super) fn score_statistic(
                 .collect()
         })
         .collect();
-    let (inverse, _) = ginverse(&lcl, 1e-12);
+    let (inverse, _) = ginverse_scaled(&lcl, 1e-12);
     Ok(Some(super::dot(&lms, &mat_vec(&inverse, &lms))))
 }
 

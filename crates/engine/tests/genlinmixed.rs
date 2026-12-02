@@ -499,6 +499,40 @@ fn robust_covariance_and_marginal_means_of_a_binary_target() {
 }
 
 #[test]
+fn negative_binomial_k_does_not_depend_on_the_units_of_a_covariate() {
+    // invented counts below their Poisson spread: MASS::glm.nb puts k at 2e-6, with x in units
+    // or in tens of millions (lab/oracles/scaled-inverse/negbin_k.R). Before, x in tens of
+    // millions lost the intercept in the fit for k, which came out near 4.
+    let source = "DATA LIST FREE / grp x y.
+BEGIN DATA
+1 -10000000 5 1 10000000 15 2 -10000000 6 2 10000000 18
+3 -10000000 4 3 10000000 12 4 -10000000 7 4 10000000 20
+END DATA.
+";
+    let model = "GENLINMIXED /DATA_STRUCTURE SUBJECTS=grp /FIELDS TARGET=y
+  /TARGET_OPTIONS DISTRIBUTION=NEGATIVE_BINOMIAL LINK=LOG /FIXED EFFECTS=x
+  /RANDOM USE_INTERCEPT=TRUE SUBJECTS=grp.
+";
+    let k = |tables: &[Table]| -> f64 {
+        let summary = table(tables, "Model Summary");
+        let Cell::Text(name) = &summary.rows[1][1] else {
+            panic!("{:?}", summary.rows[1][1])
+        };
+        name.trim_start_matches("Negative binomial (")
+            .trim_end_matches(')')
+            .parse()
+            .unwrap()
+    };
+    let large = run(&format!("{source}{model}"));
+    let units = run(&format!("{source}COMPUTE x = x / 10000000.\n{model}"));
+    assert!(k(&large) < 1e-4, "k {}", k(&large));
+    assert!(k(&units) < 1e-4, "k {}", k(&units));
+    // a change of units leaves the test of x as it is
+    let f = "Type III Tests of Fixed Effects";
+    close(nth(&large, f, 1, "F"), nth(&units, f, 1, "F"), "F of x");
+}
+
+#[test]
 fn negative_binomial_with_k_from_the_model_without_random_effects() {
     let tables = run(&format!(
         "{COUNTS}GENLINMIXED /DATA_STRUCTURE SUBJECTS=person /FIELDS TARGET=visits\n\

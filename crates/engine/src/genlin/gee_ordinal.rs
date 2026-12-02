@@ -34,7 +34,7 @@
 
 use super::gee::Subjects;
 use super::{Ordinal, dot, largest_change, link_d1, link_inverse, mat_vec};
-use crate::glm::ginverse;
+use crate::glm::ginverse_scaled;
 use crate::matrix::{Matrix, multiply, symmetric_eigen};
 use statscraft_syntax::{GenlinCorrelation, GenlinLink, GenlinRepeated, GenlinTolerance};
 use std::collections::HashMap;
@@ -332,7 +332,7 @@ fn parts(
                 ridged += 1;
             }
         }
-        let inverse = ginverse(&r, 1e-12).0;
+        let inverse = ginverse_scaled(&r, 1e-12).0;
         // A^-1/2 over the stacked categories
         let root: Vec<f64> = m
             .iter()
@@ -389,7 +389,7 @@ pub(super) fn fit(
     let mut blocks = estimate(o, x, link, s, ctl, &b).ok_or_else(failed)?;
     let (mut score, mut h, mut meat, mut ridged) =
         parts(o, x, link, s, &blocks, phi, &b).ok_or_else(failed)?;
-    let mut inverse = ginverse(&h, ctl.singular).0;
+    let mut inverse = ginverse_scaled(&h, ctl.singular).0;
     let quadratic = |score: &[f64], inverse: &Matrix| dot(score, &mat_vec(inverse, score)).abs();
     let mut converged = ctl.maxiterations == 0;
     let mut halving_failed = false;
@@ -418,7 +418,7 @@ pub(super) fn fit(
         b = next;
         history.push(b.clone());
         (score, h, meat, ridged) = parts(o, x, link, s, &blocks, phi, &b).ok_or_else(failed)?;
-        inverse = ginverse(&h, ctl.singular).0;
+        inverse = ginverse_scaled(&h, ctl.singular).0;
         // a shortened step says nothing about convergence
         let p_met = ctl.pconverge.value == 0.0 || (size == 1.0 && change < ctl.pconverge.value);
         let h_met = ctl.hconverge == 0.0 || quadratic(&score, &inverse) < ctl.hconverge;
