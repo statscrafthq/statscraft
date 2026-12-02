@@ -6,6 +6,8 @@ no test or verification notes, no comparisons with other software, no internal h
 
 ## Unreleased
 
+- LOGISTIC REGRESSION, ARIMA, TSMODEL (ARIMA with regressors), NLR and CNLR no longer depend on the units of a covariate: a covariate in millions gives the same score tests, estimates and standard errors as the same covariate in units.
+
 ## 0.60.0 (2026-12-02)
 
 A correctness release for the regression and mixed models: results no longer depend on the units a covariate is measured in, and values that cannot be computed are left empty with a warning instead of showing 0, NaN or a misleading test.

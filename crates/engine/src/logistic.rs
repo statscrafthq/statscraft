@@ -29,7 +29,7 @@
 use crate::crosstabs::{Key, categories, distinct_keys};
 use crate::descriptives::{case_weights, number};
 use crate::dist::{chi_square_p, normal_quantile};
-use crate::matrix::{Matrix, inverse};
+use crate::matrix::{Matrix, inverse, inverse_scaled};
 use crate::model_terms::{
     Covariates, TermInfo, clone_key, distinct_terms, listed_terms, method_name, sorted, step_cell,
     wald,
@@ -385,7 +385,9 @@ fn score_test(design: &Design, fit: &Fit, extra: &[usize]) -> f64 {
     }
     let mut b = a22;
     if m > 0 {
-        let Some((inv11, _)) = inverse(&a11) else {
+        // columns in very different units (a covariate in millions beside one in units): the
+        // cross-products are inverted on their correlation form
+        let Some((inv11, _)) = inverse_scaled(&a11) else {
             return 0.0;
         };
         for r in 0..q {
@@ -400,7 +402,7 @@ fn score_test(design: &Design, fit: &Fit, extra: &[usize]) -> f64 {
             }
         }
     }
-    let Some((b22, det)) = inverse(&b) else {
+    let Some((b22, det)) = inverse_scaled(&b) else {
         return 0.0;
     };
     if det <= 0.0 {

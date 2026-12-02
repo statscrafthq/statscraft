@@ -30,7 +30,7 @@
 //!   value at the starting values are all valid; a model program stays until an NLR takes it up.
 
 use crate::descriptives::case_weights;
-use crate::matrix::{Matrix, inverse};
+use crate::matrix::{Matrix, inverse_scaled};
 use crate::npar_tests::text;
 use crate::regression::{plain, table};
 use crate::wls::numeric_column;
@@ -724,7 +724,9 @@ impl Engine {
                     // Marquardt's scaling by the diagonal, kept off zero
                     row[k] += alpha * jtj[k][k].max(1e-12 * diagonal).max(1e-300);
                 }
-                let Some((inv, _)) = inverse(&damped) else {
+                // parameters in very different units (a slope per million beside an intercept)
+                // make J'J differ by many orders of size: solved on its correlation form
+                let Some((inv, _)) = inverse_scaled(&damped) else {
                     alpha *= 10.0;
                     continue;
                 };
@@ -819,7 +821,7 @@ impl Engine {
         let y_bar = used.iter().map(|&i| current.weight[i] * y[i]).sum::<f64>() / sum_w;
         let ss_corrected = ss_unc - y_bar * y_bar * sum_w;
         let jtj = cross_products(&jac.j, p);
-        let covariance: Option<Matrix> = inverse(&jtj).map(|(inv, _)| {
+        let covariance: Option<Matrix> = inverse_scaled(&jtj).map(|(inv, _)| {
             let s2 = ss / df_res;
             inv.iter()
                 .map(|r| r.iter().map(|v| v * s2).collect())

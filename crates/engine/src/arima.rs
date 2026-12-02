@@ -34,7 +34,7 @@
 
 use crate::descriptives::number;
 use crate::dist::{t_p, t_quantile};
-use crate::matrix::inverse;
+use crate::matrix::{inverse, inverse_scaled};
 use crate::npar_tests::text;
 use crate::regression::{plain, table};
 use crate::timeseries::{Values, autocorrelations, read_series};
@@ -572,7 +572,9 @@ fn adjusted(
 
 /// Solves a small linear system; None when singular.
 pub(crate) fn solve(a: &[Vec<f64>], b: &[f64]) -> Option<Vec<f64>> {
-    let (inv, _) = inverse(&a.to_vec())?;
+    // regressors in very different units make the cross-products differ by many orders of
+    // size: the system is solved on its correlation form
+    let (inv, _) = inverse_scaled(&a.to_vec())?;
     Some(
         (0..b.len())
             .map(|i| (0..b.len()).map(|j| inv[i][j] * b[j]).sum())
@@ -864,9 +866,19 @@ fn jacobian(
 
 /// The matrix of second derivatives of `f` at `theta` by central differences; None where `f`
 /// is not defined.
-pub(crate) fn hessian(f: &dyn Fn(&[f64]) -> Option<f64>, theta: &[f64]) -> Option<Vec<Vec<f64>>> {
+/// `unit` is the size of a step in each parameter that matters to `f` (a regression coefficient
+/// of 1E-7 beside a regressor in the millions needs far smaller steps than an AR coefficient).
+pub(crate) fn hessian(
+    f: &dyn Fn(&[f64]) -> Option<f64>,
+    theta: &[f64],
+    unit: &[f64],
+) -> Option<Vec<Vec<f64>>> {
     let k = theta.len();
-    let h: Vec<f64> = theta.iter().map(|t| 1e-4 * t.abs().max(1e-1)).collect();
+    let h: Vec<f64> = theta
+        .iter()
+        .zip(unit)
+        .map(|(t, u)| 1e-4 * t.abs().max(*u))
+        .collect();
     let at = |moves: &[(usize, f64)]| {
         let mut t = theta.to_vec();
         for &(i, m) in moves {
@@ -1029,8 +1041,21 @@ pub(crate) fn estimate(
         _ => {
             let half_n = n as f64 / 2.0;
             let f = |t: &[f64]| ssq_of(t).map(|v| half_n * v.ln());
-            hessian(&f, &theta).and_then(|h| {
-                let (inv, _) = inverse(&h)?;
+            // a parameter's own scale: the change that moves the residuals by one unit
+            let unit: Option<Vec<f64>> = jacobian(&residuals, &theta, r.len()).map(|j| {
+                (0..k)
+                    .map(|i| {
+                        let size = j.iter().map(|row| row[i] * row[i]).sum::<f64>().sqrt();
+                        if size.is_finite() && size > 0.0 {
+                            1.0 / size
+                        } else {
+                            1e-1
+                        }
+                    })
+                    .collect()
+            });
+            unit.and_then(|u| hessian(&f, &theta, &u)).and_then(|h| {
+                let (inv, _) = inverse_scaled(&h)?;
                 (0..k).all(|i| inv[i][i] > 0.0).then_some(inv)
             })
         }
