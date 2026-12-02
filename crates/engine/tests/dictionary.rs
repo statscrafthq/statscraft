@@ -74,11 +74,12 @@ fn negative_zero_shows_as_zero_and_is_one_category_with_zero() {
     let result = run(
         &mut s,
         "DATA LIST LIST /tries (F4) wait (F6.2).\n\
-         BEGIN DATA\n-0 1.5\n2 -0\nEND DATA.\n\
+         BEGIN DATA\n-0 1.5\n2 -0\n0 3\nEND DATA.\n\
          VALUE LABELS tries -0 'None' 2 'Two'.\n\
          MISSING VALUES wait (-4 THRU -0).\n\
          DISPLAY DICTIONARY.\n\
-         CODEBOOK tries wait.",
+         CODEBOOK tries wait.\n\
+         FREQUENCIES tries.",
     );
     let data = s.dataset().unwrap();
     assert!(numbers(data, "tries")[0].unwrap().is_sign_negative());
@@ -87,8 +88,10 @@ fn negative_zero_shows_as_zero_and_is_one_category_with_zero() {
         "| wait | 2 |  | scale | input |  | right | F7.2 | F7.2 | -4 THRU 0 |",
         "| tries | 0 | None |",
         "|  | Missing Values | -4 THRU 0 |  |  |",
-        "| Valid Values | 0 | None | 1 | 50 |\n|  | 2 | Two | 1 | 50 |",
-        "| Missing Values | 0 |  | 1 | 50 |",
+        "| Valid Values | 0 | None | 2 | 66.67 |\n|  | 2 | Two | 1 | 33.33 |",
+        "| Missing Values | 0 |  | 1 | 33.33 |",
+        "| valid | 0 | None | 2 | 66.67 | 66.67 | 66.67 |\n\
+         | valid | 2 | Two | 1 | 33.33 | 33.33 | 100 |",
     ] {
         assert!(text.contains(line), "{line}\n{text}");
     }
