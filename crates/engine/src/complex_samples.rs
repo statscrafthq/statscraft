@@ -514,6 +514,8 @@ pub(crate) struct Design {
     plan_vars: Vec<String>,
     strata_clusters: Vec<String>,
     first_strata: Vec<String>,
+    /// A Yates-Grundy variance came out negative, so some results are undefined.
+    undefined_variance: std::cell::Cell<bool>,
 }
 
 /// The category of every dataset case, string values without trailing blanks.
@@ -980,6 +982,7 @@ impl Design {
                 .first()
                 .map(|s| s.strata.iter().map(|v| v.to_uppercase()).collect())
                 .unwrap_or_default(),
+            undefined_variance: std::cell::Cell::new(false),
         })
     }
 
@@ -988,10 +991,16 @@ impl Design {
     }
 
     /// The covariance matrix of the totals of w u for each u. The Yates-Grundy part of
-    /// UNEQUAL_WOR can make a variance negative; its row and column are then set to 0.
+    /// UNEQUAL_WOR can make a variance negative; the matrix is then undefined (NaN throughout,
+    /// as every parameter's variance mixes the scores) and `notes` says so. A variance of 0 sets
+    /// its row and column to 0.
     fn covariance(&self, us: &[Vec<f64>]) -> Matrix {
         let mut v = self.raw_covariance(us);
         if self.stages.iter().any(|s| s.unequal) {
+            if (0..v.len()).any(|a| v[a][a] < 0.0) {
+                self.undefined_variance.set(true);
+                return vec![vec![f64::NAN; v.len()]; v.len()];
+            }
             for a in 0..v.len() {
                 if v[a][a] <= 0.0 {
                     v[a].fill(0.0);
@@ -1002,6 +1011,20 @@ impl Design {
             }
         }
         v
+    }
+
+    /// What the results of this design need a warning for: every first-stage stratum holds one
+    /// sampling unit (no degrees of freedom; the variance is 0 by the single-unit rule), or a
+    /// Yates-Grundy variance was negative.
+    pub(crate) fn notes(&self) -> Vec<String> {
+        let mut notes = Vec::new();
+        if self.df == 0.0 {
+            notes.push("every stratum has a single sampling unit, so the variance is 0 by the rule for a stratum of one unit and no degrees of freedom are left: standard errors show 0, and confidence intervals and tests are empty".to_string());
+        }
+        if self.undefined_variance.get() {
+            notes.push("the Yates-Grundy variance estimate is negative, so the standard errors, confidence intervals, tests and design effects that depend on it are empty".to_string());
+        }
+        notes
     }
 
     fn raw_covariance(&self, us: &[Vec<f64>]) -> Matrix {
@@ -1057,7 +1080,12 @@ impl Design {
     /// UNEQUAL_WOR makes it negative.
     fn variance(&self, u: &[f64]) -> f64 {
         let v = self.raw_covariance(&[u.to_vec()])[0][0];
-        if v < 0.0 { f64::NAN } else { v }
+        if v < 0.0 {
+            self.undefined_variance.set(true);
+            f64::NAN
+        } else {
+            v
+        }
     }
 
     /// The variance under simple random sampling of the same linearized values, if defined.
@@ -1151,6 +1179,16 @@ fn stat_columns(s: &CsStatistics, test: bool, descriptives: bool) -> Vec<(String
     out
 }
 
+/// The standard deviation of a variance; an undefined (NaN) variance stays undefined, where
+/// `NaN.max(0.0)` would be 0.
+pub(crate) fn sd(variance: f64) -> f64 {
+    if variance.is_nan() {
+        f64::NAN
+    } else {
+        variance.max(0.0).sqrt()
+    }
+}
+
 /// The cells of `stat_columns` for one estimate; `test` is the hypothesis value when the
 /// table has a test column group.
 fn stat_cells(
@@ -1164,14 +1202,7 @@ fn stat_cells(
     let mut out = Vec::new();
     let factor = if scale == Scale::Percent { 100.0 } else { 1.0 };
     let value = e.map(|e| e.value);
-    // an undefined (NaN) variance stays undefined; NaN.max(0.0) would be 0
-    let se = e.map(|e| {
-        if e.variance.is_nan() {
-            f64::NAN
-        } else {
-            e.variance.max(0.0).sqrt()
-        }
-    });
+    let se = e.map(|e| sd(e.variance));
     out.push(number(value.map(|v| v * factor)));
     if s.se {
         out.push(number(se.map(|v| v * factor)));
@@ -1673,6 +1704,9 @@ impl Engine {
             }
         }
         self.warn_weight_and_split("CSDESCRIPTIVES");
+        for n in design.notes() {
+            self.warn(format!("CSDESCRIPTIVES: {n}"));
+        }
         Ok(tables)
     }
 
@@ -1886,6 +1920,9 @@ impl Engine {
         self.warn_weight_and_split("CSTABULATE");
         for w in warnings {
             self.warn(w);
+        }
+        for n in design.notes() {
+            self.warn(format!("CSTABULATE: {n}"));
         }
         Ok(tables)
     }
@@ -2594,9 +2631,11 @@ impl Tabulation<'_> {
                     None,
                     false,
                 );
-                if log_scale && let Some(e) = &e {
+                // an undefined variance (negative Yates-Grundy) leaves the interval empty, as the
+                // standard error beside it
+                if log_scale && let Some(e) = e.as_ref().filter(|e| e.variance >= 0.0) {
                     // the interval of a ratio on the log scale
-                    let se = e.variance.max(0.0).sqrt();
+                    let se = e.variance.sqrt();
                     let level = stats.cin.expect("set");
                     if self.design.df > 0.0 && e.value > 0.0 {
                         let t = t_quantile((1.0 - level / 100.0) / 2.0, self.design.df);

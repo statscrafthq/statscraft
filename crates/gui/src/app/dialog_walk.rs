@@ -3484,6 +3484,12 @@ const MAXIMAL_WARNINGS: &[(&str, &str)] = &[
         "the Hessian of the covariance parameters is not positive definite",
     ),
     ("Generalized Linear Models", "PRINT LAGRANGE needs"),
+    // the survey's South stratum has one respondent of the third gender: a group of one case
+    // has no standard error for its mean and median
+    (
+        "Kaplan-Meier",
+        "a group of one case (weights summing to 1 or less)",
+    ),
     (
         "Linear Mixed Models",
         "the Kenward-Roger adjustment cannot be made",

@@ -48,6 +48,7 @@ mod crosstabs_r;
 mod crosstabs_rounding_r;
 mod crosstabs_write;
 mod cs_cox;
+mod cs_km_wave1;
 mod cs_pps;
 mod cs_regression;
 mod cs_sampling;
