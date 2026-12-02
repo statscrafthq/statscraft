@@ -127,10 +127,10 @@ fn date_and_time_values_survive_exactly() {
     }
 }
 
-/// NaN is no legal value: a time variable that holds it is written, and the reader gives it
-/// back as system-missing and says so.
+/// A time variable that holds NaN is written, and the reader gives it back bit for bit and says
+/// that the data hold a value that is not a finite number.
 #[test]
-fn a_time_that_is_not_a_number_reads_back_as_system_missing() {
+fn a_time_that_is_not_a_number_survives_with_a_warning() {
     let mut data = Dataset::new(2);
     data.set_numeric_values("t", vec![Some(f64::NAN), Some(1.5)])
         .unwrap();
@@ -139,12 +139,11 @@ fn a_time_that_is_not_a_number_reads_back_as_system_missing() {
     data.write_sav(&path).unwrap();
     let copy = Dataset::read_sav(&path).unwrap();
     let values = copy.variable("t").unwrap().numeric().unwrap();
-    assert_eq!(values.iter().collect::<Vec<_>>(), [None, Some(1.5)]);
+    let bits: Vec<_> = values.iter().map(|v| v.map(f64::to_bits)).collect();
+    assert_eq!(bits, [Some(f64::NAN.to_bits()), Some(1.5f64.to_bits())]);
     assert_eq!(
         copy.warnings(),
-        [
-            "numeric values in the data that were not finite numbers (NaN or infinity) were read as system-missing: 1"
-        ]
+        ["numeric values in the data that are not finite numbers (NaN or infinity): 1"]
     );
 }
 

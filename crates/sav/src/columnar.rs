@@ -79,7 +79,7 @@ pub struct ColumnarBatchBuilder {
     /// The output schema.
     schema: Arc<Schema>,
     rows_appended: usize,
-    /// Numeric values that were NaN or infinite, read as system-missing.
+    /// Numeric values that were NaN or infinite (kept as stored).
     not_finite: usize,
     /// Reusable byte buffer for string assembly (avoids per-string allocation).
     /// Used only in the sequential path; parallel paths use thread-local buffers.
@@ -263,7 +263,7 @@ impl ColumnarBatchBuilder {
         self.rows_appended
     }
 
-    /// How many numeric values were NaN or infinite and were read as system-missing.
+    /// How many numeric values were NaN or infinite (kept as stored).
     pub fn not_finite(&self) -> usize {
         self.not_finite
     }
@@ -274,7 +274,7 @@ impl ColumnarBatchBuilder {
 // ---------------------------------------------------------------------------
 
 /// Append one column of whole rows (`slots_per_row` slots each) to its builder. Returns how
-/// many numeric values were NaN or infinite: no legal value, so read as system-missing.
+/// many numeric values were NaN or infinite; they are kept as stored, and the reader says so.
 #[inline(always)]
 fn push_column(
     builder: &mut ColBuilder,
@@ -292,12 +292,11 @@ fn push_column(
                     .get(mapping.slot_index)
                     .map(|bytes| f64::from_le_bytes(*bytes))
                 {
-                    Some(v) if v.is_finite() && !is_sysmis(v) => builder.append_value(v),
-                    Some(v) => {
+                    Some(v) if !is_sysmis(v) => {
                         not_finite += usize::from(!v.is_finite());
-                        builder.append_null()
+                        builder.append_value(v)
                     }
-                    None => builder.append_null(),
+                    _ => builder.append_null(),
                 }
             }
         }

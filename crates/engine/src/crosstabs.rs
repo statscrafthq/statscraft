@@ -60,13 +60,14 @@ pub(crate) fn distinct_keys<K: std::borrow::Borrow<Key>>(
     found
 }
 
-/// The category of every case, None where the value is missing.
+/// The category of every case, None where the value is missing. NaN and the infinities (a
+/// file can hold them) are no category: they count as system-missing.
 pub(crate) fn categories(variable: &Variable, include: bool) -> Vec<Option<Key>> {
     match variable.values() {
         Values::Numeric(values) => values
             .iter()
             .map(|v| {
-                v.filter(|v| include || !variable.is_user_missing(*v))
+                v.filter(|v| v.is_finite() && (include || !variable.is_user_missing(*v)))
                     .map(Key::Number)
             })
             .collect(),

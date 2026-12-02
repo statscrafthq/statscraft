@@ -495,7 +495,8 @@ fn variable_table(context: &Context, index: usize, level: Option<Level>) -> Tabl
             Values::Numeric(values) => (context.cases.iter())
                 .filter_map(|&(c, w)| {
                     let x = values.get(c)?;
-                    (!variable.is_user_missing(x)).then_some((x, w))
+                    // NaN and the infinities count as system-missing, as in the value rows
+                    (x.is_finite() && !variable.is_user_missing(x)).then_some((x, w))
                 })
                 .collect(),
             Values::String(_) => Vec::new(),

@@ -64,7 +64,7 @@ pub struct SavScanner<R: Read + Seek> {
     /// to cap buffer sizes so a header can never make us allocate more than
     /// the file could possibly contain.
     data_len: usize,
-    /// Numeric values that were NaN or infinite, read as system-missing so far.
+    /// Numeric values that were NaN or infinite (kept as stored) so far.
     not_finite: usize,
 }
 
@@ -247,7 +247,7 @@ impl<R: Read + Seek> SavScanner<R> {
     fn note_end_of_data_findings(&mut self) {
         if self.not_finite > 0 {
             self.dict.metadata.warnings.push(format!(
-                "numeric values in the data that were not finite numbers (NaN or infinity) were read as system-missing: {}",
+                "numeric values in the data that are not finite numbers (NaN or infinity): {}",
                 self.not_finite
             ));
         }

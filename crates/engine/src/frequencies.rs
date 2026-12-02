@@ -94,8 +94,9 @@ fn analyse(
             let mut system_missing = 0.0;
             for (case, v) in values.iter().enumerate() {
                 match v {
-                    Some(v) => cases.push((v, weight(case))),
-                    None => system_missing += weight(case),
+                    // NaN and the infinities (a file can hold them) are no value to count
+                    Some(v) if v.is_finite() => cases.push((v, weight(case))),
+                    _ => system_missing += weight(case),
                 }
             }
             cases.sort_by(|a, b| a.0.total_cmp(&b.0));

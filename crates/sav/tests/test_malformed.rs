@@ -523,10 +523,10 @@ fn date_values_are_kept_as_stored_numbers() {
     assert!(matches!(error, Err(SavError::WriteError(_))));
 }
 
-/// NaN and the infinities are no value a case can hold: in the data they read as system-missing,
-/// as a missing value or the key of a value label they are left out, and the reader says so.
+/// NaN and the infinities: in the data they are kept bit for bit; as a missing value or the key
+/// of a value label they can match no case value and are left out. The reader says so.
 #[test]
-fn values_that_are_not_finite_numbers_are_read_as_missing_and_reported() {
+fn values_that_are_not_finite_numbers_are_kept_in_the_data_and_left_out_of_the_dictionary() {
     use statscraft_sav::{MissingSpec, Value};
     let schema = Arc::new(Schema::new(vec![
         Field::new("x", DataType::Float64, true),
@@ -569,12 +569,9 @@ fn values_that_are_not_finite_numbers_are_read_as_missing_and_reported() {
             .as_any()
             .downcast_ref::<arrow::array::Float64Array>()
             .unwrap();
-        let x: Vec<Option<f64>> = x.iter().collect();
-        assert_eq!(
-            x,
-            [Some(3.0), None, None, None, Some(8.0)],
-            "{compression:?}"
-        );
+        let x: Vec<u64> = x.values().iter().map(|v| v.to_bits()).collect();
+        let stored = [3.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 8.0].map(f64::to_bits);
+        assert_eq!(x, stored, "{compression:?}");
         let found = &read_meta.variable_missing_values;
         assert!(
             matches!(found["x"][..], [MissingSpec::Value(v)] if v == 6.0),
@@ -593,7 +590,7 @@ fn values_that_are_not_finite_numbers_are_read_as_missing_and_reported() {
                 "variable \"X\" declares a missing value that is not a finite number; it was left out",
                 "variable \"Y\" declares a missing value that is not a finite number; it was left out",
                 "value labels of x for a value that is not a finite number were left out: 1",
-                "numeric values in the data that were not finite numbers (NaN or infinity) were read as system-missing: 3",
+                "numeric values in the data that are not finite numbers (NaN or infinity): 3",
             ],
             "{compression:?}"
         );

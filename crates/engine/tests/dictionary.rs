@@ -95,6 +95,33 @@ fn negative_zero_shows_as_zero_and_is_one_category_with_zero() {
     assert!(!text.contains("-0"), "{text}");
 }
 
+// a file can hold NaN and the infinities as data values (they are kept as stored): FREQUENCIES
+// and CODEBOOK count them as system-missing, never as a value of their own
+#[test]
+fn values_that_are_not_finite_numbers_count_as_system_missing() {
+    let mut data = Dataset::new(5);
+    let values = [1.0, f64::NAN, 2.0, f64::INFINITY, 1.0];
+    data.set_numeric_values("visits", values.map(Some).to_vec())
+        .unwrap();
+    let mut s = Session::with_dataset(Some(data));
+    let result = run(
+        &mut s,
+        "FREQUENCIES visits.\nCODEBOOK visits /STATISTICS=COUNT PERCENT MEAN STDDEV.",
+    );
+    let text = result.output(false, false);
+    for line in [
+        "| valid | 1 |  | 2 | 40 | 66.67 | 66.67 |\n\
+         | valid | 2 |  | 1 | 20 | 33.33 | 100 |\n\
+         | missing |  | System | 2 | 40 |  |  |",
+        "| Central Tendency and Dispersion | Mean | 1.33 |  |  |\n\
+         |  | Standard Deviation | 0.58 |  |  |",
+        "| Missing Values | System |  | 2 | 40 |",
+    ] {
+        assert!(text.contains(line), "{line}\n{text}");
+    }
+    assert!(!text.contains("NaN") && !text.contains("inf"), "{text}");
+}
+
 #[test]
 fn attributes_set_arrays_and_delete() {
     let mut s = session();
