@@ -33,7 +33,7 @@
 
 use crate::crosstabs::{Key, categories};
 use crate::descriptives::{case_weights, summarize};
-use crate::matrix::{Matrix, cholesky, inverse, sweep};
+use crate::matrix::{Matrix, cholesky, inverse_scaled, sweep};
 use crate::pass::default_measure;
 use crate::random::{Random, draw};
 use crate::{Cell, Engine, Error, Table};
@@ -254,7 +254,7 @@ fn fit_linear(rows: &[Vec<f64>], y: &[f64], w: &[f64], n: f64, singular: f64) ->
                 .sum()
         })
         .collect();
-    let (inv, _) = inverse(&sub)?;
+    let (inv, _) = inverse_scaled(&sub)?;
     let beta: Vec<f64> = inv
         .iter()
         .map(|r| r.iter().zip(&xty).map(|(a, b)| a * b).sum())
@@ -346,7 +346,7 @@ fn fit_logistic(rows: &[Vec<f64>], y: &[usize], w: &[f64], k: usize, singular: f
     let mut ll = loglik(&b);
     for _ in 0..50 {
         let (info, g) = information(&b);
-        let Some((inv, _)) = inverse(&info) else {
+        let Some((inv, _)) = inverse_scaled(&info) else {
             break;
         };
         let step: Vec<f64> = inv
@@ -373,11 +373,11 @@ fn fit_logistic(rows: &[Vec<f64>], y: &[usize], w: &[f64], k: usize, singular: f
     }
     let (mut info, _) = information(&b);
     // separation leaves the information singular; a small ridge keeps the draw defined
-    let cov = inverse(&info).map(|(m, _)| m).unwrap_or_else(|| {
+    let cov = inverse_scaled(&info).map(|(m, _)| m).unwrap_or_else(|| {
         for (i, row) in info.iter_mut().enumerate() {
-            row[i] += 1e-8;
+            row[i] += 1e-8 * row[i].abs();
         }
-        inverse(&info).map_or_else(|| vec![vec![0.0; size]; size], |(m, _)| m)
+        inverse_scaled(&info).map_or_else(|| vec![vec![0.0; size]; size], |(m, _)| m)
     });
     LogitFit {
         root: root(&cov),

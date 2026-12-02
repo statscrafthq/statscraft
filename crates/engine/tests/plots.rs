@@ -1115,3 +1115,21 @@ fn discriminant_score_plots_and_territorial_map() {
         "{warnings:?}"
     );
 }
+
+#[test]
+fn partial_plot_with_a_predictor_in_trillions() {
+    // A31: the residuals of z on x and of y on x do not depend on the unit of x; R lm gives
+    // (0.3676575757, -0.983557849) for the first case (lab/oracles/a31-units/partial_units.R)
+    let data = "DATA LIST LIST /x z y.\nBEGIN DATA\n2.616 0.511 3.422\n2.527 0.255 3.571\n0.803 0.828 4.426\n4.419 -0.589 4.685\n2.008 -0.415 4.441\n3.04 0.269 5.643\n2.662 -0.063 0.67\n2.27 -0.885 1.031\n1.665 1.56 5.8\n2.733 0.185 4.318\n2.703 -1.26 2.977\n4.61 -0.077 7.628\n3.842 0.903 3.919\n2.866 -0.031 4.845\n3.688 0.377 6.477\n3.313 0.911 4.305\n4.86 -0.215 5.871\n6.893 -1.331 10.116\n5.254 1.164 4.773\n2.242 -1.064 2.299\n4.674 -2.376 4.5\n3.371 0.032 3.963\n0.375 1.787 4.559\n1.177 -0.477 3.776\n4.119 0.306 5.256\n2.843 0.005 4.757\n2.186 0.46 4.562\n2.871 0.572 5.575\n4.394 0.369 7.363\n1.143 -0.29 3.6\n2.511 0.734 5.354\n3.06 0.583 5.055\n3.676 -0.702 4.408\n2.409 0.996 6.221\n2.615 0.624 4.758\n1.186 0.856 3.468\n6.828 -0.954 5.956\n3.054 1.854 5.823\n4.359 0.589 6.194\n2.972 -0.995 4.534\n4.333 -0.912 3.197\n1.504 0.818 5.428\n4.808 -1.263 3.876\n3.679 -1.154 2.943\n1.485 -0.355 4.002\n1.227 0.671 1.78\n4.338 -1.909 6.357\n4.215 -1.11 7.844\nEND DATA.\nCOMPUTE xs = x * 1E12.\n";
+    let (_, charts, _) = run(
+        data,
+        "REGRESSION /DEPENDENT y /METHOD ENTER xs z /PARTIALPLOT ALL.",
+    );
+    let chart = charts
+        .iter()
+        .find(|c| c.title == "Partial regression plot of y and z")
+        .expect("no partial plot of y and z");
+    let first = &points(chart)[0];
+    assert!((first.x - 0.3676575757).abs() < 1e-8, "{}", first.x);
+    assert!((first.y + 0.983557849).abs() < 1e-8, "{}", first.y);
+}
