@@ -1041,16 +1041,22 @@ pub(crate) fn estimate(
         _ => {
             let half_n = n as f64 / 2.0;
             let f = |t: &[f64]| ssq_of(t).map(|v| half_n * v.ln());
-            // a parameter's own scale: the change that moves the residuals by one unit
+            // The step floor of each parameter: 0.1 for the one that moves the residuals least
+            // (an AR or MA weight), less for one that moves them more (a coefficient of a
+            // regressor in millions is about 1E-7 and needs a step of that order).
             let unit: Option<Vec<f64>> = jacobian(&residuals, &theta, r.len()).map(|j| {
-                (0..k)
-                    .map(|i| {
-                        let size = j.iter().map(|row| row[i] * row[i]).sum::<f64>().sqrt();
-                        if size.is_finite() && size > 0.0 {
-                            1.0 / size
-                        } else {
-                            1e-1
-                        }
+                let size: Vec<f64> = (0..k)
+                    .map(|i| j.iter().map(|row| row[i] * row[i]).sum::<f64>().sqrt())
+                    .collect();
+                let least = size
+                    .iter()
+                    .copied()
+                    .filter(|s| s.is_finite() && *s > 0.0)
+                    .fold(f64::INFINITY, f64::min);
+                size.iter()
+                    .map(|s| match s.is_finite() && *s > 0.0 && least.is_finite() {
+                        true => 1e-1 * least / s,
+                        false => 1e-1,
                     })
                     .collect()
             });
