@@ -35,7 +35,7 @@ use super::*;
 use crate::chart::{Axis, Chart, ChartKind};
 use crate::crosstabs::categories;
 use crate::dist::f_p;
-use crate::matrix::{Matrix, cholesky, inverse, sweep, symmetric_eigen};
+use crate::matrix::{Matrix, cholesky, inverse_scaled, sweep, symmetric_eigen};
 use crate::plot::{Plot, Point, PointGroup};
 use statscraft_data::Measure;
 use statscraft_syntax::{
@@ -110,7 +110,7 @@ impl Fit {
             .map(|&i| kept_at.iter().map(|&j| cross[i][j]).collect())
             .collect();
         let xty: Vec<f64> = kept_at.iter().map(|&i| xty[i]).collect();
-        let (inv, _) = inverse(&xtx)?;
+        let (inv, _) = inverse_scaled(&xtx)?;
         let coef: Vec<f64> = inv
             .iter()
             .map(|row| row.iter().zip(&xty).map(|(a, b)| a * b).sum())
@@ -188,13 +188,13 @@ impl Linear {
 
     /// The conjugate update with prior mean `m0` and matrix `v0` on the kept columns.
     fn conjugate(fit: &Fit, m0: &[f64], v0: &Matrix, a0: f64, b0: f64) -> Option<Linear> {
-        let (v0inv, _) = inverse(v0)?;
+        let (v0inv, _) = inverse_scaled(v0)?;
         let precision: Matrix = v0inv
             .iter()
             .zip(&fit.xtx)
             .map(|(a, b)| a.iter().zip(b).map(|(x, y)| x + y).collect())
             .collect();
-        let (v, _) = inverse(&precision)?;
+        let (v, _) = inverse_scaled(&precision)?;
         let prior_part = mat_vec(&v0inv, m0);
         let right: Vec<f64> = prior_part
             .iter()
@@ -243,7 +243,7 @@ impl Linear {
             .iter()
             .map(|&i| which.iter().map(|&j| self.v[i][j]).collect())
             .collect();
-        let (sub_inv, _) = inverse(&sub)?;
+        let (sub_inv, _) = inverse_scaled(&sub)?;
         let f = dot(&d, &mat_vec(&sub_inv, &d)) / (2.0 * self.b) * 2.0 * self.a / k as f64;
         Some((f, k as f64, 2.0 * self.a))
     }

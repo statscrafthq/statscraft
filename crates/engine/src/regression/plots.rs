@@ -19,7 +19,7 @@ use crate::Chart;
 use crate::chart::{Axis, ChartKind};
 use crate::dist::normal_cdf;
 use crate::frequencies::Histogram;
-use crate::matrix::inverse;
+use crate::matrix::inverse_scaled;
 use crate::plot::{Plot, Point, PointGroup, ReferenceLine};
 use statscraft_syntax::{PlotVariable, Regression, TempVar};
 
@@ -310,7 +310,7 @@ fn residuals(
             }
         }
     }
-    let (inv, _) = inverse(&xtx)?;
+    let (inv, _) = inverse_scaled(&xtx)?;
     let b: Vec<f64> = (0..p)
         .map(|a| (0..p).map(|c| inv[a][c] * xty[c]).sum())
         .collect();
