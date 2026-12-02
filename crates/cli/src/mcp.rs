@@ -1587,7 +1587,12 @@ impl Server {
     /// new_syntax_window, open_syntax_file, save_syntax, close_syntax, export_output,
     /// read_output, undo, redo, apply_plan and window_status. Each returns the tool's
     /// structured result (run_syntax: ok, errors, and commands[].tables[] with title, columns
-    /// and rows of raw numbers), or its text when it gives only text; a result with ok false
+    /// and rows of raw numbers), or its text when it gives only text. A table's columns are
+    /// names, the first row_headers of them for the row labels, and each row is an array in
+    /// that order: text for a label, a raw number, null for an empty cell. For example the
+    /// table "Chi-Square Tests: q6 by Department" of CROSSTABS has the columns ["Statistic",
+    /// "Value", "df", "Asymptotic Sig. (2-tailed)"] and the row ["Pearson Chi-Square",
+    /// 39.48, 16, 0.00093]. A result with ok false
     /// is returned, a tool error is thrown. Use it to run several steps in one call, to decide
     /// the next step from a result, and to return only the numbers you need from large output.
     /// For one command, run_syntax is simpler and shows the person the tables. The reply has
