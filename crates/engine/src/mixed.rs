@@ -3201,9 +3201,11 @@ impl Engine {
                 )));
             }
         }
-        // start: the least squares residual variance shared out
+        // start: the least squares residual variance shared out. Only a linear model fits the
+        // target itself; a generalized one fits a working target on the link scale, whose
+        // residuals the outer iterations make.
         let s2 = fixed.s[0][0] / (total - p as f64);
-        if s2.is_nan() || s2 <= 0.0 {
+        if glmm.is_none_or(|g| g.linear()) && (s2.is_nan() || s2 <= 0.0) {
             return Err(Error(
                 "MIXED: the fixed effects fit the dependent variable exactly".into(),
             ));
@@ -3257,7 +3259,25 @@ impl Engine {
             None
         };
         let robust = glmm.filter(|g| g.command.robust).and_then(|g| {
-            let r = genlinmixed::robust(&model, e, command.df_method, &mut warnings);
+            // the DATA_STRUCTURE subject of each row of the model (a multinomial target has a
+            // row per category but the last of each case)
+            let columns: Vec<Vec<Option<Key>>> = g
+                .command
+                .subjects
+                .iter()
+                .filter_map(|name| data.variable(name).ok())
+                .map(|v| categories(&v, false))
+                .collect();
+            let cols: Vec<&Vec<Option<Key>>> = columns.iter().collect();
+            let (of_row, _) = index_by(&d.case, &cols);
+            let subject: Vec<usize> = if cols.is_empty() {
+                Vec::new()
+            } else {
+                (0..model.y.len())
+                    .map(|a| of_row[model.case_blocks.as_ref().map_or(a, |b| b.case[a])])
+                    .collect()
+            };
+            let r = genlinmixed::robust(&model, e, command.df_method, &subject, &mut warnings);
             g.robust_used.set(r.is_some());
             r
         });

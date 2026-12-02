@@ -1443,3 +1443,88 @@ fn a_variance_at_its_bound_is_found_and_not_a_warning() {
         "{warnings:?}"
     );
 }
+
+// GENLINMIXED-1: the exact-fit check of the start belongs to a linear model only. y = 1 + x is
+// no exact fit on the log scale; the three groups are identical, so the random intercept
+// variance is 0 and the fit is the Poisson regression of glm() (lab/oracles/glmm-data).
+#[test]
+fn a_target_linear_in_x_is_no_exact_fit_on_the_log_scale() {
+    let tables = run("DATA LIST FREE / grp x y.\nBEGIN DATA\n\
+        1 1 2 1 2 3 1 3 4 2 1 2 2 2 3 2 3 4 3 1 2 3 2 3 3 3 4\nEND DATA.\n\
+        VARIABLE LEVEL x (SCALE).\n\
+        GENLINMIXED /DATA_STRUCTURE SUBJECTS=grp /FIELDS TARGET=y\n\
+        /TARGET_OPTIONS DISTRIBUTION=POISSON LINK=LOG /FIXED EFFECTS=x\n\
+        /RANDOM USE_INTERCEPT=TRUE SUBJECTS=grp.");
+    estimates(
+        &tables,
+        &[
+            ("Intercept", 0.381093215956262, 0.572249634357949),
+            ("x", 0.339707900936054, 0.242513127956758),
+        ],
+    );
+}
+
+// GENLINMIXED-2: without RANDOM or REPEATED_MEASURES the robust covariance still sums over the
+// subjects of DATA_STRUCTURE (four of four cases), not over single cases: SEs sqrt(2) and 2,
+// F 25 (lab/oracles/glmm-data; by case they would be 0.707 and 1, F 100).
+#[test]
+fn the_robust_covariance_sums_over_the_data_structure_subjects() {
+    let tables = run("DATA LIST FREE / grp x y.\nBEGIN DATA\n\
+        1 0 10 1 0 10 1 0 10 1 0 10 2 0 14 2 0 14 2 0 14 2 0 14\n\
+        3 1 20 3 1 20 3 1 20 3 1 20 4 1 24 4 1 24 4 1 24 4 1 24\nEND DATA.\n\
+        GENLINMIXED /DATA_STRUCTURE SUBJECTS=grp /FIELDS TARGET=y\n\
+        /TARGET_OPTIONS DISTRIBUTION=NORMAL LINK=IDENTITY /FIXED EFFECTS=x\n\
+        /BUILD_OPTIONS COVB=ROBUST.");
+    estimates(
+        &tables,
+        &[
+            ("Intercept", 22.0, std::f64::consts::SQRT_2),
+            ("[x=0", -10.0, 2.0),
+        ],
+    );
+    close(
+        value(&tables, "Type III Tests of Fixed Effects", "x", "F"),
+        25.0,
+        "F of x",
+    );
+}
+
+// GENLINMIXED-3: the categories of the target come from the cases the model uses. The case with
+// y = 2 is left out (a missing x, then a frequency weight of 0), so y has two values and is a
+// BINOMIAL target, also without DISTRIBUTION. With no random variance (the two groups are
+// mirror images) the fit is the logit model of three cells of two cases with one event each:
+// all estimates 0, SEs sqrt(1 / (2 * 0.25)) for the intercept and sqrt(2) times that for a
+// difference.
+#[test]
+fn target_categories_come_from_the_cases_used() {
+    let cases = "1 1 0 1 1 2 1 1 1 3 0 1 2 1 1 1 2 2 0 1 2 3 1 1 3 . 2 1";
+    for (weighted, distribution) in [
+        (false, "/TARGET_OPTIONS DISTRIBUTION=BINOMIAL LINK=LOGIT"),
+        (false, ""),
+        (true, ""),
+    ] {
+        // with WEIGHT BY w one more case of y = 2 has the weight 0
+        let (more, weight) = if weighted {
+            (" 3 1 2 0", "WEIGHT BY w.\n")
+        } else {
+            ("", "")
+        };
+        let data = format!("DATA LIST FREE / grp x y w.\nBEGIN DATA\n{cases}{more}\nEND DATA.\n");
+        let tables = run(&format!(
+            "{data}{weight}GENLINMIXED /DATA_STRUCTURE SUBJECTS=grp /FIELDS TARGET=y {distribution}\n\
+             /FIXED EFFECTS=x /RANDOM USE_INTERCEPT=TRUE SUBJECTS=grp."
+        ));
+        assert!(
+            table(&tables, "Model Summary").rows[1][1] == Cell::Text("Binomial".into()),
+            "{:?}",
+            table(&tables, "Model Summary").rows
+        );
+        estimates(
+            &tables,
+            &[
+                ("Intercept", 0.0, std::f64::consts::SQRT_2),
+                ("[x=1", 0.0, 2.0),
+            ],
+        );
+    }
+}
