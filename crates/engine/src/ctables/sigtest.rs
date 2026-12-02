@@ -541,6 +541,13 @@ fn categorical_section(row: &Term, column: &Term, section: &Section) -> bool {
 /// could otherwise run: the innermost row and column variable are one variable, or the cell
 /// statistics lack the counts or simple row or column percentages the test works from (weighted
 /// ones when the cases are weighted). None when the section is tested.
+///
+/// The conditions of the Algorithms manual for the chi-square test, in our words: the two
+/// variables must differ, and the test is computed from the cell counts or the simple row or
+/// column percentages the table shows, so a table that shows neither has nothing to test. A
+/// percentage of the responses of a multiple response set (or of its cases) is such a percentage
+/// too: every base that counts cases or responses is accepted, a base of valid or total N or of
+/// a sum is not.
 fn section_left_out(row: &Term, column: &Term, section: &Section) -> Option<&'static str> {
     let key = |term: &Term| tested_variable(term).map(|v| v.key());
     if key(row) == key(column) {
@@ -554,7 +561,13 @@ fn section_left_out(row: &Term, column: &Term, section: &Section) -> Option<&'st
             f.statistic,
             Statistic::Count
                 | Statistic::Ecount
-                | Statistic::Percent(PercentBase::Row | PercentBase::Column, PercentOf::Count)
+                | Statistic::Percent(
+                    PercentBase::Row | PercentBase::Column,
+                    PercentOf::Count
+                        | PercentOf::Responses
+                        | PercentOf::ResponsesCount
+                        | PercentOf::CountResponses
+                )
         );
         counts && f.estimate == Estimate::Value && !(section.weighted && f.unweighted)
     });

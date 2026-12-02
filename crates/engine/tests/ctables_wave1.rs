@@ -253,3 +253,34 @@ VALUE LABELS g 3 'Beta' 4 'Alpha'.
         ["g / Beta", "g / Alpha", "g / 10.00", "g / 2.00", "g / 1.00"]
     );
 }
+
+#[test]
+fn a_percentage_of_the_responses_of_a_set_gives_the_tests_their_counts() {
+    // the shipped example reads COLPCT.RESPONSES.COUNT of a set by a category: it must be tested
+    let data = "DATA LIST FREE / g m1 m2.
+BEGIN DATA
+1 1 0
+1 1 1
+1 0 1
+2 0 1
+2 1 0
+2 0 1
+2 1 1
+1 1 0
+END DATA.
+MRSETS /MDGROUP NAME=$m VARIABLES=m1 m2 VALUE=1.
+";
+    for test in ["/SIGTEST TYPE=CHISQUARE", "/COMPARETEST TYPE=PROP"] {
+        let tables = run_on(
+            data,
+            &format!("CTABLES /TABLE $m [COLPCT.RESPONSES.COUNT PCT5.1] BY g {test}."),
+        );
+        assert!(tables.len() > 1, "{test}: no test table");
+    }
+    // a percentage of the valid N is not one the tests work from
+    let e = error(
+        data,
+        "CTABLES /TABLE $m [COLPCT.VALIDN PCT5.1] BY g /SIGTEST TYPE=CHISQUARE.",
+    );
+    assert!(e.contains("nothing is left to test"), "{e}");
+}
