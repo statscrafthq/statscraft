@@ -6,19 +6,15 @@ no test or verification notes, no comparisons with other software, no internal h
 
 ## Unreleased
 
-- MIXED keeps every row of a joint TEST or Type III test when a covariate is measured in large or small units, so its numerator df and F are right.
-- COXREG iterates to the end and no longer calls the model singular when a covariate is measured in large units; CSLOGISTIC, CSORDINAL and CSCOXREG keep the standard errors of the other parameters in that case.
-- NOMREG and PLUM give the right stepwise steps, joint TEST results and SCALE fits when a covariate is measured in large or small units or lies far from 0, and NOMREG no longer stops after one iteration when a covariate is in tiny units.
-- GENLINMIXED: a non-normal target that is linear in the predictors (such as counts that rise by one per step) is fitted instead of stopping with "the fixed effects fit the dependent variable exactly".
-- GENLINMIXED: COVB=ROBUST sums over the subjects of DATA_STRUCTURE also without RANDOM or REPEATED_MEASURES, instead of over single cases.
-- GENLINMIXED: the categories of the target, and so the distribution it gets, come only from the cases the model uses (a case left out for a missing value or a weight of 0 no longer counts).
-- GENLIN: CRITERIA CHECKSEP now finds quasi-complete separation as well as complete, from the given iteration on, and stops the iterations there with a warning.
-- GENLIN: a Lagrange multiplier test that cannot be computed (an exact fit, or NEGBIN(0) with one case) is empty with a warning instead of showing -inf, NaN or a Sig. of 1; goodness-of-fit df below 0 are empty with a warning.
-- GENLIN, its GEE models and the negative binomial k of GENLINMIXED no longer drop the intercept or other terms when a covariate is measured in large units, such as amounts in millions.
-- MIXED and GENLINMIXED keep each random-effects covariance matrix positive semidefinite; an unstructured matrix whose best fit is singular is fitted on that boundary and a warning says so.
-- MIXED: a variance that rests at 0 no longer empties every degree of freedom, Sig. and interval; only its own standard error is empty, with a warning that names it.
-- MIXED: AICC is empty, with a warning, when there are too few cases for it (n not above d + 1).
-- A .sav file with NaN or infinite numbers opens with a warning; FREQUENCIES and CODEBOOK count such data values as system-missing, and such missing values and value labels are left out. -0 shows as 0 and is the same category as 0.
+## 0.60.0 (2026-12-02)
+
+A correctness release for the regression and mixed models: results no longer depend on the units a covariate is measured in, and values that cannot be computed are left empty with a warning instead of showing 0, NaN or a misleading test.
+
+- [GENLIN](docs/commands/genlin.md), [NOMREG](docs/commands/nomreg.md), [PLUM](docs/commands/plum.md), [COXREG](docs/commands/coxreg.md), [MIXED](docs/commands/mixed.md) and the complex samples regressions ([CSLOGISTIC](docs/commands/cslogistic.md) and others) keep every term, standard error and joint test when a covariate is in large or small units, such as amounts in millions, and no longer stop after one iteration.
+- [MIXED](docs/commands/mixed.md) and [GENLINMIXED](docs/commands/genlinmixed.md) keep each random-effects covariance matrix valid, and a variance that rests at 0 empties only its own standard error, with a warning that names it; AICC is empty when there are too few cases for it.
+- [GENLIN](docs/commands/genlin.md) finds complete and quasi-complete separation from CRITERIA CHECKSEP on, and a Lagrange test or goodness-of-fit df that cannot be computed is empty with a warning.
+- [GENLINMIXED](docs/commands/genlinmixed.md) fits a count target that is linear in the predictors, sums COVB=ROBUST over the DATA_STRUCTURE subjects, and takes the target's categories only from the cases the model uses.
+- A .sav file with NaN or infinite numbers opens with a warning, and [FREQUENCIES](docs/commands/frequencies.md) and [CODEBOOK](docs/commands/codebook.md) count such values as system-missing; -0 shows as 0 and is the same category as 0.
 
 ## 0.59.0 (2026-12-02)
 
