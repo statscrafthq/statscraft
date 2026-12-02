@@ -1123,7 +1123,19 @@ mod tests {
             obs(3.0, false),
             obs(5.0, true),
         ];
-        assert_eq!(curve(&heavy), curve(&repeated));
+        // the curves are the same; only the count of rows differs (3 rows, 5 repeated cases)
+        let (weighted, unweighted) = (curve(&heavy), curve(&repeated));
+        assert_eq!((weighted.cases, unweighted.cases), (3, 5));
+        assert_eq!(
+            Curve {
+                cases: 0,
+                ..weighted
+            },
+            Curve {
+                cases: 0,
+                ..unweighted
+            }
+        );
         // fractional weights that all have the event end the curve at exactly 0
         let tenths: Vec<Obs> = (0..3)
             .map(|k| Obs {
