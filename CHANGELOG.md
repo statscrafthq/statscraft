@@ -9,6 +9,8 @@ no test or verification notes, no comparisons with other software, no internal h
 - MIXED keeps every row of a joint TEST or Type III test when a covariate is measured in large or small units, so its numerator df and F are right.
 - COXREG iterates to the end and no longer calls the model singular when a covariate is measured in large units; CSLOGISTIC, CSORDINAL and CSCOXREG keep the standard errors of the other parameters in that case.
 - NOMREG and PLUM give the right stepwise steps, joint TEST results and SCALE fits when a covariate is measured in large or small units or lies far from 0, and NOMREG no longer stops after one iteration when a covariate is in tiny units.
+- GENLIN: CRITERIA CHECKSEP now finds quasi-complete separation as well as complete, from the given iteration on, and stops the iterations there with a warning.
+- GENLIN: a Lagrange multiplier test that cannot be computed (an exact fit, or NEGBIN(0) with one case) is empty with a warning instead of showing -inf, NaN or a Sig. of 1; goodness-of-fit df below 0 are empty with a warning.
 - GENLIN, its GEE models and the negative binomial k of GENLINMIXED no longer drop the intercept or other terms when a covariate is measured in large units, such as amounts in millions.
 - MIXED and GENLINMIXED keep each random-effects covariance matrix positive semidefinite; an unstructured matrix whose best fit is singular is fitted on that boundary and a warning says so.
 - MIXED: a variance that rests at 0 no longer empties every degree of freedom, Sig. and interval; only its own standard error is empty, with a warning that names it.

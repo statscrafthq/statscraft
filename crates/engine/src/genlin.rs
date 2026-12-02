@@ -463,6 +463,9 @@ struct GlmFit {
     converged: bool,
     hessian_ok: bool,
     halving_failed: bool,
+    /// Separation found by the check of CRITERIA CHECKSEP: Some(true) complete, Some(false)
+    /// quasi-complete.
+    separation: Option<bool>,
     /// The inverse of the information of b (scale 1), and the variance of the log of an
     /// estimated scale or k.
     cov: Matrix,
@@ -618,6 +621,7 @@ struct BetaFit {
     converged: bool,
     hessian_ok: bool,
     halving_failed: bool,
+    separation: Option<bool>,
     expected: Matrix,
     observed: Matrix,
     /// b at the start and after every accepted iteration (for PRINT HISTORY).
@@ -670,9 +674,15 @@ fn fit_beta(
     };
     let mut converged = q == 0 || crit.maxiterations == 0;
     let mut halving_failed = false;
+    let mut separation = None;
     let mut fisher = true;
     let mut newton_forced = false;
     let tol = crit.singular;
+    let separated = |mu: &[f64], h: &Matrix| {
+        (crit.checksep > 0 && spec.family == Family::Binomial)
+            .then(|| binomial_separation(c, mu, h))
+            .flatten()
+    };
     for iteration in 0..crit.maxiterations {
         if q == 0 {
             break;
@@ -736,6 +746,13 @@ fn fit_beta(
         mu = m;
         ll = l;
         (s, expected, observed) = derivatives(c, x, spec, k, &mu);
+        // from iteration CHECKSEP on, separation stops the iterations
+        if iteration + 1 >= crit.checksep {
+            separation = separated(&mu, if fisher { &expected } else { &observed });
+            if separation.is_some() {
+                break;
+            }
+        }
         let hc = if crit.hconverge.value > 0.0 {
             let h = if fisher { &expected } else { &observed };
             let quad = dot(&s, &mat_vec(&ginverse_scaled(h, tol).0, &s)) / scale_now;
@@ -758,6 +775,10 @@ fn fit_beta(
             break;
         }
     }
+    // and it is always checked after the last iteration
+    if separation.is_none() && q > 0 {
+        separation = separated(&mu, if fisher { &expected } else { &observed });
+    }
     // no iterations (MAXITERATIONS=0) leave the start values, which nothing claims converged
     let hessian_ok = q == 0 || crit.hconverge.value > 0.0 || crit.maxiterations == 0 || {
         let h = if fisher { &expected } else { &observed };
@@ -772,6 +793,7 @@ fn fit_beta(
         converged,
         hessian_ok,
         halving_failed,
+        separation,
         expected,
         observed,
         history,
@@ -850,11 +872,16 @@ fn lagrange_test(
         let sww: f64 = (0..n).map(|i| c.f[i] * mu[i] * mu[i]).sum();
         let total: f64 = c.f.iter().sum();
         let alpha = (0..n).map(|i| c.f[i] * mu[i] * z[i]).sum::<f64>() / sww;
+        // the residual variance of the regression needs more than one case
         let see = (0..n)
             .map(|i| c.f[i] * (z[i] - alpha * mu[i]).powi(2))
             .sum::<f64>()
             / (total - 1.0);
-        let se = (see / sww).sqrt();
+        let se = if total > 1.0 && see > 0.0 {
+            (see / sww).sqrt()
+        } else {
+            f64::NAN
+        };
         return Lagrange::Dispersion(alpha, se, alpha / se);
     }
     if spec.family != Family::NegBin {
@@ -883,7 +910,8 @@ fn lagrange_test(
                 d2 -= c.f[i] * q / 2.0;
             }
         }
-        return Lagrange::Statistic(s * s / -d2);
+        // an exact fit leaves no information about the scale (d2 = 0): no statistic
+        return Lagrange::Statistic(if d2 < 0.0 { s * s / -d2 } else { f64::NAN });
     }
     // NEGBIN with k fixed: central differences of the exact first derivatives in tau, with b
     // fixed
@@ -916,7 +944,12 @@ fn lagrange_test(
     let (_, _, observed) = derivatives(c, x, spec, k, mu);
     let g = ginverse_scaled(&observed, spec.criteria.singular).0;
     let s = first(tau).0;
-    Lagrange::Statistic(s * s / (-d2 - dot(&cross, &mat_vec(&g, &cross))))
+    let information = -d2 - dot(&cross, &mat_vec(&g, &cross));
+    Lagrange::Statistic(if information > 0.0 {
+        s * s / information
+    } else {
+        f64::NAN
+    })
 }
 
 /// The scale the convergence criteria use: the model's own (the current estimate for MLE, 1 for
@@ -1154,6 +1187,7 @@ fn fit_glm(c: &Cases, x: &[Vec<f64>], spec: &Spec, start: Option<&[f64]>) -> Opt
         converged: bf.converged,
         hessian_ok: bf.hessian_ok,
         halving_failed: bf.halving_failed,
+        separation: bf.separation,
         cov,
         log_variance,
         history: bf.history,
@@ -1329,6 +1363,7 @@ struct OrdinalFit {
     converged: bool,
     hessian_ok: bool,
     halving_failed: bool,
+    separation: Option<bool>,
     /// The inverse of the observed information.
     cov: Matrix,
     /// b at the start and after every accepted iteration.
@@ -1471,6 +1506,7 @@ fn fit_ordinal(
     let mut history = vec![b.clone()];
     let mut converged = crit.maxiterations == 0;
     let mut halving_failed = false;
+    let mut separation = None;
     let mut newton_forced = false;
     for iteration in 0..crit.maxiterations {
         let use_fisher = !newton_forced
@@ -1526,6 +1562,18 @@ fn fit_ordinal(
         ll = l;
         s = s2;
         info = ordinal_eval(o, x, link, &b, true)?.2;
+        // from iteration CHECKSEP on, separation stops the iterations
+        if crit.checksep > 0 && iteration + 1 >= crit.checksep {
+            let h = if use_fisher {
+                None
+            } else {
+                ordinal_observed(o, x, link, &b)
+            };
+            separation = ordinal_separation(o, x, link, &b, h.as_ref().unwrap_or(&info));
+            if separation.is_some() {
+                break;
+            }
+        }
         let hc = if crit.hconverge.value > 0.0 {
             let quad = dot(&s, &mat_vec(&ginverse_scaled(&info, crit.singular).0, &s)) / phi;
             if crit.hconverge.relative {
@@ -1547,6 +1595,10 @@ fn fit_ordinal(
             break;
         }
     }
+    // and it is always checked after the last iteration
+    if crit.checksep > 0 && separation.is_none() {
+        separation = ordinal_separation(o, x, link, &b, &info);
+    }
     let hessian_ok = crit.hconverge.value > 0.0
         || b.is_empty()
         || crit.maxiterations == 0
@@ -1566,6 +1618,7 @@ fn fit_ordinal(
         converged,
         hessian_ok,
         halving_failed,
+        separation,
         cov,
         history,
         gradient: s,
@@ -2448,9 +2501,11 @@ impl Engine {
         let result = if multinomial {
             glm_fit = None;
             let f = fit_ordinal(&ordinal, &x, ord_link, crit, fixed_phi).ok_or_else(failed)?;
-            if !f.converged {
+            // separation has its own warning, which explains these
+            let separated = f.separation.is_some();
+            if !separated && !f.converged {
                 warnings.push(not_converged(crit, f.halving_failed));
-            } else if !f.hessian_ok {
+            } else if !separated && !f.hessian_ok {
                 warnings.push(HESSIAN_WARNING.into());
             }
             let r = Result_ {
@@ -2465,9 +2520,11 @@ impl Engine {
             r
         } else {
             let f = fit_glm(&c, &x, &spec, start_values.as_deref()).ok_or_else(failed)?;
-            if !f.converged {
+            // separation has its own warning, which explains these
+            let separated = f.separation.is_some();
+            if !separated && !f.converged {
                 warnings.push(not_converged(crit, f.halving_failed));
-            } else if !f.hessian_ok {
+            } else if !separated && !f.hessian_ok {
                 warnings.push(HESSIAN_WARNING.into());
             }
             let r = Result_ {
@@ -2504,19 +2561,16 @@ impl Engine {
         } else {
             Vec::new()
         };
-        // complete separation: every case gets its observed response with a probability above
-        // 0.99 (the quasi-complete case is not checked)
-        if crit.checksep > 0 && (family == Family::Binomial || multinomial) {
-            // a proportion strictly between 0 and 1 cannot be separated
-            let observed = (0..n_rows).map(|i| match &glm_fit {
-                Some(f) if c.y[i] == 1.0 => f.mu[i],
-                Some(f) if c.y[i] == 0.0 => 1.0 - f.mu[i],
-                Some(_) => 0.0,
-                None => probabilities[i][category[i]],
-            });
-            if observed.fold(1.0, f64::min) > 0.99 {
-                warnings.push("There is complete separation in the data: the predictors give every case its observed response with a probability above 0.99. The estimates are not unique and may be very large".into());
-            }
+        // separation, as the fit found it (CRITERIA CHECKSEP)
+        let separated = match (&glm_fit, &ordinal_fit) {
+            (Some(f), _) => f.separation,
+            (None, Some(f)) => f.separation,
+            _ => None,
+        };
+        match separated {
+            Some(true) => warnings.push("There is complete separation in the data: the predictors give every case its observed response with a probability above 0.99. The estimates are not unique and may be very large".into()),
+            Some(false) => warnings.push("There is quasi-complete separation in the data: some cases get their observed response with a probability above 0.99 (or a fitted probability is below 0.001) and the information matrix is nearly singular. The estimates may not exist and may be very large".into()),
+            None => {}
         }
         if multinomial {
             let mut r = vec![vec![0.0; j_categories]; ns];
@@ -3175,29 +3229,38 @@ impl Engine {
             let bic = -2.0 * ll + d_params * n_ic.ln();
             let caic = -2.0 * ll + d_params * (n_ic.ln() + 1.0);
             let per = |v: f64| number((df_fit > 0.0).then(|| v / df_fit));
+            // N less the parameters: with as many parameters as cases (or subpopulations) or
+            // more there are no degrees of freedom to show
+            if df_fit < 0.0 {
+                warnings.push(format!(
+                    "The goodness of fit has no degrees of freedom: the model has {} more parameters than cases (or subpopulations), so df is left empty",
+                    -df_fit
+                ));
+            }
+            let df_cell = || number(Some(df_fit).filter(|d| *d >= 0.0));
             let mut out = vec![
                 vec![
                     text("Deviance"),
                     Cell::Number(deviance),
-                    Cell::Number(df_fit),
+                    df_cell(),
                     per(deviance),
                 ],
                 vec![
                     text("Scaled Deviance"),
                     Cell::Number(deviance / phi),
-                    Cell::Number(df_fit),
+                    df_cell(),
                     Cell::Empty,
                 ],
                 vec![
                     text("Pearson Chi-Square"),
                     Cell::Number(pearson),
-                    Cell::Number(df_fit),
+                    df_cell(),
                     per(pearson),
                 ],
                 vec![
                     text("Scaled Pearson Chi-Square"),
                     Cell::Number(pearson / phi),
-                    Cell::Number(df_fit),
+                    df_cell(),
                     Cell::Empty,
                 ],
                 vec![
@@ -3269,36 +3332,47 @@ impl Engine {
                     };
                     let tested = lagrange_test(&c, &x, &spec, &f.beta, &f.mu, phi, result_k);
                     let (columns, row) = match tested {
-                        Lagrange::Statistic(t) => (
-                            plain(&["", "Fixed Value", "Lagrange Multiplier", "df", "Sig."]),
-                            vec![
-                                text(label),
-                                Cell::Number(value),
-                                Cell::Number(t),
-                                Cell::Number(1.0),
-                                number(Some(chi_square_p(t.max(0.0), 1.0))),
-                            ],
-                        ),
-                        Lagrange::Dispersion(alpha, se, z) => (
-                            plain(&[
-                                "",
-                                "Alpha",
-                                "Std. Error",
-                                "z",
-                                "Sig. (k > 0)",
-                                "Sig. (k < 0)",
-                                "Sig. (k not 0)",
-                            ]),
-                            vec![
-                                text("Over- or under-dispersion"),
-                                Cell::Number(alpha),
-                                Cell::Number(se),
-                                Cell::Number(z),
-                                number(Some(1.0 - normal_cdf(z))),
-                                number(Some(normal_cdf(z))),
-                                number(Some(2.0 * (1.0 - normal_cdf(z.abs())))),
-                            ],
-                        ),
+                        Lagrange::Statistic(t) => {
+                            if !t.is_finite() {
+                                warnings.push("The Lagrange multiplier test cannot be computed: the information about the tested parameter is not positive (the model fits every case exactly or nearly so)".into());
+                            }
+                            let t = Some(t).filter(|t| t.is_finite());
+                            (
+                                plain(&["", "Fixed Value", "Lagrange Multiplier", "df", "Sig."]),
+                                vec![
+                                    text(label),
+                                    Cell::Number(value),
+                                    number(t),
+                                    Cell::Number(1.0),
+                                    number(t.map(|t| chi_square_p(t.max(0.0), 1.0))),
+                                ],
+                            )
+                        }
+                        Lagrange::Dispersion(alpha, se, z) => {
+                            if !se.is_finite() {
+                                warnings.push("The test of k = 0 has no standard error: the regression behind it needs more than one case and some spread around it".into());
+                            }
+                            (
+                                plain(&[
+                                    "",
+                                    "Alpha",
+                                    "Std. Error",
+                                    "z",
+                                    "Sig. (k > 0)",
+                                    "Sig. (k < 0)",
+                                    "Sig. (k not 0)",
+                                ]),
+                                vec![
+                                    text("Over- or under-dispersion"),
+                                    number(Some(alpha)),
+                                    number(Some(se)),
+                                    number(Some(z)),
+                                    number(Some(1.0 - normal_cdf(z))),
+                                    number(Some(normal_cdf(z))),
+                                    number(Some(2.0 * (1.0 - normal_cdf(z.abs())))),
+                                ],
+                            )
+                        }
                     };
                     tables.push(table(
                         "Lagrange Multiplier Test",
@@ -4398,6 +4472,77 @@ fn not_converged(crit: &GenlinCriteria, halving_failed: bool) -> String {
 }
 
 /// The category probabilities from the J-1 cumulative ones.
+/// The manual's check for separation of a binomial or ordinal multinomial model: `own` holds
+/// each case's fitted probability of its observed response (None for a proportion strictly
+/// between 0 and 1, which no fit predicts with certainty), `smallest` the smallest fitted
+/// probability of any response, `information` -H. Complete separation (Some(true)) when every
+/// case gets its response with a probability above 0.99; quasi-complete (Some(false)) when some
+/// case does, or a probability is below 0.001, and the Cholesky factor of -H has a diagonal
+/// element below sqrt(1E-7).
+fn separation(own: &[Option<f64>], smallest: f64, information: &Matrix) -> Option<bool> {
+    let p_min = own
+        .iter()
+        .map(|p| p.unwrap_or(0.0))
+        .fold(f64::INFINITY, f64::min);
+    let p_max = own.iter().flatten().fold(0.0_f64, |m, p| m.max(*p));
+    if p_min > 0.99 {
+        return Some(true);
+    }
+    ((p_max > 0.99 || smallest < 0.001) && small_pivot(information)).then_some(false)
+}
+
+/// Whether the Cholesky factor of `a` has a diagonal element below sqrt(1E-7) (or `a` is not
+/// positive definite).
+fn small_pivot(a: &Matrix) -> bool {
+    let n = a.len();
+    let mut l = vec![vec![0.0; n]; n];
+    for j in 0..n {
+        let d = a[j][j] - (0..j).map(|m| l[j][m] * l[j][m]).sum::<f64>();
+        if d.is_nan() || d < 1e-7 {
+            return true;
+        }
+        l[j][j] = d.sqrt();
+        for i in j + 1..n {
+            l[i][j] = (a[i][j] - (0..j).map(|m| l[i][m] * l[j][m]).sum::<f64>()) / l[j][j];
+        }
+    }
+    false
+}
+
+fn binomial_separation(c: &Cases, mu: &[f64], information: &Matrix) -> Option<bool> {
+    let own: Vec<Option<f64>> = (0..c.n())
+        .map(|i| {
+            if c.y[i] == 1.0 {
+                Some(mu[i])
+            } else if c.y[i] == 0.0 {
+                Some(1.0 - mu[i])
+            } else {
+                None
+            }
+        })
+        .collect();
+    let smallest = mu.iter().fold(f64::INFINITY, |m, v| m.min(v.min(1.0 - v)));
+    separation(&own, smallest, information)
+}
+
+fn ordinal_separation(
+    o: &Ordinal,
+    x: &[Vec<f64>],
+    link: GenlinLink,
+    b: &[f64],
+    information: &Matrix,
+) -> Option<bool> {
+    let mut smallest = f64::INFINITY;
+    let own: Vec<Option<f64>> = (0..o.category.len())
+        .map(|i| {
+            let p = cell_probabilities(&cumulative(link, b, &x[i], o.offset[i], o.j - 1));
+            smallest = p.iter().fold(smallest, |m, v| m.min(*v));
+            Some(p[o.category[i]])
+        })
+        .collect();
+    separation(&own, smallest, information)
+}
+
 fn cell_probabilities(gamma: &[f64]) -> Vec<f64> {
     let mut out = Vec::with_capacity(gamma.len() + 1);
     let mut lower = 0.0;

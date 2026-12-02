@@ -3893,3 +3893,117 @@ fn ordinal_multinomial_with_repeated_refuses_what_it_cannot_do() {
     ));
     assert!(e.contains("generalized score statistic"), "{e}");
 }
+
+// CRITERIA CHECKSEP: from iteration CHECKSEP on, the manual's separation rule stops the
+// iterations. Expected numbers from lab/oracles/genlin-edges/oracle.R, scoring written out from
+// the manual with the rule checked at every iteration (glm() with maxit gives the same iterates).
+#[test]
+fn separation_stops_the_iterations_from_checksep_on() {
+    // g = 1 is always 0 (the event): quasi-complete separation, first met at iteration 15
+    let quasi = |checksep: u32| {
+        let mut engine = Engine::default();
+        let t = run(
+            &mut engine,
+            &format!(
+                "DATA LIST FREE / g ybin.\nBEGIN DATA\n1 0 1 0 2 0 2 1\nEND DATA.\n\
+                 GENLIN ybin BY g /MODEL g DISTRIBUTION=BINOMIAL LINK=LOGIT\n\
+                 /CRITERIA CHECKSEP={checksep} /PRINT SOLUTION."
+            ),
+        );
+        (get(&t, PE, "[g=1]", B), engine.warnings().to_vec())
+    };
+    let (b, warnings) = quasi(5);
+    close(b, 17.5660684863591, 1e-7, "B at iteration 15");
+    assert!(
+        warnings.len() == 1 && warnings[0].contains("quasi-complete separation"),
+        "{warnings:?}"
+    );
+    let (b, _) = quasi(20);
+    close(b, 22.5660685232924, 1e-7, "B at iteration 20");
+    let (_, warnings) = quasi(0);
+    assert!(
+        !warnings.iter().any(|w| w.contains("separation")),
+        "{warnings:?}"
+    );
+    // x below 2.5 always 0: complete separation, met at iteration 4 with CHECKSEP=3
+    let mut engine = Engine::default();
+    let t = run(
+        &mut engine,
+        "DATA LIST FREE / x ybin.\nBEGIN DATA\n1 0 2 0 3 1 4 1\nEND DATA.\n\
+         GENLIN ybin WITH x /MODEL x DISTRIBUTION=BINOMIAL LINK=LOGIT\n\
+         /CRITERIA CHECKSEP=3 /PRINT SOLUTION.",
+    );
+    close(
+        get(&t, PE, "(Intercept)", B),
+        23.1003932386834,
+        1e-7,
+        "intercept",
+    );
+    close(get(&t, PE, "x", B), -9.24015729547338, 1e-7, "slope");
+    let warnings = engine.warnings();
+    assert!(
+        warnings.len() == 1 && warnings[0].contains("There is complete separation"),
+        "{warnings:?}"
+    );
+}
+
+#[test]
+fn a_lagrange_test_without_information_is_empty() {
+    // an exact fit with the scale fixed at 1: every residual is 0, so the information about the
+    // scale, the sum of (y - mu)^2 / 2, is 0 and s^2 / information has no value
+    let mut engine = Engine::default();
+    let t = run(
+        &mut engine,
+        "DATA LIST FREE / x y.\nBEGIN DATA\n1 2 2 4 3 6 4 8\nEND DATA.\n\
+         GENLIN y WITH x /MODEL x DISTRIBUTION=NORMAL LINK=IDENTITY\n\
+         /CRITERIA SCALE=1 /PRINT LAGRANGE.",
+    );
+    let lm = "Lagrange Multiplier Test";
+    assert_eq!(
+        *cell(&t, lm, "Scale parameter", "Lagrange Multiplier"),
+        Cell::Empty
+    );
+    assert_eq!(*cell(&t, lm, "Scale parameter", "Sig."), Cell::Empty);
+    assert!(
+        engine.warnings()[0].contains("Lagrange multiplier test cannot be computed"),
+        "{:?}",
+        engine.warnings()
+    );
+    // NEGBIN(0) with one case: the regression of the test has no residual variance
+    let mut engine = Engine::default();
+    let t = run(
+        &mut engine,
+        "DATA LIST FREE / y.\nBEGIN DATA\n3\nEND DATA.\n\
+         GENLIN y /MODEL DISTRIBUTION=NEGBIN(0) LINK=LOG /PRINT LAGRANGE.",
+    );
+    let row = "Over- or under-dispersion";
+    assert_eq!(*cell(&t, lm, row, SE), Cell::Empty);
+    assert_eq!(*cell(&t, lm, row, "z"), Cell::Empty);
+    assert!(
+        engine.warnings()[0].contains("has no standard error"),
+        "{:?}",
+        engine.warnings()
+    );
+}
+
+#[test]
+fn goodness_of_fit_df_is_empty_below_zero() {
+    // two cases, an intercept, a slope and k by maximum likelihood: N - p - 1 = -1
+    let mut engine = Engine::default();
+    let t = run(
+        &mut engine,
+        "DATA LIST FREE / x y.\nBEGIN DATA\n1 1 2 4\nEND DATA.\n\
+         GENLIN y WITH x /MODEL x DISTRIBUTION=NEGBIN(MLE) LINK=LOG /PRINT FIT.",
+    );
+    for row in ["Deviance", "Scaled Deviance", "Pearson Chi-Square"] {
+        assert_eq!(*cell(&t, FIT, row, "df"), Cell::Empty, "{row}");
+    }
+    assert!(
+        engine
+            .warnings()
+            .iter()
+            .any(|w| w.contains("goodness of fit has no degrees of freedom")),
+        "{:?}",
+        engine.warnings()
+    );
+}
