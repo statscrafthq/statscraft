@@ -4,8 +4,11 @@
 then at most five one-line bullets of the main visible changes. No option-by-option lists,
 no test or verification notes, no comparisons with other software, no internal history. -->
 
-## Unreleased
+## 0.61.0 (2026-12-03)
 
+The first release with signed Windows files: Windows names Kood kolm OÜ as the publisher instead of an unknown one. It also brings unit-independent results for more models and several CTABLES fixes.
+
+- The Windows installer, its uninstaller and both programs in the installer and the .zip are signed by Kood kolm OÜ. An installed earlier version needs no uninstalling: the new installer installs over it.
 - LOGISTIC REGRESSION, ARIMA, TSMODEL (ARIMA with regressors), NLR, CNLR and GENLOG (cell covariates) no longer depend on the units of a covariate: a covariate in millions gives the same score tests, estimates and standard errors as the same covariate in units.
 - [CTABLES](docs/commands/ctables.md) keeps a TOTALN, or a percentage of it, that is above zero when FORMAT EMPTY blanks the empty cells, shows MEAN.SE and SUM.SE for a cell whose weight is between 1 and 1.5, and takes a category as empty (EMPTY=EXCLUDE) when only cases without weight fall in it.
 - [CTABLES](docs/commands/ctables.md) CATEGORIES KEY=LABEL puts values without a label after the labelled ones in both orders, and the chi-square test and the column proportion test leave out a table whose rows and columns are one variable or, with weights, a table without weighted counts or weighted row or column percentages, with the reason in the note.
