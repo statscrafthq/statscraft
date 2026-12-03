@@ -35,28 +35,62 @@ pub fn ln_gamma(x: f64) -> f64 {
 /// The regularized upper incomplete gamma function Q(a, x) = Γ(a, x) / Γ(a): a power series
 /// below x = a + 1, a continued fraction above.
 pub fn gamma_q(a: f64, x: f64) -> f64 {
-    const EPSILON: f64 = 1e-16;
-    const TINY: f64 = 1e-300;
     if x.is_nan() || a <= 0.0 {
         return f64::NAN;
     }
     if x <= 0.0 {
         return 1.0;
     }
+    // the whole upper tail lies below an infinite x (erfc of an infinite z, a t of a perfect
+    // correlation)
+    if x == f64::INFINITY {
+        return 0.0;
+    }
     let front = (-x + a * x.ln() - ln_gamma(a)).exp();
     if x < a + 1.0 {
-        let (mut term, mut sum, mut ap) = (1.0 / a, 1.0 / a, a);
-        for _ in 0..10_000 {
-            ap += 1.0;
-            term *= x / ap;
-            sum += term;
-            if term.abs() < sum.abs() * EPSILON {
-                break;
-            }
-        }
-        return (1.0 - sum * front).max(0.0);
+        return (1.0 - gamma_series(a, x) * front).max(0.0);
     }
-    // modified Lentz evaluation
+    (front * gamma_fraction(a, x)).min(1.0)
+}
+
+/// The regularized lower incomplete gamma function P(a, x) = 1 - Q(a, x), kept accurate far in
+/// the lower tail, where 1 - Q has lost every digit.
+pub fn gamma_p(a: f64, x: f64) -> f64 {
+    if x.is_nan() || a <= 0.0 {
+        return f64::NAN;
+    }
+    if x <= 0.0 {
+        return 0.0;
+    }
+    if x == f64::INFINITY {
+        return 1.0;
+    }
+    let front = (-x + a * x.ln() - ln_gamma(a)).exp();
+    if x < a + 1.0 {
+        return (gamma_series(a, x) * front).min(1.0);
+    }
+    (1.0 - front * gamma_fraction(a, x)).max(0.0)
+}
+
+/// The power series of P(a, x) without its front factor.
+fn gamma_series(a: f64, x: f64) -> f64 {
+    const EPSILON: f64 = 1e-16;
+    let (mut term, mut sum, mut ap) = (1.0 / a, 1.0 / a, a);
+    for _ in 0..10_000 {
+        ap += 1.0;
+        term *= x / ap;
+        sum += term;
+        if term.abs() < sum.abs() * EPSILON {
+            break;
+        }
+    }
+    sum
+}
+
+/// The continued fraction of Q(a, x) without its front factor, by the modified Lentz method.
+fn gamma_fraction(a: f64, x: f64) -> f64 {
+    const EPSILON: f64 = 1e-16;
+    const TINY: f64 = 1e-300;
     let mut b = x + 1.0 - a;
     let mut c = 1.0 / TINY;
     let mut d = 1.0 / b;
@@ -79,7 +113,7 @@ pub fn gamma_q(a: f64, x: f64) -> f64 {
             break;
         }
     }
-    (front * h).min(1.0)
+    h
 }
 
 /// The complementary error function: erfc(x) = Q(1/2, x^2) for x >= 0.
@@ -96,6 +130,12 @@ pub fn normal_p(z: f64) -> f64 {
 /// Two-sided significance of Student's t with `df` degrees of freedom: I_x(df/2, 1/2) at
 /// x = df / (df + t^2).
 pub fn t_p(t: f64, df: f64) -> f64 {
+    if df > 1e7 {
+        // the incomplete beta loses a digit per factor of ten of df here (2% off at 1e14);
+        // Wallace's normal form is good to 1e-9 there and better as df grows (erfc keeps the far tail)
+        let z = (8.0 * df + 1.0) / (8.0 * df + 3.0) * (df * (t * t / df).ln_1p()).sqrt();
+        return normal_p(z);
+    }
     beta_i(df / 2.0, 0.5, df / (df + t * t))
 }
 
@@ -259,13 +299,122 @@ fn bracket(f: &impl Fn(f64) -> f64, start: f64) -> f64 {
     high
 }
 
-/// The standard normal quantile: the x with Φ(x) = p, for 0 < p < 1. Solved on the lower half
+/// The standard normal quantile: the x with Φ(x) = p, for 0 < p < 1, by Wichura's algorithm
+/// AS 241 (PPND16, about 1E-16 relative), which takes tens of nanoseconds where solving for it
+/// took microseconds (a normal probability plot of a million cases needs a million of them).
+/// p = 0 and p = 1 give minus and plus infinity (the quantiles there); below 0, above 1 and for
+/// NaN there is none (NaN). Below 1E-300 and from 1 - 1E-16 up it solves as before.
+pub fn normal_quantile(p: f64) -> f64 {
+    if p == 0.0 {
+        return f64::NEG_INFINITY;
+    }
+    if p == 1.0 {
+        return f64::INFINITY;
+    }
+    if !(p > 1e-300 && p < 1.0) {
+        return normal_quantile_solved(p);
+    }
+    let q = p - 0.5;
+    if q.abs() <= 0.425 {
+        let r = 0.180625 - q * q;
+        return q * poly(
+            r,
+            &[
+                3.387_132_872_796_366_5,
+                1.331_416_678_917_843_8e2,
+                1.971_590_950_306_551_3e3,
+                1.373_169_376_550_946e4,
+                4.592_195_393_154_987e4,
+                6.726_577_092_700_87e4,
+                3.343_057_558_358_813e4,
+                2.509_080_928_730_122_7e3,
+            ],
+        ) / poly(
+            r,
+            &[
+                1.0,
+                4.231_333_070_160_091e1,
+                6.871_870_074_920_579e2,
+                5.394_196_021_424_751e3,
+                2.121_379_430_158_659_7e4,
+                3.930_789_580_009_271e4,
+                2.872_908_573_572_194_3e4,
+                5.226_495_278_852_854e3,
+            ],
+        );
+    }
+    let tail = p.min(1.0 - p);
+    let r = (-tail.ln()).sqrt();
+    let x = if r <= 5.0 {
+        let r = r - 1.6;
+        poly(
+            r,
+            &[
+                1.423_437_110_749_683_5,
+                4.630_337_846_156_546,
+                5.769_497_221_460_691,
+                3.647_848_324_763_204_5,
+                1.270_458_252_452_368_4,
+                2.417_807_251_774_506e-1,
+                2.272_384_498_926_918_4e-2,
+                7.745_450_142_783_414e-4,
+            ],
+        ) / poly(
+            r,
+            &[
+                1.0,
+                2.053_191_626_637_759,
+                1.676_384_830_183_803_8,
+                6.897_673_349_851e-1,
+                1.481_039_764_274_800_8e-1,
+                1.519_866_656_361_645_7e-2,
+                5.475_938_084_995_345e-4,
+                1.050_750_071_644_416_9e-9,
+            ],
+        )
+    } else {
+        let r = r - 5.0;
+        poly(
+            r,
+            &[
+                6.657_904_643_501_103,
+                5.463_784_911_164_114,
+                1.784_826_539_917_291_3,
+                2.965_605_718_285_049e-1,
+                2.653_218_952_657_612_4e-2,
+                1.242_660_947_388_078_4e-3,
+                2.711_555_568_743_487_6e-5,
+                2.010_334_399_292_288e-7,
+            ],
+        ) / poly(
+            r,
+            &[
+                1.0,
+                5.998_322_065_558_88e-1,
+                1.369_298_809_227_358e-1,
+                1.487_536_129_085_061_5e-2,
+                7.868_691_311_456_133e-4,
+                1.846_318_317_510_054_8e-5,
+                1.421_511_758_316_446e-7,
+                2.044_263_103_389_939_7e-15,
+            ],
+        )
+    };
+    if q < 0.0 { -x } else { x }
+}
+
+/// The polynomial with coefficients from the constant term up, by Horner's rule.
+fn poly(x: f64, c: &[f64; 8]) -> f64 {
+    c.iter().rev().fold(0.0, |acc, c| acc * x + c)
+}
+
+/// The standard normal quantile by solving: the x with Φ(x) = p, for 0 < p < 1. Solved on the lower half
 /// by `erfc`, which keeps its relative precision far in the tail (1 - p is exact above one
 /// half), in a narrow bracket around the rational start of Abramowitz and Stegun 26.2.23 (error
 /// below 4.5e-4), comparing logarithms so the equation stays well scaled.
-pub fn normal_quantile(p: f64) -> f64 {
+fn normal_quantile_solved(p: f64) -> f64 {
     if p > 0.5 {
-        return -normal_quantile(1.0 - p);
+        return -normal_quantile_solved(1.0 - p);
     }
     if p == 0.5 {
         return 0.0;
@@ -290,7 +439,8 @@ pub fn t_quantile(upper: f64, df: f64) -> f64 {
 
 /// The probability of an F with `d1` and `d2` degrees of freedom above `f`.
 pub fn f_p(f: f64, d1: f64, d2: f64) -> f64 {
-    if f.is_nan() {
+    // an F needs positive degrees of freedom; a weight that leaves none has no test
+    if f.is_nan() || d1.is_nan() || d2.is_nan() || d1 <= 0.0 || d2 <= 0.0 {
         return f64::NAN;
     }
     if f <= 0.0 {
@@ -408,6 +558,11 @@ pub fn studentized_range_cdf(q: f64, k: f64, df: f64) -> f64 {
 fn over_scale(df: f64, f: impl Fn(f64) -> f64) -> f64 {
     if df > 50_000.0 {
         return f(1.0);
+    }
+    // no degrees of freedom (or none that are a number): no scale to integrate over, and the
+    // loops below never end
+    if df.is_nan() || df <= 0.0 {
+        return f64::NAN;
     }
     // Integrated over t = ln s, where the density is a smooth hump peaking at t = 0 with spread
     // about 1 / sqrt(2 df); over s a fractional df makes it a fractional power near 0, which
@@ -620,6 +775,22 @@ pub fn noncentral_t_cdf(t: f64, df: f64, delta: f64) -> f64 {
     if t < 0.0 {
         return 1.0 - noncentral_t_cdf(-t, df, -delta);
     }
+    // the sum below takes terms in proportion to |delta| (a minute at delta 3E4 and df 1E9,
+    // which a survey weighted to a population gives); Abramowitz and Stegun 26.7.10 is off by
+    // about 1E-5 times delta squared over df, which moves a limit of d (delta over the root of
+    // df) by under 1E-6 where delta squared is at most a hundredth of df to the power 1.5;
+    // from df 1E5 on, with delta above 300, it stands in for the sum
+    if df >= 1e5 && delta.abs() > 300.0 && delta * delta <= 0.01 * df * df.sqrt() {
+        return normal_cdf(
+            (t * (1.0 - 1.0 / (4.0 * df)) - delta) / (1.0 + t * t / (2.0 * df)).sqrt(),
+        );
+    }
+    noncentral_t_sum(t, df, delta)
+}
+
+/// `noncentral_t_cdf` as the Poisson-weighted sum of incomplete beta functions, for t of 0 or
+/// more.
+fn noncentral_t_sum(t: f64, df: f64, delta: f64) -> f64 {
     let base = normal_cdf(-delta);
     if t == 0.0 || delta == 0.0 && t == 0.0 {
         return base;
@@ -639,6 +810,13 @@ pub fn noncentral_t_cdf(t: f64, df: f64, delta: f64) -> f64 {
     // its limit
     if top.is_nan() || top + 1.0 == top {
         return if delta > 0.0 { 0.0 } else { 1.0 };
+    }
+    // the sum takes at most 100,000 terms on each side of the largest, which holds 6 standard
+    // deviations of the Poisson weights (sqrt(lambda) terms each) only up to lambda of 2.7E8;
+    // beyond that a loop that stops early is missing most of the mass (36% at delta 3E5), so
+    // there is no value
+    if 6.0 * lambda.sqrt() > 100_000.0 {
+        return f64::NAN;
     }
     let mut sum = 0.0;
     for k in 0..=100_000 {
@@ -665,9 +843,27 @@ pub fn noncentral_t_cdf(t: f64, df: f64, delta: f64) -> f64 {
 pub fn noncentral_t_parameter(t: f64, df: f64, p: f64) -> f64 {
     // the probability falls as the noncentrality grows
     let f = |delta: f64| noncentral_t_cdf(t, df, delta) - p;
-    let mut width = 2.0 + t.abs();
-    while (f(t - width) < 0.0 || f(t + width) > 0.0) && width < 1e6 {
+    // the limit lies within a few standard errors of t, which for a large df are 1 + t^2 / (2 df)
+    // root units: a bracket of t wide would cost a sum at a delta twice t
+    let mut width = if df >= 1e5 {
+        10.0 * (1.0 + t * t / (2.0 * df)).sqrt()
+    } else {
+        2.0 + t.abs()
+    };
+    // no ceiling on the bracket: one that stopped at 1E6 handed a wrong limit to the solver; a
+    // noncentrality the sum cannot evaluate (see `noncentral_t_sum`) is no limit at all
+    loop {
+        let (low, high) = (f(t - width), f(t + width));
+        if low.is_nan() || high.is_nan() {
+            return f64::NAN;
+        }
+        if low >= 0.0 && high <= 0.0 {
+            break;
+        }
         width *= 2.0;
+        if !width.is_finite() {
+            return f64::NAN;
+        }
     }
     solve(f, t - width, t + width)
 }
@@ -713,9 +909,137 @@ pub fn noncentral_f_cdf(f: f64, d1: f64, d2: f64, lambda: f64) -> f64 {
     sum.clamp(0.0, 1.0)
 }
 
-/// Hedges' correction factor J(k) = Γ(k/2) / (sqrt(k/2) Γ((k-1)/2)).
+/// Hedges' correction factor J(k) = Γ(k/2) / (sqrt(k/2) Γ((k-1)/2)), defined for k > 1; NaN
+/// otherwise (at k = 1 the second gamma has no value).
 pub fn hedges_j(k: f64) -> f64 {
+    if k.is_nan() || k <= 1.0 {
+        return f64::NAN;
+    }
     (ln_gamma(k / 2.0) - 0.5 * (k / 2.0).ln() - ln_gamma((k - 1.0) / 2.0)).exp()
+}
+
+#[cfg(test)]
+mod normal_quantile_tests {
+    use super::*;
+
+    /// AS 241 against solving with erfc: 1E-13 relative over the middle, both tails down to
+    /// 1E-300 and the symmetry; and the normal distribution function takes the quantile back.
+    #[test]
+    fn the_rational_quantile_agrees_with_the_solved_one() {
+        let mut ps: Vec<f64> = Vec::new();
+        for k in 1..2000 {
+            ps.push(f64::from(k) / 2000.0);
+        }
+        for e in 1..=299 {
+            let tail = 10f64.powi(-e);
+            ps.extend([tail, 3.0 * tail, 0.5 * tail]);
+            ps.push(1.0 - tail.max(1e-15));
+        }
+        for p in ps.into_iter().filter(|&p| p > 1e-300 && p < 1.0) {
+            let (fast, solved) = (normal_quantile(p), normal_quantile_solved(p));
+            assert!(
+                (fast - solved).abs() <= 1e-12 * solved.abs().max(1e-3),
+                "p {p:e}: {fast} for {solved}"
+            );
+            if p < 0.5 && p > 1e-15 {
+                assert_eq!(normal_quantile(1.0 - p), -normal_quantile(1.0 - (1.0 - p)));
+            }
+        }
+        // edges keep their old answers
+        assert_eq!(normal_quantile(0.5), 0.0);
+        assert!(normal_quantile(f64::NAN).is_nan());
+        // the ends of the range are minus and plus infinity; outside it there is no quantile
+        assert_eq!(normal_quantile(0.0), f64::NEG_INFINITY);
+        assert_eq!(normal_quantile(1.0), f64::INFINITY);
+        assert!(normal_quantile(-0.1).is_nan());
+        assert!(normal_quantile(1.1).is_nan());
+        assert!((normal_quantile(0.975) - 1.959_963_984_540_054).abs() < 1e-14);
+        assert!((normal_quantile(0.025) + 1.959_963_984_540_054).abs() < 1e-14);
+    }
+}
+
+#[cfg(test)]
+mod t_large_df_tests {
+    use super::*;
+
+    /// Two-sided p of t at huge df and quantiles, from R's pt and qt (15 digits).
+    #[test]
+    fn the_t_distribution_at_a_huge_df_agrees_with_r() {
+        let rows: [(f64, f64, f64); 12] = [
+            (1e7, 1.96, 0.0499958180253142),
+            (1e7, 8.0, 1.24432348028067e-15),
+            (1e9, 0.5, 0.617075077561994),
+            (1e9, 4.0, 6.33424882164678e-05),
+            (1e11, 1.96, 0.0499957902992138),
+            (1e11, 8.0, 1.24419212799026e-15),
+            (1e12, 0.5, 0.617075077452084),
+            (1e12, 1.96, 0.0499957902967182),
+            (1e14, 0.5, 0.617075077451975),
+            (1e14, 1.96, 0.0499957902964437),
+            (1e14, 4.0, 6.33424836662853e-05),
+            (1e14, 8.0, 1.24419211486749e-15),
+        ];
+        for (df, t, p) in rows {
+            let got = t_p(t, df);
+            assert!(
+                (got - p).abs() <= 2e-9 * p,
+                "df {df:e} t {t}: {got:e} for {p:e}"
+            );
+        }
+        for (df, upper, q) in [
+            (1e9, 0.025, 1.95996398691232),
+            (1e12, 0.025, 1.95996398454243),
+            (1e12, 0.005, 2.57582930355382),
+        ] {
+            let got = t_quantile(upper, df);
+            assert!((got - q).abs() <= 1e-8, "df {df:e}: {got} for {q}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod noncentral_t_large_tests {
+    use super::*;
+
+    /// The normal form used from df 1E5 on, delta above 300, against the exact sum.
+    #[test]
+    fn the_normal_form_of_the_noncentral_t_is_within_5e_5_of_the_sum() {
+        for (df, delta) in [
+            (1e5, 301.0),
+            (1e5, 316.0),
+            (1e6, 301.0),
+            (1e6, 1000.0),
+            (1e7, 600.0),
+            (1e7, 3000.0),
+            (1e7, 6000.0),
+        ] {
+            for off in [-2.0, -0.5, 0.0, 1.0, 2.5] {
+                let t: f64 = delta * (1.0 - 1.0 / (4.0 * df))
+                    + off * (1.0_f64 + delta * delta / (2.0 * df)).sqrt();
+                let used = noncentral_t_cdf(t, df, delta);
+                let exact = noncentral_t_sum(t, df, delta);
+                assert!(
+                    (used - exact).abs() < 5e-5,
+                    "df {df:e} delta {delta} off {off}: {used} for {exact}"
+                );
+            }
+        }
+    }
+
+    /// A noncentrality at a population-sized df takes no time and sits near the normal limit.
+    #[test]
+    fn the_limits_at_a_huge_df_come_at_once() {
+        let started = std::time::Instant::now();
+        let low = noncentral_t_parameter(3e4, 1e9, 0.975);
+        let high = noncentral_t_parameter(3e4, 1e9, 0.025);
+        assert!(started.elapsed().as_secs() < 5);
+        // 29997.6398633108 is what the sum gave in a run of 71 seconds
+        assert!((low - 29997.6398633108).abs() < 1e-3, "{low}");
+        assert!(
+            (high - (2.0 * 3e4 - 29997.6398633108)).abs() < 1e-2,
+            "{high}"
+        );
+    }
 }
 
 #[cfg(test)]
@@ -830,6 +1154,12 @@ mod tests {
     }
 
     #[test]
+    fn studentized_range_without_degrees_of_freedom_is_not_a_number() {
+        assert!(studentized_range_cdf(3.0, 3.0, 0.0).is_nan());
+        assert!(maximum_modulus_cdf(3.0, 3.0, 0.0).is_nan());
+    }
+
+    #[test]
     fn studentized_range_at_fractional_and_few_degrees_of_freedom() {
         // Games-Howell takes a fractional df per pair; the quantile search starts from the
         // Bonferroni bound and corrects it by the ratio of the tails
@@ -887,7 +1217,20 @@ mod tests {
         // the parameter search inverts the distribution function
         let delta = noncentral_t_parameter(2.5, 30.0, 0.975);
         assert!((noncentral_t_cdf(2.5, 30.0, delta) - 0.975).abs() < 1e-12);
+        // an F with no positive degrees of freedom has no probability; F(1, 1) exceeds 1 half
+        // of the time (the median of the ratio of two chi-square(1) is 1)
+        assert!(f_p(1.0, 1.0, -0.8).is_nan() && f_p(0.0, 1.0, 0.0).is_nan());
+        assert!(f_p(-1.0, 0.0, 3.0).is_nan());
+        assert!(close(f_p(1.0, 1.0, 1.0), 0.5, 1e-12));
         assert!(close(hedges_j(10.0), HEDGES_10, 1e-13));
+        // J(k) needs k > 1: Gamma(0) has no value, so J(1) is not 0
+        assert!(hedges_j(1.0).is_nan() && hedges_j(0.0).is_nan() && hedges_j(-3.0).is_nan());
+        // and J(2) = Gamma(1) / (sqrt(1) Gamma(1/2)) = 1 / sqrt(pi)
+        assert!(close(
+            hedges_j(2.0),
+            1.0 / std::f64::consts::PI.sqrt(),
+            1e-13
+        ));
     }
 
     // Studentized maximum modulus and Dunnett's distribution: R's integrate() of the same
@@ -957,5 +1300,23 @@ mod tests {
         assert!(close(got, 2.758_996_978_373_59, 1e-9), "{got}");
         let got = dunnett_quantile(0.05, &equal, 10.0, false);
         assert!(close(got, 2.337_559_069_576_3, 1e-9), "{got}");
+    }
+}
+
+#[cfg(test)]
+mod infinite_and_huge_tests {
+    use super::*;
+
+    // The upper tail of an infinite x is empty and its lower tail is everything (a perfect
+    // correlation has t = infinity). The sum for the noncentral t takes 100,000 terms a side,
+    // which holds the Poisson weights only up to a noncentrality of about 23,000: beyond it
+    // there is no value (it had 36% of the mass at 3E5), and a limit that needs one has none.
+    #[test]
+    fn infinite_arguments_and_noncentralities_beyond_the_sum_are_handled() {
+        assert_eq!(gamma_q(0.5, f64::INFINITY), 0.0);
+        assert_eq!(gamma_p(0.5, f64::INFINITY), 1.0);
+        assert_eq!(t_p(f64::INFINITY, 2e7), 0.0);
+        assert!(noncentral_t_cdf(3e5, 2.0, 3e5).is_nan());
+        assert!(noncentral_t_parameter(173_207.0, 2.0, 0.975).is_nan());
     }
 }

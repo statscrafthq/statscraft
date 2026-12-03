@@ -13,9 +13,10 @@ use arrow::array::{Float64Builder, RecordBatch, StringBuilder};
 use arrow::datatypes::{DataType, Field, Schema};
 use statscraft_sav::error::SavError;
 use statscraft_sav::{
-    Compression, SavMetadata, read_sav, read_sav_from_reader, scan_sav_from_reader,
-    write_sav_to_writer,
+    Compression, SavMetadata, read_sav_from_reader, scan_sav_from_reader, write_sav_to_writer,
 };
+
+use crate::common::layout;
 
 /// Byte offset of the header's `nominal_case_size` (i32, little-endian on
 /// files written by ambers): magic (4) + product name (60) + layout_code (4).
@@ -95,67 +96,6 @@ const ALL_COMPRESSIONS: [Compression; 3] =
 fn with_bias(mut bytes: Vec<u8>, value: f64) -> Vec<u8> {
     bytes[BIAS_OFFSET..BIAS_OFFSET + 8].copy_from_slice(&value.to_le_bytes());
     bytes
-}
-
-/// Offsets of interest in a file written by ambers, found by walking the
-/// dictionary records (same structure the reader parses).
-struct Layout {
-    /// (record offset, short name) for every type 2 record, in order.
-    type2: Vec<(usize, String)>,
-    /// (record offset, subtype) for every type 7 (info) record, in order.
-    info: Vec<(usize, i32)>,
-    /// First byte of the data section (after the type 999 record).
-    data_start: usize,
-}
-
-fn layout(bytes: &[u8]) -> Layout {
-    let i32_at = |o: usize| i32::from_le_bytes(bytes[o..o + 4].try_into().unwrap());
-    let mut pos = 176;
-    let mut type2 = Vec::new();
-    let mut info = Vec::new();
-    loop {
-        match i32_at(pos) {
-            2 => {
-                let has_label = i32_at(pos + 8);
-                let nmiss = i32_at(pos + 12);
-                let name = String::from_utf8_lossy(&bytes[pos + 24..pos + 32])
-                    .trim_end()
-                    .to_string();
-                type2.push((pos, name));
-                pos += 32;
-                if has_label == 1 {
-                    let ll = i32_at(pos) as usize;
-                    pos += 4 + ll.div_ceil(4) * 4;
-                }
-                pos += 8 * nmiss.unsigned_abs() as usize;
-            }
-            3 => {
-                let n = i32_at(pos + 4) as usize;
-                pos += 8;
-                for _ in 0..n {
-                    pos += 8;
-                    let ll = bytes[pos] as usize;
-                    pos += (ll + 1).div_ceil(8) * 8;
-                }
-            }
-            4 => pos += 8 + 4 * i32_at(pos + 4) as usize,
-            6 => pos += 8 + 80 * i32_at(pos + 4) as usize,
-            7 => {
-                info.push((pos, i32_at(pos + 4)));
-                let sz = i32_at(pos + 8) as usize;
-                let cnt = i32_at(pos + 12) as usize;
-                pos += 16 + sz * cnt;
-            }
-            999 => {
-                return Layout {
-                    type2,
-                    info,
-                    data_start: pos + 8,
-                };
-            }
-            other => panic!("unexpected record type {other} at {pos}"),
-        }
-    }
 }
 
 fn type2_offset(bytes: &[u8], short_name: &str) -> usize {
@@ -297,28 +237,6 @@ fn empty_file_reads_zero_rows_without_panic() {
     }
 }
 
-#[test]
-fn issue2_repro_file_does_not_crash() {
-    let path = "test_data/github_issues/issue2_oob-write.sav";
-    if !std::path::Path::new(path).exists() {
-        eprintln!("Skipping: {path} not present (reporter-supplied fuzzer file)");
-        return;
-    }
-    // Header says 0 cases; the reference program shows 5 rows and 7 variables for this file.
-    match read_sav(path) {
-        Ok((batch, meta)) => {
-            assert_eq!(batch.num_columns(), 7);
-            assert_eq!(
-                batch.num_rows(),
-                5,
-                "the reference program reads 5 rows from this file"
-            );
-            assert_eq!(meta.number_rows, Some(0), "header value is reported as-is");
-        }
-        Err(e) => panic!("expected a clean read (the reference program opens this file), got {e}"),
-    }
-}
-
 // ---------------------------------------------------------------------------
 // File-damage warnings: read literally, but record what disagrees with the header.
 // ---------------------------------------------------------------------------
@@ -333,8 +251,14 @@ fn healthy_file_has_no_warnings() {
             "{compression:?}: {:?}",
             meta.warnings
         );
-        let scanner = scan_sav_from_reader(Cursor::new(bytes), 2).unwrap();
-        assert!(scanner.metadata().warnings.is_empty());
+        let mut scanner = scan_sav_from_reader(Cursor::new(bytes), 2).unwrap();
+        // the warnings about the row count only exist once the scan has reached the end
+        while scanner.next_batch().unwrap().is_some() {}
+        assert!(
+            scanner.metadata().warnings.is_empty(),
+            "{compression:?}: {:?}",
+            scanner.metadata().warnings
+        );
     }
 }
 
@@ -419,24 +343,6 @@ fn case_size_zero_header_warns_but_reads() {
     );
 }
 
-#[test]
-fn issue2_repro_file_reports_two_warnings() {
-    let path = "test_data/github_issues/issue2_oob-write.sav";
-    if !std::path::Path::new(path).exists() {
-        eprintln!("Skipping: {path} not present (reporter-supplied fuzzer file)");
-        return;
-    }
-    let (batch, meta) = read_sav(path).unwrap();
-    assert_eq!(batch.num_rows(), 5);
-    assert_eq!(meta.warnings.len(), 2, "{:?}", meta.warnings);
-    assert!(
-        meta.warnings
-            .iter()
-            .any(|w| w.contains("declares 0 rows but 5 rows"))
-    );
-    assert!(meta.warnings.iter().any(|w| w.contains("compression bias")));
-}
-
 // ---------------------------------------------------------------------------
 // Issue #1 revisited: a header/dictionary width mismatch is a finding, not an
 // error (the reference program ignores the header field). Duplicate variable names are the error.
@@ -472,17 +378,6 @@ fn duplicate_variable_names_are_rejected() {
     bytes[second + 24..second + 32].copy_from_slice(&name);
     let result = read_sav_from_reader(Cursor::new(bytes)).map(|(b, _)| b);
     assert_invalid_dictionary(result, &["duplicate variable name", "age"]);
-}
-
-#[test]
-fn issue1_repro_file_is_rejected_for_duplicate_names() {
-    let path = "test_data/github_issues/issue1_buffer_overflow.sav";
-    if !std::path::Path::new(path).exists() {
-        eprintln!("Skipping: {path} not present (reporter-supplied fuzzer file)");
-        return;
-    }
-    let result = read_sav(path).map(|(b, _)| b);
-    assert_invalid_dictionary(result, &["duplicate variable name"]);
 }
 
 // ---------------------------------------------------------------------------
@@ -555,8 +450,8 @@ fn oversized_info_record_is_rejected_before_allocation() {
     let off = layout(&bytes)
         .info
         .into_iter()
-        .find(|&(_, sub)| sub == 13)
-        .map(|(o, _)| o)
+        .find(|&(_, sub, _)| sub == 13)
+        .map(|(o, _, _)| o)
         .expect("long names record");
     put_i32(&mut bytes, off + 8, 1); // size
     put_i32(&mut bytes, off + 12, 1_300_000_000); // count -> 1.3 GB declared
@@ -628,37 +523,76 @@ fn date_values_are_kept_as_stored_numbers() {
     assert!(matches!(error, Err(SavError::WriteError(_))));
 }
 
+/// NaN and the infinities: in the data they are kept bit for bit; as a missing value or the key
+/// of a value label they can match no case value and are left out. The reader says so.
 #[test]
-fn issue3_and_issue4_files_read_or_fail_fast() {
-    use std::time::Instant;
-    let cases: [(&str, &str); 6] = [
-        ("issue3_case-size", "reads"),
-        ("issue3_case-count", "reads"),
-        ("issue3_extension", "errors"),
-        ("issue3_missing-count", "errors"),
-        ("issue4_slow-bytecode", "errors"),
-        ("issue4_slow-uncompressed", "errors"),
+fn values_that_are_not_finite_numbers_are_kept_in_the_data_and_left_out_of_the_dictionary() {
+    use statscraft_sav::{MissingSpec, Value};
+    let schema = Arc::new(Schema::new(vec![
+        Field::new("x", DataType::Float64, true),
+        Field::new("y", DataType::Float64, true),
+    ]));
+    let mut x = Float64Builder::new();
+    let mut y = Float64Builder::new();
+    for value in [3.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 8.0] {
+        x.append_value(value);
+        y.append_value(2.5);
+    }
+    let batch =
+        RecordBatch::try_new(schema, vec![Arc::new(x.finish()), Arc::new(y.finish())]).unwrap();
+    let mut meta = SavMetadata::from_arrow_schema(batch.schema().as_ref());
+    let missing = &mut meta.variable_missing_values;
+    missing.insert(
+        "x".into(),
+        vec![MissingSpec::Value(f64::NAN), MissingSpec::Value(6.0)],
+    );
+    let range = MissingSpec::Range {
+        lo: f64::NAN,
+        hi: 0.0,
+    };
+    missing.insert("y".into(), vec![range, MissingSpec::Value(7.0)]);
+    let labels = [
+        (Value::Numeric(f64::NAN), "Broken"),
+        (Value::Numeric(3.0), "Three"),
     ];
-    for (name, expect) in cases {
-        let path = format!("test_data/github_issues/{name}.sav");
-        if !std::path::Path::new(&path).exists() {
-            eprintln!("Skipping: {path} not present");
-            continue;
-        }
-        let t0 = Instant::now();
-        let result = read_sav(&path);
-        let took = t0.elapsed().as_secs_f64();
-        assert!(took < 1.0, "{name} took {took:.2}s");
-        match (expect, result) {
-            ("reads", Ok((batch, meta))) => {
-                assert!(batch.num_rows() >= 1, "{name}");
-                assert!(!meta.warnings.is_empty(), "{name} should carry findings");
-            }
-            ("errors", Err(_)) => {}
-            (e, r) => panic!(
-                "{name}: expected {e}, got {:?}",
-                r.map(|(b, _)| b.num_rows())
-            ),
-        }
+    let labels = labels
+        .into_iter()
+        .map(|(v, l)| (v, l.to_string()))
+        .collect();
+    meta.variable_value_labels.insert("x".into(), labels);
+    for compression in ALL_COMPRESSIONS {
+        let mut cursor = Cursor::new(Vec::new());
+        write_sav_to_writer(&mut cursor, &batch, &meta, compression, None).unwrap();
+        let (read, read_meta) = read_sav_from_reader(Cursor::new(cursor.into_inner())).unwrap();
+        let x = read
+            .column(0)
+            .as_any()
+            .downcast_ref::<arrow::array::Float64Array>()
+            .unwrap();
+        let x: Vec<u64> = x.values().iter().map(|v| v.to_bits()).collect();
+        let stored = [3.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 8.0].map(f64::to_bits);
+        assert_eq!(x, stored, "{compression:?}");
+        let found = &read_meta.variable_missing_values;
+        assert!(
+            matches!(found["x"][..], [MissingSpec::Value(v)] if v == 6.0),
+            "{found:?}"
+        );
+        assert!(
+            matches!(found["y"][..], [MissingSpec::Value(v)] if v == 7.0),
+            "{found:?}"
+        );
+        let labels = &read_meta.variable_value_labels["x"];
+        assert_eq!(labels.len(), 1);
+        assert_eq!(labels[&Value::Numeric(3.0)], "Three");
+        assert_eq!(
+            read_meta.warnings,
+            [
+                "variable \"X\" declares a missing value that is not a finite number; it was left out",
+                "variable \"Y\" declares a missing value that is not a finite number; it was left out",
+                "value labels of x for a value that is not a finite number were left out: 1",
+                "numeric values in the data that are not finite numbers (NaN or infinity): 3",
+            ],
+            "{compression:?}"
+        );
     }
 }

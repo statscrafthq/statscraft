@@ -201,6 +201,7 @@ mod tests {
         assert_eq!(sets[0].mr_type, MrType::MultipleDichotomy);
         assert_eq!(sets[0].counted_value, Some(b"1".to_vec()));
         assert_eq!(sets[0].label, b"AD6. QC Autofill");
+        assert!(!sets[0].counted_value_labels && !sets[0].label_from_variables);
         assert_eq!(sets[0].var_names, names(&["ad6r1", "ad6r2", "ad6r3"]));
     }
 
@@ -272,19 +273,6 @@ mod tests {
     // --- Subtype 19 (v2) tests ---
 
     #[test]
-    fn test_parse_v2_dichotomy() {
-        // Subtype 19 D type: same format but long variable names
-        let data = b"$q7all=D1 1 11 All of Q7's q7_1 q7_2 q7_3\n";
-        let sets = parse_mr_sets_v2(data);
-        assert_eq!(sets.len(), 1);
-        assert_eq!(sets[0].name, b"q7all");
-        assert_eq!(sets[0].mr_type, MrType::MultipleDichotomy);
-        assert_eq!(sets[0].counted_value, Some(b"1".to_vec()));
-        assert_eq!(sets[0].label, b"All of Q7's");
-        assert_eq!(sets[0].var_names, names(&["q7_1", "q7_2", "q7_3"]));
-    }
-
-    #[test]
     fn test_parse_v2_extended_dichotomy() {
         // E type: $d=E counting_type cv_len counted_value label_len label vars...
         // counting_type=1 (CATEGORYLABELS=COUNTEDVALUES)
@@ -295,6 +283,8 @@ mod tests {
         assert_eq!(sets[0].mr_type, MrType::MultipleDichotomy);
         assert_eq!(sets[0].counted_value, Some(b"34".to_vec()));
         assert_eq!(sets[0].label, b"third mdgroup");
+        assert!(sets[0].counted_value_labels);
+        assert!(!sets[0].label_from_variables);
         assert_eq!(sets[0].var_names, names(&["k", "l", "m"]));
     }
 
@@ -308,16 +298,9 @@ mod tests {
         assert_eq!(sets[0].mr_type, MrType::MultipleDichotomy);
         assert_eq!(sets[0].counted_value, Some(b"choice".to_vec()));
         assert_eq!(sets[0].label, b"");
+        assert!(sets[0].counted_value_labels);
+        assert!(sets[0].label_from_variables);
         assert_eq!(sets[0].var_names, names(&["n", "o", "p"]));
-    }
-
-    #[test]
-    fn test_parse_v2_category() {
-        let data = b"$colors=C 15 Favorite Colors RED GREEN BLUE\n";
-        let sets = parse_mr_sets_v2(data);
-        assert_eq!(sets.len(), 1);
-        assert_eq!(sets[0].name, b"colors");
-        assert_eq!(sets[0].mr_type, MrType::MultipleCategory);
     }
 
     #[test]

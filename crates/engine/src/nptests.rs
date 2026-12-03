@@ -41,7 +41,7 @@ use crate::means::is_valid;
 use crate::npar_groups::{Grouped, moses_p, run_bounds};
 use crate::npar_tests::{
     SignedRanks, cochran, friedman, ks_cdf, ks_extremes, ks_problem, marginal_statistic, middle,
-    runs_exact, runs_z, sign_exact, smirnov_p, tally, text,
+    runs_exact, runs_sd, runs_z, sign_exact, smirnov_p_pi, tally, text,
 };
 use crate::random::{Random, time_seed};
 use crate::shown::Shown;
@@ -142,32 +142,87 @@ fn sorted(mut keys: Vec<Key>) -> Vec<Key> {
     keys
 }
 
-/// Values sorted with their weights, and the weighted median as the algorithms define it.
-fn weighted_sorted(mut values: Vec<(f64, f64)>) -> Vec<(f64, f64)> {
-    values.sort_by(|a, b| a.0.total_cmp(&b.0));
-    values
+/// A double's place in the order of all doubles as a whole number, and back.
+fn order_key(x: f64) -> u64 {
+    let bits = x.to_bits();
+    if bits >> 63 == 1 {
+        !bits
+    } else {
+        bits | 1 << 63
+    }
 }
 
-/// The value at 1-based position `i` of weighted sorted values.
-fn at_position(sorted: &[(f64, f64)], i: f64) -> f64 {
-    let mut seen = 0.0;
-    for (x, w) in sorted {
-        seen += w;
-        if seen >= i - 1e-9 {
-            return *x;
+fn from_order_key(key: u64) -> f64 {
+    f64::from_bits(if key >> 63 == 1 {
+        key & !(1 << 63)
+    } else {
+        !key
+    })
+}
+
+/// The value at 1-based weighted position `i` of a set of values known only through
+/// `at_most(t)`, the weight of the values at most t, with `low` and `high` its smallest and
+/// largest: the smallest double t whose weight at most t reaches i, found by halving the order
+/// of the doubles (64 steps at most). The weight only steps up at the values, so t is one of
+/// them, and the values are never built.
+fn value_at(at_most: &dyn Fn(f64) -> f64, low: f64, high: f64, i: f64) -> f64 {
+    let (mut lo, mut hi) = (order_key(low), order_key(high));
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        if at_most(from_order_key(mid)) >= i - 1e-9 {
+            hi = mid;
+        } else {
+            lo = mid + 1;
         }
     }
-    sorted.last().map_or(f64::NAN, |v| v.0)
+    // + 0.0 turns a difference of -0 into 0
+    from_order_key(lo) + 0.0
 }
 
-fn weighted_median(sorted: &[(f64, f64)]) -> f64 {
-    let total: f64 = sorted.iter().map(|v| v.1).sum();
+/// The weighted median of `total` weight as the algorithms define it, from the value at a
+/// 1-based position.
+fn weighted_median(total: f64, at: impl Fn(f64) -> f64) -> f64 {
     let half = (total + 1.0) / 2.0;
     if total % 2.0 == 0.0 {
-        (at_position(sorted, half.floor()) + at_position(sorted, half.ceil())) / 2.0
+        (at(half.floor()) + at(half.ceil())) / 2.0
     } else {
-        at_position(sorted, half)
+        at(half)
     }
+}
+
+/// The weight of the differences x - y at most t, x from `a` and y from `b` (both sorted, with
+/// weights; a difference weighs the product), `after[j]` the weight of b from j on. For one x
+/// those differences are the y from some place on, and the place moves right as x grows, so
+/// one pass over both does it.
+fn differences_at_most(a: &[(f64, f64)], b: &[(f64, f64)], after: &[f64], t: f64) -> f64 {
+    let mut j = 0;
+    let mut sum = 0.0;
+    for &(x, f) in a {
+        while j < b.len() && x - b[j].0 > t {
+            j += 1;
+        }
+        sum += f * after[j];
+    }
+    sum
+}
+
+/// The weight of the Walsh averages (x + y) / 2 at most t of the sorted weighted values `d`
+/// (two distinct values weigh f g, a value with itself f (f + 1) / 2), `before[j]` the weight
+/// of d before j. For one first value the averages at most t end at some place, and the place
+/// moves left as the first value grows.
+fn walsh_at_most(d: &[(f64, f64)], before: &[f64], t: f64) -> f64 {
+    let mut end = d.len();
+    let mut sum = 0.0;
+    for (i, &(x, f)) in d.iter().enumerate() {
+        while end > i && (x + d[end - 1].0) / 2.0 > t {
+            end -= 1;
+        }
+        if end <= i {
+            break;
+        }
+        sum += f * (f + 1.0) / 2.0 + f * (before[end] - before[i + 1]);
+    }
+    sum
 }
 
 /// The root of a monotone `f` between `low` and `high` by halving.
@@ -403,9 +458,9 @@ impl<'d> Np<'d> {
         self.intervals.push(vec![
             text(kind),
             text(parameter),
-            Cell::Number(estimate),
-            Cell::Number(limits[0]),
-            Cell::Number(limits[1]),
+            crate::descriptives::number(Some(estimate)),
+            crate::descriptives::number(Some(limits[0])),
+            crate::descriptives::number(Some(limits[1])),
         ]);
     }
 
@@ -871,9 +926,11 @@ impl<'d> Np<'d> {
             NpParameters::Custom(_) => false,
         };
         let size = n.round() as usize;
-        let sig = if simulate && size.saturating_mul(spec.samples) <= 200_000_000 {
+        let sig = if simulate && size.saturating_mul(spec.samples) <= MOST_KS_DRAWS {
+            let mut random = Random::default();
+            random.seed = self.seed;
             let [p, lower, upper] = monte_carlo(
-                self.simulate(distribution, size, spec.samples, absolute),
+                ks_simulate(&mut random, distribution, size, spec.samples, absolute),
                 spec.samples,
                 spec.mc_cilevel,
             );
@@ -899,8 +956,21 @@ impl<'d> Np<'d> {
             rows.push(("Lilliefors Sig. (2-sided test)", cell.clone()));
             let p = match &cell {
                 Cell::Number(p) => Some(*p),
-                // above the table's range: retained at any alpha below 0.2
-                Cell::Text(_) => Some(1.0),
+                // above the table's range: retained at any alpha up to 0.2
+                Cell::Text(_) if self.alpha <= 0.2 => Some(1.0),
+                // above 0.2 the table cannot tell p from alpha, so no decision
+                Cell::Text(_) => {
+                    self.warnings.push(format!(
+                        "NPTESTS: the Lilliefors table only says the significance of {name} is above 0.200, so there is no decision at ALPHA={}{}",
+                        self.alpha,
+                        if simulate {
+                            ""
+                        } else {
+                            "; SIMULATION=TRUE gives a Monte Carlo significance"
+                        }
+                    ));
+                    None
+                }
                 _ => None,
             };
             Sig {
@@ -915,7 +985,7 @@ impl<'d> Np<'d> {
                     "NPTESTS: {name} has too many cases to simulate; Smirnov's significance is shown"
                 ));
             }
-            let p = smirnov_p(n.sqrt() * absolute);
+            let p = smirnov_p_pi(n.sqrt() * absolute);
             rows.push(("Asymptotic Sig. (2-sided test)", Cell::Number(p)));
             Sig::new(Some(p), "Asymptotic")
         };
@@ -931,46 +1001,6 @@ impl<'d> Np<'d> {
         );
         self.summarize(null, "One-Sample Kolmogorov-Smirnov Test", sig);
         self.detail(&title, name, rows);
-    }
-
-    /// The number of `samples` simulated samples of `size` from the standard member of the
-    /// family whose statistic, with the parameters estimated again, reaches `observed`.
-    fn simulate(
-        &self,
-        distribution: KsDistribution,
-        size: usize,
-        samples: usize,
-        observed: f64,
-    ) -> usize {
-        let mut random = Random::default();
-        random.seed = self.seed;
-        let mut count = 0;
-        let mut draws = vec![0.0; size];
-        for _ in 0..samples {
-            for d in draws.iter_mut() {
-                *d = match distribution {
-                    KsDistribution::Normal => random.normal(),
-                    KsDistribution::Exponential => -(1.0 - random.uniform()).max(1e-300).ln(),
-                    _ => random.uniform(),
-                };
-            }
-            draws.sort_by(f64::total_cmp);
-            let values = tally(&draws.iter().map(|d| (*d, 1.0)).collect::<Vec<_>>());
-            let params = estimate(distribution, &values);
-            if ks_problem(distribution, &params, &values).is_some() {
-                continue;
-            }
-            let [d, _, _] = ks_extremes(
-                &values,
-                size as f64,
-                |x| ks_cdf(distribution, &params, x),
-                false,
-            );
-            if d >= observed - 1e-12 {
-                count += 1;
-            }
-        }
-        count
     }
 
     fn runs(
@@ -1053,7 +1083,7 @@ impl<'d> Np<'d> {
         }
         rows.extend([
             ("Number of Runs", Cell::Number(count)),
-            ("Standard Error", Cell::Number(sd)),
+            ("Standard Error", crate::descriptives::number(Some(sd))),
             (
                 "Standardized Test Statistic",
                 crate::descriptives::number(z),
@@ -1075,7 +1105,7 @@ impl<'d> Np<'d> {
         let signed = SignedRanks::new(&differences);
         let n = signed.np + signed.nn;
         let sd = signed.variance().sqrt();
-        let z = (sd > 0.0).then(|| (signed.sp - n * (n + 1.0) / 4.0) / sd);
+        let z = (sd > 0.0 && sd.is_finite()).then(|| (signed.sp - n * (n + 1.0) / 4.0) / sd);
         let p = z.map(normal_p);
         self.summarize(
             format!("The median of {name} is {theta}."),
@@ -1088,7 +1118,7 @@ impl<'d> Np<'d> {
             vec![
                 ("Total N", Cell::Number(n + signed.ties)),
                 ("Test Statistic", Cell::Number(signed.sp)),
-                ("Standard Error", Cell::Number(sd)),
+                ("Standard Error", crate::descriptives::number(Some(sd))),
                 (
                     "Standardized Test Statistic",
                     crate::descriptives::number(z),
@@ -1206,7 +1236,8 @@ impl<'d> Np<'d> {
         let mw = s.grouped.mann_whitney();
         let sd = mw.variance.sqrt();
         let mean = mw.n[0] * mw.n[1] / 2.0;
-        let z = (sd > 0.0).then(|| (mw.u1 - mean) / sd);
+        // weights of 1E150 take the variance past what a number holds: no standard error then
+        let z = (sd > 0.0 && sd.is_finite()).then(|| (mw.u1 - mean) / sd);
         let asymptotic = z.map(normal_p);
         let sig = match mw.exact {
             Some(p) => Sig::new(Some(p), "Exact"),
@@ -1222,7 +1253,7 @@ impl<'d> Np<'d> {
             ("Mann-Whitney U", Cell::Number(mw.u1)),
             ("Wilcoxon W", Cell::Number(mw.s[1])),
             ("Test Statistic", Cell::Number(mw.u1)),
-            ("Standard Error", Cell::Number(sd)),
+            ("Standard Error", crate::descriptives::number(Some(sd))),
             (
                 "Standardized Test Statistic",
                 crate::descriptives::number(z),
@@ -1240,7 +1271,8 @@ impl<'d> Np<'d> {
 
     fn smirnov(&mut self, s: &Sample) {
         let n = s.grouped.sizes();
-        let [absolute, positive, negative, z, p] = s.grouped.smirnov();
+        let [absolute, positive, negative, z, _] = s.grouped.smirnov();
+        let p = smirnov_p_pi(z);
         self.summarize(
             s.same("distribution"),
             "Independent-Samples Kolmogorov-Smirnov Test",
@@ -1266,31 +1298,33 @@ impl<'d> Np<'d> {
         let total = n1 + n2;
         let (fewest, most) = run_bounds(&s.grouped.blocks());
         let mean = 2.0 * n1 * n2 / total + 1.0;
-        let sd = (2.0 * n1 * n2 * (2.0 * n1 * n2 - total) / (total * total * (total - 1.0))).sqrt();
-        // below 50 cases a half run toward the lower tail, which the one-sided test looks at
-        let z = |r: f64| {
+        let sd = runs_sd(n1, n2);
+        // below 50 cases a half run toward the lower tail, which the one-sided test looks at;
+        // None when the standard deviation is not a positive finite number
+        let z = |r: f64| -> Option<f64> {
+            let sd = sd?;
             let d = r - mean;
-            if total >= 50.0 {
+            Some(if total >= 50.0 {
                 d / sd
             } else if d.abs() >= 0.5 {
                 (d + 0.5) / sd
             } else {
                 0.0
-            }
+            })
         };
         let exact = total <= 30.0;
-        let p = |r: f64| {
+        let p = |r: f64| -> Option<f64> {
             if exact {
-                runs_exact(r, n1, n2)[0]
+                Some(runs_exact(r, n1, n2)[0])
             } else {
-                normal_cdf(z(r))
+                z(r).map(normal_cdf)
             }
         };
         let kind = if exact { "Exact" } else { "Asymptotic" };
         self.summarize(
             s.same("distribution"),
             "Independent-Samples Wald-Wolfowitz Runs Test",
-            Sig::new(Some(p(most)), kind),
+            Sig::new(p(most), kind),
         );
         let label = if exact {
             "Exact Sig. (1-sided test)"
@@ -1301,8 +1335,11 @@ impl<'d> Np<'d> {
         if fewest == most {
             rows.extend([
                 ("Number of Runs", Cell::Number(most)),
-                ("Standardized Test Statistic", Cell::Number(z(most))),
-                (label, Cell::Number(p(most))),
+                (
+                    "Standardized Test Statistic",
+                    crate::descriptives::number(z(most)),
+                ),
+                (label, crate::descriptives::number(p(most))),
             ]);
         } else {
             let (low_label, high_label) = if exact {
@@ -1321,14 +1358,14 @@ impl<'d> Np<'d> {
                 ("Most Possible Runs", Cell::Number(most)),
                 (
                     "Standardized Test Statistic, Fewest Runs",
-                    Cell::Number(z(fewest)),
+                    crate::descriptives::number(z(fewest)),
                 ),
                 (
                     "Standardized Test Statistic, Most Runs",
-                    Cell::Number(z(most)),
+                    crate::descriptives::number(z(most)),
                 ),
-                (low_label, Cell::Number(p(fewest))),
-                (high_label, Cell::Number(p(most))),
+                (low_label, crate::descriptives::number(p(fewest))),
+                (high_label, crate::descriptives::number(p(most))),
             ]);
         }
         self.detail(
@@ -1341,10 +1378,7 @@ impl<'d> Np<'d> {
     fn moses(&mut self, s: &Sample, trim: Option<f64>) {
         let n = s.grouped.sizes();
         let (nc, ne) = (n[0], n[1]);
-        let control = s.grouped.control_ranks();
-        let span_of =
-            |ranks: &[f64]| -> Option<f64> { Some((ranks.last()? - ranks.first()? + 1.0).round()) };
-        let Some(span) = span_of(&control) else {
+        let Some(span) = s.grouped.control_span(0.0) else {
             return;
         };
         let p = moses_p(span, nc, ne, 0.0);
@@ -1352,10 +1386,9 @@ impl<'d> Np<'d> {
         if 2.0 * h > nc - 2.0 {
             h = ((nc - 2.0) / 2.0).floor().max(0.0);
         }
-        let kept = h as usize;
-        let trimmed = span_of(&control[kept..control.len() - kept]);
-        let trimmed_p = trimmed.map(|t| moses_p(t, nc, ne, h));
-        let decide = if h > 0.0 { trimmed_p } else { Some(p) };
+        let trimmed = s.grouped.control_span(h);
+        let trimmed_p = trimmed.and_then(|t| moses_p(t, nc, ne, h));
+        let decide = if h > 0.0 { trimmed_p } else { p };
         self.summarize(
             s.same("range"),
             "Independent-Samples Moses Test of Extreme Reaction",
@@ -1370,7 +1403,10 @@ impl<'d> Np<'d> {
             vec![
                 ("Total N", Cell::Number(nc + ne)),
                 ("Observed Control Group Span", Cell::Number(span)),
-                ("Exact Sig. (1-sided test), Observed", Cell::Number(p)),
+                (
+                    "Exact Sig. (1-sided test), Observed",
+                    crate::descriptives::number(p),
+                ),
                 (
                     "Trimmed Control Group Span",
                     crate::descriptives::number(trimmed),
@@ -1387,19 +1423,20 @@ impl<'d> Np<'d> {
     fn hodges_lehmann_independent(&mut self, s: &Sample) {
         let a = tally(&s.grouped.groups[0]);
         let b = tally(&s.grouped.groups[1]);
-        if a.len().saturating_mul(b.len()) > MAX_PAIRS {
-            self.too_many(&s.field);
+        let (Some(first), Some(last)) = (a.first().zip(b.last()), a.last().zip(b.first())) else {
             return;
+        };
+        let mut after = vec![0.0; b.len() + 1];
+        for j in (0..b.len()).rev() {
+            after[j] = after[j + 1] + b[j].1;
         }
-        let differences: Vec<(f64, f64)> = a
-            .iter()
-            .flat_map(|(x, f)| b.iter().map(move |(y, g)| (x - y, f * g)))
-            .collect();
-        let sorted = weighted_sorted(differences);
+        let total = a.iter().map(|v| v.1).sum::<f64>() * after[0];
         let mw = s.grouped.mann_whitney();
         let mean = mw.n[0] * mw.n[1] / 2.0;
+        let (low, high) = (first.0.0 - first.1.0, last.0.0 - last.1.0);
         self.hodges_lehmann_interval(
-            &sorted,
+            &|i| value_at(&|t| differences_at_most(&a, &b, &after, t), low, high, i),
+            total,
             mean,
             mw.variance.sqrt(),
             "Independent-Samples Hodges-Lehmann Median Difference",
@@ -1410,33 +1447,31 @@ impl<'d> Np<'d> {
         );
     }
 
-    fn too_many(&mut self, name: &str) {
-        self.warnings.push(format!(
-            "NPTESTS: {name} has too many distinct values for the Hodges-Lehmann estimate"
-        ));
-    }
-
-    /// The weighted median of `sorted` with the limits at the ranks mean -+ z sd.
+    /// The weighted median of values of `total` weight, given by the value at a 1-based
+    /// position (`at`), with the limits at the ranks mean -+ z sd.
     fn hodges_lehmann_interval(
         &mut self,
-        sorted: &[(f64, f64)],
+        at: &dyn Fn(f64) -> f64,
+        total: f64,
         mean: f64,
         sd: f64,
         kind: &str,
         parameter: String,
     ) {
-        if sorted.is_empty() {
+        // a spread that overflowed leaves no way to pick the limits: they are empty, not the
+        // extremes of the differences
+        if !(sd.is_finite() && sd >= 0.0) {
+            self.interval(kind, parameter, weighted_median(total, at), [f64::NAN; 2]);
             return;
         }
-        let total: f64 = sorted.iter().map(|v| v.1).sum();
         let z = normal_quantile(1.0 - (1.0 - self.cilevel / 100.0) / 2.0);
         let i1 = (1.0 + (mean - z * sd).floor()).clamp(1.0, total);
         let i2 = (mean + z * sd).ceil().clamp(1.0, total);
         self.interval(
             kind,
             parameter,
-            weighted_median(sorted),
-            [at_position(sorted, i1), at_position(sorted, i2)],
+            weighted_median(total, at),
+            [at(i1), at(i2)],
         );
     }
 
@@ -1595,7 +1630,7 @@ impl<'d> Np<'d> {
         let n = s.grouped.sizes();
         let total: f64 = n.iter().sum();
         let [t, mean, sd] = s.grouped.jonckheere();
-        let z = (sd > 0.0).then(|| (t - mean) / sd);
+        let z = (sd > 0.0 && sd.is_finite()).then(|| (t - mean) / sd);
         let two = z.map(normal_p);
         // ascending locations make the statistic large
         let one_sided = |z: f64| {
@@ -1625,7 +1660,7 @@ impl<'d> Np<'d> {
             vec![
                 ("Total N", Cell::Number(total)),
                 ("Test Statistic", Cell::Number(t)),
-                ("Standard Error", Cell::Number(sd)),
+                ("Standard Error", crate::descriptives::number(Some(sd))),
                 (
                     "Standardized Test Statistic",
                     crate::descriptives::number(z),
@@ -1653,7 +1688,7 @@ impl<'d> Np<'d> {
                         let mw = s.subset(&[j, l]).mann_whitney();
                         let se = mw.variance.sqrt();
                         let mean = mw.n[0] * mw.n[1] / 2.0;
-                        let z = (se > 0.0).then(|| (mw.u1 - mean) / se);
+                        let z = (se > 0.0 && se.is_finite()).then(|| (mw.u1 - mean) / se);
                         Pair {
                             j,
                             k: l,
@@ -1680,7 +1715,7 @@ impl<'d> Np<'d> {
                     // the members in the sorted order, tested for increasing locations
                     let sub = s.subset(members);
                     let [t, mean, sd] = sub.jonckheere();
-                    (sd > 0.0).then(|| {
+                    (sd > 0.0 && sd.is_finite()).then(|| {
                         let z = (t - mean) / sd;
                         (t, 1.0 - normal_cdf(z))
                     })
@@ -1998,7 +2033,7 @@ impl<'d> Np<'d> {
         let (chi, p, kind) = if changes <= 25.0 {
             (None, sign_exact(n1, n2)[0], "Exact")
         } else {
-            let chi = ((n1 - n2).abs() - 1.0).powi(2) / changes;
+            let chi = ((n1 - n2).abs() - 1.0).max(0.0).powi(2) / changes;
             (Some(chi), chi_square_p(chi, 1.0), "Asymptotic")
         };
         let joined = self.joined(fields);
@@ -2042,7 +2077,8 @@ impl<'d> Np<'d> {
                 let signed = SignedRanks::new(&differences);
                 let n = signed.np + signed.nn;
                 let sd = signed.variance().sqrt();
-                let z = (sd > 0.0).then(|| (signed.sp - n * (n + 1.0) / 4.0) / sd);
+                let z =
+                    (sd > 0.0 && sd.is_finite()).then(|| (signed.sp - n * (n + 1.0) / 4.0) / sd);
                 let p = z.map(normal_p);
                 self.summarize(
                     median_null,
@@ -2055,7 +2091,7 @@ impl<'d> Np<'d> {
                     vec![
                         ("Total N", Cell::Number(total)),
                         ("Test Statistic", Cell::Number(signed.sp)),
-                        ("Standard Error", Cell::Number(sd)),
+                        ("Standard Error", crate::descriptives::number(Some(sd))),
                         (
                             "Standardized Test Statistic",
                             crate::descriptives::number(z),
@@ -2074,7 +2110,7 @@ impl<'d> Np<'d> {
                 let (z, p, kind) = if n <= 25.0 {
                     (None, sign_exact(np, nn)[0], "Exact")
                 } else {
-                    let z = (np.max(nn) - 0.5 * n - 0.5) / (0.5 * n.sqrt());
+                    let z = (np.max(nn) - 0.5 * n - 0.5).max(0.0) / (0.5 * n.sqrt());
                     (Some(z), normal_p(z), "Asymptotic")
                 };
                 self.summarize(
@@ -2105,7 +2141,7 @@ impl<'d> Np<'d> {
             }
             Paired::Marginal => {
                 let [observed, mean, sd, off] = marginal_statistic(&triples);
-                let z = (sd > 0.0).then(|| (observed - mean) / sd);
+                let z = (sd > 0.0 && sd.is_finite()).then(|| (observed - mean) / sd);
                 let p = z.map(normal_p);
                 self.summarize(
                     format!(
@@ -2124,7 +2160,7 @@ impl<'d> Np<'d> {
                         ("Off-Diagonal Cases", Cell::Number(off)),
                         ("Test Statistic", Cell::Number(observed)),
                         ("Mean of the Statistic", Cell::Number(mean)),
-                        ("Standard Error", Cell::Number(sd)),
+                        ("Standard Error", crate::descriptives::number(Some(sd))),
                         (
                             "Standardized Test Statistic",
                             crate::descriptives::number(z),
@@ -2138,22 +2174,19 @@ impl<'d> Np<'d> {
             }
             Paired::HodgesLehmann => {
                 let d = tally(&differences);
-                if d.len().saturating_mul(d.len() + 1) / 2 > MAX_PAIRS {
-                    self.too_many(&joined);
+                let (Some(low), Some(high)) = (d.first(), d.last()) else {
                     return;
+                };
+                let mut before = vec![0.0; d.len() + 1];
+                for (i, v) in d.iter().enumerate() {
+                    before[i + 1] = before[i] + v.1;
                 }
-                let mut walsh = Vec::new();
-                for (i, (a, f)) in d.iter().enumerate() {
-                    walsh.push((*a, f * (f + 1.0) / 2.0));
-                    for (b, g) in &d[i + 1..] {
-                        walsh.push(((a + b) / 2.0, f * g));
-                    }
-                }
-                let sorted = weighted_sorted(walsh);
+                let weight = before[d.len()];
                 let n = total;
                 let sd = (n * (n + 1.0) * (2.0 * n + 1.0) / 24.0).sqrt();
                 self.hodges_lehmann_interval(
-                    &sorted,
+                    &|i| value_at(&|t| walsh_at_most(&d, &before, t), low.0, high.0, i),
+                    weight * (weight + 1.0) / 2.0,
                     n * (n + 1.0) / 4.0,
                     sd,
                     "Related-Samples Hodges-Lehmann Median Difference",
@@ -2315,10 +2348,6 @@ impl<'d> Np<'d> {
     }
 }
 
-/// The most pairwise differences or Walsh averages the Hodges-Lehmann estimate builds.
-// shortcut: the pairs are built in memory; past this many, use a selection algorithm instead
-const MAX_PAIRS: usize = 5_000_000;
-
 #[derive(Clone, Copy, PartialEq)]
 enum Paired {
     Wilcoxon,
@@ -2362,7 +2391,7 @@ struct Pair {
 impl Pair {
     /// A difference over its standard error with a two-sided normal significance.
     fn z(j: usize, k: usize, statistic: f64, se: f64) -> Pair {
-        let z = (se > 0.0).then(|| statistic / se);
+        let z = (se > 0.0 && se.is_finite()).then(|| statistic / se);
         Pair {
             j,
             k,
@@ -2409,6 +2438,49 @@ impl Sample {
     }
 }
 
+/// The most draws (cases times samples) a K-S Monte Carlo significance takes.
+// shortcut: the work is the draws times a sort, with no faster way; past this the tabled or
+// asymptotic significance is shown with a warning (recorded in planning/README.md)
+pub(crate) const MOST_KS_DRAWS: usize = 200_000_000;
+
+/// The number of `samples` simulated samples of `size` from the standard member of the
+/// family whose statistic, with the parameters estimated again, reaches `observed`.
+pub(crate) fn ks_simulate(
+    random: &mut Random,
+    distribution: KsDistribution,
+    size: usize,
+    samples: usize,
+    observed: f64,
+) -> usize {
+    let mut count = 0;
+    let mut draws = vec![0.0; size];
+    for _ in 0..samples {
+        for d in draws.iter_mut() {
+            *d = match distribution {
+                KsDistribution::Normal => random.normal(),
+                KsDistribution::Exponential => -(1.0 - random.uniform()).max(1e-300).ln(),
+                _ => random.uniform(),
+            };
+        }
+        draws.sort_by(f64::total_cmp);
+        let values = tally(&draws.iter().map(|d| (*d, 1.0)).collect::<Vec<_>>());
+        let params = estimate(distribution, &values);
+        if ks_problem(distribution, &params, &values).is_some() {
+            continue;
+        }
+        let [d, _, _] = ks_extremes(
+            &values,
+            size as f64,
+            |x| ks_cdf(distribution, &params, x),
+            false,
+        );
+        if d >= observed - 1e-12 {
+            count += 1;
+        }
+    }
+    count
+}
+
 /// The parameters estimated from distinct weighted values: normal mean and SD, uniform minimum
 /// and maximum, exponential or Poisson mean.
 fn estimate(distribution: KsDistribution, values: &[(f64, f64)]) -> Vec<f64> {
@@ -2446,14 +2518,77 @@ fn default_binomial() -> statscraft_syntax::NpBinomial {
 mod tests {
     use super::*;
 
+    /// The value at 1-based position `i` of the values written out and sorted.
+    fn written_out(values: &[(f64, f64)], i: f64) -> f64 {
+        let mut sorted = values.to_vec();
+        sorted.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut seen = 0.0;
+        sorted
+            .iter()
+            .find(|v| {
+                seen += v.1;
+                seen >= i - 1e-9
+            })
+            .unwrap()
+            .0
+    }
+
     #[test]
     fn weighted_median_by_hand() {
+        let median = |values: &[(f64, f64)]| {
+            let total = values.iter().map(|v| v.1).sum();
+            let at_most = |t: f64| values.iter().filter(|v| v.0 <= t).map(|v| v.1).sum();
+            let (low, high) = (values[0].0, values[values.len() - 1].0);
+            weighted_median(total, |i| value_at(&at_most, low, high, i))
+        };
         // 1, 2, 2, 3: the middle pair 2 and 2
-        assert_eq!(weighted_median(&[(1.0, 1.0), (2.0, 2.0), (3.0, 1.0)]), 2.0);
+        assert_eq!(median(&[(1.0, 1.0), (2.0, 2.0), (3.0, 1.0)]), 2.0);
         // 1, 4: between the two
-        assert_eq!(weighted_median(&[(1.0, 1.0), (4.0, 1.0)]), 2.5);
+        assert_eq!(median(&[(1.0, 1.0), (4.0, 1.0)]), 2.5);
         // 1, 4, 4: the middle case
-        assert_eq!(weighted_median(&[(1.0, 1.0), (4.0, 2.0)]), 4.0);
+        assert_eq!(median(&[(1.0, 1.0), (4.0, 2.0)]), 4.0);
+    }
+
+    #[test]
+    fn pairwise_positions_without_building_the_pairs() {
+        let a = [(-2.5, 1.0), (0.0, 2.0), (1.25, 1.0), (3.0, 3.0)];
+        let b = [(-1.0, 2.0), (0.0, 1.0), (1.25, 2.0), (7.0, 1.0)];
+        // the differences of the two groups, every position against the pairs written out
+        let pairs: Vec<(f64, f64)> = a
+            .iter()
+            .flat_map(|(x, f)| b.iter().map(move |(y, g)| (x - y, f * g)))
+            .collect();
+        let mut after = vec![0.0; b.len() + 1];
+        for j in (0..b.len()).rev() {
+            after[j] = after[j + 1] + b[j].1;
+        }
+        let at_most = |t| differences_at_most(&a, &b, &after, t);
+        let total: f64 = pairs.iter().map(|p| p.1).sum();
+        for i in 1..=total as usize {
+            let i = i as f64;
+            assert_eq!(value_at(&at_most, -9.5, 4.0, i), written_out(&pairs, i));
+        }
+        // the Walsh averages of one sample, a value with itself weighing f (f + 1) / 2
+        let mut walsh = Vec::new();
+        for (i, (x, f)) in a.iter().enumerate() {
+            walsh.push((*x, f * (f + 1.0) / 2.0));
+            for (y, g) in &a[i + 1..] {
+                walsh.push(((x + y) / 2.0, f * g));
+            }
+        }
+        let mut before = vec![0.0; a.len() + 1];
+        for (i, v) in a.iter().enumerate() {
+            before[i + 1] = before[i] + v.1;
+        }
+        let at_most = |t| walsh_at_most(&a, &before, t);
+        let total: f64 = walsh.iter().map(|p| p.1).sum();
+        assert_eq!(total, 7.0 * 8.0 / 2.0);
+        for i in 1..=total as usize {
+            let i = i as f64;
+            assert_eq!(value_at(&at_most, -2.5, 3.0, i), written_out(&walsh, i));
+        }
+        // a zero difference shows as 0, not -0
+        assert!(value_at(&|t| f64::from(t >= 0.0), -1.0, 0.0, 1.0).is_sign_positive());
     }
 
     #[test]

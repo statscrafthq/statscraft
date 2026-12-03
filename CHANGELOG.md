@@ -6,6 +6,71 @@ no test or verification notes, no comparisons with other software, no internal h
 
 ## Unreleased
 
+- LOGISTIC REGRESSION, ARIMA, TSMODEL (ARIMA with regressors), NLR, CNLR and GENLOG (cell covariates) no longer depend on the units of a covariate: a covariate in millions gives the same score tests, estimates and standard errors as the same covariate in units.
+- [CTABLES](docs/commands/ctables.md) keeps a TOTALN, or a percentage of it, that is above zero when FORMAT EMPTY blanks the empty cells, shows MEAN.SE and SUM.SE for a cell whose weight is between 1 and 1.5, and takes a category as empty (EMPTY=EXCLUDE) when only cases without weight fall in it.
+- [CTABLES](docs/commands/ctables.md) CATEGORIES KEY=LABEL puts values without a label after the labelled ones in both orders, and the chi-square test and the column proportion test leave out a table whose rows and columns are one variable or, with weights, a table without weighted counts or weighted row or column percentages, with the reason in the note.
+
+## 0.60.0 (2026-12-02)
+
+A correctness release for the regression and mixed models: results no longer depend on the units a covariate is measured in, and values that cannot be computed are left empty with a warning instead of showing 0, NaN or a misleading test.
+
+- [GENLIN](docs/commands/genlin.md), [NOMREG](docs/commands/nomreg.md), [PLUM](docs/commands/plum.md), [COXREG](docs/commands/coxreg.md), [MIXED](docs/commands/mixed.md) and the complex samples regressions ([CSLOGISTIC](docs/commands/cslogistic.md) and others) keep every term, standard error and joint test when a covariate is in large or small units, such as amounts in millions, and no longer stop after one iteration.
+- [MIXED](docs/commands/mixed.md) and [GENLINMIXED](docs/commands/genlinmixed.md) keep each random-effects covariance matrix valid, and a variance that rests at 0 empties only its own standard error, with a warning that names it; AICC is empty when there are too few cases for it.
+- [GENLIN](docs/commands/genlin.md) finds complete and quasi-complete separation from CRITERIA CHECKSEP on, and a Lagrange test or goodness-of-fit df that cannot be computed is empty with a warning.
+- [GENLINMIXED](docs/commands/genlinmixed.md) fits a count target that is linear in the predictors, sums COVB=ROBUST over the DATA_STRUCTURE subjects, and takes the target's categories only from the cases the model uses.
+- A .sav file with NaN or infinite numbers opens with a warning, and [FREQUENCIES](docs/commands/frequencies.md) and [CODEBOOK](docs/commands/codebook.md) count such values as system-missing; -0 shows as 0 and is the same category as 0.
+
+## 0.59.0 (2026-12-02)
+
+GLM and UNIANOVA give more reliable Type III and IV tests when a covariate overlaps a factor, GLM /RANDOM handles error terms more carefully, and GENLOG now stops with a clear error when all weights are 0.
+
+- [GLM](docs/commands/glm.md) and UNIANOVA keep Type III and IV tests scale-invariant when a covariate is collinear with a factor, and GLM /RANDOM scales its error-term solver for large weights and never places a random effect's own mean square in its error denominator.
+- GENLOG stops with an error when every case has a weight of 0, instead of fitting a model to empty cells.
+
+## 0.58.0 (2026-12-02)
+
+Agents get a code mode: one call runs a short JavaScript function that uses the MCP tools, so several steps take one round trip.
+
+- Code mode for agents: the MCP tool run_code and `statscraft code` run a JavaScript function in which every MCP tool is a function, so an agent runs several steps in one call, decides from the results and returns only the numbers it needs. See [Code mode](docs/mcp.md#code-mode).
+
+## 0.57.0 (2026-12-01)
+
+The multiple response sets dialog shows the sets already defined, and data in an OpenStatSpec database can be read with GET DATA and changed in place from the MCP server.
+
+- **Data > Define Multiple Response Sets...** now lists the sets already in the dataset under the form, with their type, label and variables, and lets you load any of them into the form to edit.
+- [GET DATA](docs/commands/get-data.md) /TYPE=OPENSTATSPEC reads a dataset of an OpenStatSpec database (SQLite, PostgreSQL, MySQL or MariaDB, Dolt) as the active dataset, from `run`, the window and the MCP server. The password comes from STATSCRAFT_DB_PASSWORD, never from the syntax.
+- MCP: apply_plan previews or applies an OpenStatSpec transformation plan in place to a dataset in a database, as `statscraft plan --apply` does, in one transaction with an audit row.
+- The [OpenStatSpec](docs/databases.md) driver follows specification v0.6.0 with its Conformance Supplement 0.6.
+
+## 0.56.0 (2026-12-01)
+
+A small release: CROSSTABS gets Monte Carlo and exact significance for more measures, and several procedures say plainly when a request cannot apply.
+
+- [CROSSTABS](docs/commands/crosstabs.md) /METHOD=MC now gives a Monte Carlo significance for gamma, the symmetric lambda and the McNemar-Bowker test, and /METHOD=EXACT an exact one for McNemar-Bowker.
+- [FREQUENCIES](docs/commands/frequencies.md), [CODEBOOK](docs/commands/codebook.md), [SUMMARIZE](docs/commands/summarize.md) and [MEANS](docs/commands/means.md) warn, naming the variable, when a string variable is asked for statistics it cannot have.
+- [ROC](docs/commands/roc.md) honors only the last of a subcommand given twice, warns about it and about contradicting keywords in one subcommand.
+- [SURVIVAL](docs/commands/survival.md) warns when no case is left for a table.
+
+## 0.55.0 (2026-11-30)
+
+A review of the procedures against the manual corrects results and edge cases in regression, factor analysis, crosstabs and the descriptive procedures, and GLM and KNN run faster.
+
+- [REGRESSION](docs/commands/regression.md), [LOGISTIC REGRESSION](docs/commands/logistic-regression.md) and [FACTOR](docs/commands/factor.md) give the right values in perfect fits, under regression weights and with covariance matrices, and step without a hidden limit.
+- [CROSSTABS](docs/commands/crosstabs.md), [DESCRIPTIVES](docs/commands/descriptives.md), FREQUENCIES, MEANS and EXAMINE take their subcommands in any order and handle empty rows, large weights and missing values as the manual says; [RELIABILITY](docs/commands/reliability.md) works from the covariance matrix.
+- [GLM](docs/commands/glm.md), UNIANOVA and REGRESSION compute about twice as fast on large models, and [KNN](docs/commands/knn.md) with a range of neighbors finds them once.
+- A number typed or pasted into a cell may carry thousands marks (1,234,567), and the dialogs offer only the options that apply, such as the post hoc tests for unequal variances with one factor.
+- The empty window says how to start, and two updates running at once no longer share a download folder.
+
+## 0.54.0 (2026-11-29)
+
+The Data View takes pasted cells, a fill handle and value filters, the window speaks three more languages, a decimal comma works everywhere, and large files open, read, save and run with far less memory and time.
+
+- The [Data View](docs/window.md#the-data-tab) pastes tab-separated cells (Ctrl+V and the right-click menus), has a fill handle that repeats cells or continues a series, Filter by values... on a column, Change to numeric for a text column of plain numbers, and scrolls when a drag passes its edge.
+- The window also speaks [Brazilian Portuguese, German and French](docs/window.md#the-language-of-the-window).
+- [SET DECIMAL=COMMA](docs/commands/set.md) shows and takes a decimal comma in the data window, in the tables of every command and their exports, and in DATA LIST, GET DATA, NUMBER, STRING and WRITE.
+- Large files take far less memory and time: opening compressed .sav files, reading text with GET DATA, SAVE TRANSLATE, .zsav saving, VARSTOCASES, cell edits, long syntax files, hierarchical CLUSTER (3,000 cases in under a second instead of 24) and KNN (20,000 cases in under half a second instead of 60).
+- New: [KEYED DATA LIST](docs/commands/keyed-data-list.md), [VERIFY](docs/commands/verify.md), [GENLIN](docs/commands/genlin.md) Tweedie and ordinal `/REPEATED`, and the Waller-Duncan test in [ONEWAY](docs/commands/oneway.md).
+
 ## 0.53.0 (2026-11-26)
 
 The window starts new data and takes new variables and cases where you type them, CATPCA gives bootstrap intervals and confidence ellipses, and SAVE CODEPAGE writes data files in a code page.

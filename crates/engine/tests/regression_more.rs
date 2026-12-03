@@ -929,17 +929,21 @@ fn curvefit_apply_a_named_model() {
 /// A named APPLY that fails leaves the previous model as it was.
 #[test]
 fn a_failed_named_apply_keeps_the_previous_model() {
-    let source = "CURVEFIT y /MODEL=LINEAR /PLOT=NONE.\nCURVEFIT y /MODEL=CUBIC /PLOT=NONE.\n\
-                  CURVEFIT nosuch /APPLY 'MOD_1'.\n";
-    let (commands, errors) = parse(&format!("{SERIES}{source}CURVEFIT x /APPLY."));
+    let mut setup = run(
+        SERIES,
+        "CURVEFIT y /MODEL=LINEAR /PLOT=NONE.\nCURVEFIT y /MODEL=CUBIC /PLOT=NONE.\n",
+    );
+    let (failing, errors) = parse("CURVEFIT nosuch /APPLY 'MOD_1'.");
     assert!(errors.is_empty(), "{errors:?}");
-    let mut engine = Engine::default();
-    let mut last = Vec::new();
-    for command in &commands {
-        if let Ok(tables) = engine.execute(&command.command) {
-            last = tables;
-        }
-    }
+    let message = setup
+        .engine
+        .execute(&failing[0].command)
+        .unwrap_err()
+        .to_string();
+    assert!(message.contains("nosuch"), "{message}");
+    let (applied, errors) = parse("CURVEFIT x /APPLY.");
+    assert!(errors.is_empty(), "{errors:?}");
+    let last = setup.engine.execute(&applied[0].command).unwrap();
     let direct = run(SERIES, "CURVEFIT x /MODEL=CUBIC /PLOT=NONE.");
     same_tables(&last, &direct.tables);
 }

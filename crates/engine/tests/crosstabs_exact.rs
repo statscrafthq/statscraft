@@ -3,6 +3,7 @@
 //! summing (fisher.test agrees on Fisher's test); the Monte Carlo checks use the interval
 //! formula worked by hand.
 
+use crate::common::number;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
 
@@ -45,13 +46,6 @@ fn column(t: &Table, name: &str) -> usize {
     (t.columns.iter())
         .position(|c| c == name)
         .unwrap_or_else(|| panic!("{name} in {:?}", t.columns))
-}
-
-fn number(cell: &Cell) -> f64 {
-    match cell {
-        Cell::Number(n) => *n,
-        other => panic!("not a number: {other:?}"),
-    }
 }
 
 fn close(cell: &Cell, want: f64) {

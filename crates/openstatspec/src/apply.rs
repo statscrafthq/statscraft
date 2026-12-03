@@ -99,11 +99,24 @@ pub fn apply_plan(
     result
 }
 
-/// The session's branch and HEAD, and a clean working set, before the first change.
-fn check_dolt_context(db: &mut dyn Db, expected: &DoltContext) -> Result<()> {
+/// The active branch and HEAD commit of a Dolt session, as an apply later expects them.
+pub fn dolt_context(db: &mut dyn Db) -> Result<DoltContext> {
     let row = first(db, "SELECT active_branch(), HASHOF('HEAD')", &[])?
         .ok_or_else(|| DbError::new("dolt_context_required", "no Dolt session context"))?;
-    let (branch, head) = (row[0].text()?, row[1].text()?);
+    Ok(DoltContext {
+        branch: row[0].text()?,
+        head: row[1].text()?,
+    })
+}
+
+/// The tables with uncommitted changes in a Dolt session's working set.
+pub fn dolt_uncommitted(db: &mut dyn Db) -> Result<i64> {
+    first(db, "SELECT count(*) FROM dolt_status", &[])?.map_or(Ok(0), |r| r[0].int())
+}
+
+/// The session's branch and HEAD, and a clean working set, before the first change.
+fn check_dolt_context(db: &mut dyn Db, expected: &DoltContext) -> Result<()> {
+    let DoltContext { branch, head } = dolt_context(db)?;
     if branch != expected.branch {
         return Err(DbError::new(
             "dolt_branch_mismatch",
@@ -116,8 +129,7 @@ fn check_dolt_context(db: &mut dyn Db, expected: &DoltContext) -> Result<()> {
             format!("HEAD is {head}, not {}", expected.head),
         ));
     }
-    let changes =
-        first(db, "SELECT count(*) FROM dolt_status", &[])?.map_or(Ok(0), |r| r[0].int())?;
+    let changes = dolt_uncommitted(db)?;
     if changes != 0 {
         return Err(DbError::new(
             "dolt_working_set_dirty",
@@ -472,12 +484,8 @@ fn step(
                             "the results mix numbers and strings".into(),
                         );
                     }
-                    let Some(&string) = kinds.iter().next() else {
-                        return fail(
-                            "target_type_ambiguous",
-                            format!("the results do not determine the storage kind of {target}"),
-                        );
-                    };
+                    // results that are all system missing make a numeric target
+                    let string = kinds.contains(&true);
                     // a new string target is as wide as its widest possible result
                     let width = string.then(|| {
                         results
@@ -547,7 +555,8 @@ fn step(
             let src_sql = quote(&src.physical);
             let result = |o: &Outcome, params: &mut Vec<Sql>| match o {
                 Outcome::Literal { value } => literal(value, params, dialect),
-                Outcome::SystemMissing {} => "NULL".to_string(),
+                // only numeric targets take system missing (checked above)
+                Outcome::SystemMissing {} => dialect.null_number().to_string(),
                 Outcome::Copy {} => src_sql.clone(),
             };
             let mut case = String::from("CASE");
@@ -820,13 +829,15 @@ mod tests {
         let sysmis = json!({"kind": "system_missing"});
         let copy = json!({"kind": "copy"});
         let only_sysmis = json!([{"match": {"kind": "system_missing"}, "result": sysmis}]);
-        assert_eq!(
-            code(
-                &mut conn,
-                recode("a", "n", "create", only_sysmis.clone(), sysmis.clone())
-            ),
-            "target_type_ambiguous"
-        );
+        // results that are all system missing create a numeric target of system missing values
+        let mut fresh = setup();
+        let all_sysmis = recode("a", "n", "create", only_sysmis.clone(), sysmis.clone());
+        apply_plan(&mut fresh, "d", &all_sysmis, HASH, "t", None).unwrap();
+        let (back, _) = read_dataset(&mut fresh, "d", false).unwrap();
+        assert!(matches!(
+            back.variable("n").unwrap().values(),
+            statscraft_data::Values::Numeric(v) if v.iter().all(|x| x.is_none())
+        ));
         assert_eq!(
             code(
                 &mut conn,

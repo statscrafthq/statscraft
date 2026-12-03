@@ -1,6 +1,7 @@
 //! Parser tests of XGRAPH.
 
 use super::*;
+use crate::test_util::err;
 
 fn xgraph(source: &str) -> Xgraph {
     let (mut parsed, errors) = parse(source);
@@ -10,12 +11,6 @@ fn xgraph(source: &str) -> Xgraph {
         Command::Xgraph(xgraph) => *xgraph,
         other => panic!("{other:?}"),
     }
-}
-
-fn err(source: &str) -> String {
-    let (_, errors) = parse(source);
-    assert_eq!(errors.len(), 1, "{source}: {errors:?}");
-    errors[0].message.clone()
 }
 
 fn var(name: &str, scale: Option<bool>) -> XgraphDim {

@@ -1,29 +1,155 @@
 //! What the Data View and Variable View show, and the syntax an edit in them becomes.
 
-use crate::i18n::t;
+use crate::i18n::{t, t_args};
 use crate::syntax_text::{number, quote, value};
 use statscraft_data::{Measure, MissingValues, Value, Values, Variable};
-use statscraft_engine::{Currencies, format_value};
+use statscraft_engine::{Currencies, format_value, format_value_decimal};
 
-/// Whether a format takes a typed date (true) or date and time (false) as yyyy-mm-dd and
-/// hh:mm:ss; None for other formats.
-fn date_kind(format: &str) -> Option<bool> {
-    let kind: String = format
+/// The leading letters of a format, upper case: "DATE11" as "DATE".
+fn format_keyword(format: &str) -> String {
+    format
         .chars()
         .take_while(char::is_ascii_alphabetic)
         .collect::<String>()
-        .to_ascii_uppercase();
-    match kind.as_str() {
-        "DATE" | "ADATE" | "EDATE" | "SDATE" => Some(true),
-        "DATETIME" => Some(false),
+        .to_ascii_uppercase()
+}
+
+/// Whether a format takes a typed date (true) or date and time (false) as yyyy-mm-dd and
+/// hh:mm:ss; None for other formats. The formats that show a part of a date (month and year,
+/// quarter) take a whole date too.
+fn date_kind(format: &str) -> Option<bool> {
+    match format_keyword(format).as_str() {
+        "DATE" | "ADATE" | "EDATE" | "SDATE" | "JDATE" | "QYR" | "MOYR" | "WKYR" => Some(true),
+        "DATETIME" | "YMDHMS" => Some(false),
         _ => None,
     }
 }
 
+/// A format that shows a length of time and is typed as one.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Duration {
+    /// TIME: hh:mm:ss, the hours as many as there are.
+    Clock,
+    /// MTIME: mm:ss, the minutes as many as there are.
+    Minutes,
+    /// DTIME: d hh:mm:ss.
+    Days,
+}
+
+fn duration_kind(format: &str) -> Option<Duration> {
+    match format_keyword(format).as_str() {
+        "TIME" => Some(Duration::Clock),
+        "MTIME" => Some(Duration::Minutes),
+        "DTIME" => Some(Duration::Days),
+        _ => None,
+    }
+}
+
+/// A length of time in seconds as the editor shows it: `01:02:03`, `-00:10`, `1 02:03:04`,
+/// with the seconds' fraction as the number gives it. None for a value too large to split.
+fn duration_text(v: f64, kind: Duration, comma: bool) -> Option<String> {
+    if !v.is_finite() || v.abs() >= 1e15 {
+        return None;
+    }
+    let text = number(v.abs());
+    let (whole, fraction) = text.split_once('.').unwrap_or((&text, ""));
+    let whole: u64 = whole.parse().ok()?;
+    let seconds = whole % 60;
+    let seconds = match fraction.is_empty() {
+        true => format!("{seconds:02}"),
+        false => format!("{seconds:02}{}{fraction}", if comma { ',' } else { '.' }),
+    };
+    let sign = if v < 0.0 { "-" } else { "" };
+    Some(match kind {
+        Duration::Clock => format!("{sign}{:02}:{:02}:{seconds}", whole / 3600, whole / 60 % 60),
+        Duration::Minutes => format!("{sign}{:02}:{seconds}", whole / 60),
+        Duration::Days => format!(
+            "{sign}{} {:02}:{:02}:{seconds}",
+            whole / 86_400,
+            whole / 3600 % 24,
+            whole / 60 % 60
+        ),
+    })
+}
+
+/// The seconds a typed length of time stands for, as a number literal; None when the text is
+/// not one (so it may be seconds). Two parts are hours and minutes, except for MTIME where
+/// they are minutes and seconds; DTIME may start with the days and a blank. The fraction of
+/// the seconds is kept as typed, so the number is the one the digits name.
+fn duration_literal(text: &str, kind: Duration, comma: bool) -> Result<Option<String>, String> {
+    let bad = || {
+        let form = match kind {
+            Duration::Clock => "hh:mm:ss",
+            Duration::Minutes => "mm:ss",
+            Duration::Days => "d hh:mm:ss",
+        };
+        t_args(
+            "core-not-a-time",
+            &[("text", format!("{text:?}").into()), ("form", form.into())],
+        )
+    };
+    let text = text.trim();
+    if !text.contains(':') {
+        return Ok(None);
+    }
+    let (negative, text) = match text.strip_prefix('-') {
+        Some(rest) => (true, rest.trim_start()),
+        None => (false, text),
+    };
+    let (days, clock) = match (kind, text.split_once(' ')) {
+        (Duration::Days, Some((days, rest))) => (days, rest.trim_start()),
+        _ => ("0", text),
+    };
+    let whole = |part: &str| -> Result<u64, String> {
+        match !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()) {
+            true => part.parse().map_err(|_| bad()),
+            false => Err(bad()),
+        }
+    };
+    let parts: Vec<&str> = clock.split(':').collect();
+    let (hours, minutes, seconds) = match (parts.len(), kind) {
+        (3, _) => (parts[0], parts[1], parts[2]),
+        (2, Duration::Minutes) => ("0", parts[0], parts[1]),
+        (2, _) => (parts[0], parts[1], "0"),
+        _ => return Err(bad()),
+    };
+    let mark = if comma { ',' } else { '.' };
+    let other = if comma { '.' } else { ',' };
+    if seconds.contains(other) {
+        return Err(bad());
+    }
+    let (second, fraction) = seconds.split_once(mark).unwrap_or((seconds, ""));
+    if seconds.contains(mark) && fraction.is_empty() {
+        return Err(bad());
+    }
+    if !fraction.is_empty() && !fraction.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(bad());
+    }
+    let (days, hours, minutes, second) =
+        (whole(days)?, whole(hours)?, whole(minutes)?, whole(second)?);
+    let minutes_free = kind == Duration::Minutes && parts.len() == 2;
+    if second >= 60 || (minutes >= 60 && !minutes_free) || (kind == Duration::Days && hours >= 24) {
+        return Err(bad());
+    }
+    let total = u128::from(days) * 86_400
+        + u128::from(hours) * 3600
+        + u128::from(minutes) * 60
+        + u128::from(second);
+    if total >= 1_000_000_000_000_000 {
+        return Err(bad());
+    }
+    let sign = if negative { "-" } else { "" };
+    Ok(Some(match fraction.is_empty() {
+        true => format!("{sign}{total}"),
+        false => format!("{sign}{total}.{fraction}"),
+    }))
+}
+
 /// A number shown in its variable's format; a custom currency with the session's SET CCA to
-/// CCE specification.
-pub fn number_text(v: f64, format: &str, currencies: &Currencies) -> String {
-    format_value(v, &currencies.resolve(format), true)
+/// CCE specification, and with `comma` (SET DECIMAL=COMMA) a comma where the formats that take
+/// the setting's mark show a period.
+pub fn number_text(v: f64, format: &str, currencies: &Currencies, comma: bool) -> String {
+    format_value_decimal(v, &currencies.resolve(format), true, comma)
 }
 
 fn label_of<'a>(variable: &Variable<'a>, value: &Value) -> Option<&'a str> {
@@ -40,6 +166,7 @@ pub fn cell_text(
     case: usize,
     labels: bool,
     currencies: &Currencies,
+    comma: bool,
 ) -> String {
     match variable.values() {
         Values::Numeric(values) => match values.get(case) {
@@ -49,7 +176,7 @@ pub fn cell_text(
                 .flatten()
             {
                 Some(label) => label.to_string(),
-                None => number_text(v, variable.format(), currencies),
+                None => number_text(v, variable.format(), currencies, comma),
             },
         },
         Values::String(values) => {
@@ -65,28 +192,41 @@ pub fn cell_text(
     }
 }
 
-/// What the cell editor starts with: the full value, not rounded to the display format.
-pub fn edit_text(variable: &Variable, case: usize) -> String {
+/// What the cell editor starts with: the full value, not rounded to the display format, with a
+/// comma for the decimal mark under SET DECIMAL=COMMA.
+pub fn edit_text(variable: &Variable, case: usize, comma: bool) -> String {
     match variable.values() {
         Values::Numeric(values) => match values.get(case) {
             None => String::new(),
-            Some(v) => match date_kind(variable.format()) {
-                // the form the editor reads back: yyyy-mm-dd, with hh:mm:ss for a date and time
-                Some(date_only) => {
-                    let text = format_value(v, "YMDHMS19", true);
-                    let cut = if date_only { 10 } else { text.len() };
-                    text.get(..cut).unwrap_or(&text).to_string()
-                }
-                None => number(v),
-            },
+            Some(v) => edit_number_text(variable, v, comma),
         },
         Values::String(values) => values.get(case).to_string(),
     }
 }
 
+/// A number as the cell editor of `variable` takes it: a date or a length of time in its own
+/// form, otherwise the number with a comma for the decimal mark under SET DECIMAL=COMMA.
+pub fn edit_number_text(variable: &Variable, v: f64, comma: bool) -> String {
+    match date_kind(variable.format()) {
+        // the form the editor reads back: yyyy-mm-dd, with hh:mm:ss for a date and time
+        Some(date_only) => {
+            let text = format_value(v, "YMDHMS19", true);
+            let cut = if date_only { 10 } else { text.len() };
+            text.get(..cut).unwrap_or(&text).to_string()
+        }
+        None => {
+            match duration_kind(variable.format()).and_then(|kind| duration_text(v, kind, comma)) {
+                Some(text) => text,
+                None if comma => number(v).replace('.', ","),
+                None => number(v),
+            }
+        }
+    }
+}
+
 /// yyyy-mm-dd, optionally followed by hh:mm or hh:mm:ss, as an expression.
 fn date_expression(text: &str) -> Result<String, String> {
-    let bad = || format!("{text:?} is not a date; type it as yyyy-mm-dd");
+    let bad = || t_args("core-not-a-date", &[("text", format!("{text:?}").into())]);
     let (date, time) = text.split_once(' ').unwrap_or((text, ""));
     let parts: Vec<i64> = date
         .split('-')
@@ -95,7 +235,15 @@ fn date_expression(text: &str) -> Result<String, String> {
     let [year, month, day] = parts[..] else {
         return Err(bad());
     };
-    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || year < 1583 {
+    // a day the month does not have would roll over into the next month without a word
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let last = match month {
+        2 if leap => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    };
+    if !(1..=12).contains(&month) || !(1..=last).contains(&day) || year < 1583 {
         return Err(bad());
     }
     let mut expression = format!("DATE.DMY({day}, {month}, {year})");
@@ -115,24 +263,351 @@ fn date_expression(text: &str) -> Result<String, String> {
     Ok(expression)
 }
 
+/// A number written with thousands marks (1,234,567 or 1.234.567,5 under a decimal comma): the
+/// same number as a plain literal, and whether the marks are ambiguous. The marks must stand
+/// in groups of three after one to three leading digits. A single mark with no decimal mark
+/// after it ("1,234") reads as a thousands mark or as a decimal comma, so it is flagged and
+/// the caller refuses it rather than guess. None when the text has no such marks.
+fn group_marks(text: &str, comma: bool) -> Option<(String, bool)> {
+    let (group, decimal) = if comma { ('.', ',') } else { (',', '.') };
+    let (sign, unsigned) = match text.strip_prefix(['-', '+']) {
+        Some(rest) => (&text[..1], rest),
+        None => ("", text),
+    };
+    let (whole, fraction) = match unsigned.split_once(decimal) {
+        Some((whole, fraction)) => (whole, Some(fraction)),
+        None => (unsigned, None),
+    };
+    let mut parts = whole.split(group);
+    let first = parts.next()?;
+    let rest: Vec<&str> = parts.collect();
+    let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
+    if rest.is_empty()
+        || !(1..=3).contains(&first.len())
+        || !digits(first)
+        || !rest.iter().all(|g| g.len() == 3 && digits(g))
+    {
+        return None;
+    }
+    let fraction = fraction.map(|f| format!(".{f}")).unwrap_or_default();
+    let ambiguous = rest.len() == 1 && fraction.is_empty();
+    Some((
+        format!("{sign}{first}{}{fraction}", rest.concat()),
+        ambiguous,
+    ))
+}
+
+/// A number typed into a cell, as the literal the syntax takes. Under SET DECIMAL=COMMA the
+/// mark is the comma and a period is refused, as the F format reads it.
+fn typed_number(text: &str, comma: bool) -> Result<String, String> {
+    let text = text.trim();
+    match group_marks(text, comma) {
+        Some((plain, false)) => {
+            return value(&plain, false)
+                .map_err(|_| t_args("core-not-number", &[("text", format!("{text:?}").into())]));
+        }
+        Some((_, true)) if !comma => {
+            return Err(t_args(
+                "core-not-number-group",
+                &[("text", format!("{text:?}").into())],
+            ));
+        }
+        _ => {}
+    }
+    if !comma {
+        return value(text, false);
+    }
+    if text.contains('.') {
+        return Err(t_args(
+            "core-not-number-comma",
+            &[("text", format!("{text:?}").into())],
+        ));
+    }
+    value(&text.replace(',', "."), false)
+        .map_err(|_| t_args("core-not-number", &[("text", format!("{text:?}").into())]))
+}
+
+/// A number typed into a numeric cell, or else the text of a value label of the variable (any
+/// case, spaces at the ends left out) as the code it labels: a number is a number even when a
+/// label reads the same, and a text that is the label of two values, or of none, is refused.
+fn typed_or_labelled(variable: &Variable, text: &str, comma: bool) -> Result<String, String> {
+    let error = match typed_number(text, comma) {
+        Ok(number) => return Ok(number),
+        Err(error) => error,
+    };
+    let labels = variable.value_labels();
+    if labels.is_empty() {
+        return Err(error);
+    }
+    let wanted = text.trim().to_lowercase();
+    let mut codes = labels
+        .iter()
+        .filter(|(_, label)| label.trim().to_lowercase() == wanted)
+        .filter_map(|(code, _)| match code {
+            Value::Number(code) => Some(*code),
+            Value::String(_) => None,
+        });
+    match (codes.next(), codes.next()) {
+        (Some(code), None) => Ok(number(code)),
+        (Some(_), Some(_)) => Err(t_args(
+            "core-label-of-many",
+            &[
+                ("text", format!("{text:?}").into()),
+                ("variable", variable.name().into()),
+            ],
+        )),
+        _ => Err(t_args(
+            "core-not-number-or-label",
+            &[
+                ("text", format!("{text:?}").into()),
+                ("variable", variable.name().into()),
+            ],
+        )),
+    }
+}
+
 /// The syntax that sets one cell: `case` counts from 0, `$CASENUM` from 1. An empty numeric
-/// cell becomes system-missing.
-pub fn cell_edit(variable: &Variable, case: usize, text: &str) -> Result<String, String> {
+/// cell becomes system-missing. With `comma` a number is typed with a decimal comma.
+pub fn cell_edit(
+    variable: &Variable,
+    case: usize,
+    text: &str,
+    comma: bool,
+) -> Result<String, String> {
     let trimmed = text.trim();
     let new = if variable.is_string() {
         quote(text)
     } else if trimmed.is_empty() {
         "$SYSMIS".to_string()
-    } else if date_kind(variable.format()).is_some() && trimmed.parse::<f64>().is_err() {
-        date_expression(trimmed)?
+    } else if date_kind(variable.format()).is_some() {
+        // seconds typed as a number, or a date
+        typed_number(trimmed, comma).or_else(|_| date_expression(trimmed))?
+    } else if let Some(kind) = duration_kind(variable.format()) {
+        // seconds typed as a number, or a length of time
+        match duration_literal(trimmed, kind, comma)? {
+            Some(literal) => literal,
+            None => typed_number(trimmed, comma)?,
+        }
     } else {
-        value(trimmed, false)?
+        typed_or_labelled(variable, trimmed, comma)?
     };
     Ok(format!(
         "IF ($CASENUM = {}) {} = {new}.",
         case + 1,
         variable.name()
     ))
+}
+
+/// Tab-separated text as rows of fields, the way a spreadsheet copies cells: a field in double
+/// quotes may hold tabs, line breaks and doubled quotes, a carriage return before a line break is
+/// no part of the field, and the line break that ends the last line makes no empty row.
+pub fn parse_pasted(text: &str) -> Vec<Vec<String>> {
+    let mut rows = Vec::new();
+    let mut row = Vec::new();
+    let mut field = String::new();
+    let mut quoted = false;
+    // a quote opened in the field, so that an empty one in quotes is a field too
+    let mut opened = false;
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if quoted {
+            match c {
+                '"' if chars.peek() == Some(&'"') => {
+                    field.push('"');
+                    chars.next();
+                }
+                '"' => quoted = false,
+                c => field.push(c),
+            }
+            continue;
+        }
+        match c {
+            '"' if field.is_empty() => {
+                quoted = true;
+                opened = true;
+            }
+            '\t' => {
+                row.push(std::mem::take(&mut field));
+                opened = false;
+            }
+            '\r' => {}
+            '\n' => {
+                row.push(std::mem::take(&mut field));
+                rows.push(std::mem::take(&mut row));
+                opened = false;
+            }
+            c => field.push(c),
+        }
+    }
+    if opened || !field.is_empty() || !row.is_empty() {
+        row.push(field);
+        rows.push(row);
+    }
+    rows
+}
+
+/// The most cells one paste takes, and the time they may take, in nanoseconds: 12 seconds. A cell
+/// is one command, some 20 microseconds as measured (40 here); the first change of a column in a
+/// run copies it, as Undo keeps the data from before (about 1.5 nanoseconds a case for a number,
+/// 16 for a string), and the cells after it change it in place. A case that the paste adds
+/// copies each column's bitmap of missing values, about 0.015 nanoseconds a case and variable.
+pub const PASTE_CAP: usize = 200_000;
+pub(crate) const PASTE_BUDGET_NS: u64 = 12_000_000_000;
+const CELL_NS: u64 = 40_000;
+const NUMBER_CASE_NS: u64 = 2;
+const STRING_CASE_NS: u64 = 20;
+/// Per added case, a case count times the variables over this, in nanoseconds.
+const ADDED_CASE_DIVISOR: u64 = 40;
+
+/// The time in nanoseconds the engine takes for a paste of `rows` rows of `width` columns whose
+/// first cell is at (`row`, `column`).
+fn paste_cost(
+    data: &statscraft_data::Dataset,
+    column: usize,
+    row: usize,
+    rows: usize,
+    width: usize,
+) -> u64 {
+    let (cases, variables) = (data.case_count() as u64, data.variable_count());
+    let cases_after = cases.max((row + rows) as u64);
+    let added = cases_after - cases;
+    let copy = |variable: usize| match data.variable_at(variable).is_string() {
+        true => STRING_CASE_NS,
+        false => NUMBER_CASE_NS,
+    };
+    // each cell is a command, and so is each added case, which also grows each column
+    let cells = (rows * width) as u64;
+    let grown = CELL_NS + cases_after / ADDED_CASE_DIVISOR * variables as u64;
+    let mut cost = CELL_NS
+        .saturating_mul(cells)
+        .saturating_add(added.saturating_mul(grown));
+    // the first change of a column in a run copies it: every column when a case is added, and
+    // the columns that get a cell
+    if added > 0 {
+        let copies: u64 = (0..variables).map(copy).sum();
+        cost = cost.saturating_add(copies.saturating_mul(cases_after));
+    }
+    let copies: u64 = (column..column + width).map(copy).sum();
+    cost.saturating_add(copies.saturating_mul(cases_after))
+}
+
+/// Why a paste of `cells` cells that takes `cost` nanoseconds is refused, or None, when a paste
+/// may take `budget` nanoseconds (the program's is `PASTE_BUDGET_NS`; a test may use a small
+/// one). `floor` is the cost of pasting one cell at the same place: what the file costs before
+/// any cell. The cost grows with the cells by a constant and parts that do not fall, so the line
+/// from one cell to all of them lies above it, and the number of cells on that line at the
+/// budget fits.
+pub(crate) fn refusal(cells: usize, cost: u64, floor: u64, budget: u64) -> Option<String> {
+    if cells <= PASTE_CAP && cost <= budget {
+        return None;
+    }
+    if floor > budget {
+        return Some(t_args(
+            "core-paste-file-too-large",
+            &[("seconds", (budget / 1_000_000_000).into())],
+        ));
+    }
+    let by_time = match cost > budget {
+        true => {
+            let more = cells.max(1) as u128 - 1;
+            1 + more * u128::from(budget - floor) / u128::from(cost - floor)
+        }
+        false => cells as u128,
+    };
+    let most = by_time.min(PASTE_CAP as u128);
+    Some(t_args(
+        "core-paste-too-many",
+        &[("most", most.to_string().into()), ("cells", cells.into())],
+    ))
+}
+
+/// What a paste does: the syntax, and the block of cells it fills (rows from the first one,
+/// columns from the first one).
+pub struct Pasted {
+    pub syntax: String,
+    pub rows: usize,
+    pub columns: usize,
+}
+
+/// The syntax that pastes tab-separated `text` with its first cell at (`row`, `column`), both from
+/// 0; a `row` after the last case starts new cases. Each cell is typed as the cell editor takes
+/// it (`cell_edit`), and one cell that does not fit its variable refuses the whole paste, so
+/// that it is one step to undo or nothing. A row with fewer fields than the others leaves the
+/// cells after its last field as they are. The names of the variables on a first line, as the
+/// window's Copy puts them, are no data.
+pub fn paste_cells(
+    data: &statscraft_data::Dataset,
+    at: (usize, usize),
+    text: &str,
+    comma: bool,
+) -> Result<Pasted, String> {
+    paste_cells_within(data, at, text, comma, PASTE_BUDGET_NS)
+}
+
+/// `paste_cells` with the time a paste may take given in nanoseconds (for a test with a small
+/// one); the program's own pastes use `PASTE_BUDGET_NS`.
+pub(crate) fn paste_cells_within(
+    data: &statscraft_data::Dataset,
+    (row, column): (usize, usize),
+    text: &str,
+    comma: bool,
+    budget: u64,
+) -> Result<Pasted, String> {
+    let mut rows = parse_pasted(text);
+    let variables = data.variable_count();
+    if rows.is_empty() || column >= variables {
+        return Err(t("core-paste-nothing").into());
+    }
+    let named = |c: usize| data.variable_at(column + c).name().to_string();
+    if rows.len() > 1
+        && rows[0].len() <= variables - column
+        && rows[0].iter().enumerate().all(|(c, f)| *f == named(c))
+    {
+        rows.remove(0);
+    }
+    let width = rows.iter().map(Vec::len).max().unwrap_or(0);
+    if column + width > variables {
+        return Err(t_args(
+            "core-paste-columns",
+            &[
+                ("width", width.into()),
+                ("left", (variables - column).into()),
+                ("first", named(0).into()),
+            ],
+        ));
+    }
+    let cases = data.case_count();
+    if row > cases {
+        return Err(t("core-paste-where").into());
+    }
+    let cells = rows.len().saturating_mul(width);
+    let cost = paste_cost(data, column, row, rows.len(), width);
+    let floor = paste_cost(data, column, row, 1, 1);
+    if let Some(message) = refusal(cells, cost, floor, budget) {
+        return Err(message);
+    }
+    let mut lines = vec!["ADD CASE.".to_string(); (row + rows.len()).saturating_sub(cases)];
+    for (r, fields) in rows.iter().enumerate() {
+        for (c, field) in fields.iter().enumerate() {
+            let variable = data.variable_at(column + c);
+            let line = cell_edit(&variable, row + r, field, comma).map_err(|message| {
+                t_args(
+                    "core-paste-row-variable",
+                    &[
+                        ("row", (r + 1).into()),
+                        ("variable", variable.name().into()),
+                        ("message", message.into()),
+                    ],
+                )
+            })?;
+            lines.push(line);
+        }
+    }
+    Ok(Pasted {
+        syntax: lines.join("\n"),
+        rows: rows.len(),
+        columns: width,
+    })
 }
 
 /// The syntax that clears the cells of the cases `first` to `last` (from 0) of `variables`:
@@ -234,13 +709,30 @@ fn split_format(format: &str) -> (String, usize, usize) {
     )
 }
 
-fn bound_text(v: f64) -> String {
+/// A number as the Variables tab shows it: a comma for the decimal mark under SET DECIMAL=COMMA.
+fn shown(v: f64, comma: bool) -> String {
+    match comma {
+        true => number(v).replace('.', ","),
+        false => number(v),
+    }
+}
+
+/// What separates the items of a list of missing values: a comma, or a semicolon under a
+/// decimal comma, where the comma is part of the numbers.
+fn list_mark(comma: bool) -> &'static str {
+    match comma {
+        true => "; ",
+        false => ", ",
+    }
+}
+
+fn bound_text(v: f64, comma: bool) -> String {
     if v == f64::MIN {
         "LO".into()
     } else if v == f64::MAX {
         "HI".into()
     } else {
-        number(v)
+        shown(v, comma)
     }
 }
 
@@ -255,6 +747,30 @@ fn capitalized(word: &str) -> String {
     })
 }
 
+/// A Variable View value as the window shows it: the words of Type, Align, Measure and Role in
+/// the window's language. The cell editor and the syntax keep the English words.
+pub fn shown_field(field: Field, text: String) -> String {
+    let shown = match (field, text.as_str()) {
+        (Field::Type, "String") => t("core-type-string"),
+        (Field::Type, "Date") => t("core-type-date"),
+        (Field::Type, "Numeric") => t("core-type-numeric"),
+        (Field::Align, "Left") => t("core-align-left"),
+        (Field::Align, "Right") => t("core-align-right"),
+        (Field::Align, "Center") => t("core-align-center"),
+        (Field::Measure, "Nominal") => t("core-measure-nominal"),
+        (Field::Measure, "Ordinal") => t("core-measure-ordinal"),
+        (Field::Measure, "Scale") => t("core-measure-scale"),
+        (Field::Role, "Input") => t("core-role-input"),
+        (Field::Role, "Target") => t("core-role-target"),
+        (Field::Role, "Both") => t("core-role-both"),
+        (Field::Role, "None") => t("core-role-none"),
+        (Field::Role, "Partition") => t("core-role-partition"),
+        (Field::Role, "Split") => t("core-role-split"),
+        _ => return text,
+    };
+    shown.to_string()
+}
+
 fn measure_name(measure: Measure) -> &'static str {
     match measure {
         Measure::Unknown => "",
@@ -266,7 +782,7 @@ fn measure_name(measure: Measure) -> &'static str {
 
 /// The text of one Variable View cell. Value labels and missing values are written the way the
 /// editor reads them back: `1 = Yes; 2 = No` and `98, 99` or `LO THRU -1, 999`.
-pub fn field_text(variable: &Variable, field: Field) -> String {
+pub fn field_text(variable: &Variable, field: Field, comma: bool) -> String {
     let (_, width, decimals) = split_format(variable.format());
     match field {
         Field::Name => variable.name().to_string(),
@@ -284,7 +800,7 @@ pub fn field_text(variable: &Variable, field: Field) -> String {
             .value_labels()
             .iter()
             .map(|(v, label)| match v {
-                Value::Number(n) => format!("{} = {label}", number(*n)),
+                Value::Number(n) => format!("{} = {label}", shown(*n, comma)),
                 Value::String(s) => format!("{s} = {label}"),
             })
             .collect::<Vec<_>>()
@@ -293,17 +809,21 @@ pub fn field_text(variable: &Variable, field: Field) -> String {
             MissingValues::None => String::new(),
             MissingValues::Numbers(values) => values
                 .iter()
-                .map(|v| number(*v))
+                .map(|v| shown(*v, comma))
                 .collect::<Vec<_>>()
-                .join(", "),
+                .join(list_mark(comma)),
             MissingValues::Range { low, high, extra } => {
-                let mut text = format!("{} THRU {}", bound_text(*low), bound_text(*high));
+                let mut text = format!(
+                    "{} THRU {}",
+                    bound_text(*low, comma),
+                    bound_text(*high, comma)
+                );
                 if let Some(extra) = extra {
-                    text.push_str(&format!(", {}", number(*extra)));
+                    text.push_str(&format!("{}{}", list_mark(comma), shown(*extra, comma)));
                 }
                 text
             }
-            MissingValues::Strings(values) => values.join(", "),
+            MissingValues::Strings(values) => values.join(list_mark(comma)),
         },
         Field::Columns => variable
             .display_width()
@@ -319,11 +839,11 @@ pub fn field_text(variable: &Variable, field: Field) -> String {
     }
 }
 
-fn missing_item(item: &str) -> Result<String, String> {
+fn missing_item(item: &str, comma: bool) -> Result<String, String> {
     let bound = |text: &str| match text.trim().to_ascii_uppercase().as_str() {
         "LO" | "LOWEST" => Ok("LOWEST".to_string()),
         "HI" | "HIGHEST" => Ok("HIGHEST".to_string()),
-        _ => value(text, false),
+        _ => typed_number(text, comma),
     };
     let upper = item.to_ascii_uppercase();
     match upper.find(" THRU ") {
@@ -332,7 +852,7 @@ fn missing_item(item: &str) -> Result<String, String> {
             bound(&item[..at])?,
             bound(&item[at + 6..])?
         )),
-        None => value(item, false),
+        None => typed_number(item, comma),
     }
 }
 
@@ -364,31 +884,31 @@ const fn kind(
 /// The formats of the dialog: numbers, dates and times, and strings (last). The narrowest
 /// widths are those a format needs to show its values.
 pub const FORMAT_KINDS: [FormatKind; 23] = [
-    kind("F", "Numeric", 1, true),
-    kind("COMMA", "Comma (1,234.5)", 1, true),
-    kind("DOT", "Dot (1.234,5)", 1, true),
-    kind("DOLLAR", "Dollar ($1,234.50)", 2, true),
-    kind("PCT", "Percent (12.5%)", 1, true),
-    kind("E", "Scientific (1.2E+03)", 6, true),
-    kind("N", "Leading zeros (00123)", 1, false),
-    kind("DATE", "Date dd-mmm-yyyy", 9, false),
-    kind("ADATE", "Date mm/dd/yyyy", 8, false),
-    kind("EDATE", "Date dd.mm.yyyy", 8, false),
-    kind("SDATE", "Date yyyy/mm/dd", 8, false),
-    kind("JDATE", "Day of the year yyyyddd", 5, false),
-    kind("QYR", "Quarter and year", 6, false),
-    kind("MOYR", "Month and year", 6, false),
-    kind("WKYR", "Week and year", 8, false),
-    kind("WKDAY", "Day of the week", 2, false),
-    kind("MONTH", "Month", 3, false),
-    kind("DATETIME", "Date and time", 17, true),
-    kind("YMDHMS", "Date and time yyyy-mm-dd", 16, false),
-    kind("TIME", "Time hh:mm:ss", 5, true),
-    kind("MTIME", "Minutes mm:ss", 5, true),
-    kind("DTIME", "Days and time", 8, false),
+    kind("F", "core-format-numeric", 1, true),
+    kind("COMMA", "core-format-comma", 1, true),
+    kind("DOT", "core-format-dot", 1, true),
+    kind("DOLLAR", "core-format-dollar", 2, true),
+    kind("PCT", "core-format-percent", 1, true),
+    kind("E", "core-format-scientific", 6, true),
+    kind("N", "core-format-leading-zeros", 1, false),
+    kind("DATE", "core-format-date", 9, false),
+    kind("ADATE", "core-format-adate", 8, false),
+    kind("EDATE", "core-format-edate", 8, false),
+    kind("SDATE", "core-format-sdate", 8, false),
+    kind("JDATE", "core-format-jdate", 5, false),
+    kind("QYR", "core-format-qyr", 6, false),
+    kind("MOYR", "core-format-moyr", 6, false),
+    kind("WKYR", "core-format-wkyr", 8, false),
+    kind("WKDAY", "core-format-wkday", 2, false),
+    kind("MONTH", "core-format-month", 3, false),
+    kind("DATETIME", "core-format-datetime", 17, true),
+    kind("YMDHMS", "core-format-ymdhms", 16, false),
+    kind("TIME", "core-format-time", 5, true),
+    kind("MTIME", "core-format-mtime", 5, true),
+    kind("DTIME", "core-format-dtime", 8, false),
     FormatKind {
         keyword: "A",
-        label: "String",
+        label: "core-format-string",
         min: 1,
         max: 32_767,
         decimals: false,
@@ -409,6 +929,40 @@ fn is_time(format: &str) -> bool {
     FORMAT_KINDS[7..STRING_KIND]
         .iter()
         .any(|k| k.keyword == keyword)
+}
+
+/// Why `width` and `decimals` do not make a format of this kind, if they do not.
+fn check_format(kind: &FormatKind, width: usize, decimals: usize) -> Result<(), String> {
+    if width < kind.min || width > kind.max {
+        return Err(t_args(
+            "core-width-range",
+            &[
+                ("format", t(kind.label).into()),
+                ("min", kind.min.into()),
+                ("max", kind.max.into()),
+            ],
+        ));
+    }
+    if decimals > 0 && !kind.decimals {
+        return Err(t_args(
+            "core-no-decimals",
+            &[("format", t(kind.label).into())],
+        ));
+    }
+    if decimals > 16 || (decimals > 0 && decimals >= width) {
+        return Err(t("core-decimals-range").into());
+    }
+    Ok(())
+}
+
+/// Checks a format written as text, such as F8.2, when the dialog offers its kind; the others
+/// are left to the command.
+fn check_text_format(format: &str) -> Result<(), String> {
+    let (keyword, width, decimals) = split_format(format);
+    match FORMAT_KINDS.iter().find(|k| k.keyword == keyword) {
+        Some(kind) => check_format(kind, width, decimals),
+        None => Ok(()),
+    }
 }
 
 /// The Type and Format dialog of one variable.
@@ -469,25 +1023,14 @@ impl FormatChoice {
             .width
             .trim()
             .parse()
-            .map_err(|_| "the width must be a whole number".to_string())?;
-        if width < kind.min || width > kind.max {
-            return Err(format!(
-                "{} takes a width from {} to {}",
-                kind.label, kind.min, kind.max
-            ));
-        }
+            .map_err(|_| t("core-width-whole").to_string())?;
         let decimals: usize = match self.decimals.trim() {
             "" => 0,
             text => text
                 .parse()
-                .map_err(|_| "the decimals must be a whole number".to_string())?,
+                .map_err(|_| t("core-decimals-whole").to_string())?,
         };
-        if decimals > 0 && !kind.decimals {
-            return Err(format!("{} takes no decimals", kind.label));
-        }
-        if decimals > 16 || (decimals > 0 && decimals >= width) {
-            return Err("the decimals must be fewer than the width, at most 16".into());
-        }
+        check_format(kind, width, decimals)?;
         let format = match decimals {
             0 => format!("{}{width}", kind.keyword),
             d => format!("{}{width}.{d}", kind.keyword),
@@ -495,17 +1038,14 @@ impl FormatChoice {
         let name = &self.name;
         // F8 and F8.0 are the same format
         if split_format(&format) == split_format(&self.current) {
-            return Err("choose another format, width or decimals".into());
+            return Err(t("core-format-unchanged").into());
         }
         if self.string && self.kind != STRING_KIND && !["F", "COMMA", "DOT"].contains(&kind.keyword)
         {
-            return Err(
-                "a string becomes a number as Numeric, Comma or Dot; choose another format after"
-                    .into(),
-            );
+            return Err(t("core-string-to-number").into());
         }
         Ok(if self.string || self.kind == STRING_KIND {
-            format!("ALTER TYPE {name} ({format}).")
+            format!("ALTER TYPE {name} ({format}) /PRINT=NONE.")
         } else {
             format!("FORMATS {name} ({format}).")
         })
@@ -515,28 +1055,45 @@ impl FormatChoice {
 /// Lines of `code<separator>label` pasted at once. The separator is the first of tab,
 /// semicolon, equals sign and comma that the text holds; a line splits at its first separator.
 /// Empty lines are left out.
-pub fn parse_labels(text: &str) -> Result<Vec<(String, String)>, String> {
-    let separator = ['\t', ';', '=', ',']
-        .into_iter()
+/// Under a decimal comma the comma is no separator, as it is part of the codes.
+pub fn parse_labels(text: &str, comma: bool) -> Result<Vec<(String, String)>, String> {
+    let separators: &[char] = match comma {
+        true => &['\t', ';', '='],
+        false => &['\t', ';', '=', ','],
+    };
+    let separator = separators
+        .iter()
+        .copied()
         .find(|s| text.contains(*s))
-        .ok_or("put a tab, semicolon, equals sign or comma between each code and its label")?;
+        .ok_or(match comma {
+            true => t("core-no-separator-comma"),
+            false => t("core-no-separator"),
+        })?;
     text.lines()
         .map(str::trim)
         .filter(|line| !line.is_empty())
         .map(|line| {
             line.split_once(separator)
                 .map(|(code, label)| (code.trim().to_string(), label.trim().to_string()))
-                .ok_or_else(|| format!("{line:?} has no {}", separator_name(separator)))
+                .ok_or_else(|| {
+                    t_args(
+                        "core-line-no-separator",
+                        &[
+                            ("line", format!("{line:?}").into()),
+                            ("separator", separator_name(separator).into()),
+                        ],
+                    )
+                })
         })
         .collect()
 }
 
 fn separator_name(separator: char) -> &'static str {
     match separator {
-        '\t' => "tab",
-        ';' => "semicolon",
-        '=' => "equals sign",
-        _ => "comma",
+        '\t' => t("core-tab-lower"),
+        ';' => t("core-semicolon-lower"),
+        '=' => t("core-equals-sign"),
+        _ => t("core-comma-lower"),
     }
 }
 
@@ -555,19 +1112,21 @@ pub struct LabelsEditor {
     /// Pasting many at once instead of the list.
     pub quick: bool,
     pub pasted: String,
+    /// SET DECIMAL=COMMA: the codes are typed with a decimal comma.
+    comma: bool,
     /// With pasting: the pasted list becomes the whole set (VALUE LABELS) instead of adding
     /// and changing codes (ADD VALUE LABELS).
     pub replace: bool,
 }
 
 impl LabelsEditor {
-    pub fn of(variable: &Variable, others: Vec<String>) -> Self {
+    pub fn of(variable: &Variable, others: Vec<String>, comma: bool) -> Self {
         let pairs: Vec<(String, String)> = variable
             .value_labels()
             .iter()
             .map(|(v, label)| {
                 let code = match v {
-                    Value::Number(n) => number(*n),
+                    Value::Number(n) => shown(*n, comma),
                     Value::String(s) => s.trim_end().to_string(),
                 };
                 (code, label.clone())
@@ -582,6 +1141,7 @@ impl LabelsEditor {
             pairs,
             quick: false,
             pasted: String::new(),
+            comma,
             replace: false,
         }
     }
@@ -593,7 +1153,7 @@ impl LabelsEditor {
         }
         let names = names.join(" ");
         let (pairs, command) = if self.quick {
-            let pairs = parse_labels(&self.pasted)?;
+            let pairs = parse_labels(&self.pasted, self.comma)?;
             let command = if self.replace {
                 "VALUE LABELS"
             } else {
@@ -608,21 +1168,24 @@ impl LabelsEditor {
                 .cloned()
                 .collect();
             if pairs == self.original && !self.apply_to_others {
-                return Err("change, add or remove a label".into());
+                return Err(t("core-labels-unchanged").into());
             }
             (pairs, "VALUE LABELS")
         };
         if pairs.is_empty() && command == "ADD VALUE LABELS" {
-            return Err("paste at least one code and label".into());
+            return Err(t("core-paste-one").into());
         }
         let mut items = Vec::new();
         for (code, label) in &pairs {
             if code.trim().is_empty() {
-                return Err(format!("give the code of the label {label:?}"));
+                return Err(t_args(
+                    "core-give-code",
+                    &[("label", format!("{label:?}").into())],
+                ));
             }
             let code = match self.string {
                 true => quote(code.trim_end()),
-                false => value(code, false)?,
+                false => typed_number(code, self.comma)?,
             };
             items.push(format!("{code} {}", quote(label)));
         }
@@ -646,10 +1209,12 @@ pub struct MissingEditor {
     pub high: String,
     pub extra: String,
     original: String,
+    /// SET DECIMAL=COMMA: the numbers are typed with a decimal comma.
+    comma: bool,
 }
 
 impl MissingEditor {
-    pub fn of(variable: &Variable, others: Vec<String>) -> Self {
+    pub fn of(variable: &Variable, others: Vec<String>, comma: bool) -> Self {
         let mut d = Self {
             name: variable.name().to_string(),
             string: variable.is_string(),
@@ -661,12 +1226,13 @@ impl MissingEditor {
             high: String::new(),
             extra: String::new(),
             original: String::new(),
+            comma,
         };
         match variable.missing_values() {
             MissingValues::None => {}
             MissingValues::Numbers(values) => {
                 for (slot, v) in d.values.iter_mut().zip(values) {
-                    *slot = number(*v);
+                    *slot = shown(*v, comma);
                 }
             }
             MissingValues::Strings(values) => {
@@ -676,9 +1242,9 @@ impl MissingEditor {
             }
             MissingValues::Range { low, high, extra } => {
                 d.range = true;
-                d.low = bound_text(*low);
-                d.high = bound_text(*high);
-                d.extra = extra.map(number).unwrap_or_default();
+                d.low = bound_text(*low, comma);
+                d.high = bound_text(*high, comma);
+                d.extra = extra.map(|v| shown(v, comma)).unwrap_or_default();
             }
         }
         d.original = d.items().unwrap_or_default();
@@ -690,21 +1256,21 @@ impl MissingEditor {
         let mut items = Vec::new();
         if self.range {
             if self.string {
-                return Err("a range works only with numeric variables".into());
+                return Err(t("core-range-numeric").into());
             }
             match (self.low.trim(), self.high.trim()) {
                 ("", "") => {}
-                ("", _) | (_, "") => return Err("give both ends of the range".into()),
-                (low, high) => items.push(missing_item(&format!("{low} THRU {high}"))?),
+                ("", _) | (_, "") => return Err(t("core-both-ends").into()),
+                (low, high) => items.push(missing_item(&format!("{low} THRU {high}"), self.comma)?),
             }
             if !self.extra.trim().is_empty() {
-                items.push(value(&self.extra, false)?);
+                items.push(typed_number(&self.extra, self.comma)?);
             }
         } else {
             for v in self.values.iter().filter(|v| !v.trim().is_empty()) {
                 items.push(match self.string {
                     true => quote(v.trim_end()),
-                    false => missing_item(v)?,
+                    false => missing_item(v, self.comma)?,
                 });
             }
         }
@@ -714,7 +1280,7 @@ impl MissingEditor {
     pub fn syntax(&self) -> Result<String, String> {
         let items = self.items()?;
         if items == self.original && !self.apply_to_others {
-            return Err("change, add or remove a missing value".into());
+            return Err(t("core-missing-unchanged").into());
         }
         let mut names = vec![self.name.as_str()];
         if self.apply_to_others {
@@ -728,10 +1294,22 @@ impl MissingEditor {
 /// and the first few.
 pub fn listed(names: &[String]) -> String {
     match names {
-        [] => "nothing".into(),
+        [] => t("core-nothing").into(),
         [one] => one.clone(),
-        [first @ .., last] if names.len() <= 6 => format!("{} and {last}", first.join(", ")),
-        _ => format!("{} variables ({}, ...)", names.len(), names[..4].join(", ")),
+        [first @ .., last] if names.len() <= 6 => t_args(
+            "core-listed-and",
+            &[
+                ("first", first.join(", ").into()),
+                ("last", last.as_str().into()),
+            ],
+        ),
+        _ => t_args(
+            "core-listed-many",
+            &[
+                ("count", names.len().into()),
+                ("first", names[..4].join(", ").into()),
+            ],
+        ),
     }
 }
 
@@ -739,37 +1317,43 @@ pub fn listed(names: &[String]) -> String {
 /// a numeric variable, F8.2 as Insert variable gives, at the end of the dictionary.
 pub fn new_variable(name: &str) -> Result<String, String> {
     match name.trim() {
-        "" => Err("a variable needs a name".into()),
+        "" => Err(t("core-name-needed").into()),
         name => Ok(format!("NUMERIC {name} (F8.2).")),
     }
 }
 
 /// The syntax for an edit of a Variable View cell, or None when the text did not change.
-pub fn field_edit(variable: &Variable, field: Field, text: &str) -> Result<Option<String>, String> {
-    if text == field_text(variable, field) {
+pub fn field_edit(
+    variable: &Variable,
+    field: Field,
+    text: &str,
+    comma: bool,
+) -> Result<Option<String>, String> {
+    if text == field_text(variable, field, comma) {
         return Ok(None);
     }
     let name = variable.name();
     let string = variable.is_string();
     let (kind, width, decimals) = split_format(variable.format());
-    let whole = |what: &str| {
+    let whole = |message: &str| {
         text.trim()
             .parse::<usize>()
-            .map_err(|_| format!("the {what} must be a whole number"))
+            .map_err(|_| message.to_string())
     };
     let format = |width: usize, decimals: usize| {
-        if decimals > 0 {
-            format!("FORMATS {name} ({kind}{width}.{decimals}).")
-        } else {
-            format!("FORMATS {name} ({kind}{width}).")
-        }
+        let text = match decimals {
+            0 => format!("{kind}{width}"),
+            _ => format!("{kind}{width}.{decimals}"),
+        };
+        check_text_format(&text)?;
+        Ok::<_, String>(format!("FORMATS {name} ({text})."))
     };
     let syntax = match field {
-        Field::Type => return Err("the type cannot be changed yet".into()),
+        Field::Type => return Err(t("core-type-fixed").into()),
         Field::Name => {
             let new = text.trim();
             if new.is_empty() {
-                return Err("a variable needs a name".into());
+                return Err(t("core-needs-name").into());
             }
             format!("RENAME VARIABLES ({name} = {new}).")
         }
@@ -782,26 +1366,30 @@ pub fn field_edit(variable: &Variable, field: Field, text: &str) -> Result<Optio
                     .chars()
                     .all(|c| c.is_ascii_digit() || c == '.');
             if !valid {
-                return Err(format!("{text:?} is not a format such as F8.2 or A20"));
+                return Err(t_args(
+                    "core-not-a-format",
+                    &[("text", format!("{text:?}").into())],
+                ));
             }
+            check_text_format(&format)?;
             format!("FORMATS {name} ({format}).")
         }
-        Field::Width => format(whole("width")?, decimals),
-        Field::Decimals => format(width, whole("number of decimals")?),
+        Field::Width => format(whole(t("core-width-whole"))?, decimals)?,
+        Field::Decimals => format(width, whole(t("core-decimal-count-whole"))?)?,
         Field::Label => format!("VARIABLE LABELS {name} {}.", quote(text.trim())),
         Field::Values => {
             // shortcut: a label cannot hold ";", which separates the pairs here; add a value
             // label dialog when someone needs one
             let mut pairs = Vec::new();
             for pair in text.split(';').map(str::trim).filter(|p| !p.is_empty()) {
-                let (v, label) = pair
-                    .split_once('=')
-                    .ok_or_else(|| format!("{pair:?} needs the form value = label"))?;
-                pairs.push(format!(
-                    "{} {}",
-                    value(v.trim(), string)?,
-                    quote(label.trim())
-                ));
+                let (v, label) = pair.split_once('=').ok_or_else(|| {
+                    t_args("core-pair-form", &[("pair", format!("{pair:?}").into())])
+                })?;
+                let code = match string {
+                    true => value(v.trim(), true)?,
+                    false => typed_number(v.trim(), comma)?,
+                };
+                pairs.push(format!("{code} {}", quote(label.trim())));
             }
             match pairs.is_empty() {
                 true => format!("VALUE LABELS {name}."),
@@ -810,31 +1398,31 @@ pub fn field_edit(variable: &Variable, field: Field, text: &str) -> Result<Optio
         }
         Field::Missing => {
             let items = text
-                .split(',')
+                .split(if comma { ';' } else { ',' })
                 .map(str::trim)
                 .filter(|item| !item.is_empty())
                 .map(|item| match string {
                     true => Ok(quote(item)),
-                    false => missing_item(item),
+                    false => missing_item(item, comma),
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             format!("MISSING VALUES {name} ({}).", items.join(", "))
         }
-        Field::Columns => match whole("number of columns")? {
-            0 => return Err("the number of columns must be at least 1".into()),
+        Field::Columns => match whole(t("core-columns-whole"))? {
+            0 => return Err(t("core-columns-at-least-one").into()),
             n => format!("VARIABLE WIDTH {name} ({n})."),
         },
         Field::Align => {
             let align = text.trim().to_ascii_uppercase();
             if !ALIGNMENTS.iter().any(|a| a.eq_ignore_ascii_case(&align)) {
-                return Err("choose left, right or center".into());
+                return Err(t("core-choose-align").into());
             }
             format!("VARIABLE ALIGNMENT {name} ({align}).")
         }
         Field::Role => {
             let role = text.trim().to_ascii_uppercase();
             if !ROLES.iter().any(|r| r.eq_ignore_ascii_case(&role)) {
-                return Err("choose input, target, both, none, partition or split".into());
+                return Err(t("core-choose-role").into());
             }
             format!("VARIABLE ROLE /{role} {name}.")
         }
@@ -843,7 +1431,7 @@ pub fn field_edit(variable: &Variable, field: Field, text: &str) -> Result<Optio
                 "nominal" => "NOMINAL",
                 "ordinal" => "ORDINAL",
                 "scale" => "SCALE",
-                _ => return Err("choose nominal, ordinal or scale".into()),
+                _ => return Err(t("core-choose-measure").into()),
             };
             format!("VARIABLE LEVEL {name} ({level}).")
         }
@@ -858,11 +1446,31 @@ mod tests {
 
     /// A cell with the default currency specifications.
     fn cell_text(variable: &Variable, case: usize, labels: bool) -> String {
-        super::cell_text(variable, case, labels, &Currencies::default())
+        super::cell_text(variable, case, labels, &Currencies::default(), false)
+    }
+
+    fn field_text(variable: &Variable, field: Field) -> String {
+        super::field_text(variable, field, false)
+    }
+
+    fn field_edit(variable: &Variable, field: Field, text: &str) -> Result<Option<String>, String> {
+        super::field_edit(variable, field, text, false)
+    }
+
+    fn parse_labels(text: &str) -> Result<Vec<(String, String)>, String> {
+        super::parse_labels(text, false)
+    }
+
+    fn edit_text(variable: &Variable, case: usize) -> String {
+        super::edit_text(variable, case, false)
+    }
+
+    fn cell_edit(variable: &Variable, case: usize, text: &str) -> Result<String, String> {
+        super::cell_edit(variable, case, text, false)
     }
 
     fn number_text(v: f64, format: &str) -> String {
-        super::number_text(v, format, &Currencies::default())
+        super::number_text(v, format, &Currencies::default(), false)
     }
 
     fn survey() -> Session {
@@ -937,6 +1545,10 @@ mod tests {
         );
         assert!(date_expression("09.11.2026").is_err());
         assert!(date_expression("2026-13-01").is_err());
+        assert!(date_expression("2023-02-29").is_err());
+        assert!(date_expression("2024-04-31").is_err());
+        assert!(date_expression("1900-02-29").is_err());
+        assert!(date_expression("2000-02-29").is_ok());
     }
 
     #[test]
@@ -972,7 +1584,7 @@ mod tests {
         with(&session, "price", |v| {
             assert_eq!(cell_text(v, 0, false), "-1,234.50");
             assert_eq!(
-                super::cell_text(v, 0, false, &session.currencies()),
+                super::cell_text(v, 0, false, &session.currencies(), false),
                 "-$1,234.50"
             );
         });
@@ -1019,6 +1631,54 @@ mod tests {
     }
 
     #[test]
+    fn a_value_label_typed_into_a_numeric_cell_is_its_code_when_exactly_one_value_has_it() {
+        let mut session = survey();
+        let source = "COMPUTE rate = 1.\nVALUE LABELS rate 1 'Low' 2 'High' 3 'Mr. X' 4 'Yes, maybe' \
+            5 'Same' 6 'same' 7 '10' 8 '\u{d5}ie' 9 ' Padded '.";
+        session.run(source, None).unwrap();
+        let edit = |text: &str, comma: bool| {
+            with(&session, "rate", |v| super::cell_edit(v, 0, text, comma))
+        };
+        let set = |code: u8| Ok(format!("IF ($CASENUM = 1) rate = {code}."));
+        // any case, spaces at the ends, a letter that is not ASCII
+        for (text, code) in [
+            ("Low", 1),
+            (" low ", 1),
+            ("HIGH", 2),
+            ("\u{f5}ie", 8),
+            ("padded", 9),
+        ] {
+            assert_eq!(edit(text, false), set(code), "{text:?}");
+            assert_eq!(edit(text, true), set(code), "{text:?} with a comma");
+        }
+        // marks of the number syntax in a label do not matter: it is no number
+        for comma in [false, true] {
+            assert_eq!(edit("Mr. X", comma), set(3));
+            assert_eq!(edit("Yes, maybe", comma), set(4));
+        }
+        // a number is a number, though a label reads the same
+        assert_eq!(
+            edit("10", false),
+            Ok("IF ($CASENUM = 1) rate = 10.".to_string())
+        );
+        // two values with the label: refused, so is a text that labels none
+        let two = edit("same", false).unwrap_err();
+        assert_eq!(two, "\"same\" is the label of more than one value of rate");
+        assert_eq!(
+            edit("Medium", false).unwrap_err(),
+            "\"Medium\" is not a number or a value label of rate"
+        );
+        // a variable without labels keeps its message
+        let plain = with(&session, "age", |v| super::cell_edit(v, 0, "Low", false));
+        assert_eq!(plain.unwrap_err(), "\"Low\" is not a number");
+        // the line sets the case
+        session.run(&edit("High", false).unwrap(), None).unwrap();
+        with(&session, "rate", |v| {
+            assert_eq!(cell_text(v, 0, false), "2.00")
+        });
+    }
+
+    #[test]
     fn the_type_and_format_dialog_runs_formats_or_alter_type() {
         let mut session = survey();
         let index = |keyword: &str| FORMAT_KINDS.iter().position(|k| k.keyword == keyword);
@@ -1058,8 +1718,11 @@ mod tests {
         assert_eq!((d.kind, d.width.as_str()), (STRING_KIND, "10"));
         d.width = "20".into();
         let syntax = d.syntax().unwrap();
-        assert_eq!(syntax, "ALTER TYPE plan (A20).");
-        session.run(&syntax, None).unwrap();
+        assert_eq!(syntax, "ALTER TYPE plan (A20) /PRINT=NONE.");
+        // an edit leaves no table in the output, only the change
+        let run = session.run(&syntax, None).unwrap();
+        assert!(!run.commands.is_empty());
+        assert!(run.commands.iter().all(|c| c.tables.is_empty()));
         with(&session, "plan", |v| assert_eq!(v.string_width(), Some(20)));
         d = choice(&session, "plan");
         d.kind = index("DOLLAR").unwrap();
@@ -1072,15 +1735,21 @@ mod tests {
         d.kind = 0;
         d.fit();
         let syntax = d.syntax().unwrap();
-        assert_eq!(syntax, "ALTER TYPE plan (F20).");
-        session.run(&syntax, None).unwrap();
+        assert_eq!(syntax, "ALTER TYPE plan (F20) /PRINT=NONE.");
+        // an edit leaves no table in the output, only the change
+        let run = session.run(&syntax, None).unwrap();
+        assert!(!run.commands.is_empty());
+        assert!(run.commands.iter().all(|c| c.tables.is_empty()));
         with(&session, "plan", |v| assert!(!v.is_string()));
         let mut d = choice(&session, "q1_satisfaction");
         d.kind = STRING_KIND;
         d.fit();
         let syntax = d.syntax().unwrap();
-        assert_eq!(syntax, "ALTER TYPE q1_satisfaction (A2).");
-        session.run(&syntax, None).unwrap();
+        assert_eq!(syntax, "ALTER TYPE q1_satisfaction (A2) /PRINT=NONE.");
+        // an edit leaves no table in the output, only the change
+        let run = session.run(&syntax, None).unwrap();
+        assert!(!run.commands.is_empty());
+        assert!(run.commands.iter().all(|c| c.tables.is_empty()));
         with(&session, "q1_satisfaction", |v| assert!(v.is_string()));
 
         // what cannot be
@@ -1142,7 +1811,7 @@ mod tests {
     fn the_value_labels_dialog_replaces_or_adds_labels() {
         let mut session = survey();
         let mut d = with(&session, "gender", |v| {
-            LabelsEditor::of(v, vec!["region".into()])
+            LabelsEditor::of(v, vec!["region".into()], false)
         });
         assert_eq!(d.pairs[0], ("1".to_string(), "Male".to_string()));
         assert_eq!(d.syntax().unwrap_err(), "change, add or remove a label");
@@ -1176,7 +1845,7 @@ mod tests {
 
         // pasting: update adds and changes, replace makes the whole set, for two variables
         let mut d = with(&session, "gender", |v| {
-            LabelsEditor::of(v, vec!["region".into()])
+            LabelsEditor::of(v, vec!["region".into()], false)
         });
         d.quick = true;
         d.pasted = "1\tMan\n7\tSeven".into();
@@ -1206,12 +1875,12 @@ mod tests {
         });
 
         // strings get quotes; an empty list clears the labels
-        let mut d = with(&session, "plan", |v| LabelsEditor::of(v, Vec::new()));
+        let mut d = with(&session, "plan", |v| LabelsEditor::of(v, Vec::new(), false));
         d.pairs = vec![("BASIC".into(), "Basic plan".into())];
         let syntax = d.syntax().unwrap();
         assert_eq!(syntax, "VALUE LABELS plan\n  'BASIC' 'Basic plan'.");
         session.run(&syntax, None).unwrap();
-        let mut d = with(&session, "plan", |v| LabelsEditor::of(v, Vec::new()));
+        let mut d = with(&session, "plan", |v| LabelsEditor::of(v, Vec::new(), false));
         d.pairs.clear();
         let syntax = d.syntax().unwrap();
         assert_eq!(syntax, "VALUE LABELS plan.");
@@ -1223,7 +1892,7 @@ mod tests {
     fn the_missing_values_dialog_sets_values_or_a_range() {
         let mut session = survey();
         let mut d = with(&session, "q1_satisfaction", |v| {
-            MissingEditor::of(v, vec!["q2_recommend".into()])
+            MissingEditor::of(v, vec!["q2_recommend".into()], false)
         });
         assert_eq!(d.values[..2], ["98".to_string(), "99".to_string()]);
         assert_eq!(
@@ -1236,7 +1905,7 @@ mod tests {
         session.run(&syntax, None).unwrap();
 
         let mut d = with(&session, "q2_recommend", |v| {
-            MissingEditor::of(v, Vec::new())
+            MissingEditor::of(v, Vec::new(), false)
         });
         assert!(d.range);
         assert_eq!((d.low.as_str(), d.high.as_str()), ("97", "99"));
@@ -1254,7 +1923,7 @@ mod tests {
 
         // none at all, for two variables at once
         let mut d = with(&session, "q1_satisfaction", |v| {
-            MissingEditor::of(v, vec!["q2_recommend".into()])
+            MissingEditor::of(v, vec!["q2_recommend".into()], false)
         });
         d.values = Default::default();
         d.apply_to_others = true;
@@ -1265,7 +1934,9 @@ mod tests {
             assert_eq!(field_text(v, Field::Missing), "")
         });
 
-        let mut d = with(&session, "plan", |v| MissingEditor::of(v, Vec::new()));
+        let mut d = with(&session, "plan", |v| {
+            MissingEditor::of(v, Vec::new(), false)
+        });
         d.values[0] = "NONE".into();
         let syntax = d.syntax().unwrap();
         assert_eq!(syntax, "MISSING VALUES plan ('NONE').");
@@ -1329,6 +2000,59 @@ mod tests {
         assert_eq!(plan[..4], ["plan", "String", "A10", "10"]);
         assert!(!Field::Width.editable(true) && Field::Width.editable(false));
         assert!(!Field::Type.editable(false));
+    }
+
+    #[test]
+    fn thousands_marks_are_read_only_when_they_cannot_mean_a_decimal_mark() {
+        let ok = |text: &str, comma: bool| typed_number(text, comma).unwrap();
+        // period mode: commas between groups of three, with or without a decimal part
+        assert_eq!(ok("1,234,567", false), "1234567");
+        assert_eq!(ok("1,234.5", false), "1234.5");
+        assert_eq!(ok("-12,345,678.25", false), "-12345678.25");
+        assert_eq!(ok(" +1,000,000 ", false), "1000000");
+        // decimal comma: periods between groups, the comma is the decimal mark
+        assert_eq!(ok("1.234.567", true), "1234567");
+        assert_eq!(ok("1.234,5", true), "1234.5");
+        assert_eq!(ok("-12.345.678,25", true), "-12345678.25");
+        // plain numbers are as before
+        assert_eq!(ok("1234.5", false), "1234.5");
+        assert_eq!(ok("1234,5", true), "1234.5");
+        // one mark and nothing after it is a thousands mark or a decimal comma: refused
+        let lone = typed_number("1,234", false).unwrap_err();
+        assert!(lone.contains("\"1,234\""), "{lone}");
+        assert!(lone.contains("thousands mark"), "{lone}");
+        // under a decimal comma a lone period keeps its own refusal; a lone comma is a decimal
+        assert!(
+            typed_number("1.234", true)
+                .unwrap_err()
+                .contains("decimal mark is a comma")
+        );
+        assert_eq!(ok("1,234", true), "1.234");
+        // groups that are not groups of three are no thousands marks
+        for bad in [
+            "1,23,456",
+            "1234,567.8",
+            "1,2345",
+            ",234,567",
+            "1,234,56",
+            "1,234.5.6",
+            "1,234,567,",
+        ] {
+            assert!(typed_number(bad, false).is_err(), "{bad}");
+        }
+        for bad in ["1.23.456", "1234.567,8", "1.234.567."] {
+            assert!(typed_number(bad, true).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_cell_takes_a_pasted_number_with_thousands_marks() {
+        let session = survey();
+        assert_eq!(
+            with(&session, "age", |v| cell_edit(v, 1, "1,234,567")).unwrap(),
+            "IF ($CASENUM = 2) age = 1234567."
+        );
+        assert!(with(&session, "age", |v| cell_edit(v, 1, "1,234")).is_err());
     }
 
     #[test]

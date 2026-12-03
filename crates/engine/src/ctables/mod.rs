@@ -647,28 +647,34 @@ fn categories(
     spec: Option<&Categories>,
     command: Option<&Ctables>,
     shown: &Shown,
+    weights: Option<&[f64]>,
 ) -> Result<CategoryList, Error> {
     let variable = &variables[0];
     let mut seen: Vec<Key> = Vec::new();
     let mut counts: HashMap<String, usize> = HashMap::new();
     let id = |key: &Key| format!("{key:?}");
-    let mut note = |key: Key, seen: &mut Vec<Key>| {
-        let entry = counts.entry(id(&key)).or_insert(0);
-        if *entry == 0 {
+    // a case that weighs nothing, or has a negative or missing weight, is out of every result:
+    // its value is still a category that was seen, but it does not make the category non-empty
+    let mut note = |key: Key, live: bool, seen: &mut Vec<Key>| {
+        let entry = counts.entry(id(&key));
+        if matches!(entry, std::collections::hash_map::Entry::Vacant(_)) {
             seen.push(key);
         }
-        *entry += 1;
+        *entry.or_insert(0) += usize::from(live);
     };
+    let live = |case: usize| weights.is_none_or(|w| w[case] > 0.0);
     for variable in variables {
         match variable.values() {
             Values::Numeric(values) => {
-                for v in values.iter().flatten() {
-                    note(Key::Number(v + 0.0), &mut seen);
+                for (case, v) in values.iter().enumerate() {
+                    if let Some(v) = v {
+                        note(Key::Number(v + 0.0), live(case), &mut seen);
+                    }
                 }
             }
             Values::String(values) => {
-                for v in values.iter() {
-                    note(Key::Text(v.to_string()), &mut seen);
+                for (case, v) in values.iter().enumerate() {
+                    note(Key::Text(v.to_string()), live(case), &mut seen);
                 }
             }
         }
@@ -775,15 +781,32 @@ fn categories(
                 })
                 .map(|(_, k)| k.clone())
                 .collect();
+            let descending = spec.is_some_and(|s| s.descending);
             if spec.is_some_and(|s| s.key == CategoryOrder::Label) {
-                // KEY=LABEL sorts by the value labels, whatever the table shows
+                // KEY=LABEL sorts by the value labels, whatever the table shows; values without
+                // a label follow the labelled ones in either order, in the order of their values
                 let labels = Shown::labels(shown.currencies.clone());
-                keys.sort_by_cached_key(|k| category_label(variables, k, &labels));
+                let has_label = |k: &Key| {
+                    variables
+                        .iter()
+                        .flat_map(|variable| variable.value_labels())
+                        .any(|(v, _)| Key::of(v) == *k)
+                };
+                let (mut labelled, mut plain): (Vec<Key>, Vec<Key>) =
+                    keys.into_iter().partition(has_label);
+                labelled.sort_by_cached_key(|k| category_label(variables, k, &labels));
+                plain.sort_by(Key::compare);
+                if descending {
+                    labelled.reverse();
+                    plain.reverse();
+                }
+                keys = labelled;
+                keys.extend(plain);
             } else {
                 keys.sort_by(Key::compare);
-            }
-            if spec.is_some_and(|s| s.descending) {
-                keys.reverse();
+                if descending {
+                    keys.reverse();
+                }
             }
             keys.into_iter().map(|k| Wanted::Value(k, false)).collect()
         }
@@ -812,7 +835,7 @@ fn categories(
                 continue;
             }
         };
-        if exclude_empty && !counts.contains_key(&id(&key)) {
+        if exclude_empty && counts.get(&id(&key)).is_none_or(|n| *n == 0) {
             continue;
         }
         let index = list.categories.len();
@@ -1448,13 +1471,14 @@ impl Engine {
                 }
             }
             let mut list = match &var.set {
-                Some(set) => mrsets::set_categories(set, spec, &shown)?,
+                Some(set) => mrsets::set_categories(set, spec, &shown, weights)?,
                 None => categories(
                     var.variable.name(),
                     &[var.variable],
                     spec,
                     Some(command),
                     &shown,
+                    weights,
                 )?,
             };
             if let Some(spec) = spec.filter(|s| s.values.is_none()) {
@@ -1830,6 +1854,7 @@ impl Engine {
                 }),
                 decorations: Vec::new(),
                 style: Default::default(),
+                decimal_comma: false,
             };
             // the tests do not depend on the summary of a layer, so they run once per category
             let tests = if tested_layers.contains(&(layer.term, &layer.combo[..])) {
@@ -2064,6 +2089,8 @@ struct Section {
     has_scale: bool,
     /// The weights are effective base weights (/WEIGHT).
     effective: bool,
+    /// The cases are weighted (WEIGHT BY or /WEIGHT).
+    weighted: bool,
     /// The confidence level of .LCL and .UCL, in percent.
     level: f64,
 }
@@ -2169,6 +2196,7 @@ impl Section {
             }),
             has_scale: scale.is_some(),
             effective,
+            weighted: weights.is_some(),
             level: 95.0,
         };
         // TOTALS may ask for a mean or median of a categorical variable's own values
@@ -2401,7 +2429,17 @@ impl Section {
         let Some(tally) = self.tally(key, summary, &empty) else {
             return (Cell::Empty, format.clone());
         };
-        if tally.cases == 0.0 {
+        // TOTALN and the percentages of it also count the cases without a response in a set
+        let totals = matches!(
+            summary.function.statistic,
+            Statistic::Totaln | Statistic::Etotaln | Statistic::Percent(_, PercentOf::Totaln)
+        );
+        let cases = if totals {
+            tally.cases + tally.total_only_cases
+        } else {
+            tally.cases
+        };
+        if cases == 0.0 {
             match &command.empty {
                 EmptyCells::Zero => {}
                 EmptyCells::Blank => return (Cell::Empty, format.clone()),

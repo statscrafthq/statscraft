@@ -102,8 +102,9 @@ fn a_clone_keeps_the_state_before_an_edit() {
 /// years 1 to 9999 and durations of any length.
 #[test]
 fn date_and_time_values_survive_exactly() {
-    let mut data = fixture("survey_basic.sav");
-    for (format, value) in [
+    // a variable of 200 equal cases for each pair: a single write and read checks them all
+    let mut data = Dataset::new(200);
+    let pairs = [
         ("DATE11", 13_918_176_000.0 + 12.0 * 3600.0),
         ("DATE11", -1.0e11),
         ("DATE11", 0.5),
@@ -114,34 +115,68 @@ fn date_and_time_values_survive_exactly() {
         ("DTIME14.3", -0.000_001),
         ("DATETIME20", 13_918_176_000.094),
         ("DATETIME23.2", 1.0e12 + 0.25),
-        ("TIME12", f64::NAN),
-    ] {
-        data.set_numeric_values("x", vec![Some(value); 200])
+    ];
+    for (i, (format, value)) in pairs.iter().enumerate() {
+        data.set_numeric_values(&format!("x{i}"), vec![Some(*value); 200])
             .unwrap();
-        data.set_format("x", format).unwrap();
-        let copy = assert_survives_write(&data, "dates.sav");
-        assert_eq!(copy.variable("x").unwrap().format(), format);
+        data.set_format(&format!("x{i}"), format).unwrap();
+    }
+    let copy = assert_survives_write(&data, "dates.sav");
+    for (i, (format, _)) in pairs.iter().enumerate() {
+        assert_eq!(copy.variable(&format!("x{i}")).unwrap().format(), *format);
     }
 }
 
+/// A time variable that holds NaN is written, and the reader gives it back bit for bit and says
+/// that the data hold a value that is not a finite number.
+#[test]
+fn a_time_that_is_not_a_number_survives_with_a_warning() {
+    let mut data = Dataset::new(2);
+    data.set_numeric_values("t", vec![Some(f64::NAN), Some(1.5)])
+        .unwrap();
+    data.set_format("t", "TIME12").unwrap();
+    let path = scratch("nan_time.sav");
+    data.write_sav(&path).unwrap();
+    let copy = Dataset::read_sav(&path).unwrap();
+    let values = copy.variable("t").unwrap().numeric().unwrap();
+    let bits: Vec<_> = values.iter().map(|v| v.map(f64::to_bits)).collect();
+    assert_eq!(bits, [Some(f64::NAN.to_bits()), Some(1.5f64.to_bits())]);
+    assert_eq!(
+        copy.warnings(),
+        ["numeric values in the data that are not finite numbers (NaN or infinity): 1"]
+    );
+}
+
+#[test]
+fn a_write_into_a_missing_folder_is_an_error_of_the_file() {
+    let unwritable = scratch("no_such_directory/x.sav");
+    let error = fixture("empty.sav").write_sav(unwritable).unwrap_err();
+    assert!(matches!(error, Error::File(_)), "{error}");
+}
+
+/// A file that may not be written to is refused, stays as it is, and leaves no part.
+#[cfg(unix)]
 #[test]
 fn a_failed_write_keeps_the_existing_file() {
+    use std::os::unix::fs::PermissionsExt;
     let mut data = fixture("survey_basic.sav");
     let path = scratch("kept.sav");
     data.write_sav(&path).unwrap();
     let before = std::fs::read(&path).unwrap();
-
-    // the partial file cannot be created where a directory of that name is in the way
-    let partial = scratch(&format!("kept.sav.{}.partial", std::process::id()));
-    std::fs::create_dir_all(&partial).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o444)).unwrap();
     data.delete_variables(&["age"]).unwrap();
-    assert!(data.write_sav(&path).is_err());
-    assert_eq!(std::fs::read(&path).unwrap(), before);
-    std::fs::remove_dir(&partial).unwrap();
-
-    let unwritable = scratch("no_such_directory/x.sav");
-    let error = fixture("empty.sav").write_sav(unwritable).unwrap_err();
-    assert!(matches!(error, Error::File(_)), "{error}");
+    // a user who may write to anything (root) cannot be refused by permissions
+    if std::fs::OpenOptions::new().write(true).open(&path).is_err() {
+        assert!(data.write_sav(&path).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        let names = std::fs::read_dir(path.parent().unwrap()).unwrap();
+        let parts = names.filter_map(|e| e.ok()).filter(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            name.starts_with("kept.sav.") && name.ends_with(".part")
+        });
+        assert_eq!(parts.count(), 0);
+    }
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
 }
 
 /// A value label has a one-byte length in the file, so it holds up to 255 bytes; labels of

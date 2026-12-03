@@ -2,9 +2,10 @@
 //! HOST, DATE, PRINT, PRINT EJECT, PRINT SPACE, WRITE, PRINT FORMATS, WRITE FORMATS and XSAVE,
 //! on made-up data.
 
+use crate::common::{numbers, strings, tables};
 use statscraft_data::{Dataset, Values};
+use statscraft_engine::Cell;
 use statscraft_engine::session::{RunResult, Session};
-use statscraft_engine::{Cell, Table};
 use std::path::PathBuf;
 
 const DATA: &str = "\
@@ -35,10 +36,6 @@ fn fails(session: &mut Session, source: &str) -> String {
     }
 }
 
-fn tables(result: &RunResult) -> Vec<&Table> {
-    result.commands.iter().flat_map(|c| &c.tables).collect()
-}
-
 fn text(cell: &Cell) -> String {
     match cell {
         Cell::Text(t) => t.clone(),
@@ -54,20 +51,6 @@ fn pages(result: &RunResult) -> Vec<Vec<String>> {
         .filter(|t| t.title == "Text output")
         .map(|t| t.rows.iter().map(|r| text(&r[0])).collect())
         .collect()
-}
-
-fn numbers(data: &Dataset, name: &str) -> Vec<Option<f64>> {
-    match data.variable(name).unwrap().values() {
-        Values::Numeric(v) => v.iter().collect(),
-        Values::String(_) => panic!("{name} is a string"),
-    }
-}
-
-fn strings(data: &Dataset, name: &str) -> Vec<String> {
-    match data.variable(name).unwrap().values() {
-        Values::String(v) => v.iter().map(str::to_string).collect(),
-        Values::Numeric(_) => panic!("{name} is numeric"),
-    }
 }
 
 fn folder(case: &str) -> PathBuf {

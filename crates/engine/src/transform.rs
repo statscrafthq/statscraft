@@ -4,7 +4,7 @@
 use crate::expr::{Column, Evaluator};
 use crate::{Engine, Error};
 use statscraft_data::{Dataset, Values};
-use statscraft_syntax::{Command, Expr, Format, FormatType};
+use statscraft_syntax::{BinaryOp, Command, Expr, Format, FormatType, UnaryOp};
 
 /// One open DO IF block.
 #[derive(Clone)]
@@ -88,6 +88,33 @@ pub(crate) fn fit(mut value: String, width: usize) -> String {
     value
 }
 
+/// An expression that gives the same value for every case and the same one every time: literals,
+/// $SYSMIS, arithmetic and the functions that make a date or a length of time from numbers.
+fn constant(expr: &Expr) -> bool {
+    match expr {
+        Expr::Number(_) | Expr::String(_) => true,
+        Expr::Variable(name) => name.eq_ignore_ascii_case("$SYSMIS"),
+        Expr::Unary { op, operand } => *op == UnaryOp::Neg && constant(operand),
+        Expr::Binary { op, left, right } => {
+            matches!(
+                op,
+                BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div
+            ) && constant(left)
+                && constant(right)
+        }
+        Expr::Call { name, args } => {
+            matches!(
+                name.to_uppercase().as_str(),
+                "DATE.DMY" | "DATE.MDY" | "TIME.HMS" | "TIME.DAYS"
+            ) && args.iter().all(constant)
+        }
+        Expr::Range(..) => false,
+    }
+}
+
+/// How deep DO IF structures may stand in one another.
+const MAX_NESTED_DO_IF: usize = 100;
+
 impl Engine {
     /// The cases the open DO IF branch applies to: one entry per case, true where a command
     /// may change the case. None outside DO IF, where every case is active. A command that is
@@ -160,7 +187,8 @@ impl Engine {
                 | Command::EndFile
                 | Command::Reread { .. }
                 | Command::RepeatingData(_)
-        ) || (self.input.is_some() && matches!(command, Command::DataList(_)));
+        ) || (self.input.is_some()
+            && matches!(command, Command::DataList(_) | Command::KeyedDataList(_)));
         let open = match self.pending {
             Some(_) => self.pending_depth > 0,
             None => !self.blocks.is_empty(),
@@ -171,7 +199,7 @@ impl Engine {
         Err(Error(
             "this command cannot be used inside DO IF or LOOP; only COMPUTE, IF, RECODE, COUNT, \
              SAMPLE, VECTOR, DO REPEAT, BREAK, PRINT, PRINT SPACE, WRITE, XSAVE, nested DO IF \
-             and LOOP, and in an input program DATA LIST, END CASE, END FILE, REREAD and \
+             and LOOP, and in an input program DATA LIST, KEYED DATA LIST, END CASE, END FILE, REREAD and \
              REPEATING DATA can"
                 .into(),
         ))
@@ -181,26 +209,31 @@ impl Engine {
         &'a self,
         active: Option<&'a [bool]>,
     ) -> Result<Evaluator<'a>, Error> {
-        let data = self.active()?;
-        Ok(Evaluator {
+        Ok(self.evaluator_over(self.active()?, active))
+    }
+
+    /// An evaluator over the cases of `data`, which need not be the active dataset.
+    fn evaluator_over<'a>(
+        &'a self,
+        data: &'a Dataset,
+        active: Option<&'a [bool]>,
+    ) -> Evaluator<'a> {
+        Evaluator {
             data,
             active,
             vectors: &self.vectors,
             random: &self.random,
             fuzzbits: self.fuzzbits(),
             reading: self.reading(),
-            currencies: self.currencies(),
-            now: {
-                let local = chrono::Local::now().naive_local().and_utc().timestamp();
-                (local + crate::expr::DAYS_TO_1970 * 86_400) as f64
-            },
+            engine: self,
+            now: std::cell::OnceCell::new(),
             page: (
-                self.setting("LENGTH").parse().ok(),
-                self.setting("WIDTH").parse().unwrap_or(80.0),
+                self.setting_str("LENGTH").parse().ok(),
+                self.setting_str("WIDTH").parse().unwrap_or(80.0),
             ),
             first_case: self.row.as_ref().map_or(0, |row| row.case),
             previous: self.row.as_ref().map_or(&[], |row| &row.previous[..]),
-        })
+        }
     }
 
     /// COMPUTE, or IF when there is a condition.
@@ -210,6 +243,11 @@ impl Engine {
         expr: &Expr,
         condition: Option<&Expr>,
     ) -> Result<(), Error> {
+        if let Some(condition) = condition
+            && self.assign_cell(target, expr, condition)?
+        {
+            return Ok(());
+        }
         // a new scratch variable is 0 until a case gives it a value; any other new variable
         // that its own expression reads is system-missing there
         if self.active()?.variable_index(target).is_none() {
@@ -234,6 +272,62 @@ impl Engine {
         }
         let value = self.evaluator(chosen.as_deref())?.eval(expr)?;
         self.put(target, value, chosen)
+    }
+
+    /// `IF ($CASENUM = k) target = constant.`, the line of an edit of one cell, on a variable that
+    /// exists, outside a DO IF, a loop, an input program and a case-by-case pass: it sets that one
+    /// value and nothing else, as the general path does, without going over all the cases. False
+    /// when the line is anything else (or would fail); nothing has changed then, and the general
+    /// path runs and reports.
+    fn assign_cell(&mut self, target: &str, expr: &Expr, condition: &Expr) -> Result<bool, Error> {
+        let Expr::Binary {
+            op: BinaryOp::Eq,
+            left,
+            right,
+        } = condition
+        else {
+            return Ok(false);
+        };
+        let (Expr::Variable(name), Expr::Number(number)) = (&**left, &**right) else {
+            return Ok(false);
+        };
+        if !name.eq_ignore_ascii_case("$CASENUM")
+            || !self.blocks.is_empty()
+            || self.row.is_some()
+            || self.input.is_some()
+            || self.loop_depth != 0
+            || crate::rows::is_scratch(target)
+            || !constant(expr)
+        {
+            return Ok(false);
+        }
+        let Some(data) = self.dataset.as_ref() else {
+            return Ok(false);
+        };
+        let (Some(variable), cases) = (data.variable(target).ok(), data.case_count()) else {
+            return Ok(false);
+        };
+        if number.fract() != 0.0 || *number < 1.0 || *number > cases as f64 {
+            return Ok(false);
+        }
+        let case = *number as usize - 1;
+        let width = variable.string_width();
+        let one = Dataset::new(1);
+        let Ok(value) = self.evaluator_over(&one, None).eval(expr) else {
+            return Ok(false);
+        };
+        let data = self.active_mut()?;
+        match (width, value) {
+            (None, Column::Number(values)) if values.len() == 1 => {
+                data.set_numeric_cell(target, case, values[0])?
+            }
+            (Some(width), Column::String(mut values)) if values.len() == 1 => {
+                let value = fit(values.remove(0), width);
+                data.set_string_cell(target, case, &value)?
+            }
+            _ => return Ok(false),
+        }
+        Ok(true)
     }
 
     /// Stores `value` in `target` for the cases of `chosen` (None: all); the other cases keep
@@ -353,6 +447,13 @@ impl Engine {
     }
 
     pub(crate) fn do_if(&mut self, condition: &Expr) -> Result<(), Error> {
+        // each level keeps a mask of the cases and every command looks through the levels (the
+        // blocks that are no loop are the DO IF structures)
+        if self.blocks.iter().filter(|b| !b.is_loop()).count() >= MAX_NESTED_DO_IF {
+            return Err(Error(format!(
+                "DO IF is nested more than {MAX_NESTED_DO_IF} levels deep"
+            )));
+        }
         let cases = self.active()?.case_count();
         let pending = match self.active_cases() {
             Some(outer) => outer.to_vec(),

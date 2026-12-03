@@ -5,22 +5,10 @@
 //! transition formulas on profiles for supplementary points, and the delta method with
 //! central differences of the whole solution for the standard deviations and correlations.
 
+use crate::common::{number, run};
 use statscraft_data::Values;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
-
-fn run(engine: &mut Engine, source: &str) -> Vec<Table> {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    tables
-}
 
 fn tables(source: &str) -> Vec<Table> {
     run(&mut Engine::default(), &format!("{DATA}{source}"))
@@ -61,13 +49,6 @@ fn cell<'t>(tables: &'t [Table], title: &str, row: &str, column: &str) -> &'t Ce
         .position(|t| t == column)
         .unwrap_or_else(|| panic!("{title}: no column {column} in {:?}", table.column_titles()));
     &table.rows[r][c]
-}
-
-fn number(cell: &Cell) -> f64 {
-    match cell {
-        Cell::Number(n) => *n,
-        other => panic!("not a number: {other:?}"),
-    }
 }
 
 fn check(tables: &[Table], title: &str, row: &str, column: &str, expected: f64, tolerance: f64) {

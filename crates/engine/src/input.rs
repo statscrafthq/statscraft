@@ -86,17 +86,33 @@ impl Program {
         }
     }
 
-    fn files(&self) -> Vec<String> {
-        let mut files: Vec<String> = match &self.kind {
-            Kind::FileType(file_type) => file_type.file.iter().cloned().collect(),
+    /// The files read, each with the ENCODING its first mention gave.
+    fn files(&self) -> Vec<(String, Option<String>)> {
+        let mut files: Vec<(String, Option<String>)> = match &self.kind {
+            Kind::FileType(file_type) => file_type
+                .file
+                .iter()
+                .map(|f| (f.clone(), file_type.encoding.clone()))
+                .collect(),
             Kind::Input => Vec::new(),
         };
         for command in &self.body {
             if let Command::DataList(list) = command {
-                files.extend(list.file.iter().cloned());
+                files.extend(list.file.iter().map(|f| (f.clone(), list.encoding.clone())));
             }
         }
         files
+    }
+
+    /// The files of KEYED DATA LIST, each with its ENCODING.
+    fn keyed_files(&self) -> Vec<(String, Option<String>)> {
+        self.body
+            .iter()
+            .filter_map(|command| match command {
+                Command::KeyedDataList(keyed) => Some((keyed.file.clone(), keyed.encoding.clone())),
+                _ => None,
+            })
+            .collect()
     }
 }
 
@@ -146,7 +162,9 @@ pub(crate) struct InputState {
     last_source: Option<String>,
     /// REREAD: the source and the column.
     reread: Option<(String, usize)>,
+    /// The cases made since the last piece was joined, and the pieces before them.
     built: Vec<Dataset>,
+    chunks: Vec<Dataset>,
     end_file: bool,
     /// Records read so far.
     read: usize,
@@ -157,6 +175,11 @@ pub(crate) struct InputState {
 
 fn source_key(file: Option<&str>) -> String {
     file.map_or(String::new(), str::to_lowercase)
+}
+
+/// The key of the records of a file that KEYED DATA LIST reads.
+fn keyed_key(file: &str) -> String {
+    format!("{}\u{0}keyed", file.to_lowercase())
 }
 
 /// The error that unwinds the commands at END FILE or at the end of the data;
@@ -195,7 +218,7 @@ fn refused(program: &Program, command: &Command) -> Option<&'static str> {
         Command::EndCase if !input => {
             "END CASE is for INPUT PROGRAM; in FILE TYPE the record types build the cases"
         }
-        Command::DataList(_) => return None,
+        Command::DataList(_) | Command::KeyedDataList(_) => return None,
         c if crate::output::stage(c) == crate::output::Stage::Pass => {
             "this command reads or replaces the data and cannot stand inside an input program"
         }
@@ -205,6 +228,13 @@ fn refused(program: &Program, command: &Command) -> Option<&'static str> {
 
 /// The text of a record from `column` (1-based) on.
 fn from_column(record: &Record, column: usize) -> Record {
+    if record.by_chars {
+        return Record {
+            place: record.place.clone(),
+            text: record.text.chars().skip(column - 1).collect(),
+            by_chars: true,
+        };
+    }
     let mut start = (column - 1).min(record.text.len());
     while !record.text.is_char_boundary(start) {
         start += 1;
@@ -212,6 +242,7 @@ fn from_column(record: &Record, column: usize) -> Record {
     Record {
         place: record.place.clone(),
         text: record.text[start..].to_string(),
+        by_chars: false,
     }
 }
 
@@ -259,7 +290,7 @@ fn read_id(
     reading: data_list::Reading,
     warnings: &mut Vec<String>,
 ) -> Read {
-    let text = data_list::columns(&record.text, field);
+    let text = data_list::columns(record, field);
     data_list::read(&text, field, true, reading, &record.place, warnings)
 }
 
@@ -362,11 +393,18 @@ impl Engine {
         if let Some(records) = inline {
             sources.insert(String::new(), Source::new(records));
         }
-        for file in program.files() {
+        for (file, encoding) in program.files() {
             if let std::collections::hash_map::Entry::Vacant(entry) =
                 sources.entry(source_key(Some(&file)))
             {
-                entry.insert(Source::new(self.file_records(&file)?));
+                entry.insert(Source::new(self.file_records(&file, encoding.as_deref())?));
+            }
+        }
+        // the records a KEYED DATA LIST picks from, read here where the file handles are known
+        for (file, encoding) in program.keyed_files() {
+            let key = keyed_key(&file);
+            if let std::collections::hash_map::Entry::Vacant(entry) = sources.entry(key) {
+                entry.insert(Source::new(self.keyed_records(&file, encoding.as_deref())?));
             }
         }
         let file_type = match &program.kind {
@@ -392,7 +430,9 @@ impl Engine {
         self.random = std::mem::take(&mut engine.random);
         let (tables, template) = result?;
         let state = engine.input.take().expect("set above");
-        let mut data = Dataset::from_parts(&template, &state.built)?;
+        let mut parts = state.chunks;
+        parts.extend(state.built);
+        let mut data = Dataset::from_parts(&template, &parts)?;
         let scratch: Vec<String> = (data.variable_names())
             .filter(|n| is_scratch(n))
             .map(str::to_string)
@@ -421,6 +461,22 @@ impl Engine {
             self.warn(format!("{hidden} more warnings while reading the data"));
         }
         Ok(tables)
+    }
+
+    /// The records of the file of a KEYED DATA LIST inside an input program, read before it ran.
+    pub(crate) fn program_keyed_records(&self, file: &str) -> Option<Vec<Record>> {
+        let state = self.input.as_ref()?;
+        state
+            .sources
+            .get(&keyed_key(file))
+            .map(|s| s.records.clone())
+    }
+
+    /// A record was read inside an input program, whatever came of it.
+    pub(crate) fn count_read(&mut self) {
+        if let Some(state) = self.input.as_mut() {
+            state.read += 1;
+        }
     }
 
     fn state(&mut self) -> &mut InputState {
@@ -510,7 +566,17 @@ impl Engine {
     /// Adds the case as it is now to the dataset being built.
     fn build_case(&mut self) -> Result<(), Error> {
         let case = self.active()?.clone();
-        self.state().built.push(case);
+        let variables = case.variable_count();
+        let state = self.state();
+        state.built.push(case);
+        // the cases are joined in pieces as they come: each one made step by step has a
+        // dictionary of its own, and thousands of them would be gigabytes with many variables
+        if crate::rows::chunk_full(state.built.len(), variables) {
+            let template = state.built[state.built.len() - 1].slice(0, 0);
+            let piece = Dataset::from_parts(&template, &state.built)?;
+            state.chunks.push(piece);
+            state.built.clear();
+        }
         if let Some(row) = self.row.as_mut() {
             row.case += 1;
         }
@@ -592,6 +658,44 @@ impl Engine {
                 names.push(name.clone());
                 continue;
             }
+            // a TO list of variables the waiting transformations create: in the order they are
+            // made, and both ends must be among them
+            if let VarItem::Range(first, last) = item
+                && self.input.is_none()
+            {
+                let new = self.new_since_pass();
+                let at = |name: &String| new.iter().position(|n| n.eq_ignore_ascii_case(name));
+                match (at(first), at(last)) {
+                    (Some(a), Some(b)) if a <= b => {
+                        names.extend(new[a..=b].iter().cloned());
+                        continue;
+                    }
+                    (Some(_), Some(_)) => {
+                        return Err(Error(format!(
+                            "LEAVE: in a TO list the first variable must be made before the \
+                             second ({first} TO {last})"
+                        )));
+                    }
+                    (Some(_), None) | (None, Some(_)) => {
+                        // one end made here and one in the data: the data's own order may say
+                        if let Ok(list) = self.expand(std::slice::from_ref(item)) {
+                            names.extend(list);
+                            continue;
+                        }
+                        let (made, other) = if at(first).is_some() {
+                            (first, last)
+                        } else {
+                            (last, first)
+                        };
+                        return Err(Error(format!(
+                            "LEAVE: {first} TO {last}: {made} is made by the commands before \
+                             LEAVE, so {other} must be made by them too (a TO list runs over \
+                             variables that exist, or over ones made in order)"
+                        )));
+                    }
+                    (None, None) => {}
+                }
+            }
             names.extend(self.expand(std::slice::from_ref(item)).map_err(|e| {
                 Error(format!(
                     "{}; LEAVE names variables that the commands before it define",
@@ -599,6 +703,9 @@ impl Engine {
                 ))
             })?);
         }
+        // a name given twice (also through overlapping lists) is left once
+        let mut seen = std::collections::HashSet::new();
+        names.retain(|n| seen.insert(n.to_lowercase()));
         if let Some(name) = names.iter().find(|n| is_scratch(n)) {
             return Err(Error(format!(
                 "LEAVE cannot name the scratch variable {name}: a scratch variable keeps its \
@@ -613,7 +720,11 @@ impl Engine {
     }
 
     /// The variables of a DATA LIST or REPEATING DATA, on the pass on no case.
-    fn declare_fields(&mut self, fields: &[DataField], end: Option<&str>) -> Result<(), Error> {
+    pub(crate) fn declare_fields(
+        &mut self,
+        fields: &[DataField],
+        end: Option<&str>,
+    ) -> Result<(), Error> {
         let data = self.active_mut()?;
         for field in fields {
             let string = field.format.kind == FormatType::A;
@@ -1049,7 +1160,7 @@ impl Engine {
                     column: column as u32,
                     ..field.clone()
                 };
-                let text = data_list::columns(&record.text, &at);
+                let text = data_list::columns(&record, &at);
                 data_list::read(&text, field, true, reading, &record.place, &mut warnings)
             });
             groups.push(values.collect());

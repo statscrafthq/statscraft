@@ -42,7 +42,7 @@ use crate::descriptives::{case_weights, number};
 use crate::dist::{normal_p, normal_quantile};
 use crate::means::is_valid;
 use crate::plot::{Plot, Point, PointGroup, ReferenceLine};
-use crate::roc::{area, cutoffs, model_quality_chart, short};
+use crate::roc::{Counted, area, cutoffs, model_quality_chart, shares_a_value, short};
 use crate::{Cell, Engine, Error, Table};
 use statscraft_data::{Values, Variable};
 use statscraft_syntax::{RocAnalysis, RocSelect, Value};
@@ -141,26 +141,12 @@ pub(crate) fn coordinates(curve: &Curve, small: bool, exclude: bool) -> Vec<(f64
         let last = cuts.len() - 1;
         (cuts[0], cuts[last]) = (0.0, 1.0);
     }
+    // by sorting and searching: a scan of every case at each cutoff was quadratic
+    let counted = Counted::from_groups((&curve.pos, &curve.pos_w), (&curve.neg, &curve.neg_w));
     cuts.iter()
         .map(|&cut| {
-            let positive = |x: f64| match (small, exclude) {
-                (false, false) => x >= cut,
-                (false, true) => x > cut,
-                (true, false) => x <= cut,
-                (true, true) => x < cut,
-            };
-            let count = |v: &[f64], w: &[f64]| -> f64 {
-                v.iter()
-                    .zip(w)
-                    .filter(|p| positive(*p.0))
-                    .map(|p| p.1)
-                    .sum()
-            };
-            (
-                cut,
-                count(&curve.pos, &curve.pos_w),
-                count(&curve.neg, &curve.neg_w),
-            )
+            let (tp, fp) = counted.weights_at(cut, small, exclude);
+            (cut, tp, fp)
         })
         .collect()
 }
@@ -565,9 +551,7 @@ impl Engine {
                 test_curves.push(curve);
                 test_estimates.push(estimate);
             }
-            let ties = test_curves
-                .iter()
-                .any(|c| c.pos.iter().any(|p| c.neg.contains(p)));
+            let ties = test_curves.iter().any(|c| shares_a_value(&c.pos, &c.neg));
             if ties {
                 tied.push(shown.variable(test));
             }

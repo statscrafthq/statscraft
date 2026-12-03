@@ -148,7 +148,49 @@ impl Engine {
         let before = self.dataset.clone();
         let tables = self.codebook_tables(command);
         self.end_pass(before.as_ref());
+        if tables.is_ok() {
+            for warning in self.scale_statistics_of_text(command) {
+                self.warn(warning);
+            }
+        }
         tables
+    }
+
+    /// The manual: the mean, standard deviation and quartiles apply to scale variables only,
+    /// and a string variable cannot be scale. When STATISTICS asks for them, each string
+    /// variable of the list is named: nothing of them is computed for it. The defaults ask for
+    /// every statistic and give each variable the ones its level has, so they say nothing.
+    fn scale_statistics_of_text(&self, command: &Codebook) -> Vec<String> {
+        if !command.statistics_given {
+            return Vec::new();
+        }
+        let asked: Vec<&str> = [
+            (S::Mean, "MEAN"),
+            (S::StdDev, "STDDEV"),
+            (S::Quartiles, "QUARTILES"),
+        ]
+        .into_iter()
+        .filter(|(s, _)| command.statistics.contains(s))
+        .map(|(_, name)| name)
+        .collect();
+        let (Ok(data), Ok(entries)) = (self.active(), self.entries(command)) else {
+            return Vec::new();
+        };
+        if asked.is_empty() {
+            return Vec::new();
+        }
+        entries
+            .into_iter()
+            .filter_map(|entry| match entry {
+                Entry::Variable(index, _) if data.variable_at(index).is_string() => Some(format!(
+                    "CODEBOOK: {} is a string variable, so {} (scale variables only) are not \
+                     computed for it",
+                    data.variable_at(index).name(),
+                    asked.join(", ")
+                )),
+                _ => None,
+            })
+            .collect()
     }
 
     fn codebook_tables(&self, command: &Codebook) -> Result<Vec<Table>, Error> {
@@ -453,7 +495,8 @@ fn variable_table(context: &Context, index: usize, level: Option<Level>) -> Tabl
             Values::Numeric(values) => (context.cases.iter())
                 .filter_map(|&(c, w)| {
                     let x = values.get(c)?;
-                    (!variable.is_user_missing(x)).then_some((x, w))
+                    // NaN and the infinities count as system-missing, as in the value rows
+                    (x.is_finite() && !variable.is_user_missing(x)).then_some((x, w))
                 })
                 .collect(),
             Values::String(_) => Vec::new(),

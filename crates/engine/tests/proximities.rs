@@ -2,6 +2,7 @@
 //! package used as a black box: its distance function (Euclidean, Manhattan, binary), its
 //! column scaling and its correlation matrix, on the same values.
 
+use crate::common::number;
 use statscraft_data::{Value, Values};
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
@@ -33,15 +34,22 @@ fn run_on(engine: &mut Engine, source: &str) -> Vec<Table> {
     tables
 }
 
-fn run(syntax: &str) -> Vec<Table> {
-    run_on(&mut Engine::default(), &format!("{DATA}{syntax}"))
+/// Runs the commands of the source on the engine; every one before the last must succeed, and the
+/// last one must fail: its message.
+fn run_error(engine: &mut Engine, source: &str) -> String {
+    let (commands, errors) = parse(source);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (last, setup) = commands.split_last().unwrap();
+    for command in setup {
+        engine
+            .execute(&command.command)
+            .unwrap_or_else(|e| panic!("line {}: {e}", command.first_line));
+    }
+    engine.execute(&last.command).unwrap_err().to_string()
 }
 
-fn number(cell: &Cell) -> f64 {
-    match cell {
-        Cell::Number(n) => *n,
-        other => panic!("not a number: {other:?}"),
-    }
+fn run(syntax: &str) -> Vec<Table> {
+    run_on(&mut Engine::default(), &format!("{DATA}{syntax}"))
 }
 
 fn matrix(tables: &[Table]) -> (&Table, Vec<Vec<f64>>) {
@@ -445,21 +453,14 @@ fn an_upper_triangle_without_its_last_row_keeps_every_item() {
 #[test]
 fn a_split_variable_cannot_also_be_an_item() {
     let mut engine = Engine::default();
-    let (commands, errors) = parse(&format!(
-        "{DATA}COMPUTE side = sweet > 3.\nSORT CASES BY side.\nSPLIT FILE BY side.\n\
-         PROXIMITIES sweet side /VIEW=VARIABLE /MATRIX=OUT(*).\n"
-    ));
-    assert!(errors.is_empty());
-    let last = commands
-        .iter()
-        .map(|c| engine.execute(&c.command))
-        .last()
-        .unwrap();
-    assert!(
-        last.unwrap_err()
-            .to_string()
-            .contains("split variable side")
+    let message = run_error(
+        &mut engine,
+        &format!(
+            "{DATA}COMPUTE side = sweet > 3.\nSORT CASES BY side.\nSPLIT FILE BY side.\n\
+             PROXIMITIES sweet side /VIEW=VARIABLE /MATRIX=OUT(*).\n"
+        ),
     );
+    assert!(message.contains("split variable side"));
 }
 
 #[test]
@@ -491,15 +492,11 @@ fn a_split_matrix_file_is_read_group_by_group_from_another_dataset() {
         .collect();
     assert_eq!(sizes, [3, 4]);
     // naming an item twice is refused
-    let (commands, _) = parse(
+    let message = run_error(
+        &mut engine,
         "SPLIT FILE OFF.\nDATASET ACTIVATE m.\nSELECT IF side = 1.\nCLUSTER VAR1 VAR2 VAR1 /MATRIX=IN(*).",
     );
-    let last = commands
-        .iter()
-        .map(|c| engine.execute(&c.command))
-        .last()
-        .unwrap();
-    assert!(last.unwrap_err().to_string().contains("named twice"));
+    assert!(message.contains("named twice"), "{message}");
 }
 
 #[test]
@@ -519,23 +516,14 @@ fn all_with_matrix_input_means_every_item() {
 #[test]
 fn a_split_variable_of_another_type_in_the_matrix_file_is_named() {
     let mut engine = Engine::default();
-    let (commands, errors) = parse(
+    let message = run_error(
+        &mut engine,
         "DATA LIST FREE /side (A1) ROWTYPE_ (A8) VARNAME_ (A8) a b c.\nBEGIN DATA.\n\
          1 PROX a 0 1 2\n1 PROX b 1 0 3\n1 PROX c 2 3 0\nEND DATA.\nDATASET NAME m.\n\
          DATA LIST FREE /side x.\nBEGIN DATA.\n1 4\n1 5\nEND DATA.\n\
          SPLIT FILE BY side.\nCLUSTER /MATRIX=IN(m).\n",
     );
-    assert!(errors.is_empty(), "{errors:?}");
-    let last = commands
-        .iter()
-        .map(|c| engine.execute(&c.command))
-        .last()
-        .unwrap();
-    assert!(
-        last.unwrap_err()
-            .to_string()
-            .contains("numeric in one file")
-    );
+    assert!(message.contains("numeric in one file"), "{message}");
 }
 
 #[test]

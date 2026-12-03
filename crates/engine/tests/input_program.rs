@@ -3,9 +3,10 @@
 //! a sports club, a running club and farm visits), inline or in files. The expected values are
 //! read off the records by hand.
 
+use crate::common::{numbers, tables};
 use statscraft_data::{Dataset, Values};
+use statscraft_engine::Cell;
 use statscraft_engine::session::{RunResult, Session};
-use statscraft_engine::{Cell, Table};
 use std::path::PathBuf;
 
 fn run(session: &mut Session, source: &str) -> RunResult {
@@ -25,10 +26,6 @@ fn fails(source: &str) -> String {
         Ok(_) => panic!("{source} ran"),
         Err(errors) => errors[0].message.clone(),
     }
-}
-
-fn tables(result: &RunResult) -> Vec<&Table> {
-    result.commands.iter().flat_map(|c| &c.tables).collect()
 }
 
 fn warnings(result: &RunResult) -> Vec<String> {
@@ -58,13 +55,6 @@ fn printed(result: &RunResult) -> Vec<String> {
 
 fn names(data: &Dataset) -> Vec<String> {
     data.variable_names().map(str::to_string).collect()
-}
-
-fn numbers(data: &Dataset, name: &str) -> Vec<Option<f64>> {
-    match data.variable(name).unwrap().values() {
-        Values::Numeric(v) => v.iter().collect(),
-        Values::String(_) => panic!("{name} is a string"),
-    }
 }
 
 /// Numbers without missing values.
@@ -1282,4 +1272,44 @@ fn mistakes_in_input_programs_are_named() {
         "FILE TYPE MIXED RECORD=r 1 (A).\nRECORD TYPE 1.\nDATA LIST /x 2.\nEND FILE TYPE.\nBEGIN DATA\nA1\nEND DATA.",
     );
     assert!(message.contains("in quotes"), "{message}");
+}
+
+/// Cases made one at a time are joined in pieces (fewer cases for each piece when there are many
+/// variables); 5,000 cases of 40 variables make two full pieces and a short one, and a variable
+/// that only the later cases have must be missing in the earlier pieces.
+#[test]
+fn cases_of_a_wide_input_program_are_joined_in_pieces_without_losing_a_value() {
+    let (session, _) = ran("INPUT PROGRAM.
+VECTOR v(40).
+LOOP #i = 1 TO 5000.
+LOOP #j = 1 TO 40.
+COMPUTE v(#j) = #i * 100 + #j.
+END LOOP.
+DO IF #i >= 3000.
+COMPUTE late = #i.
+END IF.
+END CASE.
+END LOOP.
+END FILE.
+END INPUT PROGRAM.");
+    let data = session.dataset().unwrap();
+    assert_eq!((data.case_count(), data.variable_count()), (5000, 41));
+    let numbers = |name: &str| -> Vec<Option<f64>> {
+        data.variable(name)
+            .unwrap()
+            .numeric()
+            .unwrap()
+            .iter()
+            .collect()
+    };
+    for j in [1usize, 17, 40] {
+        let want: Vec<Option<f64>> = (1..=5000).map(|i| Some((i * 100 + j) as f64)).collect();
+        assert_eq!(numbers(&format!("v{j}")), want, "v{j}");
+    }
+    // the variable first made at case 3000 is missing before it and has its value from there on,
+    // in whatever piece the case fell
+    let late = numbers("late");
+    assert!(late[..2999].iter().all(Option::is_none));
+    let want: Vec<Option<f64>> = (3000..=5000).map(|i| Some(i as f64)).collect();
+    assert_eq!(late[2999..], want[..]);
 }

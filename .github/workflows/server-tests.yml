@@ -72,4 +72,4 @@ jobs:
           for port in 3309 3310; do
             for i in $(seq 60); do (echo > /dev/tcp/127.0.0.1/$port) 2>/dev/null && break; sleep 1; done
           done
-      - run: cargo test -p statscraft-openstatspec --test servers -- --ignored
+      - run: "cargo test -p statscraft-openstatspec --test openstatspec -- --ignored servers::"

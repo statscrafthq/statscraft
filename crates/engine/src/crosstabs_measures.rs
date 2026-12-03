@@ -289,12 +289,24 @@ impl Counts<'_> {
         } else {
             self.f.to_vec()
         };
+        // the scores as deviations from their mean: the raw sums of squares of values far from
+        // 0 and close together lose every digit
+        let count: f64 = f.iter().flatten().sum();
+        let mean: f64 = f
+            .iter()
+            .map(|line| line.iter().zip(scores).map(|(c, y)| c * y).sum::<f64>())
+            .sum::<f64>()
+            / count;
         let mut total = (0.0, 0.0, 0.0);
         let mut within = 0.0;
         for line in &f {
             let n: f64 = line.iter().sum();
-            let s: f64 = line.iter().zip(scores).map(|(c, y)| c * y).sum();
-            let s2: f64 = line.iter().zip(scores).map(|(c, y)| c * y * y).sum();
+            let s: f64 = line.iter().zip(scores).map(|(c, y)| c * (y - mean)).sum();
+            let s2: f64 = line
+                .iter()
+                .zip(scores)
+                .map(|(c, y)| c * (y - mean).powi(2))
+                .sum();
             total = (total.0 + n, total.1 + s, total.2 + s2);
             if n > 0.0 {
                 within += s2 - s * s / n;
@@ -493,7 +505,11 @@ impl Counts<'_> {
             }
         }
         let ase = (4.0 / delta.powi(4) * s).sqrt();
-        let x = (w - 1.0) * (c as f64 - 1.0) * tau;
+        let x = if w > 1.0 {
+            (w - 1.0) * (c as f64 - 1.0) * tau
+        } else {
+            f64::NAN
+        };
         (tau, ase, x, ((r - 1) * (c - 1)) as f64)
     }
 
@@ -553,12 +569,15 @@ impl Counts<'_> {
         let sx: f64 = (0..r).map(|i| x[i] * rows[i]).sum();
         let sy: f64 = (0..c).map(|j| y[j] * columns[j]).sum();
         let (mx, my) = (sx / w, sy / w);
-        let ssx = (0..r).map(|i| x[i] * x[i] * rows[i]).sum::<f64>() - sx * sx / w;
-        let ssy = (0..c).map(|j| y[j] * y[j] * columns[j]).sum::<f64>() - sy * sy / w;
-        let mut cov = -sx * sy / w;
+        // sums of squares and cross-products of the deviations, not of the raw scores
+        let ssx = (0..r).map(|i| (x[i] - mx).powi(2) * rows[i]).sum::<f64>();
+        let ssy = (0..c)
+            .map(|j| (y[j] - my).powi(2) * columns[j])
+            .sum::<f64>();
+        let mut cov = 0.0;
         for i in 0..r {
             for j in 0..c {
-                cov += x[i] * y[j] * self.f[i][j];
+                cov += (x[i] - mx) * (y[j] - my) * self.f[i][j];
             }
         }
         let scale = (ssx * ssy).sqrt();
@@ -572,7 +591,12 @@ impl Counts<'_> {
             }
         }
         let ase = (var / scale.powi(4)).sqrt();
-        let t = rho * (w - 2.0).sqrt() / (1.0 - rho * rho).sqrt();
+        // W - 2 degrees of freedom: none to test at W = 2 or less
+        let t = if w > 2.0 {
+            rho * (w - 2.0).sqrt() / (1.0 - rho * rho).sqrt()
+        } else {
+            f64::NAN
+        };
         Line {
             ase: Some(ase),
             t: t.is_finite().then_some(t),
@@ -700,7 +724,7 @@ pub(crate) fn cmh(strata: &[[f64; 4]], null_odds: f64) -> Cmh {
         }
     }
     let cochran = cochran_any.then(|| gap * gap / cochran_var);
-    let mantel = mh_any.then(|| (mh_gap.abs() - 0.5).powi(2) / mh_var);
+    let mantel = mh_any.then(|| (mh_gap.abs() - 0.5).max(0.0).powi(2) / mh_var);
 
     // the Mantel-Haenszel common odds ratio and the variance of its log (Robins and others)
     let (mut r, mut s_, mut pr, mut ps_qr, mut qs) = (0.0, 0.0, 0.0, 0.0, 0.0);
@@ -724,7 +748,8 @@ pub(crate) fn cmh(strata: &[[f64; 4]], null_odds: f64) -> Cmh {
     // Breslow-Day and Tarone, from the expected first cells at the common odds ratio
     let homogeneity = odds.and_then(|(theta, _, _)| {
         let (mut b, mut sum_gap, mut sum_v) = (0.0, 0.0, 0.0);
-        let mut used = false;
+        // K counts the strata the statistic uses: one it excludes adds no term and no df
+        let mut used = 0usize;
         for s in &strata {
             let (n, r1, _, c1, _) = margins(s);
             if r1 == 0.0 || c1 == 0.0 {
@@ -758,10 +783,11 @@ pub(crate) fn cmh(strata: &[[f64; 4]], null_odds: f64) -> Cmh {
             b += (s[0] - f).powi(2) / v;
             sum_gap += s[0] - f;
             sum_v += v;
-            used = true;
+            used += 1;
         }
-        let df = strata.len() as f64 - 1.0;
-        used.then(|| (b, b - sum_gap * sum_gap / sum_v, df))
+        let df = used as f64 - 1.0;
+        // one stratum has nothing to be homogeneous with: no test at 0 df
+        (used > 1).then(|| (b, b - sum_gap * sum_gap / sum_v, df))
     });
     Cmh {
         homogeneity,
@@ -774,7 +800,14 @@ pub(crate) fn cmh(strata: &[[f64; 4]], null_odds: f64) -> Cmh {
 /// the second column, each as value, lower and upper 95% limit.
 pub(crate) fn risk(f: &[Vec<f64>]) -> [(f64, f64, f64); 3] {
     let z = crate::dist::normal_quantile(0.975);
-    let interval = |value: f64, v: f64| (value, value * (-z * v).exp(), value * (z * v).exp());
+    // a zero cell leaves the standard error without an end: no interval
+    let interval = |value: f64, v: f64| {
+        if v.is_finite() {
+            (value, value * (-z * v).exp(), value * (z * v).exp())
+        } else {
+            (value, f64::NAN, f64::NAN)
+        }
+    };
     let (a, b, c, d) = (f[0][0], f[0][1], f[1][0], f[1][1]);
     let odds = interval(
         a * d / (b * c),

@@ -3,6 +3,7 @@
 //! Vega-Lite subset translates exactly, and everything else is refused with a message that
 //! names it, never with a panic.
 
+use crate::common::labels;
 use serde_json::{Value, json};
 use statscraft_engine::chart::{ChartKind, Grouping, Orientation, Tier};
 use statscraft_engine::picture::{Paper, chart_svg};
@@ -180,10 +181,6 @@ fn sales() -> Value {
         {"region": "North", "year": "2024", "sales": 5},
         {"region": "South", "year": "2024", "sales": null}
     ])
-}
-
-fn labels(chart: &Chart) -> Vec<&str> {
-    chart.categories.iter().map(|c| c.label.as_str()).collect()
 }
 
 fn series(chart: &Chart) -> Vec<(&str, Vec<Option<f64>>)> {

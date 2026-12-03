@@ -6,6 +6,7 @@
 use crate::advanced_dialogs::{MeansTable, Terms, covariate_values, full_factorial};
 use crate::analyze_dialogs::keywords;
 use crate::dialogs::whole;
+use crate::i18n::{lower, t, t_args};
 use crate::stats_dialogs::{parse, percent};
 use crate::syntax_text::{number, value};
 use statscraft_data::Dataset;
@@ -17,81 +18,88 @@ use std::mem::discriminant;
 
 /// The distributions with their labels; the negative binomial's k comes from the dialog.
 pub const GENLIN_DISTRIBUTIONS: [(D, &str); 7] = [
-    (D::Normal, "Normal"),
-    (D::Binomial, "Binomial"),
-    (D::Gamma, "Gamma"),
-    (D::InverseGaussian, "Inverse Gaussian"),
-    (D::NegativeBinomial(Some(1.0)), "Negative binomial"),
-    (D::Poisson, "Poisson"),
-    (D::Multinomial, "Ordinal multinomial"),
+    (D::Normal, "models-genlin-dist-normal"),
+    (D::Binomial, "models-genlin-dist-binomial"),
+    (D::Gamma, "models-genlin-dist-gamma"),
+    (D::InverseGaussian, "models-genlin-dist-inverse-gaussian"),
+    (
+        D::NegativeBinomial(Some(1.0)),
+        "models-genlin-dist-negative-binomial",
+    ),
+    (D::Poisson, "models-genlin-dist-poisson"),
+    (D::Multinomial, "models-genlin-dist-ordinal-multinomial"),
 ];
 
 /// The links with their labels; the exponent of the power links comes from the dialog.
 pub const GENLIN_LINKS: [(L, &str); 15] = [
-    (L::Identity, "Identity"),
-    (L::Log, "Log"),
-    (L::Logit, "Logit"),
-    (L::Probit, "Probit"),
-    (L::Cloglog, "Complementary log-log"),
-    (L::Nloglog, "Negative log-log"),
-    (L::Logc, "Log complement"),
-    (L::Power(1.0), "Power"),
-    (L::OddsPower(1.0), "Odds power"),
-    (L::NegativeBinomial, "Negative binomial"),
-    (L::CumLogit, "Cumulative logit"),
-    (L::CumProbit, "Cumulative probit"),
-    (L::CumCloglog, "Cumulative complementary log-log"),
-    (L::CumNloglog, "Cumulative negative log-log"),
-    (L::CumCauchit, "Cumulative Cauchit"),
+    (L::Identity, "models-genlin-link-identity"),
+    (L::Log, "models-genlin-link-log"),
+    (L::Logit, "models-genlin-link-logit"),
+    (L::Probit, "models-genlin-link-probit"),
+    (L::Cloglog, "models-genlin-link-cloglog"),
+    (L::Nloglog, "models-genlin-link-nloglog"),
+    (L::Logc, "models-genlin-link-logc"),
+    (L::Power(1.0), "models-genlin-link-power"),
+    (L::OddsPower(1.0), "models-genlin-link-odds-power"),
+    (L::NegativeBinomial, "models-genlin-dist-negative-binomial"),
+    (L::CumLogit, "models-genlin-link-cum-logit"),
+    (L::CumProbit, "models-genlin-link-cum-probit"),
+    (L::CumCloglog, "models-genlin-link-cum-cloglog"),
+    (L::CumNloglog, "models-genlin-link-cum-nloglog"),
+    (L::CumCauchit, "models-genlin-link-cum-cauchit"),
 ];
 
 /// The order of the categories of an ordinal dependent; the first is the default.
 pub const GENLIN_ORDERS: [(&str, &str); 3] = [
-    ("ASCENDING", "Ascending"),
-    ("DESCENDING", "Descending"),
-    ("DATA", "As they come in the data"),
+    ("ASCENDING", "models-ascending"),
+    ("DESCENDING", "models-descending"),
+    ("DATA", "models-genlin-order-data"),
 ];
 
 /// The models offered.
-pub const GENLIN_MODELS: [&str; 3] = ["Main effects", "Full factorial", "Custom"];
+pub const GENLIN_MODELS: [&str; 3] = [
+    "models-main-effects",
+    "models-genlin-full-factorial",
+    "models-custom",
+];
 
 /// The estimation methods; the first, Fisher scoring for some iterations and Newton-Raphson
 /// after them, is the default.
 pub const GENLIN_METHODS: [(&str, &str); 3] = [
-    ("", "Hybrid"),
-    ("FISHER", "Fisher scoring"),
-    ("NEWTON", "Newton-Raphson"),
+    ("", "models-genlin-method-hybrid"),
+    ("FISHER", "models-genlin-method-fisher"),
+    ("NEWTON", "models-genlin-method-newton"),
 ];
 
 /// How the scale parameter is found.
 pub const GENLIN_SCALES: [(&str, &str); 4] = [
-    ("MLE", "Maximum likelihood estimate"),
-    ("DEVIANCE", "Deviance"),
-    ("PEARSON", "Pearson chi-square"),
-    ("", "Fixed value"),
+    ("MLE", "models-genlin-scale-mle"),
+    ("DEVIANCE", "models-genlin-scale-deviance"),
+    ("PEARSON", "models-genlin-scale-pearson"),
+    ("", "models-genlin-scale-fixed"),
 ];
 
 /// The tests of model effects; the first is the default.
 pub const GENLIN_ANALYSES: [(&str, &str); 3] = [
-    ("3", "Type III"),
-    ("1", "Type I"),
-    ("ALL", "Type I and Type III"),
+    ("3", "models-genlin-type-3"),
+    ("1", "models-genlin-type-1"),
+    ("ALL", "models-genlin-type-1-and-3"),
 ];
 
 /// Keyword and label of every table on /PRINT.
 pub const GENLIN_PRINT: [(&str, &str); 12] = [
-    ("CPS", "Case processing summary"),
-    ("DESCRIPTIVES", "Descriptive statistics"),
-    ("MODELINFO", "Model information"),
-    ("FIT", "Goodness of fit"),
-    ("SUMMARY", "Omnibus test and tests of effects"),
-    ("SOLUTION", "Parameter estimates"),
-    ("COVB", "Covariance of the estimates"),
-    ("CORB", "Correlation of the estimates"),
-    ("LMATRIX", "Contrast coefficient (L) matrices"),
-    ("GEF", "General estimable functions"),
-    ("HISTORY", "Iteration history"),
-    ("LAGRANGE", "Lagrange multiplier test of a fixed scale or k"),
+    ("CPS", "models-genlin-print-cps"),
+    ("DESCRIPTIVES", "models-genlin-print-descriptives"),
+    ("MODELINFO", "models-genlin-print-modelinfo"),
+    ("FIT", "models-genlin-print-fit"),
+    ("SUMMARY", "models-genlin-print-summary"),
+    ("SOLUTION", "models-parameter-estimates"),
+    ("COVB", "models-covariance-of-estimates"),
+    ("CORB", "models-correlation-of-estimates"),
+    ("LMATRIX", "models-genlin-print-lmatrix"),
+    ("GEF", "models-genlin-print-gef"),
+    ("HISTORY", "models-iteration-history"),
+    ("LAGRANGE", "models-genlin-print-lagrange"),
 ];
 
 /// The entry HISTORY of `GENLIN_PRINT`.
@@ -118,41 +126,41 @@ fn default_print() -> [bool; 12] {
 
 /// How the levels of a compared factor are contrasted; the first is the default.
 pub const GENLIN_CONTRASTS: [(&str, &str); 7] = [
-    ("PAIRWISE", "Every pair"),
-    ("SIMPLE", "Each with the last"),
-    ("DEVIATION", "Each with the overall mean"),
-    ("DIFFERENCE", "Each with the mean of those before"),
-    ("HELMERT", "Each with the mean of those after"),
-    ("REPEATED", "Each with the next"),
-    ("POLYNOMIAL", "Polynomial trends"),
+    ("PAIRWISE", "models-genlin-contrast-pairwise"),
+    ("SIMPLE", "models-genlin-contrast-simple"),
+    ("DEVIATION", "models-genlin-contrast-deviation"),
+    ("DIFFERENCE", "models-genlin-contrast-difference"),
+    ("HELMERT", "models-genlin-contrast-helmert"),
+    ("REPEATED", "models-genlin-contrast-repeated"),
+    ("POLYNOMIAL", "models-genlin-contrast-polynomial"),
 ];
 
 /// The adjustments of the p-values of comparisons; the first is the default.
 pub const GENLIN_ADJUSTMENTS: [(&str, &str); 5] = [
-    ("LSD", "LSD (none)"),
+    ("LSD", "models-genlin-adjust-lsd"),
     ("BONFERRONI", "Bonferroni"),
-    ("SEQBONFERRONI", "Sequential Bonferroni"),
+    ("SEQBONFERRONI", "models-genlin-adjust-seq-bonferroni"),
     ("SIDAK", "Sidak"),
-    ("SEQSIDAK", "Sequential Sidak"),
+    ("SEQSIDAK", "models-genlin-adjust-seq-sidak"),
 ];
 
 /// Keyword and label of every saved variable. The first six are the ones the ordinal
 /// multinomial distribution saves.
 pub const GENLIN_SAVE: [(&str, &str); 14] = [
-    ("XBPRED", "Linear predictor"),
-    ("XBSTDERROR", "Its standard error"),
-    ("MEANPRED", "Predicted mean of the response"),
-    ("CIMEANPREDL", "Lower bound of its interval"),
-    ("CIMEANPREDU", "Upper bound of its interval"),
-    ("PREDVAL", "Predicted category"),
-    ("LEVERAGE", "Leverage"),
-    ("RESID", "Raw residual"),
-    ("PEARSONRESID", "Pearson residual"),
-    ("DEVIANCERESID", "Deviance residual"),
-    ("STDPEARSONRESID", "Standardized Pearson residual"),
-    ("STDDEVIANCERESID", "Standardized deviance residual"),
-    ("LIKELIHOODRESID", "Likelihood residual"),
-    ("COOK", "Cook's distance"),
+    ("XBPRED", "models-genlin-save-xbpred"),
+    ("XBSTDERROR", "models-genlin-save-xbstderror"),
+    ("MEANPRED", "models-genlin-save-meanpred"),
+    ("CIMEANPREDL", "models-genlin-save-lower"),
+    ("CIMEANPREDU", "models-genlin-save-upper"),
+    ("PREDVAL", "models-predicted-category"),
+    ("LEVERAGE", "models-genlin-save-leverage"),
+    ("RESID", "models-genlin-save-resid"),
+    ("PEARSONRESID", "models-genlin-save-pearson"),
+    ("DEVIANCERESID", "models-genlin-save-deviance"),
+    ("STDPEARSONRESID", "models-genlin-save-std-pearson"),
+    ("STDDEVIANCERESID", "models-genlin-save-std-deviance"),
+    ("LIKELIHOODRESID", "models-genlin-save-likelihood"),
+    ("COOK", "models-genlin-save-cook"),
 ];
 
 /// The saved variables of the ordinal multinomial distribution.
@@ -175,12 +183,12 @@ fn given_with_repeated(i: usize) -> bool {
 
 /// The working correlation structures of repeated measures; the first is the default.
 pub const GENLIN_CORRELATIONS: [(&str, &str); 6] = [
-    ("INDEPENDENT", "Independent"),
-    ("AR(1)", "First-order autoregressive, AR(1)"),
-    ("EXCHANGEABLE", "Exchangeable"),
-    ("MDEPENDENT", "M-dependent"),
-    ("UNSTRUCTURED", "Unstructured"),
-    ("FIXED", "Fixed values"),
+    ("INDEPENDENT", "models-genlin-corr-independent"),
+    ("AR(1)", "models-genlin-corr-ar1"),
+    ("EXCHANGEABLE", "models-genlin-corr-exchangeable"),
+    ("MDEPENDENT", "models-genlin-corr-mdependent"),
+    ("UNSTRUCTURED", "models-genlin-unstructured"),
+    ("FIXED", "models-genlin-corr-fixed"),
 ];
 
 /// GENLIN: a generalized linear model of one response.
@@ -384,8 +392,8 @@ impl GeneralizedLinear {
     fn distribution_value(&self) -> Result<D, String> {
         match self.kind() {
             D::NegativeBinomial(_) if self.estimate_k => Ok(D::NegativeBinomial(None)),
-            D::NegativeBinomial(_) => match parse(&self.k, "the negative binomial k")? {
-                k if k < 0.0 => Err("the negative binomial k must be 0 or more".into()),
+            D::NegativeBinomial(_) => match parse(&self.k, t("models-genlin-what-k"))? {
+                k if k < 0.0 => Err(t("models-genlin-k-negative").into()),
                 k => Ok(D::NegativeBinomial(Some(k))),
             },
             other => Ok(other),
@@ -395,8 +403,8 @@ impl GeneralizedLinear {
     /// The link with its exponent, checked.
     fn link_value(&self) -> Result<L, String> {
         Ok(match GENLIN_LINKS[self.link].0 {
-            L::Power(_) => L::Power(parse(&self.power, "the exponent of the link")?),
-            L::OddsPower(_) => L::OddsPower(parse(&self.power, "the exponent of the link")?),
+            L::Power(_) => L::Power(parse(&self.power, t("models-genlin-what-exponent"))?),
+            L::OddsPower(_) => L::OddsPower(parse(&self.power, t("models-genlin-what-exponent"))?),
             other => other,
         })
     }
@@ -474,7 +482,9 @@ impl GeneralizedLinear {
                 .collect::<Vec<_>>()
                 .join(" "),
             _ if self.terms.terms.is_empty() => String::new(),
-            _ => self.terms.syntax(&self.model_variables(), "model")?,
+            _ => self
+                .terms
+                .syntax(&self.model_variables(), t("models-adv-the-model"))?,
         })
     }
 
@@ -484,8 +494,8 @@ impl GeneralizedLinear {
         let dependent = self.dependent.trim();
         if dependent.is_empty() {
             return Err(match self.events {
-                true => "choose the events variable".into(),
-                false => "choose the dependent variable".into(),
+                true => t("models-genlin-choose-events").into(),
+                false => t("models-choose-dependent").into(),
             });
         }
         let distribution = self.distribution_value()?;
@@ -493,18 +503,18 @@ impl GeneralizedLinear {
         let mut text = format!("GENLIN {dependent}");
         if self.events {
             if distribution != D::Binomial {
-                return Err("events out of trials need the binomial distribution".into());
+                return Err(t("models-genlin-events-need-binomial").into());
             }
             let trials = if self.trials_by_variable {
                 let trials = self.trials_variable.trim();
                 if trials.is_empty() {
-                    return Err("choose the trials variable".into());
+                    return Err(t("models-genlin-choose-trials").into());
                 }
                 roles.push(trials);
                 trials.to_string()
             } else {
-                whole(&self.trials, 1, "the number of trials")?
-                    .ok_or("give the number of trials")?
+                whole(&self.trials, 1, t("models-genlin-what-trials"))?
+                    .ok_or(t("models-genlin-give-trials"))?
                     .to_string()
             };
             text.push_str(&format!(" OF {trials}"));
@@ -512,7 +522,7 @@ impl GeneralizedLinear {
             let reference = match self.reference {
                 1 => "FIRST".to_string(),
                 _ => match self.reference_value.trim() {
-                    "" => return Err("give the value of the reference category".into()),
+                    "" => return Err(t("models-genlin-give-reference").into()),
                     given => value(given, quoted)?,
                 },
             };
@@ -532,7 +542,10 @@ impl GeneralizedLinear {
         if let Some(n) =
             (1..roles.len()).find_map(|i| roles[..i].contains(&roles[i]).then_some(roles[i]))
         {
-            return Err(format!("{n} has more than one role in the model"));
+            return Err(t_args(
+                "models-genlin-more-than-one-role",
+                &[("name", n.into())],
+            ));
         }
         // the variables in the model that are not factors, for the subjects to stay clear of
         let others: Vec<&str> = roles
@@ -571,10 +584,17 @@ impl GeneralizedLinear {
         model.push(format!("DISTRIBUTION={written}"));
         let link = self.link_value()?;
         if !link_allowed(distribution, link) {
-            return Err(format!(
-                "the {} link does not go with the {} distribution",
-                GENLIN_LINKS[self.link].1.to_lowercase(),
-                GENLIN_DISTRIBUTIONS[self.distribution].1.to_lowercase()
+            return Err(t_args(
+                "models-genlin-link-not-with-distribution",
+                &[
+                    ("link", lower(t(GENLIN_LINKS[self.link].1)).into()),
+                    (
+                        "distribution",
+                        t(GENLIN_DISTRIBUTIONS[self.distribution].1)
+                            .to_lowercase()
+                            .into(),
+                    ),
+                ],
             ));
         }
         let mut written = link_keyword(link).to_string();
@@ -590,29 +610,19 @@ impl GeneralizedLinear {
         }
         if self.repeated {
             if distribution == D::Multinomial {
-                return Err(
-                    "repeated measures do not go with the ordinal multinomial distribution".into(),
-                );
+                return Err(t("models-genlin-repeated-not-multinomial").into());
             }
             if self.likelihood_ratio {
-                return Err(
-                    "with repeated measures the tests of effects are Wald tests, not likelihood ratio tests"
-                        .into(),
-                );
+                return Err(t("models-genlin-repeated-wald").into());
             }
             if (0..GENLIN_SAVE.len()).any(|i| self.save[i] && !given_with_repeated(i)) {
-                return Err(
-                    "with repeated measures leverage, Cook's distance and the deviance, standardized and likelihood residuals are not saved"
-                        .into(),
-                );
+                return Err(t("models-genlin-repeated-not-saved").into());
             }
             text.push_str(&format!("\n  /REPEATED {}", self.repeated_syntax(&others)?));
         }
 
         if !self.means.is_empty() && distribution == D::Multinomial {
-            return Err(
-                "the ordinal multinomial distribution has no estimated marginal means".into(),
-            );
+            return Err(t("models-genlin-multinomial-no-means").into());
         }
         // the values count only for tables of means
         let control: Vec<String> = match self.means.is_empty() {
@@ -660,7 +670,7 @@ impl GeneralizedLinear {
         let working = self.working_corr && self.repeated;
         if self.print != default_print() || exponentiated || working {
             let every = match self.print[PRINT_HISTORY] {
-                true => whole(&self.history, 1, "the step of the iteration history")?,
+                true => whole(&self.history, 1, t("models-genlin-what-history"))?,
                 false => None,
             };
             let mut print: Vec<String> = keywords(&GENLIN_PRINT, &self.print)
@@ -684,16 +694,10 @@ impl GeneralizedLinear {
         }
         let save = keywords(&GENLIN_SAVE, &self.save);
         if distribution == D::Multinomial && self.save[MULTINOMIAL_SAVES..].contains(&true) {
-            return Err(
-                "the ordinal multinomial distribution saves only the predictions, their intervals and the predicted category"
-                    .into(),
-            );
+            return Err(t("models-genlin-multinomial-saves").into());
         }
         if self.save[5] && !self.categorical() {
-            return Err(
-                "the predicted category needs a binary dependent with the binomial distribution, or the ordinal multinomial one"
-                    .into(),
-            );
+            return Err(t("models-genlin-predicted-category-needs").into());
         }
         if !save.is_empty() {
             text.push_str(&format!("\n  /SAVE {}", save.join(" ")));
@@ -707,21 +711,26 @@ impl GeneralizedLinear {
     fn repeated_syntax(&self, others: &[&str]) -> Result<String, String> {
         let r = GenlinRepeated::default();
         if self.subjects.is_empty() {
-            return Err("choose the subject variables of the repeated measures".into());
+            return Err(t("models-genlin-choose-subjects").into());
         }
         for n in self.subjects.iter().chain(&self.within) {
             if self.covariates.contains(n) {
-                return Err(format!(
-                    "{n} is a covariate, so it cannot be a subject or within-subject variable"
+                return Err(t_args(
+                    "models-genlin-covariate-not-subject",
+                    &[("name", n.as_str().into())],
                 ));
             }
             if others.contains(&n.as_str()) {
-                return Err(format!("{n} has more than one role in the model"));
+                return Err(t_args(
+                    "models-genlin-more-than-one-role",
+                    &[("name", n.as_str().into())],
+                ));
             }
         }
         if let Some(n) = self.within.iter().find(|n| self.subjects.contains(n)) {
-            return Err(format!(
-                "{n} is both a subject and a within-subject variable"
+            return Err(t_args(
+                "models-genlin-subject-and-within",
+                &[("name", n.as_str().into())],
             ));
         }
         let mut out = vec![format!("SUBJECT={}", self.subjects.join("*"))];
@@ -734,8 +743,8 @@ impl GeneralizedLinear {
         match GENLIN_CORRELATIONS[self.correlation].0 {
             "INDEPENDENT" => {}
             "MDEPENDENT" => {
-                let m = whole(&self.m, 0, "m of the m-dependent structure")?
-                    .ok_or("give m of the m-dependent structure")?;
+                let m = whole(&self.m, 0, t("models-genlin-what-m"))?
+                    .ok_or(t("models-genlin-give-m"))?;
                 out.push(format!("CORRTYPE=MDEPENDENT({m})"));
             }
             "FIXED" => out.push(format!(
@@ -752,10 +761,10 @@ impl GeneralizedLinear {
         }
         let hessian = match self.hessian.trim() {
             "" => r.hconverge,
-            given => parse(given, "the Hessian convergence")?,
+            given => parse(given, t("models-genlin-what-hessian"))?,
         };
         if hessian < 0.0 {
-            return Err("the Hessian convergence must be 0 or more".into());
+            return Err(t("models-genlin-hessian-negative").into());
         }
         if hessian != r.hconverge {
             out.push(format!("HCONVERGE={}", number(hessian)));
@@ -763,7 +772,7 @@ impl GeneralizedLinear {
         let iterations = whole(
             &self.gee_iterations,
             0,
-            "the maximum iterations of the repeated measures",
+            t("models-genlin-what-gee-iterations"),
         )?
         .unwrap_or(r.maxiterations);
         if iterations != r.maxiterations {
@@ -771,18 +780,13 @@ impl GeneralizedLinear {
         }
         let convergence = match self.gee_convergence.trim() {
             "" => r.pconverge.value,
-            given => parse(given, "the parameter convergence of the repeated measures")?,
+            given => parse(given, t("models-genlin-what-gee-convergence"))?,
         };
         if convergence < 0.0 {
-            return Err(
-                "the parameter convergence of the repeated measures must be 0 or more".into(),
-            );
+            return Err(t("models-genlin-gee-convergence-negative").into());
         }
         if convergence == 0.0 && hessian == 0.0 {
-            return Err(
-                "the parameter and the Hessian convergence of the repeated measures cannot both be 0"
-                    .into(),
-            );
+            return Err(t("models-genlin-gee-both-zero").into());
         }
         if convergence != r.pconverge.value || self.gee_relative != r.pconverge.relative {
             let kind = if self.gee_relative {
@@ -792,16 +796,13 @@ impl GeneralizedLinear {
             };
             out.push(format!("PCONVERGE={}({kind})", number(convergence)));
         }
-        let update = whole(
-            &self.update,
-            0,
-            "the iterations between updates of the matrix",
-        )?
-        .unwrap_or(r.updatecorr);
+        let update =
+            whole(&self.update, 0, t("models-genlin-what-update"))?.unwrap_or(r.updatecorr);
         if update != r.updatecorr {
             if update > iterations {
-                return Err(format!(
-                    "the matrix cannot be updated every {update} iterations with at most {iterations} iterations"
+                return Err(t_args(
+                    "models-genlin-update-too-rare",
+                    &[("update", update.into()), ("iterations", iterations.into())],
                 ));
             }
             out.push(format!("UPDATECORR={update}"));
@@ -831,10 +832,10 @@ impl GeneralizedLinear {
         if self.profile && self.profile_offered() {
             let tolerance = match self.profile_tolerance.trim() {
                 "" => 1e-4,
-                given => parse(given, "the tolerance of the profile likelihood")?,
+                given => parse(given, t("models-genlin-what-tolerance"))?,
             };
             if tolerance <= 0.0 {
-                return Err("the tolerance of the profile likelihood must be above 0".into());
+                return Err(t("models-genlin-tolerance-positive").into());
             }
             out.push(match tolerance == 1e-4 {
                 true => "CITYPE=PROFILE".into(),
@@ -848,16 +849,16 @@ impl GeneralizedLinear {
         if self.kernel {
             out.push("LIKELIHOOD=KERNEL".into());
         }
-        match whole(&self.iterations, 0, "the maximum number of iterations")? {
+        match whole(&self.iterations, 0, t("models-the-maximum-iterations"))? {
             Some(n) if n != c.maxiterations => out.push(format!("MAXITERATIONS={n}")),
             _ => {}
         }
-        match whole(&self.halvings, 1, "the maximum step-halving")? {
+        match whole(&self.halvings, 1, t("models-genlin-what-halving"))? {
             Some(n) if n != c.maxstephalving => out.push(format!("MAXSTEPHALVING={n}")),
             _ => {}
         }
         match self.method {
-            0 => match whole(&self.fisher_iterations, 1, "the Fisher scoring iterations")? {
+            0 => match whole(&self.fisher_iterations, 1, t("models-genlin-what-fisher"))? {
                 Some(n) if GenlinMethod::Fisher(n) != c.method => {
                     out.push(format!("METHOD=FISHER({n})"))
                 }
@@ -867,26 +868,23 @@ impl GeneralizedLinear {
         }
         let convergence = match self.convergence.trim() {
             "" => c.pconverge.value,
-            given => parse(given, "the parameter convergence")?,
+            given => parse(given, t("models-genlin-what-convergence"))?,
         };
         if convergence <= 0.0 {
-            return Err("the parameter convergence must be above 0".into());
+            return Err(t("models-genlin-convergence-positive").into());
         }
         if convergence != c.pconverge.value {
             out.push(format!("PCONVERGE={}", number(convergence)));
         }
         match self.scale {
             0 if !self.continuous() => {
-                return Err(
-                    "the maximum likelihood scale is for the normal, gamma and inverse Gaussian distributions"
-                        .into(),
-                );
+                return Err(t("models-genlin-mle-scale").into());
             }
             0 => {}
             3 => {
-                let v = parse(&self.scale_value, "the scale value")?;
+                let v = parse(&self.scale_value, t("models-genlin-what-scale"))?;
                 if v <= 0.0 {
-                    return Err("the scale value must be above 0".into());
+                    return Err(t("models-genlin-scale-positive").into());
                 }
                 if self.continuous() || v != 1.0 {
                     out.push(format!("SCALE={}", number(v)));
@@ -898,7 +896,7 @@ impl GeneralizedLinear {
         let initial = self
             .initial
             .split_whitespace()
-            .map(|v| parse(v, "each initial value").map(number))
+            .map(|v| parse(v, t("models-genlin-what-initial")).map(number))
             .collect::<Result<Vec<_>, _>>()?;
         if !initial.is_empty() {
             out.push(format!("INITIAL={}", initial.join(" ")));
@@ -915,17 +913,20 @@ fn fixed_correlations(text: &str) -> Result<Vec<String>, String> {
     let values = text
         .split_whitespace()
         .map(|t| match t.contains(',') {
-            true => Err(format!("use a point for decimals: {t}")),
-            false => parse(t, "each fixed correlation"),
+            true => Err(t_args(
+                "models-genlin-decimal-point",
+                &[("value", t.into())],
+            )),
+            false => parse(t, crate::i18n::t("models-genlin-what-fixed")),
         })
         .collect::<Result<Vec<f64>, _>>()?;
     if values.is_empty() {
-        return Err("give the fixed correlations below the diagonal, row by row".into());
+        return Err(t("models-genlin-give-fixed").into());
     }
     if let Some(v) = values.iter().find(|v| !(0.0..=1.0).contains(*v)) {
-        return Err(format!(
-            "the fixed correlation {} is not from 0 to 1",
-            number(*v)
+        return Err(t_args(
+            "models-genlin-fixed-range",
+            &[("value", number(*v).into())],
         ));
     }
     let n = values.len();
@@ -934,11 +935,15 @@ fn fixed_correlations(text: &str) -> Result<Vec<String>, String> {
         rows += 1;
     }
     if rows * (rows - 1) / 2 != n {
-        return Err(format!(
-            "{n} fixed correlations do not fill the lower triangle of a matrix: {} rows take {}, {rows} rows take {}",
-            rows - 1,
-            (rows - 1) * (rows - 2) / 2,
-            rows * (rows - 1) / 2
+        return Err(t_args(
+            "models-genlin-fixed-triangle",
+            &[
+                ("count", n.into()),
+                ("fewer", (rows - 1).into()),
+                ("fewertake", ((rows - 1) * (rows - 2) / 2).into()),
+                ("rows", rows.into()),
+                ("take", (rows * (rows - 1) / 2).into()),
+            ],
         ));
     }
     Ok(values.into_iter().map(number).collect())
@@ -967,8 +972,9 @@ pub fn data_checks(d: &GeneralizedLinear, data: &Dataset) -> Result<bool, String
             )
             .find(|n| n.trim() == w)
     {
-        return Err(format!(
-            "{n} weights the cases, so it cannot be in the model as well"
+        return Err(t_args(
+            "models-genlin-weight-in-model",
+            &[("name", n.as_str().into())],
         ));
     }
     if d.repeated
@@ -978,13 +984,19 @@ pub fn data_checks(d: &GeneralizedLinear, data: &Dataset) -> Result<bool, String
             .chain(&d.within)
             .find(|n| data.variable(n).is_err())
     {
-        return Err(format!("{n} is no longer a variable"));
+        return Err(t_args(
+            "models-genlin-no-longer-variable",
+            &[("name", n.as_str().into())],
+        ));
     }
     let dependent = d.dependent.trim();
     match data.variable(dependent) {
         Ok(v) => Ok(v.is_string() || crate::edits::shows_date(v.format())),
         Err(_) if dependent.is_empty() => Ok(false),
-        Err(_) => Err(format!("{dependent} is no longer a variable")),
+        Err(_) => Err(t_args(
+            "models-genlin-no-longer-variable",
+            &[("name", dependent.into())],
+        )),
     }
 }
 
@@ -1033,7 +1045,7 @@ mod tests {
             ..Default::default()
         };
         d.set_distribution(1);
-        assert_eq!(GENLIN_LINKS[d.link].1, "Logit");
+        assert_eq!(GENLIN_LINKS[d.link].1, "models-genlin-link-logit");
         assert_eq!(d.scale, 3);
         d.link = 3;
         d.reference = 1;
@@ -1175,7 +1187,7 @@ mod tests {
             ..Default::default()
         };
         d.set_distribution(4);
-        assert_eq!(GENLIN_LINKS[d.link].1, "Log");
+        assert_eq!(GENLIN_LINKS[d.link].1, "models-genlin-link-log");
         d.estimate_k = true;
         d.link = 7;
         d.power = "0.5".into();
@@ -1217,7 +1229,7 @@ mod tests {
             ..Default::default()
         };
         d.set_distribution(6);
-        assert_eq!(GENLIN_LINKS[d.link].1, "Cumulative logit");
+        assert_eq!(GENLIN_LINKS[d.link].1, "models-genlin-link-cum-logit");
         assert!(d.links().iter().all(|&l| GENLIN_LINKS[l].0.is_cumulative()));
         d.save[0] = true;
         d.save[5] = true;
@@ -1315,7 +1327,7 @@ mod tests {
         let mut d = GeneralizedLinear::default();
         d.set_events(true);
         assert_eq!(GENLIN_DISTRIBUTIONS[d.distribution].0, D::Binomial);
-        assert_eq!(GENLIN_LINKS[d.link].1, "Logit");
+        assert_eq!(GENLIN_LINKS[d.link].1, "models-genlin-link-logit");
         assert_eq!(d.scale, 3);
         d.set_events(false);
         assert!(!d.events);
@@ -1329,7 +1341,7 @@ mod tests {
         d.link = 3;
         d.scale = 2;
         d.set_events(true);
-        assert_eq!(GENLIN_LINKS[d.link].1, "Probit");
+        assert_eq!(GENLIN_LINKS[d.link].1, "models-genlin-link-probit");
         assert_eq!(d.scale, 2);
     }
 

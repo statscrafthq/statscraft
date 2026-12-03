@@ -136,6 +136,10 @@ impl Tables<'_> {
                 .copied()
                 .filter(|r| r.dependent == d)
                 .collect();
+            // with PAIRWISE a dependent may have no valid case in any cell: nothing to plot
+            if cells.is_empty() {
+                continue;
+            }
             for r in &cells {
                 if asked("HISTOGRAM") {
                     let mut pairs = r.pairs.clone();
@@ -230,6 +234,9 @@ impl Tables<'_> {
                     .copied()
                     .filter(|r| r.dependent == d)
                     .collect();
+                if cells.is_empty() {
+                    continue;
+                }
                 match self.spread_level(&cells, power) {
                     Ok((chart, rows)) => {
                         charts.push(chart);
@@ -394,6 +401,9 @@ impl Tables<'_> {
         cells: &[&CellResult],
         power: Option<f64>,
     ) -> Result<(Chart, Vec<Vec<(f64, f64)>>), String> {
+        if cells.len() < 2 {
+            return Err("there is one group only".into());
+        }
         let values: Vec<f64> = cells
             .iter()
             .flat_map(|r| r.pairs.iter().map(|p| p.0))
@@ -522,10 +532,10 @@ fn levene_table(rows: Vec<Vec<(f64, f64)>>, r: &CellResult, power: Option<f64>) 
         out.push(vec![
             Cell::Text(r.labels[0].clone()),
             Cell::Text(name.into()),
-            Cell::Number(stat),
+            crate::descriptives::number(Some(stat)),
             Cell::Number(df1),
-            Cell::Number(df2),
-            Cell::Number(f_p(stat, df1, df2)),
+            crate::descriptives::number(Some(df2).filter(|d| *d > 0.0)),
+            crate::descriptives::number(Some(f_p(stat, df1, df2))),
         ]);
     };
     line("Based on Mean", levene_of(mean), false);
@@ -559,6 +569,7 @@ fn levene_table(rows: Vec<Vec<(f64, f64)>>, r: &CellResult, power: Option<f64>) 
         cell_stats: None,
         decorations: Vec::new(),
         style: Default::default(),
+        decimal_comma: false,
     }
 }
 
@@ -648,8 +659,14 @@ pub(crate) fn stem_leaf(pairs: &[(f64, f64)]) -> StemLeaf {
     display
 }
 
+/// A width without the noise of binary fractions: twelve decimals, but below 1E-4 fourteen
+/// significant digits, so a unit of 1E-16 does not round to 0.
 fn tidy(x: f64) -> f64 {
-    format!("{x:.12}").parse().unwrap_or(x)
+    if x.abs() < 1e-4 {
+        format!("{x:.13e}").parse().unwrap_or(x)
+    } else {
+        format!("{x:.12}").parse().unwrap_or(x)
+    }
 }
 
 #[cfg(test)]
@@ -711,6 +728,35 @@ mod tests {
                 ("1", "1"),
             ]
         );
+    }
+
+    #[test]
+    fn stems_of_values_below_1e_12_are_those_of_the_values_scaled_up() {
+        // 4 cases: 6 lines wanted, width 3/6 = 0.5 in units of 1E-15; leaf unit 1E-16 (it
+        // rounded to 0 at twelve decimals), two lines per stem
+        let lines = |values: &[f64]| -> Vec<(String, String)> {
+            let s = stem_leaf(&unit(values));
+            s.lines
+                .iter()
+                .map(|l| (l.stem.clone(), l.leaves.clone()))
+                .collect()
+        };
+        let small = stem_leaf(&unit(&[1e-15, 2e-15, 3e-15, 4e-15]));
+        assert_eq!(small.stem_width, 1e-15);
+        let expected: Vec<(String, String)> = [
+            ("1", "0"),
+            ("1", ""),
+            ("2", "0"),
+            ("2", ""),
+            ("3", "0"),
+            ("3", ""),
+            ("4", "0"),
+        ]
+        .iter()
+        .map(|(a, b)| (a.to_string(), b.to_string()))
+        .collect();
+        assert_eq!(lines(&[1e-15, 2e-15, 3e-15, 4e-15]), expected);
+        assert_eq!(lines(&[1.0, 2.0, 3.0, 4.0]), expected);
     }
 
     #[test]

@@ -62,7 +62,7 @@ use crate::twostep_dialog::{Anomaly, TwoStep};
 use crate::twostep_dialog_view;
 use crate::updates::Updates;
 use crate::windows::{Closing, Kind, Registry, WindowId, same};
-use crate::{editor, grid, grid_menu, highlight, themes};
+use crate::{editor, fill, grid, grid_menu, highlight, themes, value_filter};
 use eframe::egui::{
     self, Align, Align2, Color32, ComboBox, FocusDirection, FontId, Key, Modifiers, Rect, RichText,
     ScrollArea, Sense, Stroke, StrokeKind, TextEdit, TextStyle, Ui, UiBuilder, pos2, vec2,
@@ -175,12 +175,24 @@ pub(crate) struct DataView {
     format_dialog: Option<edits::FormatChoice>,
     labels_dialog: Option<edits::LabelsEditor>,
     missing_dialog: Option<edits::MissingEditor>,
+    /// The filter by values of a column.
+    values_dialog: Option<value_filter::ValueFilter>,
+    /// The cell the fill handle is dragged over, until the drag ends.
+    fill_over: Option<(usize, usize)>,
     /// The Variable View rows selected before the last plain click, which the first click of
     /// a double-click on one of them takes away.
     rows_before_click: BTreeSet<usize>,
+    /// For each variable of a dataset of this many cases, the format a change to numeric
+    /// would give it when it is text made of numbers; found once per change of the data.
+    numbers_as_text: Option<(usize, Vec<Option<String>>)>,
 }
 
 impl DataView {
+    /// The data changed: what was found in it is found again.
+    fn data_changed(&mut self) {
+        self.numbers_as_text = None;
+    }
+
     /// A fresh view of other data in the same window: nothing selected, the same tab.
     pub(crate) fn same_tab(&self) -> Self {
         DataView {
@@ -209,7 +221,10 @@ impl Default for DataView {
             format_dialog: None,
             labels_dialog: None,
             missing_dialog: None,
+            values_dialog: None,
+            fill_over: None,
             rows_before_click: BTreeSet::new(),
+            numbers_as_text: None,
         }
     }
 }
@@ -299,63 +314,63 @@ pub(crate) enum Dialog {
 impl Dialog {
     fn title(&self) -> &'static str {
         match self {
-            Dialog::Frequencies(_) => "Frequencies",
-            Dialog::Descriptives(_) => "Descriptives",
-            Dialog::Explore(_) => "Explore",
-            Dialog::Crosstabs(_) => "Crosstabs",
-            Dialog::CustomTables(..) => "Custom Tables",
-            Dialog::Compute(..) => "Compute Variable",
-            Dialog::Recode(..) => "Recode",
-            Dialog::Count(..) => "Count Values within Cases",
-            Dialog::Rank(_) => "Rank Cases",
-            Dialog::Autorecode(_) => "Automatic Recode",
-            Dialog::Means(_) => "Means",
+            Dialog::Frequencies(_) => t("data-frequencies"),
+            Dialog::Descriptives(_) => t("data-descriptives"),
+            Dialog::Explore(_) => t("core-title-explore"),
+            Dialog::Crosstabs(_) => t("core-title-crosstabs"),
+            Dialog::CustomTables(..) => t("core-title-custom-tables"),
+            Dialog::Compute(..) => t("core-title-compute"),
+            Dialog::Recode(..) => t("core-title-recode"),
+            Dialog::Count(..) => t("core-title-count"),
+            Dialog::Rank(_) => t("core-title-rank"),
+            Dialog::Autorecode(_) => t("core-title-autorecode"),
+            Dialog::Means(_) => t("core-title-means"),
             Dialog::TTest(d) => d.title(),
-            Dialog::Oneway(_) => "One-Way ANOVA",
-            Dialog::Correlations(_) => "Bivariate Correlations",
-            Dialog::Mrsets(_) => "Define Multiple Response Sets",
-            Dialog::SortCases(_) => "Sort Cases",
-            Dialog::SplitFile(_) => "Split File",
-            Dialog::SelectCases(_) => "Select Cases",
-            Dialog::WeightCases(_) => "Weight Cases",
-            Dialog::Aggregate(..) => "Aggregate",
+            Dialog::Oneway(_) => t("core-title-oneway"),
+            Dialog::Correlations(_) => t("core-title-correlations"),
+            Dialog::Mrsets(_) => t("core-title-mrsets"),
+            Dialog::SortCases(_) => t("core-title-sort-cases"),
+            Dialog::SplitFile(_) => t("core-title-split-file"),
+            Dialog::SelectCases(_) => t("core-title-select-cases"),
+            Dialog::WeightCases(_) => t("core-title-weight-cases"),
+            Dialog::Aggregate(..) => t("core-title-aggregate"),
             Dialog::MergeFiles(d) => d.title(),
             Dialog::MultResponse(d) => d.title(),
-            Dialog::Tree(_) => "Classification Tree",
-            Dialog::Regression(_) => "Linear Regression",
-            Dialog::Reliability(_) => "Reliability Analysis",
+            Dialog::Tree(_) => t("core-title-tree"),
+            Dialog::Regression(_) => t("core-title-regression"),
+            Dialog::Reliability(_) => t("core-title-reliability"),
             Dialog::NparTests(d) => d.title(),
-            Dialog::PartialCorr(_) => "Partial Correlations",
-            Dialog::FactorAnalysis(_) => "Factor Analysis",
-            Dialog::KMeans(_) => "K-Means Cluster Analysis",
-            Dialog::Hierarchical(_) => "Hierarchical Cluster Analysis",
-            Dialog::TwoStep(_) => "TwoStep Cluster Analysis",
-            Dialog::Aim(_) => "Attribute Importance",
-            Dialog::FeatureSelection(_) => "Feature Selection",
-            Dialog::PrepareData(_) => "Prepare Data for Modeling",
-            Dialog::Anomaly(_) => "Identify Unusual Cases",
-            Dialog::Mlp(_) => "Multilayer Perceptron",
-            Dialog::Rbf(_) => "Radial Basis Function",
-            Dialog::Discriminant(_) => "Discriminant Analysis",
-            Dialog::Logistic(_) => "Logistic Regression",
-            Dialog::Univariate(d) if d.multivariate => "Multivariate",
-            Dialog::Univariate(_) => "Univariate",
-            Dialog::RepeatedMeasures(_) => "Repeated Measures",
+            Dialog::PartialCorr(_) => t("core-title-partial-corr"),
+            Dialog::FactorAnalysis(_) => t("core-title-factor"),
+            Dialog::KMeans(_) => t("core-title-k-means"),
+            Dialog::Hierarchical(_) => t("core-title-hierarchical"),
+            Dialog::TwoStep(_) => t("core-title-twostep"),
+            Dialog::Aim(_) => t("core-title-aim"),
+            Dialog::FeatureSelection(_) => t("core-title-feature-selection"),
+            Dialog::PrepareData(_) => t("core-title-prepare-data"),
+            Dialog::Anomaly(_) => t("core-title-anomaly"),
+            Dialog::Mlp(_) => t("core-title-mlp"),
+            Dialog::Rbf(_) => t("core-title-rbf"),
+            Dialog::Discriminant(_) => t("core-title-discriminant"),
+            Dialog::Logistic(_) => t("core-title-logistic"),
+            Dialog::Univariate(d) if d.multivariate => t("core-title-multivariate"),
+            Dialog::Univariate(_) => t("core-title-univariate"),
+            Dialog::RepeatedMeasures(_) => t("core-title-repeated"),
             Dialog::Advanced(d) => d.title(),
-            Dialog::Restructure(_) => "Restructure",
-            Dialog::SortVariables(_) => "Sort Variables",
-            Dialog::ImportData(_) => "Open Data",
-            Dialog::ExportData(_) => "Export Data",
-            Dialog::ChartBuilder(_) => "Chart Builder",
+            Dialog::Restructure(_) => t("core-title-restructure"),
+            Dialog::SortVariables(_) => t("core-title-sort-variables"),
+            Dialog::ImportData(_) => t("core-title-open-data"),
+            Dialog::ExportData(_) => t("core-title-export-data"),
+            Dialog::ChartBuilder(_) => t("core-title-chart-builder"),
             Dialog::ProbabilityPlot(d) => d.title(),
-            Dialog::RocCurve(_) => "ROC Curve",
-            Dialog::QuantileRegression(_) => "Quantile Regression",
-            Dialog::VarianceComponents(_) => "Variance Components",
-            Dialog::OptimalBinning(_) => "Optimal Binning",
-            Dialog::RocAnalysis(_) => "ROC Analysis",
-            Dialog::ResponseRate(_) => "Response Rate",
-            Dialog::ControlCharts(_) => "Control Charts",
-            Dialog::Catreg(_) => "Categorical Regression",
+            Dialog::RocCurve(_) => t("core-title-roc-curve"),
+            Dialog::QuantileRegression(_) => t("core-title-quantile"),
+            Dialog::VarianceComponents(_) => t("core-title-variance-components"),
+            Dialog::OptimalBinning(_) => t("core-title-optimal-binning"),
+            Dialog::RocAnalysis(_) => t("core-title-roc-analysis"),
+            Dialog::ResponseRate(_) => t("core-title-response-rate"),
+            Dialog::ControlCharts(_) => t("core-title-control-charts"),
+            Dialog::Catreg(_) => t("core-title-catreg"),
         }
     }
 
@@ -455,14 +470,14 @@ impl Dialog {
                     .filter(|name| data.variable(name).is_ok_and(|v| v.is_string()))
                     .count();
                 if strings > 0 && strings < d.variables.len() {
-                    return Err("recode string and numeric variables separately".into());
+                    return Err(t("core-recode-mixed").into());
                 }
                 d.syntax(strings > 0)
             }
             Dialog::Count(d, label, _) => {
                 let strings = d.variables.iter().filter(|n| is_string(data, n)).count();
                 if strings > 0 && strings < d.variables.len() {
-                    return Err("count in string and numeric variables separately".into());
+                    return Err(t("core-count-mixed").into());
                 }
                 let mut text = d.syntax(strings > 0)?;
                 if let Some(label) = label_command(&d.target, label) {
@@ -472,15 +487,16 @@ impl Dialog {
                 Ok(text)
             }
             Dialog::Rank(d) => match d.variables.iter().find(|n| is_string(data, n)) {
-                Some(name) => Err(format!(
-                    "{name} is a string; Automatic Recode makes it a number to rank"
+                Some(name) => Err(t_args(
+                    "core-rank-string",
+                    &[("name", name.as_str().into())],
                 )),
                 None => d.syntax(),
             },
             Dialog::Autorecode(d) => {
                 let strings = d.variables.iter().filter(|n| is_string(data, n)).count();
                 if d.group && strings > 0 && strings < d.variables.len() {
-                    return Err("one scheme needs all numeric or all string variables".into());
+                    return Err(t("core-one-scheme-mixed").into());
                 }
                 d.syntax()
             }
@@ -491,7 +507,7 @@ impl Dialog {
             Dialog::Mrsets(d) => {
                 let strings = d.variables.iter().filter(|n| is_string(data, n)).count();
                 if strings > 0 && strings < d.variables.len() {
-                    return Err("the variables of a set must be all numeric or all strings".into());
+                    return Err(t("core-set-mixed").into());
                 }
                 let text = d.syntax(strings > 0)?;
                 if !d.delete && d.dichotomy && d.counted_value_labels {
@@ -511,7 +527,10 @@ impl Dialog {
                     .find(|n| is_string(data, n))
                     .or_else(|| d.table_variables().into_iter().find(|n| is_string(data, n)))
                 {
-                    Some(name) => Err(format!("{name} is a string; the command counts numbers")),
+                    Some(name) => Err(t_args(
+                        "core-mult-response-string",
+                        &[("name", name.as_str().into())],
+                    )),
                     None => d.syntax(),
                 }
             }
@@ -520,9 +539,9 @@ impl Dialog {
                     .variable(&d.dependent)
                     .is_ok_and(|v| v.measure() == Measure::Scale);
                 if scale && TREE_LEVELS[d.dependent_level].0.is_empty() {
-                    return Err(format!(
-                        "{} is a scale variable; choose Nominal or Ordinal",
-                        d.dependent
+                    return Err(t_args(
+                        "core-tree-scale",
+                        &[("name", d.dependent.as_str().into())],
                     ));
                 }
                 d.syntax(is_string(data, &d.dependent))
@@ -622,6 +641,8 @@ struct GridEvents {
     secondary: Option<grid::Hit>,
     /// A drag with the left button: where it began and what is under the pointer now.
     dragged: Option<(grid::Hit, grid::Hit)>,
+    /// The fill handle dragged: the cell under the pointer, and whether the drag ended.
+    fill: Option<(Option<(usize, usize)>, bool)>,
     /// The grid's response, which opens its menu.
     response: Option<egui::Response>,
 }
@@ -741,7 +762,10 @@ impl App {
         });
         let status = match &server {
             Ok(_) => Ok(t("status-ready").into()),
-            Err(e) => Err(format!("the command line cannot reach this window: {e}")),
+            Err(e) => Err(t_args(
+                "core-command-line-unreachable",
+                &[("error", e.to_string().into())],
+            )),
         };
         app_ctx.all_styles_mut(|style| {
             square(&mut style.visuals);
@@ -963,7 +987,10 @@ impl App {
         for done in std::mem::take(&mut self.plugins.waiting) {
             // a plugin that failed says so; the others' answers still go on the tables
             if !done.errors.is_empty() {
-                self.status = Err(format!("plugin: {}", done.errors.join("; ")));
+                self.status = Err(t_args(
+                    "core-plugin-error",
+                    &[("error", done.errors.join("; ").into())],
+                ));
             }
             let answer = done.answers;
             // an answer that comes in after the plugins were turned off is dropped
@@ -980,7 +1007,10 @@ impl App {
             {
                 let placed = o.view.decorate(answer);
                 if let Err(e) = self.session.decorate_output(&done.document, placed) {
-                    self.status = Err(format!("plugin: {e}"));
+                    self.status = Err(t_args(
+                        "core-plugin-error",
+                        &[("error", e.to_string().into())],
+                    ));
                 }
             }
         }
@@ -1159,8 +1189,10 @@ impl App {
     }
 
     fn finish(&mut self, after: After, mut result: Result<RunResult, Vec<Failure>>) {
+        self.view.data_changed();
         for view in self.windows.data_views() {
             view.data_resize = None;
+            view.data_changed();
         }
         self.warnings = 0;
         let changed = matches!(&result, Ok(r) if r.saved);
@@ -1190,9 +1222,9 @@ impl App {
                 let _ = reply.send(live::reply(&mut result, &request));
                 if request.action == Action::Check {
                     self.status = match &result {
-                        Ok(r) => Ok(format!(
-                            "checked {} command(s) from the command line",
-                            r.commands.len()
+                        Ok(r) => Ok(t_args(
+                            "core-checked-commands",
+                            &[("count", r.commands.len().into())],
                         )),
                         Err(errors) => Err(error_text(errors)),
                     };
@@ -1262,7 +1294,7 @@ impl App {
             After::CloseDialog(title) => {
                 if self.show(result, title, None) {
                     self.dialog = None;
-                    if title == "Open Data" {
+                    if title == t("core-title-open-data") {
                         self.front_active_data();
                     }
                 }
@@ -1305,9 +1337,11 @@ impl App {
         self.data_file = file;
         self.view.cell_edit = None;
         self.view.field_edit = None;
+        self.view.data_changed();
         for view in self.windows.data_views() {
             view.cell_edit = None;
             view.field_edit = None;
+            view.data_changed();
         }
         let first = syntax.lines().next().unwrap_or_default();
         let args = [("syntax", first.into())];
@@ -1394,7 +1428,7 @@ impl App {
         let path = file.or_else(|| {
             let dialog = self
                 .file_dialog()
-                .add_filter("Statscraft output", &["scout"]);
+                .add_filter(t("filter-statscraft-output"), &["scout"]);
             let mut path = dialog.save_file()?;
             if path.extension().is_none() {
                 path.set_extension("scout");
@@ -1653,7 +1687,7 @@ impl App {
     fn save_syntax_as(&mut self, id: WindowId) -> bool {
         match self
             .file_dialog()
-            .add_filter("Syntax", &["sps"])
+            .add_filter(t("filter-syntax"), &["sps"])
             .save_file()
         {
             Some(path) => self.save_syntax(id, path),
@@ -3211,6 +3245,10 @@ impl App {
         ui.add_space(40.0);
         ui.vertical_centered(|ui| {
             ui.heading(t("data-none-yet"));
+            // the menu path as the menus themselves say it, in the window's language
+            let menu = format!("{} > {}", t("menu-file"), t("menu-open-data"));
+            ui.add_space(6.0);
+            ui.weak(t_args("data-none-hint", &[("menu", menu.into())]));
         });
     }
 
@@ -3226,9 +3264,31 @@ impl App {
         let data = window_data(&self.session, &self.windows, self.here).expect("checked above");
         let char_width = TextStyle::Body.resolve(ui.style()).size * 0.6;
         let labels = self.value_labels;
+        let comma = self.decimal_comma();
+        let shown = (data.case_count(), data.variable_count());
+        if self
+            .view
+            .numbers_as_text
+            .as_ref()
+            .is_none_or(|(cases, offers)| (*cases, offers.len()) != shown)
+        {
+            let offers = grid_menu::numbers_as_text(data, comma);
+            self.view.numbers_as_text = Some((shown.0, offers));
+        }
+        let offers = &self.view.numbers_as_text.as_ref().expect("found above").1;
+        // a text column that holds numbers shows a mark after its name
+        let headers: Vec<String> = data
+            .variable_names()
+            .zip(offers)
+            .map(|(name, offer)| match offer {
+                Some(_) => format!("{name} {NUMBERS_AS_TEXT_MARK}"),
+                None => name.to_string(),
+            })
+            .collect();
         let mut widths: Vec<f32> = data
             .variables()
-            .map(|v| {
+            .zip(&headers)
+            .map(|(v, header)| {
                 if let Some(chars) = v.display_width() {
                     return grid::width_of(chars, char_width);
                 }
@@ -3244,7 +3304,7 @@ impl App {
                     let longest = v.value_labels().iter().map(|(_, l)| l.chars().count());
                     width = width.max(longest.max().unwrap_or(0));
                 }
-                grid::column_width(v.name(), width, char_width)
+                grid::column_width(header, width, char_width)
             })
             .collect();
         if let Some((c, width)) = self.view.data_resize
@@ -3252,7 +3312,6 @@ impl App {
         {
             widths[c] = width;
         }
-        let headers: Vec<String> = data.variable_names().map(str::to_string).collect();
         let currencies = self.session.currencies();
         let cases = data.case_count();
         let cell = |r: usize, c: usize| {
@@ -3263,11 +3322,20 @@ impl App {
             }
             let labelled = labels && !variable.value_labels().is_empty();
             let sysmis = matches!(variable.values(), Values::Numeric(v) if v.get(r).is_none());
-            let text = edits::cell_text(&variable, r, labelled, &currencies);
+            let text = edits::cell_text(&variable, r, labelled, &currencies, comma);
             ((!sysmis).then_some(text), cell_align(&variable))
         };
         let mut commit = false;
         let mut cancel = false;
+        // the handle on the corner of the selected cells, and the cells a drag would fill
+        let handle = (self.view.selected.as_ref())
+            .and_then(|s| fill::block_of(s, cases, data.variable_count()))
+            .map(|block| {
+                let preview = (self.view.fill_over)
+                    .and_then(|over| fill::extent(&block, over, cases, data.variable_count()))
+                    .map(|(_, new)| new);
+                fill::Handle { block, preview }
+            });
         let edit = &mut self.view.cell_edit;
         let new_row = usize::from(data.variable_count() > 0);
         let events = {
@@ -3283,6 +3351,7 @@ impl App {
                 &cell,
                 &|r| r < cases && struck(r),
                 edit.as_ref().map(|e| (e.row, e.column)),
+                handle.as_ref(),
                 &mut |ui, rect| {
                     if let Some(e) = edit.as_mut() {
                         (commit, cancel) = cell_editor(ui, rect, e);
@@ -3294,6 +3363,12 @@ impl App {
         let modifiers = ui.input(|i| i.modifiers);
         if select(&mut self.view.selected, &events, modifiers) {
             self.view.follow = true;
+        }
+        if let Some((over, done)) = events.fill {
+            self.view.fill_over = over.or(self.view.fill_over);
+            if done && let Some(over) = self.view.fill_over.take() {
+                self.fill_cells(over);
+            }
         }
         self.open_menu(events.secondary);
         if let Some(response) = &events.response {
@@ -3323,7 +3398,47 @@ impl App {
         }
     }
 
+    /// The fill handle let go over the cell `over`: the selected cells go on over the cells
+    /// the drag reached, as a paste would put them, and the selection grows over them.
+    fn fill_cells(&mut self, over: (usize, usize)) {
+        let comma = self.decimal_comma();
+        let (Some(data), Some(selected)) = (
+            window_data(&self.session, &self.windows, self.here),
+            self.view.selected.as_ref(),
+        ) else {
+            return;
+        };
+        let (cases, variables) = (data.case_count(), data.variable_count());
+        let Some(block) = fill::block_of(selected, cases, variables) else {
+            return;
+        };
+        let Some(found) = fill::extent(&block, over, cases, variables) else {
+            return;
+        };
+        match fill::fill(data, &block, &found, comma) {
+            Ok(pasted) => {
+                let (rows, columns) = (&block.0, &block.1);
+                let new = &found.1;
+                self.view.selected = Some(grid::Selection {
+                    anchor: (rows.start.min(new.0.start), columns.start.min(new.1.start)),
+                    cursor: (rows.end.max(new.0.end) - 1, columns.end.max(new.1.end) - 1),
+                    ..Default::default()
+                });
+                self.run(&pasted.syntax, None, After::Show);
+            }
+            Err(message) => self.status = Err(message),
+        }
+    }
+
+    /// SET DECIMAL=COMMA: cells show and take a comma as their decimal mark.
+    fn decimal_comma(&self) -> bool {
+        self.session
+            .setting("DECIMAL")
+            .eq_ignore_ascii_case("COMMA")
+    }
+
     fn edit_cell(&mut self, (row, column): (usize, usize)) {
+        let comma = self.decimal_comma();
         let Some(data) = window_data(&self.session, &self.windows, self.here) else {
             return;
         };
@@ -3331,7 +3446,7 @@ impl App {
             return;
         }
         let text = match row < data.case_count() {
-            true => edits::edit_text(&data.variable_at(column), row),
+            true => edits::edit_text(&data.variable_at(column), row, comma),
             false => String::new(),
         };
         self.view.selected = Some(grid::Selection::cell((row, column)));
@@ -3345,6 +3460,7 @@ impl App {
     }
 
     fn commit_cell(&mut self) {
+        let comma = self.decimal_comma();
         let (Some(e), Some(data)) = (
             self.view.cell_edit.take(),
             window_data(&self.session, &self.windows, self.here),
@@ -3356,7 +3472,7 @@ impl App {
         }
         // a value in the empty row under the last case adds the case first
         let new = e.row >= data.case_count();
-        match edits::cell_edit(&data.variable_at(e.column), e.row, &e.text) {
+        match edits::cell_edit(&data.variable_at(e.column), e.row, &e.text, comma) {
             Ok(syntax) if new => self.run(&format!("ADD CASE.\n{syntax}"), None, After::Show),
             Ok(syntax) => self.run(&syntax, None, After::Show),
             Err(message) => self.status = Err(message),
@@ -3389,6 +3505,7 @@ impl App {
             || self.view.format_dialog.is_some()
             || self.view.labels_dialog.is_some()
             || self.view.missing_dialog.is_some()
+            || self.view.values_dialog.is_some()
             || (variables && self.view.field_edit.is_some())
             || rows == 0
             || columns == 0
@@ -3403,6 +3520,7 @@ impl App {
         };
         let mut moves = Vec::new();
         let (mut enter, mut copy, mut delete) = (false, false, false);
+        let mut paste: Option<String> = None;
         ui.input_mut(|i| {
             for &key in keys {
                 // the most modifiers first: a shortcut matches with extra Shift too
@@ -3418,10 +3536,22 @@ impl App {
             }
             enter = !editing && i.consume_key(Modifiers::NONE, Key::Enter);
             copy = !editing && i.events.iter().any(|e| matches!(e, egui::Event::Copy));
+            // Ctrl+V in the Data View: the text from the clipboard goes into the cells
+            paste = (!editing && !variables)
+                .then(|| {
+                    i.events.iter().find_map(|e| match e {
+                        egui::Event::Paste(text) => Some(text.clone()),
+                        _ => None,
+                    })
+                })
+                .flatten();
             delete = !editing && i.consume_key(Modifiers::NONE, Key::Delete);
         });
         if copy {
             self.copy_selection(ui.ctx());
+        }
+        if let Some(text) = paste {
+            self.paste_cells(&text);
         }
         if delete {
             self.ask_delete();
@@ -3564,6 +3694,7 @@ impl App {
 
     /// Puts the selection of the grid in view on the clipboard as tab-separated text.
     fn copy_selection(&mut self, ctx: &egui::Context) {
+        let comma = self.decimal_comma();
         let Some(data) = window_data(&self.session, &self.windows, self.here) else {
             return;
         };
@@ -3574,7 +3705,7 @@ impl App {
             let headers: Vec<String> = Field::ALL.iter().map(|f| f.title().to_string()).collect();
             let size = (data.variable_count(), Field::ALL.len());
             let text = grid::copy(s, size, &headers, |r, c| {
-                edits::field_text(&data.variable_at(r), Field::ALL[c])
+                edits::field_text(&data.variable_at(r), Field::ALL[c], comma)
             });
             (text, s.is_wide())
         } else {
@@ -3586,7 +3717,7 @@ impl App {
             let labels = self.value_labels;
             let currencies = self.session.currencies();
             let text = grid::copy(s, size, &headers, |r, c| {
-                edits::cell_text(&data.variable_at(c), r, labels, &currencies)
+                edits::cell_text(&data.variable_at(c), r, labels, &currencies, comma)
             });
             (text, s.is_wide())
         };
@@ -3600,6 +3731,37 @@ impl App {
             true => t_args("data-rows-copied", &[("count", lines.into())]),
             false => t("data-cell-copied").into(),
         });
+    }
+
+    /// Ctrl+V in the Data View: tab-separated text from the first selected cell on, as one run
+    /// (one step to undo). A cell that does not fit its variable refuses it all, in the status
+    /// line.
+    fn paste_cells(&mut self, text: &str) {
+        let comma = self.decimal_comma();
+        let Some(data) = window_data(&self.session, &self.windows, self.here) else {
+            return;
+        };
+        let Some(selected) = self.view.selected.clone() else {
+            self.status = Err(t("data-paste-select").into());
+            return;
+        };
+        // the first cell of the selection: the empty row under the last case counts
+        let (rows, columns) = selected.span((data.case_count() + 1, data.variable_count()));
+        let (Some(&row), Some(&column)) = (rows.first(), columns.first()) else {
+            return;
+        };
+        match edits::paste_cells(data, (row, column), text, comma) {
+            Ok(pasted) => {
+                let last = (row + pasted.rows - 1, column + pasted.columns - 1);
+                self.view.selected = Some(grid::Selection {
+                    cursor: last,
+                    anchor: (row, column),
+                    ..Default::default()
+                });
+                self.run(&pasted.syntax, None, After::Show);
+            }
+            Err(message) => self.status = Err(message),
+        }
     }
 
     /// Delete: asks before deleting the variables whose rows (Variable View) or columns (Data
@@ -3669,10 +3831,10 @@ impl App {
                     ui.label(t("data-format"));
                     let before = d.kind;
                     ComboBox::new("format kind", "")
-                        .selected_text(edits::FORMAT_KINDS[d.kind].label)
+                        .selected_text(t(edits::FORMAT_KINDS[d.kind].label))
                         .height(400.0)
                         .show_index(ui, &mut d.kind, edits::FORMAT_KINDS.len(), |i| {
-                            edits::FORMAT_KINDS[i].label
+                            t(edits::FORMAT_KINDS[i].label)
                         });
                     if d.kind != before {
                         d.fit();
@@ -3777,6 +3939,79 @@ impl App {
         });
         if self.finish_small(answer, syntax) {
             self.view.labels_dialog = None;
+        }
+    }
+
+    /// The filter by values: the values of a variable with their counts, a search box and a
+    /// check box for each; the cases with a checked value stay.
+    fn values_window(&mut self, ctx: &egui::Context) {
+        let Some(d) = self.view.values_dialog.as_mut() else {
+            return;
+        };
+        let name = window_data(&self.session, &self.windows, self.here)
+            .map_or_else(|| FILTER_VARIABLE.to_string(), grid_menu::filter_name);
+        let syntax = d.syntax(&name);
+        let mut answer = None;
+        egui::Window::new(t_args(
+            "data-values-title",
+            &[("variable", d.variable.as_str().into())],
+        ))
+        .collapsible(false)
+        .resizable(false)
+        .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
+        .show(ctx, |ui| {
+            ui.set_width(420.0);
+            ui.add(
+                TextEdit::singleline(&mut d.search)
+                    .hint_text(t("data-values-search"))
+                    .desired_width(f32::INFINITY),
+            );
+            // the rows the search shows: the missing one first, then the values
+            let mut shown: Vec<Option<usize>> = Vec::new();
+            if d.missing.as_ref().is_some_and(|m| d.matches(m)) {
+                shown.push(None);
+            }
+            shown.extend(
+                (0..d.rows.len())
+                    .filter(|&i| d.matches(&d.rows[i]))
+                    .map(Some),
+            );
+            let total = d.rows.len() + usize::from(d.missing.is_some());
+            ui.horizontal(|ui| {
+                if ui.button(t("data-values-check-shown")).clicked() {
+                    d.set_shown(true);
+                }
+                if ui.button(t("data-values-uncheck-shown")).clicked() {
+                    d.set_shown(false);
+                }
+                ui.weak(t_args(
+                    "data-values-count",
+                    &[("shown", shown.len().into()), ("total", total.into())],
+                ));
+            });
+            let row_height = ui.text_style_height(&TextStyle::Body) + 6.0;
+            ScrollArea::vertical()
+                .max_height(300.0)
+                .auto_shrink([false, true])
+                .show_rows(ui, row_height, shown.len(), |ui, range| {
+                    for at in &shown[range] {
+                        let row = match at {
+                            None => d.missing.as_mut(),
+                            Some(i) => d.rows.get_mut(*i),
+                        };
+                        let Some(row) = row else {
+                            continue;
+                        };
+                        ui.horizontal(|ui| {
+                            ui.checkbox(&mut row.checked, &row.shown);
+                            ui.weak(row.count.to_string());
+                        });
+                    }
+                });
+            answer = dialog_footer(ui, &syntax, false);
+        });
+        if self.finish_small(answer, syntax) {
+            self.view.values_dialog = None;
         }
     }
 
@@ -3959,7 +4194,13 @@ impl App {
         ) else {
             return ui.close();
         };
-        let entries = grid_menu::entries(data, &target, !self.runs.is_idle());
+        let mut entries = grid_menu::entries(data, &target, !self.runs.is_idle());
+        let offers = self.numbers_as_text(data);
+        if variable_view {
+            grid_menu::without_paste(&mut entries);
+        } else {
+            grid_menu::offer_numeric(&mut entries, data, &target, &offers, !self.runs.is_idle());
+        }
         if entries.is_empty() {
             return ui.close();
         }
@@ -3979,7 +4220,10 @@ impl App {
             return;
         };
         ui.close();
-        let action = grid_menu::action(data, &target, item);
+        let action = match item {
+            grid_menu::Item::ToNumeric => grid_menu::to_numeric(data, &target, &offers),
+            _ => grid_menu::action(data, &target, item),
+        };
         // the new variable takes the place of the one it went before
         if item == grid_menu::Item::InsertBefore
             && let grid_menu::Target::Variables(columns) = &target
@@ -3990,6 +4234,18 @@ impl App {
         match action {
             Ok(action) => self.act(action, ui.ctx()),
             Err(message) => self.status = Err(message),
+        }
+    }
+
+    /// The text variables of `data` that hold numbers, with the format a change would give.
+    fn numbers_as_text(&self, data: &Dataset) -> Vec<Option<String>> {
+        match &self.view.numbers_as_text {
+            Some((cases, offers))
+                if (*cases, offers.len()) == (data.case_count(), data.variable_count()) =>
+            {
+                offers.clone()
+            }
+            _ => grid_menu::numbers_as_text(data, self.decimal_comma()),
         }
     }
 
@@ -4017,7 +4273,18 @@ impl App {
             grid_menu::Action::Ask(confirm) => self.view.confirm = Some(confirm),
             grid_menu::Action::Open(dialog) => self.open_dialog(*dialog),
             grid_menu::Action::Copy => self.copy_selection(ctx),
+            // the window answers with the clipboard's text, which Ctrl+V gets the same way
+            grid_menu::Action::Paste => ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste),
             grid_menu::Action::EditCell(case, column) => self.edit_cell((case, column)),
+            grid_menu::Action::FilterValues(column) => {
+                if let Some(data) = window_data(&self.session, &self.windows, self.here)
+                    && column < data.variable_count()
+                {
+                    let (currencies, comma) = (self.session.currencies(), self.decimal_comma());
+                    let filter = value_filter::ValueFilter::of(data, column, &currencies, comma);
+                    self.view.values_dialog = Some(filter);
+                }
+            }
             grid_menu::Action::EditField(row, field) => {
                 self.view.tab = Tab::Variables;
                 self.view.variable_follow = true;
@@ -4027,6 +4294,7 @@ impl App {
     }
 
     fn variable_view(&mut self, ui: &mut Ui) {
+        let comma = self.decimal_comma();
         if window_data(&self.session, &self.windows, self.here).is_none() && !self.can_start_data()
         {
             return Self::no_data(ui);
@@ -4051,7 +4319,8 @@ impl App {
             let Some(data) = data.filter(|_| r < count) else {
                 return (Some(String::new()), Align::Min);
             };
-            let text = edits::field_text(&data.variable_at(r), field);
+            let text =
+                edits::shown_field(field, edits::field_text(&data.variable_at(r), field, comma));
             let right = matches!(field, Field::Width | Field::Decimals | Field::Columns);
             (Some(text), if right { Align::Max } else { Align::Min })
         };
@@ -4069,19 +4338,22 @@ impl App {
             &cell,
             &|_| false,
             edit.as_ref().map(|e| (e.row, e.column)),
+            None,
             &mut |ui, rect| {
                 let Some(e) = edit.as_mut() else { return };
-                let Some(choices) = Field::ALL[e.column].choices() else {
+                let field = Field::ALL[e.column];
+                let Some(choices) = field.choices() else {
                     (commit, cancel) = cell_editor(ui, rect, e);
                     return;
                 };
                 ui.scope_builder(UiBuilder::new().max_rect(rect), |ui| {
                     ComboBox::new("choice_edit", "")
-                        .selected_text(e.text.clone())
+                        .selected_text(edits::shown_field(field, e.text.clone()))
                         .width(rect.width() - 8.0)
                         .show_ui(ui, |ui| {
                             for &level in choices {
-                                if ui.selectable_label(e.text == level, level).clicked() {
+                                let text = edits::shown_field(field, level.to_string());
+                                if ui.selectable_label(e.text == level, text).clicked() {
                                     e.text = level.into();
                                     commit = true;
                                 }
@@ -4149,7 +4421,12 @@ impl App {
                 }
                 return;
             };
-            match edits::field_edit(&data.variable_at(e.row), Field::ALL[e.column], &e.text) {
+            match edits::field_edit(
+                &data.variable_at(e.row),
+                Field::ALL[e.column],
+                &e.text,
+                comma,
+            ) {
                 Ok(Some(syntax)) => {
                     self.run(&syntax, None, After::Show);
                 }
@@ -4172,6 +4449,7 @@ impl App {
     /// Starts editing a cell of the Variable View; in the empty row under the last variable,
     /// only the name, which makes a new variable.
     fn edit_field(&mut self, (row, column): (usize, usize)) {
+        let comma = self.decimal_comma();
         let data = window_data(&self.session, &self.windows, self.here);
         let count = data.map_or(0, Dataset::variable_count);
         if row >= count {
@@ -4218,18 +4496,18 @@ impl App {
                 return;
             }
             Field::Values => {
-                self.view.labels_dialog = Some(edits::LabelsEditor::of(&variable, others));
+                self.view.labels_dialog = Some(edits::LabelsEditor::of(&variable, others, comma));
                 return;
             }
             Field::Missing => {
-                self.view.missing_dialog = Some(edits::MissingEditor::of(&variable, others));
+                self.view.missing_dialog = Some(edits::MissingEditor::of(&variable, others, comma));
                 return;
             }
             _ => {}
         }
         self.view.variable_selected = Some(grid::Selection::cell((row, column)));
         if field.editable(variable.is_string()) {
-            let text = edits::field_text(&variable, field);
+            let text = edits::field_text(&variable, field, comma);
             self.view.field_edit = Some(CellEdit {
                 row,
                 column,
@@ -4277,9 +4555,9 @@ impl App {
             && a.from_data
             && dataset_named(&self.session, Some(crate::mds_dialog::DISTANCES)).is_some()
         {
-            syntax = Err(format!(
-                "a dataset named {} is open; rename or close it first",
-                crate::mds_dialog::DISTANCES
+            syntax = Err(t_args(
+                "core-dataset-open",
+                &[("name", crate::mds_dialog::DISTANCES.into())],
             ));
         }
         let raw = syntax.clone();
@@ -4521,6 +4799,7 @@ impl App {
             self.format_window(&ctx);
             self.labels_window(&ctx);
             self.missing_window(&ctx);
+            self.values_window(&ctx);
         }
         if self.popups == id {
             self.popups(&ctx);
@@ -4690,11 +4969,7 @@ impl App {
             // with no data open only the values kept on the computer change
             match (syntax.is_empty(), self.session.dataset().is_some()) {
                 (false, true) => self.run(&syntax, None, After::Show),
-                (false, false) => {
-                    self.status = Ok("plugin settings: only those for all data files were kept; \
-                         the others need data open"
-                        .into())
-                }
+                (false, false) => self.status = Ok(t("core-plugin-global-only").into()),
                 (true, _) => {}
             }
             self.plugins.again();
@@ -5047,6 +5322,8 @@ type Groups = Vec<(
 
 fn output_groups(outputs: Vec<CommandResult>, source: &str, from_editor: bool) -> Groups {
     let mut groups: Groups = Vec::new();
+    // the text is read once, not for each of thousands of commands
+    let lines = output::SourceLines::new(source);
     for out in outputs {
         if let Some((file, items)) = out.opened {
             let commands = statscraft_engine::output_file::by_command(&items);
@@ -5060,7 +5337,7 @@ fn output_groups(outputs: Vec<CommandResult>, source: &str, from_editor: bool) -
                 format!("{}, lines {}-{}", out.name, out.first_line, out.last_line)
             }
         };
-        let syntax = output::source_lines(source, out.first_line, out.last_line);
+        let syntax = lines.get(out.first_line, out.last_line);
         // a chart keeps its data table: for Show data, Copy and a kind not drawn yet
         let mut tables: Vec<_> = out.tables.into_iter().map(|t| (t, None)).collect();
         let charts = out.charts.into_iter();
@@ -5285,11 +5562,9 @@ fn counted_labels(data: &Dataset, variables: &[String], counted: &str) -> Result
             })
         });
         match label {
-            None => return Err(format!("{name} has no value label for the counted value")),
+            None => return Err(t_args("core-no-counted-label", &[("name", name.into())])),
             Some(label) if seen.contains(&label) => {
-                return Err(format!(
-                    "{name} has the same label for the counted value as another variable"
-                ));
+                return Err(t_args("core-same-counted-label", &[("name", name.into())]));
             }
             Some(label) => seen.push(label),
         }
@@ -5578,6 +5853,9 @@ fn cell_editor(ui: &mut Ui, rect: Rect, edit: &mut CellEdit) -> (bool, bool) {
     (response.lost_focus(), false)
 }
 
+/// Shown after the name of a Data View column that is text made of numbers.
+const NUMBERS_AS_TEXT_MARK: &str = "(123)";
+
 /// The narrowest a dragged column gets.
 const MIN_COLUMN: f32 = 20.0;
 
@@ -5597,6 +5875,7 @@ fn paint_grid(
     cell: &dyn Fn(usize, usize) -> (Option<String>, Align),
     struck: &dyn Fn(usize) -> bool,
     editing: Option<(usize, usize)>,
+    fill: Option<&fill::Handle>,
     editor: &mut dyn FnMut(&mut Ui, Rect),
 ) -> GridEvents {
     let font = TextStyle::Body.resolve(ui.style());
@@ -5639,6 +5918,37 @@ fn paint_grid(
             sx -= f64::from(delta.x);
             sy -= f64::from(delta.y);
             ui.input_mut(|i| i.smooth_scroll_delta = egui::Vec2::ZERO);
+        }
+    }
+    // a drag that began on a cell, a header, a row number or the fill handle scrolls the cells
+    // while the pointer is held outside them, along the axes it moves on (a header drag goes
+    // sideways, a row number drag up and down); the flags are the last frame's: the pointer
+    // moves, the grid follows
+    let drag_id = ui.make_persistent_id((id, "drag"));
+    let (drag_x, drag_y) = ui.data(|d| d.get_temp::<(bool, bool)>(drag_id).unwrap_or_default());
+    let cells_min = view.min + vec2(number_width, header_height);
+    if (drag_x || drag_y)
+        && ui.is_enabled()
+        && let Some(p) = ui.input(|i| i.pointer.latest_pos())
+    {
+        let seconds = f64::from(ui.input(|i| i.stable_dt).min(0.1));
+        let (vx, vy) = (
+            if drag_x {
+                grid::edge_speed(p.x, cells_min.x, view.max.x)
+            } else {
+                0.0
+            },
+            if drag_y {
+                grid::edge_speed(p.y, cells_min.y, view.max.y)
+            } else {
+                0.0
+            },
+        );
+        if vx != 0.0 || vy != 0.0 {
+            sx += vx * seconds;
+            sy += vy * seconds;
+            // the pointer holds still outside the grid: no event would draw the next frame
+            ui.ctx().request_repaint();
         }
     }
     if follow && let Some((r, c)) = selected.map(|s| s.cursor) {
@@ -5845,6 +6155,7 @@ fn paint_grid(
     let sizes = (number_width, header_height, row_height);
     let at = |pos: egui::Pos2| grid::hit(pos - view.min, (sx, sy), sizes, &offsets, rows);
     let hit = response.interact_pointer_pos().and_then(at);
+    let mut dragging = (false, false);
     let left = egui::PointerButton::Primary;
     if response.dragged_by(left) {
         let from = ui.input(|i| i.pointer.press_origin()).and_then(at);
@@ -5857,7 +6168,20 @@ fn paint_grid(
                 _ => {}
             }
         }
-        events.dragged = from.zip(hit);
+        // a drag held beyond the cells counts as at their edge, and the scroll brings the rest
+        let reached = from
+            .zip(response.interact_pointer_pos())
+            .and_then(|(from, pointer)| {
+                grid::drag_point(from, pointer, view, number_width, header_height)
+            })
+            .and_then(at);
+        dragging = match from {
+            Some(grid::Hit::Cell(..)) => (true, true),
+            Some(grid::Hit::Header(_)) => (true, false),
+            Some(grid::Hit::Number(_)) => (false, true),
+            _ => (false, false),
+        };
+        events.dragged = from.zip(reached);
     }
     match hit {
         Some(grid::Hit::Header(c)) if response.clicked() => events.column_clicked = Some(c),
@@ -5871,6 +6195,58 @@ fn paint_grid(
     if response.secondary_clicked() {
         events.secondary = hit;
     }
+    // the fill handle: a small square on the corner of the selected cells, which is dragged
+    // over the cells to fill; what the drag would fill is framed meanwhile
+    if let Some(handle) = fill.filter(|_| editing.is_none()) {
+        let cells_clip = Rect::from_min_max(cells, view.max).intersect(clip);
+        let painter = painter.with_clip_rect(cells_clip);
+        let stroke = Stroke::new(2.0, visuals.selection.stroke.color);
+        let (rows, columns) = &handle.block;
+        if let Some((new_rows, new_columns)) = &handle.preview {
+            let rows = rows.start.min(new_rows.start)..rows.end.max(new_rows.end);
+            let columns = columns.start.min(new_columns.start)..columns.end.max(new_columns.end);
+            let frame = Rect::from_min_max(
+                pos2(x(columns.start), y(rows.start)),
+                pos2(x(columns.end), y(rows.end)),
+            );
+            painter.rect_stroke(frame, 0.0, stroke, StrokeKind::Inside);
+        }
+        // a fill that scrolled its own corner out of view goes on: the handle then covers the
+        // cells, since a drag ends when its widget is not there
+        let filling_id = ui.make_persistent_id((id, "filling"));
+        let filling = ui.data(|d| d.get_temp::<bool>(filling_id).unwrap_or(false));
+        let corner_in_view =
+            visible_rows.contains(&(rows.end - 1)) && visible_columns.contains(&(columns.end - 1));
+        if corner_in_view || filling {
+            let corner = pos2(x(columns.end), y(rows.end));
+            let square = Rect::from_center_size(corner, vec2(8.0, 8.0));
+            let area = if corner_in_view {
+                painter.rect_filled(square, 1.0, visuals.selection.stroke.color);
+                square.expand(2.0).intersect(cells_clip)
+            } else {
+                cells_clip
+            };
+            let grip = ui.interact(area, ui.make_persistent_id((id, "fill")), Sense::drag());
+            ui.data_mut(|d| d.insert_temp(filling_id, grip.dragged()));
+            if grip.hovered() || grip.dragged() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+            }
+            dragging = (dragging.0 || grip.dragged(), dragging.1 || grip.dragged());
+            if grip.dragged() || grip.drag_stopped() {
+                let over = grip.interact_pointer_pos().map(|p| {
+                    let cell = grid::Hit::Cell(0, 0);
+                    grid::drag_point(cell, p, view, number_width, header_height).unwrap_or(p)
+                });
+                let over = over.and_then(at);
+                let over = match over {
+                    Some(grid::Hit::Cell(r, c)) => Some((r, c)),
+                    _ => None,
+                };
+                events.fill = Some((over, grip.drag_stopped()));
+            }
+        }
+    }
+    ui.data_mut(|d| d.insert_temp(drag_id, dragging));
     events.response = Some(response);
     events
 }
@@ -5932,8 +6308,8 @@ fn variable_picker(
     picked: &mut Vec<String>,
     height: f32,
 ) {
-    ui.strong("Variables");
-    ui.add(TextEdit::singleline(filter).hint_text("Filter"));
+    ui.strong(t("core-variables"));
+    ui.add(TextEdit::singleline(filter).hint_text(t("core-filter-hint")));
     let needle = filter.to_lowercase();
     let matches: Vec<usize> = (0..data.variable_count())
         .filter(|&i| {
@@ -5984,12 +6360,21 @@ fn variable_picker(
         .collect();
     if !sets.is_empty() {
         ui.add_space(4.0);
-        ui.strong("Multiple response sets");
+        ui.strong(t("core-mr-sets"));
         for set in sets {
             let on = picked.contains(&set.name);
             let response = ui
-                .selectable_label(on, format!("{} (set)", set.name))
-                .on_hover_text(format!("{} set: {}", set.kind, set.label));
+                .selectable_label(
+                    on,
+                    t_args("core-set-name", &[("name", set.name.as_str().into())]),
+                )
+                .on_hover_text(t_args(
+                    "core-set-hover",
+                    &[
+                        ("kind", set.kind.to_string().into()),
+                        ("label", set.label.as_str().into()),
+                    ],
+                ));
             if response.clicked() {
                 if on {
                     picked.retain(|p| p != &set.name);
@@ -6012,7 +6397,7 @@ pub(crate) fn target_list(
         ui.horizontal(|ui| {
             ui.strong(title);
             if ui
-                .add_enabled(!picked.is_empty(), egui::Button::new("Add").small())
+                .add_enabled(!picked.is_empty(), egui::Button::new(t("core-add")).small())
                 .clicked()
             {
                 for name in picked.drain(..) {
@@ -6025,14 +6410,14 @@ pub(crate) fn target_list(
         egui::Frame::group(ui.style()).show(ui, |ui| {
             ui.set_min_width(260.0);
             if list.is_empty() {
-                ui.weak("empty");
+                ui.weak(t("core-empty"));
             }
             let mut remove = None;
             ui.horizontal_wrapped(|ui| {
                 for (i, name) in list.iter().enumerate() {
                     if ui
                         .button(format!("{name}  \u{d7}"))
-                        .on_hover_text("Remove")
+                        .on_hover_text(t("data-remove"))
                         .clicked()
                     {
                         remove = Some(i);
@@ -6052,16 +6437,16 @@ pub(crate) fn target_one(ui: &mut Ui, title: &str, slot: &mut String, picked: &m
         ui.horizontal(|ui| {
             ui.strong(title);
             if ui
-                .add_enabled(!picked.is_empty(), egui::Button::new("Set").small())
+                .add_enabled(!picked.is_empty(), egui::Button::new(t("core-set")).small())
                 .clicked()
             {
                 *slot = picked.remove(0);
             }
             if slot.is_empty() {
-                ui.weak("empty");
+                ui.weak(t("core-empty"));
             } else if ui
                 .button(format!("{slot}  \u{d7}"))
-                .on_hover_text("Remove")
+                .on_hover_text(t("data-remove"))
                 .clicked()
             {
                 slot.clear();
@@ -6081,12 +6466,15 @@ pub(crate) fn field(ui: &mut Ui, label: &str, text: &mut String, width: f32) {
 /// The Means dialog: dependents, layers of control variables, cell statistics and the
 /// analysis of variance; Case Summaries shows the same.
 pub(crate) fn means_body(ui: &mut Ui, d: &mut Means, picked: &mut Vec<String>) {
-    target_list(ui, "Dependent variables", &mut d.dependents, picked);
+    target_list(ui, t("core-dependent-variables"), &mut d.dependents, picked);
     ui.horizontal(|ui| {
         let count = d.layers.len();
-        ui.label(format!("Layer {} of {count}", d.layer + 1));
+        ui.label(t_args(
+            "core-layer-of",
+            &[("layer", (d.layer + 1).into()), ("count", count.into())],
+        ));
         if ui
-            .add_enabled(d.layer > 0, egui::Button::new("Previous").small())
+            .add_enabled(d.layer > 0, egui::Button::new(t("syntax-previous")).small())
             .clicked()
         {
             d.layer -= 1;
@@ -6095,7 +6483,7 @@ pub(crate) fn means_body(ui: &mut Ui, d: &mut Means, picked: &mut Vec<String>) {
         if ui
             .add_enabled(
                 d.layer + 1 < count || can_add,
-                egui::Button::new("Next").small(),
+                egui::Button::new(t("syntax-next")).small(),
             )
             .clicked()
         {
@@ -6107,20 +6495,20 @@ pub(crate) fn means_body(ui: &mut Ui, d: &mut Means, picked: &mut Vec<String>) {
     });
     target_list(
         ui,
-        "Group by (control variables)",
+        t("core-group-by-controls"),
         &mut d.layers[d.layer],
         picked,
     );
     ui.add_space(6.0);
-    ui.strong("Statistics");
+    ui.strong(t("core-statistics"));
     checkboxes(ui, &MEANS_CELLS, &mut d.cells);
     let controls: Vec<String> = d.layers.iter().flatten().cloned().collect();
     ui.horizontal(|ui| {
-        ui.checkbox(&mut d.npct_within, "Percent of cases");
-        ui.checkbox(&mut d.spct_within, "Percent of sum, within");
+        ui.checkbox(&mut d.npct_within, t("core-percent-of-cases"));
+        ui.checkbox(&mut d.spct_within, t("core-percent-of-sum-within"));
         ComboBox::new("within", "")
             .selected_text(if d.within.is_empty() {
-                "a control variable"
+                t("core-a-control-variable")
             } else {
                 &d.within
             })
@@ -6130,8 +6518,18 @@ pub(crate) fn means_body(ui: &mut Ui, d: &mut Means, picked: &mut Vec<String>) {
                 }
             });
     });
-    ui.checkbox(&mut d.anova, "Analysis of variance and eta (Layer 1)");
-    ui.checkbox(&mut d.linearity, "Test for linearity");
+    ui.checkbox(&mut d.anova, t("core-anova-eta"));
+    ui.checkbox(&mut d.linearity, t("core-linearity"));
+}
+
+/// An option label of `choice` and `checkboxes` as shown: a catalog key (`stats-mean`) in the
+/// window's language, any other text as it is, without a catalog lookup.
+fn option_text(label: &str) -> String {
+    let key = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
+    match label.contains('-') && label.chars().all(key) {
+        true => t_args(label, &[]),
+        false => label.to_string(),
+    }
 }
 
 /// A list to choose one of `options` by its label, with a label in front, on one line.
@@ -6139,8 +6537,8 @@ pub(crate) fn choice(ui: &mut Ui, label: &str, options: &[(&str, &str)], index: 
     ui.horizontal(|ui| {
         ui.label(label);
         ComboBox::new(label, "")
-            .selected_text(options[*index].1)
-            .show_index(ui, index, options.len(), |i| options[i].1);
+            .selected_text(option_text(options[*index].1))
+            .show_index(ui, index, options.len(), |i| option_text(options[i].1));
     });
 }
 
@@ -6149,7 +6547,7 @@ pub(crate) fn checkboxes(ui: &mut Ui, options: &[(&str, &str)], flags: &mut [boo
         .num_columns(2)
         .show(ui, |ui| {
             for (i, ((_, label), flag)) in options.iter().zip(flags.iter_mut()).enumerate() {
-                ui.checkbox(flag, *label);
+                ui.checkbox(flag, option_text(label));
                 if i % 2 == 1 {
                     ui.end_row();
                 }
@@ -6166,160 +6564,152 @@ fn dialog_body(
 ) {
     match dialog {
         Dialog::Frequencies(d) => {
-            target_list(ui, "Variables", &mut d.variables, picked);
+            target_list(ui, t("core-variables"), &mut d.variables, picked);
             ui.add_space(6.0);
-            ui.checkbox(&mut d.tables, "Display frequency tables");
+            ui.checkbox(&mut d.tables, t("core-show-frequency-tables"));
             ui.add_enabled_ui(d.tables, |ui| {
-                choice(ui, "Order rows by", &FREQUENCIES_ORDERS, &mut d.order);
-                field(
+                choice(
                     ui,
-                    "Leave out tables with more values than",
-                    &mut d.limit,
-                    50.0,
+                    t("core-order-rows-by"),
+                    &FREQUENCIES_ORDERS,
+                    &mut d.order,
                 );
+                field(ui, t("core-leave-out-tables-over"), &mut d.limit, 50.0);
             });
             ui.add_space(6.0);
-            ui.strong("Statistics");
+            ui.strong(t("core-statistics"));
             checkboxes(ui, &FREQUENCIES_STATISTICS, &mut d.statistics);
             ui.add_space(6.0);
-            ui.strong("Percentile values");
-            ui.checkbox(&mut d.quartiles, "Quartiles");
-            field(ui, "Cut points for equal groups:", &mut d.ntiles, 50.0);
-            field(ui, "Percentiles:", &mut d.percentiles, 180.0);
+            ui.strong(t("core-percentile-values"));
+            ui.checkbox(&mut d.quartiles, t("core-quartiles"));
+            field(ui, t("core-cut-points"), &mut d.ntiles, 50.0);
+            field(ui, t("core-percentiles-field"), &mut d.percentiles, 180.0);
             d.bootstrap.view(ui, picked);
         }
         Dialog::Descriptives(d) => {
-            target_list(ui, "Variables", &mut d.variables, picked);
+            target_list(ui, t("core-variables"), &mut d.variables, picked);
             ui.add_space(6.0);
-            ui.strong("Statistics");
+            ui.strong(t("core-statistics"));
             checkboxes(ui, &DESCRIPTIVES_STATISTICS, &mut d.statistics);
-            choice(ui, "Display order", &DESCRIPTIVES_ORDERS, &mut d.order);
-            ui.checkbox(
-                &mut d.listwise,
-                "Leave out a case missing on any listed variable",
+            choice(
+                ui,
+                t("core-display-order"),
+                &DESCRIPTIVES_ORDERS,
+                &mut d.order,
             );
-            ui.checkbox(&mut d.save_z_scores, "Save z-scores as new variables");
+            ui.checkbox(&mut d.listwise, t("core-listwise"));
+            ui.checkbox(&mut d.save_z_scores, t("core-save-z-scores"));
             d.bootstrap.view(ui, picked);
         }
         Dialog::Explore(d) => {
-            target_list(ui, "Dependent variables", &mut d.dependents, picked);
-            target_list(ui, "Factors (each on its own)", &mut d.factors, picked);
-            target_one(ui, "Label cases by", &mut d.id, picked);
+            target_list(ui, t("core-dependent-variables"), &mut d.dependents, picked);
+            target_list(ui, t("core-factors-each"), &mut d.factors, picked);
+            target_one(ui, t("core-label-cases-by"), &mut d.id, picked);
             ui.add_space(6.0);
-            ui.strong("Statistics");
+            ui.strong(t("core-statistics"));
             ui.horizontal(|ui| {
-                ui.checkbox(&mut d.descriptives, "Descriptives, mean interval at");
+                ui.checkbox(&mut d.descriptives, t("core-descriptives-interval"));
                 ui.add_enabled(
                     d.descriptives,
                     TextEdit::singleline(&mut d.confidence).desired_width(50.0),
                 );
                 ui.label("%");
             });
-            ui.checkbox(
-                &mut d.mestimators,
-                "M-estimators (Huber, Tukey, Hampel, Andrews)",
-            );
-            ui.checkbox(&mut d.outliers, "Five highest and lowest values");
-            ui.checkbox(
-                &mut d.percentiles,
-                "Percentiles 5 to 95, with Tukey's hinges",
-            );
-            ui.checkbox(
-                &mut d.normality,
-                "Tests of normality (Kolmogorov-Smirnov, Shapiro-Wilk)",
-            );
+            ui.checkbox(&mut d.mestimators, t("core-m-estimators"));
+            ui.checkbox(&mut d.outliers, t("core-extreme-values"));
+            ui.checkbox(&mut d.percentiles, t("core-explore-percentiles"));
+            ui.checkbox(&mut d.normality, t("core-normality-tests"));
             ui.add_space(6.0);
-            ui.strong("Missing values");
+            ui.strong(t("data-field-missing"));
             for missing in ExploreMissing::ALL {
                 ui.radio_value(&mut d.missing, missing, missing.label());
             }
             d.bootstrap.view(ui, picked);
         }
         Dialog::Crosstabs(d) => {
-            target_list(ui, "Rows", &mut d.rows, picked);
-            target_list(ui, "Columns", &mut d.columns, picked);
-            target_list(ui, "Layers", &mut d.layers, picked);
+            target_list(ui, t("core-rows"), &mut d.rows, picked);
+            target_list(ui, t("core-columns"), &mut d.columns, picked);
+            target_list(ui, t("core-layers"), &mut d.layers, picked);
             ui.add_space(6.0);
-            ui.strong("Cells");
+            ui.strong(t("core-cells"));
             checkboxes(ui, &CROSSTABS_CELLS, &mut d.cells);
             ui.add_space(6.0);
-            ui.strong("Statistics");
+            ui.strong(t("core-statistics"));
             checkboxes(ui, &CROSSTABS_STATISTICS, &mut d.statistics);
             ui.horizontal(|ui| {
                 ui.add_enabled_ui(d.statistics[CROSSTABS_CMH], |ui| {
-                    ui.label("Test common odds ratio equals");
+                    ui.label(t("core-cmh-odds"));
                     ui.add(TextEdit::singleline(&mut d.cmh_odds).desired_width(50.0));
                 });
             });
             ui.add_space(6.0);
-            ui.strong("Significance");
+            ui.strong(t("core-significance"));
             ui.radio_value(
                 &mut d.method,
                 CrosstabsMethod::Asymptotic,
-                "Asymptotic only",
+                t("core-asymptotic-only"),
             );
             ui.horizontal(|ui| {
-                ui.radio_value(&mut d.method, CrosstabsMethod::MonteCarlo, "Monte Carlo:");
+                ui.radio_value(
+                    &mut d.method,
+                    CrosstabsMethod::MonteCarlo,
+                    t("core-monte-carlo"),
+                );
                 ui.add_enabled_ui(d.method == CrosstabsMethod::MonteCarlo, |ui| {
-                    ui.label("confidence level, %");
+                    ui.label(t("core-confidence-level-pct"));
                     ui.add(TextEdit::singleline(&mut d.mc_level).desired_width(40.0));
-                    ui.label("samples");
+                    ui.label(t("core-samples"));
                     ui.add(TextEdit::singleline(&mut d.mc_samples).desired_width(60.0));
                 });
             });
             ui.horizontal(|ui| {
-                ui.radio_value(&mut d.method, CrosstabsMethod::Exact, "Exact:");
+                ui.radio_value(&mut d.method, CrosstabsMethod::Exact, t("core-exact"));
                 ui.add_enabled_ui(d.method == CrosstabsMethod::Exact, |ui| {
-                    ui.label("at most");
+                    ui.label(t("core-at-most"));
                     ui.add(TextEdit::singleline(&mut d.exact_minutes).desired_width(40.0));
-                    ui.label("minutes per table (0: no limit)");
+                    ui.label(t("core-minutes-per-table"));
                 });
             });
             d.bootstrap.view(ui, picked);
         }
         Dialog::CustomTables(d, draft) => {
-            target_list(ui, "Rows (categories or sets)", &mut d.rows, picked);
-            target_list(ui, "Columns (categories or sets)", &mut d.columns, picked);
-            target_list(
-                ui,
-                "Layers (a table for each category)",
-                &mut d.layers,
-                picked,
-            );
-            target_list(
-                ui,
-                "Means of (scale variables, in the rows)",
-                &mut d.scale_rows,
-                picked,
-            );
+            target_list(ui, t("core-ctables-rows"), &mut d.rows, picked);
+            target_list(ui, t("core-ctables-columns"), &mut d.columns, picked);
+            target_list(ui, t("core-ctables-layers"), &mut d.layers, picked);
+            target_list(ui, t("core-ctables-means"), &mut d.scale_rows, picked);
             ui.add_space(6.0);
-            ui.strong("Summaries");
+            ui.strong(t("core-summaries"));
             ui.horizontal_wrapped(|ui| {
-                ui.checkbox(&mut d.count, "Count");
-                ui.checkbox(&mut d.effective_count, "Effective count");
-                ui.checkbox(&mut d.column_percent, "Column %");
-                ui.checkbox(&mut d.row_percent, "Row %");
-                ui.checkbox(&mut d.mean, "Mean");
-                ui.checkbox(&mut d.totals, "Totals");
+                ui.checkbox(&mut d.count, t("core-count"));
+                ui.checkbox(&mut d.effective_count, t("core-effective-count"));
+                ui.checkbox(&mut d.column_percent, t("core-column-pct"));
+                ui.checkbox(&mut d.row_percent, t("core-row-pct"));
+                ui.checkbox(&mut d.mean, t("core-mean"));
+                ui.checkbox(&mut d.totals, t("core-totals"));
             });
             ui.horizontal(|ui| {
-                ui.checkbox(&mut d.hide_small_counts, "Hide counts below");
+                ui.checkbox(&mut d.hide_small_counts, t("core-hide-counts-below"));
                 ui.add_enabled(
                     d.hide_small_counts,
                     TextEdit::singleline(&mut d.small_count).desired_width(40.0),
                 );
             });
-            target_one(ui, "Effective base weight", &mut d.effective_weight, picked);
+            target_one(
+                ui,
+                t("core-effective-base-weight"),
+                &mut d.effective_weight,
+                picked,
+            );
             if !(d.rows.is_empty() && d.columns.is_empty() && d.layers.is_empty()) {
-                egui::CollapsingHeader::new("Categories, totals and subtotals")
+                egui::CollapsingHeader::new(t("core-categories-totals"))
                     .show(ui, |ui| categories_panel(ui, data, d, draft));
             }
-            ui.strong("Significance tests");
-            ui.checkbox(&mut d.chi_square, "Chi-square test of independence");
-            ui.checkbox(&mut d.compare_proportions, "Compare column proportions");
-            ui.checkbox(&mut d.compare_means, "Compare column means");
+            ui.strong(t("core-significance-tests"));
+            ui.checkbox(&mut d.chi_square, t("core-chi-square-independence"));
+            ui.checkbox(&mut d.compare_proportions, t("core-compare-proportions"));
+            ui.checkbox(&mut d.compare_means, t("core-compare-means"));
             ui.horizontal(|ui| {
-                ui.label("Significance level");
+                ui.label(t("core-significance-level"));
                 ui.add(TextEdit::singleline(&mut d.alpha).desired_width(60.0));
                 ComboBox::new("adjust", "")
                     .selected_text(d.adjust.label())
@@ -6330,7 +6720,7 @@ fn dialog_body(
                     });
             });
             ui.horizontal(|ui| {
-                ui.label("Letters of the column comparisons");
+                ui.label(t("core-comparison-letters"));
                 ComboBox::new("letters", "")
                     .selected_text(d.letters.label())
                     .show_ui(ui, |ui| {
@@ -6342,23 +6732,20 @@ fn dialog_body(
         }
         Dialog::Compute(d, label) => {
             egui::Grid::new("compute").num_columns(2).show(ui, |ui| {
-                ui.label("Target variable");
+                ui.label(t("core-target-variable"));
                 ui.text_edit_singleline(&mut d.target);
                 ui.end_row();
-                ui.label("Label (optional)");
+                ui.label(t("core-label-optional"));
                 ui.text_edit_singleline(label);
                 ui.end_row();
-                ui.label("Expression");
+                ui.label(t("core-expression"));
                 ui.add(TextEdit::singleline(&mut d.expression).desired_width(320.0));
                 ui.end_row();
-                ui.label("Only where (optional)");
+                ui.label(t("core-only-where"));
                 ui.add(TextEdit::singleline(&mut d.condition).desired_width(320.0));
                 ui.end_row();
             });
-            if ui
-                .button("Add picked variables to the expression")
-                .clicked()
-            {
+            if ui.button(t("core-add-to-expression")).clicked() {
                 for name in picked.drain(..) {
                     if !d.expression.is_empty() && !d.expression.ends_with(' ') {
                         d.expression.push(' ');
@@ -6369,16 +6756,16 @@ fn dialog_body(
         }
         Dialog::Count(d, label, draft) => {
             egui::Grid::new("count").num_columns(2).show(ui, |ui| {
-                ui.label("Target variable");
+                ui.label(t("core-target-variable"));
                 ui.text_edit_singleline(&mut d.target);
                 ui.end_row();
-                ui.label("Label (optional)");
+                ui.label(t("core-label-optional"));
                 ui.text_edit_singleline(label);
                 ui.end_row();
             });
-            target_list(ui, "Variables", &mut d.variables, picked);
+            target_list(ui, t("core-variables"), &mut d.variables, picked);
             ui.add_space(6.0);
-            ui.strong("Values to count");
+            ui.strong(t("core-values-to-count"));
             let mut remove = None;
             for (i, value) in d.values.iter().enumerate() {
                 ui.horizontal(|ui| {
@@ -6403,8 +6790,8 @@ fn dialog_body(
             let choices = OldValue::CHOICES.len() - 1;
             ui.horizontal_wrapped(|ui| {
                 ComboBox::new("count value", "")
-                    .selected_text(OldValue::CHOICES[draft.old])
-                    .show_index(ui, &mut draft.old, choices, |i| OldValue::CHOICES[i]);
+                    .selected_text(t(OldValue::CHOICES[draft.old]))
+                    .show_index(ui, &mut draft.old, choices, |i| t(OldValue::CHOICES[i]));
                 if draft.old <= 3 {
                     ui.add(TextEdit::singleline(&mut draft.low).desired_width(70.0));
                 }
@@ -6412,7 +6799,7 @@ fn dialog_body(
                     ui.label(t("data-through"));
                     ui.add(TextEdit::singleline(&mut draft.high).desired_width(70.0));
                 }
-                if ui.button("Add value").clicked() {
+                if ui.button(t("core-add-value")).clicked() {
                     d.values
                         .push(OldValue::from_choice(draft.old, &draft.low, &draft.high));
                     *draft = RuleDraft::default();
@@ -6426,15 +6813,15 @@ fn dialog_body(
         Dialog::TTest(d) => {
             match d.kind {
                 TTestKind::OneSample => {
-                    target_list(ui, "Test variables", &mut d.variables, picked);
-                    field(ui, "Test value", &mut d.test_value, 70.0);
+                    target_list(ui, t("core-test-variables"), &mut d.variables, picked);
+                    field(ui, t("core-test-value"), &mut d.test_value, 70.0);
                     t_test_options(ui, d);
                 }
                 TTestKind::Independent => {
-                    target_list(ui, "Test variables", &mut d.variables, picked);
-                    target_one(ui, "Grouping variable", &mut d.grouping, picked);
+                    target_list(ui, t("core-test-variables"), &mut d.variables, picked);
+                    target_one(ui, t("core-grouping-variable"), &mut d.grouping, picked);
                     ui.horizontal(|ui| {
-                        ui.radio_value(&mut d.cut_point, false, "Values");
+                        ui.radio_value(&mut d.cut_point, false, t("settings-values"));
                         ui.add(
                             TextEdit::singleline(&mut d.group1)
                                 .desired_width(60.0)
@@ -6448,16 +6835,19 @@ fn dialog_body(
                                     .hint_text("2"),
                             );
                         }
-                        ui.radio_value(&mut d.cut_point, true, "Cut point");
+                        ui.radio_value(&mut d.cut_point, true, t("core-cut-point"));
                     });
                     t_test_options(ui, d);
                 }
                 TTestKind::Paired => {
-                    ui.strong("Pairs");
+                    ui.strong(t("core-pairs"));
                     let mut remove = None;
                     for (i, (a, b)) in d.pairs.iter().enumerate() {
                         ui.horizontal(|ui| {
-                            ui.label(format!("{a}  with  {b}"));
+                            ui.label(t_args(
+                                "core-pair-with",
+                                &[("a", a.as_str().into()), ("b", b.as_str().into())],
+                            ));
                             if ui
                                 .small_button("\u{d7}")
                                 .on_hover_text(t("data-remove"))
@@ -6471,7 +6861,7 @@ fn dialog_body(
                         d.pairs.remove(i);
                     }
                     if ui
-                        .add_enabled(picked.len() >= 2, egui::Button::new("Add pair"))
+                        .add_enabled(picked.len() >= 2, egui::Button::new(t("core-add-pair")))
                         .clicked()
                     {
                         let first = picked.remove(0);
@@ -6483,95 +6873,84 @@ fn dialog_body(
             d.bootstrap.view(ui, picked);
         }
         Dialog::Oneway(d) => {
-            target_list(ui, "Dependent variables", &mut d.dependents, picked);
-            target_one(ui, "Factor", &mut d.factor, picked);
+            target_list(ui, t("core-dependent-variables"), &mut d.dependents, picked);
+            target_one(ui, t("core-factor"), &mut d.factor, picked);
             ui.add_space(6.0);
-            egui::CollapsingHeader::new("Contrasts").show(ui, |ui| {
+            egui::CollapsingHeader::new(t("core-contrasts")).show(ui, |ui| {
                 choice(
                     ui,
-                    "Polynomial trend",
+                    t("core-polynomial-trend"),
                     &ONEWAY_POLYNOMIALS,
                     &mut d.polynomial,
                 );
             });
-            egui::CollapsingHeader::new("Post hoc comparisons").show(ui, |ui| {
+            egui::CollapsingHeader::new(t("core-post-hoc")).show(ui, |ui| {
                 model_dialogs_view::post_hoc_tests(
                     ui,
+                    true,
                     &mut d.post_hoc,
                     &mut d.dunnett,
                     &mut d.dunnett_first,
                     &mut d.dunnett_side,
                 );
-                field(ui, "Significance level", &mut d.alpha, 60.0);
+                field(ui, t("core-significance-level"), &mut d.alpha, 60.0);
             });
-            egui::CollapsingHeader::new("Options").show(ui, |ui| {
+            egui::CollapsingHeader::new(t("core-options")).show(ui, |ui| {
                 checkboxes(ui, &ONEWAY_STATISTICS, &mut d.statistics);
-                field(ui, "Confidence level %", &mut d.confidence, 60.0);
-                ui.checkbox(
-                    &mut d.listwise,
-                    "Leave out a case missing on any listed variable",
-                );
+                field(ui, t("core-confidence-level"), &mut d.confidence, 60.0);
+                ui.checkbox(&mut d.listwise, t("core-listwise"));
             });
             d.bootstrap.view(ui, picked);
         }
         Dialog::Correlations(d) => {
-            target_list(ui, "Variables", &mut d.variables, picked);
+            target_list(ui, t("core-variables"), &mut d.variables, picked);
             ui.add_space(6.0);
-            ui.strong("Coefficients");
+            ui.strong(t("core-coefficients"));
             ui.horizontal(|ui| {
                 ui.checkbox(&mut d.pearson, "Pearson");
-                ui.checkbox(&mut d.kendall, "Kendall's tau-b");
+                ui.checkbox(&mut d.kendall, t("core-kendall-tau-b"));
                 ui.checkbox(&mut d.spearman, "Spearman");
             });
             ui.horizontal(|ui| {
-                ui.radio_value(&mut d.one_tailed, false, "Two-tailed test");
-                ui.radio_value(&mut d.one_tailed, true, "One-tailed test");
+                ui.radio_value(&mut d.one_tailed, false, t("core-two-tailed"));
+                ui.radio_value(&mut d.one_tailed, true, t("core-one-tailed"));
             });
-            ui.checkbox(&mut d.flag, "Mark significant correlations with stars");
+            ui.checkbox(&mut d.flag, t("core-flag-significant"));
             ui.add_enabled_ui(d.pearson, |ui| {
-                ui.checkbox(
-                    &mut d.descriptives,
-                    "Means and standard deviations (Pearson)",
-                );
-                ui.checkbox(
-                    &mut d.cross_products,
-                    "Cross-products and covariances (Pearson)",
-                );
+                ui.checkbox(&mut d.descriptives, t("core-means-sd-pearson"));
+                ui.checkbox(&mut d.cross_products, t("core-cross-products"));
             });
             // Kendall's tau-b has no interval
             ui.add_enabled_ui(d.pearson || d.spearman, |ui| {
-                ui.checkbox(&mut d.ci, "Confidence intervals");
+                ui.checkbox(&mut d.ci, t("core-confidence-intervals"));
                 ui.add_enabled_ui(d.ci, |ui| {
-                    field(ui, "Confidence level %", &mut d.ci_level, 50.0);
+                    field(ui, t("core-confidence-level"), &mut d.ci_level, 50.0);
                     ui.add_enabled_ui(d.pearson, |ui| {
-                        ui.checkbox(&mut d.ci_bias, "Bias adjustment (Pearson)");
+                        ui.checkbox(&mut d.ci_bias, t("core-bias-adjustment"));
                     });
                     ui.add_enabled_ui(d.spearman, |ui| {
                         choice(
                             ui,
-                            "Standard error (Spearman)",
+                            t("core-standard-error-spearman"),
                             &SPEARMAN_CI,
                             &mut d.spearman_ci,
                         );
                     });
                 });
             });
-            ui.checkbox(
-                &mut d.listwise,
-                "Leave out a case missing on any listed variable",
-            );
+            ui.checkbox(&mut d.listwise, t("core-listwise"));
             d.bootstrap.view(ui, picked);
         }
         Dialog::Mrsets(d) => {
             ui.horizontal(|ui| {
-                ui.radio_value(&mut d.delete, false, "Define a set");
-                ui.radio_value(&mut d.delete, true, "Delete sets");
+                ui.radio_value(&mut d.delete, false, t("core-define-set"));
+                ui.radio_value(&mut d.delete, true, t("core-delete-sets"));
             });
             let sets = data.multiple_response_sets();
             if d.delete {
-                ui.strong("Sets to delete");
+                ui.strong(t("core-sets-to-delete"));
                 if sets.is_empty() {
-                    ui.weak("The dataset has no sets.");
+                    ui.weak(t("core-no-sets"));
                 }
                 for set in sets {
                     let mut on = d.sets.contains(&set.name);
@@ -6589,41 +6968,83 @@ fn dialog_body(
                 return;
             }
             ui.horizontal(|ui| {
-                ui.radio_value(&mut d.dichotomy, true, "Dichotomies");
-                ui.radio_value(&mut d.dichotomy, false, "Categories");
+                ui.radio_value(&mut d.dichotomy, true, t("core-dichotomies"));
+                ui.radio_value(&mut d.dichotomy, false, t("core-categories"));
             });
             ui.horizontal(|ui| {
-                ui.label("Name");
+                ui.label(t("data-field-name"));
                 ui.add(TextEdit::singleline(&mut d.name).desired_width(160.0));
             });
-            target_list(ui, "Variables", &mut d.variables, picked);
+            target_list(ui, t("core-variables"), &mut d.variables, picked);
             if d.dichotomy {
-                field(ui, "Counted value", &mut d.value, 70.0);
-                ui.checkbox(
-                    &mut d.counted_value_labels,
-                    "Label categories with the value label of the counted value",
-                );
+                field(ui, t("core-counted-value"), &mut d.value, 70.0);
+                ui.checkbox(&mut d.counted_value_labels, t("core-label-with-counted"));
             }
             let from_variables = d.dichotomy && d.counted_value_labels;
             if from_variables {
-                ui.checkbox(
-                    &mut d.label_from_variables,
-                    "Take the set label from the first variable label",
-                );
+                ui.checkbox(&mut d.label_from_variables, t("core-set-label-from-first"));
             }
             if !(from_variables && d.label_from_variables) {
-                field(ui, "Label", &mut d.label, 260.0);
+                field(ui, t("data-label"), &mut d.label, 260.0);
             }
-            if !sets.is_empty() {
-                let names: Vec<&str> = sets.iter().map(|s| s.name.as_str()).collect();
-                ui.weak(format!("Sets now: {}", names.join(", ")));
+            ui.add_space(6.0);
+            ui.separator();
+            ui.strong(t("core-defined-sets"));
+            if sets.is_empty() {
+                ui.weak(t("core-no-defined-sets"));
+            } else {
+                let typed = d.name.trim();
+                let typed = typed.strip_prefix('$').unwrap_or(typed);
+                let mut edit = None;
+                egui::Grid::new("mrsets_defined")
+                    .spacing([8.0, 4.0])
+                    .show(ui, |ui| {
+                        for (i, set) in sets.iter().enumerate() {
+                            let existing = set.name.strip_prefix('$').unwrap_or(&set.name);
+                            let selected =
+                                !typed.is_empty() && typed.eq_ignore_ascii_case(existing);
+                            if ui.selectable_label(selected, &set.name).clicked() {
+                                edit = Some(i);
+                            }
+                            let kind = if set.kind == "dichotomy" {
+                                t_args(
+                                    "core-set-dichotomy",
+                                    &[("value", set.counted_value.as_deref().unwrap_or("").into())],
+                                )
+                            } else {
+                                t("core-set-category").to_string()
+                            };
+                            ui.weak(kind);
+                            let short_label = grid_menu::short(&set.label, 24);
+                            let label_resp = ui.label(&short_label);
+                            if short_label != set.label {
+                                label_resp.on_hover_text(&set.label);
+                            }
+                            let full_vars = set.variables.join(", ");
+                            let short_vars = Mrsets::short_variables(&set.variables, 30);
+                            let vars_resp = ui.weak(&short_vars);
+                            if short_vars != full_vars {
+                                vars_resp.on_hover_text(full_vars);
+                            }
+                            if ui
+                                .push_id(i, |ui| ui.small_button(t("data-edit")).clicked())
+                                .inner
+                            {
+                                edit = Some(i);
+                            }
+                            ui.end_row();
+                        }
+                    });
+                if let Some(i) = edit {
+                    *d = Mrsets::edit(&sets[i]);
+                }
             }
         }
         Dialog::SortCases(d) => {
             ui.horizontal(|ui| {
-                ui.strong("Sort by");
+                ui.strong(t("core-sort-by"));
                 if ui
-                    .add_enabled(!picked.is_empty(), egui::Button::new("Add").small())
+                    .add_enabled(!picked.is_empty(), egui::Button::new(t("core-add")).small())
                     .clicked()
                 {
                     for name in picked.drain(..) {
@@ -6634,16 +7055,16 @@ fn dialog_body(
                 }
             });
             if d.keys.is_empty() {
-                ui.weak("empty");
+                ui.weak(t("core-empty"));
             }
             let mut remove = None;
             for (i, (name, descending)) in d.keys.iter_mut().enumerate() {
                 ui.horizontal(|ui| {
                     ui.label(name.as_str());
                     let order = if *descending {
-                        "descending"
+                        t("core-descending")
                     } else {
-                        "ascending"
+                        t("core-ascending")
                     };
                     if ui.small_button(order).clicked() {
                         *descending = !*descending;
@@ -6662,43 +7083,45 @@ fn dialog_body(
             }
         }
         Dialog::SplitFile(d) => {
-            ui.radio_value(&mut d.mode, SplitMode::Off, "Analyze all cases together");
-            ui.radio_value(
-                &mut d.mode,
-                SplitMode::Layered,
-                "Compare groups in the same tables",
-            );
-            ui.radio_value(
-                &mut d.mode,
-                SplitMode::Separate,
-                "Tables of their own for each group",
-            );
+            ui.radio_value(&mut d.mode, SplitMode::Off, t("core-split-off"));
+            ui.radio_value(&mut d.mode, SplitMode::Layered, t("core-split-layered"));
+            ui.radio_value(&mut d.mode, SplitMode::Separate, t("core-split-separate"));
             if d.mode != SplitMode::Off {
-                target_list(ui, "Groups based on", &mut d.variables, picked);
-                ui.checkbox(&mut d.sort, "Sort the cases by these variables first");
+                target_list(ui, t("core-groups-based-on"), &mut d.variables, picked);
+                ui.checkbox(&mut d.sort, t("core-sort-first"));
             }
             ui.weak(match data.split_file() {
-                Some(split) => format!("Now split by {}.", split.variables.join(" ")),
-                None => "Now not split.".to_string(),
+                Some(split) => t_args(
+                    "core-now-split-by",
+                    &[("variables", split.variables.join(" ").into())],
+                ),
+                None => t("core-now-not-split").to_string(),
             });
         }
         Dialog::SelectCases(d) => {
-            ui.radio_value(&mut d.mode, SelectMode::All, "All cases");
+            ui.radio_value(&mut d.mode, SelectMode::All, t("core-all-cases"));
             ui.radio_value(
                 &mut d.mode,
                 SelectMode::Filter,
-                format!("Filter: leave the other cases out of analyses ({FILTER_VARIABLE})"),
+                t_args(
+                    "core-filter-others",
+                    &[("variable", FILTER_VARIABLE.into())],
+                ),
             );
-            ui.radio_value(&mut d.mode, SelectMode::Delete, "Delete the other cases");
+            ui.radio_value(
+                &mut d.mode,
+                SelectMode::Delete,
+                t("core-delete-other-cases"),
+            );
             if d.mode != SelectMode::All {
                 ui.add_space(6.0);
-                ui.strong("Keep the cases where");
+                ui.strong(t("core-keep-cases-where"));
                 ui.add(
                     TextEdit::multiline(&mut d.condition)
                         .desired_width(360.0)
                         .desired_rows(3),
                 );
-                if ui.button("Add picked variables to the condition").clicked() {
+                if ui.button(t("core-add-to-condition")).clicked() {
                     for name in picked.drain(..) {
                         if !d.condition.is_empty() && !d.condition.ends_with(' ') {
                             d.condition.push(' ');
@@ -6708,31 +7131,28 @@ fn dialog_body(
                 }
             }
             if d.mode == SelectMode::Delete {
-                ui.colored_label(
-                    ui.visuals().warn_fg_color,
-                    "The other cases are deleted from the dataset.",
-                );
+                ui.colored_label(ui.visuals().warn_fg_color, t("core-others-deleted"));
             }
             ui.weak(match data.filter_variable() {
-                Some(name) => format!("Now filtered by {name}."),
-                None => "Now no filter.".to_string(),
+                Some(name) => t_args("core-now-filtered-by", &[("name", name.into())]),
+                None => t("core-now-no-filter").to_string(),
             });
         }
         Dialog::WeightCases(d) => {
-            ui.radio_value(&mut d.on, false, "Do not weight cases");
-            ui.radio_value(&mut d.on, true, "Weight cases by a variable");
+            ui.radio_value(&mut d.on, false, t("core-do-not-weight"));
+            ui.radio_value(&mut d.on, true, t("core-weight-by-variable"));
             if d.on {
-                target_one(ui, "Weight variable", &mut d.variable, picked);
+                target_one(ui, t("core-weight-variable"), &mut d.variable, picked);
             }
             ui.weak(match data.weight_variable() {
-                Some(name) => format!("Now weighted by {name}."),
-                None => "Now not weighted.".to_string(),
+                Some(name) => t_args("core-now-weighted-by", &[("name", name.into())]),
+                None => t("core-now-not-weighted").to_string(),
             });
         }
         Dialog::Aggregate(d, function) => {
-            target_list(ui, "Group by (break variables)", &mut d.breaks, picked);
+            target_list(ui, t("core-group-by-breaks"), &mut d.breaks, picked);
             ui.add_space(6.0);
-            ui.strong("Aggregated variables");
+            ui.strong(t("core-aggregated-variables"));
             let mut remove = None;
             for (i, v) in d.variables.iter_mut().enumerate() {
                 ui.horizontal(|ui| {
@@ -6755,15 +7175,12 @@ fn dialog_body(
             }
             ui.horizontal(|ui| {
                 ComboBox::new("function", "")
-                    .selected_text(AGGREGATE_FUNCTIONS[*function].1)
+                    .selected_text(t(AGGREGATE_FUNCTIONS[*function].1))
                     .show_index(ui, function, AGGREGATE_FUNCTIONS.len(), |i| {
-                        AGGREGATE_FUNCTIONS[i].1
+                        t(AGGREGATE_FUNCTIONS[i].1)
                     });
                 if ui
-                    .add_enabled(
-                        !picked.is_empty(),
-                        egui::Button::new("Add picked variables"),
-                    )
+                    .add_enabled(!picked.is_empty(), egui::Button::new(t("core-add-picked")))
                     .clicked()
                 {
                     for name in picked.drain(..) {
@@ -6772,31 +7189,27 @@ fn dialog_body(
                 }
             });
             ui.horizontal(|ui| {
-                ui.checkbox(&mut d.count, "Number of cases in the group as");
+                ui.checkbox(&mut d.count, t("core-cases-in-group-as"));
                 ui.add_enabled(
                     d.count,
                     TextEdit::singleline(&mut d.count_name).desired_width(100.0),
                 );
             });
             ui.add_space(6.0);
-            ui.strong("Result");
+            ui.strong(t("core-result"));
             ui.radio_value(
                 &mut d.to,
                 AggregateTo::AddVariables,
-                "Add the variables to every case",
+                t("core-aggregate-add"),
             );
-            ui.radio_value(
-                &mut d.to,
-                AggregateTo::Replace,
-                "Replace the dataset with one case per group",
-            );
+            ui.radio_value(&mut d.to, AggregateTo::Replace, t("core-aggregate-replace"));
             ui.horizontal(|ui| {
-                ui.radio_value(&mut d.to, AggregateTo::File, "Write to a data file");
+                ui.radio_value(&mut d.to, AggregateTo::File, t("core-aggregate-file"));
                 if d.to == AggregateTo::File {
                     ui.add(TextEdit::singleline(&mut d.path).desired_width(220.0));
-                    if ui.button("Browse...").clicked()
+                    if ui.button(t("core-browse")).clicked()
                         && let Some(path) = file_dialog(folder)
-                            .add_filter("Data file", &["sav"])
+                            .add_filter(t("filter-data-file"), &["sav"])
                             .save_file()
                     {
                         *folder = path.parent().map(Path::to_path_buf);
@@ -6808,12 +7221,12 @@ fn dialog_body(
         Dialog::ImportData(d) => import_body(ui, d),
         Dialog::ExportData(d) => {
             ui.horizontal(|ui| {
-                ui.strong("File");
-                if ui.button("Browse...").clicked()
+                ui.strong(t("core-file"));
+                if ui.button(t("core-browse")).clicked()
                     && let Some(path) = file_dialog(folder)
-                        .add_filter("Excel workbook", &["xlsx"])
+                        .add_filter(t("filter-excel-workbook"), &["xlsx"])
                         .add_filter("CSV", &["csv"])
-                        .add_filter("Tab-delimited text", &["txt"])
+                        .add_filter(t("core-tab-delimited-text"), &["txt"])
                         .add_filter("Stata", &["dta"])
                         .save_file()
                 {
@@ -6825,36 +7238,33 @@ fn dialog_body(
             ui.add_space(6.0);
             if d.stata() {
                 ui.horizontal(|ui| {
-                    ui.label("For Stata release (8 to 14)");
+                    ui.label(t("core-stata-release"));
                     ui.add(TextEdit::singleline(&mut d.stata_version).desired_width(40.0));
                 });
-                ui.checkbox(
-                    &mut d.stata_se,
-                    "Keep whole strings (SE edition; off cuts them at 80 bytes)",
-                );
+                ui.checkbox(&mut d.stata_se, t("core-stata-se"));
             } else {
-                ui.strong("First row");
+                ui.strong(t("core-first-row"));
                 ui.horizontal(|ui| {
                     for (i, label) in EXPORT_NAMES.iter().enumerate() {
-                        ui.radio_value(&mut d.names, i, *label);
+                        ui.radio_value(&mut d.names, i, t(label));
                     }
                 });
-                ui.checkbox(&mut d.labels, "Value labels instead of values");
+                ui.checkbox(&mut d.labels, t("core-labels-instead"));
             }
-            ui.checkbox(&mut d.recode_missing, "User-missing values as empty");
+            ui.checkbox(&mut d.recode_missing, t("core-user-missing-empty"));
             ui.add_space(6.0);
-            target_list(ui, "Variables (none: all)", &mut d.variables, picked);
+            target_list(ui, t("core-variables-none-all"), &mut d.variables, picked);
         }
         Dialog::MergeFiles(d) => {
             ui.horizontal(|ui| {
                 ui.strong(if d.add_variables {
-                    "File with the variables to add"
+                    t("core-file-variables-to-add")
                 } else {
-                    "File with the cases to add"
+                    t("core-file-cases-to-add")
                 });
-                if ui.button("Browse...").clicked()
+                if ui.button(t("core-browse")).clicked()
                     && let Some(path) = file_dialog(folder)
-                        .add_filter("Data file", &["sav", "zsav"])
+                        .add_filter(t("filter-data-file"), &["sav", "zsav"])
                         .pick_file()
                 {
                     *folder = path.parent().map(Path::to_path_buf);
@@ -6863,18 +7273,15 @@ fn dialog_body(
             });
             ui.add(TextEdit::singleline(&mut d.path).desired_width(360.0));
             if d.add_variables {
-                ui.checkbox(
-                    &mut d.table,
-                    "The file is a lookup table: one case per key, adds no cases",
-                );
-                target_list(ui, "Key variables", &mut d.by, picked);
+                ui.checkbox(&mut d.table, t("core-lookup-table"));
+                target_list(ui, t("core-key-variables"), &mut d.by, picked);
             }
         }
         Dialog::MultResponse(d) => {
             ui.horizontal(|ui| {
-                ui.strong("Groups");
+                ui.strong(t("core-groups"));
                 if ui
-                    .add_enabled(!picked.is_empty(), egui::Button::new("Add").small())
+                    .add_enabled(!picked.is_empty(), egui::Button::new(t("core-add")).small())
                     .clicked()
                 {
                     d.groups.push(MrGroup {
@@ -6884,16 +7291,16 @@ fn dialog_body(
                 }
             });
             if d.groups.is_empty() {
-                ui.weak("empty");
+                ui.weak(t("core-empty"));
             }
             let mut remove = None;
             for (i, g) in d.groups.iter_mut().enumerate() {
                 ui.push_id(("group", i), |ui| {
                     egui::Frame::group(ui.style()).show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            ui.label("Name");
+                            ui.label(t("data-field-name"));
                             ui.add(TextEdit::singleline(&mut g.name).desired_width(110.0));
-                            ui.label("Label");
+                            ui.label(t("data-label"));
                             ui.add(TextEdit::singleline(&mut g.label).desired_width(170.0));
                             if ui
                                 .small_button("\u{d7}")
@@ -6904,21 +7311,21 @@ fn dialog_body(
                             }
                         });
                         ui.horizontal(|ui| {
-                            ui.radio_value(&mut g.dichotomy, true, "Dichotomies, counted value");
+                            ui.radio_value(&mut g.dichotomy, true, t("core-dichotomies-counted"));
                             ui.add_enabled(
                                 g.dichotomy,
                                 TextEdit::singleline(&mut g.value).desired_width(40.0),
                             );
                         });
                         ui.horizontal(|ui| {
-                            ui.radio_value(&mut g.dichotomy, false, "Categories from");
+                            ui.radio_value(&mut g.dichotomy, false, t("core-categories-from"));
                             if !g.dichotomy {
                                 ui.add(TextEdit::singleline(&mut g.value).desired_width(40.0));
                                 ui.label(t("data-through"));
                                 ui.add(TextEdit::singleline(&mut g.max).desired_width(40.0));
                             }
                         });
-                        target_list(ui, "Variables", &mut g.variables, picked);
+                        target_list(ui, t("core-variables"), &mut g.variables, picked);
                     });
                 });
             }
@@ -6934,14 +7341,14 @@ fn dialog_body(
                     .filter(|n| !n.is_empty())
                     .collect();
                 for (title, list) in [
-                    ("Rows", &mut d.rows),
-                    ("Columns", &mut d.columns),
-                    ("Layers", &mut d.layers),
+                    (t("core-rows"), &mut d.rows),
+                    (t("core-columns"), &mut d.columns),
+                    (t("core-layers"), &mut d.layers),
                 ] {
                     target_list(ui, title, list, picked);
                     if !groups.is_empty() {
                         ui.horizontal_wrapped(|ui| {
-                            ui.label("Add group");
+                            ui.label(t("core-add-group"));
                             for name in &groups {
                                 if ui.small_button(name).clicked() && !list.contains(name) {
                                     list.push(name.clone());
@@ -6953,7 +7360,7 @@ fn dialog_body(
                 let variables: Vec<String> = d.table_variables().into_iter().cloned().collect();
                 if !variables.is_empty() {
                     ui.add_space(6.0);
-                    ui.strong("Ranges of the variables");
+                    ui.strong(t("core-variable-ranges"));
                 }
                 for name in variables {
                     if !d.ranges.iter().any(|(n, ..)| *n == name) {
@@ -6972,35 +7379,37 @@ fn dialog_body(
                     }
                 }
                 ui.add_space(6.0);
-                ui.strong("Cells");
+                ui.strong(t("core-cells"));
                 checkboxes(ui, &MULT_RESPONSE_CELLS, &mut d.cells);
                 ui.add_enabled_ui(d.cells.contains(&true), |ui| {
                     ui.horizontal(|ui| {
-                        ui.label("Percentages based on");
-                        ui.radio_value(&mut d.base_responses, false, "cases");
-                        ui.radio_value(&mut d.base_responses, true, "responses");
+                        ui.label(t("core-percentages-based-on"));
+                        ui.radio_value(&mut d.base_responses, false, t("core-cases-lower"));
+                        ui.radio_value(&mut d.base_responses, true, t("core-responses"));
                     });
                 });
             }
             ui.add_space(6.0);
-            ui.strong("Missing values");
+            ui.strong(t("data-field-missing"));
             ui.checkbox(
                 &mut d.missing_dichotomies,
-                "Leave out a case missing on any variable of a dichotomy group",
+                t("core-missing-dichotomy-group"),
             );
-            ui.checkbox(
-                &mut d.missing_categories,
-                "Leave out a case missing on any variable of a category group",
-            );
+            ui.checkbox(&mut d.missing_categories, t("core-missing-category-group"));
         }
         Dialog::Tree(d) => {
-            target_one(ui, "Dependent variable", &mut d.dependent, picked);
-            choice(ui, "Level", &TREE_LEVELS[..3], &mut d.dependent_level);
+            target_one(ui, t("core-dependent-variable"), &mut d.dependent, picked);
+            choice(
+                ui,
+                t("core-level"),
+                &TREE_LEVELS[..3],
+                &mut d.dependent_level,
+            );
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                ui.strong("Predictors");
+                ui.strong(t("core-predictors"));
                 if ui
-                    .add_enabled(!picked.is_empty(), egui::Button::new("Add").small())
+                    .add_enabled(!picked.is_empty(), egui::Button::new(t("core-add")).small())
                     .clicked()
                 {
                     for name in picked.drain(..) {
@@ -7011,15 +7420,15 @@ fn dialog_body(
                 }
             });
             if d.predictors.is_empty() {
-                ui.weak("empty");
+                ui.weak(t("core-empty"));
             }
             let mut remove = None;
             egui::Grid::new("predictors").num_columns(3).show(ui, |ui| {
                 for (i, (name, level)) in d.predictors.iter_mut().enumerate() {
                     ui.label(name.as_str());
                     ComboBox::from_id_salt(("predictor level", i))
-                        .selected_text(TREE_LEVELS[*level].1)
-                        .show_index(ui, level, TREE_LEVELS.len(), |i| TREE_LEVELS[i].1);
+                        .selected_text(t(TREE_LEVELS[*level].1))
+                        .show_index(ui, level, TREE_LEVELS.len(), |i| t(TREE_LEVELS[i].1));
                     if ui
                         .small_button("\u{d7}")
                         .on_hover_text(t("data-remove"))
@@ -7035,24 +7444,19 @@ fn dialog_body(
             }
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                ui.strong("Method");
+                ui.strong(t("core-method"));
                 ui.radio_value(&mut d.exhaustive, false, "CHAID");
-                ui.radio_value(&mut d.exhaustive, true, "Exhaustive CHAID");
+                ui.radio_value(&mut d.exhaustive, true, t("core-exhaustive-chaid"));
             });
             ui.add_space(6.0);
-            ui.strong("Growth limits");
-            field(
-                ui,
-                "Maximum depth, empty for automatic",
-                &mut d.max_depth,
-                40.0,
-            );
-            field(ui, "Fewest cases in a parent node", &mut d.min_parent, 50.0);
-            field(ui, "Fewest cases in a child node", &mut d.min_child, 50.0);
+            ui.strong(t("core-growth-limits"));
+            field(ui, t("core-max-depth"), &mut d.max_depth, 40.0);
+            field(ui, t("core-min-parent"), &mut d.min_parent, 50.0);
+            field(ui, t("core-min-child"), &mut d.min_child, 50.0);
             ui.add_space(6.0);
-            field(ui, "Target categories", &mut d.targets, 160.0);
+            field(ui, t("core-target-categories"), &mut d.targets, 160.0);
             ui.add_space(6.0);
-            ui.strong("Save");
+            ui.strong(t("button-save"));
             checkboxes(ui, &TREE_SAVE, &mut d.save);
         }
         Dialog::Regression(d) => {
@@ -7103,18 +7507,14 @@ fn dialog_body(
             ui.radio_value(
                 &mut d.kind,
                 RestructureKind::VariablesToCases,
-                "Variables to cases",
+                t("core-variables-to-cases"),
             );
             ui.radio_value(
                 &mut d.kind,
                 RestructureKind::CasesToVariables,
-                "Cases to variables",
+                t("core-cases-to-variables"),
             );
-            ui.radio_value(
-                &mut d.kind,
-                RestructureKind::Transpose,
-                "Transpose cases and variables",
-            );
+            ui.radio_value(&mut d.kind, RestructureKind::Transpose, t("core-transpose"));
             ui.add_space(6.0);
             match d.kind {
                 RestructureKind::VariablesToCases => {
@@ -7122,7 +7522,7 @@ fn dialog_body(
                     for (i, make) in d.makes.iter_mut().enumerate() {
                         ui.push_id(("make", i), |ui| {
                             ui.horizontal(|ui| {
-                                ui.label("New variable");
+                                ui.label(t("core-new-variable"));
                                 ui.add(TextEdit::singleline(&mut make.name).desired_width(120.0));
                                 if i > 0
                                     && ui
@@ -7133,58 +7533,63 @@ fn dialog_body(
                                     remove = Some(i);
                                 }
                             });
-                            target_list(ui, "Made from", &mut make.from, picked);
+                            target_list(ui, t("core-made-from"), &mut make.from, picked);
                         });
                     }
                     if let Some(i) = remove {
                         d.makes.remove(i);
                     }
-                    if ui.button("Another new variable").clicked() {
+                    if ui.button(t("core-another-new-variable")).clicked() {
                         d.makes.push(Default::default());
                     }
                     ui.add_space(6.0);
-                    field(ui, "Index variable", &mut d.index, 120.0);
-                    field(ui, "Case number variable", &mut d.id, 120.0);
-                    target_list(ui, "Copied variables, empty for all", &mut d.keep, picked);
+                    field(ui, t("core-index-variable"), &mut d.index, 120.0);
+                    field(ui, t("core-case-number-variable"), &mut d.id, 120.0);
+                    target_list(ui, t("core-copied-variables"), &mut d.keep, picked);
                 }
                 RestructureKind::CasesToVariables => {
-                    target_list(ui, "Identifier variables", &mut d.ids, picked);
-                    target_list(ui, "Index variables", &mut d.indexes, picked);
-                    ui.checkbox(&mut d.sort, "Sort the cases by these variables first");
+                    target_list(ui, t("core-identifier-variables"), &mut d.ids, picked);
+                    target_list(ui, t("core-index-variables"), &mut d.indexes, picked);
+                    ui.checkbox(&mut d.sort, t("core-sort-first"));
                     ui.horizontal(|ui| {
-                        ui.label("New variables in order of the");
-                        ui.radio_value(&mut d.by_index, false, "variable");
-                        ui.radio_value(&mut d.by_index, true, "index");
+                        ui.label(t("core-new-in-order-of"));
+                        ui.radio_value(&mut d.by_index, false, t("core-variable-lower"));
+                        ui.radio_value(&mut d.by_index, true, t("core-index-lower"));
                     });
                 }
                 RestructureKind::Transpose => {
-                    target_list(ui, "Variables, empty for all", &mut d.variables, picked);
-                    target_one(ui, "Name the new variables by", &mut d.names, picked);
+                    target_list(ui, t("core-variables-empty-all"), &mut d.variables, picked);
+                    target_one(ui, t("core-name-new-by"), &mut d.names, picked);
                 }
             }
         }
         Dialog::SortVariables(d) => {
-            choice(ui, "Sort the variables by", &SORT_VARIABLES_KEYS, &mut d.by);
+            choice(
+                ui,
+                t("core-sort-variables-by"),
+                &SORT_VARIABLES_KEYS,
+                &mut d.by,
+            );
             ui.horizontal(|ui| {
-                ui.radio_value(&mut d.descending, false, "Ascending");
-                ui.radio_value(&mut d.descending, true, "Descending");
+                ui.radio_value(&mut d.descending, false, t("core-ascending-cap"));
+                ui.radio_value(&mut d.descending, true, t("core-descending-cap"));
             });
         }
         Dialog::Rank(d) => {
-            target_list(ui, "Variables", &mut d.variables, picked);
-            target_list(ui, "Rank within groups of", &mut d.by, picked);
+            target_list(ui, t("core-variables"), &mut d.variables, picked);
+            target_list(ui, t("core-rank-within"), &mut d.by, picked);
             ui.horizontal(|ui| {
-                ui.label("Rank 1 goes to the");
-                ui.radio_value(&mut d.descending, false, "smallest value");
-                ui.radio_value(&mut d.descending, true, "largest value");
+                ui.label(t("core-rank-one-to"));
+                ui.radio_value(&mut d.descending, false, t("core-smallest-value"));
+                ui.radio_value(&mut d.descending, true, t("core-largest-value"));
             });
             ui.add_space(6.0);
-            ui.strong("New variables");
+            ui.strong(t("core-new-variables"));
             egui::Grid::new("rank functions")
                 .num_columns(2)
                 .show(ui, |ui| {
                     for (i, (_, label)) in RANK_FUNCTIONS.iter().enumerate() {
-                        ui.checkbox(&mut d.functions[i], *label);
+                        ui.checkbox(&mut d.functions[i], t(label));
                         ui.add_enabled(
                             d.functions[i],
                             TextEdit::singleline(&mut d.into[i]).desired_width(200.0),
@@ -7192,7 +7597,7 @@ fn dialog_body(
                         ui.end_row();
                     }
                     ui.horizontal(|ui| {
-                        ui.checkbox(&mut d.ntiles, "Percentile groups:");
+                        ui.checkbox(&mut d.ntiles, t("core-percentile-groups"));
                         ui.add_enabled(
                             d.ntiles,
                             TextEdit::singleline(&mut d.groups).desired_width(32.0),
@@ -7205,31 +7610,36 @@ fn dialog_body(
                     ui.end_row();
                 });
             ui.add_space(6.0);
-            choice(ui, "Ties get the", &RANK_TIES, &mut d.ties);
+            choice(ui, t("core-ties-get"), &RANK_TIES, &mut d.ties);
             let fraction = d.uses_fraction();
             ui.add_enabled_ui(fraction, |ui| {
-                choice(ui, "Proportion formula", &RANK_FRACTIONS, &mut d.fraction);
+                choice(
+                    ui,
+                    t("core-proportion-formula"),
+                    &RANK_FRACTIONS,
+                    &mut d.fraction,
+                );
             });
-            ui.checkbox(&mut d.include_missing, "Rank user-missing values too");
-            ui.checkbox(&mut d.print, "Table of the new variables");
+            ui.checkbox(&mut d.include_missing, t("core-rank-missing"));
+            ui.checkbox(&mut d.print, t("core-table-new-variables"));
         }
         Dialog::Autorecode(d) => {
-            target_list(ui, "Variables", &mut d.variables, picked);
-            field(ui, "New names, one per variable:", &mut d.into, 220.0);
+            target_list(ui, t("core-variables"), &mut d.variables, picked);
+            field(ui, t("core-new-names"), &mut d.into, 220.0);
             ui.add_space(6.0);
-            ui.checkbox(&mut d.descending, "Number from the largest value");
-            ui.checkbox(&mut d.group, "One scheme for all the variables");
-            ui.checkbox(&mut d.blank_missing, "Blank strings become a missing value");
-            ui.checkbox(&mut d.print, "Table of old and new values");
+            ui.checkbox(&mut d.descending, t("core-number-from-largest"));
+            ui.checkbox(&mut d.group, t("core-one-scheme"));
+            ui.checkbox(&mut d.blank_missing, t("core-blank-missing"));
+            ui.checkbox(&mut d.print, t("core-old-new-table"));
         }
         Dialog::Recode(d, draft) => {
-            target_list(ui, "Variables", &mut d.variables, picked);
+            target_list(ui, t("core-variables"), &mut d.variables, picked);
             ui.horizontal(|ui| {
-                ui.label("Into new variables (optional, one name each)");
+                ui.label(t("core-into-new"));
                 ui.text_edit_singleline(&mut d.into);
             });
             ui.add_space(6.0);
-            ui.strong("Rules, the first match wins");
+            ui.strong(t("core-rules"));
             let mut remove = None;
             for (i, rule) in d.rules.iter().enumerate() {
                 ui.horizontal(|ui| {
@@ -7252,9 +7662,9 @@ fn dialog_body(
             }
             ui.horizontal_wrapped(|ui| {
                 ComboBox::new("old", "")
-                    .selected_text(OldValue::CHOICES[draft.old])
+                    .selected_text(t(OldValue::CHOICES[draft.old]))
                     .show_index(ui, &mut draft.old, OldValue::CHOICES.len(), |i| {
-                        OldValue::CHOICES[i]
+                        t(OldValue::CHOICES[i])
                     });
                 if draft.old <= 3 {
                     ui.add(TextEdit::singleline(&mut draft.low).desired_width(70.0));
@@ -7263,16 +7673,16 @@ fn dialog_body(
                     ui.label(t("data-through"));
                     ui.add(TextEdit::singleline(&mut draft.high).desired_width(70.0));
                 }
-                ui.label("becomes");
+                ui.label(t("core-becomes"));
                 ComboBox::new("new", "")
-                    .selected_text(NewValue::CHOICES[draft.new])
+                    .selected_text(t(NewValue::CHOICES[draft.new]))
                     .show_index(ui, &mut draft.new, NewValue::CHOICES.len(), |i| {
-                        NewValue::CHOICES[i]
+                        t(NewValue::CHOICES[i])
                     });
                 if draft.new == 0 {
                     ui.add(TextEdit::singleline(&mut draft.value).desired_width(70.0));
                 }
-                if ui.button("Add rule").clicked() {
+                if ui.button(t("core-add-rule")).clicked() {
                     d.rules.push(RecodeRule {
                         old: OldValue::from_choice(draft.old, &draft.low, &draft.high),
                         new: NewValue::from_choice(draft.new, &draft.value),
@@ -7316,7 +7726,7 @@ fn categories_panel(ui: &mut Ui, data: &Dataset, d: &mut CustomTables, draft: &m
         .iter()
         .position(|c| c.variable == draft.variable)
     else {
-        if ui.button("Set the categories of this variable").clicked() {
+        if ui.button(t("core-set-categories")).clicked() {
             d.categories
                 .push(Categories::new(&draft.variable, d.totals));
         }
@@ -7327,12 +7737,15 @@ fn categories_panel(ui: &mut Ui, data: &Dataset, d: &mut CustomTables, draft: &m
     let listed = !c.subtotals.is_empty();
     ui.add_enabled_ui(!listed, |ui| {
         ui.horizontal(|ui| {
-            ui.label("Sort by");
+            ui.label(t("core-sort-by"));
             let key_label = |key: &str| match key {
-                "" => "Value".to_string(),
-                "LABEL" => "Label".to_string(),
-                "COUNT" => "Count".to_string(),
-                other => format!("Mean of {}", &other[5..other.len() - 1]),
+                "" => t("core-value").to_string(),
+                "LABEL" => t("data-label").to_string(),
+                "COUNT" => t("core-count").to_string(),
+                other => t_args(
+                    "core-mean-of",
+                    &[("variable", other[5..other.len() - 1].into())],
+                ),
             };
             ComboBox::new("category_key", "")
                 .selected_text(key_label(&c.key))
@@ -7343,12 +7756,12 @@ fn categories_panel(ui: &mut Ui, data: &Dataset, d: &mut CustomTables, draft: &m
                         ui.selectable_value(&mut c.key, key, text);
                     }
                 });
-            ui.radio_value(&mut c.descending, false, "ascending");
-            ui.radio_value(&mut c.descending, true, "descending");
+            ui.radio_value(&mut c.descending, false, t("core-ascending"));
+            ui.radio_value(&mut c.descending, true, t("core-descending"));
         });
     });
     ui.horizontal(|ui| {
-        ui.checkbox(&mut c.total, "Total, labeled");
+        ui.checkbox(&mut c.total, t("core-total-labeled"));
         ui.add_enabled(
             c.total,
             TextEdit::singleline(&mut c.total_label)
@@ -7357,14 +7770,14 @@ fn categories_panel(ui: &mut Ui, data: &Dataset, d: &mut CustomTables, draft: &m
         );
     });
     ui.horizontal(|ui| {
-        ui.label("Totals and subtotals");
-        ui.radio_value(&mut c.before, false, "after");
-        ui.radio_value(&mut c.before, true, "before");
-        ui.label("their categories");
+        ui.label(t("core-totals-subtotals"));
+        ui.radio_value(&mut c.before, false, t("core-after"));
+        ui.radio_value(&mut c.before, true, t("core-before"));
+        ui.label(t("core-their-categories"));
     });
-    ui.checkbox(&mut c.missing, "Show user-missing values as categories");
+    ui.checkbox(&mut c.missing, t("core-missing-as-categories"));
     if !is_set(&c.variable) {
-        ui.strong("Subtotals");
+        ui.strong(t("core-subtotals"));
         let mut remove = None;
         for (s, subtotal) in c.subtotals.iter().enumerate() {
             ui.horizontal(|ui| {
@@ -7408,10 +7821,13 @@ fn categories_panel(ui: &mut Ui, data: &Dataset, d: &mut CustomTables, draft: &m
             ui.add(
                 TextEdit::singleline(&mut draft.label)
                     .desired_width(140.0)
-                    .hint_text("Subtotal label"),
+                    .hint_text(t("core-subtotal-label")),
             );
             if ui
-                .add_enabled(!draft.chosen.is_empty(), egui::Button::new("Add subtotal"))
+                .add_enabled(
+                    !draft.chosen.is_empty(),
+                    egui::Button::new(t("core-add-subtotal")),
+                )
                 .clicked()
             {
                 // the categories in their value order
@@ -7430,11 +7846,11 @@ fn categories_panel(ui: &mut Ui, data: &Dataset, d: &mut CustomTables, draft: &m
             }
         });
         ui.add_enabled_ui(listed, |ui| {
-            ui.checkbox(&mut c.hide_sources, "Hide the categories a subtotal sums");
-            ui.checkbox(&mut c.other, "Show the categories outside the subtotals");
+            ui.checkbox(&mut c.hide_sources, t("core-hide-subtotaled"));
+            ui.checkbox(&mut c.other, t("core-show-outside"));
         });
     }
-    if ui.button("Back to the defaults").clicked() {
+    if ui.button(t("core-back-to-defaults")).clicked() {
         d.categories.remove(i);
     }
 }
@@ -7488,18 +7904,15 @@ fn categories(data: &Dataset, name: &str) -> Vec<(String, String)> {
 /// The options the three t tests share.
 fn t_test_options(ui: &mut Ui, d: &mut TTest) {
     ui.add_space(6.0);
-    egui::CollapsingHeader::new("Options").show(ui, |ui| {
-        field(ui, "Confidence interval %", &mut d.confidence, 60.0);
-        ui.checkbox(
-            &mut d.listwise,
-            "Leave out a case missing on any variable of the test",
-        );
-        ui.checkbox(&mut d.effect_sizes, "Effect sizes");
+    egui::CollapsingHeader::new(t("core-options")).show(ui, |ui| {
+        field(ui, t("core-confidence-interval"), &mut d.confidence, 60.0);
+        ui.checkbox(&mut d.listwise, t("core-missing-test"));
+        ui.checkbox(&mut d.effect_sizes, t("core-effect-sizes"));
         if d.kind == TTestKind::Paired && d.effect_sizes {
-            ComboBox::new("standardizer", "Scale of Cohen's d")
-                .selected_text(STANDARDIZERS[d.standardizer].1)
+            ComboBox::new("standardizer", t("core-cohens-d-scale"))
+                .selected_text(t(STANDARDIZERS[d.standardizer].1))
                 .show_index(ui, &mut d.standardizer, STANDARDIZERS.len(), |i| {
-                    STANDARDIZERS[i].1
+                    t(STANDARDIZERS[i].1)
                 });
         }
     });
@@ -7511,7 +7924,7 @@ mod dialog_walk;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dialogs::testing::{open, run_in, v};
+    use crate::dialogs::testing::{TempDir, open, run_in, v};
 
     #[test]
     fn dropped_files_open_one_data_file_and_one_syntax_file() {
@@ -7762,11 +8175,40 @@ mod tests {
         assert_eq!(output_window(&r, out[0].document.as_deref()), Some(one));
     }
 
+    /// A paste or a long syntax file is thousands of commands with no output; reading the
+    /// text for each of them once made this take minutes. The result is checked at the first,
+    /// the eighth and the last command; a slow reading is not timed here, as a wall clock fails
+    /// on a loaded machine.
+    #[test]
+    fn the_output_of_thousands_of_commands_reads_their_text_once() {
+        let n = 1_000u32;
+        let source: String = (1..=n)
+            .map(|k| format!("IF ($CASENUM = {k}) x = {k}.\n"))
+            .collect();
+        let outputs: Vec<CommandResult> = (1..=n)
+            .map(|k| CommandResult {
+                name: "IF".into(),
+                first_line: k,
+                last_line: k,
+                tables: Vec::new(),
+                charts: Vec::new(),
+                warnings: Vec::new(),
+                document: None,
+                opened: None,
+                modified: Vec::new(),
+            })
+            .collect();
+        let groups = output_groups(outputs, &source, true);
+        let commands = &groups[0].2;
+        assert_eq!(commands.len(), n as usize);
+        assert_eq!(commands[0].syntax, "IF ($CASENUM = 1) x = 1.");
+        assert_eq!(commands[999].syntax, "IF ($CASENUM = 1000) x = 1000.");
+        assert_eq!(commands[7].heading, "IF, line 8");
+    }
+
     #[test]
     fn the_output_window_and_its_document_always_hold_the_same_items() {
-        let dir = std::env::temp_dir().join(format!("statscraft-gui-scout-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = TempDir::new("scout");
         let mut session = open("survey_basic.sav");
         let mut r = Registry::new();
         // a run shown in the windows, as `show` does
@@ -7851,14 +8293,26 @@ mod tests {
         window.view.selected = output::tables(&window.view.runs).map(|t| t.id).collect();
         delete_selected(&mut session, window).unwrap();
         assert!(titles(&session, &r, "again").is_empty());
-        // a window out of step with its document deletes nothing from either
+        // a window out of step with its document deletes nothing from either: the document
+        // loses its first table, so the window's last position is past the document's end
+        session.delete_output("Document1", &[0]).unwrap();
+        // the document alone now, since `titles` insists that the window agrees with it
+        let held = |session: &Session| -> Vec<String> {
+            let items = session.output_items("Document1").unwrap();
+            statscraft_engine::output_file::leaves(items)
+                .into_iter()
+                .map(|(_, item)| item.shown().0.title)
+                .collect()
+        };
+        let in_document = held(&session);
         let window = r.output_mut(r.with_document("Document1").unwrap()).unwrap();
-        window.view.selected = ids.iter().copied().collect();
-        let before = output::tables(&window.view.runs).count();
-        let positions = window.view.selected_positions();
-        assert!(session.delete_output("Document1", &[before + 3]).is_err());
-        assert_eq!(positions.len(), before);
-        std::fs::remove_dir_all(dir).unwrap();
+        window.view.selected = output::tables(&window.view.runs).map(|t| t.id).collect();
+        let in_window = output::tables(&window.view.runs).count();
+        assert_eq!(in_window, in_document.len() + 1);
+        assert!(delete_selected(&mut session, window).is_err());
+        let window = r.output(r.with_document("Document1").unwrap()).unwrap();
+        assert_eq!(output::tables(&window.view.runs).count(), in_window);
+        assert_eq!(held(&session), in_document);
     }
 
     #[test]
@@ -7984,10 +8438,7 @@ mod tests {
     /// here each format, the selection and the hidden items on output a run made.
     #[test]
     fn an_export_writes_each_format_with_the_chosen_items() {
-        let dir =
-            std::env::temp_dir().join(format!("statscraft-gui-export-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = TempDir::new("export");
         let mut session = open("survey_basic.sav");
         let syntax = "FREQUENCIES gender.\nDESCRIPTIVES age.";
         let out = session.run(syntax, None).unwrap().commands;
@@ -8044,7 +8495,6 @@ mod tests {
         let bad = dir.join("missing").join("t.html");
         let error = write_export(&view, &bad, html(Choice::default())).unwrap_err();
         assert!(error.starts_with("t.html: "), "{error}");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A ReadOutput from the command line or an agent: the designated output window or the one

@@ -32,10 +32,13 @@ pub enum Item {
     Rename,
     InsertBefore,
     Copy,
+    Paste,
     Delete,
     DeleteCase,
     Edit,
     ClearValue,
+    ToNumeric,
+    FilterValues,
     Filter,
     FilterOff,
     KeepOnlyDialog,
@@ -78,6 +81,80 @@ impl Entry {
     }
 }
 
+/// The menu of the Variable View, which takes no pasted text: only the Data View has Paste.
+pub fn without_paste(entries: &mut Vec<Option<Entry>>) {
+    entries.retain(|e| e.as_ref().is_none_or(|e| e.item != Item::Paste));
+}
+
+/// For each variable, the format a change to numeric would give it when it is a text variable
+/// whose values are all plain numbers; see `Variable::numeric_format_of_text`. `comma` is
+/// SET DECIMAL=COMMA.
+pub fn numbers_as_text(data: &Dataset, comma: bool) -> Vec<Option<String>> {
+    data.variables()
+        .map(|v| v.numeric_format_of_text(comma))
+        .collect()
+}
+
+/// The ALTER TYPE that makes the variables among `columns` that hold numbers as text numeric,
+/// each in its own format; None when none does. `offers` is `numbers_as_text`.
+fn to_numeric_syntax(
+    data: &Dataset,
+    columns: &[usize],
+    offers: &[Option<String>],
+) -> Option<String> {
+    let groups: Vec<String> = columns
+        .iter()
+        .filter_map(|&c| Some(format!("{} ({})", name(data, c), offers.get(c)?.as_ref()?)))
+        .collect();
+    (!groups.is_empty()).then(|| format!("ALTER TYPE {}.", groups.join(" ")))
+}
+
+/// Adds "Change to numeric" to the menu over variables when one of them holds numbers as text,
+/// after the items about the variable itself.
+pub fn offer_numeric(
+    entries: &mut Vec<Option<Entry>>,
+    data: &Dataset,
+    target: &Target,
+    offers: &[Option<String>],
+    busy: bool,
+) {
+    let Target::Variables(_) = target else {
+        return;
+    };
+    let Some(syntax) = to_numeric_syntax(data, &columns(data, target), offers) else {
+        return;
+    };
+    let runs = match busy {
+        true => Err(t("data-wait-for-run").into()),
+        false => Ok(()),
+    };
+    let mut item = entry(Item::ToNumeric, t("data-to-numeric")).ready(&runs);
+    if item.enabled {
+        item.hover = Some(t_args(
+            "data-to-numeric-hover",
+            &[("syntax", syntax.into())],
+        ));
+    }
+    // before the Copy item, whose separator stays above it
+    let at = entries
+        .iter()
+        .position(|e| e.as_ref().is_some_and(|e| e.item == Item::Copy))
+        .unwrap_or(entries.len());
+    entries.insert(at, Some(item));
+    entries.insert(at + 1, None);
+}
+
+/// What "Change to numeric" runs over `target`.
+pub fn to_numeric(
+    data: &Dataset,
+    target: &Target,
+    offers: &[Option<String>],
+) -> Result<Action, String> {
+    to_numeric_syntax(data, &columns(data, target), offers)
+        .map(Action::Run)
+        .ok_or_else(|| t("data-no-numbers-as-text").to_string())
+}
+
 /// A question asked before an action runs: what it will do, the syntax, and the button that
 /// runs it.
 #[derive(Clone, Debug, PartialEq)]
@@ -94,6 +171,10 @@ pub enum Action {
     Open(Box<Dialog>),
     /// Ctrl+C: the selection to the clipboard.
     Copy,
+    /// Ctrl+V: the clipboard's text into the cells from the selected one on.
+    Paste,
+    /// Open the filter by values of a Data View column.
+    FilterValues(usize),
     /// Start editing a Data View cell: (case, column).
     EditCell(usize, usize),
     /// Start editing a Variable View field: (variable, field).
@@ -153,7 +234,7 @@ pub fn varlist(data: &Dataset, columns: &[usize]) -> String {
 }
 
 /// `text` cut to about `most` characters.
-fn short(text: &str, most: usize) -> String {
+pub(crate) fn short(text: &str, most: usize) -> String {
     match text.char_indices().nth(most) {
         Some((at, _)) => format!("{}...", &text[..at]),
         None => text.to_string(),
@@ -207,6 +288,11 @@ pub fn entries(data: &Dataset, target: &Target, busy: bool) -> Vec<Option<Entry>
         };
         return vec![
             Some(entry(Item::Copy, t("data-copy")).key("Ctrl+C")),
+            Some(
+                entry(Item::Paste, t("data-paste"))
+                    .key("Ctrl+V")
+                    .ready(&runs),
+            ),
             Some(entry(Item::DeleteCase, t("data-delete-case")).ready(&one)),
         ];
     }
@@ -253,11 +339,18 @@ pub fn entries(data: &Dataset, target: &Target, busy: bool) -> Vec<Option<Entry>
     let mut list = vec![
         Some(entry(Item::SortAscending, ascending).ready(&cases)),
         Some(entry(Item::SortDescending, descending).ready(&cases)),
+    ];
+    if one {
+        list.push(Some(
+            entry(Item::FilterValues, t("data-filter-values")).ready(&cases),
+        ));
+    }
+    list.extend([
         None,
         Some(entry(Item::Frequencies, t("data-frequencies")).ready(&cases)),
         Some(descriptives),
         None,
-    ];
+    ]);
     if one {
         list.push(Some(entry(Item::Rename, t("data-rename"))));
         list.push(Some(
@@ -266,6 +359,11 @@ pub fn entries(data: &Dataset, target: &Target, busy: bool) -> Vec<Option<Entry>
         list.push(None);
     }
     list.push(Some(entry(Item::Copy, t("data-copy")).key("Ctrl+C")));
+    list.push(Some(
+        entry(Item::Paste, t("data-paste"))
+            .key("Ctrl+V")
+            .ready(&runs),
+    ));
     let delete = if one {
         t("data-delete-variable")
     } else {
@@ -287,8 +385,8 @@ fn cell_entries(
     let mut condition = short(&condition(data, case, column), 40);
     // only a value label differs from the value, so the currency settings do not matter here
     let plain = Currencies::default();
-    let label = edits::cell_text(&variable, case, true, &plain);
-    if label != edits::cell_text(&variable, case, false, &plain) {
+    let label = edits::cell_text(&variable, case, true, &plain, false);
+    if label != edits::cell_text(&variable, case, false, &plain, false) {
         condition.push_str(&format!(" ({})", short(&label, 30)));
     }
     let only = t_args(
@@ -305,6 +403,11 @@ fn cell_entries(
     }
     let mut list = vec![
         Some(entry(Item::Copy, t("data-copy")).key("Ctrl+C")),
+        Some(
+            entry(Item::Paste, t("data-paste"))
+                .key("Ctrl+V")
+                .ready(runs),
+        ),
         Some(entry(Item::Edit, t("data-edit")).key("Enter")),
         Some(entry(Item::ClearValue, t("data-clear-value")).ready(runs)),
         None,
@@ -348,7 +451,7 @@ pub fn condition(data: &Dataset, case: usize, column: usize) -> String {
 
 /// The variable a new filter goes into: filter_$, unless a variable of that name holds other
 /// data than the filter in force; then the first free of filter_$_2, filter_$_3, ...
-fn filter_name(data: &Dataset) -> String {
+pub(crate) fn filter_name(data: &Dataset) -> String {
     let current = data.filter_variable();
     std::iter::once(FILTER_VARIABLE.to_string())
         .chain((2..).map(|i| format!("{FILTER_VARIABLE}_{i}")))
@@ -374,17 +477,21 @@ pub fn action(data: &Dataset, target: &Target, item: Item) -> Result<Action, Str
     if let Target::Cases(rows) = target {
         return Ok(match (item, &rows[..]) {
             (Item::DeleteCase, &[case]) => Action::Ask(delete_case(case)),
+            (Item::Paste, _) => Action::Paste,
             _ => Action::Copy,
         });
     }
     if let Target::Cell { case, column } = *target {
         if case >= data.case_count() || column >= data.variable_count() {
-            return Err("the case is gone".into());
+            return Err(t("core-case-gone").into());
         }
         let variable = data.variable_at(column);
         match item {
             Item::Edit => return Ok(Action::EditCell(case, column)),
-            Item::ClearValue => return Ok(Action::Run(edits::cell_edit(&variable, case, "")?)),
+            Item::Paste => return Ok(Action::Paste),
+            Item::ClearValue => {
+                return Ok(Action::Run(edits::cell_edit(&variable, case, "", false)?));
+            }
             Item::Filter => return Ok(Action::Run(filter(data, case, column))),
             Item::FilterOff => return Ok(Action::Run("FILTER OFF.".into())),
             Item::KeepOnlyDialog => {
@@ -402,7 +509,7 @@ pub fn action(data: &Dataset, target: &Target, item: Item) -> Result<Action, Str
         return Ok(Action::EditField(*variable, *field));
     }
     let columns = columns(data, target);
-    let first = *columns.first().ok_or("the variable is gone")?;
+    let first = *columns.first().ok_or(t("core-variable-gone"))?;
     let all = varlist(data, &columns);
     let names: Vec<String> = columns.iter().map(|&c| name(data, c)).collect();
     let numeric = numeric(data, &columns);
@@ -447,9 +554,11 @@ pub fn action(data: &Dataset, target: &Target, item: Item) -> Result<Action, Str
             }
             .syntax()?,
         ),
+        Item::FilterValues => Action::FilterValues(first),
         Item::Rename => Action::EditField(first, Field::Name as usize),
         Item::InsertBefore => Action::Run(insert_before(data, first)),
         Item::Copy => Action::Copy,
+        Item::Paste => Action::Paste,
         Item::Delete => {
             let mut question = match names.len() {
                 1 => t_args("data-delete-one", &[("variable", names[0].as_str().into())]),
@@ -464,6 +573,26 @@ pub fn action(data: &Dataset, target: &Target, item: Item) -> Result<Action, Str
             if among(data.filter_variable()) {
                 question.push_str(&format!(" {}", t("data-also-ends-filter")));
             }
+            if data
+                .split_file()
+                .is_some_and(|split| split.variables.iter().any(|v| among(Some(v))))
+            {
+                question.push_str(&format!(" {}", t("data-also-ends-split")));
+            }
+            // a set that would be left with fewer than two variables goes too
+            let sets: Vec<String> = data
+                .multiple_response_sets()
+                .iter()
+                .filter(|set| {
+                    let left = set.variables.iter().filter(|v| !among(Some(v))).count();
+                    left < set.variables.len() && left < 2
+                })
+                .map(|set| set.name.clone())
+                .collect();
+            if !sets.is_empty() {
+                let args = [("sets", listed(&sets).into())];
+                question.push_str(&format!(" {}", t_args("data-also-removes-sets", &args)));
+            }
             Action::Ask(Confirm {
                 question,
                 syntax: format!("DELETE VARIABLES {all}."),
@@ -473,6 +602,7 @@ pub fn action(data: &Dataset, target: &Target, item: Item) -> Result<Action, Str
         Item::DeleteCase
         | Item::Edit
         | Item::ClearValue
+        | Item::ToNumeric
         | Item::Filter
         | Item::FilterOff
         | Item::KeepOnlyDialog => return Err("this item belongs to another menu".into()),
@@ -500,12 +630,14 @@ pub fn insert_before(data: &Dataset, before: usize) -> String {
 }
 
 /// Deletes the case at `case` (from 0). $CASENUM cannot be used in SELECT IF, so a scratch
-/// variable counts the cases; it sees every case, filtered or not.
+/// variable holds it; it sees every case, filtered or not. A counter that adds one for each case
+/// would do the same, but it makes the run go case by case: 15 seconds and 2.5 GB more on 1,000,000
+/// cases and 200 variables, against under a second for this.
 fn delete_case(case: usize) -> Confirm {
     let n = case + 1;
     Confirm {
         question: t_args("data-delete-case-n", &[("case", n.into())]),
-        syntax: format!("COMPUTE #row = #row + 1.\nSELECT IF #row <> {n}."),
+        syntax: format!("COMPUTE #row = $CASENUM.\nSELECT IF #row <> {n}."),
         button: t("data-delete"),
     }
 }
@@ -754,6 +886,7 @@ mod tests {
             [
                 "Sort ascending",
                 "Sort descending",
+                "Filter by values...",
                 "-",
                 "Frequencies",
                 "Descriptives",
@@ -762,6 +895,7 @@ mod tests {
                 "Insert variable before",
                 "-",
                 "Copy",
+                "Paste",
                 "Delete variable"
             ]
         );
@@ -776,6 +910,7 @@ mod tests {
                 "Descriptives",
                 "-",
                 "Copy",
+                "Paste",
                 "Delete variables"
             ]
         );
@@ -820,6 +955,46 @@ mod tests {
         let data = data(&session);
         assert_eq!(data.variable_count(), 17);
         assert!(data.weight_variable().is_none() && data.filter_variable().is_none());
+        // a variable the split is by says so too
+        run_in(&mut session, "SPLIT FILE BY gender.");
+        let split = ask(&session, &target(&session, &["gender"]), Item::Delete);
+        assert_eq!(
+            split.question,
+            "Delete gender? Ctrl+Z brings it back. This also ends the split."
+        );
+        let other = ask(&session, &target(&session, &["plan"]), Item::Delete);
+        assert_eq!(other.question, "Delete plan? Ctrl+Z brings it back.");
+        run_in(&mut session, "SPLIT FILE OFF.");
+        // the multiple response sets that would be left with one variable go too
+        run_in(
+            &mut session,
+            "MRSETS /MCGROUP NAME=$q6 VARIABLES=q6_mention1 q6_mention2 q6_mention3.\n\
+             MRSETS /MCGROUP NAME=$q5 VARIABLES=q5_1 TO q5_5.",
+        );
+        let one = ask(&session, &target(&session, &["q6_mention1"]), Item::Delete);
+        assert_eq!(one.question, "Delete q6_mention1? Ctrl+Z brings it back.");
+        let two = ask(
+            &session,
+            &target(&session, &["q6_mention1", "q6_mention2"]),
+            Item::Delete,
+        );
+        assert_eq!(
+            two.question,
+            "Delete q6_mention1 and q6_mention2? Ctrl+Z brings them back. This also removes $q6, \
+             which would be left with one variable (a set needs two)."
+        );
+        run_in(&mut session, &two.syntax);
+        assert!(
+            session
+                .dataset()
+                .unwrap()
+                .multiple_response_sets()
+                .iter()
+                .all(|s| s.name != "$q6")
+        );
+        assert!(session.undo());
+        assert_eq!(session.dataset().unwrap().multiple_response_sets().len(), 2);
+        run_in(&mut session, "MRSETS /DELETE NAME=ALL.");
         // a run of three is written with TO
         let run = ask(
             &session,
@@ -902,7 +1077,7 @@ mod tests {
             assert_eq!(confirm.question, "Delete case 2? Ctrl+Z brings it back.");
             assert_eq!(
                 confirm.syntax,
-                "COMPUTE #row = #row + 1.\nSELECT IF #row <> 2."
+                "COMPUTE #row = $CASENUM.\nSELECT IF #row <> 2."
             );
             run_in(&mut session, &confirm.syntax);
             let after = numbers(&session, "resp_id");
@@ -923,11 +1098,19 @@ mod tests {
         };
         assert_eq!(
             items(vec![11]),
-            [(Item::Copy, true), (Item::DeleteCase, true)]
+            [
+                (Item::Copy, true),
+                (Item::Paste, true),
+                (Item::DeleteCase, true)
+            ]
         );
         assert_eq!(
             items(vec![3, 4]),
-            [(Item::Copy, true), (Item::DeleteCase, false)]
+            [
+                (Item::Copy, true),
+                (Item::Paste, true),
+                (Item::DeleteCase, false)
+            ]
         );
         assert_eq!(heading(data, &Target::Cases(vec![11])), "Case 12");
         assert_eq!(heading(data, &Target::Cases(vec![3, 4])), "2 cases");
@@ -935,6 +1118,52 @@ mod tests {
             action(data, &Target::Cases(vec![3, 4]), Item::Copy),
             Ok(Action::Copy)
         ));
+        // Paste is the paste, over cases and over variables, which Ctrl+V starts in the first
+        // cell of the selection
+        assert!(matches!(
+            action(data, &Target::Cases(vec![3, 4]), Item::Paste),
+            Ok(Action::Paste)
+        ));
+        assert!(matches!(
+            action(data, &Target::Variables(vec![1, 2]), Item::Paste),
+            Ok(Action::Paste)
+        ));
+    }
+
+    #[test]
+    fn the_variable_view_menu_has_no_paste_and_the_others_have_it() {
+        let session = open("survey_basic.sav");
+        let data = data(&session);
+        let has_paste =
+            |entries: &[Option<Entry>]| entries.iter().flatten().any(|e| e.item == Item::Paste);
+        // the Data View: a column, a case, a cell
+        for target in [
+            Target::Variables(vec![1]),
+            Target::Cases(vec![0]),
+            Target::Cell { case: 0, column: 1 },
+        ] {
+            assert!(has_paste(&entries(data, &target, false)), "{target:?}");
+        }
+        // the Variable View shares the menu of a variable with the column header: no Paste there
+        for target in [
+            Target::Variables(vec![1]),
+            Target::Field {
+                variable: 1,
+                field: 0,
+            },
+        ] {
+            let mut menu = entries(data, &target, false);
+            without_paste(&mut menu);
+            assert!(!has_paste(&menu), "{target:?}");
+            // and what was around it stays: no separator is left doubled or at an end
+            assert!(
+                menu.iter()
+                    .flatten()
+                    .any(|e| e.item == Item::Copy || e.item == Item::Edit)
+            );
+            assert!(menu.first().is_some_and(Option::is_some));
+            assert!(menu.windows(2).all(|w| w[0].is_some() || w[1].is_some()));
+        }
     }
 
     #[test]
@@ -996,7 +1225,13 @@ mod tests {
         let data = data(&session);
         let column = index(&session, "monthly_spend");
         assert_eq!(
-            edits::cell_text(&data.variable_at(column), 3, false, &Currencies::default()),
+            edits::cell_text(
+                &data.variable_at(column),
+                3,
+                false,
+                &Currencies::default(),
+                false
+            ),
             "12.35"
         );
         assert_eq!(condition(data, 3, column), "monthly_spend = 12.3456");
@@ -1126,6 +1361,7 @@ mod tests {
             labels(&session),
             [
                 "Copy",
+                "Paste",
                 "Edit",
                 "Clear value",
                 "Only cases where gender = 1 (Male)",
@@ -1139,6 +1375,27 @@ mod tests {
             action(data(&session), &target, Item::Edit),
             Ok(Action::EditCell(1, 1))
         ));
+        // Paste asks the window for the clipboard's text, as Ctrl+V does, and waits for a run
+        assert!(matches!(
+            action(data(&session), &target, Item::Paste),
+            Ok(Action::Paste)
+        ));
+        let entries = entries(data(&session), &target, false);
+        let paste = entries.iter().flatten().find(|e| e.item == Item::Paste);
+        assert_eq!(
+            paste.map(|e| (e.enabled, e.shortcut)),
+            Some((true, Some("Ctrl+V")))
+        );
+        let busy = super::entries(data(&session), &target, true);
+        let paste = busy
+            .iter()
+            .flatten()
+            .find(|e| e.item == Item::Paste)
+            .unwrap();
+        assert!(
+            !paste.enabled
+                && paste.hover.as_deref() == Some("wait for the running command to finish")
+        );
         assert!(matches!(
             action(data(&session), &target, Item::SortDescending),
             Ok(Action::Run(s)) if s == "SORT CASES BY gender (D)."
@@ -1193,5 +1450,75 @@ mod tests {
             action(data(&session), &field, Item::Frequencies),
             Ok(Action::Run(s)) if s == "FREQUENCIES VARIABLES=age."
         ));
+    }
+    const TEXT_NUMBERS: &str = "DATA LIST LIST /price (A6) qty (A3) zip (A5) name (A4).
+BEGIN DATA
+1.5 7 01234 ab
+'20.25' 12 98765 cd
+END DATA.
+";
+
+    fn offers(session: &Session) -> Vec<Option<String>> {
+        numbers_as_text(data(session), false)
+    }
+
+    #[test]
+    fn text_made_of_numbers_gets_a_change_to_numeric_that_keeps_the_numbers() {
+        let mut session = Session::default();
+        run_in(&mut session, TEXT_NUMBERS);
+        // prices and quantities are numbers; a code with a leading zero and a name are not
+        let offered = offers(&session);
+        assert_eq!(
+            offered,
+            [Some("F5.2".into()), Some("F2".into()), None, None]
+        );
+
+        let all = target(&session, &["price", "qty", "zip", "name"]);
+        let mut menu = entries(data(&session), &all, false);
+        offer_numeric(&mut menu, data(&session), &all, &offered, false);
+        let items: Vec<Item> = menu.iter().flatten().map(|e| e.item).collect();
+        let at = items.iter().position(|i| *i == Item::ToNumeric).unwrap();
+        assert_eq!(items[at + 1], Item::Copy);
+        let hover = menu.iter().flatten().find(|e| e.item == Item::ToNumeric);
+        let hover = hover.unwrap().hover.clone().unwrap();
+        assert!(
+            hover.contains("ALTER TYPE price (F5.2) qty (F2)."),
+            "{hover}"
+        );
+
+        let Ok(Action::Run(syntax)) = to_numeric(data(&session), &all, &offered) else {
+            panic!("the change runs at once")
+        };
+        assert_eq!(syntax, "ALTER TYPE price (F5.2) qty (F2).");
+        run_in(&mut session, &syntax);
+        assert_eq!(numbers(&session, "price"), [Some(1.5), Some(20.25)]);
+        assert_eq!(numbers(&session, "qty"), [Some(7.0), Some(12.0)]);
+        // the other two stay text, and nothing is offered any more
+        assert!(data(&session).variable("zip").unwrap().is_string());
+        assert!(offers(&session).iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn the_change_is_offered_over_variables_only_and_waits_for_a_run() {
+        let mut session = Session::default();
+        run_in(&mut session, TEXT_NUMBERS);
+        let offered = offers(&session);
+        // not over a cell, nor over variables that hold no numbers as text
+        for target in [
+            cell(&session, 0, "price"),
+            target(&session, &["zip", "name"]),
+        ] {
+            let mut menu = entries(data(&session), &target, false);
+            let before = menu.len();
+            offer_numeric(&mut menu, data(&session), &target, &offered, false);
+            assert_eq!(menu.len(), before);
+        }
+        assert!(to_numeric(data(&session), &target(&session, &["zip"]), &offered).is_err());
+        // a run going on switches it off, with the reason
+        let one = target(&session, &["qty"]);
+        let mut menu = entries(data(&session), &one, true);
+        offer_numeric(&mut menu, data(&session), &one, &offered, true);
+        let item = menu.iter().flatten().find(|e| e.item == Item::ToNumeric);
+        assert!(!item.unwrap().enabled);
     }
 }

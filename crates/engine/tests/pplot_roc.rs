@@ -440,3 +440,97 @@ fn a_chart_template_is_ignored_with_a_warning() {
             .all(|w| !w.contains("TEMPLATE"))
     );
 }
+
+#[test]
+fn roc_of_a_hundred_thousand_cases_with_coordinates_and_curve_ends_at_once() {
+    // every value of the test variable different: 100,000 cutoffs. Counting the cases above
+    // each one by a scan of all cases, and the tie check the same way, never ended at 300,000.
+    // Built as columns, not as text; there is no clock: the quadratic version does not end, so
+    // the test does not either.
+    let (mut markers, mut states) = (Vec::new(), Vec::new());
+    for i in 0..100_000u32 {
+        let state = u32::from(i % 3 == 0);
+        // different for every case: 7919 and 100,003 have no common factor
+        markers.push(Some(
+            f64::from(i * 7919 % 100_003) + f64::from(state) * 0.25 + f64::from(state) * 30_000.0,
+        ));
+        states.push(Some(f64::from(state)));
+    }
+    let mut data = statscraft_data::Dataset::new(markers.len());
+    data.set_numeric_values("marker", markers).unwrap();
+    data.set_numeric_values("state", states).unwrap();
+    let mut engine = Engine::with_dataset(Some(data));
+    let (commands, errors) = parse("ROC marker BY state(1) /PLOT=CURVE /PRINT=SE COORDINATES.");
+    assert!(errors.is_empty(), "{errors:?}");
+    let mut tables = Vec::new();
+    let mut charts = Vec::new();
+    for command in &commands {
+        tables = engine.execute(&command.command).unwrap();
+        charts = engine.take_charts();
+    }
+    let t = tables
+        .iter()
+        .find(|t| t.title == "Coordinates of the Curve")
+        .unwrap();
+    // below the smallest value, one cutoff between each pair, above the largest
+    assert_eq!(t.rows.len(), 100_000 + 1);
+    // the curve runs from (0, 0) to (1, 1)
+    let last = t.rows.last().unwrap();
+    assert!(matches!(last[2], Cell::Number(s) if s == 0.0), "{last:?}");
+    assert_eq!(charts.len(), 1);
+}
+
+/// ROC: a subcommand given twice counts once, the last one, and the run says so; a keyword that
+/// contradicts an earlier one in the same subcommand overrides it, also with a warning. The
+/// first PRINT is not honored when a second one follows.
+#[test]
+fn a_repeated_roc_subcommand_is_the_last_one_and_warns() {
+    let command = |tail: &str| format!("ROC marker BY relapse(1) {tail}.");
+    let (alone, _, quiet) = run(RELAPSE, &command("/PRINT=COORDINATES"));
+    assert!(quiet.is_empty(), "{quiet:?}");
+    let (twice, _, warnings) = run(RELAPSE, &command("/PRINT=SE /PRINT=COORDINATES"));
+    assert_eq!(format!("{twice:?}"), format!("{alone:?}"));
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("PRINT") && w.contains("more than once")),
+        "{warnings:?}"
+    );
+    // the same for CRITERIA and MISSING, which no PLOT or PRINT default hides
+    let (small, _, _) = run(RELAPSE, &command("/CRITERIA=TESTPOS(SMALL)"));
+    let (twice, _, warnings) = run(
+        RELAPSE,
+        &command("/CRITERIA=CUTOFF(EXCLUDE) /CRITERIA=TESTPOS(SMALL)"),
+    );
+    assert_eq!(format!("{twice:?}"), format!("{small:?}"));
+    assert!(
+        warnings.iter().any(|w| w.contains("CRITERIA")),
+        "{warnings:?}"
+    );
+    let (_, _, warnings) = run(RELAPSE, &command("/MISSING=INCLUDE /MISSING=EXCLUDE"));
+    assert!(
+        warnings.iter().any(|w| w.contains("MISSING")),
+        "{warnings:?}"
+    );
+    // contradicting keywords in one subcommand: the later one wins, with a warning
+    let (_, charts, warnings) = run(RELAPSE, &command("/PLOT=CURVE NONE"));
+    assert!(charts.is_empty(), "the later NONE wins");
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("PLOT") && w.contains("contradict")),
+        "{warnings:?}"
+    );
+    let (large_small, _, warnings) =
+        run(RELAPSE, &command("/CRITERIA=TESTPOS(LARGE) TESTPOS(SMALL)"));
+    assert_eq!(format!("{large_small:?}"), format!("{small:?}"));
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("CRITERIA") && w.contains("contradict")),
+        "{warnings:?}"
+    );
+    // a plain command stays quiet
+    let (_, _, warnings) = run(RELAPSE, &command("/PLOT=CURVE /PRINT=SE /CRITERIA=CI(90)"));
+    assert!(warnings.is_empty(), "{warnings:?}");
+}

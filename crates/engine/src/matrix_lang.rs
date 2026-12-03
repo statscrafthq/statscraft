@@ -311,7 +311,7 @@ impl Engine {
             if !self.dry_run {
                 let mut text = written.lines.join("\n");
                 text.push('\n');
-                std::fs::write(self.path(&file), text)
+                statscraft_data::write_bytes(&self.path(&file), text.as_bytes())
                     .map_err(|e| Error(format!("cannot write {file}: {e}")))?;
             }
         }
@@ -1039,7 +1039,7 @@ impl Machine<'_> {
         if !self.reads.contains_key(&key) {
             let records = self
                 .engine
-                .file_records(&read.file)
+                .file_records(&read.file, None)
                 .map_err(|e| fault(span, e.0))?;
             self.reads.insert(
                 key.clone(),

@@ -1,13 +1,7 @@
 //! Parser tests of PROBIT, CURVEFIT and WLS.
 
 use super::*;
-
-fn one(source: &str) -> Command {
-    let (mut parsed, errors) = parse(source);
-    assert!(errors.is_empty(), "{source}: {errors:?}");
-    assert_eq!(parsed.len(), 1, "{source}");
-    parsed.remove(0).command
-}
+use crate::test_util::{one, syntax_error};
 
 fn probit(source: &str) -> Probit {
     match one(source) {
@@ -31,9 +25,7 @@ fn wls(source: &str) -> Wls {
 }
 
 fn err(source: &str) -> String {
-    let (_, mut errors) = parse(source);
-    assert_eq!(errors.len(), 1, "{source}: {errors:?}");
-    let e = errors.remove(0);
+    let e = syntax_error(source);
     format!("{} (expected {})", e.message, e.expected.join(", "))
 }
 

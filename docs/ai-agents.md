@@ -50,6 +50,10 @@ Good habits:
 - To hand over the output itself, end the run with `OUTPUT SAVE OUTFILE='results.scout'.`: the person opens it in the window with File > Open output. A `.scout` file the person gives you is plain JSON: read it directly, each command with its syntax and tables ([output files](command-line.md#output-files)). To turn one into a workbook or web page, run `OUTPUT OPEN FILE='results.scout'.` and OUTPUT EXPORT.
 - Add `--vega-lite` when you want to show a chart: every chart then carries a Vega-Lite specification with its numbers inline, ready for any Vega-Lite viewer. Do not draw charts from numbers you computed yourself.
 
+A dataset stored in an OpenStatSpec database is edited in place with `statscraft plan` and a database, or the MCP tool `apply_plan`: preview the plan first, then apply it with `actor` naming who makes the change, then read the dataset back with `statscraft db import` instead of assuming the result. On Dolt, put the edits of one step into one plan, since an apply needs a clean working set and never commits. See [plan](databases.md#transformation-plans-plan) and [Editing a dataset in a database](mcp.md#editing-a-dataset-in-a-database).
+
+When one step depends on the numbers of another, or a run returns far more than you need, write the steps as one JavaScript function and run it with `statscraft code` (or the MCP tool `run_code`): it calls the same tools, keeps only what you return, and still leaves every run's syntax in the session's trail. See [Code mode](mcp.md#code-mode).
+
 ## Working in the open window
 
 When the person has the Statscraft window open, the agent can work in it instead of a file session: the session name `gui` sends the syntax to the window, which runs it like its own Run button. The person sees each table appear in the output window and each command in the log, and can keep working in the window between the agent's runs. [The live window session](command-line.md#the-live-window-session) says how it behaves.
@@ -95,6 +99,8 @@ The window accepts syntax only from programs of the same user on the same comput
 - At start it creates a random token and writes the address and the token to `statscraft/gui.json` in `$XDG_RUNTIME_DIR` on Linux, `%LOCALAPPDATA%` on Windows, or `~/.config` otherwise. The file is readable only by the user.
 - Every request must carry that token; a request without it is refused. The command line reads the token from the file and sends it only to a loopback address.
 - Requests larger than 64 MB are refused.
-- When the window closes, it removes its file.
+- When the window closes, it removes its file. With two windows open the later one holds the file, so the command line and MCP talk to it; when it closes, the file goes back to the earlier window if that one is still open.
 
 What this means in practice: any program running as you can drive the window, just as it could run `statscraft` itself. Syntax sent to the window can do what syntax can do: read files, and write files with `SAVE` or `AGGREGATE OUTFILE`. The same connection lets a program read and change the text of your syntax windows, open .sps files in new ones, and save a syntax window to a file; saving does not replace another existing file unless the request says so. Treat an agent that can use `-s gui` like an agent that can run commands in your shell.
+
+Syntax can also read a dataset from an OpenStatSpec database with `GET DATA /TYPE=OPENSTATSPEC`, a server included. An agent can then read any dataset the database account can read. The password never appears in the syntax, so it never lands in the Agent syntax window or a trail: a URL with one is refused, and Statscraft takes it from the `STATSCRAFT_DB_PASSWORD` environment variable of the window or the server. Give the agent an account that may only read when reading is all it needs.

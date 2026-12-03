@@ -351,6 +351,235 @@ fn measure_and_format() {
 }
 
 #[test]
+fn numeric_column_from_values_and_a_bitmap_equals_optional_values() {
+    // cases 3, 8 and 199 have no value; a present NaN stays a value; the value under a
+    // missing case is ignored
+    let missing = [3usize, 8, 199];
+    let optional: Vec<Option<f64>> = (0..200)
+        .map(|i| match i {
+            50 => Some(f64::NAN),
+            i if missing.contains(&i) => None,
+            i => Some(i as f64 * 1.5),
+        })
+        .collect();
+    let values: Vec<f64> = (0..200)
+        .map(|i| {
+            if missing.contains(&i) {
+                9.0
+            } else {
+                optional[i].unwrap()
+            }
+        })
+        .collect();
+    let mut present = vec![0u8; 25];
+    for (i, v) in optional.iter().enumerate() {
+        if v.is_some() {
+            present[i / 8] |= 1 << (i % 8);
+        }
+    }
+    let mut a = survey();
+    let mut b = survey();
+    a.set_numeric_values("x", optional.clone()).unwrap();
+    b.set_numeric_column("x", values.clone(), present.clone())
+        .unwrap();
+    let read = |d: &Dataset| -> Vec<Option<u64>> {
+        d.variable("x")
+            .unwrap()
+            .numeric()
+            .unwrap()
+            .iter()
+            .map(|v| v.map(f64::to_bits))
+            .collect()
+    };
+    assert_eq!(read(&a), read(&b));
+    assert_eq!(b.describe().variables[19].n_system_missing, 3);
+    // no missing case: no bitmap needed, the same values
+    let mut c = survey();
+    c.set_numeric_column("y", [1.0, 2.0].repeat(100), vec![0xff; 25])
+        .unwrap();
+    assert_eq!(c.describe().variables[19].n_system_missing, 0);
+    // replacing keeps the dictionary entry; wrong type and wrong length are refused
+    b.set_numeric_column("AGE", vec![1.0; 200], vec![0xff; 25])
+        .unwrap();
+    assert_eq!(b.variable_at(2).format(), "F3.0");
+    assert_error!(
+        b.set_numeric_column("age", vec![0.0; 199], vec![0xff; 25]),
+        Error::LengthMismatch { .. },
+        "expected 200 values, got 199"
+    );
+    assert_error!(
+        b.set_numeric_column("plan", vec![0.0; 200], vec![0xff; 25]),
+        Error::WrongType { .. },
+        "plan is not a numeric variable"
+    );
+    assert!(
+        b.set_numeric_column("z", vec![0.0; 200], vec![0xff; 24])
+            .is_err()
+    );
+}
+
+/// Every variable of `before`, but those in `skip`, is in `now` with the same dictionary entry
+/// (name, format, measure, label) and the same values.
+fn assert_unchanged(now: &Dataset, before: &Dataset, skip: &[&str]) {
+    for i in 0..before.variable_count() {
+        let (a, b) = (now.variable_at(i), before.variable_at(i));
+        if skip.contains(&b.name()) {
+            continue;
+        }
+        assert_eq!(
+            (a.name(), a.format(), a.measure(), a.label()),
+            (b.name(), b.format(), b.measure(), b.label())
+        );
+        match (a.values(), b.values()) {
+            (Values::Numeric(p), Values::Numeric(q)) => {
+                let bits = |v: Option<f64>| v.map(f64::to_bits);
+                assert!(p.iter().map(bits).eq(q.iter().map(bits)), "{}", b.name());
+            }
+            (Values::String(p), Values::String(q)) => {
+                assert!(p.iter().eq(q.iter()), "{}", b.name())
+            }
+            _ => panic!("{}: not the same type", b.name()),
+        }
+    }
+}
+
+#[test]
+fn one_cell_of_a_numeric_or_string_variable() {
+    let mut data = survey();
+    let optional: Vec<Option<f64>> = (0..200).map(|i| Some(i as f64)).collect();
+    data.set_numeric_values("x", optional).unwrap();
+    // a value, a missing one, a value over a missing one, a NaN
+    data.set_numeric_cell("x", 7, Some(-1.5)).unwrap();
+    data.set_numeric_cell("x", 8, None).unwrap();
+    data.set_numeric_cell("x", 8, Some(2.0)).unwrap();
+    data.set_numeric_cell("x", 9, None).unwrap();
+    data.set_numeric_cell("x", 199, Some(f64::NAN)).unwrap();
+    let got: Vec<Option<u64>> = data
+        .variable("x")
+        .unwrap()
+        .numeric()
+        .unwrap()
+        .iter()
+        .map(|v| v.map(f64::to_bits))
+        .collect();
+    for (i, v) in got.iter().enumerate() {
+        let want = match i {
+            7 => Some(-1.5f64),
+            8 => Some(2.0),
+            9 => None,
+            199 => Some(f64::NAN),
+            i => Some(i as f64),
+        };
+        assert_eq!(*v, want.map(f64::to_bits), "case {i}");
+    }
+    assert_eq!(data.describe().variables[19].n_system_missing, 1);
+    // the other variables and the dictionary are untouched
+    assert_unchanged(&data, &survey(), &[]);
+    // refusals
+    assert!(data.set_numeric_cell("x", 200, Some(1.0)).is_err());
+    assert!(data.set_numeric_cell("nope", 0, Some(1.0)).is_err());
+    assert_error!(
+        data.set_numeric_cell("plan", 0, Some(1.0)),
+        Error::WrongType { .. },
+        "plan is not a numeric variable"
+    );
+
+    let before: Vec<String> = data
+        .variable("plan")
+        .unwrap()
+        .string()
+        .unwrap()
+        .iter()
+        .map(str::to_string)
+        .collect();
+    let width = data.variable("plan").unwrap().string_width().unwrap();
+    data.set_string_cell("plan", 3, "ab  ").unwrap();
+    let after: Vec<&str> = data
+        .variable("plan")
+        .unwrap()
+        .string()
+        .unwrap()
+        .iter()
+        .collect();
+    assert_eq!(after[3], "ab");
+    assert_eq!(after[4], before[4]);
+    assert_unchanged(&data, &survey(), &["plan"]);
+    let long = "y".repeat(width);
+    data.set_string_cell("plan", 5, &long).unwrap();
+    data.set_string_cell("plan", 6, "s").unwrap();
+    let again: Vec<&str> = data
+        .variable("plan")
+        .unwrap()
+        .string()
+        .unwrap()
+        .iter()
+        .collect();
+    assert_eq!((again[3], again[5], again[6]), ("ab", long.as_str(), "s"));
+    assert!(
+        (0..200)
+            .filter(|i| ![3, 5, 6].contains(i))
+            .all(|i| again[i] == before[i].trim_end())
+    );
+    assert!(
+        data.set_string_cell("plan", 3, &"x".repeat(width + 1))
+            .is_err()
+    );
+    assert!(data.set_string_cell("plan", 200, "a").is_err());
+    assert_error!(
+        data.set_string_cell("x", 0, "a"),
+        Error::WrongType { .. },
+        "x is not a string variable"
+    );
+
+    // a wider variable, for texts either side of the 12 bytes a view holds inline
+    let notes: Vec<String> = (0..200).map(|i| format!("n{i}")).collect();
+    data.set_string_values("note", 40, notes.clone()).unwrap();
+    let mut expected = notes;
+    for (case, length) in [(10, 12), (11, 13), (12, 30), (13, 0)] {
+        let text = "k".repeat(length);
+        data.set_string_cell("note", case, &text).unwrap();
+        expected[case] = text;
+        let now: Vec<&str> = data
+            .variable("note")
+            .unwrap()
+            .string()
+            .unwrap()
+            .iter()
+            .collect();
+        assert_eq!(now, expected, "after case {case}");
+    }
+    assert_unchanged(&data, &survey(), &["plan"]);
+}
+
+#[test]
+fn a_blank_case_appended_equals_take_cases_with_a_blank_one() {
+    let mut a = survey();
+    let mut b = survey();
+    let n = a.case_count();
+    for _ in 0..3 {
+        a.append_blank_case();
+    }
+    let mut cases: Vec<Option<usize>> = (0..n).map(Some).collect();
+    cases.extend([None, None, None]);
+    b.take_cases(&cases).unwrap();
+    assert_eq!(a.case_count(), n + 3);
+    assert_eq!(a.case_count(), b.case_count());
+    for i in 0..a.variable_count() {
+        let (x, y) = (a.variable_at(i), b.variable_at(i));
+        match (x.values(), y.values()) {
+            (Values::Numeric(p), Values::Numeric(q)) => {
+                let bits = |v: Option<f64>| v.map(f64::to_bits);
+                assert!(p.iter().map(bits).eq(q.iter().map(bits)), "{}", x.name());
+            }
+            (Values::String(p), Values::String(q)) => {
+                assert!(p.iter().eq(q.iter()), "{}", x.name());
+            }
+            _ => panic!("{}: not the same type", x.name()),
+        }
+    }
+}
+
+#[test]
 fn numeric_values() {
     let mut data = survey();
     let doubled: Vec<Option<f64>> = (0..200)
@@ -675,6 +904,7 @@ fn delete_variables() {
     // a set that loses its last variable goes away
     data.delete_variables(&["q6_mention1", "q6_mention2", "q6_mention3", "q6_mention3"])
         .unwrap();
+    assert_eq!(data.multiple_response_sets().len(), 1);
     let sets: Vec<&str> = data
         .multiple_response_sets()
         .iter()
@@ -806,7 +1036,10 @@ fn a_string_set_counts_a_text_that_fits_the_narrowest_variable() {
 
 #[test]
 fn invalid_multiple_response_sets_change_nothing() {
-    let mut data = fixture("survey_basic.sav");
+    // start from a file that already has sets, so a deleted or damaged set shows
+    let mut data = survey();
+    let before: Vec<_> = data.multiple_response_sets().to_vec();
+    assert_eq!(before.len(), 2);
     for (bad, message) in [
         (
             set("q5", "dichotomy", Some("1"), &["q5_1", "q5_2"]),
@@ -856,5 +1089,38 @@ fn invalid_multiple_response_sets_change_nothing() {
         Error::UnknownVariable(_),
         "unknown variable: nope"
     );
-    assert!(data.multiple_response_sets().is_empty());
+    assert_eq!(data.multiple_response_sets(), before);
+}
+
+#[test]
+fn a_set_left_with_one_variable_by_a_deletion_goes_away() {
+    // $q5 has five variables, $q6 three: a set needs at least two
+    let mut data = survey();
+    let sets = |data: &Dataset| -> Vec<(String, usize)> {
+        data.multiple_response_sets()
+            .iter()
+            .map(|set| (set.name.clone(), set.variables.len()))
+            .collect()
+    };
+    let before = sets(&data);
+    assert_eq!(before, [("$q5".into(), 5), ("$q6".into(), 3)]);
+    // two of three leave the set with one
+    let mut deleted = data.clone();
+    deleted
+        .delete_variables(&["q6_mention1", "q6_mention2"])
+        .unwrap();
+    assert_eq!(sets(&deleted), [("$q5".into(), 5)]);
+    // one of three leaves two, and the set stays
+    let mut deleted = data.clone();
+    deleted.delete_variables(&["q6_mention1"]).unwrap();
+    assert_eq!(sets(&deleted), [("$q5".into(), 5), ("$q6".into(), 2)]);
+    // four of five leave one
+    data.delete_variables(&["q5_1", "q5_2", "q5_3", "q5_4"])
+        .unwrap();
+    assert_eq!(sets(&data), [("$q6".into(), 3)]);
+    // keeping variables is the same: one variable of a set is no set
+    let mut kept = survey();
+    kept.keep_variables(&["age", "q6_mention1", "q5_1", "q5_2"])
+        .unwrap();
+    assert_eq!(sets(&kept), [("$q5".into(), 2)]);
 }

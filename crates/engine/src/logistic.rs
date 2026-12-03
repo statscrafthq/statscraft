@@ -26,10 +26,10 @@
 //! - Leverage h = v x'(X'CVX)^-1 x with v = pi (1 - pi); deviance, studentized, logit and
 //!   normalized residuals, Cook's analog z^2 h / (1 - h) and DFBETA as the manual gives them.
 
-use crate::crosstabs::{Key, categories};
+use crate::crosstabs::{Key, categories, distinct_keys};
 use crate::descriptives::{case_weights, number};
 use crate::dist::{chi_square_p, normal_quantile};
-use crate::matrix::{Matrix, inverse};
+use crate::matrix::{Matrix, inverse, inverse_scaled};
 use crate::model_terms::{
     Covariates, TermInfo, clone_key, distinct_terms, listed_terms, method_name, sorted, step_cell,
     wald,
@@ -161,14 +161,111 @@ fn information(design: &Design, cols: &[usize], constant: bool, b: &[f64]) -> (M
     (info, score)
 }
 
+/// The columns of a fit centred (when there is a constant) and scaled to unit spread, so that
+/// the information matrix is well conditioned whatever the size of the values: Newton's steps
+/// are the same in either parameterisation, only the rounding differs. `back` maps the
+/// coefficients of the scaled columns to those of the original ones.
+struct Rescale {
+    /// The matrix T with b = T beta.
+    back: Matrix,
+}
+
+impl Rescale {
+    fn new(design: &Design, cols: &[usize], constant: bool) -> (Rescale, Design) {
+        let p = cols.len() + usize::from(constant);
+        let offset = usize::from(constant);
+        let weights: Vec<(usize, f64)> = (0..design.x.len())
+            .filter(|&i| design.fitted(i))
+            .map(|i| (i, design.c[i]))
+            .collect();
+        let total: f64 = weights.iter().map(|(_, w)| w).sum();
+        let mut back: Matrix = (0..p)
+            .map(|r| (0..p).map(|c| f64::from(u8::from(r == c))).collect())
+            .collect();
+        let mut scaled = Design {
+            case: design.case.clone(),
+            x: design.x.clone(),
+            y: design.y.clone(),
+            c: design.c.clone(),
+            sel: design.sel.clone(),
+            names: design.names.clone(),
+        };
+        for (k, &col) in cols.iter().enumerate() {
+            let Some(&(first, _)) = weights.first() else {
+                break;
+            };
+            let origin = design.x[first][col];
+            let mean = if constant {
+                origin
+                    + weights
+                        .iter()
+                        .map(|&(i, w)| w * (design.x[i][col] - origin))
+                        .sum::<f64>()
+                        / total
+            } else {
+                0.0
+            };
+            let squares: f64 = weights
+                .iter()
+                .map(|&(i, w)| w * (design.x[i][col] - mean).powi(2))
+                .sum();
+            let spread = (squares / total).sqrt();
+            let spread = if spread.is_finite() && spread > 0.0 {
+                spread
+            } else {
+                1.0
+            };
+            for row in &mut scaled.x {
+                row[col] = (row[col] - mean) / spread;
+            }
+            // eta = (b0 + b_k m_k) + b_k s_k z: b_k = beta_k / s_k, b0 = beta0 - sum b_k m_k
+            back[offset + k][offset + k] = 1.0 / spread;
+            if constant {
+                back[0][offset + k] = -mean / spread;
+            }
+        }
+        (Rescale { back }, scaled)
+    }
+
+    fn vector(&self, beta: &[f64]) -> Vec<f64> {
+        self.back
+            .iter()
+            .map(|row| row.iter().zip(beta).map(|(t, b)| t * b).sum())
+            .collect()
+    }
+
+    fn covariance(&self, cov: &Matrix) -> Matrix {
+        let p = cov.len();
+        let left: Matrix = self
+            .back
+            .iter()
+            .map(|row| {
+                (0..p)
+                    .map(|c| (0..p).map(|k| row[k] * cov[k][c]).sum())
+                    .collect()
+            })
+            .collect();
+        left.iter()
+            .map(|row| {
+                self.back
+                    .iter()
+                    .map(|other| row.iter().zip(other).map(|(a, b)| a * b).sum())
+                    .collect()
+            })
+            .collect()
+    }
+}
+
 fn fit(design: &Design, cols: &[usize], constant: bool, criteria: &LogisticCriteria) -> Fit {
     let p = cols.len() + usize::from(constant);
-    let mut b = vec![0.0; p];
-    let mut ll = design.log_likelihood(cols, constant, &b);
+    let (rescale, scaled) = Rescale::new(design, cols, constant);
+    let design = &scaled;
+    let mut beta = vec![0.0; p];
+    let mut ll = design.log_likelihood(cols, constant, &beta);
     let mut history = Vec::new();
     let mut note = String::new();
     for iteration in 1..=criteria.iterate {
-        let (info, score) = information(design, cols, constant, &b);
+        let (info, score) = information(design, cols, constant, &beta);
         let Some((inv, _)) = inverse(&info) else {
             note = format!(
                 "Estimation terminated at iteration number {iteration} because the information matrix is singular."
@@ -178,14 +275,14 @@ fn fit(design: &Design, cols: &[usize], constant: bool, criteria: &LogisticCrite
         let delta: Vec<f64> = (0..p)
             .map(|r| (0..p).map(|s| inv[r][s] * score[s]).sum())
             .collect();
-        for (b, d) in b.iter_mut().zip(&delta) {
+        for (b, d) in beta.iter_mut().zip(&delta) {
             *b += d;
         }
         let previous = ll;
-        ll = design.log_likelihood(cols, constant, &b);
-        history.push((-2.0 * ll, b.clone()));
+        ll = design.log_likelihood(cols, constant, &beta);
+        history.push((-2.0 * ll, rescale.vector(&beta)));
         let all_certain = (0..design.x.len()).filter(|&i| design.fitted(i)).all(|i| {
-            let pi = logistic(design.eta(i, cols, constant, &b));
+            let pi = logistic(design.eta(i, cols, constant, &beta));
             pi * (1.0 - pi) < 1e-8
         });
         if all_certain {
@@ -194,7 +291,11 @@ fn fit(design: &Design, cols: &[usize], constant: bool, criteria: &LogisticCrite
             );
             break;
         }
-        if delta.iter().all(|d| d.abs() < criteria.bcon) {
+        if rescale
+            .vector(&delta)
+            .iter()
+            .all(|d| d.abs() < criteria.bcon)
+        {
             note = format!(
                 "Estimation terminated at iteration number {iteration} because parameter estimates changed by less than {}.",
                 criteria.bcon
@@ -214,12 +315,15 @@ fn fit(design: &Design, cols: &[usize], constant: bool, criteria: &LogisticCrite
             );
         }
     }
-    let (info, _) = information(design, cols, constant, &b);
-    let cov = inverse(&info).map_or_else(|| vec![vec![f64::NAN; p]; p], |(inv, _)| inv);
+    let (info, _) = information(design, cols, constant, &beta);
+    let cov = inverse(&info).map_or_else(
+        || vec![vec![f64::NAN; p]; p],
+        |(inv, _)| rescale.covariance(&inv),
+    );
     Fit {
         cols: cols.to_vec(),
         constant,
-        b,
+        b: rescale.vector(&beta),
         cov,
         ll,
         history,
@@ -237,9 +341,31 @@ fn score_test(design: &Design, fit: &Fit, extra: &[usize]) -> f64 {
         vec![vec![0.0; q]; q],
     );
     let mut l = vec![0.0; q];
-    for i in (0..design.x.len()).filter(|&i| design.fitted(i)) {
+    // With a constant in the model the statistic does not change when a tested column is moved
+    // by a constant, and a column at 1E9 with a spread of 10 loses every digit in its sums of
+    // squares: the columns are taken as deviations from their weighted mean.
+    let fitted: Vec<usize> = (0..design.x.len()).filter(|&i| design.fitted(i)).collect();
+    let weight: f64 = fitted.iter().map(|&i| design.c[i]).sum();
+    let centre: Vec<f64> = extra
+        .iter()
+        .map(|&j| match fit.constant && weight > 0.0 {
+            true => {
+                fitted
+                    .iter()
+                    .map(|&i| design.c[i] * design.x[i][j])
+                    .sum::<f64>()
+                    / weight
+            }
+            false => 0.0,
+        })
+        .collect();
+    for &i in &fitted {
         let x = design.row(i, &fit.cols, fit.constant);
-        let g: Vec<f64> = extra.iter().map(|&j| design.x[i][j]).collect();
+        let g: Vec<f64> = extra
+            .iter()
+            .zip(&centre)
+            .map(|(&j, c)| design.x[i][j] - c)
+            .collect();
         let pi = fit.pi(design, i);
         let v = design.c[i] * pi * (1.0 - pi);
         for r in 0..q {
@@ -259,7 +385,9 @@ fn score_test(design: &Design, fit: &Fit, extra: &[usize]) -> f64 {
     }
     let mut b = a22;
     if m > 0 {
-        let Some((inv11, _)) = inverse(&a11) else {
+        // columns in very different units (a covariate in millions beside one in units): the
+        // cross-products are inverted on their correlation form
+        let Some((inv11, _)) = inverse_scaled(&a11) else {
             return 0.0;
         };
         for r in 0..q {
@@ -274,7 +402,7 @@ fn score_test(design: &Design, fit: &Fit, extra: &[usize]) -> f64 {
             }
         }
     }
-    let Some((b22, det)) = inverse(&b) else {
+    let Some((b22, det)) = inverse_scaled(&b) else {
         return 0.0;
     };
     if det <= 0.0 {
@@ -413,12 +541,9 @@ fn case_stats(design: &Design, fit: &Fit, i: usize, cut: f64) -> CaseStats {
         .map(|r| (0..p).map(|s| fit.cov[r][s] * x[s]).sum())
         .collect();
     let h = v * x.iter().zip(&gx).map(|(a, b)| a * b).sum::<f64>();
-    // the leverage of an unselected case, which the fit did not use, as the Algorithms manual has it
-    let h = if unselected {
-        h - v * h * h / (1.0 + v * h)
-    } else {
-        h
-    };
+    // the leverage of an unselected case, which the fit did not use: v x' C x already holds its
+    // weight v, so as an added case it has h / (1 + h)
+    let h = if unselected { h / (1.0 + h) } else { h };
     let e = y - pi;
     let ll = if y > 0.5 { pi.ln() } else { (1.0 - pi).ln() };
     let dev = (-2.0 * ll).sqrt() * if y > pi { 1.0 } else { -1.0 };
@@ -554,13 +679,11 @@ impl Engine {
             .map(|k| selected[k] && predictors_valid[k] && dep_keys[k].is_some() && weight(k) > 0.0)
             .collect();
         // the two values of the dependent
-        let mut values: Vec<Key> = Vec::new();
-        for k in (0..cases).filter(|&k| in_fit[k]) {
-            let key = dep_key(k).expect("valid");
-            if !values.iter().any(|v| v.compare(&key).is_eq()) {
-                values.push(key);
-            }
-        }
+        let mut values: Vec<Key> = distinct_keys(
+            (0..cases)
+                .filter(|&k| in_fit[k])
+                .map(|k| dep_key(k).expect("valid")),
+        );
         values.sort_by(|a, b| a.compare(b));
         if values.len() != 2 {
             return Err(Error(format!(
@@ -611,10 +734,11 @@ impl Engine {
         };
         let mut tables = Vec::new();
 
-        // Case Processing Summary, unweighted
+        // Case Processing Summary, unweighted; a case without a positive weight is not counted
+        let visible = |k: usize| weight(k) > 0.0;
         let included = in_fit.iter().filter(|&&b| b).count() as f64;
-        let total = cases as f64;
-        let selected_total = selected.iter().filter(|&&b| b).count() as f64;
+        let total = (0..cases).filter(|&k| visible(k)).count() as f64;
+        let selected_total = (0..cases).filter(|&k| visible(k) && selected[k]).count() as f64;
         let unselected_total = total - selected_total;
         let percent = |n: f64| number(Some(if total > 0.0 { 100.0 * n / total } else { 0.0 }));
         tables.push(table(
@@ -693,7 +817,7 @@ impl Engine {
             initial_ll: step0.fit.ll,
         };
         if constant && let Some(n) = command.print.iter {
-            tables.push(context.iteration_history(&[&step0], n, true, &caption0));
+            tables.push(context.iteration_history(&[(0, &step0)], n, &caption0));
         }
         tables.push(context.classification(&[(0, &step0)], &caption0));
         if constant {
@@ -773,7 +897,8 @@ impl Engine {
                             removed: Vec::new(),
                         });
                     }
-                    for _ in 0..200 {
+                    // every step reaches a model not tried before, so the loop ends
+                    loop {
                         let current = steps.last().map_or(&last.fit, |s| &s.fit);
                         if !forward {
                             // removal
@@ -867,8 +992,7 @@ impl Engine {
                 .chain(steps.iter().map(|s| s.fit.parameters()))
                 .collect();
             if let Some(n) = command.print.iter {
-                let refs: Vec<&Step> = shown.iter().map(|(_, s)| *s).collect();
-                tables.push(context.iteration_history(&refs, n, false, &caption));
+                tables.push(context.iteration_history(&shown, n, &caption));
             }
             // Omnibus Tests of Model Coefficients
             let p0 = usize::from(constant);
@@ -1344,13 +1468,18 @@ struct Context<'a> {
 }
 
 impl Context<'_> {
-    fn iteration_history(&self, steps: &[&Step], every: u32, block0: bool, caption: &str) -> Table {
-        let width = steps.iter().map(|s| s.fit.parameters()).max().unwrap_or(0);
+    /// ITER(n): every nth iteration, counted from 0 (so n, 2n, ...), and the last one.
+    fn iteration_history(&self, steps: &[(usize, &Step)], every: u32, caption: &str) -> Table {
+        let width = steps
+            .iter()
+            .map(|(_, s)| s.fit.parameters())
+            .max()
+            .unwrap_or(0);
         let mut columns = plain(&["", "Iteration", "-2 Log likelihood"]);
         // the coefficients of the last step name the columns; earlier steps fill from the left
         let names = steps
             .last()
-            .map(|s| coefficient_names(self.design, &s.fit))
+            .map(|(_, s)| coefficient_names(self.design, &s.fit))
             .unwrap_or_default();
         columns.extend((0..width).map(|j| {
             (
@@ -1359,20 +1488,17 @@ impl Context<'_> {
             )
         }));
         let mut rows = Vec::new();
-        for (n, s) in steps.iter().enumerate() {
+        for &(n, s) in steps {
             let history = &s.fit.history;
+            let mut first = true;
             for (i, (m2ll, b)) in history.iter().enumerate() {
                 let iteration = i + 1;
-                if (iteration - 1) % every as usize != 0 && iteration != history.len() {
+                if iteration % every as usize != 0 && iteration != history.len() {
                     continue;
                 }
                 let mut row = vec![
-                    if rows.is_empty() || (i == 0) {
-                        text(if block0 {
-                            "Step 0".to_string()
-                        } else {
-                            format!("Step {}", n + 1)
-                        })
+                    if first {
+                        text(format!("Step {n}"))
                     } else {
                         Cell::Empty
                     },
@@ -1381,10 +1507,11 @@ impl Context<'_> {
                 ];
                 row.extend((0..width).map(|j| number(b.get(j).copied())));
                 rows.push(row);
+                first = false;
             }
         }
         let mut notes = vec![caption.to_string()];
-        notes.extend(steps.iter().map(|s| s.fit.note.clone()));
+        notes.extend(steps.iter().map(|(_, s)| s.fit.note.clone()));
         table("Iteration History", 2, columns, rows, Some(notes.join(" ")))
     }
 

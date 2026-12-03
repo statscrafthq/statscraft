@@ -409,8 +409,10 @@ impl Engine {
             first_cases: None,
             ignore_multiple_spaces: false,
             ignore_leading_spaces: false,
+            type_min: None,
             variables: Vec::new(),
             spreadsheet: Some(options.clone()),
+            database: None,
         };
         let mut data = self
             .read_workbook(&get, &options)

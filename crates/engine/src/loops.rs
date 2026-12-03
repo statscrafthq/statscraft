@@ -21,8 +21,8 @@ use crate::variables::new_names;
 use crate::{Cell, Engine, Error, Table};
 use statscraft_data::Values;
 use statscraft_syntax::{
-    Command, DoRepeat, Expr, LoopHeader, RepeatItem, RepeatList, VarItem, VectorSpec,
-    VectorVariables,
+    Command, DoRepeat, Expr, LoopHeader, MAX_NESTED_REPEATS, RepeatItem, RepeatList, VarItem,
+    VectorSpec, VectorVariables,
 };
 
 /// A LOOP whose commands are being collected up to its END LOOP.
@@ -356,14 +356,16 @@ impl Engine {
                             spec.names[0]
                         )));
                     }
-                    self.vectors.insert(spec.names[0].to_lowercase(), names);
+                    self.vectors
+                        .insert(spec.names[0].to_lowercase(), std::sync::Arc::new(names));
                 }
                 VectorVariables::New { count, format } => {
                     for prefix in &spec.names {
                         let names: Vec<String> =
                             (1..=*count).map(|i| format!("{prefix}{i}")).collect();
                         self.declare(std::iter::once((&names[..], format.as_ref())))?;
-                        self.vectors.insert(prefix.to_lowercase(), names);
+                        self.vectors
+                            .insert(prefix.to_lowercase(), std::sync::Arc::new(names));
                     }
                 }
             }
@@ -371,8 +373,9 @@ impl Engine {
         Ok(())
     }
 
-    /// The variables of a vector.
-    fn vector_variables(&self, name: &str) -> Result<Vec<String>, Error> {
+    /// The variables of a vector, shared: a loop reads them once for every iteration, and a
+    /// vector of thousands of variables must not be copied each time.
+    fn vector_variables(&self, name: &str) -> Result<std::sync::Arc<Vec<String>>, Error> {
         self.vectors
             .get(&name.to_lowercase())
             .cloned()
@@ -435,6 +438,13 @@ impl Engine {
 
     /// DO REPEAT: the body once per item of the replacement lists.
     pub(crate) fn do_repeat(&mut self, repeat: &DoRepeat) -> Result<Vec<Table>, Error> {
+        // (the parser refuses a deeper structure as a whole; this is the same limit for a
+        // program that is not parsed from text)
+        if self.repeat_depth >= MAX_NESTED_REPEATS {
+            return Err(Error(format!(
+                "DO REPEAT is nested more than {MAX_NESTED_REPEATS} levels deep"
+            )));
+        }
         let data = self.active()?;
         let mut lists: Vec<(String, Vec<RepeatItem>)> = Vec::new();
         for (name, list) in &repeat.lists {
@@ -477,6 +487,10 @@ impl Engine {
         let mut tables = Vec::new();
         let mut generated = Vec::new();
         let mut warnings = std::mem::take(&mut self.warnings);
+        // the commands made from the structure are not kept for a LEAVE that runs the commands
+        // again: the structure itself, kept already, makes them again
+        let kept = self.clean.as_ref().map(|clean| clean.mark());
+        self.repeat_depth += 1;
         let result = (|| -> Result<(), Error> {
             for i in 0..count {
                 let items: Vec<(&str, &RepeatItem)> = lists
@@ -500,7 +514,11 @@ impl Engine {
             }
             Ok(())
         })();
+        self.repeat_depth -= 1;
         self.warnings = warnings;
+        if let (Some(kept), Some(clean)) = (kept, self.clean.as_mut()) {
+            clean.keep_commands(kept);
+        }
         result?;
         if repeat.print {
             let rows = generated.into_iter().map(|text| vec![Cell::Text(text)]);
@@ -530,11 +548,18 @@ pub(crate) fn element_values(
         (i.fract() == 0.0 && i >= 1.0 && i <= variables.len() as f64).then(|| i as usize - 1)
     };
     let cases = indexes.len();
+    // the variables some case names, found once instead of for every case
+    let mut resolved: Vec<Option<statscraft_data::Variable>> = vec![None; variables.len()];
+    let mut wanted = vec![false; variables.len()];
+    (0..cases).filter_map(pick).for_each(|k| wanted[k] = true);
+    for (k, name) in variables.iter().enumerate().filter(|(k, _)| wanted[*k]) {
+        resolved[k] = data.variable(name).ok();
+    }
     Ok(match first.values() {
         Values::Numeric(_) => Column::Number(
             (0..cases)
                 .map(|case| {
-                    let variable = data.variable(&variables[pick(case)?]).ok()?;
+                    let variable = resolved[pick(case)?].as_ref()?;
                     let value = variable.numeric().ok()?.get(case)?;
                     (!variable.is_user_missing(value)).then_some(value)
                 })
@@ -546,7 +571,7 @@ pub(crate) fn element_values(
                 (0..cases)
                     .map(|case| {
                         let text = pick(case)
-                            .and_then(|k| data.variable(&variables[k]).ok())
+                            .and_then(|k| resolved[k].as_ref())
                             .and_then(|v| v.string().ok().map(|s| s.get(case).to_string()))
                             .unwrap_or_default();
                         format!("{text}{:1$}", "", width.saturating_sub(text.len()))

@@ -332,3 +332,34 @@ fn design_errors() {
             .contains("both states")
     );
 }
+
+#[test]
+fn roc_analysis_of_a_hundred_thousand_cases_ends_at_once() {
+    // a different value for every case: 100,000 cutoffs. A scan of every case at each cutoff,
+    // and the check for values in both groups the same way, never ended at 300,000 cases.
+    // Built as columns, not as text; there is no clock: the quadratic version does not end, so
+    // the test does not either.
+    let (mut markers, mut states) = (Vec::new(), Vec::new());
+    for i in 0..100_000u32 {
+        let state = u32::from(i % 3 == 0);
+        // 7919 and 100,003 have no common factor: the values differ; the positives sit higher
+        markers.push(Some(
+            f64::from(i * 7919 % 100_003) + f64::from(state) * 0.25 + f64::from(state),
+        ));
+        states.push(Some(f64::from(state)));
+    }
+    let mut data = statscraft_data::Dataset::new(markers.len());
+    data.set_numeric_values("marker", markers).unwrap();
+    data.set_numeric_values("state", states).unwrap();
+    let (commands, errors) = parse(
+        "ROC ANALYSIS marker BY state (1) /PRINT SE=TRUE COORDINATES=ROC PR \
+         /PLOT CURVE=ROC(REFERENCE) PR.",
+    );
+    assert!(errors.is_empty(), "{errors:?}");
+    let mut engine = Engine::with_dataset(Some(data));
+    let mut tables = Vec::new();
+    for command in &commands {
+        tables = engine.execute(&command.command).unwrap();
+    }
+    assert!(tables.iter().any(|t| t.title.contains("Coordinates")));
+}

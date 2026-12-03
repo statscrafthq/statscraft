@@ -67,19 +67,22 @@ To uninstall, move Statscraft.app to the Bin and delete the `statscraft` file.
 sudo apt install ./statscraft_X_amd64.deb
 ```
 
+The package needs Ubuntu 24.04 or Debian 13, or a later version (glibc 2.39 or newer). On an older system `apt` stops with an unmet dependency on `libc6`; [build Statscraft from source](https://github.com/statscrafthq/statscraft/blob/main/CONTRIBUTING.md#build-from-source) there.
+
 Statscraft is then in the applications menu, and .sav, .zsav and .sps files open in the window. To uninstall, run `sudo apt remove statscraft`.
 
 ## Other Linux
 
-The tarball holds a `bin` and a `share` folder. Unpack it into `~/.local`, then refresh the file types and the applications menu:
+The tarball holds a `bin` and a `share` folder. The programs need glibc 2.39 or newer (Ubuntu 24.04, Debian 13, Fedora 40 or any later version); an older system says that `GLIBC_2.39` is not found, and Statscraft has to be [built from source](https://github.com/statscrafthq/statscraft/blob/main/CONTRIBUTING.md#build-from-source) there. Unpack the tarball into `~/.local`, then refresh the file types and the applications menu:
 
 ```
+mkdir -p ~/.local
 tar -xzf statscraft-X-linux-x86_64.tar.gz --strip-components=1 -C ~/.local
 update-mime-database ~/.local/share/mime
 update-desktop-database ~/.local/share/applications
 ```
 
-If `update-desktop-database` is missing, skip that line. `~/.local/bin` must be on your `PATH`, which it is on most distributions once the folder exists.
+If `update-desktop-database` is missing, skip that line. `~/.local/bin` must be on your `PATH`, which it is on most distributions once the folder exists. If you have just made the folder, log out and in again; until then run `~/.local/bin/statscraft --version` by its path.
 
 To uninstall, delete what the tarball put there:
 

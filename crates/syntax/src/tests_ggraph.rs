@@ -1,6 +1,7 @@
 //! Parser tests of GGRAPH and BEGIN GPL.
 
 use super::*;
+use crate::test_util::err;
 
 fn commands(source: &str) -> Vec<Command> {
     let (parsed, errors) = parse(source);
@@ -13,12 +14,6 @@ fn ggraph(source: &str) -> Ggraph {
         Command::Ggraph(g) => *g,
         other => panic!("{other:?}"),
     }
-}
-
-fn err(source: &str) -> String {
-    let (_, errors) = parse(source);
-    assert_eq!(errors.len(), 1, "{source}: {errors:?}");
-    errors[0].message.clone()
 }
 
 #[test]

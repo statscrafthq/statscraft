@@ -147,6 +147,12 @@ same way. Add a term here when a catalog uses it for the first time.
 | Multidimensional Scaling, Unfolding | Escalamiento multidimensional, Despliegue multidimensional |
 | Weighted Kappa | Kappa ponderada |
 | Conjoint | Análisis conjunto |
+| Profile, Card, Utility (conjoint) | Perfil, Tarjeta, Utilidad |
+| Holdout, Training, Testing | Reserva, Entrenamiento, Prueba |
+| Component loadings | Saturaciones de componentes |
+| Category quantifications | Cuantificaciones de categorías |
+| Variance accounted for | Varianza explicada |
+| Penalty (regression), Folds | Penalización, Pliegues |
 | Nonparametric Tests | Pruebas no paramétricas |
 | One Sample, Independent Samples, Related Samples | Una muestra, Muestras independientes, Muestras relacionadas |
 | Chi-square, Runs | Chi-cuadrado, Rachas |
@@ -167,3 +173,24 @@ same way. Add a term here when a catalog uses it for the first time.
 | Rank Cases, Optimal Binning, Automatic Recode | Asignar rangos a casos, Agrupación óptima, Recodificación automática |
 | Pooled (imputation) | Combinados |
 | Warning | Advertencia |
+| Stress, S-stress (scaling) | stress, S-stress (sin traducir) |
+| Loadings | Saturaciones |
+| Knots (spline) | Nodos |
+| Untie (ties) | Desempatar |
+| Source (scaling) | Fuente |
+| Standard deviation, Standard error | Desviación estándar, Error estándar |
+| Confidence interval, Confidence level | Intervalo de confianza, Nivel de confianza |
+| Pie chart (slices) | Gráfico de sectores (Sectores) |
+| Target (of a process, with specification limits) | Valor objetivo |
+| Subgroup, Moving range | Subgrupo, Rango móvil |
+| Nonconforming, Conforming | No conforme, Conforme |
+| Outlier | Valor atípico |
+| Target (of a model) | Destino |
+| Predictor | Predictor |
+| Peer group | Grupo de pares |
+| Lag, Differencing | Retardo, Diferenciación |
+| Anomaly index | Índice de anomalía |
+
+## Prompts under a dialog
+
+The orange line under a dialog tells the user what is missing. One form for all of them: the polite imperative of usted, starting in lower case ("añada al menos una variable", "elija la variable dependiente", "indique el nombre de la variable de destino"). All but a few of the 297 prompts are already written this way. A prompt that names a list or a field first uses the colon form with the imperative after it (`{ $what }: añada al menos una variable`).

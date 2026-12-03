@@ -18,7 +18,14 @@
 //! random effects, the sandwich over clinics, the means and contrasts by the delta method with
 //! the step-down adjustments written out, and the saved predictions with the prediction error
 //! variance from the mixed model equations.
+//!
+//! An outside check, with lme4 (lab/oracles/genlinmixed/glmm.R): the normal target with a random
+//! intercept is the linear mixed model, so its estimates, standard errors, variances and -2 REML
+//! must equal lmer's. The pseudo likelihood fits of the binary and the Poisson target have no
+//! package to equal (glmer's Laplace fit is another approximation of the same model), so they are
+//! held to glmer's numbers within 15 percent, which finds a wrong sign or scale, not a small error.
 
+use crate::common::table;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
 
@@ -78,13 +85,6 @@ fn run_err(source: &str) -> String {
         }
     }
     panic!("no error");
-}
-
-fn table<'a>(tables: &'a [Table], title: &str) -> &'a Table {
-    tables
-        .iter()
-        .find(|t| t.title == title)
-        .unwrap_or_else(|| panic!("no table {title}"))
 }
 
 /// The numbers of the row whose first cell starts with `first`, by column title.
@@ -259,6 +259,47 @@ fn normal_identity_is_mixed_itself() {
         m2(&mixed, "-2 Restricted Log Likelihood"),
         "-2 REPL",
     );
+    // the maximum has the random intercept and slope correlated 1 (G singular), as lme4::lmer
+    // finds it (lab/oracles/mixed-boundary); G is never allowed past positive semidefinite
+    close(
+        m2(&mixed, "-2 Restricted Log Likelihood"),
+        189.811109473977,
+        "-2 REML",
+    );
+    let cov = "Estimates of Covariance Parameters";
+    for (i, want) in [
+        0.919957440882883,
+        1.909821966375816,
+        0.819716883819833,
+        0.351831626952328,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        close(
+            nth(&mixed, cov, i, "Estimate"),
+            want,
+            "covariance parameter",
+        );
+    }
+    let fixed = "Estimates of Fixed Effects";
+    for (i, (est, se)) in [
+        (10.368325251358119, 0.690473673764696),
+        (0.403444735379051, 0.974850656503120),
+        (1.519571428571418, 0.408173558979426),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        // the redundant [treat=2] row sits between treat=1 and time
+        let row = if i == 2 { 3 } else { i };
+        close(nth(&mixed, fixed, row, "Estimate"), est, "fixed effect");
+        close(
+            nth(&mixed, fixed, row, "Std. Error"),
+            se,
+            "its standard error",
+        );
+    }
 }
 
 #[test]
@@ -496,6 +537,40 @@ fn robust_covariance_and_marginal_means_of_a_binary_target() {
     close(nth(&tables, c, 0, "Adj. Sig."), 0.01139766745432, "its p");
     let f = nth(&tables, "Overall Test: arm", 0, "F");
     close(f, 2.58157218946470_f64.powi(2), "F of one contrast");
+}
+
+#[test]
+fn negative_binomial_k_does_not_depend_on_the_units_of_a_covariate() {
+    // invented counts below their Poisson spread: MASS::glm.nb puts k at 2e-6, with x in units
+    // or in tens of millions (lab/oracles/scaled-inverse/negbin_k.R). Before, x in tens of
+    // millions lost the intercept in the fit for k, which came out near 4.
+    let source = "DATA LIST FREE / grp x y.
+BEGIN DATA
+1 -10000000 5 1 10000000 15 2 -10000000 6 2 10000000 18
+3 -10000000 4 3 10000000 12 4 -10000000 7 4 10000000 20
+END DATA.
+";
+    let model = "GENLINMIXED /DATA_STRUCTURE SUBJECTS=grp /FIELDS TARGET=y
+  /TARGET_OPTIONS DISTRIBUTION=NEGATIVE_BINOMIAL LINK=LOG /FIXED EFFECTS=x
+  /RANDOM USE_INTERCEPT=TRUE SUBJECTS=grp.
+";
+    let k = |tables: &[Table]| -> f64 {
+        let summary = table(tables, "Model Summary");
+        let Cell::Text(name) = &summary.rows[1][1] else {
+            panic!("{:?}", summary.rows[1][1])
+        };
+        name.trim_start_matches("Negative binomial (")
+            .trim_end_matches(')')
+            .parse()
+            .unwrap()
+    };
+    let large = run(&format!("{source}{model}"));
+    let units = run(&format!("{source}COMPUTE x = x / 10000000.\n{model}"));
+    assert!(k(&large) < 1e-4, "k {}", k(&large));
+    assert!(k(&units) < 1e-4, "k {}", k(&units));
+    // a change of units leaves the test of x as it is
+    let f = "Type III Tests of Fixed Effects";
+    close(nth(&large, f, 1, "F"), nth(&units, f, 1, "F"), "F of x");
 }
 
 #[test]
@@ -1227,5 +1302,229 @@ fn a_nominal_target_with_fixed_effects_only_is_the_multinomial_logit() {
         assert!(near(got_b, b), "{row}: {got_b} vs {b}");
         assert!(near(got_se, se), "{row}: {got_se} vs {se}");
         close(value(&tables, fixed, row, "df"), 116.0, row);
+    }
+}
+
+#[test]
+fn the_normal_target_equals_lmer_and_the_pseudo_likelihood_fits_stay_near_glmer() {
+    let lmer = |tables: &[Table], want: &[(&str, f64, f64)], variances: [f64; 2], deviance: f64| {
+        let fixed = "Estimates of Fixed Effects";
+        for (name, b, se) in want {
+            let tolerance = |x: f64| 1e-5 * x.abs().max(1.0);
+            let got = value(tables, fixed, name, "Estimate");
+            assert!((got - b).abs() < tolerance(*b), "{name}: {got} vs {b}");
+            let got = value(tables, fixed, name, "Std. Error");
+            assert!(
+                (got - se).abs() < tolerance(*se),
+                "{name} se: {got} vs {se}"
+            );
+        }
+        let cov = "Estimates of Covariance Parameters";
+        for (i, want) in variances.into_iter().enumerate() {
+            let got = nth(tables, cov, i, "Estimate");
+            assert!(
+                (got - want).abs() < 1e-5 * want,
+                "variance {i}: {got} vs {want}"
+            );
+        }
+        let got = value(
+            tables,
+            "Information Criteria",
+            "-2 Restricted Log Pseudo",
+            "Value",
+        );
+        assert!(
+            (got - deviance).abs() < 1e-5 * deviance,
+            "-2 REML: {got} vs {deviance}"
+        );
+    };
+    let normal = run(&format!(
+        "{COUNTS}GENLINMIXED /DATA_STRUCTURE SUBJECTS=person /FIELDS TARGET=score\n\
+         /FIXED EFFECTS=treat time /RANDOM USE_INTERCEPT=TRUE SUBJECTS=person\n\
+         /BUILD_OPTIONS DF_METHOD=SATTERTHWAITE."
+    ));
+    // the residual variance, then the person variance (lmer prints them the other way round)
+    lmer(
+        &normal,
+        &[
+            ("Intercept", 10.4788809524, 0.8001427173),
+            ("[treat=1", 0.1823333333, 1.1006445141),
+            ("time", 1.5195714286, 0.3715868395),
+        ],
+        [0.966537455036, 2.867456290464],
+        192.0383080264,
+    );
+    // within 15 percent of glmer's Laplace fit
+    let near = |got: f64, want: f64, what: &str| {
+        assert!(
+            (got - want).abs() <= 0.15 * want.abs(),
+            "{what}: {got} vs glmer {want}"
+        );
+    };
+    let binary = run(&format!(
+        "{BINARY}GENLINMIXED /DATA_STRUCTURE SUBJECTS=clinic /FIELDS TARGET=cured\n\
+         /FIXED EFFECTS=dose arm /RANDOM USE_INTERCEPT=TRUE SUBJECTS=clinic\n\
+         /BUILD_OPTIONS PCONVERGE=1E-10."
+    ));
+    let fixed = "Estimates of Fixed Effects";
+    near(
+        value(&binary, fixed, "Intercept", "Estimate"),
+        -0.144155307901,
+        "binary intercept",
+    );
+    near(
+        value(&binary, fixed, "dose", "Estimate"),
+        -0.322110255456,
+        "binary dose",
+    );
+    near(
+        value(&binary, fixed, "[arm=1", "Estimate"),
+        1.033344262680,
+        "binary arm",
+    );
+    near(
+        nth(&binary, "Estimates of Covariance Parameters", 0, "Estimate"),
+        0.938079293851,
+        "clinic variance",
+    );
+    let poisson = run(&format!(
+        "{COUNTS}GENLINMIXED /DATA_STRUCTURE SUBJECTS=person /FIELDS TARGET=visits\n\
+         /TARGET_OPTIONS DISTRIBUTION=POISSON /FIXED EFFECTS=treat time\n\
+         /RANDOM EFFECTS=time USE_INTERCEPT=TRUE SUBJECTS=person COVARIANCE_TYPE=UNSTRUCTURED\n\
+         /BUILD_OPTIONS PCONVERGE=1E-10."
+    ));
+    near(
+        value(&poisson, fixed, "Intercept", "Estimate"),
+        0.383796914461,
+        "poisson intercept",
+    );
+    near(
+        value(&poisson, fixed, "[treat=1", "Estimate"),
+        0.229678397268,
+        "poisson treat",
+    );
+    near(
+        value(&poisson, fixed, "time", "Estimate"),
+        0.722802506927,
+        "poisson time",
+    );
+}
+
+// A27: six identical clusters of four cases (lab/oracles/glmm-boundary/glm.R). The working
+// responses of the pseudo likelihood are the same in every cluster, so the REML variance of
+// the cluster intercept is 0 (the likelihood only falls from the start; glmmPQL's optimizer
+// gets 2E-13), and the fit is the Poisson regression: glm() gives the intercept 0.189335767943
+// (SE 0.3035219423550) and the slope 0.471889448890 (SE 0.0942104102413). The variance stays
+// at the bound 0 instead of stopping a hair above it with a warning that no step improved;
+// the only warning names it as redundant, without a standard error.
+#[test]
+fn a_variance_at_its_bound_is_found_and_not_a_warning() {
+    let data = "DATA LIST FREE /c x y.\nBEGIN DATA\n\
+        1 1 2 1 2 3 1 3 5 1 4 8  2 1 2 2 2 3 2 3 5 2 4 8  3 1 2 3 2 3 3 3 5 3 4 8\n\
+        4 1 2 4 2 3 4 3 5 4 4 8  5 1 2 5 2 3 5 3 5 5 4 8  6 1 2 6 2 3 6 3 5 6 4 8\n\
+        END DATA.\nVARIABLE LEVEL x y (SCALE).\n";
+    let (engine, t) = run_engine(&format!(
+        "{data}GENLINMIXED /DATA_STRUCTURE SUBJECTS=c /FIELDS TARGET=y\n\
+         /TARGET_OPTIONS DISTRIBUTION=POISSON LINK=LOG /FIXED EFFECTS=x\n\
+         /RANDOM USE_INTERCEPT=TRUE SUBJECTS=c."
+    ));
+    estimates(
+        &t,
+        &[
+            ("Intercept", 0.189335767943, 0.3035219423550),
+            ("x", 0.471889448890, 0.0942104102413),
+        ],
+    );
+    let cov = table(&t, "Estimates of Covariance Parameters");
+    assert_eq!(cov.rows[0][2], Cell::Number(0.0), "{:?}", cov.rows);
+    let warnings = engine.warnings();
+    assert!(
+        warnings.len() == 1 && warnings[0].contains("Intercept [subject = c] is at the bound 0"),
+        "{warnings:?}"
+    );
+}
+
+// GENLINMIXED-1: the exact-fit check of the start belongs to a linear model only. y = 1 + x is
+// no exact fit on the log scale; the three groups are identical, so the random intercept
+// variance is 0 and the fit is the Poisson regression of glm() (lab/oracles/glmm-data).
+#[test]
+fn a_target_linear_in_x_is_no_exact_fit_on_the_log_scale() {
+    let tables = run("DATA LIST FREE / grp x y.\nBEGIN DATA\n\
+        1 1 2 1 2 3 1 3 4 2 1 2 2 2 3 2 3 4 3 1 2 3 2 3 3 3 4\nEND DATA.\n\
+        VARIABLE LEVEL x (SCALE).\n\
+        GENLINMIXED /DATA_STRUCTURE SUBJECTS=grp /FIELDS TARGET=y\n\
+        /TARGET_OPTIONS DISTRIBUTION=POISSON LINK=LOG /FIXED EFFECTS=x\n\
+        /RANDOM USE_INTERCEPT=TRUE SUBJECTS=grp.");
+    estimates(
+        &tables,
+        &[
+            ("Intercept", 0.381093215956262, 0.572249634357949),
+            ("x", 0.339707900936054, 0.242513127956758),
+        ],
+    );
+}
+
+// GENLINMIXED-2: without RANDOM or REPEATED_MEASURES the robust covariance still sums over the
+// subjects of DATA_STRUCTURE (four of four cases), not over single cases: SEs sqrt(2) and 2,
+// F 25 (lab/oracles/glmm-data; by case they would be 0.707 and 1, F 100).
+#[test]
+fn the_robust_covariance_sums_over_the_data_structure_subjects() {
+    let tables = run("DATA LIST FREE / grp x y.\nBEGIN DATA\n\
+        1 0 10 1 0 10 1 0 10 1 0 10 2 0 14 2 0 14 2 0 14 2 0 14\n\
+        3 1 20 3 1 20 3 1 20 3 1 20 4 1 24 4 1 24 4 1 24 4 1 24\nEND DATA.\n\
+        GENLINMIXED /DATA_STRUCTURE SUBJECTS=grp /FIELDS TARGET=y\n\
+        /TARGET_OPTIONS DISTRIBUTION=NORMAL LINK=IDENTITY /FIXED EFFECTS=x\n\
+        /BUILD_OPTIONS COVB=ROBUST.");
+    estimates(
+        &tables,
+        &[
+            ("Intercept", 22.0, std::f64::consts::SQRT_2),
+            ("[x=0", -10.0, 2.0),
+        ],
+    );
+    close(
+        value(&tables, "Type III Tests of Fixed Effects", "x", "F"),
+        25.0,
+        "F of x",
+    );
+}
+
+// GENLINMIXED-3: the categories of the target come from the cases the model uses. The case with
+// y = 2 is left out (a missing x, then a frequency weight of 0), so y has two values and is a
+// BINOMIAL target, also without DISTRIBUTION. With no random variance (the two groups are
+// mirror images) the fit is the logit model of three cells of two cases with one event each:
+// all estimates 0, SEs sqrt(1 / (2 * 0.25)) for the intercept and sqrt(2) times that for a
+// difference.
+#[test]
+fn target_categories_come_from_the_cases_used() {
+    let cases = "1 1 0 1 1 2 1 1 1 3 0 1 2 1 1 1 2 2 0 1 2 3 1 1 3 . 2 1";
+    for (weighted, distribution) in [
+        (false, "/TARGET_OPTIONS DISTRIBUTION=BINOMIAL LINK=LOGIT"),
+        (false, ""),
+        (true, ""),
+    ] {
+        // with WEIGHT BY w one more case of y = 2 has the weight 0
+        let (more, weight) = if weighted {
+            (" 3 1 2 0", "WEIGHT BY w.\n")
+        } else {
+            ("", "")
+        };
+        let data = format!("DATA LIST FREE / grp x y w.\nBEGIN DATA\n{cases}{more}\nEND DATA.\n");
+        let tables = run(&format!(
+            "{data}{weight}GENLINMIXED /DATA_STRUCTURE SUBJECTS=grp /FIELDS TARGET=y {distribution}\n\
+             /FIXED EFFECTS=x /RANDOM USE_INTERCEPT=TRUE SUBJECTS=grp."
+        ));
+        assert!(
+            table(&tables, "Model Summary").rows[1][1] == Cell::Text("Binomial".into()),
+            "{:?}",
+            table(&tables, "Model Summary").rows
+        );
+        estimates(
+            &tables,
+            &[
+                ("Intercept", 0.0, std::f64::consts::SQRT_2),
+                ("[x=1", 0.0, 2.0),
+            ],
+        );
     }
 }

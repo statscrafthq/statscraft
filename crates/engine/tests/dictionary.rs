@@ -1,6 +1,7 @@
 //! The dictionary commands, on made-up data.
 
-use statscraft_data::{Dataset, Value, Values};
+use crate::common::{numbers, strings};
+use statscraft_data::{Dataset, Value};
 use statscraft_engine::session::{RunResult, Session};
 
 const DATA: &str = "\
@@ -23,20 +24,6 @@ fn run(session: &mut Session, source: &str) -> RunResult {
     session
         .run(source, None)
         .unwrap_or_else(|errors| panic!("{errors:?}"))
-}
-
-fn strings(data: &Dataset, name: &str) -> Vec<String> {
-    match data.variable(name).unwrap().values() {
-        Values::String(v) => v.iter().map(str::to_string).collect(),
-        Values::Numeric(_) => panic!("{name} is numeric"),
-    }
-}
-
-fn numbers(data: &Dataset, name: &str) -> Vec<Option<f64>> {
-    match data.variable(name).unwrap().values() {
-        Values::Numeric(v) => v.iter().collect(),
-        Values::String(_) => panic!("{name} is a string"),
-    }
 }
 
 #[test]
@@ -77,6 +64,65 @@ fn labels_documents_and_display_settings() {
     );
     run(&mut s, "DROP DOCUMENTS.");
     assert!(s.dataset().unwrap().documents().is_empty());
+}
+
+// -0 is the value 0: a missing value, a value label and a data value show it as 0, and a -0
+// in the data is the category 0 that a label names
+#[test]
+fn negative_zero_shows_as_zero_and_is_one_category_with_zero() {
+    let mut s = Session::default();
+    let result = run(
+        &mut s,
+        "DATA LIST LIST /tries (F4) wait (F6.2).\n\
+         BEGIN DATA\n-0 1.5\n2 -0\n0 3\nEND DATA.\n\
+         VALUE LABELS tries -0 'None' 2 'Two'.\n\
+         MISSING VALUES wait (-4 THRU -0).\n\
+         DISPLAY DICTIONARY.\n\
+         CODEBOOK tries wait.\n\
+         FREQUENCIES tries.",
+    );
+    let data = s.dataset().unwrap();
+    assert!(numbers(data, "tries")[0].unwrap().is_sign_negative());
+    let text = result.output(false, false);
+    for line in [
+        "| wait | 2 |  | scale | input |  | right | F7.2 | F7.2 | -4 THRU 0 |",
+        "| tries | 0 | None |",
+        "|  | Missing Values | -4 THRU 0 |  |  |",
+        "| Valid Values | 0 | None | 2 | 66.67 |\n|  | 2 | Two | 1 | 33.33 |",
+        "| Missing Values | 0 |  | 1 | 33.33 |",
+        "| valid | 0 | None | 2 | 66.67 | 66.67 | 66.67 |\n\
+         | valid | 2 | Two | 1 | 33.33 | 33.33 | 100 |",
+    ] {
+        assert!(text.contains(line), "{line}\n{text}");
+    }
+    assert!(!text.contains("-0"), "{text}");
+}
+
+// a file can hold NaN and the infinities as data values (they are kept as stored): FREQUENCIES
+// and CODEBOOK count them as system-missing, never as a value of their own
+#[test]
+fn values_that_are_not_finite_numbers_count_as_system_missing() {
+    let mut data = Dataset::new(5);
+    let values = [1.0, f64::NAN, 2.0, f64::INFINITY, 1.0];
+    data.set_numeric_values("visits", values.map(Some).to_vec())
+        .unwrap();
+    let mut s = Session::with_dataset(Some(data));
+    let result = run(
+        &mut s,
+        "FREQUENCIES visits.\nCODEBOOK visits /STATISTICS=COUNT PERCENT MEAN STDDEV.",
+    );
+    let text = result.output(false, false);
+    for line in [
+        "| valid | 1 |  | 2 | 40 | 66.67 | 66.67 |\n\
+         | valid | 2 |  | 1 | 20 | 33.33 | 100 |\n\
+         | missing |  | System | 2 | 40 |  |  |",
+        "| Central Tendency and Dispersion | Mean | 1.33 |  |  |\n\
+         |  | Standard Deviation | 0.58 |  |  |",
+        "| Missing Values | System |  | 2 | 40 |",
+    ] {
+        assert!(text.contains(line), "{line}\n{text}");
+    }
+    assert!(!text.contains("NaN") && !text.contains("inf"), "{text}");
 }
 
 #[test]

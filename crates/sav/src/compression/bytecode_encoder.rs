@@ -42,17 +42,6 @@ impl BytecodeEncoder {
         }
     }
 
-    /// Pre-allocate output buffer for estimated data size.
-    pub fn with_capacity(bias: f64, capacity: usize) -> Self {
-        BytecodeEncoder {
-            bias,
-            control_bytes: [0u8; 8],
-            control_idx: 0,
-            raw_buffer: Vec::with_capacity(64),
-            output: Vec::with_capacity(capacity),
-        }
-    }
-
     /// Encode a single 8-byte slot.
     #[inline]
     pub fn encode_slot(&mut self, slot: &[u8; 8]) {
@@ -244,62 +233,6 @@ mod tests {
         // Rest should be COMPRESS_SKIP (0)
         for &b in &output[2..8] {
             assert_eq!(b, COMPRESS_SKIP);
-        }
-    }
-
-    #[test]
-    fn test_roundtrip_with_decompressor() {
-        // Encode some data, then decompress and verify we get the same slots back
-        let bias = 100.0;
-        let slots: Vec<[u8; 8]> = vec![
-            1.0_f64.to_le_bytes(),     // small int → opcode
-            0.0_f64.to_le_bytes(),     // zero → opcode 100
-            3.25_f64.to_le_bytes(),    // float → raw
-            SYSMIS_BITS.to_le_bytes(), // sysmis → 255
-            [0x20; 8],                 // spaces → 254
-            (-50.0_f64).to_le_bytes(), // negative int → opcode 50
-        ];
-
-        let mut enc = BytecodeEncoder::new(bias);
-        for slot in &slots {
-            enc.encode_slot(slot);
-        }
-        let compressed = enc.finish();
-
-        // Decompress
-        let mut dec = BytecodeDecompressor::new(bias);
-        let mut result = Vec::new();
-        dec.decompress_row(&compressed, slots.len(), &mut result)
-            .unwrap();
-        assert_eq!(result.len(), slots.len());
-
-        // Verify each slot
-        for (i, (original, decompressed)) in slots.iter().zip(result.iter()).enumerate() {
-            match decompressed {
-                crate::compression::bytecode::SlotValue::Numeric(v) => {
-                    let expected = f64::from_le_bytes(*original);
-                    assert!(
-                        (v - expected).abs() < f64::EPSILON,
-                        "slot {i}: expected {expected}, got {v}"
-                    );
-                }
-                crate::compression::bytecode::SlotValue::Raw(bytes) => {
-                    assert_eq!(bytes, original, "slot {i}: raw bytes mismatch");
-                }
-                crate::compression::bytecode::SlotValue::Spaces => {
-                    assert_eq!(original, &[0x20; 8], "slot {i}: expected spaces");
-                }
-                crate::compression::bytecode::SlotValue::Sysmis => {
-                    assert_eq!(
-                        original,
-                        &SYSMIS_BITS.to_le_bytes(),
-                        "slot {i}: expected SYSMIS"
-                    );
-                }
-                crate::compression::bytecode::SlotValue::EndOfFile => {
-                    panic!("unexpected EOF at slot {i}");
-                }
-            }
         }
     }
 

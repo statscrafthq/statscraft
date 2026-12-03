@@ -2,23 +2,7 @@
 //! MATCH FILES, STAR JOIN, SUMMARIZE and CODEBOOK.
 
 use super::*;
-
-fn one(source: &str) -> Command {
-    let (mut parsed, errors) = parse(source);
-    assert!(errors.is_empty(), "{source}: {errors:?}");
-    assert_eq!(parsed.len(), 1, "{source}");
-    parsed.remove(0).command
-}
-
-fn err(source: &str) -> SyntaxError {
-    let (_, mut errors) = parse(source);
-    assert_eq!(errors.len(), 1, "{source}: {errors:?}");
-    errors.remove(0)
-}
-
-fn var(name: &str) -> VarItem {
-    VarItem::Name(name.to_string())
-}
+use crate::test_util::{one, syntax_error as err, var};
 
 #[test]
 fn descriptives() {
@@ -678,10 +662,32 @@ fn oneway() {
             .message
             .contains("reference category")
     );
+    let tests = |text: &str| {
+        let Command::Oneway(o) = one(text) else {
+            panic!()
+        };
+        o.posthoc
+    };
+    assert_eq!(
+        tests("ONEWAY a BY g /POSTHOC=WALLER."),
+        [Posthoc::Waller(100)]
+    );
+    assert_eq!(
+        tests("ONEWAY a BY g /POSTHOC=WALLER(500) LSD."),
+        [Posthoc::Waller(500), Posthoc::Lsd]
+    );
+    for bad in ["WALLER(1)", "WALLER(0)", "WALLER(2.5)", "WALLER()"] {
+        assert!(
+            !err(&format!("ONEWAY a BY g /POSTHOC={bad}."))
+                .message
+                .is_empty(),
+            "{bad}"
+        );
+    }
     assert!(
-        err("ONEWAY a BY g /POSTHOC=WALLER(100).")
+        err("ONEWAY a BY g /POSTHOC=WALLER(1).")
             .message
-            .contains("WALLER in ONEWAY /POSTHOC is not supported yet")
+            .contains("whole number above 1")
     );
     let polynomial = |text: &str| {
         let Command::Oneway(o) = one(text) else {
@@ -763,6 +769,35 @@ fn oneway() {
             .expected
             .contains(&"EFFECTS".to_string())
     );
+}
+
+#[test]
+fn statistics_keywords_add_up_and_none_clears_them() {
+    // one keyword must not undo another named next to it or in a later subcommand
+    for text in [
+        "MEANS y BY g /STATISTICS=LINEARITY ANOVA.",
+        "MEANS y BY g /STATISTICS=ANOVA LINEARITY.",
+        "MEANS y BY g /STATISTICS=LINEARITY /STATISTICS=ANOVA.",
+        "MEANS y BY g /STATISTICS=NONE ALL.",
+    ] {
+        let Command::Means(m) = one(text) else {
+            panic!()
+        };
+        assert!(m.anova && m.linearity, "{text}");
+    }
+    let Command::Means(m) = one("MEANS y BY g /STATISTICS=LINEARITY /STATISTICS=NONE.") else {
+        panic!()
+    };
+    assert!(!m.anova && !m.linearity);
+    let Command::Oneway(o) = one("ONEWAY y BY g /STATISTICS=ALL /STATISTICS=NONE.") else {
+        panic!()
+    };
+    assert!(!(o.descriptives || o.homogeneity || o.welch || o.brown_forsythe || o.effects));
+    let Command::Oneway(o) = one("ONEWAY y BY g /STATISTICS=DESCRIPTIVES /STATISTICS=NONE WELCH.")
+    else {
+        panic!()
+    };
+    assert!(!o.descriptives && o.welch);
 }
 
 #[test]
@@ -874,6 +909,16 @@ fn nonpar_corr() {
         panic!()
     };
     assert!(!c.spearman && c.kendall && !c.listwise && !c.flag);
+    // both keywords in one list, in either order, are BOTH
+    for source in [
+        "NONPAR CORR a b /PRINT=KENDALL SPEARMAN.",
+        "NONPAR CORR a b /PRINT=SPEARMAN KENDALL ONETAIL.",
+    ] {
+        let Command::NonparCorr(c) = one(source) else {
+            panic!()
+        };
+        assert!(c.spearman && c.kendall, "{source}");
+    }
     let Command::NonparCorr(c) = one("NONPAR CORR a b.") else {
         panic!()
     };
@@ -1804,7 +1849,7 @@ fn codebook() {
 
 #[test]
 fn oneway_matrix_in_out_none_and_never_both() {
-    let one = |source: &str| match parse(source).0.remove(0).command {
+    let one = |source: &str| match crate::test_util::one(source) {
         Command::Oneway(o) => o,
         other => panic!("{other:?}"),
     };
@@ -1819,4 +1864,64 @@ fn oneway_matrix_in_out_none_and_never_both() {
     );
     let (_, errors) = parse("ONEWAY y BY g /MATRIX=IN(*) OUT(*).");
     assert!(errors[0].message.contains("not both"), "{errors:?}");
+}
+
+#[test]
+fn a_subcommand_after_a_leading_slash_is_not_a_variable() {
+    // subcommands come in any order once VARIABLES= or TABLES= is written out
+    let Command::Descriptives(d) = one("DESCRIPTIVES /SORT /VARIABLES=x.") else {
+        panic!()
+    };
+    assert_eq!(d.variables, [(var("x"), None)]);
+    assert!(d.sort.is_some());
+    let Command::Descriptives(d) = one("DESCRIPTIVES /SORT MAX(D) /VARIABLES=x y.") else {
+        panic!()
+    };
+    assert_eq!(d.variables.len(), 2);
+    let Command::Frequencies(f) = one("FREQUENCIES /BARCHART /VARIABLES=x.") else {
+        panic!()
+    };
+    assert_eq!((f.variables, f.charts.len()), (vec![var("x")], 1));
+    let Command::Frequencies(f) = one("FREQUENCIES /FORMAT NOTABLE /VARIABLES=x.") else {
+        panic!()
+    };
+    assert!(f.notable && f.variables == [var("x")]);
+    let Command::Crosstabs(c) = one("CROSSTABS /BARCHART /TABLES=a BY b.") else {
+        panic!()
+    };
+    assert!(c.barchart && c.tables == [vec![vec![var("a")], vec![var("b")]]]);
+    let Command::Means(m) = one("MEANS /CELLS=SUM /TABLES=y BY g.") else {
+        panic!()
+    };
+    assert_eq!(m.tables, [vec![vec![var("y")], vec![var("g")]]]);
+    assert_eq!(m.cells, [MeansCell::Sum]);
+    let Command::Examine(e) = one("EXAMINE /PLOT HISTOGRAM /VARIABLES=y.") else {
+        panic!()
+    };
+    assert_eq!(
+        (e.dependents, e.plots),
+        (vec![var("y")], vec!["HISTOGRAM".to_string()])
+    );
+    let Command::Examine(e) = one("EXAMINE /PERCENTILES(10)=WAVERAGE /VARIABLES=y.") else {
+        panic!()
+    };
+    assert_eq!(e.dependents, [var("y")]);
+    // without a slash first, or with a word that names no subcommand, the words stay variables
+    let Command::Descriptives(d) = one("DESCRIPTIVES sort.") else {
+        panic!()
+    };
+    assert_eq!(d.variables, [(var("sort"), None)]);
+    let Command::Frequencies(f) = one("FREQUENCIES /x y.") else {
+        panic!()
+    };
+    assert_eq!(f.variables, [var("x"), var("y")]);
+}
+
+#[test]
+fn examine_plots_may_be_separated_by_commas() {
+    let Command::Examine(e) = one("EXAMINE y /PLOT=BOXPLOT, HISTOGRAM, NPPLOT.") else {
+        panic!()
+    };
+    assert_eq!(e.plots, ["BOXPLOT", "HISTOGRAM"]);
+    assert!(e.normality);
 }

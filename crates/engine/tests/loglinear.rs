@@ -5,6 +5,7 @@
 //! Poisson regressions with the last category as reference, the saturated parameters, the
 //! generalized residual, log-odds ratio and the dispersion measures from those fits by hand.
 
+use crate::common::find;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
 
@@ -68,15 +69,6 @@ fn run(data: &str, source: &str) -> Run {
     }
 }
 
-fn find<'a>(tables: &'a [Table], title: &str) -> &'a Table {
-    tables.iter().find(|t| t.title == title).unwrap_or_else(|| {
-        panic!(
-            "no table {title}: {:?}",
-            tables.iter().map(|t| &t.title).collect::<Vec<_>>()
-        )
-    })
-}
-
 fn num(cell: &Cell) -> f64 {
     match cell {
         Cell::Number(n) => *n,
@@ -129,7 +121,7 @@ fn hiloglinear_unsaturated_model_fits_its_margins() {
     let lr = row(fit, &["Likelihood Ratio"]);
     close(lr[0], 11.8760712633, 1e-8);
     assert_eq!(lr[1], 5.0);
-    close(lr[2], 0.0365, 0.05);
+    close(lr[2], 0.0365259201338, 1e-10); // R: pchisq(11.8760712633, 5, lower.tail = FALSE)
     close(row(fit, &["Pearson"])[0], 11.3104417282, 1e-8);
     let cells = find(&r.tables, "Cell Counts and Residuals");
     close(at(cells, &["print", "3", "1"], "Count"), 40.0, 1e-12);
@@ -442,6 +434,36 @@ GENLOG before after /CSTRUCTURE=cw /DESIGN=before after.",
     let cells = find(&r.tables, "Cell Counts and Residuals");
     close(row(cells, &["3", "2"])[2], 13.7637993472, 1e-6);
     assert!(row(cells, &["1", "3"])[2].is_nan());
+}
+
+/// A cell whose only case has weight 0 is a sampling zero: the model is still fitted. Counts
+/// 10, 0, 5, 15 under independence give expected counts 5, 5, 10, 10, a Pearson statistic of
+/// 15 and a likelihood ratio of 2 (10 ln 2 + 5 ln 0.5 + 15 ln 1.5).
+#[test]
+fn genlog_cell_of_zero_weight_is_a_sampling_zero() {
+    let r = run(
+        "DATA LIST LIST /a b (2F1) n (F3).
+BEGIN DATA
+1 1 10
+1 2 0
+2 1 5
+2 2 15
+END DATA.
+WEIGHT BY n.
+",
+        &format!("GENLOG a b /MODEL=POISSON {TIGHT} /DESIGN=a b."),
+    );
+    let fit = find(&r.tables, "Goodness-of-Fit Tests");
+    let lr = row(fit, &["Likelihood Ratio"]);
+    close(
+        lr[0],
+        2.0 * (10.0 * 2f64.ln() + 5.0 * 0.5f64.ln() + 15.0 * 1.5f64.ln()),
+        1e-6,
+    );
+    assert_eq!(lr[1], 1.0);
+    close(row(fit, &["Pearson Chi-Square"])[0], 15.0, 1e-6);
+    let cells = find(&r.tables, "Cell Counts and Residuals");
+    close(row(cells, &["1", "2"])[2], 5.0, 1e-6);
 }
 
 #[test]

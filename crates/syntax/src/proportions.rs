@@ -491,21 +491,17 @@ pub(crate) fn proportions(p: &mut Parser) -> PResult<Command> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::parse;
+    use crate::test_util::syntax_error;
 
     fn one(source: &str) -> Proportions {
-        let (mut parsed, errors) = parse(source);
-        assert!(errors.is_empty(), "{source}: {errors:?}");
-        match parsed.remove(0).command {
+        match crate::test_util::one(source) {
             Command::Proportions(c) => *c,
             other => panic!("{other:?}"),
         }
     }
 
     fn err(source: &str) -> String {
-        let (_, errors) = parse(source);
-        assert_eq!(errors.len(), 1, "{source}: {errors:?}");
-        format!("{:?}", errors[0])
+        format!("{:?}", syntax_error(source))
     }
 
     fn names(list: &[&str]) -> Vec<VarItem> {

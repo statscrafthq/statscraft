@@ -29,7 +29,7 @@
 use crate::descriptives::{case_weights, number};
 use crate::dist::{f_p, f_quantile, t_p, t_quantile};
 use crate::glm::{
-    Data, box_m_stats, multivariate, power_f, power_lambda, power_t, relative_eigenvalues,
+    Data, box_m_stats, multivariate, power_f, power_lambda, power_t, relative_eigenvalues, round3,
     sweep_in_order,
 };
 use crate::matrix::{Matrix, inverse};
@@ -45,6 +45,20 @@ use statscraft_syntax::{
 
 const EPS: f64 = 1e-8;
 const MAX_CELLS: usize = 100_000;
+
+/// The cells of the factors must fit the tables (the same limit for data and matrix input).
+fn check_cells(factors: &[Factor]) -> Result<(), Error> {
+    factors
+        .iter()
+        .try_fold(1usize, |a, f| a.checked_mul(f.k))
+        .filter(|&c| c <= MAX_CELLS)
+        .map(|_| ())
+        .ok_or_else(|| {
+            err(format!(
+                "MANOVA: more than {MAX_CELLS} cells; narrow the ranges"
+            ))
+        })
+}
 
 struct Factor {
     name: String,
@@ -416,7 +430,7 @@ impl Engine {
         let mut factors = Vec::new();
         for g in &c.factors {
             for name in self.expand(&g.names)? {
-                let k = (g.max - g.min) as usize + 1;
+                let k = ((g.max - g.min) as usize).saturating_add(1);
                 factors.push(Factor {
                     name,
                     min: g.min,
@@ -432,15 +446,7 @@ impl Engine {
             }
             seen.push(n);
         }
-        factors
-            .iter()
-            .try_fold(1usize, |a, f| a.checked_mul(f.k))
-            .filter(|&c| c <= MAX_CELLS)
-            .ok_or_else(|| {
-                err(format!(
-                    "MANOVA: more than {MAX_CELLS} cells; narrow the ranges"
-                ))
-            })?;
+        check_cells(&factors)?;
         let vars: Vec<_> = cont
             .iter()
             .chain(factors.iter().map(|f| &f.name))
@@ -1852,7 +1858,9 @@ impl Engine {
             columns,
             rows,
             Some(format!(
-                "{caption}. R-Squared = {r2:.3}, Adjusted R-Squared = {adj:.3}"
+                "{caption}. R-Squared = {}, Adjusted R-Squared = {}",
+                round3(r2),
+                round3(adj)
             )),
         );
         t.rows.iter_mut().for_each(|r| {

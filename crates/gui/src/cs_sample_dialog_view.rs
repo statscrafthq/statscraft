@@ -5,6 +5,7 @@ use crate::app::{choice, field, file_dialog, target_list, target_one};
 use crate::cs_sample_dialog::{
     LAST_SIMPLE_METHOD, SAMPLING_METHODS, SampleSelection, SamplingPlan, SamplingStage,
 };
+use crate::i18n::{t, t_args};
 use crate::stats_dialogs_view::small_field;
 use eframe::egui::{self, TextEdit, Ui};
 use std::path::{Path, PathBuf};
@@ -18,7 +19,7 @@ pub fn sampling_plan(
     plan_path(ui, &mut d.path, true, folder);
     field(
         ui,
-        "Sample weight variable (optional)",
+        t("models-cs-weight-optional"),
         &mut d.weight_name,
         140.0,
     );
@@ -28,19 +29,19 @@ pub fn sampling_plan(
         ui.add_space(6.0);
         ui.push_id(("sampling stage", i), |ui| {
             ui.horizontal(|ui| {
-                ui.strong(format!("Stage {}", i + 1));
-                ui.label("Label");
+                ui.strong(t_args("models-cs-stage", &[("n", (i + 1).into())]));
+                ui.label(t("models-label"));
                 ui.add(TextEdit::singleline(&mut stage.label).desired_width(140.0));
                 if ui
                     .add_enabled(!only, egui::Button::new("\u{d7}").small())
-                    .on_hover_text("Remove")
+                    .on_hover_text(t("models-remove"))
                     .clicked()
                 {
                     remove = Some(i);
                 }
             });
-            target_list(ui, "Strata", &mut stage.strata, picked);
-            target_list(ui, "Clusters", &mut stage.clusters, picked);
+            target_list(ui, t("models-strata"), &mut stage.strata, picked);
+            target_list(ui, t("models-cs-clusters"), &mut stage.clusters, picked);
             stage_method(ui, stage, i == 0, picked);
         });
     }
@@ -48,10 +49,11 @@ pub fn sampling_plan(
         d.stages.remove(i);
     }
     if ui
-        .add_enabled(d.can_add_stage(), egui::Button::new("Add stage").small())
-        .on_disabled_hover_text(
-            "A second stage needs clusters in the first one, drawn without replacement",
+        .add_enabled(
+            d.can_add_stage(),
+            egui::Button::new(t("models-cs-add-stage")).small(),
         )
+        .on_disabled_hover_text(t("models-cs-second-stage-hint"))
         .clicked()
     {
         d.stages.push(SamplingStage::default());
@@ -68,40 +70,54 @@ fn stage_method(ui: &mut Ui, stage: &mut SamplingStage, first: bool, picked: &mu
     if stage.method >= count {
         stage.method = 0;
     }
-    choice(ui, "Method", &SAMPLING_METHODS[..count], &mut stage.method);
+    choice(
+        ui,
+        t("models-method"),
+        &SAMPLING_METHODS[..count],
+        &mut stage.method,
+    );
     ui.horizontal(|ui| {
-        ui.radio_value(&mut stage.by_rate, false, "Number of units");
-        ui.radio_value(&mut stage.by_rate, true, "Share of the units");
+        ui.radio_value(&mut stage.by_rate, false, t("models-cs-number-of-units"));
+        ui.radio_value(&mut stage.by_rate, true, t("models-cs-share-of-units"));
         small_field(ui, true, &mut stage.amount);
     });
     if stage.by_rate {
         ui.horizontal(|ui| {
-            ui.label("At least");
+            ui.label(t("models-cs-at-least"));
             small_field(ui, true, &mut stage.min_size);
-            ui.label("at most");
+            ui.label(t("models-cs-at-most"));
             small_field(ui, true, &mut stage.max_size);
-            ui.label("units");
+            ui.label(t("models-cs-units"));
         });
     }
     if stage.is_pps() {
         ui.horizontal(|ui| {
-            ui.label("Measure of size");
-            ui.radio_value(&mut stage.mos_from_data, false, "Variable");
-            ui.radio_value(&mut stage.mos_from_data, true, "Cases in the cluster");
+            ui.label(t("models-cs-measure-of-size"));
+            ui.radio_value(&mut stage.mos_from_data, false, t("models-variable"));
+            ui.radio_value(
+                &mut stage.mos_from_data,
+                true,
+                t("models-cs-cases-in-cluster"),
+            );
         });
         ui.add_enabled_ui(!stage.mos_from_data, |ui| {
-            target_one(ui, "Size variable", &mut stage.mos_variable, picked);
+            target_one(
+                ui,
+                t("models-cs-size-variable"),
+                &mut stage.mos_variable,
+                picked,
+            );
         });
         ui.horizontal(|ui| {
-            ui.label("Size at least");
+            ui.label(t("models-cs-size-at-least"));
             small_field(ui, true, &mut stage.mos_min);
-            ui.label("at most");
+            ui.label(t("models-cs-at-most"));
             small_field(ui, true, &mut stage.mos_max);
         });
     }
     field(
         ui,
-        "Inclusion probability variable (optional)",
+        t("models-cs-inclusion-optional"),
         &mut stage.inclusion_name,
         140.0,
     );
@@ -110,37 +126,26 @@ fn stage_method(ui: &mut Ui, stage: &mut SamplingStage, first: bool, picked: &mu
 pub fn select_sample(ui: &mut Ui, d: &mut SampleSelection, folder: &mut Option<PathBuf>) {
     plan_path(ui, &mut d.plan, false, folder);
     ui.horizontal(|ui| {
-        ui.label("Seed");
-        ui.radio_value(&mut d.seed_fixed, false, "Random");
-        ui.radio_value(&mut d.seed_fixed, true, "Fixed");
+        ui.label(t("models-cs-seed"));
+        ui.radio_value(&mut d.seed_fixed, false, t("models-cs-random"));
+        ui.radio_value(&mut d.seed_fixed, true, t("models-cs-fixed"));
         small_field(ui, d.seed_fixed, &mut d.seed);
     });
     ui.add_space(6.0);
-    ui.strong("The selected cases");
-    ui.radio_value(
-        &mut d.to_file,
-        false,
-        "Add the weights to the data (cases outside the sample have none)",
-    );
-    ui.radio_value(
-        &mut d.to_file,
-        true,
-        "Write only the selected cases to a file",
-    );
-    ui.weak("A plan that draws with replacement needs the file");
+    ui.strong(t("models-cs-selected-cases"));
+    ui.radio_value(&mut d.to_file, false, t("models-cs-weights-to-data"));
+    ui.radio_value(&mut d.to_file, true, t("models-cs-selected-to-file"));
+    ui.weak(t("models-cs-wr-needs-file"));
     ui.add_enabled_ui(d.to_file, |ui| {
-        data_file(ui, "File", &mut d.outfile, folder)
+        data_file(ui, t("models-cs-file"), &mut d.outfile, folder)
     });
-    ui.checkbox(
-        &mut d.rename,
-        "Rename a variable that has the name of a new one",
-    );
+    ui.checkbox(&mut d.rename, t("models-cs-rename"));
     ui.add_space(6.0);
-    egui::CollapsingHeader::new("Joint probabilities").show(ui, |ui| {
-        ui.weak("For plans drawn by PPS without replacement; empty for the default file");
-        data_file(ui, "Joint file", &mut d.joint_file, folder);
+    egui::CollapsingHeader::new(t("models-cs-joint-probabilities")).show(ui, |ui| {
+        ui.weak(t("models-cs-joint-hint"));
+        data_file(ui, t("models-cs-joint-file"), &mut d.joint_file, folder);
     });
-    ui.checkbox(&mut d.counts, "Show the case counts per stratum");
+    ui.checkbox(&mut d.counts, t("models-cs-counts-per-stratum"));
 }
 
 /// A data file to write: a field and Browse.
@@ -149,11 +154,11 @@ fn data_file(ui: &mut Ui, label: &str, path: &mut String, folder: &mut Option<Pa
         ui.label(label);
         ui.add(TextEdit::singleline(path).desired_width(260.0));
         if ui
-            .push_id((label, "browse"), |ui| ui.button("Browse..."))
+            .push_id((label, "browse"), |ui| ui.button(t("models-cs-browse")))
             .inner
             .clicked()
         {
-            let dialog = file_dialog(folder).add_filter("Data file", &["sav"]);
+            let dialog = file_dialog(folder).add_filter(t("filter-data-file"), &["sav"]);
             if let Some(mut chosen) = dialog.save_file() {
                 if chosen.extension().is_none() {
                     chosen.set_extension("sav");

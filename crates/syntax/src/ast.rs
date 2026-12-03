@@ -275,6 +275,8 @@ pub enum Command {
     SaveTranslate(SaveTranslate),
     /// SAVE CODEPAGE: a data file with its text in a code page.
     SaveCodepage(SaveCodepage),
+    /// KEYED DATA LIST: variables read from the record of a file that a key picks.
+    KeyedDataList(KeyedDataList),
     /// EXPORT: the active dataset as a portable file.
     Export(Export),
     /// IMPORT: a portable file as the active dataset.
@@ -325,6 +327,8 @@ pub enum Command {
     Date(crate::output::DateSpec),
     Tset(Vec<crate::timeseries::TsetItem>),
     Tshow,
+    /// VERIFY: the report on the DATE, USE and PREDICT state, with one optional numeric series.
+    Verify(Option<String>),
     Create(Vec<crate::timeseries::CreateEquation>),
     Rmv(Vec<crate::timeseries::RmvEquation>),
     ShiftValues(Vec<crate::shift_values::ShiftSpec>),
@@ -453,9 +457,34 @@ pub struct GetData {
     pub ignore_multiple_spaces: bool,
     /// LEADINGSPACES IGNORE=YES
     pub ignore_leading_spaces: bool,
+    /// DATATYPEMIN PERCENTAGE: the share of non-blank values that must read as numbers for an
+    /// AUTO variable of a text file to be numeric; None is 95.
+    pub type_min: Option<f64>,
     pub variables: Vec<GetDataVariable>,
     /// TYPE=XLS, XLSX or XLSM; None is TYPE=TXT.
     pub spreadsheet: Option<Spreadsheet>,
+    /// TYPE=OPENSTATSPEC; the fields above are then unused.
+    pub database: Option<DatabaseSource>,
+}
+
+/// GET DATA /TYPE=OPENSTATSPEC: a dataset in an OpenStatSpec database.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DatabaseSource {
+    pub kind: DatabaseKind,
+    /// The SQLite file, or the server URL (never with a password).
+    pub location: String,
+    pub dataset: String,
+    /// ALLOWLOSS=YES
+    pub allow_loss: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DatabaseKind {
+    Sqlite,
+    Postgres,
+    /// MySQL or MariaDB.
+    Mysql,
+    Dolt,
 }
 
 /// The settings of GET DATA for a workbook.
@@ -562,6 +591,16 @@ pub struct AlterType {
     /// `(F = A8)`: only variables of this format type, and of this width when given.
     pub only: Option<(FormatType, Option<u16>)>,
     pub to: AlterTarget,
+    /// `/PRINT` of the whole command, the same on every group.
+    pub print: AlterPrint,
+}
+
+/// What ALTER TYPE reports: the variables whose format changed (the default), and the values
+/// that changed with the type or the width. `/PRINT=NONE` reports neither.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AlterPrint {
+    pub types: bool,
+    pub values: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -730,6 +769,8 @@ pub struct DataList {
     pub skip: u32,
     /// `END=var`: in an input program, the variable that turns 1 at the end of the data.
     pub end: Option<String>,
+    /// `ENCODING='name'`: how the text of FILE is encoded; None is UTF-8 or the file handle's.
+    pub encoding: Option<String>,
     /// In the order of the dictionary.
     pub fields: Vec<DataField>,
 }
@@ -815,6 +856,8 @@ pub struct IdField {
 pub struct FileType {
     pub kind: FileKind,
     pub file: Option<String>,
+    /// `ENCODING='name'`, as on DATA LIST.
+    pub encoding: Option<String>,
     pub record: IdField,
     pub case: Option<IdField>,
     /// WILD, MISSING: true is WARN.
@@ -1331,6 +1374,9 @@ pub enum Posthoc {
     /// `DUNNETT(refcat)`, `DUNNETTL` and `DUNNETTR`: each group against the reference group,
     /// the 1-based position among the groups in ascending order (None: the last).
     Dunnett(Option<u32>, DunnettSide),
+    /// `WALLER(kratio)`: the Waller-Duncan t test, with the ratio of the seriousness of a Type 1
+    /// to a Type 2 error (a whole number above 1, 100 by default). Homogeneous subsets only.
+    Waller(u32),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1758,6 +1804,22 @@ pub enum FileOption {
     Map,
 }
 
+/// KEYED DATA LIST.
+#[derive(Debug, Clone, PartialEq)]
+pub struct KeyedDataList {
+    /// FILE: a file handle or a path.
+    pub file: String,
+    /// KEY: the variable that names the record: a number for a direct-access file, a string
+    /// for a keyed one.
+    pub key: String,
+    /// IN: the variable that is 1 when the record was read and 0 when there was none.
+    pub found: String,
+    /// ENCODING of the file.
+    pub encoding: Option<String>,
+    /// The variables, in fixed columns of the one record.
+    pub fields: Vec<DataField>,
+}
+
 /// SAVE CODEPAGE.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SaveCodepage {
@@ -2059,6 +2121,8 @@ pub struct Aggregation {
     pub sources: Vec<VarItem>,
     /// The values after the variables of the range functions (PGT ... COUT): one or two.
     pub values: Vec<Value>,
+    /// A period after the function name: user-missing values count as valid.
+    pub include_missing: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

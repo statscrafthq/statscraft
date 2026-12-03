@@ -1,23 +1,7 @@
 //! Parser tests of the data management commands.
 
 use super::*;
-
-fn one(source: &str) -> Command {
-    let (mut parsed, errors) = parse(source);
-    assert!(errors.is_empty(), "{source}: {errors:?}");
-    assert_eq!(parsed.len(), 1, "{source}");
-    parsed.remove(0).command
-}
-
-fn err(source: &str) -> SyntaxError {
-    let (_, mut errors) = parse(source);
-    assert_eq!(errors.len(), 1, "{source}: {errors:?}");
-    errors.remove(0)
-}
-
-fn var(name: &str) -> VarItem {
-    VarItem::Name(name.to_string())
-}
+use crate::test_util::{one, syntax_error as err, var};
 
 fn range(first: &str, last: &str) -> VarItem {
     VarItem::Range(first.to_string(), last.to_string())
@@ -170,24 +154,28 @@ fn aggregate() {
                     function: F::Mean,
                     sources: vec![var("income")],
                     values: vec![],
+                    include_missing: false,
                 },
                 Aggregation {
                     targets: targets(&["n"]),
                     function: F::N,
                     sources: vec![],
                     values: vec![],
+                    include_missing: false,
                 },
                 Aggregation {
                     targets: targets(&["lo", "hi"]),
                     function: F::Min,
                     sources: vec![var("age"), var("q1")],
                     values: vec![],
+                    include_missing: false,
                 },
                 Aggregation {
                     targets: vec![(range("m1", "m3"), None)],
                     function: F::Sum,
                     sources: vec![range("v1", "v3")],
                     values: vec![],
+                    include_missing: false,
                 },
             ],
         })
@@ -201,6 +189,54 @@ fn aggregate() {
     assert!(!to_file.add_variables && to_file.breaks.is_empty());
     assert_eq!(to_file.aggregations[1].targets, targets(&["missing"]));
     assert_eq!(to_file.aggregations[1].function, F::Nmiss);
+}
+
+#[test]
+fn aggregate_period_counts_user_missing_values() {
+    let Command::Aggregate(a) = one(
+        "AGGREGATE OUTFILE=* /BREAK=g /s = SUM.(x) /lo = PGT.(x, 30) /f = FIRST.(x) /n = N. /nm = NMISS. (x) /plain = MEAN(x).",
+    ) else {
+        panic!("not AGGREGATE");
+    };
+    let flags: Vec<bool> = a.aggregations.iter().map(|g| g.include_missing).collect();
+    assert_eq!(flags, [true, true, true, true, true, false]);
+    assert!(a.aggregations[3].sources.is_empty());
+    assert_eq!(a.aggregations[1].values.len(), 1);
+    // the period also goes with the name when a tab or nothing stands before the slash
+    let Command::Aggregate(b) = one("AGGREGATE OUTFILE=* /BREAK=g /n = N.\t/m = NU./k = N(x).")
+    else {
+        panic!("not AGGREGATE");
+    };
+    let flags: Vec<bool> = b.aggregations.iter().map(|g| g.include_missing).collect();
+    assert_eq!(flags, [true, true, false]);
+    // a period on a word that is no function of AGGREGATE stays an error, and so does one in
+    // another command
+    assert!(
+        err("AGGREGATE OUTFILE=* /BREAK=g /s = SUM..(x).")
+            .message
+            .contains("unexpected character")
+    );
+    // only the name of a function takes the period: a variable followed by one is an error
+    assert!(
+        err("AGGREGATE OUTFILE=* /BREAK=g. /n = N(x).")
+            .message
+            .contains("unexpected character")
+    );
+    assert!(
+        err("AGGREGATE OUTFILE=* /BREAK=g /n = SUM(x.).")
+            .message
+            .contains("unexpected character")
+    );
+    assert!(
+        err("FREQUENCIES VARIABLES=a b. /FORMAT=NOTABLE.")
+            .message
+            .contains("unexpected character")
+    );
+    assert!(
+        err("DESCRIPTIVES VARIABLES=a.(x) /STATISTICS=MEAN.")
+            .message
+            .contains("unexpected character")
+    );
 }
 
 #[test]
@@ -523,4 +559,51 @@ fn autorecode_templates_are_saved_and_applied() {
         panic!("not an AUTORECODE")
     };
     assert_eq!((a.apply, a.save), (None, None));
+}
+
+#[test]
+fn get_data_from_an_openstatspec_database() {
+    let Command::GetData(get) = one(
+        "GET DATA /TYPE=OPENSTATSPEC /DATABASE=SQLITE 'panel/waves.db' /DATASET=wave_2 \
+         /ALLOWLOSS=YES.",
+    ) else {
+        panic!("not GET DATA");
+    };
+    let source = get.database.expect("a database source");
+    assert_eq!(source.kind, DatabaseKind::Sqlite);
+    assert_eq!(source.location, "panel/waves.db");
+    assert_eq!(source.dataset, "wave_2");
+    assert!(source.allow_loss);
+    let Command::GetData(get) = one("GET DATA /TYPE=OPENSTATSPEC /DATASET='wave_2' \
+         /DATABASE=DOLT 'mysql://analyst@db.example:3306/panel'.")
+    else {
+        panic!("not GET DATA");
+    };
+    let source = get.database.unwrap();
+    assert_eq!(source.kind, DatabaseKind::Dolt);
+    assert!(!source.allow_loss);
+
+    for url in [
+        "postgres://analyst:hunter2@db.example/panel",
+        "postgres://db.example/panel?user=analyst&password=hunter2",
+    ] {
+        let e = err(&format!(
+            "GET DATA /TYPE=OPENSTATSPEC /DATABASE=POSTGRES '{url}' /DATASET=wave_2."
+        ));
+        assert!(
+            e.message.contains("STATSCRAFT_DB_PASSWORD"),
+            "{}",
+            e.message
+        );
+    }
+    let e = err("GET DATA /TYPE=OPENSTATSPEC /DATABASE=SQLITE 'a.db' /DATASET=w /FILE='x.csv'.");
+    assert!(e.message.contains("FILE does not apply"), "{}", e.message);
+    let e = err("GET DATA /TYPE=TXT /FILE='x.csv' /DATASET=w /VARIABLES=a F1.");
+    assert!(
+        e.message.contains("DATASET does not apply"),
+        "{}",
+        e.message
+    );
+    let e = err("GET DATA /TYPE=OPENSTATSPEC /DATABASE=SQLITE 'a.db'.");
+    assert!(e.message.contains("/DATASET"), "{}", e.message);
 }

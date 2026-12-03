@@ -19,7 +19,7 @@
 //!   sum of squares of factor l.
 //! - The distance to the X model of a case is sqrt(N / (N - d - 1) e'e), e its X residual.
 
-use crate::crosstabs::{Key, categories};
+use crate::crosstabs::{Key, categories, distinct_keys};
 use crate::descriptives::case_weights;
 use crate::glm::{Data, Effect, design, effects_of, key_value_text, parameter_name};
 use crate::matrix::{Matrix, inverse, symmetric_eigen};
@@ -377,13 +377,8 @@ impl Engine {
             })
             .collect();
         let sorted = |col: &[Option<Key>]| -> Vec<Key> {
-            let mut found: Vec<Key> = Vec::new();
-            for &k in &rows {
-                let key = col[k].as_ref().expect("valid");
-                if !found.iter().any(|l| l.compare(key).is_eq()) {
-                    found.push(key.clone());
-                }
-            }
+            let mut found: Vec<Key> =
+                distinct_keys(rows.iter().map(|&k| col[k].as_ref().expect("valid")));
             found.sort_by(|a, b| a.compare(b));
             found
         };
@@ -426,7 +421,7 @@ impl Engine {
         let levels: Vec<Vec<Key>> = factor_keys.iter().map(|c| sorted(c)).collect();
         let level_of = |f: usize, k: usize| {
             let key = factor_keys[f][k].as_ref()?;
-            levels[f].iter().position(|l| l.compare(key).is_eq())
+            levels[f].binary_search_by(|l| l.compare(key)).ok()
         };
         let d = Data {
             factors: factor_names.clone(),
@@ -473,6 +468,7 @@ impl Engine {
                 .collect(),
         };
         let mut effects = effects_of(&terms, &factor_names, &covariate_names)?;
+        crate::glm::check_columns("PLS", &d, &effects)?;
         let x_raw = design(&d, &mut effects);
         let n = x_raw.first().map_or(0, Vec::len);
         let x_names: Vec<String> = effects
@@ -559,7 +555,8 @@ impl Engine {
             ));
         }
         let mut warnings = Vec::new();
-        if factors < command.latent_factors {
+        // the default of 5 is an upper limit nobody asked for: only a number given is reported
+        if command.latent_factors_given && factors < command.latent_factors {
             warnings.push(format!(
                 "PLS extracted {factors} latent factors, fewer than the {} asked for: no more are possible with these predictors and cases",
                 command.latent_factors

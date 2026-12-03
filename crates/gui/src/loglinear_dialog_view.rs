@@ -4,6 +4,7 @@ use crate::advanced_dialogs_view::terms_editor;
 use crate::app::{checkboxes, choice, field, target_list, target_one};
 use crate::correspondence_dialog::TableVariable;
 use crate::dialogs::labelled_range;
+use crate::i18n::t;
 use crate::loglinear_dialog::{
     GENLOG_PLOTTED, GENLOG_PRINT, GENLOG_SAVE, GeneralLoglinear, HILO_PLOTS, HILO_PRINT,
     ModelSelection,
@@ -18,63 +19,62 @@ pub fn model_selection(
     d: &mut ModelSelection,
     picked: &mut Vec<String>,
 ) {
-    target_list(ui, "Factors", &mut d.factors, picked);
+    target_list(ui, t("models-factors"), &mut d.factors, picked);
     ranges(ui, data, d);
-    target_one(ui, "Cell weights", &mut d.cweight, picked);
+    target_one(ui, t("models-loglin-cell-weights"), &mut d.cweight, picked);
     ui.add_space(6.0);
-    egui::CollapsingHeader::new("Model").show(ui, |ui| {
+    egui::CollapsingHeader::new(t("models-model")).show(ui, |ui| {
         ui.horizontal(|ui| {
-            ui.radio_value(&mut d.custom, false, "Saturated");
-            ui.radio_value(&mut d.custom, true, "Custom generating class");
+            ui.radio_value(&mut d.custom, false, t("models-loglin-saturated"));
+            ui.radio_value(&mut d.custom, true, t("models-loglin-custom-class"));
         });
         ui.add_enabled_ui(d.custom, |ui| {
             terms_editor(ui, "class", &d.factors, &mut d.terms);
         });
-        ui.weak("Each term brings in every term made of part of its factors");
-        field(
-            ui,
-            "Highest order of terms (empty: all)",
-            &mut d.maxorder,
-            50.0,
-        );
+        ui.weak(t("models-loglin-hierarchy-note"));
+        field(ui, t("models-loglin-highest-order"), &mut d.maxorder, 50.0);
         ui.horizontal(|ui| {
-            ui.radio_value(&mut d.backward, false, "Enter in one step");
-            ui.radio_value(&mut d.backward, true, "Backward elimination");
+            ui.radio_value(&mut d.backward, false, t("models-loglin-one-step"));
+            ui.radio_value(&mut d.backward, true, t("models-loglin-backward"));
         });
         ui.add_enabled_ui(d.backward, |ui| {
-            field(ui, "Most steps", &mut d.maxsteps, 50.0);
-            field(ui, "Probability to remove", &mut d.probability, 50.0);
+            field(ui, t("models-loglin-most-steps"), &mut d.maxsteps, 50.0);
+            field(
+                ui,
+                t("models-loglin-probability-to-remove"),
+                &mut d.probability,
+                50.0,
+            );
         });
     });
-    egui::CollapsingHeader::new("Statistics").show(ui, |ui| {
+    egui::CollapsingHeader::new(t("models-statistics")).show(ui, |ui| {
         ui.horizontal(|ui| {
-            ui.radio_value(&mut d.print_chosen, false, "Default tables");
-            ui.radio_value(&mut d.print_chosen, true, "These tables");
+            ui.radio_value(
+                &mut d.print_chosen,
+                false,
+                t("models-loglin-default-tables"),
+            );
+            ui.radio_value(&mut d.print_chosen, true, t("models-loglin-these-tables"));
         });
         ui.add_enabled_ui(d.print_chosen, |ui| {
             checkboxes(ui, &HILO_PRINT, &mut d.print);
         });
-        ui.weak("By default a saturated model shows all four, another model the first two");
+        ui.weak(t("models-loglin-default-tables-note"));
     });
-    egui::CollapsingHeader::new("Plots").show(ui, |ui| {
+    egui::CollapsingHeader::new(t("models-plots")).show(ui, |ui| {
         checkboxes(ui, &HILO_PLOTS, &mut d.plots);
-        ui.weak("Drawn for a model that is not saturated");
+        ui.weak(t("models-loglin-plots-note"));
     });
-    egui::CollapsingHeader::new("Options").show(ui, |ui| {
-        field(ui, "Maximum iterations", &mut d.iterations, 50.0);
+    egui::CollapsingHeader::new(t("models-options")).show(ui, |ui| {
+        field(ui, t("models-maximum-iterations"), &mut d.iterations, 50.0);
         field(
             ui,
-            "Convergence (empty: from the largest count)",
+            t("models-loglin-convergence-empty"),
             &mut d.converge,
             60.0,
         );
-        field(
-            ui,
-            "Added to each cell (saturated model)",
-            &mut d.delta,
-            50.0,
-        );
-        ui.checkbox(&mut d.include, "Include user-missing values");
+        field(ui, t("models-loglin-added-saturated"), &mut d.delta, 50.0);
+        ui.checkbox(&mut d.include, t("models-include-user-missing"));
     });
 }
 
@@ -96,7 +96,11 @@ fn ranges(ui: &mut Ui, data: &Dataset, d: &mut ModelSelection) {
         return;
     }
     egui::Grid::new("ranges").num_columns(3).show(ui, |ui| {
-        for label in ["Factor", "From", "To"] {
+        for label in [
+            t("models-loglin-factor"),
+            t("models-loglin-from"),
+            t("models-loglin-to"),
+        ] {
             ui.strong(label);
         }
         ui.end_row();
@@ -110,64 +114,94 @@ fn ranges(ui: &mut Ui, data: &Dataset, d: &mut ModelSelection) {
             ui.end_row();
         }
     });
-    ui.weak("Every whole value of the range is a category; cases outside it are left out");
+    ui.weak(t("models-loglin-range-note"));
 }
 
 pub fn general_loglinear(ui: &mut Ui, d: &mut GeneralLoglinear, picked: &mut Vec<String>) {
     if d.logit {
-        target_list(ui, "Dependent", &mut d.dependents, picked);
+        target_list(ui, t("models-loglin-dependent"), &mut d.dependents, picked);
     }
-    target_list(ui, "Factors", &mut d.factors, picked);
-    target_list(ui, "Cell covariates", &mut d.covariates, picked);
-    target_one(ui, "Cell structure", &mut d.cstructure, picked);
-    ui.weak("Each cell takes the mean of its cases; a cell weight of 0 leaves the cell out");
+    target_list(ui, t("models-factors"), &mut d.factors, picked);
+    target_list(
+        ui,
+        t("models-loglin-cell-covariates"),
+        &mut d.covariates,
+        picked,
+    );
+    target_one(
+        ui,
+        t("models-loglin-cell-structure"),
+        &mut d.cstructure,
+        picked,
+    );
+    ui.weak(t("models-loglin-cell-structure-note"));
     ui.add_space(6.0);
-    egui::CollapsingHeader::new("Contrasts").show(ui, |ui| {
-        target_list(ui, "Generalized residuals", &mut d.gresid, picked);
-        target_list(ui, "Generalized log-odds ratios", &mut d.glor, picked);
-        ui.weak("Variables of coefficients per cell; those of a log-odds ratio sum to 0");
+    egui::CollapsingHeader::new(t("models-loglin-contrasts")).show(ui, |ui| {
+        target_list(
+            ui,
+            t("models-loglin-generalized-residuals"),
+            &mut d.gresid,
+            picked,
+        );
+        target_list(
+            ui,
+            t("models-loglin-generalized-log-odds"),
+            &mut d.glor,
+            picked,
+        );
+        ui.weak(t("models-loglin-contrasts-note"));
     });
-    egui::CollapsingHeader::new("Model").show(ui, |ui| {
+    egui::CollapsingHeader::new(t("models-model")).show(ui, |ui| {
         if d.logit {
-            ui.weak("A logit model is multinomial");
+            ui.weak(t("models-loglin-logit-multinomial"));
         } else {
             ui.horizontal(|ui| {
-                ui.label("Distribution of counts");
+                ui.label(t("models-loglin-distribution-of-counts"));
                 ui.radio_value(&mut d.multinomial, false, "Poisson");
-                ui.radio_value(&mut d.multinomial, true, "Multinomial");
+                ui.radio_value(&mut d.multinomial, true, t("models-loglin-multinomial"));
             });
         }
         ui.horizontal(|ui| {
-            ui.radio_value(&mut d.custom, false, "Saturated");
-            ui.radio_value(&mut d.custom, true, "Custom");
+            ui.radio_value(&mut d.custom, false, t("models-loglin-saturated"));
+            ui.radio_value(&mut d.custom, true, t("models-custom"));
         });
         ui.add_enabled_ui(d.custom, |ui| {
             terms_editor(ui, "model", &d.model_variables(), &mut d.terms);
         });
-        ui.weak("Covariates enter only through custom terms");
+        ui.weak(t("models-loglin-covariates-note"));
     });
-    egui::CollapsingHeader::new("Statistics").show(ui, |ui| {
+    egui::CollapsingHeader::new(t("models-statistics")).show(ui, |ui| {
         checkboxes(ui, &GENLOG_PRINT, &mut d.print);
     });
-    egui::CollapsingHeader::new("Plots").show(ui, |ui| {
+    egui::CollapsingHeader::new(t("models-plots")).show(ui, |ui| {
         ui.checkbox(
             &mut d.residual_plots,
-            "Residuals against observed and expected counts",
+            t("models-loglin-residuals-against-counts"),
         );
-        ui.checkbox(&mut d.normal_plots, "Normal and detrended normal plots");
+        ui.checkbox(&mut d.normal_plots, t("models-loglin-normal-plots"));
         ui.add_enabled_ui(d.residual_plots || d.normal_plots, |ui| {
-            choice(ui, "Residuals", &GENLOG_PLOTTED, &mut d.plotted);
+            choice(ui, t("models-residuals"), &GENLOG_PLOTTED, &mut d.plotted);
         });
     });
-    egui::CollapsingHeader::new("Save").show(ui, |ui| {
+    egui::CollapsingHeader::new(t("models-save")).show(ui, |ui| {
         save_fields(ui, &GENLOG_SAVE, &mut d.save, &mut d.save_names);
     });
-    egui::CollapsingHeader::new("Options").show(ui, |ui| {
-        field(ui, "Maximum iterations", &mut d.iterations, 50.0);
-        field(ui, "Convergence", &mut d.converge, 60.0);
-        field(ui, "Added to each cell", &mut d.delta, 50.0);
-        field(ui, "Confidence level %", &mut d.ci_level, 50.0);
-        field(ui, "Redundancy tolerance", &mut d.eps, 60.0);
-        ui.checkbox(&mut d.include, "Include user-missing values");
+    egui::CollapsingHeader::new(t("models-options")).show(ui, |ui| {
+        field(ui, t("models-maximum-iterations"), &mut d.iterations, 50.0);
+        field(ui, t("models-loglin-convergence"), &mut d.converge, 60.0);
+        field(ui, t("models-loglin-added"), &mut d.delta, 50.0);
+        field(
+            ui,
+            t("models-loglin-confidence-level"),
+            &mut d.ci_level,
+            50.0,
+        );
+        field(
+            ui,
+            t("models-loglin-redundancy-tolerance"),
+            &mut d.eps,
+            60.0,
+        );
+        ui.checkbox(&mut d.include, t("models-include-user-missing"));
     });
 }

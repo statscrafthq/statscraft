@@ -118,6 +118,8 @@ pub struct RegressionStatistics {
     pub ses: bool,
     pub xtx: bool,
     pub selection: bool,
+    /// LABEL was named (ALL leaves it as it is): the tables show names or labels as SET TVARS
+    /// says, so the engine only notes that LABEL changes nothing.
     pub label: bool,
 }
 
@@ -462,7 +464,7 @@ fn statistics(p: &mut Parser) -> PResult<RegressionStatistics> {
                     ses: true,
                     xtx: true,
                     selection: true,
-                    label: true,
+                    label: s.label,
                 };
             }
             "R" => s.r = true,
@@ -874,6 +876,11 @@ fn casewise(p: &mut Parser) -> PResult<Casewise> {
     let mut listed: Option<(bool, Vec<TempVar>)> = None;
     while !at_end(p) {
         if p.eat_keyword("DEFAULTS") {
+            // the default columns stay, and variables named besides DEFAULTS are added to them
+            let list = listed.get_or_insert((false, Vec::new()));
+            list.0 = true;
+            add_once(&mut list.1, vec![T::Pred, T::Resid]);
+            p.eat(Punct::Comma);
             continue;
         }
         if p.eat_word("ALL") {
@@ -884,7 +891,11 @@ fn casewise(p: &mut Parser) -> PResult<Casewise> {
             c.limit = checked(p, start, limit, limit > 0.0, "OUTLIERS must be above 0")?;
         } else if p.eat_keyword("PLOT") {
             let allowed = [T::Zresid, T::Resid, T::Dresid, T::Sresid, T::Sdresid];
-            c.plot = temp_vars(p, &allowed, "CASEWISE PLOT", T::Zresid)?[0];
+            // PLOT() with nothing in it keeps the default
+            c.plot = temp_vars(p, &allowed, "CASEWISE PLOT", T::Zresid)?
+                .first()
+                .copied()
+                .unwrap_or(T::Zresid);
         } else if p.eat_keyword("DEPENDENT") {
             listed.get_or_insert((false, Vec::new())).0 = true;
         } else {
@@ -985,7 +996,7 @@ pub(crate) fn regression(p: &mut Parser) -> PResult<Command> {
         let was_first = first;
         first = false;
         let start = p.pos;
-        if method_at(p).is_some() {
+        if method_at(p).is_some() || p.at_keyword("TEST") {
             // the word METHOD left out
             methods(p, &mut command.methods)?;
         } else if p.eat_keyword("VARIABLES") {

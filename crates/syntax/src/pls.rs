@@ -57,6 +57,8 @@ pub struct Pls {
     pub out_factors: Option<String>,
     pub out_predictors: Option<String>,
     pub latent_factors: usize,
+    /// Whether CRITERIA gave LATENTFACTORS (false: the default of 5, an upper limit nobody asked for).
+    pub latent_factors_given: bool,
 }
 
 /// True when the next tokens are `word =`.
@@ -180,6 +182,7 @@ pub(crate) fn pls(p: &mut Parser) -> PResult<Command> {
         out_factors: None,
         out_predictors: None,
         latent_factors: 5,
+        latent_factors_given: false,
     };
     while let Some(TokenKind::Word(w)) = p.peek() {
         if w.eq_ignore_ascii_case("BY") || w.eq_ignore_ascii_case("WITH") {
@@ -307,6 +310,7 @@ pub(crate) fn pls(p: &mut Parser) -> PResult<Command> {
                 match p.number() {
                     Some(n) if n >= 1.0 && n.fract() == 0.0 && n <= 1e6 => {
                         command.latent_factors = n as usize;
+                        command.latent_factors_given = true;
                     }
                     Some(_) => {
                         return Err(SyntaxError::new(

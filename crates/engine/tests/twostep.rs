@@ -3,8 +3,9 @@
 //! distance, brute-force joining, BIC and AIC with the two-stage count, noise critical values,
 //! anomaly index); the small example is also worked through by hand, formula by formula.
 
+use crate::common::{label, number, saved};
 use statscraft_data::Values;
-use statscraft_engine::{Cell, Engine, Table};
+use statscraft_engine::{Engine, Table};
 use statscraft_syntax::parse;
 
 /// Shop customers: id, spend, visits, region (1 to 3) and plan (a or b); case 31 misses spend.
@@ -82,35 +83,12 @@ fn find<'t>(tables: &'t [Table], title: &str) -> &'t Table {
     })
 }
 
-fn number(cell: &Cell) -> f64 {
-    match cell {
-        Cell::Number(n) => *n,
-        other => panic!("not a number: {other:?}"),
-    }
-}
-
-fn label(cell: &Cell) -> String {
-    match cell {
-        Cell::Text(t) => t.clone(),
-        Cell::Number(n) => n.to_string(),
-        Cell::Empty => String::new(),
-    }
-}
-
 fn close(a: f64, b: f64) -> bool {
     (a - b).abs() <= 1e-9 * b.abs().max(1.0)
 }
 
 fn column(table: &Table, index: usize) -> Vec<f64> {
     table.rows.iter().map(|r| number(&r[index])).collect()
-}
-
-fn saved(engine: &Engine, name: &str) -> Vec<Option<f64>> {
-    let data = engine.dataset().unwrap();
-    let Values::Numeric(values) = data.variable(name).unwrap().values() else {
-        panic!("{name} is not numeric")
-    };
-    (0..data.case_count()).map(|c| values.get(c)).collect()
 }
 
 fn assert_all_close(got: &[f64], want: &[f64]) {

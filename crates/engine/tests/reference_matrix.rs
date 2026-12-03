@@ -32,10 +32,7 @@ fn folder(case: &str, who: &str) -> PathBuf {
 /// Runs `job` in both programs, each in a folder of its own holding the `inputs`, and compares
 /// the data files named in `files`.
 fn compare(case: &str, job: &str, inputs: &[(&str, &str)], files: &[&str]) {
-    let Some(pspp) = env::var_os("STATSCRAFT_PSPP") else {
-        eprintln!("{case}: skipped, STATSCRAFT_PSPP is not set");
-        return;
-    };
+    let pspp = env::var_os("STATSCRAFT_PSPP").expect("STATSCRAFT_PSPP names the PSPP executable");
     let (theirs, ours) = (folder(case, "pspp"), folder(case, "ours"));
     for dir in [&theirs, &ours] {
         for (name, text) in inputs {

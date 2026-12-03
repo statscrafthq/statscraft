@@ -1,6 +1,6 @@
 //! DATA LIST, BEGIN DATA and END DATA: text data, inline or from a file.
 
-use crate::ast::{Command, DataField, DataLayout, DataList, Format, FormatType};
+use crate::ast::{Command, DataField, DataLayout, DataList, Format, FormatType, KeyedDataList};
 use crate::commands::format;
 use crate::error::SyntaxError;
 use crate::lexer::{Punct, TokenKind};
@@ -28,7 +28,7 @@ pub(crate) fn display_format(format: Format) -> Format {
 }
 
 /// The input formats DATA LIST reads.
-const INPUT_FORMATS: [FormatType; 17] = [
+const INPUT_FORMATS: [FormatType; 23] = [
     FormatType::F,
     FormatType::N,
     FormatType::E,
@@ -36,11 +36,17 @@ const INPUT_FORMATS: [FormatType; 17] = [
     FormatType::Dot,
     FormatType::Dollar,
     FormatType::Pct,
+    FormatType::Z,
+    FormatType::Pibhex,
     FormatType::A,
     FormatType::Date,
     FormatType::Adate,
     FormatType::Edate,
     FormatType::Sdate,
+    FormatType::Jdate,
+    FormatType::Qyr,
+    FormatType::Moyr,
+    FormatType::Wkyr,
     FormatType::Datetime,
     FormatType::Ymdhms,
     FormatType::Time,
@@ -117,8 +123,8 @@ fn input_format(p: &Parser, text: &str) -> PResult<Format> {
             ),
         )
         .hint(
-            "supported: F, N, E, COMMA, DOT, DOLLAR, PCT, A, DATE, ADATE, EDATE, SDATE, DATETIME, \
-             YMDHMS, TIME, MTIME, DTIME",
+            "supported: F, N, E, COMMA, DOT, DOLLAR, PCT, Z, PIBHEX, A, DATE, ADATE, EDATE, SDATE, JDATE, QYR, \
+             MOYR, WKYR, DATETIME, YMDHMS, TIME, MTIME, DTIME",
         ));
     }
     if parsed.width == 0 || parsed.width > 32767 {
@@ -152,9 +158,42 @@ enum Item {
     Record,
 }
 
+/// Groups inside groups that a format list may have, and formats it may expand to: a repeat of a
+/// repeat of a repeat would otherwise fill the memory, and a long run of parentheses the stack.
+/// PRINT and WRITE keep their lists within the same limits.
+pub(crate) const MAX_DEPTH: usize = 32;
+pub(crate) const MAX_ITEMS: usize = 1_000_000;
+
+pub(crate) fn too_deep(p: &Parser) -> SyntaxError {
+    SyntaxError::new(
+        p.span(),
+        format!("format groups are nested more than {MAX_DEPTH} deep"),
+    )
+}
+
+pub(crate) fn too_long(p: &Parser) -> SyntaxError {
+    SyntaxError::new(
+        p.span(),
+        format!("a format list holds at most {MAX_ITEMS} formats"),
+    )
+}
+
+/// The formats an item stands for once its repeat is expanded.
+fn weight(item: &Item) -> usize {
+    match item {
+        Item::Format(n, _) => *n as usize,
+        _ => 1,
+    }
+}
+
 /// `(item, item ...)` after the opening parenthesis, up to and including the closing one.
-fn format_items(p: &mut Parser, fixed: bool) -> PResult<Vec<Item>> {
+fn format_items(p: &mut Parser, fixed: bool, depth: usize) -> PResult<Vec<Item>> {
+    if depth > MAX_DEPTH {
+        return Err(too_deep(p));
+    }
     let mut items = Vec::new();
+    // the formats the list expands to so far
+    let mut total = 0_usize;
     while !p.eat(Punct::RParen) {
         if p.eat(Punct::Comma) {
             continue;
@@ -170,8 +209,17 @@ fn format_items(p: &mut Parser, fixed: bool) -> PResult<Vec<Item>> {
         };
         // n(...) repeats a group of items
         if p.eat(Punct::LParen) {
-            let group = format_items(p, fixed)?;
-            for _ in 0..repeat.unwrap_or(1).min(10_000) {
+            let group = format_items(p, fixed, depth + 1)?;
+            let group_weight: usize = group.iter().map(weight).sum();
+            // an empty group, however often it is repeated, adds nothing
+            if group_weight == 0 {
+                continue;
+            }
+            for _ in 0..repeat.unwrap_or(1) {
+                total = total.saturating_add(group_weight);
+                if total > MAX_ITEMS {
+                    return Err(too_long(p));
+                }
                 items.extend(group.iter().cloned());
             }
             continue;
@@ -188,12 +236,31 @@ fn format_items(p: &mut Parser, fixed: bool) -> PResult<Vec<Item>> {
             (tab, None) if fixed && tab.starts_with('T') && number(&tab[1..]).is_some() => {
                 Item::Tab(number(&tab[1..]).expect("checked"))
             }
-            (text, n) => Item::Format(n.unwrap_or(1), input_format(p, text)?),
+            (text, n) => {
+                let format = input_format(p, text)?;
+                pibhex_width(p, format.kind, format.width)?;
+                Item::Format(n.unwrap_or(1), format)
+            }
         };
         p.pos += 1;
+        total = total.saturating_add(weight(&item));
+        if total > MAX_ITEMS {
+            return Err(too_long(p));
+        }
         items.push(item);
     }
     Ok(items)
+}
+
+/// PIBHEX is read in whole bytes, two hexadecimal digits each, at most eight of them.
+fn pibhex_width(p: &Parser, kind: FormatType, width: u16) -> PResult<()> {
+    if kind == FormatType::Pibhex && (!width.is_multiple_of(2) || width > 16) {
+        return Err(SyntaxError::new(
+            p.span(),
+            "PIBHEX needs an even width of at most 16",
+        ));
+    }
+    Ok(())
 }
 
 /// Column-style format after the columns: `(A)`, `(F,2)`, `(DOLLAR)`, `(2)`.
@@ -221,6 +288,7 @@ pub(crate) fn column_format(p: &mut Parser, width: u16) -> PResult<Format> {
             "more decimals than the columns hold",
         ));
     }
+    pibhex_width(p, kind, width)?;
     Ok(Format {
         kind,
         width,
@@ -306,7 +374,7 @@ pub(crate) fn fixed_fields(
             reach = reach.max(last);
         } else if p.eat(Punct::LParen) {
             let start = p.pos;
-            let items = format_items(p, true)?;
+            let items = format_items(p, true, 0)?;
             let mut names = names.into_iter();
             for item in items {
                 match item {
@@ -380,7 +448,7 @@ fn free_fields(p: &mut Parser) -> PResult<Vec<DataField>> {
         if p.eat(Punct::LParen) {
             let start = p.pos;
             let mut formats = Vec::new();
-            for item in format_items(p, false)? {
+            for item in format_items(p, false, 0)? {
                 if let Item::Format(repeat, format) = item {
                     formats.extend(std::iter::repeat_n(format, repeat as usize));
                 }
@@ -415,6 +483,7 @@ fn free_fields(p: &mut Parser) -> PResult<Vec<DataField>> {
 
 pub(crate) fn data_list(p: &mut Parser) -> PResult<Command> {
     let mut file = None;
+    let mut encoding = None;
     let mut layout = None;
     let mut delimiters = Vec::new();
     let mut records = None;
@@ -429,17 +498,7 @@ pub(crate) fn data_list(p: &mut Parser) -> PResult<Command> {
             file = Some(p.file("a quoted file path or a file handle")?);
         } else if p.eat_keyword("ENCODING") {
             p.eat(Punct::Eq);
-            let start = p.pos;
-            let encoding = p.string("a quoted encoding")?;
-            let utf8 = ["UTF8", "UTF-8"]
-                .iter()
-                .any(|u| u.eq_ignore_ascii_case(&encoding));
-            if !utf8 {
-                return Err(SyntaxError::new(
-                    p.span_from(start),
-                    "only UTF-8 text can be read yet",
-                ));
-            }
+            encoding = Some(p.string("a quoted encoding")?);
         } else if p.eat_keyword("FIXED") {
             layout = Some(DataLayout::Fixed { records: 1 });
         } else if p.eat_keyword("FREE") || p.at_keyword("LIST") {
@@ -532,6 +591,7 @@ pub(crate) fn data_list(p: &mut Parser) -> PResult<Command> {
         delimiters,
         skip,
         end,
+        encoding,
         fields,
     }))
 }
@@ -545,4 +605,71 @@ pub(crate) fn begin_data(p: &mut Parser) -> PResult<Command> {
     }
     p.finish(&[])?;
     Ok(Command::BeginData(lines))
+}
+
+/// KEYED DATA LIST: FILE, KEY and IN (and TABLE, NOTABLE, ENCODING) in any order, then the
+/// definitions of the variables of the one record.
+pub(crate) fn keyed_data_list(p: &mut Parser) -> PResult<Command> {
+    let start = p.pos;
+    let (mut file, mut key, mut found, mut encoding) = (None, None, None, None);
+    while !p.at(Punct::Slash) && p.peek().is_some() {
+        if p.eat(Punct::Comma) {
+            continue;
+        }
+        if p.eat_keyword("FILE") {
+            p.eat(Punct::Eq);
+            file = Some(p.file("a quoted file path or a file handle")?);
+        } else if p.eat_keyword("KEY") {
+            p.eat(Punct::Eq);
+            key = Some(p.name("the key variable")?);
+        } else if p.eat_keyword("IN") {
+            p.eat(Punct::Eq);
+            found = Some(p.name("a variable name")?);
+        } else if p.eat_keyword("ENCODING") {
+            p.eat(Punct::Eq);
+            encoding = Some(p.string("a quoted encoding")?);
+        } else if p.eat_keyword("TABLE") || p.eat_keyword("NOTABLE") {
+        } else {
+            return Err(p.unexpected(&["FILE", "KEY", "IN", "TABLE", "NOTABLE", "ENCODING", "'/'"]));
+        }
+    }
+    let span = p.span_from(start);
+    let missing = |what: &str| SyntaxError::new(span, format!("KEYED DATA LIST needs {what}"));
+    let Some(file) = file else {
+        return Err(missing("FILE=handle"));
+    };
+    let Some(key) = key else {
+        return Err(missing("KEY=variable"));
+    };
+    let Some(found) = found else {
+        return Err(missing("IN=variable"));
+    };
+    if !p.at(Punct::Slash) {
+        return Err(p.unexpected(&["'/'"]));
+    }
+    let (fields, _) = fixed_fields(p, 1, 0)?;
+    if fields.is_empty() {
+        return Err(p.unexpected(&["a variable name"]));
+    }
+    let mut seen: Vec<String> = vec![key.to_lowercase(), found.to_lowercase()];
+    if seen[0] == seen[1] {
+        return Err(missing("a KEY variable other than the IN variable"));
+    }
+    for field in &fields {
+        let lower = field.name.to_lowercase();
+        if seen[1..].contains(&lower) || lower == seen[0] {
+            return Err(SyntaxError::new(
+                p.span(),
+                format!("variable {} is named twice", field.name),
+            ));
+        }
+        seen.push(lower);
+    }
+    Ok(Command::KeyedDataList(KeyedDataList {
+        file,
+        key,
+        found,
+        encoding,
+        fields,
+    }))
 }

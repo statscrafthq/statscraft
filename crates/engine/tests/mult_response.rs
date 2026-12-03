@@ -1,5 +1,6 @@
 //! MULT RESPONSE on synthetic data whose counts are worked out by hand in the comments.
 
+use crate::common::tables;
 use statscraft_engine::session::{RunResult, Session};
 use statscraft_engine::{Cell, Table, cell_text};
 
@@ -27,10 +28,6 @@ fn run(source: &str) -> RunResult {
     session
         .run(source, None)
         .unwrap_or_else(|errors| panic!("{errors:?}"))
-}
-
-fn tables(result: &RunResult) -> Vec<&Table> {
-    result.commands.iter().flat_map(|c| &c.tables).collect()
 }
 
 /// The numbers of the row whose header cells read `headers`, in order.

@@ -7,6 +7,7 @@
 //! rotations; oblimin by gradient projection (Bernaards and Jennrich); promax from the
 //! varimax solution; k-means by Lloyd's algorithm. PSPP comparisons are in reference_factor.rs.
 
+use crate::common::{label, number};
 use statscraft_data::Values;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
@@ -81,21 +82,6 @@ fn find<'t>(tables: &'t [Table], title: &str) -> &'t Table {
             tables.iter().map(|t| &t.title).collect::<Vec<_>>()
         )
     })
-}
-
-fn number(cell: &Cell) -> f64 {
-    match cell {
-        Cell::Number(n) => *n,
-        other => panic!("not a number: {other:?}"),
-    }
-}
-
-fn label(cell: &Cell) -> String {
-    match cell {
-        Cell::Text(t) => t.clone(),
-        Cell::Number(n) => n.to_string(),
-        Cell::Empty => String::new(),
-    }
 }
 
 /// The numbers of the row whose last row header is `row` (the first such row).
@@ -549,6 +535,58 @@ fn missing_values_weights_and_select() {
     assert!(scores.get(25).is_some() && scores.get(3).is_none());
 }
 
+/// The message of the first command that fails.
+fn error_of(syntax: &str) -> String {
+    let (commands, errors) = parse(&format!("{DATA}{syntax}"));
+    assert!(errors.is_empty(), "{errors:?}");
+    let mut engine = Engine::default();
+    for command in &commands {
+        if let Err(error) = engine.execute(&command.command) {
+            return error.to_string();
+        }
+    }
+    panic!("no error from {syntax}");
+}
+
+#[test]
+fn select_skips_missing_values_and_refuses_a_value_of_the_wrong_type() {
+    // g = 2 is user-missing: no case has a valid 2, so nothing is left for the matrix
+    let message = error_of("MISSING VALUES g (2).\nFACTOR VARIABLES=x1 TO x6 /SELECT=g(2).");
+    assert!(message.contains("too few cases"), "{message}");
+    // with INCLUDE it counts: the 20 cases of group 2, none of them missing an item
+    let tables = run(
+        "MISSING VALUES g (2).\nFACTOR VARIABLES=x1 TO x6 /MISSING=INCLUDE /SELECT=g(2) /PRINT=UNIVARIATE.",
+    );
+    assert_eq!(row(find(&tables, "Descriptive Statistics"), "x2")[2], 20.0);
+    // quoted text for a numeric variable selected nothing, silently
+    let message = error_of("FACTOR VARIABLES=x1 TO x6 /SELECT=g('1').");
+    assert!(
+        message.contains("SELECT") && message.contains("numeric"),
+        "{message}"
+    );
+    // the manual: SELECT is not valid with matrix input
+    let message = error_of("FACTOR MATRIX=IN(COR=*) /SELECT=g(1).");
+    assert!(message.contains("MATRIX=IN"), "{message}");
+}
+
+#[test]
+fn a_later_mineigen_replaces_an_earlier_factors() {
+    // the eigenvalues of R are 3.27, 1.55, 0.49, ...: two are above 1
+    let factors = |syntax: &str| {
+        let tables = run(&format!(
+            "FACTOR VARIABLES=x1 TO x6 {syntax} /PRINT=EXTRACTION."
+        ));
+        find(&tables, "Component Matrix").columns.len() - 1
+    };
+    assert_eq!(factors("/CRITERIA=FACTORS(1) /CRITERIA=MINEIGEN(1)"), 2);
+    assert_eq!(factors("/CRITERIA=MINEIGEN(1) /CRITERIA=FACTORS(3)"), 3);
+    // within one CRITERIA, FACTORS overrides MINEIGEN in either order
+    assert_eq!(factors("/CRITERIA=FACTORS(1) MINEIGEN(1)"), 1);
+    assert_eq!(factors("/CRITERIA=MINEIGEN(1) FACTORS(1)"), 1);
+    // another criterion leaves FACTORS alone
+    assert_eq!(factors("/CRITERIA=FACTORS(3) /CRITERIA=ITERATE(50)"), 3);
+}
+
 #[test]
 fn analysis_order_sort_blank_and_matrix_input() {
     // ANALYSIS: TO runs in the order of VARIABLES; LISTWISE still uses every VARIABLES variable
@@ -684,6 +722,40 @@ fn analysis_order_sort_blank_and_matrix_input() {
     }
     let cov = find(&from_cov, "Covariance Matrix");
     assert!(close(row(cov, "x1")[0], sd[0] * sd[0], 1e-9));
+}
+
+#[test]
+fn a_model_with_more_parameters_than_correlations_has_no_goodness_of_fit_test() {
+    for method in ["ML", "GLS"] {
+        // 6 variables, 4 factors: df would be -3
+        let mut engine = Engine::default();
+        let tables = run_on(
+            &mut engine,
+            &format!("{DATA}FACTOR VARIABLES=x1 TO x6 /CRITERIA=FACTORS(4) /EXTRACTION={method}."),
+        );
+        assert!(
+            tables.iter().all(|t| t.title != "Goodness-of-fit Test"),
+            "{method}"
+        );
+        assert!(
+            engine
+                .warnings()
+                .iter()
+                .any(|w| w.contains("goodness-of-fit test is left out")),
+            "{method}: {:?}",
+            engine.warnings()
+        );
+        // 3 factors: df 0, the test stays with a chi-square and no significance
+        let tables = run(&format!(
+            "FACTOR VARIABLES=x1 TO x6 /CRITERIA=FACTORS(3) /EXTRACTION={method}."
+        ));
+        let fit = find(&tables, "Goodness-of-fit Test");
+        assert!(
+            matches!(fit.rows[0][1], Cell::Number(d) if d == 0.0),
+            "{method}"
+        );
+        assert!(matches!(fit.rows[0][2], Cell::Empty), "{method}");
+    }
 }
 
 #[test]
@@ -1093,7 +1165,153 @@ fn covariance_image_factoring_is_the_correlation_analysis_scaled() {
 }
 
 #[test]
-fn covariance_varimax_rotates_the_rescaled_loadings() {
+fn covariance_image_eigenvalues_and_mineigen_are_on_the_covariance_scale() {
+    // R (lab/oracles/factor-cov-a15): the eigenvalues of cov(X) and their percents of its
+    // trace; the total image variance, sum of var(i) (1 - 1 / r^ii), is 256.798, so
+    // MINEIGEN(n) is n times 51.3596
+    let factors = |mineigen: &str| {
+        let tables = on_scales(&format!(
+            "FACTOR VARIABLES=x1 TO x5 /METHOD=COVARIANCE /PRINT=INITIAL EXTRACTION \
+             /CRITERIA=MINEIGEN({mineigen}) /EXTRACTION=IMAGE /ROTATION=NOROTATE."
+        ));
+        let v = find(&tables, "Total Variance Explained");
+        check(
+            &row(v, "1")[..3],
+            &[785.982055196670, 87.0111149142376, 87.0111149142376],
+            1e-9,
+            "first initial eigenvalue",
+        );
+        check(
+            &matrix_rows(v, "3")[0][..2],
+            &[6.98924657590174, 0.773735396322194],
+            1e-9,
+            "third initial eigenvalue",
+        );
+        (find(&tables, "Factor Matrix").columns.len() - 1) / 2
+    };
+    // 1.5 times 51.36 is 77.04: two eigenvalues above it (the correlation eigenvalues, 2.13
+    // and 1.32, had one above 1.5); 3 times 51.36 is 154.08: one
+    assert_eq!(factors("1.5"), 2);
+    assert_eq!(factors("3"), 1);
+}
+
+/// The numbers of every row labelled `name` in a matrix table, an empty cell as NaN.
+fn matrix_rows(table: &Table, name: &str) -> Vec<Vec<f64>> {
+    let h = table.row_headers;
+    table
+        .rows
+        .iter()
+        .filter(|r| label(&r[h - 1]) == name)
+        .map(|r| {
+            r[h..]
+                .iter()
+                .map(|c| match c {
+                    Cell::Empty => f64::NAN,
+                    c => number(c),
+                })
+                .collect()
+        })
+        .collect()
+}
+
+#[test]
+fn covariance_repr_reproduces_the_covariances() {
+    // R: the raw loadings L of two components of cov(X), L L' and cov(X) - L L'; residuals
+    // divided by the two standard deviations above 0.05: 3 of 10
+    let tables = on_scales(
+        "FACTOR VARIABLES=x1 TO x5 /METHOD=COVARIANCE /PRINT=REPR /CRITERIA=FACTORS(2) \
+         /ROTATION=NOROTATE.",
+    );
+    let t = find(&tables, "Reproduced Covariances");
+    let x1 = matrix_rows(t, "x1");
+    check(
+        &x1[0],
+        &[
+            0.0692508803206785,
+            0.222329697809789,
+            2.35833515195246,
+            0.0595307652844517,
+            6.27481811717622,
+        ],
+        1e-9,
+        "reproduced x1",
+    );
+    check(
+        &x1[1][1..],
+        &[
+            1.39514466116457,
+            -0.053591562208871,
+            -0.0610512781049645,
+            -0.0386642710223688,
+        ],
+        1e-9,
+        "residual x1",
+    );
+    let x3 = matrix_rows(t, "x3");
+    check(&[x3[0][4]], &[115.157214618576], 1e-9, "reproduced x3 x5");
+    check(&[x3[1][1]], &[-0.220965939050186], 1e-9, "residual x3 x2");
+    let caption = t.caption.as_deref().unwrap();
+    assert!(
+        caption.contains("There are 3 (30%) nonredundant residuals"),
+        "{caption}"
+    );
+}
+
+#[test]
+fn covariance_rotations_turn_the_raw_loadings() {
+    // R (lab/oracles/factor-cov-a15): the raw loadings of two components of cov(X), turned by
+    // varimax(normalize = FALSE), and by promax as the manual gives it (varimax with Kaiser
+    // normalization, the target from the rows divided by their length, power 4). Turning the
+    // rescaled loadings instead gives other numbers (x1 0.2007 and 0.1912 below).
+    let rotated = |syntax: &str| {
+        on_scales(&format!(
+            "FACTOR VARIABLES=x1 TO x5 /METHOD=COVARIANCE /PRINT=ROTATION \
+             /CRITERIA=FACTORS(2) RCONVERGE(0.0000000001) ITERATE(1000) {syntax}."
+        ))
+    };
+    let names = ["x1", "x2", "x3", "x4", "x5"];
+    let tables = rotated("NOKAISER /ROTATION=VARIMAX");
+    let t = find(&tables, "Rotated Component Matrix");
+    let raw = [
+        [0.224106996602413, 0.137938154237776],
+        [0.781944830562076, 0.341387708019968],
+        [3.94697970919368, 10.6844215207773],
+        [0.201841971957100, 0.103644761957545],
+        [27.6528792084606, 0.562675430794991],
+    ];
+    for (i, name) in names.iter().enumerate() {
+        check(&row(t, name)[..2], &raw[i], 1e-6, "NOKAISER varimax raw");
+    }
+    check(
+        &row(t, "x1")[2..],
+        &[0.227422972907438, 0.139979142060316],
+        1e-6,
+        "NOKAISER varimax rescaled x1",
+    );
+    let tables = rotated("/ROTATION=PROMAX");
+    let t = find(&tables, "Pattern Matrix");
+    let raw = [
+        [0.184992130551018, 0.139945999925672],
+        [0.686470039368774, 0.341748977387993],
+        [0.838628000978257, 11.1118487726372],
+        [0.172647634163981, 0.104475263729997],
+        [27.6500039039121, 0.028784638891905],
+    ];
+    for (i, name) in names.iter().enumerate() {
+        check(&row(t, name)[..2], &raw[i], 1e-6, "PROMAX raw pattern");
+    }
+    check(
+        &row(t, "x1")[2..],
+        &[0.187729347732201, 0.142016696632031],
+        1e-6,
+        "PROMAX rescaled x1",
+    );
+    let phi = find(&tables, "Component Correlation Matrix");
+    check(&row(phi, "1"), &[1.0, 0.29827269363871], 1e-6, "PROMAX phi");
+}
+
+#[test]
+fn covariance_varimax_with_kaiser_normalization_matches_r() {
     let tables = on_scales(
         "FACTOR VARIABLES=x1 TO x5 /METHOD=COVARIANCE /PRINT=EXTRACTION ROTATION \
          /CRITERIA=FACTORS(2) RCONVERGE(0.0000000001) ITERATE(1000) /ROTATION=VARIMAX.",
@@ -1624,4 +1842,46 @@ fn matrix_in_fac_refuses_what_a_loading_matrix_cannot_give() {
         run_error("DATA LIST FREE /a b.\nBEGIN DATA.\n1 2\nEND DATA.\nFACTOR MATRIX=IN(FAC=*).")
             .contains("ROWTYPE_")
     );
+}
+
+#[test]
+fn quick_cluster_of_a_hundred_thousand_cases_does_not_take_quadratic_time() {
+    // 100,000 cases in three groups, one case in ten without a value: counting the cases left
+    // out by looking each up in the list of the cases used took 58 seconds at 100,000 cases and
+    // never ended at a million. The data are built as columns (no text to parse) and there is
+    // no clock: the quadratic version does not end, so the test does not either.
+    let (mut a, mut b) = (Vec::new(), Vec::new());
+    for i in 0..100_000u32 {
+        let (g, noise) = (i % 3, f64::from(i % 17) / 17.0);
+        a.push(Some(f64::from(g) * 4.0 + noise));
+        b.push((i % 10 != 0).then(|| f64::from(g) * 5.0 + noise));
+    }
+    let mut data = statscraft_data::Dataset::new(a.len());
+    data.set_numeric_values("a", a).unwrap();
+    data.set_numeric_values("b", b).unwrap();
+    let tables = run_on(
+        &mut Engine::with_dataset(Some(data)),
+        "QUICK CLUSTER a b /CRITERIA=CLUSTER(3) MXITER(10).",
+    );
+    let t = find(&tables, "Number of Cases in each Cluster");
+    let text = |r: usize| match &t.rows[r][t.row_headers.max(1)] {
+        Cell::Number(n) => *n,
+        other => panic!("{other:?}"),
+    };
+    // 90,000 cases used, the 10,000 without b are counted as missing
+    let missing = t
+        .rows
+        .iter()
+        .find(|r| matches!(&r[0], Cell::Text(x) if x == "Missing"))
+        .map(|r| {
+            r.iter().find_map(|c| {
+                if let Cell::Number(n) = c {
+                    Some(*n)
+                } else {
+                    None
+                }
+            })
+        });
+    assert_eq!(missing, Some(Some(10_000.0)), "{:?}", t.rows);
+    assert!(text(0) > 0.0);
 }

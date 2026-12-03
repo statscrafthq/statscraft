@@ -2,6 +2,7 @@
 //! published rules, and each test runs the written preparation syntax on the data to check that
 //! it makes those values.
 
+use crate::common::fails;
 use statscraft_data::{Measure, Values};
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
@@ -19,18 +20,6 @@ fn run(source: &str) -> (Engine, Vec<Table>) {
         }
     }
     (engine, tables)
-}
-
-fn fails(source: &str) -> String {
-    let mut engine = Engine::default();
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?}");
-    for command in &commands {
-        if let Err(error) = engine.execute(&command.command) {
-            return error.to_string();
-        }
-    }
-    panic!("{source} ran without an error");
 }
 
 static RUNS: AtomicUsize = AtomicUsize::new(0);

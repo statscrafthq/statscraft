@@ -80,6 +80,8 @@ The cases, in a grid that draws only the visible cells.
 - A click on a row number or a column name selects the whole case or variable. Shift+click selects a range, Ctrl+click adds or removes one.
 - Dragging across cells selects the block. Dragging across column names or row numbers selects the variables or cases in between.
 - Ctrl+C copies the selection as tab-separated text, with the variable names as the first line, for a spreadsheet or a text editor. One cell copies as its text alone. More than two million cells are not copied.
+- Ctrl+V, or Paste in the menu of a cell, puts tab-separated text from the clipboard into the cells from the selected one on. Each cell is read as if you had typed it, a paste below the last case adds the cases it needs, and one Ctrl+Z takes the whole paste back. A cell that does not fit its variable stops the paste, and the status line names its row and variable. A paste takes at most 200,000 cells, and fewer in a file of very many cases.
+- **Fill handle**: a small square on the lower right corner of the selected cells. Drag it over more cells, down, up, right or left (within the cases and variables the data has), and the selection goes on over them. Numbers that step by the same amount continue the series (1, 2, 3 goes on 4, 5; dates a day apart go on by the day), a lone number or any other cells are repeated over and over. It is a paste of those values: each cell is read as if you had typed it, a cell that does not fit its variable stops the whole fill, and one Ctrl+Z takes it back. Hold the handle below or above the cells and the grid scrolls on, faster the further out the pointer is, so a fill can reach cases far off screen; selecting by dragging scrolls the same way, and so does dragging along the column headers (sideways) or the row numbers (up and down) to select columns or rows. The same from syntax, for the cases 5 to 20 of x going on from 3 by 2: `IF ($CASENUM >= 5 AND $CASENUM <= 20) x = 3 + ($CASENUM - 4) * 2.`
 
 ## The Variables tab
 
@@ -121,15 +123,17 @@ A right click opens a menu over what it lands on. The top of the menu names what
   - Frequencies or Descriptives (numeric variables only), run at once.
   - Rename.
   - Insert variable before: a new numeric variable `new_1`.
-  - Copy, Delete.
+  - Filter by values...: lists the distinct values of the variable with their counts (up to 2,000), a search box and a check box for each; Check shown and Uncheck shown act on the values the search shows. OK keeps the cases with a checked value through a filter variable, so no case is deleted, for example `COMPUTE filter_$ = (ANY(region, 'north', 'east')).` then `FILTER BY filter_$.`. From the command line or MCP, FREQUENCIES gives the same list of values and counts, and the syntax is the same.
+  - Change to numeric, on a text column whose values are all plain numbers (such a column shows `(123)` after its name): runs `ALTER TYPE` with a format that holds every value, and blank values become missing. Ctrl+Z brings the text back. The same columns carry `numbers_as_text` in `describe` on the command line and in MCP.
+  - Copy, Paste (from the first case of the first column), Delete.
 - **On a cell**:
-  - Copy, Edit, Clear value.
+  - Copy, Paste, Edit, Clear value.
   - Only cases where the variable has this value: a filter that leaves the other cases out of analyses (`FILTER BY`). It compares the stored value, not the rounded one shown.
   - Stop filtering.
   - Keep only cases where...: opens Select Cases to delete the other cases.
   - Sort ascending or descending by the variable.
-- **On a row number**: Copy, or Delete case.
-- **In the Variables tab**, the menu on row numbers is the one of the column names. On a cell it starts with Edit for that field.
+- **On a row number**: Copy, Paste (from the first variable of the first case), or Delete case.
+- **In the Variables tab**, the menu on row numbers is the one of the column names, without Paste. On a cell it starts with Edit for that field.
 
 How the items behave:
 
@@ -359,7 +363,7 @@ A note under the table names the test, the level and the adjustment.
 
 A multiple response set is one question with several answers allowed, stored as several variables. In the sample file, five yes or no variables record which channels a customer used, and the set `$channels` groups them.
 
-- Define a set with **Data > Define Multiple Response Sets...**. A dichotomy set counts one value (such as 1 for "used") across its variables. A category set gathers the codes of several variables (first answer, second answer and so on). Saving the data keeps the set in the file.
+- Define a set with **Data > Define Multiple Response Sets...**. A dichotomy set counts one value (such as 1 for "used") across its variables. A category set gathers the codes of several variables (first answer, second answer and so on). Saving the data keeps the set in the file. The dialog lists the sets already in the dataset under **Defined sets** with their type, label and variables. Click a set or **Edit** to load it into the form, change it and save it under the same name.
 - Put the set in **Rows** or **Columns** like a variable. Each answer becomes a row or column.
 - Percentages of a set are of the respondents, so a column can add up to more than 100%. A respondent who gave none of the answers is left out of the set.
 - The tests work with sets too. A note under the table says how they take into account that one respondent can be in several categories.
@@ -571,7 +575,7 @@ Every change and every result in the window comes from syntax run by the engine,
 Edit > Settings holds every setting of the window in one dialog, with its sections in a list on the left. A change applies at once and is saved. **Close** or Escape closes the dialog.
 
 - **Language**
-  - **Language of the window**: **System** (the default), **English** or **Español**. See [The language of the window](#the-language-of-the-window).
+  - **Language of the window**: **System** (the default), **English**, **Español**, **Português (Brasil)**, **Deutsch** or **Français**. See [The language of the window](#the-language-of-the-window).
 - **Editor**
   - **Syntax colors**: the colors and background of the syntax editor. Statscraft Light (the default) and Statscraft Dark are in the Statscraft colors. The ready-made editor themes are Catppuccin Latte and Mocha, One Dark, Solarized Light and Dark, and GitHub Light and Dark.
   - **Wrap long lines** (on by default) wraps them at the window edge.
@@ -591,10 +595,10 @@ Edit > Settings holds every setting of the window in one dialog, with its sectio
 
 ## The language of the window
 
-The window speaks English or Spanish. Edit > Settings > Language chooses:
+The window speaks English, Spanish, Brazilian Portuguese, German or French. Edit > Settings > Language chooses:
 
-- **System** (the default) follows the language of the computer: Spanish when the system is set to Spanish, English otherwise.
-- **English** or **Español** keeps that language whatever the system says.
+- **System** (the default) follows the language of the computer: Spanish, Brazilian Portuguese, German or French when the system is set to one of them, English otherwise.
+- **English**, **Español**, **Português (Brasil)**, **Deutsch** or **Français** keeps that language whatever the system says.
 
 The menus, the toolbars, the status bar, the Settings dialog, the headers and right-click menus of the grids, and the OK, Paste, Reset and Cancel buttons of the dialogs change as soon as you choose; there is no need to start again.
 

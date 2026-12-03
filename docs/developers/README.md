@@ -36,7 +36,7 @@ On start, the window listens on a random TCP port of `127.0.0.1` and writes the 
 
 ## Session folders
 
-A command-line session lives in `.statscraft/sessions/<name>/` under the current folder. The MCP server keeps its sessions in the user data folder instead (see [Sessions and the window](../mcp.md#sessions-and-the-window)). A name may hold letters, digits, `-` and `_`.
+A command-line session lives in `.statscraft/sessions/<name>/` under the current folder. The MCP server keeps its sessions in the user data folder instead (see [Sessions and the window](../mcp.md#sessions-and-the-window)). A name may hold letters, digits, `-` and `_`, up to 64 characters.
 
 | What | Kept | Where in the session folder |
 |---|---|---|

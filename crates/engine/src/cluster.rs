@@ -283,7 +283,33 @@ pub(crate) fn proximity_table(
     }
 }
 
+/// The value the pair of clusters `i` and `j` is chosen by.
+fn linkage_value(
+    method: Linkage,
+    s: &Matrix,
+    size: &[f64],
+    within: &[f64],
+    i: usize,
+    j: usize,
+) -> f64 {
+    match method {
+        Linkage::BetweenGroups => s[i][j] / (size[i] * size[j]),
+        Linkage::WithinGroups => {
+            let t = size[i] + size[j];
+            (within[i] + within[j] + s[i][j]) / (t * (t - 1.0) / 2.0)
+        }
+        _ => s[i][j],
+    }
+}
+
 /// The agglomeration schedule of the method on the proximities `s`.
+///
+/// Each step takes the first pair, by row and then column, that is better than every pair
+/// before it by a margin (so pairs that tie within rounding go to the first). A scan of every
+/// pair at every step is cubic in the items; here each row keeps a bound that no pair of it is
+/// better than, and a row whose bound cannot beat the best so far by the margin is passed over.
+/// That cannot change which pair is taken, since the best only gets better as the scan goes on
+/// and the margin moves with it the same way; the schedule is the cubic scan's, bit for bit.
 pub(crate) fn agglomerate(s: &Matrix, similarity: bool, method: Linkage) -> Vec<Stage> {
     let n = s.len();
     let mut s = s.clone();
@@ -292,29 +318,30 @@ pub(crate) fn agglomerate(s: &Matrix, similarity: bool, method: Linkage) -> Vec<
     let mut active = vec![true; n];
     let mut ward = 0.0;
     let mut stages = Vec::with_capacity(n.saturating_sub(1));
-    let better = |c: f64, best: f64| {
-        let margin = 1e-10 * best.abs().max(1.0);
-        match similarity {
-            true => c > best + margin,
-            false => c < best - margin,
-        }
-    };
+    // a pair is better when sign * value is smaller by the margin
+    let sign = if similarity { -1.0 } else { 1.0 };
+    let margin = |best: f64| 1e-10 * best.abs().max(1.0);
+    let better = |c: f64, best: f64| sign * c < sign * best - margin(best);
+    // for each row i, a bound at or below sign * value of every pair (i, j > i); stale after a
+    // merge removes or raises a pair, which only makes the bound lower than it needs to be
+    let mut bound = vec![f64::NEG_INFINITY; n];
     for _ in 1..n {
         let mut best: Option<(usize, usize, f64)> = None;
         for i in (0..n).filter(|&i| active[i]) {
+            if let Some((_, _, b)) = best
+                && bound[i] >= sign * b - margin(b)
+            {
+                continue;
+            }
+            let mut lowest = f64::INFINITY;
             for j in (i + 1..n).filter(|&j| active[j]) {
-                let c = match method {
-                    Linkage::BetweenGroups => s[i][j] / (size[i] * size[j]),
-                    Linkage::WithinGroups => {
-                        let t = size[i] + size[j];
-                        (within[i] + within[j] + s[i][j]) / (t * (t - 1.0) / 2.0)
-                    }
-                    _ => s[i][j],
-                };
+                let c = linkage_value(method, &s, &size, &within, i, j);
+                lowest = lowest.min(sign * c);
                 if best.is_none_or(|(_, _, b)| better(c, b)) {
                     best = Some((i, j, c));
                 }
             }
+            bound[i] = lowest;
         }
         let Some((q, p, chosen)) = best else { break };
         let spq = s[q][p];
@@ -347,6 +374,13 @@ pub(crate) fn agglomerate(s: &Matrix, similarity: bool, method: Linkage) -> Vec<
         within[q] += within[p] + spq;
         size[q] += np;
         active[p] = false;
+        // the pairs that changed are those of cluster q: the row of q starts again, and the pair
+        // (r, q) of each row before it may now be better than that row's bound
+        bound[q] = f64::NEG_INFINITY;
+        for r in (0..q).filter(|&r| active[r]) {
+            let c = linkage_value(method, &s, &size, &within, r, q);
+            bound[r] = bound[r].min(sign * c);
+        }
     }
     stages
 }
@@ -967,4 +1001,189 @@ fn cluster_plots(
         ));
     }
     charts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The schedule as the cubic scan of every pair at every step makes it, kept to check the
+    /// faster one against.
+    fn agglomerate_by_scanning(s: &Matrix, similarity: bool, method: Linkage) -> Vec<Stage> {
+        let n = s.len();
+        let mut s = s.clone();
+        let mut size = vec![1.0; n];
+        let mut within = vec![0.0; n];
+        let mut active = vec![true; n];
+        let mut ward = 0.0;
+        let mut stages = Vec::with_capacity(n.saturating_sub(1));
+        let better = |c: f64, best: f64| {
+            let margin = 1e-10 * best.abs().max(1.0);
+            match similarity {
+                true => c > best + margin,
+                false => c < best - margin,
+            }
+        };
+        for _ in 1..n {
+            let mut best: Option<(usize, usize, f64)> = None;
+            for i in (0..n).filter(|&i| active[i]) {
+                for j in (i + 1..n).filter(|&j| active[j]) {
+                    let c = match method {
+                        Linkage::BetweenGroups => s[i][j] / (size[i] * size[j]),
+                        Linkage::WithinGroups => {
+                            let t = size[i] + size[j];
+                            (within[i] + within[j] + s[i][j]) / (t * (t - 1.0) / 2.0)
+                        }
+                        _ => s[i][j],
+                    };
+                    if best.is_none_or(|(_, _, b)| better(c, b)) {
+                        best = Some((i, j, c));
+                    }
+                }
+            }
+            let Some((q, p, chosen)) = best else { break };
+            let spq = s[q][p];
+            let (np, nq) = (size[p], size[q]);
+            let coefficient = match method {
+                Linkage::Ward => {
+                    ward += 0.5 * spq;
+                    ward
+                }
+                _ => chosen,
+            };
+            stages.push(Stage { q, p, coefficient });
+            for r in (0..n).filter(|&r| active[r] && r != p && r != q) {
+                let (spr, sqr, nr) = (s[p][r], s[q][r], size[r]);
+                let pick = |a: f64, b: f64, low: bool| if low { a.min(b) } else { a.max(b) };
+                let t = match method {
+                    Linkage::BetweenGroups | Linkage::WithinGroups => spr + sqr,
+                    Linkage::Single => pick(spr, sqr, !similarity),
+                    Linkage::Complete => pick(spr, sqr, similarity),
+                    Linkage::Centroid => {
+                        let m = np + nq;
+                        np / m * spr + nq / m * sqr - np * nq / (m * m) * spq
+                    }
+                    Linkage::Median => (spr + sqr) / 2.0 - spq / 4.0,
+                    Linkage::Ward => {
+                        ((nr + np) * spr + (nr + nq) * sqr - nr * spq) / (np + nq + nr)
+                    }
+                };
+                s[q][r] = t;
+                s[r][q] = t;
+            }
+            within[q] += within[p] + spq;
+            size[q] += np;
+            active[p] = false;
+        }
+        stages
+    }
+
+    /// A symmetric matrix of `n` items from a seed: values drawn from `levels`, so that many pairs
+    /// tie, plus `spread` of rounding-sized noise so that some tie only within the margin.
+    fn matrix(n: usize, seed: u64, levels: u64, spread: f64) -> Matrix {
+        let mut state = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        let mut next = || {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            state >> 33
+        };
+        let mut m = vec![vec![0.0; n]; n];
+        for (i, j) in (0..n).flat_map(|i| (i + 1..n).map(move |j| (i, j))) {
+            let v = (next() % levels) as f64 + 1.0 + (next() % 7) as f64 * spread;
+            m[i][j] = v;
+            m[j][i] = v;
+        }
+        m
+    }
+
+    /// Every stage with its coefficient as bits, so that a NaN equals itself and 0.0 is not -0.0.
+    fn bits(stages: Vec<Stage>) -> Vec<(usize, usize, u64)> {
+        let bits = |s: Stage| (s.q, s.p, s.coefficient.to_bits());
+        stages.into_iter().map(bits).collect()
+    }
+
+    const METHODS: [Linkage; 7] = [
+        Linkage::BetweenGroups,
+        Linkage::WithinGroups,
+        Linkage::Single,
+        Linkage::Complete,
+        Linkage::Centroid,
+        Linkage::Median,
+        Linkage::Ward,
+    ];
+
+    /// The pruned scan takes the pair the scan of every pair takes, with every coefficient the
+    /// same to the bit: on matrices full of exact ties, of ties within the margin, of values
+    /// spaced about one margin apart (a chain of "not better" steps), and of plain numbers; for
+    /// dissimilarities and similarities and all seven methods.
+    #[test]
+    fn the_pruned_scan_gives_the_schedule_of_the_scan_of_every_pair() {
+        let mut runs = 0;
+        for method in METHODS {
+            for similarity in [false, true] {
+                for (n, levels, spread) in [
+                    (2, 3, 0.0),
+                    (3, 2, 0.0),
+                    (12, 3, 0.0),
+                    (40, 4, 0.0),
+                    (40, 1000, 0.0),
+                    (40, 3, 1e-12),
+                    (40, 3, 6e-11),
+                    (40, 3, 1.2e-10),
+                    (70, 5, 3e-11),
+                    (90, 1_000_000, 0.0),
+                ] {
+                    for seed in 0..4 {
+                        let m = matrix(n, seed, levels, spread);
+                        let fast = agglomerate(&m, similarity, method);
+                        let slow = agglomerate_by_scanning(&m, similarity, method);
+                        assert_eq!(
+                            bits(fast),
+                            bits(slow),
+                            "{method:?} similarity {similarity} n {n} levels {levels} spread {spread} seed {seed}"
+                        );
+                        runs += 1;
+                    }
+                }
+            }
+        }
+        assert_eq!(runs, 7 * 2 * 10 * 4);
+    }
+
+    #[test]
+    fn items_that_are_not_numbers_are_chosen_as_before() {
+        // a missing proximity (NaN) never wins a later comparison, and an item with none at all
+        let mut m = matrix(20, 9, 50, 0.0);
+        for k in [3, 7, 11] {
+            m[2][k] = f64::NAN;
+            m[k][2] = f64::NAN;
+        }
+        for method in [Linkage::Single, Linkage::Complete, Linkage::Ward] {
+            for similarity in [false, true] {
+                assert_eq!(
+                    bits(agglomerate(&m, similarity, method)),
+                    bits(agglomerate_by_scanning(&m, similarity, method)),
+                    "{method:?} {similarity}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_few_thousand_items_take_a_moment_not_minutes() {
+        let n = 1500;
+        let m = matrix(n, 5, 1_000_000, 0.0);
+        let started = std::time::Instant::now();
+        let stages = agglomerate(&m, false, Linkage::Ward);
+        assert_eq!(stages.len(), n - 1);
+        // the cubic scan took over a minute here in a debug build
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(20),
+            "{:?}",
+            started.elapsed()
+        );
+    }
 }

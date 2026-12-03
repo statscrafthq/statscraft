@@ -3,56 +3,57 @@
 
 use crate::analyze_dialogs::keywords;
 use crate::dialogs::whole;
+use crate::i18n::{t, t_args};
 use crate::stats_dialogs::{numeric, parse};
 use crate::syntax_text::{names, number, quote};
 use statscraft_data::{Dataset, Value, is_valid_name};
 
 /// Where PROXSCAL finds the proximities.
 pub const PROXSCAL_FORMATS: [&str; 3] = [
-    "Square matrices, one variable per object",
-    "One proximity per case, placed by a row and a column variable",
-    "A matrix file written by PROXIMITIES or CLUSTER",
+    "more-mds-format-square",
+    "more-mds-format-cases",
+    "more-mds-format-file",
 ];
 
 /// Which triangle of a square matrix holds the proximities; the first is the default.
 pub const PROXSCAL_SHAPES: [(&str, &str); 3] = [
-    ("LOWER", "Lower triangle"),
-    ("UPPER", "Upper triangle"),
-    ("BOTH", "Both triangles, averaged"),
+    ("LOWER", "more-mds-lower"),
+    ("UPPER", "more-mds-upper"),
+    ("BOTH", "more-mds-both"),
 ];
 
 pub const PROXSCAL_MODELS: [(&str, &str); 4] = [
-    ("IDENTITY", "Identity"),
-    ("WEIGHTED", "Weighted Euclidean"),
-    ("GENERALIZED", "Generalized Euclidean"),
-    ("REDUCED", "Reduced rank"),
+    ("IDENTITY", "more-mds-identity"),
+    ("WEIGHTED", "more-mds-weighted-euclidean"),
+    ("GENERALIZED", "more-mds-generalized-euclidean"),
+    ("REDUCED", "more-mds-reduced-rank"),
 ];
 
 pub const PROXSCAL_TRANSFORMATIONS: [(&str, &str); 4] = [
-    ("RATIO", "Ratio"),
-    ("INTERVAL", "Interval"),
-    ("ORDINAL", "Ordinal"),
-    ("SPLINE", "Spline"),
+    ("RATIO", "more-mds-ratio"),
+    ("INTERVAL", "more-mds-interval"),
+    ("ORDINAL", "more-ordinal"),
+    ("SPLINE", "more-mds-spline"),
 ];
 
 pub const PROXSCAL_STARTS: [(&str, &str); 3] = [
-    ("SIMPLEX", "Simplex"),
-    ("TORGERSON", "Torgerson"),
-    ("RANDOM", "Random"),
+    ("SIMPLEX", "more-mds-simplex"),
+    ("TORGERSON", "more-mds-torgerson"),
+    ("RANDOM", "more-mds-random"),
 ];
 
 /// The tables of /PRINT.
 pub const PROXSCAL_PRINT: [(&str, &str); 10] = [
-    ("INPUT", "Input proximities"),
-    ("RANDOM", "Stress of each random start"),
-    ("HISTORY", "Iteration history"),
-    ("STRESS", "Stress and fit measures"),
-    ("DECOMPOSITION", "Stress by object and source"),
-    ("COMMON", "Common space"),
-    ("DISTANCES", "Distances"),
-    ("WEIGHTS", "Space weights"),
-    ("INDIVIDUAL", "Individual spaces"),
-    ("TRANSFORMATIONS", "Transformed proximities"),
+    ("INPUT", "more-mds-input-proximities"),
+    ("RANDOM", "more-mds-random-stress"),
+    ("HISTORY", "more-iteration-history"),
+    ("STRESS", "more-mds-stress-fit"),
+    ("DECOMPOSITION", "more-mds-stress-by-object"),
+    ("COMMON", "more-mds-common-space"),
+    ("DISTANCES", "more-mds-distances"),
+    ("WEIGHTS", "more-mds-space-weights"),
+    ("INDIVIDUAL", "more-mds-individual-spaces"),
+    ("TRANSFORMATIONS", "more-mds-transformed-proximities"),
 ];
 
 const PROXSCAL_DEFAULT_PRINT: [bool; 10] = [
@@ -61,22 +62,22 @@ const PROXSCAL_DEFAULT_PRINT: [bool; 10] = [
 
 /// The charts of /PLOT; the last three take sources.
 pub const PROXSCAL_PLOT: [(&str, &str); 6] = [
-    ("STRESS", "Stress by dimensions"),
-    ("COMMON", "Common space"),
-    ("WEIGHTS", "Space weights"),
-    ("INDIVIDUAL", "Individual spaces"),
-    ("TRANSFORMATIONS", "Transformations"),
-    ("RESIDUALS", "Residuals"),
+    ("STRESS", "more-mds-stress-dimensions"),
+    ("COMMON", "more-mds-common-space"),
+    ("WEIGHTS", "more-mds-space-weights"),
+    ("INDIVIDUAL", "more-mds-individual-spaces"),
+    ("TRANSFORMATIONS", "more-mds-transformations"),
+    ("RESIDUALS", "more-mds-residuals"),
 ];
 
 const PROXSCAL_DEFAULT_PLOT: [bool; 6] = [false, true, true, false, false, false];
 
 /// The files of /OUTFILE.
 pub const PROXSCAL_OUTFILE: [(&str, &str); 4] = [
-    ("COMMON", "Common space"),
-    ("WEIGHTS", "Space weights"),
-    ("DISTANCES", "Distances"),
-    ("TRANSFORMATIONS", "Transformed proximities"),
+    ("COMMON", "more-mds-common-space"),
+    ("WEIGHTS", "more-mds-space-weights"),
+    ("DISTANCES", "more-mds-distances"),
+    ("TRANSFORMATIONS", "more-mds-transformed-proximities"),
 ];
 
 /// PROXSCAL: multidimensional scaling by majorization.
@@ -171,7 +172,7 @@ fn fraction(text: &str, what: &str, default: f64) -> Result<f64, String> {
     }
     match parse(text, what)? {
         v if (0.0..=1.0).contains(&v) => Ok(v),
-        _ => Err(format!("{what} must be from 0 to 1")),
+        _ => Err(t_args("more-mds-from-0-to-1", &[("what", what.into())])),
     }
 }
 
@@ -245,10 +246,13 @@ impl Proxscal {
         let mut objects = None;
         if self.format == 2 {
             if self.matrix_file.trim().is_empty() {
-                return Err("choose the matrix file".into());
+                return Err(t("more-mds-choose-matrix-file").into());
             }
         } else {
-            text.push_str(&format!(" {}", names(&self.variables, "the proximities")?));
+            text.push_str(&format!(
+                " {}",
+                names(&self.variables, t("more-mds-what-proximities"))?
+            ));
             let (row, column) = (self.row.trim(), self.column.trim());
             let extra = [row, column, source].map(String::from);
             numeric(
@@ -256,17 +260,18 @@ impl Proxscal {
                 self.variables.iter().chain(&self.weights).chain(&extra),
             )?;
             if !self.weights.is_empty() && self.weights.len() != self.variables.len() {
-                return Err(format!(
-                    "give one weight variable for each of the {} proximity variables",
-                    self.variables.len()
+                return Err(t_args(
+                    "more-mds-one-weight-each",
+                    &[("count", self.variables.len().into())],
                 ));
             }
             if self.square() {
                 let n = self.variables.len();
                 let cases = data.case_count();
                 if source.is_empty() && (cases == 0 || !cases.is_multiple_of(n)) {
-                    return Err(format!(
-                        "square matrices of {n} variables need a multiple of {n} cases; there are {cases}"
+                    return Err(t_args(
+                        "more-mds-square-cases",
+                        &[("n", n.into()), ("cases", cases.into())],
                     ));
                 }
                 if !source.is_empty() {
@@ -275,10 +280,10 @@ impl Proxscal {
                 objects = Some(n);
             } else {
                 if row.is_empty() || column.is_empty() {
-                    return Err("choose the row and the column variable".into());
+                    return Err(t("more-mds-choose-row-column").into());
                 }
                 if !source.is_empty() && !self.source_applies() {
-                    return Err("a source variable works with one proximity variable only".into());
+                    return Err(t("more-mds-source-one-proximity").into());
                 }
                 text.push_str(&format!("\n  /TABLE={row} BY {column}"));
                 if !source.is_empty() {
@@ -296,13 +301,16 @@ impl Proxscal {
         if let Some(n) = objects
             && n < 3
         {
-            return Err(format!("scaling needs at least 3 objects; there are {n}"));
+            return Err(t_args(
+                "more-mds-least-objects",
+                &[("least", 3.into()), ("count", n.into())],
+            ));
         }
         match self.start {
             0 => {}
             1 => text.push_str("\n  /INITIAL=TORGERSON"),
             _ => {
-                let n = count(&self.random_starts, 1, "the number of random starts", 1)?;
+                let n = count(&self.random_starts, 1, t("more-mds-what-random-starts"), 1)?;
                 text.push_str(&format!("\n  /INITIAL=RANDOM({n})"));
             }
         }
@@ -316,22 +324,35 @@ impl Proxscal {
         if self.similarities {
             text.push_str("\n  /PROXIMITIES=SIMILARITIES");
         }
-        let min = count(&self.min_dimensions, 1, "the fewest dimensions", 2)?;
-        let max = count(&self.max_dimensions, 1, "the most dimensions", 2)?;
+        let min = count(
+            &self.min_dimensions,
+            1,
+            t("more-mds-what-fewest-dimensions"),
+            2,
+        )?;
+        let max = count(
+            &self.max_dimensions,
+            1,
+            t("more-mds-what-most-dimensions"),
+            2,
+        )?;
         if min > max {
-            return Err("the fewest dimensions are more than the most".into());
+            return Err(t("more-mds-fewest-above-most").into());
         }
         if let Some(n) = objects
             && max as usize > n - 1
         {
-            return Err(format!("{n} objects allow at most {} dimensions", n - 1));
+            return Err(t_args(
+                "more-mds-objects-allow",
+                &[("objects", n.into()), ("dims", (n - 1).into())],
+            ));
         }
         match self.model {
             0 => {}
             3 => {
-                let rank = count(&self.rank, 1, "the rank", 2)?;
+                let rank = count(&self.rank, 1, t("more-mds-what-rank"), 2)?;
                 if rank >= max {
-                    return Err("the rank must be below the most dimensions".into());
+                    return Err(t("more-mds-rank-below").into());
                 }
                 text.push_str(&format!("\n  /MODEL=REDUCED({rank})"));
             }
@@ -347,13 +368,21 @@ impl Proxscal {
                 false => format!("DIMENSIONS({min},{max})"),
             });
         }
-        let iterations = count(&self.max_iterations, 1, "the most iterations", 100)?;
+        let iterations = count(&self.max_iterations, 1, t("more-what-most-iterations"), 100)?;
         if iterations != 100 {
             criteria.push(format!("MAXITER({iterations})"));
         }
         for (field, keyword, what) in [
-            (&self.diff_stress, "DIFFSTRESS", "the stress improvement"),
-            (&self.min_stress, "MINSTRESS", "the smallest stress"),
+            (
+                &self.diff_stress,
+                "DIFFSTRESS",
+                t("more-mds-what-stress-improvement"),
+            ),
+            (
+                &self.min_stress,
+                "MINSTRESS",
+                t("more-mds-what-smallest-stress"),
+            ),
         ] {
             let v = fraction(field, what, 0.0001)?;
             if v != 0.0001 {
@@ -400,11 +429,11 @@ impl Proxscal {
             2 if self.untie => "\n  /TRANSFORMATION=ORDINAL(UNTIE)".into(),
             2 => "\n  /TRANSFORMATION=ORDINAL".into(),
             _ => {
-                let degree = count(&self.degree, 1, "the degree of the spline", 2)?;
+                let degree = count(&self.degree, 1, t("more-mds-what-spline-degree"), 2)?;
                 if degree > 3 {
-                    return Err("the degree of the spline goes from 1 to 3".into());
+                    return Err(t("more-mds-spline-degree-range").into());
                 }
-                let knots = count(&self.knots, 0, "the number of interior knots", 1)?;
+                let knots = count(&self.knots, 0, t("more-mds-what-interior-knots"), 1)?;
                 format!("\n  /TRANSFORMATION=SPLINE DEGREE={degree} INKNOT={knots}")
             }
         })
@@ -446,34 +475,34 @@ impl Proxscal {
 /// The distance measures offered when ALSCAL makes its matrix from the data; the first is the
 /// default of PROXIMITIES.
 pub const ALSCAL_MEASURES: [(&str, &str); 4] = [
-    ("EUCLID", "Euclidean distance"),
-    ("SEUCLID", "Squared Euclidean distance"),
-    ("CHEBYCHEV", "Chebychev"),
-    ("BLOCK", "Block"),
+    ("EUCLID", "more-mds-euclidean"),
+    ("SEUCLID", "more-mds-squared-euclidean"),
+    ("CHEBYCHEV", "more-mds-chebychev"),
+    ("BLOCK", "more-mds-block"),
 ];
 
 /// How each variable is rescaled before the distances; the first leaves it as it is.
 pub const ALSCAL_STANDARDIZE: [(&str, &str); 7] = [
-    ("", "None"),
-    ("Z", "Z scores"),
-    ("SD", "Standard deviation 1"),
-    ("RANGE", "Range 1"),
-    ("MAX", "Largest value 1"),
-    ("MEAN", "Mean 1"),
-    ("RESCALE", "From 0 to 1"),
+    ("", "more-mds-standardize-none"),
+    ("Z", "more-mds-z-scores"),
+    ("SD", "more-mds-sd-1"),
+    ("RANGE", "more-mds-range-1"),
+    ("MAX", "more-mds-largest-1"),
+    ("MEAN", "more-mds-mean-1"),
+    ("RESCALE", "more-mds-0-to-1"),
 ];
 
 pub const ALSCAL_LEVELS: [(&str, &str); 4] = [
-    ("ORDINAL", "Ordinal"),
-    ("INTERVAL", "Interval"),
-    ("RATIO", "Ratio"),
-    ("NOMINAL", "Nominal"),
+    ("ORDINAL", "more-ordinal"),
+    ("INTERVAL", "more-mds-interval"),
+    ("RATIO", "more-mds-ratio"),
+    ("NOMINAL", "more-nominal"),
 ];
 
 pub const ALSCAL_PLOTS: [(&str, &str); 3] = [
-    ("", "None"),
-    ("DEFAULT", "Configuration and fit"),
-    ("ALL", "Configuration, fit and transformations"),
+    ("", "more-mds-plots-none"),
+    ("DEFAULT", "more-mds-config-fit"),
+    ("ALL", "more-mds-config-fit-transformations"),
 ];
 
 /// The dataset that holds the distances made from the data, so the open data stay active.
@@ -543,7 +572,7 @@ impl Default for Alscal {
 
 impl Alscal {
     pub fn syntax(&self, data: &Dataset) -> Result<String, String> {
-        let list = names(&self.variables, "Variables")?;
+        let list = names(&self.variables, t("more-variables"))?;
         numeric(data, &self.variables)?;
         let cases = data.case_count();
         let mut text = String::new();
@@ -572,16 +601,18 @@ impl Alscal {
         } else {
             let n = self.variables.len();
             if cases == 0 || !cases.is_multiple_of(n) {
-                return Err(format!(
-                    "square matrices of {n} variables need a multiple of {n} cases; there are {cases}"
+                return Err(t_args(
+                    "more-mds-square-cases",
+                    &[("n", n.into()), ("cases", cases.into())],
                 ));
             }
             text.push_str(&format!("ALSCAL VARIABLES={list}"));
             (n, cases / n)
         };
         if objects < 4 {
-            return Err(format!(
-                "scaling needs at least 4 objects; there are {objects}"
+            return Err(t_args(
+                "more-mds-least-objects",
+                &[("least", 4.into()), ("count", objects.into())],
             ));
         }
         match self.level {
@@ -596,9 +627,9 @@ impl Alscal {
             }
             3 => text.push_str("\n  /LEVEL=NOMINAL"),
             l => {
-                let degree = count(&self.degree, 1, "the degree", 1)?;
+                let degree = count(&self.degree, 1, t("more-mds-what-degree"), 1)?;
                 if degree > 4 {
-                    return Err("the degree goes from 1 to 4".into());
+                    return Err(t("more-mds-degree-range").into());
                 }
                 text.push_str(&format!("\n  /LEVEL={}({degree})", ALSCAL_LEVELS[l].0));
             }
@@ -606,53 +637,65 @@ impl Alscal {
         if self.unconditional {
             text.push_str("\n  /CONDITION=UNCONDITIONAL");
         }
-        let min = count(&self.min_dimensions, 1, "the fewest dimensions", 2)?;
-        let max = count(&self.max_dimensions, 1, "the most dimensions", 2)?;
+        let min = count(
+            &self.min_dimensions,
+            1,
+            t("more-mds-what-fewest-dimensions"),
+            2,
+        )?;
+        let max = count(
+            &self.max_dimensions,
+            1,
+            t("more-mds-what-most-dimensions"),
+            2,
+        )?;
         if max > 6 {
-            return Err("the command scales at most 6 dimensions".into());
+            return Err(t("more-mds-most-6-dimensions").into());
         }
         if min > max {
-            return Err("the fewest dimensions are more than the most".into());
+            return Err(t("more-mds-fewest-above-most").into());
         }
         if max as usize > objects - 1 {
-            return Err(format!(
-                "{objects} objects allow at most {} dimensions",
-                objects - 1
+            return Err(t_args(
+                "more-mds-objects-allow",
+                &[("objects", objects.into()), ("dims", (objects - 1).into())],
             ));
         }
         if self.indscal {
             if min < 2 {
-                return Err("the individual differences model needs at least 2 dimensions".into());
+                return Err(t("more-mds-indscal-dimensions").into());
             }
             if matrices < 2 {
-                return Err(
-                    "the individual differences model needs several matrices; there is one".into(),
-                );
+                return Err(t("more-mds-indscal-matrices").into());
             }
             text.push_str("\n  /MODEL=INDSCAL");
         }
         let mut criteria = Vec::new();
         let converge = match self.converge.trim() {
             "" => 0.001,
-            t => parse(t, "the convergence")?,
+            text => parse(text, t("more-mds-what-convergence"))?,
         };
         if converge < 0.0 {
-            return Err("the convergence cannot be negative".into());
+            return Err(t("more-mds-convergence-negative").into());
         }
         if converge != 0.001 {
             criteria.push(format!("CONVERGE({})", number(converge)));
         }
-        let iterations = count(&self.iterations, 1, "the most iterations", 30)?;
+        let iterations = count(&self.iterations, 1, t("more-what-most-iterations"), 30)?;
         if iterations != 30 {
             criteria.push(format!("ITER({iterations})"));
         }
-        let stress_min = fraction(&self.stress_min, "the smallest S-stress", 0.005)?;
+        let stress_min = fraction(
+            &self.stress_min,
+            t("more-mds-what-smallest-s-stress"),
+            0.005,
+        )?;
         if stress_min != 0.005 {
             criteria.push(format!("STRESSMIN({})", number(stress_min)));
         }
         let cutoff = match self.cutoff.trim() {
             "" => 0.0,
-            t => parse(t, "the cutoff")?,
+            text => parse(text, t("more-mds-what-cutoff"))?,
         };
         if cutoff != 0.0 {
             criteria.push(format!("CUTOFF({})", number(cutoff)));
@@ -696,73 +739,73 @@ impl Alscal {
 
 /// How the cases form sources; the last four take a number or a variable.
 pub const PREFSCAL_LAYOUTS: [&str; 5] = [
-    "All cases are one source",
-    "Cases per source",
-    "Number of sources",
-    "Row variable (numbers the rows of a source)",
-    "Source variable (numbers the sources)",
+    "more-mds-layout-one",
+    "more-mds-layout-cases",
+    "more-mds-layout-number",
+    "more-mds-layout-row",
+    "more-mds-layout-source",
 ];
 
 /// Keyword and label of each transformation of the proximities.
 pub const PREFSCAL_TRANSFORMATIONS: [(&str, &str); 4] = [
-    ("NONE", "None"),
-    ("LINEAR", "Linear"),
-    ("ORDINAL", "Ordinal"),
-    ("SPLINE", "Spline"),
+    ("NONE", "more-mds-transformation-none"),
+    ("LINEAR", "more-mds-linear"),
+    ("ORDINAL", "more-ordinal"),
+    ("SPLINE", "more-mds-spline"),
 ];
 
 pub const PREFSCAL_CONDITIONS: [(&str, &str); 3] = [
-    ("ROW", "Row"),
-    ("MATRIX", "Matrix (source)"),
-    ("UNCONDITIONAL", "Unconditional"),
+    ("ROW", "more-mds-row"),
+    ("MATRIX", "more-mds-matrix-source"),
+    ("UNCONDITIONAL", "more-mds-unconditional"),
 ];
 
 pub const PREFSCAL_MODELS: [(&str, &str); 3] = [
-    ("IDENTITY", "Identity"),
-    ("WEIGHTED", "Weighted Euclidean"),
-    ("GENERALIZED", "Generalized Euclidean"),
+    ("IDENTITY", "more-mds-identity"),
+    ("WEIGHTED", "more-mds-weighted-euclidean"),
+    ("GENERALIZED", "more-mds-generalized-euclidean"),
 ];
 
 /// The first is the command's own start; centroids and random starts take a number, the last
 /// reads the coordinates from a file.
 pub const PREFSCAL_STARTS: [(&str, &str); 7] = [
-    ("CLASSICAL", "Classical, triangle bounds"),
-    ("CLASSICAL(SPEARMAN)", "Classical, Spearman"),
-    ("CORRESPONDENCE", "Correspondence"),
-    ("ROSSCLIFF", "Ross-Cliff"),
-    ("CENTROIDS", "Centroids"),
-    ("RANDOM", "Random starts"),
-    ("", "Coordinates from a file"),
+    ("CLASSICAL", "more-mds-classical-triangle"),
+    ("CLASSICAL(SPEARMAN)", "more-mds-classical-spearman"),
+    ("CORRESPONDENCE", "more-mds-correspondence"),
+    ("ROSSCLIFF", "more-mds-ross-cliff"),
+    ("CENTROIDS", "more-mds-centroids"),
+    ("RANDOM", "more-mds-random-starts"),
+    ("", "more-mds-coordinates-file"),
 ];
 
 /// The entry of `PREFSCAL_STARTS` that reads a file.
 pub const PREFSCAL_START_FILE: usize = 6;
 
 pub const PREFSCAL_PRINT: [(&str, &str); 11] = [
-    ("INPUT", "Input data"),
-    ("MULTIPLE", "Multiple random starts"),
-    ("INITIAL", "Initial configuration"),
-    ("HISTORY", "Iteration history"),
-    ("MEASURES", "Measures"),
-    ("DECOMPOSITION", "Decomposition of stress"),
-    ("COMMON", "Common space"),
-    ("DISTANCES", "Distances"),
-    ("WEIGHTS", "Weights"),
-    ("INDIVIDUAL", "Individual spaces"),
-    ("TRANSFORMATIONS", "Transformed proximities"),
+    ("INPUT", "more-mds-input-data"),
+    ("MULTIPLE", "more-mds-multiple-starts"),
+    ("INITIAL", "more-mds-initial-configuration"),
+    ("HISTORY", "more-iteration-history"),
+    ("MEASURES", "more-mds-measures"),
+    ("DECOMPOSITION", "more-mds-stress-decomposition"),
+    ("COMMON", "more-mds-common-space"),
+    ("DISTANCES", "more-mds-distances"),
+    ("WEIGHTS", "more-mds-weights"),
+    ("INDIVIDUAL", "more-mds-individual-spaces"),
+    ("TRANSFORMATIONS", "more-mds-transformed-proximities"),
 ];
 
 pub const PREFSCAL_PLOT: [(&str, &str); 10] = [
-    ("MULTIPLE", "Random starts"),
-    ("INITIAL", "Initial common space"),
-    ("STRESS", "Scree plot"),
-    ("COMMON", "Common space"),
-    ("WEIGHTS", "Dimension weights"),
-    ("INDIVIDUAL", "Individual spaces"),
-    ("TRANSFORMATIONS", "Transformation plots"),
-    ("SHEPARD", "Shepard plots"),
-    ("FIT", "Fit plots"),
-    ("RESIDUALS", "Residual plots"),
+    ("MULTIPLE", "more-mds-random-starts"),
+    ("INITIAL", "more-mds-initial-common-space"),
+    ("STRESS", "more-mds-scree"),
+    ("COMMON", "more-mds-common-space"),
+    ("WEIGHTS", "more-mds-dimension-weights"),
+    ("INDIVIDUAL", "more-mds-individual-spaces"),
+    ("TRANSFORMATIONS", "more-mds-transformation-plots"),
+    ("SHEPARD", "more-mds-shepard"),
+    ("FIT", "more-mds-fit-plots"),
+    ("RESIDUALS", "more-mds-residual-plots"),
 ];
 
 // what the command prints and plots when PRINT and PLOT are left out
@@ -852,7 +895,10 @@ fn coordinates(file: &str, variables: &str, what: &str) -> Result<String, String
     let mut text = format!("({})", quote(file.trim()));
     for name in variables.split([' ', ',']).filter(|w| !w.is_empty()) {
         if !is_valid_name(name) {
-            return Err(format!("{name} is not a valid variable name for {what}"));
+            return Err(t_args(
+                "more-mds-not-valid-name-for",
+                &[("name", name.into()), ("what", what.into())],
+            ));
         }
         text.push_str(&format!(" {name}"));
     }
@@ -887,7 +933,7 @@ impl Prefscal {
     }
 
     pub fn syntax(&self, data: &Dataset) -> Result<String, String> {
-        let list = names(&self.variables, "the preference table")?;
+        let list = names(&self.variables, t("more-mds-what-preference-table"))?;
         numeric(data, &self.variables)?;
         let mut text = format!("PREFSCAL {list}");
         let value = self.layout_value.trim();
@@ -895,13 +941,13 @@ impl Prefscal {
             let key = ["", "ROWS", "SOURCES", "ROWS", "SOURCES"][self.layout];
             let inner = if self.layout_is_variable() {
                 if value.is_empty() {
-                    return Err("choose the variable of the layout".into());
+                    return Err(t("more-mds-choose-layout-variable").into());
                 }
                 numeric(data, [&self.layout_value])?;
                 value.to_string()
             } else {
-                match count(value, 1, "the layout number", 0)? {
-                    0 => return Err("give the number of the layout".into()),
+                match count(value, 1, t("more-mds-what-layout-number"), 0)? {
+                    0 => return Err(t("more-mds-give-layout-number").into()),
                     n => n.to_string(),
                 }
             };
@@ -912,12 +958,12 @@ impl Prefscal {
         }
         if self.start == PREFSCAL_START_FILE {
             if self.start_file.trim().is_empty() {
-                return Err("choose the file of the start coordinates".into());
+                return Err(t("more-mds-choose-start-file").into());
             }
             let file = coordinates(
                 &self.start_file,
                 &self.start_variables,
-                "the start coordinates",
+                t("more-mds-what-start-coordinates"),
             )?;
             text.push_str(&format!("\n  /INITIAL={file}"));
         } else if self.start > 0 {
@@ -925,7 +971,7 @@ impl Prefscal {
             // only centroids and random starts take a number; a leftover entry is ignored
             match matches!(self.start, 4 | 5) && !self.start_count.trim().is_empty() {
                 true => {
-                    let n = count(&self.start_count, 1, "the number of starts", 1)?;
+                    let n = count(&self.start_count, 1, t("more-mds-what-starts"), 1)?;
                     text.push_str(&format!("\n  /INITIAL={key}({n})"));
                 }
                 false => text.push_str(&format!("\n  /INITIAL={key}")),
@@ -946,11 +992,11 @@ impl Prefscal {
             2 if self.untie => text.push_str("\n  /TRANSFORMATION=ORDINAL(UNTIE)"),
             2 => {}
             _ => {
-                let degree = count(&self.degree, 1, "the degree", 2)?;
+                let degree = count(&self.degree, 1, t("more-mds-what-degree"), 2)?;
                 if degree > 3 {
-                    return Err("the degree of the spline goes from 1 to 3".into());
+                    return Err(t("more-mds-spline-degree-range").into());
                 }
-                let knots = count(&self.knots, 0, "the number of inner knots", 1)?;
+                let knots = count(&self.knots, 0, t("more-mds-what-inner-knots"), 1)?;
                 let intercept = if self.intercept { "INTERCEPT " } else { "" };
                 text.push_str(&format!(
                     "\n  /TRANSFORMATION=SPLINE({intercept}ORDER={degree} INKNOT={knots})"
@@ -962,8 +1008,8 @@ impl Prefscal {
         }
         let mut fixed = Vec::new();
         for ((file, variables), (key, what)) in self.fixed.iter().zip([
-            ("ROW", "the fixed row coordinates"),
-            ("COLUMN", "the fixed column coordinates"),
+            ("ROW", t("more-mds-what-fixed-rows")),
+            ("COLUMN", t("more-mds-what-fixed-columns")),
         ]) {
             if !file.trim().is_empty() {
                 let file = coordinates(file, variables, what)?;
@@ -972,7 +1018,7 @@ impl Prefscal {
         }
         if !fixed.is_empty() {
             if self.model > 0 {
-                return Err("fixed coordinates go with the identity model only".into());
+                return Err(t("more-mds-fixed-identity").into());
             }
             text.push_str(&format!("\n  /RESTRICTIONS={}", fixed.join(" ")));
         }
@@ -983,10 +1029,10 @@ impl Prefscal {
         let lambda = number_or(&self.lambda, "LAMBDA", 0.5)?;
         let omega = number_or(&self.omega, "OMEGA", 1.0)?;
         if lambda <= 0.0 || lambda > 1.0 {
-            return Err("LAMBDA must be above 0 and at most 1".into());
+            return Err(t("more-mds-lambda-range").into());
         }
         if omega < 0.0 {
-            return Err("OMEGA cannot be negative".into());
+            return Err(t("more-mds-omega-negative").into());
         }
         let mut penalty = Vec::new();
         if lambda != 0.5 {
@@ -998,16 +1044,31 @@ impl Prefscal {
         if !penalty.is_empty() {
             text.push_str(&format!("\n  /PENALTY={}", penalty.join(" ")));
         }
-        let min = count(&self.min_dimensions, 1, "the fewest dimensions", 2)?;
-        let max = count(&self.max_dimensions, 1, "the most dimensions", min)?;
+        let min = count(
+            &self.min_dimensions,
+            1,
+            t("more-mds-what-fewest-dimensions"),
+            2,
+        )?;
+        let max = count(
+            &self.max_dimensions,
+            1,
+            t("more-mds-what-most-dimensions"),
+            min,
+        )?;
         if min > max {
-            return Err("the fewest dimensions are more than the most".into());
+            return Err(t("more-mds-fewest-above-most").into());
         }
         let mut criteria = Vec::new();
         if (min, max) != (2, 2) {
             criteria.push(format!("DIMENSIONS({min},{max})"));
         }
-        let iterations = count(&self.max_iterations, 0, "the most iterations", 5000)?;
+        let iterations = count(
+            &self.max_iterations,
+            0,
+            t("more-what-most-iterations"),
+            5000,
+        )?;
         if iterations != 5000 {
             criteria.push(format!("MAXITER({iterations})"));
         }
@@ -1015,14 +1076,19 @@ impl Prefscal {
             (
                 &self.diff_stress,
                 "DIFFSTRESS",
-                "the stress change",
+                t("more-mds-what-stress-change"),
                 0.000001,
             ),
-            (&self.min_stress, "MINSTRESS", "the smallest stress", 0.0001),
+            (
+                &self.min_stress,
+                "MINSTRESS",
+                t("more-mds-what-smallest-stress"),
+                0.0001,
+            ),
         ] {
             let v = number_or(field, what, default)?;
             if v < 0.0 {
-                return Err(format!("{what} cannot be negative"));
+                return Err(t_args("more-mds-not-negative", &[("what", what.into())]));
             }
             if v != default {
                 criteria.push(format!("{key}({})", number(v)));

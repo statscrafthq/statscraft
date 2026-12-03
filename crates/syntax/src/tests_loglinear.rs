@@ -1,13 +1,7 @@
 //! Parser tests of HILOGLINEAR and GENLOG.
 
 use super::*;
-
-fn one(source: &str) -> Command {
-    let (mut parsed, errors) = parse(source);
-    assert!(errors.is_empty(), "{source}: {errors:?}");
-    assert_eq!(parsed.len(), 1, "{source}");
-    parsed.remove(0).command
-}
+use crate::test_util::{err, one};
 
 fn hilo(source: &str) -> Hiloglinear {
     match one(source) {
@@ -21,12 +15,6 @@ fn genlog(source: &str) -> Genlog {
         Command::Genlog(g) => *g,
         other => panic!("{other:?}"),
     }
-}
-
-fn err(source: &str) -> String {
-    let (_, mut errors) = parse(source);
-    assert_eq!(errors.len(), 1, "{source}: {errors:?}");
-    errors.remove(0).message
 }
 
 #[test]
@@ -121,6 +109,16 @@ fn hiloglinear_errors() {
     assert!(m.contains("only"), "{m}");
     let m = err("HILOGLINEAR a b (1,2) /MISSING=INCLUDE /MISSING=EXCLUDE.");
     assert!(m.contains("once"), "{m}");
+    // a repeat that would be gigabytes of numbers
+    for source in [
+        "HILOGLINEAR a b (1,3) /CWEIGHT=(2*1 0, 2147483648*1 0 2*=1) /DESIGN=a b.",
+        "HILOGLINEAR a b (1,3) /CWEIGHT=(1000001*1) /DESIGN=a b.",
+        "HILOGLINEAR a b (1,3) /CWEIGHT=(600000*1 600000*1) /DESIGN=a b.",
+    ] {
+        assert!(err(source).contains("at most 1000000"), "{source}");
+    }
+    let (_, errors) = parse("HILOGLINEAR a b (1,3) /CWEIGHT=(1000000*1) /DESIGN=a b.");
+    assert!(errors.is_empty(), "{errors:?}");
     let m = err("HILOGLINEAR a b (1,2) /CWEIGHT=(2*).");
     assert!(m.contains("unexpected ')'"), "{m}");
 }

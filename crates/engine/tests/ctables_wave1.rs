@@ -1,0 +1,286 @@
+//! CTABLES rules found by an independent audit, each on a few invented cases:
+//! - a blank EMPTY does not hide a TOTALN, or a percentage of it, that is above zero;
+//! - the chi-square test and the column proportion test need two different variables and, with
+//!   weights, weighted counts or weighted simple row or column percentages in the table;
+//! - MEAN.SE and SUM.SE exist when the weight of the cell rounds to 1 (only a limit needs more);
+//! - EMPTY=EXCLUDE judges a category by the cases that carry weight;
+//! - KEY=LABEL puts the values without a label after the labelled ones, in both orders.
+//!
+//! The numbers are written out in comments from the formulas of the manual; the standard error
+//! case is the one of lab/oracles/wave1-audit/ctables_check.R (R: 9.354143), as is the
+//! chi-square of 3 on weights (1.4 -> 1, 2 -> 2) for the same table by itself.
+
+use crate::common::{error, near, row_keys, run_on};
+use statscraft_engine::{Cell, Table};
+
+/// The numbers of a row after its headers, None for an empty cell.
+fn cells(table: &Table, row: usize) -> Vec<Option<f64>> {
+    table.rows[row][table.row_headers..]
+        .iter()
+        .map(|c| match c {
+            Cell::Number(n) => Some(*n),
+            Cell::Empty => None,
+            other => panic!("not a number: {other:?}"),
+        })
+        .collect()
+}
+
+const SET: &str = "DATA LIST FREE / g b x w m1 m2.
+BEGIN DATA
+1 . 10 0.7 0 0
+1 . 20 0.7 0 0
+2 1 30 1.0 1 0
+2 2 40 1.0 0 1
+END DATA.
+MRSETS /MDGROUP NAME=$m VARIABLES=m1 m2 VALUE=1.
+WEIGHT BY w.
+";
+
+#[test]
+fn blank_empty_keeps_a_total_n_that_is_above_zero() {
+    // g = 1 has no response in the set: its cases (weights 0.7 + 0.7 = 1.4) are in TOTALN only,
+    // so its row total n is 1.4 and ROWPCT.TOTALN = 1.4 / 1.4 = 100%; its counts are 0
+    let blank = run_on(
+        SET,
+        "CTABLES /FORMAT EMPTY=BLANK /TABLE g BY $m [COUNT, ROWPCT.TOTALN] \
+         /CATEGORIES VARIABLES=$m TOTAL=YES.",
+    );
+    let zero = run_on(
+        SET,
+        "CTABLES /FORMAT EMPTY=ZERO /TABLE g BY $m [COUNT, ROWPCT.TOTALN] \
+         /CATEGORIES VARIABLES=$m TOTAL=YES.",
+    );
+    // columns: m1 count, m1 %, m2 count, m2 %, total count, total %
+    let (b, z) = (cells(&blank[0], 0), cells(&zero[0], 0));
+    assert_eq!(b[..5], [None; 5], "the counts of 0 are blank");
+    assert_eq!(b[5], Some(100.0));
+    assert_eq!(z[4], Some(0.0));
+    assert_eq!(z[5], Some(100.0));
+
+    let blank = run_on(
+        SET,
+        "CTABLES /FORMAT EMPTY=BLANK /TABLE x [VALIDN, TOTALN] > g BY b \
+         /CATEGORIES VARIABLES=b TOTAL=YES.",
+    );
+    // columns: 1 valid, 1 total, 2 valid, 2 total, all valid, all total; g = 1 has no valid x
+    // in b = 1 or 2 (b is missing) but its 1.4 weight cases are in the total column
+    let row = cells(&blank[0], 0);
+    assert_eq!(row[..5], [None; 5]);
+    near(row[5].expect("TOTALN of g = 1"), 1.4, "TOTALN");
+}
+
+const WEIGHTED: &str = "DATA LIST FREE / g b w.
+BEGIN DATA
+1 1 10
+1 2 2
+2 1 2
+2 2 10
+END DATA.
+WEIGHT BY w.
+";
+
+#[test]
+fn the_proportion_test_needs_weighted_counts_when_the_cases_are_weighted() {
+    // one case in each cell, so UCOUNT shows 1, 1 / 1, 1: no column differs. The test works
+    // from the weights 10 and 2, which the table does not show
+    let e = error(
+        WEIGHTED,
+        "CTABLES /TABLE g [UCOUNT] BY b /COMPARETEST TYPE=PROP.",
+    );
+    assert!(e.contains("weighted counts"), "{e}");
+    // with the weighted count in the table the same test runs and finds the columns different
+    let tables = run_on(
+        WEIGHTED,
+        "CTABLES /TABLE g [COUNT] BY b /COMPARETEST TYPE=PROP.",
+    );
+    assert_eq!(tables.len(), 2, "{tables:?}");
+    // a weighted simple column percentage is as good as the count
+    let tables = run_on(
+        WEIGHTED,
+        "CTABLES /TABLE g [COLPCT.COUNT] BY b /COMPARETEST TYPE=PROP.",
+    );
+    assert_eq!(tables.len(), 2);
+}
+
+#[test]
+fn the_chi_square_test_needs_two_different_variables() {
+    let e = error(
+        WEIGHTED,
+        "CTABLES /TABLE g [COUNT] BY g /SIGTEST TYPE=CHISQUARE.",
+    );
+    assert!(e.contains("two different variables"), "{e}");
+    let e = error(
+        WEIGHTED,
+        "CTABLES /TABLE g [UCOUNT] BY b /SIGTEST TYPE=CHISQUARE.",
+    );
+    assert!(e.contains("weighted counts"), "{e}");
+    // weights 10, 2, 2, 10 (N = 24, expected 6 and 6): chi-square = 4 * (10 - 6)^2 / 6 = 10.667
+    let tables = run_on(
+        WEIGHTED,
+        "CTABLES /TABLE g [COUNT] BY b /SIGTEST TYPE=CHISQUARE.",
+    );
+    let Cell::Number(value) = tables[1].rows[0][2] else {
+        panic!("{:?}", tables[1].rows[0]);
+    };
+    near(value, 64.0 / 6.0, "chi-square");
+}
+
+#[test]
+fn unweighted_tests_still_work_from_counts_or_percentages() {
+    let data = "DATA LIST FREE / g b.
+BEGIN DATA
+1 1
+1 1
+1 2
+2 1
+2 2
+2 2
+END DATA.
+";
+    for summary in ["COUNT", "UCOUNT", "ROWPCT.COUNT", "COLPCT.COUNT"] {
+        let tables = run_on(
+            data,
+            &format!("CTABLES /TABLE g [{summary}] BY b /SIGTEST TYPE=CHISQUARE."),
+        );
+        assert_eq!(tables.len(), 2, "{summary}");
+    }
+    let e = error(
+        data,
+        "CTABLES /TABLE g [TABLEPCT.COUNT] BY b /SIGTEST TYPE=CHISQUARE.",
+    );
+    assert!(e.contains("counts or row or column percentages"), "{e}");
+}
+
+#[test]
+fn a_cell_that_weighs_between_1_and_1_5_has_standard_errors() {
+    // x = 10, 20 with weights 0.7 and 0.7: W = 1.4 rounds to 1; mean 15; the sum of squares
+    // about the mean is 0.7 * 25 + 0.7 * 25 = 35; s^2 = 35 / (1.4 - 1) = 87.5; s = 9.354143;
+    // MEAN.SE = s / sqrt(1), SUM.SE = sqrt(1) * s
+    let data = "DATA LIST FREE / g x w.
+BEGIN DATA
+1 10 0.7
+1 20 0.7
+END DATA.
+WEIGHT BY w.
+";
+    let tables = run_on(
+        data,
+        "CTABLES /TABLE x [MEAN, SEMEAN, MEAN.SE, SUM.SE, MEAN.LCL] BY g.",
+    );
+    let row = cells(&tables[0], 0);
+    let s = 87.5_f64.sqrt();
+    near(row[0].unwrap(), 15.0, "mean");
+    near(row[1].unwrap(), s, "SEMEAN");
+    near(row[2].unwrap(), s, "MEAN.SE");
+    near(row[3].unwrap(), s, "SUM.SE");
+    // a limit needs a t quantile with W' - 1 = 0 degrees of freedom, which does not exist
+    assert_eq!(row[4], None);
+}
+
+#[test]
+fn empty_exclude_ignores_cases_without_weight() {
+    // 3 has weight 0, 4 a negative weight, 5 a missing weight: they carry no weight, so their
+    // categories are empty and go; 6 is the only labelled value that stays empty by data
+    let data = "DATA LIST FREE / g w.
+BEGIN DATA
+1 1
+2 1
+3 0
+4 -1
+5 .
+6 2
+END DATA.
+WEIGHT BY w.
+";
+    let exclude = run_on(
+        data,
+        "CTABLES /TABLE g [COUNT] /CATEGORIES VARIABLES=g EMPTY=EXCLUDE.",
+    );
+    assert_eq!(row_keys(&exclude[0]), ["g / 1.00", "g / 2.00", "g / 6.00"]);
+    assert_eq!(cells(&exclude[0], 2), [Some(2.0)]);
+    // the default EMPTY=INCLUDE still lists every value that is in the data
+    let include = run_on(data, "CTABLES /TABLE g [COUNT].");
+    assert_eq!(row_keys(&include[0]).len(), 6);
+}
+
+#[test]
+fn empty_exclude_of_a_dichotomy_set_ignores_cases_without_weight() {
+    // m2 is 1 only in a case of weight 0, so its count is 0 and EMPTY=EXCLUDE drops it
+    let data = "DATA LIST FREE / m1 m2 w.
+BEGIN DATA
+1 0 1
+0 1 0
+END DATA.
+MRSETS /MDGROUP NAME=$m VARIABLES=m1 m2 VALUE=1.
+WEIGHT BY w.
+";
+    let tables = run_on(
+        data,
+        "CTABLES /TABLE $m [COUNT] /CATEGORIES VARIABLES=$m EMPTY=EXCLUDE.",
+    );
+    assert_eq!(tables[0].rows.len(), 1, "{:?}", row_keys(&tables[0]));
+}
+
+#[test]
+fn key_label_puts_unlabelled_values_after_the_labelled_ones() {
+    // 1, 2 and 10 have no label; 3 is Beta and 4 is Alpha. Labelled values sort by label,
+    // the others by value after them; descending reverses both groups, the unlabelled ones
+    // staying last
+    let data = "DATA LIST FREE / g.
+BEGIN DATA
+1
+2
+3
+4
+10
+END DATA.
+VALUE LABELS g 3 'Beta' 4 'Alpha'.
+";
+    let up = run_on(
+        data,
+        "CTABLES /TABLE g [COUNT] /CATEGORIES VARIABLES=g ORDER=A KEY=LABEL.",
+    );
+    assert_eq!(
+        row_keys(&up[0]),
+        ["g / Alpha", "g / Beta", "g / 1.00", "g / 2.00", "g / 10.00"]
+    );
+    let down = run_on(
+        data,
+        "CTABLES /TABLE g [COUNT] /CATEGORIES VARIABLES=g ORDER=D KEY=LABEL.",
+    );
+    assert_eq!(
+        row_keys(&down[0]),
+        ["g / Beta", "g / Alpha", "g / 10.00", "g / 2.00", "g / 1.00"]
+    );
+}
+
+#[test]
+fn a_percentage_of_the_responses_of_a_set_gives_the_tests_their_counts() {
+    // the shipped example reads COLPCT.RESPONSES.COUNT of a set by a category: it must be tested
+    let data = "DATA LIST FREE / g m1 m2.
+BEGIN DATA
+1 1 0
+1 1 1
+1 0 1
+2 0 1
+2 1 0
+2 0 1
+2 1 1
+1 1 0
+END DATA.
+MRSETS /MDGROUP NAME=$m VARIABLES=m1 m2 VALUE=1.
+";
+    for test in ["/SIGTEST TYPE=CHISQUARE", "/COMPARETEST TYPE=PROP"] {
+        let tables = run_on(
+            data,
+            &format!("CTABLES /TABLE $m [COLPCT.RESPONSES.COUNT PCT5.1] BY g {test}."),
+        );
+        assert!(tables.len() > 1, "{test}: no test table");
+    }
+    // a percentage of the valid N is not one the tests work from
+    let e = error(
+        data,
+        "CTABLES /TABLE $m [COLPCT.VALIDN PCT5.1] BY g /SIGTEST TYPE=CHISQUARE.",
+    );
+    assert!(e.contains("nothing is left to test"), "{e}");
+}

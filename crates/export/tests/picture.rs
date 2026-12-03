@@ -2,7 +2,8 @@
 //! few charts against files kept beside this test, and the PNG they render to.
 //!
 //! After a deliberate change to the drawing, `STATSCRAFT_BLESS=1 cargo test -p
-//! statscraft-export --test picture` writes the files again; look at them before committing.
+//! statscraft-export --test export picture::` writes the files again; look at them before
+//! committing.
 
 use statscraft_engine::Chart;
 use statscraft_engine::session::Session;
@@ -108,13 +109,31 @@ fn every_kind_draws_in_both_papers() {
                 for paper in [Paper::Light, Paper::Dark] {
                     let scene = picture::scene(&base, 500.0, paper).expect("drawn");
                     assert!(scene.height > 200.0, "{kind:?} {grouping:?}");
-                    let marks = scene.shapes.iter().filter(|s| {
-                        matches!(
-                            s,
-                            Shape::Rect { .. } | Shape::Band { .. } | Shape::Circle { .. }
-                        )
-                    });
-                    assert!(marks.count() >= 3, "{kind:?} {grouping:?}");
+                    // the legend's swatches are 10 x 10 rectangles: they are not the data
+                    let swatch =
+                        |w: &f32, h: &f32| (w - 10.0).abs() < 0.01 && (h - 10.0).abs() < 0.01;
+                    let rects = scene
+                        .shapes
+                        .iter()
+                        .filter(|s| matches!(s, Shape::Rect { w, h, .. } if !swatch(w, h)))
+                        .count();
+                    let bands = scene
+                        .shapes
+                        .iter()
+                        .filter(|s| matches!(s, Shape::Band { .. }))
+                        .count();
+                    let dots = scene
+                        .shapes
+                        .iter()
+                        .filter(|s| matches!(s, Shape::Circle { .. }))
+                        .count();
+                    // 3 branches by 3 age groups: nine values, nine marks
+                    let (what, drawn) = match kind {
+                        ChartKind::Bar => ("rectangles", rects),
+                        ChartKind::Area => ("bands", bands),
+                        _ => ("dots", dots),
+                    };
+                    assert!(drawn >= 3, "{kind:?} {grouping:?}: {drawn} {what}");
                 }
             }
         }

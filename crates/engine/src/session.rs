@@ -154,7 +154,8 @@ pub struct CommandResult {
     pub modified: Vec<crate::output_modify::Modified>,
 }
 
-/// Lines `first` to `last` (from 1, inclusive) of a source: the syntax of one command.
+/// Lines `first` to `last` (from 1, inclusive) of a source: the syntax of one command. For many
+/// commands of one source use `SourceLines`, which reads the text once.
 pub fn source_lines(source: &str, first: u32, last: u32) -> String {
     let count = last.saturating_sub(first) as usize + 1;
     let lines: Vec<&str> = source
@@ -163,6 +164,31 @@ pub fn source_lines(source: &str, first: u32, last: u32) -> String {
         .take(count)
         .collect();
     lines.join("\n")
+}
+
+/// The lines of a source, so that a run of thousands of commands does not read the text from
+/// its top for each one.
+pub struct SourceLines<'a>(Vec<&'a str>);
+
+impl<'a> SourceLines<'a> {
+    pub fn new(text: &'a str) -> Self {
+        Self(text.lines().collect())
+    }
+
+    /// The number of characters of line `number`, counted from 1.
+    pub fn width(&self, number: u32) -> Option<usize> {
+        self.0
+            .get((number as usize).checked_sub(1)?)
+            .map(|line| line.chars().count())
+    }
+
+    /// Lines `first` to `last`, counted from 1, joined by line breaks: `source_lines`.
+    pub fn get(&self, first: u32, last: u32) -> String {
+        let from = (first.saturating_sub(1) as usize).min(self.0.len());
+        let count = last.saturating_sub(first) as usize + 1;
+        let to = from.saturating_add(count).min(self.0.len());
+        self.0[from..to].join("\n")
+    }
 }
 
 /// What a run did. Serialized, it is the JSON that `statscraft run --json` prints; the command
@@ -287,7 +313,13 @@ impl RunResult {
 
 pub(crate) fn markdown(out: &mut String, table: &Table) {
     let _ = writeln!(out, "### {}\n", table.title);
-    let _ = writeln!(out, "| {} |", table.column_titles().join(" | "));
+    // a pipe in a header is escaped as in a cell: a variable label with one split the header
+    let titles: Vec<String> = table
+        .column_titles()
+        .iter()
+        .map(|title| title.replace('|', "\\|"))
+        .collect();
+    let _ = writeln!(out, "| {} |", titles.join(" | "));
     let _ = writeln!(out, "|{}", " --- |".repeat(table.columns.len()));
     for (r, row) in table.rows.iter().enumerate() {
         let cells: Vec<String> = (0..row.len())
@@ -307,9 +339,13 @@ pub fn describe_output(dataset: &Dataset, json: bool) -> String {
     if json {
         return serde_json::to_string_pretty(&d).expect("plain data") + "\n";
     }
+    describe_text(&d)
+}
+
+fn describe_text(d: &statscraft_data::Description) -> String {
     let mut out = format!("{} cases, {} variables\n", d.case_count, d.variable_count);
     for v in &d.variables {
-        let _ = writeln!(
+        let _ = write!(
             out,
             "{}\t{}\t{}\tvalid {}\t{}",
             v.name,
@@ -318,6 +354,10 @@ pub fn describe_output(dataset: &Dataset, json: bool) -> String {
             v.n_valid,
             v.label.as_deref().unwrap_or("")
         );
+        if let Some(format) = &v.numbers_as_text {
+            let _ = write!(out, "\tnumbers as text: ALTER TYPE {} ({format}).", v.name);
+        }
+        out.push('\n');
     }
     out
 }
@@ -593,6 +633,7 @@ impl Session {
         if dataset.is_none() && state == SessionState::default() {
             return None;
         }
+        let comma = self.setting("DECIMAL").eq_ignore_ascii_case("COMMA");
         if json {
             #[derive(Serialize)]
             struct Described<'a> {
@@ -601,14 +642,14 @@ impl Session {
                 session: &'a SessionState,
             }
             let described = Described {
-                dataset: dataset.map(Dataset::describe),
+                dataset: dataset.map(|d| d.describe_with(comma)),
                 session: &state,
             };
             return Some(serde_json::to_string_pretty(&described).expect("plain data") + "\n");
         }
         let mut out = dataset.map_or_else(
             || "no active dataset\n".into(),
-            |d| describe_output(d, false),
+            |d| describe_text(&d.describe_with(comma)),
         );
         let settings: Vec<String> = state
             .settings
@@ -989,6 +1030,30 @@ impl<T> RunQueue<T> {
     }
 }
 
+/// A syntax error as a failure. A column beyond the end of its line is the column of the text a
+/// macro made of that line (a MATRIX program, which keeps no origin of its lines, reports so):
+/// the hint says it, as that of an error in an expansion that has one does.
+fn syntax_failure(e: SyntaxError, lines: &SourceLines) -> Failure {
+    let mut failure = Failure::syntax(e);
+    let beyond = match (failure.line, failure.column) {
+        (Some(line), Some(column)) => lines
+            .width(line)
+            .is_some_and(|width| column as usize > width + 1),
+        _ => false,
+    };
+    let known = failure
+        .hint
+        .as_deref()
+        .is_some_and(|h| h.starts_with("in "));
+    if beyond && !known {
+        failure.hint = Some(match failure.hint.take() {
+            Some(own) => format!("in the expansion of a macro; {own}"),
+            None => "in the expansion of a macro".into(),
+        });
+    }
+    failure
+}
+
 fn run(
     mut engine: Engine,
     source: &str,
@@ -997,6 +1062,7 @@ fn run(
     // macros of earlier runs serve this one; those of the lines that run are kept after it
     let start = engine.macros().clone();
     let mut macros = start.clone();
+    let source_lines = SourceLines::new(source);
     let all = statscraft_syntax::split_commands_with(
         source,
         // INSERT and INCLUDE read their files here, from where the run's commands would look
@@ -1004,10 +1070,10 @@ fn run(
         &mut macros,
         lines,
     )
-    .map_err(|e| vec![Failure::syntax(e)])?;
+    .map_err(|e| vec![syntax_failure(e, &source_lines)])?;
     let selected: &[RawCommand] = match lines {
         Some((first, last)) => statscraft_syntax::select_lines(&all, first, last)
-            .map_err(|e| vec![Failure::syntax(e)])?,
+            .map_err(|e| vec![syntax_failure(e, &source_lines)])?,
         None => &all,
     };
     let mut commands: Vec<(RawCommand, Command)> = Vec::new();
@@ -1022,7 +1088,7 @@ fn run(
                 };
                 commands.push((raw, command));
             }
-            Err(e) => errors.push(Failure::syntax(e)),
+            Err(e) => errors.push(syntax_failure(e, &source_lines)),
         }
     }
     if !errors.is_empty() {
@@ -1044,6 +1110,7 @@ fn run(
     let kept = |engine: &Engine| (engine.settings_syntax(), engine.random_state());
     let kept_before = kept(&engine);
     let mut outputs = Vec::new();
+    let lines_of = SourceLines::new(source);
     for (raw, command) in &commands {
         let fail = |e: crate::Error| {
             vec![Failure {
@@ -1073,6 +1140,18 @@ fn run(
             }
         };
         engine.format_new_variables(command, &names).map_err(fail)?;
+        // under SET DECIMAL=COMMA the tables show the comma where the setting's mark goes
+        // and so do the numbers in the texts a procedure writes, but not those of the user's data
+        let protected = engine
+            .setting("DECIMAL")
+            .eq_ignore_ascii_case("COMMA")
+            .then(|| crate::decimal_text::user_texts(engine.dataset()));
+        if let Some(protected) = &protected {
+            for table in tables.iter_mut() {
+                table.decimal_comma = true;
+                crate::decimal_text::comma_table(table, protected);
+            }
+        }
         // an OMS file that cannot be written is a warning: the command's own output stays
         if let Err(e) = engine.route_output(&raw.name, &mut tables, true) {
             engine.warn(format!("OMS: {e}"));
@@ -1088,7 +1167,11 @@ fn run(
             };
             tables.insert(0, table);
         }
-        let syntax = source_lines(source, raw.first_line, raw.last_line);
+        // a command with no tables and no charts records nothing, so its text is not read
+        let syntax = match tables.is_empty() && engine.charts.is_empty() {
+            true => String::new(),
+            false => lines_of.get(raw.first_line, raw.last_line),
+        };
         let mut document = engine.record_output(&raw.name, &syntax, &tables, false);
         let opened = engine.take_opened().map(|(name, file, items)| {
             document = Some(name);
@@ -1100,22 +1183,36 @@ fn run(
             last_line: raw.last_line,
             tables,
             charts: engine.take_charts(),
-            warnings: engine.warnings().to_vec(),
+            warnings: engine
+                .warnings()
+                .iter()
+                .map(|w| match &protected {
+                    Some(protected) => crate::decimal_text::comma_text(w, protected),
+                    None => w.clone(),
+                })
+                .collect(),
             document,
             opened,
             modified: engine.take_modified(),
         });
     }
-    engine
-        .finish()
-        .map_err(|e| vec![Failure::plain("run", e.to_string())])?;
+    // the end of the run has no command of its own: the last command that ran is the place
+    engine.finish().map_err(|e| {
+        vec![Failure {
+            line: outputs.last().map(|last| last.last_line),
+            ..Failure::plain("run", e.to_string())
+        }]
+    })?;
     // what the pass at the end of the run printed shows with the last command
     let mut printed = std::mem::take(&mut engine.flushed);
     if let Some(last) = outputs.last_mut() {
         if let Err(e) = engine.route_output(&last.name, &mut printed, false) {
             engine.warn(format!("OMS: {e}"));
         }
-        let syntax = source_lines(source, last.first_line, last.last_line);
+        let syntax = match printed.is_empty() && engine.charts.is_empty() {
+            true => String::new(),
+            false => lines_of.get(last.first_line, last.last_line),
+        };
         let append = last.document.is_some() && last.opened.is_none();
         if let Some(document) = engine.record_output(&last.name, &syntax, &printed, append) {
             last.document = Some(document);
@@ -1914,5 +2011,39 @@ mod tests {
         let commands = result.unwrap().commands;
         let names = |c: &CommandResult| c.tables[0].rows.len();
         assert_eq!((names(&commands[0]), names(&commands[2])), (1, 2));
+    }
+}
+
+#[cfg(test)]
+mod source_lines_tests {
+    use super::{SourceLines, source_lines};
+
+    #[test]
+    fn lines_taken_from_the_index_are_those_taken_from_the_text() {
+        for text in [
+            "",
+            "\n",
+            "a",
+            "a\n",
+            "a\nb",
+            "a\r\nb\r\n",
+            "a\r\nb\r",
+            "\n\nx\n\n",
+            "one\ntwo\r\n\r\nfour",
+        ] {
+            let index = SourceLines::new(text);
+            for first in 0..6 {
+                for last in 0..7 {
+                    assert_eq!(
+                        index.get(first, last),
+                        source_lines(text, first, last),
+                        "{text:?} {first}..{last}"
+                    );
+                }
+            }
+        }
+        // the lines of a text, by their numbers
+        assert_eq!(source_lines("a\r\nb\r\nc", 2, 3), "b\nc");
+        assert_eq!(source_lines("a\nb\n", 2, 9), "b");
     }
 }

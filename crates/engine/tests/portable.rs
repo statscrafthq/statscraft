@@ -1,6 +1,7 @@
 //! EXPORT and IMPORT (portable files) and GET TRANSLATE on files made up here.
 
-use statscraft_data::{Dataset, MissingValues, Value, Values};
+use crate::common::{numbers, strings};
+use statscraft_data::{Dataset, MissingValues, Value};
 use statscraft_engine::Cell;
 use statscraft_engine::session::{RunResult, Session};
 use std::path::{Path, PathBuf};
@@ -28,20 +29,6 @@ fn run(session: &mut Session, syntax: &str) -> RunResult {
 
 fn error(session: &mut Session, syntax: &str) -> String {
     session.run(syntax, None).unwrap_err()[0].message.clone()
-}
-
-fn numbers(data: &Dataset, name: &str) -> Vec<Option<f64>> {
-    match data.variable(name).unwrap().values() {
-        Values::Numeric(v) => v.iter().collect(),
-        Values::String(_) => panic!("{name} is a string"),
-    }
-}
-
-fn strings(data: &Dataset, name: &str) -> Vec<String> {
-    match data.variable(name).unwrap().values() {
-        Values::String(v) => v.iter().map(str::to_string).collect(),
-        Values::Numeric(_) => panic!("{name} is numeric"),
-    }
 }
 
 fn names(data: &Dataset) -> Vec<&str> {

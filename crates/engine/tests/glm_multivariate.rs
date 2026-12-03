@@ -4,33 +4,8 @@
 //! statistics with their F approximations, and matrix arithmetic on its fitted model for the
 //! Type III SSCP matrices (sum-to-zero codings), Box's M, Bartlett's test and the custom tests.
 
+use crate::common::{run, run_error};
 use statscraft_engine::{Cell, Engine, Table};
-use statscraft_syntax::parse;
-
-fn run(engine: &mut Engine, source: &str) -> Vec<Table> {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    tables
-}
-
-fn run_error(source: &str) -> String {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut engine = Engine::default();
-    for command in &commands {
-        if let Err(error) = engine.execute(&command.command) {
-            return error.0;
-        }
-    }
-    panic!("no error");
-}
 
 /// The row headers of every row joined with " / ", an empty header taking the one above it.
 fn row_keys(table: &Table) -> Vec<String> {
@@ -662,7 +637,7 @@ fn errors_name_the_problem() {
     );
     let mut engine = Engine::default();
     run(&mut engine, &format!("{DATA}\nGLM y1 BY g /PRINT=RSSCP."));
-    let want = "PRINT RSSCP applies only to GLM with several dependent variables and is ignored";
+    let want = "PRINT RSSCP applies only to GLM with several dependent variables and no RANDOM, and is ignored";
     assert!(
         engine.warnings().iter().any(|w| w.ends_with(want)),
         "{:?}",
@@ -723,6 +698,8 @@ fn units_of_the_dependents_do_not_matter() {
         ),
         (MV, "g / Wilks' Lambda", "F"),
         (MV, "g / Roy's Largest Root", "Hypothesis df"),
+        (MV, "g / Roy's Largest Root", "Value"),
+        (MV, "g / Pillai's Trace", "F"),
     ] {
         let a = value(&plain, title, row, column);
         let b = value(&scaled, title, row, column);

@@ -36,11 +36,13 @@ pub(crate) enum Read {
 
 /// What SET gives the reading of text data: BLANKS, the value of a completely blank numeric
 /// field (None: system-missing), and EPOCH, the first year of the window for two-digit years
-/// (None: AUTOMATIC).
+/// (None: AUTOMATIC), and DECIMAL, the decimal indicator.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct Reading {
     pub blanks: Option<f64>,
     pub epoch: Option<f64>,
+    /// SET DECIMAL=COMMA: the F and E formats take a comma as their decimal indicator.
+    pub comma: bool,
 }
 
 /// One record of the data with how a warning names it, such as "line 12".
@@ -48,6 +50,9 @@ pub(crate) struct Reading {
 pub(crate) struct Record {
     pub place: String,
     pub text: String,
+    /// The text came from a code page or UTF-16 file: its columns count letters, not the bytes
+    /// of the UTF-8 it was turned into (in a UTF-8 file they count bytes).
+    pub by_chars: bool,
 }
 
 /// What waits for BEGIN DATA: a DATA LIST, or an input program that reads inline data.
@@ -76,25 +81,36 @@ impl Engine {
             self.pending_data = Some(Pending::List(list.clone()));
             return Ok(());
         };
-        let records = self.file_records(file)?;
+        let records = self.file_records(file, list.encoding.as_deref())?;
         self.read_data(list, records)
     }
 
     /// The lines of a text file as records.
-    pub(crate) fn file_records(&self, file: &str) -> Result<Vec<Record>, Error> {
+    /// `encoding` is the ENCODING of the command; without it FILE HANDLE /ENCODING, else UTF-8.
+    pub(crate) fn file_records(
+        &self,
+        file: &str,
+        encoding: Option<&str>,
+    ) -> Result<Vec<Record>, Error> {
         let bytes = std::fs::read(self.path(file))
             .map_err(|e| Error(format!("cannot read {file}: {e}")))?;
-        let text = match self.handle_encoding(file) {
-            // FILE HANDLE /ENCODING
+        let encoding = encoding
+            .map(str::to_string)
+            .or_else(|| self.handle_encoding(file));
+        let (text, by_chars) = match encoding {
             Some(encoding) => {
-                statscraft_syntax::decode_syntax(&bytes, Some(&encoding)).map_err(Error)?
+                statscraft_syntax::decode_text(&bytes, Some(&encoding)).map_err(Error)?
             }
-            None => String::from_utf8(bytes)
-                .map_err(|_| Error(format!("{file} is not UTF-8 text; save it as UTF-8")))?,
+            None => (
+                String::from_utf8(bytes)
+                    .map_err(|_| Error(format!("{file} is not UTF-8 text; save it as UTF-8")))?,
+                false,
+            ),
         };
         let records = text.lines().enumerate().map(|(i, line)| Record {
             place: format!("record {} of {file}", i + 1),
             text: line.to_string(),
+            by_chars,
         });
         Ok(records.collect())
     }
@@ -111,6 +127,7 @@ impl Engine {
         let records = lines.iter().map(|(line, text)| Record {
             place: format!("line {line}"),
             text: text.clone(),
+            by_chars: false,
         });
         let mut tables = match pending {
             Pending::List(list) => {
@@ -200,7 +217,7 @@ pub(crate) fn fixed(
         }
         let case = list.fields.iter().map(|field| {
             let record = &chunk[field.record as usize - 1];
-            let text = columns(&record.text, field);
+            let text = columns(record, field);
             read(&text, field, true, reading, &record.place, warnings)
         });
         cases.push(case.collect());
@@ -209,8 +226,13 @@ pub(crate) fn fixed(
 }
 
 /// The text of a field's columns; columns past the end of the line are blank.
-pub(crate) fn columns(line: &str, field: &DataField) -> String {
-    let bytes = line.as_bytes();
+pub(crate) fn columns(record: &Record, field: &DataField) -> String {
+    if record.by_chars {
+        let start = field.column as usize - 1;
+        let letters = record.text.chars().skip(start);
+        return letters.take(usize::from(field.format.width)).collect();
+    }
+    let bytes = record.text.as_bytes();
     let start = (field.column as usize - 1).min(bytes.len());
     let end = (start + usize::from(field.format.width)).min(bytes.len());
     String::from_utf8_lossy(&bytes[start..end]).into_owned()
@@ -366,11 +388,15 @@ pub(crate) fn read(
     if text.trim().is_empty() {
         return Read::Number(reading.blanks);
     }
-    let decimals = if fixed { format.decimals } else { 0 };
     let result = match format.kind {
-        FormatType::Date | FormatType::Adate | FormatType::Edate | FormatType::Sdate => {
-            date(text, format.kind, reading.epoch)
-        }
+        FormatType::Date
+        | FormatType::Adate
+        | FormatType::Edate
+        | FormatType::Sdate
+        | FormatType::Jdate
+        | FormatType::Qyr
+        | FormatType::Moyr
+        | FormatType::Wkyr => date(text, format.kind, reading.epoch),
         // a date with a time of day, or a time, read as GET DATA reads them
         FormatType::Datetime | FormatType::Ymdhms | FormatType::Time | FormatType::Mtime => {
             crate::get_data::number(text, format, false, reading.epoch)
@@ -399,7 +425,8 @@ pub(crate) fn read(
                 _ => Err("is not a duration in days and hours"),
             }
         }
-        kind => number(text, kind, decimals),
+        FormatType::Pibhex => pibhex(text, usize::from(format.width)),
+        _ => crate::get_data::number_in(text, format, reading.comma, reading.epoch, fixed),
     };
     match result {
         Ok(value) => Read::Number(value),
@@ -425,16 +452,19 @@ pub(crate) fn number(
     if text.is_empty() || text == "." {
         return Ok(None);
     }
-    let cleaned: String = match kind {
-        FormatType::Comma => text.replace(',', ""),
-        FormatType::Dollar => text.replace([',', '$'], ""),
-        FormatType::Dot => text.replace('.', "").replace(',', "."),
-        FormatType::Pct => text.strip_suffix('%').unwrap_or(text).to_string(),
+    let cleaned: std::borrow::Cow<str> = match kind {
+        FormatType::Comma => text.replace(',', "").into(),
+        FormatType::Dollar => text.replace([',', '$'], "").into(),
+        FormatType::Dot => text.replace('.', "").replace(',', ".").into(),
+        FormatType::Pct => text.strip_suffix('%').unwrap_or(text).into(),
         FormatType::N if !text.bytes().all(|b| b.is_ascii_digit()) => {
             return Err("is not a number: N format takes digits only");
         }
-        _ => text.to_string(),
+        _ => text.into(),
     };
+    if kind == FormatType::Z {
+        return zoned(text, decimals);
+    }
     let invalid = "is not a number";
     let (negative, rest) = match cleaned.strip_prefix('-') {
         Some(rest) => (true, rest),
@@ -467,16 +497,77 @@ pub(crate) fn number(
         None if !mantissa.contains('.') => -i32::from(decimals),
         None => 0,
     };
-    let value: f64 = format!("{mantissa}e{shift}").parse().map_err(|_| invalid)?;
+    let value: f64 = match shift {
+        0 => mantissa.parse(),
+        _ => format!("{mantissa}e{shift}").parse(),
+    }
+    .map_err(|_| invalid)?;
     if !value.is_finite() {
         return Err(invalid);
     }
     Ok(Some(if negative { -value } else { value }))
 }
 
+/// A zoned decimal (Z): digits, the last of them written as the letter that carries the sign:
+/// `{` and A to I are +0 to +9, `}` and J to R are -0 to -9, a plain digit is positive. A
+/// decimal point in the text sets the decimals, otherwise the last `decimals` digits are decimals.
+fn zoned(text: &str, decimals: u8) -> Result<Option<f64>, &'static str> {
+    let invalid = "is not a zoned decimal";
+    let text = text.trim();
+    let Some(last) = text.chars().last() else {
+        return Ok(None);
+    };
+    let (negative, digit) = match last {
+        '0'..='9' => (false, last as u8 - b'0'),
+        '{' => (false, 0),
+        'A'..='I' => (false, last as u8 - b'A' + 1),
+        '}' => (true, 0),
+        'J'..='R' => (true, last as u8 - b'J' + 1),
+        _ => return Err(invalid),
+    };
+    let body = &text[..text.len() - last.len_utf8()];
+    if !body.bytes().all(|b| b.is_ascii_digit() || b == b'.') || body.matches('.').count() > 1 {
+        return Err(invalid);
+    }
+    let mantissa = format!("{body}{digit}");
+    let shift = if mantissa.contains('.') {
+        0
+    } else {
+        -i32::from(decimals)
+    };
+    let value: f64 = match shift {
+        0 => mantissa.parse(),
+        _ => format!("{mantissa}e{shift}").parse(),
+    }
+    .map_err(|_| invalid)?;
+    Ok(Some(if negative { -value } else { value }))
+}
+
+/// A hexadecimal number read as an unsigned integer (PIBHEX): exactly `width` hexadecimal
+/// digits, no signs, points or blanks.
+pub(crate) fn pibhex(text: &str, width: usize) -> Result<Option<f64>, &'static str> {
+    let invalid = "is not a hexadecimal number of the width of its format";
+    // a lone period is the system-missing value, as in the other numeric formats
+    if text.trim() == "." {
+        return Ok(None);
+    }
+    // whole bytes, two digits each, at most eight of them
+    if width == 0
+        || !width.is_multiple_of(2)
+        || width > 16
+        || text.chars().count() != width
+        || !text.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return Err(invalid);
+    }
+    u64::from_str_radix(text, 16)
+        .map(|v| Some(v as f64))
+        .map_err(|_| invalid)
+}
+
 /// The month of a date field: a number, a Roman numeral or at least three letters of its
 /// English name.
-fn month(text: &str) -> Option<f64> {
+pub(crate) fn month(text: &str) -> Option<f64> {
     const NAMES: [&str; 12] = [
         "JANUARY",
         "FEBRUARY",
@@ -506,40 +597,14 @@ fn month(text: &str) -> Option<f64> {
     position.map(|i| i as f64 + 1.0)
 }
 
-/// A date in DATE (day month year), ADATE (month day year), EDATE (day month year) or SDATE
-/// (year month day) form. Blanks, dashes, slashes, periods and commas separate the parts. A
-/// two-digit year falls in the window that starts at `epoch` (None: AUTOMATIC).
+/// A date by one of the date formats (DATE, ADATE, EDATE, SDATE, JDATE, QYR, MOYR, WKYR); see
+/// `date_input` for the forms each reads.
 pub(crate) fn date(
     text: &str,
     kind: FormatType,
     epoch: Option<f64>,
 ) -> Result<Option<f64>, &'static str> {
-    let parts: Vec<&str> = text
-        .split([' ', '-', '/', '.', ','])
-        .filter(|p| !p.is_empty())
-        .collect();
-    if parts.is_empty() {
-        return Ok(None);
-    }
-    let [a, b, c] = parts[..] else {
-        return Err("is not a date: it needs a day, a month and a year");
-    };
-    let (day, month_text, year) = match kind {
-        FormatType::Adate => (b, a, c),
-        FormatType::Sdate => (c, b, a),
-        _ => (a, b, c),
-    };
-    let whole = |text: &str| text.parse::<u32>().ok().map(f64::from);
-    let (Some(day), Some(month), Some(year)) = (whole(day), month(month_text), whole(year)) else {
-        return Err("is not a date");
-    };
-    let year = full_year(year, epoch);
-    if !(1.0..=31.0).contains(&day) || !(1.0..=12.0).contains(&month) {
-        return Err("is not a date: the day or the month is out of range");
-    }
-    crate::expr_functions::date(day, month, year)
-        .map(Some)
-        .ok_or("is not a date the calendar holds")
+    crate::date_input::date(text, kind, epoch)
 }
 
 /// The year a whole year from 0 to 99 stands for: the one in the 100 years from `epoch`, or

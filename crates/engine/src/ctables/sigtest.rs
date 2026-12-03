@@ -537,6 +537,50 @@ fn categorical_section(row: &Term, column: &Term, section: &Section) -> bool {
     !section.has_scale && row.iter().any(|v| !v.scale) && column.iter().any(|v| !v.scale)
 }
 
+/// Why the chi-square test and the column proportion test leave out a categorical section they
+/// could otherwise run: the innermost row and column variable are one variable, or the cell
+/// statistics lack the counts or simple row or column percentages the test works from (weighted
+/// ones when the cases are weighted). None when the section is tested.
+///
+/// The conditions of the Algorithms manual for the chi-square test, in our words: the two
+/// variables must differ, and the test is computed from the cell counts or the simple row or
+/// column percentages the table shows, so a table that shows neither has nothing to test. A
+/// percentage of the responses of a multiple response set (or of its cases) is such a percentage
+/// too: every base that counts cases or responses is accepted, a base of valid or total N or of
+/// a sum is not.
+fn section_left_out(row: &Term, column: &Term, section: &Section) -> Option<&'static str> {
+    let key = |term: &Term| tested_variable(term).map(|v| v.key());
+    if key(row) == key(column) {
+        return Some(
+            "A table whose rows and columns are one variable is left out: the test needs two different variables.",
+        );
+    }
+    let usable = section.summaries.iter().any(|(_, s, _)| {
+        let f = s.function;
+        let counts = matches!(
+            f.statistic,
+            Statistic::Count
+                | Statistic::Ecount
+                | Statistic::Percent(
+                    PercentBase::Row | PercentBase::Column,
+                    PercentOf::Count
+                        | PercentOf::Responses
+                        | PercentOf::ResponsesCount
+                        | PercentOf::CountResponses
+                )
+        );
+        counts && f.estimate == Estimate::Value && !(section.weighted && f.unweighted)
+    });
+    if usable {
+        return None;
+    }
+    Some(if section.weighted {
+        "A table without weighted counts or weighted row or column percentages is left out when the cases are weighted."
+    } else {
+        "A table without counts or row or column percentages is left out."
+    })
+}
+
 /// The innermost categorical variable of a term, the one a test compares.
 fn tested_variable<'t, 'a>(term: &'t Term<'a>) -> Option<&'t TermVar<'a>> {
     term.iter().rfind(|v| !v.scale)
@@ -585,7 +629,8 @@ fn chi_square_table(
                 continue;
             }
             let why = set_left_out(row_term, spec.include_mrsets)
-                .or(set_left_out(column_term, spec.include_mrsets));
+                .or(set_left_out(column_term, spec.include_mrsets))
+                .or(section_left_out(row_term, column_term, section));
             if let Some(why) = why {
                 left_out.push(why);
                 continue;
@@ -716,6 +761,7 @@ fn chi_square_table(
         cell_stats: None,
         decorations: Vec::new(),
         style: Default::default(),
+        decimal_comma: false,
     })
 }
 
@@ -794,6 +840,13 @@ fn comparisons(
             .then(|| set_left_out(&layout.rows[r], spec.include_mrsets))
             .flatten();
         row.or(set_left_out(&layout.columns[c], spec.include_mrsets))
+            .or_else(|| {
+                (!means)
+                    .then(|| {
+                        section_left_out(&layout.rows[r], &layout.columns[c], sections[&(r, c)])
+                    })
+                    .flatten()
+            })
     };
     let eligible = |r: usize, c: usize| suitable(r, c) && why_left_out(r, c).is_none();
     let mut left_out: Vec<&str> = (0..layout.rows.len())
@@ -1003,6 +1056,7 @@ fn comparison_table(
         cell_stats: None,
         decorations: Vec::new(),
         style: Default::default(),
+        decimal_comma: false,
     }
 }
 

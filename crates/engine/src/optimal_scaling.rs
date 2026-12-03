@@ -655,6 +655,24 @@ pub(crate) fn scatter(
     p: usize,
     ndim: Option<(usize, usize)>,
 ) -> Vec<Chart> {
+    // a point with a coordinate that is not a number (a constant variable leaves no scores) is
+    // not drawn; with nothing left there is no chart
+    let kept: Vec<_> = groups
+        .iter()
+        .map(|(name, points)| {
+            let points = points
+                .iter()
+                .filter(|(_, values)| values.iter().all(|v| v.is_finite()))
+                .cloned()
+                .collect::<Vec<_>>();
+            (name.clone(), points)
+        })
+        .filter(|(_, points)| !points.is_empty())
+        .collect();
+    if kept.is_empty() {
+        return Vec::new();
+    }
+    let groups: &Groups = &kept;
     let axis = |d: usize| Axis::titled(format!("Dimension {d}"));
     let pairs: Vec<(usize, usize)> = match (ndim, p) {
         (Some((a, b)), _) => (a + 1..=b.min(p))
@@ -1377,5 +1395,29 @@ mod tests {
         );
         let groups: Vec<f64> = (1..=9).map(|x| get(&uniform, x as f64)).collect();
         assert_eq!(groups, vec![1.0, 1.0, 1.0, 2.0, 2.0, 2.0, 3.0, 3.0, 3.0]);
+    }
+
+    #[test]
+    fn a_scatter_leaves_out_points_without_a_number_and_charts_nothing_when_none_is_left() {
+        let point = |label: &str, a: f64, b: f64| (label.to_string(), vec![a, b]);
+        let groups = vec![(
+            "g".to_string(),
+            vec![point("1", 0.5, -1.0), point("2", f64::NAN, 0.3)],
+        )];
+        let charts = scatter("Scores", &groups, 2, None);
+        assert_eq!(charts.len(), 1);
+        for chart in &charts {
+            for row in &chart.data_table().rows {
+                for cell in row {
+                    assert!(
+                        !matches!(cell, Cell::Number(n) if !n.is_finite()),
+                        "{row:?}"
+                    );
+                }
+            }
+            assert_eq!(chart.data_table().rows.len(), 1);
+        }
+        let none = vec![("g".to_string(), vec![point("1", f64::NAN, f64::NAN)])];
+        assert!(scatter("Scores", &none, 2, None).is_empty());
     }
 }

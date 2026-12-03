@@ -21,7 +21,7 @@
 //!   of the lower bin), an observed end belongs to its bin, every case with a valid value is
 //!   binned, and SPLIT FILE is not used.
 
-use crate::crosstabs::{Key, categories};
+use crate::crosstabs::{Key, categories, distinct_keys};
 use crate::descriptives::{case_weights, number};
 use crate::examine::Distribution;
 use crate::npar_tests::text;
@@ -369,14 +369,12 @@ impl Engine {
         // the classes: the guide values of the cases that count
         let mut levels: Vec<Key> = Vec::new();
         if let Some(keys) = &guide_keys {
-            for (c, key) in keys.iter().enumerate() {
-                if let Some(key) = key
-                    && weights[c] > 0.0
-                    && !levels.iter().any(|l| l.compare(key).is_eq())
-                {
-                    levels.push(key.clone());
-                }
-            }
+            levels = distinct_keys(
+                keys.iter()
+                    .enumerate()
+                    .filter(|(c, _)| weights[*c] > 0.0)
+                    .filter_map(|(_, key)| key.as_ref()),
+            );
             levels.sort_by(|a, b| a.compare(b));
             if levels.len() > 256 {
                 return Err(Error(format!(
@@ -425,7 +423,7 @@ impl Engine {
             for c in 0..cases {
                 let class = match class_of(c) {
                     None => Some(0),
-                    Some(key) => key.and_then(|k| levels.iter().position(|l| l.compare(k).is_eq())),
+                    Some(key) => key.and_then(|k| levels.binary_search_by(|l| l.compare(k)).ok()),
                 };
                 if let (Some(x), Some(class)) = (values[v][c], class)
                     && weights[c] > 0.0

@@ -24,6 +24,15 @@ macro_rules! catalog {
             include_str!(concat!("../i18n/", $code, "/syntax.ftl")),
             include_str!(concat!("../i18n/", $code, "/output.ftl")),
             include_str!(concat!("../i18n/", $code, "/settings.ftl")),
+            include_str!(concat!("../i18n/", $code, "/dialogs-core.ftl")),
+            include_str!(concat!("../i18n/", $code, "/dialogs-stats.ftl")),
+            include_str!(concat!("../i18n/", $code, "/dialogs-models.ftl")),
+            include_str!(concat!("../i18n/", $code, "/dialogs-more.ftl")),
+            include_str!(concat!("../i18n/", $code, "/dialogs-more-ts.ftl")),
+            include_str!(concat!("../i18n/", $code, "/dialogs-more-mds.ftl")),
+            include_str!(concat!("../i18n/", $code, "/dialogs-more-graph.ftl")),
+            include_str!(concat!("../i18n/", $code, "/dialogs-more-mining.ftl")),
+            include_str!(concat!("../i18n/", $code, "/dialogs-more-conj.ftl")),
         ]
     };
 }
@@ -47,6 +56,21 @@ pub const LANGUAGES: &[Language] = &[
         code: "es",
         name: "Español",
         files: catalog!("es"),
+    },
+    Language {
+        code: "pt-BR",
+        name: "Português (Brasil)",
+        files: catalog!("pt-BR"),
+    },
+    Language {
+        code: "de",
+        name: "Deutsch",
+        files: catalog!("de"),
+    },
+    Language {
+        code: "fr",
+        name: "Français",
+        files: catalog!("fr"),
     },
 ];
 
@@ -109,6 +133,15 @@ pub fn t(key: &'static str) -> &'static str {
         .unwrap_or_else(|e| e.into_inner());
     kept.entry((language, key))
         .or_insert_with(|| Box::leak(format(language, key, None).into_boxed_str()))
+}
+
+/// A label as it reads inside a sentence: lower case, except in German, where every noun
+/// keeps its capital.
+pub fn lower(text: &str) -> String {
+    match LANGUAGES[CURRENT.get()].code {
+        "de" => text.to_string(),
+        _ => text.to_lowercase(),
+    }
 }
 
 /// A message with arguments, such as `t_args("key", &[("file", name.into())])`.
@@ -198,6 +231,44 @@ mod tests {
         }
     }
 
+    #[test]
+    fn every_english_message_is_in_every_language() {
+        // English is the fallback, so a message missing elsewhere would not fail at run time
+        // and would stay English without anyone noticing
+        for language in &LANGUAGES[1..] {
+            let have: BTreeSet<_> = catalog(language).into_iter().map(|(key, _)| key).collect();
+            let missing: Vec<_> = catalog(&LANGUAGES[0])
+                .into_iter()
+                .map(|(key, _)| key)
+                .filter(|key| !have.contains(key))
+                .collect();
+            assert!(missing.is_empty(), "{}: missing {missing:?}", language.code);
+        }
+    }
+
+    #[test]
+    fn french_keeps_a_no_break_space_before_high_punctuation() {
+        // French sets a space before : ; ? ! that must not break the line (U+00A0)
+        let french = LANGUAGES.iter().find(|l| l.code == "fr").unwrap();
+        for line in french.files.iter().flat_map(|f| f.lines()) {
+            if line.starts_with('#') {
+                continue;
+            }
+            let text = line.split_once(" =").map_or(line, |(_, text)| text);
+            // the closing space lets a mark at the end of the text be seen too
+            let chars: Vec<char> = text.chars().chain([' ']).collect();
+            for (at, pair) in chars.windows(3).enumerate() {
+                let high = matches!(pair[1], ':' | ';' | '?' | '!');
+                let before_word = at > 0 && !chars[at - 1].is_whitespace() && chars[at - 1] != '`';
+                assert!(
+                    !(pair[0] == ' ' && high && pair[2].is_whitespace() && before_word),
+                    "plain space before {} in: {line}",
+                    pair[1]
+                );
+            }
+        }
+    }
+
     /// Every `t("key")` and `t_args("key"` in the source names a message of the English catalog;
     /// a key in a variable is not seen, so the calls name their keys.
     #[test]
@@ -221,9 +292,15 @@ mod tests {
             let source = std::fs::read_to_string(&path).unwrap();
             for call in ["t(", "t_args("] {
                 for (at, _) in source.match_indices(call) {
-                    // `t(` alone, not the end of a longer name such as `set(`
+                    // `t(` alone, not the end of a longer name such as `set(`, nor the text
+                    // of a string such as "t(" of this test
                     let before = source[..at].chars().next_back();
-                    if before.is_some_and(|c| c.is_alphanumeric() || c == '_') {
+                    if before.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '"') {
+                        continue;
+                    }
+                    // nor an example in a comment
+                    let line = source[..at].rsplit('\n').next().unwrap();
+                    if line.trim_start().starts_with("//") {
                         continue;
                     }
                     // a key may start on the next line
@@ -232,11 +309,14 @@ mod tests {
                         continue;
                     };
                     let key = &rest[..rest.find('"').unwrap()];
-                    // not a key: the examples in comments and the strings of this test
+                    // a call names a key of lowercase letters, digits and hyphens: a text in its
+                    // place is a mistake, not something to skip
                     let is_key = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
-                    if key == "key" || key.is_empty() || !key.chars().all(is_key) {
-                        continue;
-                    }
+                    assert!(
+                        !key.is_empty() && key.chars().all(is_key),
+                        "{}: malformed key {key:?}",
+                        path.display()
+                    );
                     used += 1;
                     assert!(english.contains_key(key), "{}: {key}", path.display());
                 }
@@ -266,22 +346,61 @@ mod tests {
         assert_eq!(language_index("es_MX.UTF-8"), 1);
         assert_eq!(language_index("es-ES"), 1);
         assert_eq!(language_index("ES"), 1);
+        assert_eq!(language_index("pt_BR.UTF-8"), 2);
+        assert_eq!(language_index("pt-PT"), 2);
+        assert_eq!(language_index("pt"), 2);
+        assert_eq!(language_index("de_AT.UTF-8"), 3);
+        assert_eq!(language_index("de"), 3);
+        assert_eq!(language_index("fr_CA.UTF-8"), 4);
+        assert_eq!(language_index("fr"), 4);
         assert_eq!(language_index("en-GB"), 0);
         assert_eq!(language_index("et-EE"), 0);
         assert_eq!(language_index(""), 0);
     }
 
+    /// Each window language names the menus in its own words, and goes back to English.
     #[test]
-    fn spanish_names_the_menus_in_spanish() {
+    fn each_language_names_the_menus_in_its_own_words() {
         // the language is per thread, so this does not reach the other tests
-        set_language("es");
-        assert_eq!(t("menu-file"), "Archivo");
-        assert_eq!(t("menu-analyze"), "Analizar");
-        assert_eq!(
-            t_args("status-saved-syntax", &[("file", "a.sps".into())]),
-            "sintaxis guardada en a.sps"
-        );
+        for (code, file, analyze) in [
+            ("es", "Archivo", "Analizar"),
+            ("pt-BR", "Arquivo", "Analisar"),
+            ("de", "Datei", "Analysieren"),
+            ("fr", "Fichier", "Analyse"),
+        ] {
+            set_language(code);
+            assert_eq!(t("menu-file"), file, "{code}");
+            assert_eq!(t("menu-analyze"), analyze, "{code}");
+            if code == "es" {
+                assert_eq!(
+                    t_args("status-saved-syntax", &[("file", "a.sps".into())]),
+                    "sintaxis guardada en a.sps"
+                );
+            }
+            set_language("en");
+            assert_eq!(t("menu-file"), "File", "{code}");
+        }
+    }
+
+    #[test]
+    fn a_label_in_a_sentence_keeps_its_capital_in_german_only() {
+        set_language("de");
+        assert_eq!(lower("Häufigkeit"), "Häufigkeit");
+        set_language("fr");
+        assert_eq!(lower("Fréquence"), "fréquence");
         set_language("en");
-        assert_eq!(t("menu-file"), "File");
+        assert_eq!(lower("Frequency"), "frequency");
+    }
+
+    #[test]
+    fn the_empty_window_names_the_menu_path_in_the_language_of_the_menus() {
+        for language in LANGUAGES {
+            set_language(language.code);
+            let menu = format!("{} > {}", t("menu-file"), t("menu-open-data"));
+            let hint = t_args("data-none-hint", &[("menu", menu.clone().into())]);
+            assert!(hint.ends_with(&menu), "{}: {hint}", language.code);
+            assert!(hint.len() > menu.len(), "{}: {hint}", language.code);
+        }
+        set_language("en");
     }
 }

@@ -5,6 +5,7 @@
 //! test, and our own code there of the Breslow, Tarone-Ware, trend, life table and Gehan
 //! formulas, the log rank part of which agrees with the package's own test.
 
+use crate::common::table;
 use statscraft_engine::chart::ChartKind;
 use statscraft_engine::plot::Plot;
 use statscraft_engine::{Cell, Chart, Engine, Table};
@@ -83,13 +84,6 @@ fn text(cell: &Cell) -> &str {
         Cell::Text(t) => t,
         other => panic!("{other:?}"),
     }
-}
-
-fn table<'a>(tables: &'a [Table], title: &str) -> &'a Table {
-    tables
-        .iter()
-        .find(|t| t.title == title)
-        .unwrap_or_else(|| panic!("no table {title}"))
 }
 
 #[test]
@@ -671,4 +665,21 @@ fn survival_write_puts_the_life_tables_in_the_procedure_output_file() {
     );
     assert_eq!(plain.lines().count(), 19 * 2 + 3);
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn survival_says_so_when_no_case_is_left_for_a_table() {
+    // plan is 1 to 3 and the control range is 41 to 43: every case is out of range
+    let (tables, _, warnings, _) = run("SURVIVAL weeks BY plan(41,43) /INTERVAL=THRU 30 BY 5 \
+         /STATUS=outcome(1).");
+    assert!(tables.is_empty());
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(
+        warnings[0].starts_with("weeks by plan: no case has a positive weight, a valid time"),
+        "{warnings:?}"
+    );
+    // a range that holds the cases gives the table and no warning
+    let (tables, _, warnings, _) = run("SURVIVAL weeks BY plan(1,3) /INTERVAL=THRU 30 BY 5 \
+         /STATUS=outcome(1).");
+    assert!(!tables.is_empty() && warnings.is_empty(), "{warnings:?}");
 }

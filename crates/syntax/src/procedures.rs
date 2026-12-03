@@ -122,6 +122,19 @@ pub(crate) fn keywords<T: Copy>(
     Ok(out)
 }
 
+/// True at a word that names one of `subcommands`, abbreviations included.
+pub(crate) fn at_subcommand(p: &Parser, subcommands: &[&str]) -> bool {
+    matches!(p.peek(), Some(TokenKind::Word(w)) if subcommands.iter().any(|s| matches_keyword(w, s)))
+}
+
+/// Eats the slash that may come before the first subcommand and tells whether a bare variable
+/// list starts here: a word without '=' after it, unless the slash came first and the word
+/// names one of `subcommands` (several may be written without '=', such as `/SORT`).
+pub(crate) fn bare_list_first(p: &mut Parser, subcommands: &[&str]) -> bool {
+    let slash = p.eat(Punct::Slash);
+    p.peek_at(1) != Some(&TokenKind::Punct(Punct::Eq)) && !(slash && at_subcommand(p, subcommands))
+}
+
 /// True at the end of the command or of a subcommand.
 pub(crate) fn at_end(p: &Parser) -> bool {
     matches!(p.peek(), None | Some(TokenKind::Punct(Punct::Slash)))
@@ -215,9 +228,9 @@ pub(crate) fn descriptives(p: &mut Parser) -> PResult<Command> {
         sort: None,
     };
     let mut statistics: Option<Vec<Stat>> = None;
-    p.eat(Punct::Slash);
     // a leading word without '=' starts the variable list, as in `DESCRIPTIVES age income`
-    let bare = p.peek_at(1) != Some(&TokenKind::Punct(Punct::Eq)) && !p.at_keyword("SAVE");
+    const NAMED: [&str; 5] = ["VARIABLES", "STATISTICS", "MISSING", "SAVE", "SORT"];
+    let bare = bare_list_first(p, &NAMED) && !p.at_keyword("SAVE");
     let mut more = true;
     if bare {
         command.variables = z_list(p)?;
@@ -374,9 +387,20 @@ pub(crate) fn crosstabs(p: &mut Parser) -> PResult<Command> {
     };
     let mut cells: Option<Vec<CrosstabsCell>> = None;
     let mut no_tables = false;
-    p.eat(Punct::Slash);
+    const NAMED: [&str; 10] = [
+        "TABLES",
+        "VARIABLES",
+        "CELLS",
+        "STATISTICS",
+        "MISSING",
+        "COUNT",
+        "FORMAT",
+        "BARCHART",
+        "WRITE",
+        "METHOD",
+    ];
     let mut more = true;
-    if p.peek_at(1) != Some(&TokenKind::Punct(Punct::Eq)) {
+    if bare_list_first(p, &NAMED) {
         command.tables.push(crosstabs_table(p)?);
         more = p.eat(Punct::Slash);
     }

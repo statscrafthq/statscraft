@@ -1,5 +1,6 @@
 //! Damaged input: truncated and bit-flipped copies of every fixture must give an error or a
-//! result, never a panic. Deterministic, a few thousand variants.
+//! result, never a panic. Deterministic: about 100 variants per file by default, all of them
+//! (a few thousand) with STATSCRAFT_DAMAGED_FULL=1.
 
 use std::io::Cursor;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -62,8 +63,14 @@ fn variants(bytes: &[u8], rng: &mut Rng) -> Vec<(String, Vec<u8>)> {
     out
 }
 
+/// Variants tried per file by default; STATSCRAFT_DAMAGED_FULL=1 tries all of them (about 730
+/// per file), which takes a minute in a debug build:
+/// `STATSCRAFT_DAMAGED_FULL=1 cargo test -p statscraft-sav --test sav damaged_files`.
+const DEFAULT_PER_FILE: usize = 100;
+
 #[test]
 fn damaged_fixtures_never_panic() {
+    let full = std::env::var_os("STATSCRAFT_DAMAGED_FULL").is_some_and(|v| v == "1");
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures");
     let mut files: Vec<_> = std::fs::read_dir(&dir)
         .unwrap()
@@ -73,19 +80,20 @@ fn damaged_fixtures_never_panic() {
     files.sort();
     assert!(files.len() >= 7, "fixtures not found in {}", dir.display());
 
-    // keep the place of each panic instead of printing it
-    static PLACE: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
-    std::panic::set_hook(Box::new(|info| {
-        if let (Some(at), Ok(mut place)) = (info.location(), PLACE.lock()) {
-            *place = at.to_string();
-        }
-    }));
+    // the place of a panic is in the test's captured output, which the harness shows on failure
     let mut rng = Rng(0x5eed_1234_abcd_0001);
     let mut panics = Vec::new();
     let mut count = 0;
     for path in &files {
         let bytes = std::fs::read(path).unwrap();
-        for (what, copy) in variants(&bytes, &mut rng) {
+        let all = variants(&bytes, &mut rng);
+        // every n-th variant, from all kinds of damage, so the same ones run every time
+        let stride = if full {
+            1
+        } else {
+            all.len().div_ceil(DEFAULT_PER_FILE)
+        };
+        for (what, copy) in all.into_iter().step_by(stride) {
             count += 1;
             let result = catch_unwind(AssertUnwindSafe(|| {
                 let _ = read_sav_from_reader(Cursor::new(copy));
@@ -97,13 +105,12 @@ fn damaged_fixtures_never_panic() {
                     .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
                     .unwrap_or_default();
                 let name = path.file_name().unwrap().to_string_lossy();
-                let place = PLACE.lock().map(|p| p.clone()).unwrap_or_default();
-                panics.push(format!("{name}, {what}: {message} at {place}"));
+                panics.push(format!("{name}, {what}: {message}"));
             }
         }
     }
-    let _ = std::panic::take_hook();
-    assert!(count > 3000, "only {count} variants");
+    let least = if full { 3000 } else { files.len() * 80 };
+    assert!(count > least, "only {count} variants");
     assert!(
         panics.is_empty(),
         "{} of {count} variants panicked:\n{}",

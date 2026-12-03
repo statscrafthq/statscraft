@@ -243,8 +243,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "DATA LIST",
         summary: "Define text data, inline or in a file, and read it as the new active dataset.",
-        syntax: "DATA LIST [FILE='path'] [FIXED | FREE [(delimiters)] | LIST [(delimiters)]] [RECORDS=n] [SKIP=n]\n\
-                 \x20         [END=var] /[record] var [TO var] columns [(type[,decimals])] | (formats) [/ ...].\n\
+        syntax: "DATA LIST [FILE='path'] [ENCODING='name'] [FIXED | FREE [(delimiters)] | LIST [(delimiters)]]\n\
+                 \x20         [RECORDS=n] [SKIP=n] [END=var] /[record] var [TO var] columns [(type[,decimals])] | (formats) [/ ...].\n\
                  FIXED (the default): columns such as 1-3, or formats such as (F2.0, 1X, A10) with Tn and nX.\n\
                  FREE and LIST: var [(format)], values separated by blanks and commas or by the delimiters\n\
                  given as quoted characters or TAB; LIST reads one case per line. * ends a run of F8.2 variables.\n\
@@ -252,11 +252,38 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  between. Inside INPUT PROGRAM each run reads the next case's records into the case being\n\
                  built; without variables it passes over a record. END (fixed data in an input program\n\
                  only) names a variable that is 0, and 1 once the data are used up.\n\
-                 Formats: F, N, E, COMMA, DOT, DOLLAR, PCT, A, DATE, ADATE, EDATE, SDATE, DATETIME,\n\
-                 YMDHMS (year first), TIME (hours:minutes:seconds), MTIME (minutes:seconds), DTIME (days, then time).\n\
+                 Formats: F, N, E, COMMA, DOT, DOLLAR, PCT, Z (zoned decimal: 1234A is 12341, 1234J is -12341),\n\
+                 PIBHEX (hexadecimal digits, the whole width), A, DATE, ADATE, EDATE, SDATE, JDATE (yyddd or\n\
+                 yyyyddd), QYR (4Q90, Q4 1990), MOYR (Oct-1990), WKYR (43WK90, 43 1990), DATETIME, YMDHMS (year\n\
+                 first), TIME (hours:minutes:seconds), MTIME (minutes:seconds), DTIME (days, then time). A date\n\
+                 may be written with blanks, dashes, slashes, periods or commas between its parts, a month as a\n\
+                 number, a Roman numeral or a name, or with no delimiter at all (28OCT1990, 10281990); a two-digit\n\
+                 year falls in the 100 years from SET EPOCH; a time with no colons is hhmm or hhmmss.\n\
+                 ENCODING is how the text of FILE is encoded: UTF8 (the default, or the encoding a FILE HANDLE gives),\n\
+                 a code page such as '1257' or 'windows-1252', UTF16LE, UTF16BE (ignored without FILE). Fixed columns and the\n\
+                 widths of A formats count bytes in a UTF-8 file (a letter with an accent takes two); columns count\n\
+                 letters in a code page or UTF-16 file, but the width of a string is still in bytes of UTF-8.\n\
                  A value that cannot be read is system-missing, with a warning naming its line.",
         example: "DATA LIST LIST /id (F3) name (A12) score.",
         parse: data_list::data_list,
+    },
+    CommandSpec {
+        name: "KEYED DATA LIST",
+        summary: "Read variables from the record of a text file that a key variable picks, for each case.",
+        syntax: "KEYED DATA LIST FILE=handle | 'path' KEY=var IN=var [TABLE | NOTABLE] [ENCODING='encoding']\n\
+                 \x20   /var columns [(type[,decimals])] | (formats) ...\n\
+                 For every case the record that KEY names is read from the file and its variables are added to\n\
+                 the case, as DATA LIST would read them from one line in fixed columns. A numeric KEY reads the\n\
+                 record of that number (1 for the first line, a whole number up to the number of lines): the file\n\
+                 is direct-access. A string KEY reads the first record that begins with the key, without its\n\
+                 trailing blanks: the file is keyed. IN names a variable that is set to 1 when the record was\n\
+                 read and to 0 when there is none (a key that is missing, no whole number in range, or matches\n\
+                 no record); the variables read keep their value or stay missing then. A variable that exists\n\
+                 is given the value of the record for the cases where one is found. The command works on the\n\
+                 cases that are there, or inside an input program, where a run reads one record whatever the\n\
+                 outcome. Scratch variables may serve as KEY and IN. TABLE and NOTABLE change nothing.",
+        example: "KEYED DATA LIST FILE=courses KEY=#key IN=#found /period 13 credits 16.",
+        parse: data_list::keyed_data_list,
     },
     CommandSpec {
         name: "BEGIN DATA",
@@ -351,7 +378,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "FILE TYPE",
         summary: "Start the definition of a file with several kinds of records.",
-        syntax: "FILE TYPE MIXED | GROUPED | NESTED [FILE='path' | handle] [ENCODING='UTF-8']\n\
+        syntax: "FILE TYPE MIXED | GROUPED | NESTED [FILE='path' | handle] [ENCODING='name']\n\
                  \x20   RECORD=[var] columns [(format)] [CASE=[var] columns [(format)]]\n\
                  \x20   [WILD=WARN | NOWARN] [DUPLICATE=WARN | NOWARN | CASE] [MISSING=WARN | NOWARN]\n\
                  \x20   [ORDERED=YES | NO].\n\
@@ -681,7 +708,12 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  PGT PLT FGT FLT CGT CLT (varlist, value) and PIN POUT FIN FOUT CIN COUT (varlist, low, high): the\n\
                  percentage, fraction or count of the valid values above, below, inside (bounds included) or\n\
                  outside (bounds excluded); bounds the wrong way round are swapped, strings compare as text.\n\
-                 Missing values are skipped; with MISSING=COLUMNWISE a group with one missing value gets a missing\n\
+                 Missing values are skipped; a period after the function name (SUM.(x), PGT.(x, 30), N.(x)) counts\n\
+                 user-missing values as valid, so NMISS.(x) and NUMISS.(x) count the system-missing ones alone;\n\
+                 FIRST., LAST., MIN. and MAX. may pick a user-missing value, which keeps its status in the\n\
+                 target. On N or NU without a variable the period changes nothing, and a period that ends\n\
+                 the line ends the command. A weight variable's own user-missing values still weigh nothing.\n\
+                 With MISSING=COLUMNWISE a group with one missing value gets a missing\n\
                  result (N, NU, NMISS and NUMISS still count). PRESORTED keeps the cases in file order and makes a\n\
                  group of each run of adjacent cases with the same break values. With a weight variable SUM,\n\
                  MEAN, SD, MEDIAN, N and NMISS are weighted.",
@@ -1150,7 +1182,10 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  HSUBTOTAL standing for those it hides; CATEGORIES=SUBTOTALS puts every subtotal in place of its\n\
                  categories. With a weight variable they round the weighted cell counts, column totals or category\n\
                  weights. SIGTEST TYPE=CHISQUARE (required) gives the Pearson chi-square, without empty rows and\n\
-                 columns.\n\
+                 columns. The chi-square test and COMPARETEST TYPE=PROP need two different variables on the rows\n\
+                 and the columns, and cell counts or row or column percentages of the counts in the table\n\
+                 (weighted ones when the cases are weighted); a table that lacks them is left out, with a reason\n\
+                 in the note.\n\
                  COMPARETEST TYPE=PROP gives two-sided pairwise z-tests of column proportions, TYPE=MEAN t-tests of\n\
                  column means (a scale variable with MEAN in the rows), in every row of a subtable; a table may have\n\
                  one of each. The letter of the smaller column appears in the larger one: uppercase below the smaller\n\
@@ -1278,29 +1313,33 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  STATISTICS alone is CHISQ: Pearson, likelihood ratio, linear-by-linear (numeric variables), and for\n\
                  a 2 x 2 table Fisher's exact test (on whole counts, rounded or truncated by COUNT) and the\n\
                  continuity correction. ALL is every statistic, CMH with 1. Each measure gives its value, asymptotic\n\
-                 standard error, approximate T and significance; a table with one row or column gets none. Symmetric\n\
-                 Measures holds PHI (phi, Cramer's V), CC (contingency coefficient), BTAU, CTAU (Kendall's tau-b,\n\
-                 tau-c), GAMMA and CORR (Spearman, Pearson; numeric only). Directional Measures holds LAMBDA (lambda,\n\
-                 Goodman and Kruskal's tau), UC (uncertainty coefficient), D (Somers' d) and ETA (numeric).\n\
+                 standard error, approximate T and significance; a table with one row or column gets none but\n\
+                 kappa. Symmetric Measures holds PHI (phi, Cramer's V), CC (contingency coefficient), BTAU, CTAU\n\
+                 (Kendall's tau-b, tau-c), GAMMA and CORR (Spearman, Pearson; numeric only). Directional Measures\n\
+                 holds LAMBDA (lambda, Goodman and Kruskal's tau), UC (uncertainty coefficient), D (Somers' d) and\n\
+                 ETA (numeric).\n\
                  KAPPA uses the square table over the values of both variables (same type), unseen pairs counted\n\
                  0. MCNEMAR adds the exact McNemar test (2 x 2) or McNemar-Bowker (larger) to the chi-square\n\
                  table, for rows and columns with the same values. RISK gives a Risk Estimate table for 2 x 2\n\
                  tables: the odds ratio and each column's risk, with 95% intervals. CMH treats the layers as\n\
-                 strata of 2 x 2 tables: Breslow-Day and Tarone (homogeneity), Cochran and Mantel-Haenszel\n\
+                 strata of 2 x 2 tables: Breslow-Day and Tarone (homogeneity, over the strata with cases in the\n\
+                 first row and the first column; df is their number less one), Cochran and Mantel-Haenszel\n\
                  (conditional independence), and the common odds ratio with its 95% interval, tested against the\n\
                  value in parentheses.\n\
                  COUNT makes weighted counts whole before anything is computed: CASE each case's weight, CELL each\n\
-                 cell's count, by ROUND or TRUNCATE. A keyword left out is CELL or ROUND. Without COUNT, or with\n\
-                 ASIS, the weights stay as they are.\n\
+                 cell's count, by ROUND or TRUNCATE; a row or column whose cells all become 0 then drops out. A\n\
+                 keyword left out is CELL or ROUND. Without COUNT, or with ASIS, the weights stay as they are.\n\
                  VARIABLES switches to integer mode: a range follows each list and covers all of it, and values are\n\
-                 cut to whole numbers. Rows and columns are every value of the range, with or without cases; a value\n\
-                 outside it makes the case missing. Statistics use the values that occur. TABLES then names only\n\
+                 cut to whole numbers. Rows and columns are every value of the range, with or without cases (a range\n\
+                 of more than 1000 values lists the values that occur, with a warning); a value outside it makes the\n\
+                 case missing. Statistics use the values that occur. TABLES then names only\n\
                  variables of VARIABLES, and TO and ALL follow their order there. MISSING=REPORT (integer mode only)\n\
                  shows user-missing row and column values, marked (missing): their cells hold counts only, stay out\n\
                  of totals, percentages and statistics, and the cases count as missing.\n\
                  BARCHART adds a clustered bar chart per table: a cluster per row category, a bar per column\n\
-                 category, counts summed over the layers. FORMAT also accepts BOX, NOBOX, INDEX, NOINDEX, PIVOT and\n\
-                 NOPIVOT, which change nothing, with one warning.\n\
+                 category, counts summed over the layers; with MISSING=REPORT the user-missing values that occur\n\
+                 take part too, marked (missing). FORMAT also accepts BOX, NOBOX, INDEX, NOINDEX, PIVOT and NOPIVOT,\n\
+                 which change nothing, with one warning.\n\
                  WRITE writes one record per cell to the file of the PROCEDURE OUTPUT before the command, after an\n\
                  Output File Summary table. Columns 1-16 hold the split-file group (from 1), table number and count\n\
                  as whole numbers; then come the row, column and control values in 8-column fields (whole numbers in\n\
@@ -1311,12 +1350,15 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  METHOD adds significances from the tables with the observed row and column totals, next to the\n\
                  asymptotic ones, on whole counts (rounded, or truncated with TRUNCATE). EXACT enumerates those\n\
                  tables: the chi-square table gets the exact two-sided significance and point probability of\n\
-                 Pearson, likelihood ratio, Fisher's test (any size) and linear-by-linear (also one-sided), and the\n\
-                 measures tables an Exact Significance column for every measure except gamma, eta and the symmetric\n\
-                 lambda. TIMER(minutes) bounds each statistic (0: no bound); one that runs over or needs too much\n\
-                 memory keeps only its asymptotic value, with a warning. MC instead draws SAMPLES random tables with\n\
-                 those totals from the SET SEED generator and shows the share at least as extreme, with its interval\n\
-                 at CIN percent. McNemar-Bowker and CMH stay asymptotic.",
+                 Pearson, likelihood ratio, Fisher's test (any size) and linear-by-linear (also one-sided), the\n\
+                 McNemar-Bowker line of the chi-square table, and the measures tables an Exact Significance column\n\
+                 for every measure except gamma, eta and the symmetric lambda. TIMER(minutes) bounds each statistic\n\
+                 (0: no bound); one that runs over or needs too much memory keeps only its asymptotic value, with a\n\
+                 warning. MC instead draws SAMPLES random tables with those totals from the SET SEED generator and\n\
+                 shows the share at least as extreme, with its interval at CIN percent; this covers gamma and the\n\
+                 symmetric lambda too. McNemar-Bowker tests symmetry, so its draws split each pair of mirror cells\n\
+                 by a fair coin, as its exact test does, and do not keep the totals. CMH stays asymptotic. A warning\n\
+                 names gamma and the symmetric lambda under EXACT, where they are shown without an exact value.",
         example: "GET FILE='survey.sav'.\n\
                  CROSSTABS /TABLES=recommend BY region.\n\
                  CROSSTABS /TABLES=switching BY age_group /CELLS=COUNT COLUMN /STATISTICS=CHISQ.\n\
@@ -1461,13 +1503,17 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  \x20      [/MATRIX=IN(file | dataset | *) | OUT(file | dataset | *) | NONE].\n\
                  test: LSD BONFERRONI SIDAK TUKEY SCHEFFE GT2 GABRIEL GH T2 T3 C (pairwise comparisons),\n\
                  DUNNETT DUNNETTL DUNNETTR [(refcat)] (each group against the reference group, by default the last;\n\
-                 L: smaller, R: larger), SNK BTUKEY DUNCAN FREGW QREGW (homogeneous subsets only); TUKEY SCHEFFE\n\
+                 L: smaller, R: larger), SNK BTUKEY DUNCAN FREGW QREGW WALLER[(kratio)] (homogeneous subsets only); TUKEY SCHEFFE\n\
                  GT2 GABRIEL give both. DUNCAN and the Dunnett keywords are written in full. Every value of the\n\
                  factor is a group. CONTRAST gives one coefficient per group in ascending order (n*c repeats c n\n\
                  times); it is tested with pooled and separate variances. HOMOGENEITY gives Levene's test four ways, one row\n\
                  each under Based on Mean, Median, Median and with adjusted df, and trimmed mean. Multiple Comparisons show every ordered pair of groups (Dunnett C has no significance).\n\
                  Homogeneous subsets use the harmonic mean of the group sizes (the R-E-G-W tests the sizes\n\
-                 themselves); Tukey B shows no significance. Weighted when a weight variable is set. PLOT MEANS\n\
+                 themselves); Tukey B and WALLER show no significance. WALLER, the Waller-Duncan t test, takes the ratio\n\
+                 of the seriousness of a Type 1 to a Type 2 error as a whole number above 1 (100 by default); it\n\
+                 calls two means different when they are t_B s sqrt(2/n) apart, t_B the Bayesian t value from the\n\
+                 k-ratio, the F ratio of the analysis of variance and its df, n the harmonic mean of the group\n\
+                 sizes. Weighted when a weight variable is set. PLOT MEANS\n\
                  gives each dependent a line chart through the mean of every group, as chart data.\n\
                  POLYNOMIAL (1 to 5, the last one given counts; lowered with a warning to the groups minus 1)\n\
                  splits the between-groups sum of squares into trend terms in the ANOVA table, with the group\n\
@@ -1505,7 +1551,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  MATRIX writes the last list without WITH as a matrix data file (ROWTYPE_ MEAN, STDDEV, N and CORR,\n\
                  VARNAME_; N is one record under LISTWISE, a record per variable under PAIRWISE unless every pair has\n\
                  the same count; one set per SPLIT FILE group); the tables are still shown, and with * the file\n\
-                 replaces the active dataset.\n\
+                 replaces the active dataset. When every list has WITH, nothing is written and a warning says so.\n\
                  A list alone gives a square matrix, WITH a rectangular one (left variables in rows). NOSIG marks\n\
                  coefficients significant at 0.05 with * and at 0.01 with **. XPROD adds cross-products and\n\
                  covariances; DESCRIPTIVES a table of means, standard deviations and counts. PAIRWISE (default)\n\
@@ -1572,7 +1618,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  \x20          [/FRIEDMAN | /KENDALL | /COCHRAN=varlist]\n\
                  \x20          [/M-W | /K-S | /W-W | /MOSES[(n)] | /K-W | /J-T | /MEDIAN[(value)]=varlist BY var(value1,value2)]\n\
                  \x20          [/STATISTICS=[DESCRIPTIVES] [QUARTILES] [ALL]] [/MISSING=ANALYSIS | LISTWISE [INCLUDE]]\n\
-                 \x20          [/METHOD=EXACT [TIMER(n)] | MC [CIN(n)] [SAMPLES(n)]] [/SAMPLE] [/KS_SIM ...].\n\
+                 \x20          [/METHOD=EXACT [TIMER(n)] | MC [CIN(n)] [SAMPLES(n)]] [/SAMPLE]\n\
+                 \x20          [/KS_SIM [CIN(level)] [SAMPLES(n)] [NONORMAL]].\n\
                  Long names work too: CHI-SQUARE, KOLMOGOROV-SMIRNOV, MANN-WHITNEY, WALD-WOLFOWITZ, KRUSKAL-WALLIS,\n\
                  JONCKHEERE-TERPSTRA. Without WITH every variable is paired with every later one; (PAIRED) pairs the\n\
                  n-th with the n-th. M-W, two-sample K-S, W-W and MOSES compare the two groups (MOSES: the first is the\n\
@@ -1580,14 +1627,22 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  value1 < value2, and compares the two values otherwise. Exact significance where the method gives it\n\
                  for small samples: binomial; sign and McNemar up to 25 changes; Mann-Whitney when n1 n2 <= 400 and\n\
                  n1 n2 / 2 + min(n1, n2) <= 220; median test up to 30 cases (Fisher); W-W up to 30 cases; Moses.\n\
-                 K-S with normal parameters taken from the data uses the Lilliefors significance. METHOD adds exact\n\
+                 K-S with normal parameters taken from the data uses the Lilliefors significance. A one-sample K-S\n\
+                 against a normal, uniform or exponential distribution fitted to the data also gets a Monte Carlo\n\
+                 significance with its interval: SAMPLES samples (10000) of the fitted distribution, the parameters\n\
+                 estimated again in each, each test starting at the SET SEED value; KS_SIM sets SAMPLES and the\n\
+                 level CIN (99), and NONORMAL leaves the normal out. Past 200,000,000 draws (cases times samples) a\n\
+                 warning replaces it. METHOD adds exact\n\
                  significances for Wilcoxon, sign, McNemar, Mann-Whitney and the runs tests (MC gives them too, as\n\
                  exact results replace simulated ones), for the two-sample K-S (every assignment of the cases to the groups), the median test of several groups (every split of the cases above the median), Kruskal-Wallis and Jonckheere-Terpstra (every labelling of the cases), marginal homogeneity (each case off the diagonal puts either value of its pair first) and for Friedman, Kendall and Cochran (every arrangement of\n\
                  each case's values over the columns, as Exact Sig. and Point Probability; too large a problem\n\
-                 keeps the asymptotic one with a warning); other tests stay asymptotic, with a warning. ANALYSIS (default)\n\
+                 keeps the asymptotic one with a warning), for CHISQUARE (every way the cases can fall in the\n\
+                 categories), the median test of two groups past 30 cases (Fisher) and the one-sample K-S against a\n\
+                 normal, uniform or exponential distribution whose parameters are given (the exact distribution of\n\
+                 the largest difference); a one-sample K-S against the Poisson or with parameters from the data keeps\n\
+                 the asymptotic significance, with a warning. ANALYSIS (default)\n\
                  leaves out cases missing on a test's variables, LISTWISE cases missing on any variable of the command.\n\
-                 A weight repeats each case as often as its weight rounded to a whole number. SAMPLE and KS_SIM change\n\
-                 nothing.",
+                 A weight repeats each case as often as its weight rounded to a whole number. SAMPLE changes nothing.",
         example: "NPAR TESTS /M-W=income BY gender(1,2) /WILCOXON=before WITH after /STATISTICS=QUARTILES.",
         parse: npar::npar_tests,
     },
@@ -1630,7 +1685,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  Binomial, sign and McNemar are exact up to 25 cases, Mann-Whitney for small groups, Wald-Wolfowitz\n\
                  up to 30 cases, the median test of two groups up to 30 cases (Fisher), Moses always. K-S with\n\
                  parameters from the data draws NSAMPLES samples (default 1000) from SEED for a Monte Carlo\n\
-                 significance with a MC_CILEVEL interval; NORMAL=SAMPLE(SIMULATION=FALSE) uses the Lilliefors table.\n\
+                 significance with a MC_CILEVEL interval; NORMAL=SAMPLE(SIMULATION=FALSE) uses the Lilliefors table,\n\
+                 whose \">0.200\" makes no decision at an ALPHA above 0.2.\n\
                  Jonckheere-Terpstra decides one-sided in the ORDER direction. After a rejected test of three or more\n\
                  samples, COMPARE gives pairwise comparisons (Bonferroni-adjusted) or homogeneous subsets found by\n\
                  stepwise step-down tests. Output: the hypothesis test summary (ALPHA), a confidence interval summary\n\
@@ -1744,7 +1800,11 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  plots each pair, the first on the vertical axis; a temporary variable takes a star (*ZRESID).\n\
                  PARTIALPLOT plots, for each independent (or those listed), the dependent's residuals against the\n\
                  independent's, both regressed on the other independents; it needs two in the equation. TEMPLATE\n\
-                 is ignored with a warning. LABEL changes nothing. TEST enters every variable named in its sets together (Model Variables\n\
+                 is ignored with a warning. LABEL changes nothing (the tables show names or labels as SET TVARS\n\
+                 says) and a warning says so. MAXSTEPS bounds the steps of all the FORWARD, BACKWARD and STEPWISE\n\
+                 methods of an equation together. On CASEWISE, DEFAULTS keeps the dependent, PRED and RESID as\n\
+                 columns and adds the temporary variables named with it; a list without DEFAULTS replaces them.\n\
+                 TEST enters every variable named in its sets together (Model Variables\n\
                  Entered/Removed says Test), then gives a Subset Tests table: for each set the change in R square\n\
                  when it leaves the equation, the change in the regression sum of squares, df, mean square and F\n\
                  (against the residual mean square of the full equation) with its significance, and a Residual row.\n\
@@ -1794,7 +1854,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  or 0/1 items); TUKEY adds the test for nonadditivity; HOTELLING tests that the item means are\n\
                  equal. ICC gives single and average measure coefficients with confidence intervals and F tests.\n\
                  Items without variance are dropped, with a warning, when the model or a statistic needs the\n\
-                 covariance matrix (all but ALPHA and SPLIT with DESCRIPTIVE, SCALE, ANOVA and TOTAL).\n\
+                 covariance matrix (all but ALPHA and SPLIT with DESCRIPTIVE, SCALE, ANOVA and TOTAL, and\n\
+                 without ICC and MATRIX).\n\
                  Weighted when a weight variable is set. MATRIX=OUT writes the records N, MEAN, STDDEV and CORR of\n\
                  the variables of VARIABLES, per split group, and shows the analysis unless NOPRINT is given; IN\n\
                  gives every statistic that needs no cases from such a file (all four records are required): Tukey's\n\
@@ -2424,15 +2485,17 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  The analysis is of the correlation matrix of the ANALYSIS variables (default all of VARIABLES).\n\
                  LISTWISE (default) uses the cases valid on every variable of VARIABLES; PAIRWISE each pair's own\n\
                  cases; MEANSUB puts the mean in place of a missing value. SELECT computes the matrix from the\n\
-                 cases with that value, while scores are saved for all cases. CRITERIA applies to the EXTRACTION\n\
-                 and ROTATION that follow it. The number of factors is FACTORS(n), else the count of eigenvalues\n\
-                 above MINEIGEN. Without EXTRACTION the extraction is PC with VARIMAX; with EXTRACTION but no\n\
+                 cases with that value (a missing value never matches, a user-missing one does with INCLUDE; SELECT\n\
+                 cannot go with MATRIX=IN), while scores are saved for all cases. CRITERIA applies to the\n\
+                 EXTRACTION and ROTATION that follow it. The number of factors is FACTORS(n), else the count of\n\
+                 eigenvalues above MINEIGEN; FACTORS wins within one CRITERIA, and a MINEIGEN on a later CRITERIA\n\
+                 replaces an earlier FACTORS. Without EXTRACTION the extraction is PC with VARIMAX; with EXTRACTION but no\n\
                  ROTATION the factors are not rotated. A later ANALYSIS cancels the PRINT, DIAGONAL, EXTRACTION,\n\
                  ROTATION and SAVE before it, with a warning. Tables: Descriptive Statistics (UNIVARIATE),\n\
                  Correlation Matrix (CORRELATION, SIG, DET), Inverse of Correlation Matrix (INV), Covariance Matrix,\n\
                  KMO and Bartlett's Test (KMO), Anti-image Matrices (AIC), Communalities, Total Variance Explained,\n\
-                 Component or Factor Matrix, Goodness-of-fit Test (ML, GLS), Reproduced Correlations (REPR), the\n\
-                 rotated matrix with its transformation matrix, or Pattern, Structure and factor correlation\n\
+                 Component or Factor Matrix, Goodness-of-fit Test (ML, GLS), Reproduced Correlations (REPR;\n\
+                 Reproduced Covariances with METHOD=COVARIANCE), the rotated matrix with its transformation matrix, or Pattern, Structure and factor correlation\n\
                  matrices for OBLIMIN and PROMAX, Score Coefficient and Score Covariance Matrix (FSCORE). SORT\n\
                  orders the variables by the factor of their largest loading; BLANK(n) leaves out loadings below\n\
                  n in absolute value. SAVE adds scores by regression, Bartlett or Anderson-Rubin, named FAC1_1,\n\
@@ -2443,7 +2506,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  is a rotation) on the first two factors, with the third as depth when there are three or more, or\n\
                  one plot per pair given. METHOD=COVARIANCE analyzes the covariance matrix (with PC, PAF or IMAGE\n\
                  only; it needs the standard deviations in a correlation matrix file): the tables show the raw\n\
-                 loadings and communalities beside the rescaled ones, and MINEIGEN(n) counts in mean variances.\n\
+                 loadings and communalities beside the rescaled ones, the initial eigenvalues are those of the\n\
+                 covariance matrix, MINEIGEN(n) counts in mean variances (mean image variances for IMAGE), and\n\
+                 the rotation turns the raw loadings.\n\
                  MATRIX=OUT(COR=file) or OUT(COV=file) writes the means, standard deviations, counts\n\
                  and the matrix (a file, a dataset or * for the active dataset), OUT(FAC=file) the loadings and\n\
                  OUT(FSC=file) the means, deviations and score coefficients. MATRIX=IN(FAC=file) reads a\n\
@@ -4572,8 +4637,10 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  the data's point c, S the covariance of the aligned points of the samples. LDELLAREA, OBELLAREA and\n\
                  CTELLAREA(GT|LT AREA|STDEV value) keep the ellipses whose area is above or below the value, or the\n\
                  mean area plus that many standard deviations (defaults: > AREA 0, > STDEV 2, > AREA 2); NELLPNT(n)\n\
-                 sets the points of a contour (40). TRANS plots of variables with a single value show the interval of\n\
-                 each category's value as Lower and Upper.\n\
+                 sets the points of a contour (40). Each of those plots (loadings, objects, categories) also comes as a\n\
+                 joint plot: the data's labelled points together with the points the samples gave for them (at most\n\
+                 about 200000 points of the objects, and as many of the categories, are kept: every k-th one). TRANS plots of variables with a single value\n\
+                 show the interval of each category's value as Lower and Upper.\n\
                  With a bootstrap of 2 dimensions, SAVE LDELLAREA, CTELLAREA and OBELLAREA (also ELLAREAOBJ) add the\n\
                  area of every confidence ellipse as a variable named LDELL_n, CTELL_n or OBELL_n: for the objects one\n\
                  area per case, for the loadings the area of the k-th analysis variable in case k, for the categories\n\
@@ -4813,7 +4880,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  \x20\x20\x20| events OF trials-variable | n\n\
                  \x20\x20\x20[BY factors [(ORDER=ASCENDING | DESCENDING | DATA)]] [WITH covariates]\n\
                  \x20\x20\x20[/MODEL [effects] [INTERCEPT=YES | NO] [OFFSET=variable | value] [SCALEWEIGHT=variable]\n\
-                 \x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20[DISTRIBUTION=NORMAL | BINOMIAL | GAMMA | IGAUSS | POISSON | NEGBIN[(k | MLE)] | MULTINOMIAL]\n\
+                 \x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20[DISTRIBUTION=NORMAL | BINOMIAL | GAMMA | IGAUSS | POISSON | NEGBIN[(k | MLE)] | TWEEDIE(q) | MULTINOMIAL]\n\
                  \x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20[LINK=IDENTITY | LOG | LOGIT | PROBIT | CLOGLOG | NLOGLOG | LOGC | NEGBIN | POWER(a) |\n\
                  \x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20ODDSPOWER(a) | CUMLOGIT | CUMPROBIT | CUMCLOGLOG | CUMNLOGLOG | CUMCAUCHIT]]\n\
                  \x20\x20\x20[/CRITERIA [ANALYSISTYPE=3 | 1 | ALL [(WALD | LR)]] [CHECKSEP=20] [CILEVEL=95] [CITYPE=WALD | PROFILE[(1E-4)]] [INITIAL=numbers | 'file' | dataset]\n\
@@ -4843,16 +4910,17 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  every subcommand but EMMEANS appears at most once. Effects are written as in UNIANOVA.\n\
                  Without DISTRIBUTION, events/trials is BINOMIAL (the only one it allows) and any other response\n\
                  NORMAL. The default LINK is IDENTITY for NORMAL, LOGIT for BINOMIAL, POWER(-1) for GAMMA, POWER(-2)\n\
-                 for IGAUSS, LOG for POISSON and NEGBIN, CUMLOGIT for MULTINOMIAL. MULTINOMIAL (an ordinal response)\n\
+                 for IGAUSS, LOG for POISSON and NEGBIN, POWER(1-q) for TWEEDIE, CUMLOGIT for MULTINOMIAL. MULTINOMIAL (an ordinal response)\n\
                  allows only the CUM links, BINOMIAL every other link but NEGBIN, NEGBIN also its own link unless k\n\
                  is 0, and the rest IDENTITY, LOG or POWER; another pair is an error. NEGBIN alone fixes k at 1,\n\
-                 NEGBIN(MLE) estimates it.\n\
+                 NEGBIN(MLE) estimates it. TWEEDIE(q), q above 1 and below 2, is the compound Poisson-gamma\n\
+                 distribution with the variance function mu^q (zero or positive responses, the scale as for GAMMA).\n\
                  A binary dependent must have two values; the model gives the probability of the one that is not the\n\
                  REFERENCE (LAST by default, in the ORDER given). A factor has one column per level, and the column\n\
                  of its last level is redundant and shown as 0. The ordinal model has thresholds instead of an\n\
                  intercept.\n\
                  A case is left out when its rounded weight is below 1, a variable is missing, the scale weight is\n\
-                 not positive, or the response is out of range: not above 0 for GAMMA and IGAUSS, not a whole number\n\
+                 not positive, or the response is out of range: not above 0 for GAMMA and IGAUSS, below 0 for TWEEDIE, not a whole number\n\
                  of 0 or more for POISSON and NEGBIN, or events above trials. CLASSMISSING=INCLUDE keeps user-missing\n\
                  factor values.\n\
                  Without PRINT the output is MODELINFO, CPS, DESCRIPTIVES, FIT, SUMMARY and SOLUTION; a PRINT list\n\
@@ -4864,8 +4932,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  METHOD=FISHER(n) uses Fisher scoring for the first n iterations and Newton-Raphson after:\n\
                  FISHER(1) is the default, FISHER alone scores throughout. A step is halved, at most\n\
                  MAXSTEPHALVING times, while the log likelihood falls. At least one of HCONVERGE, LCONVERGE and\n\
-                 PCONVERGE must be above 0. SCALE=MLE estimates the scale; it is the default for NORMAL, GAMMA and\n\
-                 IGAUSS and an error for the others, which fix it at 1. DEVIANCE or PEARSON set it to that\n\
+                 PCONVERGE must be above 0. SCALE=MLE estimates the scale; it is the default for NORMAL, GAMMA, IGAUSS\n\
+                 and TWEEDIE and an error for the others, which fix it at 1. DEVIANCE or PEARSON set it to that\n\
                  chi-square over its df, then divide the likelihood ratio statistics by it and add an F test. A\n\
                  number fixes the scale. COVB=ROBUST gives the sandwich covariance.\n\
                  EMMEANS gives the estimated marginal means of the TABLES cells, covariates at their means or the\n\
@@ -4891,6 +4959,14 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  Correlated Data Summary, and WORKINGCORR (used only here) the working correlation matrix. (LR) gives\n\
                  generalized score chi-squares. SAVE gives no leverage, deviance-based or standardized residuals, or\n\
                  Cook's distance.\n\
+                 With the ordinal MULTINOMIAL distribution REPEATED takes every CORRTYPE but FIXED. INDEPENDENT gives\n\
+                 the estimates of the model without REPEATED, the covariance is the inverse of the expected\n\
+                 information (COVB=MODEL) or the sandwich over the subjects (ROBUST). EXCHANGEABLE, AR(1),\n\
+                 MDEPENDENT(m) and UNSTRUCTURED estimate a matrix of association between the residuals of each pair\n\
+                 of the first categories at two measurements, from the Pearson-like residuals, and solve the\n\
+                 estimating equations by iteration; a subject whose working matrix is not positive definite is moved\n\
+                 toward the identity and a warning counts them. WORKINGCORR shows those association matrices. The\n\
+                 Wald tests, not the omnibus test, goodness of fit or (LR), are given.\n\
                  LAGRANGE tests a fixed scale (NORMAL, GAMMA or IGAUSS) or a fixed NEGBIN k with 1 df; for k = 0 it\n\
                  gives the z of the dispersion regression. HISTORY(n) lists every n-th iteration and the last, then\n\
                  the final gradient and Hessian. GEF shows the general estimable function and LMATRIX the L' matrix\n\
@@ -4962,8 +5038,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  effects (coefficients may be fractions) with Satterthwaite's degrees of freedom unless DF(df) gives\n\
                  them, or a value with its DF(df). RANDOM=factors makes those factors random, with every effect that\n\
                  holds one: each effect is tested against the combination of mean squares that matches its expected\n\
-                 mean square (Satterthwaite's df), and an Expected Mean Squares table is added. The other tables keep\n\
-                 the fixed-effects error, with a warning.\n\
+                 mean square (Satterthwaite's df), and an Expected Mean Squares table is added; ETASQ and OPOWER then\n\
+                 measure each effect against its error term. The other tables keep the fixed-effects error, with a\n\
+                 warning.\n\
                  ROBUST (HC3 when no type is named) adds Robust Parameter Estimates and Robust Tests of\n\
                  Between-Subjects Effects with a heteroskedasticity-consistent covariance, and robust results for\n\
                  CONTRAST and LMATRIX. PRINT=MBP, BP, F and WHITE test for heteroskedasticity by regressing the\n\
@@ -4972,8 +5049,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  design.\n\
                  SAVE adds variables to the data: PRED WPRED RESID WRESID DRESID ZRESID SRESID SEPRED COOK LEVER,\n\
                  named PRE_1, RES_1 and so on unless a name is given. OUTFILE writes files for one dependent variable\n\
-                 without RANDOM, not under SPLIT FILE, each to a .sav file or a dataset made with DATASET DECLARE (a\n\
-                 different one for each keyword): COVB the parameter covariance matrix and CORB their correlation\n\
+                 without RANDOM, each to a .sav file or a dataset made with DATASET DECLARE (a different one for\n\
+                 each keyword; under SPLIT FILE the split variables come first and the groups follow one another): COVB the parameter covariance matrix and CORB their correlation\n\
                  matrix, as RowType_ (COV or CORR), VarName_ and a column P1, P2, ... for every parameter in the order\n\
                  of the Parameter Estimates (a redundant one blank), with a record per estimated parameter and then\n\
                  the records EST (the estimates, a redundant one 0), SE, DF (the error degrees of freedom) and SIG\n\
@@ -5029,7 +5106,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  design for the first measure, then for the second, and so on. Each measure gets its own sphericity,\n\
                  within-subjects, contrast and between-subjects tests, and the multivariate tests take the measures\n\
                  together. TEST, ROBUST and RANDOM are for one dependent without WSFACTOR; ROBUST is ignored with a\n\
-                 warning otherwise, and RANDOM runs a univariate analysis of each dependent.",
+                 warning otherwise. RANDOM runs the whole univariate analysis of each dependent, so the univariate\n\
+                 subcommands (TEST and ROBUST too) then apply to each one.",
         example: "GLM t1 t2 t3 BY group /WSFACTOR=time 3 POLYNOMIAL /WSDESIGN=time /DESIGN=group.",
         parse: glm::glm,
     },
@@ -5608,7 +5686,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  two-sided test of area 0.5 and the CI interval; COORDINATES lists sensitivity and\n\
                  1 - specificity at every cutoff. CURVE draws the curves in one chart, REFERENCE adds the\n\
                  diagonal; MODELQUALITY adds a bar chart of the lower bounds of the intervals.\n\
-                 DMROC is another name for the command.",
+                 A subcommand given twice counts once, the last, and a keyword that contradicts an earlier\n\
+                 one of its subcommand overrides it; each is said in a warning. DMROC is another name for\n\
+                 the command.",
         example: "ROC risk_score lab_index BY relapsed (1) /PLOT=CURVE(REFERENCE) /PRINT=SE COORDINATES.",
         parse: pplot::roc,
     },
@@ -6371,7 +6451,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         summary: "Change settings of the session.",
         syntax: "SET subcommand[=]value [[/] subcommand[=]value ...].\n\
                  Followed: FORMAT=Fw.d (format of new numeric variables, default F8.2), DECIMAL=DOT | COMMA\n\
-                 (decimal mark when reading text data), MPRINT, MEXPAND, MNEST, MITERATE (see DEFINE),\n\
+                 (decimal mark of text data read and written by F, E and PCT formats), MPRINT, MEXPAND, MNEST, MITERATE (see DEFINE),\n\
                  LOCALE='name' (sets DECIMAL to the decimal mark of the locale: et_EE, de_DE give COMMA,\n\
                  en_US, en_GB give DOT; OSLOCALE gives DOT; a later DECIMAL overrides it; files are always\n\
                  Unicode, so a code page in the name changes nothing), UNICODE (Statscraft always works in\n\
@@ -6983,13 +7063,17 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  A string variable may get another width (A20); values longer than it are cut. A numeric\n\
                  variable may get another numeric format, or become a string holding its formatted\n\
                  values; a string may become numeric with an F, COMMA, DOT, E, DOLLAR, PCT or N format, or a\n\
-                 date with a DATE, ADATE, EDATE or SDATE format (ALTER TYPE visit (A12 = ADATE12)), read in the width\n\
+                 date or time with a DATE, ADATE, EDATE, SDATE, JDATE, QYR, MOYR, WKYR, DATETIME, YMDHMS, TIME or MTIME\n\
+                 format (ALTER TYPE visit (A12 = ADATE12)), read in the width\n\
                  of the format as DATA LIST reads it; a value that does not fit the format becomes\n\
                  system-missing. A type change drops value labels and missing values.\n\
                  input = (A=, F=, A10=) limits the change to variables of that type and width.\n\
                  AMIN gives a string variable the width of its longest value, plus n bytes or n percent of\n\
                  that width (rounded).\n\
-                 /PRINT is accepted; no report is shown.",
+                 /PRINT=ALTEREDTYPES (the default) lists the variables whose format changed, with the old and the new\n\
+                 format; ALTEREDVALUES lists the values that changed with the type or the width (every value when the\n\
+                 type changed, the cut ones when only the width did), the first 25 of each variable, by case number;\n\
+                 NONE shows no report and does not go with the others.",
         example: "ALTER TYPE comment (A500) code (A=AMIN).",
         parse: dictionary::alter_type,
     },
@@ -7014,7 +7098,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "GET DATA",
-        summary: "Read a text data file or a sheet of a workbook as the active dataset.",
+        summary: "Read a text data file, a sheet of a workbook or a dataset of an OpenStatSpec database as the active dataset.",
         syntax: "GET DATA /TYPE=TXT /FILE='path' [/ENCODING='name'] [/ARRANGEMENT=DELIMITED | FIXED]\n\
                  \x20        [/FIRSTCASE=n] [/DELCASE=LINE | VARIABLES n] [/FIXCASE=n] [/DELIMITERS=\"chars\"]\n\
                  \x20        [/QUALIFIER=\"c\"] [/IMPORTCASE=ALL | FIRST n] [/MULTIPLESPACES IGNORE=NO | YES]\n\
@@ -7024,13 +7108,18 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  \x20        [/CELLRANGE=FULL | RANGE 'A1:K14'] [/READNAMES=ON | OFF] [/ASSUMEDSTRWIDTH=n]\n\
                  \x20        [/HIDDEN IGNORE=NO | YES] [/LEADINGSPACES IGNORE=NO | YES]\n\
                  \x20        [/TRAILINGSPACES IGNORE=NO | YES] [/DATATYPEMIN PERCENTAGE=n].\n\
+                 GET DATA /TYPE=OPENSTATSPEC /DATABASE=SQLITE | POSTGRES | MYSQL | DOLT 'file or URL'\n\
+                 \x20        /DATASET=name [/ALLOWLOSS=NO | YES].\n\
                  Text files. FIXED: /VARIABLES=[/record] name first-last format ..., columns counted from 0.\n\
                  format: F, A, DATE, ADATE, SDATE, DATETIME, DOLLAR, COMMA and the other input formats, with\n\
-                 or without a width; AUTO reads a number when every value is one, else a string as wide as the\n\
-                 longest value; X skips the field. DELIMITERS: \\t is a tab, \\\\ a backslash; two delimiters\n\
+                 or without a width; AUTO reads a number when DATATYPEMIN PERCENTAGE (95 unless given) of the\n\
+                 non-blank values are numbers, the others becoming system-missing, else a string as wide as the\n\
+                 longest value; in fixed columns the decimals of a number format are implied when the value has\n\
+                 no decimal point, as in DATA LIST; X skips the field. DELIMITERS: \\t is a tab, \\\\ a backslash; two delimiters\n\
                  in a row leave a value empty. Default delimiters: tab and comma. A value between\n\
                  qualifiers may hold delimiters and line breaks; a doubled qualifier is one. SET DECIMAL=COMMA\n\
-                 reads a comma as the decimal mark. ENCODING as for INSERT; a byte order mark wins. MAP, the\n\
+                 reads a comma as the decimal mark: F, E and PCT take that mark only (a period there makes the\n\
+                 value system-missing), COMMA and DOLLAR a period, DOT a comma. ENCODING as for INSERT; a byte order mark wins. MAP, the\n\
                  only subcommand allowed after VARIABLES, is accepted and shows nothing.\n\
                  Workbooks (XLSX and XLSM from Excel 2007 on, XLS from Excel 95 to 2003). The first sheet by\n\
                  default; FULL reads from the first to the last cell with a value. READNAMES=ON (default)\n\
@@ -7043,10 +7132,19 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  Empty rows and empty columns without a name are left out; error cells are empty. HIDDEN\n\
                  IGNORE=YES leaves out hidden rows and columns (XLSX only). ASSUMEDSTRWIDTH cuts longer\n\
                  strings (XLS: 255 by default). LEADINGSPACES IGNORE=YES removes leading blanks of strings;\n\
-                 TRAILINGSPACES IGNORE=YES leaves trailing blanks out of the width.",
+                 TRAILINGSPACES IGNORE=YES leaves trailing blanks out of the width.\n\
+                 Databases. OPENSTATSPEC reads a dataset that statscraft db export stored. SQLITE takes a\n\
+                 file, the others a server URL written as for statscraft db (MYSQL also serves MariaDB).\n\
+                 Syntax never holds a password: a URL with one is refused, and the password comes from the\n\
+                 STATSCRAFT_DB_PASSWORD environment variable of the program that runs the syntax; the window\n\
+                 reads it from its own environment. ALLOWLOSS=YES goes on when the catalog holds\n\
+                 items the dataset cannot keep, with a warning for each. The read is logged in the catalog,\n\
+                 as for statscraft db import, except on DOLT, where nothing is written and a table names\n\
+                 the branch and HEAD commit that were read; uncommitted changes there give a warning.",
         example: "GET DATA /TYPE=TXT /FILE='wave2.csv' /DELIMITERS=\",\" /QUALIFIER='\"' /FIRSTCASE=2\n\
                   \x20 /VARIABLES=id F5 name A20 born SDATE10.\n\
-                  GET DATA /TYPE=XLSX /FILE='wave3.xlsx' /SHEET=NAME 'Answers' /CELLRANGE=RANGE 'A1:F200'.",
+                  GET DATA /TYPE=XLSX /FILE='wave3.xlsx' /SHEET=NAME 'Answers' /CELLRANGE=RANGE 'A1:F200'.\n\
+                  GET DATA /TYPE=OPENSTATSPEC /DATABASE=SQLITE 'panel.db' /DATASET=wave_4.",
         parse: get_data::get_data,
     },
     CommandSpec {
@@ -7137,8 +7235,14 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  not whole to n significant digits; without it every value is written exactly.\n\
                  The file holds names (upper case, at most 8 bytes: longer ones are shortened and made\n\
                  unique, as MYLONGRO and MYLONG_2), variable and value labels, missing values, formats,\n\
-                 the weight variable and documents. Strings hold at most 255 bytes; text is UTF-8.\n\
-                 TYPE is accepted and changes nothing; control characters in text are written as 0.",
+                 the weight variable and documents. Strings hold at most 255 bytes.\n\
+                 Text goes in by the file's character table: the letters, digits and marks of ASCII, and\n\
+                 the symbols plus-minus, degree, superscript digits, less-or-equal, greater-or-equal,\n\
+                 not-equal, dagger, dashes, cent, bullet and a few more. A\n\
+                 character the table has no code for, such as a letter with an accent, is written as ? and\n\
+                 a warning counts them (texts that differ only in such characters become equal), so every\n\
+                 program that reads the file reads the same text. Control\n\
+                 characters are written as 0; TYPE is accepted and changes nothing.",
         example: "EXPORT OUTFILE='wave2.por' /RENAME=(v1 TO v3 = id sex age) /MAP.",
         parse: portable::export,
     },
@@ -7343,6 +7447,21 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  (if any), and the period the procedures use when they are not told one.",
         example: "TSHOW.",
         parse: timeseries::tshow,
+    },
+    CommandSpec {
+        name: "VERIFY",
+        summary: "Check the DATE variables and report the USE and PREDICT periods.",
+        syntax: "VERIFY [[VARIABLES=]series].\n\
+                 A table with the first and last case of the file and of the USE and PREDICT periods, by case\n\
+                 number and by DATE_ text, then a table of the date variables: how many values are missing or\n\
+                 out of range, and a flag with the first case where a variable is not nested in the next higher\n\
+                 one, begins or ends a cycle off its usual value, or steps by more than it should.\n\
+                 With a numeric series, a third table gives its values at those cases and its missing count\n\
+                 (user-missing values count as missing unless TSET MISSING=INCLUDE).\n\
+                 Run it after SELECT IF, SORT CASES or AGGREGATE have changed the file, before a time series\n\
+                 procedure.",
+        example: "DATE YEAR 2018 MONTH.\nVERIFY sales.",
+        parse: timeseries::verify,
     },
     CommandSpec {
         name: "CREATE",
@@ -7559,22 +7678,43 @@ pub(crate) enum Resolution {
     Unknown,
 }
 
+type Named = (&'static str, Option<&'static CommandSpec>);
+
+/// The names by their first letter in upper case (the index is the byte), each list in the order
+/// of `names()`, which is the order `resolve` meets them in.
+fn by_letter() -> &'static [Vec<Named>] {
+    static INDEX: std::sync::OnceLock<Vec<Vec<Named>>> = std::sync::OnceLock::new();
+    INDEX.get_or_init(|| {
+        let mut index = vec![Vec::new(); 256];
+        for (name, spec) in names() {
+            index[usize::from(name.as_bytes()[0].to_ascii_uppercase())].push((name, spec));
+        }
+        index
+    })
+}
+
 /// Finds the command whose name words match the leading `words`. The longest name wins, and a
 /// name written in full wins over an abbreviation.
 pub(crate) fn resolve(words: &[&str]) -> Resolution {
     let mut best = Vec::new();
     let mut best_rank = (0, false);
-    for (name, spec) in names() {
-        let parts: Vec<&str> = name.split(' ').collect();
-        let pairs = || parts.iter().zip(words);
-        if parts.len() > words.len() || !pairs().all(|(part, word)| matches_keyword(word, part)) {
+    // every name that matches starts with the first word's first letter, in either case; the
+    // names that do are kept by that letter
+    let Some(&letter) = words.first().and_then(|word| word.as_bytes().first()) else {
+        return Resolution::Unknown;
+    };
+    for &(name, spec) in &by_letter()[letter.to_ascii_uppercase() as usize] {
+        // no list of the name's words is made: this runs for every line of a syntax file
+        let count = name.split(' ').count();
+        let pairs = || name.split(' ').zip(words);
+        if count > words.len() || !pairs().all(|(part, word)| matches_keyword(word, part)) {
             continue;
         }
         let exact = pairs().all(|(part, word)| word.eq_ignore_ascii_case(part));
         if !exact && IN_FULL.contains(&name) {
             continue;
         }
-        let rank = (parts.len(), exact);
+        let rank = (count, exact);
         if rank > best_rank {
             best.clear();
             best_rank = rank;
@@ -7590,6 +7730,10 @@ pub(crate) fn resolve(words: &[&str]) -> Resolution {
         many => Resolution::Ambiguous(many.iter().map(|(name, _)| *name).collect()),
     }
 }
+
+#[cfg(test)]
+#[path = "table_resolve_tests.rs"]
+mod resolve_tests;
 
 /// The leading words of a command, each with the number of tokens up to and including it.
 /// `T-TEST` and `K-M` arrive as three tokens and are joined into one word here.
@@ -7763,7 +7907,7 @@ General rules:
   Expressions: + - * / **, = <> < > <= >= (or EQ NE LT GT LE GE), AND OR NOT (or & | ~),
   functions such as MEAN(a, b) or SUM(q1 TO q5); LAG(var [, n]) is the value n cases back.
   A function name may be shortened to three or more letters that start no other function.
-  An expression nests at most 64 levels of parentheses and functions and holds at most 5000 operators.
+  An expression nests at most 64 levels of parentheses and functions and holds at most 1500 operators (use SUM(x1 TO x2000) for a longer sum).
   Scratch variables start with #: they begin at 0 or blank, keep their value from case to case,
   are never saved and are gone when the next procedure starts. System variables: $CASENUM
   is the case number, $SYSMIS the system-missing value, $JDATE today as a day count (1 is

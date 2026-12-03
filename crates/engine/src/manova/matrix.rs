@@ -166,10 +166,11 @@ impl Engine {
                 factors.push(Factor {
                     name,
                     min: g.min,
-                    k: (g.max - g.min) as usize + 1,
+                    k: ((g.max - g.min) as usize).saturating_add(1),
                 });
             }
         }
+        check_cells(&factors)?;
         let cont: Vec<String> = deps.iter().chain(&covs).cloned().collect();
         let mut seen: Vec<&String> = Vec::new();
         for n in cont.iter().chain(factors.iter().map(|f| &f.name)) {

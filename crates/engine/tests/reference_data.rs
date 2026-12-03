@@ -28,10 +28,7 @@ fn compare_with(
     files: &[&str],
     inputs: &[(&str, &str)],
 ) {
-    let Some(pspp) = env::var_os("STATSCRAFT_PSPP") else {
-        eprintln!("{case}: skipped, STATSCRAFT_PSPP is not set");
-        return;
-    };
+    let pspp = env::var_os("STATSCRAFT_PSPP").expect("STATSCRAFT_PSPP names the PSPP executable");
     let dir = env::temp_dir().join(format!(
         "statscraft-reference-{}-{case}",
         std::process::id()
@@ -1067,10 +1064,7 @@ SORT VARIABLES BY ALIGNMENT (D)."
 /// Compares the order of the variables after `commands`, as PSPP's DISPLAY VARIABLES lists it.
 /// PSPP 2.0.1 crashes in any data pass after SORT VARIABLES, so its result cannot be saved.
 fn compare_order(case: &str, fixture: &str, commands: &str) {
-    let Some(pspp) = env::var_os("STATSCRAFT_PSPP") else {
-        eprintln!("{case}: skipped, STATSCRAFT_PSPP is not set");
-        return;
-    };
+    let pspp = env::var_os("STATSCRAFT_PSPP").expect("STATSCRAFT_PSPP names the PSPP executable");
     let dir = env::temp_dir().join(format!(
         "statscraft-reference-{}-{case}",
         std::process::id()

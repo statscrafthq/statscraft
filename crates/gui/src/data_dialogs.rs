@@ -1,6 +1,7 @@
 //! The Data menu dialogs: multiple response sets, sorting cases and variables, splitting,
 //! selecting and weighting cases, aggregating, merging files and restructuring.
 
+use crate::i18n::{lower, t, t_args};
 use crate::syntax_text::{names, quote, value};
 use std::path::Path;
 
@@ -40,17 +41,60 @@ impl Default for Mrsets {
 }
 
 impl Mrsets {
+    /// Fills the define form from an already defined set so the user can change and replace it.
+    pub fn edit(set: &statscraft_data::MultipleResponseSet) -> Self {
+        let dichotomy = set.kind == "dichotomy";
+        let counted_value_labels = dichotomy && set.counted_value_labels;
+        Self {
+            delete: false,
+            dichotomy,
+            name: set.name.clone(),
+            label: set.label.clone(),
+            variables: set.variables.clone(),
+            value: set.counted_value.clone().unwrap_or_else(|| "1".into()),
+            counted_value_labels,
+            label_from_variables: counted_value_labels && set.label_from_variables,
+            sets: Vec::new(),
+        }
+    }
+
+    /// Joins variable names with commas, cutting at whole names with `...` past `limit` chars.
+    pub(crate) fn short_variables(variables: &[String], limit: usize) -> String {
+        let full = variables.join(", ");
+        if full.chars().count() <= limit {
+            return full;
+        }
+        let mut out = String::new();
+        for name in variables {
+            let added = if out.is_empty() {
+                name.chars().count()
+            } else {
+                out.chars().count() + 2 + name.chars().count()
+            };
+            // keep at least the first variable so the list is never just "..."
+            if !out.is_empty() && added + 5 > limit {
+                out.push_str(", ...");
+                break;
+            }
+            if !out.is_empty() {
+                out.push_str(", ");
+            }
+            out.push_str(name);
+        }
+        out
+    }
+
     /// `string` tells whether the variables are string variables, so the value gets quotes.
     pub fn syntax(&self, string: bool) -> Result<String, String> {
         if self.delete {
             if self.sets.is_empty() {
-                return Err("choose the sets to delete".into());
+                return Err(t("core-choose-sets").into());
             }
             return Ok(format!("MRSETS /DELETE NAME=[{}].", self.sets.join(" ")));
         }
         let name = self.name.trim();
         if name.is_empty() {
-            return Err("give the set a name".into());
+            return Err(t("core-give-set-name").into());
         }
         let name = if name.starts_with('$') {
             name.to_string()
@@ -58,7 +102,7 @@ impl Mrsets {
             format!("${name}")
         };
         if self.variables.len() < 2 {
-            return Err("a set needs at least two variables".into());
+            return Err(t("core-set-two-variables").into());
         }
         let label = self.label.trim();
         let mut text = format!(
@@ -82,7 +126,7 @@ impl Mrsets {
             } else {
                 let counted = value(&self.value, false)?;
                 if counted.contains(['.', 'e']) {
-                    return Err("the counted value must be a whole number".into());
+                    return Err(t("core-counted-whole").into());
                 }
                 counted
             };
@@ -103,7 +147,7 @@ pub struct SortCases {
 impl SortCases {
     pub fn syntax(&self) -> Result<String, String> {
         if self.keys.is_empty() {
-            return Err("add at least one variable to Sort by".into());
+            return Err(t("core-sort-empty").into());
         }
         // a direction covers the variables written before it, back to the previous direction,
         // so it goes after each run of keys that share one; the last run needs it only when
@@ -152,7 +196,7 @@ impl SelectCases {
             return Ok("FILTER OFF.\nUSE ALL.".into());
         }
         let condition = match crate::dialogs::clause(&self.condition) {
-            "" => return Err("give the condition the kept cases meet".into()),
+            "" => return Err(t("core-give-condition").into()),
             condition => condition,
         };
         Ok(match self.mode {
@@ -219,9 +263,9 @@ impl SplitFile {
             SplitMode::Layered => "",
             SplitMode::Separate => " SEPARATE",
         };
-        let variables = names(&self.variables, "Groups based on")?;
+        let variables = names(&self.variables, t("core-groups-based-on"))?;
         if self.variables.len() > 8 {
-            return Err("split by at most eight variables".into());
+            return Err(t("core-split-max-eight").into());
         }
         let sort = match self.sort {
             true => format!("SORT CASES BY {variables}.\n"),
@@ -252,7 +296,7 @@ impl WeightCases {
             return Ok("WEIGHT OFF.".into());
         }
         match self.variable.trim() {
-            "" => Err("choose the weight variable".into()),
+            "" => Err(t("core-choose-weight").into()),
             name => Ok(format!("WEIGHT BY {name}.")),
         }
     }
@@ -260,16 +304,16 @@ impl WeightCases {
 
 /// Keyword and label of every AGGREGATE function the dialog offers, in the order shown.
 pub const AGGREGATE_FUNCTIONS: [(&str, &str); 10] = [
-    ("MEAN", "Mean"),
-    ("SUM", "Sum"),
-    ("SD", "Standard deviation"),
-    ("MEDIAN", "Median"),
-    ("MIN", "Minimum"),
-    ("MAX", "Maximum"),
-    ("FIRST", "First value"),
-    ("LAST", "Last value"),
-    ("N", "Number of valid values"),
-    ("NMISS", "Number of missing values"),
+    ("MEAN", "core-mean"),
+    ("SUM", "core-sum"),
+    ("SD", "core-std-deviation"),
+    ("MEDIAN", "core-median"),
+    ("MIN", "core-minimum"),
+    ("MAX", "core-maximum"),
+    ("FIRST", "core-first-value"),
+    ("LAST", "core-last-value"),
+    ("N", "core-n-valid"),
+    ("NMISS", "core-n-missing"),
 ];
 
 /// One aggregated variable: target = FUNCTION(source).
@@ -336,7 +380,7 @@ impl Aggregate {
             AggregateTo::AddVariables => "AGGREGATE /OUTFILE=* MODE=ADDVARIABLES".to_string(),
             AggregateTo::Replace => "AGGREGATE /OUTFILE=*".to_string(),
             AggregateTo::File => match self.path.trim() {
-                "" => return Err("choose the file to write".into()),
+                "" => return Err(t("core-choose-file-write").into()),
                 path => format!("AGGREGATE /OUTFILE={}", quote(path)),
             },
         };
@@ -347,10 +391,15 @@ impl Aggregate {
         for v in &self.variables {
             let target = v.target.trim();
             if target.is_empty() {
-                return Err(format!(
-                    "give a name to the {} of {}",
-                    AGGREGATE_FUNCTIONS[v.function].1.to_lowercase(),
-                    v.source
+                return Err(t_args(
+                    "core-name-aggregated",
+                    &[
+                        (
+                            "function",
+                            lower(t(AGGREGATE_FUNCTIONS[v.function].1)).into(),
+                        ),
+                        ("variable", v.source.as_str().into()),
+                    ],
                 ));
             }
             text.push_str(&format!(
@@ -362,13 +411,13 @@ impl Aggregate {
         if self.count {
             let name = self.count_name.trim();
             if name.is_empty() {
-                return Err("give a name to the number of cases".into());
+                return Err(t("core-name-case-count").into());
             }
             text.push_str(&format!("\n  /{name} = N"));
             targets.push(name);
         }
         if targets.is_empty() {
-            return Err("add at least one aggregated variable".into());
+            return Err(t("core-add-aggregated").into());
         }
         if let Some(twice) = targets.iter().enumerate().find_map(|(i, t)| {
             targets[..i]
@@ -376,7 +425,10 @@ impl Aggregate {
                 .any(|u| u.eq_ignore_ascii_case(t))
                 .then_some(t)
         }) {
-            return Err(format!("the name {twice} is used twice"));
+            return Err(t_args(
+                "core-name-twice",
+                &[("name", twice.to_string().into())],
+            ));
         }
         text.push('.');
         Ok(text)
@@ -397,15 +449,15 @@ pub struct MergeFiles {
 impl MergeFiles {
     pub fn title(&self) -> &'static str {
         if self.add_variables {
-            "Add Variables"
+            t("core-title-add-variables")
         } else {
-            "Add Cases"
+            t("core-title-add-cases")
         }
     }
 
     pub fn syntax(&self) -> Result<String, String> {
         let path = match self.path.trim() {
-            "" => return Err("choose the data file to add".into()),
+            "" => return Err(t("core-choose-file-add").into()),
             path => quote(path),
         };
         if !self.add_variables {
@@ -414,7 +466,10 @@ impl MergeFiles {
         let file = if self.table { "TABLE" } else { "FILE" };
         let mut text = format!("MATCH FILES /FILE=* /{file}={path}");
         if self.table || !self.by.is_empty() {
-            text.push_str(&format!("\n  /BY {}", names(&self.by, "Key variables")?));
+            text.push_str(&format!(
+                "\n  /BY {}",
+                names(&self.by, t("core-key-variables"))?
+            ));
         }
         text.push('.');
         Ok(text)
@@ -484,7 +539,10 @@ impl ImportData {
 
     pub fn syntax(&self) -> Result<String, String> {
         if let Some(problem) = &self.problem {
-            return Err(format!("cannot read the file: {problem}"));
+            return Err(t_args(
+                "core-cannot-read",
+                &[("problem", problem.as_str().into())],
+            ));
         }
         let path = Path::new(&self.path);
         let file = quote(&self.path);
@@ -513,7 +571,7 @@ impl ImportData {
         let records =
             statscraft_engine::delimited(&self.first_line, &[self.delimiter], Some('"'), false);
         let Some((_, fields)) = records.first() else {
-            return Err("the file is empty".into());
+            return Err(t("core-file-empty").into());
         };
         let mut used = std::collections::HashSet::new();
         let variables: Vec<String> = fields
@@ -540,7 +598,11 @@ impl ImportData {
 }
 
 /// What the first row of an exported file holds.
-pub const EXPORT_NAMES: [&str; 3] = ["No names", "Variable names", "Variable labels"];
+pub const EXPORT_NAMES: [&str; 3] = [
+    "core-no-names",
+    "core-variable-names",
+    "core-variable-labels",
+];
 
 /// File > Export data: SAVE TRANSLATE to a workbook, CSV, tab-delimited text or a Stata file,
 /// by the extension of the file.
@@ -586,7 +648,7 @@ impl ExportData {
     pub fn syntax(&self) -> Result<String, String> {
         let path = self.path.trim();
         if path.is_empty() {
-            return Err("choose the file to write".into());
+            return Err(t("core-choose-file-write").into());
         }
         let extension = Path::new(path)
             .extension()
@@ -599,7 +661,7 @@ impl ExportData {
             Some("dta") => {
                 let version = match self.stata_version.trim().parse::<u8>() {
                     Ok(v @ 8..=14) => v,
-                    _ => return Err("the Stata release must be a whole number from 8 to 14".into()),
+                    _ => return Err(t("core-stata-release-range").into()),
                 };
                 let mut kind = "/TYPE=STATA".to_string();
                 if version != 14 {
@@ -610,7 +672,7 @@ impl ExportData {
                 }
                 kind
             }
-            _ => return Err("the file name must end in .xlsx, .csv, .txt or .dta".into()),
+            _ => return Err(t("core-export-extension").into()),
         };
         let mut text = format!("SAVE TRANSLATE OUTFILE={} {kind}", quote(path));
         // a Stata file has no header row and keeps value labels as labels
@@ -642,16 +704,16 @@ impl ExportData {
 
 /// Keyword and label of every property Sort Variables orders by, in the order shown.
 pub const SORT_VARIABLES_KEYS: [(&str, &str); 10] = [
-    ("NAME", "Name"),
-    ("TYPE", "Type"),
-    ("FORMAT", "Format"),
-    ("LABEL", "Label"),
-    ("VALUES", "Value labels"),
-    ("MISSING", "Missing values"),
-    ("MEASURE", "Measure"),
-    ("ROLE", "Role"),
-    ("COLUMNS", "Columns"),
-    ("ALIGNMENT", "Alignment"),
+    ("NAME", "data-field-name"),
+    ("TYPE", "data-field-type"),
+    ("FORMAT", "data-format"),
+    ("LABEL", "data-label"),
+    ("VALUES", "data-field-values"),
+    ("MISSING", "data-field-missing"),
+    ("MEASURE", "data-field-measure"),
+    ("ROLE", "data-field-role"),
+    ("COLUMNS", "data-field-columns"),
+    ("ALIGNMENT", "data-field-align"),
 ];
 
 /// SORT VARIABLES by a property of the dictionary.
@@ -739,13 +801,11 @@ impl Restructure {
                 for make in &self.makes {
                     let name = make.name.trim();
                     if name.is_empty() {
-                        return Err("give every new variable a name".into());
+                        return Err(t("core-name-every-new").into());
                     }
                     let from = names(&make.from, name)?;
                     if make.from.len() != self.makes[0].from.len() {
-                        return Err(
-                            "every new variable needs as many variables as the first".into()
-                        );
+                        return Err(t("core-same-count-as-first").into());
                     }
                     text.push_str(&format!(" /MAKE {name} FROM {from}"));
                 }
@@ -761,7 +821,7 @@ impl Restructure {
                 Ok(text)
             }
             RestructureKind::CasesToVariables => {
-                let ids = names(&self.ids, "Identifier variables")?;
+                let ids = names(&self.ids, t("core-identifier-variables"))?;
                 let mut text = String::new();
                 if self.sort {
                     let keys: Vec<&str> = self
@@ -800,7 +860,7 @@ impl Restructure {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dialogs::testing::{fixture, open, run_in, v};
+    use crate::dialogs::testing::{TempDir, fixture, open, run_in, v};
     use statscraft_engine::session::Session;
 
     #[test]
@@ -897,6 +957,90 @@ mod tests {
         let sets = session.dataset().unwrap().multiple_response_sets();
         assert_eq!(sets.len(), 1);
         assert_eq!(sets[0].name, "$mentions");
+    }
+
+    #[test]
+    fn editing_a_defined_set_reproduces_its_syntax() {
+        let mut session = open("survey_basic.sav");
+        run_in(
+            &mut session,
+            "VALUE LABELS q5_1 1 'Phone' / q5_2 1 'Email' / q5_3 1 'Live chat'.",
+        );
+
+        let cases = [
+            (
+                Mrsets {
+                    name: "$channels".into(),
+                    label: "Contact channels".into(),
+                    variables: v(&["q5_1", "q5_2", "q5_3"]),
+                    value: "1".into(),
+                    ..Default::default()
+                },
+                false,
+            ),
+            (
+                Mrsets {
+                    name: "$counted".into(),
+                    variables: v(&["q5_1", "q5_2", "q5_3"]),
+                    value: "1".into(),
+                    counted_value_labels: true,
+                    label_from_variables: true,
+                    ..Default::default()
+                },
+                false,
+            ),
+            (
+                Mrsets {
+                    dichotomy: false,
+                    name: "$mentions".into(),
+                    label: "Providers".into(),
+                    variables: v(&["q6_mention1", "q6_mention2", "q6_mention3"]),
+                    ..Default::default()
+                },
+                false,
+            ),
+            (
+                Mrsets {
+                    name: "$plans".into(),
+                    variables: v(&["plan", "q3_comment"]),
+                    value: "BASIC".into(),
+                    ..Default::default()
+                },
+                true,
+            ),
+        ];
+
+        for (form, string) in cases {
+            let syntax = form.syntax(string).unwrap();
+            run_in(&mut session, &syntax);
+            let set = session
+                .dataset()
+                .unwrap()
+                .multiple_response_sets()
+                .iter()
+                .find(|s| s.name == form.name)
+                .unwrap()
+                .clone();
+            assert_eq!(Mrsets::edit(&set).syntax(string).unwrap(), syntax);
+        }
+
+        // changing an edited set and running it again replaces it in place
+        let set = session.dataset().unwrap().multiple_response_sets()[0].clone();
+        let mut edited = Mrsets::edit(&set);
+        edited.label = "Updated channels".into();
+        edited.variables.push("q5_4".into());
+        run_in(&mut session, &edited.syntax(false).unwrap());
+        let sets = session.dataset().unwrap().multiple_response_sets();
+        assert_eq!(sets.len(), 4);
+        assert_eq!(sets[0].name, "$channels");
+        assert_eq!(sets[0].label, "Updated channels");
+        assert_eq!(sets[0].variables, v(&["q5_1", "q5_2", "q5_3", "q5_4"]));
+
+        assert_eq!(Mrsets::short_variables(&v(&["x1", "x2"]), 30), "x1, x2");
+        assert_eq!(
+            Mrsets::short_variables(&v(&["q6_mention1", "q6_mention2", "q6_mention3"]), 30),
+            "q6_mention1, q6_mention2, ..."
+        );
     }
 
     #[test]
@@ -1075,10 +1219,8 @@ mod tests {
 
         d.to = AggregateTo::File;
         assert_eq!(d.syntax().unwrap_err(), "choose the file to write");
-        let path = std::env::temp_dir().join(format!(
-            "statscraft-gui-aggregate-{}.sav",
-            std::process::id()
-        ));
+        let dir = TempDir::new("aggregate");
+        let path = dir.join("aggregate.sav");
         d.path = path.to_string_lossy().into_owned();
         d.count_name = "groups".into();
         d.breaks.clear();
@@ -1090,7 +1232,6 @@ mod tests {
         let mut session = open("survey_basic.sav");
         run_in(&mut session, &syntax);
         assert!(path.exists());
-        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]
@@ -1230,10 +1371,7 @@ mod tests {
 
     #[test]
     fn open_a_text_file_export_a_workbook_and_open_it() {
-        let dir =
-            std::env::temp_dir().join(format!("statscraft-gui-import-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = TempDir::new("import");
         let csv = dir.join("wave.csv");
         std::fs::write(&csv, "id;First name;score\n1;Ann;1,5\n2;Bob;2\n").unwrap();
         let d = ImportData::new(&csv);
@@ -1321,6 +1459,5 @@ mod tests {
         // KEEP kept the order of the dataset
         assert_eq!(data.variable_names().collect::<Vec<_>>(), ["id", "score"]);
         assert_eq!(data.case_count(), 1);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

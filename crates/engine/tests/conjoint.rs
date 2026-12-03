@@ -6,6 +6,7 @@
 //! IDEAL, one row per profile and response; `vcov` for the standard errors; `cor` (Pearson and
 //! Kendall) between the predictions and the observed preferences; ranks turned into 13 - rank.
 
+use crate::common::{number, table};
 use statscraft_data::Dataset;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
@@ -76,20 +77,6 @@ fn run_on(engine: &mut Engine, source: &str) -> Vec<Table> {
         }
     }
     tables
-}
-
-fn number(cell: &Cell) -> f64 {
-    match cell {
-        Cell::Number(n) => *n,
-        other => panic!("not a number: {other:?}"),
-    }
-}
-
-fn table<'a>(tables: &'a [Table], title: &str) -> &'a Table {
-    tables
-        .iter()
-        .find(|t| t.title == title)
-        .unwrap_or_else(|| panic!("no table {title}"))
 }
 
 fn close(got: f64, want: f64) {

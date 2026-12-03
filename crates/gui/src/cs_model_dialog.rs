@@ -8,6 +8,7 @@ use crate::advanced_dialogs::{
 };
 use crate::analyze_dialogs::keywords;
 use crate::dialogs::whole;
+use crate::i18n::{lower, t, t_args};
 use crate::stats_dialogs::{numeric, parse};
 use crate::survival_dialog::{event, saved};
 use crate::syntax_text::{number, quote, value};
@@ -15,20 +16,20 @@ use statscraft_data::{Dataset, is_valid_name};
 
 /// INCLUDE of INTERCEPT, keyword and label; the first is the default.
 pub const CS_INTERCEPTS: [(&str, &str); 3] = [
-    ("YES", "Include"),
-    ("NO", "Leave out"),
-    ("ONLY", "The intercept alone"),
+    ("YES", "models-cs-include"),
+    ("NO", "models-cs-leave-out"),
+    ("ONLY", "models-cs-intercept-alone"),
 ];
 
 /// The statistics of the estimates, keyword and label; the last is for CSLOGISTIC only.
 pub const CS_STATISTICS: [(&str, &str); 7] = [
-    ("PARAMETER", "Estimates"),
-    ("SE", "Standard error"),
-    ("TTEST", "t test"),
-    ("CINTERVAL", "Confidence interval"),
-    ("DEFF", "Design effect"),
-    ("DEFFSQRT", "Square root of the design effect"),
-    ("EXP", "Exponentiated estimates"),
+    ("PARAMETER", "models-cs-estimates"),
+    ("SE", "models-cs-standard-error"),
+    ("TTEST", "models-cs-t-test"),
+    ("CINTERVAL", "models-cs-confidence-interval"),
+    ("DEFF", "models-cs-design-effect"),
+    ("DEFFSQRT", "models-cs-design-effect-root"),
+    ("EXP", "models-cs-exponentiated"),
 ];
 
 /// The statistics each command shows without STATISTICS: the engine's choice for CSGLM, none
@@ -37,57 +38,60 @@ const GLM_STATISTICS: [bool; 7] = [true, true, true, true, false, false, false];
 
 /// TYPE of TEST; the first is the default.
 pub const CS_TESTS: [(&str, &str); 4] = [
-    ("F", "Wald F"),
-    ("ADJF", "Adjusted Wald F"),
-    ("CHISQUARE", "Wald chi-square"),
-    ("ADJCHISQUARE", "Adjusted Wald chi-square"),
+    ("F", "models-cs-wald-f"),
+    ("ADJF", "models-cs-adjusted-wald-f"),
+    ("CHISQUARE", "models-cs-wald-chi-square"),
+    ("ADJCHISQUARE", "models-cs-adjusted-wald-chi-square"),
 ];
 
 /// PADJUST of TEST; the first is the default.
 pub const CS_ADJUSTMENTS: [(&str, &str); 5] = [
-    ("LSD", "None (least significant difference)"),
+    ("LSD", "models-cs-lsd"),
     ("BONFERRONI", "Bonferroni"),
-    ("SEQBONFERRONI", "Sequential Bonferroni"),
+    ("SEQBONFERRONI", "models-cs-sequential-bonferroni"),
     ("SIDAK", "Sidak"),
-    ("SEQSIDAK", "Sequential Sidak"),
+    ("SEQSIDAK", "models-cs-sequential-sidak"),
 ];
 
 /// CONTRAST of EMMEANS; the first is the default.
 pub const CS_CONTRASTS: [(&str, &str); 6] = [
-    ("SIMPLE", "Each with the last"),
-    ("DEVIATION", "Each with the overall mean"),
-    ("DIFFERENCE", "Each with the mean of those before"),
-    ("HELMERT", "Each with the mean of those after"),
-    ("REPEATED", "Each with the next"),
-    ("POLYNOMIAL", "Polynomial trends"),
+    ("SIMPLE", "models-cs-contrast-simple"),
+    ("DEVIATION", "models-cs-contrast-deviation"),
+    ("DIFFERENCE", "models-cs-contrast-difference"),
+    ("HELMERT", "models-cs-contrast-helmert"),
+    ("REPEATED", "models-cs-contrast-repeated"),
+    ("POLYNOMIAL", "models-cs-contrast-polynomial"),
 ];
 
 /// The tables of PRINT, keyword and label; the last two are for CSLOGISTIC only.
 pub const CS_PRINT: [(&str, &str); 8] = [
-    ("SAMPLEINFO", "Sample information"),
-    ("VARIABLEINFO", "Variable information"),
-    ("SUMMARY", "Model summary"),
-    ("LMATRIX", "Coefficients of the tests"),
-    ("COVB", "Covariance of the estimates"),
-    ("CORB", "Correlation of the estimates"),
-    ("CLASSTABLE", "Classification table"),
-    ("HISTORY", "Iteration history"),
+    ("SAMPLEINFO", "models-cs-sample-information"),
+    ("VARIABLEINFO", "models-cs-variable-information"),
+    ("SUMMARY", "models-cs-model-summary"),
+    ("LMATRIX", "models-cs-test-coefficients"),
+    ("COVB", "models-covariance-of-estimates"),
+    ("CORB", "models-correlation-of-estimates"),
+    ("CLASSTABLE", "models-cs-classification-table"),
+    ("HISTORY", "models-iteration-history"),
 ];
 
 /// The tables shown without PRINT.
 const DEFAULT_PRINT: [bool; 8] = [true, true, true, false, false, false, false, false];
 
 /// The variables of SAVE, keyword and label, for CSGLM and for CSLOGISTIC.
-pub const GLM_SAVE: [(&str, &str); 2] = [("PRED", "Predicted values"), ("RESID", "Residuals")];
+pub const GLM_SAVE: [(&str, &str); 2] = [
+    ("PRED", "models-cs-predicted-values"),
+    ("RESID", "models-residuals"),
+];
 pub const LOGISTIC_SAVE: [(&str, &str); 2] = [
-    ("PREDPROB", "Predicted probabilities"),
-    ("PREDVAL", "Predicted category"),
+    ("PREDPROB", "models-cs-predicted-probabilities"),
+    ("PREDVAL", "models-predicted-category"),
 ];
 
 /// A category or level: the reference of the logistic dependent and of a factor in an odds
 /// ratio, and the level a factor is held at; the first is the default. For a covariate held at
 /// a value the first stands for its mean and Lowest is not offered.
-pub const CS_LEVELS: [&str; 3] = ["Highest", "Lowest", "Value"];
+pub const CS_LEVELS: [&str; 3] = ["models-cs-highest", "models-cs-lowest", "models-value"];
 
 /// One ODDSRATIOS subcommand: the odds ratios of one factor or covariate.
 #[derive(Clone, PartialEq, Debug, Default)]
@@ -119,25 +123,25 @@ pub struct Held {
 pub const ORDINAL_LINKS: [(&str, &str); 5] = [
     ("LOGIT", "Logit"),
     ("PROBIT", "Probit"),
-    ("CLOGLOG", "Complementary log-log"),
-    ("NLOGLOG", "Negative log-log"),
+    ("CLOGLOG", "models-cs-cloglog"),
+    ("NLOGLOG", "models-cs-nloglog"),
     ("CAUCHIT", "Cauchit"),
 ];
 
 /// The tests and tables NONPARALLEL gives, keyword and label.
 pub const ORDINAL_PARALLEL: [(&str, &str); 3] = [
-    ("TEST", "Test of parallel lines"),
-    ("PARAMETER", "Estimates of the general model"),
-    ("COVB", "Covariance of the general model"),
+    ("TEST", "models-cs-parallel-test"),
+    ("PARAMETER", "models-cs-general-estimates"),
+    ("COVB", "models-cs-general-covariance"),
 ];
 
 /// The variables of SAVE for CSORDINAL, keyword and label; the first two take a root.
 pub const ORDINAL_SAVE: [(&str, &str); 5] = [
-    ("CUMPROB", "Cumulative probabilities"),
-    ("PREDPROB", "Predicted probabilities"),
-    ("PREDVAL", "Predicted category"),
-    ("PREDVALPROB", "Probability of the predicted category"),
-    ("OBSVALPROB", "Probability of the observed category"),
+    ("CUMPROB", "models-cs-cumulative-probabilities"),
+    ("PREDPROB", "models-cs-predicted-probabilities"),
+    ("PREDVAL", "models-predicted-category"),
+    ("PREDVALPROB", "models-cs-predicted-category-probability"),
+    ("OBSVALPROB", "models-cs-observed-category-probability"),
 ];
 
 /// What only CSORDINAL has beyond the other models.
@@ -159,14 +163,14 @@ pub struct CsOrdinal {
 
 /// The tables of PRINT for CSCOXREG, keyword and label; the last is the iteration history.
 pub const COX_PRINT: [(&str, &str); 8] = [
-    ("SAMPLEINFO", "Sample information"),
-    ("EVENTINFO", "Event and censored counts"),
-    ("RISKINFO", "Events and records at risk per event time"),
-    ("LMATRIX", "Coefficients of the tests"),
-    ("COVB", "Covariance of the estimates"),
-    ("CORB", "Correlation of the estimates"),
-    ("BASELINE", "Baseline functions"),
-    ("HISTORY", "Iteration history"),
+    ("SAMPLEINFO", "models-cs-sample-information"),
+    ("EVENTINFO", "models-cs-event-info"),
+    ("RISKINFO", "models-cs-risk-info"),
+    ("LMATRIX", "models-cs-test-coefficients"),
+    ("COVB", "models-covariance-of-estimates"),
+    ("CORB", "models-correlation-of-estimates"),
+    ("BASELINE", "models-cs-baseline-functions"),
+    ("HISTORY", "models-iteration-history"),
 ];
 
 /// The tables CSCOXREG shows without PRINT.
@@ -177,42 +181,42 @@ pub const COX_TIES: [(&str, &str); 2] = [("EFRON", "Efron"), ("BRESLOW", "Breslo
 
 /// BASELINE of SURVIVALMETHOD; the first leaves the choice to the ties method.
 pub const COX_BASELINES: [(&str, &str); 4] = [
-    ("", "As the ties method"),
+    ("", "models-cs-as-ties"),
     ("EFRON", "Efron"),
     ("BRESLOW", "Breslow"),
-    ("PRODUCTLIMIT", "Product limit"),
+    ("PRODUCTLIMIT", "models-cs-product-limit"),
 ];
 
 /// CI of SURVIVALMETHOD, the scale of the survival interval; the first is the default.
 pub const COX_INTERVALS: [(&str, &str); 3] = [
-    ("LOG", "Log of the survival"),
-    ("ORIGINAL", "The survival itself"),
-    ("LML", "Log minus log of the survival"),
+    ("LOG", "models-cs-log-survival"),
+    ("ORIGINAL", "models-cs-survival-itself"),
+    ("LML", "models-cs-lml-survival"),
 ];
 
 /// The variables of SAVE for CSCOXREG, keyword and label; the first three take a root.
 pub const COX_SAVE: [(&str, &str); 13] = [
-    ("SCHOENFELD", "Schoenfeld residuals"),
-    ("SCORE", "Score residuals"),
+    ("SCHOENFELD", "models-cs-schoenfeld"),
+    ("SCORE", "models-cs-score-residuals"),
     ("DFBETA", "DfBeta"),
-    ("MARTINGALE", "Martingale residuals"),
-    ("DEVIANCE", "Deviance residuals"),
-    ("COXSNELL", "Cox-Snell residuals"),
-    ("XBETA", "Linear predictor"),
-    ("SURVIVAL", "Survival"),
-    ("LCL_SURVIVAL", "Lower limit of the survival"),
-    ("UCL_SURVIVAL", "Upper limit of the survival"),
-    ("CUMHAZARD", "Cumulative hazard"),
-    ("LCL_CUMHAZARD", "Lower limit of the cumulative hazard"),
-    ("UCL_CUMHAZARD", "Upper limit of the cumulative hazard"),
+    ("MARTINGALE", "models-cs-martingale"),
+    ("DEVIANCE", "models-cs-deviance-residuals"),
+    ("COXSNELL", "models-cs-cox-snell"),
+    ("XBETA", "models-cs-linear-predictor"),
+    ("SURVIVAL", "models-survival"),
+    ("LCL_SURVIVAL", "models-cs-survival-lower"),
+    ("UCL_SURVIVAL", "models-cs-survival-upper"),
+    ("CUMHAZARD", "models-cumulative-hazard"),
+    ("LCL_CUMHAZARD", "models-cs-hazard-lower"),
+    ("UCL_CUMHAZARD", "models-cs-hazard-upper"),
 ];
 
 /// The functions PLOT draws, keyword and label.
 pub const COX_PLOTS: [(&str, &str); 4] = [
-    ("SURVIVAL", "Survival"),
-    ("CUMHAZARD", "Cumulative hazard"),
-    ("LML", "Log minus log of the survival"),
-    ("OMS", "One minus survival"),
+    ("SURVIVAL", "models-survival"),
+    ("CUMHAZARD", "models-cumulative-hazard"),
+    ("LML", "models-cs-lml-survival"),
+    ("OMS", "models-one-minus-survival"),
 ];
 
 /// What only CSCOXREG has beyond the other models. The end time is the model's `dependent`.
@@ -463,7 +467,10 @@ impl SampleModel {
         // values are quoted for strings and for dates and times
         let quoted = |name: &str| match data.variable(name) {
             Ok(v) => Ok(v.is_string() || crate::edits::shows_date(v.format())),
-            Err(_) => Err(format!("{name} is no longer a variable")),
+            Err(_) => Err(t_args(
+                "models-surv-no-longer-variable",
+                &[("name", name.into())],
+            )),
         };
 
         let mut text = format!("{command} {dependent}");
@@ -473,7 +480,7 @@ impl SampleModel {
             let reference = match self.reference {
                 1 => "LOW".to_string(),
                 _ => match self.reference_value.trim() {
-                    "" => return Err("give the value of the reference category".into()),
+                    "" => return Err(t("models-cs-give-reference").into()),
                     given => value(given, quoted(dependent)?)?,
                 },
             };
@@ -488,7 +495,7 @@ impl SampleModel {
         let only = self.intercept == 2 && !thresholds;
         let intercept = self.intercept != 1 || thresholds;
         if !intercept && model.is_empty() {
-            return Err("without the intercept the model needs factors or covariates".into());
+            return Err(t("models-cs-no-intercept-needs").into());
         }
         let main = main_effects(&model);
         let terms = match self.model {
@@ -496,7 +503,7 @@ impl SampleModel {
             0 => main.clone(),
             1 => full_factorial(&self.factors, &self.covariates)?,
             _ => {
-                self.terms.syntax(&model, "model")?;
+                self.terms.syntax(&model, t("models-adv-the-model"))?;
                 self.terms.terms.clone()
             }
         };
@@ -533,7 +540,7 @@ impl SampleModel {
         {
             text.push_str(&format!("\n  /LINK FUNCTION={}", ORDINAL_LINKS[o.link].0));
             if self.statistics[6] || !self.odds.is_empty() {
-                return Err("exponentiated estimates and odds ratios need the logit link".into());
+                return Err(t("models-cs-exp-needs-logit").into());
             }
         }
         let criteria = self.criteria()?;
@@ -550,7 +557,7 @@ impl SampleModel {
         if flags != defaults {
             let chosen = keywords(&CS_STATISTICS, flags);
             if chosen.is_empty() {
-                return Err("choose at least one statistic of the estimates".into());
+                return Err(t("models-cs-choose-statistic").into());
             }
             text.push_str(&format!("\n  /STATISTICS {}", chosen.join(" ")));
         }
@@ -562,7 +569,7 @@ impl SampleModel {
         let print = &self.print[..tables];
         if print != &DEFAULT_PRINT[..tables] {
             let every = match self.logistic && print.last() == Some(&true) {
-                true => whole(&self.history, 1, "the iteration history step")?,
+                true => whole(&self.history, 1, t("models-cs-the-history-step"))?,
                 false => None,
             };
             let print: Vec<String> = keywords(&CS_PRINT, print)
@@ -617,12 +624,18 @@ impl SampleModel {
             return Ok(String::new());
         }
         if others.contains(&domain) || self.model_variables().iter().any(|n| n == domain) {
-            return Err(format!(
-                "{domain} is in the model, so it cannot define the subpopulation"
+            return Err(t_args(
+                "models-cs-domain-in-model",
+                &[("name", domain.into())],
             ));
         }
         let given = match self.domain_value.trim() {
-            "" => return Err(format!("give the value of {domain} for the subpopulation")),
+            "" => {
+                return Err(t_args(
+                    "models-cs-give-domain-value",
+                    &[("name", domain.into())],
+                ));
+            }
             given => value(given, quoted(domain)?)?,
         };
         Ok(format!("\n  /DOMAIN VARIABLE={domain}({given})"))
@@ -636,9 +649,7 @@ impl SampleModel {
         if !self.means.is_empty() {
             for (n, v) in covariate_values(&self.covariates, &self.means_at)? {
                 if !in_model(n) {
-                    return Err(format!(
-                        "the means hold {n} at a value, but {n} is not in the model"
-                    ));
+                    return Err(t_args("models-cs-means-hold", &[("name", n.into())]));
                 }
                 other.push(format!("{n}({v})"));
             }
@@ -646,9 +657,9 @@ impl SampleModel {
         for (i, table) in self.means.iter().enumerate() {
             let (crossed, compare) = table.checked(&self.factors, i + 1)?;
             if let Some(f) = crossed.iter().find(|f| !in_model(f)) {
-                return Err(format!(
-                    "{f} in estimated marginal means table {} is not in the model",
-                    i + 1
+                return Err(t_args(
+                    "models-cs-means-not-in-model",
+                    &[("name", (*f).into()), ("n", (i + 1).into())],
                 ));
             }
             let mut parts = Vec::new();
@@ -689,7 +700,10 @@ impl SampleModel {
                 0 => Ok(None),
                 1 => Ok(Some("LOW".into())),
                 _ => match given.trim() {
-                    "" => Err(format!("give the value of {name} in odds ratio {n}")),
+                    "" => Err(t_args(
+                        "models-cs-give-odds-value",
+                        &[("name", name.into()), ("n", n.into())],
+                    )),
                     given => value(given, quoted(name)?).map(Some),
                 },
             }
@@ -701,7 +715,10 @@ impl SampleModel {
                 .any(|m| m == name)
         };
         if listed(variable) && !in_model(variable) {
-            return Err(format!("{variable} in odds ratio {n} is not in the model"));
+            return Err(t_args(
+                "models-cs-odds-not-in-model",
+                &[("name", variable.into()), ("n", n.into())],
+            ));
         }
         let mut text = if self.factors.iter().any(|f| f == variable) {
             match level(variable, o.level, &o.reference)? {
@@ -711,10 +728,17 @@ impl SampleModel {
         } else if self.covariates.iter().any(|c| c == variable) {
             let mut changes = Vec::new();
             for change in o.reference.split_whitespace() {
-                let c = parse(change, &format!("a change of {variable} in odds ratio {n}"))?;
+                let c = parse(
+                    change,
+                    &t_args(
+                        "models-cs-the-change",
+                        &[("name", variable.into()), ("n", n.into())],
+                    ),
+                )?;
                 if c == 0.0 {
-                    return Err(format!(
-                        "odds ratio {n}: a change of {variable} cannot be 0"
+                    return Err(t_args(
+                        "models-cs-change-zero",
+                        &[("name", variable.into()), ("n", n.into())],
                     ));
                 }
                 changes.push(number(c));
@@ -724,10 +748,11 @@ impl SampleModel {
                 false => format!("COVARIATE=[{variable}({})]", changes.join(" ")),
             }
         } else if variable.is_empty() {
-            return Err(format!("choose the factor or covariate of odds ratio {n}"));
+            return Err(t_args("models-cs-choose-odds-variable", &[("n", n.into())]));
         } else {
-            return Err(format!(
-                "{variable} in odds ratio {n} is no longer a factor or covariate"
+            return Err(t_args(
+                "models-cs-odds-gone",
+                &[("name", variable.into()), ("n", n.into())],
             ));
         };
         let mut control = Vec::new();
@@ -738,13 +763,17 @@ impl SampleModel {
             let written = if self.factors.contains(name) {
                 level(name, held.level, &held.value)?
             } else if held.level == 1 {
-                return Err(format!(
-                    "odds ratio {n}: {name} is a covariate, held at its mean or a value"
+                return Err(t_args(
+                    "models-cs-odds-covariate-held",
+                    &[("name", name.into()), ("n", n.into())],
                 ));
             } else if held.level == 2 {
                 Some(number(parse(
                     &held.value,
-                    &format!("the value of {name} in odds ratio {n}"),
+                    &t_args(
+                        "models-cs-the-held-value",
+                        &[("name", name.into()), ("n", n.into())],
+                    ),
                 )?))
             } else {
                 None
@@ -753,8 +782,9 @@ impl SampleModel {
                 continue;
             };
             if !in_model(name) {
-                return Err(format!(
-                    "odds ratio {n} holds {name} at a value, but {name} is not in the model"
+                return Err(t_args(
+                    "models-cs-odds-holds",
+                    &[("name", name.into()), ("n", n.into())],
                 ));
             }
             control.push(format!("{name}({written})"));
@@ -773,9 +803,9 @@ impl SampleModel {
             out.push(format!("CILEVEL={}", number(level)));
         }
         if !self.df.trim().is_empty() {
-            let df = parse(&self.df, "the degrees of freedom")?;
+            let df = parse(&self.df, t("models-cs-the-df"))?;
             if df <= 0.0 {
-                return Err("the degrees of freedom must be above 0".into());
+                return Err(t("models-cs-df-positive").into());
             }
             out.push(format!("DF={}", number(df)));
         }
@@ -791,16 +821,22 @@ impl SampleModel {
                 &self.separation,
                 0,
                 20,
-                "the start of the separation check",
+                t("models-cs-the-separation"),
             ),
             (
                 "MXITER",
                 &self.iterations,
                 0,
                 100,
-                "the maximum number of iterations",
+                t("models-the-maximum-iterations"),
             ),
-            ("MXSTEP", &self.halvings, 1, 5, "the maximum step-halving"),
+            (
+                "MXSTEP",
+                &self.halvings,
+                1,
+                5,
+                t("models-cs-the-step-halving"),
+            ),
         ];
         for (keyword, text, least, default, what) in numbers {
             // a time-to-event model has no separation check
@@ -817,13 +853,13 @@ impl SampleModel {
                 "LCONVERGE",
                 &self.lconverge,
                 0.0,
-                "the log-likelihood convergence",
+                t("models-cs-the-lconverge"),
             ),
             (
                 "PCONVERGE",
                 &self.pconverge,
                 1e-6,
-                "the parameter convergence",
+                t("models-cs-the-pconverge"),
             ),
         ] {
             if text.trim().is_empty() {
@@ -831,7 +867,7 @@ impl SampleModel {
             }
             let v = parse(text, what)?;
             if v < 0.0 {
-                return Err(format!("{what} must be at least 0"));
+                return Err(t_args("models-cs-at-least-zero", &[("what", what.into())]));
             }
             if v != default {
                 out.push(format!("{keyword}=[{}]", number(v)));
@@ -847,34 +883,42 @@ impl SampleModel {
         let (start, end) = (c.start.trim(), self.dependent.trim());
         let (status, strata) = (c.status.trim(), c.strata.trim());
         if end.is_empty() {
-            return Err("choose the end time variable".into());
+            return Err(t("models-cs-choose-end-time").into());
         }
         if status.is_empty() {
-            return Err("choose the status variable".into());
+            return Err(t("models-choose-status").into());
         }
         let model = self.model_variables();
         if model.is_empty() {
-            return Err("add at least one factor or covariate".into());
+            return Err(t("models-cs-add-factor-or-covariate").into());
         }
         let roles = [
-            (start, "start time"),
-            (end, "end time"),
-            (status, "status"),
-            (strata, "baseline strata"),
+            (start, t("models-cs-role-start")),
+            (end, t("models-cs-role-end")),
+            (status, t("models-cs-role-status")),
+            (strata, t("models-cs-role-strata")),
         ];
         for (i, (name, role)) in roles.iter().enumerate() {
             if name.is_empty() {
                 continue;
             }
             if model.iter().any(|m| m.eq_ignore_ascii_case(name)) {
-                return Err(format!("{name} is the {role} variable"));
+                return Err(t_args(
+                    "models-cs-is-role",
+                    &[("name", (*name).into()), ("role", (*role).into())],
+                ));
             }
             if let Some((_, other)) = roles[..i]
                 .iter()
                 .find(|(b, _)| b.eq_ignore_ascii_case(name))
             {
-                return Err(format!(
-                    "{name} is both the {other} and the {role} variable"
+                return Err(t_args(
+                    "models-cs-both-roles",
+                    &[
+                        ("name", (*name).into()),
+                        ("other", (*other).into()),
+                        ("role", (*role).into()),
+                    ],
                 ));
             }
         }
@@ -884,7 +928,10 @@ impl SampleModel {
         numeric(data, &self.covariates)?;
         let quoted = |name: &str| match data.variable(name) {
             Ok(v) => Ok(v.is_string() || crate::edits::shows_date(v.format())),
-            Err(_) => Err(format!("{name} is no longer a variable")),
+            Err(_) => Err(t_args(
+                "models-surv-no-longer-variable",
+                &[("name", name.into())],
+            )),
         };
         let (events, _) = event(
             data,
@@ -910,7 +957,7 @@ impl SampleModel {
             0 => main.clone(),
             1 => full_factorial(&self.factors, &self.covariates)?,
             _ => {
-                self.terms.syntax(&model, "model")?;
+                self.terms.syntax(&model, t("models-adv-the-model"))?;
                 self.terms.terms.clone()
             }
         };
@@ -936,7 +983,7 @@ impl SampleModel {
         }
         if c.print != COX_DEFAULT_PRINT {
             let every = match c.print[7] {
-                true => whole(&c.history, 1, "the iteration history step")?.filter(|n| *n != 1),
+                true => whole(&c.history, 1, t("models-cs-the-history-step"))?.filter(|n| *n != 1),
                 false => None,
             };
             let print: Vec<String> = keywords(&COX_PRINT, &c.print)
@@ -987,29 +1034,29 @@ impl SampleModel {
         let mut parts: Vec<String> = Vec::new();
         for line in c.pattern.lines().filter(|l| !l.trim().is_empty()) {
             let Some((name, given)) = line.trim().split_once(char::is_whitespace) else {
-                return Err(format!(
-                    "write a pattern line as a variable and a value: {line}"
-                ));
+                return Err(t_args("models-cs-pattern-line", &[("line", line.into())]));
             };
             if !model.iter().any(|m| m == name) {
-                return Err(format!(
-                    "{name} in the pattern is not a factor or covariate"
+                return Err(t_args(
+                    "models-cs-pattern-not-model",
+                    &[("name", name.into())],
                 ));
             }
             if parts.iter().any(|p| p.starts_with(&format!("{name}("))) {
-                return Err(format!("the pattern gives {name} twice"));
+                return Err(t_args("models-cs-pattern-twice", &[("name", name.into())]));
             }
             parts.push(format!("{name}({})", value(given.trim(), quoted(name)?)?));
         }
         let by = c.pattern_by.trim();
         if !by.is_empty() {
             if !self.factors.iter().any(|f| f == by) {
-                return Err(format!(
-                    "{by} is not a factor, so it has no lines per level"
-                ));
+                return Err(t_args("models-cs-by-not-factor", &[("name", by.into())]));
             }
             if parts.iter().any(|p| p.starts_with(&format!("{by}("))) {
-                return Err(format!("{by} has separate lines, so it takes no value"));
+                return Err(t_args(
+                    "models-cox-separate-no-value",
+                    &[("name", by.into())],
+                ));
             }
             parts.push(format!("BY {by}"));
         }
@@ -1030,7 +1077,7 @@ impl SampleModel {
             }
             let name = o.save_names[i].trim();
             if !name.is_empty() && !is_valid_name(name) {
-                return Err(format!("{name} cannot name a variable"));
+                return Err(t_args("models-surv-not-a-name", &[("name", name.into())]));
             }
             let count = match i {
                 0 | 1 => {
@@ -1039,16 +1086,26 @@ impl SampleModel {
                     } else {
                         &o.category_count
                     };
-                    whole(text, 1, &format!("the number of {}", label.to_lowercase()))?
+                    whole(
+                        text,
+                        1,
+                        &t_args(
+                            "models-cs-the-number-of",
+                            &[("what", lower(t(label)).into())],
+                        ),
+                    )?
                 }
                 _ => None,
             };
             if !name.is_empty() && i > 1 {
                 if data.variable(name).is_ok() {
-                    return Err(format!("{name} is already a variable"));
+                    return Err(t_args(
+                        "models-surv-already-variable",
+                        &[("name", name.into())],
+                    ));
                 }
                 if given.iter().any(|g| g.eq_ignore_ascii_case(name)) {
-                    return Err(format!("{name} names two saved variables"));
+                    return Err(t_args("models-surv-name-twice", &[("name", name.into())]));
                 }
                 given.push(name.to_string());
             }
@@ -1080,16 +1137,19 @@ impl SampleModel {
             }
             let name = self.save_names[i].trim();
             if !name.is_empty() && !is_valid_name(name) {
-                return Err(format!("{name} cannot name a variable"));
+                return Err(t_args("models-surv-not-a-name", &[("name", name.into())]));
             }
             let root = *keyword == "PREDPROB";
             // a root gets suffixes, so only full names must be free
             if !name.is_empty() && !root {
                 if data.variable(name).is_ok() {
-                    return Err(format!("{name} is already a variable"));
+                    return Err(t_args(
+                        "models-surv-already-variable",
+                        &[("name", name.into())],
+                    ));
                 }
                 if given.iter().any(|g| g.eq_ignore_ascii_case(name)) {
-                    return Err(format!("{name} names two saved variables"));
+                    return Err(t_args("models-surv-name-twice", &[("name", name.into())]));
                 }
                 given.push(name.to_string());
             }
@@ -1097,7 +1157,10 @@ impl SampleModel {
                 true => whole(
                     &self.probabilities,
                     1,
-                    &format!("the number of {}", label.to_lowercase()),
+                    &t_args(
+                        "models-cs-the-number-of",
+                        &[("what", lower(t(label)).into())],
+                    ),
                 )?
                 .filter(|n| *n != 25),
                 false => None,
@@ -1106,8 +1169,9 @@ impl SampleModel {
                 // the command names the variables root_1, root_2, ... up to the count
                 let most = count.unwrap_or(25);
                 if !is_valid_name(&format!("{name}_{most}")) {
-                    return Err(format!(
-                        "{name} is too long for a root: {name}_{most} cannot name a variable"
+                    return Err(t_args(
+                        "models-cs-root-too-long",
+                        &[("name", name.into()), ("most", most.into())],
                     ));
                 }
                 let prefix = format!("{}_", name.to_uppercase());
@@ -1123,8 +1187,9 @@ impl SampleModel {
                     .find(|n| derived(n))
                     .or((self.save[1] && derived(other)).then_some(other));
                 if let Some(n) = taken {
-                    return Err(format!(
-                        "the root {name} would name a predicted probability {n}, which is taken"
+                    return Err(t_args(
+                        "models-cs-root-taken",
+                        &[("name", name.into()), ("taken", n.into())],
                     ));
                 }
             }
@@ -1160,13 +1225,20 @@ fn custom(
             Some((l, v)) => (l, Some(v)),
             None => (line, None),
         };
-        let row = row_part(l, n, false, false, "an effect of the model", &|e| {
-            (intercept && e.eq_ignore_ascii_case("INTERCEPT"))
-                || terms.iter().any(|t| same_term(t, e))
-        })?;
+        let row = row_part(
+            l,
+            n,
+            false,
+            false,
+            crate::i18n::t("models-cs-an-effect"),
+            &|e| {
+                (intercept && e.eq_ignore_ascii_case("INTERCEPT"))
+                    || terms.iter().any(|t| same_term(t, e))
+            },
+        )?;
         if row.is_empty() {
             if against.is_some() {
-                return Err(format!("test {n}: = needs a row before it"));
+                return Err(t_args("models-cs-test-equals-row", &[("n", n.into())]));
             }
             continue;
         }
@@ -1176,12 +1248,10 @@ fn custom(
             .collect();
         let is = |i: usize, word: &str| tokens[i].eq_ignore_ascii_case(word);
         if names.iter().any(|&i| i > 0 && is(i, "INTERCEPT")) {
-            return Err(format!("test {n}: INTERCEPT comes first in a row"));
+            return Err(t_args("models-cs-test-intercept-first", &[("n", n.into())]));
         }
         if is(0, "INTERCEPT") && names.iter().any(|&i| is(i, "ALL")) {
-            return Err(format!(
-                "test {n}: ALL gives the intercept its coefficient, so INTERCEPT goes in a row of its own"
-            ));
+            return Err(t_args("models-cs-test-all-intercept", &[("n", n.into())]));
         }
         // a leading INTERCEPT is written as a bare number, so it goes with either form
         for &i in names.iter().filter(|&&i| i > 0 || !is(i, "INTERCEPT")) {
@@ -1189,7 +1259,7 @@ fn custom(
         }
         let row = if is(0, "INTERCEPT") {
             if names.get(1).copied().unwrap_or(tokens.len()) != 2 {
-                return Err(format!("test {n}: INTERCEPT takes one coefficient"));
+                return Err(t_args("models-cs-test-intercept-one", &[("n", n.into())]));
             }
             tokens[1..].join(" ")
         } else {
@@ -1198,12 +1268,12 @@ fn custom(
         k.push(match against {
             None => "0".to_string(),
             Some(v) => coefficient(v.trim())
-                .ok_or_else(|| format!("test {n}: the value after = must be a number"))?,
+                .ok_or_else(|| t_args("models-cs-test-value-number", &[("n", n.into())]))?,
         });
         rows.push(row);
     }
     if rows.is_empty() {
-        return Err(format!("give the coefficients of test {n}"));
+        return Err(t_args("models-cs-give-coefficients", &[("n", n.into())]));
     }
     let label = match t.label.trim() {
         "" => String::new(),
@@ -1219,15 +1289,37 @@ fn custom(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dialogs::testing::{open, run_in, v};
+    use crate::dialogs::testing::{TempDir, open, run_in, v};
     use statscraft_engine::session::Session;
+
+    /// The model dialogs keep keys in their option tables, which the catalog test of i18n.rs
+    /// does not see: every string in the source that starts with models- is a message of the English
+    /// catalog, so a typo cannot show a raw key.
+    #[test]
+    fn every_models_key_in_the_code_is_in_the_english_catalog() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut used = 0;
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let source = std::fs::read_to_string(entry.unwrap().path()).unwrap_or_default();
+            for (at, _) in source.match_indices("\"models-") {
+                let rest = &source[at + 1..];
+                let key = &rest[..rest.find('"').unwrap()];
+                if key.ends_with('-') {
+                    continue;
+                }
+                used += 1;
+                // English, as on every thread but the window's; a missing key comes back as is
+                let text = crate::i18n::t_args(key, &[]);
+                assert_ne!(text, key, "{key} is not in the English catalog");
+            }
+        }
+        assert!(used > 100, "only {used} keys found");
+    }
 
     /// The survey file with a one-stage plan, stratified by region, written in a folder of its
     /// own; the session, the plan's path and the folder.
-    fn survey(name: &str) -> (Session, String, std::path::PathBuf) {
-        let dir =
-            std::env::temp_dir().join(format!("statscraft-gui-{name}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+    fn survey(name: &str) -> (Session, String, TempDir) {
+        let dir = TempDir::new(name);
         let path = dir.join("plan.json").to_string_lossy().into_owned();
         let mut session = open("survey_basic.sav");
         run_in(
@@ -1263,7 +1355,7 @@ mod tests {
 
     #[test]
     fn general_linear_model() {
-        let (mut session, path, dir) = survey("csglm");
+        let (mut session, path, _dir) = survey("csglm");
         let data = data(&session);
         let mut d = SampleModel::default();
         assert_eq!(d.syntax(&data).unwrap_err(), "choose the plan file");
@@ -1438,12 +1530,11 @@ mod tests {
         assert_eq!(d.syntax(&data).unwrap_err(), "age is already a variable");
         d.save_names[0] = "2nd".into();
         assert_eq!(d.syntax(&data).unwrap_err(), "2nd cannot name a variable");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn logistic_regression() {
-        let (mut session, path, dir) = survey("cslogistic");
+        let (mut session, path, _dir) = survey("cslogistic");
         let data = data(&session);
         let mut d = SampleModel {
             plan: path.clone(),
@@ -1637,12 +1728,11 @@ mod tests {
             d.syntax(&data).unwrap_err(),
             "q3_comment is a string; the command needs numbers"
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn cox_regression() {
-        let (mut session, path, dir) = survey("cscoxreg");
+        let (mut session, path, _dir) = survey("cscoxreg");
         let data = data(&session);
         let mut d = SampleModel {
             plan: path.clone(),
@@ -1727,12 +1817,11 @@ mod tests {
                 quote(&path)
             )
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn cox_regression_checks_its_input() {
-        let (session, path, dir) = survey("cscoxreg-checks");
+        let (session, path, _dir) = survey("cscoxreg-checks");
         let data = data(&session);
         let mut d = SampleModel {
             plan: path,
@@ -1768,12 +1857,11 @@ mod tests {
         c.pattern_by = "monthly_spend".into();
         d.cox = Some(c);
         assert!(fails(&d).contains("is not a factor"));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn ordinal_regression() {
-        let (mut session, path, dir) = survey("csordinal");
+        let (mut session, path, _dir) = survey("csordinal");
         let data = data(&session);
         let mut d = SampleModel {
             plan: path.clone(),
@@ -1848,7 +1936,6 @@ mod tests {
         assert!(runs_in(&mut session, &syntax) >= 4);
         d.ordinal.as_mut().unwrap().save_names[2] = "age".into();
         assert_eq!(d.syntax(&data).unwrap_err(), "age is already a variable");
-        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]

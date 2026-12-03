@@ -10,7 +10,7 @@ Statscraft runs statistics command syntax (GET FILE, COMPUTE, RECODE, FREQUENCIE
 
 ## Which way to call it
 
-- **MCP tools** (preferred): `describe`, `list_commands`, `command_help`, `check_syntax`, `run_syntax`, `describe_plugin`, `window_status`, and for the person's syntax windows `list_syntax_windows`, `read_syntax`, `edit_syntax`, `new_syntax_window`, `open_syntax_file`, `save_syntax`, and `add_chart` for a chart of your own. They appear when the Statscraft MCP server is connected.
+- **MCP tools** (preferred): `describe`, `list_commands`, `command_help`, `check_syntax`, `run_syntax`, `describe_plugin`, `window_status`, and for the person's syntax windows `list_syntax_windows`, `read_syntax`, `edit_syntax`, `new_syntax_window`, `open_syntax_file`, `save_syntax`, and `add_chart` for a chart of your own; `run_code` runs several of them in one call (below). They appear when the Statscraft MCP server is connected.
 - **Command line**, when you have a shell but no tools: `statscraft describe FILE --json`, `statscraft help [COMMAND]`, `statscraft check -s NAME --json FILE.sps`, `statscraft run -s NAME --json FILE.sps` (add `--lines A-B` for a range, or `-e "SYNTAX"` for inline syntax), `statscraft chart -s NAME --json CHART.json`.
 - Neither available: tell the person to install Statscraft and run `statscraft connect` once, then start a new conversation. See https://docs.statscraft.org/connect.html.
 
@@ -26,6 +26,10 @@ When you run inside WSL and Statscraft runs on Windows, `window_status` shows `p
 4. **Run in small steps.** `run_syntax` keeps the result in a session, so a later call builds on an earlier one: open the file once, then transform, then analyze. Data, weight, filter, settings, macros and named datasets all carry over. Use the same `session` name throughout, or leave it out to get the default.
 5. **Read every reply.** Look at `ok` first. When it is false, `errors` gives the line, the column, what was expected and often a hint; fix exactly that spot and send the same syntax again. A failed run changes nothing, so retrying is safe. When it is true, still read the `warnings` of each command (they say where Statscraft did something other than asked) and `changes` (variables added, changed or removed, cases before and after).
 6. **Report from the tables.** Every statistic you give the person comes from the `tables` in the reply. Never calculate a percentage, mean, test or total yourself, not even to fill a gap; run another command instead. The numbers are raw: round only when you write them up, and say what the base is (weighted or not, which cases were excluded).
+
+## Several steps in one call
+
+`run_code` takes a JavaScript async arrow function in which every other tool is a function of `statscraft` with the same arguments, such as `statscraft.run_syntax({ session, syntax })`. Use it when the next step depends on a result (test each variable, then crosstab only those that qualify) or when a run gives much more than you need (FREQUENCIES over many variables): return only the numbers you will report. A failed run comes back with `ok` false; a tool error is thrown. Every run it makes still lands in the syntax trail. For a single command, `run_syntax` is simpler and shows the person the tables. On the command line the same is `statscraft code FILE.js`.
 
 ## The open window
 
@@ -53,7 +57,7 @@ When the person wants their custom tables (CTABLES) styled by a plugin, give `ru
 
 ## Files
 
-Nothing is written to disk unless the syntax asks for it: SAVE, XSAVE, AGGREGATE OUTFILE, OUTPUT EXPORT, or the `xlsx` argument of `run_syntax`. Write files only when the person asks, and never overwrite their source data file; save to a new name.
+Nothing is written to disk unless the syntax asks for it: SAVE, XSAVE, AGGREGATE OUTFILE, OUTPUT EXPORT, or the `xlsx` argument of `run_syntax`. GET DATA from an OpenStatSpec database on SQLite, PostgreSQL, MySQL or MariaDB also records the read as an operation row in that database. Write files only when the person asks, and never overwrite their source data file; save to a new name.
 
 ## A short example
 

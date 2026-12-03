@@ -4,34 +4,9 @@
 //! matrix formula, the Hosmer-Lemeshow grouping rule written out separately, and the case
 //! diagnostics from the package's hat values. PSPP comparisons are in reference_models.rs.
 
+use crate::common::{number, run, run_error, values};
 use statscraft_data::Values;
 use statscraft_engine::{Cell, Engine, Table};
-use statscraft_syntax::parse;
-
-fn run(engine: &mut Engine, source: &str) -> Vec<Table> {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    tables
-}
-
-fn run_error(source: &str) -> String {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut engine = Engine::default();
-    for command in &commands {
-        if let Err(error) = engine.execute(&command.command) {
-            return error.0;
-        }
-    }
-    panic!("no error");
-}
 
 /// The row headers of every row joined with " / ", an empty header taking the one above it.
 fn row_keys(table: &Table) -> Vec<String> {
@@ -80,23 +55,8 @@ fn cell<'t>(tables: &'t [Table], title: &str, row: &str, column: &str) -> &'t Ce
     panic!("no table {title} with row {row}");
 }
 
-fn number(cell: &Cell) -> f64 {
-    match cell {
-        Cell::Number(n) => *n,
-        other => panic!("not a number: {other:?}"),
-    }
-}
-
 fn close(actual: f64, expected: f64) -> bool {
     (actual - expected).abs() <= 1e-7 * expected.abs().max(1.0)
-}
-
-fn values(engine: &Engine, name: &str) -> Vec<Option<f64>> {
-    let data = engine.dataset().unwrap();
-    match data.variable(name).unwrap().values() {
-        Values::Numeric(v) => (0..data.case_count()).map(|k| v.get(k)).collect(),
-        Values::String(_) => panic!("{name} is a string"),
-    }
 }
 
 /// y, x1, x2, g (three categories) and a non-integer weight w; 60 cases drawn from a logistic
@@ -873,8 +833,10 @@ LOGISTIC REGRESSION y WITH g x /CATEGORICAL=g /SAVE=PRED PGROUP.",
 
 // Thirty cases; g = 1 selects 19 of them (one g is missing, so that case is unselected too). The
 // expected values come from glm() on the selected cases, with the classification of both groups
-// and, for the unselected cases, the leverage of the Algorithms manual, h - v h^2 / (1 + v h),
-// and the Cook's distance built on it.
+// and, for the unselected cases, the leverage the case would have if it were added, h / (1 + h)
+// with h = v x' (X'VX)^-1 x (the printed formula of the Algorithms manual has an extra factor v in
+// its second term, which lets the leverage pass 1), and the Cook's distance built on it; the
+// values are those of lab/oracles/leverage-unselected/logistic_select.R.
 const SELECT_DATA: &str = "DATA LIST FREE / g x y.
 BEGIN DATA
 1 3.32 0
@@ -963,29 +925,29 @@ fn select_fits_the_selected_cases_and_reports_both_groups() {
         (
             2,
             0.650_040_543_8,
-            0.179_133_184_8,
-            0.117_484_517_2,
+            0.157_357_632_3,
+            0.100_536_046_5,
             0.349_959_456_2,
         ),
         (
             5,
             0.708_025_303_7,
-            0.223_038_983_9,
-            0.696_121_604_9,
+            0.189_508_948_4,
+            0.567_002_625_4,
             -0.708_025_303_7,
         ),
         (
             7,
             0.288_552_145_9,
-            0.070_459_227_5,
-            0.186_890_918_7,
+            0.066_723_090_8,
+            0.176_272_437_4,
             0.711_447_854_1,
         ),
         (
             29,
             0.258_423_132_0,
-            0.079_681_025_9,
-            0.030_171_142_2,
+            0.074_859_272_8,
+            0.028_197_655_7,
             -0.258_423_132_0,
         ),
     ] {
@@ -1047,4 +1009,54 @@ fn select_marks_unselected_cases_in_the_casewise_list_and_checks_its_variable() 
         ))
         .contains("cannot be on SELECT")
     );
+}
+
+#[test]
+fn cases_without_a_positive_weight_are_left_out_of_the_case_summary() {
+    // A19c. A case whose weight is 0 is not part of the data for a procedure: it is neither
+    // included nor missing nor in the totals. The first three cases (g = 1, 2, 1) get weight 0,
+    // so 17 of the 19 selected cases remain, 10 of the 11 unselected, 27 in all.
+    let mut engine = Engine::default();
+    let tables = run(
+        &mut engine,
+        &format!(
+            "{SELECT_DATA}COMPUTE w = ($CASENUM > 3).\nWEIGHT BY w.\n\
+             LOGISTIC REGRESSION y WITH x /SELECT g EQ 1."
+        ),
+    );
+    let n = |row: &str| number(cell(&tables, "Case Processing Summary", row, "N"));
+    assert_eq!(n("Selected Cases / Included in Analysis"), 17.0);
+    assert_eq!(n("Selected Cases / Missing Cases"), 0.0);
+    assert_eq!(n("Selected Cases / Total"), 17.0);
+    assert_eq!(n("Unselected Cases"), 10.0);
+    assert_eq!(n("Total"), 27.0);
+}
+
+#[test]
+fn iter_n_shows_every_nth_iteration_and_the_step_it_belongs_to() {
+    // A19c. ITER(n) counts the iterations from 0, so it shows iterations n, 2n, ... and the
+    // last; with SUMMARY the history is that of the last step, under its own number.
+    let mut engine = Engine::default();
+    let tables = run(
+        &mut engine,
+        &format!(
+            "{DATA}\nLOGISTIC REGRESSION y WITH x1 x2 g /CATEGORICAL=g /METHOD=BSTEP \
+             /CRITERIA=BCON(1E-10) /PRINT=SUMMARY ITER(2)."
+        ),
+    );
+    let histories: Vec<&Table> = tables
+        .iter()
+        .filter(|t| t.title == "Iteration History")
+        .collect();
+    assert_eq!(histories.len(), 2);
+    for (history, step) in histories.iter().zip(["Step 0", "Step 2"]) {
+        assert_eq!(history.rows[0][0], Cell::Text(step.into()));
+        let iterations: Vec<f64> = history.rows.iter().map(|r| number(&r[1])).collect();
+        let (last, rest) = iterations.split_last().unwrap();
+        assert!(!rest.is_empty(), "{iterations:?}");
+        for (i, it) in rest.iter().enumerate() {
+            assert_eq!(*it, 2.0 * (i + 1) as f64, "{iterations:?}");
+        }
+        assert!(*last > rest[rest.len() - 1], "{iterations:?}");
+    }
 }

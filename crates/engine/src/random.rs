@@ -13,7 +13,7 @@
 //! - Every function draws only for the cases it is evaluated for, in case order. A parameter
 //!   outside its range (or missing) gives system-missing and draws nothing.
 
-use crate::dist::normal_quantile;
+use crate::dist::{ln_gamma, normal_quantile};
 
 const MC_MULTIPLIER: u64 = 397_204_094;
 const MC_MODULUS: u64 = 2_147_483_647;
@@ -168,6 +168,69 @@ impl Random {
 
     fn bernoulli(&mut self, p: f64) -> bool {
         p >= 1.0 || (p > 0.0 && self.uniform() <= p)
+    }
+
+    /// The number of successes in `n` trials of probability `p`, whatever `n` is (a count
+    /// held as a float). Waiting times between successes while there are few of them (exact),
+    /// Hormann's transformed rejection (BTRS, exact) up to a billion trials, and the normal
+    /// law, whose skew is then below 0.003, for more successes than that.
+    pub(crate) fn binomial(&mut self, n: f64, p: f64) -> f64 {
+        // a probability that is not above 0 (or is NaN) draws nothing
+        if n < 1.0 || p.is_nan() || p <= 0.0 {
+            return 0.0;
+        }
+        if p >= 1.0 {
+            return n;
+        }
+        // work with the rarer of the two outcomes
+        if p > 0.5 {
+            return n - self.binomial(n, 1.0 - p);
+        }
+        let mean = n * p;
+        if mean < 10.0 || (n > 1e9 && mean < 1e5) {
+            // ln(1 - p) as ln_1p(-p): for a p below 1e-16 the plain 1 - p is exactly 1
+            let ln_q = (-p).ln_1p();
+            let (mut spent, mut count) = (0.0, 0.0);
+            loop {
+                spent += (self.open().ln() / ln_q).ceil().max(1.0);
+                if spent > n {
+                    return count;
+                }
+                count += 1.0;
+            }
+        }
+        let q = 1.0 - p;
+        let spq = (mean * q).sqrt();
+        if n > 1e9 {
+            return (mean + spq * self.normal()).round().clamp(0.0, n);
+        }
+        let b = 1.15 + 2.53 * spq;
+        let a = -0.0873 + 0.0248 * b + 0.01 * p;
+        let c = mean + 0.5;
+        let alpha = (2.83 + 5.1 / b) * spq;
+        let vr = 0.92 - 4.2 / b;
+        let lpq = (p / q).ln();
+        let m = ((n + 1.0) * p).floor();
+        let h = ln_gamma(m + 1.0) + ln_gamma(n - m + 1.0);
+        loop {
+            let u = self.uniform() - 0.5;
+            let v = self.uniform();
+            let us = 0.5 - u.abs();
+            let k = ((2.0 * a / us + b) * u + c).floor();
+            if k < 0.0 || k > n {
+                continue;
+            }
+            if us >= 0.07 && v <= vr {
+                return k;
+            }
+            if v <= 0.0 {
+                continue;
+            }
+            let v = (v * alpha / (a / (us * us) + b)).ln();
+            if v <= h - ln_gamma(k + 1.0) - ln_gamma(n - k + 1.0) + (k - m) * lpq {
+                return k;
+            }
+        }
     }
 
     /// Trials up to and including the first success.
@@ -488,5 +551,68 @@ mod tests {
         assert_eq!(draw(&mut random, "RV.NORMAL", &[0.0, -1.0]), None);
         assert_eq!(draw(&mut random, "RV.BINOM", &[2.5, 0.5]), None);
         assert_eq!(draw(&mut random, "RV.BERNOULLI", &[1.0]), Some(1.0));
+    }
+
+    // The exact pmf is C(n,k) p^k q^(n-k), taken from ln-gamma, which the sampler uses only for
+    // ratios; a draw of 200,000 must put every cell near the mode within five standard errors
+    // of its probability, and the mean and variance must be n p and n p q.
+    #[test]
+    fn binomial_draws_of_huge_counts_with_tiny_probabilities_end() {
+        let mut random = Random::default();
+        // 1 - p rounds to 1 here; the draws still average n p = 3 (standard error 0.012)
+        let draws = 20_000;
+        let total: f64 = (0..draws).map(|_| random.binomial(1e150, 3e-150)).sum();
+        assert!(
+            (total / draws as f64 - 3.0).abs() < 0.07,
+            "{}",
+            total / draws as f64
+        );
+    }
+
+    #[test]
+    fn binomial_draws_follow_the_binomial_law() {
+        let mut random = Random {
+            mt_active: true,
+            ..Random::default()
+        };
+        let draws = 200_000;
+        for (n, p) in [
+            (40.0, 0.3),
+            (1000.0, 0.3),
+            (50.0, 0.9),
+            (200_000.0, 0.01),
+            (1_000_000.0, 0.4),
+            (3e9, 0.2),
+        ] {
+            let sample: Vec<f64> = (0..draws).map(|_| random.binomial(n, p)).collect();
+            let mean = sample.iter().sum::<f64>() / draws as f64;
+            let var = sample.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / draws as f64;
+            let (mu, sigma2) = (n * p, n * p * (1.0 - p));
+            assert!(
+                (mean - mu).abs() < 5.0 * (sigma2 / draws as f64).sqrt(),
+                "{n} {p}: mean {mean}"
+            );
+            assert!(
+                (var / sigma2 - 1.0).abs() < 0.03,
+                "{n} {p}: variance {var} for {sigma2}"
+            );
+            if n > 1e9 {
+                continue;
+            }
+            let spread = sigma2.sqrt();
+            for step in [-2.0, -1.0, 0.0, 1.0, 2.0] {
+                let k = (mu + step * spread).round();
+                let ln_pmf = ln_gamma(n + 1.0) - ln_gamma(k + 1.0) - ln_gamma(n - k + 1.0)
+                    + k * p.ln()
+                    + (n - k) * (1.0 - p).ln();
+                let pmf = ln_pmf.exp();
+                let seen = sample.iter().filter(|&&x| x == k).count() as f64 / draws as f64;
+                let se = (pmf * (1.0 - pmf) / draws as f64).sqrt();
+                assert!(
+                    (seen - pmf).abs() < 5.0 * se,
+                    "{n} {p} k={k}: {seen} for {pmf}"
+                );
+            }
+        }
     }
 }

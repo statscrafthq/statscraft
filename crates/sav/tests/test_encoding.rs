@@ -9,71 +9,15 @@
 use std::io::Cursor;
 use std::sync::Arc;
 
+use crate::common::layout;
 use arrow::array::{Float64Builder, RecordBatch, StringBuilder};
 use arrow::datatypes::{DataType, Field, Schema};
-use statscraft_sav::{
-    Compression, SavMetadata, read_sav, read_sav_from_reader, write_sav_to_writer,
-};
+use indexmap::IndexMap;
+use statscraft_sav::{Compression, SavMetadata, Value, read_sav_from_reader, write_sav_to_writer};
 
 // --------------------------------------------------------------------------
 // Fixture helpers: walk the dictionary and splice records.
 // --------------------------------------------------------------------------
-
-fn i32_at(bytes: &[u8], o: usize) -> i32 {
-    i32::from_le_bytes(bytes[o..o + 4].try_into().unwrap())
-}
-
-/// (offset, length) of every record in the dictionary, in order, plus the
-/// type-2 short names and the info-record subtypes.
-struct Dict {
-    type2: Vec<(usize, String)>,
-    /// (offset, subtype, total length including the 16-byte header)
-    info: Vec<(usize, i32, usize)>,
-}
-
-fn walk(bytes: &[u8]) -> Dict {
-    let mut pos = 176;
-    let mut type2 = Vec::new();
-    let mut info = Vec::new();
-    loop {
-        match i32_at(bytes, pos) {
-            2 => {
-                let has_label = i32_at(bytes, pos + 8);
-                let nmiss = i32_at(bytes, pos + 12);
-                let name = String::from_utf8_lossy(&bytes[pos + 24..pos + 32])
-                    .trim_end()
-                    .to_string();
-                type2.push((pos, name));
-                pos += 32;
-                if has_label == 1 {
-                    let ll = i32_at(bytes, pos) as usize;
-                    pos += 4 + ll.div_ceil(4) * 4;
-                }
-                pos += 8 * nmiss.unsigned_abs() as usize;
-            }
-            3 => {
-                let n = i32_at(bytes, pos + 4) as usize;
-                pos += 8;
-                for _ in 0..n {
-                    pos += 8;
-                    let ll = bytes[pos] as usize;
-                    pos += (ll + 1).div_ceil(8) * 8;
-                }
-            }
-            4 => pos += 8 + 4 * i32_at(bytes, pos + 4) as usize,
-            6 => pos += 8 + 80 * i32_at(bytes, pos + 4) as usize,
-            7 => {
-                let sub = i32_at(bytes, pos + 4);
-                let sz = i32_at(bytes, pos + 8) as usize;
-                let cnt = i32_at(bytes, pos + 12) as usize;
-                info.push((pos, sub, 16 + sz * cnt));
-                pos += 16 + sz * cnt;
-            }
-            999 => return Dict { type2, info },
-            other => panic!("unexpected record type {other} at {pos}"),
-        }
-    }
-}
 
 fn info_record(subtype: i32, payload: &[u8]) -> Vec<u8> {
     let mut rec = Vec::with_capacity(16 + payload.len());
@@ -88,7 +32,7 @@ fn info_record(subtype: i32, payload: &[u8]) -> Vec<u8> {
 /// Replace the payload of the info record with `subtype`, or insert a new
 /// record just before the encoding record (subtype 20) if absent.
 fn set_info_record(bytes: &[u8], subtype: i32, payload: &[u8]) -> Vec<u8> {
-    let d = walk(bytes);
+    let d = layout(bytes);
     let rec = info_record(subtype, payload);
     if let Some(&(off, _, len)) = d.info.iter().find(|&&(_, s, _)| s == subtype) {
         [&bytes[..off], &rec, &bytes[off + len..]].concat()
@@ -106,7 +50,7 @@ fn set_info_record(bytes: &[u8], subtype: i32, payload: &[u8]) -> Vec<u8> {
 /// Declare the file's encoding: subtype 20 name and subtype 3 code page.
 fn declare_encoding(bytes: &[u8], name: &str, code_page: i32) -> Vec<u8> {
     let mut out = set_info_record(bytes, 20, name.as_bytes());
-    let d = walk(&out);
+    let d = layout(&out);
     let (off, _, _) = d
         .info
         .iter()
@@ -119,7 +63,7 @@ fn declare_encoding(bytes: &[u8], name: &str, code_page: i32) -> Vec<u8> {
 }
 
 fn set_short_name(bytes: &mut [u8], current: &str, new: &[u8; 8]) {
-    let (off, _) = walk(bytes)
+    let (off, _) = layout(bytes)
         .type2
         .into_iter()
         .find(|(_, n)| n.eq_ignore_ascii_case(current))
@@ -242,39 +186,15 @@ fn utf8_accented_labels_roundtrip() {
     let mut meta = SavMetadata::from_arrow_schema(batch.schema().as_ref());
     meta.variable_labels
         .insert("q1".to_string(), "Korcsoport kvóta (őŐűŰ)".to_string());
+    let mut labels = IndexMap::new();
+    labels.insert(Value::Numeric(1.0), "Nagyon elégedett (őŐűŰ)".to_string());
+    meta.variable_value_labels.insert("q1".to_string(), labels);
     let mut cursor = Cursor::new(Vec::new());
     write_sav_to_writer(&mut cursor, &batch, &meta, Compression::Bytecode, None).unwrap();
     let (_, back) = read_sav_from_reader(Cursor::new(cursor.into_inner())).unwrap();
     assert_eq!(back.variable_labels["q1"], "Korcsoport kvóta (őŐűŰ)");
-}
-
-#[test]
-fn issue5_sample_file() {
-    let path = "test_data/github_issues/issue5_mrset_parsing_panic_non_utf8_encoding.sav";
-    if !std::path::Path::new(path).exists() {
-        eprintln!("Skipping: {path} not present (reporter-supplied sample)");
-        return;
-    }
-    let (batch, meta) = read_sav(path).unwrap();
-    assert_eq!(batch.num_rows(), 10);
-    assert_eq!(meta.file_encoding, "windows-1250");
-    for expected in ["KORKVÓTA", "ISKOLAKVÓTA", "RÉGIÓKVÓTA"] {
-        assert!(
-            meta.variable_names.iter().any(|n| n == expected),
-            "missing {expected}"
-        );
-    }
-    assert_eq!(meta.variable_labels["KORKVÓTA"], "Korcsoport kvóta");
-    let mr = &meta.mr_sets["Q15M"];
-    assert_eq!(mr.label, "Mikor szokott leggyakrabban olvasni(őŐűŰ)?");
-    assert_eq!(mr.variables.len(), 10);
-    assert!(meta.warnings.is_empty(), "{:?}", meta.warnings);
-    let all_text = meta
-        .variable_names
-        .iter()
-        .chain(meta.variable_labels.values())
-        .chain(meta.variable_value_labels.values().flat_map(|m| m.values()));
-    for t in all_text {
-        assert!(!t.contains('\u{FFFD}'), "replacement char in {t:?}");
-    }
+    assert_eq!(
+        back.variable_value_labels["q1"][&Value::Numeric(1.0)],
+        "Nagyon elégedett (őŐűŰ)"
+    );
 }

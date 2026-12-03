@@ -32,9 +32,12 @@ mod data_dialogs;
 mod data_tools_dialog;
 mod data_tools_dialog_view;
 mod dialogs;
+#[cfg(test)]
+mod edit_model;
 mod editor;
 mod edits;
 mod export_dialog;
+mod fill;
 mod fonts;
 mod forecast_more_dialog;
 mod forecast_more_dialog_view;
@@ -118,6 +121,7 @@ mod tsmodel_dialog_view;
 mod twostep_dialog;
 mod twostep_dialog_view;
 mod updates;
+mod value_filter;
 mod windows;
 
 use eframe::egui;

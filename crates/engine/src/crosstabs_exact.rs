@@ -52,6 +52,12 @@ pub(crate) enum Stat {
     LambdaColumns,
     TauRows,
     TauColumns,
+    /// Gamma: the concordant less the discordant pairs over their sum; Monte Carlo only.
+    Gamma,
+    /// The symmetric lambda; Monte Carlo only.
+    SymmetricLambda,
+    /// The McNemar-Bowker test of symmetry of a square table.
+    Bowker,
 }
 
 impl Stat {
@@ -68,6 +74,9 @@ impl Stat {
             ("Kendall's tau-b" | "Kendall's tau-c" | "Somers' d", _) => Stat::Concordance,
             ("Spearman Correlation", _) => Stat::Spearman,
             ("Kappa", _) => Stat::Kappa,
+            ("Gamma", _) => Stat::Gamma,
+            ("McNemar-Bowker Test", _) => Stat::Bowker,
+            ("Lambda", 0) => Stat::SymmetricLambda,
             ("Lambda", 1) => Stat::LambdaRows,
             ("Lambda", 2) => Stat::LambdaColumns,
             ("Goodman and Kruskal tau", 1) => Stat::TauRows,
@@ -87,6 +96,9 @@ impl Stat {
             Stat::Kappa => "kappa",
             Stat::LambdaRows | Stat::LambdaColumns => "lambda",
             Stat::TauRows | Stat::TauColumns => "Goodman and Kruskal tau",
+            Stat::Gamma => "gamma",
+            Stat::SymmetricLambda => "symmetric lambda",
+            Stat::Bowker => "McNemar-Bowker test",
         }
     }
 }
@@ -131,6 +143,19 @@ enum Kind {
     Concordance,
     /// The largest cell of the column.
     Largest,
+    /// Gamma of the whole table: not a sum over the cells, so it has no network.
+    Gamma,
+    /// The symmetric lambda of the whole table.
+    SymmetricLambda,
+    /// The McNemar-Bowker statistic from the pairs (n_ij, n_ji) of the square table, i < j.
+    Bowker(Vec<(u64, u64)>),
+}
+
+impl Kind {
+    /// A statistic of the whole table (or of its pairs) that has no network: Monte Carlo only.
+    fn is_whole(&self) -> bool {
+        matches!(self, Kind::Gamma | Kind::SymmetricLambda | Kind::Bowker(_))
+    }
 }
 
 /// A table of whole counts without empty rows or columns.
@@ -460,6 +485,9 @@ impl Whole {
                 n * (below - above)
             }
             Kind::Largest => x.saturating_sub(at.largest) as f64,
+            Kind::Gamma | Kind::SymmetricLambda | Kind::Bowker(_) => {
+                unreachable!("a statistic of the whole table has no network")
+            }
         };
         let largest = match kind {
             Kind::Largest => at.largest.max(x),
@@ -470,6 +498,17 @@ impl Whole {
 
     /// The statistic of a table given by its columns.
     fn value(&self, kind: &Kind, columns: &[Vec<u64>]) -> f64 {
+        match kind {
+            Kind::Gamma => return self.gamma(columns),
+            Kind::SymmetricLambda => return self.symmetric_lambda(columns),
+            Kind::Bowker(pairs) => {
+                return pairs
+                    .iter()
+                    .map(|&(a, b)| pair_term(a as f64 - b as f64, a + b))
+                    .sum();
+            }
+            _ => {}
+        }
         let mut left = self.rows.clone();
         let mut sum = 0.0;
         for (j, x) in columns.iter().enumerate() {
@@ -492,6 +531,49 @@ impl Whole {
         sum
     }
 
+    /// Gamma of a table given by its columns: (C - D) / (C + D) over the concordant and the
+    /// discordant pairs; NaN when there is none of either, which no value of gamma answers.
+    fn gamma(&self, columns: &[Vec<u64>]) -> f64 {
+        let mut before = vec![0.0; self.rows.len()];
+        let (mut concordant, mut discordant) = (0.0, 0.0);
+        for column in columns {
+            for (i, &x) in column.iter().enumerate() {
+                if x == 0 {
+                    continue;
+                }
+                // the cases above row i: left of this column (concordant), right of it (not)
+                let (mut left, mut right) = (0.0, 0.0);
+                for k in 0..i {
+                    left += before[k];
+                    right += self.rows[k] as f64 - before[k] - column[k] as f64;
+                }
+                concordant += x as f64 * left;
+                discordant += x as f64 * right;
+            }
+            for (b, &x) in before.iter_mut().zip(column) {
+                *b += x as f64;
+            }
+        }
+        (concordant - discordant) / (concordant + discordant)
+    }
+
+    /// The symmetric lambda: the largest cell of each row and of each column, less the largest
+    /// row total and column total, over twice the cases less those two; NaN when that is 0.
+    fn symmetric_lambda(&self, columns: &[Vec<u64>]) -> f64 {
+        let mut row_largest = vec![0; self.rows.len()];
+        let mut column_largest = 0;
+        for column in columns {
+            column_largest += column.iter().copied().max().unwrap_or(0);
+            for (m, &x) in row_largest.iter_mut().zip(column) {
+                *m = (*m).max(x);
+            }
+        }
+        let top = |totals: &[u64]| totals.iter().copied().max().unwrap_or(0);
+        let (r, c) = (top(&self.rows), top(&self.columns));
+        let gain = row_largest.iter().sum::<u64>() as f64 + column_largest as f64 - (r + c) as f64;
+        gain / (2 * self.total() - r - c) as f64
+    }
+
     /// The groups of rows a statistic treats alike, so that they may trade places.
     fn twins(&self, kind: &Kind) -> Vec<Vec<usize>> {
         let all = || vec![(0..self.rows.len()).collect()];
@@ -508,6 +590,9 @@ impl Whole {
                 groups
             }
             Kind::Linear(_) | Kind::Concordance => Vec::new(),
+            Kind::Gamma | Kind::SymmetricLambda | Kind::Bowker(_) => {
+                unreachable!("a statistic of the whole table has no network")
+            }
         }
     }
 
@@ -682,6 +767,72 @@ impl Whole {
 
 /// The table a statistic works on (0 the table, 1 its transpose, 2 the square table of kappa),
 /// what it adds up and its mean when it is signed.
+/// What a pair of cells of the McNemar-Bowker statistic adds: d^2 over the pair's cases s.
+fn pair_term(d: f64, s: u64) -> f64 {
+    if s == 0 { 0.0 } else { d * d / s as f64 }
+}
+
+/// A McNemar-Bowker statistic from a table drawn under symmetry: the cases of each pair split
+/// by a fair coin, whatever the pair totals are.
+fn bowker_draw(pairs: &[(u64, u64)], random: &mut Random) -> f64 {
+    (pairs.iter())
+        .map(|&(a, b)| {
+            let s = a + b;
+            pair_term(2.0 * random.binomial(s as f64, 0.5) - s as f64, s)
+        })
+        .sum()
+}
+
+/// The exact significance of the McNemar-Bowker statistic: each pair of cells splits its s
+/// cases as Binomial(s, 1/2) under symmetry, so the statistic's distribution is the sum of the
+/// pairs' terms, built pair by pair as a list of distinct partial values with their probability
+/// (values closer than the grid merge). None when the clock runs out or too much would be held.
+fn bowker_exact(pairs: &[(u64, u64)], observed: f64, clock: &mut Clock) -> Option<Outcome> {
+    let tolerance = 1e-7 * observed.abs().max(1.0);
+    let mut parts = vec![(0.0, 1.0)];
+    for &(a, b) in pairs {
+        let s = a + b;
+        if s == 0 {
+            continue;
+        }
+        // the split |a - b| = s - 2m has probability C(s, m) / 2^s, twice that for both signs
+        let ln_s = crate::dist::ln_gamma(s as f64 + 1.0);
+        let outcomes: Vec<(f64, f64)> = (0..=s / 2)
+            .map(|m| {
+                let ln_p = ln_s
+                    - crate::dist::ln_gamma(m as f64 + 1.0)
+                    - crate::dist::ln_gamma((s - m) as f64 + 1.0)
+                    - s as f64 * std::f64::consts::LN_2;
+                let both = if 2 * m == s { 1.0 } else { 2.0 };
+                (pair_term((s - 2 * m) as f64, s), both * ln_p.exp())
+            })
+            .collect();
+        clock.held[1] = 0;
+        clock.hold(1, parts.len() * outcomes.len() * 16)?;
+        let mut next = Vec::with_capacity(parts.len() * outcomes.len());
+        for &(v, p) in &parts {
+            clock.tick()?;
+            next.extend(outcomes.iter().map(|&(o, q)| (v + o, p * q)));
+        }
+        merge(&mut next, tolerance / 64.0);
+        parts = next;
+    }
+    let (mut at_least, mut point) = (0.0, 0.0);
+    for (v, p) in parts {
+        at_least += if v >= observed - tolerance { p } else { 0.0 };
+        point += if (v - observed).abs() <= tolerance {
+            p
+        } else {
+            0.0
+        };
+    }
+    Some(Outcome::Exact {
+        two: at_least.min(1.0),
+        one: None,
+        point: point.min(1.0),
+    })
+}
+
 fn test(
     stat: Stat,
     input: &Input,
@@ -714,6 +865,18 @@ fn test(
         Stat::Ratio => (0, Kind::Ratio, None),
         Stat::Fisher => (0, Kind::Probability, None),
         Stat::Concordance => (0, Kind::Concordance, Some(0.0)),
+        Stat::Gamma => (0, Kind::Gamma, Some(0.0)),
+        Stat::SymmetricLambda => (0, Kind::SymmetricLambda, None),
+        Stat::Bowker => {
+            let square = input.square?;
+            let whole_cell =
+                |i: usize, j: usize| whole(square[i][j].max(0.0), input.truncate) as u64;
+            let pairs = (0..square.len())
+                .flat_map(|i| (i + 1..square.len()).map(move |j| (i, j)))
+                .map(|(i, j)| (whole_cell(i, j), whole_cell(j, i)))
+                .collect();
+            (0, Kind::Bowker(pairs), None)
+        }
         Stat::LambdaRows => (0, Kind::Largest, None),
         Stat::LambdaColumns => (1, Kind::Largest, None),
         Stat::TauRows => (
@@ -756,10 +919,17 @@ fn test(
     };
     // the network walks the rows of each column, so fewer rows make fewer states
     let found = match found {
-        (0, kind, centre) if r > c && !matches!(kind, Kind::Largest) => (1, flip(kind), centre),
+        (0, kind, centre) if r > c && !matches!(kind, Kind::Largest) && !kind.is_whole() => {
+            (1, flip(kind), centre)
+        }
         found => found,
     };
-    tables[found.0]?.0.usable().then_some(found)
+    let (at, kind, _) = &found;
+    let (table, ..) = tables[*at]?;
+    // gamma and lambda are undefined on a table without pairs or without a gain to share
+    let defined = !matches!(kind, Kind::Gamma | Kind::SymmetricLambda)
+        || !table.value(kind, &table.columns_cells).is_nan();
+    (table.usable() && defined).then_some(found)
 }
 
 /// The statistic of the transposed table.
@@ -811,7 +981,23 @@ pub(crate) fn significances(
                     (minutes > 0.0)
                         .then(|| Instant::now() + Duration::from_secs_f64(minutes * 60.0)),
                 );
-                let found = table(at).exact(&kind, centre, &mut clock);
+                let found = match &kind {
+                    Kind::Bowker(pairs) => {
+                        bowker_exact(pairs, table(at).value(&kind, &[]), &mut clock)
+                    }
+                    // not a sum over the cells: no exact network, so said and left asymptotic
+                    Kind::Gamma | Kind::SymmetricLambda => {
+                        let warning = format!(
+                            "CROSSTABS: METHOD=EXACT gives no exact significance for {}; only its asymptotic significance is shown, and METHOD=MC estimates it",
+                            stat.label()
+                        );
+                        if !warnings.contains(&warning) {
+                            warnings.push(warning);
+                        }
+                        return None;
+                    }
+                    _ => table(at).exact(&kind, centre, &mut clock),
+                };
                 if found.is_none() {
                     let why = match clock.full {
                         true => format!(
@@ -844,7 +1030,9 @@ pub(crate) fn significances(
                     None => Vec::new(),
                 })
                 .collect();
-            let used: Vec<usize> = (0..3).filter(|at| tests.iter().any(|t| t.1 == *at)).collect();
+            let used: Vec<usize> = (0..3)
+                .filter(|at| tests.iter().any(|t| t.1 == *at && !matches!(t.2, Kind::Bowker(_))))
+                .collect();
             let mut drawn: Vec<Vec<Vec<u64>>> = vec![Vec::new(); 3];
             let mut hits = vec![(0u64, 0u64); tests.len()];
             for _ in 0..samples {
@@ -853,7 +1041,11 @@ pub(crate) fn significances(
                 }
                 for (k, (_, at, kind, _)) in tests.iter().enumerate() {
                     let b = &bounds[k];
-                    let (upper, lower) = b.tail(table(*at).value(kind, &drawn[*at]));
+                    let value = match kind {
+                        Kind::Bowker(pairs) => bowker_draw(pairs, random),
+                        _ => table(*at).value(kind, &drawn[*at]),
+                    };
+                    let (upper, lower) = b.tail(value);
                     hits[k].0 += u64::from(upper || lower);
                     hits[k].1 += u64::from(if b.upper_side { upper } else { lower });
                 }
@@ -1004,6 +1196,168 @@ mod tests {
         assert!((got - two).abs() < 1e-12, "{got} {two}");
         // the observed table alone: 16/70
         assert!((point - 16.0 / 70.0).abs() < 1e-12);
+    }
+
+    // Expected values of the tests below: lab/oracles/crosstabs-mc-a14/oracle.R, which lists
+    // every table with the margins of the observed one (gamma and lambda from their
+    // definitions) and enumerates the binomial splits of the pairs (McNemar-Bowker).
+    fn grid(rows: &[&[f64]]) -> Vec<Vec<f64>> {
+        rows.iter().map(|r| r.to_vec()).collect()
+    }
+
+    fn table_a() -> Vec<Vec<f64>> {
+        grid(&[&[4.0, 1.0, 0.0], &[2.0, 3.0, 1.0], &[0.0, 2.0, 5.0]])
+    }
+
+    fn table_b() -> Vec<Vec<f64>> {
+        grid(&[&[3.0, 2.0, 1.0], &[1.0, 4.0, 2.0]])
+    }
+
+    fn table_d() -> Vec<Vec<f64>> {
+        grid(&[&[10.0, 3.0, 7.0], &[1.0, 12.0, 5.0], &[2.0, 9.0, 8.0]])
+    }
+
+    #[test]
+    fn gamma_and_the_symmetric_lambda_of_the_whole_table() {
+        let c = grid(&[
+            &[5.0, 2.0, 1.0, 0.0],
+            &[2.0, 6.0, 3.0, 1.0],
+            &[1.0, 2.0, 4.0, 3.0],
+        ]);
+        for (f, gamma, lambda) in [
+            (table_a(), 0.9036144578, 0.4782608696),
+            (table_b(), 0.5172413793, 0.2307692308),
+            (c, 0.6593886463, 0.2894736842),
+        ] {
+            let (t, ..) = Whole::new(&f, false);
+            let g = t.value(&Kind::Gamma, &t.columns_cells);
+            let l = t.value(&Kind::SymmetricLambda, &t.columns_cells);
+            assert!((g - gamma).abs() < 1e-9, "{g} {gamma}");
+            assert!((l - lambda).abs() < 1e-9, "{l} {lambda}");
+        }
+    }
+
+    /// The share of draws as extreme as the table comes within five standard errors of the
+    /// exact value that R lists.
+    fn assert_close(found: [f64; 3], exact: f64, samples: f64) {
+        let error = (exact * (1.0 - exact) / samples).sqrt();
+        assert!(
+            (found[0] - exact).abs() <= 5.0 * error + 1e-9,
+            "{found:?} {exact}"
+        );
+        assert!(found[1] <= found[0] && found[0] <= found[2]);
+    }
+
+    #[test]
+    fn monte_carlo_gamma_and_symmetric_lambda_follow_the_listed_tables() {
+        let mut random = Random::seeded(20261130);
+        let samples = 100_000_u32;
+        let method = CrosstabsMethod::MonteCarlo {
+            level: 99.0,
+            samples: u64::from(samples),
+        };
+        // (table, gamma two-sided, gamma one-sided, lambda)
+        for (f, two, one, lambda) in [
+            (table_a(), 0.0008741259, 0.0004370629, 0.0290346908),
+            (table_b(), 0.2435897436, 0.1707459207, 0.4463869464),
+        ] {
+            let found = significances(
+                &input(&f),
+                &[Stat::Gamma, Stat::SymmetricLambda],
+                method,
+                &mut random,
+                &mut Vec::new(),
+            );
+            let Outcome::MonteCarlo { two: g2, one: g1 } = found[0].1 else {
+                panic!("{found:?}")
+            };
+            assert_close(g2, two, f64::from(samples));
+            assert_close(g1.expect("signed"), one, f64::from(samples));
+            let Outcome::MonteCarlo { two: l2, one: l1 } = found[1].1 else {
+                panic!("{found:?}")
+            };
+            assert_close(l2, lambda, f64::from(samples));
+            assert!(l1.is_none());
+        }
+    }
+
+    #[test]
+    fn exact_gamma_and_symmetric_lambda_are_left_out_with_a_warning() {
+        let f = table_a();
+        let mut warnings = Vec::new();
+        let found = significances(
+            &input(&f),
+            &[Stat::Gamma, Stat::SymmetricLambda],
+            CrosstabsMethod::Exact { minutes: 0.0 },
+            &mut Random::seeded(1),
+            &mut warnings,
+        );
+        assert!(found.is_empty());
+        assert_eq!(warnings.len(), 2, "{warnings:?}");
+    }
+
+    fn bowker_input(f: &[Vec<f64>]) -> Input<'_> {
+        Input {
+            square: Some(f),
+            ..input(f)
+        }
+    }
+
+    #[test]
+    fn exact_mcnemar_bowker_follows_the_binomial_splits() {
+        let e = grid(&[
+            &[6.0, 2.0, 4.0, 1.0],
+            &[3.0, 5.0, 0.0, 2.0],
+            &[0.0, 4.0, 7.0, 3.0],
+            &[3.0, 1.0, 2.0, 5.0],
+        ]);
+        // (table, exact significance, point probability); the first is symmetric but for
+        // one pair, so every split is as extreme: 1
+        for (f, exact, point) in [
+            (table_a(), 1.0, 0.5625),
+            (table_d(), 0.1959971189, 0.0171833038),
+            (e, 0.1270160675, 0.0068664551),
+        ] {
+            let found = significances(
+                &bowker_input(&f),
+                &[Stat::Bowker],
+                CrosstabsMethod::Exact { minutes: 0.0 },
+                &mut Random::seeded(1),
+                &mut Vec::new(),
+            );
+            let Outcome::Exact {
+                two,
+                one,
+                point: got,
+            } = found[0].1
+            else {
+                panic!("{found:?}")
+            };
+            assert!((two - exact).abs() < 1e-9, "{two} {exact}");
+            assert!((got - point).abs() < 1e-9, "{got} {point}");
+            assert!(one.is_none());
+        }
+    }
+
+    #[test]
+    fn monte_carlo_mcnemar_bowker_follows_the_exact_value() {
+        let f = table_d();
+        let samples = 100_000_u32;
+        let found = significances(
+            &bowker_input(&f),
+            &[Stat::Bowker],
+            CrosstabsMethod::MonteCarlo {
+                level: 99.0,
+                samples: u64::from(samples),
+            },
+            &mut Random::seeded(20261130),
+            &mut Vec::new(),
+        );
+        let Outcome::MonteCarlo { two, one } = found[0].1 else {
+            panic!("{found:?}")
+        };
+        assert_close(two, 0.1959971189, f64::from(samples));
+        assert!(one.is_none());
     }
 
     #[test]

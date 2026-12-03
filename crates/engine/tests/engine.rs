@@ -1,3 +1,4 @@
+use crate::common::number;
 use statscraft_engine::{Cell, Changes, Engine, Table};
 use statscraft_syntax::parse;
 
@@ -18,13 +19,6 @@ fn loaded(name: &str) -> Engine {
     let mut engine = Engine::default();
     run(&mut engine, &format!("GET FILE='{}'.", fixture(name)));
     engine
-}
-
-fn number(cell: &Cell) -> f64 {
-    match cell {
-        Cell::Number(n) => *n,
-        other => panic!("not a number: {other:?}"),
-    }
 }
 
 // Expected counts and percentages agree with the reference program on the same file:

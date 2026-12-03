@@ -105,7 +105,12 @@ pub(crate) fn coefficient(cases: &[(f64, f64, f64)], kendall: bool) -> [f64; 3] 
     let w: Vec<f64> = cases.iter().map(|c| c.2).collect();
     let n: f64 = w.iter().sum();
     let (rx, tx) = ranks(&x, &w);
-    let (ry, ty) = ranks(&y, &w);
+    // a variable with itself is sorted once
+    let (ry, ty) = if x == y {
+        (rx.clone(), tx)
+    } else {
+        ranks(&y, &w)
+    };
     if !kendall {
         let ranked: Vec<(f64, f64, f64)> = (0..x.len()).map(|i| (rx[i], ry[i], w[i])).collect();
         let rho = pair(&ranked).r;
@@ -269,6 +274,8 @@ impl Engine {
             let listwise_n: f64 = complete.iter().map(|&c| weight(c)).sum();
             let mut table_rows = Vec::new();
             let mut flagged = false;
+            let mut done: std::collections::HashMap<(String, String, bool), [f64; 3]> =
+                std::collections::HashMap::new();
             for &(kendall, method) in &methods {
                 for (i, x) in row_vars.iter().enumerate() {
                     let mut statistics: Vec<(&str, Vec<Cell>)> =
@@ -288,13 +295,27 @@ impl Engine {
                                 CorrelationsLayout::Lower => j > i,
                                 CorrelationsLayout::LowerNoDiagonal => j >= i,
                             };
-                        let used: Vec<(f64, f64, f64)> =
-                            if command.listwise { &complete } else { &cases }
-                                .iter()
-                                .filter(|&&c| valid(x, c) && valid(y, c))
-                                .map(|&c| (value(x, c), value(y, c), weight(c)))
-                                .collect();
-                        let [r, mut sig, n] = coefficient(&used, kendall);
+                        // a cell the layout hides is not computed, and a pair is computed once
+                        // for both of its orders (a million cases take half a second a pair)
+                        let key = {
+                            let (a, b) = (x.name().to_lowercase(), y.name().to_lowercase());
+                            (a.clone().min(b.clone()), a.max(b), kendall)
+                        };
+                        let [r, mut sig, n] = match (hidden, done.get(&key)) {
+                            (true, _) => [f64::NAN; 3],
+                            (false, Some(found)) => *found,
+                            (false, None) => {
+                                let used: Vec<(f64, f64, f64)> =
+                                    if command.listwise { &complete } else { &cases }
+                                        .iter()
+                                        .filter(|&&c| valid(x, c) && valid(y, c))
+                                        .map(|&c| (value(x, c), value(y, c), weight(c)))
+                                        .collect();
+                                let found = coefficient(&used, kendall);
+                                done.insert(key, found);
+                                found
+                            }
+                        };
                         if command.one_tailed {
                             sig /= 2.0;
                         }

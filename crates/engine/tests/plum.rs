@@ -5,34 +5,9 @@
 //! numerical second derivative of the log-likelihood, and the pooled goodness-of-fit sums,
 //! the multinomial constant and the pseudo R-squares written out from their formulas.
 
+use crate::common::{number, run, run_error, values};
 use statscraft_data::Values;
 use statscraft_engine::{Cell, Engine, Table};
-use statscraft_syntax::parse;
-
-fn run(engine: &mut Engine, source: &str) -> Vec<Table> {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    tables
-}
-
-fn run_error(source: &str) -> String {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut engine = Engine::default();
-    for command in &commands {
-        if let Err(error) = engine.execute(&command.command) {
-            return error.0;
-        }
-    }
-    panic!("no error");
-}
 
 /// The row headers joined with " / ", an empty header taking the one above it.
 fn row_keys(table: &Table) -> Vec<String> {
@@ -76,26 +51,11 @@ fn cell<'t>(tables: &'t [Table], title: &str, row: &str, column: &str) -> &'t Ce
     &table.rows[r][c]
 }
 
-fn number(cell: &Cell) -> f64 {
-    match cell {
-        Cell::Number(n) => *n,
-        other => panic!("not a number: {other:?}"),
-    }
-}
-
 fn assert_close(actual: f64, expected: f64, tolerance: f64, what: &str) {
     assert!(
         (actual - expected).abs() <= tolerance * expected.abs().max(1.0),
         "{what}: {actual} against {expected}"
     );
-}
-
-fn values(engine: &Engine, name: &str) -> Vec<Option<f64>> {
-    let data = engine.dataset().unwrap();
-    match data.variable(name).unwrap().values() {
-        Values::Numeric(v) => (0..data.case_count()).map(|k| v.get(k)).collect(),
-        Values::String(_) => panic!("{name} is a string"),
-    }
 }
 
 /// Parcel delivery delay class (1 on time to 4 very late) by region, service plan and
@@ -708,4 +668,30 @@ fn test_gives_wald_tests_of_combinations() {
         ))
         .contains("not a LOCATION or SCALE effect")
     );
+}
+
+// A scale model with 300 categories: the second derivatives of the 299 linear predictors were
+// held as one dense matrix each (about 220 MB for every subpopulation at each evaluation, and
+// 8 GB at 1000 categories). Both groups hold each category once, so g changes nothing: the
+// location and scale estimates are 0 and threshold j is the logit of the cumulative share,
+// ln(j / (300 - j)).
+#[test]
+fn a_scale_model_with_many_categories_gives_the_cumulative_logits() {
+    let mut engine = Engine::default();
+    let tables = run(
+        &mut engine,
+        "INPUT PROGRAM.\nLOOP #i = 0 TO 599.\nCOMPUTE y = 1 + MOD(#i, 300).\n\
+         COMPUTE g = 1 + (#i >= 300).\nEND CASE.\nEND LOOP.\nEND FILE.\nEND INPUT PROGRAM.\n\
+         PLUM y BY g /SCALE=g /PRINT=PARAMETER.",
+    );
+    for j in [1, 150, 299] {
+        let row = format!("Threshold / [y={j}]");
+        let est = number(cell(&tables, "Parameter Estimates", &row, "Estimate"));
+        let want = (f64::from(j) / f64::from(300 - j)).ln();
+        assert_close(est, want, 1e-5, &row);
+    }
+    for row in ["Location / [g=1]", "Scale / [g=1]"] {
+        let est = number(cell(&tables, "Parameter Estimates", row, "Estimate"));
+        assert_close(est, 0.0, 1e-5, row);
+    }
 }

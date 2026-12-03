@@ -18,7 +18,6 @@
 //! with an x the distribution does not take. Scoring (APPLYMODEL) is not supported.
 
 use crate::expr_functions as f;
-use crate::format::format_value;
 use crate::{Error, dist, distributions};
 use statscraft_data::{Dataset, Value, Values};
 use statscraft_syntax::{BinaryOp, Expr, FormatType, UnaryOp};
@@ -292,7 +291,7 @@ pub(crate) struct Evaluator<'a> {
     /// The cases before the first one here as they ended the pass, the latest last, for LAG.
     pub previous: &'a [Dataset],
     /// The vectors by lower-case name, with their variables.
-    pub vectors: &'a std::collections::HashMap<String, Vec<String>>,
+    pub vectors: &'a std::collections::HashMap<String, std::sync::Arc<Vec<String>>>,
     /// The generator that UNIFORM, NORMAL and the RV functions draw from.
     pub random: &'a std::cell::RefCell<crate::random::Random>,
     /// SET FUZZBITS: the third argument of RND and TRUNC when it is left out.
@@ -300,12 +299,24 @@ pub(crate) struct Evaluator<'a> {
     /// SET BLANKS and EPOCH: NUMBER reads a blank string as BLANKS, and NUMBER and the DATE
     /// functions put a two-digit year in the EPOCH window.
     pub reading: crate::data_list::Reading,
-    /// SET CCA to CCE: the custom currencies STRING writes.
-    pub currencies: crate::format::Currencies,
-    /// $TIME: whole seconds from 1582-10-14 to the local time the command runs.
-    pub now: f64,
+    /// The engine whose settings give the custom currencies (SET CCA to CCE) STRING writes;
+    /// they are read when a function needs them, not for every evaluator.
+    pub engine: &'a crate::Engine,
+    /// $TIME: whole seconds from 1582-10-14 to the local time the command runs, read at the
+    /// first use (a clock read for every evaluator costs more than a COMPUTE of one case).
+    pub now: std::cell::OnceCell<f64>,
     /// $LENGTH and $WIDTH: SET LENGTH (None for NONE) and WIDTH.
     pub page: (Option<f64>, f64),
+}
+
+impl Evaluator<'_> {
+    /// $TIME: whole seconds from 1582-10-14 to the local time of the first use.
+    fn now(&self) -> f64 {
+        *self.now.get_or_init(|| {
+            let local = chrono::Local::now().naive_local().and_utc().timestamp();
+            (local + DAYS_TO_1970 * 86_400) as f64
+        })
+    }
 }
 
 fn finite(value: f64) -> Option<f64> {
@@ -332,6 +343,16 @@ fn zip(a: Numbers, b: Numbers, f: impl Fn(Option<f64>, Option<f64>) -> Option<f6
 
 fn map_text(values: Vec<String>, f: impl Fn(&str) -> String) -> Column {
     Column::String(values.iter().map(|v| f(v)).collect())
+}
+
+/// A letter's case mapping when it is one letter (the simple mapping, as a C library's towupper
+/// gives it); a letter that would become two or more (ß, the fi ligature, a dotted capital I)
+/// stays as it is, so a text keeps its length in characters.
+fn one_to_one(mut mapped: impl Iterator<Item = char>, letter: char) -> char {
+    match (mapped.next(), mapped.next()) {
+        (Some(one), None) => one,
+        _ => letter,
+    }
 }
 
 /// How an operand is named in a type error.
@@ -425,18 +446,28 @@ fn modulo(a: Option<f64>, b: Option<f64>) -> Option<f64> {
     }
 }
 
+/// The mean of the values; when their sum overflows it is the sum of the values over n, which
+/// stays inside the range of the values.
+fn mean_of(values: &[f64]) -> f64 {
+    let n = values.len() as f64;
+    let sum: f64 = values.iter().sum();
+    if sum.is_finite() {
+        sum / n
+    } else {
+        values.iter().map(|v| v / n).sum()
+    }
+}
+
 fn variance(values: &[f64]) -> f64 {
     let n = values.len() as f64;
-    let mean = values.iter().sum::<f64>() / n;
+    let mean = mean_of(values);
     values.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / (n - 1.0)
 }
 
 fn statistic(name: &str, values: &[f64]) -> f64 {
-    let n = values.len() as f64;
-    let sum: f64 = values.iter().sum();
     match name {
-        "SUM" => sum,
-        "MEAN" => sum / n,
+        "SUM" => values.iter().sum(),
+        "MEAN" => mean_of(values),
         "MEDIAN" => {
             let mut sorted = values.to_vec();
             sorted.sort_by(f64::total_cmp);
@@ -444,7 +475,7 @@ fn statistic(name: &str, values: &[f64]) -> f64 {
             if sorted.len() % 2 == 1 {
                 sorted[half]
             } else {
-                (sorted[half - 1] + sorted[half]) / 2.0
+                mean_of(&sorted[half - 1..=half])
             }
         }
         "MIN" => values.iter().copied().fold(f64::INFINITY, f64::min),
@@ -452,7 +483,7 @@ fn statistic(name: &str, values: &[f64]) -> f64 {
         "VARIANCE" => variance(values),
         "SD" => variance(values).sqrt(),
         // a mean of zero gives a result that is not finite, which becomes missing
-        _ => variance(values).sqrt() / (sum / n),
+        _ => variance(values).sqrt() / mean_of(values),
     }
 }
 
@@ -493,18 +524,28 @@ const NUMBER_FORMATS: &[(&str, FormatType)] = &[
     ("ADATE", FormatType::Adate),
     ("EDATE", FormatType::Edate),
     ("SDATE", FormatType::Sdate),
+    ("JDATE", FormatType::Jdate),
+    ("QYR", FormatType::Qyr),
+    ("MOYR", FormatType::Moyr),
+    ("WKYR", FormatType::Wkyr),
+    ("DATETIME", FormatType::Datetime),
+    ("YMDHMS", FormatType::Ymdhms),
+    ("TIME", FormatType::Time),
+    ("MTIME", FormatType::Mtime),
+    ("Z", FormatType::Z),
+    ("PIBHEX", FormatType::Pibhex),
 ];
 
 /// The formats STRING writes with: those every output shows.
 const STRING_FORMATS: &[&str] = &[
     "F", "N", "E", "COMMA", "DOT", "DOLLAR", "PCT", "DATE", "ADATE", "EDATE", "JDATE", "SDATE",
     "QYR", "MOYR", "WKYR", "DATETIME", "YMDHMS", "TIME", "MTIME", "DTIME", "WKDAY", "MONTH", "CCA",
-    "CCB", "CCC", "CCD", "CCE",
+    "CCB", "CCC", "CCD", "CCE", "PIBHEX",
 ];
 
 /// The format argument of NUMBER and STRING (such as F8.2 or DATE11): its type in upper case,
 /// width and decimals. The parser hands it over as a variable name.
-// shortcut: NUMBER reads the formats DATA LIST reads (no TIME, DATETIME ...); add them there
+// shortcut: NUMBER reads the formats DATA LIST reads except DTIME, which only DATA LIST reads
 fn format_arg(function: &str, expr: &Expr) -> Result<(String, usize, usize), Error> {
     let parsed = match expr {
         Expr::Variable(text) => {
@@ -558,10 +599,31 @@ fn read_number(
         return reading.blanks;
     }
     let read = match kind {
-        FormatType::Date | FormatType::Adate | FormatType::Edate | FormatType::Sdate => {
-            crate::data_list::date(&field, *kind, reading.epoch)
+        FormatType::Date
+        | FormatType::Adate
+        | FormatType::Edate
+        | FormatType::Sdate
+        | FormatType::Jdate
+        | FormatType::Qyr
+        | FormatType::Moyr
+        | FormatType::Wkyr => crate::data_list::date(&field, *kind, reading.epoch),
+        FormatType::Datetime | FormatType::Ymdhms | FormatType::Time | FormatType::Mtime => {
+            let format = statscraft_syntax::Format {
+                kind: *kind,
+                width: width as u16,
+                decimals: decimals as u8,
+            };
+            crate::get_data::number(&field, format, false, reading.epoch)
         }
-        _ => crate::data_list::number(&field, *kind, decimals as u8),
+        FormatType::Pibhex => crate::data_list::pibhex(&field, width),
+        _ => {
+            let format = statscraft_syntax::Format {
+                kind: *kind,
+                width: width as u16,
+                decimals: decimals as u8,
+            };
+            crate::get_data::number_in(&field, format, reading.comma, reading.epoch, true)
+        }
     };
     read.ok().flatten()
 }
@@ -669,6 +731,14 @@ pub(crate) fn civil_from_days(days: i64) -> (i64, i64, i64) {
     (year, month, day)
 }
 
+/// (year, month, day) of a date value, seconds from 1582-10-14; None when the date lies beyond
+/// the year 900,000 either way, or the value is not a finite number: what a writer shows as the
+/// number itself, since an absurd date would only be noise (and the days would overflow).
+pub(crate) fn civil_from_seconds(x: f64) -> Option<(i64, i64, i64)> {
+    let days = (x / 86_400.0).floor();
+    (days.abs() < 3.0e8).then(|| civil_from_days(days as i64 - DAYS_TO_1970))
+}
+
 /// The text of a numeric column as a function argument that must be a number.
 fn numeric(column: Column, expr: &Expr, what: &str) -> Result<Numbers, Error> {
     match column {
@@ -753,13 +823,13 @@ impl Evaluator<'_> {
         }
         let same = |value: Option<f64>| Column::Number(vec![value; self.data.case_count()]);
         let date = |format: &str| {
-            let text = crate::format::format_value(self.now, format, false);
+            let text = crate::format::format_value(self.now(), format, false);
             Column::String(vec![text; self.data.case_count()])
         };
         match name.to_uppercase().as_str() {
-            "$TIME" => return Ok(same(Some(self.now))),
+            "$TIME" => return Ok(same(Some(self.now()))),
             // day 1 is 1582-10-15, the first day of the Gregorian calendar
-            "$JDATE" => return Ok(same(Some((self.now / 86_400.0).floor()))),
+            "$JDATE" => return Ok(same(Some((self.now() / 86_400.0).floor()))),
             "$DATE" => return Ok(date("DATE9")),
             "$DATE11" => return Ok(date("DATE11")),
             "$LENGTH" => return Ok(same(self.page.0)),
@@ -1176,8 +1246,12 @@ impl Evaluator<'_> {
                 let length = |v: &String| Some(v.trim_end_matches(' ').chars().count() as f64);
                 Column::Number(text(0)?.iter().map(length).collect())
             }
-            ("UPCASE", 1) => map_text(text(0)?, str::to_uppercase),
-            ("LOWER", 1) => map_text(text(0)?, str::to_lowercase),
+            ("UPCASE", 1) => map_text(text(0)?, |v| {
+                v.chars().map(|c| one_to_one(c.to_uppercase(), c)).collect()
+            }),
+            ("LOWER", 1) => map_text(text(0)?, |v| {
+                v.chars().map(|c| one_to_one(c.to_lowercase(), c)).collect()
+            }),
             ("LTRIM", 1) => map_text(text(0)?, |v| v.trim_start_matches(' ').to_string()),
             ("RTRIM", 1) => map_text(text(0)?, |v| v.trim_end_matches(' ').to_string()),
             ("LTRIM" | "RTRIM", 2) => {
@@ -1252,10 +1326,15 @@ impl Evaluator<'_> {
             ("STRING", 2) => {
                 let (kind, width, decimals) = format_arg(function, &args[1])?;
                 let spec = self
-                    .currencies
+                    .engine
+                    .currencies()
                     .resolve(&format!("{kind}{width}.{decimals}"));
                 let write = |v: Option<f64>| match v {
-                    Some(v) => format!("{:>width$}", format_value(v, &spec, false)),
+                    Some(v) => {
+                        let comma = self.reading.comma;
+                        let shown = crate::format::format_value_decimal(v, &spec, false, comma);
+                        format!("{shown:>width$}")
+                    }
                     None => format_number(None, width, decimals),
                 };
                 Column::String(number(0)?.into_iter().map(write).collect())

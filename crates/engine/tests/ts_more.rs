@@ -4,6 +4,7 @@
 //! least squares fits, from which the Prais-Winsten and Cochrane-Orcutt iterations and the two
 //! stages of 2SLS were put together.
 
+use crate::common::{find, num};
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
 
@@ -75,22 +76,6 @@ fn error(source: &str) -> String {
         }
     }
     panic!("no error")
-}
-
-fn find<'a>(tables: &'a [Table], title: &str) -> &'a Table {
-    tables.iter().find(|t| t.title == title).unwrap_or_else(|| {
-        panic!(
-            "no table {title}: {:?}",
-            tables.iter().map(|t| &t.title).collect::<Vec<_>>()
-        )
-    })
-}
-
-fn num(cell: &Cell) -> f64 {
-    match cell {
-        Cell::Number(n) => *n,
-        other => panic!("not a number: {other:?}"),
-    }
 }
 
 /// The value in the row whose first cell is `name`, at column `at`.
@@ -323,6 +308,28 @@ fn areg_prais_winsten() {
         assert!(close(err[case].unwrap(), e, 1e-5), "{case}");
         assert!(close(sep[case].unwrap(), s, 1e-6), "{case}");
     }
+}
+
+/// The units of a regressor change its coefficient and that coefficient's standard error by the
+/// same factor and nothing else: the cross-products of a regressor in hundred millions of its unit
+/// used to be judged singular by the size of their largest element ("the regressors are linearly
+/// dependent"). The numbers are those of the Prais-Winsten test above. Only a regressor in larger
+/// units is tried: the stopping rule is the manual's absolute change of every estimate, so a
+/// coefficient of hundred millions keeps changing by more than CNVERGE and the iterations differ.
+#[test]
+fn areg_does_not_depend_on_the_units_of_a_regressor() {
+    let scale = 1e8;
+    let r = run(&format!(
+        "{}COMPUTE temp = temp * 100000000.\nAREG power WITH temp.\n",
+        heater()
+    ));
+    let est = find(&r.tables, "Parameter Estimates");
+    assert!(close(row_value(est, "Rho (AR1)", 1), 0.5458407613, 1e-6));
+    assert!(close(row_value(est, "Rho (AR1)", 2), 0.1612518003, 1e-6));
+    assert!(close(row_value(est, "temp", 1), -2.581026749 / scale, 1e-6));
+    assert!(close(row_value(est, "temp", 2), 0.1100718113 / scale, 1e-6));
+    assert!(close(row_value(est, "Constant", 1), 120.415702638, 1e-5));
+    assert!(close(row_value(est, "Constant", 2), 1.4545700174, 1e-6));
 }
 
 /// A constant series has no residuals to measure rho from.

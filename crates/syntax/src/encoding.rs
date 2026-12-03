@@ -82,24 +82,140 @@ pub fn legacy_encoding() -> &'static Encoding {
 /// order mark still wins); without, UTF-8 when they are valid UTF-8, else the system's legacy
 /// code page. The byte order mark is removed. Fails only on an unknown encoding name.
 pub fn decode_syntax(bytes: &[u8], encoding: Option<&str>) -> Result<String, String> {
+    decode_text(bytes, encoding).map(|(text, _)| text)
+}
+
+/// `decode_syntax`, and whether the columns of fixed data in that text count letters: true for
+/// a code page or UTF-16 (whichever the bytes were really read in), false for UTF-8, whose
+/// columns count bytes.
+pub fn decode_text(bytes: &[u8], encoding: Option<&str>) -> Result<(String, bool), String> {
     let named = match encoding {
         Some(name) => Some(encoding_for(name).ok_or_else(|| format!("unknown encoding {name}"))?),
         None => None,
     };
     if let Some((bom, _)) = Encoding::for_bom(bytes) {
-        return Ok(bom.decode_with_bom_removal(bytes).0.into_owned());
+        let text = bom.decode_with_bom_removal(bytes).0.into_owned();
+        return Ok((text, bom != encoding_rs::UTF_8));
     }
     let encoding = match (named, std::str::from_utf8(bytes)) {
         (Some(encoding), _) => encoding,
-        (None, Ok(text)) => return Ok(text.to_string()),
+        (None, Ok(text)) => return Ok((text.to_string(), false)),
         (None, Err(_)) => legacy_encoding(),
     };
-    Ok(encoding.decode_without_bom_handling(bytes).0.into_owned())
+    let text = encoding.decode_without_bom_handling(bytes).0.into_owned();
+    Ok((text, encoding != encoding_rs::UTF_8))
+}
+
+/// Whether text read with `encoding` (None: not named) is UTF-8 whatever the bytes say, as far as
+/// the name goes: the file may still be in another form by its bytes (`has_other_mark`, or not valid).
+pub fn plain_utf8(encoding: Option<&str>) -> bool {
+    match encoding {
+        None => true,
+        Some(name) => encoding_for(name) == Some(encoding_rs::UTF_8),
+    }
+}
+
+/// Whether the bytes start with the byte order mark of UTF-16 (or another form but UTF-8).
+pub fn has_other_mark(bytes: &[u8]) -> bool {
+    !bytes.starts_with(&[0xEF, 0xBB, 0xBF]) && Encoding::for_bom(bytes).is_some()
+}
+
+/// `decode_text` for bytes that are no longer needed: a UTF-8 file (with or without its byte
+/// order mark) becomes the text without a second copy of it in memory.
+pub fn decode_text_owned(bytes: Vec<u8>, encoding: Option<&str>) -> Result<(String, bool), String> {
+    let utf8 = plain_utf8(encoding);
+    let mark = bytes.starts_with(&[0xEF, 0xBB, 0xBF]);
+    let other_mark = has_other_mark(&bytes);
+    if !utf8 || other_mark {
+        return decode_text(&bytes, encoding);
+    }
+    match String::from_utf8(bytes) {
+        Ok(mut text) => {
+            if mark {
+                text.replace_range(..3, "");
+            }
+            Ok((text, false))
+        }
+        Err(wrong) => decode_text(wrong.as_bytes(), encoding),
+    }
+}
+
+/// The text of a file that comes in pieces: what `decode_text` makes of the whole file, without
+/// holding the whole file. A piece may end inside a character; the decoder keeps what it needs.
+pub struct TextDecoder(encoding_rs::Decoder);
+
+impl TextDecoder {
+    /// The decoder `decode_text` would use for a file that starts with the bytes `first` (at
+    /// least the first three, when the file has them) and is read as `named`: a mark of UTF-16
+    /// decides, then the name. None when the file is read as UTF-8 text, with or without its
+    /// mark. An unknown name is an error, as in `decode_text`.
+    pub fn for_file(first: &[u8], named: Option<&str>) -> Result<Option<TextDecoder>, String> {
+        let named = match named {
+            Some(name) => {
+                Some(encoding_for(name).ok_or_else(|| format!("unknown encoding {name}"))?)
+            }
+            None => None,
+        };
+        if let Some((mark, _)) = Encoding::for_bom(first) {
+            return Ok((mark != encoding_rs::UTF_8)
+                .then(|| TextDecoder(mark.new_decoder_with_bom_removal())));
+        }
+        Ok(named
+            .filter(|encoding| *encoding != encoding_rs::UTF_8)
+            .map(|encoding| TextDecoder(encoding.new_decoder_without_bom_handling())))
+    }
+
+    /// The decoder for a file read as UTF-8 that was found not to be: with a UTF-8 mark it is
+    /// still UTF-8, what is not text becoming replacement characters; without one it is in the
+    /// system's legacy code page, as `decode_text` takes it.
+    pub fn after_invalid_utf8(marked: bool) -> TextDecoder {
+        TextDecoder(match marked {
+            true => encoding_rs::UTF_8.new_decoder_with_bom_removal(),
+            false => legacy_encoding().new_decoder_without_bom_handling(),
+        })
+    }
+
+    /// Adds the text of `bytes` to `text`; `last` says these are the last bytes of the file, so
+    /// that a character left unfinished becomes a replacement character.
+    pub fn decode(&mut self, bytes: &[u8], last: bool, text: &mut String) {
+        let room = self.0.max_utf8_buffer_length(bytes.len());
+        text.reserve(room.unwrap_or(bytes.len().saturating_mul(3) + 4));
+        let (result, read, _) = self.0.decode_to_string(bytes, text, last);
+        debug_assert!(matches!(result, encoding_rs::CoderResult::InputEmpty));
+        debug_assert_eq!(read, bytes.len());
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn owned_bytes_decode_as_borrowed_ones_do() {
+        let cases: [(&[u8], Option<&str>); 13] = [
+            ("ÕÄ,1\n".as_bytes(), None),
+            (b"\xEF\xBB\xBFa,b\n", None),
+            (b"\xEF\xBB\xBFa\xFF\n", None),
+            (b"a\xE4\n", None),
+            (b"a\xE4\n", Some("1257")),
+            ("ÕÄ".as_bytes(), Some("windows-1252")),
+            ("ÕÄ".as_bytes(), Some("UTF8")),
+            (b"\xFF\xFEa\x00", None),
+            (b"", None),
+            (b"\xEF\xBB\xBFa,b\n", Some("UTF16LE")),
+            (b"\xFE\xFFa\x00", Some("UTF8")),
+            (b"a\xFFb", Some("UTF8")),
+            (b"a\xFFb", Some("windows-1252")),
+        ];
+        for (bytes, name) in cases {
+            assert_eq!(
+                decode_text_owned(bytes.to_vec(), name),
+                decode_text(bytes, name),
+                "{bytes:?} {name:?}"
+            );
+        }
+        assert!(decode_text_owned(b"x".to_vec(), Some("klingon")).is_err());
+    }
 
     #[test]
     fn utf8_with_and_without_bom_and_legacy_code_pages() {
@@ -112,7 +228,9 @@ mod tests {
         assert_eq!(decode_syntax(b"\xF0", Some("iso-8859-15")).unwrap(), "ð");
         assert_eq!(decode_syntax(b"\xF0", Some("UTF8")).unwrap(), "\u{FFFD}");
         // not UTF-8 and no encoding named: the legacy code page, whatever it is, decodes it
-        assert_eq!(decode_syntax(b"a\xE4", None).unwrap().chars().count(), 2);
+        let legacy = decode_syntax(b"a\xE4", None).unwrap();
+        assert_eq!(legacy.chars().count(), 2);
+        assert!(!legacy.contains('\u{FFFD}'), "{legacy}");
         assert_eq!(decode_syntax(b"\xFF\xFEa\x00", None).unwrap(), "a");
         assert!(decode_syntax(b"x", Some("klingon")).is_err());
     }

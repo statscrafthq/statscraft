@@ -1,20 +1,13 @@
 //! Parser tests of CTABLES.
 
 use super::*;
+use crate::test_util::syntax_error as err;
 
 fn one(source: &str) -> Ctables {
-    let (mut parsed, errors) = parse(source);
-    assert!(errors.is_empty(), "{source}: {errors:?}");
-    match parsed.remove(0).command {
+    match crate::test_util::one(source) {
         Command::Ctables(c) => c,
         other => panic!("not CTABLES: {other:?}"),
     }
-}
-
-fn err(source: &str) -> SyntaxError {
-    let (_, mut errors) = parse(source);
-    assert_eq!(errors.len(), 1, "{source}: {errors:?}");
-    errors.remove(0)
 }
 
 fn var(name: &str) -> AxisExpr {

@@ -6,6 +6,7 @@
 //! alternating least squares steps (ordinal and nominal levels, case weights) with the same
 //! start and stopping rule.
 
+use crate::common::run;
 use statscraft_data::Values;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
@@ -22,19 +23,6 @@ END DATA.
 ";
 
 const NUMERIC: &str = "CATREG VARIABLES=mood sleep diet walk /ANALYSIS=mood(LEVEL=NUME) WITH sleep diet walk(LEVEL=NUME)";
-
-fn run(engine: &mut Engine, source: &str) -> Vec<Table> {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    tables
-}
 
 fn tables(source: &str) -> Vec<Table> {
     run(&mut Engine::default(), &format!("{DATA}{source}"))

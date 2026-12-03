@@ -7,21 +7,9 @@
 //! McGraw and Wong (1996). The parallel models are checked against the manual's formulas with
 //! the determinant of the covariance matrix. PSPP comparisons are in reference_procedures.rs.
 
+use crate::common::{number, run};
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
-
-fn run(engine: &mut Engine, source: &str) -> Vec<Table> {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    tables
-}
 
 /// The row headers of every row joined with " / ", an empty header taking the one above it as
 /// long as the headers before it stay the same.
@@ -73,13 +61,6 @@ fn cell<'t>(tables: &'t [Table], title: &str, row: &str, column: &str) -> &'t Ce
         .position(|t| t == column)
         .unwrap_or_else(|| panic!("{title}: no column {column} in {:?}", table.column_titles()));
     &table.rows[r][c]
-}
-
-fn number(cell: &Cell) -> f64 {
-    match cell {
-        Cell::Number(n) => *n,
-        other => panic!("not a number: {other:?}"),
-    }
 }
 
 fn close(actual: f64, expected: f64) -> bool {
@@ -1786,6 +1767,33 @@ fn captioned(text: &str, label: &str) -> f64 {
 }
 
 #[test]
+fn captions_stay_short_and_leave_out_what_cannot_be_computed() {
+    // one item of the order of 1E300: the grand mean is in the e form, Tukey's power has no
+    // finite value and its sentence is left out
+    let tables = run(
+        &mut Engine::default(),
+        &format!(
+            "{DATA}\nCOMPUTE a4 = a4 * 1E300.\nRELIABILITY /VARIABLES=a1 TO a4 /STATISTICS=ANOVA TUKEY."
+        ),
+    );
+    let text = caption(&tables, "ANOVA");
+    assert!(!text.contains("NaN") && !text.contains("inf"), "{text}");
+    assert!(text.len() < 200, "{text}");
+    let grand = captioned(&text, "Grand Mean = ");
+    assert!(grand > 1e298 && grand < 1e300, "{grand}");
+    // the same values very small
+    let tables = run(
+        &mut Engine::default(),
+        &format!(
+            "{DATA}\nCOMPUTE a1 = a1 * 1E-150.\nCOMPUTE a2 = a2 * 1E-150.\nCOMPUTE a3 = a3 * 1E-150.\nCOMPUTE a4 = a4 * 1E-150.\nRELIABILITY /VARIABLES=a1 TO a4 /STATISTICS=ANOVA TUKEY."
+        ),
+    );
+    let text = caption(&tables, "ANOVA");
+    assert!(!text.contains("NaN") && text.len() < 200, "{text}");
+    assert!(captioned(&text, "Grand Mean = ") > 0.0, "{text}");
+}
+
+#[test]
 fn captions_hold_the_grand_mean_kendalls_w_and_tukeys_power() {
     let tables = run(
         &mut Engine::default(),
@@ -2008,4 +2016,48 @@ fn omega_drops_an_item_without_variance_first() {
     assert!((number(&t.rows[0][0]) - 0.830_507_843_459_371).abs() < 1e-10);
     assert_eq!(number(&t.rows[0][1]), 5.0);
     assert!(engine.warnings()[0].contains("flat has no variance"));
+}
+
+#[test]
+fn icc_and_a_matrix_file_use_the_covariance_method_too() {
+    // A19e. The intraclass correlations and a matrix read or written need the covariance
+    // matrix, so an item without variance leaves the scale and the squared multiple correlation
+    // is given. For two items it is their squared correlation, 0.737033699765723 (R:
+    // cor(a1, a2)^2), and alpha is that of a1 and a2 alone, 0.92258064516129.
+    for extra in ["/ICC=MODEL(MIXED)", "/MATRIX=OUT(*)"] {
+        let mut engine = Engine::default();
+        let tables = run(
+            &mut engine,
+            &format!(
+                "{DATA}\nCOMPUTE c = 3.\nRELIABILITY /VARIABLES=a1 a2 c /SUMMARY=TOTAL {extra}."
+            ),
+        );
+        assert!(
+            engine
+                .warnings()
+                .iter()
+                .any(|w| w.contains("c has no variance and is dropped")),
+            "{extra}: {:?}",
+            engine.warnings()
+        );
+        assert_eq!(
+            row_keys(find(&tables, "Item-Total Statistics")),
+            ["a1", "a2"],
+            "{extra}"
+        );
+        let smc = number(cell(
+            &tables,
+            "Item-Total Statistics",
+            "a1",
+            "Squared Multiple Correlation",
+        ));
+        assert!(close(smc, 0.737033699765723), "{extra}: {smc}");
+        let alpha = number(cell(
+            &tables,
+            "Reliability Statistics",
+            "",
+            "Cronbach's Alpha",
+        ));
+        assert!(close(alpha, 0.92258064516129), "{extra}: {alpha}");
+    }
 }

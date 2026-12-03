@@ -1,17 +1,5 @@
 use super::*;
-
-fn one(source: &str) -> Command {
-    let (mut parsed, errors) = parse(source);
-    assert!(errors.is_empty(), "{source}: {errors:?}");
-    assert_eq!(parsed.len(), 1, "{source}");
-    parsed.remove(0).command
-}
-
-fn err(source: &str) -> SyntaxError {
-    let (_, mut errors) = parse(source);
-    assert_eq!(errors.len(), 1, "{source}: {errors:?}");
-    errors.remove(0)
-}
+use crate::test_util::{one, syntax_error as err, var};
 
 fn at(error: &SyntaxError) -> (u32, u32) {
     (error.span.line, error.span.column)
@@ -30,10 +18,6 @@ fn rows(expected: &[(&str, u32, u32)]) -> Vec<(String, u32, u32)> {
         .iter()
         .map(|&(name, first, last)| (name.to_string(), first, last))
         .collect()
-}
-
-fn var(name: &str) -> VarItem {
-    VarItem::Name(name.to_string())
 }
 
 fn range(first: &str, last: &str) -> VarItem {
@@ -107,7 +91,9 @@ fn splits_multi_line_commands_with_exact_line_ranges() {
         ("EXECUTE", 8, 8),
     ];
     assert_eq!(layout(source), rows(&expected));
-    assert_eq!(parse(source).0.len(), 4);
+    let (parsed, errors) = parse(source);
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(parsed.len(), 4);
 }
 
 #[test]
@@ -320,6 +306,21 @@ fn names_keep_case_and_allow_special_characters() {
         other => panic!("{other:?}"),
     }
     assert_eq!(err("COMPUTE _x = 1.").message, "unexpected character '_'");
+    // a minus sign before a zero is no negative zero: the messages say 0
+    assert!(
+        err("QUICK CLUSTER x /CRITERIA=CLUSTER(-0).")
+            .message
+            .ends_with("got 0")
+    );
+    // a character that shows as nothing is named by its code
+    assert_eq!(
+        err("COMPUTE x = 1\u{3}.").message,
+        "unexpected character U+0003"
+    );
+    assert_eq!(
+        err("COMPUTE x = 1\u{FFFD}.").message,
+        "unexpected character U+FFFD"
+    );
 }
 
 // Command names
@@ -381,6 +382,16 @@ fn unknown_command_gets_a_did_you_mean_hint() {
 fn every_recognised_command_runs() {
     // every command the language has runs: none is recognised without running
     assert!(crate::unsupported_commands().is_empty());
+    // and each supported command is found again by its own full name
+    for spec in crate::command_specs() {
+        let words: Vec<&str> = spec.name.split(' ').collect();
+        assert_eq!(
+            crate::command_name(&words),
+            Some((spec.name, words.len())),
+            "{}",
+            spec.name
+        );
+    }
 }
 
 #[test]
@@ -945,7 +956,16 @@ fn expression_errors() {
         assert!(error.message.starts_with("expression is nested too deeply"));
     }
     // long operator chains are fine up to a limit
-    assert_eq!(parse(&deep("1 + ", 5000)).1, []);
+    let limit = crate::parser::MAX_OPERATORS;
+    assert_eq!(parse(&deep("1 + ", limit)).1, []);
+    let error = err(&deep("1 + ", limit + 1));
+    assert_eq!(
+        error.message,
+        format!("expression is too long (more than {limit} operators)")
+    );
+    // a list of conditions with their comparisons counts both
+    let both = format!("IF ({}x = 1) y = 1.", "x = 1 OR ".repeat(limit / 2));
+    assert!(err(&both).message.starts_with("expression is too long"));
     for open in ["1 + ", "2 ** -", "a AND "] {
         let error = err(&deep(open, 100_000));
         assert!(
@@ -1153,7 +1173,7 @@ fn command_names_resolve_from_their_words() {
 #[test]
 fn help_lists_every_command() {
     let overview = help(None).unwrap();
-    assert_eq!(command_names().len(), 291);
+    assert_eq!(command_names().len(), 293);
     for spec in table::COMMANDS {
         assert!(overview.contains(spec.name) && overview.contains(spec.summary));
     }

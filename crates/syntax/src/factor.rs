@@ -8,7 +8,8 @@
 //!   before it; a later EXTRACTION cancels ROTATION and SAVE before it; a later ROTATION
 //!   cancels SAVE before it. The last of each subcommand counts.
 //! - CRITERIA changes only the criteria it names and applies to the EXTRACTION and ROTATION
-//!   after it. Without EXTRACTION the extraction is PC; without ROTATION the factors are
+//!   after it. FACTORS and MINEIGEN both set the number of factors: within one CRITERIA
+//!   FACTORS wins, and a MINEIGEN in a later CRITERIA replaces an earlier FACTORS. Without EXTRACTION the extraction is PC; without ROTATION the factors are
 //!   rotated by VARIMAX unless EXTRACTION was given, then they are not rotated.
 //! - PRINT without keywords, or not given, is INITIAL EXTRACTION ROTATION.
 //! - Keyword aliases: PA1 and DEFAULT for PC, PA2 for PAF, DEFAULT for VARIMAX and for REG,
@@ -248,6 +249,7 @@ fn criteria(p: &mut Parser, c: &mut FactorCriteria) -> PResult<()> {
         "DEFAULT",
     ];
     let mut any = false;
+    let mut factors_here = false;
     while !at_end(p) {
         let Some(i) = KEYWORDS.iter().position(|k| p.at_keyword(k)) else {
             return Err(p.unexpected(&KEYWORDS));
@@ -261,7 +263,10 @@ fn criteria(p: &mut Parser, c: &mut FactorCriteria) -> PResult<()> {
             _ => {
                 let (n, start) = paren_number(p)?;
                 match i {
-                    0 => c.factors = Some(whole(p, start, n, "FACTORS")?),
+                    0 => {
+                        c.factors = Some(whole(p, start, n, "FACTORS")?);
+                        factors_here = true;
+                    }
                     1 => {
                         check(
                             p,
@@ -270,6 +275,11 @@ fn criteria(p: &mut Parser, c: &mut FactorCriteria) -> PResult<()> {
                             format!("MINEIGEN cannot be negative, got {n}"),
                         )?;
                         c.min_eigen = n;
+                        // a later MINEIGEN replaces the FACTORS of an earlier CRITERIA; within
+                        // one CRITERIA, FACTORS wins
+                        if !factors_here {
+                            c.factors = None;
+                        }
                     }
                     2 => c.iterate = whole(p, start, n, "ITERATE")?,
                     3 | 4 => {

@@ -11,16 +11,34 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 const SERVER: &str = "/opt/statscraft/bin/statscraft";
 
-fn temp_home() -> PathBuf {
+/// A home folder under the target folder of the build, removed again when the test ends, also
+/// when it fails.
+struct TempHome(PathBuf);
+
+impl std::ops::Deref for TempHome {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempHome {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn temp_home() -> TempHome {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let dir = std::env::temp_dir().join(format!(
-        "statscraft-connect-test-{}-{}",
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
+        "connect-home-{}-{}",
         std::process::id(),
         NEXT.fetch_add(1, Ordering::SeqCst)
     ));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
-    dir
+    TempHome(dir)
 }
 
 fn places(home: &Path, os: Os) -> Places {
@@ -804,9 +822,10 @@ fn the_system_runner_reads_both_outputs_of_a_real_program() {
     let (ok, text) =
         statscraft_connect::system_runner()(Path::new("rustc"), &["--version"]).unwrap();
     assert!(ok && text.starts_with("rustc "), "{text}");
-    let (ok, _) =
+    // the failure is reported on stderr, which the runner also reads
+    let (ok, err) =
         statscraft_connect::system_runner()(Path::new("rustc"), &["--no-such-flag"]).unwrap();
-    assert!(!ok);
+    assert!(!ok && err.contains("no-such-flag"), "{err}");
 }
 
 /// A window started from a desktop menu may lack the user's own program folders on PATH, so

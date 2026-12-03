@@ -35,7 +35,7 @@ use crate::chart::{
     self, Axis, Category, Chart, NormalCurve, Orientation, Series, Statistic, Tier,
 };
 use crate::crosstabs::Key;
-use crate::descriptives::{case_weights, number, summarize};
+use crate::descriptives::{case_weights_any_total, number, summarize};
 use crate::examine::{Distribution, short};
 use crate::format::{Stat, formats_of, procedure_format};
 use crate::shown::{Show, Shown, drop_label_column};
@@ -94,8 +94,9 @@ fn analyse(
             let mut system_missing = 0.0;
             for (case, v) in values.iter().enumerate() {
                 match v {
-                    Some(v) => cases.push((v, weight(case))),
-                    None => system_missing += weight(case),
+                    // NaN and the infinities (a file can hold them) are no value to count
+                    Some(v) if v.is_finite() => cases.push((v, weight(case))),
+                    _ => system_missing += weight(case),
                 }
             }
             cases.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -694,8 +695,35 @@ pub(crate) fn bins(pairs: &[(f64, f64)]) -> (f64, f64, Vec<f64>) {
 }
 
 /// A bound without the noise of binary fractions: 0.30000000000000004 is 0.3.
+/// Ten decimals, but for a bound below 1E-4 fourteen significant digits: a value of 1E-150 is
+/// not 0. Large bounds keep every digit they have.
 fn tidy(x: f64) -> f64 {
-    format!("{x:.10}").parse().unwrap_or(x)
+    if x.abs() < 1e-4 {
+        format!("{x:.13e}").parse().unwrap_or(x)
+    } else {
+        format!("{x:.10}").parse().unwrap_or(x)
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn bins_of_values_of_the_order_of_1e_150_have_a_width_and_edges() {
+    for scale in [1e-150, 1e-30, 1e-9, 1.0, 1e30, 1e150] {
+        let pairs: Vec<(f64, f64)> = [1.2, 2.0, 3.5, 4.4, 5.0, 6.1, 8.0, 9.7]
+            .iter()
+            .map(|v| (v * scale, 1.0))
+            .collect();
+        let (first, width, counts) = bins(&pairs);
+        // the same bins as the values in units of 1: width 2 and 5 bins, in units of the scale
+        assert!(((width / scale) - 2.0).abs() < 1e-9, "{scale}: {width}");
+        assert_eq!(first, 0.0, "{scale}");
+        assert_eq!(counts, [1.0, 2.0, 2.0, 1.0, 2.0], "{scale}");
+    }
+    // a bound without the noise of binary fractions
+    assert_eq!(tidy(0.30000000000000004), 0.3);
+    assert_eq!(tidy(3e-150 * (1.0 + 1e-15)), 3e-150);
+    // a large bound keeps its digits
+    assert_eq!(tidy(123_456_789_012_345.0), 123_456_789_012_345.0);
 }
 
 #[cfg(test)]
@@ -740,7 +768,7 @@ impl Engine {
         }
         let data = self.active()?;
         let (shown, outline) = (self.shown(), self.outline());
-        let weights = case_weights(data)?;
+        let weights = case_weights_any_total(data)?;
         let mut analyses: Vec<Analysis> = names
             .iter()
             .map(|name| analyse(data, (&shown, &outline), name, &weights, command.include))
@@ -884,6 +912,7 @@ impl Engine {
                     )
                 }), outline: None, hidden: false, cell_stats: None, decorations: Vec::new(),
                 style: Default::default(),
+                decimal_comma: false,
             }
         };
         self.charts.extend(charts);
@@ -920,6 +949,15 @@ impl Engine {
         ];
         if !analysis.numeric {
             cells.resize(2 + statistics.len() + percentiles.len(), Cell::Empty);
+            // the manual: STATISTICS is ignored for a string variable, and percentiles are for
+            // numeric ones; the cells stay empty, and the run says why
+            if !statistics.is_empty() || !percentiles.is_empty() {
+                warnings.push(format!(
+                    "{} is a string variable: the statistics and percentiles asked for are not \
+                     computed for it",
+                    analysis.name
+                ));
+            }
             return (cells, false);
         }
         let pairs = &analysis.pairs;

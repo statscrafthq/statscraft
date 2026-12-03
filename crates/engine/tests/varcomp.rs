@@ -9,7 +9,9 @@
 //! projections (Type I sequential, Type III by sum-to-zero coding with each effect dropped),
 //! each coefficient of an expected mean square being tr(Z_i'M Z_i) / df. In the balanced file
 //! the coefficients agree with the textbook ones (16 and 8 for b, 12 for c, 8 for a*b) and all
-//! methods but ML give the same variances.
+//! methods but ML give the same variances. ML and REML also agree with `lme4::lmer` (its
+//! optimizer stops at about 1e-7, which is the tolerance of the test that says so below):
+//! lab/oracles/varcomp/varcomp.R.
 
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
@@ -535,4 +537,84 @@ fn defaults_warnings_and_errors() {
         fails("VARCOMP y BY a b /RANDOM=b /DESIGN=a*b b /METHOD=SSTYPE(1).")
             .contains("degrees of freedom")
     );
+}
+
+/// ML and REML of the balanced, the unbalanced and the weighted file against lme4's `lmer`
+/// (lab/oracles/varcomp/varcomp.R). lme4 stops its search at about 1e-7 relative; the engine
+/// iterates the score equations to 1e-14, so the tolerance here is lme4's.
+#[test]
+fn ml_and_reml_agree_with_lme4() {
+    let cases: [(bool, &str, [f64; 4]); 6] = [
+        (
+            false,
+            "/METHOD=REML",
+            [
+                2.3773957308297,
+                1.88425366369651,
+                0.483707162602583,
+                1.22284190556784,
+            ],
+        ),
+        (
+            false,
+            "/METHOD=ML",
+            [
+                1.84246347655383,
+                1.65091521046108,
+                0.271428688317157,
+                1.22357049686056,
+            ],
+        ),
+        (
+            true,
+            "/METHOD=REML",
+            [
+                2.86434210073259,
+                2.21046738626183,
+                0.352968931010932,
+                1.37167906476129,
+            ],
+        ),
+        (
+            true,
+            "/METHOD=ML",
+            [
+                2.20331625900373,
+                1.96558108656095,
+                0.158677605833681,
+                1.37157500757742,
+            ],
+        ),
+        (
+            true,
+            "/METHOD=REML /REGWGT=w",
+            [
+                2.5199440685316,
+                2.00230225696754,
+                0.541058956772065,
+                1.4312451978041,
+            ],
+        ),
+        (
+            true,
+            "/METHOD=ML /REGWGT=w",
+            [
+                1.94711539141774,
+                1.76028306954635,
+                0.298768662440396,
+                1.43055750675071,
+            ],
+        ),
+    ];
+    for (unbalanced, options, want) in cases {
+        let (_, tables) = estimates(unbalanced, options);
+        let t = find(&tables, "Variance Estimates");
+        for (name, w) in COMPONENTS.iter().zip(want) {
+            let got = number(t, name, "Estimate");
+            assert!(
+                (got - w).abs() <= 5e-7 * w.abs(),
+                "{options} {name}: got {got}, lme4 {w}"
+            );
+        }
+    }
 }

@@ -38,13 +38,13 @@
 
 use std::cell::Cell;
 
-use super::{CaseBlocks, Eval, Fitted, cholesky_inverse};
+use super::{CaseBlocks, Eval, Fitted, cholesky_inverse, find};
 use super::{
     FixedPart, Model, Predict, RandomRow, What, ci_title, dot, fit_model, mat_vec, product,
 };
 use crate::contrast::contrast_rows;
 use crate::crosstabs::{Key, categories};
-use crate::descriptives::number;
+use crate::descriptives::{case_weights, number};
 use crate::genlin::{
     Family, distribution_name, link_d1, link_inverse, link_name, link_value, mu_valid, negbin_k,
     value_matches, variance,
@@ -57,13 +57,14 @@ use crate::pass::default_measure;
 use crate::regression::{plain, table};
 use crate::{Cell as Out, Engine, Error, Table};
 use serde_json::json;
-use statscraft_data::{Measure, Values};
+use statscraft_data::{Measure, Values, Variable};
 use statscraft_dist::{f_p, t_p, t_quantile};
 use statscraft_syntax::{
     Contrast, CovType, DfMethod, GenLinMixed, GenlinAdjust, GenlinDistribution, GenlinLink,
     GenlinOffset, GenlinOrder, GenlinTrials, GlmmContrast, GlmmEmmeans, Mixed, MixedPrint,
     RandomEffects, Repeated, VarItem, default_link, link_allowed,
 };
+use std::collections::HashMap;
 
 /// What GENLINMIXED adds to the linear mixed model.
 pub(super) struct Glmm<'a> {
@@ -426,6 +427,11 @@ fn start_values(model: &Model) -> Vec<f64> {
 }
 
 impl Glmm<'_> {
+    /// Normal with the identity link: the working model is the linear model of the target.
+    pub(super) fn linear(&self) -> bool {
+        self.family == Family::Normal && self.link == GenlinLink::Identity
+    }
+
     /// The doubly iterative fit: `model` ends as the final working model.
     pub(super) fn fit(
         &self,
@@ -650,22 +656,45 @@ fn residual_part(model: &Model, th: &[f64], cases: &[usize], q: &[f64], i: usize
 }
 
 /// The robust covariance of the fixed effects, None (with a warning) where it is not used.
+/// `subject`: the DATA_STRUCTURE subject of each row of the model (empty without SUBJECTS).
+/// Subjects are independent of each other but not within, so the sandwich sums over them,
+/// joined where a random effect links two of them.
 pub(super) fn robust(
     model: &Model,
     e: &Eval,
     df_method: DfMethod,
+    subject: &[usize],
     warnings: &mut Vec<String>,
 ) -> Option<Matrix> {
     if df_method == DfMethod::KenwardRoger {
         warnings.push("GENLINMIXED: the Kenward-Roger method works with the model-based covariance of the fixed effects, so COVB=ROBUST is not used".into());
         return None;
     }
-    if model.groups.len() < 2 {
+    // the independent sets: the groups of the model, joined by a shared subject
+    let ng = model.groups.len();
+    let mut parent: Vec<usize> = (0..ng).collect();
+    let mut first_group: HashMap<usize, usize> = HashMap::new();
+    for (gi, cases) in model.groups.iter().enumerate() {
+        for &i in cases.iter().filter(|_| !subject.is_empty()) {
+            let other = *first_group.entry(subject[i]).or_insert(gi);
+            let (a, b) = (find(&mut parent, other), find(&mut parent, gi));
+            if a != b {
+                parent[a] = b;
+            }
+        }
+    }
+    let mut set_of: HashMap<usize, usize> = HashMap::new();
+    for gi in 0..ng {
+        let root = find(&mut parent, gi);
+        let next = set_of.len();
+        set_of.entry(root).or_insert(next);
+    }
+    if set_of.len() < 2 {
         warnings.push("GENLINMIXED: COVB=ROBUST needs independent subjects, and every case is linked to every other, so the model-based covariance is used".into());
         return None;
     }
     let p = model.p;
-    let mut meat = vec![vec![0.0; p]; p];
+    let mut sums = vec![vec![0.0; p]; set_of.len()];
     for (gi, cases) in model.groups.iter().enumerate() {
         let r: Vec<f64> = cases
             .iter()
@@ -681,8 +710,15 @@ pub(super) fn robust(
                     .sum()
             })
             .collect();
-        for (row, sa) in meat.iter_mut().zip(&s) {
-            for (m, sb) in row.iter_mut().zip(&s) {
+        let set = set_of[&find(&mut parent, gi)];
+        for (total, v) in sums[set].iter_mut().zip(&s) {
+            *total += v;
+        }
+    }
+    let mut meat = vec![vec![0.0; p]; p];
+    for s in &sums {
+        for (row, sa) in meat.iter_mut().zip(s) {
+            for (m, sb) in row.iter_mut().zip(s) {
                 *m += sa * sb;
             }
         }
@@ -853,6 +889,7 @@ impl Glmm<'_> {
             Family::InverseGaussian => GenlinDistribution::InverseGaussian,
             Family::Poisson => GenlinDistribution::Poisson,
             Family::NegBin => GenlinDistribution::NegativeBinomial(Some(self.k.get())),
+            Family::Tweedie(q) => GenlinDistribution::Tweedie(q),
         }
     }
 
@@ -1750,7 +1787,35 @@ impl Engine {
         };
         let categorical = target.is_string() || target_measure != Measure::Scale;
         let cases = data.case_count();
-        let keys = categories(&target, false);
+        // the categories of the target come from the cases the model uses: valid on every
+        // field, with a frequency weight of at least 1 and a positive analysis weight
+        let mut keys = categories(&target, false);
+        let frequency = case_weights(data)?;
+        let mut used: Vec<Variable> = Vec::new();
+        for name in effect_fields
+            .iter()
+            .chain(&subject_fields)
+            .chain(&command.repeated.iter().collect::<Vec<_>>())
+        {
+            used.push(data.variable(name)?);
+        }
+        if let Some(GenlinOffset::Variable(o)) = &command.offset {
+            used.push(data.variable(o)?);
+        }
+        let analysis = match &command.analysis_weight {
+            Some(w) => Some(data.variable(w)?),
+            None => None,
+        };
+        for (k, key) in keys.iter_mut().enumerate() {
+            let weighted = frequency.as_ref().is_none_or(|f| f[k].round() >= 1.0)
+                && analysis.as_ref().is_none_or(|v| {
+                    is_valid(v, k, false)
+                        && matches!(v.values(), Values::Numeric(n) if n.get(k).is_some_and(|w| w > 0.0))
+                });
+            if !weighted || !used.iter().all(|v| is_valid(v, k, false)) {
+                *key = None;
+            }
+        }
         let mut values: Vec<&Key> = Vec::new();
         for key in keys.iter().flatten() {
             if !values.iter().any(|v| v.compare(key).is_eq()) {

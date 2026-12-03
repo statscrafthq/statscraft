@@ -193,8 +193,8 @@ pub fn item_of(runs: &[OutputRun], id: u64) -> Option<&OutputItem> {
         .find(|item| item.tables.iter().any(|t| t.id == id))
 }
 
-/// The syntax of one command, as the engine's output documents record it.
-pub use statscraft_engine::session::source_lines;
+/// The syntax of the commands of one source, as the engine's output documents record it.
+pub use statscraft_engine::session::SourceLines;
 
 /// Keeps the tables `keep` takes, and the commands and runs that still have one.
 pub fn retain(runs: &mut Vec<OutputRun>, keep: impl Fn(u64) -> bool) {
@@ -363,11 +363,8 @@ pub fn clipboard_html(tables: &[&Table]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dialogs::testing::s;
     use statscraft_engine::Cell;
-
-    fn s(text: &str) -> String {
-        text.to_string()
-    }
 
     /// Two row header columns, then Gender (Male, Female) with Count and %, then Total.
     fn table() -> Table {
@@ -417,6 +414,7 @@ mod tests {
             cell_stats: None,
             decorations: Vec::new(),
             style: Default::default(),
+            decimal_comma: false,
         }
     }
 
@@ -705,6 +703,7 @@ mod tests {
 
     #[test]
     fn every_command_keeps_the_syntax_that_made_it() {
+        use statscraft_engine::session::source_lines;
         let source = "GET FILE='a.sav'.\r\nFREQUENCIES\n  /VARIABLES=x.\nfre y.";
         assert_eq!(source_lines(source, 2, 3), "FREQUENCIES\n  /VARIABLES=x.");
         assert_eq!(source_lines(source, 4, 4), "fre y.");

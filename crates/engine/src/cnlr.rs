@@ -40,7 +40,7 @@
 //! - A resample whose fit fails (the model cannot be computed) is left out and counted in a
 //!   warning; resamples that stop on ITER count.
 
-use crate::matrix::{Matrix, inverse};
+use crate::matrix::{Matrix, inverse_scaled};
 use crate::nlr::{Eval, Fit, Prepared, Runner, Setup};
 use crate::npar_tests::text;
 use crate::regression::{plain, table};
@@ -386,7 +386,7 @@ fn minimize(
                         aat[i][j] = dot(rows[i], rows[j]);
                     }
                 }
-                inverse(&aat).and_then(|(inv, _)| {
+                inverse_scaled(&aat).and_then(|(inv, _)| {
                     let ag: Vec<f64> = rows.iter().map(|r| dot(r, &g)).collect();
                     let lambda: Vec<f64> = (0..m)
                         .map(|i| (0..m).map(|j| inv[i][j] * ag[j]).sum())
@@ -419,7 +419,7 @@ fn minimize(
                 hz[a][b] = hzb;
             }
         }
-        let Some((hinv, _)) = inverse(&hz) else {
+        let Some((hinv, _)) = inverse_scaled(&hz) else {
             // restart from steepest descent
             h = (0..p)
                 .map(|i| (0..p).map(|j| f64::from(u8::from(i == j))).collect())

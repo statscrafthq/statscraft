@@ -636,7 +636,8 @@ fn standard_errors(f: &dyn Fn(&[f64]) -> Option<f64>, at: &[f64], n: usize) -> V
     let half = n as f64 / 2.0;
     let g = |t: &[f64]| f(t).map(|v| half * v.ln());
     let k = at.len();
-    hessian(&g, at)
+    // smoothing weights lie between 0 and 1: a step of 0.1 floors the relative step
+    hessian(&g, at, &vec![1e-1; k])
         .and_then(|h| inverse(&h).map(|(inv, _)| inv))
         .map_or(vec![None; k], |inv| {
             (0..k)

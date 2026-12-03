@@ -2,6 +2,7 @@
 //! were printed by the reference program with ten decimals; `reference_procedures.rs` repeats
 //! the comparison on many more cases when that program is at hand.
 
+use crate::common::{number, run};
 use statscraft_data::Dataset;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
@@ -15,19 +16,6 @@ fn crosstabs(engine: &mut Engine, source: &str) -> Vec<Table> {
     let mut tables = run(engine, source);
     assert_eq!(tables[0].title, "Case Processing Summary");
     tables.remove(0);
-    tables
-}
-
-fn run(engine: &mut Engine, source: &str) -> Vec<Table> {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
     tables
 }
 
@@ -53,13 +41,6 @@ fn survey() -> Engine {
 /// The survey with `weight` as the weight variable.
 fn weighted() -> Engine {
     loaded("survey_basic_phpwriter.sav")
-}
-
-fn number(cell: &Cell) -> f64 {
-    match cell {
-        Cell::Number(n) => *n,
-        other => panic!("not a number: {other:?}"),
-    }
 }
 
 /// Every number of `row` (from column `from` on) against the expected values, which the
@@ -261,6 +242,34 @@ fn descriptives_edge_cases() {
     // the next command starts without warnings
     run(&mut engine, "DESCRIPTIVES age.");
     assert!(engine.warnings().is_empty());
+}
+
+/// LISTWISE takes the cases out of the mean and standard deviation, not out of the z-scores:
+/// the manual sets a z-score missing only where its own value is. x = 1, 2, 3, 4 with y missing
+/// in case 4: the listwise mean of x is 2 and its standard deviation 1 (cases 1 to 3), so the
+/// z-score of x in case 4 is (4 - 2) / 1 = 2, and that of y stays missing there.
+#[test]
+fn descriptives_listwise_z_scores_of_a_valid_value() {
+    let mut engine = Engine::default();
+    run(
+        &mut engine,
+        "DATA LIST FREE /x y.
+BEGIN DATA.
+1 10 2 20 3 30 4 .
+END DATA.
+DESCRIPTIVES x y /MISSING=LISTWISE /SAVE.",
+    );
+    let data = engine.dataset().unwrap();
+    let z = |name: &str| -> Vec<Option<f64>> {
+        data.variable(name)
+            .unwrap()
+            .numeric()
+            .unwrap()
+            .iter()
+            .collect()
+    };
+    assert_eq!(z("Zx"), [Some(-1.0), Some(0.0), Some(1.0), Some(2.0)]);
+    assert_eq!(z("Zy"), [Some(-1.0), Some(0.0), Some(1.0), None]);
 }
 
 #[test]
@@ -703,12 +712,13 @@ fn crosstabs_integer_mode() {
         error(&mut engine, "CROSSTABS VARIABLES=p (1,4) /TABLES=p BY q."),
         "q is not on VARIABLES; in integer mode TABLES uses only those"
     );
+    // a range of more than 1000 values lists the values that occur, with a warning
+    let (commands, _) = parse("CROSSTABS VARIABLES=p (1,4) q (0,5000) /TABLES=p BY q.");
+    engine.execute(&commands[0].command).unwrap();
     assert!(
-        error(
-            &mut engine,
-            "CROSSTABS VARIABLES=p (1,4) q (0,5000) /TABLES=p BY q."
-        )
-        .contains("at most 1000")
+        (engine.warnings().iter()).any(|w| w.contains("q holds 5001 values")),
+        "{:?}",
+        engine.warnings()
     );
 }
 
@@ -1467,8 +1477,11 @@ fn crosstabs_count_rounds_or_truncates_case_weights_or_cell_counts() {
     let cell_round: &[&[f64]] = &[&[3.0, 1.0, 4.0], &[3.0, 0.0, 3.0], &[6.0, 1.0, 7.0]];
     close("/COUNT ROUND CELL", cell_round);
     close("/COUNT", cell_round);
-    let cell_truncate: &[&[f64]] = &[&[2.0, 0.0, 2.0], &[2.0, 0.0, 2.0], &[4.0, 0.0, 4.0]];
-    close("/COUNT CELL TRUNCATE", cell_truncate);
+    // CELL TRUNCATE: column 2 holds 0.6 and 0.4, both cut to 0, so it drops out as under CASE
+    close(
+        "/COUNT CELL TRUNCATE",
+        &[&[2.0, 2.0], &[2.0, 2.0], &[4.0, 4.0]],
+    );
     // CASE ROUND: weights 1 1 1 3 0, so the last case drops out
     let case_round: &[&[f64]] = &[&[2.0, 1.0, 3.0], &[3.0, 0.0, 3.0], &[5.0, 1.0, 6.0]];
     close("/COUNT=CASE ROUND", case_round);

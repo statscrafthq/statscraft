@@ -23,7 +23,7 @@
 
 use crate::descriptives::{case_weights, number};
 use crate::dist::{chi_square_p, f_p};
-use crate::matrix::{Matrix, cholesky, inverse, symmetric_eigen};
+use crate::matrix::{Matrix, cholesky, inverse_scaled, symmetric_eigen};
 use crate::matrix_file::{Materials, MatrixRows};
 use crate::means::is_valid;
 use crate::npar_tests::text;
@@ -338,7 +338,7 @@ impl Analysis<'_> {
         if set.iter().any(|&i| self.sums.w[i][i] <= 0.0) {
             return None;
         }
-        let (inv, _) = inverse(&sub(&self.sums.w, set))?;
+        let (inv, _) = inverse_scaled(&sub(&self.sums.w, set))?;
         Some(
             set.iter()
                 .enumerate()
@@ -350,7 +350,7 @@ impl Analysis<'_> {
     /// The pairwise D squared and F of the groups over the set.
     fn pairs(&self, set: &[usize]) -> Vec<(usize, usize, f64, f64)> {
         let s = self.sums;
-        let Some((inv, _)) = inverse(&sub(&s.w, set)) else {
+        let Some((inv, _)) = inverse_scaled(&sub(&s.w, set)) else {
             return Vec::new();
         };
         let q = set.len() as f64;
@@ -373,7 +373,7 @@ impl Analysis<'_> {
     fn criteria(&self, set: &[usize]) -> Option<Criteria> {
         let s = self.sums;
         let (wd, td) = (log_det(&sub(&s.w, set))?, log_det(&sub(&s.t, set))?);
-        let (inv, _) = inverse(&sub(&s.w, set))?;
+        let (inv, _) = inverse_scaled(&sub(&s.w, set))?;
         let mut v = 0.0;
         for (a, &i) in set.iter().enumerate() {
             for (b, &l) in set.iter().enumerate() {
@@ -415,7 +415,7 @@ impl Analysis<'_> {
             if others.is_empty() {
                 return m[i][i];
             }
-            let Some((inv, _)) = inverse(&sub(m, others)) else {
+            let Some((inv, _)) = inverse_scaled(&sub(m, others)) else {
                 return f64::NAN;
             };
             let c: Vec<f64> = others.iter().map(|&o| m[i][o]).collect();
@@ -713,7 +713,7 @@ fn rotated_tables(
                 .iter()
                 .map(|&i| set.iter().map(|&j| s.w[i][j]).collect())
                 .collect();
-            let divisors: Vec<f64> = match inverse(&sub) {
+            let divisors: Vec<f64> = match inverse_scaled(&sub) {
                 Some((inv, _)) => (0..q)
                     .map(|a| (1.0 - 1.0 / (sub[a][a] * inv[a][a])).max(1e-12).sqrt())
                     .collect(),
@@ -913,6 +913,13 @@ struct Classified {
 
 impl Engine {
     pub(crate) fn discriminant(&mut self, command: &Discriminant) -> Result<Vec<Table>, Error> {
+        for name in &command.ignored {
+            self.warn(format!(
+                "DISCRIMINANT: {name} comes after a global subcommand (MISSING, MATRIX, HISTORY, \
+                 ROTATE, CLASSIFY, STATISTICS or PLOT) and is ignored; analysis block subcommands \
+                 come before them"
+            ));
+        }
         // the matrix materials the analysis is read from; the cases of the active dataset, if
         // they are not the matrix itself, are only classified by them
         let matrix = match &command.matrix.input {
@@ -1302,7 +1309,7 @@ impl Engine {
                     "DISCRIMINANT: the within-groups matrix is singular".into(),
                 ));
             };
-            let (linv, _) = inverse(&l).expect("a Cholesky factor is regular");
+            let linv = crate::matrix::lower_inverse(&l);
             let between: Matrix = (0..q)
                 .map(|i| (0..q).map(|j| t11[i][j] - w11[i][j]).collect())
                 .collect();
@@ -1631,7 +1638,7 @@ impl Engine {
                                     .collect()
                             })
                             .collect();
-                        let Some((inv, det)) = inverse(&dj).filter(|(_, d)| *d > 0.0) else {
+                        let Some((inv, det)) = inverse_scaled(&dj).filter(|(_, d)| *d > 0.0) else {
                             return Err(Error(format!(
                                 "DISCRIMINANT /CLASSIFY=SEPARATE: the functions have a singular covariance matrix in group {}",
                                 group_labels[j]
@@ -1782,7 +1789,7 @@ impl Engine {
                 ));
             }
             if command.statistics.coeff {
-                let inv = inverse(&w11).expect("regular").0;
+                let inv = inverse_scaled(&w11).expect("regular").0;
                 let coef: Vec<Vec<f64>> = (0..g)
                     .map(|j| {
                         (0..q)
@@ -2851,7 +2858,7 @@ fn cross_validate(sample: &Sample, s: &Sums, set: &[usize], priors: &[f64]) -> V
                         .collect()
                 })
                 .collect();
-            let Some((inv, _)) = inverse(&cov) else {
+            let Some((inv, _)) = inverse_scaled(&cov) else {
                 return Classified {
                     scores: Vec::new(),
                     posterior: vec![f64::NAN; g],

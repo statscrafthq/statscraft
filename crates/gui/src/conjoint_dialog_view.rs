@@ -6,6 +6,7 @@ use crate::conjoint_dialog::{
     CONJOINT_RECORDS, ConjointAnalysis, Design, FactorModel, Level, OrthogonalPlan, PLAN_OUTPUTS,
     PlanCards, PlanFactor,
 };
+use crate::i18n::{t, t_args};
 use eframe::egui::{self, TextEdit, Ui};
 use statscraft_data::Dataset;
 use std::path::{Path, PathBuf};
@@ -30,7 +31,7 @@ fn path_row(
     label: &str,
     path: &mut String,
     save: bool,
-    filter: (&str, &str),
+    filter: (&'static str, &str),
     folder: &mut Option<PathBuf>,
 ) {
     ui.horizontal(|ui| {
@@ -39,11 +40,11 @@ fn path_row(
         }
         ui.add(TextEdit::singleline(path).desired_width(240.0));
         if ui
-            .push_id(label, |ui| ui.button("Browse..."))
+            .push_id(label, |ui| ui.button(t("more-browse")))
             .inner
             .clicked()
         {
-            let dialog = file_dialog(folder).add_filter(filter.0, &[filter.1]);
+            let dialog = file_dialog(folder).add_filter(t(filter.0), &[filter.1]);
             let chosen = match save {
                 true => dialog.save_file(),
                 false => dialog.pick_file(),
@@ -59,7 +60,7 @@ fn path_row(
     });
 }
 
-const DATA_FILE: (&str, &str) = ("Data file", "sav");
+const DATA_FILE: (&str, &str) = ("filter-data-file", "sav");
 
 /// An active-data or a data-file choice, with the file's path after the second.
 fn source_row(
@@ -70,9 +71,9 @@ fn source_row(
     folder: &mut Option<PathBuf>,
 ) {
     ui.strong(title);
-    ui.radio_value(from_file, false, "The active data");
+    ui.radio_value(from_file, false, t("more-conj-active-data"));
     ui.horizontal(|ui| {
-        ui.radio_value(from_file, true, "A data file");
+        ui.radio_value(from_file, true, t("more-conj-a-data-file"));
         if *from_file {
             path_row(ui, "", path, false, DATA_FILE, folder);
         }
@@ -83,25 +84,37 @@ fn generate(ui: &mut Ui, d: &mut OrthogonalPlan, folder: &mut Option<PathBuf>) {
     let count = d.factors.len();
     d.at = d.at.min(count - 1);
     ui.horizontal(|ui| {
-        ui.strong(format!("Factor {} of {count}", d.at + 1));
+        ui.strong(t_args(
+            "more-conj-factor-of",
+            &[("n", (d.at + 1).into()), ("count", count.into())],
+        ));
         if ui
-            .add_enabled(d.at > 0, egui::Button::new("Previous").small())
+            .add_enabled(d.at > 0, egui::Button::new(t("more-conj-previous")).small())
             .clicked()
         {
             d.at -= 1;
         }
         if ui
-            .add_enabled(d.at + 1 < count, egui::Button::new("Next").small())
+            .add_enabled(
+                d.at + 1 < count,
+                egui::Button::new(t("more-conj-next")).small(),
+            )
             .clicked()
         {
             d.at += 1;
         }
-        if ui.add(egui::Button::new("New factor").small()).clicked() {
+        if ui
+            .add(egui::Button::new(t("more-conj-new-factor")).small())
+            .clicked()
+        {
             d.factors.push(PlanFactor::default());
             d.at = d.factors.len() - 1;
         }
         if ui
-            .add_enabled(count > 1, egui::Button::new("Remove factor").small())
+            .add_enabled(
+                count > 1,
+                egui::Button::new(t("more-conj-remove-factor")).small(),
+            )
             .clicked()
         {
             d.factors.remove(d.at);
@@ -109,21 +122,21 @@ fn generate(ui: &mut Ui, d: &mut OrthogonalPlan, folder: &mut Option<PathBuf>) {
         }
     });
     let f = &mut d.factors[d.at];
-    field(ui, "Name", &mut f.name, 140.0);
-    field(ui, "Label", &mut f.label, 200.0);
-    ui.label("Levels: a number and, if you like, a label to show for it");
+    field(ui, t("more-conj-name"), &mut f.name, 140.0);
+    field(ui, t("more-conj-label"), &mut f.label, 200.0);
+    ui.label(t("more-conj-levels-hint"));
     let mut remove = None;
     let can_remove = f.levels.len() > 2;
     egui::Grid::new("plan_levels").show(ui, |ui| {
-        ui.weak("Value");
-        ui.weak("Label");
+        ui.weak(t("more-conj-value"));
+        ui.weak(t("more-conj-label"));
         ui.end_row();
         for (i, level) in f.levels.iter_mut().enumerate() {
             ui.add(TextEdit::singleline(&mut level.value).desired_width(60.0));
             ui.add(TextEdit::singleline(&mut level.label).desired_width(160.0));
             if ui
                 .add_enabled(can_remove, egui::Button::new("\u{d7}").small())
-                .on_hover_text("Remove the level")
+                .on_hover_text(t("more-conj-remove-level"))
                 .clicked()
             {
                 remove = Some(i);
@@ -135,7 +148,10 @@ fn generate(ui: &mut Ui, d: &mut OrthogonalPlan, folder: &mut Option<PathBuf>) {
         f.levels.remove(i);
     }
     if ui
-        .add_enabled(f.levels.len() < 9, egui::Button::new("Add level").small())
+        .add_enabled(
+            f.levels.len() < 9,
+            egui::Button::new(t("more-conj-add-level")).small(),
+        )
         .clicked()
     {
         // the next whole number after the largest value
@@ -151,57 +167,63 @@ fn generate(ui: &mut Ui, d: &mut OrthogonalPlan, folder: &mut Option<PathBuf>) {
         });
     }
     ui.add_space(8.0);
-    ui.strong("Plan");
-    field(ui, "Fewest profiles", &mut d.minimum, 50.0);
-    ui.weak("Empty makes the smallest balanced plan; more profiles are made when the plan can have them");
-    field(ui, "Holdout profiles", &mut d.holdout, 50.0);
+    ui.strong(t("more-conj-plan"));
+    field(ui, t("more-conj-fewest-profiles"), &mut d.minimum, 50.0);
+    ui.weak(t("more-conj-fewest-hint"));
+    field(ui, t("more-conj-holdout-profiles"), &mut d.holdout, 50.0);
     ui.add_enabled(
         !d.holdout.trim().is_empty(),
-        egui::Checkbox::new(
-            &mut d.mixed,
-            "Mix the holdouts in among the plan's profiles",
-        ),
+        egui::Checkbox::new(&mut d.mixed, t("more-conj-mix-holdouts")),
     );
-    field(ui, "Random seed", &mut d.seed, 90.0);
-    ui.weak("Empty uses the session's seed; the same seed makes the same plan again");
+    field(ui, t("more-conj-random-seed"), &mut d.seed, 90.0);
+    ui.weak(t("more-conj-seed-hint"));
     ui.add_space(8.0);
-    ui.strong("Put the plan");
+    ui.strong(t("more-conj-put-plan"));
     for (i, label) in PLAN_OUTPUTS.iter().enumerate() {
-        ui.radio_value(&mut d.output, i, *label);
+        ui.radio_value(&mut d.output, i, t(label));
     }
     if d.output == 1 {
-        path_row(ui, "File", &mut d.file, true, DATA_FILE, folder);
+        path_row(
+            ui,
+            t("more-conj-file"),
+            &mut d.file,
+            true,
+            DATA_FILE,
+            folder,
+        );
     }
 }
 
 fn display(ui: &mut Ui, d: &mut PlanCards, picked: &mut Vec<String>, folder: &mut Option<PathBuf>) {
-    ui.label("Shows the profiles of the active data, a plan from Generate or one typed in");
-    target_list(
-        ui,
-        "Factors (empty shows every factor)",
-        &mut d.factors,
-        picked,
-    );
+    ui.label(t("more-conj-display-hint"));
+    target_list(ui, t("more-conj-display-factors"), &mut d.factors, picked);
     ui.add_space(6.0);
-    choice(ui, "Format", &CARD_FORMATS, &mut d.format);
+    choice(ui, t("more-conj-format"), &CARD_FORMATS, &mut d.format);
     ui.add_space(6.0);
-    ui.strong("Title (one line each)");
+    ui.strong(t("more-conj-title-lines"));
     ui.add(
         TextEdit::multiline(&mut d.title)
             .desired_rows(2)
             .desired_width(300.0),
     );
-    ui.strong("Footer (one line each)");
+    ui.strong(t("more-conj-footer-lines"));
     ui.add(
         TextEdit::multiline(&mut d.footer)
             .desired_rows(2)
             .desired_width(300.0),
     );
-    ui.weak("On a card, )CARD in a line is replaced by the number of the profile");
+    ui.weak(t("more-conj-card-hint"));
     if d.format > 0 {
         ui.add_space(6.0);
-        ui.label("Write the cards to a text file instead of showing them (optional)");
-        path_row(ui, "", &mut d.file, true, ("Text file", "txt"), folder);
+        ui.label(t("more-conj-cards-file"));
+        path_row(
+            ui,
+            "",
+            &mut d.file,
+            true,
+            ("more-conj-text-file", "txt"),
+            folder,
+        );
     }
 }
 
@@ -212,40 +234,46 @@ fn analysis(
     picked: &mut Vec<String>,
     folder: &mut Option<PathBuf>,
 ) {
-    source_row(ui, "Plan", &mut d.plan_from_file, &mut d.plan_file, folder);
+    source_row(
+        ui,
+        t("more-conj-plan"),
+        &mut d.plan_from_file,
+        &mut d.plan_file,
+        folder,
+    );
     d.read_plan();
     ui.add_space(6.0);
     source_row(
         ui,
-        "Responses are in",
+        t("more-conj-responses-in"),
         &mut d.data_from_file,
         &mut d.data_file,
         folder,
     );
     ui.add_space(6.0);
-    ui.strong("How the responses are recorded");
+    ui.strong(t("more-conj-how-recorded"));
     for (i, (_, label)) in CONJOINT_RECORDS.iter().enumerate() {
-        ui.radio_value(&mut d.record, i, *label);
+        ui.radio_value(&mut d.record, i, t(label));
     }
-    typed_names(ui, "Response variables", &mut d.responses, picked, true);
-    ui.weak("One for each profile of the plan that is rated, in the plan's order; TO is allowed");
     typed_names(
         ui,
-        "Subject variable (optional)",
-        &mut d.subject,
+        t("more-conj-response-variables"),
+        &mut d.responses,
         picked,
-        false,
+        true,
     );
-    ui.weak("Consecutive cases with one value are one subject; without it all cases are one");
+    ui.weak(t("more-conj-responses-hint"));
+    typed_names(ui, t("more-conj-subject"), &mut d.subject, picked, false);
+    ui.weak(t("more-conj-subject-hint"));
     ui.add_space(6.0);
-    ui.strong("Factors");
-    ui.weak("A factor left out is analysed as discrete");
+    ui.strong(t("more-factors"));
+    ui.weak(t("more-conj-left-out-discrete"));
     let levels = d.plan_levels(data).unwrap_or_default();
     ui.horizontal(|ui| {
         if ui
             .add_enabled(
                 !levels.is_empty(),
-                egui::Button::new("Add the plan's factors").small(),
+                egui::Button::new(t("more-conj-add-plan-factors")).small(),
             )
             .clicked()
         {
@@ -258,7 +286,10 @@ fn analysis(
                 }
             }
         }
-        if ui.add(egui::Button::new("New factor").small()).clicked() {
+        if ui
+            .add(egui::Button::new(t("more-conj-new-factor")).small())
+            .clicked()
+        {
             d.factors.push(FactorModel::default());
         }
     });
@@ -273,7 +304,7 @@ fn analysis(
                 });
                 if ui
                     .add(egui::Button::new("\u{d7}").small())
-                    .on_hover_text("Remove")
+                    .on_hover_text(t("more-conj-remove"))
                     .clicked()
                 {
                     remove = Some(i);
@@ -285,14 +316,11 @@ fn analysis(
         d.factors.remove(i);
     }
     ui.add_space(8.0);
-    egui::CollapsingHeader::new("Output").show(ui, |ui| {
-        choice(ui, "Print", &CONJOINT_PRINTS, &mut d.print);
-        ui.checkbox(
-            &mut d.summary_only,
-            "Only the group's tables, not each subject's",
-        );
-        choice(ui, "Charts", &CONJOINT_PLOTS, &mut d.plot);
-        ui.label("Save the utilities of each subject to a data file (optional)");
+    egui::CollapsingHeader::new(t("more-output")).show(ui, |ui| {
+        choice(ui, t("more-conj-print"), &CONJOINT_PRINTS, &mut d.print);
+        ui.checkbox(&mut d.summary_only, t("more-conj-summary-only"));
+        choice(ui, t("more-nn-charts"), &CONJOINT_PLOTS, &mut d.plot);
+        ui.label(t("more-conj-utilities"));
         path_row(ui, "", &mut d.utility, true, DATA_FILE, folder);
     });
 }
@@ -304,7 +332,10 @@ fn typed_names(ui: &mut Ui, title: &str, text: &mut String, picked: &mut Vec<Str
         ui.horizontal(|ui| {
             ui.strong(title);
             if ui
-                .add_enabled(!picked.is_empty(), egui::Button::new("Add picked").small())
+                .add_enabled(
+                    !picked.is_empty(),
+                    egui::Button::new(t("more-conj-add-picked")).small(),
+                )
                 .clicked()
             {
                 let names: Vec<String> = if many {

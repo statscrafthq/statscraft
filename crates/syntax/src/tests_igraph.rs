@@ -1,6 +1,7 @@
 //! Parser tests of IGRAPH.
 
 use super::*;
+use crate::test_util::err;
 
 fn igraph(source: &str) -> Igraph {
     let (mut parsed, errors) = parse(source);
@@ -10,12 +11,6 @@ fn igraph(source: &str) -> Igraph {
         Command::Igraph(igraph) => *igraph,
         other => panic!("{other:?}"),
     }
-}
-
-fn err(source: &str) -> String {
-    let (_, errors) = parse(source);
-    assert_eq!(errors.len(), 1, "{source}: {errors:?}");
-    errors[0].message.clone()
 }
 
 #[test]

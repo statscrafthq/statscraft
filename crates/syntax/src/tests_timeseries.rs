@@ -2,18 +2,13 @@
 //! SPECTRA, AREG, 2SLS, TSMODEL and TSAPPLY.
 
 use super::*;
+use crate::test_util::err;
 
 fn command(source: &str) -> Command {
     let (mut parsed, errors) = parse(source);
     assert!(errors.is_empty(), "{source}: {errors:?}");
     assert_eq!(parsed.len(), 1, "{source}");
     parsed.remove(0).command
-}
-
-fn err(source: &str) -> String {
-    let (_, mut errors) = parse(source);
-    assert_eq!(errors.len(), 1, "{source}: {errors:?}");
-    errors.remove(0).message
 }
 
 fn correlogram(source: &str) -> Correlogram {
@@ -54,6 +49,24 @@ fn tset_items_with_and_without_slashes() {
     assert!(err("TSET CIN=100.").contains("below 100"));
     assert!(err("TSET MXAUTO=0.").contains("at least 1"));
     assert!(matches!(command("TSHOW."), Command::Tshow));
+}
+
+#[test]
+fn verify_forms() {
+    assert!(matches!(command("VERIFY."), Command::Verify(None)));
+    for source in [
+        "VERIFY stock.",
+        "VERIFY VARIABLES=stock.",
+        "VERIFY VARIABLE=stock.",
+        "VERIFY VAR=stock.",
+    ] {
+        assert!(
+            matches!(command(source), Command::Verify(Some(ref v)) if v == "stock"),
+            "{source}"
+        );
+    }
+    assert!(err("VERIFY a b.").contains("unexpected word b"));
+    assert!(err("VERIFY VARIABLES=.").contains("unexpected end"));
 }
 
 #[test]

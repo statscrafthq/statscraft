@@ -4,6 +4,7 @@
 //! against our EXSMOOTH recursions, and the fit measures are recomputed here from the saved
 //! fitted values with the documented formulas.
 
+use crate::common::{find, num};
 use statscraft_engine::chart::ChartKind;
 use statscraft_engine::plot::Plot;
 use statscraft_engine::{Cell, Engine, Table};
@@ -66,22 +67,6 @@ fn error(source: &str) -> String {
         }
     }
     panic!("no error")
-}
-
-fn find<'a>(tables: &'a [Table], title: &str) -> &'a Table {
-    tables.iter().find(|t| t.title == title).unwrap_or_else(|| {
-        panic!(
-            "no table {title}: {:?}",
-            tables.iter().map(|t| &t.title).collect::<Vec<_>>()
-        )
-    })
-}
-
-fn num(cell: &Cell) -> f64 {
-    match cell {
-        Cell::Number(n) => *n,
-        other => panic!("not a number: {other:?}"),
-    }
 }
 
 fn texts(cell: &Cell) -> String {

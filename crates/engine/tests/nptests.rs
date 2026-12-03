@@ -186,6 +186,21 @@ fn kolmogorov_smirnov_choices() {
             .iter()
             .all(|t| t.title != "One-Sample Kolmogorov-Smirnov Test (Poisson)")
     );
+    assert_eq!(text(summary, 0, 4), "Retain the null hypothesis.");
+    // ">0.200" against an alpha above 0.2 decides nothing, and a warning says why
+    let (tables, warnings) = run(
+        "NPTESTS /ONESAMPLE TEST(brew) KOLMOGOROV_SMIRNOV(NORMAL=SAMPLE(SIMULATION=FALSE)) \
+         /CRITERIA ALPHA=0.3.",
+    );
+    let summary = table(&tables, "Hypothesis Test Summary");
+    assert_eq!(text(summary, 0, 2), ">0.200");
+    assert_eq!(text(summary, 0, 4), "");
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("above 0.200") && w.contains("ALPHA=0.3")),
+        "{warnings:?}"
+    );
 }
 
 #[test]
@@ -329,4 +344,74 @@ fn string_fields_and_errors() {
     assert!(
         error("WEIGHT BY flag.\nNPTESTS /ONESAMPLE TEST(flag brew).").contains("weight variable")
     );
+}
+
+#[test]
+fn weights_of_1e150_leave_the_standard_error_empty_not_infinite() {
+    let (tables, _) = run("COMPUTE w = 1E150.
+         WEIGHT BY w.
+         SELECT IF panel < 3.
+         NPTESTS /INDEPENDENT TEST(brew) GROUP(panel) MANN_WHITNEY.
+         NPTESTS /ONESAMPLE TEST(flag) RUNS.");
+    for title in [
+        "Independent-Samples Mann-Whitney U Test",
+        "One-Sample Runs Test",
+    ] {
+        let t = table(&tables, title);
+        for row in &t.rows {
+            assert!(
+                row.iter()
+                    .all(|c| !matches!(c, Cell::Number(n) if !n.is_finite())),
+                "{title}: {row:?}"
+            );
+        }
+        let se = t
+            .rows
+            .iter()
+            .find(|r| matches!(&r[0], Cell::Text(x) if x == "Standard Error"))
+            .unwrap();
+        assert!(se[1..].iter().all(|c| matches!(c, Cell::Empty)), "{title}");
+    }
+}
+
+#[test]
+fn hodges_lehmann_past_five_million_pairs() {
+    // 2500 + 2500 cases (6.25 million differences) and 3200 paired cases (5.12 million Walsh
+    // averages). Expected: every difference and average written out and sorted in R, the
+    // limits at the positions of the manual's mean and SD (scripts in lab/oracles/nptests-hl)
+    let mut engine = Engine::default();
+    let program = "INPUT PROGRAM.\nLOOP #i = 1 TO 2500.\n\
+         COMPUTE g = 1.\nCOMPUTE v = #i.\nEND CASE.\n\
+         COMPUTE g = 2.\nCOMPUTE v = #i + 0.25.\nEND CASE.\nEND LOOP.\nEND FILE.\n\
+         END INPUT PROGRAM.\nVARIABLE LEVEL v (SCALE) /g (NOMINAL).\n\
+         NPTESTS /INDEPENDENT TEST(v) GROUP(g) HODGES_LEHMAN /CRITERIA CILEVEL=95.\n\
+         NEW FILE.\nINPUT PROGRAM.\nLOOP #i = 1 TO 3200.\n\
+         COMPUTE a = MOD(#i, 97) - 40.5.\nCOMPUTE b = 0.\nEND CASE.\nEND LOOP.\nEND FILE.\n\
+         END INPUT PROGRAM.\nVARIABLE LEVEL a b (SCALE).\n\
+         NPTESTS /RELATED TEST(a b) HODGES_LEHMAN /CRITERIA CILEVEL=95.";
+    let (commands, errors) = parse(program);
+    assert!(errors.is_empty(), "{errors:?}");
+    let mut intervals = Vec::new();
+    for command in &commands {
+        let tables = engine.execute(&command.command).unwrap();
+        assert!(
+            engine.warnings().iter().all(|w| !w.contains("Hodges")),
+            "{:?}",
+            engine.warnings()
+        );
+        intervals.extend(
+            tables
+                .into_iter()
+                .filter(|t| t.title == "Confidence Interval Summary"),
+        );
+    }
+    let [independent, related] = &intervals[..] else {
+        panic!("{intervals:?}")
+    };
+    near(number(independent, 0, 2), -0.25, 12);
+    near(number(independent, 0, 3), -40.25, 12);
+    near(number(independent, 0, 4), 39.75, 12);
+    near(number(related, 0, 2), 7.5, 12);
+    near(number(related, 0, 3), 6.5, 12);
+    near(number(related, 0, 4), 8.5, 12);
 }

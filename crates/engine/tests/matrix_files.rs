@@ -875,6 +875,22 @@ fn correlations_matrix_out_takes_the_last_square_list_and_can_go_to_a_file() {
     // only OUT is accepted
     let (_, errors) = parse("CORRELATIONS VARIABLES=a b /MATRIX=IN(*).");
     assert!(errors[0].to_string().contains("OUT"));
+    // every list with WITH: the tables come, no matrix is written, and a warning says so
+    let mut engine = Engine::default();
+    let t = run(
+        &mut engine,
+        &format!("{GAPS}CORRELATIONS VARIABLES=a WITH c d /MATRIX=OUT(*)."),
+    );
+    assert!(t.iter().any(|t| t.title == "Correlations"));
+    assert!(engine.dataset().unwrap().variable("a").is_ok());
+    assert!(
+        engine
+            .warnings()
+            .iter()
+            .any(|w| w.contains("/MATRIX=OUT") && w.contains("WITH")),
+        "{:?}",
+        engine.warnings()
+    );
 }
 
 // NONPAR CORR writes N and RHO, or N and TAUB with KENDALL alone; BOTH writes Spearman's only.

@@ -3,6 +3,7 @@
 //! command runs with its own defaults.
 
 use crate::dialogs::whole;
+use crate::i18n::{t, t_args};
 use crate::syntax_text::{number, quote};
 use statscraft_data::{Dataset, is_valid_name};
 
@@ -17,10 +18,13 @@ fn is_bookkeeping(name: &str) -> bool {
 fn factor_name(text: &str, what: &str) -> Result<String, String> {
     let name = text.trim();
     if name.is_empty() {
-        return Err(format!("give {what} a name"));
+        return Err(t_args("more-conj-give-name", &[("what", what.into())]));
     }
     if !is_valid_name(name) || is_bookkeeping(name) {
-        return Err(format!("{name} cannot name a factor"));
+        return Err(t_args(
+            "more-conj-bad-factor-name",
+            &[("name", name.into())],
+        ));
     }
     Ok(name.to_string())
 }
@@ -88,9 +92,9 @@ impl Default for PlanFactor {
 
 /// What ORTHOPLAN does with the plan it makes.
 pub const PLAN_OUTPUTS: [&str; 3] = [
-    "Replace the active data",
-    "Save to a data file",
-    "Add to the active data (its variables must be these factors)",
+    "more-conj-replace-active",
+    "more-conj-save-file",
+    "more-conj-add-active",
 ];
 
 /// ORTHOPLAN: a plan of profiles from the factors and their levels.
@@ -131,12 +135,21 @@ impl OrthogonalPlan {
         let mut items = Vec::new();
         let (mut total, mut full) = (0, 1.0_f64);
         for (i, f) in self.factors.iter().enumerate() {
-            let name = factor_name(&f.name, &format!("factor {}", i + 1))?;
+            let name = factor_name(
+                &f.name,
+                &t_args("more-conj-factor-n", &[("n", (i + 1).into())]),
+            )?;
             if seen.iter().any(|n| n.eq_ignore_ascii_case(&name)) {
-                return Err(format!("{name} is named twice"));
+                return Err(t_args(
+                    "more-conj-named-twice",
+                    &[("name", name.as_str().into())],
+                ));
             }
             if !(2..=9).contains(&f.levels.len()) {
-                return Err(format!("{name} needs 2 to 9 levels"));
+                return Err(t_args(
+                    "more-conj-levels-count",
+                    &[("name", name.as_str().into())],
+                ));
             }
             let mut values = Vec::new();
             let mut text = name.clone();
@@ -151,9 +164,20 @@ impl OrthogonalPlan {
                     .parse::<f64>()
                     .ok()
                     .filter(|v| v.is_finite())
-                    .ok_or_else(|| format!("level {} of {name} needs a number", k + 1))?;
+                    .ok_or_else(|| {
+                        t_args(
+                            "more-conj-level-number",
+                            &[("n", (k + 1).into()), ("name", name.as_str().into())],
+                        )
+                    })?;
                 if values.contains(&value) {
-                    return Err(format!("{name} has the level {} twice", number(value)));
+                    return Err(t_args(
+                        "more-conj-level-twice",
+                        &[
+                            ("name", name.as_str().into()),
+                            ("value", number(value).into()),
+                        ],
+                    ));
                 }
                 values.push(value);
                 if k > 0 {
@@ -171,21 +195,25 @@ impl OrthogonalPlan {
             items.push(text);
         }
         if total > 90 {
-            return Err("the factors have more than 90 levels in all".into());
+            return Err(t("more-conj-too-many-levels").into());
         }
-        let minimum = whole(&self.minimum, 1, "the minimum number of cases")?;
-        let holdout = whole(&self.holdout, 1, "the number of holdout cases")?;
-        for (n, what) in [(minimum, "the minimum"), (holdout, "the holdout count")] {
+        let minimum = whole(&self.minimum, 1, t("more-conj-what-minimum-cases"))?;
+        let holdout = whole(&self.holdout, 1, t("more-conj-what-holdout-cases"))?;
+        for (n, what) in [
+            (minimum, t("more-conj-what-minimum")),
+            (holdout, t("more-conj-what-holdout")),
+        ] {
             if n.is_some_and(|n| f64::from(n) > full) {
-                return Err(format!(
-                    "{what} is more than the {full} combinations of the levels"
+                return Err(t_args(
+                    "more-conj-more-than-combinations",
+                    &[("what", what.into()), ("full", full.to_string().into())],
                 ));
             }
         }
         let mut text = String::new();
-        if let Some(seed) = whole(&self.seed, 1, "the seed")? {
+        if let Some(seed) = whole(&self.seed, 1, t("more-conj-what-seed"))? {
             if seed > 1_999_999_999 {
-                return Err("the seed must be at most 1999999999".into());
+                return Err(t("more-conj-seed-max").into());
             }
             text.push_str(&format!("SET SEED={seed}.\n"));
         }
@@ -202,7 +230,7 @@ impl OrthogonalPlan {
         match self.output {
             0 => text.push_str("\n  /REPLACE"),
             1 => match self.file.trim() {
-                "" => return Err("choose the file for the plan".into()),
+                "" => return Err(t("more-conj-choose-plan-out").into()),
                 path => text.push_str(&format!("\n  /OUTFILE={}", quote(path))),
             },
             _ => {
@@ -217,10 +245,7 @@ impl OrthogonalPlan {
                 theirs.sort();
                 ours.sort();
                 if !theirs.is_empty() && theirs != ours {
-                    return Err(
-                        "the variables of the active data are not these factors: replace it or save to a file"
-                            .into(),
-                    );
+                    return Err(t("more-conj-active-not-factors").into());
                 }
             }
         }
@@ -231,9 +256,9 @@ impl OrthogonalPlan {
 
 /// The layouts of PLANCARDS, as the keyword and the words in the dialog.
 pub const CARD_FORMATS: [(&str, &str); 3] = [
-    ("LIST", "A list of the profiles"),
-    ("CARD", "One card for each profile"),
-    ("BOTH", "The list and the cards"),
+    ("LIST", "more-conj-format-list"),
+    ("CARD", "more-conj-format-card"),
+    ("BOTH", "more-conj-format-both"),
 ];
 
 /// PLANCARDS: the profiles of the plan in the active data, as a list or as cards.
@@ -263,7 +288,10 @@ impl PlanCards {
     pub fn syntax(&self, data: &Dataset) -> Result<String, String> {
         for name in &self.factors {
             if data.variable(name).is_err() {
-                return Err(format!("{name} is no longer a variable"));
+                return Err(t_args(
+                    "more-not-a-variable",
+                    &[("name", name.as_str().into())],
+                ));
             }
         }
         let mut text = String::from("PLANCARDS");
@@ -290,41 +318,38 @@ impl PlanCards {
 
 /// How the responses are recorded, as the keyword and the words in the dialog.
 pub const CONJOINT_RECORDS: [(&str, &str); 3] = [
-    ("SCORE", "A score for each profile (higher is better)"),
-    ("RANK", "A rank for each profile (1 is best)"),
-    (
-        "SEQUENCE",
-        "The profile numbers, from the best down to the worst",
-    ),
+    ("SCORE", "more-conj-record-score"),
+    ("RANK", "more-conj-record-rank"),
+    ("SEQUENCE", "more-conj-record-sequence"),
 ];
 
 /// The models of a factor, as the keyword and the words in the dialog.
 pub const CONJOINT_MODELS: [(&str, &str); 4] = [
-    ("DISCRETE", "Discrete: a utility for each level"),
-    ("LINEAR", "Linear: utility rises or falls with the value"),
-    ("IDEAL", "Ideal point: best at a value in between"),
-    ("ANTIIDEAL", "Anti-ideal point: worst at a value in between"),
+    ("DISCRETE", "more-conj-model-discrete"),
+    ("LINEAR", "more-conj-model-linear"),
+    ("IDEAL", "more-conj-model-ideal"),
+    ("ANTIIDEAL", "more-conj-model-antiideal"),
 ];
 
 /// What a subject's utilities are expected to do; only the first two models take it.
 pub const CONJOINT_DIRECTIONS: [(&str, &str); 3] = [
-    ("", "No expectation"),
-    ("MORE", "More is better"),
-    ("LESS", "Less is better"),
+    ("", "more-conj-direction-none"),
+    ("MORE", "more-conj-direction-more"),
+    ("LESS", "more-conj-direction-less"),
 ];
 
 pub const CONJOINT_PRINTS: [(&str, &str); 4] = [
-    ("ALL", "Analysis and simulations"),
-    ("ANALYSIS", "Analysis only"),
-    ("SIMULATION", "Simulations only"),
-    ("NONE", "Nothing"),
+    ("ALL", "more-conj-print-all"),
+    ("ANALYSIS", "more-conj-print-analysis"),
+    ("SIMULATION", "more-conj-print-simulation"),
+    ("NONE", "more-conj-print-none"),
 ];
 
 pub const CONJOINT_PLOTS: [(&str, &str); 4] = [
-    ("", "No charts"),
-    ("SUMMARY", "Charts of the group"),
-    ("SUBJECT", "Charts of each subject"),
-    ("ALL", "Both"),
+    ("", "more-conj-plot-none"),
+    ("SUMMARY", "more-conj-plot-summary"),
+    ("SUBJECT", "more-conj-plot-subject"),
+    ("ALL", "more-conj-plot-all"),
 ];
 
 /// How one factor of the plan enters the analysis.
@@ -390,32 +415,40 @@ impl ConjointAnalysis {
     fn response_words(&self) -> Result<String, String> {
         let words: Vec<&str> = self.responses.split_whitespace().collect();
         if words.is_empty() {
-            return Err("give the response variables".into());
+            return Err(t("more-conj-give-responses").into());
         }
         for w in &words {
             if !w.eq_ignore_ascii_case("TO") && !is_valid_name(w) {
-                return Err(format!("{w} is not a variable name"));
+                return Err(t_args(
+                    "more-conj-not-variable-name",
+                    &[("name", (*w).into())],
+                ));
             }
         }
         Ok(words.join(" "))
     }
 
     pub fn syntax(&self, data: &Dataset) -> Result<String, String> {
-        let source = |from_file: bool, file: &str, what: &str| -> Result<String, String> {
+        let source = |from_file: bool, file: &str, missing: &str| -> Result<String, String> {
             match (from_file, file.trim()) {
                 (false, _) => Ok("*".into()),
-                (true, "") => Err(format!("choose the {what} file")),
+                (true, "") => Err(missing.to_string()),
                 (true, path) => Ok(quote(path)),
             }
         };
         if !self.plan_from_file && !self.data_from_file {
-            return Err(
-                "the active data cannot be both the plan and the responses: use a file for one"
-                    .into(),
-            );
+            return Err(t("more-conj-active-both").into());
         }
-        let plan = source(self.plan_from_file, &self.plan_file, "plan")?;
-        let responses = source(self.data_from_file, &self.data_file, "data")?;
+        let plan = source(
+            self.plan_from_file,
+            &self.plan_file,
+            t("more-conj-choose-plan-file"),
+        )?;
+        let responses = source(
+            self.data_from_file,
+            &self.data_file,
+            t("more-conj-choose-data-file"),
+        )?;
         let mut text = format!(
             "CONJOINT PLAN={plan}\n  /DATA={responses}\n  /{}={}",
             CONJOINT_RECORDS[self.record].0,
@@ -424,7 +457,10 @@ impl ConjointAnalysis {
         let subject = self.subject.trim();
         if !subject.is_empty() {
             if !is_valid_name(subject) {
-                return Err(format!("{subject} is not a variable name"));
+                return Err(t_args(
+                    "more-conj-not-variable-name",
+                    &[("name", subject.into())],
+                ));
             }
             text.push_str(&format!("\n  /SUBJECT={subject}"));
         }
@@ -435,22 +471,26 @@ impl ConjointAnalysis {
             for f in &self.factors {
                 let name = f.name.trim();
                 if !is_valid_name(name) {
-                    return Err(format!("{name:?} is not a factor name"));
+                    return Err(t_args(
+                        "more-conj-not-factor-name",
+                        &[("name", format!("{name:?}").into())],
+                    ));
                 }
                 if seen.iter().any(|n| n.eq_ignore_ascii_case(name)) {
-                    return Err(format!("{name} is listed twice"));
+                    return Err(t_args("more-conj-listed-twice", &[("name", name.into())]));
                 }
                 seen.push(name);
                 if let Some(known) = &known {
                     let Some((_, levels)) =
                         known.iter().find(|(n, _)| n.eq_ignore_ascii_case(name))
                     else {
-                        return Err(format!("{name} is not a factor of the plan"));
+                        return Err(t_args("more-conj-not-in-plan", &[("name", name.into())]));
                     };
                     // a squared term cannot be fitted to two values
                     if f.model >= 2 && *levels < 3 {
-                        return Err(format!(
-                            "{name} has {levels} levels; IDEAL and ANTIIDEAL need at least three"
+                        return Err(t_args(
+                            "more-conj-ideal-levels",
+                            &[("name", name.into()), ("levels", (*levels).into())],
                         ));
                     }
                 }
@@ -492,9 +532,9 @@ pub enum Design {
 impl Design {
     pub fn title(&self) -> &'static str {
         match self {
-            Design::Generate(_) => "Generate Orthogonal Design",
-            Design::Display(_) => "Display Orthogonal Design",
-            Design::Analysis(_) => "Conjoint",
+            Design::Generate(_) => t("more-conj-title-generate"),
+            Design::Display(_) => t("more-conj-title-display"),
+            Design::Analysis(_) => t("more-conj-title-conjoint"),
         }
     }
 

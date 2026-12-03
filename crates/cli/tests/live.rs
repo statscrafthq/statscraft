@@ -1,28 +1,15 @@
 //! `--session gui` end to end without a display: the window's half (a listener answering with a
 //! `Session`, as the window does) runs in this process, the real command line drives it.
 
+use crate::common::{Workdir, fixture, workbook_parts};
 use statscraft_engine::live::{self, Action, ExportFormat, Request};
 use statscraft_engine::session::{Failure, Session};
 use std::io::{BufRead, BufReader, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Output};
 
-struct Workdir(PathBuf);
-
 impl Workdir {
-    fn new(tag: &str) -> Self {
-        let dir =
-            std::env::temp_dir().join(format!("statscraft-live-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        Self(dir)
-    }
-
-    /// Where `endpoint_file()` points for the command line run by `cli`.
-    fn endpoint(&self) -> PathBuf {
-        self.0.join("runtime/statscraft/gui.json")
-    }
-
+    /// Runs the command line with the window's endpoint file looked for in this folder.
     fn cli(&self, args: &[&str]) -> Output {
         Command::new(env!("CARGO_BIN_EXE_statscraft"))
             .args(args)
@@ -30,12 +17,6 @@ impl Workdir {
             .env("XDG_RUNTIME_DIR", self.0.join("runtime"))
             .output()
             .unwrap()
-    }
-}
-
-impl Drop for Workdir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
@@ -69,11 +50,7 @@ fn the_window_answers_exactly_like_a_file_session() {
     let dir = Workdir::new("same");
     let server = start_window(&dir.endpoint());
     // a relative path: the window runs in the caller's folder
-    let fixture = format!(
-        "{}/../../tests/fixtures/survey_basic.sav",
-        env!("CARGO_MANIFEST_DIR")
-    );
-    std::fs::copy(fixture, dir.0.join("survey.sav")).unwrap();
+    std::fs::copy(fixture("survey_basic.sav"), dir.0.join("survey.sav")).unwrap();
     let steps: Vec<Vec<&str>> = vec![
         vec!["run", "--json", "-e", "GET FILE='survey.sav'."],
         vec!["describe", "--json"],
@@ -212,32 +189,11 @@ fn a_request_without_the_token_is_refused() {
     );
 }
 
-/// The parts of a workbook, without docProps/core.xml, which holds the time it was written.
-fn workbook_parts(path: &Path) -> Vec<(String, String)> {
-    use std::io::Read;
-    let mut zip = zip::ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap();
-    let mut parts = Vec::new();
-    for i in 0..zip.len() {
-        let mut file = zip.by_index(i).unwrap();
-        let mut text = String::new();
-        file.read_to_string(&mut text).unwrap();
-        let name = file.name().unwrap().to_string();
-        if name != "docProps/core.xml" {
-            parts.push((name, text));
-        }
-    }
-    parts
-}
-
 #[test]
 fn the_window_run_writes_the_same_workbook() {
     let dir = Workdir::new("xlsx");
     let _server = start_window(&dir.endpoint());
-    let fixture = format!(
-        "{}/../../tests/fixtures/survey_basic.sav",
-        env!("CARGO_MANIFEST_DIR")
-    );
-    std::fs::copy(fixture, dir.0.join("survey.sav")).unwrap();
+    std::fs::copy(fixture("survey_basic.sav"), dir.0.join("survey.sav")).unwrap();
     for session in ["t1", "gui"] {
         let out = dir.cli(&["run", "-s", session, "-e", "GET FILE='survey.sav'."]);
         assert!(out.status.success());

@@ -2192,3 +2192,16 @@ fn the_plots_of_a_design() {
         "{titles:?}"
     );
 }
+
+// A dependent variable that never changes has no total sum of squares, so R-Squared is a ratio
+// of zero to zero: the caption leaves it as a dot rather than writing NaN.
+#[test]
+fn a_constant_dependent_variable_has_no_r_squared() {
+    let tables = run("DATA LIST FREE /y.\nBEGIN DATA\n3 3 3 3 3\nEND DATA.\nMANOVA y.");
+    let table = tables.iter().find(|t| t.title == "Tests of Significance");
+    let caption = table.and_then(|t| t.caption.as_deref()).unwrap_or("");
+    assert!(
+        caption.ends_with("R-Squared = ., Adjusted R-Squared = ."),
+        "{caption}"
+    );
+}

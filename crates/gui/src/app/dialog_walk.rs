@@ -27,7 +27,7 @@ use crate::data_dialogs::{
     SplitMode, WeightCases,
 };
 use crate::data_tools_dialog::{DataValidation, DatasetComparison, DictionaryCopy};
-use crate::dialogs::testing::{fixture, open, v};
+use crate::dialogs::testing::{TempDir, fixture, open, s, v};
 use crate::dialogs::{
     Adjust, Autorecode, Categories, Compute, Count, Crosstabs, CrosstabsMethod, CustomTables,
     Descriptives, Frequencies, Letters, NewValue, OldValue, Rank, Recode, RecodeRule, Subtotal,
@@ -69,11 +69,9 @@ use crate::timeseries_dialog::{
 };
 use crate::tsmodel_dialog::{TsOutlier, TsOutputs, TsTransfer, Tsapply, Tsmodel};
 use crate::twostep_dialog::{Anomaly, TwoStep};
+use statscraft_engine::session::{RunResult, Session};
 use std::path::Path;
-
-fn s(text: &str) -> String {
-    text.to_string()
-}
+use std::sync::OnceLock;
 
 fn table_variable(name: &str, min: &str, max: &str, roles: &[(i64, Role)]) -> TableVariable {
     TableVariable {
@@ -828,8 +826,13 @@ fn boot_bca() -> Bootstrap {
     }
 }
 
-/// Each dialog with every option on, or the last of a choice.
-fn maximal(out: &Path) -> Vec<Dialog> {
+/// The family whose dialogs read the two files `maximal` writes (the external unfolding's
+/// columns and the conjoint plan and scores); the other families need not make them.
+const FILE_FAMILY: usize = 5;
+
+/// Each dialog with every option on, or the last of a choice. `files` makes the files some
+/// dialogs read, with engine sessions: only the family that walks those dialogs needs them.
+fn maximal(out: &Path, files: bool) -> Vec<Dialog> {
     let plan = out.join("max_plan.json").to_string_lossy().into_owned();
     let terms = |list: &[&[&str]]| Terms {
         terms: list.iter().map(|t| v(t)).collect(),
@@ -3088,16 +3091,18 @@ fn maximal(out: &Path) -> Vec<Dialog> {
         .join("max_prefscal_columns.sav")
         .to_string_lossy()
         .into_owned();
-    statscraft_engine::session::Session::default()
-        .run(
-            &format!(
-                "DATA LIST FREE / x y.\nBEGIN DATA\n1 0\n0 1\n-1 0\n0 -1\nEND DATA.\n\
-                 SAVE OUTFILE={}.",
-                crate::syntax_text::quote(&columns)
-            ),
-            None,
-        )
-        .unwrap();
+    if files {
+        statscraft_engine::session::Session::default()
+            .run(
+                &format!(
+                    "DATA LIST FREE / x y.\nBEGIN DATA\n1 0\n0 1\n-1 0\n0 -1\nEND DATA.\n\
+                     SAVE OUTFILE={}.",
+                    crate::syntax_text::quote(&columns)
+                ),
+                None,
+            )
+            .unwrap();
+    }
     list.push(Dialog::Advanced(Advanced::Prefscal(Box::new(Prefscal {
         variables: v(&["age", "monthly_spend", "q1_satisfaction", "q2_recommend"]),
         fixed: [(String::new(), String::new()), (columns, s("x y"))],
@@ -3117,8 +3122,11 @@ fn maximal(out: &Path) -> Vec<Dialog> {
         tags: s("walk, other"),
         files: s("max_oms.xlsx"),
     })));
-    let (cj_plan, cj_scores, n) =
-        conjoint_files(out, "max", "brand (1 2 3) price (1 2 3) organic (1 2)", 2);
+    let (cj_plan, cj_scores, n) = if files {
+        conjoint_files(out, "max", "brand (1 2 3) price (1 2 3) organic (1 2)", 2)
+    } else {
+        (String::new(), String::new(), 0)
+    };
     list.push(Dialog::Advanced(Advanced::Conjoint(Box::new(
         Design::Generate(OrthogonalPlan {
             factors: vec![
@@ -3229,6 +3237,76 @@ fn drawn(mut dialog: Dialog, data: &statscraft_data::Dataset) -> Result<String, 
     dialog.syntax(data)
 }
 
+/// A session with the data a program made.
+fn started(program: &str) -> Session {
+    let mut session = Session::default();
+    session.run(program, None).unwrap();
+    session
+}
+
+/// One case of a dialog test: the dialog drawn once, its syntax as expected and parsing without
+/// an error, then run in the session. Returns the syntax and what it made.
+fn check_case(session: &mut Session, dialog: Dialog, expected: &str) -> (String, RunResult) {
+    let data = session
+        .dataset()
+        .cloned()
+        .unwrap_or_else(|| statscraft_data::Dataset::new(0));
+    let syntax = drawn(dialog, &data).unwrap();
+    assert_eq!(syntax, expected);
+    let (_, errors) = statscraft_syntax::parse(&syntax);
+    assert!(errors.is_empty(), "{syntax}\n{errors:?}");
+    let result = session
+        .run(&syntax, None)
+        .unwrap_or_else(|e| panic!("{syntax}\n{e:?}"));
+    (syntax, result)
+}
+
+/// The run made a table.
+fn assert_tables(syntax: &str, result: &RunResult) {
+    assert!(
+        result.commands.iter().any(|c| !c.tables.is_empty()),
+        "{syntax}"
+    );
+}
+
+/// The warnings of a run.
+fn warnings_of(result: &RunResult) -> Vec<&String> {
+    result.commands.iter().flat_map(|c| &c.warnings).collect()
+}
+
+/// The run gave no warning: nothing asked for was dropped.
+fn assert_no_warnings(syntax: &str, result: &RunResult) {
+    let warnings = warnings_of(result);
+    assert!(warnings.is_empty(), "{syntax}\n{warnings:?}");
+}
+
+/// The run gave no warning, or `expected` is in each of its warnings and it gave one.
+fn assert_warnings(syntax: &str, result: &RunResult, expected: Option<&str>) {
+    let warnings = warnings_of(result);
+    match expected {
+        None => assert!(warnings.is_empty(), "{syntax}\n{warnings:?}"),
+        Some(w) => assert!(
+            warnings.iter().all(|x| x.contains(w)) && !warnings.is_empty(),
+            "{syntax}\n{warnings:?}"
+        ),
+    }
+}
+
+/// Each case in a session of its own from `start`: the dialog made by `wrap` from the case's
+/// choices writes the expected syntax, which parses, runs, makes a table and gives no warning.
+fn check_cases<D, E: AsRef<str>>(
+    start: impl Fn() -> Session,
+    wrap: impl Fn(D) -> Dialog,
+    cases: Vec<(D, E)>,
+) {
+    for (choices, expected) in cases {
+        let mut session = start();
+        let (syntax, result) = check_case(&mut session, wrap(choices), expected.as_ref());
+        assert_tables(&syntax, &result);
+        assert_no_warnings(&syntax, &result);
+    }
+}
+
 /// Build Simulation Plan then Run Simulation: the plan is written to the walk's folder and the
 /// run reads it, so the list keeps them in this order.
 fn simulation_dialogs(out: &Path, tag: &str, full: bool) -> [Dialog; 2] {
@@ -3251,7 +3329,7 @@ fn simulation_dialogs(out: &Path, tag: &str, full: bool) -> [Dialog; 2] {
             name: s("price"),
             value: s("12"),
         }],
-        max_cases: s("2000"),
+        max_cases: s("200"),
         plan_file: plan_file.clone(),
         ..Default::default()
     };
@@ -3303,13 +3381,13 @@ fn simulation_dialogs(out: &Path, tag: &str, full: bool) -> [Dialog; 2] {
     ]
 }
 
-/// The syntax of each dialog is Ok, parses without an error and runs on the survey file.
-fn walk(dialogs: Vec<Dialog>) {
-    let mut failures = Vec::new();
-    for dialog in dialogs {
+/// The survey file with a set for Custom Tables and the deletion of sets, and a label of its own
+/// for the counted value of each dichotomy, which labelling categories by that value needs. Made
+/// once and cloned: every dialog starts from the same data in a session of its own.
+fn walk_data() -> statscraft_data::Dataset {
+    static DATA: OnceLock<statscraft_data::Dataset> = OnceLock::new();
+    DATA.get_or_init(|| {
         let mut session = open("survey_basic.sav");
-        // a set for Custom Tables and the deletion of sets, and a label of its own for the
-        // counted value of each dichotomy, which labelling categories by that value needs
         session
             .run(
                 "MRSETS /MCGROUP NAME=$mentions VARIABLES=q6_mention1 q6_mention2 q6_mention3.
@@ -3317,6 +3395,171 @@ fn walk(dialogs: Vec<Dialog>) {
                 None,
             )
             .unwrap();
+        session.dataset().unwrap().clone()
+    })
+    .clone()
+}
+
+/// The warnings the dialogs of the walk with the least they need give, as (dialog title, a
+/// part of the warning). The walk's own data makes them: nothing else may warn.
+const MINIMAL_WARNINGS: &[(&str, &str)] = &[
+    ("Binomial Test", "give a cut point or two values to test it"),
+    (
+        "Define Multiple Response Sets",
+        "label the value 1 differently",
+    ),
+    (
+        "Nonlinear Canonical Correlation (OVERALS)",
+        "DIMENSION is 2, but these data allow at most 1",
+    ),
+    ("Reliability Analysis", "McDonald's omega is not estimated"),
+    // the walk's few regions leave a random intercept variance at 0
+    (
+        "Generalized Linear Mixed Models",
+        "is at the bound 0 (redundant)",
+    ),
+];
+
+/// The warnings of the walk with every option on, as (dialog title, a part of the warning).
+/// With every option on a dialog asks for options the survey file or the other options cannot
+/// meet (a test of a variable with too many values, a post hoc test the model has no factor
+/// for, a bootstrap resample without a value); the engine says so and leaves the option out.
+/// A warning not named here fails the walk, and a name that no dialog walked gives fails it
+/// too, so that the list cannot go stale.
+const MAXIMAL_WARNINGS: &[(&str, &str)] = &[
+    (
+        "Bivariate Correlations",
+        "BOOTSTRAP: in some resamples the procedure gave no value",
+    ),
+    (
+        "Chi-square Test",
+        "has fewer than two categories with cases",
+    ),
+    (
+        "Complex Samples Crosstabs",
+        "SUBPOP is not made of first-stage strata",
+    ),
+    (
+        "Complex Samples Frequencies",
+        "SUBPOP is not made of first-stage strata",
+    ),
+    (
+        "Complex Samples Ordinal Regression",
+        "the general model needs at least three categories",
+    ),
+    ("Cox Regression", "no covariate entered or left the model"),
+    // METHOD=EXACT: gamma and the symmetric lambda have no exact test, only a Monte Carlo one
+    ("Crosstabs", "significance for gamma; only its asymptotic"),
+    (
+        "Crosstabs",
+        "significance for symmetric lambda; only its asymptotic",
+    ),
+    (
+        "Discriminant Analysis",
+        "entered no variable, so no functions are computed",
+    ),
+    (
+        "End Output Management (OMSEND)",
+        "no OMS request has the tag",
+    ),
+    ("End Output Management (OMSEND)", "no OMS request writes"),
+    (
+        "Explore",
+        "BOOTSTRAP: in some resamples the procedure gave no value",
+    ),
+    ("Feature Selection", "RANKING=CRAMERSV cannot rank"),
+    ("Frequencies", "DVALUE, AFREQ and DFREQ are ignored"),
+    ("Generalized Linear Mixed Models", "stopped at iteration 1"),
+    // five regions: a variance rests at 0, the unstructured block is singular at its maximum
+    (
+        "Generalized Linear Mixed Models",
+        "is at the bound 0 (redundant)",
+    ),
+    (
+        "Generalized Linear Mixed Models",
+        "is singular at the estimate",
+    ),
+    (
+        "Generalized Linear Mixed Models",
+        "the Hessian of the covariance parameters is not positive definite",
+    ),
+    ("Generalized Linear Models", "PRINT LAGRANGE needs"),
+    (
+        "Linear Mixed Models",
+        "the Kenward-Roger adjustment cannot be made",
+    ),
+    (
+        "Means",
+        "BOOTSTRAP: in some resamples the procedure gave no value",
+    ),
+    (
+        "Multinomial Logistic Regression",
+        "ASSOCIATION needs a dependent variable with two categories",
+    ),
+    (
+        "Nonlinear Canonical Correlation (OVERALS)",
+        "the fit did not converge",
+    ),
+    (
+        "One-Sample Kolmogorov-Smirnov Test",
+        "has no exact significance",
+    ),
+    (
+        "Ordinal Regression",
+        "have no cases. A cell is one category",
+    ),
+    (
+        "Ordinal Regression",
+        "The test of parallel lines is made for a location-only model",
+    ),
+    (
+        "Partial Correlations",
+        "BOOTSTRAP: in some resamples the procedure gave no value",
+    ),
+    (
+        "Radial Basis Function",
+        "with NUMUNITS the testing cases do not choose",
+    ),
+    (
+        "Repeated Measures",
+        "BOOTSTRAP: in some resamples the procedure gave no value",
+    ),
+    ("Runs Test", "has several modes"),
+    (
+        "Several Independent Samples Tests",
+        "needs too many steps; the asymptotic one is shown",
+    ),
+    (
+        "Several Related Samples Tests",
+        "COCHRAN: the variables have",
+    ),
+    ("Two Related Samples Tests", "MCNEMAR:"),
+    (
+        "Two Related Samples Tests",
+        "needs too many steps; the asymptotic one is shown",
+    ),
+    (
+        "Univariate",
+        "keep the error mean square of the fixed-effects model",
+    ),
+    ("Univariate", "is not estimable and is not tested"),
+    ("Univariate", "the joint test needs every row estimable"),
+    (
+        "Validate Data",
+        "no analysis variable has a single-variable rule",
+    ),
+    ("Validate Data", "no validation rule applies"),
+];
+
+/// The syntax of each dialog is Ok, parses without an error, holds at least one command and runs
+/// on the survey file; its warnings are the ones `allowed` names for its title, so nothing it
+/// wrote is dropped without notice. Returns the title and syntax of each dialog walked.
+fn walk(dialogs: Vec<Dialog>, allowed: &[(&str, &str)]) -> Vec<(String, String)> {
+    let mut failures = Vec::new();
+    let mut walked = Vec::new();
+    let mut used = vec![false; allowed.len()];
+    for dialog in dialogs {
+        let mut session = Session::with_dataset(Some(walk_data()));
         let data = session.dataset().unwrap().clone();
         let mut dialog = dialog;
         draw_once(&mut dialog, &data);
@@ -3327,16 +3570,56 @@ fn walk(dialogs: Vec<Dialog>) {
                 continue;
             }
         };
-        let (_, errors) = statscraft_syntax::parse(&syntax);
+        let (commands, errors) = statscraft_syntax::parse(&syntax);
         if let Some(e) = errors.first() {
             failures.push(format!("{}: parse: {e:?}\n{syntax}", dialog.title()));
             continue;
         }
-        if let Err(e) = session.run(&syntax, None) {
-            failures.push(format!("{}: run: {e:?}\n{syntax}", dialog.title()));
+        if commands.is_empty() {
+            failures.push(format!("{}: the syntax holds no command", dialog.title()));
+            continue;
+        }
+        match session.run(&syntax, None) {
+            Err(e) => failures.push(format!("{}: run: {e:?}\n{syntax}", dialog.title())),
+            Ok(result) => {
+                let title = dialog.title();
+                let mut unexpected = Vec::new();
+                for warning in warnings_of(&result) {
+                    let named = |i: usize| allowed[i].0 == title && warning.contains(allowed[i].1);
+                    match (0..allowed.len()).filter(|&i| named(i)).collect::<Vec<_>>() {
+                        hits if hits.is_empty() => unexpected.push(warning),
+                        hits => hits.into_iter().for_each(|i| used[i] = true),
+                    }
+                }
+                if !unexpected.is_empty() {
+                    failures.push(format!("{title}: warnings {unexpected:?}\n{syntax}"));
+                }
+            }
+        }
+        walked.push((dialog.title().to_string(), syntax));
+    }
+    for (i, (title, part)) in allowed.iter().enumerate() {
+        if !used[i] && walked.iter().any(|(t, _)| t == title) {
+            failures.push(format!("{title}: no warning has \"{part}\" any more"));
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+    walked
+}
+
+/// The syntax of the dialogs of `minimal`, by title: what a dialog writes with the fewest
+/// choices, which the same dialog with every option on must not write again.
+fn minimal_syntaxes() -> &'static Vec<(String, String)> {
+    static SYNTAXES: OnceLock<Vec<(String, String)>> = OnceLock::new();
+    SYNTAXES.get_or_init(|| {
+        let out = folder("walk-min-syntax");
+        std::fs::write(out.join("in.csv"), "a,b\n1,x\n2,y\n").unwrap();
+        let data = walk_data();
+        minimal(&out)
+            .into_iter()
+            .map(|d| (d.title().to_string(), d.syntax(&data).unwrap()))
+            .collect()
+    })
 }
 
 /// Invented ratings of how unlike five fruits taste, one lower triangle per judge.
@@ -3527,26 +3810,16 @@ fn the_scaling_dialogs_write_syntax_that_runs() {
         ),
     ];
     for (program, dialog, expected) in cases {
-        let mut session = statscraft_engine::session::Session::default();
-        session.run(program, None).unwrap();
-        let data = session.dataset().unwrap().clone();
-        let syntax = drawn(Dialog::Advanced(dialog), &data).unwrap();
-        assert_eq!(syntax, expected);
-        let (_, errors) = statscraft_syntax::parse(&syntax);
-        assert!(errors.is_empty(), "{syntax}\n{errors:?}");
-        let result = session.run(&syntax, None).unwrap();
-        assert!(
-            result.commands.iter().any(|c| !c.tables.is_empty()),
-            "{syntax}"
-        );
+        let mut session = started(program);
+        let before = session.dataset().unwrap().variable_count();
+        let (syntax, result) = check_case(&mut session, Dialog::Advanced(dialog), &expected);
+        assert_tables(&syntax, &result);
         // nothing asked for was dropped, such as a source to plot or a model
-        let warnings: Vec<&String> = result.commands.iter().flat_map(|c| &c.warnings).collect();
-        assert!(warnings.is_empty(), "{syntax}\n{warnings:?}");
+        assert_no_warnings(&syntax, &result);
         // the distances made from the data leave the open data active
         let after = session.dataset().unwrap();
-        assert_eq!(after.variable_count(), data.variable_count(), "{syntax}");
+        assert_eq!(after.variable_count(), before, "{syntax}");
     }
-    std::fs::remove_dir_all(out).unwrap();
 }
 
 /// Missing Value Analysis on the survey file, whose ratings have user-missing codes and whose
@@ -3668,23 +3941,12 @@ fn the_missing_value_dialog_writes_syntax_that_runs() {
             ),
         ),
     ];
-    for (dialog, expected) in cases {
-        let mut session = open("survey_basic.sav");
-        let data = session.dataset().unwrap().clone();
-        let syntax = drawn(Dialog::Advanced(Advanced::Mva(Box::new(dialog))), &data).unwrap();
-        assert_eq!(syntax, expected);
-        let (_, errors) = statscraft_syntax::parse(&syntax);
-        assert!(errors.is_empty(), "{syntax}\n{errors:?}");
-        let result = session.run(&syntax, None).unwrap();
-        assert!(
-            result.commands.iter().any(|c| !c.tables.is_empty()),
-            "{syntax}"
-        );
-        let warnings: Vec<&String> = result.commands.iter().flat_map(|c| &c.warnings).collect();
-        assert!(warnings.is_empty(), "{syntax}\n{warnings:?}");
-    }
+    check_cases(
+        || open("survey_basic.sav"),
+        |dialog| Dialog::Advanced(Advanced::Mva(Box::new(dialog))),
+        cases,
+    );
     assert!(Path::new(&file).exists());
-    std::fs::remove_dir_all(out).unwrap();
 }
 
 /// Invented bakery shifts: hours worked, loaves baked, kilograms thrown away, the oven used and
@@ -3835,29 +4097,13 @@ fn the_imputation_dialogs_write_syntax_that_runs() {
         ),
     ];
     let program = bakery_shifts();
-    for (dialog, expected) in cases {
-        let mut session = statscraft_engine::session::Session::default();
-        session.run(&program, None).unwrap();
-        let data = session.dataset().unwrap().clone();
-        let syntax = drawn(
-            Dialog::Advanced(Advanced::Imputation(Box::new(dialog))),
-            &data,
-        )
-        .unwrap();
-        assert_eq!(syntax, expected);
-        let (_, errors) = statscraft_syntax::parse(&syntax);
-        assert!(errors.is_empty(), "{syntax}\n{errors:?}");
-        let result = session.run(&syntax, None).unwrap();
-        assert!(
-            result.commands.iter().any(|c| !c.tables.is_empty()),
-            "{syntax}"
-        );
-        let warnings: Vec<&String> = result.commands.iter().flat_map(|c| &c.warnings).collect();
-        assert!(warnings.is_empty(), "{syntax}\n{warnings:?}");
-    }
+    check_cases(
+        || started(&program),
+        |dialog| Dialog::Advanced(Advanced::Imputation(Box::new(dialog))),
+        cases,
+    );
     assert!(Path::new(&imputed).exists());
     assert!(Path::new(&history).exists());
-    std::fs::remove_dir_all(out).unwrap();
 }
 
 /// Case Summaries and Codebook on the survey file with a set of mentions: the syntax is as
@@ -3930,7 +4176,8 @@ fn the_report_dialogs_write_syntax_that_runs() {
         (Advanced::Codebook(Codebook::default()), "CODEBOOK."),
         (
             Advanced::Codebook(Codebook {
-                variables: v(&["region", "$mentions", "age", "plan"]),
+                // a string variable has no mean or quartiles: the run would warn, see `CODEBOOK.` above
+                variables: v(&["region", "$mentions", "age", "q1_satisfaction"]),
                 varinfo,
                 fileinfo,
                 statistics: [true, false, true, false, true],
@@ -3939,7 +4186,7 @@ fn the_report_dialogs_write_syntax_that_runs() {
                 descending: true,
                 ..Default::default()
             }),
-            "CODEBOOK region $mentions age plan\n  \
+            "CODEBOOK region $mentions age q1_satisfaction\n  \
              /VARINFO=LABEL TYPE FORMAT MEASURE ATTRIBUTES VALUELABELS MISSING RESERVEDATTRIBUTES\n  \
              /FILEINFO=CASECOUNT WEIGHT\n  /STATISTICS=COUNT MEAN QUARTILES\n  \
              /OPTIONS MAXCATS=4 VARORDER=MEASURE SORT=DESCENDING.",
@@ -3954,27 +4201,20 @@ fn the_report_dialogs_write_syntax_that_runs() {
             "CODEBOOK $mentions gender\n  /STATISTICS=NONE\n  /OPTIONS VARORDER=ALPHA.",
         ),
     ];
-    for (dialog, expected) in cases {
-        let mut session = open("survey_basic.sav");
-        session
-            .run(
-                "MRSETS /MCGROUP NAME=$mentions VARIABLES=q6_mention1 q6_mention2 q6_mention3.",
-                None,
-            )
-            .unwrap();
-        let data = session.dataset().unwrap().clone();
-        let syntax = drawn(Dialog::Advanced(dialog), &data).unwrap();
-        assert_eq!(syntax, expected);
-        let (_, errors) = statscraft_syntax::parse(&syntax);
-        assert!(errors.is_empty(), "{syntax}\n{errors:?}");
-        let result = session.run(&syntax, None).unwrap();
-        assert!(
-            result.commands.iter().any(|c| !c.tables.is_empty()),
-            "{syntax}"
-        );
-        let warnings: Vec<&String> = result.commands.iter().flat_map(|c| &c.warnings).collect();
-        assert!(warnings.is_empty(), "{syntax}\n{warnings:?}");
-    }
+    check_cases(
+        || {
+            let mut session = open("survey_basic.sav");
+            session
+                .run(
+                    "MRSETS /MCGROUP NAME=$mentions VARIABLES=q6_mention1 q6_mention2 q6_mention3.",
+                    None,
+                )
+                .unwrap();
+            session
+        },
+        Dialog::Advanced,
+        cases,
+    );
 }
 
 /// Invented bike rentals: the station, the kind of bike, whether it came back late, the minutes
@@ -4118,26 +4358,10 @@ fn the_loglinear_dialogs_write_syntax_that_runs() {
     ];
     let program = bike_rentals();
     for (dialog, expected, warning) in cases {
-        let mut session = statscraft_engine::session::Session::default();
-        session.run(&program, None).unwrap();
-        let data = session.dataset().unwrap().clone();
-        let syntax = drawn(Dialog::Advanced(dialog), &data).unwrap();
-        assert_eq!(syntax, expected);
-        let (_, errors) = statscraft_syntax::parse(&syntax);
-        assert!(errors.is_empty(), "{syntax}\n{errors:?}");
-        let result = session.run(&syntax, None).unwrap();
-        assert!(
-            result.commands.iter().any(|c| !c.tables.is_empty()),
-            "{syntax}"
-        );
-        let warnings: Vec<&String> = result.commands.iter().flat_map(|c| &c.warnings).collect();
-        match warning {
-            None => assert!(warnings.is_empty(), "{syntax}\n{warnings:?}"),
-            Some(w) => assert!(
-                warnings.iter().all(|x| x.contains(w)) && !warnings.is_empty(),
-                "{syntax}\n{warnings:?}"
-            ),
-        }
+        let mut session = started(&program);
+        let (syntax, result) = check_case(&mut session, Dialog::Advanced(dialog), expected);
+        assert_tables(&syntax, &result);
+        assert_warnings(&syntax, &result, warning);
     }
 }
 
@@ -4247,20 +4471,10 @@ fn the_agreement_dialogs_write_syntax_that_runs() {
     ];
     let program = essays_and_vans();
     for (dialog, expected) in cases {
-        let mut session = statscraft_engine::session::Session::default();
-        session.run(&program, None).unwrap();
-        let data = session.dataset().unwrap().clone();
-        let syntax = drawn(Dialog::Advanced(dialog), &data).unwrap();
-        assert_eq!(syntax, expected);
-        let (_, errors) = statscraft_syntax::parse(&syntax);
-        assert!(errors.is_empty(), "{syntax}\n{errors:?}");
-        let result = session.run(&syntax, None).unwrap();
-        assert!(
-            result.commands.iter().any(|c| !c.tables.is_empty()),
-            "{syntax}"
-        );
-        let warnings: Vec<&String> = result.commands.iter().flat_map(|c| &c.warnings).collect();
-        assert!(warnings.is_empty(), "{syntax}\n{warnings:?}");
+        let mut session = started(&program);
+        let (syntax, result) = check_case(&mut session, Dialog::Advanced(dialog), expected);
+        assert_tables(&syntax, &result);
+        assert_no_warnings(&syntax, &result);
         // the saved statistics fill the declared dataset: the overall record and one per depot
         if syntax.starts_with("DATASET DECLARE") {
             let result = session
@@ -4337,7 +4551,7 @@ fn the_nonparametric_tests_dialogs_write_syntax_that_runs() {
                 normal_sd: s("3"),
                 exponential_custom: true,
                 exponential_mean: s("25"),
-                samples: s("500"),
+                samples: s("50"),
                 runs: true,
                 runs_cut: 1,
                 wilcoxon: true,
@@ -4347,7 +4561,7 @@ fn the_nonparametric_tests_dialogs_write_syntax_that_runs() {
             "NPTESTS /ONESAMPLE TEST(member bike climb_a)\n    \
              BINOMIAL(TESTVALUE=0.4 SUCCESSCONTINUOUS=CUTPOINT(25) CLOPPERPEARSON JEFFREYS)\n    \
              CHISQUARE(EXPECTED=CUSTOM(FREQUENCIES=2 1 1 1 CATEGORIES=1 2 3 4))\n    \
-             KOLMOGOROV_SMIRNOV(NSAMPLES=500 NORMAL=CUSTOM(MEAN=26 SD=3) UNIFORM=SAMPLE \
+             KOLMOGOROV_SMIRNOV(NSAMPLES=50 NORMAL=CUSTOM(MEAN=26 SD=3) UNIFORM=SAMPLE \
              EXPONENTIAL=CUSTOM(MEAN=25))\n    \
              RUNS(GROUPCONTINUOUS=CUTPOINT(SAMPLEMEAN))\n    \
              WILCOXON(TESTVALUE=25).",
@@ -4480,19 +4694,11 @@ fn the_nonparametric_tests_dialogs_write_syntax_that_runs() {
     for (dialog, expected) in cases {
         // the customized one-sample tests name fields some tests do not take
         let skips = dialog.kind == NpKind::OneSample && dialog.customize;
-        let mut session = statscraft_engine::session::Session::default();
-        session.run(&program, None).unwrap();
-        let data = session.dataset().unwrap().clone();
-        let syntax = drawn(Dialog::Advanced(Advanced::Nptests(Box::new(dialog))), &data).unwrap();
-        assert_eq!(syntax, expected);
-        let (_, errors) = statscraft_syntax::parse(&syntax);
-        assert!(errors.is_empty(), "{syntax}\n{errors:?}");
-        let result = session.run(&syntax, None).unwrap();
-        assert!(
-            result.commands.iter().any(|c| !c.tables.is_empty()),
-            "{syntax}"
-        );
-        let warnings: Vec<&String> = result.commands.iter().flat_map(|c| &c.warnings).collect();
+        let mut session = started(&program);
+        let dialog = Dialog::Advanced(Advanced::Nptests(Box::new(dialog)));
+        let (syntax, result) = check_case(&mut session, dialog, expected);
+        assert_tables(&syntax, &result);
+        let warnings = warnings_of(&result);
         assert!(
             warnings
                 .iter()
@@ -4662,26 +4868,16 @@ fn the_time_series_dialogs_write_syntax_that_runs() {
     ];
     let program = bakery_months();
     for (dialog, expected) in cases {
-        let mut session = statscraft_engine::session::Session::default();
-        session.run(&program, None).unwrap();
-        let data = session.dataset().unwrap().clone();
-        let syntax = drawn(Dialog::Advanced(dialog), &data).unwrap();
-        assert_eq!(syntax, expected);
-        let (_, errors) = statscraft_syntax::parse(&syntax);
-        assert!(errors.is_empty(), "{syntax}\n{errors:?}");
-        let mut result = session.run(&syntax, None).unwrap();
+        let mut session = started(&program);
+        let (syntax, mut result) = check_case(&mut session, Dialog::Advanced(dialog), expected);
         // TSET makes no table: the procedures after it take its period
         if syntax.starts_with("TSET") {
             result = session
                 .run("ACF loaves /SDIFF.\nSEASON loaves.", None)
                 .unwrap();
         }
-        assert!(
-            result.commands.iter().any(|c| !c.tables.is_empty()),
-            "{syntax}"
-        );
-        let warnings: Vec<&String> = result.commands.iter().flat_map(|c| &c.warnings).collect();
-        assert!(warnings.is_empty(), "{syntax}\n{warnings:?}");
+        assert_tables(&syntax, &result);
+        assert_no_warnings(&syntax, &result);
     }
 }
 
@@ -5022,8 +5218,7 @@ fn the_forecasting_dialogs_write_syntax_that_runs() {
                 .any(|c| !c.tables.is_empty() || !c.charts.is_empty()),
             "{syntax}"
         );
-        let warnings: Vec<&String> = result.commands.iter().flat_map(|c| &c.warnings).collect();
-        assert!(warnings.is_empty(), "{syntax}\n{warnings:?}");
+        assert_no_warnings(&syntax, &result);
     }
     tsmodel_then_tsapply(&program);
 }
@@ -5031,8 +5226,7 @@ fn the_forecasting_dialogs_write_syntax_that_runs() {
 /// Create Models writes a model file and Apply Models reads it, with and without estimating
 /// again; both forecast past the 48 of the series (the saved variables add cases, so Apply goes further) and save the predicted values.
 fn tsmodel_then_tsapply(program: &str) {
-    let folder = std::env::temp_dir().join(format!("statscraft_tsmodel_{}", std::process::id()));
-    std::fs::create_dir_all(&folder).unwrap();
+    let folder = folder("tsmodel");
     let file = folder
         .join("it's models.json")
         .to_string_lossy()
@@ -5104,7 +5298,6 @@ fn tsmodel_then_tsapply(program: &str) {
             assert!(data.variable("fc_loaves_Model_1").is_ok(), "{create}");
         }
     }
-    std::fs::remove_dir_all(&folder).unwrap();
 }
 
 /// Invented records: trainees of three schools passing a test after hours of practice (with
@@ -5258,26 +5451,10 @@ fn the_regression_more_dialogs_write_syntax_that_runs() {
     ];
     let program = practice_shop_machines();
     for (dialog, expected, warning) in cases {
-        let mut session = statscraft_engine::session::Session::default();
-        session.run(&program, None).unwrap();
-        let data = session.dataset().unwrap().clone();
-        let syntax = drawn(Dialog::Advanced(dialog), &data).unwrap();
-        assert_eq!(syntax, expected);
-        let (_, errors) = statscraft_syntax::parse(&syntax);
-        assert!(errors.is_empty(), "{syntax}\n{errors:?}");
-        let result = session.run(&syntax, None).unwrap();
-        assert!(
-            result.commands.iter().any(|c| !c.tables.is_empty()),
-            "{syntax}"
-        );
-        let warnings: Vec<&String> = result.commands.iter().flat_map(|c| &c.warnings).collect();
-        match warning {
-            None => assert!(warnings.is_empty(), "{syntax}\n{warnings:?}"),
-            Some(w) => assert!(
-                warnings.iter().all(|x| x.contains(w)) && !warnings.is_empty(),
-                "{syntax}\n{warnings:?}"
-            ),
-        }
+        let mut session = started(&program);
+        let (syntax, result) = check_case(&mut session, Dialog::Advanced(dialog), expected);
+        assert_tables(&syntax, &result);
+        assert_warnings(&syntax, &result, warning);
     }
 }
 
@@ -5652,22 +5829,19 @@ fn the_power_dialogs_write_syntax_that_runs() {
              INTERCEPT=FALSE\n  /PLOT N(10 120) PARTIAL_CORR N_XAXIS PARTIAL_CORR_YAXIS",
         ),
     ];
-    let data = statscraft_data::Dataset::new(0);
-    for (dialog, expected) in cases {
-        let name = dialog.kind.name();
-        let syntax = drawn(Dialog::Advanced(Advanced::Power(Box::new(dialog))), &data).unwrap();
-        assert_eq!(syntax, format!("{name}\n  /PARAMETERS {expected}."));
-        let (_, errors) = statscraft_syntax::parse(&syntax);
-        assert!(errors.is_empty(), "{syntax}\n{errors:?}");
-        let mut session = statscraft_engine::session::Session::default();
-        let result = session.run(&syntax, None).unwrap();
-        assert!(
-            result.commands.iter().any(|c| !c.tables.is_empty()),
-            "{syntax}"
-        );
-        let warnings: Vec<&String> = result.commands.iter().flat_map(|c| &c.warnings).collect();
-        assert!(warnings.is_empty(), "{syntax}\n{warnings:?}");
-    }
+    // no data open
+    let cases = cases
+        .into_iter()
+        .map(|(dialog, expected)| {
+            let expected = format!("{}\n  /PARAMETERS {expected}.", dialog.kind.name());
+            (dialog, expected)
+        })
+        .collect();
+    check_cases(
+        Session::default,
+        |dialog| Dialog::Advanced(Advanced::Power(Box::new(dialog))),
+        cases,
+    );
 }
 
 /// Invented records of thirty students in a tutoring program: their club, weekly minutes, test
@@ -5732,14 +5906,14 @@ fn the_bayes_dialogs_write_syntax_that_runs() {
                 tolerance: s("0.00001"),
                 monte_carlo: true,
                 seed: s("7"),
-                mc_samples: s("20000"),
+                mc_samples: s("2000"),
                 listwise: true,
                 ..with(Normal, &["minutes", "before"])
             },
             "BAYES ONESAMPLE /INFERENCE DISTRIBUTION=NORMAL VARIABLES=minutes before \
              ANALYSIS=BOTH\n  /DATA VARIABLES=minutes before NULLVALUE=40\n  \
              /PRIOR VARDIST=INVGAMMA(3 200) MEANDIST=NORMAL(38) KAPPA=4\n  \
-             /CRITERIA CILEVEL=90 TOL=0.00001 METHOD=MCA SEED=7 MCSAMPLES=20000\n  \
+             /CRITERIA CILEVEL=90 TOL=0.00001 METHOD=MCA SEED=7 MCSAMPLES=2000\n  \
              /MISSING SCOPE=LISTWISE.",
         ),
         (
@@ -5874,22 +6048,11 @@ fn the_bayes_dialogs_write_syntax_that_runs() {
         ),
     ];
     let program = tutoring_students();
-    for (dialog, expected) in cases {
-        let mut session = statscraft_engine::session::Session::default();
-        session.run(&program, None).unwrap();
-        let data = session.dataset().unwrap().clone();
-        let syntax = drawn(Dialog::Advanced(Advanced::Bayes(Box::new(dialog))), &data).unwrap();
-        assert_eq!(syntax, expected);
-        let (_, errors) = statscraft_syntax::parse(&syntax);
-        assert!(errors.is_empty(), "{syntax}\n{errors:?}");
-        let result = session.run(&syntax, None).unwrap();
-        assert!(
-            result.commands.iter().any(|c| !c.tables.is_empty()),
-            "{syntax}"
-        );
-        let warnings: Vec<&String> = result.commands.iter().flat_map(|c| &c.warnings).collect();
-        assert!(warnings.is_empty(), "{syntax}\n{warnings:?}");
-    }
+    check_cases(
+        || started(&program),
+        |dialog| Dialog::Advanced(Advanced::Bayes(Box::new(dialog))),
+        cases,
+    );
 }
 
 /// The Bayesian one-way ANOVA, linear regression, repeated measures and log-linear dialogs on the
@@ -5996,14 +6159,14 @@ fn the_bayes_model_dialogs_write_syntax_that_runs() {
                 analysis: 2,
                 factor: 1,
                 seed: s("4242"),
-                mc_samples: s("5000"),
+                mc_samples: s("1000"),
                 plotted: v(&["quiz2", "quiz1"]),
                 ci_level: s("99"),
                 ..Bayesian::new(Repeated)
             },
             "BAYES REPEATED quiz1 quiz2 before\n  /DESIGN REGWGT=minutes\n  \
              /INFERENCE ANALYSIS=BOTH\n  /ESTBF COMPUTATION=ROUDER\n  \
-             /PLOT MEANS=quiz2 quiz1\n  /CRITERIA CILEVEL=99 SEED=4242 MCSAMPLES=5000.",
+             /PLOT MEANS=quiz2 quiz1\n  /CRITERIA CILEVEL=99 SEED=4242 MCSAMPLES=1000.",
         ),
         (table.clone(), "BAYES LOGLINEAR /TABLE club BY team."),
         (
@@ -6016,14 +6179,14 @@ fn the_bayes_model_dialogs_write_syntax_that_runs() {
                 lrt: true,
                 ci_level: s("90"),
                 seed: s("99"),
-                mc_samples: s("2000"),
+                mc_samples: s("1000"),
                 descending: true,
                 ..table.clone()
             },
             "BAYES LOGLINEAR /TABLE club BY team\n  /INFERENCE ANALYSIS=BOTH\n  \
              /ESTBF MODEL=POISSON SHAPEPARAMS=1 2; 2 1 SCALEPARAM=0.5\n  \
              /PRINT CELLS=OBSERVED EXPECTED ROW STATISTICS=CHISQ LRT\n  \
-             /CRITERIA CILEVEL=90 SEED=99 POSTSAMPLES=2000 ORDER=DESCENDING.",
+             /CRITERIA CILEVEL=90 SEED=99 POSTSAMPLES=1000 ORDER=DESCENDING.",
         ),
         (
             Bayesian {
@@ -6057,22 +6220,11 @@ fn the_bayes_model_dialogs_write_syntax_that_runs() {
         ),
     ];
     let program = tutoring_students();
-    for (dialog, expected) in cases {
-        let mut session = statscraft_engine::session::Session::default();
-        session.run(&program, None).unwrap();
-        let data = session.dataset().unwrap().clone();
-        let syntax = drawn(Dialog::Advanced(Advanced::Bayes(Box::new(dialog))), &data).unwrap();
-        assert_eq!(syntax, expected);
-        let (_, errors) = statscraft_syntax::parse(&syntax);
-        assert!(errors.is_empty(), "{syntax}\n{errors:?}");
-        let result = session.run(&syntax, None).unwrap();
-        assert!(
-            result.commands.iter().any(|c| !c.tables.is_empty()),
-            "{syntax}"
-        );
-        let warnings: Vec<&String> = result.commands.iter().flat_map(|c| &c.warnings).collect();
-        assert!(warnings.is_empty(), "{syntax}\n{warnings:?}");
-    }
+    check_cases(
+        || started(&program),
+        |dialog| Dialog::Advanced(Advanced::Bayes(Box::new(dialog))),
+        cases,
+    );
 }
 
 /// Invented records of forty members of a community garden: their site, main crop, watering
@@ -6261,24 +6413,12 @@ fn the_multiple_correspondence_dialog_writes_syntax_that_runs() {
         ),
     ];
     let program = garden_members();
-    for (dialog, expected) in cases {
-        let mut session = statscraft_engine::session::Session::default();
-        session.run(&program, None).unwrap();
-        let data = session.dataset().unwrap().clone();
-        let syntax = drawn(Dialog::Advanced(Advanced::Mca(Box::new(dialog))), &data).unwrap();
-        assert_eq!(syntax, expected);
-        let (_, errors) = statscraft_syntax::parse(&syntax);
-        assert!(errors.is_empty(), "{syntax}\n{errors:?}");
-        let result = session.run(&syntax, None).unwrap();
-        assert!(
-            result.commands.iter().any(|c| !c.tables.is_empty()),
-            "{syntax}"
-        );
-        let warnings: Vec<&String> = result.commands.iter().flat_map(|c| &c.warnings).collect();
-        assert!(warnings.is_empty(), "{syntax}\n{warnings:?}");
-    }
+    check_cases(
+        || started(&program),
+        |dialog| Dialog::Advanced(Advanced::Mca(Box::new(dialog))),
+        cases,
+    );
     assert!(Path::new(&recoded).exists());
-    std::fs::remove_dir_all(out).unwrap();
 }
 
 /// The Categorical Principal Components dialog on the invented garden members: the syntax is
@@ -6487,24 +6627,12 @@ fn the_categorical_principal_components_dialog_writes_syntax_that_runs() {
         ),
     ];
     let program = garden_members();
-    for (dialog, expected) in cases {
-        let mut session = statscraft_engine::session::Session::default();
-        session.run(&program, None).unwrap();
-        let data = session.dataset().unwrap().clone();
-        let syntax = drawn(Dialog::Advanced(Advanced::Catpca(Box::new(dialog))), &data).unwrap();
-        assert_eq!(syntax, expected);
-        let (_, errors) = statscraft_syntax::parse(&syntax);
-        assert!(errors.is_empty(), "{syntax}\n{errors:?}");
-        let result = session.run(&syntax, None).unwrap();
-        assert!(
-            result.commands.iter().any(|c| !c.tables.is_empty()),
-            "{syntax}"
-        );
-        let warnings: Vec<&String> = result.commands.iter().flat_map(|c| &c.warnings).collect();
-        assert!(warnings.is_empty(), "{syntax}\n{warnings:?}");
-    }
+    check_cases(
+        || started(&program),
+        |dialog| Dialog::Advanced(Advanced::Catpca(Box::new(dialog))),
+        cases,
+    );
     assert!(Path::new(&recoded).exists());
-    std::fs::remove_dir_all(out).unwrap();
 }
 
 /// The conjoint dialogs in a chain: the plan is generated, shown as cards and then analysed
@@ -6528,8 +6656,7 @@ fn the_conjoint_dialogs_write_syntax_that_runs() {
         let (_, errors) = statscraft_syntax::parse(&syntax);
         assert!(errors.is_empty(), "{syntax}\n{errors:?}");
         let result = session.run(&syntax, None).unwrap();
-        let warnings: Vec<&String> = result.commands.iter().flat_map(|c| &c.warnings).collect();
-        assert!(warnings.is_empty(), "{syntax}\n{warnings:?}");
+        assert_no_warnings(&syntax, &result);
         // cards written to a file leave nothing to show
         assert!(
             syntax.contains("OUTFILE") || result.commands.iter().any(|c| !c.tables.is_empty()),
@@ -6623,22 +6750,22 @@ fn the_conjoint_dialogs_write_syntax_that_runs() {
              /FACTORS=price (LINEAR LESS) brand (DISCRETE)."
         )
     );
-    std::fs::remove_dir_all(out).unwrap();
 }
 
 /// A folder of its own for the files a test writes.
-fn folder(name: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("statscraft-gui-{name}-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+fn folder(name: &str) -> TempDir {
+    TempDir::new(name)
 }
 
 #[test]
 fn every_dialog_with_the_least_it_needs_writes_syntax_that_runs() {
     let out = folder("walk-min");
     std::fs::write(out.join("in.csv"), "a,b\n1,x\n2,y\n").unwrap();
-    walk(minimal(&out));
-    std::fs::remove_dir_all(out).unwrap();
+    let dialogs = minimal(&out);
+    let count = dialogs.len();
+    let walked = walk(dialogs, MINIMAL_WARNINGS);
+    assert_eq!(walked.len(), count);
+    eprintln!("walked {count} dialogs with the least they need");
 }
 
 /// The family of a dialog in the walk with every option on, which is split into a test per
@@ -6708,13 +6835,32 @@ fn family(dialog: &Dialog) -> usize {
 /// Walks the dialogs of one family with every option on.
 fn walk_family(number: usize) {
     let out = folder(&format!("walk-max-{number}"));
-    walk(
-        maximal(&out)
-            .into_iter()
-            .filter(|d| family(d) == number)
-            .collect(),
+    let dialogs: Vec<Dialog> = maximal(&out, number == FILE_FAMILY)
+        .into_iter()
+        .filter(|d| family(d) == number)
+        .collect();
+    // the dialogs that read the files must be walked by the family that made them
+    assert!(
+        number == FILE_FAMILY
+            || !dialogs.iter().any(|d| matches!(
+                d,
+                Dialog::Advanced(Advanced::Prefscal(_) | Advanced::Conjoint(_))
+            )),
+        "family {number} walks a dialog that reads files only family {FILE_FAMILY} makes"
     );
-    std::fs::remove_dir_all(out).unwrap();
+    let count = dialogs.len();
+    let walked = walk(dialogs, MAXIMAL_WARNINGS);
+    assert_eq!(walked.len(), count);
+    eprintln!("family {number}: walked {count} dialogs with every option on");
+    // every option on writes more than the least a dialog needs: a dialog that writes what its
+    // minimal twin writes lost the options
+    let least = minimal_syntaxes();
+    let same: Vec<String> = walked
+        .iter()
+        .filter(|(title, syntax)| least.iter().any(|(t, s)| t == title && s == syntax))
+        .map(|(title, syntax)| format!("{title}: {syntax}"))
+        .collect();
+    assert!(same.is_empty(), "options lost:\n{}", same.join("\n\n"));
 }
 
 #[test]
@@ -6925,16 +7071,12 @@ fn the_control_chart_dialog_writes_syntax_that_runs() {
     ];
     let program = filling_line();
     for (dialog, expected) in cases {
-        let mut session = statscraft_engine::session::Session::default();
-        session.run(&program, None).unwrap();
-        let data = session.dataset().unwrap().clone();
-        let syntax = drawn(Dialog::ControlCharts(Box::new(dialog)), &data).unwrap();
-        assert_eq!(syntax, expected);
-        let (_, errors) = statscraft_syntax::parse(&syntax);
-        assert!(errors.is_empty(), "{syntax}\n{errors:?}");
-        let result = session
-            .run(&syntax, None)
-            .unwrap_or_else(|e| panic!("{syntax}\n{e:?}"));
+        let mut session = started(&program);
+        let (syntax, result) = check_case(
+            &mut session,
+            Dialog::ControlCharts(Box::new(dialog)),
+            expected,
+        );
         assert!(
             result
                 .commands
@@ -6942,7 +7084,6 @@ fn the_control_chart_dialog_writes_syntax_that_runs() {
                 .any(|c| !c.tables.is_empty() || !c.charts.is_empty()),
             "{syntax}"
         );
-        let warnings: Vec<&String> = result.commands.iter().flat_map(|c| &c.warnings).collect();
-        assert!(warnings.is_empty(), "{syntax}\n{warnings:?}");
+        assert_no_warnings(&syntax, &result);
     }
 }

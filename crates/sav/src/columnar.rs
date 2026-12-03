@@ -79,6 +79,8 @@ pub struct ColumnarBatchBuilder {
     /// The output schema.
     schema: Arc<Schema>,
     rows_appended: usize,
+    /// Numeric values that were NaN or infinite (kept as stored).
+    not_finite: usize,
     /// Reusable byte buffer for string assembly (avoids per-string allocation).
     /// Used only in the sequential path; parallel paths use thread-local buffers.
     string_buf: Vec<u8>,
@@ -165,6 +167,7 @@ impl ColumnarBatchBuilder {
             file_encoding: dict.file_encoding,
             schema: Arc::new(Schema::new(fields)),
             rows_appended: 0,
+            not_finite: 0,
             string_buf: Vec::with_capacity(1024),
         }
     }
@@ -210,10 +213,11 @@ impl ColumnarBatchBuilder {
         let mappings = &self.mappings;
         let file_encoding = self.file_encoding;
         if parallel {
-            self.builders
+            self.not_finite += self
+                .builders
                 .par_iter_mut()
                 .zip(mappings.par_iter())
-                .for_each(|(builder, mapping)| {
+                .map(|(builder, mapping)| {
                     let mut local_buf = Vec::with_capacity(256);
                     push_column(
                         builder,
@@ -222,11 +226,12 @@ impl ColumnarBatchBuilder {
                         slots_per_row,
                         mapping,
                         file_encoding,
-                    );
-                });
+                    )
+                })
+                .sum::<usize>();
         } else {
             for (builder, mapping) in self.builders.iter_mut().zip(mappings) {
-                push_column(
+                self.not_finite += push_column(
                     builder,
                     &mut self.string_buf,
                     slots,
@@ -257,13 +262,19 @@ impl ColumnarBatchBuilder {
     pub fn len(&self) -> usize {
         self.rows_appended
     }
+
+    /// How many numeric values were NaN or infinite (kept as stored).
+    pub fn not_finite(&self) -> usize {
+        self.not_finite
+    }
 }
 
 // ---------------------------------------------------------------------------
 // Column processing helpers (shared by parallel, sequential, and tiled paths)
 // ---------------------------------------------------------------------------
 
-/// Append one column of whole rows (`slots_per_row` slots each) to its builder.
+/// Append one column of whole rows (`slots_per_row` slots each) to its builder. Returns how
+/// many numeric values were NaN or infinite; they are kept as stored, and the reader says so.
 #[inline(always)]
 fn push_column(
     builder: &mut ColBuilder,
@@ -272,13 +283,18 @@ fn push_column(
     slots_per_row: usize,
     mapping: &ColumnMapping,
     file_encoding: &'static Encoding,
-) {
+) -> usize {
+    let mut not_finite = 0;
     match builder {
         ColBuilder::Float64(builder) => {
             for row in slots.chunks_exact(slots_per_row) {
-                match row.get(mapping.slot_index) {
-                    Some(bytes) if !is_sysmis(f64::from_le_bytes(*bytes)) => {
-                        builder.append_value(f64::from_le_bytes(*bytes))
+                match row
+                    .get(mapping.slot_index)
+                    .map(|bytes| f64::from_le_bytes(*bytes))
+                {
+                    Some(v) if !is_sysmis(v) => {
+                        not_finite += usize::from(!v.is_finite());
+                        builder.append_value(v)
                     }
                     _ => builder.append_null(),
                 }
@@ -299,6 +315,7 @@ fn push_column(
             }
         }
     }
+    not_finite
 }
 
 // ---------------------------------------------------------------------------
@@ -350,6 +367,6 @@ fn push_string_from_raw_slots(
 
     string_buf.truncate(width);
     let trimmed = io_utils::trim_trailing_padding(string_buf);
-    let decoded = encoding::decode_str_lossy(trimmed, file_encoding);
+    let decoded = encoding::decode_value(trimmed, file_encoding);
     builder.append_value(&*decoded);
 }

@@ -65,9 +65,9 @@ use crate::dist::{chi_square_p, f_p, t_p, t_quantile};
 use crate::genlin::value_matches;
 use crate::glm::{
     Data, Fit, Part, combinations, covariate_note, covariate_values, effects_of, emmeans_l,
-    gef_basis, ginverse, intercept_term, key_value_text, l_row,
+    gef_basis, ginverse_scaled, intercept_term, key_value_text, l_row,
 };
-use crate::matrix::{Matrix, inverse, multiply, transpose};
+use crate::matrix::{Matrix, inverse_scaled, multiply, transpose};
 use crate::npar_tests::text;
 use crate::plum::{cdf, cell_probabilities, link_name};
 use crate::regression::{plain, table};
@@ -171,7 +171,7 @@ fn wald(est: &Estimates, l: &Matrix, k: &[f64]) -> Option<Wald> {
         .collect();
     let lt = transpose(l);
     let a = multiply(&multiply(l, &est.v), &lt);
-    let (ainv, r) = ginverse(&a, 1e-10);
+    let (ainv, r) = ginverse_scaled(&a, 1e-10);
     if r == 0 {
         return None;
     }
@@ -180,7 +180,7 @@ fn wald(est: &Estimates, l: &Matrix, k: &[f64]) -> Option<Wald> {
     let x2 = form(&ainv);
     let adjusted = est.vs.as_ref().and_then(|vs| {
         let s = multiply(&multiply(l, vs), &lt);
-        let (sinv, _) = ginverse(&s, 1e-10);
+        let (sinv, _) = ginverse_scaled(&s, 1e-10);
         let x2s = form(&sinv);
         let delta = multiply(&sinv, &a);
         let tr = trace(&delta);
@@ -407,7 +407,7 @@ impl LogitModel<'_> {
 /// The inverse of the information matrix, or a generalized inverse when it is singular (with
 /// one warning however often that happens).
 fn information_inverse(name: &str, info: &Matrix, warnings: &mut Vec<String>) -> Matrix {
-    match inverse(info) {
+    match inverse_scaled(info) {
         Some((m, _)) => m,
         None => {
             let note = format!(
@@ -416,7 +416,7 @@ fn information_inverse(name: &str, info: &Matrix, warnings: &mut Vec<String>) ->
             if !warnings.contains(&note) {
                 warnings.push(note);
             }
-            ginverse(info, 1e-12).0
+            ginverse_scaled(info, 1e-12).0
         }
     }
 }
@@ -970,7 +970,10 @@ impl Engine {
         if effects.is_empty() {
             return Err(Error(format!("{name}: the model has no effects")));
         }
+        crate::glm::check_columns(name, &d, &effects)?;
         let fit = Fit::new(&d, effects, &d.y, c.criteria.singular);
+        // the design of every case: these models work on the rows, the guard above bounds them
+        let fit_x = fit.design(&d);
         let p = fit.p;
         let df = c.criteria.df.unwrap_or(design.df);
         let big_n = design.total_w;
@@ -1030,8 +1033,7 @@ impl Engine {
         let est = if let Some(o) = c.ordinal {
             // the regression columns: the non-redundant ones but the intercept
             let cols: Vec<usize> = (1..p).filter(|&j| !fit.redundant[j]).collect();
-            let x: Vec<Vec<f64>> = fit
-                .x
+            let x: Vec<Vec<f64>> = fit_x
                 .iter()
                 .map(|row| cols.iter().map(|&j| row[j]).collect())
                 .collect();
@@ -1128,7 +1130,7 @@ impl Engine {
             let b: Vec<f64> = (0..p).map(|j| fit.b[j][0]).collect();
             let mut us = vec![vec![0.0; n]; p];
             for (r, &i) in rows.iter().enumerate() {
-                let x = &fit.x[r];
+                let x = &fit_x[r];
                 let resid = d.y[r][0] - x.iter().zip(&b).map(|(a, b)| a * b).sum::<f64>();
                 for j in 0..p {
                     us[j][i] = x[j] * resid;
@@ -1148,7 +1150,7 @@ impl Engine {
         } else {
             let cols: Vec<usize> = (0..p).filter(|&j| !fit.redundant[j]).collect();
             let model = LogitModel {
-                x: &fit.x,
+                x: &fit_x,
                 w: &w_rows,
                 y: &category_of,
                 cols: cols.clone(),
@@ -1164,7 +1166,7 @@ impl Engine {
                 for (l, &k) in others.iter().enumerate() {
                     let resid = f64::from(u8::from(category_of[r] == k)) - probs[k];
                     for (s, &col) in cols.iter().enumerate() {
-                        us[l * q + s][i] = resid * fit.x[r][col];
+                        us[l * q + s][i] = resid * fit_x[r][col];
                     }
                 }
             }
@@ -1450,7 +1452,7 @@ impl Engine {
                 let centre = if intercept { mean } else { 0.0 };
                 for (r, w) in w_rows.iter().enumerate() {
                     let y = d.y[r][0];
-                    let pred: f64 = fit.x[r].iter().zip(&est.b).map(|(a, b)| a * b).sum();
+                    let pred: f64 = fit_x[r].iter().zip(&est.b).map(|(a, b)| a * b).sum();
                     sse += w * (y - pred).powi(2);
                     sst += w * (y - centre).powi(2);
                 }
@@ -2719,7 +2721,7 @@ impl Engine {
                     let is_pred = matches!(s, CsModelSave::Pred(_));
                     let values = (0..rows.len())
                         .map(|r| {
-                            let pred: f64 = fit.x[r].iter().zip(&est.b).map(|(a, b)| a * b).sum();
+                            let pred: f64 = fit_x[r].iter().zip(&est.b).map(|(a, b)| a * b).sum();
                             (d.case[r], if is_pred { pred } else { d.y[r][0] - pred })
                         })
                         .collect();
@@ -2838,6 +2840,7 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::glm::ginverse;
 
     #[test]
     fn the_estimable_functions_of_a_factor_a_covariate_and_their_interaction() {

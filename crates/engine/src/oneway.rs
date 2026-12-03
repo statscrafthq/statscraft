@@ -60,7 +60,12 @@ pub(crate) fn group(pairs: &[(f64, f64)]) -> Group {
         w,
         mean,
         css: squares,
-        variance: squares / (w - 1.0),
+        // no sample variance for a weighted count of 1 or less (a negative one for less)
+        variance: if w > 1.0 {
+            squares / (w - 1.0)
+        } else {
+            f64::NAN
+        },
         min: pairs.iter().map(|p| p.0).fold(f64::INFINITY, f64::min),
         max: pairs.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max),
     }
@@ -78,6 +83,7 @@ fn test_name(test: Posthoc) -> &'static str {
         Posthoc::Snk => "Student-Newman-Keuls",
         Posthoc::TukeyB => "Tukey B",
         Posthoc::Duncan => "Duncan",
+        Posthoc::Waller(_) => "Waller-Duncan",
         Posthoc::Gt2 => "Hochberg",
         Posthoc::Gabriel => "Gabriel",
         Posthoc::Fregw => "Ryan-Einot-Gabriel-Welsch F",
@@ -94,7 +100,12 @@ fn test_name(test: Posthoc) -> &'static str {
 fn range_only(test: Posthoc) -> bool {
     matches!(
         test,
-        Posthoc::Snk | Posthoc::TukeyB | Posthoc::Duncan | Posthoc::Fregw | Posthoc::Qregw
+        Posthoc::Snk
+            | Posthoc::TukeyB
+            | Posthoc::Duncan
+            | Posthoc::Fregw
+            | Posthoc::Qregw
+            | Posthoc::Waller(_)
     )
 }
 
@@ -130,8 +141,24 @@ fn subsets(test: Posthoc, sorted: &[Group], within: f64, df: f64, alpha: f64) ->
             }
         })
         .collect();
-    // the significance of the range of means i..=j, None for Tukey's b, and whether the range
-    // is significant
+    // the Waller-Duncan critical difference, the same for every range: t_B s sqrt(2/n) with the
+    // F ratio of the one-way analysis
+    let waller = match test {
+        // no spread within the groups: any difference of means is beyond doubt
+        Posthoc::Waller(_) if within <= 0.0 => 0.0,
+        Posthoc::Waller(ratio) => {
+            let w: f64 = sorted.iter().map(|g| g.w).sum();
+            let grand = sorted.iter().map(|g| g.w * g.mean).sum::<f64>() / w;
+            let between: f64 = sorted.iter().map(|g| g.w * (g.mean - grand).powi(2)).sum();
+            let f_ratio = between / (kf - 1.0) / within;
+            crate::waller::waller_t(f64::from(ratio), f_ratio, kf - 1.0, df)
+                * s
+                * (2.0 / harmonic).sqrt()
+        }
+        _ => f64::NAN,
+    };
+    // the significance of the range of means i..=j, None for Tukey's b and Waller-Duncan, and
+    // whether the range is significant
     let test_range = |i: usize, j: usize| -> (Option<f64>, bool) {
         let r = (j - i + 1) as f64;
         let range = sorted[j].mean - sorted[i].mean;
@@ -180,6 +207,8 @@ fn subsets(test: Posthoc, sorted: &[Group], within: f64, df: f64, alpha: f64) ->
                 let critical = (quantiles[j - i + 1] + quantiles[k]) / 2.0;
                 return (None, q > critical);
             }
+            // equal means are never told apart, even when the critical difference is 0
+            Posthoc::Waller(_) => return (None, range > 0.0 && range >= waller),
             _ => unreachable!("not a range test"),
         };
         let sig = sig.clamp(0.0, 1.0);
@@ -203,7 +232,7 @@ fn subsets(test: Posthoc, sorted: &[Group], within: f64, df: f64, alpha: f64) ->
         }
     }
     // a mean that differs from all others is a subset of its own
-    let alone = test != Posthoc::TukeyB;
+    let alone = !matches!(test, Posthoc::TukeyB | Posthoc::Waller(_));
     for i in 0..k {
         if !found.iter().any(|&(a, b, _)| a <= i && i <= b) {
             found.push((i, i, alone.then_some(1.0)));
@@ -278,6 +307,40 @@ fn simple(title: String, columns: &[&str], rows: Vec<Vec<Cell>>) -> Table {
         rows,
         ..Table::default()
     }
+}
+
+/// `f` of every item, in order. Many items are shared among the machine's threads in chunks (a
+/// pure function gives the same answer on any of them); few are not worth the threads.
+pub(crate) fn parallel_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let threads = std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(16);
+    parallel_map_with(threads, items, f)
+}
+
+/// `parallel_map` on at most `threads` threads.
+fn parallel_map_with<T: Sync, R: Send>(
+    threads: usize,
+    items: &[T],
+    f: impl Fn(&T) -> R + Sync,
+) -> Vec<R> {
+    if items.len() < 400 || threads < 2 {
+        return items.iter().map(f).collect();
+    }
+    let chunk = items.len().div_ceil(threads);
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = items
+            .chunks(chunk)
+            .map(|part| scope.spawn(|| part.iter().map(&f).collect::<Vec<R>>()))
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|h| {
+                h.join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+            })
+            .collect()
+    })
 }
 
 /// Mean difference, standard error, significance and interval of one pair by one test.
@@ -382,6 +445,13 @@ pub(crate) fn posthoc_tables(
 ) -> (Option<Table>, Option<Table>) {
     let k = groups.len() as f64;
     let (mut comparison, mut subset) = (None, None);
+    // with every group at one case there is no error variance and no degrees of freedom
+    if (df.is_nan() || df <= 0.0 || !within.is_finite()) && !tests.is_empty() {
+        warnings.push(format!(
+            "no post hoc tests for {dependent}: the error has no degrees of freedom"
+        ));
+        return (comparison, subset);
+    }
     let pairwise: Vec<Posthoc> = tests.iter().copied().filter(|&t| !range_only(t)).collect();
     if !pairwise.is_empty() && k >= 2.0 {
         let mut rows = Vec::new();
@@ -432,22 +502,27 @@ pub(crate) fn posthoc_tables(
             };
             // each unordered pair once; the reverse direction mirrors it
             let mut found = vec![vec![[f64::NAN; 5]; groups.len()]; groups.len()];
-            for i in 0..groups.len() {
-                for j in i + 1..groups.len() {
-                    let r = compare(
-                        test,
-                        &groups[i],
-                        &groups[j],
-                        k,
-                        within,
-                        df,
-                        alpha,
-                        (ranges[i], ranges[j]),
-                        critical,
-                    );
-                    found[i][j] = r;
-                    found[j][i] = [-r[0], r[1], r[2], -r[4], -r[3]];
-                }
+            let pairs: Vec<(usize, usize)> = (0..groups.len())
+                .flat_map(|i| (i + 1..groups.len()).map(move |j| (i, j)))
+                .collect();
+            // a studentized range probability costs about a millisecond, so many groups take
+            // minutes on one thread; each pair is worked out on its own, whichever thread
+            let results = parallel_map(&pairs, |&(i, j)| {
+                compare(
+                    test,
+                    &groups[i],
+                    &groups[j],
+                    k,
+                    within,
+                    df,
+                    alpha,
+                    (ranges[i], ranges[j]),
+                    critical,
+                )
+            });
+            for (&(i, j), r) in pairs.iter().zip(results) {
+                found[i][j] = r;
+                found[j][i] = [-r[0], r[1], r[2], -r[4], -r[3]];
             }
             for i in 0..groups.len() {
                 for j in (0..groups.len()).filter(|&j| j != i) {
@@ -529,7 +604,14 @@ pub(crate) fn posthoc_tables(
         let mut columns = vec![String::new(), factor.to_string(), "N".into()];
         columns.extend((1..=width).map(|s| s.to_string()));
         let mut column_groups = vec![Vec::new(); 3];
-        column_groups.extend(vec![vec![format!("Subset for alpha = {}", alpha)]; width]);
+        // the Waller-Duncan test has no alpha: it works from the k-ratio
+        let only_waller = found.iter().all(|(t, _)| matches!(t, Posthoc::Waller(_)));
+        let heading = if only_waller {
+            "Subset".to_string()
+        } else {
+            format!("Subset for alpha = {alpha}")
+        };
+        column_groups.extend(vec![vec![heading]; width]);
         let harmonic = k / groups.iter().map(|g| 1.0 / g.w).sum::<f64>();
         let mut caption = String::from("Means for groups in homogeneous subsets are displayed.");
         if groups.iter().any(|g| g.w != groups[0].w) {
@@ -537,6 +619,13 @@ pub(crate) fn posthoc_tables(
                 " The group sizes are unequal, so their harmonic mean, {}, stands in for them, except in the Ryan-Einot-Gabriel-Welsch tests.",
                 (harmonic * 1000.0).round() / 1000.0
             ));
+        }
+        for (test, _) in &found {
+            if let Posthoc::Waller(ratio) = test {
+                caption.push_str(&format!(
+                    " Waller-Duncan: the ratio of the seriousness of a Type 1 to a Type 2 error is {ratio}."
+                ));
+            }
         }
         subset = Some(Table {
             title: format!("Homogeneous Subsets: {title}"),
@@ -794,10 +883,18 @@ impl Engine {
             // the pooled variance the matrix gives wins over the one from the group deviations
             let (within, df_within) = match pooled {
                 Some((mse, dfe)) => {
-                    let dfe = if dfe.is_finite() { dfe } else { w - k };
+                    let dfe = if dfe.is_finite() {
+                        dfe
+                    } else {
+                        (w - k).max(0.0)
+                    };
                     (mse * dfe, dfe)
                 }
-                None => (present.iter().map(|(_, g)| g.css).sum::<f64>(), w - k),
+                None => (
+                    present.iter().map(|(_, g)| g.css).sum::<f64>(),
+                    // a weighted count below the number of groups leaves no degrees of freedom
+                    (w - k).max(0.0),
+                ),
             };
             let ms_within = within / df_within;
             if from_matrix.is_some() {
@@ -930,7 +1027,11 @@ impl Engine {
                     .zip(&z)
                     .map(|(d, g)| d.iter().map(|(x, w)| w * (x - g.mean).powi(2)).sum::<f64>())
                     .sum();
-                let statistic = (w - k) * spread / ((k - 1.0) * inside);
+                let statistic = if w > k {
+                    (w - k) * spread / ((k - 1.0) * inside)
+                } else {
+                    f64::NAN
+                };
                 let mut levene_row = |label: &str, statistic: f64, df1: f64, df2: f64| {
                     levene.push(vec![
                         if levene.len() % 4 == 0 {
@@ -941,7 +1042,7 @@ impl Engine {
                         Cell::Text(label.into()),
                         number(Some(statistic)),
                         number(Some(df1)),
-                        number(Some(df2)),
+                        number(Some(df2).filter(|d| *d > 0.0)),
                         number(Some(f_p(statistic, df1, df2))),
                     ]);
                 };
@@ -976,7 +1077,13 @@ impl Engine {
                 "Between Groups"
             };
             // source, sum of squares, df, whether the mean square is shown, whether F is tested
-            let mut rows = vec![(combined.to_string(), between, k - 1.0, true, true)];
+            let mut rows = vec![(
+                combined.to_string(),
+                between,
+                (k - 1.0).max(0.0),
+                true,
+                true,
+            )];
             if let Some(asked) = command.polynomial.filter(|_| k >= 2.0) {
                 let degree = usize::from(asked).min(present.len() - 1);
                 if degree < usize::from(asked) {
@@ -992,7 +1099,13 @@ impl Engine {
                 rows.extend(trend_rows(&x, &sizes, &means, degree, between));
             }
             rows.push(("Within Groups".into(), within, df_within, true, false));
-            rows.push(("Total".into(), between + within, w - 1.0, false, false));
+            rows.push((
+                "Total".into(),
+                between + within,
+                (w - 1.0).max(0.0),
+                false,
+                false,
+            ));
             for (i, (source, ss, df, with_ms, tested)) in rows.into_iter().enumerate() {
                 let f = ss / df / ms_within;
                 anova.push(vec![
@@ -1001,8 +1114,8 @@ impl Engine {
                     number(Some(ss)),
                     number(Some(df)),
                     number(with_ms.then_some(ss / df)),
-                    number(tested.then_some(f)),
-                    number(tested.then(|| f_p(f, df, df_within))),
+                    number((tested && df_within > 0.0).then_some(f)),
+                    number((tested && df_within > 0.0).then(|| f_p(f, df, df_within))),
                 ]);
             }
             if command.welch || command.brown_forsythe {
@@ -1368,4 +1481,36 @@ fn means_plot(
         values: groups.iter().map(|g| g.2).collect(),
     }];
     crate::Chart::lines(title, x, y, categories, series)
+}
+
+#[cfg(test)]
+mod parallel_tests {
+    use super::{parallel_map, parallel_map_with};
+
+    #[test]
+    fn many_items_give_what_a_plain_map_gives_in_the_same_order() {
+        let items: Vec<u64> = (0..5000).collect();
+        let f = |x: &u64| (x * x) as f64 / 7.0 + (*x as f64).sqrt();
+        let plain: Vec<f64> = items.iter().map(f).collect();
+        assert_eq!(parallel_map(&items, f), plain);
+        assert_eq!(parallel_map(&items[..10], f), plain[..10].to_vec());
+        assert!(parallel_map(&[] as &[u64], f).is_empty());
+    }
+
+    #[test]
+    fn the_numbers_have_the_same_bits_on_any_number_of_threads() {
+        let items: Vec<u64> = (0..5000).collect();
+        let f = |x: &u64| ((*x as f64) * 0.1).sin() / (1.0 + (*x as f64).sqrt());
+        let one: Vec<u64> = parallel_map_with(1, &items, f)
+            .iter()
+            .map(|v| v.to_bits())
+            .collect();
+        for threads in [2, 3, 8, 16, 64] {
+            let many: Vec<u64> = parallel_map_with(threads, &items, f)
+                .iter()
+                .map(|v| v.to_bits())
+                .collect();
+            assert_eq!(one, many, "{threads} threads");
+        }
+    }
 }

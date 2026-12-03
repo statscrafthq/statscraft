@@ -10,7 +10,8 @@
 //!   list. INCLUDE makes user-missing values valid, DEPENDENT only those of the controls.
 //! - Weights are used as they are; a case with a missing, zero or negative weight is left out.
 //! - Skewness needs W >= 3, kurtosis W >= 4, both a positive standard deviation. The median is
-//!   the value at position (W + 1) / 2, interpolated. Harmonic and geometric means need
+//!   the value at position (W + 1) / 2, interpolated by the rule of FREQUENCIES (the Algorithms
+//!   manual gives MEANS the same two cases). Harmonic and geometric means need
 //!   positive values (where the manual is silent: other values leave them empty). The grouped
 //!   median follows the appendix Grouped Percentiles.
 //! - NPCT(var) and SPCT(var) take as base the cases in the row's category of that control, all
@@ -20,10 +21,10 @@
 //! - ANOVA uses the first control; it needs two groups, the test of linearity three groups of
 //!   a numeric control. What cannot be done is reported as a warning.
 
-use crate::aggregate::median;
 use crate::crosstabs::{Key, categories};
-use crate::descriptives::{Summary, case_weights, number, summarize};
+use crate::descriptives::{Summary, case_weights_any_total, number, summarize};
 use crate::dist::f_p;
+use crate::examine::Distribution;
 use crate::format::{Stat, formats_of, procedure_format};
 use crate::shown::Shown;
 use crate::{Cell, Engine, Error, Table};
@@ -173,7 +174,7 @@ pub(crate) fn statistic(
         M::Mean => s.mean,
         M::Count => Some(w),
         M::StdDev => s.sd,
-        M::Median => median(pairs),
+        M::Median => Distribution::new(pairs).frequencies_percentile(50.0),
         M::SeMean => s.sd.map(|sd| sd / w.sqrt()),
         M::Sum => s.sum,
         M::Min => s.min,
@@ -223,6 +224,30 @@ pub(crate) fn string_statistic(
             .map_or(Cell::Empty, |c| Cell::Text(values.get(c.2).to_string())),
         _ => Cell::Empty,
     }
+}
+
+/// The cells a string dependent cannot have (it gets counts, first and last values and the
+/// percentages of N only), as one warning naming the variable; None when every requested cell is
+/// one of those.
+pub(crate) fn string_dependent_warning(
+    command: &str,
+    variable: &Variable,
+    cells: &[M],
+    within: &[String],
+) -> Option<String> {
+    let left_out: Vec<String> = cells
+        .iter()
+        .filter(|c| !matches!(c, M::Count | M::Npct | M::NpctIn(_) | M::First | M::Last))
+        .map(|&c| cell_name(c, within))
+        .collect();
+    (!left_out.is_empty()).then(|| {
+        format!(
+            "{command}: {} is a string variable, so its cells for {} are left empty; a string \
+             variable has counts, first and last values and percentages of N only",
+            variable.name(),
+            left_out.join(", ")
+        )
+    })
 }
 
 /// One row of a report: for each control its category, None for Total.
@@ -363,7 +388,7 @@ impl Engine {
     pub(crate) fn means(&mut self, command: &Means) -> Result<Vec<Table>, Error> {
         let data = self.active()?;
         let (shown, outline) = (self.shown(), self.outline());
-        let weights = case_weights(data)?;
+        let weights = case_weights_any_total(data)?;
         let weight = |case: usize| weights.as_ref().map_or(1.0, |w| w[case]);
         let counted: Vec<usize> = (0..data.case_count())
             .filter(|&c| weight(c) > 0.0)
@@ -384,6 +409,16 @@ impl Engine {
                 .map(|items| self.expand(items))
                 .collect::<Result<_, _>>()?;
             let dependents = &dimensions[0];
+            for name in dependents {
+                let warning = data.variable(name).ok().and_then(|v| {
+                    v.is_string()
+                        .then(|| {
+                            string_dependent_warning("MEANS", &v, &command.cells, &command.within)
+                        })
+                        .flatten()
+                });
+                warnings.extend(warning.filter(|w| !warnings.contains(w)));
+            }
             let combos = combinations(&dimensions[1..]);
             for name in &command.within {
                 let control = |v: &String| v.eq_ignore_ascii_case(name);
@@ -732,9 +767,14 @@ fn anova(
     let w: f64 = sums.iter().map(|g| g.w).sum();
     let sum: f64 = sums.iter().map(|g| g.sum).sum();
     let within: f64 = sums.iter().map(|g| g.css).sum();
-    let between: f64 = sums.iter().map(|g| g.sum * g.sum / g.w).sum::<f64>() - sum * sum / w;
+    // from the deviations of the group means from the grand mean, not from the raw sums of
+    // squares, which lose every digit of values far from 0 and close together
+    let grand = sum / w;
+    let present = || sums.iter().filter(|g| g.w > 0.0);
+    let between: f64 = present().map(|g| g.w * (g.sum / g.w - grand).powi(2)).sum();
     let total_ss = between + within;
-    let df_within = w - j;
+    // fractional weights can add up to less than the groups: no degrees of freedom then
+    let df_within = (w - j).max(0.0);
     let ms_within = within / df_within;
     // kind 0: a tested source; 1: within groups (mean square only); 2: total
     let row = |source: &str, part: &str, ss: f64, df: f64, kind: u8| {
@@ -746,8 +786,9 @@ fn anova(
             number(Some(ss)),
             number(Some(df)),
             number((kind < 2).then_some(ms)),
-            number((kind == 0).then_some(f)),
-            number((kind == 0).then(|| f_p(f, df, df_within))),
+            // no F without degrees of freedom within the groups
+            number((kind == 0 && df_within > 0.0).then_some(f)),
+            number((kind == 0 && df_within > 0.0).then(|| f_p(f, df, df_within))),
         ]
     };
     let numeric = !control.is_string();
@@ -758,11 +799,11 @@ fn anova(
             "no test of linearity for {named}: it needs three or more groups of a numeric control variable"
         ));
     }
-    let wx: f64 = sums.iter().map(|g| g.w * g.x).sum();
-    let wxx: f64 = sums.iter().map(|g| g.w * g.x * g.x).sum();
-    let xy: f64 = sums.iter().map(|g| g.x * g.sum).sum();
-    let sxy = xy - wx * sum / w;
-    let sxx = wxx - wx * wx / w;
+    let mean_x = sums.iter().map(|g| g.w * g.x).sum::<f64>() / w;
+    let sxy: f64 = present()
+        .map(|g| g.w * (g.x - mean_x) * (g.sum / g.w - grand))
+        .sum();
+    let sxx: f64 = present().map(|g| g.w * (g.x - mean_x).powi(2)).sum();
     let regression = sxy * sxy / sxx;
     let mut rows = vec![row("Between Groups", "(Combined)", between, j - 1.0, 0)];
     if linearity {
@@ -776,7 +817,7 @@ fn anova(
         ));
     }
     rows.push(row("Within Groups", "", within, df_within, 1));
-    rows.push(row("Total", "", total_ss, w - 1.0, 2));
+    rows.push(row("Total", "", total_ss, (w - 1.0).max(0.0), 2));
     let columns = ["", "", "Sum of Squares", "df", "Mean Square", "F", "Sig."];
     let mut out = vec![Table {
         title: format!("ANOVA Table: {title}"),

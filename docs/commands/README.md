@@ -9,7 +9,7 @@ One page per supported command, generated from the same table that the parser an
 | Command | What it does |
 |---|---|
 | [GET](get.md) | Read a data file and make it the active dataset. |
-| [GET DATA](get-data.md) | Read a text data file or a sheet of a workbook as the active dataset. |
+| [GET DATA](get-data.md) | Read a text data file, a sheet of a workbook or a dataset of an OpenStatSpec database as the active dataset. |
 | [GET TRANSLATE](get-translate.md) | Read a tab-delimited text file, a dBASE file or an old Excel workbook. |
 | [GET STATA](get-stata.md) | Read a Stata data file (.dta) and make it the active dataset. |
 | [IMPORT](import.md) | Read a portable (.por) file and make it the active dataset. |
@@ -56,6 +56,7 @@ One page per supported command, generated from the same table that the parser an
 | [ALTER TYPE](alter-type.md) | Change the type, string width or format of variables. |
 | [APPLY DICTIONARY](apply-dictionary.md) | Copy dictionary information from a data file or dataset to the active dataset. |
 | [DATA LIST](data-list.md) | Define text data, inline or in a file, and read it as the new active dataset. |
+| [KEYED DATA LIST](keyed-data-list.md) | Read variables from the record of a text file that a key variable picks, for each case. |
 | [BEGIN DATA](begin-data.md) | Inline data for the DATA LIST before it, up to a line that holds END DATA. |
 | [MATRIX DATA](matrix-data.md) | Read matrix materials (correlations, means, counts) as a matrix data file. |
 | [MCONVERT](mconvert.md) | Matrix data between covariances and correlations with standard deviations. |
@@ -244,6 +245,7 @@ One page per supported command, generated from the same table that the parser an
 |---|---|
 | [TSET](tset.md) | Settings shared by the time series procedures. |
 | [TSHOW](tshow.md) | List the time series settings. |
+| [VERIFY](verify.md) | Check the DATE variables and report the USE and PREDICT periods. |
 | [CREATE](create.md) | New series from functions of existing series: lags, differences, smoothers, FFT. |
 | [RMV](rmv.md) | Copies of series with the missing values filled in by interpolation, a mean, a median or a trend. |
 | [ACF](acf.md) | Autocorrelations of time series, with standard errors, Box-Ljung tests and charts. |
@@ -342,7 +344,7 @@ One page per supported command, generated from the same table that the parser an
   Expressions: + - * / **, = <> < > <= >= (or EQ NE LT GT LE GE), AND OR NOT (or & | ~),
   functions such as MEAN(a, b) or SUM(q1 TO q5); LAG(var [, n]) is the value n cases back.
   A function name may be shortened to three or more letters that start no other function.
-  An expression nests at most 64 levels of parentheses and functions and holds at most 5000 operators.
+  An expression nests at most 64 levels of parentheses and functions and holds at most 1500 operators (use SUM(x1 TO x2000) for a longer sum).
   Scratch variables start with #: they begin at 0 or blank, keep their value from case to case,
   are never saved and are gone when the next procedure starts. System variables: $CASENUM
   is the case number, $SYSMIS the system-missing value, $JDATE today as a day count (1 is

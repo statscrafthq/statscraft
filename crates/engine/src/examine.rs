@@ -412,7 +412,9 @@ pub(crate) fn shapiro_wilk(dist: &Distribution) -> (Option<(f64, f64)>, f64) {
     let count = x.len();
     let mean = x.iter().sum::<f64>() / n;
     let ss: f64 = x.iter().map(|v| (v - mean).powi(2)).sum();
-    if ss <= 1e-20 * mean * mean {
+    // all values equal (sorted, so the first is the last): W has no spread to measure; the
+    // old test against the squared mean threw out clock readings, whose mean is huge
+    if x[0] == x[count - 1] {
         return (None, n);
     }
     let a = shapiro_wilk_coefficients(count);
@@ -904,6 +906,7 @@ impl Tables<'_> {
             cell_stats: None,
             decorations: Vec::new(),
             style: Default::default(),
+            decimal_comma: false,
         }
     }
 

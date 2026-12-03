@@ -35,6 +35,8 @@ use crate::examine::{Distribution, lilliefors};
 use crate::format::Currencies;
 use crate::means::is_valid;
 use crate::nonpar_corr::ranks;
+use crate::nptests::{MOST_KS_DRAWS, ks_simulate, monte_carlo};
+use crate::random::{DEFAULT_SEED, Random};
 use crate::shown::Shown;
 use crate::{Cell, Engine, Error, Table};
 use statscraft_data::{Dataset, Values, Variable};
@@ -130,18 +132,34 @@ pub(crate) fn sign_exact(n1: f64, n2: f64) -> [f64; 3] {
 }
 
 /// The two-tailed significance of a Kolmogorov-Smirnov Z by the first terms of Smirnov's formula.
-pub(crate) fn smirnov_p(z: f64) -> f64 {
+/// `first` is pi squared over eight and `root` the square root of two pi: NPAR TESTS uses the
+/// seven-digit values its manual prints, NPTESTS the formula with pi itself.
+fn smirnov_terms(z: f64, first: f64, root: f64) -> f64 {
     if z < 0.27 {
         1.0
     } else if z < 1.0 {
-        let q = (-1.233701 / (z * z)).exp();
-        1.0 - 2.506628 / z * (q + q.powi(9) + q.powi(25))
+        let q = (-first / (z * z)).exp();
+        1.0 - root / z * (q + q.powi(9) + q.powi(25))
     } else if z < 3.1 {
         let q = (-2.0 * z * z).exp();
         2.0 * (q - q.powi(4) + q.powi(9) - q.powi(16))
     } else {
         0.0
     }
+}
+
+/// NPAR TESTS: Smirnov's significance with the manual's rounded constants.
+pub(crate) fn smirnov_p(z: f64) -> f64 {
+    smirnov_terms(z, 1.233701, 2.506628)
+}
+
+/// NPTESTS: the manual's formula written with pi itself.
+pub(crate) fn smirnov_p_pi(z: f64) -> f64 {
+    smirnov_terms(
+        z,
+        std::f64::consts::PI.powi(2) / 8.0,
+        (2.0 * std::f64::consts::PI).sqrt(),
+    )
 }
 
 /// Average ranks of weighted values and the sum of t^3 - t over the groups of t tied cases.
@@ -153,16 +171,22 @@ pub(crate) fn tied_ranks(pairs: &[(f64, f64)]) -> (Vec<f64>, f64) {
     (ranks, ties[1] + 3.0 * ties[0])
 }
 
+/// The standard deviation of the number of runs, None when it is not a positive finite number.
+/// The variance 2 n1 n2 (2 n1 n2 - n) / (n^2 (n - 1)) is taken in factors, so weights up to
+/// 1E150 do not overflow in the product, and one that still does is no standard deviation, not
+/// a reason for a Z of 0.
+pub(crate) fn runs_sd(n1: f64, n2: f64) -> Option<f64> {
+    let n = n1 + n2;
+    let variance = 2.0 * (n1 / n) * (n2 / n) * (2.0 * n1 * (n2 / (n - 1.0)) - n / (n - 1.0));
+    (variance > 0.0 && variance.is_finite()).then(|| variance.sqrt())
+}
+
 /// Z of a runs count with mean and standard deviation of the runs test; below 50 cases
 /// corrected by 0.5 toward the mean.
 pub(crate) fn runs_z(runs: f64, n1: f64, n2: f64) -> Option<f64> {
     let n = n1 + n2;
     let mean = 2.0 * n1 * n2 / n + 1.0;
-    let variance = 2.0 * n1 * n2 * (2.0 * n1 * n2 - n) / (n * n * (n - 1.0));
-    if variance.is_nan() || variance <= 0.0 {
-        return None;
-    }
-    let sd = variance.sqrt();
+    let sd = runs_sd(n1, n2)?;
     let d = runs - mean;
     Some(if n >= 50.0 {
         d / sd
@@ -415,6 +439,8 @@ impl Engine {
             warnings,
         };
         let var = |name: &str| data.variable(name);
+        // KS_SIM starts each simulation at the SET SEED value (2000000 unless set)
+        let seed = self.setting_str("SEED").parse().unwrap_or(DEFAULT_SEED);
         let mut out = Vec::new();
         if command.descriptives || command.quartiles {
             let refs: Vec<&Variable> = variables.iter().collect();
@@ -437,7 +463,13 @@ impl Engine {
                             distribution,
                             parameters,
                             ..
-                        } => one_sample_ks(&mut run, &vars, *distribution, parameters),
+                        } => one_sample_ks(
+                            &mut run,
+                            &vars,
+                            (*distribution, parameters),
+                            command,
+                            seed,
+                        ),
                         _ => unreachable!("single-variable tests"),
                     });
                 }
@@ -567,6 +599,10 @@ fn chi_square(
         ("df".to_string(), Vec::new()),
         ("Asymp. Sig.".to_string(), Vec::new()),
     ];
+    if run.exact {
+        stats.push(("Exact Sig.".to_string(), Vec::new()));
+        stats.push(("Point Probability".to_string(), Vec::new()));
+    }
     let mut notes = Vec::new();
     // the categories of the range, when there is one; every whole number in it is a row
     if let Some((lo, hi)) = range
@@ -679,6 +715,25 @@ fn chi_square(
         stats[2]
             .1
             .push(usable.then(|| chi_square_p(chi, k as f64 - 1.0)));
+        if run.exact {
+            // every way the cases can fall in the categories (multinomial)
+            let tail = if usable {
+                let counts: Vec<u64> = cells.iter().map(|c| c.1.round() as u64).collect();
+                let shares: Vec<f64> = (0..k).map(|i| expect(i) / n).collect();
+                let tail = crate::npar_exact::chi_square_tail(&counts, &shares, 2e7);
+                if tail.is_none() {
+                    run.warnings.push(format!(
+                        "/METHOD: the exact significance of the chi-square test of {} needs too many steps; the asymptotic one is shown",
+                        v.name()
+                    ));
+                }
+                tail
+            } else {
+                None
+            };
+            stats[3].1.push(tail.map(|t| t.0));
+            stats[4].1.push(tail.map(|t| t.1));
+        }
         if usable {
             let share = 100.0 * low as f64 / k as f64;
             notes.push(format!(
@@ -1011,8 +1066,9 @@ pub(crate) fn ks_extremes(
 fn one_sample_ks(
     run: &mut Run,
     variables: &[Variable],
-    distribution: KsDistribution,
-    parameters: &[f64],
+    (distribution, parameters): (KsDistribution, &[f64]),
+    command: &NparTests,
+    seed: u64,
 ) -> Vec<Table> {
     let (group, labels): (&str, &[&str]) = match distribution {
         KsDistribution::Normal => ("Normal Parameters", &["Mean", "Std. Deviation"]),
@@ -1040,6 +1096,47 @@ fn one_sample_ks(
     }
     row_labels.push(("Kolmogorov-Smirnov Z".into(), String::new()));
     row_labels.push(("Asymp. Sig. (2-tailed)".into(), String::new()));
+    // the exact distribution of D is known for a continuous distribution given in advance
+    let exact = run.exact && distribution != KsDistribution::Poisson && !parameters.is_empty();
+    if run.exact {
+        row_labels.push(("Exact Sig. (2-tailed)".into(), String::new()));
+        if !exact {
+            run.warnings.push(format!(
+                "/METHOD: the one-sample K-S test against the {} has no exact significance ({}); the asymptotic one is shown",
+                match distribution {
+                    KsDistribution::Normal => "normal",
+                    KsDistribution::Uniform => "uniform",
+                    KsDistribution::Exponential => "exponential",
+                    KsDistribution::Poisson => "Poisson",
+                },
+                if distribution == KsDistribution::Poisson {
+                    "a discrete distribution"
+                } else {
+                    "its parameters come from the data"
+                }
+            ));
+        }
+    }
+    // KS_SIM: Lilliefors' Monte Carlo significance for a continuous distribution fitted to the
+    // data (the normal unless NONORMAL), samples drawn from the fitted family
+    let simulate = parameters.is_empty()
+        && match distribution {
+            KsDistribution::Normal => command.ks_normal,
+            KsDistribution::Uniform | KsDistribution::Exponential => true,
+            KsDistribution::Poisson => false,
+        };
+    if simulate {
+        let level = command.ks_level;
+        row_labels.push(("Monte Carlo Sig. (2-tailed)".into(), "Sig.".into()));
+        row_labels.push((
+            String::new(),
+            format!("{level}% Confidence Interval Lower Bound"),
+        ));
+        row_labels.push((
+            String::new(),
+            format!("{level}% Confidence Interval Upper Bound"),
+        ));
+    }
     let mut cells: Vec<Vec<Cell>> = vec![Vec::new(); row_labels.len()];
     for v in variables {
         let cases = run.cases(&[v]);
@@ -1091,7 +1188,35 @@ fn one_sample_ks(
                 Cell::Number(z),
                 sig,
             ]);
+            if exact {
+                let below = crate::npar_exact::kolmogorov_below(n as u64, absolute, 1e10);
+                if below.is_none() {
+                    run.warnings.push(format!(
+                        "/METHOD: the exact significance of the one-sample K-S test of {} needs too many steps; the asymptotic one is shown",
+                        v.name()
+                    ));
+                }
+                column.push(number(below.map(|b| 1.0 - b)));
+            } else if run.exact {
+                column.push(Cell::Empty);
+            }
+            if simulate {
+                let (size, samples) = (n.round() as usize, command.ks_samples);
+                if size.saturating_mul(samples) <= MOST_KS_DRAWS {
+                    let mut random = Random::default();
+                    random.seed = seed;
+                    let count = ks_simulate(&mut random, distribution, size, samples, absolute);
+                    let [p, lower, upper] = monte_carlo(count, samples, command.ks_level);
+                    column.extend([p, lower, upper].map(Cell::Number));
+                } else {
+                    run.warnings.push(format!(
+                        "KS_SIM: {} has too many cases for {samples} Monte Carlo samples (more than {MOST_KS_DRAWS} draws); no Monte Carlo significance",
+                        v.name()
+                    ));
+                }
+            }
         }
+        column.resize(row_labels.len(), Cell::Empty);
         for (cell, value) in cells.iter_mut().zip(column) {
             cell.push(value);
         }
@@ -1106,12 +1231,20 @@ fn one_sample_ks(
         })
         .collect();
     let mut t = table("One-Sample Kolmogorov-Smirnov Test", 2, columns, rows);
+    let mut notes = Vec::new();
     if lilliefors_used {
-        t.caption = Some(
+        notes.push(
             "The significance is the Lilliefors significance, since the normal parameters come from the data."
-                .into(),
+                .to_string(),
         );
     }
+    if simulate {
+        notes.push(format!(
+            "The Monte Carlo significance counts how often {} samples of the fitted distribution, with its parameters estimated again in each, reach the observed difference (starting seed {seed}).",
+            command.ks_samples
+        ));
+    }
+    t.caption = (!notes.is_empty()).then(|| notes.join(" "));
     vec![t]
 }
 
@@ -1133,25 +1266,31 @@ fn paired_values(run: &Run, x: &Variable, y: &Variable) -> Vec<(f64, f64, f64)> 
 }
 
 /// The distribution of the sum of doubled ranks given a random sign each (Wilcoxon), or of
-/// `take` items drawn without order from `ranks` (Mann-Whitney), as probabilities by sum. None
-/// when the work would be too large.
-pub(crate) fn rank_sum_distribution(ranks: &[u64], take: Option<usize>) -> Option<Vec<f64>> {
-    let total: u64 = ranks.iter().sum();
-    let n = ranks.len();
+/// `take` items drawn without order from `ranks` (Mann-Whitney), as probabilities by sum.
+/// `ranks` holds each rank with the number of items that have it (a case's weight), so a large
+/// weight costs nothing before the size of the work is known. None when the work would be too
+/// large.
+pub(crate) fn rank_sum_distribution(ranks: &[(u64, u64)], take: Option<u64>) -> Option<Vec<f64>> {
+    let n: f64 = ranks.iter().map(|r| r.1 as f64).sum();
+    let sum: f64 = ranks.iter().map(|r| r.0 as f64 * r.1 as f64).sum();
     let work = match take {
-        None => n as f64 * total as f64,
-        Some(k) => n as f64 * k as f64 * total as f64,
+        None => n * sum,
+        Some(k) => n * k as f64 * sum,
     };
     if work > 3e8 {
         return None;
     }
-    let size = total as usize + 1;
+    let n = n as usize;
+    let size = sum as usize + 1;
+    let ranks = ranks
+        .iter()
+        .flat_map(|&(r, count)| std::iter::repeat_n(r, count as usize));
     match take {
         None => {
             let mut p = vec![0.0; size];
             p[0] = 1.0;
             let mut top = 0;
-            for &r in ranks {
+            for r in ranks {
                 let r = r as usize;
                 for s in (0..=top).rev() {
                     let half = p[s] / 2.0;
@@ -1163,11 +1302,12 @@ pub(crate) fn rank_sum_distribution(ranks: &[u64], take: Option<usize>) -> Optio
             Some(p)
         }
         Some(k) => {
+            let k = k as usize;
             // counts[j][s]: ways to choose j items with sum s, kept as fractions of C(n, k)
             let mut counts = vec![vec![0.0; size]; k + 1];
             counts[0][0] = 1.0;
             let mut top = 0;
-            for (i, &r) in ranks.iter().enumerate() {
+            for (i, r) in ranks.enumerate() {
                 let r = r as usize;
                 for j in (1..=k.min(i + 1)).rev() {
                     let (lower, upper) = counts.split_at_mut(j);
@@ -1320,13 +1460,14 @@ fn wilcoxon(run: &mut Run, pairs: &[(Variable, Variable)]) -> Vec<Table> {
             Cell::Empty,
         ]);
         let variance = signed.variance();
-        let z = (variance > 0.0).then(|| (sp.min(sn) - n * (n + 1.0) / 4.0) / variance.sqrt());
+        let z = (variance > 0.0 && variance.is_finite())
+            .then(|| (sp.min(sn) - n * (n + 1.0) / 4.0) / variance.sqrt());
         bases.push(if sp < sn { "positive" } else { "negative" });
         let exact = if run.exact && n > 0.0 {
-            let doubled: Vec<u64> = nonzero
+            let doubled: Vec<(u64, u64)> = nonzero
                 .iter()
                 .zip(ranks)
-                .flat_map(|((_, w), r)| std::iter::repeat_n((2.0 * r).round() as u64, *w as usize))
+                .map(|((_, w), r)| ((2.0 * r).round() as u64, *w as u64))
                 .collect();
             let dist = rank_sum_distribution(&doubled, None);
             if dist.is_none() {
@@ -1334,7 +1475,7 @@ fn wilcoxon(run: &mut Run, pairs: &[(Variable, Variable)]) -> Vec<Table> {
                     "WILCOXON: {name} has too many cases for the exact test"
                 ));
             }
-            let mean = doubled.iter().sum::<u64>() as f64 / 2.0;
+            let mean = doubled.iter().map(|d| d.0 as f64 * d.1 as f64).sum::<f64>() / 2.0;
             dist.map(|p| exact_tails(&p, (2.0 * sp.min(sn)).round() as usize, mean))
         } else {
             None
@@ -1401,7 +1542,7 @@ fn sign(run: &mut Run, pairs: &[(Variable, Variable)]) -> Vec<Table> {
             rows.push(vec![first, text(label), Cell::Number(value)]);
         }
         let small = n <= 25.0;
-        let z = (!small).then(|| (np.max(nn) - 0.5 * n - 0.5) / (0.5 * n.sqrt()));
+        let z = (!small).then(|| (np.max(nn) - 0.5 * n - 0.5).max(0.0) / (0.5 * n.sqrt()));
         let exact = (small || run.exact).then(|| sign_exact(np, nn));
         let values = [
             z,
@@ -1481,7 +1622,7 @@ fn mcnemar(run: &mut Run, pairs: &[(Variable, Variable)]) -> Vec<Table> {
         let n = n1 + n2;
         let total: f64 = cases.iter().map(|c| c.2).sum();
         let small = n <= 25.0;
-        let chi = (!small).then(|| ((n1 - n2).abs() - 1.0).powi(2) / n);
+        let chi = (!small).then(|| ((n1 - n2).abs() - 1.0).max(0.0).powi(2) / n);
         let exact = (small || run.exact).then(|| sign_exact(n1, n2));
         let values = [
             Some(total),
@@ -1558,7 +1699,7 @@ fn marginal_homogeneity(run: &mut Run, pairs: &[(Variable, Variable)]) -> Vec<Ta
             continue;
         }
         let [observed, mean, sd, off] = marginal_statistic(&cases);
-        let z = (sd > 0.0).then(|| (observed - mean) / sd);
+        let z = (sd > 0.0 && sd.is_finite()).then(|| (observed - mean) / sd);
         // METHOD: each off-diagonal case puts either value of its pair first with probability
         // one half, given the pairs
         let exact = if run.exact && sd > 0.0 {
@@ -1851,13 +1992,19 @@ mod tests {
     #[test]
     fn signed_rank_distribution_by_hand() {
         // ranks 1, 2, 3 doubled: sums 0..12 in steps of 2, each sign pattern 1/8
-        let p = rank_sum_distribution(&[2, 4, 6], None).unwrap();
+        let p = rank_sum_distribution(&[(2, 1), (4, 1), (6, 1)], None).unwrap();
         assert_eq!(p[0], 0.125);
         assert_eq!(p[6], 0.25);
         assert_eq!(p[12], 0.125);
         // choose 2 of ranks 1, 2, 3: sums 3, 4, 5 each 1/3
-        let q = rank_sum_distribution(&[1, 2, 3], Some(2)).unwrap();
+        let q = rank_sum_distribution(&[(1, 1), (2, 1), (3, 1)], Some(2)).unwrap();
         assert!((q[3] - 1.0 / 3.0).abs() < 1e-12 && (q[5] - 1.0 / 3.0).abs() < 1e-12);
+        // a rank held by two items counts twice: choose 2 of 1, 1, 2 gives 2 (1/3) and 3 (2/3)
+        let w = rank_sum_distribution(&[(1, 2), (2, 1)], Some(2)).unwrap();
+        assert!((w[2] - 1.0 / 3.0).abs() < 1e-12 && (w[3] - 2.0 / 3.0).abs() < 1e-12);
+        // a weight of a billion is refused from the counts, before anything is allocated
+        assert!(rank_sum_distribution(&[(2, 1_000_000_000)], None).is_none());
+        assert!(rank_sum_distribution(&[(1, 1_000_000_000), (2, 1)], Some(1)).is_none());
     }
 
     #[test]
@@ -1865,5 +2012,9 @@ mod tests {
         assert_eq!(smirnov_p(0.2), 1.0);
         assert!((smirnov_p(0.999_999) - smirnov_p(1.0)).abs() < 1e-4);
         assert!((smirnov_p(1.36) - 0.0494).abs() < 1e-3);
+        // the two sets of constants agree to the seven digits the NPAR TESTS manual prints
+        for z in [0.3, 0.55, 0.8, 0.99] {
+            assert!((smirnov_p(z) - smirnov_p_pi(z)).abs() < 2e-6);
+        }
     }
 }

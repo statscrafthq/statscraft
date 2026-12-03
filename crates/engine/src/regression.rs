@@ -305,6 +305,8 @@ fn select(
     let mut set = vec![false; n];
     let mut models: Vec<Model> = Vec::new();
     let count = |set: &[bool]| set.iter().filter(|s| **s).count();
+    // MAXSTEPS bounds the steps of all the stepping methods of the equation together
+    let mut steps_taken = 0;
     for (kind, block, subsets) in blocks {
         let block: Vec<usize> = block.iter().copied().filter(|&k| k < n).collect();
         match kind {
@@ -429,7 +431,7 @@ fn select(
                     } else {
                         usize::MAX
                     },
-                    |n| n as usize,
+                    |n| (n as usize).saturating_sub(steps_taken),
                 );
                 let mut steps = 0;
                 while steps < limit {
@@ -484,6 +486,7 @@ fn select(
                         _ => break,
                     }
                 }
+                steps_taken += steps;
             }
         }
     }
@@ -501,6 +504,9 @@ struct Fit {
     df_res: f64,
     mse: f64,
     swept: Matrix,
+    /// 1 - R square from the swept matrix, never below 0 (rounding can leave a perfect fit a
+    /// hair below it).
+    unexplained: f64,
     /// b, its standard error, for the variables in the equation (in order) and the constant.
     b: Vec<(usize, f64, f64)>,
     constant: Option<(f64, f64)>,
@@ -511,10 +517,12 @@ fn fit(eq: &Equation, set: &[bool]) -> Fit {
     let y = eq.y();
     let p = set.iter().filter(|s| **s).count();
     let k = eq.coefficients(p);
-    let r2 = 1.0 - m[y][y];
+    // rounding can leave the unexplained share a hair below 0 in a perfect fit
+    let unexplained = m[y][y].max(0.0);
+    let r2 = 1.0 - unexplained;
     let ss_total = eq.ss_total();
     let df_res = eq.c - k;
-    let ss_res = m[y][y] * ss_total;
+    let ss_res = unexplained * ss_total;
     let mse = ss_res / df_res;
     let vars: Vec<usize> = (0..y).filter(|&j| set[j]).collect();
     let syy = eq.var[y];
@@ -522,12 +530,13 @@ fn fit(eq: &Equation, set: &[bool]) -> Fit {
         .iter()
         .map(|&j| {
             let b = m[y][j] * (syy / eq.var[j]).sqrt();
-            let se = (m[j][j] * m[y][y] * syy / (eq.var[j] * df_res)).sqrt();
+            let se = (m[j][j] * unexplained * syy / (eq.var[j] * df_res)).sqrt();
             (j, b, se)
         })
         .collect();
-    let cov =
-        |a: usize, c: usize| m[a][c] * m[y][y] * syy / ((eq.var[a] * eq.var[c]).sqrt() * df_res);
+    let cov = |a: usize, c: usize| {
+        m[a][c] * unexplained * syy / ((eq.var[a] * eq.var[c]).sqrt() * df_res)
+    };
     let constant = (!eq.origin).then(|| {
         let b0 = eq.mean[y] - b.iter().map(|&(j, b, _)| b * eq.mean[j]).sum::<f64>();
         let mut v = mse / eq.w;
@@ -548,6 +557,7 @@ fn fit(eq: &Equation, set: &[bool]) -> Fit {
         df_res,
         mse,
         swept: m,
+        unexplained,
         b,
         constant,
     }
@@ -557,7 +567,7 @@ impl Fit {
     /// The covariance of the coefficients of `a` and `c`.
     fn cov(&self, eq: &Equation, a: usize, c: usize) -> f64 {
         let (m, y) = (&self.swept, eq.y());
-        m[a][c] * m[y][y] * eq.var[y] / ((eq.var[a] * eq.var[c]).sqrt() * self.df_res)
+        m[a][c] * self.unexplained * eq.var[y] / ((eq.var[a] * eq.var[c]).sqrt() * self.df_res)
     }
 }
 
@@ -1226,6 +1236,11 @@ impl Engine {
         if command.template {
             warnings.push("REGRESSION: TEMPLATE is ignored; charts come as data".into());
         }
+        if command.statistics.label {
+            warnings.push(
+                "REGRESSION: STATISTICS LABEL changes nothing; the tables show names or labels as SET TVARS says".into(),
+            );
+        }
         for warning in warnings {
             self.warn(warning);
         }
@@ -1486,6 +1501,7 @@ fn equation_tables(
                         let q = if i == 0 { f.p } else { q_in }.max(1) as f64;
                         (change * f.df_res / (q * (1.0 - f.r2)), q, f.df_res)
                     };
+                    let fc = if df2 > 0.0 { fc } else { f64::NAN };
                     row.extend([
                         number(Some(change)),
                         number(Some(fc)),
@@ -1527,7 +1543,12 @@ fn equation_tables(
         for (i, f) in fits.iter().enumerate() {
             let df_reg = f.p as f64;
             let ms_reg = f.ss_reg / df_reg;
-            let fv = ms_reg / f.mse;
+            // no residual degrees of freedom: no F
+            let fv = if f.df_res > 0.0 {
+                ms_reg / f.mse
+            } else {
+                f64::NAN
+            };
             let df_total = eq.c - f64::from(u8::from(!eq.origin));
             rows.push(vec![
                 model_cell(i),
@@ -1588,7 +1609,11 @@ fn equation_tables(
             let smaller = fit(eq, &without);
             let ss = full.ss_reg - smaller.ss_reg;
             let df = subset.len() as f64;
-            let f = ss / df / full.mse;
+            let f = if full.df_res > 0.0 {
+                ss / df / full.mse
+            } else {
+                f64::NAN
+            };
             let label = subset
                 .iter()
                 .map(|&k| eq.texts[k].as_str())
@@ -1689,7 +1714,7 @@ fn equation_tables(
                 }
                 if s.ses {
                     row.push(number(
-                        beta.map(|(_, j)| (m[y][y] * m[j][j] / f.df_res).sqrt()),
+                        beta.map(|(_, j)| (f.unexplained * m[j][j] / f.df_res).sqrt()),
                     ));
                 }
                 if s.coeff {
@@ -1702,7 +1727,7 @@ fn equation_tables(
                     match beta {
                         Some((beta, j)) => row.extend([
                             number(Some(eq.r[y][j])),
-                            number(Some(beta / (m[j][j] * m[y][y] + beta * beta).sqrt())),
+                            number(Some(beta / (m[j][j] * f.unexplained + beta * beta).sqrt())),
                             number(Some(beta / m[j][j].sqrt())),
                         ]),
                         None => row.extend([Cell::Empty, Cell::Empty, Cell::Empty]),
@@ -1751,7 +1776,7 @@ fn equation_tables(
                 let usable = r_kk > 1e-12;
                 let beta = usable.then(|| m[y][k] / r_kk);
                 let df = eq.c - f.k - 1.0;
-                let fv = df * m[y][k] * m[y][k] / (r_kk * m[y][y] - m[y][k] * m[y][k]);
+                let fv = df * m[y][k] * m[y][k] / (r_kk * f.unexplained - m[y][k] * m[y][k]);
                 let t = fv.sqrt() * m[y][k].signum();
                 let min_tol = (0..y)
                     .filter(|&j| model.set[j])
@@ -1763,7 +1788,7 @@ fn equation_tables(
                     number(beta),
                     number(usable.then_some(if s.f { fv } else { t })),
                     number(usable.then(|| t_p(t, df))),
-                    number(usable.then(|| m[y][k] / (m[y][y] * r_kk).sqrt())),
+                    number(usable.then(|| m[y][k] / (f.unexplained * r_kk).sqrt())),
                 ];
                 first = false;
                 if s.tol {
@@ -1943,15 +1968,29 @@ fn outfile_matrix(eq: &Equation, f: &Fit, correlations: bool) -> MatrixRows {
     let offset = usize::from(f.constant.is_some());
     let size = offset + f.b.len();
     let mut cov = vec![vec![0.0; size]; size];
+    // the correlations do not depend on the residual variance, so they leave it out and stay
+    // defined in a perfect fit, as those of the Coefficient Correlations table do
+    let unexplained = if correlations { 1.0 } else { f.unexplained };
     for (a, &(ja, ..)) in f.b.iter().enumerate() {
         for (b, &(jb, ..)) in f.b.iter().enumerate() {
-            let standardized = m[y][y] / f.df_res * m[ja][jb];
+            let standardized = unexplained / f.df_res * m[ja][jb];
             let scale = (eq.var[y] / eq.var[ja]).sqrt() * (eq.var[y] / eq.var[jb]).sqrt();
             cov[offset + a][offset + b] = standardized * scale;
         }
     }
     if let Some((_, se0)) = f.constant {
-        cov[0][0] = se0 * se0;
+        cov[0][0] = if correlations {
+            // the variance of the constant as in fit(), on the same scale
+            let mut v = eq.ss_total() / (f.df_res * eq.w);
+            for (a, &(ja, ..)) in f.b.iter().enumerate() {
+                for (b, &(jb, ..)) in f.b.iter().enumerate() {
+                    v += eq.mean[ja] * eq.mean[jb] * cov[offset + a][offset + b];
+                }
+            }
+            v
+        } else {
+            se0 * se0
+        };
         for b in 0..f.b.len() {
             let c: f64 =
                 f.b.iter()
@@ -2099,10 +2138,12 @@ fn case_values(
             let (lever, mahal) = if in_fit[k] {
                 (h, if origin { eq.c * h } else { (eq.c - 1.0) * h })
             } else {
+                // h counts the weight once already: the leverage of the added case is
+                // ht / (1 + ht), less gk / (W + gk) when the intercept's share is taken out
                 let added = if origin {
-                    h / (1.0 + h / gk)
+                    h / (1.0 + h)
                 } else {
-                    gk * ((1.0 / eq.w + h) / (1.0 + 1.0 / eq.w + h) - 1.0 / (eq.w + 1.0))
+                    ht / (1.0 + ht) - gk / (eq.w + gk)
                 };
                 (
                     added,
@@ -2129,16 +2170,19 @@ fn case_values(
             if in_fit[k] {
                 out.sresid = e / (s * ((1.0 - ht) / gk).sqrt());
                 out.dresid = e / (1.0 - ht);
-                let star = (((eq.c - k_coef) * s2 / (1.0 - ht) - out.dresid * out.dresid)
+                // the manual prints s*(i) and SDRESID without the regression weight g; with it
+                // they are those of weighted least squares (as SRESID and COOK already carry g),
+                // and the root no longer goes negative for a case with a small g
+                let star = (((eq.c - k_coef) * s2 / (1.0 - ht) - gk * out.dresid * out.dresid)
                     / (eq.c - k_coef - 1.0))
                     .sqrt();
-                out.sdresid = out.dresid / star;
+                out.sdresid = gk.sqrt() * out.dresid / star;
                 out.adjpred = yv - out.dresid;
                 out.cook = out.dresid * out.dresid * ht * gk / (s2 * k_coef);
                 if c[k] >= 1.0 {
                     let s_i = star * (1.0 - ht).sqrt();
                     out.dffit = ht * e / (1.0 - ht);
-                    out.sdfit = out.dffit / (s_i * ht.sqrt());
+                    out.sdfit = out.dffit / (s_i * (ht / gk).sqrt());
                     out.covratio = (s_i / s).powf(2.0 * k_coef) / (1.0 - ht);
                     if let Some(inv) = &xtwx_inv {
                         let xt: Vec<f64> = std::iter::repeat_n(1.0, usize::from(!origin))

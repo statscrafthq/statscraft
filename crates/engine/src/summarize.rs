@@ -25,7 +25,7 @@
 //! - A variable named twice in one place counts once; a control after two BY is an error.
 
 use crate::crosstabs::{Key, categories};
-use crate::descriptives::{case_weights, summarize as summary_of};
+use crate::descriptives::{case_weights_any_total, summarize as summary_of};
 use crate::format::{category_text, procedure_format};
 use crate::means::{
     Group, anova_tables, cell_name, combinations, groups, is_valid, kind, members, statistic,
@@ -64,7 +64,7 @@ impl Engine {
         }
         let data = self.active()?;
         let (shown, outline) = (self.shown(), self.outline());
-        let weights = case_weights(data)?;
+        let weights = case_weights_any_total(data)?;
         let weight = |case: usize| weights.as_ref().map_or(1.0, |w| w[case]);
         let limit = command.list.and_then(|l| l.limit);
         let limited = limit.filter(|&n| n < data.case_count());
@@ -151,6 +151,15 @@ impl Engine {
                     variable,
                 })
                 .collect();
+            for d in dependents.iter().filter(|d| d.variable.is_string()) {
+                let warning = crate::means::string_dependent_warning(
+                    "SUMMARIZE",
+                    &d.variable,
+                    &command.cells,
+                    &command.within,
+                );
+                warnings.extend(warning.filter(|w| !warnings.contains(w)));
+            }
             let all_valid = |case: usize| dependents.iter().all(|d| d.valid[case]);
             let mut summary_rows = Vec::new();
             let mut reports = Vec::new();

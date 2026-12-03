@@ -18,7 +18,7 @@
 //!   start with a letter gets a V in front, a reserved word an _ after it, a repeated name _2,
 //!   _3 and so on. A column without a name is V and its number in the range (V1, V2, ...).
 
-use crate::expr::{DAYS_TO_1970, civil_from_days, days_from_civil};
+use crate::expr::{DAYS_TO_1970, civil_from_seconds, days_from_civil};
 use crate::{Engine, Error};
 use calamine::{Data, Reader};
 use statscraft_data::Dataset;
@@ -78,6 +78,11 @@ fn cell(data: Option<&Data>) -> Cell {
     }
 }
 
+/// A number of seconds too large to be told as hh:mm:ss (1E15 or more, or not a number).
+pub(crate) fn beyond_a_time(seconds: f64) -> bool {
+    seconds.is_nan() || seconds.abs() >= 1e15
+}
+
 /// hh:mm:ss of a number of seconds, with the fraction when there is one.
 pub(crate) fn clock(seconds: f64) -> String {
     let sign = if seconds < 0.0 { "-" } else { "" };
@@ -99,8 +104,11 @@ pub(crate) fn clock(seconds: f64) -> String {
 
 /// yyyy-mm-dd of a date value.
 fn day_text(value: f64) -> String {
-    let (y, m, d) = civil_from_days((value / DAY).floor() as i64 - DAYS_TO_1970);
-    format!("{y:04}-{m:02}-{d:02}")
+    match civil_from_seconds(value) {
+        Some((y, m, d)) => format!("{y:04}-{m:02}-{d:02}"),
+        // beyond what a date can say: the number itself
+        None => format!("{value}"),
+    }
 }
 
 /// A cell as the text of a string variable.
@@ -110,6 +118,7 @@ fn text(cell: &Cell) -> String {
         Cell::Number(n) => format!("{n}"),
         Cell::Date(v) => day_text(*v),
         Cell::DateTime(v) => format!("{} {}", day_text(*v), clock(v.rem_euclid(DAY))),
+        Cell::Time(v) if beyond_a_time(*v) => format!("{v}"),
         Cell::Time(v) => clock(*v),
         Cell::Text(s) => s.clone(),
     }

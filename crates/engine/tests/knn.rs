@@ -3,6 +3,7 @@
 //! fold errors, forward selection and importance); the random partition follows the
 //! documented congruential generator, stepped by hand from SET SEED.
 
+use crate::common::{number, saved};
 use statscraft_data::Values;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
@@ -61,13 +62,6 @@ fn find<'t>(tables: &'t [Table], title: &str) -> &'t Table {
     })
 }
 
-fn number(cell: &Cell) -> f64 {
-    match cell {
-        Cell::Number(n) => *n,
-        other => panic!("not a number: {other:?}"),
-    }
-}
-
 fn text(cell: &Cell) -> String {
     match cell {
         Cell::Text(t) => t.clone(),
@@ -78,14 +72,6 @@ fn text(cell: &Cell) -> String {
 
 fn close(a: f64, b: f64) -> bool {
     (a - b).abs() <= 1e-9 * b.abs().max(1.0)
-}
-
-fn saved(engine: &Engine, name: &str) -> Vec<Option<f64>> {
-    let data = engine.dataset().unwrap();
-    let Values::Numeric(values) = data.variable(name).unwrap().values() else {
-        panic!("{name} is not numeric")
-    };
-    (0..data.case_count()).map(|c| values.get(c)).collect()
 }
 
 fn assert_saved(engine: &Engine, name: &str, want: &[Option<f64>]) {

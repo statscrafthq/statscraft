@@ -2,6 +2,7 @@
 //! line here.
 
 mod cli;
+mod common;
 mod connect;
 mod db;
 mod live;

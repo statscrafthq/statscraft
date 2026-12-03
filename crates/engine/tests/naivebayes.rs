@@ -3,9 +3,9 @@
 //! (smoothing 1/N, equal-width bins with empty ones merged, mean log-likelihood, forward
 //! steps, pseudo-BIC and the test criterion).
 
+use crate::common::{fails, label, number, run, saved};
 use statscraft_data::Values;
-use statscraft_engine::{Cell, Engine, Table};
-use statscraft_syntax::parse;
+use statscraft_engine::{Engine, Table};
 use std::f64::consts::LN_2;
 
 /// y by a and b, b missing in the last case.
@@ -63,31 +63,6 @@ END DATA.
 VARIABLE LEVEL x (SCALE).
 ";
 
-fn run(engine: &mut Engine, source: &str) -> Vec<Table> {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    tables
-}
-
-fn fails(source: &str) -> String {
-    let mut engine = Engine::default();
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?}");
-    for command in &commands {
-        if let Err(error) = engine.execute(&command.command) {
-            return error.to_string();
-        }
-    }
-    panic!("{source} ran without an error");
-}
-
 fn find<'t>(tables: &'t [Table], title: &str) -> &'t Table {
     tables.iter().find(|t| t.title == title).unwrap_or_else(|| {
         panic!(
@@ -95,21 +70,6 @@ fn find<'t>(tables: &'t [Table], title: &str) -> &'t Table {
             tables.iter().map(|t| &t.title).collect::<Vec<_>>()
         )
     })
-}
-
-fn number(cell: &Cell) -> f64 {
-    match cell {
-        Cell::Number(n) => *n,
-        other => panic!("not a number: {other:?}"),
-    }
-}
-
-fn label(cell: &Cell) -> String {
-    match cell {
-        Cell::Text(t) => t.clone(),
-        Cell::Number(n) => n.to_string(),
-        Cell::Empty => String::new(),
-    }
 }
 
 fn close(a: f64, b: f64) -> bool {
@@ -125,14 +85,6 @@ fn assert_all_close(got: &[f64], want: &[f64]) {
 
 fn column(table: &Table, index: usize) -> Vec<f64> {
     table.rows.iter().map(|r| number(&r[index])).collect()
-}
-
-fn saved(engine: &Engine, name: &str) -> Vec<Option<f64>> {
-    let data = engine.dataset().unwrap();
-    let Values::Numeric(values) = data.variable(name).unwrap().values() else {
-        panic!("{name} is not numeric")
-    };
-    (0..data.case_count()).map(|c| values.get(c)).collect()
 }
 
 /// N = 6, so lambda = f = 1/6 and both priors (3 + 1/6) / (6 + 2/6) = 1/2. P(a=1 | y=1) =

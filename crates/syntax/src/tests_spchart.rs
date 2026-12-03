@@ -1,6 +1,7 @@
 //! Parser tests of SPCHART.
 
 use super::*;
+use crate::test_util::err;
 
 fn spchart(source: &str) -> Spchart {
     let (mut parsed, errors) = parse(source);
@@ -10,12 +11,6 @@ fn spchart(source: &str) -> Spchart {
         Command::Spchart(c) => *c,
         other => panic!("{other:?}"),
     }
-}
-
-fn err(source: &str) -> String {
-    let (_, mut errors) = parse(source);
-    assert_eq!(errors.len(), 1, "{source}: {errors:?}");
-    errors.remove(0).message
 }
 
 #[test]

@@ -449,10 +449,11 @@ pub fn resolve_dictionary(raw: RawDictionary) -> Result<ResolvedDictionary> {
             .and_then(|&idx| slot_to_type.get(&idx))
             .is_some_and(|t| matches!(t, VarType::String(_)));
 
+        let mut not_finite = 0;
         let resolved_labels: IndexMap<Value, String> = label_set
             .labels
             .iter()
-            .map(|(raw_val, label_bytes)| {
+            .filter_map(|(raw_val, label_bytes)| {
                 let value = if is_string {
                     match raw_val {
                         RawValue::Numeric(v) => {
@@ -473,6 +474,11 @@ pub fn resolve_dictionary(raw: RawDictionary) -> Result<ResolvedDictionary> {
                     }
                 } else {
                     match raw_val {
+                        // no case can hold NaN or an infinity (those read as system-missing)
+                        RawValue::Numeric(v) if !v.is_finite() => {
+                            not_finite += 1;
+                            return None;
+                        }
                         RawValue::Numeric(v) => Value::Numeric(*v),
                         RawValue::String(_) => Value::Numeric(0.0),
                     }
@@ -480,9 +486,18 @@ pub fn resolve_dictionary(raw: RawDictionary) -> Result<ResolvedDictionary> {
                 let label = encoding::decode_str_lossy(label_bytes, file_encoding)
                     .trim_end_matches([' ', '\u{FFFD}'])
                     .to_string();
-                (value, label)
+                Some((value, label))
             })
             .collect();
+        if not_finite > 0 {
+            let names: Vec<&str> = (label_set.variable_indices.iter())
+                .filter_map(|slot| slot_to_name.get(slot).map(String::as_str))
+                .collect();
+            meta.warnings.push(format!(
+                "value labels of {} for a value that is not a finite number were left out: {not_finite}",
+                names.join(", ")
+            ));
+        }
 
         for &slot_idx in &label_set.variable_indices {
             if let Some(var_name) = slot_to_name.get(&slot_idx) {

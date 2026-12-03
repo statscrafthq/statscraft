@@ -1,6 +1,7 @@
 //! Parser tests of GRAPH.
 
 use super::*;
+use crate::test_util::{syntax_error as err, var};
 
 fn graph(source: &str) -> Graph {
     let (mut parsed, errors) = parse(source);
@@ -10,16 +11,6 @@ fn graph(source: &str) -> Graph {
         Command::Graph(graph) => *graph,
         other => panic!("{other:?}"),
     }
-}
-
-fn err(source: &str) -> SyntaxError {
-    let (_, mut errors) = parse(source);
-    assert_eq!(errors.len(), 1, "{source}: {errors:?}");
-    errors.remove(0)
-}
-
-fn var(name: &str) -> VarItem {
-    VarItem::Name(name.to_string())
 }
 
 fn by(names: &[&str]) -> Vec<String> {

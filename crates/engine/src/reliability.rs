@@ -21,7 +21,7 @@
 
 use crate::descriptives::{case_weights, number};
 use crate::dist::{chi_square_p, f_p, f_quantile};
-use crate::matrix::{Matrix, inverse};
+use crate::matrix::{Matrix, inverse, inverse_scaled};
 use crate::matrix_file::{Materials, MatrixRows};
 use crate::means::is_valid;
 use crate::npar_tests::text;
@@ -368,7 +368,8 @@ impl Engine {
         let mut tables = vec![processing];
         if valid <= 1.0 {
             self.warn(format!(
-                "RELIABILITY: too few cases (N = {valid}) for the scale {label}"
+                "RELIABILITY: too few cases (N = {}) for the scale {label}",
+                valid + 0.0
             ));
             return Ok(tables);
         }
@@ -418,7 +419,11 @@ impl Engine {
             || s.variances
             || s.covariances
             || s.correlations
-            || command.covariance_method;
+            || command.covariance_method
+            // the intraclass correlations and a matrix read or written need the covariances too
+            || command.icc.is_some()
+            || command.matrix.input.is_some()
+            || command.matrix.output.is_some();
         if method2 {
             let constant: Vec<usize> = (0..scale.k())
                 .filter(|&i| scale.v[i][i].is_nan() || scale.v[i][i] <= 0.0)
@@ -944,7 +949,7 @@ impl Engine {
             let y: Vec<f64> = (0..last)
                 .map(|i| scale.mean[i] - scale.mean[last])
                 .collect();
-            match inverse(&b).filter(|(_, det)| det.abs() >= 1e-30 && w >= kf) {
+            match inverse_scaled(&b).filter(|_| w >= kf) {
                 Some((inv, _)) => {
                     let quad: f64 = (0..last)
                         .map(|i| (0..last).map(|j| y[i] * inv[i][j] * y[j]).sum::<f64>())
@@ -964,7 +969,7 @@ impl Engine {
                             number(Some(f_p(f, d1, d2))),
                         ]],
                     );
-                    t.caption = Some(format!("Grand Mean = {grand}."));
+                    t.caption = Some(format!("Grand Mean = {}.", caption_number(grand)));
                     tables.push(t);
                 }
                 None => warnings.push(
@@ -993,6 +998,16 @@ impl Engine {
     }
 }
 
+/// A number in a caption: as it is, but in the e form where it would run to 15 digits or more
+/// before the point or to a string of zeros after it.
+fn caption_number(x: f64) -> String {
+    if x != 0.0 && (x.abs() >= 1e15 || x.abs() < 1e-6) {
+        format!("{x:e}")
+    } else {
+        format!("{x}")
+    }
+}
+
 /// The repeated measures ANOVA table, with Friedman's or Cochran's test and Tukey's test for
 /// nonadditivity when asked for.
 fn anova_table(
@@ -1011,7 +1026,7 @@ fn anova_table(
     let df_within = w * (k - 1.0);
     let ms_within = ss_within / df_within;
     let ms_residual = ss_residual / df_residual;
-    let mut captions = vec![format!("Grand Mean = {grand}.")];
+    let mut captions = vec![format!("Grand Mean = {}.", caption_number(grand))];
     // (label, label, SS, df, the rank test with its significance, F with its significance)
     type Row = (
         &'static str,
@@ -1036,10 +1051,13 @@ fn anova_table(
     };
     if test == AnovaTest::Friedman {
         let total = ss_people + ss_within;
-        captions.push(format!(
-            "Kendall's coefficient of concordance W = {}.",
-            ss_measures / total
-        ));
+        let w_kendall = ss_measures / total;
+        if w_kendall.is_finite() {
+            captions.push(format!(
+                "Kendall's coefficient of concordance W = {}.",
+                caption_number(w_kendall)
+            ));
+        }
     }
     rows.push((
         "Within People",
@@ -1084,10 +1102,14 @@ fn anova_table(
             Some((fv, f_p(fv, 1.0, df_balance))),
         ));
         rows.push(("", "Balance", ss_balance, df_balance, None, None));
-        captions.push(format!(
-            "Tukey's estimate of power to which observations must be raised to achieve additivity = {}.",
-            1.0 - m / d * grand
-        ));
+        let power = 1.0 - m / d * grand;
+        // no estimate where the data are constant or too large for the sums of squares
+        if power.is_finite() {
+            captions.push(format!(
+                "Tukey's estimate of power to which observations must be raised to achieve additivity = {}.",
+                caption_number(power)
+            ));
+        }
     }
     rows.push(("", "Total", ss_within, df_within, None, None));
     rows.push(("Total", "", ss_people + ss_within, w * k - 1.0, None, None));
@@ -1317,7 +1339,8 @@ fn mcdonald_omega(v: &[Vec<f64>], keep: &[usize]) -> Option<f64> {
     if keep.len() < 3 {
         return None;
     }
-    let mut loadings = 0.0;
+    // the size of each loading
+    let mut sizes = Vec::with_capacity(keep.len());
     for &i in keep {
         let others: Vec<usize> = keep.iter().copied().filter(|&j| j != i).collect();
         let (mut above, mut below) = (0.0, 0.0);
@@ -1331,11 +1354,52 @@ fn mcdonald_omega(v: &[Vec<f64>], keep: &[usize]) -> Option<f64> {
         if !square.is_finite() || square < 0.0 {
             return None;
         }
-        loadings += square.sqrt();
+        sizes.push(square.sqrt());
     }
+    // The covariance of two items is the product of their loadings, so the sign of a loading
+    // follows from its covariance with the item of the largest loading, whose own sign is the
+    // free choice of the factor's direction.
+    let anchor = (0..keep.len()).fold(0, |best, i| if sizes[i] > sizes[best] { i } else { best });
+    let loadings: f64 = keep
+        .iter()
+        .zip(&sizes)
+        .map(|(&i, size)| match v[keep[anchor]][i] < 0.0 {
+            true => -size,
+            false => *size,
+        })
+        .sum();
     let variance: f64 = keep
         .iter()
         .map(|&r| keep.iter().map(|&s| v[r][s]).sum::<f64>())
         .sum();
     Some(loadings * loadings / variance).filter(|o| o.is_finite())
+}
+
+#[cfg(test)]
+mod omega_tests {
+    use super::mcdonald_omega;
+
+    // Items x1 = F + e1, x2 = F + e2, x3 = -F + e3 with Var(F) = 1 and Var(e) = 0.5, so the
+    // loadings are (1, 1, -1) and omega = (1 + 1 - 1)^2 / (3 * 1.5 + 2 * (1 - 1 - 1)) = 1 / 2.5.
+    #[test]
+    fn a_reversed_item_keeps_the_sign_of_its_loading() {
+        let v = vec![
+            vec![1.5, 1.0, -1.0],
+            vec![1.0, 1.5, -1.0],
+            vec![-1.0, -1.0, 1.5],
+        ];
+        let omega = mcdonald_omega(&v, &[0, 1, 2]).unwrap();
+        assert!((omega - 0.4).abs() < 1e-12, "{omega}");
+        // loadings (1, 1, -1, -1): the summed loadings cancel, so omega is 0 and not 8
+        let w = [1.0, 1.0, -1.0, -1.0];
+        let v: Vec<Vec<f64>> = (0..4)
+            .map(|i| {
+                (0..4)
+                    .map(|j| w[i] * w[j] + if i == j { 0.5 } else { 0.0 })
+                    .collect()
+            })
+            .collect();
+        let omega = mcdonald_omega(&v, &[0, 1, 2, 3]).unwrap();
+        assert!(omega.abs() < 1e-12, "{omega}");
+    }
 }

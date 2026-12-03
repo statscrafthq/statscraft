@@ -30,17 +30,14 @@ const PRECISE: &str =
 
 static RUNS: AtomicUsize = AtomicUsize::new(0);
 
-fn setup(case: &str, fixture: &str) -> Option<(PathBuf, PathBuf)> {
-    let Some(pspp) = env::var_os("STATSCRAFT_PSPP") else {
-        eprintln!("{case}: skipped, STATSCRAFT_PSPP is not set");
-        return None;
-    };
+fn setup(fixture: &str) -> (PathBuf, PathBuf) {
+    let pspp = env::var_os("STATSCRAFT_PSPP").expect("STATSCRAFT_PSPP names the PSPP executable");
     let run = RUNS.fetch_add(1, Ordering::Relaxed);
     let dir = env::temp_dir().join(format!("statscraft-models-{}-{run}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures");
     fs::copy(source.join(fixture), dir.join("data.sav")).unwrap();
-    Some((PathBuf::from(pspp), dir))
+    (PathBuf::from(pspp), dir)
 }
 
 fn ours(case: &str, dir: &Path, syntax: &str) -> Vec<Table> {
@@ -180,9 +177,7 @@ fn layout(ours: &Table) -> Option<Layout> {
 }
 
 fn compare(case: &str, fixture: &str, syntax: &str) {
-    let Some((program, dir)) = setup(case, fixture) else {
-        return;
-    };
+    let (program, dir) = setup(fixture);
     let syntax = format!("GET FILE='{{dir}}data.sav'.\n{PRECISE}\n{syntax}\n");
     let output = pspp(case, &program, &dir, &syntax);
     let theirs = pspp_tables(&output);
@@ -358,9 +353,7 @@ fn regression_saved_values() {
             "REGRESSION /VARIABLES=age q2_recommend /DEPENDENT=monthly_spend /METHOD=ENTER /SAVE=PRED RESID.",
         ),
     ] {
-        let Some((program, dir)) = setup(case, fixture) else {
-            return;
-        };
+        let (program, dir) = setup(fixture);
         let job = |out: &str| {
             format!("GET FILE='{{dir}}data.sav'.\n{regression}\nSAVE OUTFILE='{{dir}}{out}.sav'.\n")
         };

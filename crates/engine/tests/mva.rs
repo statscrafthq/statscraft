@@ -6,6 +6,7 @@
 //! likelihood form agrees with a published EM package to 1e-10, and Little's test, whose
 //! maximum likelihood form agrees with a published implementation.
 
+use crate::common::find;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
 
@@ -63,15 +64,6 @@ fn run(source: &str) -> (Vec<Table>, Vec<String>) {
             .unwrap_or_else(|e| panic!("line {}: {e}", command.first_line));
     }
     (tables, engine.warnings().to_vec())
-}
-
-fn find<'a>(tables: &'a [Table], title: &str) -> &'a Table {
-    tables.iter().find(|t| t.title == title).unwrap_or_else(|| {
-        panic!(
-            "no table {title}: {:?}",
-            tables.iter().map(|t| &t.title).collect::<Vec<_>>()
-        )
-    })
 }
 
 fn num(cell: &Cell) -> f64 {
@@ -1126,6 +1118,26 @@ fn empty_and_switched_off_cases_say_why() {
         warnings
             .iter()
             .any(|w| w.contains("every statistic is turned off")),
+        "{warnings:?}"
+    );
+}
+
+/// MVA works on cases, not frequencies: a weight changes nothing in the tables, and the run
+/// says so (a rule the command's manual leaves open; recorded in the planning notes).
+#[test]
+fn a_weight_is_not_applied_and_the_run_says_so() {
+    let (plain, plain_warnings) = run(&format!(
+        "{VARS} /LISTWISE /PAIRWISE /TTEST /CROSSTAB /MISMATCH."
+    ));
+    assert!(plain_warnings.is_empty(), "{plain_warnings:?}");
+    let (weighted, warnings) = run(&format!(
+        "COMPUTE w = 1 + MOD(resp, 3).\nWEIGHT BY w.\n{VARS} /LISTWISE /PAIRWISE /TTEST /CROSSTAB /MISMATCH."
+    ));
+    assert_eq!(format!("{plain:?}"), format!("{weighted:?}"));
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w == "MVA does not use case weights"),
         "{warnings:?}"
     );
 }

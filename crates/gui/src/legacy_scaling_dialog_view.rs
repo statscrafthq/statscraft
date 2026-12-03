@@ -3,6 +3,7 @@
 use crate::app::{checkboxes, choice, field, target_list};
 use crate::correspondence_dialog_view::table_variable;
 use crate::dialogs::{labelled_range, whole};
+use crate::i18n::{t, t_args};
 use crate::legacy_scaling_dialog::{
     ANACOR_NORMALIZATIONS, ANACOR_PLOTS, ANACOR_PRINT, Anacor, JOINT, LEGACY_LEVELS, LegacyScaling,
     LegacyVariable, ScalingKind,
@@ -19,7 +20,7 @@ pub fn legacy_scaling(
     picked: &mut Vec<String>,
 ) {
     let spec = d.spec();
-    target_list(ui, "Variables", &mut d.variables, picked);
+    target_list(ui, t("more-variables"), &mut d.variables, picked);
     // a new variable starts from its highest labelled category
     for name in &d.variables {
         if !d.settings.iter().any(|s| &s.name == name) {
@@ -33,13 +34,13 @@ pub fn legacy_scaling(
         egui::Grid::new("legacy variables")
             .num_columns(4)
             .show(ui, |ui| {
-                ui.strong("Variable");
-                ui.strong("Largest category");
+                ui.strong(t("more-scal-variable"));
+                ui.strong(t("more-als-largest-category"));
                 if spec.levels {
-                    ui.strong("Level");
+                    ui.strong(t("more-als-level"));
                 }
                 if overals {
-                    ui.strong("Set");
+                    ui.strong(t("more-als-set"));
                 }
                 ui.end_row();
                 for name in &d.variables {
@@ -50,9 +51,9 @@ pub fn legacy_scaling(
                     small_field(ui, true, &mut s.max);
                     if spec.levels {
                         ComboBox::from_id_salt((name, "level"))
-                            .selected_text(LEGACY_LEVELS[s.level].1)
+                            .selected_text(t(LEGACY_LEVELS[s.level].1))
                             .show_index(ui, &mut s.level, LEGACY_LEVELS.len(), |i| {
-                                LEGACY_LEVELS[i].1
+                                t(LEGACY_LEVELS[i].1)
                             });
                     }
                     if overals {
@@ -67,93 +68,92 @@ pub fn legacy_scaling(
                     ui.end_row();
                 }
             });
-        ui.weak("The categories are the whole values from 1 up to the largest; anything else is missing");
+        ui.weak(t("more-als-categories-hint"));
     }
     if overals {
-        field(ui, "Number of sets", &mut d.sets, 40.0);
+        field(ui, t("more-als-number-of-sets"), &mut d.sets, 40.0);
     }
     ui.add_space(6.0);
-    egui::CollapsingHeader::new("Model").show(ui, |ui| {
-        field(ui, "Dimensions in the solution", &mut d.dimensions, 40.0);
-        field(ui, "Most iterations", &mut d.max_iterations, 50.0);
-        field(
-            ui,
-            "Stop when the fit improves less than",
-            &mut d.convergence,
-            70.0,
-        );
+    egui::CollapsingHeader::new(t("more-model")).show(ui, |ui| {
+        field(ui, t("more-scal-dimensions"), &mut d.dimensions, 40.0);
+        field(ui, t("more-most-iterations"), &mut d.max_iterations, 50.0);
+        field(ui, t("more-scal-stop-fit"), &mut d.convergence, 70.0);
         if overals {
-            ui.checkbox(&mut d.random_start, "Start from random scores");
+            ui.checkbox(&mut d.random_start, t("more-als-random-start"));
         }
     });
-    egui::CollapsingHeader::new("Statistics").show(ui, |ui| {
+    egui::CollapsingHeader::new(t("more-statistics")).show(ui, |ui| {
         checkboxes(ui, spec.print, &mut d.print);
     });
-    egui::CollapsingHeader::new("Plots").show(ui, |ui| {
+    egui::CollapsingHeader::new(t("more-plots")).show(ui, |ui| {
         checkboxes(ui, spec.plots, &mut d.plots);
         for (i, (key, label)) in spec.plots.iter().enumerate() {
             if d.plots[i] && spec.plot_lists.contains(key) {
-                ui.label(format!("{label}: variables (none: the command's choice)"));
+                ui.label(t_args(
+                    "more-als-plot-variables",
+                    &[("plot", t(label).into())],
+                ));
                 ui.push_id(("plot", i), |ui| {
                     name_checkboxes(ui, &d.variables, &mut d.plot_variables[i])
                 });
             }
         }
-        field(
-            ui,
-            "Longest label, empty for the command's own",
-            &mut d.label_length,
-            40.0,
-        );
+        field(ui, t("more-als-longest-label"), &mut d.label_length, 40.0);
         ndim_row(ui, &mut d.ndim, &mut d.ndim_first, &mut d.ndim_last);
     });
-    egui::CollapsingHeader::new("Save").show(ui, |ui| {
-        ui.checkbox(&mut d.save, "Object scores");
+    egui::CollapsingHeader::new(t("more-save")).show(ui, |ui| {
+        ui.checkbox(&mut d.save, t("more-object-scores"));
         ui.horizontal(|ui| {
-            ui.label("root (up to 6 characters)");
+            ui.label(t_args("more-scal-root-up-to", &[("longest", 6.into())]));
             small_field(ui, d.save, &mut d.save_root);
-            ui.label("dimensions");
+            ui.label(t("more-als-dimensions"));
             small_field(ui, d.save, &mut d.save_dims);
         });
-        ui.weak("An empty root uses the command's own, an empty count saves every dimension");
+        ui.weak(t("more-als-save-hint"));
     });
 }
 
 fn ndim_row(ui: &mut Ui, on: &mut bool, first: &mut String, last: &mut String) {
     ui.horizontal(|ui| {
-        ui.checkbox(on, "Only dimensions from");
+        ui.checkbox(on, t("more-scal-only-dimensions"));
         small_field(ui, *on, first);
-        ui.label("to");
+        ui.label(t("more-mds-to"));
         small_field(ui, *on, last);
     });
-    ui.weak("An empty last dimension plots up to the highest one");
+    ui.weak(t("more-als-last-dimension"));
 }
 
 pub fn anacor(ui: &mut Ui, data: &Dataset, d: &mut Anacor, picked: &mut Vec<String>) {
-    ui.weak("The older command; Correspondence Analysis offers more");
-    table_variable(ui, data, "Row variable", &mut d.row, picked);
-    table_variable(ui, data, "Column variable", &mut d.column, picked);
+    ui.weak(t("more-als-older"));
+    table_variable(ui, data, t("more-als-row-variable"), &mut d.row, picked);
+    table_variable(
+        ui,
+        data,
+        t("more-als-column-variable"),
+        &mut d.column,
+        picked,
+    );
     ui.add_space(6.0);
-    egui::CollapsingHeader::new("Model").show(ui, |ui| {
-        field(ui, "Dimensions in the solution", &mut d.dimensions, 40.0);
+    egui::CollapsingHeader::new(t("more-model")).show(ui, |ui| {
+        field(ui, t("more-scal-dimensions"), &mut d.dimensions, 40.0);
         ui.horizontal(|ui| {
             choice(
                 ui,
-                "Normalization",
+                t("more-scal-normalization"),
                 &ANACOR_NORMALIZATIONS,
                 &mut d.normalization,
             );
             let custom = d.normalization == ANACOR_NORMALIZATIONS.len() - 1;
             small_field(ui, custom, &mut d.q);
         });
-        ui.weak("A custom value runs from -2 to 2; 1 is row principal, -1 column principal");
-        ui.checkbox(&mut d.row_variances, "Spread of the row scores");
-        ui.checkbox(&mut d.column_variances, "Spread of the column scores");
+        ui.weak(t("more-als-anacor-custom"));
+        ui.checkbox(&mut d.row_variances, t("more-als-row-spread"));
+        ui.checkbox(&mut d.column_variances, t("more-als-column-spread"));
     });
-    egui::CollapsingHeader::new("Statistics").show(ui, |ui| {
+    egui::CollapsingHeader::new(t("more-statistics")).show(ui, |ui| {
         checkboxes(ui, &ANACOR_PRINT, &mut d.print);
     });
-    egui::CollapsingHeader::new("Plots").show(ui, |ui| {
+    egui::CollapsingHeader::new(t("more-plots")).show(ui, |ui| {
         let joint = d.joint_allowed();
         egui::Grid::new("anacor plots")
             .num_columns(2)
@@ -163,19 +163,14 @@ pub fn anacor(ui: &mut Ui, data: &Dataset, d: &mut Anacor, picked: &mut Vec<Stri
                     let on = i != JOINT || joint;
                     let mut off = false;
                     let flag = if on { &mut d.plots[i] } else { &mut off };
-                    ui.add_enabled(on, egui::Checkbox::new(flag, *label))
-                        .on_disabled_hover_text("Not drawn with principal normalization");
+                    ui.add_enabled(on, egui::Checkbox::new(flag, t(label)))
+                        .on_disabled_hover_text(t("more-als-not-principal"));
                     if i % 2 == 1 {
                         ui.end_row();
                     }
                 }
             });
-        field(
-            ui,
-            "Longest label, empty for the command's own",
-            &mut d.label_length,
-            40.0,
-        );
+        field(ui, t("more-als-longest-label"), &mut d.label_length, 40.0);
         ndim_row(ui, &mut d.ndim, &mut d.ndim_first, &mut d.ndim_last);
     });
 }

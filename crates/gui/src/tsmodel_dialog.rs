@@ -3,40 +3,41 @@
 //! is the PREDICT command written before the model command.
 
 use crate::dialogs::whole;
+use crate::i18n::{t, t_args};
 use crate::stats_dialogs::numeric;
 use crate::syntax_text::quote;
 use statscraft_data::{Dataset, is_valid_name};
 
 pub const TS_METHODS: [(&str, &str); 3] = [
-    ("EXPERT", "Expert modeler (picks the best model)"),
-    ("EXSMOOTH", "Exponential smoothing"),
+    ("EXPERT", "more-tsm-expert"),
+    ("EXSMOOTH", "more-tsm-exsmooth"),
     ("ARIMA", "ARIMA"),
 ];
 
 pub const TS_SMOOTHING: [(&str, &str); 7] = [
-    ("SIMPLE", "Simple"),
-    ("SIMPLESEASONAL", "Simple seasonal"),
-    ("HOLT", "Holt's linear trend"),
-    ("BROWN", "Brown's linear trend"),
-    ("DAMPEDTREND", "Damped trend"),
-    ("WINTERSADDITIVE", "Winters' additive"),
-    ("WINTERSMULTIPLICATIVE", "Winters' multiplicative"),
+    ("SIMPLE", "more-tsm-simple"),
+    ("SIMPLESEASONAL", "more-tsm-simple-seasonal"),
+    ("HOLT", "more-tsm-holt"),
+    ("BROWN", "more-tsm-brown"),
+    ("DAMPEDTREND", "more-tsm-damped"),
+    ("WINTERSADDITIVE", "more-tsm-winters-additive"),
+    ("WINTERSMULTIPLICATIVE", "more-tsm-winters-multiplicative"),
 ];
 
 pub const TS_TRANSFORMS: [(&str, &str); 3] = [
-    ("NONE", "None"),
-    ("SQRT", "Square root"),
-    ("LN", "Natural log"),
+    ("NONE", "more-tsm-transform-none"),
+    ("SQRT", "more-tsm-square-root"),
+    ("LN", "more-tsm-natural-log"),
 ];
 
 /// The types of an outlier given by hand.
 pub const TS_OUTLIER_TYPES: [(&str, &str); 6] = [
-    ("ADDITIVE", "Additive"),
-    ("LEVELSHIFT", "Level shift"),
-    ("INNOVATIONAL", "Innovational"),
-    ("TRANSIENT", "Transient"),
-    ("SEASONALADDITIVE", "Seasonal additive"),
-    ("LOCALTREND", "Local trend"),
+    ("ADDITIVE", "more-tsm-additive"),
+    ("LEVELSHIFT", "more-tsm-level-shift"),
+    ("INNOVATIONAL", "more-tsm-innovational"),
+    ("TRANSIENT", "more-tsm-transient"),
+    ("SEASONALADDITIVE", "more-tsm-seasonal-additive"),
+    ("LOCALTREND", "more-tsm-local-trend"),
 ];
 
 /// The types the outlier search can look for: the given ones and the additive patch.
@@ -47,27 +48,27 @@ pub const TS_AUTO_OUTLIER_TYPES: [(&str, &str); 7] = [
     TS_OUTLIER_TYPES[3],
     TS_OUTLIER_TYPES[4],
     TS_OUTLIER_TYPES[5],
-    ("ADDITIVEPATCH", "Additive patch"),
+    ("ADDITIVEPATCH", "more-tsm-additive-patch"),
 ];
 
 /// The fit measures of MODELSTATISTICS MODELFIT.
 pub const TS_FIT: [(&str, &str); 8] = [
-    ("SRSQUARE", "Stationary R-squared"),
-    ("RSQUARE", "R-squared"),
-    ("RMSE", "Root mean square error"),
-    ("MAPE", "Mean absolute percentage error"),
-    ("MAE", "Mean absolute error"),
-    ("MAXAPE", "Maximum absolute percentage error"),
-    ("MAXAE", "Maximum absolute error"),
-    ("NORMBIC", "Normalized BIC"),
+    ("SRSQUARE", "more-tsm-srsquare"),
+    ("RSQUARE", "more-tsm-rsquare"),
+    ("RMSE", "more-tsm-rmse"),
+    ("MAPE", "more-tsm-mape"),
+    ("MAE", "more-tsm-mae"),
+    ("MAXAPE", "more-tsm-maxape"),
+    ("MAXAE", "more-tsm-maxae"),
+    ("NORMBIC", "more-tsm-normbic"),
 ];
 
 /// MODELSUMMARY PRINT keywords, the statistics compared across models; the residual
 /// autocorrelations need estimation.
 pub const TS_SUMMARY: [(&str, &str); 3] = [
-    ("MODELFIT", "Goodness of fit"),
-    ("RESIDACF", "Residual autocorrelations"),
-    ("RESIDPACF", "Residual partial autocorrelations"),
+    ("MODELFIT", "more-tsm-goodness-of-fit"),
+    ("RESIDACF", "more-tsm-residual-acf"),
+    ("RESIDPACF", "more-tsm-residual-pacf"),
 ];
 
 /// The statistics MODELSUMMARY shows without PRINT.
@@ -84,41 +85,41 @@ pub const TS_SUMMARY_PLOTS: [(&str, &str); 10] = [
     TS_FIT[5],
     TS_FIT[6],
     TS_FIT[7],
-    ("RESIDACF", "Residual autocorrelations"),
-    ("RESIDPACF", "Residual partial autocorrelations"),
+    ("RESIDACF", "more-tsm-residual-acf"),
+    ("RESIDPACF", "more-tsm-residual-pacf"),
 ];
 
 /// MODELDETAILS PLOT keywords: the residual autocorrelations of each model, which need
 /// estimation.
 pub const TS_DETAIL_PLOTS: [(&str, &str); 2] = [
-    ("RESIDACF", "Residual autocorrelations"),
-    ("RESIDPACF", "Residual partial autocorrelations"),
+    ("RESIDACF", "more-tsm-residual-acf"),
+    ("RESIDPACF", "more-tsm-residual-pacf"),
 ];
 
 /// MODELDETAILS PRINT keywords; the last two need estimation, so TSAPPLY without
 /// re-estimating cannot show them.
 pub const TS_DETAILS: [(&str, &str); 4] = [
-    ("PARAMETERS", "Parameter estimates"),
-    ("FORECASTS", "Forecasts"),
-    ("RESIDACF", "Residual autocorrelations"),
-    ("RESIDPACF", "Residual partial autocorrelations"),
+    ("PARAMETERS", "more-tsm-parameters"),
+    ("FORECASTS", "more-tsm-forecasts"),
+    ("RESIDACF", "more-tsm-residual-acf"),
+    ("RESIDPACF", "more-tsm-residual-pacf"),
 ];
 
 /// SERIESPLOT keywords; the fitted values and their limits need estimation too.
 pub const TS_SERIES_PLOTS: [(&str, &str); 5] = [
-    ("OBSERVED", "Observed values"),
-    ("FORECAST", "Forecasts"),
-    ("FIT", "Fitted values"),
-    ("FORECASTCI", "Forecast limits"),
-    ("FITCI", "Fit limits"),
+    ("OBSERVED", "more-tsm-observed"),
+    ("FORECAST", "more-tsm-forecasts"),
+    ("FIT", "more-tsm-fitted"),
+    ("FORECASTCI", "more-tsm-forecast-limits"),
+    ("FITCI", "more-tsm-fit-limits"),
 ];
 
 /// SAVE keywords; the noise residuals need estimation too.
 pub const TS_SAVES: [(&str, &str); 4] = [
-    ("PREDICTED", "Predicted values"),
-    ("LCL", "Lower confidence limits"),
-    ("UCL", "Upper confidence limits"),
-    ("NRESIDUAL", "Noise residuals"),
+    ("PREDICTED", "more-tsm-predicted"),
+    ("LCL", "more-tsm-lcl"),
+    ("UCL", "more-tsm-ucl"),
+    ("NRESIDUAL", "more-tsm-noise-residuals"),
 ];
 
 /// What both dialogs show and save.
@@ -177,7 +178,7 @@ fn chosen<const N: usize>(
 impl TsOutputs {
     /// The PREDICT command (or nothing) and the global subcommands.
     fn parts(&self, reestimate: bool) -> Result<(String, Vec<String>), String> {
-        let predict = match whole(&self.last, 1, "the last case to forecast")? {
+        let predict = match whole(&self.last, 1, t("more-tsm-what-last-case"))? {
             Some(n) => format!("PREDICT THRU {n}.\n"),
             None => String::new(),
         };
@@ -230,7 +231,7 @@ impl TsOutputs {
             } else if is_valid_name(root) {
                 saves.push(format!("{keyword}({root})"));
             } else {
-                return Err(format!("the root of the {label} is not a valid name"));
+                return Err(t_args("more-tsm-bad-root", &[("label", t(label).into())]));
             }
         }
         if !saves.is_empty() {
@@ -244,10 +245,10 @@ impl TsOutputs {
         if !level.is_empty() {
             match level.parse::<f64>() {
                 Ok(v) if v > 0.0 && v < 100.0 => auxiliary.push(format!("CILEVEL={level}")),
-                _ => return Err("the confidence level must be above 0 and below 100".into()),
+                _ => return Err(t("more-tsm-level-range").into()),
             }
         }
-        if let Some(n) = whole(&self.season, 1, "the season length")? {
+        if let Some(n) = whole(&self.season, 1, t("more-tsm-what-season"))? {
             auxiliary.push(format!("SEASONLENGTH={n}"));
         }
         if !auxiliary.is_empty() {
@@ -301,17 +302,17 @@ impl TsTransfer {
         let mut text = format!("/TRANSFERFUNCTION VARIABLES={}", self.variable);
         let before = text.len();
         for (keyword, value, what) in [
-            ("NUM", &self.num, "a numerator lag"),
+            ("NUM", &self.num, t("more-tsm-what-num-lag")),
             (
                 "NUMSEASONAL",
                 &self.num_seasonal,
-                "a seasonal numerator lag",
+                t("more-tsm-what-seasonal-num-lag"),
             ),
-            ("DENOM", &self.den, "a denominator lag"),
+            ("DENOM", &self.den, t("more-tsm-what-den-lag")),
             (
                 "DENOMSEASONAL",
                 &self.den_seasonal,
-                "a seasonal denominator lag",
+                t("more-tsm-what-seasonal-den-lag"),
             ),
         ] {
             if !value.trim().is_empty() {
@@ -319,13 +320,13 @@ impl TsTransfer {
             }
         }
         for (keyword, value, what) in [
-            ("DIFF", &self.diff, "the differencing of a predictor"),
+            ("DIFF", &self.diff, t("more-tsm-what-predictor-diff")),
             (
                 "DIFFSEASONAL",
                 &self.diff_seasonal,
-                "the seasonal differencing of a predictor",
+                t("more-tsm-what-predictor-seasonal-diff"),
             ),
-            ("DELAY", &self.delay, "the delay of a predictor"),
+            ("DELAY", &self.delay, t("more-tsm-what-delay")),
         ] {
             if let Some(n) = whole(value, 0, what)? {
                 text.push_str(&format!(" {keyword}={n}"));
@@ -342,10 +343,10 @@ impl TsOutlier {
     fn syntax(&self) -> Result<String, String> {
         let at = self.location.trim();
         if at.is_empty() {
-            return Err("give the location of each outlier: a case number or a date".into());
+            return Err(t("more-tsm-outlier-location").into());
         }
         if at.chars().all(|c| c.is_ascii_digit()) {
-            whole(at, 1, "an outlier's case number")?;
+            whole(at, 1, t("more-tsm-what-outlier-case"))?;
         }
         Ok(format!(
             "/OUTLIER LOCATION=[{at}] TYPE={}",
@@ -423,13 +424,11 @@ impl Default for Tsmodel {
 impl Tsmodel {
     pub fn syntax(&self, data: &Dataset) -> Result<String, String> {
         if self.dependents.is_empty() {
-            return Err("add at least one dependent series".into());
+            return Err(t("more-tsm-add-dependent").into());
         }
         numeric(data, self.dependents.iter().chain(&self.independents))?;
         if self.method == 1 && !self.independents.is_empty() {
-            return Err(
-                "exponential smoothing takes no predictors: remove them or use ARIMA".into(),
-            );
+            return Err(t("more-tsm-smoothing-no-predictors").into());
         }
         let (predict, mut lines) = self.outputs.parts(false)?;
         let mut model = format!("/MODEL DEPENDENT={}", self.dependents.join(" "));
@@ -458,7 +457,7 @@ impl Tsmodel {
                 .map(|(_, k)| *k)
                 .collect();
                 if types.is_empty() {
-                    return Err("the expert modeler needs ARIMA or exponential smoothing".into());
+                    return Err(t("more-tsm-expert-needs").into());
                 }
                 if types.len() < 2 || !self.seasonal {
                     let mut text = "/EXPERTMODELER".to_string();
@@ -478,19 +477,19 @@ impl Tsmodel {
             _ => {
                 let mut text = format!(
                     "/ARIMA AR={} MA={}",
-                    lags(&self.ar, "an autoregressive lag")?,
-                    lags(&self.ma, "a moving average lag")?
+                    lags(&self.ar, t("more-tsm-what-ar-lag"))?,
+                    lags(&self.ma, t("more-tsm-what-ma-lag"))?
                 );
                 for (keyword, value, what) in [
                     (
                         "ARSEASONAL",
                         &self.ar_seasonal,
-                        "a seasonal autoregressive lag",
+                        t("more-tsm-what-seasonal-ar-lag"),
                     ),
                     (
                         "MASEASONAL",
                         &self.ma_seasonal,
-                        "a seasonal moving average lag",
+                        t("more-tsm-what-seasonal-ma-lag"),
                     ),
                 ] {
                     if !value.trim().is_empty() {
@@ -498,11 +497,11 @@ impl Tsmodel {
                     }
                 }
                 for (keyword, value, what) in [
-                    ("DIFF", &self.diff, "the differencing"),
+                    ("DIFF", &self.diff, t("more-tsm-what-diff")),
                     (
                         "DIFFSEASONAL",
                         &self.diff_seasonal,
-                        "the seasonal differencing",
+                        t("more-tsm-what-seasonal-diff"),
                     ),
                 ] {
                     if let Some(n) = whole(value, 0, what)? {
@@ -527,7 +526,7 @@ impl Tsmodel {
         if self.auto_outliers && (self.method == 2 || (self.method == 0 && self.expert_arima)) {
             let types = chosen(&TS_AUTO_OUTLIER_TYPES, &self.auto_types);
             if types.is_empty() {
-                return Err("tick at least one type of outlier to search for".into());
+                return Err(t("more-tsm-tick-outlier-type").into());
             }
             let mut text = "/AUTOOUTLIER DETECT=ON".to_string();
             if types != ["ADDITIVE", "LEVELSHIFT"] {
@@ -556,7 +555,7 @@ pub struct Tsapply {
 impl Tsapply {
     pub fn syntax(&self) -> Result<String, String> {
         if self.file.trim().is_empty() {
-            return Err("choose the model file".into());
+            return Err(t("more-tsm-choose-model-file").into());
         }
         let mut outputs = self.outputs.clone();
         if !self.reestimate {

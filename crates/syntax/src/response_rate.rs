@@ -179,21 +179,14 @@ pub(crate) fn response_rate(p: &mut Parser) -> PResult<Command> {
 
 #[cfg(test)]
 mod tests {
-    use crate::{Command, MaxCount, parse};
+    use crate::test_util::err;
+    use crate::{Command, MaxCount};
 
     fn one(source: &str) -> super::ResponseRate {
-        let (mut parsed, errors) = parse(source);
-        assert!(errors.is_empty(), "{source}: {errors:?}");
-        match parsed.remove(0).command {
+        match crate::test_util::one(source) {
             Command::ResponseRate(r) => *r,
             other => panic!("{other:?}"),
         }
-    }
-
-    fn err(source: &str) -> String {
-        let (_, mut errors) = parse(source);
-        assert_eq!(errors.len(), 1, "{source}: {errors:?}");
-        errors.remove(0).message
     }
 
     #[test]

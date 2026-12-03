@@ -4,7 +4,7 @@
 //! with one is the product of the codings; the columns of a term enter and leave together.
 
 use crate::contrast::coding;
-use crate::crosstabs::{Key, categories};
+use crate::crosstabs::{Key, categories, distinct_keys};
 use crate::descriptives::number;
 use crate::matrix::Matrix;
 use crate::npar_tests::text;
@@ -348,13 +348,11 @@ impl<'a> Covariates<'a> {
             if !self.categorical[at] {
                 continue;
             }
-            let mut levels: Vec<Key> = Vec::new();
-            for k in (0..used.len()).filter(|&k| used[k]) {
-                let key = self.keys[at][k].as_ref().expect("valid");
-                if !levels.iter().any(|l| l.compare(key).is_eq()) {
-                    levels.push(clone_key(key));
-                }
-            }
+            let mut levels: Vec<Key> = distinct_keys(
+                (0..used.len())
+                    .filter(|&k| used[k])
+                    .map(|k| self.keys[at][k].as_ref().expect("valid")),
+            );
             levels.sort_by(|a, b| a.compare(b));
             // values that share their start are one category, named by the lowest of them
             let mut merged: Vec<Key> = Vec::new();

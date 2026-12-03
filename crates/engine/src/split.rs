@@ -312,6 +312,7 @@ impl Engine {
                 | Command::Cstabulate(_)
                 | Command::CsModel(_)
                 | Command::CsCox(_)
+                | Command::Verify(_)
         );
         let result = self.in_view(command, use_split);
         // also after an early error inside a group
@@ -329,7 +330,7 @@ impl Engine {
 
     fn in_view(&mut self, command: &Command, use_split: bool) -> Result<Vec<Table>, Error> {
         // EXSMOOTH, ARIMA, AREG, TSMODEL, TSAPPLY and FIT apply USE themselves, as they also
-        // use the PREDICT period after it
+        // use the PREDICT period after it; VERIFY reports the USE period of the whole file
         let use_range = !matches!(
             command,
             Command::Exsmooth(_)
@@ -338,6 +339,7 @@ impl Engine {
                 | Command::Tsmodel(_)
                 | Command::Tsapply(_)
                 | Command::Fit(_)
+                | Command::Verify(_)
         );
         let Some(groups) = self.groups(use_split, use_range)? else {
             return self.run_procedure(command);
@@ -796,12 +798,10 @@ fn merge(names: &[String], group: Vec<(Vec<String>, Table)>) -> Table {
                 0 => values.iter().cloned().map(Cell::Text).collect(),
                 _ => vec![Cell::Empty; k],
             };
-            cells.extend(row[..headers].iter().cloned());
-            cells.extend(
-                places
-                    .iter()
-                    .map(|p| p.map_or(Cell::Empty, |c| row[c].clone())),
-            );
+            // a row may be shorter than the columns (a sub-heading row): the cells it lacks are empty
+            let at = |c: usize| row.get(c).cloned().unwrap_or(Cell::Empty);
+            cells.extend((0..headers).map(at));
+            cells.extend(places.iter().map(|p| p.map_or(Cell::Empty, at)));
             table.rows.push(cells);
             if formatted {
                 let format = |c: usize| {

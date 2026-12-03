@@ -87,8 +87,17 @@ fn equals(p: &mut Parser) -> PResult<()> {
 }
 
 fn whole(p: &mut Parser, what: &str) -> PResult<usize> {
+    whole_up_to(p, what, usize::MAX)
+}
+
+/// A count that drives a loop: more than `most` would run for days, so it is an error.
+fn whole_up_to(p: &mut Parser, what: &str, most: usize) -> PResult<usize> {
     let start = p.pos;
     match p.number() {
+        Some(n) if n > most as f64 && n.fract() == 0.0 => Err(SyntaxError::new(
+            p.span_from(start),
+            format!("{what} takes at most {most}, got {n}"),
+        )),
         Some(n) if n >= 1.0 && n.fract() == 0.0 => Ok(n as usize),
         Some(n) => Err(SyntaxError::new(
             p.span_from(start),
@@ -144,7 +153,7 @@ fn impute(p: &mut Parser, c: &mut MultipleImputation) -> PResult<()> {
             };
         } else if keyword(p, &mut seen, "NIMPUTATIONS")? {
             equals(p)?;
-            c.nimputations = whole(p, "NIMPUTATIONS")?;
+            c.nimputations = whole_up_to(p, "NIMPUTATIONS", 10_000)?;
         } else if keyword(p, &mut seen, "SCALEMODEL")? {
             equals(p)?;
             if p.eat_word("LINEAR") {
@@ -181,13 +190,13 @@ fn impute(p: &mut Parser, c: &mut MultipleImputation) -> PResult<()> {
             };
         } else if keyword(p, &mut seen, "MAXCASEDRAWS")? {
             equals(p)?;
-            c.maxcasedraws = whole(p, "MAXCASEDRAWS")?;
+            c.maxcasedraws = whole_up_to(p, "MAXCASEDRAWS", 100_000)?;
         } else if keyword(p, &mut seen, "MAXPARAMDRAWS")? {
             equals(p)?;
-            c.maxparamdraws = whole(p, "MAXPARAMDRAWS")?;
+            c.maxparamdraws = whole_up_to(p, "MAXPARAMDRAWS", 1000)?;
         } else if keyword(p, &mut seen, "MAXITER")? {
             equals(p)?;
-            c.maxiter = whole(p, "MAXITER")?;
+            c.maxiter = whole_up_to(p, "MAXITER", 10_000)?;
         } else if keyword(p, &mut seen, "SINGULAR")? {
             equals(p)?;
             c.singular = number(p, "SINGULAR", |n| n > 0.0, "a positive number")?;

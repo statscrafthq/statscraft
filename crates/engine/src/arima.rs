@@ -34,7 +34,7 @@
 
 use crate::descriptives::number;
 use crate::dist::{t_p, t_quantile};
-use crate::matrix::inverse;
+use crate::matrix::{inverse, inverse_scaled};
 use crate::npar_tests::text;
 use crate::regression::{plain, table};
 use crate::timeseries::{Values, autocorrelations, read_series};
@@ -572,7 +572,9 @@ fn adjusted(
 
 /// Solves a small linear system; None when singular.
 pub(crate) fn solve(a: &[Vec<f64>], b: &[f64]) -> Option<Vec<f64>> {
-    let (inv, _) = inverse(&a.to_vec())?;
+    // regressors in very different units make the cross-products differ by many orders of
+    // size: the system is solved on its correlation form
+    let (inv, _) = inverse_scaled(&a.to_vec())?;
     Some(
         (0..b.len())
             .map(|i| (0..b.len()).map(|j| inv[i][j] * b[j]).sum())
@@ -864,9 +866,19 @@ fn jacobian(
 
 /// The matrix of second derivatives of `f` at `theta` by central differences; None where `f`
 /// is not defined.
-pub(crate) fn hessian(f: &dyn Fn(&[f64]) -> Option<f64>, theta: &[f64]) -> Option<Vec<Vec<f64>>> {
+/// `unit` is the size of a step in each parameter that matters to `f` (a regression coefficient
+/// of 1E-7 beside a regressor in the millions needs far smaller steps than an AR coefficient).
+pub(crate) fn hessian(
+    f: &dyn Fn(&[f64]) -> Option<f64>,
+    theta: &[f64],
+    unit: &[f64],
+) -> Option<Vec<Vec<f64>>> {
     let k = theta.len();
-    let h: Vec<f64> = theta.iter().map(|t| 1e-4 * t.abs().max(1e-1)).collect();
+    let h: Vec<f64> = theta
+        .iter()
+        .zip(unit)
+        .map(|(t, u)| 1e-4 * t.abs().max(*u))
+        .collect();
     let at = |moves: &[(usize, f64)]| {
         let mut t = theta.to_vec();
         for &(i, m) in moves {
@@ -1029,8 +1041,29 @@ pub(crate) fn estimate(
         _ => {
             let half_n = n as f64 / 2.0;
             let f = |t: &[f64]| ssq_of(t).map(|v| half_n * v.ln());
-            hessian(&f, &theta).and_then(|h| {
-                let (inv, _) = inverse(&h)?;
+            // The step floor of each parameter: 0.1 for the one that moves the residuals least
+            // (an AR or MA weight), less for one that moves them more (a coefficient of a
+            // regressor in millions is about 1E-7 and needs a step of that order).
+            let unit: Option<Vec<f64>> = jacobian(&residuals, &theta, r.len()).map(|j| {
+                let size: Vec<f64> = (0..k)
+                    .map(|i| j.iter().map(|row| row[i] * row[i]).sum::<f64>().sqrt())
+                    .collect();
+                let least = size
+                    .iter()
+                    .copied()
+                    .filter(|s| s.is_finite() && *s > 0.0)
+                    .fold(f64::INFINITY, f64::min);
+                size.iter()
+                    .map(|s| match s.is_finite() && *s > 0.0 && least.is_finite() {
+                        true => 1e-1 * least / s,
+                        false => 1e-1,
+                    })
+                    .collect()
+            });
+            // without a Jacobian the step floor is the same 0.1 for every parameter
+            let unit = unit.unwrap_or_else(|| vec![1e-1; k]);
+            hessian(&f, &theta, &unit).and_then(|h| {
+                let (inv, _) = inverse_scaled(&h)?;
                 (0..k).all(|i| inv[i][i] > 0.0).then_some(inv)
             })
         }
@@ -1231,6 +1264,20 @@ impl Engine {
             return Err(Error(format!("{what}: {dependent} has no valid values")));
         };
         let reach = st.reach();
+        // a lag beyond the series is no model of it, and the exact likelihood works on a state of
+        // the size of the longest lag (a seasonal MA of order 11 on a period of 7 and 30 values
+        // took minutes)
+        let top = |lags: &[usize], step: usize| lags.iter().max().map_or(0, |l| l * step);
+        let span = top(&st.ar, 1)
+            .max(top(&st.ma, 1))
+            .max(top(&st.sar, st.s))
+            .max(top(&st.sma, st.s));
+        if span + reach > used_len {
+            return Err(Error(format!(
+                "{what}: the model reaches back {} values, more than the {used_len} of {dependent}",
+                span + reach
+            )));
+        }
         if (start..start + reach).any(|t| t >= used_len || y[t].is_none()) {
             return Err(Error(format!(
                 "{what}: the first {reach} values of {dependent} from its first valid one must be \
@@ -1728,6 +1775,23 @@ fn conditional(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_model_reaching_back_past_the_series_is_an_error_not_a_long_run() {
+        let values: String = (1..=30)
+            .map(|i| format!("{}\n", (i * 7) % 11 + i))
+            .collect();
+        let source = format!(
+            "DATA LIST FREE /y.\nBEGIN DATA\n{values}END DATA.\n\
+             ARIMA y /MODEL=(0,0,0)(0,0,11) 7 NOCONSTANT."
+        );
+        let started = std::time::Instant::now();
+        let errors = crate::session::Session::default()
+            .run(&source, None)
+            .unwrap_err();
+        assert!(errors[0].text().contains("reaches back"), "{errors:?}");
+        assert!(started.elapsed().as_secs() < 5);
+    }
 
     #[test]
     fn stationarity_of_ar_polynomials() {

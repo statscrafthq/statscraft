@@ -33,11 +33,11 @@
 //! - The ordinal multinomial model: link(P(y <= j)) = threshold_j - x'b + offset, without an
 //!   intercept.
 
-use crate::crosstabs::{Key, categories};
+use crate::crosstabs::{Key, categories, distinct_keys};
 use crate::descriptives::{case_weights, number};
 use crate::dist::{chi_square_p, f_p, ln_gamma, normal_cdf, normal_quantile};
 use crate::glm::{
-    Data, Fit, combinations, effects_of, emmeans_l, gef_basis, ginverse, intercept_term,
+    Data, Fit, combinations, effects_of, emmeans_l, gef_basis, ginverse_scaled, intercept_term,
     key_value_text, l_prime_table, parameter_name, percent_title,
 };
 use crate::matrix::{Matrix, symmetric_eigen};
@@ -56,6 +56,7 @@ use statscraft_syntax::{
 use std::f64::consts::PI;
 
 mod gee;
+mod gee_ordinal;
 
 // ---------------------------------------------------------------------------------------------
 // distributions and links
@@ -68,6 +69,8 @@ pub(crate) enum Family {
     InverseGaussian,
     NegBin,
     Poisson,
+    /// The compound Poisson-gamma distribution of the power q, 1 < q < 2.
+    Tweedie(f64),
 }
 
 fn digamma(mut x: f64) -> f64 {
@@ -222,6 +225,7 @@ pub(crate) fn variance(family: Family, mu: f64, k: f64) -> f64 {
         Family::InverseGaussian => mu * mu * mu,
         Family::NegBin => mu + k * mu * mu,
         Family::Poisson => mu,
+        Family::Tweedie(q) => mu.powf(q),
     }
 }
 
@@ -233,6 +237,7 @@ fn variance_d1(family: Family, mu: f64, k: f64) -> f64 {
         Family::InverseGaussian => 3.0 * mu * mu,
         Family::NegBin => 1.0 + 2.0 * k * mu,
         Family::Poisson => 1.0,
+        Family::Tweedie(q) => q * mu.powf(q - 1.0),
     }
 }
 
@@ -261,6 +266,85 @@ fn unit_deviance(family: Family, y: f64, mu: f64, k: f64) -> f64 {
         }
         Family::NegBin | Family::Poisson => 2.0 * (xlog(y, mu) - (y - mu)),
         Family::Binomial => 2.0 * (xlog(y, mu) + xlog(1.0 - y, 1.0 - mu)),
+        Family::Tweedie(q) => {
+            let y_term = if y == 0.0 {
+                0.0
+            } else {
+                y.powf(2.0 - q) / ((1.0 - q) * (2.0 - q)) - y * mu.powf(1.0 - q) / (1.0 - q)
+            };
+            2.0 * (y_term + mu.powf(2.0 - q) / (2.0 - q))
+        }
+    }
+}
+
+/// The log of the density of a Tweedie variable (1 < q < 2) at `y` with mean `mu` and scale
+/// `phi` (variance phi mu^q), split in its parts: the kernel, and ln a(y, phi) of the series of
+/// Dunn and Smyth (2005, the terms around the largest one are summed); then the derivatives
+/// of the whole in tau = ln phi, the first and the second.
+struct TweedieTerms {
+    kernel: f64,
+    log_a: f64,
+    score: f64,
+    second: f64,
+}
+
+fn tweedie_terms(y: f64, mu: f64, phi: f64, q: f64) -> TweedieTerms {
+    let kernel = (if y == 0.0 {
+        0.0
+    } else {
+        y * mu.powf(1.0 - q) / (1.0 - q)
+    } - mu.powf(2.0 - q) / (2.0 - q))
+        / phi;
+    if y == 0.0 {
+        return TweedieTerms {
+            kernel,
+            log_a: 0.0,
+            score: -kernel,
+            second: kernel,
+        };
+    }
+    let alpha = (2.0 - q) / (1.0 - q);
+    let log_term = |j: f64| {
+        -j * alpha * y.ln() + j * alpha * (q - 1.0).ln()
+            - j * (1.0 - alpha) * phi.ln()
+            - j * (2.0 - q).ln()
+            - ln_gamma(j + 1.0)
+            - ln_gamma(-j * alpha)
+    };
+    // the series peaks near y^(2-q) / (phi (2-q)); walk out of it until the terms are negligible
+    let peak = (y.powf(2.0 - q) / (phi * (2.0 - q))).round().max(1.0);
+    let top = log_term(peak);
+    let mut terms = vec![(peak, top)];
+    let mut j = peak + 1.0;
+    loop {
+        let t = log_term(j);
+        terms.push((j, t));
+        if t < top - 40.0 {
+            break;
+        }
+        j += 1.0;
+    }
+    let mut j = peak - 1.0;
+    while j >= 1.0 {
+        let t = log_term(j);
+        terms.push((j, t));
+        if t < top - 40.0 {
+            break;
+        }
+        j -= 1.0;
+    }
+    let sum: f64 = terms.iter().map(|(_, t)| (t - top).exp()).sum();
+    let mean = terms.iter().map(|(j, t)| j * (t - top).exp()).sum::<f64>() / sum;
+    let variance = terms
+        .iter()
+        .map(|(j, t)| (j - mean).powi(2) * (t - top).exp())
+        .sum::<f64>()
+        / sum;
+    TweedieTerms {
+        kernel,
+        log_a: top + sum.ln() - y.ln(),
+        score: -kernel - (1.0 - alpha) * mean,
+        second: kernel + (1.0 - alpha).powi(2) * variance,
     }
 }
 
@@ -304,6 +388,11 @@ fn case_loglik(
         Family::NegBin | Family::Poisson => {
             let kernel = if y == 0.0 { -mu } else { y * mu.ln() - mu };
             a / phi * (kernel - full * ln_gamma(y + 1.0))
+        }
+        Family::Tweedie(q) => {
+            // the scale of one case is phi over its prior weight
+            let t = tweedie_terms(y, mu, phi / a, q);
+            t.kernel + full * t.log_a
         }
         Family::Binomial => {
             let kernel = a / phi
@@ -374,6 +463,9 @@ struct GlmFit {
     converged: bool,
     hessian_ok: bool,
     halving_failed: bool,
+    /// Separation found by the check of CRITERIA CHECKSEP: Some(true) complete, Some(false)
+    /// quasi-complete.
+    separation: Option<bool>,
     /// The inverse of the information of b (scale 1), and the variance of the log of an
     /// estimated scale or k.
     cov: Matrix,
@@ -517,7 +609,7 @@ fn start_values(
             }
         }
     }
-    let (g, _) = ginverse(&xwx, 1e-12);
+    let (g, _) = ginverse_scaled(&xwx, 1e-12);
     mat_vec(&g, &xwz)
 }
 
@@ -529,6 +621,7 @@ struct BetaFit {
     converged: bool,
     hessian_ok: bool,
     halving_failed: bool,
+    separation: Option<bool>,
     expected: Matrix,
     observed: Matrix,
     /// b at the start and after every accepted iteration (for PRINT HISTORY).
@@ -581,9 +674,15 @@ fn fit_beta(
     };
     let mut converged = q == 0 || crit.maxiterations == 0;
     let mut halving_failed = false;
+    let mut separation = None;
     let mut fisher = true;
     let mut newton_forced = false;
     let tol = crit.singular;
+    let separated = |mu: &[f64], h: &Matrix| {
+        (crit.checksep > 0 && spec.family == Family::Binomial)
+            .then(|| binomial_separation(c, x, mu, h))
+            .flatten()
+    };
     for iteration in 0..crit.maxiterations {
         if q == 0 {
             break;
@@ -595,7 +694,7 @@ fn fit_beta(
                 GenlinMethod::Newton => false,
             };
         let solve = |h: &Matrix| -> Option<Vec<f64>> {
-            let (g, rank) = ginverse(h, tol);
+            let (g, rank) = ginverse_scaled(h, tol);
             let d = mat_vec(&g, &s);
             (rank == q && dot(&d, &s) >= 0.0).then_some(d)
         };
@@ -603,7 +702,7 @@ fn fit_beta(
         let (direction, used_fisher) = match newton {
             Some(d) => (d, false),
             None => (
-                solve(&expected).unwrap_or_else(|| mat_vec(&ginverse(&expected, tol).0, &s)),
+                solve(&expected).unwrap_or_else(|| mat_vec(&ginverse_scaled(&expected, tol).0, &s)),
                 true,
             ),
         };
@@ -647,9 +746,16 @@ fn fit_beta(
         mu = m;
         ll = l;
         (s, expected, observed) = derivatives(c, x, spec, k, &mu);
+        // from iteration CHECKSEP on, separation stops the iterations
+        if iteration + 1 >= crit.checksep {
+            separation = separated(&mu, if fisher { &expected } else { &observed });
+            if separation.is_some() {
+                break;
+            }
+        }
         let hc = if crit.hconverge.value > 0.0 {
             let h = if fisher { &expected } else { &observed };
-            let quad = dot(&s, &mat_vec(&ginverse(h, tol).0, &s)) / scale_now;
+            let quad = dot(&s, &mat_vec(&ginverse_scaled(h, tol).0, &s)) / scale_now;
             if crit.hconverge.relative {
                 quad / (ll_model.abs() + 1e-6)
             } else {
@@ -669,11 +775,15 @@ fn fit_beta(
             break;
         }
     }
+    // and it is always checked after the last iteration
+    if separation.is_none() && q > 0 {
+        separation = separated(&mu, if fisher { &expected } else { &observed });
+    }
     // no iterations (MAXITERATIONS=0) leave the start values, which nothing claims converged
     let hessian_ok = q == 0 || crit.hconverge.value > 0.0 || crit.maxiterations == 0 || {
         let h = if fisher { &expected } else { &observed };
         let scale_now = criteria_phi(c, spec, &mu);
-        dot(&s, &mat_vec(&ginverse(h, tol).0, &s)) / scale_now < 1e-4
+        dot(&s, &mat_vec(&ginverse_scaled(h, tol).0, &s)) / scale_now < 1e-4
     };
     Some(BetaFit {
         beta,
@@ -683,6 +793,7 @@ fn fit_beta(
         converged,
         hessian_ok,
         halving_failed,
+        separation,
         expected,
         observed,
         history,
@@ -761,11 +872,16 @@ fn lagrange_test(
         let sww: f64 = (0..n).map(|i| c.f[i] * mu[i] * mu[i]).sum();
         let total: f64 = c.f.iter().sum();
         let alpha = (0..n).map(|i| c.f[i] * mu[i] * z[i]).sum::<f64>() / sww;
+        // the residual variance of the regression needs more than one case
         let see = (0..n)
             .map(|i| c.f[i] * (z[i] - alpha * mu[i]).powi(2))
             .sum::<f64>()
             / (total - 1.0);
-        let se = (see / sww).sqrt();
+        let se = if total > 1.0 && see > 0.0 {
+            (see / sww).sqrt()
+        } else {
+            f64::NAN
+        };
         return Lagrange::Dispersion(alpha, se, alpha / se);
     }
     if spec.family != Family::NegBin {
@@ -774,7 +890,11 @@ fn lagrange_test(
         let (mut s, mut d2) = (0.0, 0.0);
         for (i, &m) in mu.iter().enumerate().take(n) {
             let y = c.y[i];
-            if spec.family == Family::Gamma {
+            if let Family::Tweedie(q) = spec.family {
+                let t = tweedie_terms(y, m, phi / c.a(i), q);
+                s += c.f[i] * t.score;
+                d2 += c.f[i] * t.second;
+            } else if spec.family == Family::Gamma {
                 let nu = c.a(i) / phi;
                 let g = (nu * y / m).ln() + 1.0 - y / m - digamma(nu);
                 s -= c.f[i] * nu * g;
@@ -790,7 +910,8 @@ fn lagrange_test(
                 d2 -= c.f[i] * q / 2.0;
             }
         }
-        return Lagrange::Statistic(s * s / -d2);
+        // an exact fit leaves no information about the scale (d2 = 0): no statistic
+        return Lagrange::Statistic(if d2 < 0.0 { s * s / -d2 } else { f64::NAN });
     }
     // NEGBIN with k fixed: central differences of the exact first derivatives in tau, with b
     // fixed
@@ -821,9 +942,14 @@ fn lagrange_test(
             .map(|(a, b)| (a - b) / (2.0 * h))
             .collect();
     let (_, _, observed) = derivatives(c, x, spec, k, mu);
-    let g = ginverse(&observed, spec.criteria.singular).0;
+    let g = ginverse_scaled(&observed, spec.criteria.singular).0;
     let s = first(tau).0;
-    Lagrange::Statistic(s * s / (-d2 - dot(&cross, &mat_vec(&g, &cross))))
+    let information = -d2 - dot(&cross, &mat_vec(&g, &cross));
+    Lagrange::Statistic(if information > 0.0 {
+        s * s / information
+    } else {
+        f64::NAN
+    })
 }
 
 /// The scale the convergence criteria use: the model's own (the current estimate for MLE, 1 for
@@ -874,6 +1000,11 @@ fn scale_score(c: &Cases, family: Family, mu: &[f64], phi: f64) -> (f64, f64) {
                 let g = (t * y / m).ln() + 1.0 - y / m - digamma(t);
                 s -= f * t * g;
                 h += f * (t * g + t - t * t * trigamma(t));
+            }
+            Family::Tweedie(q) => {
+                let t = tweedie_terms(y, m, phi / a, q);
+                s += f * t.score;
+                h += f * t.second;
             }
             _ => {
                 let d = a * unit_deviance(family, y, m, 0.0) / phi;
@@ -970,7 +1101,7 @@ fn fit_glm(c: &Cases, x: &[Vec<f64>], spec: &Spec, start: Option<&[f64]>) -> Opt
     if spec.scale == ScaleMode::Mle {
         phi = scale_estimate(c, spec.family, &bf.mu);
         // a perfect fit has scale 0 and nothing to iterate on
-        if spec.family == Family::Gamma && phi > 0.0 {
+        if matches!(spec.family, Family::Gamma | Family::Tweedie(_)) && phi > 0.0 {
             let mut tau = phi.ln();
             for _ in 0..100 {
                 let (s, h) = scale_score(c, spec.family, &bf.mu, tau.exp());
@@ -1007,12 +1138,12 @@ fn fit_glm(c: &Cases, x: &[Vec<f64>], spec: &Spec, start: Option<&[f64]>) -> Opt
     // the observed information unless every iteration is Fisher scoring; the expected one
     // where the observed is not positive definite
     let observed_ok = {
-        let (g, rank) = ginverse(&bf.observed, spec.criteria.singular);
+        let (g, rank) = ginverse_scaled(&bf.observed, spec.criteria.singular);
         rank == q && (0..q).all(|j| g[j][j] > 0.0)
     };
     let fisher = expected_information(spec.criteria) || !observed_ok;
     let info = if fisher { &bf.expected } else { &bf.observed };
-    let mut cov = ginverse(info, spec.criteria.singular).0;
+    let mut cov = ginverse_scaled(info, spec.criteria.singular).0;
     if spec.family == Family::NegBin && spec.k.is_none() && q > 0 {
         // the joint information of b and tau: the tau column numerically from the scores
         let tau = k.ln();
@@ -1043,7 +1174,7 @@ fn fit_glm(c: &Cases, x: &[Vec<f64>], spec: &Spec, start: Option<&[f64]>) -> Opt
             full[q][j] = cross;
         }
         full[q][q] = -(tu - td) / (2.0 * h);
-        let inv = ginverse(&full, spec.criteria.singular).0;
+        let inv = ginverse_scaled(&full, spec.criteria.singular).0;
         cov = (0..q).map(|j| inv[j][..q].to_vec()).collect();
         log_variance = Some(inv[q][q]);
     }
@@ -1056,6 +1187,7 @@ fn fit_glm(c: &Cases, x: &[Vec<f64>], spec: &Spec, start: Option<&[f64]>) -> Opt
         converged: bf.converged,
         hessian_ok: bf.hessian_ok,
         halving_failed: bf.halving_failed,
+        separation: bf.separation,
         cov,
         log_variance,
         history: bf.history,
@@ -1231,6 +1363,7 @@ struct OrdinalFit {
     converged: bool,
     hessian_ok: bool,
     halving_failed: bool,
+    separation: Option<bool>,
     /// The inverse of the observed information.
     cov: Matrix,
     /// b at the start and after every accepted iteration.
@@ -1373,7 +1506,9 @@ fn fit_ordinal(
     let mut history = vec![b.clone()];
     let mut converged = crit.maxiterations == 0;
     let mut halving_failed = false;
+    let mut separation = None;
     let mut newton_forced = false;
+    let mut fisher = true;
     for iteration in 0..crit.maxiterations {
         let use_fisher = !newton_forced
             && match crit.method {
@@ -1382,7 +1517,7 @@ fn fit_ordinal(
                 GenlinMethod::Newton => false,
             };
         let solve = |h: &Matrix| -> Option<Vec<f64>> {
-            let (g, rank) = ginverse(h, crit.singular);
+            let (g, rank) = ginverse_scaled(h, crit.singular);
             let d = mat_vec(&g, &s);
             (rank == b.len() && dot(&d, &s) >= 0.0).then_some(d)
         };
@@ -1395,7 +1530,7 @@ fn fit_ordinal(
             .as_ref()
             .and_then(solve)
             .or_else(|| solve(&info))
-            .unwrap_or_else(|| mat_vec(&ginverse(&info, crit.singular).0, &s));
+            .unwrap_or_else(|| mat_vec(&ginverse_scaled(&info, crit.singular).0, &s));
         let mut step = 1.0;
         let mut accepted = None;
         for _ in 0..crit.maxstephalving {
@@ -1428,8 +1563,21 @@ fn fit_ordinal(
         ll = l;
         s = s2;
         info = ordinal_eval(o, x, link, &b, true)?.2;
+        fisher = use_fisher;
+        // from iteration CHECKSEP on, separation stops the iterations
+        if crit.checksep > 0 && iteration + 1 >= crit.checksep {
+            let h = if use_fisher {
+                None
+            } else {
+                ordinal_observed(o, x, link, &b)
+            };
+            separation = ordinal_separation(o, x, link, &b, h.as_ref().unwrap_or(&info));
+            if separation.is_some() {
+                break;
+            }
+        }
         let hc = if crit.hconverge.value > 0.0 {
-            let quad = dot(&s, &mat_vec(&ginverse(&info, crit.singular).0, &s)) / phi;
+            let quad = dot(&s, &mat_vec(&ginverse_scaled(&info, crit.singular).0, &s)) / phi;
             if crit.hconverge.relative {
                 quad / (ll.abs() / phi + 1e-6)
             } else {
@@ -1449,25 +1597,35 @@ fn fit_ordinal(
             break;
         }
     }
+    // and it is always checked after the last iteration
+    if crit.checksep > 0 && separation.is_none() {
+        let h = if fisher {
+            None
+        } else {
+            ordinal_observed(o, x, link, &b)
+        };
+        separation = ordinal_separation(o, x, link, &b, h.as_ref().unwrap_or(&info));
+    }
     let hessian_ok = crit.hconverge.value > 0.0
         || b.is_empty()
         || crit.maxiterations == 0
-        || dot(&s, &mat_vec(&ginverse(&info, crit.singular).0, &s)) / phi < 1e-4;
+        || dot(&s, &mat_vec(&ginverse_scaled(&info, crit.singular).0, &s)) / phi < 1e-4;
     let positive = |m: &Matrix| {
-        let (g, rank) = ginverse(m, crit.singular);
+        let (g, rank) = ginverse_scaled(m, crit.singular);
         rank == m.len() && (0..m.len()).all(|j| g[j][j] > 0.0)
     };
     let information = match ordinal_observed(o, x, link, &b) {
         Some(h) if !expected_information(crit) && positive(&h) => h,
         _ => info,
     };
-    let cov = ginverse(&information, crit.singular).0;
+    let cov = ginverse_scaled(&information, crit.singular).0;
     Some(OrdinalFit {
         b,
         ll,
         converged,
         hessian_ok,
         halving_failed,
+        separation,
         cov,
         history,
         gradient: s,
@@ -1530,7 +1688,7 @@ fn wald(l: &Matrix, b: &[f64], v: &Matrix) -> (f64, usize) {
         .iter()
         .map(|row| l.iter().map(|r2| dot(row, r2)).collect())
         .collect();
-    let (g, rank) = ginverse(&lvl, 1e-10);
+    let (g, rank) = ginverse_scaled(&lvl, 1e-10);
     (dot(&lb, &mat_vec(&g, &lb)), rank)
 }
 
@@ -1575,6 +1733,7 @@ pub(crate) fn distribution_name(d: GenlinDistribution, k: Option<f64>) -> String
         },
         GenlinDistribution::Poisson => "Poisson".into(),
         GenlinDistribution::Multinomial => "Ordinal Multinomial".into(),
+        GenlinDistribution::Tweedie(q) => format!("Tweedie ({q})"),
     }
 }
 
@@ -1740,6 +1899,7 @@ impl Engine {
             GenlinDistribution::InverseGaussian => Family::InverseGaussian,
             GenlinDistribution::NegativeBinomial(_) => Family::NegBin,
             GenlinDistribution::Poisson | GenlinDistribution::Multinomial => Family::Poisson,
+            GenlinDistribution::Tweedie(q) => Family::Tweedie(q),
         };
         let fixed_k = match distribution {
             GenlinDistribution::NegativeBinomial(k) => k,
@@ -1747,7 +1907,7 @@ impl Engine {
         };
         let continuous = matches!(
             family,
-            Family::Normal | Family::Gamma | Family::InverseGaussian
+            Family::Normal | Family::Gamma | Family::InverseGaussian | Family::Tweedie(_)
         ) && !multinomial;
         let scale = match crit.scale {
             Some(GenlinScale::Mle) => ScaleMode::Mle,
@@ -1758,10 +1918,18 @@ impl Engine {
             None => ScaleMode::Fixed(1.0),
         };
         let repeated = command.repeated.as_ref();
-        if repeated.is_some() && multinomial {
-            return Err(Error(
-                "GENLIN: REPEATED with DISTRIBUTION=MULTINOMIAL (ordinal generalized estimating equations) is not supported yet".into(),
-            ));
+        if let (Some(r), true) = (repeated, multinomial) {
+            if matches!(r.correlation, GenlinCorrelation::Fixed(_)) {
+                return Err(Error(
+                    "GENLIN: REPEATED with DISTRIBUTION=MULTINOMIAL does not allow CORRTYPE=FIXED"
+                        .into(),
+                ));
+            }
+            if command.criteria.lr {
+                return Err(Error(
+                    "GENLIN: REPEATED with DISTRIBUTION=MULTINOMIAL gives the Wald tests of the effects; the generalized score statistic (SUMMARY with LR) is not supported yet".into(),
+                ));
+            }
         }
         // the variables, each in one role
         let (response_names, events) = match &command.response {
@@ -1929,6 +2097,7 @@ impl Engine {
                     let ok = match family {
                         Family::Gamma | Family::InverseGaussian => y > 0.0,
                         Family::Poisson | Family::NegBin => y >= 0.0 && whole(y),
+                        Family::Tweedie(_) => y >= 0.0,
                         _ => true,
                     };
                     ok.then_some((y, 1.0))
@@ -1954,13 +2123,8 @@ impl Engine {
             ));
         }
         let sorted = |col: &[Option<Key>], order: GenlinOrder| -> Vec<Key> {
-            let mut found: Vec<Key> = Vec::new();
-            for &k in &rows {
-                let key = col[k].as_ref().expect("valid");
-                if !found.iter().any(|l| l.compare(key).is_eq()) {
-                    found.push(key.clone());
-                }
-            }
+            let mut found: Vec<Key> =
+                distinct_keys(rows.iter().map(|&k| col[k].as_ref().expect("valid")));
             match order {
                 GenlinOrder::Ascending => found.sort_by(|a, b| a.compare(b)),
                 GenlinOrder::Descending => found.sort_by(|a, b| b.compare(a)),
@@ -2119,13 +2283,14 @@ impl Engine {
             terms.insert(0, intercept_term());
         }
         let effects = effects_of(&terms, &factor_names, &covariate_names)?;
+        crate::glm::check_columns("GENLIN", &d, &effects)?;
         let design = Fit::new(&d, effects, &d.y, crit.singular);
+        let design_x = design.design(&d);
         let kept: Vec<usize> = (0..design.p)
             .filter(|&j| !design.redundant[j])
             .filter(|&j| !(multinomial && design.effects[0].is_intercept() && j == 0))
             .collect();
-        let x: Vec<Vec<f64>> = design
-            .x
+        let x: Vec<Vec<f64>> = design_x
             .iter()
             .map(|row| kept.iter().map(|&j| row[j]).collect())
             .collect();
@@ -2343,9 +2508,11 @@ impl Engine {
         let result = if multinomial {
             glm_fit = None;
             let f = fit_ordinal(&ordinal, &x, ord_link, crit, fixed_phi).ok_or_else(failed)?;
-            if !f.converged {
+            // separation has its own warning, which explains these
+            let separated = f.separation.is_some();
+            if !separated && !f.converged {
                 warnings.push(not_converged(crit, f.halving_failed));
-            } else if !f.hessian_ok {
+            } else if !separated && !f.hessian_ok {
                 warnings.push(HESSIAN_WARNING.into());
             }
             let r = Result_ {
@@ -2360,9 +2527,11 @@ impl Engine {
             r
         } else {
             let f = fit_glm(&c, &x, &spec, start_values.as_deref()).ok_or_else(failed)?;
-            if !f.converged {
+            // separation has its own warning, which explains these
+            let separated = f.separation.is_some();
+            if !separated && !f.converged {
                 warnings.push(not_converged(crit, f.halving_failed));
-            } else if !f.hessian_ok {
+            } else if !separated && !f.hessian_ok {
                 warnings.push(HESSIAN_WARNING.into());
             }
             let r = Result_ {
@@ -2399,19 +2568,16 @@ impl Engine {
         } else {
             Vec::new()
         };
-        // complete separation: every case gets its observed response with a probability above
-        // 0.99 (the quasi-complete case is not checked)
-        if crit.checksep > 0 && (family == Family::Binomial || multinomial) {
-            // a proportion strictly between 0 and 1 cannot be separated
-            let observed = (0..n_rows).map(|i| match &glm_fit {
-                Some(f) if c.y[i] == 1.0 => f.mu[i],
-                Some(f) if c.y[i] == 0.0 => 1.0 - f.mu[i],
-                Some(_) => 0.0,
-                None => probabilities[i][category[i]],
-            });
-            if observed.fold(1.0, f64::min) > 0.99 {
-                warnings.push("There is complete separation in the data: the predictors give every case its observed response with a probability above 0.99. The estimates are not unique and may be very large".into());
-            }
+        // separation, as the fit found it (CRITERIA CHECKSEP)
+        let separated = match (&glm_fit, &ordinal_fit) {
+            (Some(f), _) => f.separation,
+            (None, Some(f)) => f.separation,
+            _ => None,
+        };
+        match separated {
+            Some(true) => warnings.push("There is complete separation in the data: the predictors give every case its observed response with a probability above 0.99. The estimates are not unique and may be very large".into()),
+            Some(false) => warnings.push("There is quasi-complete separation in the data: some cases get their observed response with a probability above 0.99 (or a fitted probability is below 0.001) and the information matrix is nearly singular. The estimates may not exist and may be very large".into()),
+            None => {}
         }
         if multinomial {
             let mut r = vec![vec![0.0; j_categories]; ns];
@@ -2549,8 +2715,88 @@ impl Engine {
             }
             _ => None,
         };
+        // the ordinal multinomial model with REPEATED: the estimating equations of independent
+        // measurements are the score equations of the plain fit, so the estimates are the plain
+        // ones; the model-based covariance is the inverse of the expected information, the robust
+        // one sums the scores of each subject first
+        let gee_ordinal = multinomial && repeated.is_some();
+        // with a working association the equations are solved by iteration of their own
+        let ordinal_gee = match (repeated, &subjects) {
+            (Some(r), Some(s))
+                if gee_ordinal && r.correlation != GenlinCorrelation::Independent =>
+            {
+                let ctl = gee_ordinal::Control::of(r, crit.singular);
+                let g = gee_ordinal::fit(&ordinal, &x, ord_link, s, &ctl, (&result.b, result.phi))
+                    .map_err(Error)?;
+                if g.halving_failed {
+                    warnings.push("The generalized estimating equations stopped: no shortened step kept every probability valid; the results may not be final".into());
+                } else if !g.converged {
+                    warnings.push(format!(
+                        "The generalized estimating equations did not converge within {} iterations (REPEATED MAXITERATIONS); the results may not be final",
+                        r.maxiterations
+                    ));
+                } else if !g.hessian_ok {
+                    warnings.push("The Hessian convergence criterion of the generalized estimating equations (1E-4, REPEATED HCONVERGE=0) is not met after the estimates converged; the results may not be final".into());
+                }
+                if g.ridged > 0 {
+                    warnings.push(format!(
+                        "The working correlation matrix of {} subject(s) was not positive definite; it was moved toward the identity matrix until it was",
+                        g.ridged
+                    ));
+                }
+                result.b = g.b.clone();
+                result.cov = if r.robust {
+                    g.robust.clone()
+                } else {
+                    g.model.clone()
+                };
+                Some(g)
+            }
+            _ => None,
+        };
+        if let (Some(r), Some(s), true) =
+            (repeated, &subjects, gee_ordinal && ordinal_gee.is_none())
+        {
+            let expected = ordinal_eval(&ordinal, &x, ord_link, &result.b, true)
+                .ok_or_else(failed)?
+                .2;
+            let bread = ginverse_scaled(&expected, crit.singular).0;
+            result.cov = if r.robust {
+                let q = result.b.len();
+                let mut meat = vec![vec![0.0; q]; q];
+                for member in &s.members {
+                    let mut total = vec![0.0; q];
+                    for &(row, _) in member {
+                        let score = ordinal_case_score(&ordinal, &x, ord_link, &result.b, row);
+                        for (t, v) in total.iter_mut().zip(&score) {
+                            *t += v;
+                        }
+                    }
+                    // a frequency weight copies whole subjects
+                    let weight = ordinal.f[member[0].0];
+                    for a in 0..q {
+                        for b in 0..q {
+                            meat[a][b] += weight * total[a] * total[b];
+                        }
+                    }
+                }
+                let m1 = crate::matrix::multiply(&bread, &meat);
+                crate::matrix::multiply(&m1, &bread)
+            } else {
+                bread
+            };
+            // the scale of a fixed value multiplies the model-based covariance; the robust one
+            // does not change with it
+            if !r.robust {
+                for row in &mut result.cov {
+                    for v in row.iter_mut() {
+                        *v *= result.phi;
+                    }
+                }
+            }
+        }
         let phi = result.phi;
-        let gee = gee_fit.is_some();
+        let gee = gee_fit.is_some() || gee_ordinal;
         // the covariance at the scale, robust if asked
         if !gee {
             result.cov = result
@@ -2979,7 +3225,7 @@ impl Engine {
                     phi_q,
                 )),
             ));
-        } else if print.fit {
+        } else if print.fit && !gee_ordinal {
             let ll = ll_one;
             let aic = -2.0 * ll + 2.0 * d_params;
             let aicc = if n_ic - d_params - 1.0 > 0.0 {
@@ -2990,29 +3236,38 @@ impl Engine {
             let bic = -2.0 * ll + d_params * n_ic.ln();
             let caic = -2.0 * ll + d_params * (n_ic.ln() + 1.0);
             let per = |v: f64| number((df_fit > 0.0).then(|| v / df_fit));
+            // N less the parameters: with as many parameters as cases (or subpopulations) or
+            // more there are no degrees of freedom to show
+            if df_fit < 0.0 {
+                warnings.push(format!(
+                    "The goodness of fit has no degrees of freedom: the model has {} more parameters than cases (or subpopulations), so df is left empty",
+                    -df_fit
+                ));
+            }
+            let df_cell = || number(Some(df_fit).filter(|d| *d >= 0.0));
             let mut out = vec![
                 vec![
                     text("Deviance"),
                     Cell::Number(deviance),
-                    Cell::Number(df_fit),
+                    df_cell(),
                     per(deviance),
                 ],
                 vec![
                     text("Scaled Deviance"),
                     Cell::Number(deviance / phi),
-                    Cell::Number(df_fit),
+                    df_cell(),
                     Cell::Empty,
                 ],
                 vec![
                     text("Pearson Chi-Square"),
                     Cell::Number(pearson),
-                    Cell::Number(df_fit),
+                    df_cell(),
                     per(pearson),
                 ],
                 vec![
                     text("Scaled Pearson Chi-Square"),
                     Cell::Number(pearson / phi),
-                    Cell::Number(df_fit),
+                    df_cell(),
                     Cell::Empty,
                 ],
                 vec![
@@ -3065,9 +3320,10 @@ impl Engine {
         if print.lagrange && repeated.is_none() {
             let honored = !multinomial
                 && match family {
-                    Family::Normal | Family::Gamma | Family::InverseGaussian => {
-                        !matches!(scale, ScaleMode::Mle)
-                    }
+                    Family::Normal
+                    | Family::Gamma
+                    | Family::InverseGaussian
+                    | Family::Tweedie(_) => !matches!(scale, ScaleMode::Mle),
                     Family::NegBin => fixed_k.is_some(),
                     _ => false,
                 };
@@ -3083,36 +3339,47 @@ impl Engine {
                     };
                     let tested = lagrange_test(&c, &x, &spec, &f.beta, &f.mu, phi, result_k);
                     let (columns, row) = match tested {
-                        Lagrange::Statistic(t) => (
-                            plain(&["", "Fixed Value", "Lagrange Multiplier", "df", "Sig."]),
-                            vec![
-                                text(label),
-                                Cell::Number(value),
-                                Cell::Number(t),
-                                Cell::Number(1.0),
-                                number(Some(chi_square_p(t.max(0.0), 1.0))),
-                            ],
-                        ),
-                        Lagrange::Dispersion(alpha, se, z) => (
-                            plain(&[
-                                "",
-                                "Alpha",
-                                "Std. Error",
-                                "z",
-                                "Sig. (k > 0)",
-                                "Sig. (k < 0)",
-                                "Sig. (k not 0)",
-                            ]),
-                            vec![
-                                text("Over- or under-dispersion"),
-                                Cell::Number(alpha),
-                                Cell::Number(se),
-                                Cell::Number(z),
-                                number(Some(1.0 - normal_cdf(z))),
-                                number(Some(normal_cdf(z))),
-                                number(Some(2.0 * (1.0 - normal_cdf(z.abs())))),
-                            ],
-                        ),
+                        Lagrange::Statistic(t) => {
+                            if !t.is_finite() {
+                                warnings.push("The Lagrange multiplier test cannot be computed: the information about the tested parameter is not positive (the model fits every case exactly or nearly so)".into());
+                            }
+                            let t = Some(t).filter(|t| t.is_finite());
+                            (
+                                plain(&["", "Fixed Value", "Lagrange Multiplier", "df", "Sig."]),
+                                vec![
+                                    text(label),
+                                    Cell::Number(value),
+                                    number(t),
+                                    Cell::Number(1.0),
+                                    number(t.map(|t| chi_square_p(t.max(0.0), 1.0))),
+                                ],
+                            )
+                        }
+                        Lagrange::Dispersion(alpha, se, z) => {
+                            if !se.is_finite() {
+                                warnings.push("The test of k = 0 has no standard error: the regression behind it needs more than one case and some spread around it".into());
+                            }
+                            (
+                                plain(&[
+                                    "",
+                                    "Alpha",
+                                    "Std. Error",
+                                    "z",
+                                    "Sig. (k > 0)",
+                                    "Sig. (k < 0)",
+                                    "Sig. (k not 0)",
+                                ]),
+                                vec![
+                                    text("Over- or under-dispersion"),
+                                    number(Some(alpha)),
+                                    number(Some(se)),
+                                    number(Some(z)),
+                                    number(Some(1.0 - normal_cdf(z))),
+                                    number(Some(normal_cdf(z))),
+                                    number(Some(2.0 * (1.0 - normal_cdf(z.abs())))),
+                                ],
+                            )
+                        }
                     };
                     tables.push(table(
                         "Lagrange Multiplier Test",
@@ -3185,6 +3452,15 @@ impl Engine {
                 &'static str,
             );
             let run: Option<Run> = match (&glm_fit, &ordinal_fit, &gee_fit) {
+                _ if ordinal_gee.is_some() => ordinal_gee.as_ref().map(|g| {
+                    (
+                        g.history.clone(),
+                        None,
+                        g.score.clone(),
+                        g.information.clone(),
+                        "expected",
+                    )
+                }),
                 (_, _, Some((g, _, _))) => Some((
                     g.history.clone(),
                     None,
@@ -3271,8 +3547,10 @@ impl Engine {
                     rows,
                     Some(format!(
                         "{caption} Iteration 0 is the start and the last iteration is always shown. {}",
-                        if gee {
+                        if gee_fit.is_some() || ordinal_gee.is_some() {
                             "The estimating equations have no likelihood, so none is shown."
+                        } else if gee_ordinal {
+                            "The iterations are those of the model of independent measurements, whose log likelihood is shown."
                         } else if multinomial {
                             "The log likelihood is the one of the Goodness of Fit table."
                         } else {
@@ -3377,7 +3655,7 @@ impl Engine {
         let type1_of = || {
             let p = design.p;
             let mut xwx = vec![vec![0.0; p]; p];
-            for (i, row) in design.x.iter().enumerate() {
+            for (i, row) in design_x.iter().enumerate() {
                 let w = c.f[i] * c.a(i);
                 for (a, out) in xwx.iter_mut().enumerate() {
                     if row[a] != 0.0 {
@@ -3943,10 +4221,8 @@ impl Engine {
             file.push("DF", "", freedom);
             outfile_part = Some(self.matrix_part("GENLIN", &file)?);
         }
-        if let (true, Some((g, _, _)), Some(r), Some(s)) =
-            (print.workingcorr, &gee_fit, repeated, &subjects)
-        {
-            let names: Vec<String> = (0..s.dim)
+        let position_names = |s: &gee::Subjects| -> Vec<String> {
+            (0..s.dim)
                 .map(|u| match s.positions.get(u) {
                     Some(keys) => format!(
                         "[{}]",
@@ -3959,7 +4235,56 @@ impl Engine {
                     ),
                     None => format!("Measurement {}", u + 1),
                 })
-                .collect();
+                .collect()
+        };
+        if print.workingcorr && gee_ordinal && ordinal_gee.is_none() {
+            warnings.push("PRINT WORKINGCORR: the working correlation of the ordinal multinomial model is the independent one and is not shown".into());
+        }
+        if let (true, Some(g), Some(r), Some(s)) =
+            (print.workingcorr, &ordinal_gee, repeated, &subjects)
+        {
+            // the association between the measurements, per category pair; the blocks on the
+            // diagonal are the correlations of the category indicators, which differ by case
+            let names = position_names(s);
+            let k = ordinal.j - 1;
+            let label = |u: usize, j: usize| format!("{} category {}", names[u], j + 1);
+            let mut columns = plain(&[""]);
+            for v in 0..s.dim {
+                for l in 0..k {
+                    columns.push((String::new(), label(v, l)));
+                }
+            }
+            let mut out = Vec::new();
+            for (u, blocks) in g.blocks.iter().enumerate() {
+                for j in 0..k {
+                    let mut row = vec![text(label(u, j))];
+                    for (v, block) in blocks.iter().enumerate() {
+                        for l in 0..k {
+                            row.push(match (block, u == v) {
+                                (_, true) => Cell::Empty,
+                                (Some(block), false) => Cell::Number(block[j][l]),
+                                (None, false) => Cell::Number(0.0),
+                            });
+                        }
+                    }
+                    out.push(row);
+                }
+            }
+            tables.push(table(
+                "Working Association Between Measurements",
+                1,
+                columns,
+                out,
+                Some(format!(
+                    "{caption} Working correlation structure: {}. Each cell is the association of the residuals of two categories at two measurements; the cells of one measurement with itself are left empty.",
+                    correlation_name(&r.correlation, s.dim)
+                )),
+            ));
+        }
+        if let (true, Some((g, _, _)), Some(r), Some(s)) =
+            (print.workingcorr, &gee_fit, repeated, &subjects)
+        {
+            let names = position_names(s);
             let mut columns = plain(&[""]);
             columns.extend(names.iter().map(|n| (String::new(), n.clone())));
             let out = (0..s.dim)
@@ -4151,6 +4476,111 @@ fn not_converged(crit: &GenlinCriteria, halving_failed: bool) -> String {
             crit.maxiterations
         )
     }
+}
+
+/// The manual's check for separation of a binomial or ordinal multinomial model: `own` holds
+/// each case's fitted probability of its observed response (None for a proportion strictly
+/// between 0 and 1, which no fit predicts with certainty), `smallest` the smallest fitted
+/// probability of any response, `information` -H. Complete separation (Some(true)) when every
+/// case gets its response with a probability above 0.99; quasi-complete (Some(false)) when some
+/// case does, or a probability is below 0.001, and the Cholesky factor of -H has a diagonal
+/// element below sqrt(1E-7). -H is taken with each predictor scaled to a root mean square of
+/// 1 (`rms`), so that its units do not decide (the manual compares the raw values, the same for
+/// an intercept and predictors of unit size).
+fn separation(
+    own: &[Option<f64>],
+    smallest: f64,
+    information: &Matrix,
+    rms: &[f64],
+) -> Option<bool> {
+    let p_min = own
+        .iter()
+        .map(|p| p.unwrap_or(0.0))
+        .fold(f64::INFINITY, f64::min);
+    let p_max = own.iter().flatten().fold(0.0_f64, |m, p| m.max(*p));
+    if p_min > 0.99 {
+        return Some(true);
+    }
+    let scaled: Matrix = information
+        .iter()
+        .zip(rms)
+        .map(|(row, a)| row.iter().zip(rms).map(|(v, b)| v / (a * b)).collect())
+        .collect();
+    ((p_max > 0.99 || smallest < 0.001) && small_pivot(&scaled)).then_some(false)
+}
+
+/// The root mean square of each column of `x` over the frequency weights `f` (1 for a column of
+/// zeros).
+fn root_mean_squares(x: &[Vec<f64>], f: &[f64]) -> Vec<f64> {
+    let q = x.first().map_or(0, Vec::len);
+    let total: f64 = f.iter().sum();
+    (0..q)
+        .map(|j| {
+            let ms = x.iter().zip(f).map(|(r, w)| w * r[j] * r[j]).sum::<f64>() / total;
+            if ms > 0.0 { ms.sqrt() } else { 1.0 }
+        })
+        .collect()
+}
+
+/// Whether the Cholesky factor of `a` has a diagonal element below sqrt(1E-7) (or `a` is not
+/// positive definite).
+fn small_pivot(a: &Matrix) -> bool {
+    let n = a.len();
+    let mut l = vec![vec![0.0; n]; n];
+    for j in 0..n {
+        let d = a[j][j] - (0..j).map(|m| l[j][m] * l[j][m]).sum::<f64>();
+        if d.is_nan() || d < 1e-7 {
+            return true;
+        }
+        l[j][j] = d.sqrt();
+        for i in j + 1..n {
+            l[i][j] = (a[i][j] - (0..j).map(|m| l[i][m] * l[j][m]).sum::<f64>()) / l[j][j];
+        }
+    }
+    false
+}
+
+fn binomial_separation(
+    c: &Cases,
+    x: &[Vec<f64>],
+    mu: &[f64],
+    information: &Matrix,
+) -> Option<bool> {
+    let own: Vec<Option<f64>> = (0..c.n())
+        .map(|i| {
+            if c.y[i] == 1.0 {
+                Some(mu[i])
+            } else if c.y[i] == 0.0 {
+                Some(1.0 - mu[i])
+            } else {
+                None
+            }
+        })
+        .collect();
+    let smallest = mu.iter().fold(f64::INFINITY, |m, v| m.min(v.min(1.0 - v)));
+    separation(&own, smallest, information, &root_mean_squares(x, &c.f))
+}
+
+fn ordinal_separation(
+    o: &Ordinal,
+    x: &[Vec<f64>],
+    link: GenlinLink,
+    b: &[f64],
+    information: &Matrix,
+) -> Option<bool> {
+    let mut smallest = f64::INFINITY;
+    let own: Vec<Option<f64>> = (0..o.category.len())
+        .map(|i| {
+            let p = cell_probabilities(&cumulative(link, b, &x[i], o.offset[i], o.j - 1));
+            smallest = p.iter().fold(smallest, |m, v| m.min(*v));
+            Some(p[o.category[i]])
+        })
+        .collect();
+    // the thresholds are intercepts
+    let rms: Vec<f64> = std::iter::repeat_n(1.0, o.j - 1)
+        .chain(root_mean_squares(x, &o.f))
+        .collect();
+    separation(&own, smallest, information, &rms)
 }
 
 /// The category probabilities from the J-1 cumulative ones.
@@ -4694,7 +5124,7 @@ fn emmeans_tables(cx: EmmContext, warnings: &mut Vec<String>) -> Result<Vec<Tabl
                     .collect()
             })
             .collect();
-        let (g, rank) = ginverse(&cvc, 1e-10);
+        let (g, rank) = ginverse_scaled(&cvc, 1e-10);
         let chi = dot(&cv, &mat_vec(&g, &cv));
         let mut row = Vec::new();
         other_cells(&mut row, true);
@@ -4959,7 +5389,7 @@ fn save_columns(s: &SaveContext, warnings: &mut Vec<String>) -> Vec<Saved> {
     let inverse = if s.gee {
         Vec::new()
     } else {
-        ginverse(&xwx, s.command.criteria.singular).0
+        ginverse_scaled(&xwx, s.command.criteria.singular).0
     };
     let leverage = |i: usize| {
         if s.gee {

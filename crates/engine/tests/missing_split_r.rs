@@ -6,6 +6,7 @@
 //! T-TEST that drops a case only for its own variables, and the split-file results of
 //! CORRELATIONS, REGRESSION and DESCRIPTIVES against R run on each group.
 
+use crate::common::carry_headers;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
 
@@ -68,13 +69,6 @@ fn near(got: f64, want: f64, what: &str) {
     );
 }
 
-fn text(cell: &Cell) -> &str {
-    match cell {
-        Cell::Text(s) => s,
-        _ => "",
-    }
-}
-
 /// The number in `column` of the `nth` table called `title`, in the row whose leading cells
 /// are `key`, the empty ones taking the label above them (a number counts as its text).
 fn at(tables: &[Table], title: &str, nth: usize, key: &[&str], column: &str) -> f64 {
@@ -90,14 +84,7 @@ fn at(tables: &[Table], title: &str, nth: usize, key: &[&str], column: &str) -> 
         .unwrap_or_else(|| panic!("no column {column} in {titles:?}"));
     let mut carried = vec![String::new(); key.len()];
     for row in &table.rows {
-        for (i, label) in carried.iter_mut().enumerate() {
-            let cell = text(&row[i]);
-            if !cell.is_empty() {
-                *label = cell.to_string();
-            } else if let Cell::Number(n) = row[i] {
-                *label = format!("{n}");
-            }
-        }
+        carry_headers(&mut carried, row);
         if carried == key {
             return match row[at] {
                 Cell::Number(n) => n,

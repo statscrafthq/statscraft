@@ -1,7 +1,7 @@
 //! SAVE TRANSLATE /TYPE=DB3 and DB4: the bytes of files made up here, and what a dBASE reader
 //! (R's foreign::read.dbf) and GET TRANSLATE make of them.
 
-use statscraft_data::{Dataset, Values};
+use crate::common::numbers;
 use statscraft_engine::session::Session;
 use std::path::{Path, PathBuf};
 
@@ -36,13 +36,6 @@ fn run(session: &mut Session, syntax: &str) {
     session
         .run(syntax, None)
         .unwrap_or_else(|e| panic!("{syntax}: {e:?}"));
-}
-
-fn numbers(data: &Dataset, name: &str) -> Vec<Option<f64>> {
-    match data.variable(name).unwrap().values() {
-        Values::Numeric(v) => v.iter().collect(),
-        Values::String(_) => panic!("{name} is a string"),
-    }
 }
 
 fn u16_at(b: &[u8], i: usize) -> usize {

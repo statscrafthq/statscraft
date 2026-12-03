@@ -6,22 +6,10 @@
 //! the package (the scale, the subpopulation deviance of a binary response, the multinomial
 //! constant), the test converts as its comment says.
 
+use crate::common::{number, run};
 use statscraft_data::Values;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
-
-fn run(engine: &mut Engine, source: &str) -> Vec<Table> {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    tables
-}
 
 fn tables_of(source: &str) -> Vec<Table> {
     run(&mut Engine::default(), source)
@@ -91,13 +79,6 @@ fn cell<'t>(tables: &'t [Table], title: &str, row: &str, column: &str) -> &'t Ce
         .position(|t| t == column)
         .unwrap_or_else(|| panic!("{title}: no column {column} in {:?}", table.column_titles()));
     &table.rows[r][c]
-}
-
-fn number(cell: &Cell) -> f64 {
-    match cell {
-        Cell::Number(n) => *n,
-        other => panic!("not a number: {other:?}"),
-    }
 }
 
 fn get(tables: &[Table], title: &str, row: &str, column: &str) -> f64 {
@@ -2279,10 +2260,10 @@ fn repeated_errors() {
         assert!(e.contains(message), "{tail}: {e}");
     }
     let e = run_error(&format!(
-        "{PANEL}GENLIN visits BY arm /MODEL arm DISTRIBUTION=MULTINOMIAL /REPEATED SUBJECT=id.
+        "{PANEL}GENLIN visits BY arm /MODEL arm DISTRIBUTION=MULTINOMIAL /REPEATED SUBJECT=id CORRTYPE=FIXED(0.2).
 "
     ));
-    assert!(e.contains("not supported yet"), "{e}");
+    assert!(e.contains("does not allow CORRTYPE=FIXED"), "{e}");
     let e = run_error(&format!(
         "{PANEL}COMPUTE w = 1 + (wave = 2).
 WEIGHT BY w.
@@ -3563,4 +3544,484 @@ fn generalized_score_tests_under_repeated() {
             close(get(&t, tests, row, "Type III / df"), df, 1e-12, row);
         }
     }
+}
+
+// Tweedie (1 < q < 2) against an independent R computation: Fisher scoring of the means, the
+// scale by maximum likelihood from the density of Dunn and Smyth (mgcv's ldTweedie), the
+// standard errors from the observed information, and the Lagrange statistic from the density's
+// derivatives in ln(scale). Two of the 36 responses are 0.
+const TWEEDIE_DATA: &str = "DATA LIST FREE /y g x.
+BEGIN DATA.
+0.611 1 0.55
+0.17 2 0
+2.288 3 1.02
+0 1 0.03
+1.148 2 0.13
+0.648 3 1.91
+0.899 1 0.17
+4.756 2 0.58
+2.019 3 1.76
+1.159 1 0.25
+1.143 2 0.35
+0 3 0.88
+2.081 1 1.81
+8.465 2 1.7
+1.716 3 1.47
+3.161 1 1.15
+7.296 2 0.96
+1.247 3 0.66
+0.366 1 0.32
+2.466 2 0.96
+0.465 3 0.41
+5.572 1 1.36
+1.37 2 0.73
+2.655 3 0.7
+0.594 1 0.12
+4.955 2 0.97
+0.509 3 0.8
+1.709 1 0.03
+4.083 2 0.25
+0.448 3 0.8
+0.02 1 1.01
+4.197 2 0.66
+0.262 3 0.82
+0.782 1 0.4
+10.117 2 1.63
+0.428 3 1.28
+END DATA.
+";
+
+#[test]
+fn tweedie_default_and_log_links_with_the_scale_by_maximum_likelihood() {
+    let t = tables_of(&format!(
+        "{TWEEDIE_DATA}GENLIN y BY g WITH x /MODEL g x DISTRIBUTION=TWEEDIE(1.5)."
+    ));
+    for (row, b, se) in [
+        ("(Intercept)", 1.2794217300, 0.1419137228),
+        ("[g=1]", -0.2260615618, 0.1503268575),
+        ("[g=2]", -0.5208117647, 0.1238533976),
+        ("x", -0.2706272948, 0.0646160048),
+    ] {
+        close(get(&t, PE, row, B), b, 1e-6, row);
+        close(get(&t, PE, row, SE), se, 1e-5, row);
+    }
+    close(get(&t, PE, "(Scale)", B), 0.7400269452, 1e-6, "scale");
+    close(get(&t, PE, "(Scale)", SE), 0.1470308452, 1e-5, "scale se");
+    close(
+        get(&t, FIT, "Deviance", "Value"),
+        30.8380299006,
+        1e-6,
+        "deviance",
+    );
+    close(
+        get(&t, FIT, "Pearson Chi-Square", "Value"),
+        24.6135018999,
+        1e-6,
+        "pearson",
+    );
+    close(
+        get(&t, FIT, "Log Likelihood", "Value"),
+        -56.7543615953,
+        1e-6,
+        "ll",
+    );
+    let t = tables_of(&format!(
+        "{TWEEDIE_DATA}GENLIN y BY g WITH x /MODEL g x DISTRIBUTION=TWEEDIE(1.5) LINK=LOG."
+    ));
+    for (row, b, se) in [
+        ("(Intercept)", -0.9751032527, 0.3462690126),
+        ("[g=1]", 0.5750360513, 0.3433627522),
+        ("[g=2]", 1.5408567215, 0.3034171506),
+        ("x", 0.9575557018, 0.2283176016),
+    ] {
+        close(get(&t, PE, row, B), b, 1e-6, row);
+        close(get(&t, PE, row, SE), se, 1e-5, row);
+    }
+    close(get(&t, PE, "(Scale)", B), 0.7352135589, 1e-6, "log scale");
+    close(
+        get(&t, PE, "(Scale)", SE),
+        0.1462677981,
+        1e-5,
+        "log scale se",
+    );
+    close(
+        get(&t, FIT, "Deviance", "Value"),
+        30.5944818290,
+        1e-6,
+        "log deviance",
+    );
+    close(
+        get(&t, FIT, "Log Likelihood", "Value"),
+        -56.5892708321,
+        1e-6,
+        "log ll",
+    );
+}
+
+#[test]
+fn tweedie_lagrange_test_and_the_other_scale_methods() {
+    let lm = "Lagrange Multiplier Test";
+    let run = |criteria: &str| {
+        tables_of(&format!(
+            "{TWEEDIE_DATA}GENLIN y BY g WITH x /MODEL g x DISTRIBUTION=TWEEDIE(1.5) LINK=LOG {criteria} /PRINT LAGRANGE SOLUTION."
+        ))
+    };
+    for (criteria, scale, statistic) in [
+        ("/CRITERIA SCALE=0.3", 0.3, 20.2401999022),
+        ("/CRITERIA SCALE=1", 1.0, 2.3630173195),
+        ("/CRITERIA SCALE=DEVIANCE", 0.9560775572, 1.7289716313),
+        ("/CRITERIA SCALE=PEARSON", 0.7708569693, 0.0566134039),
+    ] {
+        let t = run(criteria);
+        close(get(&t, PE, "(Scale)", B), scale, 1e-6, criteria);
+        close(
+            get(&t, lm, "Scale parameter", "Lagrange Multiplier"),
+            statistic,
+            1e-4,
+            criteria,
+        );
+    }
+}
+
+#[test]
+fn tweedie_parameter_is_between_one_and_two_and_the_response_not_negative() {
+    for q in ["1", "2", "0.5", "3"] {
+        let message = run_error(&format!(
+            "{TWEEDIE_DATA}GENLIN y BY g WITH x /MODEL g x DISTRIBUTION=TWEEDIE({q})."
+        ));
+        assert!(message.contains("above 1 and below 2"), "{q}: {message}");
+    }
+    // a negative response is not used, as the manual says
+    let t = tables_of(&format!(
+        "{TWEEDIE_DATA}COMPUTE y = y - 1.5 * (x > 1.5).\nGENLIN y BY g WITH x /MODEL g x DISTRIBUTION=TWEEDIE(1.5) LINK=LOG."
+    ));
+    assert!(get(&t, "Case Processing Summary", "Included", "N") < 36.0);
+}
+
+// REPEATED with the ordinal multinomial model and the INDEPENDENT working correlation: the
+// estimating equations are the score equations of the plain ordinal model, so the estimates are its
+// maximum likelihood estimates; the model-based covariance is the inverse of the expected
+// information and the robust one sums the scores of each subject first. Expected numbers: our own
+// Fisher scoring in R (it agrees with MASS::polr to 7E-6, the optimiser's tolerance) with the
+// information and the sandwich taken from the analytic scores.
+const ORDINAL_PANEL: &str = "DATA LIST FREE /id wave g x y.
+BEGIN DATA.
+1 1 1 0.6 4
+1 2 1 2.8 1
+1 3 1 0.5 4
+1 4 1 2.5 3
+2 1 0 0.5 1
+2 2 0 1.6 1
+2 3 0 1.5 2
+3 1 1 0.9 3
+3 2 1 1.7 4
+4 1 0 1.5 4
+4 2 0 2.5 4
+4 3 0 0.6 1
+4 4 0 2 3
+5 1 1 1.5 1
+5 2 1 0.5 2
+5 3 1 0.3 3
+6 1 0 1.9 4
+6 2 0 2.5 2
+7 1 1 0.7 1
+7 2 1 0.1 3
+7 3 1 1 4
+8 1 0 2.8 4
+8 2 0 1.7 2
+8 3 0 1.6 4
+8 4 0 1.6 2
+9 1 1 2.8 4
+9 2 1 1.6 4
+10 1 0 1.6 3
+10 2 0 0.7 4
+10 3 0 2 4
+11 1 1 2.9 1
+11 2 1 1.9 3
+11 3 1 0.3 1
+11 4 1 0.8 3
+12 1 0 1.4 3
+12 2 0 0.1 4
+13 1 1 1.5 3
+13 2 1 0.5 2
+13 3 1 2.5 4
+14 1 0 2.5 1
+14 2 0 0.1 1
+14 3 0 0.1 4
+15 1 1 2.1 2
+15 2 1 1.6 4
+15 3 1 1.6 2
+16 1 0 1.8 1
+16 2 0 0.4 1
+16 3 0 2.1 3
+16 4 0 0.1 2
+17 1 1 1.7 2
+17 2 1 2.4 1
+18 1 0 0.9 4
+18 2 0 1.1 4
+18 3 0 2.6 3
+19 1 1 1.6 1
+19 2 1 0.6 3
+19 3 1 1.1 4
+20 1 0 0.7 4
+20 2 0 0.4 2
+20 3 0 2.2 4
+20 4 0 0.2 3
+21 1 1 2.6 3
+21 2 1 0.9 3
+22 1 0 0.1 1
+22 2 0 0 1
+22 3 0 1.2 1
+22 4 0 1.5 1
+23 1 1 1.1 2
+23 2 1 1.5 2
+23 3 1 2.1 3
+23 4 1 0.8 1
+24 1 0 0.3 2
+24 2 0 1.3 1
+END DATA.
+";
+
+#[test]
+fn ordinal_multinomial_with_repeated_and_independent_correlation() {
+    let estimates = [
+        (
+            "Threshold [y = 1]",
+            -0.6921170337,
+            0.4133359322,
+            0.4923539179,
+        ),
+        (
+            "Threshold [y = 2]",
+            0.1558771166,
+            0.4720056466,
+            0.4845681666,
+        ),
+        (
+            "Threshold [y = 3]",
+            1.1444600689,
+            0.4817196313,
+            0.5030348758,
+        ),
+        ("[g=0]", -0.0656621557, 0.4731600593, 0.4229510075),
+        ("x", 0.2446729051, 0.2705476322, 0.2576479514),
+    ];
+    let source = |covb: &str| {
+        format!(
+            "{ORDINAL_PANEL}GENLIN y BY g WITH x /MODEL g x DISTRIBUTION=MULTINOMIAL
+  /REPEATED SUBJECT=id WITHINSUBJECT=wave {covb}
+  /PRINT MODELINFO CPS SOLUTION SUMMARY FIT."
+        )
+    };
+    let robust = tables_of(&source("COVB=ROBUST"));
+    let model = tables_of(&source("COVB=MODEL"));
+    for (row, b, robust_se, model_se) in estimates {
+        close(get(&robust, PE, row, B), b, 1e-7, row);
+        close(get(&robust, PE, row, SE), robust_se, 1e-7, row);
+        close(get(&model, PE, row, B), b, 1e-7, row);
+        close(get(&model, PE, row, SE), model_se, 1e-7, row);
+    }
+    // the Wald tests of the effects use the covariance in force
+    let wald = |tables: &[Table], effect: &str| {
+        get(
+            tables,
+            "Tests of Model Effects",
+            effect,
+            "Type III / Wald Chi-Square",
+        )
+    };
+    close(wald(&robust, "g"), 0.0192581302, 1e-6, "robust g");
+    close(wald(&robust, "x"), 0.8178700078, 1e-6, "robust x");
+    close(wald(&model, "g"), 0.0241018370, 1e-6, "model g");
+    close(wald(&model, "x"), 0.9018169007, 1e-6, "model x");
+    // the estimating equations have no likelihood: no omnibus test and no goodness of fit
+    let titles: Vec<&str> = robust.iter().map(|t| t.title.as_str()).collect();
+    assert!(!titles.contains(&"Omnibus Test") && !titles.contains(&"Goodness of Fit"));
+    // the information about the data counts the 24 subjects
+    let subjects = robust
+        .iter()
+        .flat_map(|t| &t.rows)
+        .find(|r| matches!(&r[0], Cell::Text(t) if t == "Number of Subjects"))
+        .expect("Number of Subjects");
+    assert_eq!(number(&subjects[2]), 24.0);
+    let plain = tables_of(&format!(
+        "{ORDINAL_PANEL}GENLIN y BY g WITH x /MODEL g x DISTRIBUTION=MULTINOMIAL /PRINT SOLUTION."
+    ));
+    for (row, b, _, _) in estimates {
+        close(get(&plain, PE, row, B), b, 1e-6, row);
+    }
+}
+
+// A case left out for a missing response gives the results of a file without it: the rows of the
+// subjects and of the fit are the same ones.
+#[test]
+fn ordinal_multinomial_with_repeated_leaves_out_cases_consistently() {
+    let model = "GENLIN y BY g WITH x /MODEL g x DISTRIBUTION=MULTINOMIAL
+  /REPEATED SUBJECT=id WITHINSUBJECT=wave /PRINT SOLUTION.";
+    let missing = tables_of(&format!(
+        "{ORDINAL_PANEL}IF (id = 3 AND wave = 2) y = $SYSMIS.\nIF (id = 8 AND wave = 1) x = $SYSMIS.\n{model}"
+    ));
+    let deleted = tables_of(&format!(
+        "{ORDINAL_PANEL}SELECT IF NOT ((id = 3 AND wave = 2) OR (id = 8 AND wave = 1)).\n{model}"
+    ));
+    for row in [
+        "Threshold [y = 1]",
+        "Threshold [y = 2]",
+        "Threshold [y = 3]",
+        "[g=0]",
+        "x",
+    ] {
+        for column in [B, SE] {
+            close(
+                get(&missing, PE, row, column),
+                get(&deleted, PE, row, column),
+                1e-9,
+                row,
+            );
+        }
+    }
+}
+
+#[test]
+fn ordinal_multinomial_with_repeated_refuses_what_it_cannot_do() {
+    let e = run_error(&format!(
+        "{ORDINAL_PANEL}GENLIN y BY g /MODEL g DISTRIBUTION=MULTINOMIAL /REPEATED SUBJECT=id CORRTYPE=FIXED(0.2)."
+    ));
+    assert!(e.contains("does not allow CORRTYPE=FIXED"), "{e}");
+    let e = run_error(&format!(
+        "{ORDINAL_PANEL}GENLIN y BY g /MODEL g DISTRIBUTION=MULTINOMIAL /CRITERIA ANALYSISTYPE=3(LR) /REPEATED SUBJECT=id."
+    ));
+    assert!(e.contains("generalized score statistic"), "{e}");
+}
+
+// CRITERIA CHECKSEP: from iteration CHECKSEP on, the manual's separation rule stops the
+// iterations. Expected numbers from lab/oracles/genlin-edges/oracle.R, scoring written out from
+// the manual with the rule checked at every iteration (glm() with maxit gives the same iterates).
+#[test]
+fn separation_stops_the_iterations_from_checksep_on() {
+    // g = 1 is always 0 (the event): quasi-complete separation, first met at iteration 15
+    let quasi = |checksep: u32| {
+        let mut engine = Engine::default();
+        let t = run(
+            &mut engine,
+            &format!(
+                "DATA LIST FREE / g ybin.\nBEGIN DATA\n1 0 1 0 2 0 2 1\nEND DATA.\n\
+                 GENLIN ybin BY g /MODEL g DISTRIBUTION=BINOMIAL LINK=LOGIT\n\
+                 /CRITERIA CHECKSEP={checksep} /PRINT SOLUTION."
+            ),
+        );
+        (get(&t, PE, "[g=1]", B), engine.warnings().to_vec())
+    };
+    let (b, warnings) = quasi(5);
+    close(b, 17.5660684863591, 1e-7, "B at iteration 15");
+    assert!(
+        warnings.len() == 1 && warnings[0].contains("quasi-complete separation"),
+        "{warnings:?}"
+    );
+    let (b, _) = quasi(20);
+    close(b, 22.5660685232924, 1e-7, "B at iteration 20");
+    let (_, warnings) = quasi(0);
+    assert!(
+        !warnings.iter().any(|w| w.contains("separation")),
+        "{warnings:?}"
+    );
+    // x below 2.5 always 0: complete separation, met at iteration 4 with CHECKSEP=3
+    let mut engine = Engine::default();
+    let t = run(
+        &mut engine,
+        "DATA LIST FREE / x ybin.\nBEGIN DATA\n1 0 2 0 3 1 4 1\nEND DATA.\n\
+         GENLIN ybin WITH x /MODEL x DISTRIBUTION=BINOMIAL LINK=LOGIT\n\
+         /CRITERIA CHECKSEP=3 /PRINT SOLUTION.",
+    );
+    close(
+        get(&t, PE, "(Intercept)", B),
+        23.1003932386834,
+        1e-7,
+        "intercept",
+    );
+    close(get(&t, PE, "x", B), -9.24015729547338, 1e-7, "slope");
+    let warnings = engine.warnings();
+    assert!(
+        warnings.len() == 1 && warnings[0].contains("There is complete separation"),
+        "{warnings:?}"
+    );
+}
+
+#[test]
+fn a_lagrange_test_without_information_is_empty() {
+    // an exact fit with the scale fixed at 1: every residual is 0, so the information about the
+    // scale, the sum of (y - mu)^2 / 2, is 0 and s^2 / information has no value
+    let mut engine = Engine::default();
+    let t = run(
+        &mut engine,
+        "DATA LIST FREE / x y.\nBEGIN DATA\n1 2 2 4 3 6 4 8\nEND DATA.\n\
+         GENLIN y WITH x /MODEL x DISTRIBUTION=NORMAL LINK=IDENTITY\n\
+         /CRITERIA SCALE=1 /PRINT LAGRANGE.",
+    );
+    let lm = "Lagrange Multiplier Test";
+    assert_eq!(
+        *cell(&t, lm, "Scale parameter", "Lagrange Multiplier"),
+        Cell::Empty
+    );
+    assert_eq!(*cell(&t, lm, "Scale parameter", "Sig."), Cell::Empty);
+    assert!(
+        engine.warnings()[0].contains("Lagrange multiplier test cannot be computed"),
+        "{:?}",
+        engine.warnings()
+    );
+    // NEGBIN(0) with one case: the regression of the test has no residual variance
+    let mut engine = Engine::default();
+    let t = run(
+        &mut engine,
+        "DATA LIST FREE / y.\nBEGIN DATA\n3\nEND DATA.\n\
+         GENLIN y /MODEL DISTRIBUTION=NEGBIN(0) LINK=LOG /PRINT LAGRANGE.",
+    );
+    let row = "Over- or under-dispersion";
+    assert_eq!(*cell(&t, lm, row, SE), Cell::Empty);
+    assert_eq!(*cell(&t, lm, row, "z"), Cell::Empty);
+    assert!(
+        engine.warnings()[0].contains("has no standard error"),
+        "{:?}",
+        engine.warnings()
+    );
+}
+
+#[test]
+fn goodness_of_fit_df_is_empty_below_zero() {
+    // two cases, an intercept, a slope and k by maximum likelihood: N - p - 1 = -1
+    let mut engine = Engine::default();
+    let t = run(
+        &mut engine,
+        "DATA LIST FREE / x y.\nBEGIN DATA\n1 1 2 4\nEND DATA.\n\
+         GENLIN y WITH x /MODEL x DISTRIBUTION=NEGBIN(MLE) LINK=LOG /PRINT FIT.",
+    );
+    for row in ["Deviance", "Scaled Deviance", "Pearson Chi-Square"] {
+        assert_eq!(*cell(&t, FIT, row, "df"), Cell::Empty, "{row}");
+    }
+    assert!(
+        engine
+            .warnings()
+            .iter()
+            .any(|w| w.contains("goodness of fit has no degrees of freedom")),
+        "{:?}",
+        engine.warnings()
+    );
+}
+
+#[test]
+fn the_units_of_a_predictor_do_not_move_the_separation_stop() {
+    // the quasi-complete data of separation_stops_the_iterations_from_checksep_on with the
+    // dummy of g = 1 as a covariate of 0.0001: the stop stays at iteration 15, the slope 10000
+    // times larger (lab/oracles/genlin-edges/oracle.R)
+    let t = tables_of(
+        "DATA LIST FREE / d ybin.\nBEGIN DATA\n0.0001 0 0.0001 0 0 0 0 1\nEND DATA.\n\
+         GENLIN ybin WITH d /MODEL d DISTRIBUTION=BINOMIAL LINK=LOGIT\n\
+         /CRITERIA CHECKSEP=5 /PRINT SOLUTION.",
+    );
+    close(
+        get(&t, PE, "d", B) * 1e-4,
+        17.5660684863591,
+        1e-7,
+        "B at iteration 15",
+    );
 }

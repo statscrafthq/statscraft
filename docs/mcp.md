@@ -28,6 +28,8 @@ The easy way to connect an agent is `statscraft connect`, which finds the agent 
 | `undo` | none | the last run that changed the data in the open window taken back, as its Edit > Undo and `statscraft undo`; gives that run's syntax under `undone`; each call goes one change further back |
 | `redo` | none | the run the last undo took back done again in the open window, as its Edit > Redo and `statscraft redo`; gives that run's syntax under `redone` |
 | `add_chart` | `chart`, optional `session` and `vega_lite` | the chart checked and added to the designated output document, as the result of a run; the text starts with `chart added to output document NAME` |
+| `run_code` | `code`, a JavaScript async arrow function | what the function returned, as JSON under `value`, with `ok`, `logs` and `error`; see [Code mode](#code-mode) |
+| `apply_plan` | `syntax`, `database` (`sqlite`, `postgres`, `mysql` or `dolt`), `location`, `dataset`, optional `apply`, `actor` (required to apply), `expected_branch`, `expected_head`, `profile` | the JSON of `statscraft plan` with a database and `--name`: the plan, `plan_hash` and `source_hash`, and after an apply `applied`; see [Editing a dataset in a database](#editing-a-dataset-in-a-database) |
 
 - `syntax` is the text of one or more commands; `file` is the absolute path of a .sps file. Give one of them.
 - `lines` limits the run to the commands within a line range, such as `"12-20"`. Line numbers stay those of the whole text.
@@ -61,6 +63,43 @@ Procedures draw their own charts. When the person wants a chart that no procedur
 - A file session keeps its output between calls, in its folder. Add the chart, then write the document with OUTPUT EXPORT or OUTPUT SAVE through `run_syntax` whenever it is ready.
 - A chart that cannot be drawn, a misspelt field, or a Vega-Lite feature that Statscraft does not read is an error to fix, like a syntax error: `ok` is false and the message names what is wrong. Nothing is added then.
 
+## Code mode
+
+`run_code` takes `code`, a JavaScript async arrow function, and runs it in a sandbox inside the server. There every other tool is a function of the object `statscraft`, with the tool's name and its arguments as one object, and returns what the tool returns: `statscraft.describe({ file })`, `statscraft.run_syntax({ session, syntax })`, `statscraft.read_output({})` and so on. An agent uses it when one step depends on the result of another, or when a run gives far more than the agent needs: the script runs the syntax, keeps the numbers it wants and returns only those, all in one call.
+
+- Each function returns the tool's structured result, the same JSON the tool gives, or its text for `list_commands` and `command_help`. A run with `ok` false comes back as it is; a tool error (a bad argument, a missing file) is thrown as an `Error` with the tool's message, which the script can catch.
+- A table in `run_syntax`'s result has `title`, `columns` (names, the first `row_headers` of them for the row labels) and `rows`, each an array in the order of `columns`: text for a label, a raw number, `null` for an empty cell. The chi-square table of a CROSSTABS, for one, has the columns `["Statistic", "Value", "df", "Asymptotic Sig. (2-tailed)"]` and a first row like `["Pearson Chi-Square", 39.48, 16, 0.00093]`, so `rows[0][3]` is the Pearson significance.
+- The reply has `ok`, `value` (what the function returned, as JSON), `logs` (the lines `console.log` wrote) and `error` (its `message`, and `line` and `column` in `code` where they are known). When the script throws or reaches a limit, `ok` is false.
+- Data still change only through syntax: every `run_syntax` the script makes is kept in the trail as a direct call is ([Every step leaves syntax](#every-step-leaves-syntax)). The script itself is not kept.
+- The sandbox has no files, network, modules, timers, environment or processes. The script reaches only the `statscraft` object, so it can do what the tools can do and nothing more. `run_code` is not in the object: a script cannot start another script.
+- Limits, each ending the script with an error that names it: 60 seconds of the script's own time (time inside tool calls does not count, so a long analysis is not cut short), 512 MB of memory and a 1 MB stack.
+- [statscraft code](command-line.md#code) runs the same scripts from the command line.
+
+An example. A staff survey has questions q1 to q12 and a department variable `dept`. Which questions did more than 5% of the staff skip, and does skipping depend on the department?
+
+```js
+async () => {
+  const session = 'staff';
+  statscraft.run_syntax({ session, syntax: "GET FILE='/home/anna/data/staff_survey.sav'.\n" });
+  const data = statscraft.describe({ session });
+  const skipped = data.variables
+    .filter(v => /^q\d+$/.test(v.name))
+    .filter(v => 1 - v.n_valid / data.case_count > 0.05)
+    .map(v => v.name);
+  const sig = {};
+  for (const name of skipped) {
+    const syntax = `COMPUTE skip = MISSING(${name}).\nCROSSTABS /TABLES=skip BY dept /STATISTICS=CHISQ.\n`;
+    const run = statscraft.run_syntax({ session, syntax });
+    if (!run.ok) return run.errors;
+    const table = run.commands[1].tables.find(t => t.title.startsWith('Chi-Square Tests'));
+    sig[name] = table.rows[0][3];
+  }
+  return { skipped, pearson_sig: sig };
+}
+```
+
+The reply carries a few names and numbers instead of every table, and the session's trail holds each COMPUTE and CROSSTABS the script ran.
+
 ## Tables with a plugin
 
 A plugin decorates the CTABLES tables of a run in the workbook: colors, comments, column widths and the rest of its look. The agent asks `describe_plugin` for the plugin's settings. Each is kept in a data file attribute, such as `plugin_acme_tables_confidence`, and a run takes each setting from that attribute of the active data, else the plugin's default. To change one, the agent runs `DATAFILE ATTRIBUTE ATTRIBUTE=plugin_acme_tables_confidence('90').` before the tables (yes/no as `Yes` or `No`, a color as `#rrggbb`, a style as JSON); SAVE keeps it with the data. Then:
@@ -91,6 +130,18 @@ When the person asks to fix or explain their syntax, the agent reads the window,
 
 `read_output` shows the agent what the person sees in an output window: the designated one, or the output document `document`. Its structured content is the JSON of `statscraft output --json`; its text a summary line and the tables as `run_syntax` gives them, each hidden or selected one marked so.
 
+## Editing a dataset in a database
+
+`apply_plan` edits a dataset stored in an [OpenStatSpec database](databases.md) in place, as `statscraft plan --apply` does: the same dataset and the same table, with no copy.
+
+- `syntax` takes only the bounded subset of [`plan`](databases.md#transformation-plans-plan): RECODE, VARIABLE LABELS, VALUE LABELS, ADD VALUE LABELS, FORMATS, VARIABLE LEVEL, simple COMPUTE and IF, and EXECUTE. `profile` picks `0.1`, `0.2` or `0.3` (the default).
+- `location` is the absolute path of a SQLite file, or the URL of a PostgreSQL, MySQL or Dolt database. A URL with a password is refused; the server takes the password from `STATSCRAFT_DB_PASSWORD` in its own environment.
+- Without `apply`, or with `apply` false, the tool only previews: it reads the dataset's dictionary, lowers the syntax to a plan and writes nothing. With `apply` true it applies the plan in one transaction with one audit row naming `actor`, which an apply requires so that every audit row names who made the change.
+- On Dolt, an apply needs `expected_branch` and `expected_head`: the database must be on that branch at that commit, with a clean working set. The tool never commits, branches or resets; the reply has `"committed": false` and the commit is yours. Put all edits of one step into one plan.
+- Errors carry a stable `code` under `error`. A call the tool refuses before connecting, such as an apply without `actor` or a URL with a password, has the code `usage`. When the syntax is at fault they also carry `line` and `column`, and come as a normal result for the agent to fix; others, such as an unknown dataset or a database that cannot be reached, are tool errors.
+
+Preview first, then apply. After an apply, read the dataset back from the database, for example with `GET DATA /TYPE=OPENSTATSPEC` in `run_syntax`, instead of assuming what the edit did.
+
 ## Sessions and the window
 
 A session keeps the data, settings, macros and named datasets between calls, as with `statscraft run -s NAME` (see [sessions](command-line.md#sessions-and-line-ranges)).
@@ -101,6 +152,7 @@ A session keeps the data, settings, macros and named datasets between calls, as 
 
 ## Safety
 
-- The server can do what the command line can do, and nothing more. Syntax can read files, and it can write them with `SAVE`, `AGGREGATE OUTFILE`, `OUTPUT EXPORT` or the `xlsx` argument. `check_syntax` writes nothing; nothing is written without one of those.
-- The tools tell the agent app which of them only read (`describe`, `list_commands`, `command_help`, `check_syntax`, `window_status`, `list_syntax_windows`, `read_syntax`, `read_output`), which change only the window's syntax windows (`edit_syntax`, `new_syntax_window`, `open_syntax_file`) or add to its output (`add_chart`, which writes no file), that `close_syntax` can lose unsaved syntax and `undo` and `redo` change the data, and that `run_syntax`, `save_syntax` and `export_output` can change files. Agent apps ask you before a tool runs, unless you allowed it; allow `run_syntax` only for agents you trust with your files.
+- The server can do what the command line can do, and nothing more. Syntax can read files, and it can write them with `SAVE`, `AGGREGATE OUTFILE`, `OUTPUT EXPORT` or the `xlsx` argument. `check_syntax` writes nothing; nothing is written without one of those, apart from the read that `GET DATA` records in an OpenStatSpec database and the edits `apply_plan` applies there (below).
+- The tools tell the agent app which of them only read (`describe`, `list_commands`, `command_help`, `check_syntax`, `window_status`, `list_syntax_windows`, `read_syntax`, `read_output`), which change only the window's syntax windows (`edit_syntax`, `new_syntax_window`, `open_syntax_file`) or add to its output (`add_chart`, which writes no file), that `close_syntax` can lose unsaved syntax and `undo` and `redo` change the data, that `run_syntax`, `save_syntax` and `export_output` can change files, that `apply_plan` can change a dataset in a database, and that `run_code` can do whatever the other tools can. Agent apps ask you before a tool runs, unless you allowed it; allow `run_syntax` only for agents you trust with your files.
+- `GET DATA /TYPE=OPENSTATSPEC` reads a dataset from an OpenStatSpec database, which may be a server on the network. The syntax never holds the password: a URL with one is refused, and the server or the window takes it from `STATSCRAFT_DB_PASSWORD` in its own environment. The read is logged in the database's catalog, except on Dolt and in `check_syntax`, which write nothing there. `apply_plan` reaches a database in the same way, with the password from the same variable.
 - The server talks only to the app that started it, over standard input and output. It opens no network port. Calls to the window use the window's local connection, described in [AI agents](ai-agents.md#safety-of-the-live-session).

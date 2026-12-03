@@ -462,19 +462,7 @@ pub(crate) fn conjoint(p: &mut Parser) -> PResult<Command> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::parse;
-
-    fn one(source: &str) -> Command {
-        let (mut parsed, errors) = parse(source);
-        assert!(errors.is_empty(), "{source}: {errors:?}");
-        parsed.remove(0).command
-    }
-
-    fn err(source: &str) -> String {
-        let (_, mut errors) = parse(source);
-        assert_eq!(errors.len(), 1, "{source}: {errors:?}");
-        errors.remove(0).message
-    }
+    use crate::test_util::{err, one};
 
     #[test]
     fn orthoplan_factors_share_a_level_list() {

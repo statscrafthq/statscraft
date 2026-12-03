@@ -190,7 +190,30 @@ fn parse_request(value: &Value) -> Result<(Version, Request), Diagnostic> {
             "format and measurement fields need request contract v0.2 or later".into(),
         ));
     }
+    let mut names = std::collections::HashSet::new();
+    for v in vars {
+        if !names.insert(lowercase(&v.name)) {
+            return Err(invalid(format!(
+                "{} is declared twice, ignoring case",
+                v.name
+            )));
+        }
+        if v.storage_kind == StorageKind::String
+            && v.value_labels.iter().any(|l| !is_string(&l.value))
+        {
+            return Err(invalid(format!(
+                "{} is a string variable with a numeric value label",
+                v.name
+            )));
+        }
+    }
     Ok((version, req))
+}
+
+/// The unconditional per-code-point lowercase mapping of the case-insensitive name match: no
+/// case folding and no context, so a final capital sigma becomes σ, never ς.
+fn lowercase(name: &str) -> String {
+    name.chars().flat_map(char::to_lowercase).collect()
 }
 
 /// An error before positions are turned into line and column.
@@ -578,6 +601,18 @@ fn compile(v: Version, req: &Request, source: &str) -> R<Plan> {
             .collect(),
         ops: Vec::new(),
     };
+    // Termination comes first: unterminated trailing text is a syntax error whatever it holds.
+    let terminated = toks
+        .iter()
+        .rposition(|t| matches!(t.tok, Tok::Dot | Tok::Comment))
+        .map_or(0, |i| i + 1);
+    if let Some(last) = toks[terminated..].last() {
+        return e(
+            SYNTAX,
+            "the last command has no closing period",
+            (last.start, last.end),
+        );
+    }
     let mut begin = 0;
     for (i, t) in toks.iter().enumerate() {
         match t.tok {
@@ -600,13 +635,6 @@ fn compile(v: Version, req: &Request, source: &str) -> R<Plan> {
             }
             _ => {}
         }
-    }
-    if let Some(last) = toks.get(begin..).and_then(<[Token]>::last) {
-        return e(
-            SYNTAX,
-            "the last command has no closing period",
-            (last.start, last.end),
-        );
     }
     if c.ops.is_empty() {
         return e(SYNTAX, "the program has no commands", (0, source.len()));
@@ -670,12 +698,12 @@ impl Compiler {
 
     /// Case-insensitive lookup that must yield at most one variable.
     fn lookup(&self, name: &str, span: (usize, usize)) -> R<Option<usize>> {
-        let lower = name.to_lowercase();
+        let lower = lowercase(name);
         let mut hits = self
             .vars
             .iter()
             .enumerate()
-            .filter(|(_, v)| v.name.to_lowercase() == lower)
+            .filter(|(_, v)| lowercase(&v.name) == lower)
             .map(|(i, _)| i);
         match (hits.next(), hits.next()) {
             (Some(_), Some(_)) => e(
@@ -737,8 +765,18 @@ impl Compiler {
         Ok(out)
     }
 
+    /// RECODE; from profile 0.3 slash-separated groups lower like consecutive commands.
     fn recode(&mut self, mut c: Cmd) -> R<()> {
-        let sources = self.var_list(&mut c)?;
+        loop {
+            self.recode_group(&mut c)?;
+            if !(self.v >= Version::V3 && c.eat_punct("/")) {
+                return Ok(());
+            }
+        }
+    }
+
+    fn recode_group(&mut self, c: &mut Cmd) -> R<()> {
+        let sources = self.var_list(c)?;
         if !c.is_punct("(") {
             return e(SYNTAX, "expected ( values = result )", c.span());
         }
@@ -756,11 +794,11 @@ impl Compiler {
             }
             if c.eat_kw("ELSE") {
                 c.expect_punct("=")?;
-                else_result = Some(self.recode_result(&mut c)?);
+                else_result = Some(self.recode_result(c)?);
             } else {
-                let selectors = self.selectors(&mut c)?;
+                let selectors = self.selectors(c)?;
                 c.expect_punct("=")?;
-                rules.push((selectors, self.recode_result(&mut c)?));
+                rules.push((selectors, self.recode_result(c)?));
             }
             c.expect_punct(")")?;
         }
@@ -771,7 +809,7 @@ impl Compiler {
                 if c.is_kw("TO") {
                     return e(SYNTAX, "TO cannot generate INTO targets", c.span());
                 }
-                targets.push(self.name(&mut c)?);
+                targets.push(self.name(c)?);
             }
             if targets.len() != sources.len() {
                 return e(
@@ -785,7 +823,9 @@ impl Compiler {
                 );
             }
         }
-        c.expect_end()?;
+        if !(self.v >= Version::V3 && c.is_punct("/")) {
+            c.expect_end()?;
+        }
         if rules.is_empty() {
             return e(SYNTAX, "RECODE needs a value clause besides ELSE", c.span());
         }
@@ -876,7 +916,7 @@ impl Compiler {
             }
             let earlier = targets[..k]
                 .iter()
-                .any(|(t, _)| t.to_lowercase() == name.to_lowercase());
+                .any(|(t, _)| lowercase(t) == lowercase(name));
             if earlier || self.lookup(name, *span)?.is_some() {
                 return e(
                     "target_already_exists",
@@ -1146,6 +1186,10 @@ impl Compiler {
             if c.at_end() {
                 return Ok(());
             }
+            // profile 0.3 also separates the groups with slashes
+            if self.v >= Version::V3 {
+                c.eat_punct("/");
+            }
         }
     }
 
@@ -1243,7 +1287,7 @@ impl Compiler {
                 if !reserved_word(s)
                     && matches!(c.toks.get(c.i + 1), Some(t) if t.tok == Tok::Punct("(")) =>
             {
-                return e(TYPE_UNSUPPORTED, "functions are not supported", span);
+                return e(SYNTAX, "functions are not supported", span);
             }
             Some(Tok::Ident(_)) => {
                 let (i, span) = self.existing(c)?;
@@ -1258,9 +1302,6 @@ impl Compiler {
                     "strings are not supported in expressions",
                     span,
                 );
-            }
-            Some(Tok::Punct("-")) => {
-                return e(TYPE_UNSUPPORTED, "unary minus is not supported", span);
             }
             _ => return e(SYNTAX, "expected a variable or a number", span),
         };
@@ -1341,7 +1382,7 @@ impl Compiler {
     }
 }
 
-/// Fwidth.decimals with a width of 1-40 and decimals 0-16 that leave room for a sign, the
+/// Fwidth.decimals, or Fwidth meaning Fwidth.0, with a width of 1-40 and decimals 0-16 that leave room for a sign, the
 /// decimal point and the decimals.
 fn parse_f_format(spec: &str) -> Result<(u64, u64), &'static str> {
     let family_len = spec
@@ -1356,10 +1397,11 @@ fn parse_f_format(spec: &str) -> Result<(u64, u64), &'static str> {
             .then(|| s.parse::<u64>().ok())
             .flatten()
     };
-    let (w, d) = rest
-        .split_once('.')
-        .and_then(|(w, d)| Some((int(w)?, int(d)?)))
-        .ok_or("write the format as Fwidth.decimals")?;
+    let (w, d) = match rest.split_once('.') {
+        Some((w, d)) => int(w).zip(int(d)),
+        None => int(rest).map(|w| (w, 0)),
+    }
+    .ok_or("write the format as Fwidth.decimals or Fwidth")?;
     if !(1..=40).contains(&w) || d > 16 || (d > 0 && w < d + 2) {
         return Err("width must be 1-40, decimals 0-16, and width at least decimals + 2");
     }
@@ -1469,11 +1511,38 @@ mod tests {
         );
         assert_eq!(code("0.2", "IF (age NE 1) age = 1."), SYNTAX);
         assert_eq!(code("0.3", "COMPUTE __x = 1."), "reserved_target_name");
-        assert_eq!(
-            code("0.3", "COMPUTE x = abs(age)."),
-            "expression_type_unsupported"
-        );
+        assert_eq!(code("0.3", "COMPUTE x = abs(age)."), SYNTAX);
+        assert_eq!(code("0.3", "COMPUTE x = - age."), SYNTAX);
+        // termination is checked before the unsupported first command
+        assert_eq!(code("0.1", "COMPUTE x = 1.\nRECODE age (1=0)"), SYNTAX);
         assert_eq!(code("0.3", "COMPUTE x = 1 /* a /* b */."), SYNTAX);
+    }
+
+    #[test]
+    fn names_match_by_unconditional_per_code_point_lowercase() {
+        // str::to_lowercase would map the final capital sigma to ς by context
+        let request = |source: &str| {
+            compile_request(&json!({
+                "contract": crate::FRONTEND_CONTRACTS[0],
+                "input_alias": "d",
+                "input_schema": {"variables": [{"name": "\u{3c3}\u{3c3}", "storage_kind": "numeric"}]},
+                "source_text": source}))
+            .result
+        };
+        assert!(request("VARIABLE LABELS \u{3a3}\u{3a3} 'x'.").is_ok());
+        assert_eq!(
+            compile_request(&json!({
+                "contract": crate::FRONTEND_CONTRACTS[0],
+                "input_alias": "d",
+                "input_schema": {"variables": [
+                    {"name": "\u{3c3}\u{3c3}", "storage_kind": "numeric"},
+                    {"name": "\u{3a3}\u{3a3}", "storage_kind": "numeric"}]},
+                "source_text": "EXECUTE."}))
+            .result
+            .unwrap_err()
+            .code,
+            "request_schema_invalid"
+        );
     }
 
     #[test]

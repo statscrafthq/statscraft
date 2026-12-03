@@ -6,9 +6,9 @@
 //! loss for the spline levels, passive missing values, case weights and variable weights.
 //! Loadings follow our reflection rule.
 
+use crate::common::{run, run_error, titles};
 use statscraft_data::Values;
 use statscraft_engine::{Cell, Engine, Table};
-use statscraft_syntax::parse;
 
 /// Twenty restaurant visits rated 1 to 5 on taste, price, service and noise, and the area of
 /// town (1 center, 2 harbor, 3 hills).
@@ -65,33 +65,8 @@ END DATA.
 WEIGHT BY wt.
 ";
 
-fn run(engine: &mut Engine, source: &str) -> Vec<Table> {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    tables
-}
-
 fn tables(source: &str) -> Vec<Table> {
     run(&mut Engine::default(), &format!("{DATA}{source}"))
-}
-
-fn run_error(source: &str) -> String {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut engine = Engine::default();
-    for command in &commands {
-        if let Err(error) = engine.execute(&command.command) {
-            return error.0;
-        }
-    }
-    panic!("no error");
 }
 
 fn table<'t>(tables: &'t [Table], title: &str) -> &'t Table {
@@ -99,10 +74,6 @@ fn table<'t>(tables: &'t [Table], title: &str) -> &'t Table {
         .iter()
         .find(|t| t.title == title)
         .unwrap_or_else(|| panic!("no table {title} in {:?}", titles(tables)))
-}
-
-fn titles(tables: &[Table]) -> Vec<&str> {
-    tables.iter().map(|t| t.title.as_str()).collect()
 }
 
 fn value(tables: &[Table], title: &str, row: &str, column: &str) -> f64 {
@@ -850,6 +821,61 @@ fn a_two_dimensional_bootstrap_draws_ellipses_the_eigenvalue_plot_and_value_band
     assert_eq!(groups.len(), 20);
     assert!(groups.iter().all(|g| g.points.len() == 1 + 13));
     assert_eq!(groups[0].points[1], groups[0].points[13]);
+}
+
+fn point_groups(
+    charts: &[statscraft_engine::Chart],
+    title: &str,
+) -> Vec<statscraft_engine::plot::PointGroup> {
+    let chart = charts.iter().find(|c| c.title == title);
+    match chart.and_then(|c| c.plot.as_ref()) {
+        Some(statscraft_engine::plot::Plot::Points { groups, .. }) => groups.clone(),
+        _ => Vec::new(),
+    }
+}
+
+#[test]
+fn joint_plots_hold_the_data_points_and_the_points_of_the_samples() {
+    let run_with = || {
+        let mut engine = Engine::default();
+        run(
+            &mut engine,
+            &format!(
+                "{DATA}SET SEED=6.\n{BOOT_COMMAND} /RESAMPLE=BOOTSTRAP(30)
+                 /PLOT=OBJECT LOADING CATEGORY(taste) JOINTCAT OBELLAREA(> AREA 0)."
+            ),
+        );
+        assert!(engine.warnings().is_empty(), "{:?}", engine.warnings());
+        engine.take_charts()
+    };
+    let charts = run_with();
+    // loadings: 4 variables, every sample gives each one point
+    let loadings = point_groups(&charts, "Bootstrap Points of the Component Loadings");
+    assert_eq!(loadings.len(), 2);
+    assert_eq!(loadings[0].name, "Data");
+    assert_eq!(loadings[1].name, "Bootstrap");
+    assert_eq!(loadings[0].points.len(), 4);
+    assert_eq!(loadings[1].points.len(), 4 * 30);
+    // the data group is the point of each ellipse
+    let ellipses = point_groups(&charts, "Confidence Ellipses of the Component Loadings");
+    for (data, ellipse) in loadings[0].points.iter().zip(&ellipses) {
+        assert_eq!(data.label, ellipse.points[0].label);
+        assert_eq!((data.x, data.y), (ellipse.points[0].x, ellipse.points[0].y));
+    }
+    // objects: 20 cases, each drawn into at most every sample once
+    let objects = point_groups(&charts, "Bootstrap Points of the Object Points");
+    assert_eq!(objects[0].points.len(), 20);
+    assert!(!objects[1].points.is_empty() && objects[1].points.len() <= 20 * 30);
+    for title in [
+        "Bootstrap Points of the Category Points: taste",
+        "Bootstrap Points of the Category Points",
+    ] {
+        let groups = point_groups(&charts, title);
+        assert_eq!(groups.len(), 2, "{title}");
+        assert!(groups[1].points.len() >= groups[0].points.len(), "{title}");
+    }
+    // the same seed gives the same points
+    assert_eq!(run_with(), charts);
 }
 
 #[test]

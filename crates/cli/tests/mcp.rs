@@ -1,34 +1,13 @@
 //! `statscraft mcp` end to end: the real binary, spoken to in JSON-RPC over its standard input
 //! and output, as an agent's client does.
 
+use crate::common::{Workdir, fixture};
 use serde_json::{Value, json};
 use statscraft_engine::live;
 use statscraft_engine::session::Session;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
-
-struct Workdir(PathBuf);
-
-impl Workdir {
-    fn new(tag: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("statscraft-mcp-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        Self(dir)
-    }
-
-    /// Where the server looks for a window.
-    fn endpoint(&self) -> PathBuf {
-        self.0.join("runtime/statscraft/gui.json")
-    }
-}
-
-impl Drop for Workdir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 struct Client {
     child: Child,
@@ -120,10 +99,6 @@ impl Drop for Client {
     }
 }
 
-fn fixture(name: &str) -> String {
-    format!("{}/../../tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"))
-}
-
 fn text(result: &Value) -> &str {
     result["content"][0]["text"].as_str().unwrap()
 }
@@ -170,6 +145,7 @@ fn initialize_lists_the_tools_with_their_hints_and_the_prompt() {
         ("undo", true),
         ("redo", true),
         ("export_output", true),
+        ("apply_plan", true),
         ("edit_syntax", false),
         ("new_syntax_window", false),
         ("open_syntax_file", false),
@@ -221,6 +197,15 @@ fn describe_help_check_and_runs_that_build_on_each_other() {
     assert_eq!(described["isError"], false);
     assert_eq!(described["structuredContent"]["case_count"], 200);
     assert_eq!(described["structuredContent"]["variable_count"], 19);
+
+    // the server's folder is not the client's, so a relative file would name another file
+    let relative = client.call("describe", json!({ "file": "survey_basic.sav" }));
+    assert_eq!(relative["isError"], true);
+    assert!(
+        text(&relative).contains("file must be an absolute path"),
+        "{}",
+        text(&relative)
+    );
 
     let help = client.call("command_help", json!({ "command": "frequencies" }));
     assert!(text(&help).starts_with("FREQUENCIES: "), "{}", text(&help));
@@ -1096,4 +1081,218 @@ fn an_agent_inside_wsl_gives_linux_paths_to_a_windows_server() {
         "{run}"
     );
     assert!(text(&run).contains("(in WSL: /mnt/"), "{}", text(&run));
+}
+
+/// apply_plan previews a plan without writing, applies it in place with one audit row, and
+/// gives a frontend error its stable code and position.
+#[test]
+fn apply_plan_previews_then_applies_in_place_to_a_sqlite_dataset() {
+    use statscraft_openstatspec::db::Db;
+    use statscraft_openstatspec::{catalog, sqlite, wire};
+    let dir = Workdir::new("plan");
+    let db = dir.0.join("study.db");
+    let exported = Command::new(env!("CARGO_BIN_EXE_statscraft"))
+        .args(["db", "export", &fixture("survey_basic.sav"), "--sqlite"])
+        .arg(&db)
+        .args(["--name", "survey"])
+        .output()
+        .unwrap();
+    assert!(exported.status.success(), "{exported:?}");
+    let actors = || {
+        let mut db = sqlite::open(&db, false).unwrap();
+        let rows = db.query("SELECT actor FROM transformation_apply", &[]);
+        rows.unwrap()
+            .iter()
+            .map(|r| r[0].text().unwrap())
+            .collect::<Vec<_>>()
+    };
+    let (mut client, _) = Client::start(&dir, &dir.0);
+    let call = |client: &mut Client, syntax: &str, apply: bool| {
+        client.call(
+            "apply_plan",
+            json!({ "syntax": syntax, "database": "sqlite", "location": db.to_str().unwrap(),
+                "dataset": "survey", "apply": apply, "actor": "tester" }),
+        )
+    };
+    let syntax = "RECODE age (LOWEST THRU 29 = 1) (ELSE = 0) INTO young.";
+
+    let preview = call(&mut client, syntax, false);
+    let result = &preview["structuredContent"];
+    assert_eq!(result["ok"], true, "{preview}");
+    assert_eq!(result["plan"]["operations"][0]["source"], "age");
+    assert_eq!(result["plan_hash"].as_str().unwrap().len(), 64);
+    assert!(result["applied"].is_null());
+    assert!(text(&preview).starts_with("preview only"));
+    assert!(actors().is_empty(), "a preview writes nothing");
+
+    // an apply names who made the change: without an actor it is refused before anything runs
+    for actor in [json!(null), json!(" ")] {
+        let refused = client.call(
+            "apply_plan",
+            json!({ "syntax": syntax, "database": "sqlite", "location": db.to_str().unwrap(),
+                "dataset": "survey", "apply": true, "actor": actor }),
+        );
+        assert_eq!(refused["isError"], true, "{refused}");
+        let error = &refused["structuredContent"]["error"];
+        assert_eq!(error["code"], "usage", "{refused}");
+        assert!(
+            error["message"].as_str().unwrap().contains("actor"),
+            "{refused}"
+        );
+    }
+    assert!(actors().is_empty());
+
+    let applied = call(&mut client, syntax, true);
+    let result = &applied["structuredContent"];
+    assert_eq!(result["ok"], true, "{applied}");
+    assert_eq!(result["applied"]["operation_count"], 1);
+    assert_eq!(
+        result["plan_hash"],
+        preview["structuredContent"]["plan_hash"]
+    );
+    assert_eq!(actors(), ["tester"]);
+    let (data, _) =
+        catalog::read_dataset(&mut sqlite::open(&db, false).unwrap(), "survey", false).unwrap();
+    let ages = data.variable("age").unwrap().numeric().unwrap();
+    let young = data.variable("young").unwrap().numeric().unwrap();
+    for (age, young) in ages.iter().zip(young.iter()) {
+        let want = if age.is_some_and(|a| a <= 29.0) {
+            1.0
+        } else {
+            0.0
+        };
+        assert_eq!(young, Some(want), "age {age:?}");
+    }
+
+    // a command outside the subset is a normal result with the profile's code and position
+    let refused = call(&mut client, "EXECUTE.\nFREQUENCIES age.", true);
+    assert_eq!(refused["isError"], false);
+    let error = &refused["structuredContent"]["error"];
+    assert_eq!(error["code"], wire::UNSUPPORTED_COMMAND, "{refused}");
+    assert_eq!((&error["line"], &error["column"]), (&2.into(), &1.into()));
+    let unknown = call(&mut client, "VARIABLE LABELS nosuch 'X'.", false);
+    assert_eq!(
+        unknown["structuredContent"]["error"]["code"],
+        "unknown_variable"
+    );
+    assert_eq!(actors(), ["tester"]);
+
+    // a password in a URL, in the user part or as a parameter, is refused before anything connects
+    for location in [
+        "postgres://ana:secret@localhost/study",
+        "postgres://ana@localhost/study?Password=secret",
+    ] {
+        let password = client.call(
+            "apply_plan",
+            json!({ "syntax": syntax, "database": "postgres", "dataset": "survey",
+                "location": location }),
+        );
+        assert_eq!(password["isError"], true);
+        assert_eq!(password["structuredContent"]["error"]["code"], "usage");
+        assert!(!password.to_string().contains("secret"), "{password}");
+    }
+}
+
+#[test]
+fn run_code_calls_the_tools_and_returns_only_what_the_script_picks() {
+    let dir = Workdir::new("code");
+    let (mut client, _) = Client::start(&dir, &dir.0);
+    let tools = client.request("tools/list", json!({}))["tools"].clone();
+    let run_code = tools
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "run_code")
+        .unwrap()
+        .clone();
+    assert_eq!(run_code["annotations"]["destructiveHint"], true);
+    assert_eq!(run_code["inputSchema"]["required"], json!(["code"]));
+
+    let syntax = format!(
+        "GET FILE='{}'.\nFREQUENCIES age.\n",
+        fixture("survey_basic.sav")
+    );
+    let code = format!(
+        "async () => {{
+  const d = statscraft.describe({{ file: {file} }});
+  const r = statscraft.run_syntax({{ session: 'c1', syntax: {syntax} }});
+  console.log('ran', r.commands.length, 'commands');
+  const bad = statscraft.run_syntax({{ session: 'c1', syntax: 'FREQUENCIES nosuchvariable.' }});
+  let thrown = null;
+  try {{ statscraft.describe({{ file: 'relative.sav' }}); }} catch (e) {{ thrown = e.message; }}
+  return {{ cases: d.case_count, first: r.commands[1].tables[0], bad: bad.ok, thrown,
+           nested: typeof statscraft.run_code }};
+}}",
+        file = json!(fixture("survey_basic.sav")),
+        syntax = json!(syntax),
+    );
+    let reply = client.call("run_code", json!({ "code": code }));
+    assert_eq!(reply["isError"], false, "{reply}");
+    let result = &reply["structuredContent"];
+    assert_eq!(result["ok"], true, "{result}");
+    assert_eq!(result["logs"], json!(["ran 2 commands"]));
+    let value = &result["value"];
+    assert_eq!(value["cases"], 200);
+    assert_eq!(value["bad"], false, "a failed run is returned, not thrown");
+    assert!(
+        value["thrown"]
+            .as_str()
+            .unwrap()
+            .contains("file must be an absolute path"),
+        "{value}"
+    );
+    assert_eq!(value["nested"], "undefined");
+
+    // the numbers are those of the same syntax run directly (JavaScript writes 18.0 as 18)
+    fn floats(value: &Value) -> Value {
+        match value {
+            Value::Number(n) => json!(n.as_f64().unwrap()),
+            Value::Array(items) => items.iter().map(floats).collect(),
+            Value::Object(map) => map.iter().map(|(k, v)| (k.clone(), floats(v))).collect(),
+            other => other.clone(),
+        }
+    }
+    let direct = client.call("run_syntax", json!({ "session": "c2", "syntax": syntax }));
+    assert_eq!(
+        floats(&value["first"]),
+        floats(&direct["structuredContent"]["commands"][1]["tables"][0])
+    );
+
+    // the script's run kept its syntax in the session's trail, as a direct run does; the
+    // failed one did not
+    let trail = dir
+        .0
+        .join("data")
+        .join(if cfg!(windows) {
+            "Statscraft"
+        } else {
+            "statscraft"
+        })
+        .join("sessions/c1/syntax.sps");
+    let kept = std::fs::read_to_string(&trail).unwrap();
+    assert!(kept.contains("FREQUENCIES age."), "{kept}");
+    assert!(!kept.contains("nosuchvariable"), "{kept}");
+}
+
+#[test]
+fn run_code_reports_a_script_error_with_its_line() {
+    let dir = Workdir::new("code-error");
+    let (mut client, _) = Client::start(&dir, &dir.0);
+    let reply = client.call(
+        "run_code",
+        json!({ "code": "async () => {\n  const t = statscraft.window_status({});\n  return t.no.such;\n}" }),
+    );
+    let result = &reply["structuredContent"];
+    assert_eq!(result["ok"], false, "{result}");
+    assert_eq!(result["error"]["line"], 3, "{result}");
+    assert!(result["error"]["message"].is_string());
+
+    let reply = client.call(
+        "run_code",
+        json!({ "code": "statscraft.window_status({})" }),
+    );
+    let message = reply["structuredContent"]["error"]["message"]
+        .as_str()
+        .unwrap();
+    assert!(message.contains("async arrow function"), "{message}");
 }

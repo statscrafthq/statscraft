@@ -16,9 +16,12 @@
 //!   when no exact solution exists; a random effect without degrees of freedom has q = 0.
 //! - The degrees of freedom of the error term are Satterthwaite's: its mean square squared
 //!   over the sum of (q_i MS_i)^2 / s_i.
+//! - ETASQ and OPOWER measure each effect against its error term: the partial eta squared is
+//!   SS / (SS + the error term's SS), that is F df / (F df + error df); the noncentrality is
+//!   F df and the power that of F on the effect's and the error term's degrees of freedom.
 
 use crate::dist::f_p;
-use crate::glm::{Data, Fit, Part, effect_sscp, ginverse, roman};
+use crate::glm::{Data, Fit, Part, effect_sscp, ginverse_scaled, power_f, roman};
 use crate::matrix::{Matrix, multiply, transpose};
 use crate::npar_tests::text;
 use crate::regression::{plain, table};
@@ -99,7 +102,7 @@ pub(crate) fn random_tables(
         // M = G L' (L G L')^- L G
         let lt = transpose(&l);
         let lgl = multiply(&multiply(&l, g), &lt);
-        let (inverse, rank) = ginverse(&lgl, 1e-10);
+        let (inverse, rank) = ginverse_scaled(&lgl, 1e-10);
         let glt = multiply(g, &lt);
         let m = multiply(&multiply(&glt, &inverse), &transpose(&glt));
         // the coefficient of each random effect: the sum over its columns of a'Ma with a the
@@ -135,29 +138,31 @@ pub(crate) fn random_tables(
             quadratic,
         });
     }
-    // the variance components: the random effects with degrees of freedom, then the residual
+    // Variance components (rows): every random effect in the model plus Error.
+    // Candidate error terms (columns): random effects with positive df (q = 0 when df = 0) plus Error.
     let usable: Vec<usize> = randoms
         .iter()
         .enumerate()
         .filter(|(_, k)| terms.iter().any(|t| t.at == **k))
         .map(|(i, _)| i)
         .collect();
-    let names: Vec<String> = usable
+    let names: Vec<String> = randoms
         .iter()
-        .map(|&i| format!("Var({})", fit.effects[randoms[i]].label))
+        .map(|&k| format!("Var({})", fit.effects[k].label))
         .chain(std::iter::once("Var(Error)".to_string()))
         .collect();
-    let m = names.len();
-    // E[v][i]: the coefficient of component v in the expected mean square of component i's term
-    let mut expected: Matrix = vec![vec![0.0; m]; m];
+    let r = names.len();
+    let m = usable.len() + 1;
+    // E[v][col]: the coefficient of variance component v in the expected mean square of column col.
+    let mut expected: Matrix = vec![vec![0.0; m]; r];
     for (col, &i) in usable.iter().enumerate() {
         let t = terms.iter().find(|t| t.at == randoms[i]).expect("usable");
-        for (row, &j) in usable.iter().enumerate() {
-            expected[row][col] = t.coefficients[j];
+        for (row, &c) in t.coefficients.iter().enumerate() {
+            expected[row][col] = c;
         }
-        expected[m - 1][col] = 1.0;
+        expected[r - 1][col] = 1.0;
     }
-    expected[m - 1][m - 1] = 1.0;
+    expected[r - 1][m - 1] = 1.0;
     let mean_square_of = |col: usize| -> (f64, f64) {
         if col + 1 == m {
             (mse, dfe)
@@ -173,24 +178,35 @@ pub(crate) fn random_tables(
     let mut notes = Vec::new();
     let mut ems_rows = Vec::new();
     for t in &terms {
-        let own = usable.iter().position(|&i| randoms[i] == t.at);
+        let own_var = randoms.iter().position(|&k| k == t.at);
+        let own_col = usable.iter().position(|&i| randoms[i] == t.at);
         // the coefficients under the null hypothesis: the effect's own variance goes
-        let mut target: Vec<f64> = usable.iter().map(|&j| t.coefficients[j]).collect();
+        let mut target = t.coefficients.clone();
         target.push(1.0);
-        if let Some(own) = own {
+        if let Some(own) = own_var {
             target[own] = 0.0;
         }
-        // least squares: q = (E'E)^- E' target
-        let et = transpose(&expected);
-        let (inverse, _) = ginverse(&multiply(&et, &expected), 1e-12);
-        let rhs: Vec<f64> = (0..m)
-            .map(|i| (0..m).map(|v| et[i][v] * target[v]).sum())
+        // exclude the effect's own column: a random effect's mean square never enters its own error term
+        let mut e_mat = expected.clone();
+        if let Some(col) = own_col {
+            for row in &mut e_mat {
+                row[col] = 0.0;
+            }
+        }
+        // least squares: q = (E'E)^- E' target, scaled so large weights do not drop MS(Error)
+        let et = transpose(&e_mat);
+        let (inverse, _) = ginverse_scaled(&multiply(&et, &e_mat), 1e-12);
+        let rhs: Vec<f64> = et
+            .iter()
+            .map(|row| row.iter().zip(&target).map(|(a, b)| a * b).sum())
             .collect();
-        let q: Vec<f64> = (0..m)
-            .map(|i| (0..m).map(|j| inverse[i][j] * rhs[j]).sum())
+        let q: Vec<f64> = inverse
+            .iter()
+            .map(|row| row.iter().zip(&rhs).map(|(a, b)| a * b).sum())
             .collect();
-        let fitted: Vec<f64> = (0..m)
-            .map(|v| (0..m).map(|i| expected[v][i] * q[i]).sum())
+        let fitted: Vec<f64> = e_mat
+            .iter()
+            .map(|row| row.iter().zip(&q).map(|(a, b)| a * b).sum())
             .collect();
         let scale = target.iter().fold(1.0_f64, |a, b| a.max(b.abs()));
         let label = &fit.effects[t.at].label;
@@ -234,7 +250,7 @@ pub(crate) fn random_tables(
                 "GLM RANDOM: the error term of {label} is not a positive mean square; its F is left out"
             ));
         }
-        rows.push(vec![
+        let mut hypothesis = vec![
             text(label.clone()),
             text("Hypothesis"),
             Cell::Number(t.ms * t.df),
@@ -242,8 +258,8 @@ pub(crate) fn random_tables(
             Cell::Number(t.ms),
             f.map_or(Cell::Empty, Cell::Number),
             sig.map_or(Cell::Empty, Cell::Number),
-        ]);
-        rows.push(vec![
+        ];
+        let mut error = vec![
             Cell::Empty,
             text("Error"),
             Cell::Number(ms_error * df_error),
@@ -251,16 +267,29 @@ pub(crate) fn random_tables(
             Cell::Number(ms_error),
             Cell::Empty,
             Cell::Empty,
-        ]);
+        ];
+        let tested = f.filter(|_| sig.is_some());
+        if command.print.etasq {
+            let eta = tested.map(|_| t.ms * t.df / (t.ms * t.df + ms_error * df_error));
+            hypothesis.push(eta.map_or(Cell::Empty, Cell::Number));
+            error.push(Cell::Empty);
+        }
+        if command.print.opower {
+            let power = tested.map(|f| power_f(f, t.df, df_error, command.alpha));
+            hypothesis.push(power.map_or(Cell::Empty, |p| Cell::Number(p.0)));
+            hypothesis.push(power.map_or(Cell::Empty, |p| Cell::Number(p.1)));
+            error.extend([Cell::Empty, Cell::Empty]);
+        }
+        rows.push(hypothesis);
+        rows.push(error);
         notes.push(format!(
             "{label}: {}",
             pieces.join(" + ").replace("+ -", "- ")
         ));
         // the expected mean square row
         let mut line = vec![text(label.clone())];
-        for &i in &usable {
+        for &c in &t.coefficients {
             // rounding residue of the sweeps is not a coefficient
-            let c = t.coefficients[i];
             line.push(Cell::Number(if c.abs() < 1e-9 { 0.0 } else { c }));
         }
         line.push(Cell::Number(1.0));
@@ -279,7 +308,7 @@ pub(crate) fn random_tables(
         ems_rows.push(line);
     }
     let mut error_line = vec![text("Error")];
-    error_line.extend(std::iter::repeat_n(Cell::Number(0.0), m - 1));
+    error_line.extend(std::iter::repeat_n(Cell::Number(0.0), r - 1));
     error_line.push(Cell::Number(1.0));
     error_line.push(Cell::Empty);
     ems_rows.push(error_line);
@@ -299,17 +328,28 @@ pub(crate) fn random_tables(
                 "F",
                 "Sig.",
             ]));
+            if command.print.etasq {
+                c.extend(plain(&["Partial Eta Squared"]));
+            }
+            if command.print.opower {
+                c.extend(plain(&["Noncent. Parameter", "Observed Power"]));
+            }
             c
         },
         rows,
         Some(format!(
-            "Dependent Variable: {dependent}. Random effects: {}. The error term of each effect is the combination of mean squares that has its expected mean square under the null hypothesis; the degrees of freedom of the Error row are Satterthwaite's. Error terms: {}.",
+            "Dependent Variable: {dependent}. Random effects: {}. The error term of each effect is the combination of mean squares that has its expected mean square under the null hypothesis; the degrees of freedom of the Error row are Satterthwaite's. Error terms: {}.{}",
             randoms
                 .iter()
                 .map(|&k| fit.effects[k].label.clone())
                 .collect::<Vec<_>>()
                 .join(", "),
-            notes.join("; ")
+            notes.join("; "),
+            if command.print.opower {
+                format!(" Computed using alpha = {}.", command.alpha)
+            } else {
+                String::new()
+            }
         )),
     );
     tests.row_headers = 2;

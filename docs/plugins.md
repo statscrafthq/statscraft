@@ -56,6 +56,10 @@ A plugin that offers updates has **Check now** in its row. While the Plugins pag
 
 Nothing is installed until you click **Update**. Statscraft then downloads the new program, checks it against the checksum the plugin gave, puts it in place of the old one and decorates the tables again. If any step fails, the old program stays.
 
+## On a shared computer
+
+Your list of plugins is part of your own Statscraft settings, so on a computer with several user accounts each user adds the plugins they want. Statscraft runs a plugin from the folder its program file is in, and another user can add the same file only if they can read it: files in your Downloads or Documents folder are usually yours alone. To share a plugin, have an administrator put its program in a folder that every user can read and only administrators can change, such as a folder under `C:\Program Files` on Windows. Each user then adds it from there. **Update** cannot replace a program in such a folder, so the old version stays until the administrator puts the new one in its place.
+
 ## Plugins without the window
 
 On the command line, `--plugin` lets a plugin style the custom tables of a workbook:

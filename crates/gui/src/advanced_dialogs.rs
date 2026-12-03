@@ -25,6 +25,7 @@ use crate::data_tools_dialog::{DataValidation, DatasetComparison, DictionaryCopy
 use crate::dialogs::whole;
 use crate::genlin_dialog::{GeneralizedLinear, data_checks};
 use crate::glmm_dialog::GenlinMixed;
+use crate::i18n::{FluentValue, t, t_args};
 use crate::imputation_dialog::Imputation;
 use crate::legacy_scaling_dialog::{Anacor, LegacyScaling};
 use crate::loglinear_dialog::{GeneralLoglinear, ModelSelection};
@@ -132,62 +133,62 @@ pub enum Advanced {
 impl Advanced {
     pub fn title(&self) -> &'static str {
         match self {
-            Advanced::Ordinal(_) => "Ordinal Regression",
-            Advanced::Multinomial(_) => "Multinomial Logistic Regression",
-            Advanced::Mixed(_) => "Linear Mixed Models",
-            Advanced::Genlin(_) => "Generalized Linear Models",
-            Advanced::Glmm(_) => "Generalized Linear Mixed Models",
-            Advanced::Plan(_) => "Complex Samples Analysis Plan",
-            Advanced::Sampling(_) => "Complex Samples Sampling Plan",
-            Advanced::Selection(_) => "Complex Samples Select a Sample",
-            Advanced::Descriptives(_) => "Complex Samples Descriptives",
-            Advanced::Tables(d) if d.crosstabs => "Complex Samples Crosstabs",
-            Advanced::Tables(_) => "Complex Samples Frequencies",
-            Advanced::Model(d) if d.cox.is_some() => "Complex Samples Cox Regression",
-            Advanced::Model(d) if d.ordinal.is_some() => "Complex Samples Ordinal Regression",
-            Advanced::Model(d) if d.logistic => "Complex Samples Logistic Regression",
-            Advanced::Model(_) => "Complex Samples General Linear Model",
-            Advanced::Correspondence(_) => "Correspondence Analysis",
-            Advanced::Mca(_) => "Multiple Correspondence Analysis",
-            Advanced::Catpca(_) => "Categorical Principal Components",
-            Advanced::Homals(d) | Advanced::Princals(d) | Advanced::Overals(d) => d.spec().title,
-            Advanced::Anacor(_) => "Correspondence Analysis (ANACOR, older command)",
-            Advanced::Km(_) => "Kaplan-Meier",
-            Advanced::LifeTables(_) => "Life Tables",
-            Advanced::Distances(_) => "Distances",
-            Advanced::Proxscal(_) => "Multidimensional Scaling (PROXSCAL)",
-            Advanced::Alscal(_) => "Multidimensional Scaling (ALSCAL)",
-            Advanced::Cox(_) => "Cox Regression",
-            Advanced::Mva(_) => "Missing Value Analysis",
-            Advanced::Imputation(d) if d.patterns_only => "Analyze Patterns",
-            Advanced::Imputation(_) => "Impute Missing Data Values",
-            Advanced::Summarize(_) => "Case Summaries",
-            Advanced::Codebook(_) => "Codebook",
-            Advanced::Olap(_) => "OLAP Cubes",
+            Advanced::Ordinal(_) => t("models-adv-title-ordinal"),
+            Advanced::Multinomial(_) => t("models-adv-title-multinomial"),
+            Advanced::Mixed(_) => t("models-adv-title-mixed"),
+            Advanced::Genlin(_) => t("models-adv-title-genlin"),
+            Advanced::Glmm(_) => t("models-adv-title-glmm"),
+            Advanced::Plan(_) => t("models-adv-title-cs-plan"),
+            Advanced::Sampling(_) => t("models-adv-title-cs-sampling"),
+            Advanced::Selection(_) => t("models-adv-title-cs-select"),
+            Advanced::Descriptives(_) => t("models-adv-title-cs-descriptives"),
+            Advanced::Tables(d) if d.crosstabs => t("models-adv-title-cs-crosstabs"),
+            Advanced::Tables(_) => t("models-adv-title-cs-frequencies"),
+            Advanced::Model(d) if d.cox.is_some() => t("models-adv-title-cs-cox"),
+            Advanced::Model(d) if d.ordinal.is_some() => t("models-adv-title-cs-ordinal"),
+            Advanced::Model(d) if d.logistic => t("models-adv-title-cs-logistic"),
+            Advanced::Model(_) => t("models-adv-title-cs-glm"),
+            Advanced::Correspondence(_) => t("models-adv-title-correspondence"),
+            Advanced::Mca(_) => t("models-adv-title-mca"),
+            Advanced::Catpca(_) => t("models-adv-title-catpca"),
+            Advanced::Homals(d) | Advanced::Princals(d) | Advanced::Overals(d) => t(d.spec().title),
+            Advanced::Anacor(_) => t("models-adv-title-anacor"),
+            Advanced::Km(_) => t("models-adv-title-km"),
+            Advanced::LifeTables(_) => t("models-adv-title-life-tables"),
+            Advanced::Distances(_) => t("models-adv-title-distances"),
+            Advanced::Proxscal(_) => t("models-adv-title-proxscal"),
+            Advanced::Alscal(_) => t("models-adv-title-alscal"),
+            Advanced::Cox(_) => t("models-adv-title-cox"),
+            Advanced::Mva(_) => t("models-adv-title-mva"),
+            Advanced::Imputation(d) if d.patterns_only => t("models-adv-title-patterns"),
+            Advanced::Imputation(_) => t("models-adv-title-impute"),
+            Advanced::Summarize(_) => t("models-adv-title-summaries"),
+            Advanced::Codebook(_) => t("models-adv-title-codebook"),
+            Advanced::Olap(_) => t("models-adv-title-olap"),
             Advanced::Proportions(d) => d.title(),
-            Advanced::Hiloglinear(_) => "Model Selection Loglinear Analysis",
-            Advanced::Genlog(d) if d.logit => "Logit Loglinear Analysis",
-            Advanced::Genlog(_) => "General Loglinear Analysis",
-            Advanced::WeightedKappa(_) => "Weighted Kappa",
-            Advanced::Fleiss(_) => "Fleiss Multirater Kappa",
-            Advanced::Ratio(_) => "Ratio Statistics",
-            Advanced::Curve(_) => "Curve Estimation",
-            Advanced::Probit(_) => "Probit Analysis",
-            Advanced::Wls(_) => "Weight Estimation",
-            Advanced::Manova(_) => "MANOVA (classic)",
-            Advanced::Pls(_) => "Partial Least Squares",
-            Advanced::Knn(_) => "Nearest Neighbor",
-            Advanced::NaiveBayes(_) => "Naive Bayes",
-            Advanced::Prefscal(_) => "Multidimensional Unfolding (PREFSCAL)",
-            Advanced::Oms(_) => "Output Management (OMS)",
-            Advanced::Omsend(_) => "End Output Management (OMSEND)",
+            Advanced::Hiloglinear(_) => t("models-adv-title-hiloglinear"),
+            Advanced::Genlog(d) if d.logit => t("models-adv-title-logit-loglinear"),
+            Advanced::Genlog(_) => t("models-adv-title-general-loglinear"),
+            Advanced::WeightedKappa(_) => t("models-adv-title-weighted-kappa"),
+            Advanced::Fleiss(_) => t("models-adv-title-fleiss"),
+            Advanced::Ratio(_) => t("models-adv-title-ratio"),
+            Advanced::Curve(_) => t("models-adv-title-curve"),
+            Advanced::Probit(_) => t("models-adv-title-probit"),
+            Advanced::Wls(_) => t("models-adv-title-wls"),
+            Advanced::Manova(_) => t("models-adv-title-manova"),
+            Advanced::Pls(_) => t("models-adv-title-pls"),
+            Advanced::Knn(_) => t("models-adv-title-knn"),
+            Advanced::NaiveBayes(_) => t("models-adv-title-naive-bayes"),
+            Advanced::Prefscal(_) => t("models-adv-title-prefscal"),
+            Advanced::Oms(_) => t("models-adv-title-oms"),
+            Advanced::Omsend(_) => t("models-adv-title-omsend"),
             Advanced::Power(d) => d.title(),
             Advanced::Nptests(d) => d.title(),
             Advanced::Bayes(d) => d.title(),
             Advanced::TimeSeries(d) => d.title(),
-            Advanced::Validate(_) => "Validate Data",
-            Advanced::Compare(_) => "Compare Datasets",
-            Advanced::CopyDictionary(_) => "Apply Data Dictionary",
+            Advanced::Validate(_) => t("models-adv-title-validate"),
+            Advanced::Compare(_) => t("models-adv-title-compare"),
+            Advanced::CopyDictionary(_) => t("models-adv-title-dictionary"),
             Advanced::Conjoint(d) => d.title(),
             Advanced::Simulation(d) => d.title(),
         }
@@ -274,7 +275,12 @@ impl Advanced {
                 let string = match data.variable(&d.dependent) {
                     Ok(v) => v.is_string(),
                     Err(_) if d.dependent.trim().is_empty() => false,
-                    Err(_) => return Err(format!("{} is no longer a variable", d.dependent)),
+                    Err(_) => {
+                        return Err(t_args(
+                            "models-adv-no-longer-variable",
+                            &[("name", d.dependent.as_str().into())],
+                        ));
+                    }
                 };
                 numeric(data, &d.covariates)
                     .and_then(|()| d.syntax(string))
@@ -376,16 +382,17 @@ impl Terms {
     /// The terms as `a b a*b`, checked against the variables of the model.
     pub(crate) fn syntax(&self, model: &[String], what: &str) -> Result<String, String> {
         if self.terms.is_empty() {
-            return Err(format!("add at least one term to the {what}"));
+            return Err(t_args("models-adv-add-term", &[("what", what.into())]));
         }
         let mut out = Vec::new();
         for term in &self.terms {
             if term.is_empty() {
-                return Err(format!("an empty term in the {what}: remove it"));
+                return Err(t_args("models-adv-empty-term", &[("what", what.into())]));
             }
             if let Some(n) = term.iter().find(|n| !model.contains(n)) {
-                return Err(format!(
-                    "{n} in the {what} is no longer a factor or covariate"
+                return Err(t_args(
+                    "models-adv-term-not-in-model",
+                    &[("name", n.as_str().into()), ("what", what.into())],
                 ));
             }
             out.push(term.join("*"));
@@ -415,8 +422,9 @@ impl MeansTable {
         n: usize,
     ) -> Result<(Vec<&'a str>, Option<&str>), String> {
         if let Some(f) = self.factors.iter().find(|f| !factors.contains(f)) {
-            return Err(format!(
-                "{f} in estimated marginal means table {n} is no longer a factor"
+            return Err(t_args(
+                "models-adv-means-factor-gone",
+                &[("name", f.as_str().into()), ("n", n.into())],
             ));
         }
         let crossed: Vec<&str> = factors
@@ -428,8 +436,9 @@ impl MeansTable {
             "" => None,
             c if crossed.contains(&c) => Some(c),
             c => {
-                return Err(format!(
-                    "estimated marginal means table {n} compares {c}, which is not in the table"
+                return Err(t_args(
+                    "models-adv-means-compare-missing",
+                    &[("n", n.into()), ("name", c.into())],
                 ));
             }
         };
@@ -465,7 +474,8 @@ pub(crate) fn covariate_values<'a>(
             continue;
         };
         if !text.trim().is_empty() {
-            let v = parse(text, &format!("the value of {c} for the means"))?;
+            let what = t_args("models-adv-means-value", &[("name", c.as_str().into())]);
+            let v = parse(text, &what)?;
             out.push((c.as_str(), number(v)));
         }
     }
@@ -501,24 +511,30 @@ impl ContrastTest {
             let fixed = parts.next().unwrap_or_default();
             let after = parts.next();
             if parts.next().is_some() {
-                return Err(format!("test {n}: a row has one | at most"));
+                return Err(t_args("models-adv-test-one-bar", &[("n", n.into())]));
             }
             // `ALL |` with no coefficients gives those of the random effects only
             let bare_all = after.is_some();
-            let mut row = row_part(fixed, n, false, bare_all, "an effect of the model", &|t| {
+            let effect = t("models-adv-an-effect-of-model");
+            let mut row = row_part(fixed, n, false, bare_all, effect, &|t| {
                 (intercept && t.eq_ignore_ascii_case("INTERCEPT"))
                     || terms.iter().any(|term| same_term(term, t))
             })?;
             if let Some(after) = after {
-                let (random_terms, random_intercept) =
-                    random.map_err(|why| format!("test {n}: | is for random effects, {why}"))?;
+                let (random_terms, random_intercept) = random.map_err(|why| {
+                    t_args(
+                        "models-adv-test-bar-random",
+                        &[("n", n.into()), ("why", why.into())],
+                    )
+                })?;
                 // values straight after `|` are for every random parameter, as after ALL
-                let part = row_part(after, n, true, false, "a random effect", &|t| {
+                let effect = t("models-adv-a-random-effect");
+                let part = row_part(after, n, true, false, effect, &|t| {
                     (random_intercept && t.eq_ignore_ascii_case("INTERCEPT"))
                         || random_terms.iter().any(|term| same_term(term, t))
                 })?;
                 if part.is_empty() {
-                    return Err(format!("test {n}: | needs coefficients after it"));
+                    return Err(t_args("models-adv-test-bar-needs", &[("n", n.into())]));
                 }
                 row = format!("{row} | {part}").trim_start().to_string();
             }
@@ -534,7 +550,7 @@ impl ContrastTest {
             }
         }
         if rows.is_empty() {
-            return Err(format!("give the coefficients of test {n}"));
+            return Err(t_args("models-adv-test-give", &[("n", n.into())]));
         }
         let label = match self.label.trim() {
             "" => String::new(),
@@ -548,9 +564,7 @@ impl ContrastTest {
 pub(crate) fn one_form(form: &mut Option<bool>, all: bool, n: usize) -> Result<(), String> {
     match *form.get_or_insert(all) == all {
         true => Ok(()),
-        false => Err(format!(
-            "test {n}: ALL and effect names cannot be mixed in one test"
-        )),
+        false => Err(t_args("models-adv-test-all-mixed", &[("n", n.into())])),
     }
 }
 
@@ -576,26 +590,37 @@ pub(crate) fn row_part(
     for (i, token) in tokens.iter().enumerate() {
         if coefficient(token).is_some() {
             if i == 0 && !leading {
-                return Err(format!(
-                    "test {n}: a row starts with an effect, then its coefficients"
-                ));
+                return Err(t_args("models-adv-test-row-start", &[("n", n.into())]));
             }
             after_effect += 1;
             continue;
         }
         if i > 0 && after_effect == 0 {
-            return Err(format!("test {n}: {} needs coefficients", tokens[i - 1]));
+            return Err(t_args(
+                "models-adv-test-needs-coefficients",
+                &[("n", n.into()), ("name", tokens[i - 1].as_str().into())],
+            ));
         }
         after_effect = 0;
         if !token.eq_ignore_ascii_case("ALL") && !known(token) {
-            return Err(format!("test {n}: {token} is not {what}"));
+            return Err(t_args(
+                "models-adv-test-not-effect",
+                &[
+                    ("n", n.into()),
+                    ("name", token.as_str().into()),
+                    ("what", what.into()),
+                ],
+            ));
         }
     }
     if let Some(last) = tokens.last()
         && after_effect == 0
         && !(bare_all && last.eq_ignore_ascii_case("ALL"))
     {
-        return Err(format!("test {n}: {last} needs coefficients"));
+        return Err(t_args(
+            "models-adv-test-needs-coefficients",
+            &[("n", n.into()), ("name", last.as_str().into())],
+        ));
     }
     Ok(tokens.join(" "))
 }
@@ -634,9 +659,7 @@ pub(crate) fn full_factorial(
 ) -> Result<Vec<Vec<String>>, String> {
     let n = factors.len();
     if n > 10 {
-        return Err(
-            "the full factorial of more than 10 factors is too large: choose custom terms".into(),
-        );
+        return Err(t("models-adv-factorial-too-large").into());
     }
     let mut masks: Vec<u32> = (1..1u32 << n).collect();
     masks.sort_by_key(|m| m.count_ones());
@@ -661,13 +684,19 @@ pub(crate) fn model_variables(
 ) -> Result<String, String> {
     let dependent = dependent.trim();
     if dependent.is_empty() {
-        return Err("choose the dependent variable".into());
+        return Err(t("models-choose-dependent").into());
     }
     if factors.iter().chain(covariates).any(|n| n == dependent) {
-        return Err(format!("{dependent} is the dependent variable"));
+        return Err(t_args(
+            "models-adv-is-dependent",
+            &[("name", dependent.into())],
+        ));
     }
     if let Some(n) = factors.iter().find(|n| covariates.contains(n)) {
-        return Err(format!("{n} is both a factor and a covariate"));
+        return Err(t_args(
+            "models-adv-factor-and-covariate",
+            &[("name", n.as_str().into())],
+        ));
     }
     Ok(by_with(dependent, factors, covariates))
 }
@@ -697,12 +726,12 @@ fn iteration_criteria(
     match whole(
         iterations,
         least_iterations,
-        "the maximum number of iterations",
+        t("models-the-maximum-iterations"),
     )? {
         Some(n) if n != 100 => out.push(format!("MXITER({n})")),
         _ => {}
     }
-    match whole(halvings, 1, "the maximum step-halving")? {
+    match whole(halvings, 1, t("models-adv-the-step-halving"))? {
         Some(n) if n != steps => out.push(format!("MXSTEP({n})")),
         _ => {}
     }
@@ -711,31 +740,31 @@ fn iteration_criteria(
 
 /// The variables saved by PLUM and NOMREG, keyword and label.
 pub const PROBABILITY_SAVE: [(&str, &str); 4] = [
-    ("ESTPROB", "Estimated response probabilities"),
-    ("PREDCAT", "Predicted category"),
-    ("PCPROB", "Predicted category probability"),
-    ("ACPROB", "Actual category probability"),
+    ("ESTPROB", "models-adv-estprob"),
+    ("PREDCAT", "models-predicted-category"),
+    ("PCPROB", "models-adv-pcprob"),
+    ("ACPROB", "models-adv-acprob"),
 ];
 
 pub const PLUM_LINKS: [(&str, &str); 5] = [
-    ("LOGIT", "Logit"),
-    ("PROBIT", "Probit"),
-    ("CLOGLOG", "Complementary log-log"),
-    ("NLOGLOG", "Negative log-log"),
-    ("CAUCHIT", "Cauchit"),
+    ("LOGIT", "models-adv-logit"),
+    ("PROBIT", "models-adv-probit"),
+    ("CLOGLOG", "models-adv-cloglog"),
+    ("NLOGLOG", "models-adv-nloglog"),
+    ("CAUCHIT", "models-adv-cauchit"),
 ];
 
 /// Keyword and label of every table on /PRINT of PLUM.
 pub const PLUM_PRINT: [(&str, &str); 9] = [
-    ("FIT", "Goodness-of-fit statistics"),
-    ("SUMMARY", "Summary statistics"),
-    ("PARAMETER", "Parameter estimates"),
-    ("TPARALLEL", "Test of parallel lines"),
-    ("CELLINFO", "Cell information"),
-    ("COVB", "Covariance of the estimates"),
-    ("CORB", "Correlation of the estimates"),
-    ("HISTORY", "Iteration history"),
-    ("KERNEL", "Kernel of the log-likelihood"),
+    ("FIT", "models-adv-fit-statistics"),
+    ("SUMMARY", "models-adv-summary-statistics"),
+    ("PARAMETER", "models-parameter-estimates"),
+    ("TPARALLEL", "models-adv-parallel-lines"),
+    ("CELLINFO", "models-adv-cell-information"),
+    ("COVB", "models-covariance-of-estimates"),
+    ("CORB", "models-correlation-of-estimates"),
+    ("HISTORY", "models-iteration-history"),
+    ("KERNEL", "models-adv-kernel"),
 ];
 
 /// The tables PLUM shows without /PRINT.
@@ -807,11 +836,15 @@ impl Ordinal {
             text.push_str(&format!("\n  /LINK={}", PLUM_LINKS[self.link].0));
         }
         if self.custom_location {
-            let terms = self.location.syntax(&model, "location model")?;
+            let terms = self
+                .location
+                .syntax(&model, t("models-adv-location-model"))?;
             text.push_str(&format!("\n  /LOCATION={terms}"));
         }
         if self.scale {
-            let terms = self.scale_terms.syntax(&model, "scale model")?;
+            let terms = self
+                .scale_terms
+                .syntax(&model, t("models-adv-scale-model"))?;
             text.push_str(&format!("\n  /SCALE={terms}"));
         }
         // PLUM takes 0 iterations: the starting estimates only
@@ -820,10 +853,10 @@ impl Ordinal {
         // empty is the default, as for the iterations
         let delta = match self.delta.trim() {
             "" => 0.0,
-            text => parse(text, "delta")?,
+            text => parse(text, t("models-adv-delta"))?,
         };
         if !(0.0..1.0).contains(&delta) {
-            return Err("delta must be at least 0 and below 1".into());
+            return Err(t("models-adv-delta-range").into());
         }
         if delta != 0.0 {
             criteria.push(format!("DELTA({})", number(delta)));
@@ -834,7 +867,7 @@ impl Ordinal {
         if self.print != PLUM_DEFAULT_PRINT {
             let print = keywords(&PLUM_PRINT, &self.print);
             if print.is_empty() {
-                return Err("choose at least one table of the output".into());
+                return Err(t("models-adv-choose-table").into());
             }
             text.push_str(&format!("\n  /PRINT={}", print.join(" ")));
         }
@@ -866,21 +899,16 @@ impl Ordinal {
                         .all(|part| part.iter().any(|term| same_term(term, t)))
                 });
             if let Some(t) = both {
-                return Err(format!(
-                    "test {}: {t} is in both the location and the scale part, so give the coefficients of every row with ALL",
-                    i + 1
+                return Err(t_args(
+                    "models-adv-test-both-parts",
+                    &[("n", (i + 1).into()), ("name", t.into())],
                 ));
             }
         }
         terms.extend(scale.iter().cloned());
         for (i, test) in self.tests.iter().enumerate() {
             // the thresholds are always there
-            text.push_str(&test.syntax(
-                &terms,
-                true,
-                Err("which ordinal regression has none of"),
-                i + 1,
-            )?);
+            text.push_str(&test.syntax(&terms, true, Err(t("models-adv-why-ordinal")), i + 1)?);
         }
         text.push('.');
         Ok(text)
@@ -888,44 +916,52 @@ impl Ordinal {
 }
 
 /// The reference category of NOMREG.
-pub const NOMREG_BASES: [&str; 3] = ["Last", "First", "Custom"];
+pub const NOMREG_BASES: [&str; 3] = [
+    "models-adv-base-last",
+    "models-adv-base-first",
+    "models-adv-base-custom",
+];
 
 /// The models of NOMREG.
-pub const NOMREG_MODELS: [&str; 3] = ["Main effects", "Full factorial", "Custom"];
+pub const NOMREG_MODELS: [&str; 3] = [
+    "models-main-effects",
+    "models-adv-full-factorial",
+    "models-custom",
+];
 
 /// The stepwise methods of NOMREG, keyword and label.
 pub const NOMREG_STEP_METHODS: [(&str, &str); 4] = [
-    ("FORWARD", "Forward entry"),
-    ("BACKWARD", "Backward elimination"),
-    ("FSTEP", "Forward stepwise"),
-    ("BSTEP", "Backward stepwise"),
+    ("FORWARD", "models-adv-forward-entry"),
+    ("BACKWARD", "models-adv-backward-elimination"),
+    ("FSTEP", "models-adv-forward-stepwise"),
+    ("BSTEP", "models-adv-backward-stepwise"),
 ];
 
 /// Which effects may enter or leave together, keyword and label; the first is the default.
 pub const NOMREG_STEP_RULES: [(&str, &str); 4] = [
-    ("SINGLE", "Hierarchy of all effects"),
-    ("SFACTOR", "Hierarchy of factor effects"),
-    ("CONTAINMENT", "Containment"),
-    ("NONE", "None"),
+    ("SINGLE", "models-adv-rule-single"),
+    ("SFACTOR", "models-adv-rule-sfactor"),
+    ("CONTAINMENT", "models-adv-rule-containment"),
+    ("NONE", "models-adv-rule-none"),
 ];
 
 /// Keyword and label of every table on /PRINT of NOMREG.
 pub const NOMREG_PRINT: [(&str, &str); 15] = [
-    ("CPS", "Case processing summary"),
-    ("MFI", "Model fitting information"),
-    ("IC", "Information criteria"),
-    ("SUMMARY", "Pseudo R-square"),
-    ("FIT", "Goodness of fit"),
-    ("LRT", "Likelihood ratio tests"),
-    ("PARAMETER", "Parameter estimates"),
-    ("CLASSTABLE", "Classification table"),
-    ("COVB", "Covariance of the estimates"),
-    ("CORB", "Correlation of the estimates"),
-    ("KERNEL", "Kernel of the log-likelihood"),
-    ("STEP", "Step summary"),
-    ("CELLPROB", "Cell probabilities"),
-    ("ASSOCIATION", "Monotonicity measures"),
-    ("HISTORY", "Iteration history"),
+    ("CPS", "models-adv-case-processing"),
+    ("MFI", "models-adv-model-fitting"),
+    ("IC", "models-adv-information-criteria"),
+    ("SUMMARY", "models-adv-pseudo-r-square"),
+    ("FIT", "models-adv-goodness-of-fit"),
+    ("LRT", "models-adv-likelihood-ratio-tests"),
+    ("PARAMETER", "models-parameter-estimates"),
+    ("CLASSTABLE", "models-adv-classification-table"),
+    ("COVB", "models-covariance-of-estimates"),
+    ("CORB", "models-correlation-of-estimates"),
+    ("KERNEL", "models-adv-kernel"),
+    ("STEP", "models-adv-step-summary"),
+    ("CELLPROB", "models-adv-cell-probabilities"),
+    ("ASSOCIATION", "models-adv-monotonicity"),
+    ("HISTORY", "models-iteration-history"),
 ];
 
 /// The tables NOMREG shows without /PRINT.
@@ -1025,7 +1061,7 @@ impl Multinomial {
             _ => {
                 let base = self.base_value.trim();
                 if base.is_empty() {
-                    return Err("give the value of the reference category".into());
+                    return Err(t("models-adv-give-reference").into());
                 }
                 options.push(format!("BASE={}", value(base, string)?));
             }
@@ -1045,34 +1081,36 @@ impl Multinomial {
             0 => {}
             1 => text.push_str("\n  /FULLFACTORIAL"),
             _ if self.step_terms.terms.is_empty() => {
-                let terms = self.terms.syntax(&self.model_variables(), "model")?;
+                let terms = self
+                    .terms
+                    .syntax(&self.model_variables(), t("models-adv-the-model"))?;
                 text.push_str(&format!("\n  /MODEL={terms}"));
             }
             _ => {
                 let model = self.model_variables();
-                let steps = self.step_terms.syntax(&model, "stepwise terms")?;
+                let steps = self
+                    .step_terms
+                    .syntax(&model, t("models-adv-stepwise-terms"))?;
                 if let Some(t) = self
                     .step_terms
                     .terms
                     .iter()
                     .find(|t| self.terms.terms.iter().any(|m| same_term(m, &t.join("*"))))
                 {
-                    return Err(format!(
-                        "{} is both a model term and a stepwise term",
-                        t.join("*")
+                    return Err(t_args(
+                        "models-adv-model-and-stepwise",
+                        &[("name", t.join("*").into())],
                     ));
                 }
                 // the model may be empty: the stepwise method then starts from the intercept
                 let fixed = match self.terms.terms.is_empty() {
                     true => String::new(),
-                    false => format!("{} ", self.terms.syntax(&model, "model")?),
+                    false => format!("{} ", self.terms.syntax(&model, t("models-adv-the-model"))?),
                 };
                 let method = NOMREG_STEP_METHODS[self.step_method].0;
                 // forward methods start from the model alone, which must not be empty
                 if fixed.is_empty() && !self.intercept && matches!(method, "FORWARD" | "FSTEP") {
-                    return Err(
-                        "forward stepping needs a model term or the intercept to start from".into(),
-                    );
+                    return Err(t("models-adv-forward-needs").into());
                 }
                 text.push_str(&format!("\n  /MODEL={fixed}| {method}={steps}"));
                 stepwise = Some(self.stepwise_criteria()?);
@@ -1094,7 +1132,7 @@ impl Multinomial {
                 .map(String::from)
                 .collect();
             if let Some(k) = print.iter_mut().find(|k| *k == "HISTORY")
-                && let Some(n) = whole(&self.history, 1, "the step of the iteration history")?
+                && let Some(n) = whole(&self.history, 1, t("models-adv-the-history-step"))?
                 && n != 1
             {
                 *k = format!("HISTORY({n})");
@@ -1139,12 +1177,12 @@ impl Multinomial {
             out.push(format!("RULE({})", NOMREG_STEP_RULES[self.step_rule].0));
         }
         if least
-            && let Some(n) = whole(&self.min_effects, 0, "the least number of effects")?
+            && let Some(n) = whole(&self.min_effects, 0, t("models-adv-the-least-effects"))?
             && n > 0
         {
             out.push(format!("MINEFFECT({n})"));
         }
-        if most && let Some(n) = whole(&self.max_effects, 0, "the most effects")? {
+        if most && let Some(n) = whole(&self.max_effects, 0, t("models-adv-the-most-effects"))? {
             out.push(format!("MAXEFFECT({n})"));
         }
         let probabilities = [
@@ -1154,12 +1192,10 @@ impl Multinomial {
         for (_, text, keyword, default) in probabilities.into_iter().filter(|p| p.0) {
             let p = match text.trim() {
                 "" => default,
-                given => parse(given, "the probability for entry and removal")?,
+                given => parse(given, t("models-adv-the-entry-removal"))?,
             };
             if !(p > 0.0 && p <= 1.0) {
-                return Err(
-                    "the probabilities for entry and removal are above 0 and at most 1".into(),
-                );
+                return Err(t("models-adv-entry-removal-range").into());
             }
             if p != default {
                 out.push(format!("{keyword}({})", number(p)));
@@ -1177,20 +1213,17 @@ impl Multinomial {
 
 /// The covariance structures MIXED takes on both RANDOM and REPEATED, after the first few.
 const MORE_COVARIANCES: [(&str, &str); 11] = [
-    ("AD1", "Ante-dependence, first order (AD1)"),
-    ("ARH1", "Heterogeneous first-order autoregressive (ARH1)"),
-    (
-        "ARMA11",
-        "First-order autoregressive moving average (ARMA11)",
-    ),
-    ("CSH", "Heterogeneous compound symmetry (CSH)"),
-    ("CSR", "Compound symmetry, correlation form (CSR)"),
-    ("FA1", "Factor-analytic, first order (FA1)"),
-    ("FAH1", "Factor-analytic, first order, heterogeneous (FAH1)"),
-    ("HF", "Huynh-Feldt (HF)"),
-    ("TP", "Toeplitz (TP)"),
-    ("TPH", "Heterogeneous Toeplitz (TPH)"),
-    ("UNR", "Unstructured, correlation form (UNR)"),
+    ("AD1", "models-adv-cov-ad1"),
+    ("ARH1", "models-adv-cov-arh1"),
+    ("ARMA11", "models-adv-cov-arma11"),
+    ("CSH", "models-adv-cov-csh"),
+    ("CSR", "models-adv-cov-csr"),
+    ("FA1", "models-adv-cov-fa1"),
+    ("FAH1", "models-adv-cov-fah1"),
+    ("HF", "models-adv-cov-hf"),
+    ("TP", "models-adv-cov-tp"),
+    ("TPH", "models-adv-cov-tph"),
+    ("UNR", "models-adv-cov-unr"),
 ];
 
 /// `first` followed by `MORE_COVARIANCES`.
@@ -1213,47 +1246,47 @@ const fn with_more<const N: usize, const M: usize>(
 
 /// The covariance structures of random effects, keyword and label; the first is the default.
 pub const RANDOM_COVARIANCES: [(&str, &str); 17] = with_more([
-    ("VC", "Variance components (VC)"),
-    ("ID", "Scaled identity (ID)"),
-    ("DIAG", "Diagonal (DIAG)"),
-    ("UN", "Unstructured (UN)"),
-    ("CS", "Compound symmetry (CS)"),
-    ("AR1", "First-order autoregressive (AR1)"),
+    ("VC", "models-adv-cov-vc"),
+    ("ID", "models-adv-cov-id"),
+    ("DIAG", "models-adv-cov-diag"),
+    ("UN", "models-adv-cov-un"),
+    ("CS", "models-adv-cov-cs"),
+    ("AR1", "models-adv-cov-ar1"),
 ]);
 
 /// The covariance structures of repeated measures; the first is the default. VC is left out:
 /// on REPEATED it is DIAG.
 pub const REPEATED_COVARIANCES: [(&str, &str); 16] = with_more([
-    ("DIAG", "Diagonal (DIAG)"),
-    ("ID", "Scaled identity (ID)"),
-    ("CS", "Compound symmetry (CS)"),
-    ("AR1", "First-order autoregressive (AR1)"),
-    ("UN", "Unstructured (UN)"),
+    ("DIAG", "models-adv-cov-diag"),
+    ("ID", "models-adv-cov-id"),
+    ("CS", "models-adv-cov-cs"),
+    ("AR1", "models-adv-cov-ar1"),
+    ("UN", "models-adv-cov-un"),
 ]);
 
 /// Keyword and label of every variable MIXED saves.
 pub const MIXED_SAVE: [(&str, &str); 7] = [
-    ("FIXPRED", "Fixed predicted values"),
-    ("SEFIXP", "Their standard errors"),
-    ("DFFIXP", "Their degrees of freedom"),
-    ("PRED", "Predicted values"),
-    ("SEPRED", "Standard errors of the predicted values"),
-    ("DFPRED", "Degrees of freedom of the predicted values"),
-    ("RESID", "Residuals"),
+    ("FIXPRED", "models-adv-fixpred"),
+    ("SEFIXP", "models-adv-sefixp"),
+    ("DFFIXP", "models-adv-dffixp"),
+    ("PRED", "models-adv-pred"),
+    ("SEPRED", "models-adv-sepred"),
+    ("DFPRED", "models-adv-dfpred"),
+    ("RESID", "models-residuals"),
 ];
 
 /// Keyword and label of every table on /PRINT of MIXED.
 pub const MIXED_PRINT: [(&str, &str); 10] = [
-    ("SOLUTION", "Parameter estimates of the fixed effects"),
-    ("TESTCOV", "Tests of the covariance parameters"),
-    ("G", "Covariance of the random effects (G)"),
-    ("R", "Covariance of the residuals (R)"),
-    ("COVB", "Covariance of the fixed estimates"),
-    ("CORB", "Correlation of the fixed estimates"),
-    ("CPS", "Case processing summary"),
-    ("DESCRIPTIVES", "Descriptive statistics"),
-    ("HISTORY", "Iteration history"),
-    ("LMATRIX", "Coefficients of the tests (L matrix)"),
+    ("SOLUTION", "models-adv-solution"),
+    ("TESTCOV", "models-adv-testcov"),
+    ("G", "models-adv-print-g"),
+    ("R", "models-adv-print-r"),
+    ("COVB", "models-adv-fixed-covb"),
+    ("CORB", "models-adv-fixed-corb"),
+    ("CPS", "models-adv-case-processing"),
+    ("DESCRIPTIVES", "models-adv-descriptives"),
+    ("HISTORY", "models-iteration-history"),
+    ("LMATRIX", "models-adv-lmatrix"),
 ];
 
 /// The place of a /PRINT keyword of MIXED in `MIXED_PRINT`.
@@ -1266,16 +1299,16 @@ pub fn mixed_print(keyword: &str) -> usize {
 
 /// How MIXED finds the denominator degrees of freedom, DFMETHOD keyword and label.
 pub const MIXED_DF_METHODS: [(&str, &str); 3] = [
-    ("SATTERTHWAITE", "Satterthwaite"),
-    ("RESIDUAL", "Residual"),
-    ("KENWARDROGER", "Kenward-Roger"),
+    ("SATTERTHWAITE", "models-adv-satterthwaite"),
+    ("RESIDUAL", "models-adv-df-residual"),
+    ("KENWARDROGER", "models-adv-kenward-roger"),
 ];
 
 /// How the levels of a factor are compared in MIXED: REFCAT and label; the first is every pair.
 pub const MIXED_COMPARISONS: [(&str, &str); 3] = [
-    ("", "Every pair"),
-    ("FIRST", "Each with the first"),
-    ("LAST", "Each with the last"),
+    ("", "models-adv-every-pair"),
+    ("FIRST", "models-adv-each-with-first"),
+    ("LAST", "models-adv-each-with-last"),
 ];
 
 /// MIXED: a linear mixed model of one dependent variable.
@@ -1386,23 +1419,29 @@ impl LinearMixed {
         let dependent = self.dependent.trim();
         let mut design = self.subjects.iter().chain(&self.repeated);
         if let Some(n) = design.find(|n| n.as_str() == dependent) {
-            return Err(format!("{n} is the dependent variable"));
+            return Err(t_args(
+                "models-adv-is-dependent",
+                &[("name", n.as_str().into())],
+            ));
         }
         if let Some(n) = self.repeated.iter().find(|n| self.subjects.contains(n)) {
-            return Err(format!("{n} is both a subject and a repeated variable"));
+            return Err(t_args(
+                "models-adv-subject-and-repeated",
+                &[("name", n.as_str().into())],
+            ));
         }
         let model = self.model();
         let mut text = format!("MIXED {variables}");
         // custom with no terms is the intercept alone
         let fixed = if self.custom_fixed && !self.fixed.terms.is_empty() {
-            self.fixed.syntax(&model, "fixed effects")?
+            self.fixed.syntax(&model, t("models-adv-fixed-effects"))?
         } else if self.custom_fixed {
             String::new()
         } else {
             model.join(" ")
         };
         if fixed.is_empty() && !self.intercept {
-            return Err("the fixed effects need a term or the intercept".into());
+            return Err(t("models-adv-fixed-needs").into());
         }
         // the intercept alone has the same test of either type
         if !fixed.is_empty() {
@@ -1421,10 +1460,13 @@ impl LinearMixed {
                 effects.push("INTERCEPT".to_string());
             }
             if !self.random_terms.terms.is_empty() {
-                effects.push(self.random_terms.syntax(&model, "random effects")?);
+                effects.push(
+                    self.random_terms
+                        .syntax(&model, t("models-adv-random-effects"))?,
+                );
             }
             if effects.is_empty() {
-                return Err("the random effects need the intercept or a term".into());
+                return Err(t("models-adv-random-needs").into());
             }
             let mut options = Vec::new();
             if let Some(n) = self
@@ -1432,7 +1474,10 @@ impl LinearMixed {
                 .iter()
                 .find(|s| !self.subjects.contains(s))
             {
-                return Err(format!("{n} in the random effects is no longer a subject"));
+                return Err(t_args(
+                    "models-adv-random-subject-gone",
+                    &[("name", n.as_str().into())],
+                ));
             }
             let subjects: Vec<&str> = self
                 .subjects
@@ -1457,7 +1502,7 @@ impl LinearMixed {
         }
         if !self.repeated.is_empty() {
             if self.subjects.is_empty() {
-                return Err("repeated measures need the subject variables".into());
+                return Err(t("models-adv-repeated-needs-subjects").into());
             }
             text.push_str(&format!(
                 "\n  /REPEATED={} | SUBJECT({})",
@@ -1476,9 +1521,7 @@ impl LinearMixed {
                     .iter()
                     .all(|s| self.random_subjects.contains(s)));
         if !self.subjects.is_empty() && !used {
-            return Err(
-                "tick every subject under the random effects, or add repeated variables".into(),
-            );
+            return Err(t("models-adv-tick-subjects").into());
         }
         if self.ml {
             text.push_str("\n  /METHOD=ML");
@@ -1493,17 +1536,17 @@ impl LinearMixed {
             text.push_str(&format!("\n  /CRITERIA={}", criteria.join(" ")));
         }
         if self.print[mixed_print("G")] && !self.random {
-            return Err("the covariance of the random effects needs random effects".into());
+            return Err(t("models-adv-g-needs-random").into());
         }
         if self.print[mixed_print("R")] && self.repeated.is_empty() {
-            return Err("the covariance of the residuals needs repeated variables".into());
+            return Err(t("models-adv-r-needs-repeated").into());
         }
         let mut print: Vec<String> = keywords(&MIXED_PRINT, &self.print)
             .into_iter()
             .map(String::from)
             .collect();
         if let Some(k) = print.iter_mut().find(|k| *k == "HISTORY")
-            && let Some(n) = whole(&self.history, 1, "the step of the iteration history")?
+            && let Some(n) = whole(&self.history, 1, t("models-adv-the-history-step"))?
             && n != 1
         {
             *k = format!("HISTORY({n})");
@@ -1555,7 +1598,7 @@ impl LinearMixed {
         };
         let random = match self.random {
             true => Ok((self.random_terms.terms.as_slice(), self.random_intercept)),
-            false => Err("and the model has none"),
+            false => Err(t("models-adv-why-mixed")),
         };
         for (i, test) in self.tests.iter().enumerate() {
             text.push_str(&test.syntax(&terms, self.intercept, random, i + 1)?);
@@ -1567,14 +1610,14 @@ impl LinearMixed {
 
 /// The estimators of a stage offered in the plan dialog, keyword and label.
 pub const STAGE_ESTIMATORS: [(&str, &str); 2] = [
-    ("WR", "With replacement"),
-    ("EQUAL_WOR", "Equal probability, without replacement"),
+    ("WR", "models-adv-with-replacement"),
+    ("EQUAL_WOR", "models-adv-equal-wor"),
 ];
 
 /// What a stage drawn without replacement is given by.
 pub const STAGE_RATES: [(&str, &str); 2] = [
-    ("POPSIZE", "Population size"),
-    ("INCLPROB", "Inclusion probability"),
+    ("POPSIZE", "models-population-size"),
+    ("INCLPROB", "models-adv-inclusion-probability"),
 ];
 
 /// One stage of a sample plan.
@@ -1636,11 +1679,11 @@ impl SamplePlan {
     pub fn syntax(&self) -> Result<String, String> {
         let path = self.path.trim();
         if path.is_empty() {
-            return Err("give the plan file".into());
+            return Err(t("models-adv-give-plan").into());
         }
         let weight = self.weight.trim();
         if weight.is_empty() {
-            return Err("choose the sample weight variable".into());
+            return Err(t("models-adv-choose-weight").into());
         }
         // the other Complex Samples dialogs list .json files only
         let path = match std::path::Path::new(path).extension() {
@@ -1661,13 +1704,15 @@ impl SamplePlan {
             let stage_number = i + 1;
             // the analysis ignores every stage after one drawn with replacement
             if i < last && stage.estimator == 0 {
-                return Err(format!(
-                    "stage {stage_number} is drawn with replacement, which ends the design: remove the stages after it"
+                return Err(t_args(
+                    "models-adv-stage-wr-ends",
+                    &[("n", stage_number.into())],
                 ));
             }
             if i < last && stage.clusters.is_empty() {
-                return Err(format!(
-                    "stage {stage_number} is followed by another stage, so it needs clusters"
+                return Err(t_args(
+                    "models-adv-stage-needs-clusters",
+                    &[("n", stage_number.into())],
                 ));
             }
             let rate_variable = stage.rate_variable.trim();
@@ -1683,7 +1728,10 @@ impl SamplePlan {
             }
             for name in used {
                 if roles.contains(&name) {
-                    return Err(format!("{name} has more than one role in the plan"));
+                    return Err(t_args(
+                        "models-adv-more-than-one-role",
+                        &[("name", name.into())],
+                    ));
                 }
                 roles.push(name);
             }
@@ -1703,20 +1751,22 @@ impl SamplePlan {
                 STAGE_ESTIMATORS[stage.estimator].0
             ));
             if without {
-                let (keyword, what) = STAGE_RATES[stage.rate];
-                let what = what.to_lowercase();
+                let keyword = STAGE_RATES[stage.rate].0;
+                let args = [("n", FluentValue::from(stage_number))];
                 let rate = if stage.rate_by_variable {
                     if rate_variable.is_empty() {
-                        return Err(format!(
-                            "choose the {what} variable of stage {stage_number}"
-                        ));
+                        return Err(match stage.rate {
+                            0 => t_args("models-adv-choose-popsize-variable", &args),
+                            _ => t_args("models-adv-choose-inclprob-variable", &args),
+                        });
                     }
                     format!("VARIABLE={rate_variable}")
                 } else {
-                    let n = parse(
-                        &stage.rate_value,
-                        &format!("the {what} of stage {stage_number}"),
-                    )?;
+                    let what = match stage.rate {
+                        0 => t_args("models-adv-stage-popsize", &args),
+                        _ => t_args("models-adv-stage-inclprob", &args),
+                    };
+                    let n = parse(&stage.rate_value, &what)?;
                     let ok = if stage.rate == 0 {
                         n >= 1.0 && n.fract() == 0.0
                     } else {
@@ -1724,13 +1774,9 @@ impl SamplePlan {
                     };
                     if !ok {
                         return Err(if stage.rate == 0 {
-                            format!(
-                                "the population size of stage {stage_number} must be a whole number of at least 1"
-                            )
+                            t_args("models-adv-popsize-range", &args)
                         } else {
-                            format!(
-                                "the inclusion probability of stage {stage_number} must be above 0 and at most 1"
-                            )
+                            t_args("models-adv-inclprob-range", &args)
                         });
                     }
                     format!("VALUE={}", number(n))
@@ -1747,7 +1793,7 @@ impl SamplePlan {
 pub(crate) fn plan_file(path: &str) -> Result<String, String> {
     let path = path.trim();
     if path.is_empty() {
-        return Err("choose the plan file".into());
+        return Err(t("models-adv-choose-plan").into());
     }
     // the same name as the Analysis Plan dialog writes it
     let path = match std::path::Path::new(path).extension() {
@@ -1760,11 +1806,11 @@ pub(crate) fn plan_file(path: &str) -> Result<String, String> {
 /// The statistics of both complex samples analyses, keyword and label; the first is the
 /// default.
 pub const SAMPLE_STATISTICS: [(&str, &str); 5] = [
-    ("SE", "Standard error"),
-    ("CV", "Coefficient of variation"),
-    ("DEFF", "Design effect"),
-    ("DEFFSQRT", "Square root of the design effect"),
-    ("COUNT", "Unweighted count"),
+    ("SE", "models-adv-standard-error"),
+    ("CV", "models-adv-coefficient-of-variation"),
+    ("DEFF", "models-adv-design-effect"),
+    ("DEFFSQRT", "models-adv-design-effect-root"),
+    ("COUNT", "models-adv-unweighted-count"),
 ];
 
 /// The statistics, subpopulations and missing values both complex samples analyses share.
@@ -1815,7 +1861,7 @@ impl SampleOptions {
         }
         statistics.extend(more.into_iter().map(str::to_string));
         if statistics.is_empty() {
-            return Err("choose at least one statistic".into());
+            return Err(t("models-adv-choose-statistic").into());
         }
         if statistics != ["SE"] {
             text.push_str(&format!("\n  /STATISTICS {}", statistics.join(" ")));
@@ -1880,7 +1926,7 @@ impl SampleDescriptives {
         let ratio = !self.numerators.is_empty() || !self.denominators.is_empty();
         if !self.summary.is_empty() {
             if !self.mean && !self.sum {
-                return Err("choose Mean or Sum for the measures".into());
+                return Err(t("models-adv-mean-or-sum").into());
             }
             text.push_str(&format!(
                 "\n  /SUMMARY VARIABLES={}",
@@ -1893,11 +1939,11 @@ impl SampleDescriptives {
                 text.push_str("\n  /SUM");
             }
         } else if !ratio {
-            return Err("add measures, or numerators and denominators of a ratio".into());
+            return Err(t("models-adv-add-measures").into());
         }
         if ratio {
-            let numerators = names(&self.numerators, "Numerators")?;
-            let denominators = names(&self.denominators, "Denominators")?;
+            let numerators = names(&self.numerators, t("models-adv-numerators"))?;
+            let denominators = names(&self.denominators, t("models-adv-denominators"))?;
             text.push_str(&format!(
                 "\n  /RATIO NUMERATOR={numerators} DENOMINATOR={denominators}"
             ));
@@ -1915,25 +1961,25 @@ impl SampleDescriptives {
 
 /// The cells of CSTABULATE, keyword and label: the first two apply to one-way tables too.
 pub const SAMPLE_CELLS: [(&str, &str); 4] = [
-    ("POPSIZE", "Population size"),
-    ("TABLEPCT", "Table percent"),
-    ("ROWPCT", "Row percent"),
-    ("COLPCT", "Column percent"),
+    ("POPSIZE", "models-population-size"),
+    ("TABLEPCT", "models-adv-table-percent"),
+    ("ROWPCT", "models-adv-row-percent"),
+    ("COLPCT", "models-adv-column-percent"),
 ];
 
 /// The statistics of two-way tables with table percents.
 pub const SAMPLE_RESIDUALS: [(&str, &str); 3] = [
-    ("EXPECTED", "Expected table percent"),
-    ("RESID", "Residual"),
-    ("ASRESID", "Adjusted residual"),
+    ("EXPECTED", "models-adv-expected-table-percent"),
+    ("RESID", "models-adv-residual"),
+    ("ASRESID", "models-adv-adjusted-residual"),
 ];
 
 /// The tests of two-way tables.
 pub const SAMPLE_TESTS: [(&str, &str); 4] = [
-    ("INDEPENDENCE", "Independence"),
-    ("ODDSRATIO", "Odds ratio"),
-    ("RELRISK", "Relative risk"),
-    ("RISKDIFF", "Risk difference"),
+    ("INDEPENDENCE", "models-adv-independence"),
+    ("ODDSRATIO", "models-adv-odds-ratio"),
+    ("RELRISK", "models-adv-relative-risk"),
+    ("RISKDIFF", "models-adv-risk-difference"),
 ];
 
 /// CSTABULATE: one-way tables (Frequencies) or two-way tables (Crosstabs) of a complex sample.
@@ -1986,15 +2032,18 @@ impl SampleTables {
 
     pub fn syntax(&self) -> Result<String, String> {
         let mut text = format!("CSTABULATE{}", plan_file(&self.plan)?);
-        let what = if self.crosstabs { "Rows" } else { "Variables" };
+        let what = match self.crosstabs {
+            true => t("models-adv-rows"),
+            false => t("models-variables"),
+        };
         let mut tables = format!("\n  /TABLES VARIABLES={}", names(&self.variables, what)?);
         let column = self.column.trim();
         if self.crosstabs {
             if column.is_empty() {
-                return Err("choose the column variable".into());
+                return Err(t("models-adv-choose-column").into());
             }
             if self.variables.iter().any(|n| n == column) {
-                return Err(format!("{column} is the column variable"));
+                return Err(t_args("models-adv-is-column", &[("name", column.into())]));
             }
             tables.push_str(&format!(" BY {column}"));
         }
@@ -2003,7 +2052,7 @@ impl SampleTables {
         if cells != &[true, false, false, false][..cells.len()] {
             let cells = keywords(&SAMPLE_CELLS, cells);
             if cells.is_empty() {
-                return Err("choose at least one cell".into());
+                return Err(t("models-adv-choose-cell").into());
             }
             text.push_str(&format!("\n  /CELLS {}", cells.join(" ")));
         }
@@ -2013,7 +2062,7 @@ impl SampleTables {
             // the residuals compare table percents
             more = keywords(&SAMPLE_RESIDUALS, &self.residuals);
             if !more.is_empty() && !self.cells[1] {
-                return Err("the residuals compare table percents: tick Table percent".into());
+                return Err(t("models-adv-residuals-need-table-percent").into());
             }
             tests = keywords(&SAMPLE_TESTS, &self.tests);
         } else {
@@ -2033,7 +2082,7 @@ impl SampleTables {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dialogs::testing::{open, run_in, runs, v, waves};
+    use crate::dialogs::testing::{TempDir, open, run_in, runs, v, waves};
 
     /// Terms of single variables and of interactions.
     fn terms(list: &[&[&str]]) -> Terms {
@@ -2061,15 +2110,15 @@ mod tests {
         );
         assert!(t.building.is_empty());
         assert_eq!(
-            t.syntax(&model, "model").unwrap(),
+            t.syntax(&model, "the model").unwrap(),
             "region age region*gender"
         );
         assert_eq!(
-            t.syntax(&model[..2], "model").unwrap_err(),
+            t.syntax(&model[..2], "the model").unwrap_err(),
             "age in the model is no longer a factor or covariate"
         );
         assert_eq!(
-            Terms::default().syntax(&model, "model").unwrap_err(),
+            Terms::default().syntax(&model, "the model").unwrap_err(),
             "add at least one term to the model"
         );
         // an interaction whose names left the model adds nothing, never an empty term
@@ -2083,7 +2132,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            empty.syntax(&model, "model").unwrap_err(),
+            empty.syntax(&model, "the model").unwrap_err(),
             "an empty term in the model: remove it"
         );
     }
@@ -2487,10 +2536,13 @@ mod tests {
             d.random_covariance = i;
             let syntax = d.syntax().unwrap();
             assert!(i == 0 || syntax.contains(&format!("COVTYPE({keyword})")));
+            // the engine runs of the types are in engine/tests/mixed.rs, one test for each
+            // keyword on these waves; here the dialog's text is checked for every type and
+            // the command on a success (UN) and on the failure below
             // over two random parameters these have one parameter too many: the command says so
-            if matches!(*keyword, "ARMA11" | "FAH1") {
+            if *keyword == "ARMA11" {
                 assert!(waves().run(&syntax, None).is_err(), "{keyword}");
-            } else {
+            } else if *keyword == "UN" {
                 assert!(run_in(&mut waves(), &syntax) >= 4, "{keyword}");
             }
         }
@@ -2510,21 +2562,15 @@ mod tests {
                      /REPEATED=wave | SUBJECT(person){expected}."
                 )
             );
-            assert!(run_in(&mut waves(), &syntax) >= 4, "{covariance}");
+            if *covariance == "AR1" {
+                assert!(run_in(&mut waves(), &syntax) >= 4, "{covariance}");
+            }
         }
-    }
-
-    /// A folder of its own for the plan files a test writes.
-    fn folder(name: &str) -> std::path::PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("statscraft-gui-{name}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
     }
 
     #[test]
     fn complex_samples() {
-        let out = folder("complex-samples");
+        let out = TempDir::new("complex-samples");
         let path = out.join("survey_plan.json").to_string_lossy().into_owned();
         let mut plan = SamplePlan::default();
         assert_eq!(plan.syntax().unwrap_err(), "give the plan file");
@@ -2731,7 +2777,6 @@ mod tests {
             plan.syntax().unwrap_err(),
             "stage 1 is followed by another stage, so it needs clusters"
         );
-        std::fs::remove_dir_all(out).unwrap();
     }
 
     #[test]

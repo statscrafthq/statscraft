@@ -10,6 +10,7 @@
 //! tails are read off by boot.ci's percentile interpolation. (boot.ci's own BCa counts t* < t0
 //! over B and so differs slightly: 4.45277 to 5.79621 for the mean.)
 
+use crate::common::{number, run, table};
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
 
@@ -30,35 +31,8 @@ BEGIN DATA.
 END DATA.
 ";
 
-fn run(engine: &mut Engine, source: &str) -> Vec<Table> {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    tables
-}
-
-fn number(cell: &Cell) -> f64 {
-    match cell {
-        Cell::Number(n) => *n,
-        other => panic!("not a number: {other:?}"),
-    }
-}
-
 fn close(got: f64, want: f64) {
     assert!((got - want).abs() < 1e-10, "got {got}, want {want}");
-}
-
-fn table<'a>(tables: &'a [Table], title: &str) -> &'a Table {
-    tables
-        .iter()
-        .find(|t| t.title == title)
-        .unwrap_or_else(|| panic!("no table {title}"))
 }
 
 /// The four numbers right of column `col` in row `row`: bias, error, lower, upper.
@@ -321,6 +295,19 @@ fn column(t: &Table, title: &str) -> usize {
         .unwrap_or_else(|| panic!("no column {title} in {titles:?}"))
 }
 
+/// The column exists and holds at least one finite number above 0 (an error that is empty or
+/// zero everywhere is no bootstrap error).
+fn positive_errors(t: &Table, title: &str) {
+    let c = column(t, title);
+    assert!(
+        t.rows
+            .iter()
+            .any(|r| matches!(r[c], Cell::Number(n) if n.is_finite() && n > 0.0)),
+        "{title}: no positive number in {:?}",
+        t.rows.iter().map(|r| &r[c]).collect::<Vec<_>>()
+    );
+}
+
 /// The statistic and its four bootstrap numbers below it.
 fn below(t: &Table, row: usize, col: usize) -> Vec<f64> {
     (row..row + 5).map(|r| number(&t.rows[r][col])).collect()
@@ -524,12 +511,12 @@ fn logistic_regression_coefficients_match_boot_in_r() {
 #[test]
 fn nomreg_and_plum_estimates_get_bootstrap_results() {
     let tables = resampled(7, "NOMREG a WITH x /PRINT=PARAMETER.");
-    column(
+    positive_errors(
         first(&tables, "Parameter Estimates"),
         "B / Bootstrap / Std. Error",
     );
     let tables = resampled(7, "PLUM a WITH x.");
-    column(
+    positive_errors(
         first(&tables, "Parameter Estimates"),
         "Estimate / Bootstrap / Std. Error",
     );
@@ -631,5 +618,28 @@ fn residual_resampling_needs_one_variable_for_each_target() {
         error.0.contains("one for each of the 2 TARGET variables"),
         "{}",
         error.0
+    );
+}
+
+// Twelve cases of weight 1E9 are a population of 1.2E10. Drawing that many cases one by one is
+// out of the question; a resample is one multinomial draw. By hand: the mean of a resample of N
+// draws has variance sigma2 / N, with sigma2 = sum((x - 5.13333)^2) / 12 = 1.262222 (the population
+// variance, every weight being equal), so the standard error of the mean is
+// sqrt(sigma2 / 1.2E10) = 1.026e-05. The standard error of 1000 resamples is within 12 percent of it
+// (five standard errors of a standard deviation).
+#[test]
+fn weights_in_the_billions_are_resampled_without_copying_cases() {
+    let mut engine = Engine::default();
+    let source = format!(
+        "{DATA}COMPUTE w = 1E9.\nWEIGHT BY w.\nSET SEED=3.\nBOOTSTRAP /CRITERIA NSAMPLES=1000.\nDESCRIPTIVES x /STATISTICS=MEAN."
+    );
+    let tables = run(&mut engine, &source);
+    let t = table(&tables, "Descriptive Statistics");
+    let statistic = t.columns.iter().position(|c| c == "Statistic").unwrap();
+    let error = number(&t.rows[0][statistic + 2]);
+    let expected = 1.0255982897079402e-05;
+    assert!(
+        (error / expected - 1.0).abs() < 0.12,
+        "{error} for {expected}"
     );
 }

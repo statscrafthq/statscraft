@@ -1,9 +1,10 @@
-//! Runs the published OpenStatSpec conformance manifests, read in place from a local checkout
-//! of the specification. Nothing from it is copied into this repository. The folder is found
-//! through OPENSTATSPEC_DIR or as `openStatSpec/specification` beside an ancestor of this
-//! crate; without it the tests skip with a message (CI checks it out and fails instead).
+//! Runs the published OpenStatSpec conformance manifests and the manifests of Conformance
+//! Supplement 0.6, read in place from a local checkout of the specification. Nothing from it is
+//! copied into this repository. The folder is found through OPENSTATSPEC_DIR or as
+//! `openStatSpec/specification` beside an ancestor of this crate; without it the tests skip
+//! with a message (CI checks it out and fails instead).
 
-mod common;
+use crate::common;
 
 use common::{cases, load, with_spec};
 use serde_json::Value;
@@ -29,6 +30,8 @@ fn transformation_plan_manifests() {
         for name in [
             "transformation-plan-0.1.json",
             "transformation-plan-0.2.json",
+            "transformation-plan-0.1-supplement-1.json",
+            "transformation-plan-0.2-supplement-1.json",
         ] {
             let manifest = load(dir, name);
             let mut passed = 0;
@@ -80,7 +83,11 @@ fn syntax_frontend_manifests() {
             }
         };
         let mut failures = vec![];
-        for name in wire::FRONTEND_MANIFESTS {
+        // The supplement manifests are self-contained: no inheritance, every plan inline.
+        for name in wire::FRONTEND_MANIFESTS
+            .into_iter()
+            .chain(wire::FRONTEND_SUPPLEMENTS)
+        {
             let manifest = load(dir, name);
             // (case, contract override, manifest that defines it)
             let mut effective: Vec<(Value, Option<Value>, String)> = vec![];

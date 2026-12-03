@@ -1,6 +1,7 @@
 //! Parser tests of OPTIMAL BINNING.
 
 use super::*;
+use crate::test_util::err;
 
 fn binning(source: &str) -> OptimalBinning {
     let (mut parsed, errors) = parse(source);
@@ -9,12 +10,6 @@ fn binning(source: &str) -> OptimalBinning {
         Command::OptimalBinning(b) => *b,
         other => panic!("{other:?}"),
     }
-}
-
-fn err(source: &str) -> String {
-    let (_, mut errors) = parse(source);
-    assert_eq!(errors.len(), 1, "{source}: {errors:?}");
-    errors.remove(0).message
 }
 
 #[test]

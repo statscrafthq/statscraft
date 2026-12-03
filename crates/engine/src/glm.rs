@@ -29,7 +29,7 @@
 //!   residual SSCP uses the same chi-square expansion as Mauchly's test.
 
 use crate::contrast::contrast_rows;
-use crate::crosstabs::{Key, categories};
+use crate::crosstabs::{Key, categories, distinct_keys};
 use crate::descriptives::{case_weights, number};
 use crate::dist::{
     chi_square_p, f_p, f_quantile, noncentral_f_cdf, noncentral_t_cdf, t_p, t_quantile,
@@ -176,39 +176,140 @@ pub(crate) fn ginverse(a: &Matrix, eps: f64) -> (Matrix, usize) {
     (out, swept.iter().filter(|&&s| s).count())
 }
 
+/// `ginverse` of a symmetric matrix whose rows differ greatly in size, found on the matrix with
+/// each row and column divided by the root of its diagonal (a row with a diagonal that is not
+/// positive stays out, as there): a pivot is then judged against its own variable, not against the
+/// largest element of the matrix.
+pub(crate) fn ginverse_scaled(a: &Matrix, eps: f64) -> (Matrix, usize) {
+    let d: Vec<f64> = (0..a.len())
+        .map(|i| {
+            let v = a[i][i].abs().sqrt();
+            if v > 0.0 && v.is_finite() { v } else { 1.0 }
+        })
+        .collect();
+    let scaled: Matrix = a
+        .iter()
+        .enumerate()
+        .map(|(i, row)| {
+            row.iter()
+                .enumerate()
+                .map(|(j, v)| v / (d[i] * d[j]))
+                .collect()
+        })
+        .collect();
+    let (g, rank) = ginverse(&scaled, eps);
+    let out = g
+        .iter()
+        .enumerate()
+        .map(|(i, row)| {
+            row.iter()
+                .enumerate()
+                .map(|(j, v)| v / (d[i] * d[j]))
+                .collect()
+        })
+        .collect();
+    (out, rank)
+}
+
+/// An error when the design would not fit in memory: a row of every case with a column for each
+/// level combination that occurs (the cross-products are as wide as they are long).
+pub(crate) fn check_columns(name: &str, data: &Data, effects: &[Effect]) -> Result<(), Error> {
+    let columns = column_count(data, effects);
+    let doubles = columns.saturating_mul(columns.max(data.rows()));
+    if doubles > MOST_NUMBERS {
+        return Err(Error(format!(
+            "{name}: the model has {columns} parameters for {} cases, more than fit in memory (the design needs {} GB); use fewer levels or fewer effects",
+            data.rows(),
+            doubles / 125_000_000
+        )));
+    }
+    Ok(())
+}
+
+/// The most numbers a dense matrix of a model may hold: about 2.4 GB.
+const MOST_NUMBERS: usize = 300_000_000;
+
+/// An error when a matrix of `columns` columns for each of `rows` cases (and its cross-products)
+/// would not fit in memory.
+fn check_dense(what: &str, rows: usize, columns: usize) -> Result<(), Error> {
+    let doubles = columns.saturating_mul(columns.max(rows));
+    if doubles > MOST_NUMBERS {
+        return Err(Error(format!(
+            "{what}: {columns} columns for {rows} cases are more than fit in memory (about {} GB); use fewer levels or fewer effects",
+            doubles / 125_000_000
+        )));
+    }
+    Ok(())
+}
+
+/// An error when the cross-products of a model that is fitted case by case (GLM, UNIANOVA)
+/// would not fit in memory: they are as wide as they are long, whatever the number of cases.
+pub(crate) fn check_cross_products(
+    name: &str,
+    data: &Data,
+    effects: &[Effect],
+) -> Result<(), Error> {
+    let columns = column_count(data, effects);
+    let doubles = columns.saturating_mul(columns);
+    if doubles > MOST_NUMBERS {
+        return Err(Error(format!(
+            "{name}: the model has {columns} parameters, more than fit in memory (their cross-products need {} GB); use fewer levels or fewer effects",
+            doubles / 125_000_000
+        )));
+    }
+    Ok(())
+}
+
+/// The columns of the effects: the level combinations of each that occur.
+fn column_count(data: &Data, effects: &[Effect]) -> usize {
+    effects.iter().map(|e| cells_of(data, e).len()).sum()
+}
+
+/// The level combinations of an effect's factors that occur, sorted.
+fn cells_of(data: &Data, e: &Effect) -> Vec<Vec<usize>> {
+    let mut cells: Vec<Vec<usize>> = (0..data.rows())
+        .map(|i| e.factors.iter().map(|&f| data.level[i][f]).collect())
+        .collect();
+    cells.sort();
+    cells.dedup();
+    cells
+}
+
 /// Sets the columns of each effect (the level combinations that occur) and returns the design
 /// row of every case.
 pub(crate) fn design(data: &Data, effects: &mut [Effect]) -> Vec<Vec<f64>> {
+    set_columns(data, effects);
+    (0..data.rows())
+        .map(|i| design_row(data, effects, i))
+        .collect()
+}
+
+/// Sets the columns of each effect: the level combinations that occur, from `start` on.
+fn set_columns(data: &Data, effects: &mut [Effect]) {
     let mut start = 0;
     for e in effects.iter_mut() {
-        let mut cells: Vec<Vec<usize>> = (0..data.rows())
-            .map(|i| e.factors.iter().map(|&f| data.level[i][f]).collect())
-            .collect();
-        cells.sort();
-        cells.dedup();
-        e.cells = cells;
+        e.cells = cells_of(data, e);
         e.start = start;
         start += e.cells.len();
     }
-    (0..data.rows())
-        .map(|i| {
-            let mut row = vec![0.0; start];
-            for e in effects.iter() {
-                let mine: Vec<usize> = e.factors.iter().map(|&f| data.level[i][f]).collect();
-                let at = e.cells.iter().position(|c| *c == mine).expect("a cell");
-                let value: f64 = e.covariates.iter().map(|&c| data.cov[i][c]).product();
-                row[e.start + at] = value;
-            }
-            row
-        })
-        .collect()
+}
+
+/// The design row of case i, once the columns of the effects are set.
+fn design_row(data: &Data, effects: &[Effect], i: usize) -> Vec<f64> {
+    let mut row = vec![0.0; effects.last().map_or(0, |e| e.start + e.cells.len())];
+    for e in effects {
+        let mine: Vec<usize> = e.factors.iter().map(|&f| data.level[i][f]).collect();
+        let at = e.cells.binary_search(&mine).expect("a cell");
+        let value: f64 = e.covariates.iter().map(|&c| data.cov[i][c]).product();
+        row[e.start + at] = value;
+    }
+    row
 }
 
 pub(crate) struct Fit {
     pub(crate) effects: Vec<Effect>,
     pub(crate) p: usize,
     pub(crate) r: usize,
-    pub(crate) x: Vec<Vec<f64>>,
     /// Z'WZ before sweeping.
     pub(crate) zwz: Matrix,
     pub(crate) ginv: Matrix,
@@ -218,17 +319,61 @@ pub(crate) struct Fit {
     pub(crate) rank: usize,
     pub(crate) n: f64,
     pub(crate) eps: f64,
+    /// Each dependent's raw sum of squares, whatever the shift the fit worked with.
+    raw_y: Vec<f64>,
+    /// What was taken from each dependent before the cross-products (0 for `new`).
+    shift: Vec<f64>,
+    /// `h()`, worked out the first time it is asked for: a fit is not changed after it is made,
+    /// and the product behind it costs seconds when the design has thousands of columns.
+    h_kept: std::sync::OnceLock<Matrix>,
 }
 
 impl Fit {
-    pub(crate) fn new(data: &Data, mut effects: Vec<Effect>, y: &[Vec<f64>], eps: f64) -> Fit {
-        let x = design(data, &mut effects);
+    pub(crate) fn new(data: &Data, effects: Vec<Effect>, y: &[Vec<f64>], eps: f64) -> Fit {
+        Fit::build(data, effects, y, eps, false)
+    }
+
+    /// As `new`, but with each dependent taken from its weighted mean when there is an
+    /// intercept: the cross-products are then of deviations, so dependents far from 0 and close
+    /// together keep their digits (a raw sum of squares at 1e18 loses every one of them), and
+    /// an outlier in the first case does not move every other case away from the shift. A
+    /// constant added to a dependent only moves the intercept, so the intercept's
+    /// coefficient gets the shift back and nothing else changes.
+    pub(crate) fn new_centered(data: &Data, effects: Vec<Effect>, y: &[Vec<f64>], eps: f64) -> Fit {
+        Fit::build(data, effects, y, eps, true)
+    }
+
+    fn build(data: &Data, mut effects: Vec<Effect>, y: &[Vec<f64>], eps: f64, center: bool) -> Fit {
+        // the rows are made one at a time: only the cross-products are kept, never N x p
+        set_columns(data, &mut effects);
         let p = effects.last().map_or(0, |e| e.start + e.cells.len());
         let r = y.first().map_or(0, Vec::len);
+        let has_intercept = effects.first().is_some_and(Effect::is_intercept);
+        let used = || (0..data.rows()).filter(|&i| data.w(i) > 0.0);
+        let total_w: f64 = used().map(|i| data.w(i)).sum();
+        let shift: Vec<f64> = (0..r)
+            .map(|j| {
+                let Some(first) = used().next().filter(|_| center && has_intercept) else {
+                    return 0.0;
+                };
+                // the weighted mean, as the first value plus the mean of the deviations from
+                // it, so values far from 0 and close together keep their digits
+                let first = y[first][j];
+                first + used().map(|i| data.w(i) * (y[i][j] - first)).sum::<f64>() / total_w
+            })
+            .collect();
+        let mut raw_y = vec![0.0; r];
         let mut zwz = vec![vec![0.0; p + r]; p + r];
-        for i in 0..data.rows() {
-            let z: Vec<f64> = x[i].iter().chain(&y[i]).copied().collect();
+        for (i, yi) in y.iter().enumerate().take(data.rows()) {
             let w = data.w(i);
+            for j in 0..r {
+                raw_y[j] += w * yi[j] * yi[j];
+            }
+            let shifted: Vec<f64> = yi.iter().zip(&shift).map(|(v, s)| v - s).collect();
+            let z: Vec<f64> = design_row(data, &effects, i)
+                .into_iter()
+                .chain(shifted)
+                .collect();
             for a in 0..p + r {
                 if z[a] == 0.0 {
                     continue;
@@ -246,13 +391,18 @@ impl Fit {
                     .collect()
             })
             .collect();
-        let b = (0..p)
+        let mut b: Matrix = (0..p)
             .map(|i| {
                 (0..r)
                     .map(|j| if swept[i] { m[p + j][i] } else { 0.0 })
                     .collect()
             })
             .collect();
+        if has_intercept && swept.first().copied().unwrap_or(false) {
+            for (j, s) in shift.iter().enumerate() {
+                b[0][j] += s;
+            }
+        }
         let s = (0..r)
             .map(|i| (0..r).map(|j| m[p + i][p + j]).collect())
             .collect();
@@ -261,7 +411,6 @@ impl Fit {
             effects,
             p,
             r,
-            x,
             zwz,
             ginv,
             b,
@@ -270,7 +419,50 @@ impl Fit {
             rank,
             n: data.n(),
             eps,
+            raw_y,
+            shift,
+            h_kept: std::sync::OnceLock::new(),
         }
+    }
+
+    /// Z'WZ of the dependents as given: the shifted cross-products with the shift put back,
+    /// for the sums of squares that do not have the intercept swept out (their size is that of
+    /// the raw values, so nothing is lost there).
+    fn zwz_raw(&self) -> Matrix {
+        let (p, r) = (self.p, self.r);
+        let mut m = self.zwz.clone();
+        if self.shift.iter().all(|s| *s == 0.0) {
+            return m;
+        }
+        for (j, shift) in self.shift.iter().enumerate() {
+            let column: Vec<f64> = (0..p)
+                .map(|a| self.zwz[a][p + j] + shift * self.zwz[a][0])
+                .collect();
+            for (a, v) in column.into_iter().enumerate() {
+                m[a][p + j] = v;
+                m[p + j][a] = v;
+            }
+        }
+        for j in 0..r {
+            for k in 0..r {
+                m[p + j][p + k] = self.zwz[p + j][p + k]
+                    + self.shift[j] * self.zwz[0][p + k]
+                    + self.shift[k] * self.zwz[p + j][0]
+                    + self.shift[j] * self.shift[k] * self.zwz[0][0];
+            }
+        }
+        m
+    }
+
+    /// The design row of case i of `data`, the data the fit was made on.
+    pub(crate) fn row(&self, data: &Data, i: usize) -> Vec<f64> {
+        design_row(data, &self.effects, i)
+    }
+
+    /// Every design row of `data`: N x p numbers, for the callers that need them all at once
+    /// (they guard the size with `check_columns`).
+    pub(crate) fn design(&self, data: &Data) -> Vec<Vec<f64>> {
+        (0..data.rows()).map(|i| self.row(data, i)).collect()
     }
 
     fn df_error(&self) -> f64 {
@@ -279,7 +471,11 @@ impl Fit {
 
     /// The error SSCP after sweeping the columns `order`, with the number of columns swept.
     pub(crate) fn error_after(&self, order: &[usize]) -> (Matrix, usize) {
-        let (m, swept) = sweep_in_order(&self.zwz, order, self.eps);
+        let (m, swept) = if order.contains(&0) {
+            sweep_in_order(&self.zwz, order, self.eps)
+        } else {
+            sweep_in_order(&self.zwz_raw(), order, self.eps)
+        };
         let p = self.p;
         let s = (0..self.r)
             .map(|i| (0..self.r).map(|j| m[p + i][p + j]).collect())
@@ -287,16 +483,58 @@ impl Fit {
         (s, swept.iter().filter(|&&s| s).count())
     }
 
-    /// The diagonal of Y'WY: each dependent's raw sum of squares.
+    /// The scale of each dependent against which rounding noise in a residual variance is
+    /// judged: its sum of squares about the weighted mean when the model has an intercept (the
+    /// part that can be explained), else the raw sum of squares Y'WY. A dependent at 1E7 with
+    /// noise of 1 has a raw sum of squares 1E14 times its variance, so judged against the raw
+    /// one a fit with real residuals looked exact.
     fn raw(&self) -> Vec<f64> {
-        (self.p..self.p + self.r).map(|i| self.zwz[i][i]).collect()
+        (0..self.r)
+            .map(|j| match self.shift[j] != 0.0 {
+                true => self.zwz[self.p + j][self.p + j],
+                false => self.raw_y[j],
+            })
+            .collect()
     }
 
+    /// G X'WX: row j is 1 at j and 0 at the other kept columns, and the coefficients of a
+    /// redundant column in the kept ones. The unit entries are set exactly, and a coefficient of
+    /// a redundant column is dropped when it is rounding residue in the units of the two columns
+    /// (a covariate in hundred-millionths of its unit leaves residue of 1e-7 in the entries of
+    /// the other columns, above any fixed tolerance a caller could use).
     pub(crate) fn h(&self) -> Matrix {
+        self.h_kept.get_or_init(|| self.work_out_h()).clone()
+    }
+
+    fn spread(&self, i: usize) -> f64 {
+        match self.zwz[i][i].abs().sqrt() {
+            v if v > 0.0 && v.is_finite() => v,
+            _ => 1.0,
+        }
+    }
+
+    fn work_out_h(&self) -> Matrix {
         let xwx: Matrix = (0..self.p)
             .map(|i| self.zwz[i][..self.p].to_vec())
             .collect();
-        multiply(&self.ginv, &xwx)
+        let mut h = multiply(&self.ginv, &xwx);
+        for (r, row) in h
+            .iter_mut()
+            .enumerate()
+            .filter(|(r, _)| !self.redundant[*r])
+        {
+            for (c, v) in row.iter_mut().enumerate() {
+                if !self.redundant[c] {
+                    *v = f64::from(u8::from(r == c));
+                } else if (*v * self.spread(r) / self.spread(c)).abs() <= 1e-10 {
+                    *v = 0.0;
+                } else if (*v - v.round()).abs() <= 1e-12 * v.abs() {
+                    // a whole number, as the coefficients of a factor column are
+                    *v = v.round();
+                }
+            }
+        }
+        h
     }
 
     /// The hypothesis SSCP of L B M = K (M the identity when None) and its degrees of freedom
@@ -321,7 +559,7 @@ impl Fit {
             }
         }
         let lgl = multiply(&multiply(l, &self.ginv), &transpose(l));
-        let (inv, rank) = ginverse(&lgl, 1e-10);
+        let (inv, rank) = ginverse_scaled(&lgl, 1e-10);
         let ssh = multiply(&multiply(&transpose(&lb), &inv), &lb);
         (ssh, rank)
     }
@@ -376,10 +614,19 @@ impl Fit {
     pub(crate) fn type34(&self, e: usize, type4: bool) -> Matrix {
         let p = self.p;
         let h = self.h();
-        let tol: Vec<f64> = (0..p)
-            .map(|c| 1e-8 * (0..p).fold(1.0_f64, |m, r| m.max(h[r][c].abs())))
+        // Powers of two, so scaling and mapping back lose no bits: a factor-only model gives the
+        // same coefficients as without scaling (a whole -1 stays -1, not -0.9999999999999999).
+        let spread: Vec<f64> = (0..p)
+            .map(|i| 2f64.powi(self.spread(i).log2().round() as i32))
             .collect();
-        let mut rows = h;
+        // Eliminate and zero in column-spread units (D H D^-1) so a covariate on a very large or
+        // small scale keeps O(1) entries against factors, then map each surviving row back.
+        let mut rows: Matrix = (0..p)
+            .map(|r| (0..p).map(|c| h[r][c] * spread[r] / spread[c]).collect())
+            .collect();
+        let tol: Vec<f64> = (0..p)
+            .map(|c| 1e-8 * (0..p).fold(1.0_f64, |m, r| m.max(rows[r][c].abs())))
+            .collect();
         let mut alive = vec![true; p];
         let eliminate = |rows: &mut Matrix, r: usize, c: usize| {
             let pivot = rows[r][c];
@@ -416,15 +663,28 @@ impl Fit {
                 used[r] = true;
             }
         }
-        let small = |v: f64| v.abs() <= 1e-9;
         let rows: Matrix = rows
             .into_iter()
+            .filter(|row| row.iter().enumerate().any(|(c, v)| v.abs() > 0.1 * tol[c]))
             .map(|row| {
-                row.into_iter()
-                    .map(|v| if small(v) { 0.0 } else { v })
-                    .collect::<Vec<f64>>()
+                let mut unscaled: Vec<f64> = row
+                    .into_iter()
+                    .enumerate()
+                    .map(|(c, v)| {
+                        if v.abs() <= 0.1 * tol[c] {
+                            0.0
+                        } else {
+                            v * spread[c]
+                        }
+                    })
+                    .collect();
+                if let Some(pivot) = unscaled.iter().copied().find(|v| *v != 0.0) {
+                    for v in &mut unscaled {
+                        *v /= pivot;
+                    }
+                }
+                unscaled
             })
-            .filter(|row| row.iter().any(|v| *v != 0.0))
             .collect();
         let containing: Vec<usize> = (0..self.effects.len())
             .filter(|&j| self.effects[j].contains(effect))
@@ -446,7 +706,7 @@ impl Fit {
         }
         // G1 orthogonal to G0: G1 - G1 G0' (G0 G0')^- G0
         let g0t = transpose(&g0);
-        let (inv, _) = ginverse(&multiply(&g0, &g0t), 1e-10);
+        let (inv, _) = ginverse_scaled(&multiply(&g0, &g0t), 1e-10);
         let projection = multiply(&multiply(&g0t, &inv), &g0);
         let correction = multiply(&g1, &projection);
         g1.iter()
@@ -876,16 +1136,8 @@ pub(crate) fn model_data(
     }
     let mut levels: Vec<Vec<Key>> = Vec::new();
     for col in &factor_keys {
-        let mut found: Vec<Key> = Vec::new();
-        for &k in &rows {
-            let key = col[k].as_ref().expect("valid");
-            if !found.iter().any(|l| l.compare(key).is_eq()) {
-                found.push(match key {
-                    Key::Number(n) => Key::Number(*n),
-                    Key::Text(t) => Key::Text(t.clone()),
-                });
-            }
-        }
+        let mut found: Vec<Key> =
+            distinct_keys(rows.iter().map(|&k| col[k].as_ref().expect("valid")));
         found.sort_by(|a, b| a.compare(b));
         levels.push(found);
     }
@@ -921,9 +1173,7 @@ pub(crate) fn model_data(
                     .zip(&levels)
                     .map(|(col, ls)| {
                         let key = col[k].as_ref().expect("valid");
-                        ls.iter()
-                            .position(|l| l.compare(key).is_eq())
-                            .expect("a level")
+                        ls.binary_search_by(|l| l.compare(key)).expect("a level")
                     })
                     .collect()
             })
@@ -1092,7 +1342,11 @@ impl Engine {
                 ));
             }
         }
-        if command.robust.is_some() && (!command.wsfactors.is_empty() || dependents.len() > 1) {
+        // RANDOM makes each dependent a univariate model, where ROBUST applies
+        if command.robust.is_some()
+            && (!command.wsfactors.is_empty()
+                || (dependents.len() > 1 && command.random.is_empty()))
+        {
             warnings.push(format!(
                 "{name}: ROBUST applies to a model with one dependent variable and is ignored"
             ));
@@ -1115,6 +1369,9 @@ impl Engine {
                 "{name}: OUTFILE is for a model with one dependent variable, without WSFACTOR and RANDOM"
             )));
         }
+        // the fit keeps only the cross-products, so the size of the design does not grow with the
+        // cases (OUTFILE DESIGN and the heteroskedasticity tests guard what they build)
+        check_cross_products(name, &d, &effects)?;
         let label_of = |f: usize, l: usize| level_texts[f][l].clone();
         let dependent_texts: Vec<String> = dep_vars.iter().map(|v| shown.variable(v)).collect();
         let mut tables = Vec::new();
@@ -1131,23 +1388,25 @@ impl Engine {
             if !command.save.is_empty() {
                 for (j, dependent) in dependents.iter().enumerate() {
                     let dj = d.only(j);
-                    let fj = Fit::new(&dj, effects.clone(), &dj.y, command.eps);
+                    let fj = Fit::new_centered(&dj, effects.clone(), &dj.y, command.eps);
                     self.save_glm(command, &dj, &fj, (j, dependent), cases)?;
                 }
             }
         } else if !command.random.is_empty() && dependents.len() > 1 {
-            // RANDOM is always a univariate mixed-model analysis: one for each dependent
-            tables.push(between_factors(&d));
+            // RANDOM is always a univariate mixed-model analysis: the whole univariate output
+            // for each dependent
             for (j, text) in dependent_texts.iter().enumerate() {
                 let dj = d.only(j);
-                let fj = Fit::new(&dj, effects.clone(), &dj.y, command.eps);
-                tables.extend(crate::glm_random::random_tables(
-                    command,
-                    &dj,
-                    &fj,
-                    text,
-                    &mut warnings,
-                )?);
+                let fj = Fit::new_centered(&dj, effects.clone(), &dj.y, command.eps);
+                let mut out = univariate(command, &dj, &fj, text, &label_of, &mut warnings)?;
+                // the Between-Subjects Factors table is the same for every dependent
+                out.retain(|t| j == 0 || t.title != "Between-Subjects Factors");
+                tables.extend(out);
+                let charts = plots(command, &dj, &fj, text, &label_of)?;
+                self.charts.extend(charts);
+                if !command.save.is_empty() {
+                    self.save_glm(command, &dj, &fj, (j, &dependents[j]), cases)?;
+                }
             }
         } else if dependents.len() > 1 {
             tables.extend(self.multivariate_model(
@@ -1162,7 +1421,7 @@ impl Engine {
             )?);
         } else {
             let y: Vec<Vec<f64>> = d.y.clone();
-            let fit = Fit::new(&d, effects, &y, command.eps);
+            let fit = Fit::new_centered(&d, effects, &y, command.eps);
             tables.extend(univariate(
                 command,
                 &d,
@@ -1201,11 +1460,6 @@ impl Engine {
         dependent: &str,
     ) -> Result<(), Error> {
         let name = command.command;
-        if self.split_group.is_some() {
-            return Err(Error(format!(
-                "{name}: OUTFILE is not available under SPLIT FILE"
-            )));
-        }
         let names: Vec<String> = fit
             .effects
             .iter()
@@ -1254,7 +1508,7 @@ impl Engine {
             file.push("DF", dependent, freedom);
             file.push("SIG", dependent, significance);
             let part = self.matrix_part(name, &file)?;
-            self.write_data_file(target, part)?;
+            self.glm_out(target, part)?;
         }
         if let (Some(target), Some(hc)) = (&out.hccovb, command.robust) {
             // the robust covariance matrix holds its diagonal terms only, as the manual says;
@@ -1287,7 +1541,7 @@ impl Engine {
             file.push("DF", dependent, freedom);
             file.push("SIG", dependent, significance);
             let part = self.matrix_part(name, &file)?;
-            self.write_data_file(target, part)?;
+            self.glm_out(target, part)?;
         }
         if let Some(target) = &out.effect {
             // the Tests of Between-Subjects Effects as numbers: a record for every row of the
@@ -1327,19 +1581,34 @@ impl Engine {
                 part.set_numeric_values(variable, values)?;
                 part.set_variable_label(variable, Some(label))?;
             }
-            self.write_data_file(target, part)?;
+            let part = self.with_split_variables(name, "/OUTFILE", "of the file", part)?;
+            self.glm_out(target, part)?;
         }
         if let Some(target) = &out.design {
-            let mut part = Dataset::new(fit.x.len());
+            // the file holds the whole design, a value for every case and parameter
+            check_columns(&format!("{name} /OUTFILE DESIGN"), d, &fit.effects)?;
+            let x = fit.design(d);
+            let mut part = Dataset::new(x.len());
             for k in 0..size {
-                let column = fit.x.iter().map(|row| Some(row[k])).collect();
+                let column = x.iter().map(|row| Some(row[k])).collect();
                 let variable = format!("DES_{}", k + 1);
                 part.set_numeric_values(&variable, column)?;
                 part.set_format(&variable, "F10.4")?;
                 part.set_variable_label(&variable, Some(&names[k]))?;
             }
-            self.write_data_file(target, part)?;
+            let part = self.with_split_variables(name, "/OUTFILE", "of the file", part)?;
+            self.glm_out(target, part)?;
         }
+        Ok(())
+    }
+
+    /// One OUTFILE file of the running group: written at once, or under SPLIT FILE kept (with
+    /// the split variables in front) and joined with the other groups' after the last group.
+    fn glm_out(&mut self, target: &str, part: Dataset) -> Result<(), Error> {
+        if self.split_group.is_none() {
+            return self.write_data_file(target, part);
+        }
+        self.named_parts.push((target.to_string(), part));
         Ok(())
     }
 
@@ -1362,7 +1631,7 @@ impl Engine {
         let mse = fit.s[0][0] / fit.df_error();
         let values: Vec<[f64; 10]> = (0..d.rows())
             .map(|i| {
-                let x = &fit.x[i];
+                let x = &fit.row(d, i);
                 let pred: f64 = x.iter().zip(&fit.b).map(|(x, b)| x * b[0]).sum();
                 let pi: f64 = (0..fit.p)
                     .map(|a| {
@@ -1584,7 +1853,7 @@ fn univariate(
     ] {
         if given {
             warnings.push(format!(
-                "{what} applies only to GLM with several dependent variables and is ignored"
+                "{what} applies only to GLM with several dependent variables and no RANDOM, and is ignored"
             ));
         }
     }
@@ -1975,7 +2244,12 @@ fn means_and_posthoc(
     warnings: &mut Vec<String>,
 ) -> Result<Vec<Table>, Error> {
     let mut out = Vec::new();
-    let h = fit.h();
+    // only the estimated marginal means use it
+    let h = if command.emmeans.is_empty() {
+        Matrix::new()
+    } else {
+        fit.h()
+    };
     let dfe = fit.df_error();
     let mse = fit.s[0][0] / dfe;
     for e in &command.emmeans {
@@ -2062,7 +2336,7 @@ fn means_and_posthoc(
                 .map(|l| {
                     let pairs: Vec<(f64, f64)> = (0..d.rows())
                         .filter(|&i| d.level[i][f] == l)
-                        .map(|i| (d.y[i][0], d.f[i]))
+                        .map(|i| (d.y[i][0], d.w(i)))
                         .collect();
                     group(&pairs)
                 })
@@ -2232,9 +2506,10 @@ pub(crate) fn gef_basis(h: &Matrix, redundant: &[bool]) -> Matrix {
 }
 
 /// Three decimals, or a period (as for system-missing) when the value cannot be computed.
-fn round3(v: f64) -> String {
+pub(crate) fn round3(v: f64) -> String {
     match v.is_finite() {
-        true => format!("{:.3}", v),
+        // a small negative value shows as 0.000, not as a negative zero
+        true => format!("{:.3}", v).replace("-0.000", "0.000"),
         false => ".".into(),
     }
 }
@@ -2363,6 +2638,21 @@ fn descriptive_table(
 /// The Levene statistic of absolute deviations `z` in groups, with the adjusted df of the
 /// median version.
 pub(crate) fn levene_of(groups: &[Vec<(f64, f64)>]) -> (f64, f64, f64, f64) {
+    // the statistic does not depend on the unit of the deviations: in units of the largest one
+    // their squares neither overflow (1E150 and more) nor vanish (1E-150 and less)
+    let scale = groups
+        .iter()
+        .flatten()
+        .map(|p| p.0.abs())
+        .filter(|z| z.is_finite())
+        .fold(0.0, f64::max);
+    if scale > 0.0 && scale != 1.0 {
+        let scaled: Vec<Vec<(f64, f64)>> = groups
+            .iter()
+            .map(|g| g.iter().map(|&(z, w)| (z / scale, w)).collect())
+            .collect();
+        return levene_of(&scaled);
+    }
     let k = groups.len() as f64;
     let stats: Vec<(f64, f64)> = groups
         .iter()
@@ -2380,12 +2670,22 @@ pub(crate) fn levene_of(groups: &[Vec<(f64, f64)>]) -> (f64, f64, f64, f64) {
         .map(|(g, s)| g.iter().map(|p| p.1 * (p.0 - s.1).powi(2)).sum())
         .collect();
     let within: f64 = u.iter().sum();
-    let statistic = (w - k) / (k - 1.0) * between / within;
-    let v = within * within
-        / u.iter()
-            .zip(&stats)
-            .map(|(u, s)| u * u / (s.0 - 1.0))
-            .sum::<f64>();
+    // the weights must exceed the number of groups for the error degrees of freedom to be positive
+    let statistic = if w > k {
+        (w - k) / (k - 1.0) * between / within
+    } else {
+        f64::NAN
+    };
+    // a group of weight 1 or less has no degrees of freedom of its own
+    let v = if stats.iter().any(|s| s.0 <= 1.0) {
+        f64::NAN
+    } else {
+        within * within
+            / u.iter()
+                .zip(&stats)
+                .map(|(u, s)| u * u / (s.0 - 1.0))
+                .sum::<f64>()
+    };
     (statistic, k - 1.0, w - k, v)
 }
 
@@ -2399,7 +2699,12 @@ fn levene(d: &Data, fit: &Fit) -> Option<Table> {
     cells.dedup();
     let cell_of = |i: usize| cells.iter().position(|c| *c == d.level[i]).expect("a cell");
     let residual = |i: usize| {
-        let pred: f64 = fit.x[i].iter().zip(&fit.b).map(|(x, b)| x * b[0]).sum();
+        let pred: f64 = fit
+            .row(d, i)
+            .iter()
+            .zip(&fit.b)
+            .map(|(x, b)| x * b[0])
+            .sum();
         d.y[i][0] - pred
     };
     let by_cell = |value: &dyn Fn(usize) -> f64| -> Vec<Vec<(f64, f64)>> {
@@ -2418,7 +2723,7 @@ fn levene(d: &Data, fit: &Fit) -> Option<Table> {
             text(name),
             number(Some(statistic)),
             number(Some(df1)),
-            number(Some(df2_shown)),
+            number(Some(df2_shown).filter(|d| *d > 0.0)),
             number(Some(f_p(statistic, df1, df2_shown))),
         ]);
     };
@@ -3282,7 +3587,12 @@ fn residual_plot(d: &Data, fit: &Fit, dependent: &str) -> Chart {
     let mse = fit.s[0][0] / fit.df_error();
     let points = (0..d.rows())
         .map(|i| {
-            let pred: f64 = fit.x[i].iter().zip(&fit.b).map(|(x, b)| x * b[0]).sum();
+            let pred: f64 = fit
+                .row(d, i)
+                .iter()
+                .zip(&fit.b)
+                .map(|(x, b)| x * b[0])
+                .sum();
             Point {
                 x: pred,
                 y: d.y[i][0],
@@ -4122,7 +4432,7 @@ fn auxiliary_fit(z: &[Vec<f64>], f: &[f64], u: &[f64]) -> (f64, usize) {
             }
         }
     }
-    let (g, rank) = ginverse(&ztz, 1e-10);
+    let (g, rank) = ginverse_scaled(&ztz, 1e-10);
     let ssr = (0..q)
         .map(|a| ztu[a] * (0..q).map(|b| g[a][b] * ztu[b]).sum::<f64>())
         .sum();
@@ -4148,7 +4458,10 @@ fn heteroskedasticity_tests(
     }
     let p = fit.p;
     let fitted: Vec<f64> = (0..d.rows())
-        .map(|i| (0..p).map(|j| fit.x[i][j] * fit.b[j][0]).sum())
+        .map(|i| {
+            let x = fit.row(d, i);
+            (0..p).map(|j| x[j] * fit.b[j][0]).sum()
+        })
         .collect();
     let u: Vec<f64> = (0..d.rows())
         .map(|i| d.g[i] * (d.y[i][0] - fitted[i]).powi(2))
@@ -4162,26 +4475,40 @@ fn heteroskedasticity_tests(
         ));
         return Ok(None);
     }
+    // the auxiliary models hold a row for every case
+    let what = format!("{} heteroskedasticity test", command.command);
+    let centre = (0..d.rows()).map(|i| d.f[i] * fitted[i]).sum::<f64>() / n;
     let auxiliary = |given: &Option<Vec<Term>>| -> Result<(Vec<Vec<f64>>, String), Error> {
         match given {
+            // the fitted values are centred first: the same column space, but 1, y and y^2 of
+            // values near 50000 are nearly collinear and lose their digits in the sweep
             None => Ok((
-                fitted.iter().map(|&y| vec![1.0, y, y * y]).collect(),
+                fitted
+                    .iter()
+                    .map(|&y| {
+                        let c = y - centre;
+                        vec![1.0, c, c * c]
+                    })
+                    .collect(),
                 "Intercept + predicted values + squared predicted values".to_string(),
             )),
             // a constant joins the model of DESIGN (a duplicate falls out with the rank)
-            Some(terms) if terms.is_empty() => Ok((
-                fit.x
-                    .iter()
-                    .map(|row| std::iter::once(1.0).chain(row.iter().copied()).collect())
-                    .collect(),
-                "the model of DESIGN".to_string(),
-            )),
+            Some(terms) if terms.is_empty() => {
+                check_dense(&format!("{what} (the model of DESIGN)"), d.rows(), p + 1)?;
+                Ok((
+                    (0..d.rows())
+                        .map(|i| std::iter::once(1.0).chain(fit.row(d, i)).collect())
+                        .collect(),
+                    "the model of DESIGN".to_string(),
+                ))
+            }
             Some(terms) => {
                 let mut terms = terms.clone();
                 if !terms.iter().any(|t| t.variables.is_empty()) {
                     terms.insert(0, intercept_term());
                 }
                 let mut effects = effects_of(&terms, &d.factors, &d.covariates)?;
+                check_columns(&what, d, &effects)?;
                 let z = design(d, &mut effects);
                 let names: Vec<String> = effects.iter().map(|e| e.label.clone()).collect();
                 Ok((z, names.join(" + ")))
@@ -4265,10 +4592,14 @@ fn heteroskedasticity_tests(
         }
     }
     if print.white {
-        let columns: Vec<Vec<f64>> = fit
-            .x
-            .iter()
-            .map(|row| {
+        check_dense(
+            &format!("{} /PRINT=WHITE", command.command),
+            d.rows(),
+            1 + p * (p + 1) / 2,
+        )?;
+        let columns: Vec<Vec<f64>> = (0..d.rows())
+            .map(|i| {
+                let row = fit.row(d, i);
                 // the constant is in Z also when the model has none
                 std::iter::once(1.0)
                     .chain(
@@ -4322,7 +4653,7 @@ fn robust_covariance(d: &Data, fit: &Fit, hc: u8) -> Matrix {
     let p = fit.p;
     let mut meat = vec![vec![0.0; p]; p];
     for i in 0..d.rows() {
-        let x = &fit.x[i];
+        let x = &fit.row(d, i);
         let fitted: f64 = (0..p).map(|j| x[j] * fit.b[j][0]).sum();
         let e = d.y[i][0] - fitted;
         let h: f64 = d.g[i]
@@ -4873,7 +5204,7 @@ fn rm_hypotheses(
     let average = block_diagonal(&vec![vec![1.0 / (r as f64).sqrt()]; r], m);
     let default = (average, names.to_vec());
     let given = m_matrix(command, dependents)?;
-    let fit = Fit::new(d, effects.to_vec(), &d.y, command.eps);
+    let fit = Fit::new_centered(d, effects.to_vec(), &d.y, command.eps);
     let flags = flags_of(command);
     let mut out = Vec::new();
     if command.print.mmatrix {
@@ -4925,7 +5256,7 @@ fn rm_posthoc(
                 })
                 .collect();
         let dk = Data { y, ..d.clone() };
-        let fit = Fit::new(&dk, effects.to_vec(), &dk.y, command.eps);
+        let fit = Fit::new_centered(&dk, effects.to_vec(), &dk.y, command.eps);
         per_measure.push(means_and_posthoc(
             &only, &dk, &fit, &names[k], &flags, label_of, warnings,
         )?);
@@ -4972,11 +5303,11 @@ fn original_dependent_tables(
         return out;
     }
     let flags = flags_of(command);
-    let fit = Fit::new(d, effects.to_vec(), &d.y, command.eps);
+    let fit = Fit::new_centered(d, effects.to_vec(), &d.y, command.eps);
     let parts: Vec<(Data, Fit)> = (0..texts.len())
         .map(|j| {
             let dj = d.only(j);
-            let fj = Fit::new(&dj, effects.to_vec(), &dj.y, command.eps);
+            let fj = Fit::new_centered(&dj, effects.to_vec(), &dj.y, command.eps);
             (dj, fj)
         })
         .collect();
@@ -5202,7 +5533,7 @@ impl Engine {
                 .join(" * ")
         };
         let y = d.y.clone();
-        let fit = Fit::new(d, effects, &y, command.eps);
+        let fit = Fit::new_centered(d, effects, &y, command.eps);
         let sscp = effect_sscp(&fit, command.sstype);
         let dfe = fit.df_error();
         let raw = fit.raw();
@@ -5359,7 +5690,7 @@ impl Engine {
                 .join(" * ")
         };
         let y = d.y.clone();
-        let fit = Fit::new(d, effects, &y, command.eps);
+        let fit = Fit::new_centered(d, effects, &y, command.eps);
         let sscp = effect_sscp(&fit, command.sstype);
         let dfe = fit.df_error();
         let raw = fit.raw();
@@ -6249,12 +6580,12 @@ impl Engine {
                 "PRINT TEST(MMATRIX) shows the M matrix of MMATRIX, which is not given".into(),
             );
         }
-        let fit = Fit::new(d, effects.clone(), &d.y, command.eps);
+        let fit = Fit::new_centered(d, effects.clone(), &d.y, command.eps);
         // each dependent alone gives the univariate tables
         let parts: Vec<(Data, Fit)> = (0..texts.len())
             .map(|j| {
                 let dj = d.only(j);
-                let fj = Fit::new(&dj, effects.clone(), &dj.y, command.eps);
+                let fj = Fit::new_centered(&dj, effects.clone(), &dj.y, command.eps);
                 (dj, fj)
             })
             .collect();
@@ -6394,5 +6725,84 @@ impl Engine {
             }
         }
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod levene_tests {
+    use super::levene_of;
+
+    /// Three groups of absolute deviations, times `unit`.
+    fn groups(unit: f64) -> Vec<Vec<(f64, f64)>> {
+        [
+            vec![0.5, 1.5, 2.5, 0.2],
+            vec![3.0, 0.1, 4.2, 1.1, 0.7],
+            vec![0.9, 2.2, 0.3],
+        ]
+        .iter()
+        .map(|g| g.iter().map(|z| (z * unit, 1.0)).collect())
+        .collect()
+    }
+
+    /// The deviations of a response in units of 1E150 or 1E-150 overflow or vanish when
+    /// squared; the statistic is the one of the plain units.
+    #[test]
+    fn the_levene_statistic_does_not_depend_on_the_unit() {
+        let plain = levene_of(&groups(1.0));
+        assert!(plain.0.is_finite() && plain.0 > 0.0);
+        for unit in [1e150, 1e-150, 1e300, 1e-300] {
+            let got = levene_of(&groups(unit));
+            for (a, b) in [
+                (got.0, plain.0),
+                (got.1, plain.1),
+                (got.2, plain.2),
+                (got.3, plain.3),
+            ] {
+                assert!((a - b).abs() <= 1e-9 * b.abs(), "{unit}: {a} against {b}");
+            }
+        }
+    }
+
+    /// EXAMINE's test of homogeneity of variance of a response in units of 1E150 and 1E-150.
+    #[test]
+    fn examine_gives_finite_levene_tests_at_any_unit() {
+        for unit in ["1E150", "1E-150"] {
+            let source = format!(
+                "DATA LIST FREE /g y.\nBEGIN DATA\n1 4.5\n1 6.1\n1 5.2\n1 7.7\n2 3.1\n2 9.4\n2 5.5\n2 2.2\n3 8.8\n3 6.6\n3 7.1\n3 5.9\nEND DATA.\n\
+                 COMPUTE y = y * {unit}.\nEXAMINE y BY g /PLOT=SPREADLEVEL."
+            );
+            let result = crate::session::Session::default()
+                .run(&source, None)
+                .unwrap();
+            let table = result
+                .commands
+                .iter()
+                .flat_map(|c| &c.tables)
+                .find(|t| t.title == "Test of Homogeneity of Variance")
+                .unwrap();
+            let mut numbers = 0;
+            for row in &table.rows {
+                for cell in row {
+                    if let crate::Cell::Number(n) = cell {
+                        assert!(n.is_finite(), "{unit}: {row:?}");
+                        numbers += 1;
+                    }
+                }
+            }
+            assert!(numbers > 0, "{unit}: no number in the table");
+        }
+    }
+}
+
+#[cfg(test)]
+mod round3_tests {
+    use super::round3;
+
+    #[test]
+    fn a_small_negative_value_shows_without_a_minus_sign() {
+        assert_eq!(round3(-0.0004), "0.000");
+        assert_eq!(round3(-0.0006), "-0.001");
+        assert_eq!(round3(0.5), "0.500");
+        assert_eq!(round3(f64::NAN), ".");
     }
 }

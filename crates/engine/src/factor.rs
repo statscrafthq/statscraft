@@ -3,9 +3,12 @@
 //! Rules from the Command Syntax Reference (FACTOR) and the Algorithms manual (FACTOR):
 //! - LISTWISE uses the cases valid on every variable of VARIABLES, PAIRWISE each pair's cases
 //!   (each variable's mean and deviation from its own cases), MEANSUB every case with the mean in
-//!   place of a missing value. SELECT limits the matrix to the cases with that value. Weights:
+//!   place of a missing value. SELECT limits the matrix to the cases with that value (a missing
+//!   value never matches, a user-missing one does with INCLUDE; not with MATRIX=IN). Weights:
 //!   W is the total case weight; covariances divide by W - 1.
 //! - The number of factors is FACTORS(n), else the count of eigenvalues of R above MINEIGEN.
+//!   METHOD=COVARIANCE: the eigenvalues of the covariance matrix above MINEIGEN times the mean
+//!   variance (for IMAGE the mean image variance); REPR reproduces the covariances.
 //! - PC: loadings are the eigenvectors times the square roots of the eigenvalues. PAF iterates
 //!   the communalities on the diagonal from the squared multiple correlations (or DIAGONAL).
 //!   ALPHA and IMAGE follow Kaiser's formulas. ML, GLS and ULS minimize their fit function by
@@ -16,7 +19,7 @@
 //!   normalization unless NOKAISER, until the simplicity criterion changes by at most
 //!   RCONVERGE; factors with a negative sum are reflected and the factors are ordered by their
 //!   sums of squares. OBLIMIN is direct oblimin (Jennrich and Sampson); PROMAX starts from
-//!   varimax.
+//!   varimax. With covariances the raw loadings are rotated (the manual's factor pattern).
 //! - Factor score coefficients: regression, Bartlett or Anderson-Rubin as the manual gives
 //!   them; scores are computed from the z-scores of every case with the values it needs, also
 //!   the cases SELECT leaves out of the matrix.
@@ -147,11 +150,28 @@ fn analysis_names(list: &[String], items: &[VarItem]) -> Result<Vec<String>, Err
     Ok(out)
 }
 
-fn matches_value(variable: &Variable, case: usize, value: &Value) -> bool {
+/// SELECT: whether the case has the value; a missing value never matches (a user-missing one
+/// does with MISSING=INCLUDE).
+fn matches_value(
+    variable: &Variable,
+    case: usize,
+    value: &Value,
+    include: bool,
+) -> Result<bool, Error> {
+    let valid = is_valid(variable, case, include);
     match (variable.values(), value) {
-        (Values::Numeric(values), Value::Number(n)) => values.get(case) == Some(*n),
-        (Values::String(values), Value::String(s)) => values.get(case).trim_end() == s.trim_end(),
-        _ => false,
+        (Values::Numeric(values), Value::Number(n)) => Ok(valid && values.get(case) == Some(*n)),
+        (Values::String(values), Value::String(s)) => {
+            Ok(valid && values.get(case).trim_end() == s.trim_end())
+        }
+        (Values::Numeric(_), _) => Err(Error(format!(
+            "FACTOR /SELECT: {} is numeric, so its value must be a number, not quoted text",
+            variable.name()
+        ))),
+        (Values::String(_), _) => Err(Error(format!(
+            "FACTOR /SELECT: {} is a string variable, so its value must be quoted text",
+            variable.name()
+        ))),
     }
 }
 
@@ -180,7 +200,9 @@ impl Engine {
             None => vec![true; cases],
             Some((name, value)) => {
                 let v = data.variable(name)?;
-                (0..cases).map(|k| matches_value(&v, k, value)).collect()
+                (0..cases)
+                    .map(|k| matches_value(&v, k, value, command.include))
+                    .collect::<Result<_, _>>()?
             }
         };
         let w: Vec<f64> = (0..cases)
@@ -318,7 +340,11 @@ impl Engine {
         if smallest.is_nan() || smallest <= 1.0 {
             return Err(Error(format!(
                 "FACTOR: too few cases (N = {}) for the analysis",
-                if smallest.is_finite() { smallest } else { 0.0 }
+                if smallest.is_finite() {
+                    smallest + 0.0
+                } else {
+                    0.0
+                }
             )));
         }
         if let Some(i) = (0..p).find(|&i| stats[i].2.is_nan() || stats[i].2 <= 0.0) {
@@ -501,11 +527,13 @@ impl Engine {
     }
 }
 
-fn determinant_caption(det: f64) -> String {
-    match det.abs() >= 0.001 {
+/// The caption of a matrix with its determinant; none when the determinant is not a number
+/// (values of 1E300 make the sums of squares overflow).
+fn determinant_caption(det: f64) -> Option<String> {
+    det.is_finite().then(|| match det.abs() >= 0.001 {
         true => format!("Determinant = {det:.3}"),
         false => format!("Determinant = {det:.3E}"),
-    }
+    })
 }
 
 /// The squared multiple correlations, or the largest absolute correlation of each variable
@@ -935,6 +963,13 @@ fn least_squares(
         (Fit::Ml | Fit::Gls, Some(w)) => {
             let mf = m as f64;
             let df = ((pf - mf).powi(2) - pf - mf) / 2.0;
+            if df < 0.0 {
+                // more parameters than the correlations have values: nothing to test
+                warnings.push(format!(
+                    "FACTOR: {m} factors have more parameters than {p} variables have correlations; the goodness-of-fit test is left out"
+                ));
+                return (loadings, iterations, None);
+            }
             let chi = (w - 1.0 - (2.0 * pf + 5.0) / 6.0 - 2.0 * mf / 3.0) * now.f;
             Some((chi, df))
         }
@@ -1617,6 +1652,11 @@ impl Engine {
             .iter()
             .map(|s| format!("FACTOR: {s} is ignored, since a later subcommand cancels it"))
             .collect();
+        if command.matrix_in.is_some() && command.select.is_some() {
+            return Err(Error(
+                "FACTOR /SELECT needs the cases; it cannot be used with MATRIX=IN".into(),
+            ));
+        }
         if let Some((MatrixKind::Loadings, source)) = &command.matrix_in {
             return self.factor_from_loadings(command, source.as_ref(), warnings);
         }
@@ -1671,10 +1711,7 @@ impl Engine {
             _ => r,
         };
         let var: Vec<f64> = (0..p).map(|i| sigma[i][i]).collect();
-        // the factors of image factoring are the same for covariances and correlations, so
-        // its initial eigenvalues are those of R
         let image = command.extraction == Extraction::Image;
-        let on_sigma = covariance && !image;
         // raw = rescaled times `scale`, with the variances `var_scale` for communalities
         let scale: Vec<f64> = match covariance {
             true => var.iter().map(|v| v.sqrt()).collect(),
@@ -1683,7 +1720,7 @@ impl Engine {
         let var_scale: Vec<f64> = scale.iter().map(|s| s * s).collect();
         let trace: f64 = var.iter().sum();
         // what a percent of variance is a percent of: the total variance of the raw solution
-        let total_variance = if on_sigma { trace } else { p as f64 };
+        let total_variance = if covariance { trace } else { p as f64 };
         let pc = command.extraction == Extraction::PrincipalComponents;
         let word = if pc { "Component" } else { "Factor" };
         let inv = inverse(r);
@@ -1769,7 +1806,7 @@ impl Engine {
             } else {
                 let mut t = square_table("Correlation Matrix", names, &blocks);
                 if print.det {
-                    t.caption = Some(caption);
+                    t.caption = caption;
                 }
                 tables.push(t);
             }
@@ -1780,7 +1817,7 @@ impl Engine {
                     let mut t =
                         square_table("Covariance Matrix", names, &[("", cov.clone(), false)]);
                     if print.det && covariance {
-                        t.caption = Some(determinant_caption(det_shown));
+                        t.caption = determinant_caption(det_shown);
                     }
                     tables.push(t);
                 }
@@ -1903,14 +1940,21 @@ impl Engine {
         }
 
         // the extraction
-        let initial_pairs = symmetric_eigen(if on_sigma { sigma } else { r });
+        // with covariances the initial eigenvalues are those of the covariance matrix, for
+        // every extraction (the image factors themselves do not depend on the scale)
+        let initial_pairs = symmetric_eigen(if covariance { sigma } else { r });
         let eigenvalues: Vec<f64> = initial_pairs.iter().map(|p| p.0).collect();
         let c = &command.extraction_criteria;
-        // with covariances MINEIGEN(n) is n times the mean variance
-        let threshold = if on_sigma {
-            c.min_eigen * trace / p as f64
-        } else {
-            c.min_eigen
+        // with covariances MINEIGEN(n) is n times the mean variance; for IMAGE the mean image
+        // variance, each variance times its squared multiple correlation (1 - 1 / r^ii)
+        let threshold = match (covariance, image, &inv) {
+            (false, _, _) => c.min_eigen,
+            (true, true, Some(inv)) => {
+                let images: f64 = (0..p).map(|i| var[i] * (1.0 - 1.0 / inv[i][i])).sum();
+                c.min_eigen * images / p as f64
+            }
+            // IMAGE without the inverse stops below
+            (true, _, _) => c.min_eigen * trace / p as f64,
         };
         let mut m = c
             .factors
@@ -2067,11 +2111,18 @@ impl Engine {
                 ));
                 None
             }
-            (Some(e), rotation) => Some(match rotation {
-                Rotation::Oblimin(delta) => oblimin(&e.loadings, delta, rc, &mut warnings),
-                Rotation::Promax(kappa) => promax(&e.loadings, kappa, rc, &mut warnings),
-                kind => orthogonal(&e.loadings, kind, rc, &mut warnings),
-            }),
+            (Some(e), rotation) => {
+                // the manual rotates the factor pattern matrix, with covariances the raw
+                // loadings; the rescaled rotated loadings follow from them
+                let a = raw(&e.loadings, &scale);
+                let mut rot = match rotation {
+                    Rotation::Oblimin(delta) => oblimin(&a, delta, rc, &mut warnings),
+                    Rotation::Promax(kappa) => promax(&a, kappa, rc, &mut warnings),
+                    kind => orthogonal(&a, kind, rc, &mut warnings),
+                };
+                rot.pattern = rescaled(rot.pattern, &scale);
+                Some(rot)
+            }
         };
         let rotation_caption = format!(
             "{extraction_caption} Rotation Method: {}.",
@@ -2271,27 +2322,42 @@ impl Engine {
             }
         }
         if print.repr {
-            let reproduced = multiply(loadings, &transpose(loadings));
+            // with covariances the raw loadings reproduce the covariance matrix
+            let raw_loadings = raw(loadings, &scale);
+            let reproduced = multiply(&raw_loadings, &transpose(&raw_loadings));
             let residual: Matrix = (0..p)
-                .map(|i| (0..p).map(|j| r[i][j] - reproduced[i][j]).collect())
+                .map(|i| (0..p).map(|j| sigma[i][j] - reproduced[i][j]).collect())
                 .collect();
+            // 0.05 is a size on the correlation scale: covariance residuals are divided by the
+            // two standard deviations first
             let large = (0..p)
                 .flat_map(|i| (0..i).map(move |j| (i, j)))
-                .filter(|&(i, j)| residual[i][j].abs() > 0.05)
+                .filter(|&(i, j)| (residual[i][j] / (scale[i] * scale[j])).abs() > 0.05)
                 .count();
             let pairs = p * (p - 1) / 2;
+            let percent = (100.0 * large as f64 / pairs as f64).round();
+            let (title, block, text) = match covariance {
+                false => (
+                    "Reproduced Correlations",
+                    "Reproduced Correlation",
+                    format!(
+                        "Residuals are computed between observed and reproduced correlations. There are {large} ({percent}%) nonredundant residuals with absolute values greater than 0.05. The diagonal of the reproduced correlations holds the communalities."
+                    ),
+                ),
+                true => (
+                    "Reproduced Covariances",
+                    "Reproduced Covariance",
+                    format!(
+                        "Residuals are computed between observed and reproduced covariances. There are {large} ({percent}%) nonredundant residuals whose absolute values, divided by the standard deviations of their two variables, are greater than 0.05. The diagonal of the reproduced covariances holds the raw communalities."
+                    ),
+                ),
+            };
             let mut t = square_table(
-                "Reproduced Correlations",
+                title,
                 names,
-                &[
-                    ("Reproduced Correlation", reproduced, false),
-                    ("Residual", residual, true),
-                ],
+                &[(block, reproduced, false), ("Residual", residual, true)],
             );
-            t.caption = Some(format!(
-                "{extraction_caption} Residuals are computed between observed and reproduced correlations. There are {large} ({}%) nonredundant residuals with absolute values greater than 0.05. The diagonal of the reproduced correlations holds the communalities.",
-                (100.0 * large as f64 / pairs as f64).round()
-            ));
+            t.caption = Some(format!("{extraction_caption} {text}"));
             tables.push(t);
         }
         if let (true, Some(rot)) = (print.rotation, &rotated) {

@@ -37,7 +37,7 @@
 use crate::chart::{Axis, ChartKind};
 use crate::descriptives::{case_weights, number};
 use crate::dist::{chi_square_p, normal_p, normal_quantile};
-use crate::glm::ginverse;
+use crate::glm::ginverse_scaled;
 use crate::npar_tests::text;
 use crate::plot::{Plot, Point, PointGroup, ReferenceLine};
 use crate::regression::{plain, table};
@@ -73,7 +73,7 @@ pub(crate) fn hat_values(x: &[Vec<f64>], m: &[f64], used: &[bool]) -> Vec<f64> {
             }
         }
     }
-    let (inv, _) = ginverse(&xmx, 1e-10);
+    let (inv, _) = ginverse_scaled(&xmx, 1e-10);
     x.iter()
         .enumerate()
         .map(|(i, row)| {
@@ -258,11 +258,14 @@ struct Fit {
     df: f64,
     /// Cells fitted as 0.
     zero_fitted: usize,
+    /// The df with the cells fitted as 0 taken out: the cells fitted above 0 minus the
+    /// parameters that those cells can still tell apart.
+    adjusted_df: f64,
 }
 
 impl Fit {
     fn adjusted_df(&self) -> f64 {
-        self.df - self.zero_fitted as f64
+        self.adjusted_df
     }
 }
 
@@ -362,16 +365,98 @@ impl Problem<'_> {
             .iter()
             .map(|&t| self.term_df(t))
             .sum::<usize>();
+        let zero_fitted = m.iter().filter(|&&v| v <= 0.0).count();
+        let df = n.len() as f64 - parameters as f64;
+        let adjusted_df = if zero_fitted == 0 {
+            df
+        } else {
+            self.estimable_df(generating, &m)
+                .unwrap_or_else(|| (df - zero_fitted as f64).max(0.0))
+        };
         Fit {
-            zero_fitted: m.iter().filter(|&&v| v <= 0.0).count(),
+            zero_fitted,
+            adjusted_df,
             m,
             iterations,
             converged,
             max_difference,
             lr,
             pearson,
-            df: n.len() as f64 - parameters as f64,
+            df,
         }
+    }
+
+    /// The cells fitted above 0 minus the rank of the model's design over those cells: a
+    /// sampling zero takes one df, and a level with no case takes the parameters of its level
+    /// with it (so a table with an empty category does not end below 0). None when the design
+    /// is too large to take the rank of.
+    fn estimable_df(&self, generating: &[Term], m: &[f64]) -> Option<f64> {
+        let rows: Vec<usize> = (0..m.len()).filter(|&i| m[i] > 0.0).collect();
+        // the intercept, then for every term of the model the indicators of its levels but
+        // the last ones, multiplied over the term's factors
+        let mut columns: Vec<Vec<(usize, usize)>> = vec![Vec::new()];
+        for &t in &implied(generating) {
+            let factors: Vec<usize> = (0..self.levels.len())
+                .filter(|f| t & (1 << f) != 0)
+                .collect();
+            let mut combos: Vec<Vec<(usize, usize)>> = vec![Vec::new()];
+            for &f in &factors {
+                combos = combos
+                    .into_iter()
+                    .flat_map(|c| {
+                        (0..self.levels[f] - 1).map(move |l| {
+                            let mut c = c.clone();
+                            c.push((f, l));
+                            c
+                        })
+                    })
+                    .collect();
+            }
+            columns.extend(combos);
+        }
+        if rows.len() * columns.len() * columns.len().min(rows.len()) > 300_000_000 {
+            return None;
+        }
+        let blocks: Vec<usize> = (0..self.levels.len())
+            .map(|f| self.levels[f + 1..].iter().product())
+            .collect();
+        let mut a: Vec<Vec<f64>> = columns
+            .iter()
+            .map(|column| {
+                rows.iter()
+                    .map(|&i| {
+                        let on = column
+                            .iter()
+                            .all(|&(f, l)| i / blocks[f] % self.levels[f] == l);
+                        f64::from(u8::from(on))
+                    })
+                    .collect()
+            })
+            .collect();
+        // the rank by elimination over the columns, which are 0/1 vectors: exact enough at 1e-9
+        let mut rank = 0;
+        let width = rows.len();
+        for c in 0..width {
+            let Some(p) = (rank..a.len()).find(|&r| a[r][c].abs() > 1e-9) else {
+                continue;
+            };
+            a.swap(rank, p);
+            let pivot = a[rank][c];
+            for r in rank + 1..a.len() {
+                let factor = a[r][c] / pivot;
+                if factor != 0.0 {
+                    let (top, bottom) = a.split_at_mut(r);
+                    for (x, y) in bottom[0][c..].iter_mut().zip(&top[rank][c..]) {
+                        *x -= factor * y;
+                    }
+                }
+            }
+            rank += 1;
+            if rank == a.len() {
+                break;
+            }
+        }
+        Some((rows.len() - rank) as f64)
     }
 
     fn term_df(&self, t: Term) -> usize {
@@ -1190,5 +1275,40 @@ impl Context<'_> {
             rows,
             caption,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::session::Session;
+
+    /// The goodness-of-fit df and likelihood ratio chi-square of the independence model.
+    fn fit_of(declared: &str) -> (f64, f64) {
+        let source = format!(
+            "DATA LIST FREE /a b.\nBEGIN DATA\n1 1\n1 1\n1 1\n1 2\n1 2\n2 1\n2 2\n2 2\n2 2\n2 2\nEND DATA.\n\
+             HILOGLINEAR a({declared}) b(1,2) /DESIGN=a b."
+        );
+        let result = Session::default().run(&source, None).unwrap();
+        let table = result
+            .commands
+            .iter()
+            .flat_map(|c| &c.tables)
+            .find(|t| t.title == "Goodness-of-Fit Tests")
+            .unwrap();
+        let number = |r: usize, c: usize| match table.rows[r][c] {
+            crate::Cell::Number(n) => n,
+            _ => panic!(),
+        };
+        (number(0, 2), number(0, 1))
+    }
+
+    /// A declared level with no case leaves the model as it is for the levels with cases: the df
+    /// and the chi-square are those of the 2 x 2 table (the df used to fall to 0 or below).
+    #[test]
+    fn an_empty_category_does_not_change_the_goodness_of_fit() {
+        let (df, lr) = fit_of("1,2");
+        assert_eq!(df, 1.0);
+        assert_eq!(fit_of("1,3"), (df, lr));
+        assert_eq!(fit_of("1,4"), (df, lr));
     }
 }

@@ -199,8 +199,12 @@ impl Engine {
             .map(|&case| &x[case])
             .filter(|x| x.iter().all(|v| !v.is_nan()))
             .collect();
+        let mut used = vec![false; cases];
+        for &case in &usable {
+            used[case] = true;
+        }
         let missing: f64 = (0..cases)
-            .filter(|&case| w[case] > 0.0 && !usable.contains(&case))
+            .filter(|&case| w[case] > 0.0 && !used[case])
             .map(|case| w[case])
             .sum();
 

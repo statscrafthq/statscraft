@@ -14,10 +14,12 @@ use rmcp::schemars::{self, JsonSchema};
 use rmcp::{ErrorData, ServerHandler, ServiceExt, prompt, prompt_handler, prompt_router};
 use rmcp::{tool, tool_handler, tool_router};
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use statscraft_connect::{WSL_DISTRO_ENV, linux_to_windows, windows_to_linux};
 use statscraft_engine::live::{self, Action, Edit, Request};
 use statscraft_engine::session::{Failure, RunResult};
+use statscraft_openstatspec::db::PASSWORD_VARIABLE;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Mutex;
@@ -35,7 +37,9 @@ CTABLES and so on) on the user's data files. Work in this loop:
 5. Read ok, errors (with line, column, expected and hint) and the warnings of each command. Fix the \
 line an error points to and run the same syntax again; a failed run changes nothing.
 6. Report numbers exactly as the result tables give them. Never compute statistics yourself.
-Nothing is written to disk unless the syntax says so (SAVE, AGGREGATE OUTFILE, the xlsx argument). \
+Nothing is written to disk unless the syntax says so (SAVE, AGGREGATE OUTFILE, the xlsx argument); \
+GET DATA from an OpenStatSpec database on SQLite, PostgreSQL, MySQL or MariaDB records the read \
+as an operation row in that database. \
 When the Statscraft window is open, calls go to it by default and the person sees every result.
 Every successful run leaves its syntax for the person: in the open window it is added to the \
 syntax window Agent, in a file session to the file the result names under trail. Say where it is.
@@ -59,7 +63,16 @@ other chart. Draw only numbers the result tables gave.
 Paths: window_status gives the platform the server runs on and, when the agent was started inside \
 WSL, wsl_distro. Tool arguments then take Linux paths too; the server translates them. File names \
 inside the syntax (GET FILE, SAVE and so on) are read as written: on a Windows server write them \
-as Windows paths, such as C:\\data\\survey.sav, or \\\\wsl$\\DISTRO\\home\\... for a file inside WSL.";
+as Windows paths, such as C:\\data\\survey.sav, or \\\\wsl$\\DISTRO\\home\\... for a file inside WSL.
+Code mode: run_code runs a JavaScript async arrow function in which every other tool is a \
+function of the object statscraft, with the same arguments. Use it for several steps in one \
+call, when the next step depends on a result, or to return only the numbers you need from \
+large output; for one command, run_syntax is simpler and shows the person the tables.
+OpenStatSpec databases: apply_plan edits a dataset stored in one in place, with only the \
+commands its syntax argument lists. Preview first (apply false), then apply with actor naming who \
+makes the change. After applying, read the dataset back from the database instead of \
+assuming what the edit did. On Dolt, put all edits into one plan: an apply needs a clean working \
+set, and it never commits.";
 
 /// What `describe` takes.
 #[derive(Deserialize, JsonSchema)]
@@ -284,6 +297,56 @@ struct ReadOutputInput {
     document: Option<String>,
 }
 
+/// What `apply_plan` takes.
+#[derive(Deserialize, JsonSchema)]
+struct PlanInput {
+    /// The edits, in OpenStatSpec's bounded subset of the syntax: RECODE, VARIABLE LABELS,
+    /// VALUE LABELS, ADD VALUE LABELS, FORMATS, VARIABLE LEVEL, COMPUTE and IF with a single
+    /// value or variable, and EXECUTE. Any other command is refused.
+    syntax: String,
+    /// The kind of database.
+    database: Database,
+    /// For sqlite the absolute path of the database file; for the others its URL, such as
+    /// postgres://user@host/db. Never put a password in it: the server takes it from the
+    /// STATSCRAFT_DB_PASSWORD environment variable.
+    location: String,
+    /// The name of the dataset in the database.
+    dataset: String,
+    /// Apply the plan to the dataset in place, in one transaction with one audit row.
+    /// Default: false, a preview that writes nothing.
+    apply: Option<bool>,
+    /// Who applies the plan, named in the audit row. Required when apply is true.
+    actor: Option<String>,
+    /// Dolt only, needed to apply: the branch the database must be on.
+    expected_branch: Option<String>,
+    /// Dolt only, needed to apply: the commit HEAD must be at.
+    expected_head: Option<String>,
+    /// The frontend profile: "0.1", "0.2" or "0.3". Default: "0.3".
+    profile: Option<String>,
+}
+
+/// The kinds of OpenStatSpec database.
+#[derive(Deserialize, JsonSchema, Clone, Copy, PartialEq)]
+#[serde(rename_all = "lowercase")]
+enum Database {
+    Sqlite,
+    Postgres,
+    Mysql,
+    Dolt,
+}
+
+/// What `run_code` takes.
+#[derive(Deserialize, JsonSchema)]
+struct CodeInput {
+    /// A JavaScript async arrow function, such as async () => { ... }. What it returns comes
+    /// back as JSON under value.
+    code: String,
+}
+
+/// The arguments of a tool that takes none, for code mode's calls.
+#[derive(Deserialize)]
+struct NoInput {}
+
 #[derive(Clone)]
 struct Server {
     tool_router: ToolRouter<Self>,
@@ -326,7 +389,7 @@ pub fn serve() -> ExitCode {
 
 /// The per-user data folder for file sessions: clients start servers in any folder, so the
 /// command line's `.statscraft/sessions` would scatter them.
-fn sessions_folder() -> PathBuf {
+pub fn sessions_folder() -> PathBuf {
     let env = |name| {
         std::env::var_os(name)
             .filter(|v| !v.is_empty())
@@ -686,13 +749,437 @@ fn window_call(request: Request) -> CallToolResult {
     }
 }
 
+/// Previews or applies a plan as `statscraft plan` with a database and --name does, and replies
+/// with its JSON. A diagnostic with a position is a normal result for the agent to fix.
+fn apply_plan(input: PlanInput) -> CallToolResult {
+    let dolt = input.database == Database::Dolt;
+    let apply = input.apply.unwrap_or(false);
+    let mut value = match plan_args(input, apply) {
+        Ok(args) => crate::plan::output(&args),
+        // the shape of the plan's own errors, so that the agent reads one error.code
+        Err(message) => json!({"ok": false, "error": {"code": "usage", "message": message}}),
+    };
+    let ok = value["ok"] == true;
+    let note = match (ok, apply) {
+        (true, false) => "preview only: nothing was written; give apply true to apply this plan",
+        (true, true) if dolt => {
+            value["committed"] = false.into();
+            "applied in place; nothing was committed: the commit on Dolt is yours to make"
+        }
+        (true, true) => "applied in place; read the dataset back to see the result",
+        (false, _) => "ok: false; nothing was written",
+    };
+    let text = format!("{note}\n{value}");
+    let mut reply = if ok || value["error"]["line"].is_number() {
+        CallToolResult::structured(value)
+    } else {
+        CallToolResult::structured_error(value)
+    };
+    reply.content = vec![ContentBlock::text(text)];
+    reply
+}
+
+/// The `statscraft plan` arguments of an apply_plan call, or why it is refused before anything
+/// connects.
+fn plan_args(input: PlanInput, apply: bool) -> Result<crate::plan::PlanArgs, String> {
+    if input.database != Database::Dolt
+        && (input.expected_branch.is_some() || input.expected_head.is_some())
+    {
+        return Err("expected_branch and expected_head are for dolt only".into());
+    }
+    let profile = input.profile.unwrap_or_else(|| "0.3".into());
+    if !["0.1", "0.2", "0.3"].contains(&profile.as_str()) {
+        return Err("profile must be 0.1, 0.2 or 0.3".into());
+    }
+    if apply && input.actor.as_deref().is_none_or(|a| a.trim().is_empty()) {
+        return Err(
+            "actor is required when apply is true: it names who made the change in the audit row"
+                .into(),
+        );
+    }
+    // Target::open is the driver's db::open, as for `statscraft plan`
+    let mut target = crate::db::Target::default();
+    match input.database {
+        Database::Sqlite => {
+            let path = PathBuf::from(local(input.location));
+            if !path.is_absolute() {
+                return Err("location of a sqlite database must be an absolute path".into());
+            }
+            target.sqlite = Some(path);
+        }
+        _ if statscraft_syntax::holds_password(&input.location) => {
+            return Err(format!(
+                "location must not carry a password: set {PASSWORD_VARIABLE} for the server instead"
+            ));
+        }
+        Database::Postgres => target.postgres = Some(input.location),
+        Database::Mysql => target.mysql = Some(input.location),
+        Database::Dolt => target.dolt = Some(input.location),
+    }
+    Ok(crate::plan::PlanArgs {
+        file: None,
+        text: Some(input.syntax),
+        input_schema: None,
+        session: None,
+        target,
+        name: Some(input.dataset),
+        apply,
+        expected_branch: input.expected_branch,
+        expected_head: input.expected_head,
+        actor: input.actor,
+        profile,
+        alias: "input".into(),
+    })
+}
+
+// The tools themselves, one plain function each; the router below runs them one at a time.
+
+fn describe(input: DescribeInput) -> CallToolResult {
+    let file = input.file.map(local);
+    let session = match file {
+        Some(_) if input.session.is_some() => {
+            return usage("give either file or session");
+        }
+        // the server's folder is not the agent's: a relative path would name another file
+        Some(ref file) if !std::path::Path::new(file).is_absolute() => {
+            return usage("file must be an absolute path");
+        }
+        Some(_) => None,
+        None => Some(session_or_default(input.session)),
+    };
+    match crate::describe(file, session, true) {
+        Ok(text) => json_reply(&text),
+        Err(errors) => failed(errors),
+    }
+}
+
+fn list_commands() -> CallToolResult {
+    match crate::help("") {
+        Ok(text) => text_reply(text),
+        Err(errors) => failed(errors),
+    }
+}
+
+fn command_help(input: HelpInput) -> CallToolResult {
+    match crate::help(input.command.trim()) {
+        Ok(text) => text_reply(text),
+        Err(errors) => failed(errors),
+    }
+}
+
+fn check_syntax(input: SyntaxInput) -> CallToolResult {
+    check_or_run(input, true, Outputs::default())
+}
+
+fn run_syntax(mut input: RunInput) -> CallToolResult {
+    match input.window.take() {
+        Some(window) => run_window(input, window),
+        None => check_or_run(input.syntax, false, input.out),
+    }
+}
+
+fn describe_plugin(input: PluginInput) -> CallToolResult {
+    let program = PathBuf::from(local(input.program));
+    if !program.is_absolute() {
+        return usage("program must be an absolute path");
+    }
+    match statscraft_engine::plugin::describe(&program) {
+        Ok(description) => plugin_reply(&description),
+        Err(e) => failed(vec![Failure::plain("plugin", e)]),
+    }
+}
+
+fn check_plugin_update(input: PluginInput) -> CallToolResult {
+    let program = PathBuf::from(local(input.program));
+    if !program.is_absolute() {
+        return usage("program must be an absolute path");
+    }
+    match crate::update::PluginCheck::of(&program) {
+        Ok(check) => {
+            let mut reply = CallToolResult::structured(check.json());
+            reply.content = vec![ContentBlock::text(check.text())];
+            reply
+        }
+        Err(e) => failed(vec![Failure::plain("plugin", e)]),
+    }
+}
+
+fn add_chart(input: ChartInput) -> CallToolResult {
+    let json = serde_json::to_string_pretty(&input.chart).expect("plain data");
+    let syntax = SyntaxInput {
+        syntax: Some(crate::chart_syntax(&json)),
+        file: None,
+        lines: None,
+        session: input.session,
+        folder: None,
+        vega_lite: input.vega_lite,
+        encoding: None,
+    };
+    let mut reply = check_or_run(syntax, false, Outputs::default());
+    let document = reply
+        .structured_content
+        .as_ref()
+        .and_then(|v| v["commands"][0]["document"].as_str())
+        .map(str::to_string);
+    if let (Some(document), Some(ContentBlock::Text(t))) = (document, reply.content.first_mut()) {
+        t.text = format!("chart added to output document {document}\n{}", t.text);
+    }
+    reply
+}
+
+fn list_syntax_windows() -> CallToolResult {
+    window_call(Request {
+        action: Action::Windows,
+        ..Request::default()
+    })
+}
+
+fn read_syntax(input: WindowInput) -> CallToolResult {
+    window_call(Request {
+        action: Action::Read,
+        window: Some(input.window),
+        ..Request::default()
+    })
+}
+
+fn edit_syntax(input: EditInput) -> CallToolResult {
+    let text = input.text;
+    let edit = match input.mode {
+        EditMode::Replace => {
+            let Some(lines) = input.lines else {
+                return usage("replace needs lines, for example \"12-14\"");
+            };
+            match crate::parse_lines(&lines) {
+                Ok(lines) => Edit::Replace { lines, text },
+                Err(errors) => return failed(errors),
+            }
+        }
+        EditMode::Insert => match input.before {
+            Some(before) => Edit::Insert { before, text },
+            None => return usage("insert needs before, the line the text goes before"),
+        },
+        EditMode::Append => Edit::Append { text },
+        EditMode::ReplaceAll => Edit::ReplaceAll { text },
+    };
+    window_call(Request {
+        action: Action::Edit,
+        window: Some(input.window),
+        edit: Some(edit),
+        ..Request::default()
+    })
+}
+
+fn new_syntax_window(input: NewInput) -> CallToolResult {
+    window_call(Request {
+        action: Action::New,
+        name: input.name,
+        source: input.text.unwrap_or_default(),
+        ..Request::default()
+    })
+}
+
+fn open_syntax_file(input: OpenInput) -> CallToolResult {
+    // the window refuses a relative path
+    window_call(Request {
+        action: Action::Open,
+        path: Some(local(input.path).into()),
+        ..Request::default()
+    })
+}
+
+fn save_syntax(input: SaveInput) -> CallToolResult {
+    window_call(Request {
+        action: Action::Save,
+        window: Some(input.window),
+        path: input.path.map(local).map(PathBuf::from),
+        overwrite: input.overwrite.unwrap_or(false),
+        ..Request::default()
+    })
+}
+
+fn close_syntax(input: CloseInput) -> CallToolResult {
+    window_call(Request {
+        action: Action::Close,
+        window: Some(input.window),
+        discard: input.discard.unwrap_or(false),
+        ..Request::default()
+    })
+}
+
+fn export_output(input: ExportInput) -> CallToolResult {
+    let args = crate::ExportArgs {
+        file: local(input.path).into(),
+        format: input.format,
+        one_sheet: input.one_sheet.unwrap_or(false),
+        selected: input.selected.unwrap_or(false),
+        hidden: input.hidden.unwrap_or(false),
+    };
+    let folder = input.folder.map(local).map(PathBuf::from);
+    match crate::export(args, folder) {
+        Ok(path) => {
+            let (shown, linux) = both(&path);
+            let mut value = json!({ "ok": true, "exported": path });
+            if let Some(linux) = linux {
+                value["exported_wsl"] = linux.into();
+            }
+            let mut reply = CallToolResult::structured(value);
+            reply.content = vec![ContentBlock::text(format!("output exported to {shown}"))];
+            reply
+        }
+        Err(errors) => failed(errors),
+    }
+}
+
+fn read_output(input: ReadOutputInput) -> CallToolResult {
+    match crate::read_output(input.document) {
+        Ok((value, contents)) => {
+            let mut reply = CallToolResult::structured(value);
+            reply.content = vec![ContentBlock::text(contents.text())];
+            reply
+        }
+        Err(errors) => failed(errors),
+    }
+}
+
+fn undo() -> CallToolResult {
+    match crate::undo() {
+        Ok(syntax) => {
+            let mut reply = CallToolResult::structured(json!({ "undone": syntax }));
+            reply.content = vec![ContentBlock::text(format!("undone:\n{syntax}\n"))];
+            reply
+        }
+        Err(errors) => failed(errors),
+    }
+}
+
+fn redo() -> CallToolResult {
+    match crate::redo() {
+        Ok(syntax) => {
+            let mut reply = CallToolResult::structured(json!({ "redone": syntax }));
+            reply.content = vec![ContentBlock::text(format!("redone:\n{syntax}\n"))];
+            reply
+        }
+        Err(errors) => failed(errors),
+    }
+}
+
+fn window_status() -> CallToolResult {
+    let platform = std::env::consts::OS;
+    let wsl_distro = wsl_distro();
+    let file = live::endpoint_file();
+    if !live::running(&file) {
+        return CallToolResult::structured(json!({
+            "running": false,
+            "platform": platform,
+            "wsl_distro": wsl_distro,
+        }));
+    }
+    let window = crate::describe(None, Some(live::SESSION.into()), true);
+    let state = window.map_or(Value::Null, |text| {
+        serde_json::from_str(&text).unwrap_or(Value::Null)
+    });
+    // a window without data or output yet has nothing to describe
+    CallToolResult::structured(json!({
+        "running": true,
+        "window": state,
+        "platform": platform,
+        "wsl_distro": wsl_distro,
+    }))
+}
+
+/// A tool by name with its arguments as JSON, on the caller's thread: what the `statscraft`
+/// object of code mode calls. In the server the caller holds `BUSY` already; `statscraft code`
+/// is one call in its own process and needs no lock. None for a name that is no tool
+/// here; `run_code` is not one, so a script cannot start another.
+fn call_tool(name: &str, args: Value) -> Option<CallToolResult> {
+    fn with<T: DeserializeOwned>(
+        name: &str,
+        args: Value,
+        tool: impl FnOnce(T) -> CallToolResult,
+    ) -> CallToolResult {
+        let args = if args.is_null() { json!({}) } else { args };
+        match serde_json::from_value(args) {
+            Ok(input) => tool(input),
+            Err(e) => usage(&format!("arguments of {name}: {e}")),
+        }
+    }
+    let none = |tool: fn() -> CallToolResult| move |_: NoInput| tool();
+    Some(match name {
+        "describe" => with(name, args, describe),
+        "list_commands" => with(name, args, none(list_commands)),
+        "command_help" => with(name, args, command_help),
+        "check_syntax" => with(name, args, check_syntax),
+        "run_syntax" => with(name, args, run_syntax),
+        "describe_plugin" => with(name, args, describe_plugin),
+        "check_plugin_update" => with(name, args, check_plugin_update),
+        "add_chart" => with(name, args, add_chart),
+        "list_syntax_windows" => with(name, args, none(list_syntax_windows)),
+        "read_syntax" => with(name, args, read_syntax),
+        "edit_syntax" => with(name, args, edit_syntax),
+        "new_syntax_window" => with(name, args, new_syntax_window),
+        "open_syntax_file" => with(name, args, open_syntax_file),
+        "save_syntax" => with(name, args, save_syntax),
+        "close_syntax" => with(name, args, close_syntax),
+        "export_output" => with(name, args, export_output),
+        "read_output" => with(name, args, read_output),
+        "undo" => with(name, args, none(undo)),
+        "redo" => with(name, args, none(redo)),
+        "apply_plan" => with(name, args, apply_plan),
+        "window_status" => with(name, args, none(window_status)),
+        _ => return None,
+    })
+}
+
+/// A tool call from a script: the structured result, or the text of a tool that gives only
+/// text; a tool error becomes the message the script gets thrown.
+fn code_call(name: &str, args: Value) -> Result<Value, String> {
+    let reply = call_tool(name, args).ok_or_else(|| format!("no tool {name}"))?;
+    let text = reply
+        .content
+        .iter()
+        .filter_map(|c| match c {
+            ContentBlock::Text(t) => Some(t.text.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    if reply.is_error == Some(true) {
+        let text = text.strip_prefix("ok: false\n").unwrap_or(&text);
+        return Err(format!("{name}: {}", text.trim_end()));
+    }
+    Ok(reply.structured_content.unwrap_or(Value::String(text)))
+}
+
+/// The names `statscraft` gets: every tool but `run_code`.
+fn code_tools() -> Vec<String> {
+    Server::tool_router()
+        .list_all()
+        .into_iter()
+        .map(|tool| tool.name.to_string())
+        .filter(|name| name != "run_code")
+        .collect()
+}
+
+/// Runs a script in the sandbox: the same for `run_code` and `statscraft code`.
+pub fn code_result(code: &str) -> Value {
+    crate::code::run(code, &code_tools(), code_call, crate::code::LIMITS)
+}
+
+fn run_code(input: CodeInput) -> CallToolResult {
+    let value = code_result(&input.code);
+    let mut reply = CallToolResult::structured(value.clone());
+    reply.content = vec![ContentBlock::text(value.to_string())];
+    reply
+}
+
 #[tool_router]
 impl Server {
     /// Shows the dictionary of a data file or of a session: every variable with its type,
     /// label, value labels, missing values and valid count, the case count, the weight variable
     /// and multiple response sets. For a session it also shows what the session keeps: settings,
     /// macros, named datasets, output documents. Call it before writing syntax so that names and
-    /// codes are right, and again after the data change.
+    /// codes are right, and again after the data change. A text variable whose values are all
+    /// numbers has numbers_as_text, the format for ALTER TYPE to make it numeric.
     #[tool(
         title = "Describe data",
         annotations(
@@ -705,20 +1192,7 @@ impl Server {
         &self,
         Parameters(input): Parameters<DescribeInput>,
     ) -> Result<CallToolResult, ErrorData> {
-        Ok(blocking(move || {
-            let session = match input.file {
-                Some(_) if input.session.is_some() => {
-                    return usage("give either file or session");
-                }
-                Some(_) => None,
-                None => Some(session_or_default(input.session)),
-            };
-            match crate::describe(input.file.map(local), session, true) {
-                Ok(text) => json_reply(&text),
-                Err(errors) => failed(errors),
-            }
-        })
-        .await)
+        Ok(blocking(move || describe(input)).await)
     }
 
     /// Lists every command Statscraft supports, each with a one-line summary, and the general
@@ -732,10 +1206,7 @@ impl Server {
         )
     )]
     async fn list_commands(&self) -> Result<CallToolResult, ErrorData> {
-        Ok(match crate::help("") {
-            Ok(text) => text_reply(text),
-            Err(errors) => failed(errors),
-        })
+        Ok(list_commands())
     }
 
     /// Shows the syntax of one command: its subcommands and keywords, defaults, rules and an
@@ -748,10 +1219,7 @@ impl Server {
         &self,
         Parameters(input): Parameters<HelpInput>,
     ) -> Result<CallToolResult, ErrorData> {
-        Ok(match crate::help(input.command.trim()) {
-            Ok(text) => text_reply(text),
-            Err(errors) => failed(errors),
-        })
+        Ok(command_help(input))
     }
 
     /// Checks syntax without keeping or writing anything: every command is parsed and run on a
@@ -766,7 +1234,7 @@ impl Server {
         &self,
         Parameters(input): Parameters<SyntaxInput>,
     ) -> Result<CallToolResult, ErrorData> {
-        Ok(blocking(move || check_or_run(input, true, Outputs::default())).await)
+        Ok(blocking(move || check_syntax(input)).await)
     }
 
     /// Runs syntax in a session and keeps the result there, so the next call builds on it. The
@@ -789,13 +1257,9 @@ impl Server {
     )]
     async fn run_syntax(
         &self,
-        Parameters(mut input): Parameters<RunInput>,
+        Parameters(input): Parameters<RunInput>,
     ) -> Result<CallToolResult, ErrorData> {
-        Ok(blocking(move || match input.window.take() {
-            Some(window) => run_window(input, window),
-            None => check_or_run(input.syntax, false, input.out),
-        })
-        .await)
+        Ok(blocking(move || run_syntax(input)).await)
     }
 
     /// Describes a plugin program: its name, version and settings, each with its kind, default
@@ -815,17 +1279,7 @@ impl Server {
         &self,
         Parameters(input): Parameters<PluginInput>,
     ) -> Result<CallToolResult, ErrorData> {
-        Ok(blocking(move || {
-            let program = PathBuf::from(local(input.program));
-            if !program.is_absolute() {
-                return usage("program must be an absolute path");
-            }
-            match statscraft_engine::plugin::describe(&program) {
-                Ok(description) => plugin_reply(&description),
-                Err(e) => failed(vec![Failure::plain("plugin", e)]),
-            }
-        })
-        .await)
+        Ok(blocking(move || describe_plugin(input)).await)
     }
 
     /// Asks a plugin program whether a newer version of it exists, as statscraft update --check
@@ -844,21 +1298,7 @@ impl Server {
         &self,
         Parameters(input): Parameters<PluginInput>,
     ) -> Result<CallToolResult, ErrorData> {
-        Ok(blocking(move || {
-            let program = PathBuf::from(local(input.program));
-            if !program.is_absolute() {
-                return usage("program must be an absolute path");
-            }
-            match crate::update::PluginCheck::of(&program) {
-                Ok(check) => {
-                    let mut reply = CallToolResult::structured(check.json());
-                    reply.content = vec![ContentBlock::text(check.text())];
-                    reply
-                }
-                Err(e) => failed(vec![Failure::plain("plugin", e)]),
-            }
-        })
-        .await)
+        Ok(blocking(move || check_plugin_update(input)).await)
     }
 
     /// Adds a chart of your own to the output, drawn the Statscraft way: in the open window it
@@ -883,31 +1323,7 @@ impl Server {
         &self,
         Parameters(input): Parameters<ChartInput>,
     ) -> Result<CallToolResult, ErrorData> {
-        Ok(blocking(move || {
-            let json = serde_json::to_string_pretty(&input.chart).expect("plain data");
-            let syntax = SyntaxInput {
-                syntax: Some(crate::chart_syntax(&json)),
-                file: None,
-                lines: None,
-                session: input.session,
-                folder: None,
-                vega_lite: input.vega_lite,
-                encoding: None,
-            };
-            let mut reply = check_or_run(syntax, false, Outputs::default());
-            let document = reply
-                .structured_content
-                .as_ref()
-                .and_then(|v| v["commands"][0]["document"].as_str())
-                .map(str::to_string);
-            if let (Some(document), Some(ContentBlock::Text(t))) =
-                (document, reply.content.first_mut())
-            {
-                t.text = format!("chart added to output document {document}\n{}", t.text);
-            }
-            reply
-        })
-        .await)
+        Ok(blocking(move || add_chart(input)).await)
     }
 
     /// Lists the syntax windows of the open Statscraft window: id, name, file, whether it has
@@ -923,13 +1339,7 @@ impl Server {
         )
     )]
     async fn list_syntax_windows(&self) -> Result<CallToolResult, ErrorData> {
-        Ok(blocking(|| {
-            window_call(Request {
-                action: Action::Windows,
-                ..Request::default()
-            })
-        })
-        .await)
+        Ok(blocking(list_syntax_windows).await)
     }
 
     /// Reads the text of a syntax window in the open window, each line with its number, as
@@ -947,14 +1357,7 @@ impl Server {
         &self,
         Parameters(input): Parameters<WindowInput>,
     ) -> Result<CallToolResult, ErrorData> {
-        Ok(blocking(move || {
-            window_call(Request {
-                action: Action::Read,
-                window: Some(input.window),
-                ..Request::default()
-            })
-        })
-        .await)
+        Ok(blocking(move || read_syntax(input)).await)
     }
 
     /// Changes the text of a syntax window in the open window: replaces lines, inserts or
@@ -976,33 +1379,7 @@ impl Server {
         &self,
         Parameters(input): Parameters<EditInput>,
     ) -> Result<CallToolResult, ErrorData> {
-        Ok(blocking(move || {
-            let text = input.text;
-            let edit = match input.mode {
-                EditMode::Replace => {
-                    let Some(lines) = input.lines else {
-                        return usage("replace needs lines, for example \"12-14\"");
-                    };
-                    match crate::parse_lines(&lines) {
-                        Ok(lines) => Edit::Replace { lines, text },
-                        Err(errors) => return failed(errors),
-                    }
-                }
-                EditMode::Insert => match input.before {
-                    Some(before) => Edit::Insert { before, text },
-                    None => return usage("insert needs before, the line the text goes before"),
-                },
-                EditMode::Append => Edit::Append { text },
-                EditMode::ReplaceAll => Edit::ReplaceAll { text },
-            };
-            window_call(Request {
-                action: Action::Edit,
-                window: Some(input.window),
-                edit: Some(edit),
-                ..Request::default()
-            })
-        })
-        .await)
+        Ok(blocking(move || edit_syntax(input)).await)
     }
 
     /// Opens a new syntax window in the open Statscraft window, empty or with a text, where
@@ -1021,15 +1398,7 @@ impl Server {
         &self,
         Parameters(input): Parameters<NewInput>,
     ) -> Result<CallToolResult, ErrorData> {
-        Ok(blocking(move || {
-            window_call(Request {
-                action: Action::New,
-                name: input.name,
-                source: input.text.unwrap_or_default(),
-                ..Request::default()
-            })
-        })
-        .await)
+        Ok(blocking(move || new_syntax_window(input)).await)
     }
 
     /// Opens a .sps syntax file in a syntax window of the open Statscraft window, or gives the
@@ -1048,15 +1417,7 @@ impl Server {
         &self,
         Parameters(input): Parameters<OpenInput>,
     ) -> Result<CallToolResult, ErrorData> {
-        // the window refuses a relative path
-        Ok(blocking(move || {
-            window_call(Request {
-                action: Action::Open,
-                path: Some(local(input.path).into()),
-                ..Request::default()
-            })
-        })
-        .await)
+        Ok(blocking(move || open_syntax_file(input)).await)
     }
 
     /// Saves a syntax window of the open Statscraft window to its own file, or to path. It
@@ -1076,16 +1437,7 @@ impl Server {
         &self,
         Parameters(input): Parameters<SaveInput>,
     ) -> Result<CallToolResult, ErrorData> {
-        Ok(blocking(move || {
-            window_call(Request {
-                action: Action::Save,
-                window: Some(input.window),
-                path: input.path.map(local).map(PathBuf::from),
-                overwrite: input.overwrite.unwrap_or(false),
-                ..Request::default()
-            })
-        })
-        .await)
+        Ok(blocking(move || save_syntax(input)).await)
     }
 
     /// Closes a syntax window of the open Statscraft window, as its File > Close does. It
@@ -1105,15 +1457,7 @@ impl Server {
         &self,
         Parameters(input): Parameters<CloseInput>,
     ) -> Result<CallToolResult, ErrorData> {
-        Ok(blocking(move || {
-            window_call(Request {
-                action: Action::Close,
-                window: Some(input.window),
-                discard: input.discard.unwrap_or(false),
-                ..Request::default()
-            })
-        })
-        .await)
+        Ok(blocking(move || close_syntax(input)).await)
     }
 
     /// Exports the output of the open Statscraft window to an Excel workbook, a web page or a
@@ -1134,30 +1478,7 @@ impl Server {
         &self,
         Parameters(input): Parameters<ExportInput>,
     ) -> Result<CallToolResult, ErrorData> {
-        Ok(blocking(move || {
-            let args = crate::ExportArgs {
-                file: local(input.path).into(),
-                format: input.format,
-                one_sheet: input.one_sheet.unwrap_or(false),
-                selected: input.selected.unwrap_or(false),
-                hidden: input.hidden.unwrap_or(false),
-            };
-            let folder = input.folder.map(local).map(PathBuf::from);
-            match crate::export(args, folder) {
-                Ok(path) => {
-                    let (shown, linux) = both(&path);
-                    let mut value = json!({ "ok": true, "exported": path });
-                    if let Some(linux) = linux {
-                        value["exported_wsl"] = linux.into();
-                    }
-                    let mut reply = CallToolResult::structured(value);
-                    reply.content = vec![ContentBlock::text(format!("output exported to {shown}"))];
-                    reply
-                }
-                Err(errors) => failed(errors),
-            }
-        })
-        .await)
+        Ok(blocking(move || export_output(input)).await)
     }
 
     /// Reads an output window of the open Statscraft window: every command heading and every
@@ -1176,15 +1497,7 @@ impl Server {
         &self,
         Parameters(input): Parameters<ReadOutputInput>,
     ) -> Result<CallToolResult, ErrorData> {
-        Ok(blocking(move || match crate::read_output(input.document) {
-            Ok((value, contents)) => {
-                let mut reply = CallToolResult::structured(value);
-                reply.content = vec![ContentBlock::text(contents.text())];
-                reply
-            }
-            Err(errors) => failed(errors),
-        })
-        .await)
+        Ok(blocking(move || read_output(input)).await)
     }
 
     /// Takes back the last run that changed the data in the open Statscraft window, as its
@@ -1203,15 +1516,7 @@ impl Server {
         )
     )]
     async fn undo(&self) -> Result<CallToolResult, ErrorData> {
-        Ok(blocking(|| match crate::undo() {
-            Ok(syntax) => {
-                let mut reply = CallToolResult::structured(json!({ "undone": syntax }));
-                reply.content = vec![ContentBlock::text(format!("undone:\n{syntax}\n"))];
-                reply
-            }
-            Err(errors) => failed(errors),
-        })
-        .await)
+        Ok(blocking(undo).await)
     }
 
     /// Does again the run that the last `undo` took back in the open Statscraft window, as its
@@ -1229,15 +1534,32 @@ impl Server {
         )
     )]
     async fn redo(&self) -> Result<CallToolResult, ErrorData> {
-        Ok(blocking(|| match crate::redo() {
-            Ok(syntax) => {
-                let mut reply = CallToolResult::structured(json!({ "redone": syntax }));
-                reply.content = vec![ContentBlock::text(format!("redone:\n{syntax}\n"))];
-                reply
-            }
-            Err(errors) => failed(errors),
-        })
-        .await)
+        Ok(blocking(redo).await)
+    }
+
+    /// Previews or applies edits to a dataset stored in an OpenStatSpec database (SQLite,
+    /// PostgreSQL, MySQL or Dolt), in place: the same dataset and table, no copy. The syntax is
+    /// lowered to a transformation plan; the reply has the plan, plan_hash and source_hash, and
+    /// after an apply also applied (apply_id, dataset_id, operation_count). Preview first, then
+    /// apply; an apply needs actor, who is named in the audit row. After applying, read the
+    /// dataset back instead of assuming the result. It never commits, branches or resets on
+    /// Dolt, and an apply there needs a clean working set, so put all edits into one plan.
+    /// Errors have a stable code, and line and column when the syntax is at fault.
+    #[tool(
+        title = "Apply OpenStatSpec plan",
+        annotations(
+            title = "Apply OpenStatSpec plan",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = true
+        )
+    )]
+    async fn apply_plan(
+        &self,
+        Parameters(input): Parameters<PlanInput>,
+    ) -> Result<CallToolResult, ErrorData> {
+        Ok(blocking(move || apply_plan(input)).await)
     }
 
     /// Says whether a Statscraft window is open on this computer. When one is, calls without a
@@ -1254,30 +1576,46 @@ impl Server {
         )
     )]
     async fn window_status(&self) -> Result<CallToolResult, ErrorData> {
-        Ok(blocking(|| {
-            let platform = std::env::consts::OS;
-            let wsl_distro = wsl_distro();
-            let file = live::endpoint_file();
-            if !live::running(&file) {
-                return CallToolResult::structured(json!({
-                    "running": false,
-                    "platform": platform,
-                    "wsl_distro": wsl_distro,
-                }));
-            }
-            let window = crate::describe(None, Some(live::SESSION.into()), true);
-            let state = window.map_or(Value::Null, |text| {
-                serde_json::from_str(&text).unwrap_or(Value::Null)
-            });
-            // a window without data or output yet has nothing to describe
-            CallToolResult::structured(json!({
-                "running": true,
-                "window": state,
-                "platform": platform,
-                "wsl_distro": wsl_distro,
-            }))
-        })
-        .await)
+        Ok(blocking(window_status).await)
+    }
+    /// Code mode: runs a JavaScript async arrow function, such as async () => { ... }, in a
+    /// sandbox where every other tool of this server is a function of the object statscraft,
+    /// with the tool's name and its arguments as one object: statscraft.describe({file}),
+    /// statscraft.run_syntax({syntax, session}), statscraft.read_output({}) and so on for
+    /// describe, list_commands, command_help, check_syntax, run_syntax, describe_plugin,
+    /// check_plugin_update, add_chart, list_syntax_windows, read_syntax, edit_syntax,
+    /// new_syntax_window, open_syntax_file, save_syntax, close_syntax, export_output,
+    /// read_output, undo, redo, apply_plan and window_status. Each returns the tool's
+    /// structured result (run_syntax: ok, errors, and commands[].tables[] with title, columns
+    /// and rows of raw numbers), or its text when it gives only text. A table's columns are
+    /// names, the first row_headers of them for the row labels, and each row is an array in
+    /// that order: text for a label, a raw number, null for an empty cell. For example the
+    /// table "Chi-Square Tests: q6 by Department" of CROSSTABS has the columns ["Statistic",
+    /// "Value", "df", "Asymptotic Sig. (2-tailed)"] and the row ["Pearson Chi-Square",
+    /// 39.48, 16, 0.00093]. A result with ok false
+    /// is returned, a tool error is thrown. Use it to run several steps in one call, to decide
+    /// the next step from a result, and to return only the numbers you need from large output.
+    /// For one command, run_syntax is simpler and shows the person the tables. The reply has
+    /// ok, value (what the function returned, as JSON), logs (console.log lines) and error
+    /// (message, line and column in code). The sandbox has no files, network, modules or
+    /// timers; the script may run 60 s of its own time (tool calls do not count) and use 512
+    /// MB of memory and a 1 MB stack. Every run_syntax it makes keeps its syntax in the trail,
+    /// as a direct call does.
+    #[tool(
+        title = "Run code",
+        annotations(
+            title = "Run code",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn run_code(
+        &self,
+        Parameters(input): Parameters<CodeInput>,
+    ) -> Result<CallToolResult, ErrorData> {
+        Ok(blocking(move || run_code(input)).await)
     }
 }
 
@@ -1304,5 +1642,29 @@ impl ServerHandler for Server {
                     .with_title("Statscraft"),
             )
             .with_instructions(INSTRUCTIONS)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Code mode reaches every tool but itself, and run_code's description names each one.
+    #[test]
+    fn every_tool_is_a_function_of_code_mode() {
+        let router = Server::tool_router();
+        let description = router.get("run_code").unwrap().description.clone().unwrap();
+        let names = code_tools();
+        assert_eq!(names.len() + 1, router.list_all().len());
+        for name in &names {
+            // arguments no tool takes: the call is answered without running anything
+            let reply = call_tool(name, json!(42)).unwrap_or_else(|| panic!("no call for {name}"));
+            assert_eq!(reply.is_error, Some(true), "{name}");
+            assert!(
+                description.contains(name.as_str()),
+                "run_code does not name {name}"
+            );
+        }
+        assert!(call_tool("run_code", json!({})).is_none());
     }
 }

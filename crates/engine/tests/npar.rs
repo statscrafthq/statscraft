@@ -359,6 +359,59 @@ fn method_exact_adds_exact_significances() {
 }
 
 #[test]
+fn method_exact_chi_square_ks_and_median() {
+    // R (scripts in lab/oracles/npar-exact): the chi-square tails with every multinomial
+    // outcome written out, the K-S tails of ks.test(exact = TRUE), and fisher.test
+    let (tables, warnings) = small(
+        "NPAR TESTS /CHISQUARE=x /CHISQUARE=x(4,8) /EXPECTED=1 2 3 2 1
+         /K-S(UNIFORM 0 10)=x /K-S(NORMAL 5 2)=x /K-S(EXPONENTIAL 5)=x /K-S(NORMAL)=x
+         /METHOD=EXACT.",
+    );
+    let value = |t: &Table, name: &str, column: usize| {
+        let row = (0..t.rows.len()).find(|&i| label(t, i, 0) == name).unwrap();
+        num(t, row, column)
+    };
+    let chi = nth(&tables, "Chi-Square Test Statistics", 0);
+    near(value(chi, "Exact Sig.", 1), 0.9821919588770102, 12);
+    near(value(chi, "Point Probability", 1), 0.0769561777100538, 12);
+    let chi = nth(&tables, "Chi-Square Test Statistics", 1);
+    near(value(chi, "Chi-Square", 1), 3.625, 12);
+    near(value(chi, "Exact Sig.", 1), 0.536823257687850, 12);
+    near(value(chi, "Point Probability", 1), 0.103844007073152, 12);
+    for (n, p) in [
+        (0, 0.839863484324105),
+        (1, 0.751679242695428),
+        (2, 0.185426153555534),
+    ] {
+        let ks = nth(&tables, "One-Sample", n);
+        let row = (0..ks.rows.len())
+            .find(|&i| label(ks, i, 0) == "Exact Sig. (2-tailed)")
+            .unwrap();
+        near(num(ks, row, 2), p, 10);
+    }
+    // estimated parameters: no exact significance, and a warning says why
+    let ks = nth(&tables, "One-Sample", 3);
+    let row = (0..ks.rows.len())
+        .find(|&i| label(ks, i, 0) == "Exact Sig. (2-tailed)")
+        .unwrap();
+    assert!(empty(ks, row, 2));
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("normal has no exact significance")),
+        "{warnings:?}"
+    );
+    // two groups of 20: past 30 cases the median test is a chi-square, and EXACT adds Fisher's
+    let (tables, _) = run("INPUT PROGRAM.\nLOOP #i = 1 TO 20.\n\
+         COMPUTE g = 1.\nCOMPUTE x = #i.\nEND CASE.\n\
+         COMPUTE g = 2.\nCOMPUTE x = #i + 10.\nEND CASE.\nEND LOOP.\nEND FILE.\n\
+         END INPUT PROGRAM.\nNPAR TESTS /MEDIAN=x BY g(2,1) /METHOD=EXACT.");
+    let median = nth(&tables, "Median Test", 1);
+    near(value(median, "Median", 1), 15.5, 12);
+    near(value(median, "Exact Sig.", 1), 0.00384752730837753, 12);
+}
+
+#[test]
 fn weights_repeat_cases() {
     let weighted = "COMPUTE w2 = RND(weight * 2).\nWEIGHT BY w2.\n";
     let tables = survey(&format!(
@@ -843,4 +896,100 @@ NPAR TESTS /K-W=x BY g(1,4) /J-T=x BY g(1,4) /COCHRAN=p1 p2 p3 p4 p5 /MH=a WITH 
             "{test}: {warnings:?}"
         );
     }
+}
+
+#[test]
+fn large_weights_are_counted_not_copied() {
+    // a weight of 3 gives what the cases written out three times give
+    let rows = SMALL
+        .split_once("BEGIN DATA\n")
+        .and_then(|(_, rest)| rest.split_once("END DATA."))
+        .unwrap()
+        .0;
+    let tripled = format!(
+        "DATA LIST LIST /x y g.\nBEGIN DATA\n{}END DATA.",
+        rows.repeat(3)
+    );
+    let tests = "NPAR TESTS /MOSES=x BY g(1,2) /M-W=x BY g(1,2) /WILCOXON=x WITH y /METHOD=EXACT.";
+    let (weighted, _) = small(&format!("COMPUTE w = 3.\nWEIGHT BY w.\n{tests}"));
+    let (written, _) = run(&format!("{tripled}\n{tests}"));
+    for title in [
+        "Moses Test",
+        "Mann-Whitney Test",
+        "Wilcoxon Signed Ranks Test",
+    ] {
+        let (a, b) = (nth(&weighted, title, 0), nth(&written, title, 0));
+        assert_eq!(a.rows, b.rows, "{title}");
+    }
+    // a weight of a billion: the exact tests say they are too large, from the counts alone
+    let (tables, warnings) = small(
+        "COMPUTE w = 1E9.\nWEIGHT BY w.\n\
+         NPAR TESTS /M-W=x BY g(1,2) /WILCOXON=x WITH y /K-S=x BY g(1,2) /METHOD=EXACT.",
+    );
+    for warning in ["M-W: x has too many", "WILCOXON: x - y has too many"] {
+        assert!(
+            warnings.iter().any(|w| w.starts_with(warning)),
+            "{warning}: {warnings:?}"
+        );
+    }
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("two-sample Kolmogorov-Smirnov test of x needs too many steps")),
+        "{warnings:?}"
+    );
+    let ks = nth(&tables, "Two-Sample", 0);
+    near(num(ks, 0, 2), 2.0 / 3.0, 12);
+    assert!(empty(ks, 5, 2));
+}
+
+/// The upper tails of D of the twelve x values (D 0.1267, 0.1667 and 0.2832) under a
+/// million samples of the fitted normal, uniform and exponential in R.
+const P_NORMAL: f64 = 0.857383;
+const P_UNIFORM: f64 = 0.849088;
+const P_EXPONENTIAL: f64 = 0.074253;
+
+#[test]
+fn ks_sim_monte_carlo_significance() {
+    let syntax = "NPAR TESTS /K-S(NORMAL)=x /K-S(UNIFORM)=x /K-S(EXPONENTIAL)=x /K-S(POISSON)=x
+         /K-S(NORMAL 5 2)=x";
+    let (tables, _) = small(&format!("{syntax}."));
+    let row_of = |t: &Table, name: &str| (0..t.rows.len()).find(|&i| label(t, i, 0) == name);
+    // the upper tail of D from a million samples in R (lab/oracles/npar-kssim): 10000 samples
+    // land within four standard errors, and the interval is p -+ z(0.995) SE
+    for (n, truth) in [(0, P_NORMAL), (1, P_UNIFORM), (2, P_EXPONENTIAL)] {
+        let ks = nth(&tables, "One-Sample", n);
+        let at = row_of(ks, "Monte Carlo Sig. (2-tailed)").unwrap();
+        let p = num(ks, at, 2);
+        let se = (truth * (1.0 - truth) / 10_000.0).sqrt();
+        assert!((p - truth).abs() < 4.0 * se, "{n}: {p} against {truth}");
+        let half = 2.5758293035489004 * (p * (1.0 - p) / 10_000.0).sqrt();
+        assert_eq!(label(ks, at + 1, 1), "99% Confidence Interval Lower Bound");
+        near(num(ks, at + 1, 2), (p - half).max(0.0), 12);
+        near(num(ks, at + 2, 2), (p + half).min(1.0), 12);
+    }
+    // no simulation against the Poisson or with the parameters given
+    for n in [3, 4] {
+        assert!(row_of(nth(&tables, "One-Sample", n), "Monte Carlo Sig. (2-tailed)").is_none());
+    }
+    // NONORMAL leaves the normal out; SAMPLES and CIN set the draws and the level
+    let (tables, _) = small(&format!("{syntax} /KS_SIM NONORMAL SAMPLES(2000) CIN(95)."));
+    assert!(row_of(nth(&tables, "One-Sample", 0), "Monte Carlo Sig. (2-tailed)").is_none());
+    let ks = nth(&tables, "One-Sample", 1);
+    let at = row_of(ks, "Monte Carlo Sig. (2-tailed)").unwrap();
+    let p = num(ks, at, 2);
+    // a share of 2000 draws
+    near(p * 2000.0, (p * 2000.0).round(), 9);
+    assert_eq!(label(ks, at + 2, 1), "95% Confidence Interval Upper Bound");
+    // each test starts at the SET SEED value: the command twice gives the same numbers, and
+    // another seed other draws
+    let (twice, _) = small(&format!("{syntax}.\n{syntax}."));
+    let (seeded, _) = small(&format!("SET SEED=4321.\n{syntax}."));
+    let rows = |tables: &[Table], from: usize| -> Vec<Vec<Cell>> {
+        (from..from + 3)
+            .flat_map(|n| nth(tables, "One-Sample", n).rows.clone())
+            .collect()
+    };
+    assert_eq!(rows(&twice, 0), rows(&twice, 5));
+    assert_ne!(rows(&twice, 0), rows(&seeded, 0));
 }

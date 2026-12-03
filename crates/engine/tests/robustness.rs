@@ -20,21 +20,21 @@ use statscraft_data::Dataset;
 use statscraft_engine::session::Session;
 
 /// xorshift64: a fixed sequence, so every run checks the same inputs.
-struct Rng(u64);
+pub(crate) struct Rng(pub(crate) u64);
 
 impl Rng {
-    fn next(&mut self) -> u64 {
+    pub(crate) fn next(&mut self) -> u64 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
         self.0
     }
 
-    fn below(&mut self, n: usize) -> usize {
+    pub(crate) fn below(&mut self, n: usize) -> usize {
         (self.next() % n.max(1) as u64) as usize
     }
 
-    fn pick<'a, T>(&mut self, items: &'a [T]) -> &'a T {
+    pub(crate) fn pick<'a, T>(&mut self, items: &'a [T]) -> &'a T {
         &items[self.below(items.len())]
     }
 }
@@ -436,7 +436,9 @@ fn extremes() -> Vec<String> {
         "\u{feff}FREQUENCIES age.".to_string(),
         "FREQUENCIES age.\u{0}\u{1}\u{7f}".to_string(),
         "FREQ\u{0}UENCIES age.".to_string(),
-        format!("FREQUENCIES {}.", "age ".repeat(20000)),
+        // a list of 5000 names: each is a table of its own, 36 KB in a release build and
+        // several times that in a debug one, so 20000 of them fill the memory by their output
+        format!("FREQUENCIES {}.", "age ".repeat(5000)),
         format!("FREQUENCIES {}.", "x".repeat(100000)),
         format!("COMPUTE {} = 1.", "x".repeat(100000)),
         format!("VARIABLE LABELS age '{}'.", "a".repeat(1_000_000)),
@@ -573,7 +575,7 @@ fn tokens(text: &str) -> Vec<String> {
     out
 }
 
-fn mutate(seed: &str, vocabulary: &[String], rng: &mut Rng) -> String {
+pub(crate) fn mutate(seed: &str, vocabulary: &[String], rng: &mut Rng) -> String {
     let mut t = tokens(seed);
     if t.is_empty() {
         t.push(String::new());
@@ -678,7 +680,7 @@ fn mutate(seed: &str, vocabulary: &[String], rng: &mut Rng) -> String {
 }
 
 /// The words of the help diagrams and the variable names, for inserted tokens.
-fn vocabulary() -> Vec<String> {
+pub(crate) fn vocabulary() -> Vec<String> {
     let mut words: Vec<String> = statscraft_syntax::command_specs()
         .iter()
         .flat_map(|s| {
@@ -760,6 +762,91 @@ fn work_dir() -> &'static Path {
     })
 }
 
+/// An error's text must be fit to show: the call site of each `flaw!` is its own place for the
+/// report, so one run lists each kind of flaw once.
+macro_rules! flaw {
+    ($($arg:tt)*) => {
+        panic!("error quality {}", format!($($arg)*))
+    };
+}
+
+/// Words that only appear in a message when a value was printed the way the program sees it.
+const LEAKS: &[&str] = &[
+    "Some",
+    "None",
+    "Err",
+    "Ok",
+    "Span",
+    "SyntaxError",
+    "Failure",
+    "null",
+    "undefined",
+    "NaN",
+    "inf",
+    "Infinity",
+    "unwrap",
+];
+
+/// What every error has to be, whatever made it: a message that says something, no debug text or
+/// non-finite number in it, and a place in the syntax for an error that came from reading or
+/// running a command.
+fn error_quality(source: &str, failure: &statscraft_engine::session::Failure) {
+    let message = &failure.message;
+    if message.trim().is_empty() {
+        flaw!("empty message of a {} error", failure.kind);
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    if let Some(twice) = failure.expected.iter().find(|e| !seen.insert(e.as_str())) {
+        flaw!("{twice} twice in the expected list of: {message}");
+    }
+    if failure.expected.iter().any(|e| e.trim().is_empty()) {
+        flaw!("an empty entry in the expected list of: {message}");
+    }
+    if message != message.trim() {
+        flaw!("blanks around the message: {message:?}");
+    }
+    // an INSERT or INCLUDE reads another file, whose lines are not these
+    let upper = source.to_ascii_uppercase();
+    if upper.contains("INSERT") || upper.contains("INCLUDE") {
+        return;
+    }
+    if message.contains(['{', '}']) && !source.contains(['{', '}']) {
+        flaw!("braces in a message that the input has none of: {message}");
+    }
+    for word in message.split(|c: char| !c.is_alphanumeric()) {
+        if LEAKS.contains(&word) && !source.contains(word) {
+            flaw!("the word {word} in a message: {message}");
+        }
+    }
+    let lines: Vec<&str> = source.lines().collect();
+    if failure.kind == "syntax" || failure.kind == "run" {
+        match failure.line {
+            None if failure.kind == "syntax" => flaw!("a syntax error with no line: {message}"),
+            None if failure.kind == "run" => flaw!("a run error with no line: {message}"),
+            None => {}
+            Some(line) if line == 0 || line as usize > lines.len().max(1) => {
+                flaw!("line {line} of a {}-line input: {message}", lines.len())
+            }
+            Some(line) => {
+                // inside the expansion of a macro or an inserted file the column is that text's
+                // (the hint says "in ...")
+                let inside = failure
+                    .hint
+                    .as_deref()
+                    .is_some_and(|h| h.starts_with("in "));
+                if let Some(column) = failure.column.filter(|_| !inside) {
+                    let width = lines
+                        .get(line as usize - 1)
+                        .map_or(0, |l| l.chars().count());
+                    if column == 0 || column as usize > width + 1 {
+                        flaw!("column {column} of a line of {width} characters: {message}");
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn survey() -> Dataset {
     static DATA: OnceLock<Dataset> = OnceLock::new();
     DATA.get_or_init(|| {
@@ -807,6 +894,11 @@ fn run_one(
             if let Ok(result) = &result {
                 let _ = result.output(false, check);
                 let _ = result.output(true, check);
+            }
+            if let Err(errors) = &result {
+                for failure in errors {
+                    error_quality(&source, failure);
+                }
             }
             let _ = session.describe(false);
             let _ = send.send(());
@@ -993,6 +1085,11 @@ fn spawn_child(from: usize, memory_kib: usize) -> (mpsc::Receiver<String>, std::
             "robustness::mutated_syntax_never_crashes",
         ])
         .env("FUZZ_CHILD", from.to_string())
+        // the limit counts address space, and the allocator gives every thread that allocates an
+        // arena of 64 MB of it (the sixteen threads of the engine's pool take 1 GB of the 1.5
+        // GB, so an input that needs 100 MB aborted with no fault of its own); two arenas keep
+        // the limit meaning what it says
+        .env("MALLOC_ARENA_MAX", "2")
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
         .spawn()
@@ -1156,6 +1253,28 @@ const REGRESSIONS: &[(&str, &str)] = &[
     ),
     (
         "DATA LIST FREE /y.\nBEGIN DATA\n1\nEND DATA.\nCOMPUTE x = IDF.F(0.5, 1e300, 1e300).\nLIST x.",
+        "ok:",
+    ),
+    // a sum of 100,000 incomplete betas of a shape the fraction cannot take: minutes (the sum is
+    // NaN with its first term now)
+    (
+        "DATA LIST FREE /y.\nBEGIN DATA\n1\nEND DATA.\nCOMPUTE x = NCDF.BETA(0.5, 1e300, 1, 123456789).\nLIST x.",
+        "ok:",
+    ),
+    (
+        "XGRAPH ([HISTOBAR]) BY age /BIN SIZE=COUNT(2147483648).",
+        "bins, more than the 100000",
+    ),
+    // Fisher's exact test of a 2 x 2 table of a weight of 1E20: an index of 2^64 - 1
+    (
+        "DATA LIST FREE /g h w.\nBEGIN DATA\n1 1 99999999999999999999\n1 2 1\n2 1 2\n2 2 7\n\
+         END DATA.\nWEIGHT BY w.\nCROSSTABS g BY h /STATISTICS=CHISQ.",
+        "ok:",
+    ),
+    (
+        "DATA LIST FREE /g h w.\nBEGIN DATA\n1 1 99999999999999999999\n1 2 1\n2 1 2\n2 2 7\n\
+         END DATA.\nWEIGHT BY w.\nBAYES LOGLINEAR /TABLE g BY h /INFERENCE ANALYSIS=BAYESFACTOR \
+         /PRINT SUPPRESS_TABLE=TRUE.",
         "ok:",
     ),
 ];
@@ -1704,4 +1823,59 @@ fn damaged_workbooks_never_crash() {
         }
     }
     assert!(troubles.is_empty(), "{}", troubles.join("\n"));
+}
+
+/// The errors of `source` as a run gives them.
+fn failures(source: &str) -> Vec<statscraft_engine::session::Failure> {
+    match Session::default().run(source, None) {
+        Err(errors) => errors,
+        Ok(_) => panic!("{source:?} should fail"),
+    }
+}
+
+#[test]
+fn a_block_left_open_at_the_end_of_a_run_names_the_last_line() {
+    for (source, line) in [
+        ("DATA LIST LIST /id.\n", 1),
+        (
+            "DATA LIST LIST /id.\nBEGIN DATA\n1\nEND DATA.\nDO IF id = 1.\nCOMPUTE x = 1.\n",
+            6,
+        ),
+        (
+            "DATA LIST LIST /id.\nBEGIN DATA\n1\nEND DATA.\nLOOP #i = 1 TO 3.\n",
+            5,
+        ),
+    ] {
+        let errors = failures(source);
+        assert_eq!(errors.len(), 1, "{source:?}: {errors:?}");
+        assert_eq!(errors[0].line, Some(line), "{source:?}: {errors:?}");
+    }
+}
+
+/// A MATRIX program keeps no origin for its lines: an error in what a macro made of one has a
+/// column of the expansion, and the hint says that.
+#[test]
+fn an_error_in_the_expansion_inside_a_matrix_program_says_so() {
+    let errors = failures(
+        "DEFINE !square (m = !TOKENS(1))\nCOMPUTE !m = !m  SEPARATOR * !m.\n!ENDDEFINE.\n\
+         MATRIX.\nCOMPUTE X = {1, 1; 0, 1}.\n!square m=X.\nPRINT X.\nEND MATRIX.",
+    );
+    assert_eq!(errors[0].line, Some(6), "{errors:?}");
+    let hint = errors[0].hint.as_deref().unwrap_or("");
+    assert!(hint.starts_with("in the expansion of a macro"), "{hint}");
+    // an error on a line of the source says nothing of the kind
+    let errors = failures("MATRIX.\nCOMPUTE X = 1 SEPARATOR 2.\nEND MATRIX.");
+    assert!(errors[0].hint.is_none(), "{errors:?}");
+}
+
+#[test]
+fn an_error_in_a_macro_expansion_says_so_whatever_hint_it_has() {
+    // the body holds a period inside its line: the column is the expansion's, not the call's
+    let errors = failures("DEFINE !m() FREQUENCIES age. age. !ENDDEFINE.\n!m.\n");
+    let hint = errors[0].hint.as_deref().unwrap_or("");
+    assert_eq!(errors[0].line, Some(2), "{errors:?}");
+    assert!(
+        hint.starts_with("in the expansion of macro !M; a period ends a command"),
+        "{hint}"
+    );
 }

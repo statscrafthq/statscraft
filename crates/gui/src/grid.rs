@@ -1,7 +1,8 @@
 //! Which part of a large grid is visible, so only those cells are drawn, where a click lands,
 //! where the keyboard moves the selected cell, what is selected, and the text a selection copies.
 
-use eframe::egui::{Key, Vec2};
+use crate::i18n::t_args;
+use eframe::egui::{Key, Pos2, Rect, Vec2, pos2};
 use std::collections::BTreeSet;
 use std::ops::Range;
 
@@ -206,11 +207,23 @@ pub fn copy(
     headers: &[String],
     cell: impl Fn(usize, usize) -> String,
 ) -> Result<String, String> {
+    copy_up_to(selection, size, headers, COPY_CAP, cell)
+}
+
+/// `copy` with the cap as a parameter, so a test can reach it with a few cells.
+fn copy_up_to(
+    selection: &Selection,
+    size: (usize, usize),
+    headers: &[String],
+    cap: usize,
+    cell: impl Fn(usize, usize) -> String,
+) -> Result<String, String> {
     let span = selection.span(size);
     let cells = span.0.len() * span.1.len();
-    if cells > COPY_CAP {
-        return Err(format!(
-            "{cells} cells is too much to copy at once; copy at most {COPY_CAP}"
+    if cells > cap {
+        return Err(t_args(
+            "core-copy-too-much",
+            &[("cells", cells.into()), ("most", cap.into())],
         ));
     }
     if !selection.is_wide() && cells == 1 {
@@ -330,6 +343,48 @@ pub fn scroll_to(start: f64, end: f64, len: f64, scroll: f64) -> f64 {
     .min(start)
 }
 
+/// The point to look under for a drag that began on `from` and whose pointer is at `pointer`,
+/// in a grid shown in `view` with the row numbers `number_width` wide and the header row
+/// `header_height` high. A drag held beyond the cells counts as at their edge, and the scroll
+/// brings the rest; along a header the columns follow the pointer whatever its height, along
+/// the row numbers the rows follow it whatever its width. `None` for a drag from elsewhere.
+pub fn drag_point(
+    from: Hit,
+    pointer: Pos2,
+    view: Rect,
+    number_width: f32,
+    header_height: f32,
+) -> Option<Pos2> {
+    let near = view.min + Vec2::new(number_width, header_height);
+    // the far corner is never before the near one, which a clamp would panic on
+    let far = pos2(
+        (view.max.x - 1.0).max(near.x),
+        (view.max.y - 1.0).max(near.y),
+    );
+    let inside = pointer.clamp(near, far);
+    match from {
+        Hit::Cell(..) => Some(inside),
+        Hit::Header(_) => Some(pos2(inside.x, view.min.y + header_height / 2.0)),
+        Hit::Number(_) => Some(pos2(view.min.x + number_width / 2.0, inside.y)),
+        Hit::Corner => None,
+    }
+}
+
+/// How fast a grid scrolls, in points a second, while a drag holds the pointer at `pos` along
+/// one axis of the cells' view `low` to `high`: nothing inside, and outward the further the
+/// pointer is out (negative before `low`, positive past `high`), up to a top speed.
+pub fn edge_speed(pos: f32, low: f32, high: f32) -> f64 {
+    let out = if pos < low {
+        pos - low
+    } else if pos > high {
+        pos - high
+    } else {
+        return 0.0;
+    };
+    let speed = (60.0 + 12.0 * f64::from(out.abs())).min(2000.0);
+    speed.copysign(f64::from(out))
+}
+
 /// A scroll kept within the cells: never before the first, never past showing the last.
 pub fn clamp_scroll(scroll: f64, content: f64, view: f64) -> f64 {
     scroll.min(content - view).max(0.0)
@@ -362,6 +417,56 @@ pub fn width_command(name: &str, width: f32, char_width: f32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_drag_held_beyond_the_cells_counts_as_at_their_edge_along_its_own_axis() {
+        let view = Rect::from_min_max(pos2(10.0, 20.0), pos2(410.0, 320.0));
+        let (numbers, header) = (50.0, 30.0);
+        let point = |from, x, y| drag_point(from, pos2(x, y), view, numbers, header);
+        // from a cell: held past the right and below, it is the last visible corner
+        assert_eq!(
+            point(Hit::Cell(1, 1), 900.0, 900.0),
+            Some(pos2(409.0, 319.0))
+        );
+        // and over the header or the row numbers, the first visible cell
+        assert_eq!(point(Hit::Cell(1, 1), 0.0, 0.0), Some(pos2(60.0, 50.0)));
+        // from a header: the column follows the pointer sideways, at any height
+        assert_eq!(point(Hit::Header(2), 900.0, 900.0), Some(pos2(409.0, 35.0)));
+        assert_eq!(point(Hit::Header(2), 200.0, 25.0), Some(pos2(200.0, 35.0)));
+        // from a row number: the row follows the pointer up and down, at any width
+        assert_eq!(point(Hit::Number(2), 900.0, 900.0), Some(pos2(35.0, 319.0)));
+        assert_eq!(point(Hit::Number(2), 12.0, 150.0), Some(pos2(35.0, 150.0)));
+        assert_eq!(point(Hit::Corner, 100.0, 100.0), None);
+        // a view smaller than the header and the numbers does not panic
+        let tiny = Rect::from_min_max(pos2(0.0, 0.0), pos2(20.0, 10.0));
+        assert!(drag_point(Hit::Cell(0, 0), pos2(5.0, 5.0), tiny, numbers, header).is_some());
+        // and what lies under those points is the column or the row that was meant
+        let offsets = offsets(&[40.0; 20]);
+        let sizes = (numbers, header, 20.0);
+        let under = |p: Pos2| hit(p - view.min, (0.0, 0.0), sizes, &offsets, 100);
+        // the last visible column and row, not none
+        let along_header = point(Hit::Header(0), 900.0, 900.0).unwrap();
+        assert_eq!(under(along_header), Some(Hit::Header(8)));
+        let along_numbers = point(Hit::Number(0), 900.0, 900.0).unwrap();
+        assert_eq!(under(along_numbers), Some(Hit::Number(13)));
+    }
+
+    #[test]
+    fn a_drag_inside_the_cells_does_not_scroll_and_one_outside_does_toward_the_pointer() {
+        assert_eq!(edge_speed(300.0, 100.0, 500.0), 0.0);
+        assert_eq!(edge_speed(100.0, 100.0, 500.0), 0.0);
+        assert_eq!(edge_speed(500.0, 100.0, 500.0), 0.0);
+        assert!(edge_speed(510.0, 100.0, 500.0) > 0.0);
+        assert!(edge_speed(90.0, 100.0, 500.0) < 0.0);
+        // further out is faster, the same on both sides, and there is a top speed
+        assert!(edge_speed(540.0, 100.0, 500.0) > edge_speed(510.0, 100.0, 500.0));
+        assert_eq!(
+            edge_speed(560.0, 100.0, 500.0),
+            -edge_speed(40.0, 100.0, 500.0)
+        );
+        assert_eq!(edge_speed(1.0e6, 100.0, 500.0), 2000.0);
+        assert_eq!(edge_speed(-1.0e6, 100.0, 500.0), -2000.0);
+    }
 
     #[test]
     fn only_the_rows_in_view_are_visible() {
@@ -635,15 +740,16 @@ mod tests {
             copy(&case, (5, 2), &headers, cell).unwrap(),
             "a\tb\nr3 c0\tr3 c1\n"
         );
-        // three million cases of one column
+        // one cell more than the cap is too much, the cap itself is not; the cap is a constant
+        assert_eq!(COPY_CAP, 2_000_000);
         let mut column = Selection::cell((0, 0));
         column.click_column(0, false, false);
-        let error = copy(&column, (3_000_000, 2), &headers, cell).unwrap_err();
+        let error = copy_up_to(&column, (11, 2), &headers, 10, cell).unwrap_err();
         assert_eq!(
             error,
-            "3000000 cells is too much to copy at once; copy at most 2000000"
+            "11 cells is too much to copy at once; copy at most 10"
         );
-        assert!(copy(&column, (2_000_000, 2), &headers, |_, _| String::new()).is_ok());
+        assert!(copy_up_to(&column, (10, 2), &headers, 10, |_, _| String::new()).is_ok());
     }
 
     #[test]

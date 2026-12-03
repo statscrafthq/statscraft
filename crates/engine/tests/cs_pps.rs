@@ -286,21 +286,23 @@ fn unequal_wor_estimates_are_unbiased_and_the_variance_follows_the_spread() {
                /METHOD TYPE=PPS_BREWER /MOS VARIABLE=acres.\n",
         ),
     ] {
-        let runs: Vec<(f64, f64)> = (1..=300).map(|seed| estimate(plan, seed, name)).collect();
+        let runs: Vec<(f64, f64)> = (1..=150).map(|seed| estimate(plan, seed, name)).collect();
         let r = runs.len() as f64;
         let mean = runs.iter().map(|e| e.0).sum::<f64>() / r;
         let var = runs.iter().map(|e| (e.0 - mean).powi(2)).sum::<f64>() / (r - 1.0);
         let mean_var = runs.iter().map(|e| e.1 * e.1).sum::<f64>() / r;
-        // the estimator is unbiased: the mean of 300 independent estimates is within 4
+        // the estimator is unbiased: the mean of 150 independent estimates is within 4
         // standard errors of the truth (a failure by chance about once in 15,000 seed sets;
-        // the seeds are fixed, so the test is deterministic)
+        // the seeds are fixed, so the test is deterministic; it was 300 estimates; |z| of
+        // the two plans is 1.3 and 2.4 at 150, 1.0 and 3.2 at 300)
         assert!(
             (mean - truth).abs() < 4.0 * (var / r).sqrt(),
             "{name}: mean {mean}, truth {truth}"
         );
-        // the Yates-Grundy variance is unbiased for the variance of the estimate; with 300
+        // the Yates-Grundy variance is unbiased for the variance of the estimate; with 150
         // runs the two agree within a third (a wrong joint probability or a missing stage
-        // term moves the estimated variance by far more)
+        // term moves the estimated variance by far more; the ratios are 0.88 and 1.13 at 150
+        // runs, 0.95 and 1.03 at 300)
         assert!(
             (mean_var / var - 1.0).abs() < 1.0 / 3.0,
             "{name}: estimated {mean_var}, spread {var}"

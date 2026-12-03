@@ -1,18 +1,9 @@
 //! End-to-end tests of the command line, each in its own temporary working directory.
 
-use std::path::PathBuf;
+use crate::common::{Workdir, fixture, workbook_parts};
 use std::process::{Command, Output};
 
-struct Workdir(PathBuf);
-
 impl Workdir {
-    fn new(tag: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("statscraft-cli-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        Self(dir)
-    }
-
     fn run(&self, args: &[&str]) -> Output {
         Command::new(env!("CARGO_BIN_EXE_statscraft"))
             .args(args)
@@ -36,17 +27,8 @@ impl Workdir {
     }
 }
 
-impl Drop for Workdir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 fn get_fixture(name: &str) -> String {
-    format!(
-        "GET FILE='{}/../../tests/fixtures/{name}'.",
-        env!("CARGO_MANIFEST_DIR")
-    )
+    format!("GET FILE='{}'.", fixture(name))
 }
 
 fn label_of(description: &serde_json::Value, variable: &str) -> String {
@@ -384,23 +366,6 @@ SELECT IF q1_satisfaction > 3.";
     assert_eq!(description["variable_count"], 23);
 }
 
-/// The parts of a workbook, without docProps/core.xml, which holds the time it was written.
-fn workbook_parts(path: &std::path::Path) -> Vec<(String, String)> {
-    use std::io::Read;
-    let mut zip = zip::ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap();
-    let mut parts = Vec::new();
-    for i in 0..zip.len() {
-        let mut file = zip.by_index(i).unwrap();
-        let mut text = String::new();
-        file.read_to_string(&mut text).unwrap();
-        let name = file.name().unwrap().to_string();
-        if name != "docProps/core.xml" {
-            parts.push((name, text));
-        }
-    }
-    parts
-}
-
 fn sheet_names(path: &std::path::Path) -> Vec<String> {
     let parts = workbook_parts(path);
     let (_, workbook) = parts.iter().find(|(n, _)| n == "xl/workbook.xml").unwrap();
@@ -459,7 +424,12 @@ fn xlsx_no_titles_leaves_out_the_title_rows_and_keeps_the_sheet_names() {
 
 /// A made-up plugin at version 1.0.0 that offers updates: its update check prints `answer`.
 #[cfg(unix)]
-fn updating_plugin(dir: &std::path::Path, name: &str, updates: bool, answer: &str) -> PathBuf {
+fn updating_plugin(
+    dir: &std::path::Path,
+    name: &str,
+    updates: bool,
+    answer: &str,
+) -> std::path::PathBuf {
     use std::os::unix::fs::PermissionsExt;
     let plugin = dir.join(name);
     let script = format!(
@@ -678,7 +648,10 @@ fn a_syntax_file_in_a_legacy_code_page_is_read_by_detection_or_by_name() {
     // without --encoding the system's legacy code page decodes the byte to one character
     dir.ok(&["run", "legacy.sps"]);
     let description = dir.json(&["describe", "out.sav", "--json"]);
-    assert_eq!(label_of(&description, "age").chars().count(), 4);
+    let label = label_of(&description, "age");
+    assert_eq!(label.chars().count(), 4);
+    // a byte no code page maps would come out as the replacement character, also one character
+    assert!(!label.contains('\u{FFFD}'), "{label}");
     let out = dir.run(&["run", "legacy.sps", "--encoding", "klingon"]);
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("unknown encoding klingon"));
@@ -1153,21 +1126,30 @@ fn a_file_session_keeps_which_output_document_is_designated() {
 }
 
 /// Every command example that reads the sample file runs on it without an error or a warning,
-/// and still prints the output its page shows.
+/// and still prints the output its page shows. In this process, through the session the command
+/// line runs its syntax in: `statscraft run` prints what `output_with` makes, and reading the
+/// file and the arguments are tested by the tests of the command line above.
 #[test]
 fn examples_on_the_sample_file_run() {
     let sample = format!(
         "{}/../../docs/sample/survey.sav",
         env!("CARGO_MANIFEST_DIR")
     );
-    let specs = statscraft_syntax::command_specs()
+    let specs: Vec<_> = statscraft_syntax::command_specs()
         .iter()
-        .filter(|spec| spec.example.contains("survey.sav"));
+        .filter(|spec| spec.example.contains("survey.sav"))
+        .collect();
+    assert!(!specs.is_empty(), "no command example reads survey.sav");
     for spec in specs {
+        // a folder of its own for each, as the example may write files
         let dir = Workdir::new(&format!("example-{}", spec.name.replace(' ', "-")));
         std::fs::copy(&sample, dir.0.join("survey.sav")).unwrap();
-        std::fs::write(dir.0.join("example.sps"), spec.example).unwrap();
-        let out = dir.ok(&["run", "example.sps"]);
+        let mut session = statscraft_engine::session::Session::default();
+        session.set_work_dir(dir.0.clone()).unwrap();
+        let result = session
+            .run(spec.example, None)
+            .unwrap_or_else(|e| panic!("{}: {e:?}", spec.name));
+        let out = result.output_with(false, false, false);
         assert!(!out.contains("warning:"), "{}: {out}", spec.name);
         if let Some(expected) = statscraft_syntax::example_output(spec.name) {
             assert!(
@@ -1177,4 +1159,126 @@ fn examples_on_the_sample_file_run() {
             );
         }
     }
+}
+
+#[test]
+fn bad_files_and_names_give_messages_that_say_what_is_wrong() {
+    let dir = Workdir::new("badfiles");
+    let text = |args: &[&str]| {
+        let out = dir.run(args);
+        assert!(!out.status.success(), "{args:?}");
+        String::from_utf8_lossy(&out.stderr).to_string()
+    };
+    // a file with nothing in it, and one that is not a data file
+    std::fs::write(dir.0.join("empty.sav"), b"").unwrap();
+    std::fs::write(dir.0.join("text.sav"), b"\x9d\xce\xa2\x59 and more").unwrap();
+    let empty = text(&["describe", "empty.sav"]);
+    assert!(empty.contains("empty or cut short"), "{empty}");
+    assert!(!empty.contains("buffer"), "{empty}");
+    let other = text(&["describe", "text.sav"]);
+    assert!(
+        other.contains("starts with the bytes 9D CE A2 59"),
+        "{other}"
+    );
+    // a character that shows as nothing is named by its code
+    let control = text(&["run", "-e", "\u{3}FREQUENCIES x."]);
+    assert!(control.contains("unexpected character U+0003"), "{control}");
+    // a session name is a folder name
+    let long = "a".repeat(65);
+    let name = text(&["run", "-s", &long, "-e", "FREQUENCIES x."]);
+    assert!(name.contains("at most 64 characters"), "{name}");
+    let ok = "a".repeat(64);
+    let out = dir.run(&[
+        "run",
+        "-s",
+        &ok,
+        "-e",
+        "DATA LIST FREE /x.\nBEGIN DATA\n1\nEND DATA.",
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// `statscraft code`: a script from a file and from standard input, with the file sessions of
+/// `statscraft mcp`; the home, data and runtime folders are the test's own, so no open window
+/// is reached.
+#[test]
+fn code_runs_a_script_from_a_file_and_from_standard_input() {
+    use std::io::Write;
+    let dir = Workdir::new("code");
+    std::fs::create_dir_all(dir.0.join("home")).unwrap();
+    let command = || {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_statscraft"));
+        command
+            .current_dir(&dir.0)
+            .env("HOME", dir.0.join("home"))
+            .env("USERPROFILE", dir.0.join("home"))
+            .env("XDG_DATA_HOME", dir.0.join("data"))
+            .env("LOCALAPPDATA", dir.0.join("data"))
+            .env("XDG_RUNTIME_DIR", dir.0.join("runtime"));
+        command
+    };
+    let script = dir.0.join("count.js");
+    std::fs::write(
+        &script,
+        format!(
+            "async () => {{\n  console.log('counting');\n  return statscraft.describe({{ file: {} }}).case_count;\n}}\n",
+            serde_json::json!(fixture("survey_basic.sav"))
+        ),
+    )
+    .unwrap();
+    let out = command().arg("code").arg(&script).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "200");
+    assert_eq!(String::from_utf8_lossy(&out.stderr).trim(), "counting");
+
+    let out = command()
+        .args(["code", "--json", script.to_str().unwrap()])
+        .output()
+        .unwrap();
+    let result: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(result["ok"], true);
+    assert_eq!(result["value"], 200);
+    assert_eq!(result["logs"], serde_json::json!(["counting"]));
+
+    // standard input, a file session kept where the MCP server keeps it
+    let mut child = command()
+        .args(["code", "-"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    write!(
+        child.stdin.take().unwrap(),
+        "async () => statscraft.run_syntax({{ session: 's', syntax: {} }}).ok",
+        serde_json::json!(format!("GET FILE='{}'.\n", fixture("survey_basic.sav")))
+    )
+    .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "true");
+    assert!(
+        dir.0
+            .join("data")
+            .join(if cfg!(windows) {
+                "Statscraft"
+            } else {
+                "statscraft"
+            })
+            .join("sessions/s/syntax.sps")
+            .exists()
+    );
+
+    // an error names its line and fails
+    std::fs::write(&script, "async () => {\n  throw new Error('stop');\n}\n").unwrap();
+    let out = command().arg("code").arg(&script).output().unwrap();
+    assert!(!out.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr).trim(),
+        "error: line 2, column 13: stop"
+    );
 }

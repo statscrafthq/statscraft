@@ -116,10 +116,14 @@ mod shift_values;
 mod simulation;
 mod spchart;
 mod split;
+#[cfg(test)]
+mod split_shortcuts_tests;
 mod stats;
 mod summarize;
 mod survival;
 mod table;
+#[cfg(test)]
+mod test_util;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -293,7 +297,10 @@ pub use discriminant::{
     ClassifyCases, Discriminant, DiscriminantAnalysis, DiscriminantMethod, DiscriminantPlots,
     DiscriminantRotate, DiscriminantSave, DiscriminantStatistics, Priors,
 };
-pub use encoding::{decode_syntax, encoding_for, legacy_encoding};
+pub use encoding::{
+    TextDecoder, decode_syntax, decode_text, decode_text_owned, encoding_for, has_other_mark,
+    legacy_encoding, plain_utf8,
+};
 pub use error::{Span, SyntaxError};
 pub use example_output::example_output;
 pub use factor::{
@@ -309,6 +316,7 @@ pub use genlin::{
     link_allowed, link_keyword,
 };
 pub use genlinmixed::{GenLinMixed, GlmmContrast, GlmmEmmeans, GlmmRandom, GlmmSave};
+pub use get_data::holds_password;
 pub use ggraph::{
     Bounds, ErrorFn, Ggraph, GplExpr, GplProgram, GplStatement, GraphDataset, GraphItem, GraphSpec,
     GraphStat, ToCases, read_gpl,
@@ -531,9 +539,11 @@ pub fn parse_raws(
             continue;
         }
         let mut depth = 0;
+        let mut deepest = 0;
         let end = (i + 1..raws.len()).find(|&j| match raws[j].name.as_str() {
             "DO REPEAT" => {
                 depth += 1;
+                deepest = deepest.max(depth);
                 false
             }
             "END REPEAT" if depth == 0 => true,
@@ -551,6 +561,18 @@ pub fn parse_raws(
             i += 1;
             continue;
         };
+        // each level reads the text of those inside it again, so the depth is bounded before it
+        // is read
+        if deepest + 1 > MAX_NESTED_REPEATS {
+            let start = raws[i].tokens.first().map_or(raws[i].end, |t| t.span);
+            let error = SyntaxError::new(
+                start,
+                format!("DO REPEAT is nested more than {MAX_NESTED_REPEATS} levels deep"),
+            );
+            out.push((i..end + 1, Err(error)));
+            i = end + 1;
+            continue;
+        }
         let mut repeat = match parse_command(&raws[i]) {
             Ok(Command::DoRepeat(repeat)) => repeat,
             other => {
@@ -585,6 +607,10 @@ pub fn parse_raws(
     }
     out
 }
+
+/// How deep DO REPEAT structures may stand in one another. The manual allows none inside a DO
+/// REPEAT; a few are harmless, but each level reads the whole text of those inside it.
+pub const MAX_NESTED_REPEATS: usize = 20;
 
 type ParsedRange = (std::ops::Range<usize>, Result<Command, SyntaxError>);
 
@@ -627,8 +653,8 @@ pub fn parse_command(raw: &RawCommand) -> Result<Command, SyntaxError> {
     parse_raw(raw)
         .map_err(error)
         .map_err(|error| match &raw.origin {
-            Some(origin) if error.hint.is_none() => error.hint(format!("in {origin}")),
-            _ => error,
+            Some(origin) => error.in_origin(origin),
+            None => error,
         })
 }
 

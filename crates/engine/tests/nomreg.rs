@@ -4,34 +4,10 @@
 //! the reference; the multinomial constant, the goodness-of-fit sums and the intercept-only
 //! likelihood were written out separately from the fitted probabilities.
 
+use crate::common::{run, run_error, values};
 use statscraft_data::Values;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
-
-fn run(engine: &mut Engine, source: &str) -> Vec<Table> {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    tables
-}
-
-fn run_error(source: &str) -> String {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut engine = Engine::default();
-    for command in &commands {
-        if let Err(error) = engine.execute(&command.command) {
-            return error.0;
-        }
-    }
-    panic!("no error");
-}
 
 /// The row headers of every row joined with " / ", an empty header taking the one above it.
 fn row_keys(table: &Table) -> Vec<String> {
@@ -92,14 +68,6 @@ fn check(tables: &[Table], title: &str, row: &str, column: &str, expected: f64) 
         (actual - expected).abs() <= 1e-6 * expected.abs().max(1.0),
         "{title} / {row} / {column}: {actual} != {expected}"
     );
-}
-
-fn values(engine: &Engine, name: &str) -> Vec<Option<f64>> {
-    let data = engine.dataset().unwrap();
-    match data.variable(name).unwrap().values() {
-        Values::Numeric(v) => (0..data.case_count()).map(|k| v.get(k)).collect(),
-        Values::String(_) => panic!("{name} is a string"),
-    }
 }
 
 /// How 84 invented commuters get to work: mode (1 walk, 2 bike, 3 bus), district (1 to 3, 9
@@ -896,6 +864,7 @@ fn nomreg_cellprob_of_a_factor_alone_fits_every_cell_exactly() {
         .find(|t| t.title == "Observed and Predicted Frequencies")
         .expect("the table");
     // with a factor alone the model is saturated: predicted = observed, residuals 0
+    let mut residuals = 0;
     for row in &table.rows {
         let (Cell::Number(observed), Cell::Number(predicted)) = (&row[2], &row[3]) else {
             panic!("{row:?}")
@@ -903,9 +872,13 @@ fn nomreg_cellprob_of_a_factor_alone_fits_every_cell_exactly() {
         assert!((observed - predicted).abs() < 1e-6, "{row:?}");
         if let Cell::Number(raw) = &row[6] {
             assert!(raw.abs() < 1e-6);
+            residuals += 1;
+        } else {
+            assert_eq!(row[6], Cell::Empty, "{row:?}");
         }
     }
     assert!(table.rows.len() >= 6);
+    assert!(residuals > 0, "no residual was checked");
 }
 
 // A single coefficient tested alone: the Wald of its logit is the Wald of the Parameter Estimates
@@ -990,5 +963,39 @@ fn nomreg_test_names_what_it_cannot_use() {
     assert!(
         error.contains("not an effect of the model") || error.contains("shift"),
         "{error}"
+    );
+}
+
+/// A predictor that separates the two outcomes completely: the fit ends on the likelihood
+/// criterion before CHKSEP (20) iterations, and still says that the estimates are not reliable.
+#[test]
+fn complete_separation_is_reported_even_when_the_fit_ends_before_the_check_starts() {
+    let mut engine = Engine::default();
+    run(
+        &mut engine,
+        "DATA LIST FREE /x b.\nBEGIN DATA\n1.2 0\n2.1 0\n2.9 0\n3.4 0\n4.1 0\n6.2 1\n6.9 1\n7.4 1\n8.8 1\n9.5 1\nEND DATA.\n",
+    );
+    run(&mut engine, "NOMREG b WITH x.");
+    assert!(
+        engine
+            .warnings()
+            .iter()
+            .any(|w| w.contains("complete separation")),
+        "{:?}",
+        engine.warnings()
+    );
+    // the same data with two cases of the other outcome inside the range are not separated
+    run(
+        &mut engine,
+        "DATA LIST FREE /x b.\nBEGIN DATA\n1.2 0\n2.1 0\n2.9 1\n3.4 0\n4.1 0\n6.2 1\n6.9 0\n7.4 1\n8.8 1\n9.5 1\nEND DATA.\n",
+    );
+    run(&mut engine, "NOMREG b WITH x.");
+    assert!(
+        !engine
+            .warnings()
+            .iter()
+            .any(|w| w.contains("complete separation")),
+        "{:?}",
+        engine.warnings()
     );
 }

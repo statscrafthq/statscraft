@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::ast::{Bound, MissingValue, Value};
+use crate::test_util::err;
 
 fn command(source: &str) -> Command {
     let (mut parsed, errors) = parse(source);
@@ -22,12 +23,6 @@ fn survival(source: &str) -> Survival {
         Command::Survival(s) => *s,
         other => panic!("{other:?}"),
     }
-}
-
-fn err(source: &str) -> String {
-    let (_, mut errors) = parse(source);
-    assert_eq!(errors.len(), 1, "{source}: {errors:?}");
-    errors.remove(0).message
 }
 
 #[test]

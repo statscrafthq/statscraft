@@ -5,34 +5,10 @@
 //! repeated measures model the multivariate linear model with polynomial contrasts written out
 //! as matrices. PSPP comparisons are in reference_models.rs.
 
+use crate::common::{number, run, run_error, values};
 use statscraft_data::Values;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
-
-fn run(engine: &mut Engine, source: &str) -> Vec<Table> {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    tables
-}
-
-fn run_error(source: &str) -> String {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut engine = Engine::default();
-    for command in &commands {
-        if let Err(error) = engine.execute(&command.command) {
-            return error.0;
-        }
-    }
-    panic!("no error");
-}
 
 /// The row headers of every row joined with " / ", an empty header taking the one above it.
 fn row_keys(table: &Table) -> Vec<String> {
@@ -79,23 +55,8 @@ fn cell<'t>(tables: &'t [Table], title: &str, row: &str, column: &str) -> &'t Ce
     panic!("no table {title} with row {row}");
 }
 
-fn number(cell: &Cell) -> f64 {
-    match cell {
-        Cell::Number(n) => *n,
-        other => panic!("not a number: {other:?}"),
-    }
-}
-
 fn close(actual: f64, expected: f64) -> bool {
     (actual - expected).abs() <= 1e-8 * expected.abs().max(1.0)
-}
-
-fn values(engine: &Engine, name: &str) -> Vec<Option<f64>> {
-    let data = engine.dataset().unwrap();
-    match data.variable(name).unwrap().values() {
-        Values::Numeric(v) => (0..data.case_count()).map(|k| v.get(k)).collect(),
-        Values::String(_) => panic!("{name} is a string"),
-    }
 }
 
 /// y, the factors a (three levels) and b (two), a covariate x and a whole-number weight w;
@@ -2123,6 +2084,139 @@ fn random_three_way_synthesizes_an_error_term_with_a_negative_coefficient() {
     assert!(close(ems(&t, "A * B * C", "Var(A * B * C)"), 2.0));
 }
 
+// Balanced two-way random model with population frequency weights (w = 1e6): E'E has diagonal
+// entries from 1 to ~1e14, so unscaled ginverse dropped MS(Error) and broke the F tests.
+// Expected values from lab/oracles/glm-thresholds-r/oracle.R.
+#[test]
+fn random_weighted_balanced_two_way_keeps_error_term_at_population_weights() {
+    let data = "DATA LIST FREE /A B y.
+BEGIN DATA
+1 1 12
+1 1 14
+1 1 13
+1 2 18
+1 2 20
+1 2 19
+1 3 15
+1 3 17
+1 3 16
+1 4 22
+1 4 24
+1 4 23
+2 1 15
+2 1 17
+2 1 16
+2 2 20
+2 2 22
+2 2 21
+2 3 19
+2 3 21
+2 3 20
+2 4 25
+2 4 27
+2 4 26
+3 1 11
+3 1 13
+3 1 12
+3 2 16
+3 2 18
+3 2 17
+3 3 14
+3 3 16
+3 3 15
+3 4 23
+3 4 25
+3 4 24
+END DATA.
+COMPUTE w = 1000000.
+WEIGHT BY w.
+UNIANOVA y BY A B /RANDOM=B /DESIGN=A B A*B.
+";
+    let mut engine = Engine::default();
+    let t = run(&mut engine, data);
+    assert!(engine.warnings().is_empty(), "{:?}", engine.warnings());
+    for (source, f, df, ms_err) in [
+        ("Intercept", 68.576994434137, 3.0, 179_666_666.66666675),
+        ("A", 24.652173913043, 6.0, 1_916_666.666666667),
+        ("B", 93.739130434783, 6.0, 1_916_666.666666667),
+        ("A * B", 2_874_999.0416666665, 35_999_988.0, 0.666666888889),
+    ] {
+        assert!(close(mixed(&t, source, "Hypothesis", "F"), f), "{source} F");
+        assert!(close(mixed(&t, source, "Error", "df"), df), "{source} df");
+        assert!(
+            close(mixed(&t, source, "Error", "Mean Square"), ms_err),
+            "{source} MS_err"
+        );
+    }
+}
+
+// 2x2 design with empty cell (2,2): A*B is random with 0 df (so q(A*B) = 0), while Var(A*B)
+// still enters the expected mean squares of A and B. When testing B, B's own mean square must be
+// excluded from its error denominator (giving MS(Error), not 0.5*MS(B) + 0.5*MS(Error)).
+// Expected values from lab/oracles/glm-thresholds-r/oracle.R.
+#[test]
+fn random_excludes_own_mean_square_when_interaction_has_zero_df() {
+    let data = "DATA LIST FREE /A B y.
+BEGIN DATA
+1 1 10.0
+1 1 11.2
+1 1 9.8
+1 2 14.5
+1 2 15.1
+1 2 14.8
+2 1 12.1
+2 1 11.9
+2 1 12.6
+END DATA.
+UNIANOVA y BY A B /RANDOM=B /DESIGN=A B A*B.
+";
+    let mut engine = Engine::default();
+    let t = run(&mut engine, data);
+    assert!(close(ems(&t, "A", "Var(A * B)"), 3.0));
+    assert!(close(ems(&t, "B", "Var(B)"), 3.0));
+    assert!(close(ems(&t, "B", "Var(A * B)"), 3.0));
+    assert!(close(
+        mixed(&t, "B", "Error", "Mean Square"),
+        0.264444444444
+    ));
+    assert!(close(mixed(&t, "B", "Error", "df"), 6.0));
+    assert!(close(mixed(&t, "B", "Hypothesis", "F"), 113.168067226891));
+    assert!(close(
+        mixed(&t, "B", "Hypothesis", "Sig."),
+        4.066299757787e-5
+    ));
+    let tests = t
+        .iter()
+        .find(|t| t.title == "Tests of Between-Subjects Effects")
+        .unwrap();
+    let caption = tests.caption.as_deref().unwrap_or("");
+    let b_note = caption
+        .split("Error terms: ")
+        .nth(1)
+        .and_then(|rest| rest.split("; ").find(|part| part.starts_with("B:")))
+        .expect("B error note");
+    assert!(
+        !b_note.contains("MS(B)"),
+        "B used itself as error: {b_note}"
+    );
+    assert!(b_note.contains("MS(Error)"), "B error note: {b_note}");
+    assert!(close(
+        mixed(&t, "A", "Error", "Mean Square"),
+        15.095555555556
+    ));
+    assert!(close(mixed(&t, "A", "Error", "df"), 1.017737667572));
+    assert!(close(mixed(&t, "A", "Hypothesis", "F"), 0.346238775210));
+    assert!(close(mixed(&t, "A", "Hypothesis", "Sig."), 0.6600207903726));
+    assert!(
+        engine
+            .warnings()
+            .iter()
+            .any(|w| w.contains("expected mean square of B")),
+        "{:?}",
+        engine.warnings()
+    );
+}
+
 #[test]
 fn random_needs_factors_and_no_within_subjects_factor_and_treats_several_dependents_apart() {
     let message = run_error(&format!(
@@ -2142,13 +2236,65 @@ fn random_needs_factors_and_no_within_subjects_factor_and_treats_several_depende
         &mut engine,
         &format!("{RANDOM_BALANCED}COMPUTE y2 = y * 2."),
     );
-    let t = run(&mut engine, "GLM y y2 BY A B /RANDOM=B /DESIGN=A B A*B.");
-    let tests = t
-        .iter()
-        .filter(|t| t.title == "Tests of Between-Subjects Effects")
-        .count();
-    assert_eq!(tests, 2, "a univariate mixed model for each dependent");
+    let t = run(
+        &mut engine,
+        "GLM y y2 BY A B /RANDOM=B /PRINT=DESCRIPTIVE PARAMETER /EMMEANS=TABLES(A) \
+         /PLOT=PROFILE(A) /SAVE=PRED /DESIGN=A B A*B.",
+    );
+    let count = |title: &str| t.iter().filter(|t| t.title == title).count();
+    assert_eq!(
+        count("Tests of Between-Subjects Effects"),
+        2,
+        "a univariate mixed model for each dependent"
+    );
     assert!(t.iter().all(|t| !t.title.contains("Multivariate")));
+    // the univariate output of each dependent, the factor table once
+    assert_eq!(count("Between-Subjects Factors"), 1);
+    for title in [
+        "Descriptive Statistics",
+        "Parameter Estimates",
+        "Expected Mean Squares",
+    ] {
+        assert_eq!(count(title), 2, "{title}");
+    }
+    assert_eq!(count("Estimated Marginal Means: A"), 2, "EMMEANS of each");
+    assert_eq!(engine.take_charts().len(), 2, "a profile plot of each");
+    // y2 = 2 y, so its estimates and predictions are twice those of y
+    let estimates: Vec<&Table> = t
+        .iter()
+        .filter(|t| t.title == "Parameter Estimates")
+        .collect();
+    let first = |table: &Table| number(&table.rows[0][1]);
+    assert!(close(first(estimates[1]), 2.0 * first(estimates[0])));
+    let (p1, p2) = (values(&engine, "PRE_1"), values(&engine, "PRE_2"));
+    assert_eq!(p1.len(), 36);
+    for (a, b) in p1.iter().zip(&p2) {
+        assert!(close(b.unwrap(), 2.0 * a.unwrap()));
+    }
+}
+
+// ETASQ and OPOWER under RANDOM measure each effect against its error term: partial eta
+// squared F df1 / (F df1 + df2), the noncentrality F df1 and the power of F; expected values
+// from the F and the degrees of freedom of the balanced test above with R's pf and qf.
+#[test]
+fn random_gives_partial_eta_squared_and_observed_power_against_the_error_term() {
+    let mut engine = Engine::default();
+    let t = run(
+        &mut engine,
+        &format!(
+            "{RANDOM_BALANCED}UNIANOVA y BY A B /RANDOM=B /PRINT=ETASQ OPOWER /DESIGN=A B A*B."
+        ),
+    );
+    for (source, eta, ncp, power) in [
+        ("A", 0.605999489074, 9.22840664824, 0.544743393496),
+        ("B", 0.746186984557, 17.6394496536, 0.718027703731),
+        ("A * B", 0.256622467467, 8.28507581904, 0.43425036266),
+    ] {
+        let at = |c| mixed(&t, source, "Hypothesis", c);
+        assert!(close(at("Partial Eta Squared"), eta), "{source} eta");
+        assert!(close(at("Noncent. Parameter"), ncp), "{source} ncp");
+        assert!(close(at("Observed Power"), power), "{source} power");
+    }
 }
 
 /// Two measures (A and B) over three times, 14 subjects in two equal groups; the expected
@@ -2973,7 +3119,7 @@ fn outfile_writes_covariances_correlations_and_the_design_matrix() {
 }
 
 #[test]
-fn outfile_is_for_one_dependent_without_random_and_not_under_split_file() {
+fn outfile_is_for_one_dependent_without_random() {
     let message = run_error(&format!(
         "{DATA}\nDATASET DECLARE c.\nGLM y x BY a /OUTFILE COVB(c)."
     ));
@@ -2982,11 +3128,54 @@ fn outfile_is_for_one_dependent_without_random_and_not_under_split_file() {
         "{DATA}\nDATASET DECLARE c.\nUNIANOVA y BY a b /RANDOM=b /OUTFILE COVB(c)."
     ));
     assert!(message.contains("RANDOM"), "{message}");
-    let message = run_error(&format!(
-        "{DATA}\nDATASET DECLARE c.\nSORT CASES BY b.\nSPLIT FILE BY b.\n\
-         UNIANOVA y BY a /OUTFILE COVB(c)."
-    ));
-    assert!(message.contains("SPLIT FILE"), "{message}");
+}
+
+// Under SPLIT FILE every OUTFILE file holds the groups one after the other, the split variable
+// in front: each group's records are those of the same model run on that group's cases alone.
+#[test]
+fn outfile_under_split_file_holds_every_groups_records() {
+    let model = "UNIANOVA y BY a WITH x /DESIGN=a x \
+                 /OUTFILE COVB(covb) EFFECT(eff) DESIGN(des).";
+    let declare = "DATASET DECLARE covb.\nDATASET DECLARE eff.\nDATASET DECLARE des.\n";
+    let mut split = Engine::default();
+    run(
+        &mut split,
+        &format!("{DATA}\n{declare}SORT CASES BY b.\nSPLIT FILE BY b.\n{model}"),
+    );
+    let columns = ["P1", "P2", "P3", "P4", "P5", "DES_1", "DES_2"];
+    let of = |engine: &mut Engine, file: &str, name: &str| {
+        run(engine, &format!("DATASET ACTIVATE {file}."));
+        values(engine, name)
+    };
+    for (file, names) in [
+        ("covb", &columns[..5]),
+        ("des", &columns[5..]),
+        ("eff", &["SS", "DF", "F"][..]),
+    ] {
+        for name in names {
+            let mut expected: Vec<Option<f64>> = Vec::new();
+            let mut groups: Vec<Option<f64>> = Vec::new();
+            for level in [1, 2] {
+                let mut alone = Engine::default();
+                run(
+                    &mut alone,
+                    &format!("{DATA}\n{declare}SELECT IF b = {level}.\n{model}"),
+                );
+                let part = of(&mut alone, file, name);
+                groups.extend(part.iter().map(|_| Some(f64::from(level))));
+                expected.extend(part);
+            }
+            let got = of(&mut split, file, name);
+            assert_eq!(got.len(), expected.len(), "{file} {name}");
+            for (g, e) in got.iter().zip(&expected) {
+                match (g, e) {
+                    (Some(g), Some(e)) => assert!(close(*g, *e), "{file} {name}: {g} {e}"),
+                    _ => assert_eq!(g, e, "{file} {name}"),
+                }
+            }
+            assert_eq!(of(&mut split, file, "b"), groups, "{file} split variable");
+        }
+    }
 }
 
 // HCCOVB writes the robust covariance matrix of ROBUST with its diagonal terms only (blank off

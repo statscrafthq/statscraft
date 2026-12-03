@@ -33,7 +33,7 @@ Nominal and ordinal fields count as categorical, scale fields as continuous; a f
 
 FIRST makes the first value met in the data the success and needs exactly two values. A continuous field is cut at a point: values up to it are the success (binomial) or the first group (runs).
 
-Binomial, sign and McNemar are exact up to 25 cases, Mann-Whitney for small groups, Wald-Wolfowitz up to 30 cases, the median test of two groups up to 30 cases (Fisher), Moses always. K-S with parameters from the data draws NSAMPLES samples (default 1000) from SEED for a Monte Carlo significance with a MC\_CILEVEL interval; NORMAL=SAMPLE(SIMULATION=FALSE) uses the Lilliefors table.
+Binomial, sign and McNemar are exact up to 25 cases, Mann-Whitney for small groups, Wald-Wolfowitz up to 30 cases, the median test of two groups up to 30 cases (Fisher), Moses always. K-S with parameters from the data draws NSAMPLES samples (default 1000) from SEED for a Monte Carlo significance with a MC\_CILEVEL interval; NORMAL=SAMPLE(SIMULATION=FALSE) uses the Lilliefors table, whose "\>0.200" makes no decision at an ALPHA above 0.2.
 
 Jonckheere-Terpstra decides one-sided in the ORDER direction. After a rejected test of three or more samples, COMPARE gives pairwise comparisons (Bonferroni-adjusted) or homogeneous subsets found by stepwise step-down tests. Output: the hypothesis test summary (ALPHA), a confidence interval summary (binomial intervals and Hodges-Lehmann estimates at CILEVEL), a detail table per test and the comparisons. USERMISSING applies to categorical fields; SCOPE=LISTWISE drops a case missing on any field named. Weights are rounded to whole numbers; the weight variable cannot be tested.
 

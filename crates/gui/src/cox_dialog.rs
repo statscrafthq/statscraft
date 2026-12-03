@@ -5,6 +5,7 @@
 use crate::advanced_dialogs::ci_level;
 use crate::analyze_dialogs::keywords;
 use crate::dialogs::whole;
+use crate::i18n::{t, t_args};
 use crate::model_dialogs::{Categorical, LOGISTIC_METHODS, categorical_syntax};
 use crate::stats_dialogs::{Block, numeric, parse};
 use crate::survival_dialog::{event, saved};
@@ -20,19 +21,19 @@ pub const TIME_COVARIATE: &str = "T_COV_";
 
 /// The charts of /PLOT.
 pub const COX_PLOTS: [(&str, &str); 4] = [
-    ("SURVIVAL", "Survival"),
-    ("HAZARD", "Hazard"),
-    ("LML", "Log minus log"),
-    ("OMS", "One minus survival"),
+    ("SURVIVAL", "models-survival"),
+    ("HAZARD", "models-surv-hazard"),
+    ("LML", "models-cox-log-minus-log"),
+    ("OMS", "models-one-minus-survival"),
 ];
 
 /// The new variables of /SAVE; the index of DFBETA is `COX_DFBETA`.
 pub const COX_SAVE: [(&str, &str); 7] = [
-    ("SURVIVAL", "Survival function"),
-    ("SE", "Standard error of survival"),
-    ("HAZARD", "Cumulative hazard"),
-    ("LML", "Log minus log of survival"),
-    ("PRESID", "Partial residuals"),
+    ("SURVIVAL", "models-cox-survival-function"),
+    ("SE", "models-surv-se-survival"),
+    ("HAZARD", "models-cumulative-hazard"),
+    ("LML", "models-cox-lml-survival"),
+    ("PRESID", "models-cox-partial-residuals"),
     ("DFBETA", "DfBeta"),
     ("XBETA", "X*Beta"),
 ];
@@ -130,10 +131,10 @@ impl Cox {
         let time = self.time.trim();
         let status = self.status.trim();
         if time.is_empty() {
-            return Err("choose the time variable".into());
+            return Err(t("models-surv-choose-time").into());
         }
         if status.is_empty() {
-            return Err("choose the status variable".into());
+            return Err(t("models-choose-status").into());
         }
         numeric(data, [&self.time])?;
         let (event, _) = event(
@@ -153,7 +154,7 @@ impl Cox {
             .collect();
         if !expression.is_empty() {
             if data.variable("T_").is_ok() {
-                return Err("the data has a variable T_, which stands for the time".into());
+                return Err(t("models-cox-t-taken").into());
             }
             match blocks.first_mut() {
                 Some(b) => b.variables.push(TIME_COVARIATE.into()),
@@ -164,18 +165,26 @@ impl Cox {
             }
         }
         if blocks.is_empty() {
-            return Err("add at least one covariate".into());
+            return Err(t("models-cox-add-covariate").into());
         }
         let covariates = self.covariates();
         let has = |name: &str| covariates.iter().any(|c| c.eq_ignore_ascii_case(name));
         let strata = self.strata.trim();
-        for (name, role) in [(time, "time"), (status, "status"), (strata, "strata")] {
+        let roles = [
+            (time, "models-cox-is-time"),
+            (status, "models-cox-is-status"),
+            (strata, "models-cox-is-strata"),
+        ];
+        for (name, role) in roles {
             if !name.is_empty() && has(name) {
-                return Err(format!("{name} is the {role} variable"));
+                return Err(t_args(role, &[("name", name.into())]));
             }
         }
         if let Some(c) = self.categorical.iter().find(|c| !has(&c.name)) {
-            return Err(format!("{} is categorical but in no block", c.name));
+            return Err(t_args(
+                "models-cox-categorical-no-block",
+                &[("name", c.name.as_str().into())],
+            ));
         }
         let mut text = String::new();
         if !expression.is_empty() {
@@ -216,10 +225,7 @@ impl Cox {
                 .enumerate()
                 .any(|(i, on)| *on && i != COX_DFBETA);
             if !plots.is_empty() || !pattern.is_empty() || self.baseline || other_save {
-                return Err(
-                    "with a time-dependent covariate only DfBeta can be saved, and there are no plots, pattern or baseline table"
-                        .into(),
-                );
+                return Err(t("models-cox-time-dependent-limits").into());
             }
         }
         if !plots.is_empty() {
@@ -256,13 +262,10 @@ impl Cox {
 
     /// /CRITERIA with the values that differ from the defaults.
     fn criteria(&self) -> Result<String, String> {
-        let entry = parse(&self.entry, "the entry probability")?;
-        let removal = parse(&self.removal, "the removal probability")?;
+        let entry = parse(&self.entry, t("models-cox-the-entry"))?;
+        let removal = parse(&self.removal, t("models-cox-the-removal"))?;
         if !(entry > 0.0 && entry < removal && removal <= 1.0) {
-            return Err(
-                "the probability to enter must be above 0 and below the probability to remove, which is at most 1"
-                    .into(),
-            );
+            return Err(t("models-cox-entry-removal").into());
         }
         let mut criteria = Vec::new();
         if entry != 0.05 {
@@ -271,7 +274,7 @@ impl Cox {
         if removal != 0.1 {
             criteria.push(format!("POUT({})", number(removal)));
         }
-        match whole(&self.iterations, 1, "the maximum number of iterations")? {
+        match whole(&self.iterations, 1, t("models-the-maximum-iterations"))? {
             Some(n) if n != 20 => criteria.push(format!("ITERATE({n})")),
             _ => {}
         }
@@ -291,7 +294,10 @@ impl Cox {
                 continue;
             }
             if name.eq_ignore_ascii_case(by) {
-                return Err(format!("{name} has separate lines, so it takes no value"));
+                return Err(t_args(
+                    "models-cox-separate-no-value",
+                    &[("name", name.as_str().into())],
+                ));
             }
             let string = data.variable(name).is_ok_and(|v| v.is_string());
             parts.push(format!("{name}({})", value(text.trim(), string)?));
@@ -303,8 +309,9 @@ impl Cox {
                 .any(|c| c.name.eq_ignore_ascii_case(by))
                 || data.variable(by).is_ok_and(|v| v.is_string());
             if !covariates.iter().any(|c| c.eq_ignore_ascii_case(by)) || !categorical {
-                return Err(format!(
-                    "{by} gets separate lines only as a categorical covariate"
+                return Err(t_args(
+                    "models-cox-separate-categorical",
+                    &[("name", by.into())],
                 ));
             }
             parts.push(format!("BY {by}"));

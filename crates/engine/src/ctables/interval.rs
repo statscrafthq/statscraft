@@ -113,7 +113,10 @@ impl Section {
                 } else {
                     (w.round(), deviations / (w - 1.0))
                 };
-                if !(n > 1.0 && variance.is_finite()) {
+                // the standard error needs a rounded weight of 1 or more (as SEMEAN does), an
+                // effective base above 1; only the t quantile of a limit needs more than 1
+                let limit = estimate != Estimate::StdError;
+                if !(n >= 1.0 && variance.is_finite()) || (limit || self.effective) && n <= 1.0 {
                     return None;
                 }
                 let of_mean = (variance / n).sqrt();
@@ -122,6 +125,9 @@ impl Section {
                     _ if self.effective => (sum, w * of_mean),
                     _ => (sum, (n * variance).sqrt()),
                 };
+                if !limit {
+                    return Some(error);
+                }
                 let t = t_quantile(self.alpha() / 2.0, n - 1.0);
                 Some(pick([value - t * error, value + t * error, error]))
             }

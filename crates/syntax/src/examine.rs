@@ -5,7 +5,7 @@ use crate::ast::{Command, Examine, MEstimator, PercentileMethod, VarItem};
 use crate::error::SyntaxError;
 use crate::lexer::{Punct, TokenKind};
 use crate::parser::{PResult, Parser};
-use crate::procedures::{at_end, keywords, names};
+use crate::procedures::{at_end, bare_list_first, keywords, names};
 use crate::stats::variables;
 
 const DEFAULT_PERCENTILES: [f64; 7] = [5.0, 10.0, 25.0, 50.0, 75.0, 90.0, 95.0];
@@ -208,11 +208,23 @@ pub(crate) fn examine(p: &mut Parser) -> PResult<Command> {
         include: false,
         report: false,
     };
-    p.eat(Punct::Slash);
     let mut more = true;
     let mut plot_given = false;
     // a leading word without '=' starts the variable list, as in `EXAMINE age BY region`
-    if !p.at_keyword("VARIABLES") && p.peek_at(1) != Some(&TokenKind::Punct(Punct::Eq)) {
+    const NAMED: [&str; 11] = [
+        "VARIABLES",
+        "COMPARE",
+        "TOTAL",
+        "NOTOTAL",
+        "ID",
+        "PERCENTILES",
+        "PLOT",
+        "STATISTICS",
+        "CINTERVAL",
+        "MESTIMATORS",
+        "MISSING",
+    ];
+    if bare_list_first(p, &NAMED) && !p.at_keyword("VARIABLES") {
         variables_subcommand(p, &mut command)?;
         more = p.eat(Punct::Slash);
     }
@@ -279,6 +291,7 @@ pub(crate) fn examine(p: &mut Parser) -> PResult<Command> {
                     return Err(p.unexpected(&names(&all)));
                 }
                 any = true;
+                p.eat(Punct::Comma);
             }
             if !any {
                 command.normality = false;

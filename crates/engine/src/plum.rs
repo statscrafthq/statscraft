@@ -24,13 +24,14 @@
 //!   for each threshold and compares the two by their likelihoods, on (J-2) times the number of
 //!   location parameters.
 
-use crate::crosstabs::{Key, categories};
+use crate::crosstabs::{Key, categories, distinct_keys};
 use crate::descriptives::{case_weights, number};
 use crate::dist::{chi_square_p, ln_gamma, normal_cdf, normal_quantile};
 use crate::glm::{
-    Data, Effect, design, effects_of, find_effect, ginverse, key_value_text, parameter_name,
+    Data, Effect, design, effects_of, find_effect, ginverse, ginverse_scaled, key_value_text,
+    parameter_name,
 };
-use crate::matrix::{Matrix, inverse};
+use crate::matrix::{Matrix, inverse_scaled, multiply, transpose};
 use crate::npar_tests::text;
 use crate::regression::{plain, table};
 use crate::shown::Shown;
@@ -38,6 +39,9 @@ use crate::{Cell, Engine, Error, Table};
 use statscraft_data::{Measure, Values, Variable};
 use statscraft_syntax::{CustomTest, Plum, PlumLink, PlumSave, Term};
 use std::f64::consts::PI;
+
+/// The most thresholds a model is fitted with: its information matrix is dense.
+const MOST_THRESHOLDS: usize = 5000;
 
 /// The inverse link F, its density f and the derivative of the density.
 pub(crate) fn cdf(link: PlumLink, x: f64) -> f64 {
@@ -145,10 +149,9 @@ impl Model<'_> {
         self.k() + self.location_size() + self.pz()
     }
 
-    /// The linear predictors of subpopulation i and their first and second derivatives (the
-    /// second only with a scale part).
-    #[allow(clippy::type_complexity)]
-    fn predictors(&self, b: &[f64], i: usize) -> (Vec<f64>, Vec<Vec<f64>>, Vec<Option<Matrix>>) {
+    /// The linear predictors of subpopulation i, their first derivatives and the scale factor
+    /// exp(-z'tau) that their second derivatives need.
+    fn predictors(&self, b: &[f64], i: usize) -> (Vec<f64>, Vec<Vec<f64>>, f64) {
         let (k, px, pz, n) = (self.k(), self.px(), self.pz(), self.size());
         let x = &self.x[i];
         let start_z = k + self.location_size();
@@ -160,7 +163,6 @@ impl Model<'_> {
         };
         let mut eta = Vec::with_capacity(k);
         let mut first = Vec::with_capacity(k);
-        let mut second = Vec::with_capacity(k);
         for j in 0..k {
             let offset = if self.parallel { k } else { k + j * px };
             let xb: f64 = (0..px).map(|c| x[c] * b[offset + c]).sum();
@@ -174,27 +176,36 @@ impl Model<'_> {
             for q in 0..pz {
                 d[start_z + q] = -self.z[i][q] * e;
             }
-            let dd = (pz > 0).then(|| {
-                let mut m = vec![vec![0.0; n]; n];
-                for q in 0..pz {
-                    let zq = self.z[i][q];
-                    m[j][start_z + q] = -zq * s;
-                    m[start_z + q][j] = -zq * s;
-                    for c in 0..px {
-                        m[offset + c][start_z + q] = x[c] * zq * s;
-                        m[start_z + q][offset + c] = x[c] * zq * s;
-                    }
-                    for r in 0..pz {
-                        m[start_z + q][start_z + r] = zq * self.z[i][r] * e;
-                    }
-                }
-                m
-            });
             eta.push(e);
             first.push(d);
-            second.push(dd);
         }
-        (eta, first, second)
+        (eta, first, s)
+    }
+
+    /// Adds `w` times the second derivative of eta_j of subpopulation i to `hessian`: with a
+    /// scale part it is nonzero only where a scale parameter meets threshold j, its location
+    /// parameters or another scale parameter, so it is added there and never held as a matrix
+    /// (one matrix per threshold took the square of the parameter count for each of them).
+    fn add_second(&self, hessian: &mut Matrix, w: f64, (i, j): (usize, usize), e: f64, s: f64) {
+        let (k, px, pz) = (self.k(), self.px(), self.pz());
+        if pz == 0 {
+            return;
+        }
+        let start_z = k + self.location_size();
+        let offset = if self.parallel { k } else { k + j * px };
+        let (x, z) = (&self.x[i], &self.z[i]);
+        for q in 0..pz {
+            let (zq, at) = (z[q], start_z + q);
+            hessian[j][at] += w * (-zq * s);
+            hessian[at][j] += w * (-zq * s);
+            for c in 0..px {
+                hessian[offset + c][at] += w * (x[c] * zq * s);
+                hessian[at][offset + c] += w * (x[c] * zq * s);
+            }
+            for r in 0..pz {
+                hessian[at][start_z + r] += w * (zq * z[r] * e);
+            }
+        }
     }
 
     /// The cumulative probabilities of subpopulation i, J-1 of them.
@@ -215,7 +226,7 @@ impl Model<'_> {
             if total <= 0.0 {
                 continue;
             }
-            let (eta, first, second) = self.predictors(b, i);
+            let (eta, first, s) = self.predictors(b, i);
             let gamma: Vec<f64> = eta.iter().map(|&e| cdf(self.link, e)).collect();
             let f: Vec<f64> = eta.iter().map(|&e| pdf(self.link, e)).collect();
             let g: Vec<f64> = eta.iter().map(|&e| pdf_slope(self.link, e)).collect();
@@ -266,13 +277,7 @@ impl Model<'_> {
                             hessian[a][bb] += w * g[j] * first[j][a] * first[j][bb];
                         }
                     }
-                    if let Some(m) = &second[j] {
-                        for a in 0..n {
-                            for bb in 0..n {
-                                hessian[a][bb] += w * f[j] * m[a][bb];
-                            }
-                        }
-                    }
+                    self.add_second(&mut hessian, w * f[j], (i, j), eta[j], s);
                 };
                 if c < k {
                     add(c, 1.0);
@@ -324,8 +329,10 @@ fn order_thresholds(b: &mut [f64], k: usize) {
     }
 }
 
+/// a^-1 v, with a judged on its correlation form so a parameter in large units is not taken for
+/// a singular one.
 pub(crate) fn solve(a: &Matrix, v: &[f64]) -> Option<Vec<f64>> {
-    let (inv, _) = inverse(a)?;
+    let (inv, _) = inverse_scaled(a)?;
     Some(
         inv.iter()
             .map(|row| row.iter().zip(v).map(|(x, y)| x * y).sum())
@@ -507,7 +514,7 @@ pub(crate) fn wald_tests(
                 .collect()
         })
         .collect();
-    let (inv, rank) = ginverse(&lcl, 1e-10);
+    let (inv, rank) = ginverse_scaled(&lcl, 1e-10);
     let d: Vec<f64> = l
         .iter()
         .zip(&c)
@@ -558,6 +565,119 @@ type SaveColumn = (
     bool,
 );
 
+/// The location columns centred and scaled to unit spread for the fit, so that the information
+/// matrix is well conditioned whatever the size of the values. The linear predictor is
+/// (theta_j - x'b) times the scale: with x = m + s x' the thresholds become theta_j - m'b and the
+/// location coefficients s b, which `back` undoes (b = T b'). The scale columns z enter as
+/// exp(-z'tau) with no intercept to absorb a mean, so they are only divided by their root mean
+/// square r, and tau = tau' / r.
+struct Rescale {
+    mean: Vec<f64>,
+    spread: Vec<f64>,
+    z_size: Vec<f64>,
+}
+
+impl Rescale {
+    fn new(x: &[Vec<f64>], z: &[Vec<f64>], w: &[f64]) -> Rescale {
+        let p = x.first().map_or(0, Vec::len);
+        let total: f64 = w.iter().sum::<f64>().max(f64::MIN_POSITIVE);
+        let mut mean = Vec::with_capacity(p);
+        let mut spread = Vec::with_capacity(p);
+        for j in 0..p {
+            let first = x
+                .iter()
+                .zip(w)
+                .find(|(_, wi)| **wi > 0.0)
+                .map_or(0.0, |(row, _)| row[j]);
+            let m = first
+                + x.iter()
+                    .zip(w)
+                    .map(|(row, wi)| wi * (row[j] - first))
+                    .sum::<f64>()
+                    / total;
+            let s = (x
+                .iter()
+                .zip(w)
+                .map(|(row, wi)| wi * (row[j] - m).powi(2))
+                .sum::<f64>()
+                / total)
+                .sqrt();
+            mean.push(m);
+            spread.push(if s.is_finite() && s > 0.0 { s } else { 1.0 });
+        }
+        let z_size = (0..z.first().map_or(0, Vec::len))
+            .map(|j| {
+                let r = (z
+                    .iter()
+                    .zip(w)
+                    .map(|(row, wi)| wi * row[j] * row[j])
+                    .sum::<f64>()
+                    / total)
+                    .sqrt();
+                if r.is_finite() && r > 0.0 { r } else { 1.0 }
+            })
+            .collect();
+        Rescale {
+            mean,
+            spread,
+            z_size,
+        }
+    }
+
+    fn apply_z(&self, z: &[Vec<f64>]) -> Vec<Vec<f64>> {
+        z.iter()
+            .map(|row| row.iter().zip(&self.z_size).map(|(v, r)| v / r).collect())
+            .collect()
+    }
+
+    fn apply(&self, x: &[Vec<f64>]) -> Vec<Vec<f64>> {
+        x.iter()
+            .map(|row| {
+                row.iter()
+                    .zip(self.mean.iter().zip(&self.spread))
+                    .map(|(v, (m, s))| (v - m) / s)
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// Where the location coefficients start for threshold `j`.
+    fn offset(model: &Model, j: usize) -> usize {
+        if model.parallel {
+            model.k()
+        } else {
+            model.k() + j * model.px()
+        }
+    }
+
+    /// T: the raw parameters from the scaled ones, as a matrix over all of `model`'s parameters.
+    fn matrix(&self, model: &Model) -> Matrix {
+        let n = model.size();
+        let (k, px) = (model.k(), model.px());
+        let mut t: Matrix = (0..n)
+            .map(|r| (0..n).map(|c| f64::from(u8::from(r == c))).collect())
+            .collect();
+        let blocks = if model.parallel { 1 } else { k };
+        for b in 0..blocks {
+            let at = k + b * px;
+            for c in 0..px {
+                t[at + c][at + c] = 1.0 / self.spread[c];
+            }
+        }
+        for (j, row) in t.iter_mut().enumerate().take(k) {
+            let at = Rescale::offset(model, j);
+            for c in 0..px {
+                row[at + c] += self.mean[c] / self.spread[c];
+            }
+        }
+        let at = k + model.location_size();
+        for c in 0..model.pz() {
+            t[at + c][at + c] = 1.0 / self.z_size[c];
+        }
+        t
+    }
+}
+
 /// What SAVE writes for one case.
 struct Prediction {
     probabilities: Vec<f64>,
@@ -566,11 +686,44 @@ struct Prediction {
 }
 
 fn columns_with_intercept(x: &[Vec<f64>], w: &[f64], singular: f64) -> Vec<bool> {
-    // a column is redundant when it adds nothing to the intercept and the columns before it
+    // a column is redundant when it adds nothing to the intercept and the columns before it;
+    // each column is judged on its deviations from its mean in units of its spread, so that a
+    // column far from 0 and close together is no multiple of the intercept unless it is one
     let p = x.first().map_or(0, Vec::len);
+    let total: f64 = w.iter().sum::<f64>().max(f64::MIN_POSITIVE);
+    let scaled: Vec<Vec<f64>> = (0..p)
+        .map(|j| {
+            let first = x
+                .iter()
+                .zip(w)
+                .find(|(_, wi)| **wi > 0.0)
+                .map_or(0.0, |(row, _)| row[j]);
+            let mean = first
+                + x.iter()
+                    .zip(w)
+                    .map(|(row, wi)| wi * (row[j] - first))
+                    .sum::<f64>()
+                    / total;
+            let spread = (x
+                .iter()
+                .zip(w)
+                .map(|(row, wi)| wi * (row[j] - mean).powi(2))
+                .sum::<f64>()
+                / total)
+                .sqrt();
+            let spread = if spread.is_finite() && spread > 0.0 {
+                spread
+            } else {
+                1.0
+            };
+            x.iter().map(|row| (row[j] - mean) / spread).collect()
+        })
+        .collect();
     let mut xwx = vec![vec![0.0; p + 1]; p + 1];
-    for (row, &wi) in x.iter().zip(w) {
-        let r: Vec<f64> = std::iter::once(1.0).chain(row.iter().copied()).collect();
+    for (i, &wi) in w.iter().enumerate() {
+        let r: Vec<f64> = std::iter::once(1.0)
+            .chain(scaled.iter().map(|column| column[i]))
+            .collect();
         for a in 0..=p {
             if r[a] == 0.0 {
                 continue;
@@ -651,13 +804,8 @@ impl Engine {
             ));
         }
         let sorted_levels = |col: &[Option<Key>]| -> Vec<Key> {
-            let mut found: Vec<Key> = Vec::new();
-            for &k in &rows {
-                let key = col[k].as_ref().expect("valid");
-                if !found.iter().any(|l| l.compare(key).is_eq()) {
-                    found.push(clone_key(key));
-                }
-            }
+            let mut found: Vec<Key> =
+                distinct_keys(rows.iter().map(|&k| col[k].as_ref().expect("valid")));
             found.sort_by(|a, b| a.compare(b));
             found
         };
@@ -670,7 +818,14 @@ impl Engine {
                 dependent.name()
             )));
         }
-        let level_of = |keys: &[Key], key: &Key| keys.iter().position(|l| l.compare(key).is_eq());
+        if jn > MOST_THRESHOLDS + 1 {
+            return Err(Error(format!(
+                "PLUM: {} has {jn} values among the cases used, more than the {MOST_THRESHOLDS} thresholds it fits (a dense matrix of that many columns); use fewer categories",
+                dependent.name()
+            )));
+        }
+        // the levels are sorted
+        let level_of = |keys: &[Key], key: &Key| keys.binary_search_by(|l| l.compare(key)).ok();
         let labels = Shown::labels(shown.currencies.clone());
         let d = Data {
             factors: factor_names.clone(),
@@ -734,6 +889,8 @@ impl Engine {
         let scale_terms: Vec<Term> = command.scale.clone().unwrap_or_default();
         let mut location = effects_of(&location_terms, &factor_names, &covariate_names)?;
         let mut scale = effects_of(&scale_terms, &factor_names, &covariate_names)?;
+        crate::glm::check_columns("PLUM", &d, &location)?;
+        crate::glm::check_columns("PLUM", &d, &scale)?;
         let x_full = design(&d, &mut location);
         let z_full = design(&d, &mut scale);
         // the last level is the redundant one, as the manual says (R's polr drops the first)
@@ -789,6 +946,10 @@ impl Engine {
             .map(|&r| keep(&z_full[r], &z_redundant))
             .collect();
         let k = jn - 1;
+        let weights: Vec<f64> = observed.iter().map(|row| row.iter().sum()).collect();
+        let rescale = Rescale::new(&x, &z, &weights);
+        let x_scaled = rescale.apply(&x);
+        let z_scaled = rescale.apply_z(&z);
         let total: f64 = counts.iter().flatten().sum();
         let mut cumulative = 0.0;
         let start: Vec<f64> = (0..k)
@@ -801,8 +962,8 @@ impl Engine {
         let location_model = Model {
             link: command.link,
             counts: &counts,
-            x: &x,
-            z: &z,
+            x: &x_scaled,
+            z: &z_scaled,
             parallel: true,
             scale: false,
         };
@@ -841,11 +1002,11 @@ impl Engine {
         let size = model.size();
         let (covariance, rank) = {
             let observed_info = negated(&fit.eval.hessian);
-            let (g, rank) = ginverse(&observed_info, criteria.singular);
+            let (g, rank) = ginverse_scaled(&observed_info, criteria.singular);
             if (0..size).all(|i| g[i][i] > 0.0) {
                 (g, rank)
             } else {
-                ginverse(&fit.eval.information, criteria.singular)
+                ginverse_scaled(&fit.eval.information, criteria.singular)
             }
         };
         if rank < size {
@@ -853,6 +1014,25 @@ impl Engine {
                 "The information matrix is singular; the standard errors of some parameters are not shown".into(),
             );
         }
+        // back to the columns as given: the estimates, their covariance and the history
+        let t = rescale.matrix(model);
+        let covariance = multiply(&multiply(&t, &covariance), &transpose(&t));
+        let apply_t = |b: &[f64]| -> Vec<f64> {
+            t.iter()
+                .map(|row| row.iter().zip(b).map(|(a, v)| a * v).sum())
+                .collect()
+        };
+        let mut fit = fit;
+        let scaled_b = fit.b.clone();
+        fit.b = apply_t(&fit.b);
+        for step in &mut fit.history {
+            step.b = apply_t(&step.b);
+        }
+        let model = &Model {
+            x: &x,
+            z: &z,
+            ..*model
+        };
         let constant = if command.print.is_some_and(|p| p.kernel) {
             0.0
         } else {
@@ -1221,9 +1401,9 @@ impl Engine {
                     parallel: false,
                     ..location_model
                 };
-                let mut start = fit.b[..k].to_vec();
+                let mut start = scaled_b[..k].to_vec();
                 for _ in 0..k {
-                    start.extend_from_slice(&fit.b[k..]);
+                    start.extend_from_slice(&scaled_b[k..]);
                 }
                 match maximize(&general_model, start, &criteria) {
                     Some(general) => {
@@ -1465,13 +1645,6 @@ fn key_text(key: &Key) -> String {
     match key {
         Key::Number(n) => n.to_string(),
         Key::Text(t) => t.trim_end().to_string(),
-    }
-}
-
-fn clone_key(key: &Key) -> Key {
-    match key {
-        Key::Number(n) => Key::Number(*n),
-        Key::Text(t) => Key::Text(t.clone()),
     }
 }
 

@@ -72,7 +72,16 @@ pub fn differences(a: &Dataset, b: &Dataset) -> Vec<String> {
         check("display width", x.display_width() == y.display_width());
         check("alignment", x.alignment() == y.alignment());
         check("role", x.role() == y.role());
-        check("attributes", x.attributes() == y.attributes());
+        // by name, as a semantic round trip compares them; the order of the names is not compared
+        let by_name = |a: &[(String, Vec<String>)]| {
+            let mut a = a.to_vec();
+            a.sort();
+            a
+        };
+        check(
+            "attributes",
+            by_name(x.attributes()) == by_name(y.attributes()),
+        );
         check("value labels", x.value_labels() == y.value_labels());
         check("missing values", x.missing_values() == y.missing_values());
         let same = match (x.values(), y.values()) {

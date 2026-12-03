@@ -4,6 +4,7 @@
 //! of squares as the difference of the error sums of squares of the two models the manual's
 //! tables name; MCA deviations from the dummy-coded main-effects fits, centered.
 
+use crate::common::label;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
 
@@ -54,14 +55,6 @@ fn run_on(engine: &mut Engine, source: &str) -> Vec<Table> {
 
 fn run(syntax: &str) -> Vec<Table> {
     run_on(&mut Engine::default(), &format!("{DATA}{syntax}"))
-}
-
-fn label(cell: &Cell) -> String {
-    match cell {
-        Cell::Text(t) => t.clone(),
-        Cell::Number(n) => n.to_string(),
-        Cell::Empty => String::new(),
-    }
 }
 
 /// The numbers of the row: `group` is the first row header, `name` the second ("" for none).
@@ -512,6 +505,25 @@ fn warnings_and_errors() {
         last = engine.execute(&c.command);
     }
     assert!(last.unwrap_err().to_string().contains("lowest value"));
+    // a variable twice among the factors and covariates is an error at once (fifty copies of a
+    // factor make a model of billions of effects)
+    for source in [
+        "ANOVA y BY a(1,3) b(1,2) a(1,3).",
+        "ANOVA y BY a(1,3) A(1,3) WITH c.",
+        "ANOVA y BY a(1,3) WITH c c.",
+        "ANOVA y BY a(1,3) WITH a.",
+    ] {
+        let mut engine = Engine::default();
+        let (commands, _) = parse(&format!("{DATA}{source}\n"));
+        let mut last = Ok(Vec::new());
+        for c in &commands {
+            last = engine.execute(&c.command);
+        }
+        assert!(
+            last.unwrap_err().to_string().contains("named twice"),
+            "{source}"
+        );
+    }
     // an empty cell drops the interaction with a warning
     let mut engine = Engine::default();
     run_on(

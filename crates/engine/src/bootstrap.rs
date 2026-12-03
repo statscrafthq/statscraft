@@ -398,41 +398,51 @@ pub(crate) fn acceleration(influence: &[(f64, f64)]) -> f64 {
     }
 }
 
-/// The case picks of one resample: per stratum as many cases as it holds (its total weight,
-/// rounded, under WEIGHT, each case drawn in proportion to its weight).
-pub(crate) fn draw(
-    random: &mut Random,
-    strata: &[Vec<usize>],
-    weights: Option<&[f64]>,
-) -> Vec<Option<usize>> {
+/// The case picks of one resample without WEIGHT: per stratum as many cases as it holds, each
+/// drawn with the same probability.
+pub(crate) fn draw(random: &mut Random, strata: &[Vec<usize>]) -> Vec<Option<usize>> {
     let mut picks = Vec::new();
     for stratum in strata.iter().filter(|s| !s.is_empty()) {
         let n = stratum.len();
-        match weights {
-            None => {
-                for _ in 0..n {
-                    let i = (random.uniform() * n as f64) as usize;
-                    picks.push(Some(stratum[i.min(n - 1)]));
-                }
-            }
-            Some(weights) => {
-                let cumulative: Vec<f64> = stratum
-                    .iter()
-                    .scan(0.0, |sum, &c| {
-                        *sum += weights[c];
-                        Some(*sum)
-                    })
-                    .collect();
-                let total = cumulative[n - 1];
-                for _ in 0..total.round() as usize {
-                    let u = random.uniform() * total;
-                    let i = cumulative.partition_point(|&c| c <= u);
-                    picks.push(Some(stratum[i.min(n - 1)]));
-                }
-            }
+        for _ in 0..n {
+            let i = (random.uniform() * n as f64) as usize;
+            picks.push(Some(stratum[i.min(n - 1)]));
         }
     }
     picks
+}
+
+/// How many times each case is drawn in one resample under WEIGHT: per stratum as many draws as
+/// its total weight, rounded, each in proportion to the weight of a case. The counts of a
+/// stratum are one multinomial draw, made as a chain of binomials, so the work does not grow
+/// with the weights.
+pub(crate) fn draw_counts(random: &mut Random, strata: &[Vec<usize>], weights: &[f64]) -> Vec<f64> {
+    let mut counts = vec![0.0; weights.len()];
+    for stratum in strata.iter().filter(|s| !s.is_empty()) {
+        // the weight of the cases from each one to the end of the stratum
+        let mut rest: Vec<f64> = stratum
+            .iter()
+            .rev()
+            .scan(0.0, |sum, &c| {
+                *sum += weights[c];
+                Some(*sum)
+            })
+            .collect();
+        rest.reverse();
+        let mut left = rest[0].round();
+        for (i, &case) in stratum.iter().enumerate() {
+            if left <= 0.0 {
+                break;
+            }
+            let drawn = match i + 1 == stratum.len() {
+                true => left,
+                false => random.binomial(left, weights[case] / rest[i]),
+            };
+            counts[case] = drawn;
+            left -= drawn;
+        }
+    }
+    counts
 }
 
 /// Whether a case's value of `name` counts as valid for the case basis.
@@ -682,15 +692,23 @@ impl Engine {
                         sample
                     }
                     _ => {
-                        let picks = draw(
-                            &mut self.random.borrow_mut(),
-                            &groups,
-                            case_weights.as_deref(),
-                        );
                         let mut sample = data.clone();
-                        sample.take_cases(&picks)?;
-                        if let Some(name) = &weight_name {
-                            sample.set_numeric_values(name, vec![Some(1.0); picks.len()])?;
+                        let random = &mut self.random.borrow_mut();
+                        match &case_weights {
+                            // the cases drawn at least once, weighted by how often
+                            Some(w) => {
+                                let counts = draw_counts(random, &groups, w);
+                                let drawn: Vec<usize> =
+                                    (0..counts.len()).filter(|&c| counts[c] > 0.0).collect();
+                                sample.take_cases(
+                                    &drawn.iter().map(|&c| Some(c)).collect::<Vec<_>>(),
+                                )?;
+                                if let Some(name) = &weight_name {
+                                    let times = drawn.iter().map(|&c| Some(counts[c])).collect();
+                                    sample.set_numeric_values(name, times)?;
+                                }
+                            }
+                            None => sample.take_cases(&draw(random, &groups))?,
                         }
                         sample
                     }
@@ -790,7 +808,14 @@ fn annotate(tables: &mut [Table], spots: &[Spot], pooled: &[Option<Pooled>], spe
         spec.samples
     );
     let cells = |p: Option<&Pooled>| match p {
-        Some(p) => [p.bias, p.std_error, p.lower, p.upper].map(Cell::Number),
+        // a statistic beyond the largest number (or undefined) has no bias, error or interval
+        Some(p) => [p.bias, p.std_error, p.lower, p.upper].map(|v| {
+            if v.is_finite() {
+                Cell::Number(v)
+            } else {
+                Cell::Empty
+            }
+        }),
         None => std::array::from_fn(|_| Cell::Empty),
     };
     for (t, table) in tables.iter_mut().enumerate() {
@@ -912,7 +937,7 @@ mod tests {
         let mut random = Random::seeded(20_261_118);
         let strata = vec![vec![0, 2, 4], vec![1, 3], vec![5]];
         for _ in 0..50 {
-            let picks = draw(&mut random, &strata, None);
+            let picks = draw(&mut random, &strata);
             let picks: Vec<usize> = picks.into_iter().flatten().collect();
             assert_eq!(picks.len(), 6);
             assert!(picks[..3].iter().all(|c| [0, 2, 4].contains(c)));
@@ -924,9 +949,26 @@ mod tests {
     #[test]
     fn weighted_draws_take_the_total_weight_in_units() {
         let mut random = Random::seeded(77);
-        let weights = [3.0, 0.0, 2.0];
-        let picks = draw(&mut random, &[vec![0, 1, 2]], Some(&weights));
-        assert_eq!(picks.len(), 5);
-        assert!(picks.iter().flatten().all(|&c| c != 1));
+        let weights = [3.0, 0.0, 2.0, 7.0];
+        let counts = draw_counts(&mut random, &[vec![0, 1, 2], vec![3]], &weights);
+        assert_eq!(counts[0] + counts[1] + counts[2], 5.0);
+        assert_eq!(counts[1], 0.0);
+        assert_eq!(counts[3], 7.0);
+    }
+
+    // Weights in the billions: the counts still add up to the weights of the stratum, and the
+    // share of the first case is its share of the weight (1/4, with a standard error of
+    // sqrt(1/4 * 3/4 / 4e9) = 6.8e-6 in the average of many draws).
+    #[test]
+    fn weighted_draws_do_not_grow_with_the_weights() {
+        let mut random = Random::seeded(5);
+        let weights = [1e9, 3e9];
+        let mut share = 0.0;
+        for _ in 0..100 {
+            let counts = draw_counts(&mut random, &[vec![0, 1]], &weights);
+            assert_eq!(counts[0] + counts[1], 4e9);
+            share += counts[0] / 4e9 / 100.0;
+        }
+        assert!((share - 0.25).abs() < 5.0 * 6.8e-7, "{share}");
     }
 }

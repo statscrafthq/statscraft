@@ -5,6 +5,7 @@
 //! the within-cluster sum of squares for Ward), in exact rational arithmetic, cross-checked
 //! with a general numerical library's hierarchical clustering (which also gives MEDIAN).
 
+use crate::common::number;
 use statscraft_data::Values;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
@@ -55,13 +56,6 @@ fn error(syntax: &str) -> String {
         }
     }
     last.expect("an error")
-}
-
-fn number(cell: &Cell) -> f64 {
-    match cell {
-        Cell::Number(n) => *n,
-        other => panic!("not a number: {other:?}"),
-    }
 }
 
 /// (cluster 1, cluster 2, coefficient) of every stage.

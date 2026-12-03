@@ -5,20 +5,21 @@
 
 use crate::dialogs::whole;
 use crate::graph_dialogs::line;
+use crate::i18n::{t, t_args};
 use crate::stats_dialogs::{numeric, parse};
 use crate::syntax_text::{number, value};
 use statscraft_data::Dataset;
 
 pub const SPCHART_CHARTS: [(&str, &str); 9] = [
-    ("XR", "X-bar and range"),
-    ("XS", "X-bar and standard deviation"),
-    ("IR", "Individuals and moving range"),
-    ("I", "Individuals"),
-    ("P", "p: share nonconforming"),
-    ("NP", "np: number nonconforming"),
-    ("C", "c: defects per subgroup"),
-    ("U", "u: defects per unit"),
-    ("CPCHART", "Process capability"),
+    ("XR", "more-spc-xr"),
+    ("XS", "more-spc-xs"),
+    ("IR", "more-spc-ir"),
+    ("I", "more-spc-i"),
+    ("P", "more-spc-p"),
+    ("NP", "more-spc-np"),
+    ("C", "more-spc-c"),
+    ("U", "more-spc-u"),
+    ("CPCHART", "more-spc-capability"),
 ];
 pub const XR: usize = 0;
 pub const XS: usize = 1;
@@ -32,19 +33,19 @@ pub const CAPABILITY: usize = 8;
 
 /// How the data of a chart are laid out, as a list of choices per chart.
 const VARIABLE_LAYOUTS: [(&str, &str); 2] = [
-    ("", "Each case is a unit; a variable names its subgroup"),
-    ("", "Each case is a subgroup; one variable per unit"),
+    ("", "more-spc-layout-units"),
+    ("", "more-spc-layout-subgroups"),
 ];
 const CAPABILITY_LAYOUTS: [(&str, &str); 3] = [
-    ("", "Each case is a unit; a variable names its subgroup"),
-    ("", "Each case is a subgroup; one variable per unit"),
-    ("", "Each case is one value"),
+    ("", "more-spc-layout-units"),
+    ("", "more-spc-layout-subgroups"),
+    ("", "more-spc-layout-single"),
 ];
 const ATTRIBUTE_LAYOUTS: [(&str, &str); 2] = [
-    ("", "Each case is a unit; a variable names its subgroup"),
-    ("", "Each case is a subgroup with its count and size"),
+    ("", "more-spc-layout-units"),
+    ("", "more-spc-layout-counts"),
 ];
-const SINGLE_LAYOUT: [(&str, &str); 1] = [("", "Each case is one value")];
+const SINGLE_LAYOUT: [(&str, &str); 1] = [("", "more-spc-layout-single")];
 
 /// What a chart's data look like once the layout is chosen.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -61,61 +62,61 @@ pub enum Shape {
 
 /// The rules of /RULES, with what each one finds.
 pub const SPCHART_RULES: [(&str, &str); 11] = [
-    ("UCL", "Beyond the upper control limit"),
-    ("R2UPPER", "2 of 3 points past 2 sigma above the center"),
-    ("R4UPPER", "4 of 5 points past 1 sigma above the center"),
-    ("R8UPPER", "8 points in a row above the center"),
-    ("R8LOWER", "8 points in a row below the center"),
-    ("R4LOWER", "4 of 5 points past 1 sigma below the center"),
-    ("R2LOWER", "2 of 3 points past 2 sigma below the center"),
-    ("LCL", "Beyond the lower control limit"),
-    ("TRUP", "6 points rising in a row"),
-    ("TRDOWN", "6 points falling in a row"),
-    ("ALTERNATING", "14 points up and down in turn"),
+    ("UCL", "more-spc-rule-ucl"),
+    ("R2UPPER", "more-spc-rule-r2upper"),
+    ("R4UPPER", "more-spc-rule-r4upper"),
+    ("R8UPPER", "more-spc-rule-r8upper"),
+    ("R8LOWER", "more-spc-rule-r8lower"),
+    ("R4LOWER", "more-spc-rule-r4lower"),
+    ("R2LOWER", "more-spc-rule-r2lower"),
+    ("LCL", "more-spc-rule-lcl"),
+    ("TRUP", "more-spc-rule-trup"),
+    ("TRDOWN", "more-spc-rule-trdown"),
+    ("ALTERNATING", "more-spc-rule-alternating"),
 ];
 
 /// The capability and performance indices and the summary values of /STATISTICS.
 pub const SPCHART_STATISTICS: [(&str, &str); 17] = [
     ("CP", "Cp"),
-    ("CPL", "Cp, lower"),
-    ("CPU", "Cp, upper"),
+    ("CPL", "more-spc-cpl"),
+    ("CPU", "more-spc-cpu"),
     ("CPK", "Cpk"),
-    ("CR", "Capability ratio"),
-    ("CPM", "Cpm (needs a target)"),
+    ("CR", "more-spc-cr"),
+    ("CPM", "more-spc-cpm"),
     ("PP", "Pp"),
-    ("PPL", "Pp, lower"),
-    ("PPU", "Pp, upper"),
+    ("PPL", "more-spc-ppl"),
+    ("PPU", "more-spc-ppu"),
     ("PPK", "Ppk"),
-    ("PR", "Performance ratio"),
-    ("PPM", "Ppm (needs a target)"),
-    ("N", "Number of values"),
-    ("MEAN", "Mean"),
-    ("STDDEV", "Standard deviation"),
-    ("CAPSIGMA", "Capability sigma"),
-    ("AZOUT", "Percent outside the limits"),
+    ("PR", "more-spc-pr"),
+    ("PPM", "more-spc-ppm"),
+    ("N", "more-spc-n"),
+    ("MEAN", "more-graph-fn-mean"),
+    ("STDDEV", "more-graph-fn-stddev"),
+    ("CAPSIGMA", "more-spc-capsigma"),
+    ("AZOUT", "more-spc-azout"),
 ];
 
 /// The estimators of the capability sigma; the first is the chart's own.
 pub const SPCHART_CAPSIGMAS: [(&str, &str); 5] = [
-    ("", "The chart's own"),
-    ("RBAR", "Mean of the subgroup ranges"),
-    ("SBAR", "Mean of the subgroup standard deviations"),
-    ("MRBAR", "Mean moving range"),
-    ("WITHIN", "Within subgroups"),
+    ("", "more-spc-chart-own"),
+    ("RBAR", "more-spc-rbar"),
+    ("SBAR", "more-spc-sbar"),
+    ("MRBAR", "more-spc-mrbar"),
+    ("WITHIN", "more-spc-within"),
 ];
 
 pub const SPCHART_NORMALS: [(&str, &str); 4] = [
-    ("CAPABILITY", "Capability sigma"),
-    ("PERFORMANCE", "Standard deviation of all values"),
-    ("BOTH", "Both"),
-    ("NONE", "None"),
+    ("CAPABILITY", "more-spc-capsigma"),
+    ("PERFORMANCE", "more-spc-performance"),
+    ("BOTH", "more-spc-both"),
+    ("NONE", "more-spc-none-curve"),
 ];
 
 pub const SPCHART_REFERENCES: [(&str, &str); 4] = [
-    ("", "Specification limits and target"),
-    ("SL SIGMAS", "Limits, and the mean with sigmas"),
-    ("SIGMAS", "The mean with sigmas"),
-    ("NONE", "None"),
+    ("", "more-spc-ref-limits-target"),
+    ("SL SIGMAS", "more-spc-ref-limits-sigmas"),
+    ("SIGMAS", "more-spc-ref-sigmas"),
+    ("NONE", "more-spc-ref-none"),
 ];
 
 /// SPCHART: a control chart of a process, or its capability chart.
@@ -261,16 +262,16 @@ impl ControlCharts {
         let key = SPCHART_CHARTS[chart].0;
         let shape = self.shape();
         let need = |slot: &str, what: &str| match slot.trim() {
-            "" => Err(format!("set {what}")),
+            "" => Err(t_args("more-graph-set", &[("what", what.into())])),
             name => Ok(name.to_string()),
         };
         let mut measured: Vec<String> = Vec::new();
         let mut spec = match shape {
             Shape::Units => {
                 let what = match chart {
-                    P | NP => "the status variable",
-                    C | U => "the defects variable",
-                    _ => "the process variable",
+                    P | NP => t("more-spc-what-status"),
+                    C | U => t("more-spc-what-defects"),
+                    _ => t("more-spc-what-process"),
                 };
                 let process = need(&self.process, what)?;
                 // the status of p and np may be a string
@@ -279,32 +280,32 @@ impl ControlCharts {
                 }
                 format!(
                     "{process} BY {}",
-                    need(&self.group, "the subgroup variable")?
+                    need(&self.group, t("more-spc-what-subgroup"))?
                 )
             }
             Shape::Subgroups => {
                 if self.variables.len() < 2 {
-                    return Err("add at least two variables, one per unit of a subgroup".into());
+                    return Err(t("more-spc-two-variables").into());
                 }
                 measured.extend(self.variables.iter().cloned());
                 self.variables.join(" ")
             }
             Shape::Single => {
-                let process = need(&self.process, "the process variable")?;
+                let process = need(&self.process, t("more-spc-what-process"))?;
                 measured.push(process.clone());
                 process
             }
             Shape::Counts => {
-                let count = need(&self.count, "the count variable")?;
+                let count = need(&self.count, t("more-spc-what-count"))?;
                 measured.push(count.clone());
                 let size = match self.size_variable {
                     true => {
-                        let name = need(&self.size_name, "the size variable")?;
+                        let name = need(&self.size_name, t("more-spc-what-size-variable"))?;
                         measured.push(name.clone());
                         name
                     }
-                    false => whole(&self.size, 1, "the subgroup size")?
-                        .ok_or("give the subgroup size")?
+                    false => whole(&self.size, 1, t("more-spc-what-size"))?
+                        .ok_or(t("more-spc-give-size"))?
                         .to_string(),
                 };
                 format!("COUNT({count}) N({size})")
@@ -326,9 +327,7 @@ impl ControlCharts {
                 false => self.status_value.trim(),
             };
             if given.is_empty() {
-                return Err(
-                    "give the value of the status that is nonconforming or conforming".into(),
-                );
+                return Err(t("more-spc-give-status").into());
             }
             let word = if self.nonconforming {
                 "NONCONFORM"
@@ -338,9 +337,9 @@ impl ControlCharts {
             text.push_str(&format!("\n  /{word}={}", value(given, string)?));
         }
         if self.controls() {
-            let sigmas = parse(&self.sigmas, "the number of sigmas")?;
+            let sigmas = parse(&self.sigmas, t("more-spc-what-sigmas"))?;
             if !(sigmas > 1.0 && sigmas <= 10.0) {
-                return Err("the number of sigmas lies above 1 and at most 10".into());
+                return Err(t("more-spc-sigmas-range").into());
             }
             if sigmas != 3.0 {
                 text.push_str(&format!("\n  /SIGMAS={}", number(sigmas)));
@@ -361,18 +360,18 @@ impl ControlCharts {
             }
         }
         if matches!(shape, Shape::Subgroups | Shape::Units) && self.of_values() {
-            let least = whole(&self.minsample, 2, "the smallest subgroup")?.unwrap_or(2);
+            let least = whole(&self.minsample, 2, t("more-spc-what-minsample"))?.unwrap_or(2);
             if least > 100 {
-                return Err("the smallest subgroup is at most 100".into());
+                return Err(t("more-spc-minsample-max").into());
             }
             if least != 2 {
                 text.push_str(&format!("\n  /MINSAMPLE={least}"));
             }
         }
         if shape == Shape::Single {
-            let span = whole(&self.span, 2, "the span of the moving range")?.unwrap_or(2);
+            let span = whole(&self.span, 2, t("more-spc-what-span"))?.unwrap_or(2);
             if span > 100 {
-                return Err("the span of the moving range is at most 100".into());
+                return Err(t("more-spc-span-max").into());
             }
             if span != 2 {
                 text.push_str(&format!("\n  /SPAN={span}"));
@@ -409,17 +408,17 @@ impl ControlCharts {
             t => parse(t, what).map(Some),
         };
         let (lsl, usl, target) = (
-            limit(&self.lsl, "the lower specification limit")?,
-            limit(&self.usl, "the upper specification limit")?,
-            limit(&self.target, "the target")?,
+            limit(&self.lsl, t("more-spc-what-lsl"))?,
+            limit(&self.usl, t("more-spc-what-usl"))?,
+            limit(&self.target, t("more-spc-what-target"))?,
         );
         if chart == CAPABILITY && (lsl.is_none() || usl.is_none()) {
-            return Err("the capability chart needs both specification limits".into());
+            return Err(t("more-spc-capability-limits").into());
         }
         if let (Some(l), Some(u)) = (lsl, usl)
             && l >= u
         {
-            return Err("the lower limit must be below the upper limit".into());
+            return Err(t("more-spc-lower-below-upper").into());
         }
         let both = lsl.is_some() && usl.is_some();
         for ((k, label), on) in SPCHART_STATISTICS.iter().zip(self.statistics) {
@@ -434,13 +433,21 @@ impl ControlCharts {
                 both
             };
             if !fits {
-                return Err(format!("{label} needs the specification limits"));
+                return Err(t_args(
+                    "more-spc-needs-limits",
+                    &[("label", t(label).into())],
+                ));
             }
             if matches!(*k, "CPM" | "PPM") {
                 match (target, lsl, usl) {
-                    (None, ..) => return Err(format!("{label} needs a target")),
-                    (Some(t), Some(l), Some(u)) if t < l || t > u => {
-                        return Err("the target must lie between the limits".into());
+                    (None, ..) => {
+                        return Err(t_args(
+                            "more-spc-needs-target",
+                            &[("label", t(label).into())],
+                        ));
+                    }
+                    (Some(goal), Some(l), Some(u)) if goal < l || goal > u => {
+                        return Err(t("more-spc-target-between").into());
                     }
                     _ => {}
                 }
@@ -487,9 +494,9 @@ impl ControlCharts {
     /// The titles, then the final stop.
     fn finish(&self, mut text: String) -> Result<String, String> {
         for (keyword, slot, what) in [
-            ("TITLE", &self.title, "title"),
-            ("SUBTITLE", &self.subtitle, "subtitle"),
-            ("FOOTNOTE", &self.footnote, "footnote"),
+            ("TITLE", &self.title, t("more-graph-what-title")),
+            ("SUBTITLE", &self.subtitle, t("more-graph-what-subtitle")),
+            ("FOOTNOTE", &self.footnote, t("more-graph-what-footnote")),
         ] {
             if let Some(quoted) = line(slot, what)? {
                 text.push_str(&format!("\n  /{keyword}={quoted}"));

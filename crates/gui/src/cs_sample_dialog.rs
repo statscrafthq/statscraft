@@ -1,22 +1,23 @@
 //! The Complex Samples sampling dialogs: Sampling Plan (CSPLAN SAMPLE) and Select a Sample
 //! (CSSELECT).
 
+use crate::i18n::{t, t_args};
 use crate::stats_dialogs::parse;
 use crate::syntax_text::{number, quote};
 
 /// Keyword and label of every sampling method; the first four draw units with equal chances.
 pub const SAMPLING_METHODS: [(&str, &str); 11] = [
-    ("SIMPLE_WOR", "Simple random, without replacement"),
-    ("SIMPLE_WR", "Simple random, with replacement"),
-    ("SIMPLE_SYSTEMATIC", "Simple systematic"),
-    ("SIMPLE_CHROMY", "Sequential (Chromy)"),
-    ("PPS_WOR", "PPS, without replacement (Hanurav and Vijayan)"),
-    ("PPS_WR", "PPS, with replacement"),
-    ("PPS_SYSTEMATIC", "PPS systematic"),
-    ("PPS_BREWER", "PPS Brewer (two units)"),
-    ("PPS_MURTHY", "PPS Murthy (two units)"),
+    ("SIMPLE_WOR", "models-cs-simple-wor"),
+    ("SIMPLE_WR", "models-cs-simple-wr"),
+    ("SIMPLE_SYSTEMATIC", "models-cs-simple-systematic"),
+    ("SIMPLE_CHROMY", "models-cs-sequential-chromy"),
+    ("PPS_WOR", "models-cs-pps-wor"),
+    ("PPS_WR", "models-cs-pps-wr"),
+    ("PPS_SYSTEMATIC", "models-cs-pps-systematic"),
+    ("PPS_BREWER", "models-cs-pps-brewer"),
+    ("PPS_MURTHY", "models-cs-pps-murthy"),
     ("PPS_SAMPFORD", "PPS Sampford"),
-    ("PPS_CHROMY", "PPS sequential (Chromy)"),
+    ("PPS_CHROMY", "models-cs-pps-chromy"),
 ];
 
 /// Index of the last method with equal chances; the PPS methods come after it.
@@ -101,7 +102,7 @@ impl SamplingPlan {
     pub fn syntax(&self) -> Result<String, String> {
         let path = self.path.trim();
         if path.is_empty() {
-            return Err("give the plan file".into());
+            return Err(t("models-cs-give-plan").into());
         }
         let mut text = format!(
             "CSPLAN SAMPLE\n  /PLAN FILE={}",
@@ -116,22 +117,16 @@ impl SamplingPlan {
             let n = i + 1;
             let (method, _) = SAMPLING_METHODS[stage.method];
             if i < last && stage.clusters.is_empty() {
-                return Err(format!(
-                    "stage {n} is followed by another stage, so it needs clusters"
-                ));
+                return Err(t_args("models-cs-stage-needs-clusters", &[("n", n.into())]));
             }
             if i < last && stage.method == SIMPLE_WR {
-                return Err(format!(
-                    "stage {n} is drawn with replacement, so it must be the last"
-                ));
+                return Err(t_args("models-cs-stage-wr-last", &[("n", n.into())]));
             }
             if i > 0 && stage.is_pps() {
-                return Err(format!(
-                    "stage {n}: PPS methods are for the first stage only"
-                ));
+                return Err(t_args("models-cs-stage-pps-first", &[("n", n.into())]));
             }
             if stage.is_pps() && stage.clusters.is_empty() {
-                return Err(format!("stage {n}: a PPS method needs clusters"));
+                return Err(t_args("models-cs-stage-pps-clusters", &[("n", n.into())]));
             }
             text.push_str("\n  /DESIGN");
             let label = stage.label.trim();
@@ -145,17 +140,24 @@ impl SamplingPlan {
                 text.push_str(&format!(" CLUSTER={}", stage.clusters.join(" ")));
             }
             text.push_str(&format!("\n  /METHOD TYPE={method}"));
-            let what = if stage.by_rate { "rate" } else { "sample size" };
-            let value = parse(&stage.amount, &format!("the {what} of stage {n}"))?;
+            let what = match stage.by_rate {
+                true => t_args("models-cs-the-rate", &[("n", n.into())]),
+                false => t_args("models-cs-the-size", &[("n", n.into())]),
+            };
+            let value = parse(&stage.amount, &what)?;
             if stage.by_rate {
                 if !(value > 0.0 && value <= 1.0) {
-                    return Err(format!(
-                        "the rate of stage {n} must be above 0 and at most 1"
-                    ));
+                    return Err(t_args("models-cs-rate-range", &[("n", n.into())]));
                 }
                 text.push_str(&format!("\n  /RATE VALUE={}", number(value)));
-                let min = optional(&stage.min_size, &format!("the smallest size of stage {n}"))?;
-                let max = optional(&stage.max_size, &format!("the largest size of stage {n}"))?;
+                let min = optional(
+                    &stage.min_size,
+                    &t_args("models-cs-the-min-size", &[("n", n.into())]),
+                )?;
+                let max = optional(
+                    &stage.max_size,
+                    &t_args("models-cs-the-max-size", &[("n", n.into())]),
+                )?;
                 if let Some(min) = min {
                     text.push_str(&format!(" MINSIZE={min}"));
                 }
@@ -164,9 +166,7 @@ impl SamplingPlan {
                 }
             } else {
                 if value < 1.0 || value.fract() != 0.0 {
-                    return Err(format!(
-                        "the sample size of stage {n} must be a whole number of at least 1"
-                    ));
+                    return Err(t_args("models-cs-size-whole", &[("n", n.into())]));
                 }
                 text.push_str(&format!("\n  /SIZE VALUE={}", number(value)));
             }
@@ -175,17 +175,17 @@ impl SamplingPlan {
                 if stage.mos_from_data {
                     text.push_str("SOURCE=FROMDATA");
                 } else if stage.mos_variable.trim().is_empty() {
-                    return Err(format!("choose the measure of size variable of stage {n}"));
+                    return Err(t_args("models-cs-choose-mos", &[("n", n.into())]));
                 } else {
                     text.push_str(&format!("VARIABLE={}", stage.mos_variable.trim()));
                 }
                 let min = optional(
                     &stage.mos_min,
-                    &format!("the smallest measure of size of stage {n}"),
+                    &t_args("models-cs-the-min-mos", &[("n", n.into())]),
                 )?;
                 let max = optional(
                     &stage.mos_max,
-                    &format!("the largest measure of size of stage {n}"),
+                    &t_args("models-cs-the-max-mos", &[("n", n.into())]),
                 )?;
                 if let Some(min) = min {
                     text.push_str(&format!(" MIN={min}"));
@@ -232,16 +232,16 @@ impl SampleSelection {
     pub fn syntax(&self) -> Result<String, String> {
         let plan = self.plan.trim();
         if plan.is_empty() {
-            return Err("choose the plan file".into());
+            return Err(t("models-cs-choose-plan").into());
         }
         let mut text = format!(
             "CSSELECT\n  /PLAN FILE={}",
             quote(&with_extension(plan, "json"))
         );
         if self.seed_fixed {
-            let seed = parse(&self.seed, "the seed")?;
+            let seed = parse(&self.seed, t("models-the-seed"))?;
             if seed < 0.0 || seed.fract() != 0.0 {
-                return Err("the seed must be a whole number, 0 or more".into());
+                return Err(t("models-cs-seed-whole").into());
             }
             text.push_str(&format!("\n  /CRITERIA SEED={}", number(seed)));
         }
@@ -251,7 +251,7 @@ impl SampleSelection {
         if self.to_file {
             let file = self.outfile.trim();
             if file.is_empty() {
-                return Err("give the file for the selected cases".into());
+                return Err(t("models-cs-give-sample-file").into());
             }
             text.push_str(&format!(
                 "\n  /SAMPLEFILE OUTFILE={}",

@@ -357,7 +357,11 @@ type Parts = std::collections::HashMap<String, String>;
 fn value(parts: &Parts, place: &str) -> Option<String> {
     let sheet = &parts["xl/worksheets/sheet1.xml"];
     let cell = sheet.split(&format!("<c r=\"{place}\"")).nth(1)?;
-    let cell = &cell[..cell.find("</c>").unwrap_or(0)];
+    // a styled cell with nothing in it is <c r="A1" s="1"/>: it has no value, the next cell's is not its own
+    if cell[..cell.find('>')?].ends_with('/') {
+        return None;
+    }
+    let cell = &cell[..cell.find("</c>")?];
     let v = cell.split("<v>").nth(1)?;
     let v = &v[..v.find("</v>").unwrap()];
     if !cell.contains("t=\"s\"") {
@@ -586,9 +590,9 @@ CTABLES /TABLE bike [S][MEAN '' F5.2, VALIDN 'arv' F5.0] BY group [C] /SLABELS P
         assert_eq!(value(&parts, place).as_deref(), Some(text), "{place}")
     };
     let blank = |place: &str| {
+        // a cell that is there, with a style of its own, and holds no value
         assert!(
-            sheet.contains(&format!("<c r=\"{place}\" s="))
-                && !sheet.contains(&format!("<c r=\"{place}\" s=\"0\" t=")),
+            sheet.contains(&format!("<c r=\"{place}\" s=")) && value(&parts, place).is_none(),
             "{place}"
         )
     };
