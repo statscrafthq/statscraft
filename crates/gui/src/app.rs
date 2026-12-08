@@ -185,6 +185,32 @@ pub(crate) struct DataView {
     /// For each variable of a dataset of this many cases, the format a change to numeric
     /// would give it when it is text made of numbers; found once per change of the data.
     numbers_as_text: Option<(usize, Vec<Option<String>>)>,
+    /// What this window last copied or cut from its grid, used for structured paste within the
+    /// same dataset while the system clipboard still holds the same text.
+    clipboard: Option<GridClipboard>,
+}
+
+#[derive(Clone, Debug)]
+enum ClipboardKind {
+    /// Data View cell or case block; `has_header` is true when Copy wrote a header row.
+    DataCells { has_header: bool },
+    /// Whole Data View column(s): data + dictionary properties.
+    DataColumns { vars: Vec<edits::VariableSpec> },
+    /// Variable View attribute cell(s) (not whole variable rows).
+    VariableFields {
+        fields: Vec<Field>,
+        rows: Vec<edits::VariableSpec>,
+    },
+    /// Whole Variable View row(s): dictionary properties only.
+    VariableRows { vars: Vec<edits::VariableSpec> },
+}
+
+#[derive(Clone, Debug)]
+struct GridClipboard {
+    dataset: Option<String>,
+    text: String,
+    cut: bool,
+    kind: ClipboardKind,
 }
 
 impl DataView {
@@ -225,6 +251,7 @@ impl Default for DataView {
             fill_over: None,
             rows_before_click: BTreeSet::new(),
             numbers_as_text: None,
+            clipboard: None,
         }
     }
 }
@@ -643,8 +670,17 @@ struct GridEvents {
     dragged: Option<(grid::Hit, grid::Hit)>,
     /// The fill handle dragged: the cell under the pointer, and whether the drag ended.
     fill: Option<(Option<(usize, usize)>, bool)>,
+    /// A drag of already-selected variables dropped before this index `0..=variable_count`.
+    reordered: Option<usize>,
     /// The grid's response, which opens its menu.
     response: Option<egui::Response>,
+}
+
+/// Which axis supports drag-to-reorder of already-selected variables (up to `count`).
+#[derive(Clone, Copy)]
+enum ReorderMode {
+    Rows(usize),
+    Columns(usize),
 }
 
 /// The keys that move the selected cell of the Data View.
@@ -3352,6 +3388,7 @@ impl App {
                 &|r| r < cases && struck(r),
                 edit.as_ref().map(|e| (e.row, e.column)),
                 handle.as_ref(),
+                Some(ReorderMode::Columns(data.variable_count())),
                 &mut |ui, rect| {
                     if let Some(e) = edit.as_mut() {
                         (commit, cancel) = cell_editor(ui, rect, e);
@@ -3363,6 +3400,9 @@ impl App {
         let modifiers = ui.input(|i| i.modifiers);
         if select(&mut self.view.selected, &events, modifiers) {
             self.view.follow = true;
+        }
+        if let Some(before) = events.reordered {
+            self.reorder_selected(before, false);
         }
         if let Some((over, done)) = events.fill {
             self.view.fill_over = over.or(self.view.fill_over);
@@ -3509,7 +3549,7 @@ impl App {
             || (variables && self.view.field_edit.is_some())
             || rows == 0
             || columns == 0
-            || (!editing && ui.ctx().egui_wants_keyboard_input())
+            || (!editing && ui.ctx().text_edit_focused())
         {
             return;
         }
@@ -3519,7 +3559,7 @@ impl App {
             &GRID_KEYS
         };
         let mut moves = Vec::new();
-        let (mut enter, mut copy, mut delete) = (false, false, false);
+        let (mut enter, mut cut, mut copy, mut delete) = (false, false, false, false);
         let mut paste: Option<String> = None;
         ui.input_mut(|i| {
             for &key in keys {
@@ -3535,9 +3575,9 @@ impl App {
                 }
             }
             enter = !editing && i.consume_key(Modifiers::NONE, Key::Enter);
+            cut = !editing && i.events.iter().any(|e| matches!(e, egui::Event::Cut));
             copy = !editing && i.events.iter().any(|e| matches!(e, egui::Event::Copy));
-            // Ctrl+V in the Data View: the text from the clipboard goes into the cells
-            paste = (!editing && !variables)
+            paste = (!editing)
                 .then(|| {
                     i.events.iter().find_map(|e| match e {
                         egui::Event::Paste(text) => Some(text.clone()),
@@ -3545,13 +3585,23 @@ impl App {
                     })
                 })
                 .flatten();
+            if cut || copy || paste.is_some() {
+                i.events.retain(|e| {
+                    !(cut && matches!(e, egui::Event::Cut)
+                        || copy && matches!(e, egui::Event::Copy)
+                        || paste.is_some() && matches!(e, egui::Event::Paste(_)))
+                });
+            }
             delete = !editing && i.consume_key(Modifiers::NONE, Key::Delete);
         });
+        if cut {
+            self.cut_selection(ui.ctx());
+        }
         if copy {
             self.copy_selection(ui.ctx());
         }
         if let Some(text) = paste {
-            self.paste_cells(&text);
+            self.paste_grid(&text);
         }
         if delete {
             self.ask_delete();
@@ -3692,51 +3742,422 @@ impl App {
         }
     }
 
-    /// Puts the selection of the grid in view on the clipboard as tab-separated text.
+    /// Puts the selection of the grid in view on the clipboard as tab-separated text and records
+    /// its structured representation for same-dataset Paste.
     fn copy_selection(&mut self, ctx: &egui::Context) {
+        self.copy_or_cut_selection(ctx, false);
+    }
+
+    /// Ctrl+X: cuts the selection of the grid in view. Whole variables are marked to be moved on
+    /// Paste; Data View cells/cases and clearable Variable View attributes are cleared at once.
+    fn cut_selection(&mut self, ctx: &egui::Context) {
+        if !self.runs.is_idle() {
+            self.status = Err(t("data-wait-for-run").into());
+            return;
+        }
+        self.copy_or_cut_selection(ctx, true);
+    }
+
+    fn copy_or_cut_selection(&mut self, ctx: &egui::Context, cut: bool) {
+        let comma = self.decimal_comma();
+        let dataset = self.data_here();
+        let Some(data) = window_data(&self.session, &self.windows, self.here) else {
+            return;
+        };
+        let mut clear_syntax: Option<String> = None;
+        let (mut text, wide, kind, whole_vars) = if self.view.tab == Tab::Variables {
+            let Some(s) = self.view.variable_selected.clone() else {
+                return;
+            };
+            let size = (data.variable_count(), Field::ALL.len());
+            let span = s.span(size);
+            if span.0.is_empty() || span.1.is_empty() {
+                return;
+            }
+            let headers: Vec<String> = Field::ALL.iter().map(|f| f.title().to_string()).collect();
+            let text = match grid::copy(&s, size, &headers, |r, c| {
+                edits::field_text(&data.variable_at(r), Field::ALL[c], comma)
+            }) {
+                Ok(text) => text,
+                Err(message) => return self.status = Err(message),
+            };
+            if !s.rows.is_empty() {
+                let vars = span
+                    .0
+                    .iter()
+                    .map(|&r| edits::VariableSpec::of(&data.variable_at(r)))
+                    .collect();
+                (
+                    text,
+                    true,
+                    ClipboardKind::VariableRows { vars },
+                    span.0.len(),
+                )
+            } else {
+                let fields: Vec<Field> = span.1.iter().map(|&c| Field::ALL[c]).collect();
+                let rows: Vec<edits::VariableSpec> = span
+                    .0
+                    .iter()
+                    .map(|&r| edits::VariableSpec::of(&data.variable_at(r)))
+                    .collect();
+                if cut {
+                    let mut lines = Vec::new();
+                    for &r in &span.0 {
+                        let var = data.variable_at(r);
+                        for &f in &fields {
+                            if matches!(f, Field::Label | Field::Values | Field::Missing)
+                                && let Ok(Some(cmd)) = edits::field_edit(&var, f, "", comma)
+                            {
+                                lines.push(cmd);
+                            }
+                        }
+                    }
+                    if !lines.is_empty() {
+                        clear_syntax = Some(lines.join("\n"));
+                    }
+                }
+                (
+                    text,
+                    s.is_wide(),
+                    ClipboardKind::VariableFields { fields, rows },
+                    0,
+                )
+            }
+        } else {
+            let Some(s) = self.view.selected.clone() else {
+                return;
+            };
+            let size = (data.case_count(), data.variable_count());
+            let headers: Vec<String> = data.variable_names().map(str::to_string).collect();
+            let labels = self.value_labels;
+            let currencies = self.session.currencies();
+            if !s.columns.is_empty() {
+                let cols: Vec<usize> = s
+                    .columns
+                    .iter()
+                    .copied()
+                    .filter(|&c| c < data.variable_count())
+                    .collect();
+                if cols.is_empty() {
+                    return;
+                }
+                let text = match grid::copy(&s, size, &headers, |r, c| {
+                    edits::cell_text(&data.variable_at(c), r, labels, &currencies, comma)
+                }) {
+                    Ok(text) => text,
+                    Err(message) => return self.status = Err(message),
+                };
+                let vars = cols
+                    .iter()
+                    .map(|&c| edits::VariableSpec::of(&data.variable_at(c)))
+                    .collect();
+                (text, true, ClipboardKind::DataColumns { vars }, cols.len())
+            } else {
+                let span = s.span(size);
+                if span.0.is_empty() || span.1.is_empty() {
+                    return;
+                }
+                let text = match grid::copy(&s, size, &headers, |r, c| {
+                    edits::cell_text(&data.variable_at(c), r, labels, &currencies, comma)
+                }) {
+                    Ok(text) => text,
+                    Err(message) => return self.status = Err(message),
+                };
+                if cut && let (Some(&first), Some(&last)) = (span.0.first(), span.0.last()) {
+                    let variables: Vec<_> = span.1.iter().map(|&c| data.variable_at(c)).collect();
+                    clear_syntax = Some(edits::clear_cells(&variables, first, last));
+                }
+                let has_header = s.is_wide();
+                (text, has_header, ClipboardKind::DataCells { has_header }, 0)
+            }
+        };
+        // egui-winit drops Event::Paste when the clipboard string is empty; use a space for an
+        // empty single Variable View cell so Ctrl+V still fires to clear target attributes.
+        if text.is_empty() && matches!(kind, ClipboardKind::VariableFields { .. }) {
+            text = " ".to_string();
+        }
+        let lines = text.lines().count().saturating_sub(1);
+        ctx.copy_text(text.clone());
+        self.view.clipboard = Some(GridClipboard {
+            dataset,
+            text,
+            cut: cut && whole_vars > 0,
+            kind,
+        });
+        if let Some(syntax) = clear_syntax {
+            self.run(&syntax, None, After::Show);
+        }
+        self.status = Ok(if cut && whole_vars > 0 {
+            t_args("data-variables-cut", &[("count", whole_vars.into())])
+        } else if wide {
+            t_args("data-rows-copied", &[("count", lines.into())])
+        } else {
+            t("data-cell-copied").into()
+        });
+    }
+
+    /// Ctrl+V or context menu Paste in either grid: uses the structured in-app clipboard when
+    /// pasting within the same dataset and the system clipboard still matches it, otherwise
+    /// parses the plain tab-separated text.
+    fn paste_grid(&mut self, text: &str) {
+        if !self.runs.is_idle() {
+            self.status = Err(t("data-wait-for-run").into());
+            return;
+        }
+        let same_clip = self
+            .view
+            .clipboard
+            .as_ref()
+            .filter(|c| c.dataset == self.data_here() && c.text == text)
+            .cloned();
+        if self.view.tab == Tab::Variables {
+            self.paste_variables(text, same_clip);
+        } else {
+            self.paste_data(text, same_clip);
+        }
+    }
+
+    fn paste_variables(&mut self, text: &str, clip: Option<GridClipboard>) {
         let comma = self.decimal_comma();
         let Some(data) = window_data(&self.session, &self.windows, self.here) else {
             return;
         };
-        let (text, wide) = if self.view.tab == Tab::Variables {
-            let Some(s) = &self.view.variable_selected else {
-                return;
-            };
-            let headers: Vec<String> = Field::ALL.iter().map(|f| f.title().to_string()).collect();
-            let size = (data.variable_count(), Field::ALL.len());
-            let text = grid::copy(s, size, &headers, |r, c| {
-                edits::field_text(&data.variable_at(r), Field::ALL[c], comma)
-            });
-            (text, s.is_wide())
+        let Some(selected) = self.view.variable_selected.clone() else {
+            self.status = Err(t("data-paste-select").into());
+            return;
+        };
+        let (target_rows, target_cols) =
+            selected.span((data.variable_count() + 1, Field::ALL.len()));
+        if target_rows.is_empty() || target_cols.is_empty() {
+            return;
+        }
+        if let Some(clip) = clip {
+            match clip.kind {
+                ClipboardKind::VariableRows { vars } | ClipboardKind::DataColumns { vars }
+                    if clip.cut =>
+                {
+                    let before = target_rows[0].min(data.variable_count());
+                    self.paste_move_variables(&vars, before, true);
+                    return;
+                }
+                ClipboardKind::VariableRows { vars } => {
+                    match edits::paste_variable_rows(data, &vars, &target_rows) {
+                        Ok((syntax, affected)) => {
+                            if !syntax.is_empty() {
+                                self.select_variables(&affected, true);
+                                self.run(&syntax, None, After::Show);
+                            }
+                        }
+                        Err(message) => self.status = Err(message),
+                    }
+                    return;
+                }
+                ClipboardKind::DataColumns { vars } => {
+                    // On the empty row in Variable View, duplicate the copied column(s) with data
+                    // and dictionary; on existing row(s), apply dictionary attributes.
+                    let result = if target_rows[0] >= data.variable_count() {
+                        edits::paste_data_columns(data, &vars, &[data.variable_count()])
+                    } else {
+                        edits::paste_variable_rows(data, &vars, &target_rows)
+                    };
+                    match result {
+                        Ok((syntax, affected)) => {
+                            if !syntax.is_empty() {
+                                self.select_variables(&affected, true);
+                                self.run(&syntax, None, After::Show);
+                            }
+                        }
+                        Err(message) => self.status = Err(message),
+                    }
+                    return;
+                }
+                ClipboardKind::VariableFields { fields, rows } => {
+                    let whole_rows = !selected.rows.is_empty();
+                    match edits::paste_variable_fields(
+                        data,
+                        &fields,
+                        &rows,
+                        &target_rows,
+                        &target_cols,
+                        whole_rows,
+                    ) {
+                        Ok((syntax, affected_rows, affected_cols)) => {
+                            if !syntax.is_empty() {
+                                if let (Some(&r0), Some(&r1), Some(&c0), Some(&c1)) = (
+                                    affected_rows.first(),
+                                    affected_rows.last(),
+                                    affected_cols.first(),
+                                    affected_cols.last(),
+                                ) {
+                                    self.view.variable_selected = Some(grid::Selection {
+                                        anchor: (r0, c0),
+                                        cursor: (r1, c1),
+                                        ..Default::default()
+                                    });
+                                    self.view.variable_follow = true;
+                                }
+                                self.run(&syntax, None, After::Show);
+                            }
+                        }
+                        Err(message) => self.status = Err(message),
+                    }
+                    return;
+                }
+                ClipboardKind::DataCells { .. } => {}
+            }
+        }
+        match edits::paste_variable_text(data, (target_rows[0], target_cols[0]), text, comma) {
+            Ok((syntax, rows_count, cols_count)) => {
+                if !syntax.is_empty() {
+                    let last = (
+                        target_rows[0] + rows_count - 1,
+                        target_cols[0] + cols_count - 1,
+                    );
+                    self.view.variable_selected = Some(grid::Selection {
+                        anchor: (target_rows[0], target_cols[0]),
+                        cursor: last,
+                        ..Default::default()
+                    });
+                    self.view.variable_follow = true;
+                    self.run(&syntax, None, After::Show);
+                }
+            }
+            Err(message) => self.status = Err(message),
+        }
+    }
+
+    fn paste_data(&mut self, text: &str, clip: Option<GridClipboard>) {
+        let Some(data) = window_data(&self.session, &self.windows, self.here) else {
+            return;
+        };
+        let Some(selected) = self.view.selected.clone() else {
+            self.status = Err(t("data-paste-select").into());
+            return;
+        };
+        if let Some(clip) = clip {
+            match clip.kind {
+                ClipboardKind::DataColumns { vars } | ClipboardKind::VariableRows { vars }
+                    if clip.cut =>
+                {
+                    let (_, cols) = selected.span((data.case_count() + 1, data.variable_count()));
+                    if let Some(&target_col) = cols.first() {
+                        self.paste_move_variables(&vars, target_col, false);
+                    }
+                    return;
+                }
+                ClipboardKind::DataColumns { vars } if !selected.columns.is_empty() => {
+                    let cols: Vec<usize> = selected
+                        .columns
+                        .iter()
+                        .copied()
+                        .filter(|&c| c < data.variable_count())
+                        .collect();
+                    match edits::paste_data_columns(data, &vars, &cols) {
+                        Ok((syntax, affected)) => {
+                            if !syntax.is_empty() {
+                                self.select_variables(&affected, false);
+                                self.run(&syntax, None, After::Show);
+                            }
+                        }
+                        Err(message) => self.status = Err(message),
+                    }
+                    return;
+                }
+                ClipboardKind::DataColumns { .. } => {
+                    self.paste_cells(text, true);
+                    return;
+                }
+                ClipboardKind::VariableRows { vars } if !selected.columns.is_empty() => {
+                    let cols: Vec<usize> = selected
+                        .columns
+                        .iter()
+                        .copied()
+                        .filter(|&c| c < data.variable_count())
+                        .collect();
+                    match edits::paste_variable_rows(data, &vars, &cols) {
+                        Ok((syntax, affected)) => {
+                            if !syntax.is_empty() {
+                                self.select_variables(&affected, false);
+                                self.run(&syntax, None, After::Show);
+                            }
+                        }
+                        Err(message) => self.status = Err(message),
+                    }
+                    return;
+                }
+                ClipboardKind::DataCells { has_header } => {
+                    self.paste_cells(text, has_header);
+                    return;
+                }
+                ClipboardKind::VariableRows { .. } | ClipboardKind::VariableFields { .. } => {}
+            }
+        }
+        self.paste_cells(text, false);
+    }
+
+    /// Completes a variable-level Cut + Paste by moving the cut variables before `before`.
+    fn paste_move_variables(
+        &mut self,
+        vars: &[edits::VariableSpec],
+        before: usize,
+        variable_view: bool,
+    ) {
+        let Some(data) = window_data(&self.session, &self.windows, self.here) else {
+            return;
+        };
+        let mut moving = Vec::with_capacity(vars.len());
+        for spec in vars {
+            match data.variable_index(&spec.name) {
+                Some(i) => moving.push(i),
+                None => {
+                    self.status = Err(t_args(
+                        "data-paste-source-gone",
+                        &[("variable", spec.name.as_str().into())],
+                    ));
+                    self.view.clipboard = None;
+                    return;
+                }
+            }
+        }
+        self.view.clipboard = None;
+        if let Some((syntax, landed)) = edits::move_variables(data, &moving, before) {
+            self.select_variables(&landed, variable_view);
+            self.run(&syntax, None, After::Show);
+        }
+    }
+
+    /// Reorders the currently selected variables to stand before `before` (from a drag-and-drop).
+    fn reorder_selected(&mut self, before: usize, variable_view: bool) {
+        if !self.runs.is_idle() {
+            self.status = Err(t("data-wait-for-run").into());
+            return;
+        }
+        let Some(data) = window_data(&self.session, &self.windows, self.here) else {
+            return;
+        };
+        let picked: Vec<usize> = if variable_view {
+            self.view
+                .variable_selected
+                .as_ref()
+                .map(|s| s.rows.iter().copied().collect())
+                .unwrap_or_default()
         } else {
-            let Some(s) = &self.view.selected else {
-                return;
-            };
-            let headers: Vec<String> = data.variable_names().map(str::to_string).collect();
-            let size = (data.case_count(), data.variable_count());
-            let labels = self.value_labels;
-            let currencies = self.session.currencies();
-            let text = grid::copy(s, size, &headers, |r, c| {
-                edits::cell_text(&data.variable_at(c), r, labels, &currencies, comma)
-            });
-            (text, s.is_wide())
+            self.view
+                .selected
+                .as_ref()
+                .map(|s| s.columns.iter().copied().collect())
+                .unwrap_or_default()
         };
-        let text = match text {
-            Ok(text) => text,
-            Err(message) => return self.status = Err(message),
-        };
-        let lines = text.lines().count().saturating_sub(1);
-        ctx.copy_text(text);
-        self.status = Ok(match wide {
-            true => t_args("data-rows-copied", &[("count", lines.into())]),
-            false => t("data-cell-copied").into(),
-        });
+        if let Some((syntax, landed)) = edits::move_variables(data, &picked, before) {
+            self.select_variables(&landed, variable_view);
+            self.run(&syntax, None, After::Show);
+        }
     }
 
     /// Ctrl+V in the Data View: tab-separated text from the first selected cell on, as one run
     /// (one step to undo). A cell that does not fit its variable refuses it all, in the status
     /// line.
-    fn paste_cells(&mut self, text: &str) {
+    fn paste_cells(&mut self, text: &str, strip_header: bool) {
         let comma = self.decimal_comma();
         let Some(data) = window_data(&self.session, &self.windows, self.here) else {
             return;
@@ -3750,7 +4171,7 @@ impl App {
         let (Some(&row), Some(&column)) = (rows.first(), columns.first()) else {
             return;
         };
-        match edits::paste_cells(data, (row, column), text, comma) {
+        match edits::paste_cells_with_header(data, (row, column), text, comma, strip_header) {
             Ok(pasted) => {
                 let last = (row + pasted.rows - 1, column + pasted.columns - 1);
                 self.view.selected = Some(grid::Selection {
@@ -4166,16 +4587,22 @@ impl App {
             (grid::Hit::Header(_), false, Some(s)) => {
                 Some(grid_menu::Target::Variables(picked(&s.columns)))
             }
-            (grid::Hit::Number(_), false, Some(s)) => {
+            (grid::Hit::Number(r), false, Some(s)) if r < cases => {
                 let rows: Vec<usize> = s.rows.iter().copied().filter(|&r| r < cases).collect();
                 (!rows.is_empty()).then_some(grid_menu::Target::Cases(rows))
+            }
+            (grid::Hit::Number(r) | grid::Hit::Cell(r, _), false, _) if r == cases => {
+                Some(grid_menu::Target::EmptyRow)
             }
             (grid::Hit::Cell(case, column), false, _) if case < cases => {
                 Some(grid_menu::Target::Cell { case, column })
             }
-            (grid::Hit::Number(_), true, Some(s)) => {
+            (grid::Hit::Number(r), true, Some(s)) if r < count => {
                 let rows: Vec<usize> = s.rows.iter().copied().filter(|&r| r < count).collect();
                 (!rows.is_empty()).then_some(grid_menu::Target::Variables(rows))
+            }
+            (grid::Hit::Number(r) | grid::Hit::Cell(r, _), true, _) if r == count => {
+                Some(grid_menu::Target::EmptyRow)
             }
             (grid::Hit::Cell(variable, field), true, _) if variable < count => {
                 Some(grid_menu::Target::Field { variable, field })
@@ -4197,15 +4624,18 @@ impl App {
         let mut entries = grid_menu::entries(data, &target, !self.runs.is_idle());
         let offers = self.numbers_as_text(data);
         if variable_view {
-            grid_menu::without_paste(&mut entries);
+            grid_menu::for_variable_view(&mut entries);
         } else {
             grid_menu::offer_numeric(&mut entries, data, &target, &offers, !self.runs.is_idle());
         }
         if entries.is_empty() {
             return ui.close();
         }
-        ui.weak(grid_menu::heading(data, &target));
-        ui.separator();
+        let heading = grid_menu::heading(data, &target);
+        if !heading.is_empty() {
+            ui.weak(heading);
+            ui.separator();
+        }
         let mut chosen = None;
         for e in &entries {
             match e {
@@ -4252,16 +4682,32 @@ impl App {
     /// Selects one variable, as a row of the Variable View or a column of the Data View, and
     /// scrolls it into view.
     fn select_variable(&mut self, index: usize, variable_view: bool) {
+        self.select_variables(&[index], variable_view);
+    }
+
+    /// Selects one or more variables as rows of the Variable View or columns of the Data View,
+    /// and scrolls the first into view.
+    fn select_variables(&mut self, indices: &[usize], variable_view: bool) {
+        let Some(&first) = indices.first() else {
+            return;
+        };
+        let picked: BTreeSet<usize> = indices.iter().copied().collect();
         if variable_view {
-            let mut s = grid::Selection::cell((index, 0));
-            s.click_row(index, false, false);
-            self.view.variable_selected = Some(s);
+            self.view.variable_selected = Some(grid::Selection {
+                cursor: (first, 0),
+                anchor: (first, 0),
+                rows: picked,
+                columns: BTreeSet::new(),
+            });
             self.view.variable_follow = true;
         } else {
             let row = self.view.selected.as_ref().map_or(0, |s| s.cursor.0);
-            let mut s = grid::Selection::cell((row, index));
-            s.click_column(index, false, false);
-            self.view.selected = Some(s);
+            self.view.selected = Some(grid::Selection {
+                cursor: (row, first),
+                anchor: (0, first),
+                rows: BTreeSet::new(),
+                columns: picked,
+            });
             self.view.follow = true;
         }
     }
@@ -4270,11 +4716,21 @@ impl App {
     fn act(&mut self, action: grid_menu::Action, ctx: &egui::Context) {
         match action {
             grid_menu::Action::Run(syntax) => self.run(&syntax, None, After::Show),
+            grid_menu::Action::Move { syntax, landed } => {
+                let variable_view = self.view.tab == Tab::Variables;
+                self.select_variables(&landed, variable_view);
+                self.run(&syntax, None, After::Show);
+            }
             grid_menu::Action::Ask(confirm) => self.view.confirm = Some(confirm),
             grid_menu::Action::Open(dialog) => self.open_dialog(*dialog),
+            grid_menu::Action::Cut => self.cut_selection(ctx),
             grid_menu::Action::Copy => self.copy_selection(ctx),
-            // the window answers with the clipboard's text, which Ctrl+V gets the same way
-            grid_menu::Action::Paste => ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste),
+            // the window answers with the clipboard's text, which Ctrl+V gets the same way;
+            // request_repaint ensures the queued Event::Paste is processed immediately.
+            grid_menu::Action::Paste => {
+                ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+                ctx.request_repaint();
+            }
             grid_menu::Action::EditCell(case, column) => self.edit_cell((case, column)),
             grid_menu::Action::FilterValues(column) => {
                 if let Some(data) = window_data(&self.session, &self.windows, self.here)
@@ -4339,6 +4795,7 @@ impl App {
             &|_| false,
             edit.as_ref().map(|e| (e.row, e.column)),
             None,
+            Some(ReorderMode::Rows(count)),
             &mut |ui, rect| {
                 let Some(e) = edit.as_mut() else { return };
                 let field = Field::ALL[e.column];
@@ -4383,6 +4840,9 @@ impl App {
         }
         if select(&mut self.view.variable_selected, &events, modifiers) {
             self.view.variable_follow = true;
+        }
+        if let Some(before) = events.reordered {
+            self.reorder_selected(before, true);
         }
         self.open_menu(events.secondary);
         if let Some(response) = &events.response {
@@ -4731,7 +5191,7 @@ impl App {
             self.grid_keys(ui);
         }
         // Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z inside a text field are that field's own undo and redo
-        if !ui.ctx().egui_wants_keyboard_input() {
+        if !ui.ctx().text_edit_focused() {
             // Shift first: a shortcut matches with extra Shift too
             let (redo, undo) = ui.input_mut(|i| {
                 let redo = i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z)
@@ -5800,7 +6260,9 @@ fn select(
         Some(grid::Hit::Number(r)) => selection
             .get_or_insert_with(Default::default)
             .right_click_row(r),
-        Some(grid::Hit::Cell(r, c)) => *selection = Some(grid::Selection::cell((r, c))),
+        Some(grid::Hit::Cell(r, c)) if !selection.as_ref().is_some_and(|s| s.contains(r, c)) => {
+            *selection = Some(grid::Selection::cell((r, c)));
+        }
         _ => {}
     }
     matches!(
@@ -5876,6 +6338,7 @@ fn paint_grid(
     struck: &dyn Fn(usize) -> bool,
     editing: Option<(usize, usize)>,
     fill: Option<&fill::Handle>,
+    reorder: Option<ReorderMode>,
     editor: &mut dyn FnMut(&mut Ui, Rect),
 ) -> GridEvents {
     let font = TextStyle::Body.resolve(ui.style());
@@ -6157,32 +6620,135 @@ fn paint_grid(
     let hit = response.interact_pointer_pos().and_then(at);
     let mut dragging = (false, false);
     let left = egui::PointerButton::Primary;
+    let reorder_id = ui.make_persistent_id((id, "reordering"));
+    let mut reordering = ui.data(|d| d.get_temp::<Option<usize>>(reorder_id).unwrap_or(None));
+    let can_reorder_hit = |h: Option<grid::Hit>| match (reorder, h, selected) {
+        (Some(ReorderMode::Rows(count)), Some(grid::Hit::Number(r)), Some(s)) => {
+            r < count && s.rows.contains(&r)
+        }
+        (Some(ReorderMode::Columns(count)), Some(grid::Hit::Header(c)), Some(s)) => {
+            c < count && s.columns.contains(&c)
+        }
+        _ => false,
+    };
+    if reordering.is_none()
+        && !response.dragged_by(left)
+        && can_reorder_hit(response.hover_pos().and_then(at))
+    {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+    }
     if response.dragged_by(left) {
         let from = ui.input(|i| i.pointer.press_origin()).and_then(at);
-        // the press that began the drag selects as a click would
-        if response.drag_started_by(left) {
-            match from {
-                Some(grid::Hit::Header(c)) => events.column_clicked = Some(c),
-                Some(grid::Hit::Number(r)) => events.row_clicked = Some(r),
-                Some(grid::Hit::Cell(r, c)) => events.clicked = Some((r, c)),
-                _ => {}
-            }
+        let modifiers = ui.input(|i| i.modifiers);
+        if response.drag_started_by(left)
+            && !modifiers.shift
+            && !modifiers.command
+            && can_reorder_hit(from)
+        {
+            reordering = match (reorder, response.interact_pointer_pos()) {
+                (Some(ReorderMode::Rows(count)), Some(p)) => Some(grid::drop_row(
+                    p.y - view.min.y,
+                    sy,
+                    header_height,
+                    row_height,
+                    count,
+                )),
+                (Some(ReorderMode::Columns(count)), Some(p)) => Some(grid::drop_column(
+                    p.x - view.min.x,
+                    sx,
+                    number_width,
+                    &offsets,
+                    count,
+                )),
+                _ => None,
+            };
         }
-        // a drag held beyond the cells counts as at their edge, and the scroll brings the rest
-        let reached = from
-            .zip(response.interact_pointer_pos())
-            .and_then(|(from, pointer)| {
-                grid::drag_point(from, pointer, view, number_width, header_height)
-            })
-            .and_then(at);
-        dragging = match from {
-            Some(grid::Hit::Cell(..)) => (true, true),
-            Some(grid::Hit::Header(_)) => (true, false),
-            Some(grid::Hit::Number(_)) => (false, true),
-            _ => (false, false),
-        };
-        events.dragged = from.zip(reached);
+        if reordering.is_some() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+            if let Some(p) = response.interact_pointer_pos() {
+                reordering = match reorder {
+                    Some(ReorderMode::Rows(count)) => {
+                        dragging = (false, true);
+                        Some(grid::drop_row(
+                            p.y - view.min.y,
+                            sy,
+                            header_height,
+                            row_height,
+                            count,
+                        ))
+                    }
+                    Some(ReorderMode::Columns(count)) => {
+                        dragging = (true, false);
+                        Some(grid::drop_column(
+                            p.x - view.min.x,
+                            sx,
+                            number_width,
+                            &offsets,
+                            count,
+                        ))
+                    }
+                    None => None,
+                };
+            }
+            if let Some(slot) = reordering {
+                let stroke = Stroke::new(2.5, visuals.selection.stroke.color);
+                match reorder {
+                    Some(ReorderMode::Rows(_)) => {
+                        let line_clip = Rect::from_min_max(
+                            pos2(view.left(), top + header_height - 2.0),
+                            view.max,
+                        )
+                        .intersect(clip);
+                        let y_pos = y(slot);
+                        painter.with_clip_rect(line_clip).hline(
+                            view.left()..=view.right(),
+                            y_pos,
+                            stroke,
+                        );
+                    }
+                    Some(ReorderMode::Columns(_)) => {
+                        let line_clip = Rect::from_min_max(
+                            pos2(side + number_width - 2.0, view.top()),
+                            view.max,
+                        )
+                        .intersect(clip);
+                        let x_pos = x(slot);
+                        painter
+                            .with_clip_rect(line_clip)
+                            .vline(x_pos, view.top()..=bottom, stroke);
+                    }
+                    None => {}
+                }
+            }
+        } else {
+            // the press that began the drag selects as a click would
+            if response.drag_started_by(left) {
+                match from {
+                    Some(grid::Hit::Header(c)) => events.column_clicked = Some(c),
+                    Some(grid::Hit::Number(r)) => events.row_clicked = Some(r),
+                    Some(grid::Hit::Cell(r, c)) => events.clicked = Some((r, c)),
+                    _ => {}
+                }
+            }
+            // a drag held beyond the cells counts as at their edge, and the scroll brings the rest
+            let reached = from
+                .zip(response.interact_pointer_pos())
+                .and_then(|(from, pointer)| {
+                    grid::drag_point(from, pointer, view, number_width, header_height)
+                })
+                .and_then(at);
+            dragging = match from {
+                Some(grid::Hit::Cell(..)) => (true, true),
+                Some(grid::Hit::Header(_)) => (true, false),
+                Some(grid::Hit::Number(_)) => (false, true),
+                _ => (false, false),
+            };
+            events.dragged = from.zip(reached);
+        }
+    } else if let Some(slot) = reordering.take() {
+        events.reordered = Some(slot);
     }
+    ui.data_mut(|d| d.insert_temp(reorder_id, reordering));
     match hit {
         Some(grid::Hit::Header(c)) if response.clicked() => events.column_clicked = Some(c),
         Some(grid::Hit::Number(r)) if response.clicked() => events.row_clicked = Some(r),

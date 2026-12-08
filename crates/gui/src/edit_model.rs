@@ -2076,3 +2076,230 @@ fn under_a_decimal_comma_pasted_numbers_take_a_comma_and_refuse_a_period() {
     same("comma", &pasted.syntax, &after, &model);
     assert!(paste(&session, (0, 2), "3.5", true).is_err());
 }
+
+#[test]
+fn move_variables_reorders_single_and_multiple_variables_and_keeps_metadata() {
+    both(|session, state| {
+        let count = data(session).variable_count();
+        // Move a single variable to the start
+        let (syntax, landed) = edits::move_variables(data(session), &[3], 0).unwrap();
+        assert_eq!(landed, vec![0]);
+        let (before, after) = op(session, &syntax);
+        let mut expected = before.clone();
+        let moved = expected.cols.remove(3);
+        expected.cols.insert(0, moved);
+        same(
+            &format!("{state}: move one to start"),
+            &syntax,
+            &after,
+            &expected,
+        );
+
+        // Move non-contiguous variables to the end
+        let (syntax, landed) = edits::move_variables(data(session), &[1, 4], count).unwrap();
+        assert_eq!(landed, vec![count - 2, count - 1]);
+        let (before, after) = op(session, &syntax);
+        let mut expected = before.clone();
+        let v4 = expected.cols.remove(4);
+        let v1 = expected.cols.remove(1);
+        expected.cols.push(v1);
+        expected.cols.push(v4);
+        same(
+            &format!("{state}: move two to end"),
+            &syntax,
+            &after,
+            &expected,
+        );
+
+        // No-op moves return None
+        assert!(edits::move_variables(data(session), &[0], 0).is_none());
+        assert!(edits::move_variables(data(session), &[0], 1).is_none());
+        assert!(edits::move_variables(data(session), &[count - 1], count).is_none());
+    });
+}
+
+#[test]
+fn variable_view_attribute_paste_applies_to_one_or_many_and_refuses_mismatches() {
+    let mut session = plain();
+    // Copy Value labels from grp (index 3, which has value labels) onto age (1) and income (2)
+    let grp_idx = data(&session).variable_index("grp").unwrap();
+    let age_idx = data(&session).variable_index("age").unwrap();
+    let inc_idx = data(&session).variable_index("income").unwrap();
+    let str_idx = data(&session).variable_index("name").unwrap();
+    let spec = edits::VariableSpec::of(&data(&session).variable_at(grp_idx));
+    let (syntax, rows, cols) = edits::paste_variable_fields(
+        data(&session),
+        &[Field::Values],
+        std::slice::from_ref(&spec),
+        &[age_idx, inc_idx],
+        &[Field::Values as usize],
+        false,
+    )
+    .unwrap();
+    assert_eq!(rows, vec![age_idx, inc_idx]);
+    assert_eq!(cols, vec![Field::Values as usize]);
+    let (_, _) = op(&mut session, &syntax);
+    assert!(session.redo());
+    assert_eq!(
+        data(&session).variable("age").unwrap().value_labels(),
+        data(&session).variable("grp").unwrap().value_labels()
+    );
+    assert_eq!(
+        data(&session).variable("income").unwrap().value_labels(),
+        data(&session).variable("grp").unwrap().value_labels()
+    );
+
+    // Copying empty Value labels clears target's value labels
+    let empty_spec = edits::VariableSpec::of(&data(&session).variable_at(0));
+    assert!(empty_spec.value_labels.is_empty());
+    let (syntax, _, _) = edits::paste_variable_fields(
+        data(&session),
+        &[Field::Values],
+        &[empty_spec],
+        &[age_idx],
+        &[Field::Values as usize],
+        false,
+    )
+    .unwrap();
+    let (_, _) = op(&mut session, &syntax);
+    assert!(session.redo());
+    assert!(
+        data(&session)
+            .variable("age")
+            .unwrap()
+            .value_labels()
+            .is_empty()
+    );
+
+    // Mismatched column or numeric-to-string value labels are refused
+    assert!(
+        edits::paste_variable_fields(
+            data(&session),
+            &[Field::Values],
+            std::slice::from_ref(&spec),
+            &[age_idx],
+            &[Field::Measure as usize],
+            false,
+        )
+        .is_err()
+    );
+    assert!(
+        edits::paste_variable_fields(
+            data(&session),
+            &[Field::Values],
+            &[spec],
+            &[str_idx],
+            &[Field::Values as usize],
+            false,
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn variable_view_row_paste_overwrites_attributes_or_creates_new_variable() {
+    let mut session = plain();
+    let grp_idx = data(&session).variable_index("grp").unwrap();
+    let inc_idx = data(&session).variable_index("income").unwrap();
+    let count = data(&session).variable_count();
+    let spec = edits::VariableSpec::of(&data(&session).variable_at(grp_idx));
+
+    // Paste onto existing variable: copies dictionary properties while keeping target's name
+    let (syntax, affected) =
+        edits::paste_variable_rows(data(&session), std::slice::from_ref(&spec), &[inc_idx])
+            .unwrap();
+    assert_eq!(affected, vec![inc_idx]);
+    let (_, _) = op(&mut session, &syntax);
+    assert!(session.redo());
+    let inc = data(&session).variable("income").unwrap();
+    let grp = data(&session).variable("grp").unwrap();
+    assert_eq!(inc.name(), "income");
+    assert_eq!(inc.label().unwrap_or(""), grp.label().unwrap_or(""));
+    assert_eq!(inc.value_labels(), grp.value_labels());
+    assert_eq!(inc.missing_values(), grp.missing_values());
+    assert_eq!(inc.measure(), grp.measure());
+
+    // Paste onto empty row: creates grp_copy with all dictionary properties and system-missing data
+    let (syntax, affected) = edits::paste_variable_rows(data(&session), &[spec], &[count]).unwrap();
+    assert_eq!(affected, vec![count]);
+    let (_, _) = op(&mut session, &syntax);
+    assert!(session.redo());
+    let copy = data(&session).variable("grp_copy").unwrap();
+    let grp = data(&session).variable("grp").unwrap();
+    assert_eq!(copy.label().unwrap_or(""), grp.label().unwrap_or(""));
+    assert_eq!(copy.value_labels(), grp.value_labels());
+    assert_eq!(copy.missing_values(), grp.missing_values());
+    assert!(copy.numeric().unwrap().iter().all(|v| v.is_none()));
+}
+
+#[test]
+fn data_view_column_paste_copies_data_missing_values_and_dictionary_and_handles_overlap() {
+    let mut session = plain();
+    // Give age a user-missing value and confirm VALUE() preserves it verbatim
+    run(&mut session, "MISSING VALUES age (34).");
+    let age_idx = data(&session).variable_index("age").unwrap();
+    let inc_idx = data(&session).variable_index("income").unwrap();
+    let grp_idx = data(&session).variable_index("grp").unwrap();
+    let age_spec = edits::VariableSpec::of(&data(&session).variable_at(age_idx));
+    let inc_spec = edits::VariableSpec::of(&data(&session).variable_at(inc_idx));
+
+    // Same-column paste is refused with a helpful message instead of a silent no-op
+    assert!(
+        edits::paste_data_columns(data(&session), std::slice::from_ref(&age_spec), &[age_idx])
+            .is_err()
+    );
+
+    // Overlapping multi-column copy: copy [age, income] onto [income, grp]
+    let age_vals: Vec<_> = data(&session)
+        .variable("age")
+        .unwrap()
+        .numeric()
+        .unwrap()
+        .iter()
+        .collect();
+    let inc_vals: Vec<_> = data(&session)
+        .variable("income")
+        .unwrap()
+        .numeric()
+        .unwrap()
+        .iter()
+        .collect();
+    let (syntax, affected) =
+        edits::paste_data_columns(data(&session), &[age_spec, inc_spec], &[inc_idx]).unwrap();
+    assert_eq!(affected, vec![inc_idx, grp_idx]);
+    let (_, _) = op(&mut session, &syntax);
+    assert!(session.redo());
+    let new_inc_vals: Vec<_> = data(&session)
+        .variable("income")
+        .unwrap()
+        .numeric()
+        .unwrap()
+        .iter()
+        .collect();
+    let new_grp_vals: Vec<_> = data(&session)
+        .variable("grp")
+        .unwrap()
+        .numeric()
+        .unwrap()
+        .iter()
+        .collect();
+    assert_eq!(new_inc_vals, age_vals);
+    assert_eq!(new_grp_vals, inc_vals);
+    assert_eq!(
+        data(&session).variable("income").unwrap().missing_values(),
+        data(&session).variable("age").unwrap().missing_values()
+    );
+}
+
+#[test]
+fn data_view_plain_paste_strips_copied_column_header_into_another_column() {
+    let mut session = plain();
+    let before = table(&session);
+    // Copied from column `age`, pasted as plain text into column `income` (index 2)
+    let pasted = paste(&session, (0, 2), "age\n34\n99\n", false).unwrap();
+    assert_eq!((pasted.rows, pasted.columns), (2, 1));
+    let (_, after) = op(&mut session, &pasted.syntax);
+    let mut model = set(&before, "income", 0, num(Some(34.0)));
+    model = set(&model, "income", 1, num(Some(99.0)));
+    same("other column header", &pasted.syntax, &after, &model);
+}

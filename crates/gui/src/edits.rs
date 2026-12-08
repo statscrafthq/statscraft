@@ -544,14 +544,37 @@ pub fn paste_cells(
     paste_cells_within(data, at, text, comma, PASTE_BUDGET_NS)
 }
 
+/// As `paste_cells`, with `strip_header` telling that the first line is a copied header row
+/// (for example from this window's own Copy over a wide selection).
+pub fn paste_cells_with_header(
+    data: &statscraft_data::Dataset,
+    at: (usize, usize),
+    text: &str,
+    comma: bool,
+    strip_header: bool,
+) -> Result<Pasted, String> {
+    paste_cells_inner(data, at, text, comma, PASTE_BUDGET_NS, strip_header)
+}
+
 /// `paste_cells` with the time a paste may take given in nanoseconds (for a test with a small
 /// one); the program's own pastes use `PASTE_BUDGET_NS`.
 pub(crate) fn paste_cells_within(
+    data: &statscraft_data::Dataset,
+    at: (usize, usize),
+    text: &str,
+    comma: bool,
+    budget: u64,
+) -> Result<Pasted, String> {
+    paste_cells_inner(data, at, text, comma, budget, false)
+}
+
+fn paste_cells_inner(
     data: &statscraft_data::Dataset,
     (row, column): (usize, usize),
     text: &str,
     comma: bool,
     budget: u64,
+    strip_header: bool,
 ) -> Result<Pasted, String> {
     let mut rows = parse_pasted(text);
     let variables = data.variable_count();
@@ -559,10 +582,17 @@ pub(crate) fn paste_cells_within(
         return Err(t("core-paste-nothing").into());
     }
     let named = |c: usize| data.variable_at(column + c).name().to_string();
-    if rows.len() > 1
-        && rows[0].len() <= variables - column
-        && rows[0].iter().enumerate().all(|(c, f)| *f == named(c))
-    {
+    let fits_columns = rows[0].len() <= variables - column;
+    let matches_target = fits_columns && rows[0].iter().enumerate().all(|(c, f)| *f == named(c));
+    let copied_other_variables = fits_columns
+        && rows[0]
+            .iter()
+            .all(|f| !f.is_empty() && data.variable_index(f).is_some())
+        && rows[0].iter().enumerate().any(|(c, f)| {
+            let v = data.variable_at(column + c);
+            !v.is_string() && cell_edit(&v, row, f, comma).is_err()
+        });
+    if rows.len() > 1 && (strip_header || matches_target || copied_other_variables) {
         rows.remove(0);
     }
     let width = rows.iter().map(Vec::len).max().unwrap_or(0);
@@ -1437,6 +1467,849 @@ pub fn field_edit(
         }
     };
     Ok(Some(syntax))
+}
+
+/// A variable list in `order`, collapsing runs of three or more consecutive original positions
+/// into `a TO c`.
+fn keep_varlist(data: &statscraft_data::Dataset, order: &[usize]) -> String {
+    let mut parts = Vec::new();
+    let mut i = 0;
+    while i < order.len() {
+        let mut j = i;
+        while j + 1 < order.len() && order[j + 1] == order[j] + 1 {
+            j += 1;
+        }
+        if j - i >= 2 {
+            parts.push(format!(
+                "{} TO {}",
+                data.variable_at(order[i]).name(),
+                data.variable_at(order[j]).name()
+            ));
+        } else {
+            parts.extend(
+                order[i..=j]
+                    .iter()
+                    .map(|&c| data.variable_at(c).name().to_string()),
+            );
+        }
+        i = j + 1;
+    }
+    parts.join(" ")
+}
+
+/// Moves the variables at `moving` (in file order) so they stand immediately before `before`
+/// (from `0..=variable_count`). Returns the `MATCH FILES` syntax (re-applying any weight) and
+/// the moved variables' new indices, or `None` when the order would not change.
+pub fn move_variables(
+    data: &statscraft_data::Dataset,
+    moving: &[usize],
+    before: usize,
+) -> Option<(String, Vec<usize>)> {
+    let count = data.variable_count();
+    if before > count {
+        return None;
+    }
+    let mut picked: Vec<usize> = moving.iter().copied().filter(|&i| i < count).collect();
+    picked.sort_unstable();
+    picked.dedup();
+    if picked.is_empty() {
+        return None;
+    }
+    let remaining: Vec<usize> = (0..count).filter(|i| !picked.contains(i)).collect();
+    let insert_at = remaining.iter().filter(|&&i| i < before).count();
+    let mut new_order = Vec::with_capacity(count);
+    new_order.extend_from_slice(&remaining[..insert_at]);
+    new_order.extend_from_slice(&picked);
+    new_order.extend_from_slice(&remaining[insert_at..]);
+    let last_changed = new_order.iter().enumerate().rposition(|(i, &v)| i != v)?;
+    let keep = keep_varlist(data, &new_order[..=last_changed]);
+    let mut syntax = if last_changed + 1 < count {
+        format!("MATCH FILES /FILE=* /KEEP={keep} ALL.")
+    } else {
+        format!("MATCH FILES /FILE=* /KEEP={keep}.")
+    };
+    if let Some(weight) = data.weight_variable() {
+        syntax.push_str(&format!("\nWEIGHT BY {weight}."));
+    }
+    let landed = (insert_at..insert_at + picked.len()).collect();
+    Some((syntax, landed))
+}
+
+/// A snapshot of one variable's dictionary properties, kept on the in-app clipboard for
+/// Variable View and Data View copy/cut/paste within the same dataset.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VariableSpec {
+    pub name: String,
+    pub is_string: bool,
+    pub format: String,
+    pub string_width: Option<usize>,
+    pub label: Option<String>,
+    pub value_labels: Vec<(Value, String)>,
+    pub missing_values: MissingValues,
+    pub display_width: Option<u32>,
+    pub alignment: Option<String>,
+    pub measure: Measure,
+    pub role: Option<String>,
+}
+
+impl VariableSpec {
+    pub fn of(variable: &Variable) -> Self {
+        Self {
+            name: variable.name().to_string(),
+            is_string: variable.is_string(),
+            format: variable.format().to_string(),
+            string_width: variable.string_width(),
+            label: variable.label().map(str::to_string),
+            value_labels: variable.value_labels().to_vec(),
+            missing_values: variable.missing_values().clone(),
+            display_width: variable.display_width(),
+            alignment: variable.alignment().map(str::to_string),
+            measure: variable.measure(),
+            role: variable.role().map(str::to_string),
+        }
+    }
+
+    fn declare_format(&self) -> String {
+        match self.is_string {
+            true => format!("A{}", self.string_width.unwrap_or(8)),
+            false => self.format.clone(),
+        }
+    }
+
+    fn declare_syntax(&self, name: &str) -> String {
+        match self.is_string {
+            true => format!("STRING {name} ({}).", self.declare_format()),
+            false => format!("NUMERIC {name} ({}).", self.format),
+        }
+    }
+}
+
+fn free_name(data: &statscraft_data::Dataset, base: &str, used: &[String]) -> String {
+    let taken = |cand: &str| {
+        data.variable_index(cand).is_some() || used.iter().any(|u| u.eq_ignore_ascii_case(cand))
+    };
+    let trim_base = |suffix_len: usize| -> String {
+        let max_base = 64usize.saturating_sub(suffix_len);
+        let mut out = String::new();
+        for ch in base.chars() {
+            if out.len() + ch.len_utf8() > max_base {
+                break;
+            }
+            out.push(ch);
+        }
+        if out.is_empty() { "v".into() } else { out }
+    };
+    let first_suffix = "_copy";
+    let first = format!("{}{first_suffix}", trim_base(first_suffix.len()));
+    if !taken(&first) {
+        return first;
+    }
+    for i in 2.. {
+        let suffix = format!("_copy_{i}");
+        let cand = format!("{}{suffix}", trim_base(suffix.len()));
+        if !taken(&cand) {
+            return cand;
+        }
+    }
+    unreachable!()
+}
+
+fn free_new_name(data: &statscraft_data::Dataset, used: &[String]) -> String {
+    (1..)
+        .map(|i| format!("new_{i}"))
+        .find(|n| {
+            data.variable_index(n).is_none() && !used.iter().any(|u| u.eq_ignore_ascii_case(n))
+        })
+        .expect("one of the names is free")
+}
+
+fn value_labels_syntax(names: &str, labels: &[(Value, String)]) -> String {
+    if labels.is_empty() {
+        return format!("VALUE LABELS {names}.");
+    }
+    let items: Vec<String> = labels
+        .iter()
+        .map(|(v, label)| match v {
+            Value::Number(n) => format!("{} {}", number(*n), quote(label)),
+            Value::String(s) => format!("{} {}", quote(s.trim_end()), quote(label)),
+        })
+        .collect();
+    format!("VALUE LABELS {names}\n  {}.", items.join("\n  "))
+}
+
+fn missing_values_syntax(names: &str, missing: &MissingValues) -> String {
+    let bound = |v: f64| {
+        if v == f64::MIN {
+            "LOWEST".to_string()
+        } else if v == f64::MAX {
+            "HIGHEST".to_string()
+        } else {
+            number(v)
+        }
+    };
+    let items: Vec<String> = match missing {
+        MissingValues::None => Vec::new(),
+        MissingValues::Numbers(values) => values.iter().map(|v| number(*v)).collect(),
+        MissingValues::Range { low, high, extra } => {
+            let mut list = vec![format!("{} THRU {}", bound(*low), bound(*high))];
+            if let Some(extra) = extra {
+                list.push(number(*extra));
+            }
+            list
+        }
+        MissingValues::Strings(values) => values.iter().map(|s| quote(s.trim_end())).collect(),
+    };
+    format!("MISSING VALUES {names} ({}).", items.join(", "))
+}
+
+fn format_change_syntax(
+    target_name: &str,
+    target_is_string: bool,
+    target_format: &str,
+    source: &VariableSpec,
+) -> Vec<String> {
+    let mut lines = Vec::new();
+    if target_is_string == source.is_string {
+        let wanted = source.declare_format();
+        if split_format(&wanted) != split_format(target_format) {
+            if source.is_string {
+                lines.push(format!("ALTER TYPE {target_name} ({wanted}) /PRINT=NONE."));
+            } else {
+                lines.push(format!("FORMATS {target_name} ({wanted})."));
+            }
+        }
+    } else if target_is_string && !source.is_string {
+        let (kw, ..) = split_format(&source.format);
+        if ["F", "COMMA", "DOT"].contains(&kw.as_str()) {
+            lines.push(format!(
+                "ALTER TYPE {target_name} ({}) /PRINT=NONE.",
+                source.format
+            ));
+        } else {
+            lines.push(format!("ALTER TYPE {target_name} (F8.2) /PRINT=NONE."));
+            lines.push(format!("FORMATS {target_name} ({}).", source.format));
+        }
+    } else {
+        lines.push(format!(
+            "ALTER TYPE {target_name} ({}) /PRINT=NONE.",
+            source.declare_format()
+        ));
+    }
+    lines
+}
+
+fn apply_spec_properties(
+    lines: &mut Vec<String>,
+    target_name: &str,
+    target_is_string: bool,
+    target_format: &str,
+    target_has_missing: bool,
+    spec: &VariableSpec,
+    is_new: bool,
+) {
+    if !is_new {
+        lines.extend(format_change_syntax(
+            target_name,
+            target_is_string,
+            target_format,
+            spec,
+        ));
+    }
+    if let Some(label) = &spec.label {
+        lines.push(format!("VARIABLE LABELS {target_name} {}.", quote(label)));
+    } else if !is_new {
+        lines.push(format!("VARIABLE LABELS {target_name} ''."));
+    }
+    if !spec.value_labels.is_empty() || !is_new {
+        lines.push(value_labels_syntax(target_name, &spec.value_labels));
+    }
+    let long_string = spec.is_string && spec.string_width.unwrap_or(0) > 8;
+    if !matches!(spec.missing_values, MissingValues::None) {
+        lines.push(missing_values_syntax(target_name, &spec.missing_values));
+    } else if !is_new && target_has_missing && !long_string {
+        lines.push(missing_values_syntax(target_name, &MissingValues::None));
+    }
+    if let Some(w) = spec.display_width {
+        lines.push(format!("VARIABLE WIDTH {target_name} ({w})."));
+    }
+    if let Some(align) = &spec.alignment {
+        lines.push(format!(
+            "VARIABLE ALIGNMENT {target_name} ({}).",
+            align.to_ascii_uppercase()
+        ));
+    }
+    let measure = match spec.measure {
+        Measure::Nominal => Some("NOMINAL"),
+        Measure::Ordinal => Some("ORDINAL"),
+        Measure::Scale => Some("SCALE"),
+        Measure::Unknown => None,
+    };
+    if let Some(level) = measure {
+        lines.push(format!("VARIABLE LEVEL {target_name} ({level})."));
+    }
+    if let Some(role) = &spec.role {
+        lines.push(format!(
+            "VARIABLE ROLE /{} {target_name}.",
+            role.to_ascii_uppercase()
+        ));
+    }
+}
+
+/// Target variable metadata for applying copied dictionary properties.
+struct TargetVar<'a> {
+    name: &'a str,
+    is_string: bool,
+    format: &'a str,
+    has_missing: bool,
+    is_new: bool,
+}
+
+/// Applies one copied `field` from `spec` to an existing or newly created target variable.
+fn apply_one_field(
+    lines: &mut Vec<String>,
+    target: &TargetVar<'_>,
+    field: Field,
+    spec: &VariableSpec,
+) -> Result<(), String> {
+    let (target_name, target_is_string, target_format, target_has_missing, is_new) = (
+        target.name,
+        target.is_string,
+        target.format,
+        target.has_missing,
+        target.is_new,
+    );
+    match field {
+        Field::Name => {
+            if !is_new && !spec.name.eq_ignore_ascii_case(target_name) {
+                lines.push(format!("RENAME VARIABLES ({target_name} = {}).", spec.name));
+            }
+        }
+        Field::Type | Field::Format => {
+            if !is_new {
+                lines.extend(format_change_syntax(
+                    target_name,
+                    target_is_string,
+                    target_format,
+                    spec,
+                ));
+            }
+        }
+        Field::Width => {
+            let (_, src_w, _) = split_format(&spec.format);
+            let w = spec.string_width.unwrap_or(src_w);
+            if target_is_string {
+                let wanted = format!("A{w}");
+                if split_format(&wanted) != split_format(target_format) {
+                    lines.push(format!("ALTER TYPE {target_name} ({wanted}) /PRINT=NONE."));
+                }
+            } else {
+                let (kw, _, dec) = split_format(target_format);
+                let fmt = match dec {
+                    0 => format!("{kw}{w}"),
+                    d => format!("{kw}{w}.{d}"),
+                };
+                check_text_format(&fmt)?;
+                if split_format(&fmt) != split_format(target_format) {
+                    lines.push(format!("FORMATS {target_name} ({fmt})."));
+                }
+            }
+        }
+        Field::Decimals => {
+            if target_is_string {
+                return Err(t_args(
+                    "data-paste-type-mismatch",
+                    &[("field", field.title().into())],
+                ));
+            }
+            let (kw, w, _) = split_format(target_format);
+            let (_, _, dec) = split_format(&spec.format);
+            let fmt = match dec {
+                0 => format!("{kw}{w}"),
+                d => format!("{kw}{w}.{d}"),
+            };
+            check_text_format(&fmt)?;
+            if split_format(&fmt) != split_format(target_format) {
+                lines.push(format!("FORMATS {target_name} ({fmt})."));
+            }
+        }
+        Field::Label => {
+            let text = spec.label.as_deref().unwrap_or("");
+            lines.push(format!("VARIABLE LABELS {target_name} {}.", quote(text)));
+        }
+        Field::Values => {
+            if !spec.value_labels.is_empty() && spec.is_string != target_is_string {
+                return Err(t_args(
+                    "data-paste-type-mismatch",
+                    &[("field", field.title().into())],
+                ));
+            }
+            lines.push(value_labels_syntax(target_name, &spec.value_labels));
+        }
+        Field::Missing => {
+            let has_src = !matches!(spec.missing_values, MissingValues::None);
+            if has_src && spec.is_string != target_is_string {
+                return Err(t_args(
+                    "data-paste-type-mismatch",
+                    &[("field", field.title().into())],
+                ));
+            }
+            if has_src || target_has_missing {
+                lines.push(missing_values_syntax(target_name, &spec.missing_values));
+            }
+        }
+        Field::Columns => {
+            if let Some(w) = spec.display_width {
+                lines.push(format!("VARIABLE WIDTH {target_name} ({w})."));
+            }
+        }
+        Field::Align => {
+            let align =
+                spec.alignment
+                    .as_deref()
+                    .unwrap_or(if spec.is_string { "left" } else { "right" });
+            lines.push(format!(
+                "VARIABLE ALIGNMENT {target_name} ({}).",
+                align.to_ascii_uppercase()
+            ));
+        }
+        Field::Measure => {
+            let level = match spec.measure {
+                Measure::Nominal => Some("NOMINAL"),
+                Measure::Ordinal => Some("ORDINAL"),
+                Measure::Scale => Some("SCALE"),
+                Measure::Unknown => None,
+            };
+            if let Some(level) = level {
+                lines.push(format!("VARIABLE LEVEL {target_name} ({level})."));
+            }
+        }
+        Field::Role => {
+            let role = spec.role.as_deref().unwrap_or("input");
+            lines.push(format!(
+                "VARIABLE ROLE /{} {target_name}.",
+                role.to_ascii_uppercase()
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Pastes copied Variable View attribute cell(s) onto target cell(s) or selected row(s).
+/// Returns `(syntax, affected_rows, affected_columns)`.
+pub fn paste_variable_fields(
+    data: &statscraft_data::Dataset,
+    source_fields: &[Field],
+    source_rows: &[VariableSpec],
+    target_rows: &[usize],
+    target_cols: &[usize],
+    whole_rows: bool,
+) -> Result<(String, Vec<usize>, Vec<usize>), String> {
+    if source_fields.is_empty() || source_rows.is_empty() || target_rows.is_empty() {
+        return Err(t("core-paste-nothing").into());
+    }
+    let fields: Vec<Field> = if source_fields.len() == 1 {
+        let f = source_fields[0];
+        if !whole_rows && target_cols.len() == 1 && target_cols[0] != f as usize {
+            return Err(t_args(
+                "data-paste-field-mismatch",
+                &[
+                    ("from", f.title().into()),
+                    ("to", Field::ALL[target_cols[0]].title().into()),
+                ],
+            ));
+        }
+        if !whole_rows && !target_cols.contains(&(f as usize)) {
+            return Err(t_args(
+                "data-paste-field-mismatch",
+                &[
+                    ("from", f.title().into()),
+                    ("to", Field::ALL[target_cols[0]].title().into()),
+                ],
+            ));
+        }
+        vec![f]
+    } else {
+        let start = if whole_rows {
+            source_fields[0] as usize
+        } else {
+            target_cols[0]
+        };
+        if start + source_fields.len() > Field::ALL.len() {
+            return Err(t("core-paste-nothing").into());
+        }
+        for (i, &f) in source_fields.iter().enumerate() {
+            if Field::ALL[start + i] != f {
+                return Err(t_args(
+                    "data-paste-field-mismatch",
+                    &[
+                        ("from", f.title().into()),
+                        ("to", Field::ALL[start + i].title().into()),
+                    ],
+                ));
+            }
+        }
+        source_fields.to_vec()
+    };
+
+    let rows: Vec<usize> = if source_rows.len() == 1 {
+        target_rows.to_vec()
+    } else {
+        let start = target_rows[0];
+        (start..start + source_rows.len()).collect()
+    };
+    if fields.contains(&Field::Name) && rows.len() > 1 && source_rows.len() == 1 {
+        return Err(t("data-paste-duplicate-name").into());
+    }
+
+    let count = data.variable_count();
+    let mut lines = Vec::new();
+    let mut created = Vec::new();
+    for (idx, &row) in rows.iter().enumerate() {
+        let spec = if source_rows.len() == 1 {
+            &source_rows[0]
+        } else {
+            &source_rows[idx]
+        };
+        if row >= count {
+            let name = if fields.contains(&Field::Name)
+                && data.variable_index(&spec.name).is_none()
+                && !created
+                    .iter()
+                    .any(|u: &String| u.eq_ignore_ascii_case(&spec.name))
+            {
+                spec.name.clone()
+            } else {
+                free_new_name(data, &created)
+            };
+            let is_str = (fields.contains(&Field::Type) || fields.contains(&Field::Format))
+                && spec.is_string;
+            let fmt = if fields.contains(&Field::Format) || is_str {
+                spec.declare_format()
+            } else {
+                "F8.2".to_string()
+            };
+            lines.push(if is_str {
+                format!("STRING {name} ({fmt}).")
+            } else {
+                format!("NUMERIC {name} ({fmt}).")
+            });
+            created.push(name.clone());
+            let target = TargetVar {
+                name: &name,
+                is_string: is_str,
+                format: &fmt,
+                has_missing: false,
+                is_new: true,
+            };
+            for &field in &fields {
+                apply_one_field(&mut lines, &target, field, spec)?;
+            }
+        } else {
+            let var = data.variable_at(row);
+            let target_name = var.name().to_string();
+            let target_format = var.format().to_string();
+            let target = TargetVar {
+                name: &target_name,
+                is_string: var.is_string(),
+                format: &target_format,
+                has_missing: !matches!(var.missing_values(), MissingValues::None),
+                is_new: false,
+            };
+            for &field in &fields {
+                apply_one_field(&mut lines, &target, field, spec)?;
+            }
+        }
+    }
+    let cols: Vec<usize> = fields.iter().map(|&f| f as usize).collect();
+    Ok((lines.join("\n"), rows, cols))
+}
+
+/// Pastes whole copied variable row(s) in Variable View (dictionary only, no data).
+/// Pasting onto the empty row creates new variable(s); pasting onto existing row(s) applies all
+/// dictionary attributes while keeping target names.
+pub fn paste_variable_rows(
+    data: &statscraft_data::Dataset,
+    sources: &[VariableSpec],
+    target_rows: &[usize],
+) -> Result<(String, Vec<usize>), String> {
+    if sources.is_empty() || target_rows.is_empty() {
+        return Err(t("core-paste-nothing").into());
+    }
+    let count = data.variable_count();
+    let rows: Vec<usize> = if sources.len() == 1 {
+        target_rows.to_vec()
+    } else {
+        let start = target_rows[0];
+        (start..start + sources.len()).collect()
+    };
+    let mut lines = Vec::new();
+    let mut created = Vec::new();
+    let mut affected = Vec::new();
+    for (idx, &row) in rows.iter().enumerate() {
+        let spec = if sources.len() == 1 {
+            &sources[0]
+        } else {
+            &sources[idx]
+        };
+        if row >= count {
+            let name = free_name(data, &spec.name, &created);
+            lines.push(spec.declare_syntax(&name));
+            created.push(name.clone());
+            apply_spec_properties(
+                &mut lines,
+                &name,
+                spec.is_string,
+                &spec.declare_format(),
+                false,
+                spec,
+                true,
+            );
+            affected.push(count + created.len() - 1);
+        } else {
+            let var = data.variable_at(row);
+            let target_name = var.name().to_string();
+            let target_is_string = var.is_string();
+            let target_format = var.format().to_string();
+            let target_has_missing = !matches!(var.missing_values(), MissingValues::None);
+            apply_spec_properties(
+                &mut lines,
+                &target_name,
+                target_is_string,
+                &target_format,
+                target_has_missing,
+                spec,
+                false,
+            );
+            affected.push(row);
+        }
+    }
+    Ok((lines.join("\n"), affected))
+}
+
+/// Pastes whole copied variable column(s) in Data View (data + dictionary properties) within the
+/// same dataset. Returns `(syntax, affected_columns)`.
+pub fn paste_data_columns(
+    data: &statscraft_data::Dataset,
+    sources: &[VariableSpec],
+    target_cols: &[usize],
+) -> Result<(String, Vec<usize>), String> {
+    if sources.is_empty() || target_cols.is_empty() {
+        return Err(t("core-paste-nothing").into());
+    }
+    for spec in sources {
+        if data.variable_index(&spec.name).is_none() {
+            return Err(t_args(
+                "data-paste-source-gone",
+                &[("variable", spec.name.as_str().into())],
+            ));
+        }
+    }
+    let count = data.variable_count();
+    let targets: Vec<usize> = if sources.len() == 1 {
+        target_cols.to_vec()
+    } else {
+        let start = target_cols[0];
+        (start..start + sources.len()).collect()
+    };
+    let pairs: Vec<(&VariableSpec, usize)> = targets
+        .iter()
+        .enumerate()
+        .map(|(i, &col)| {
+            let spec = if sources.len() == 1 {
+                &sources[0]
+            } else {
+                &sources[i]
+            };
+            (spec, col)
+        })
+        .collect();
+
+    // Check if every target is identical to its own source (a pure no-op).
+    if pairs.iter().all(|(spec, col)| {
+        *col < count
+            && data
+                .variable_at(*col)
+                .name()
+                .eq_ignore_ascii_case(&spec.name)
+    }) {
+        return Err(t("data-paste-same-column").into());
+    }
+
+    // If any source column is overwritten by an earlier step, stage it into a temporary variable
+    // first so overlapping multi-column copies stay exact.
+    let mut temp_used = Vec::new();
+    let mut staged: Vec<Option<String>> = vec![None; pairs.len()];
+    let mut lines = Vec::new();
+    for (i, (spec, _)) in pairs.iter().enumerate() {
+        let overwritten_earlier = pairs[..i].iter().any(|(_, prev_col)| {
+            *prev_col < count
+                && data
+                    .variable_at(*prev_col)
+                    .name()
+                    .eq_ignore_ascii_case(&spec.name)
+        });
+        if overwritten_earlier {
+            let tmp = free_name(data, "sc_tmp", &temp_used);
+            temp_used.push(tmp.clone());
+            lines.push(spec.declare_syntax(&tmp));
+            let expr = if spec.is_string {
+                spec.name.clone()
+            } else {
+                format!("VALUE({})", spec.name)
+            };
+            lines.push(format!("COMPUTE {tmp} = {expr}."));
+            staged[i] = Some(tmp);
+        }
+    }
+
+    let mut created = temp_used.clone();
+    let mut affected = Vec::new();
+    for (i, (spec, col)) in pairs.iter().enumerate() {
+        let src_name = staged[i].as_deref().unwrap_or(spec.name.as_str());
+        if *col >= count {
+            let name = free_name(data, &spec.name, &created);
+            created.push(name.clone());
+            lines.push(spec.declare_syntax(&name));
+            let expr = if spec.is_string {
+                src_name.to_string()
+            } else {
+                format!("VALUE({src_name})")
+            };
+            lines.push(format!("COMPUTE {name} = {expr}."));
+            apply_spec_properties(
+                &mut lines,
+                &name,
+                spec.is_string,
+                &spec.declare_format(),
+                false,
+                spec,
+                true,
+            );
+            affected.push(count + (created.len() - temp_used.len()) - 1);
+        } else {
+            let var = data.variable_at(*col);
+            let target_name = var.name().to_string();
+            if target_name.eq_ignore_ascii_case(src_name) {
+                affected.push(*col);
+                continue;
+            }
+            let target_is_string = var.is_string();
+            let target_format = var.format().to_string();
+            let target_has_missing = !matches!(var.missing_values(), MissingValues::None);
+            lines.extend(format_change_syntax(
+                &target_name,
+                target_is_string,
+                &target_format,
+                spec,
+            ));
+            let expr = if spec.is_string {
+                src_name.to_string()
+            } else {
+                format!("VALUE({src_name})")
+            };
+            lines.push(format!("COMPUTE {target_name} = {expr}."));
+            apply_spec_properties(
+                &mut lines,
+                &target_name,
+                spec.is_string,
+                &spec.declare_format(),
+                target_has_missing,
+                spec,
+                false,
+            );
+            affected.push(*col);
+        }
+    }
+    if !temp_used.is_empty() {
+        lines.push(format!("DELETE VARIABLES {}.", temp_used.join(" ")));
+    }
+    Ok((lines.join("\n"), affected))
+}
+
+/// Pastes external tab-separated text into Variable View starting at `(row, column)`.
+pub fn paste_variable_text(
+    data: &statscraft_data::Dataset,
+    (row, column): (usize, usize),
+    text: &str,
+    comma: bool,
+) -> Result<(String, usize, usize), String> {
+    let mut rows = parse_pasted(text);
+    if rows.is_empty() || column >= Field::ALL.len() {
+        return Err(t("core-paste-nothing").into());
+    }
+    let width = rows.iter().map(Vec::len).max().unwrap_or(0);
+    if column + width > Field::ALL.len() {
+        return Err(t("core-paste-nothing").into());
+    }
+    if rows.len() > 1
+        && rows[0]
+            .iter()
+            .enumerate()
+            .all(|(c, f)| f.eq_ignore_ascii_case(Field::ALL[column + c].title()))
+    {
+        rows.remove(0);
+    }
+    let count = data.variable_count();
+    let mut lines = Vec::new();
+    let mut created = Vec::new();
+    for (r, fields) in rows.iter().enumerate() {
+        let target_row = row + r;
+        if target_row >= count {
+            let name = if column == 0 && fields.first().is_some_and(|s| !s.trim().is_empty()) {
+                fields[0].trim().to_string()
+            } else {
+                free_new_name(data, &created)
+            };
+            lines.push(new_variable(&name)?);
+            created.push(name.clone());
+            // Apply any additional fields after Name on the new numeric variable via syntax.
+            for (c, field_text) in fields.iter().enumerate() {
+                let field = Field::ALL[column + c];
+                if field == Field::Name || field_text.trim().is_empty() {
+                    continue;
+                }
+                match field {
+                    Field::Label => lines.push(format!(
+                        "VARIABLE LABELS {name} {}.",
+                        quote(field_text.trim())
+                    )),
+                    Field::Measure => {
+                        let level = match field_text.trim().to_ascii_lowercase().as_str() {
+                            "nominal" => "NOMINAL",
+                            "ordinal" => "ORDINAL",
+                            "scale" => "SCALE",
+                            _ => return Err(t("core-choose-measure").into()),
+                        };
+                        lines.push(format!("VARIABLE LEVEL {name} ({level})."));
+                    }
+                    Field::Align => {
+                        let align = field_text.trim().to_ascii_uppercase();
+                        if !ALIGNMENTS.iter().any(|a| a.eq_ignore_ascii_case(&align)) {
+                            return Err(t("core-choose-align").into());
+                        }
+                        lines.push(format!("VARIABLE ALIGNMENT {name} ({align})."));
+                    }
+                    Field::Role => {
+                        let role = field_text.trim().to_ascii_uppercase();
+                        if !ROLES.iter().any(|r| r.eq_ignore_ascii_case(&role)) {
+                            return Err(t("core-choose-role").into());
+                        }
+                        lines.push(format!("VARIABLE ROLE /{role} {name}."));
+                    }
+                    _ => {}
+                }
+            }
+        } else {
+            let var = data.variable_at(target_row);
+            for (c, value_text) in fields.iter().enumerate() {
+                let field = Field::ALL[column + c];
+                if let Some(cmd) = field_edit(&var, field, value_text, comma)? {
+                    lines.push(cmd);
+                }
+            }
+        }
+    }
+    Ok((lines.join("\n"), rows.len(), width))
 }
 
 #[cfg(test)]

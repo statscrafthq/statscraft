@@ -21,6 +21,8 @@ pub enum Target {
     Cell { case: usize, column: usize },
     /// A Variable View cell: the variable of its row and the field of its column.
     Field { variable: usize, field: usize },
+    /// The empty row under the last variable (Variable View) or last case (Data View).
+    EmptyRow,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -31,6 +33,9 @@ pub enum Item {
     Descriptives,
     Rename,
     InsertBefore,
+    MoveEarlier,
+    MoveLater,
+    Cut,
     Copy,
     Paste,
     Delete,
@@ -81,9 +86,15 @@ impl Entry {
     }
 }
 
-/// The menu of the Variable View, which takes no pasted text: only the Data View has Paste.
-pub fn without_paste(entries: &mut Vec<Option<Entry>>) {
-    entries.retain(|e| e.as_ref().is_none_or(|e| e.item != Item::Paste));
+/// Relabels the variable move entries for the Variable View (up/down instead of left/right).
+pub fn for_variable_view(entries: &mut [Option<Entry>]) {
+    for entry in entries.iter_mut().flatten() {
+        match entry.item {
+            Item::MoveEarlier => entry.label = t("data-move-up").to_string(),
+            Item::MoveLater => entry.label = t("data-move-down").to_string(),
+            _ => {}
+        }
+    }
 }
 
 /// For each variable, the format a change to numeric would give it when it is a text variable
@@ -135,10 +146,13 @@ pub fn offer_numeric(
             &[("syntax", syntax.into())],
         ));
     }
-    // before the Copy item, whose separator stays above it
+    // before the Cut/Copy group, whose separator stays above it
     let at = entries
         .iter()
-        .position(|e| e.as_ref().is_some_and(|e| e.item == Item::Copy))
+        .position(|e| {
+            e.as_ref()
+                .is_some_and(|e| matches!(e.item, Item::Cut | Item::Copy))
+        })
         .unwrap_or(entries.len());
     entries.insert(at, Some(item));
     entries.insert(at + 1, None);
@@ -167,11 +181,18 @@ pub struct Confirm {
 /// What choosing an item does.
 pub enum Action {
     Run(String),
+    /// Reorder variables via syntax, then keep the moved variables selected at `landed`.
+    Move {
+        syntax: String,
+        landed: Vec<usize>,
+    },
     Ask(Confirm),
     Open(Box<Dialog>),
+    /// Ctrl+X: cut the selection to the clipboard.
+    Cut,
     /// Ctrl+C: the selection to the clipboard.
     Copy,
-    /// Ctrl+V: the clipboard's text into the cells from the selected one on.
+    /// Ctrl+V: paste from the clipboard at the selection.
     Paste,
     /// Open the filter by values of a Data View column.
     FilterValues(usize),
@@ -189,7 +210,7 @@ fn dialog(dialog: Dialog) -> Action {
 fn columns(data: &Dataset, target: &Target) -> Vec<usize> {
     let mut columns = match target {
         Target::Variables(columns) => columns.clone(),
-        Target::Cases(_) => return Vec::new(),
+        Target::Cases(_) | Target::EmptyRow => return Vec::new(),
         Target::Cell { column, .. } => vec![*column],
         Target::Field { variable, .. } => vec![*variable],
     };
@@ -243,6 +264,9 @@ pub(crate) fn short(text: &str, most: usize) -> String {
 
 /// The first line of a menu: what it acts on.
 pub fn heading(data: &Dataset, target: &Target) -> String {
+    if let Target::EmptyRow = target {
+        return String::new();
+    }
     if let Target::Cases(rows) = target {
         return match rows[..] {
             [one] => t_args("data-case-n", &[("case", (one + 1).into())]),
@@ -281,12 +305,20 @@ pub fn entries(data: &Dataset, target: &Target, busy: bool) -> Vec<Option<Entry>
         0 => Err(t("data-no-cases").into()),
         _ => runs.clone(),
     };
+    if let Target::EmptyRow = target {
+        return vec![Some(
+            entry(Item::Paste, t("data-paste"))
+                .key("Ctrl+V")
+                .ready(&runs),
+        )];
+    }
     if let Target::Cases(rows) = target {
         let one = match rows[..] {
             [_] => runs.clone(),
             _ => Err(t("data-one-case-at-a-time").into()),
         };
         return vec![
+            Some(entry(Item::Cut, t("data-cut")).key("Ctrl+X").ready(&runs)),
             Some(entry(Item::Copy, t("data-copy")).key("Ctrl+C")),
             Some(
                 entry(Item::Paste, t("data-paste"))
@@ -308,7 +340,9 @@ pub fn entries(data: &Dataset, target: &Target, busy: bool) -> Vec<Option<Entry>
     }
     if let Target::Field { variable, .. } = *target {
         let mut list = vec![Some(entry(Item::Edit, t("data-edit")).key("Enter")), None];
-        list.extend(entries(data, &Target::Variables(vec![variable]), busy));
+        let mut var_entries = entries(data, &Target::Variables(vec![variable]), busy);
+        for_variable_view(&mut var_entries);
+        list.extend(var_entries);
         return list;
     }
     let one = columns.len() == 1;
@@ -356,8 +390,27 @@ pub fn entries(data: &Dataset, target: &Target, busy: bool) -> Vec<Option<Entry>
         list.push(Some(
             entry(Item::InsertBefore, t("data-insert-variable-before")).ready(&runs),
         ));
+    }
+    if data.variable_count() > 1 {
+        let earlier_at = columns[0].saturating_sub(1);
+        let later_at = (columns[columns.len() - 1] + 2).min(data.variable_count());
+        let mut earlier = entry(Item::MoveEarlier, t("data-move-left")).ready(&runs);
+        if edits::move_variables(data, &columns, earlier_at).is_none() {
+            earlier.enabled = false;
+        }
+        let mut later = entry(Item::MoveLater, t("data-move-right")).ready(&runs);
+        if edits::move_variables(data, &columns, later_at).is_none() {
+            later.enabled = false;
+        }
+        list.push(Some(earlier));
+        list.push(Some(later));
+    }
+    if one || data.variable_count() > 1 {
         list.push(None);
     }
+    list.push(Some(
+        entry(Item::Cut, t("data-cut")).key("Ctrl+X").ready(&runs),
+    ));
     list.push(Some(entry(Item::Copy, t("data-copy")).key("Ctrl+C")));
     list.push(Some(
         entry(Item::Paste, t("data-paste"))
@@ -402,6 +455,7 @@ fn cell_entries(
         ));
     }
     let mut list = vec![
+        Some(entry(Item::Cut, t("data-cut")).key("Ctrl+X").ready(runs)),
         Some(entry(Item::Copy, t("data-copy")).key("Ctrl+C")),
         Some(
             entry(Item::Paste, t("data-paste"))
@@ -474,9 +528,16 @@ pub fn filter(data: &Dataset, case: usize, column: usize) -> String {
 
 /// What choosing `item` in the menu over `target` does.
 pub fn action(data: &Dataset, target: &Target, item: Item) -> Result<Action, String> {
+    if let Target::EmptyRow = target {
+        return match item {
+            Item::Paste => Ok(Action::Paste),
+            _ => Err("this item belongs to another menu".into()),
+        };
+    }
     if let Target::Cases(rows) = target {
         return Ok(match (item, &rows[..]) {
             (Item::DeleteCase, &[case]) => Action::Ask(delete_case(case)),
+            (Item::Cut, _) => Action::Cut,
             (Item::Paste, _) => Action::Paste,
             _ => Action::Copy,
         });
@@ -488,6 +549,7 @@ pub fn action(data: &Dataset, target: &Target, item: Item) -> Result<Action, Str
         let variable = data.variable_at(column);
         match item {
             Item::Edit => return Ok(Action::EditCell(case, column)),
+            Item::Cut => return Ok(Action::Cut),
             Item::Paste => return Ok(Action::Paste),
             Item::ClearValue => {
                 return Ok(Action::Run(edits::cell_edit(&variable, case, "", false)?));
@@ -557,6 +619,19 @@ pub fn action(data: &Dataset, target: &Target, item: Item) -> Result<Action, Str
         Item::FilterValues => Action::FilterValues(first),
         Item::Rename => Action::EditField(first, Field::Name as usize),
         Item::InsertBefore => Action::Run(insert_before(data, first)),
+        Item::MoveEarlier => {
+            let before = columns[0].saturating_sub(1);
+            let (syntax, landed) = edits::move_variables(data, &columns, before)
+                .ok_or_else(|| t("data-already-at-edge").to_string())?;
+            Action::Move { syntax, landed }
+        }
+        Item::MoveLater => {
+            let before = (columns[columns.len() - 1] + 2).min(data.variable_count());
+            let (syntax, landed) = edits::move_variables(data, &columns, before)
+                .ok_or_else(|| t("data-already-at-edge").to_string())?;
+            Action::Move { syntax, landed }
+        }
+        Item::Cut => Action::Cut,
         Item::Copy => Action::Copy,
         Item::Paste => Action::Paste,
         Item::Delete => {
@@ -893,7 +968,10 @@ mod tests {
                 "-",
                 "Rename",
                 "Insert variable before",
+                "Move left",
+                "Move right",
                 "-",
+                "Cut",
                 "Copy",
                 "Paste",
                 "Delete variable"
@@ -909,6 +987,10 @@ mod tests {
                 "Frequencies",
                 "Descriptives",
                 "-",
+                "Move left",
+                "Move right",
+                "-",
+                "Cut",
                 "Copy",
                 "Paste",
                 "Delete variables"
@@ -1099,6 +1181,7 @@ mod tests {
         assert_eq!(
             items(vec![11]),
             [
+                (Item::Cut, true),
                 (Item::Copy, true),
                 (Item::Paste, true),
                 (Item::DeleteCase, true)
@@ -1107,6 +1190,7 @@ mod tests {
         assert_eq!(
             items(vec![3, 4]),
             [
+                (Item::Cut, true),
                 (Item::Copy, true),
                 (Item::Paste, true),
                 (Item::DeleteCase, false)
@@ -1131,39 +1215,42 @@ mod tests {
     }
 
     #[test]
-    fn the_variable_view_menu_has_no_paste_and_the_others_have_it() {
+    fn both_views_have_cut_copy_paste_and_move_labels() {
         let session = open("survey_basic.sav");
         let data = data(&session);
-        let has_paste =
-            |entries: &[Option<Entry>]| entries.iter().flatten().any(|e| e.item == Item::Paste);
-        // the Data View: a column, a case, a cell
+        let has = |entries: &[Option<Entry>], item: Item| {
+            entries.iter().flatten().any(|e| e.item == item)
+        };
         for target in [
             Target::Variables(vec![1]),
             Target::Cases(vec![0]),
             Target::Cell { case: 0, column: 1 },
-        ] {
-            assert!(has_paste(&entries(data, &target, false)), "{target:?}");
-        }
-        // the Variable View shares the menu of a variable with the column header: no Paste there
-        for target in [
-            Target::Variables(vec![1]),
             Target::Field {
                 variable: 1,
                 field: 0,
             },
         ] {
-            let mut menu = entries(data, &target, false);
-            without_paste(&mut menu);
-            assert!(!has_paste(&menu), "{target:?}");
-            // and what was around it stays: no separator is left doubled or at an end
-            assert!(
-                menu.iter()
-                    .flatten()
-                    .any(|e| e.item == Item::Copy || e.item == Item::Edit)
-            );
+            let menu = entries(data, &target, false);
+            assert!(has(&menu, Item::Cut), "{target:?}");
+            assert!(has(&menu, Item::Copy), "{target:?}");
+            assert!(has(&menu, Item::Paste), "{target:?}");
             assert!(menu.first().is_some_and(Option::is_some));
             assert!(menu.windows(2).all(|w| w[0].is_some() || w[1].is_some()));
         }
+        // Data View shows Move left/right; Variable View shows Move up/down
+        let mut menu = entries(data, &Target::Variables(vec![1]), false);
+        assert!(menu.iter().flatten().any(|e| e.label == "Move left"));
+        assert!(menu.iter().flatten().any(|e| e.label == "Move right"));
+        for_variable_view(&mut menu);
+        assert!(menu.iter().flatten().any(|e| e.label == "Move up"));
+        assert!(menu.iter().flatten().any(|e| e.label == "Move down"));
+        // The empty row offers Paste
+        let blank = entries(data, &Target::EmptyRow, false);
+        assert!(has(&blank, Item::Paste));
+        assert!(matches!(
+            action(data, &Target::EmptyRow, Item::Paste),
+            Ok(Action::Paste)
+        ));
     }
 
     #[test]
@@ -1360,6 +1447,7 @@ mod tests {
         assert_eq!(
             labels(&session),
             [
+                "Cut",
                 "Copy",
                 "Paste",
                 "Edit",
@@ -1478,7 +1566,7 @@ END DATA.
         offer_numeric(&mut menu, data(&session), &all, &offered, false);
         let items: Vec<Item> = menu.iter().flatten().map(|e| e.item).collect();
         let at = items.iter().position(|i| *i == Item::ToNumeric).unwrap();
-        assert_eq!(items[at + 1], Item::Copy);
+        assert_eq!(items[at + 1], Item::Cut);
         let hover = menu.iter().flatten().find(|e| e.item == Item::ToNumeric);
         let hover = hover.unwrap().hover.clone().unwrap();
         assert!(

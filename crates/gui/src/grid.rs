@@ -414,6 +414,49 @@ pub fn width_command(name: &str, width: f32, char_width: f32) -> String {
     format!("VARIABLE WIDTH {name} ({}).", chars_of(width, char_width))
 }
 
+/// Which row boundary `0..=count` a dragged row would drop before at pointer height `at_y`
+/// relative to the grid's top edge.
+pub fn drop_row(
+    at_y: f32,
+    scroll_y: f64,
+    header_height: f32,
+    row_height: f32,
+    count: usize,
+) -> usize {
+    if count == 0 || row_height <= 0.0 {
+        return 0;
+    }
+    let y = scroll_y + f64::from(at_y - header_height);
+    ((y / f64::from(row_height)).round().max(0.0) as usize).min(count)
+}
+
+/// Which column boundary `0..=count` a dragged column would drop before at pointer x `at_x`
+/// relative to the grid's left edge.
+pub fn drop_column(
+    at_x: f32,
+    scroll_x: f64,
+    number_width: f32,
+    offsets: &[f64],
+    count: usize,
+) -> usize {
+    if count == 0 || offsets.len() <= count {
+        return 0;
+    }
+    let x = scroll_x + f64::from(at_x - number_width);
+    if x <= offsets[0] {
+        return 0;
+    }
+    if x >= offsets[count] {
+        return count;
+    }
+    let c = offsets
+        .partition_point(|&o| o <= x)
+        .saturating_sub(1)
+        .min(count - 1);
+    let mid = 0.5 * (offsets[c] + offsets[c + 1]);
+    if x < mid { c } else { c + 1 }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -788,5 +831,23 @@ mod tests {
         assert_eq!(column_width("a", 1, 8.0), 64.0);
         assert_eq!(column_width("monthly_spend", 8, 8.0), 13.0 * 8.0 + 16.0);
         assert_eq!(column_width("comment", 200, 8.0), 260.0);
+    }
+
+    #[test]
+    fn drop_slots_pick_the_nearest_row_or_column_boundary() {
+        // header 24, row height 20, 5 rows
+        assert_eq!(drop_row(0.0, 0.0, 24.0, 20.0, 5), 0);
+        assert_eq!(drop_row(30.0, 0.0, 24.0, 20.0, 5), 0); // top half of row 0
+        assert_eq!(drop_row(38.0, 0.0, 24.0, 20.0, 5), 1); // bottom half of row 0
+        assert_eq!(drop_row(50.0, 40.0, 24.0, 20.0, 5), 3); // scrolled down 2 rows
+        assert_eq!(drop_row(500.0, 0.0, 24.0, 20.0, 5), 5); // past the last row
+
+        // number_width 50, three columns of width 100
+        let offsets = offsets(&[100.0, 100.0, 100.0]);
+        assert_eq!(drop_column(20.0, 0.0, 50.0, &offsets, 3), 0);
+        assert_eq!(drop_column(90.0, 0.0, 50.0, &offsets, 3), 0); // left half of col 0
+        assert_eq!(drop_column(110.0, 0.0, 50.0, &offsets, 3), 1); // right half of col 0
+        assert_eq!(drop_column(210.0, 50.0, 50.0, &offsets, 3), 2); // x=210, col 2 left half
+        assert_eq!(drop_column(900.0, 0.0, 50.0, &offsets, 3), 3);
     }
 }
