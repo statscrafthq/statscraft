@@ -180,7 +180,9 @@ pub(crate) fn joint(sets: &[(&[f64], &Matrix)]) -> Option<JointTest> {
     };
     let within = square(&|i, j| mean(&|_, u| u[i][j]) / m);
     let between = square(&|i, j| mean(&|e, _| (e[i] - q[i]) * (e[j] - q[j])) / (m - 1.0));
-    let (inverse, rank) = crate::glm::ginverse(&within, 1e-10);
+    // parameters in different units (a slope per million beside an intercept) make the within
+    // covariance differ by many orders of size: its rank is judged on the correlation form
+    let (inverse, rank) = crate::glm::ginverse_scaled(&within, 1e-10);
     if rank == 0 {
         return None;
     }
@@ -616,4 +618,37 @@ fn joint_test_on_hand_numbers() {
     assert_eq!((test.f, test.df1, test.df2), (0.625, 2.0, None));
     assert!((test.p - (-0.625_f64).exp()).abs() < 1e-12);
     assert!(joint(&[(&q[..], &identity)]).is_none());
+}
+
+#[cfg(test)]
+#[test]
+fn joint_test_does_not_depend_on_the_unit_of_a_parameter() {
+    // the second parameter is measured in millionths of the first's unit: its estimate is 1E-7
+    // times as large and its variances 1E-14 times, and the test is the same
+    let make = |unit: f64| {
+        let sets: Vec<(Vec<f64>, Matrix)> = [(1.0, 2.0), (1.5, 1.0), (0.5, 3.0)]
+            .iter()
+            .map(|&(a, b)| {
+                (
+                    vec![a, b * unit],
+                    vec![vec![0.5, 0.1 * unit], vec![0.1 * unit, 0.8 * unit * unit]],
+                )
+            })
+            .collect();
+        sets
+    };
+    let run = |unit: f64| {
+        let sets = make(unit);
+        let refs: Vec<(&[f64], &Matrix)> = sets.iter().map(|(q, u)| (&q[..], u)).collect();
+        joint(&refs).unwrap()
+    };
+    let (plain, small) = (run(1.0), run(1e-7));
+    assert_eq!((plain.df1, small.df1), (2.0, 2.0));
+    assert!(
+        (plain.f - small.f).abs() < 1e-9 * plain.f,
+        "{} {}",
+        plain.f,
+        small.f
+    );
+    assert!((plain.p - small.p).abs() < 1e-9);
 }

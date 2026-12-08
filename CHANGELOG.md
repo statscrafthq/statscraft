@@ -6,12 +6,13 @@ no test or verification notes, no comparisons with other software, no internal h
 
 ## 0.62.0 (2026-12-08)
 
-Variables can now be reordered directly in the data editor, and cut, copy and paste work across both Variable View and Data View with standard keyboard shortcuts and context menus.
+Variables can now be reordered directly in the data editor, and cut, copy and paste work across both Variable View and Data View with standard keyboard shortcuts and context menus. This release also adds unit-independent results for multiple imputation and Bayesian regression, plus safer handling of undefined standard errors in KM and complex samples.
 
 - Reorder one or more selected variables by dragging row numbers in Variable View or column headers in Data View, or with Move up / Move down, Move left / Move right and Cut / Paste in the context menu.
-- Copy and paste individual variable attributes (such as value labels, missing values, labels, formats and measurement levels) across one or more variables in Variable View, or copy and paste whole variable rows onto existing rows or the blank row at the bottom.
-- Cut, copy and paste whole variable columns in Data View with both their values and dictionary properties, and paste copied columns across differently named target columns.
-- Standard Ctrl+X, Ctrl+C and Ctrl+V (Cmd on macOS) shortcuts and context-menu Paste now work reliably in both Variable View and Data View.
+- Cut, copy and paste with Ctrl+X, Ctrl+C and Ctrl+V (Cmd on macOS) and context menus across both views: copy individual variable attributes or whole rows in Variable View, and copy whole columns with data and dictionary properties in Data View.
+- MULTIPLE IMPUTATION (and the pooled model tests of its results), BAYES REGRESSION and the REGRESSION partial plots no longer depend on the units of a predictor: a predictor in millions gives the same imputations, tests and posteriors as the same predictor in units.
+- [KM](docs/commands/km.md) leaves the standard error and confidence interval of the mean and median empty for a group of one case (weights summing to 1 or less), with a warning.
+- The complex samples commands ([CSTABULATE](docs/commands/cstabulate.md), [CSGLM](docs/commands/csglm.md) and the other models) leave standard errors, intervals and tests empty, with a warning, when the Yates-Grundy variance of an UNEQUAL_WOR design is negative, instead of showing 0 or a zero-width interval; a design with one sampling unit in every stratum warns that no degrees of freedom are left.
 
 ## 0.61.0 (2026-12-03)
 
@@ -21,8 +22,6 @@ The first release with signed Windows files: Windows names Kood kolm OÜ as the 
 - LOGISTIC REGRESSION, ARIMA, TSMODEL (ARIMA with regressors), NLR, CNLR and GENLOG (cell covariates) no longer depend on the units of a covariate: a covariate in millions gives the same score tests, estimates and standard errors as the same covariate in units.
 - [CTABLES](docs/commands/ctables.md) keeps a TOTALN, or a percentage of it, that is above zero when FORMAT EMPTY blanks the empty cells, shows MEAN.SE and SUM.SE for a cell whose weight is between 1 and 1.5, and takes a category as empty (EMPTY=EXCLUDE) when only cases without weight fall in it.
 - [CTABLES](docs/commands/ctables.md) CATEGORIES KEY=LABEL puts values without a label after the labelled ones in both orders, and the chi-square test and the column proportion test leave out a table whose rows and columns are one variable or, with weights, a table without weighted counts or weighted row or column percentages, with the reason in the note.
-- [KM](docs/commands/km.md) leaves the standard error and confidence interval of the mean and median empty for a group of one case (weights summing to 1 or less), with a warning.
-- The complex samples commands ([CSTABULATE](docs/commands/cstabulate.md), [CSGLM](docs/commands/csglm.md) and the other models) leave standard errors, intervals and tests empty, with a warning, when the Yates-Grundy variance of an UNEQUAL_WOR design is negative, instead of showing 0 or a zero-width interval; a design with one sampling unit in every stratum warns that no degrees of freedom are left.
 
 ## 0.60.0 (2026-12-02)
 

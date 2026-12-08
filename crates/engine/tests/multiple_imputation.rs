@@ -1219,3 +1219,37 @@ fn a_variable_without_valid_values_is_left_out() {
     let results = find(&tables, "Imputation Results");
     assert_eq!(words(&results.rows[1][1]), "hours");
 }
+
+#[test]
+fn the_imputations_do_not_depend_on_the_unit_of_a_predictor() {
+    // the age in millionths of a year or in years is the same predictor: with one seed the draws
+    // are the same (Roadmap A31: the models were inverted on raw cross-products, and at the
+    // large unit the linear one failed with "too few valid cases")
+    let filled = |unit: &str| {
+        let (_, _, mut engine) = run(&format!(
+            "COMPUTE age = age * {unit}.\nEXECUTE.\n{IMPUTE} /IMPUTE NIMPUTATIONS=2 /OUTFILE IMPUTATIONS=filled."
+        ));
+        engine
+            .execute(&parse("DATASET ACTIVATE filled.").0[0].command)
+            .unwrap();
+        (
+            column(&engine, "soil"),
+            column(&engine, "hours"),
+            column(&engine, "yield"),
+        )
+    };
+    let (soil, hours, yield_) = filled("1");
+    let (big_soil, big_hours, big_yield) = filled("1E7");
+    assert_eq!(soil, big_soil);
+    for (small, big) in [(hours, big_hours), (yield_, big_yield)] {
+        for (a, b) in small.iter().zip(&big) {
+            // the original data keep their gaps in both
+            match (a, b) {
+                (Some(a), Some(b)) => {
+                    assert!((a - b).abs() <= 1e-6 * a.abs().max(1.0), "{a} is not {b}");
+                }
+                _ => assert_eq!(a, b),
+            }
+        }
+    }
+}
