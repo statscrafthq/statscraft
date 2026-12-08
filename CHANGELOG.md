@@ -4,6 +4,15 @@
 then at most five one-line bullets of the main visible changes. No option-by-option lists,
 no test or verification notes, no comparisons with other software, no internal history. -->
 
+## 0.62.0 (2026-12-08)
+
+Variables can now be reordered directly in the data editor, and cut, copy and paste work across both Variable View and Data View with standard keyboard shortcuts and context menus.
+
+- Reorder one or more selected variables by dragging row numbers in Variable View or column headers in Data View, or with Move up / Move down, Move left / Move right and Cut / Paste in the context menu.
+- Copy and paste individual variable attributes (such as value labels, missing values, labels, formats and measurement levels) across one or more variables in Variable View, or copy and paste whole variable rows onto existing rows or the blank row at the bottom.
+- Cut, copy and paste whole variable columns in Data View with both their values and dictionary properties, and paste copied columns across differently named target columns.
+- Standard Ctrl+X, Ctrl+C and Ctrl+V (Cmd on macOS) shortcuts and context-menu Paste now work reliably in both Variable View and Data View.
+
 ## 0.61.0 (2026-12-03)
 
 The first release with signed Windows files: Windows names Kood kolm OÜ as the publisher instead of an unknown one. It also brings unit-independent results for more models and several CTABLES fixes.
