@@ -57,7 +57,7 @@
 //!   t test) and DF, then one COV or CORR row per parameter. MODEL / PARAMETER write our own
 //!   JSON with the estimates (and for MODEL the covariances).
 
-use super::{Design, keys_of, numbers};
+use super::{Design, keys_of, numbers, sd};
 use crate::contrast::contrast_rows;
 use crate::crosstabs::Key;
 use crate::descriptives::number;
@@ -549,7 +549,7 @@ fn matrix_file(
     label: &dyn Fn(usize) -> String,
 ) -> Result<Dataset, Error> {
     let ok = |a: usize| !est.redundant[a];
-    let se = |a: usize| ok(a).then(|| est.v[a][a].max(0.0).sqrt());
+    let se = |a: usize| ok(a).then(|| sd(est.v[a][a]));
     let mut rows: Vec<(&str, String, Vec<Option<f64>>)> = vec![
         (
             "EST",
@@ -1646,7 +1646,7 @@ impl Engine {
                     continue;
                 }
                 row.push(text(name_of));
-                let se = est.v[a][a].max(0.0).sqrt();
+                let se = sd(est.v[a][a]);
                 let lo = b - tq * se;
                 let hi = b + tq * se;
                 if s.parameter {
@@ -1833,7 +1833,7 @@ impl Engine {
                         Some(a) => row.extend([
                             text(label),
                             number(Some(g.b[a])),
-                            number(Some(g.v[a][a].max(0.0).sqrt())),
+                            number(Some(sd(g.v[a][a]))),
                         ]),
                         None => row.extend([
                             text(format!("{label} (redundant)")),
@@ -2094,7 +2094,7 @@ impl Engine {
                     // a comparison through a cell without cases is not estimable: no value
                     let row_l = est.spread(diff, l);
                     let cc = sign * est.estimate(&row_l);
-                    let se = est.quad(&est.v, &row_l).max(0.0).sqrt();
+                    let se = sd(est.quad(&est.v, &row_l));
                     let shown_value = |v: f64| number(ok.then(|| v.exp()));
                     let mut row = Vec::new();
                     if let Some(label_l) = label_l {
@@ -2158,7 +2158,7 @@ impl Engine {
         let row_cells = |l: &[f64], k: f64, w: Option<&Wald>, sig: Option<f64>| -> Vec<Cell> {
             let e = est.estimate(l);
             let var = est.quad(&est.v, l);
-            let se = var.max(0.0).sqrt();
+            let se = sd(var);
             let mut cells = vec![
                 number(Some(e)),
                 number(Some(k)),
@@ -2385,7 +2385,7 @@ impl Engine {
                 let l = emmeans_l(&d, &fit, &fixed, &with);
                 fit.estimable(&l, &h).then(|| {
                     let m = est.estimate(&l);
-                    let se = est.quad(&est.v, &l).max(0.0).sqrt();
+                    let se = sd(est.quad(&est.v, &l));
                     (l, m, se)
                 })
             };
@@ -2833,6 +2833,12 @@ impl Engine {
                 }
             }
         }
+        warnings.extend(
+            design
+                .notes()
+                .into_iter()
+                .map(|n| format!("{}: {n}", c.name())),
+        );
         Ok((tables, saved, cases, files))
     }
 }
