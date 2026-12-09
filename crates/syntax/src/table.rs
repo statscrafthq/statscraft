@@ -7394,7 +7394,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  existing file is overwritten only with REPLACE. FIELDNAMES writes a first row of names\n\
                  (VALUE=LABELS: the variable labels, else the names). CELLS=LABELS writes the value label where\n\
                  a value has one. MISSING=RECODE writes user-missing values as empty. UNSELECTED=DELETE leaves\n\
-                 out the cases FILTER leaves out. KEEP, DROP and RENAME shape the file only, in the order\n\
+                 out the cases FILTER or USE leaves out. KEEP, DROP and RENAME shape the file only, in the order\n\
                  written; KEEP does not change the order of the variables. Each MAP lists the names in the\n\
                  file next to the names in the dataset, as the subcommands before it leave them.\n\
                  Text: system-missing is empty. FORMAT=PLAIN (default) writes numbers with the decimals they\n\
@@ -7425,6 +7425,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  DATETIME, times seconds with TIME; other numbers have no format. Every missing value, user\n\
                  missing ones too, is the SAS missing value. Text is Windows Latin-1, 200 bytes at most; value\n\
                  labels are not written. ENCODING is not used.\n\
+                 APPEND, PLATFORM, VALFILE, COMPRESSED, UNCOMPRESSED and the database subcommands (CONNECT,\n\
+                 TABLE, SQL and the like) are refused: no sheet is added to a workbook, and native SAS, PC and\n\
+                 database targets are not written.\n\
                  dBASE: DB3 holds 128 fields and DB4 255, a record up to 4000 bytes; more variables are left\n\
                  off with a warning. A field name is the variable name in capitals with _ for any other\n\
                  character than a letter or digit, V in front of a name that does not start with a letter, cut\n\
@@ -7452,7 +7455,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  legacy code page of the system. The file says which code page it is in. If any text has a\n\
                  character the code page lacks, nothing is written and the command stops with an error that names\n\
                  the text. The active dataset stays as it is, in UTF-8. UNSELECTED=DELETE leaves out the cases FILTER\n\
-                 leaves out. KEEP and DROP shape the file only; the variables come in the order KEEP lists them. A\n\
+                 or USE leaves out. KEEP and DROP shape the file only; the variables come in the order KEEP lists them. A\n\
                  file named .zsav gets zlib blocks and any other the case by case form. PASSPROTECT takes only\n\
                  PASSWORD=NONE: Statscraft does not encrypt files.",
         example: "SAVE CODEPAGE OUTFILE='orders_latin.sav' /ENCODING='1252' /DROP=internal_note.",
@@ -7465,7 +7468,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  \x20      [/KEEP=varlist] [/DROP=varlist] [/RENAME=(old = new) ...] [/MAP] [/DIGITS=n].\n\
                  KEEP, DROP and RENAME shape the file only, in the order written; KEEP sets the order of\n\
                  the variables. Each MAP shows the variables as the subcommands before it leave them.\n\
-                 UNSELECTED=DELETE leaves out the cases FILTER leaves out. DIGITS rounds values that are\n\
+                 UNSELECTED=DELETE leaves out the cases FILTER or USE leaves out. DIGITS rounds values that are\n\
                  not whole to n significant digits; without it every value is written exactly.\n\
                  The file holds names (upper case, at most 8 bytes: longer ones are shortened and made\n\
                  unique, as MYLONGRO and MYLONG_2), variable and value labels, missing values, formats,\n\

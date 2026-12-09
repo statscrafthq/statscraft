@@ -6,21 +6,38 @@ use crate::error::SyntaxError;
 use crate::lexer::{Punct, TokenKind};
 use crate::parser::{PResult, Parser};
 
-/// Subcommands of the manual that are refused as not supported.
-const NOT_YET: [&str; 12] = [
-    "APPEND",
-    "CONNECT",
-    "ENCRYPTED",
-    "UNENCRYPTED",
-    "TABLE",
-    "SQL",
-    "BULKLOADING",
-    "ODBCOPTIONS",
-    "PLATFORM",
-    "VALFILE",
-    "COMPRESSED",
-    "UNCOMPRESSED",
+/// Subcommands of the manual for files Statscraft does not write, each with what it says
+/// instead of the generic "unknown subcommand".
+const REFUSED: [(&str, &str); 12] = [
+    (
+        "APPEND",
+        "SAVE TRANSLATE writes a new file with one sheet and does not add a sheet to a workbook \
+         or rows to a database table, so APPEND is refused; write each sheet to a file of its own",
+    ),
+    ("CONNECT", ODBC),
+    ("ENCRYPTED", ODBC),
+    ("UNENCRYPTED", ODBC),
+    ("TABLE", ODBC),
+    ("SQL", ODBC),
+    ("BULKLOADING", ODBC),
+    ("ODBCOPTIONS", ODBC),
+    (
+        "PLATFORM",
+        "PLATFORM is for native SAS data files, which SAVE TRANSLATE does not write; the SAS \
+         transport file (/TYPE=SAS /VERSION=X) takes no PLATFORM",
+    ),
+    (
+        "VALFILE",
+        "VALFILE is refused: SAVE TRANSLATE writes no file of SAS value label statements",
+    ),
+    ("COMPRESSED", PC),
+    ("UNCOMPRESSED", PC),
 ];
+
+const ODBC: &str = "this subcommand belongs to TYPE=ODBC, a database connection, which SAVE \
+                    TRANSLATE does not write";
+const PC: &str = "COMPRESSED and UNCOMPRESSED belong to TYPE=PC files, which SAVE TRANSLATE does \
+                  not write";
 
 /// One of `choices` as its index, or an error that lists them.
 fn choice(p: &mut Parser, choices: &[&str]) -> PResult<usize> {
@@ -157,7 +174,10 @@ pub(crate) fn save_translate(p: &mut Parser) -> PResult<Command> {
                 command.bom = choice(p, &["YES", "NO"])? == 0;
             }
         } else {
-            return Err(p.subcommand_error("SAVE TRANSLATE", &NOT_YET));
+            if let Some((_, message)) = REFUSED.iter().find(|(name, _)| p.at_keyword(name)) {
+                return Err(SyntaxError::new(p.span(), *message));
+            }
+            return Err(p.subcommand_error("SAVE TRANSLATE", &[]));
         }
     }
     let span = p.span_from(start);
