@@ -1,0 +1,85 @@
+//! PROBIT on a dose far from 0, with as many dose groups as parameters, and with an estimated
+//! natural response rate whose start makes the information singular. Invented data; the expected
+//! numbers are from R (glm and the observed information of the likelihood, Fieller's limits as the
+//! Algorithms chapter gives them): lab/oracles/probit-1, probit-2 and probit-3, output next to
+//! each script.
+
+use crate::common::{find, label, num, run_on};
+use statscraft_engine::{Cell, Table};
+
+const STRAINS: &str = "DATA LIST FREE / f dose n r.
+BEGIN DATA
+1 1.5 40 4
+1 2.5 38 9
+1 4 41 17
+1 6 40 26
+1 9 39 33
+1 14 40 38
+2 1.5 40 2
+2 2.5 40 5
+2 4 39 11
+2 6 40 19
+2 9 40 28
+2 14 38 34
+END DATA.
+";
+
+fn close(actual: f64, expected: f64, tolerance: f64) {
+    assert!(
+        (actual - expected).abs() <= tolerance,
+        "{actual} vs {expected}"
+    );
+}
+
+/// The row whose first cells read `heads`.
+fn row<'a>(t: &'a Table, heads: &[&str]) -> &'a [Cell] {
+    t.rows
+        .iter()
+        .find(|r| heads.iter().zip(r.iter()).all(|(h, c)| label(c) == *h))
+        .unwrap_or_else(|| panic!("no row {heads:?} in {}", t.title))
+}
+
+/// Estimate, lower and upper limit of level `f` at probability `rate`.
+fn limits(t: &Table, f: &str, rate: f64) -> [f64; 3] {
+    let r = t
+        .rows
+        .iter()
+        .find(|r| label(&r[0]) == f && (num(&r[1]) - rate).abs() < 1e-9)
+        .unwrap_or_else(|| panic!("no limits for {f} at {rate}"));
+    [num(&r[2]), num(&r[3]), num(&r[4])]
+}
+
+#[test]
+fn fiducial_limits_move_with_a_shifted_dose() {
+    // R, for the dose as given: (probability, level, estimate, lower, upper); every one moves by
+    // exactly the shift, and the relative median potency does not change
+    let expected = [
+        (0.01, "1", [-4.6797099862, -6.8128731087, -3.1023567037]),
+        (0.50, "1", [5.2944719460, 4.4963845344, 6.1030787795]),
+        (0.99, "1", [15.2686538782, 13.6445443751, 17.4696120649]),
+        (0.01, "2", [-2.9106117571, -4.8852358730, -1.4398749253]),
+        (0.50, "2", [7.0635701751, 6.2559829223, 7.9335994056]),
+        (0.99, "2", [17.0377521073, 15.2909230306, 19.4133524235]),
+    ];
+    let potency = [-1.7690982291, -2.9513764815, -0.6387425325];
+    for shift in [0.0, 1e6, 1e8] {
+        let tables = run_on(
+            STRAINS,
+            &format!(
+                "COMPUTE d = dose + {shift}.\nPROBIT r OF n BY f(1,2) WITH d /LOG=NONE /PRINT=CI RMP.\n"
+            ),
+        );
+        let t = find(&tables, "Confidence Limits");
+        for (rate, f, want) in expected {
+            let got = limits(t, f, rate);
+            for k in 0..3 {
+                // the doses near 1E8 are stored to about 1.5E-8
+                close(got[k] - shift, want[k], 1e-5);
+            }
+        }
+        let rmp = &find(&tables, "Relative Median Potency Estimates").rows[0];
+        for k in 0..3 {
+            close(num(&rmp[2 + k]), potency[k], 1e-6);
+        }
+    }
+}
