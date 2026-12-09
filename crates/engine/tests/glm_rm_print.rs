@@ -1,6 +1,6 @@
-//! GLM repeated measures: PRINT TEST(MMATRIX) shows the whole transformation, and the tests of
-//! heteroskedasticity, which belong to a univariate model, are refused with a warning. Invented
-//! data.
+//! GLM repeated measures: PRINT TEST(MMATRIX) shows the whole transformation (with the one of
+//! MMATRIX, if given, before it), and the tests of heteroskedasticity, which belong to a univariate
+//! model, are refused with a warning. Invented data.
 
 use crate::common::find;
 use statscraft_engine::{Cell, Engine, Table};
@@ -68,4 +68,25 @@ fn heteroskedasticity_tests_are_refused_with_wsfactor() {
             .iter()
             .any(|t| t.title.contains("Breusch-Pagan") || t.title.contains("White"))
     );
+}
+
+#[test]
+fn mmatrix_of_its_own_comes_with_the_wsfactor_transformation() {
+    // in repeated measures the set of M matrices always holds the one of WSFACTOR, after the one
+    // MMATRIX gives
+    let (tables, _) = run(
+        "GLM y1 y2 y3 y4 BY g /WSFACTOR=time 4 /MMATRIX=\"first two\" y1 1 y2 -1 \
+         /PRINT=TEST(MMATRIX).\n",
+    );
+    let m: Vec<&Table> = tables
+        .iter()
+        .filter(|t| t.title == "Transformation Coefficients (M Matrix)")
+        .collect();
+    assert_eq!(m.len(), 2, "MMATRIX's and WSFACTOR's");
+    assert_eq!(m[0].columns[1..], ["first two"]);
+    assert_eq!(
+        m[1].columns[1..],
+        ["Average", "time: Linear", "time: Quadratic", "time: Cubic"]
+    );
+    assert!(m[1].caption.as_deref().unwrap_or("").contains("WSFACTOR"));
 }

@@ -5644,13 +5644,19 @@ fn rm_hypotheses(
     let flags = flags_of(command);
     let mut out = Vec::new();
     if command.print.mmatrix {
-        out.push(match &given {
-            Some((matrix, columns)) => m_matrix_table(dependents, matrix, columns),
-            None => {
-                let (matrix, columns) = full_m_matrix(command, names, r)?;
-                m_matrix_table(dependents, &matrix, &columns)
-            }
-        });
+        // in repeated measures the set always holds the transformation of WSFACTOR, after the
+        // matrix MMATRIX gives, if any
+        if let Some((matrix, columns)) = &given {
+            let mut t = m_matrix_table(dependents, matrix, columns);
+            t.caption = Some("The M matrix of MMATRIX.".into());
+            out.push(t);
+        }
+        let (matrix, columns) = full_m_matrix(command, names, r)?;
+        let mut t = m_matrix_table(dependents, &matrix, &columns);
+        if given.is_some() {
+            t.caption = Some("The M matrix of WSFACTOR.".into());
+        }
+        out.push(t);
     }
     out.extend(custom_hypotheses(
         command,
