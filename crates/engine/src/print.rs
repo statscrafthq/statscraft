@@ -16,7 +16,7 @@
 //!   WRITE.
 //! - PRINT EJECT starts a new page; PRINT SPACE gives blank lines, as many as its expression.
 //! - WRITE has no carriage control. ENCODING applies only with OUTFILE; a UTF encoding gets a
-//!   byte order mark unless BOM=NO.
+//!   byte order mark unless BOM=NO. PRINT, PRINT EJECT and PRINT SPACE take BOM as WRITE does.
 //! - XSAVE writes the cases as they reach it, scratch variables left out; KEEP, DROP and RENAME
 //!   shape the file as on SAVE, and MAP lists its variables.
 //!
@@ -29,8 +29,8 @@
 //!   one pass that name the same file write to it in case order.
 //! - PRINT SPACE with a negative or missing number of lines prints one line, with a warning,
 //!   as PSPP does; a fraction is cut off.
-//! - Without ENCODING the file is UTF-8 without a byte order mark. RECORDS that does not match
-//!   the lines gives a warning. A line has no length limit.
+//! - Without ENCODING the file is UTF-8 without a byte order mark unless BOM=YES asks for one.
+//!   RECORDS that does not match the lines gives a warning. A line has no length limit.
 //! - The pass at the end of a run (see `Engine::finish`) also runs them.
 
 use crate::{Cell, Engine, Error, Table};
@@ -48,7 +48,8 @@ pub(crate) enum CaseOutput {
         /// As written; None: the output.
         file: Option<String>,
         encoding: Option<String>,
-        bom: bool,
+        /// BOM=YES or NO, None when not given.
+        bom: Option<bool>,
         /// PRINT: a carriage control character starts each line in a file.
         carriage: bool,
         /// PRINT EJECT: a new page starts with these lines.
@@ -169,10 +170,18 @@ fn pad(text: &str, width: usize) -> String {
 }
 
 /// The bytes of `text` in an encoding named on ENCODING.
-fn encode(text: &str, encoding: Option<&str>, bom: bool) -> Result<Vec<u8>, Error> {
+fn encode(text: &str, encoding: Option<&str>, bom: Option<bool>) -> Result<Vec<u8>, Error> {
     let Some(name) = encoding else {
-        return Ok(text.as_bytes().to_vec());
+        // UTF-8, with a byte order mark only when BOM=YES asks for one
+        let mut bytes = match bom {
+            Some(true) => vec![0xEF, 0xBB, 0xBF],
+            _ => Vec::new(),
+        };
+        bytes.extend(text.as_bytes());
+        return Ok(bytes);
     };
+    // a named UTF encoding has a byte order mark unless BOM=NO
+    let bom = bom.unwrap_or(true);
     let key: String = name
         .chars()
         .filter(|c| c.is_ascii_alphanumeric())
@@ -250,7 +259,7 @@ impl Engine {
                     self.case_outputs.push(CaseOutput::Lines {
                         file: print.outfile.clone(),
                         encoding: print.encoding.clone(),
-                        bom: !print.no_bom,
+                        bom: print.bom,
                         carriage: print.kind != PrintKind::Write,
                         eject: print.kind == PrintKind::PrintEject,
                         lines,
@@ -294,7 +303,7 @@ impl Engine {
             self.case_outputs.push(CaseOutput::Lines {
                 file: space.outfile.clone(),
                 encoding: space.encoding.clone(),
-                bom: true,
+                bom: space.bom,
                 carriage: true,
                 eject: false,
                 lines: vec![String::new(); count],

@@ -231,13 +231,16 @@ fn print_reads_subcommands_then_lines_of_items() {
     let p = print("WRITE OUTFILE=out ENCODING='UTF16LE' BOM=NO /ALL.");
     assert_eq!(p.kind, PrintKind::Write);
     assert_eq!(p.outfile.as_deref(), Some("out"));
-    assert!(p.no_bom);
+    assert_eq!(p.bom, Some(false));
     assert_eq!(
         p.lines,
         vec![vec![PrintItem::Variables(vec![VarItem::All], None)]]
     );
     assert!(err("PRINT a b.").contains("'/' and the variables"));
-    assert!(err("PRINT BOM=NO /a.").contains("expected: OUTFILE"));
+    // BOM is taken on every command of the family, as on WRITE
+    assert_eq!(print("PRINT OUTFILE='p.txt' BOM=NO /a.").bom, Some(false));
+    assert_eq!(print("WRITE BOM=YES /a.").bom, Some(true));
+    assert!(err("PRINT BOM=MAYBE /a.").contains("expected: YES, NO"));
     assert!(err("PRINT /a (PIB2).").contains("not supported"));
     assert!(err("PRINT /a 5-3.").contains("comes before"));
 }
@@ -249,6 +252,7 @@ fn print_space_formats_and_xsave() {
         Command::PrintSpace(PrintSpace {
             outfile: None,
             encoding: None,
+            bom: None,
             lines: None
         })
     );

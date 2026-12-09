@@ -645,6 +645,20 @@ fn write_to_files_in_encodings() {
     let bytes = std::fs::read(dir.join("u16.txt")).unwrap();
     assert_eq!(bytes[..4], [0xFF, 0xFE, b'A', 0]);
     assert_eq!(bytes.len(), 2 + 3 * 7 * 2);
+    // BOM=YES gives the default UTF-8 file a byte order mark; BOM=NO leaves it out of a PRINT
+    // file in a named UTF encoding
+    run(
+        &mut s,
+        &format!(
+            "WRITE OUTFILE='{0}' BOM=YES /id.\n\
+             PRINT OUTFILE='{1}' ENCODING='UTF-8' BOM=NO /id.\nEXECUTE.",
+            file("yes.txt"),
+            file("no.txt")
+        ),
+    );
+    let bytes = std::fs::read(dir.join("yes.txt")).unwrap();
+    assert_eq!(bytes[..4], [0xEF, 0xBB, 0xBF, b' ']);
+    assert_eq!(read("no.txt"), "   1 \n   2 \n   3 \n");
     std::fs::remove_dir_all(dir).unwrap();
 }
 
