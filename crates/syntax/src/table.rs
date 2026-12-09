@@ -3448,9 +3448,10 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  compute can change with time. The data may not have a variable T_, and T_ itself is not a\n\
                  covariate. A missing value from the program where the case is otherwise valid is an error, and\n\
                  so is a program that adds or drops cases, leaves a LOOP or DO IF open, or holds PRINT, WRITE or\n\
-                 XSAVE; a COXREG that stops for a fault in the program drops it, one that stops for another\n\
-                 error keeps it. Any other command that reads the data drops the program, as do CLEAR TIME\n\
-                 PROGRAM and CLEAR TRANSFORMATIONS. A case the program gives a missing value while it is\n\
+                 XSAVE. The program waits from one run to the next, in a session started with -s too, which\n\
+                 keeps it in its files: the end of a run only ends its list of transformations, and a run that\n\
+                 stops at an error leaves it as it was. Any other command that reads the data drops the\n\
+                 program, as do CLEAR TIME PROGRAM and CLEAR TRANSFORMATIONS. A case the program gives a missing value while it is\n\
                  missing on a variable the program names is left out.",
         example: "TIME PROGRAM.\nCOMPUTE spend_t = spend * LN(T_ + 1).",
         parse: coxreg::time_program,

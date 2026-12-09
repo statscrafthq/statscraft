@@ -1094,7 +1094,7 @@ fn run(
             .map_err(|e| vec![syntax_failure(e, &source_lines)])?,
         None => &all,
     };
-    let mut commands: Vec<(RawCommand, Command)> = Vec::new();
+    let mut commands: Vec<(RawCommand, Command, String)> = Vec::new();
     let mut errors = Vec::new();
     for (range, parsed) in statscraft_syntax::parse_raws(selected) {
         match parsed {
@@ -1104,7 +1104,13 @@ fn run(
                     last_line: selected[range.end - 1].last_line,
                     ..selected[range.start].clone()
                 };
-                commands.push((raw, command));
+                // the syntax as a session file keeps it, a DO REPEAT with its body
+                let text = selected[range]
+                    .iter()
+                    .map(|r| format!("{}.", statscraft_syntax::command_text(r)))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                commands.push((raw, command, text));
             }
             Err(e) => errors.push(syntax_failure(e, &source_lines)),
         }
@@ -1129,7 +1135,7 @@ fn run(
     let kept_before = kept(&engine);
     let mut outputs = Vec::new();
     let lines_of = SourceLines::new(source);
-    for (raw, command) in &commands {
+    for (raw, command, text) in &commands {
         let fail = |e: crate::Error| {
             vec![Failure {
                 command: Some(raw.name.clone()),
@@ -1146,7 +1152,10 @@ fn run(
             None => Vec::new(),
         };
         engine.set_command_place(&raw.name, raw.first_line);
-        let mut tables = match engine.execute(command) {
+        engine.command_text = Some(text.clone());
+        let executed = engine.execute(command);
+        engine.command_text = None;
+        let mut tables = match executed {
             Ok(tables) => tables,
             Err(e) => {
                 let mut failure = fail(e);
@@ -1754,7 +1763,7 @@ mod tests {
         assert!(
             wrong[0]
                 .message
-                .contains("only FILE HANDLE, SET, PRESERVE and CD"),
+                .contains("only FILE HANDLE, SET, PRESERVE, CD and a TIME PROGRAM"),
             "{wrong:?}"
         );
     }

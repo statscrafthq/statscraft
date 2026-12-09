@@ -125,7 +125,8 @@ impl Engine {
 
     /// To be called when a run ends. An open DO IF block is an error, because the block is not
     /// kept between runs. The end of a run ends the data pass: N OF CASES takes effect and
-    /// TEMPORARY changes are undone.
+    /// TEMPORARY changes are undone. A waiting time program stays for the COXREG of a later
+    /// run, with the transformations it has: the end of the run ends its list.
     pub fn finish(&mut self) -> Result<(), Error> {
         if self.collecting.is_some() {
             return Err(Error(
@@ -155,9 +156,16 @@ impl Engine {
                 "DO IF without END IF: close the block with END IF in the same run".into(),
             ));
         }
+        // with the vectors in force, which the pass clears
+        let program = self.time_program.take().map(|mut program| {
+            program.collecting = false;
+            program.vectors.extend(self.vectors.clone());
+            program
+        });
         self.begin_pass()?;
         self.end_pass(None);
         self.clean = None;
+        self.time_program = program;
         Ok(())
     }
 
