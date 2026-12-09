@@ -116,6 +116,8 @@ pub struct ManovaPrint {
     pub bias: bool,
     pub solution: bool,
     pub redundancy: bool,
+    /// DESIGN(ALL): the parts are given where the design allows them.
+    pub design_all: bool,
     /// PARAMETERS(ORTHO), PARAMETERS(COR) and PARAMETERS(OPTIMAL).
     pub ortho: bool,
     pub param_cor: bool,
@@ -684,6 +686,7 @@ fn print(p: &mut Parser, on: bool, d: &mut ManovaDesign, m: &mut Manova) -> PRes
                 ],
             )?;
             let has = |k: &str| o.contains(&k) || o.contains(&"ALL");
+            d.print.design_all = on && o.contains(&"ALL");
             if o.is_empty() || has("OVERALL") {
                 d.print.overall = on;
             }

@@ -2503,3 +2503,41 @@ fn redundancy_of_a_design_with_an_empty_cell() {
         "{cholesky:?}"
     );
 }
+
+#[test]
+fn design_all_with_a_covariate_in_the_design_leaves_out_only_the_solution() {
+    // DESIGN(ALL) gives what the design allows: with a continuous variable in DESIGN there are
+    // no cells for SOLUTION, so that table is left out with a note, while DESIGN(SOLUTION)
+    // asked by name is still an error
+    let (commands, errors) = parse(&format!(
+        "{UNBALANCED}\nMANOVA y1 BY a(1,2) WITH y2 /PRINT=DESIGN(ALL) /DESIGN=y2 a."
+    ));
+    assert!(errors.is_empty(), "{errors:?}");
+    let mut engine = Engine::default();
+    let mut titles = Vec::new();
+    for command in &commands {
+        let out = engine.execute(&command.command).expect("runs");
+        titles.extend(out.into_iter().map(|t| t.title));
+    }
+    assert!(
+        !titles.iter().any(|t| t == "Cell Mean Coefficients"),
+        "{titles:?}"
+    );
+    assert!(
+        engine
+            .warnings()
+            .iter()
+            .any(|w| w.contains("SOLUTION table needs the cells")),
+        "{:?}",
+        engine.warnings()
+    );
+    let (commands, _) = parse(&format!(
+        "{UNBALANCED}\nMANOVA y1 BY a(1,2) WITH y2 /PRINT=DESIGN(SOLUTION) /DESIGN=y2 a."
+    ));
+    let mut engine = Engine::default();
+    let failed = commands
+        .iter()
+        .map(|c| engine.execute(&c.command))
+        .any(|r| r.is_err_and(|e| e.to_string().contains("DESIGN(SOLUTION) needs the cells")));
+    assert!(failed);
+}
