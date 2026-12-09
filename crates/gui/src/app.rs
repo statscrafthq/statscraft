@@ -5798,7 +5798,7 @@ fn output_groups(outputs: Vec<CommandResult>, source: &str, from_editor: bool) -
             }
         };
         let syntax = lines.get(out.first_line, out.last_line);
-        // a chart keeps its data table: for Show data, Copy and a kind not drawn yet
+        // a chart keeps its data table: for Show data, Copy and a kind that is not drawn
         let mut tables: Vec<_> = out.tables.into_iter().map(|t| (t, None)).collect();
         let charts = out.charts.into_iter();
         tables.extend(charts.map(|chart| (chart.data_table(), Some(chart))));

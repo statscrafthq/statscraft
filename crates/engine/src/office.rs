@@ -53,7 +53,7 @@ pub fn is_office_chart(chart: &Chart) -> bool {
 
 /// The picture of a chart that has no office form, on light paper: a PNG and its size in
 /// scene pixels, without the chart's own title unless `titled`. None for an office chart and
-/// for a kind not drawn yet.
+/// for a kind that is not drawn.
 fn picture(chart: &Chart, titled: bool) -> Option<(Vec<u8>, f32, f32)> {
     if is_office_chart(chart) {
         return None;

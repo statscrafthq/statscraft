@@ -510,14 +510,14 @@ pub fn raster(
 }
 
 /// A chart as a picture file with the settings of an image subcommand, on light paper:
-/// PERCENTSIZE of the PNG `chart_png` writes. None for a kind not drawn yet.
+/// PERCENTSIZE of the PNG `chart_png` writes. None for a kind that is not drawn.
 pub fn chart_file(chart: &Chart, settings: &ImageExport) -> Option<Result<Vec<u8>, String>> {
     let scale = 2.0 * settings.percent as f32 / 100.0;
     scene(chart, FILE_WIDTH, Paper::Light)
         .map(|s| raster(&s, scale, settings.format, settings.tone))
 }
 
-/// A chart as an SVG file at the width of saved pictures; None for a kind not drawn yet.
+/// A chart as an SVG file at the width of saved pictures; None for a kind that is not drawn.
 pub fn chart_svg(chart: &Chart, paper: Paper) -> Option<String> {
     scene(chart, FILE_WIDTH, paper).map(|s| svg(&s))
 }

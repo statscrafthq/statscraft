@@ -351,7 +351,7 @@ impl Layout {
         self.y += height;
     }
 
-    /// A chart as vector shapes, as wide as the frame; false for a kind not drawn yet.
+    /// A chart as vector shapes, as wide as the frame; false for a kind that is not drawn.
     fn chart(&mut self, chart: &crate::Chart) -> bool {
         let Some(scene) = picture::scene(chart, FILE_WIDTH, Paper::Light) else {
             return false;

@@ -32,7 +32,7 @@
 //!   each one as a file beside the text, named after it with a number from 0, and puts the
 //!   chart's title and that file name where the chart stands. Without a document subcommand
 //!   every image subcommand writes its own files, root0, root1, ... A chart of a kind not
-//!   drawn yet, and every chart while its format is EMF or EPS, goes out as its data table.
+//!   drawn, and every chart while its format is EMF or EPS, goes out as its data table.
 //!   The pictures are on light paper; 100 PERCENTSIZE is the PNG the command line saves.
 //!   DEPTH=COLORS16 and COLORS256 give full color, and COMPRESS=YES an uncompressed BMP.
 //! - Documents are saved as Statscraft output files (`output_file`). A path with the extension
@@ -840,8 +840,8 @@ impl Engine {
     }
 
     /// The picture of each chart of `shown` with the settings of `image`, in the order of
-    /// `shown`: None for a table and for a chart of a kind not drawn yet. EMF and EPS are not
-    /// written yet: a warning, and no pictures.
+    /// `shown`: None for a table and for a chart of a kind that is not drawn. EMF and EPS are not
+    /// written: a warning, and no pictures.
     fn pictures(
         &mut self,
         shown: &[Shown],
