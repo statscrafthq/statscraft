@@ -150,11 +150,14 @@ impl Mat {
     }
 
     pub fn product(&self, other: &Mat) -> Mat {
+        // a zero factor may be skipped only when what it multiplies is finite: 0 * NaN and
+        // 0 * Inf are NaN, and skipping them made A * B differ from T(T(B) * T(A))
+        let skip_zero = other.data.iter().all(|v| v.is_finite());
         let mut out = Mat::filled(self.rows, other.cols, 0.0);
         for i in 0..self.rows {
             for k in 0..self.cols {
                 let a = self.at(i, k);
-                if a == 0.0 {
+                if a == 0.0 && skip_zero {
                     continue;
                 }
                 for j in 0..other.cols {

@@ -45,6 +45,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - [MATRIX](docs/commands/matrix.md): INV, SOLVE and a negative power no longer call a matrix singular because its columns are in very different units (a constant, a sum in euros and a share): singularity is judged after each row and column is brought to the same size.
 - MATRIX EVAL and CALL EIGEN (and the procedures that use the same eigen routine) work out a block far smaller than the rest of the matrix, and matrices with very large or very small elements, instead of returning the diagonal unchanged.
 - MATRIX SVAL, RANK, GINV and CALL SVD give the right results for matrices with very large elements (about 1E77 and up) or very small ones (about 1E-162 and down); GINV of a matrix whose squared elements overflow is now worked out instead of left missing.
+- [MATRIX](docs/commands/matrix.md): a matrix product no longer skips 0 times a missing or infinite element, so A * B and SSCP give the same missing cells in either order.
 
 ## 0.62.0 (2026-12-08)
 
