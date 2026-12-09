@@ -158,7 +158,13 @@ impl Engine {
                     _ => (active, self.case_numbers.as_deref(), true),
                 };
                 let weights = case_weights(data)?;
-                sets.push(build(data, set, (weights.as_deref(), own), &shown, numbers)?);
+                sets.push(build(
+                    data,
+                    set,
+                    (weights.as_deref(), own),
+                    &shown,
+                    numbers,
+                )?);
             }
             let mut charts = Vec::new();
             for (spec, program) in command.specs.iter().zip(&programs) {
@@ -246,8 +252,8 @@ impl Column<'_> {
         let label = match &self.kind {
             Kind::Variable(v) => return category(v, class, shown),
             Kind::Set(vs) => {
-                let labelled = (class.key.as_ref())
-                    .and_then(|key| vs.iter().find(|v| has_label(v, key)));
+                let labelled =
+                    (class.key.as_ref()).and_then(|key| vs.iter().find(|v| has_label(v, key)));
                 return category(labelled.unwrap_or(&vs[0]), class, shown);
             }
             Kind::Number => chart::number_text(number, &self.format),
@@ -552,8 +558,8 @@ fn build<'a>(
                         (variables.iter())
                             .map(|v| {
                                 // CATEGORYLABELS=COUNTEDVALUES: the label of the counted value
-                                let own = (v.value_labels().iter())
-                                    .find(|(value, _)| same(value, key));
+                                let own =
+                                    (v.value_labels().iter()).find(|(value, _)| same(value, key));
                                 match own.filter(|_| found.counted_value_labels) {
                                     Some((_, label)) => label.clone(),
                                     None => shown.variable(v),

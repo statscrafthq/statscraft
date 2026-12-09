@@ -374,7 +374,10 @@ ALTER TYPE w (WKDAY9) m (MONTH9) t (DTIME12) c (CCA12.2) p (PIBHEX4).
         "DATA LIST LIST /s (A4).\nBEGIN DATA\n'1'\nEND DATA.\nALTER TYPE s (PIB2).",
     )
     .unwrap_err();
-    assert!(refused.contains("does not read the binary formats"), "{refused}");
+    assert!(
+        refused.contains("does not read the binary formats"),
+        "{refused}"
+    );
     // DATA LIST reads days and months too
     let mut engine = Engine::default();
     execute_all(

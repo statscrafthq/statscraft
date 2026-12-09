@@ -171,10 +171,7 @@ fn errors_name_what_is_not_supported() {
         err(&base("VARIABLES=a RESPONSES()")),
         "RESPONSES counts the responses of a multiple response set; give one in VARIABLES"
     );
-    assert_eq!(
-        err(&base("VARIABLES=$s RESPONSES(b)")),
-        "unexpected word b"
-    );
+    assert_eq!(err(&base("VARIABLES=$s RESPONSES(b)")), "unexpected word b");
     assert_eq!(
         err(&base("VARIABLES=a MEANCI(b, 49)")),
         "the confidence level of MEANCI lies from 50 to below 100"
@@ -204,7 +201,9 @@ fn errors_name_what_is_not_supported() {
         "the percentile of PTILE lies above 0 and below 100"
     );
     assert_eq!(
-        err(&base("VARIABLES=a COUNT() DATAFILTER=a(VALUES=1) a(VALUES=2)")),
+        err(&base(
+            "VARIABLES=a COUNT() DATAFILTER=a(VALUES=1) a(VALUES=2)"
+        )),
         "DATAFILTER names a twice"
     );
     assert_eq!(
@@ -303,7 +302,10 @@ fn reads_sets_responses_and_datafilter() {
     let GraphItem::Function { stat, name, .. } = &set.items[1] else {
         panic!("{:?}", set.items[1]);
     };
-    assert_eq!((*stat, name.as_str()), (GraphStat::Responses(Some(true)), "RESPONSES_DUP"));
+    assert_eq!(
+        (*stat, name.as_str()),
+        (GraphStat::Responses(Some(true)), "RESPONSES_DUP")
+    );
     assert!(!set.listwise);
     let text = |t: &str| FilterValue::Text(t.into());
     assert_eq!(

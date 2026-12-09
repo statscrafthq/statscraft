@@ -535,7 +535,9 @@ fn basket(variables: &str, name: &str, value: &str) -> Chart {
     assert!(errors.is_empty(), "{errors:?}");
     let mut engine = Engine::default();
     for command in &commands {
-        engine.execute(&command.command).unwrap_or_else(|e| panic!("{e}"));
+        engine
+            .execute(&command.command)
+            .unwrap_or_else(|e| panic!("{e}"));
     }
     engine.take_charts().remove(0)
 }
@@ -624,7 +626,9 @@ fn datafilter_keeps_the_listed_values() {
         assert!(errors.is_empty(), "{errors:?}");
         let mut engine = Engine::default();
         for command in &commands {
-            engine.execute(&command.command).unwrap_or_else(|e| panic!("{e}"));
+            engine
+                .execute(&command.command)
+                .unwrap_or_else(|e| panic!("{e}"));
         }
         engine.take_charts().remove(0)
     };
@@ -688,8 +692,14 @@ fn a_program_file_and_another_open_dataset() {
         .map(|c| engine.execute(&c.command))
         .find_map(Result::err)
         .expect("an error");
-    assert!(failed.to_string().contains("cannot read the chart program"), "{failed}");
+    assert!(
+        failed.to_string().contains("cannot read the chart program"),
+        "{failed}"
+    );
     let no_set = error(&program("field COUNT() DATASET=elsewhere", FIELD));
-    assert!(no_set.contains("DATASET=elsewhere names no open dataset"), "{no_set}");
+    assert!(
+        no_set.contains("DATASET=elsewhere names no open dataset"),
+        "{no_set}"
+    );
     std::fs::remove_dir_all(&dir).ok();
 }

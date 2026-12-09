@@ -529,7 +529,8 @@ fn items(p: &mut Parser) -> PResult<Vec<GraphItem>> {
         )
     });
     if responses && !set {
-        let message = "RESPONSES counts the responses of a multiple response set; give one in VARIABLES";
+        let message =
+            "RESPONSES counts the responses of a multiple response set; give one in VARIABLES";
         return Err(SyntaxError::new(p.span(), message));
     }
     Ok(items)
@@ -541,11 +542,17 @@ fn data_filters(p: &mut Parser) -> PResult<Vec<DataFilter>> {
     while word(p).is_some() && p.peek_at(1) == Some(&TokenKind::Punct(Punct::LParen)) {
         let start = p.span();
         let variable = p.name("a variable")?;
-        if ["ALL", "TO"].iter().any(|k| variable.eq_ignore_ascii_case(k)) {
+        if ["ALL", "TO"]
+            .iter()
+            .any(|k| variable.eq_ignore_ascii_case(k))
+        {
             let message = "DATAFILTER takes variables one by one, without ALL or TO";
             return Err(SyntaxError::new(start, message));
         }
-        if filters.iter().any(|f| f.variable.eq_ignore_ascii_case(&variable)) {
+        if filters
+            .iter()
+            .any(|f| f.variable.eq_ignore_ascii_case(&variable))
+        {
             let message = format!("DATAFILTER names {variable} twice");
             return Err(SyntaxError::new(start, message));
         }
