@@ -124,7 +124,11 @@ fn errors_name_what_is_wrong_or_not_supported_yet() {
         ),
         (
             "GENLINMIXED /DATA_STRUCTURE SUBJECTS=id GROUPING=g /FIELDS TARGET=y.",
-            "DATA_STRUCTURE takes SUBJECTS, REPEATED_MEASURES, KRONECKER_MEASURES, COVARIANCE_TYPE and SPCOORDS",
+            "GROUPING on DATA_STRUCTURE needs REPEATED_MEASURES",
+        ),
+        (
+            "GENLINMIXED /DATA_STRUCTURE SUBJECTS=id REPEATED_MEASURES=t GROUPING=g*g /FIELDS TARGET=y.",
+            "named twice",
         ),
         (
             "GENLINMIXED /DATA_STRUCTURE SUBJECTS=id REPEATED_MEASURES=t COVARIANCE_TYPE=UN_CS /FIELDS TARGET=y.",
@@ -159,8 +163,8 @@ fn errors_name_what_is_wrong_or_not_supported_yet() {
             "SUBJECTS",
         ),
         (
-            "GENLINMIXED /FIELDS TARGET=y /RANDOM EFFECTS=a GROUPING=g.",
-            "one covariance matrix for all subjects",
+            "GENLINMIXED /FIELDS TARGET=y /RANDOM EFFECTS=a GROUPING=g GROUPING=h.",
+            "only once",
         ),
         (
             "GENLINMIXED /FIELDS TARGET=y /RANDOM EFFECTS=a COVARIANCE_TYPE=UN_AR1.",
@@ -288,4 +292,26 @@ fn spatial_structures_take_the_coordinate_fields() {
         (g.residual_covtype, g.spcoords),
         (CovType::Ar1, vec!["day".to_string()])
     );
+}
+
+#[test]
+fn grouping_gives_each_level_its_own_parameters() {
+    let g = glmm(
+        "GENLINMIXED /DATA_STRUCTURE SUBJECTS=id REPEATED_MEASURES=week GROUPING=site BY arm\n\
+         COVARIANCE_TYPE=AR1 /FIELDS TARGET=y\n\
+         /RANDOM USE_INTERCEPT=TRUE SUBJECTS=id GROUPING=site COVARIANCE_TYPE=IDENTITY\n\
+         /RANDOM EFFECTS=dose SUBJECTS=id.",
+    );
+    assert_eq!(g.grouping, ["site", "arm"]);
+    assert_eq!(g.residual_covtype, CovType::Ar1);
+    assert_eq!(g.random[0].grouping, ["site"]);
+    assert_eq!(g.random[0].covtype, CovType::Id);
+    assert!(g.random[1].grouping.is_empty());
+    // the target may be a grouping field; whether it is categorical is checked on the data
+    let g = glmm(
+        "GENLINMIXED /DATA_STRUCTURE SUBJECTS=store /FIELDS TARGET=choice\n\
+         /RANDOM USE_INTERCEPT=TRUE SUBJECTS=store GROUPING=choice.",
+    );
+    assert_eq!(g.random[0].grouping, ["choice"]);
+    assert!(g.grouping.is_empty());
 }

@@ -369,6 +369,20 @@ fn errors_for_what_is_not_supported_or_wrong() {
             ),
             "not available with the multinomial distribution",
         ),
+        (
+            format!(
+                "{COUNTS}GENLINMIXED /DATA_STRUCTURE SUBJECTS=person REPEATED_MEASURES=time GROUPING=score\n\
+                 /FIELDS TARGET=score."
+            ),
+            "GROUPING field only when it is categorical",
+        ),
+        (
+            format!(
+                "{BINARY}GENLINMIXED /DATA_STRUCTURE SUBJECTS=clinic /FIELDS TARGET=cured ANALYSIS_WEIGHT=dose\n\
+                 /RANDOM USE_INTERCEPT=TRUE SUBJECTS=clinic GROUPING=dose."
+            ),
+            "on FIELDS",
+        ),
     ];
     for (source, part) in cases {
         let message = run_err(&source);
@@ -561,6 +575,250 @@ fn a_kronecker_residual_structure_of_a_normal_target_is_that_of_mixed() {
         let got = nth(&tables, cov, row, "Std. Error");
         assert!((got - se).abs() <= 1e-3 * se, "{row}: {got} vs {se}");
     }
+}
+
+/// The invented visits of tests/fixtures/mixed_grouping.csv: 36 people at two sites, whose
+/// person intercept and residual parameters differ by site.
+fn grouping() -> String {
+    let csv = include_str!("../../../tests/fixtures/mixed_grouping.csv");
+    let body: Vec<&str> = csv.lines().skip(1).collect();
+    format!(
+        "DATA LIST LIST(\",\") /person site arm visit t dose y.\n\
+         BEGIN DATA\n{}\nEND DATA.\nVARIABLE LEVEL site arm (NOMINAL).\nVARIABLE LEVEL t dose y (SCALE).\n",
+        body.join("\n")
+    )
+}
+
+/// A grouped fit against its oracle: the covariance parameters (estimate, standard error) in
+/// the order of the table, the fixed effects and -2 REPL.
+fn grouped_agrees(tables: &[Table], theta: &[(f64, f64)], fixed: &[(&str, f64, f64)], m2: f64) {
+    estimates(tables, fixed);
+    let cov = "Estimates of Covariance Parameters";
+    assert_eq!(table(tables, cov).rows.len(), theta.len(), "parameters");
+    for (row, &(est, se)) in theta.iter().enumerate() {
+        close(
+            nth(tables, cov, row, "Estimate"),
+            est,
+            "covariance parameter",
+        );
+        let got = nth(tables, cov, row, "Std. Error");
+        assert!((got - se).abs() <= 1e-3 * se, "{row}: {got} vs {se}");
+    }
+    close(
+        value(
+            tables,
+            "Information Criteria",
+            "-2 Restricted Log Pseudo",
+            "Value",
+        ),
+        m2,
+        "-2 REPL",
+    );
+}
+
+/// GROUPING on DATA_STRUCTURE: each site has its own residual parameters, site 1 first. A
+/// normal target with the identity link is the linear mixed model, so the oracle is REML of the
+/// block diagonal likelihood: nlme's gls with varIdent over site by visit for DIAGONAL (same
+/// -2LL), and the likelihood written out for AR1 and SP_EXPONENTIAL, each polished and
+/// differentiated by the separate dense check (lab/oracles/r2-grouping/normal.R).
+#[test]
+fn grouped_residual_structures_of_a_normal_target() {
+    type Case<'a> = (&'a str, Vec<(f64, f64)>, [(&'a str, f64, f64); 3], f64);
+    let cases: [Case; 3] = [
+        (
+            "DIAGONAL",
+            vec![
+                (2.68463115556, 0.96599461649),
+                (6.30839210591, 2.20139394138),
+                (4.02739002133, 1.36515459197),
+                (3.38726572308, 1.14141975893),
+                (10.0432541626, 3.55900386629),
+                (10.3859203129, 3.69801608287),
+                (3.78930232797, 1.29077972405),
+                (7.66643613583, 2.60580529064),
+            ],
+            [
+                ("Intercept", 10.4958466517, 0.545373400021),
+                ("[arm=1", 0.269713195348, 0.373969775358),
+                ("dose", 0.950634190153, 0.161083979763),
+            ],
+            618.401625137,
+        ),
+        (
+            "AR1",
+            vec![
+                (3.90352671826, 0.978976021959),
+                (0.753609169816, 0.0686114617407),
+                (7.79275472844, 1.43350898768),
+                (0.248729118603, 0.148855800818),
+            ],
+            [
+                ("Intercept", 10.6105156006, 0.509346117267),
+                ("[arm=1", 0.59888240075, 0.561671247044),
+                ("dose", 0.873696890109, 0.112843945704),
+            ],
+            576.506137616,
+        ),
+        (
+            "SP_EXPONENTIAL SPCOORDS=t",
+            vec![
+                (4.70141152216, 1.06664580248),
+                (2.73484627346, 0.965241492833),
+                (8.52628202136, 1.69272616028),
+                (1.21480867624, 0.446261310267),
+            ],
+            [
+                ("Intercept", 11.5578739882, 0.526725102675),
+                ("[arm=1", 0.548486909344, 0.574394824369),
+                ("dose", 0.568494206849, 0.114452555341),
+            ],
+            591.338363701,
+        ),
+    ];
+    for (structure, theta, fixed, m2) in cases {
+        let tables = run(&format!(
+            "{}GENLINMIXED /DATA_STRUCTURE SUBJECTS=person REPEATED_MEASURES=visit GROUPING=site\n\
+             COVARIANCE_TYPE={structure} /FIELDS TARGET=y /FIXED EFFECTS=arm dose\n\
+             /BUILD_OPTIONS PCONVERGE=1E-10.",
+            grouping()
+        ));
+        grouped_agrees(&tables, &theta, &fixed, m2);
+        // each site's block is labelled with its site, and Model Dimension has a row for each
+        let cov = table(&tables, "Estimates of Covariance Parameters");
+        let label = |row: usize| match &cov.rows[row][0] {
+            Cell::Text(t) => t.clone(),
+            other => panic!("{other:?}"),
+        };
+        let second = theta.len() / 2;
+        assert!(
+            label(0).starts_with("Repeated Measures [site = "),
+            "{}",
+            label(0)
+        );
+        assert!(label(second).starts_with("Repeated Measures [site = "));
+        assert_ne!(label(0), label(second));
+        let dimension = table(&tables, "Model Dimension");
+        let repeated = dimension
+            .rows
+            .iter()
+            .filter(|r| matches!(&r[1], Cell::Text(t) if t.starts_with("visit [site = ")))
+            .count();
+        assert_eq!(repeated, 2, "{structure}");
+    }
+}
+
+/// GROUPING on RANDOM: a person intercept with a variance per site, beside one residual
+/// variance (nlme's lme with pdDiag over the site indicators gives the same -2LL), and beside a
+/// residual variance per site (IDENTITY grouped by site on DATA_STRUCTURE: lme with varIdent by
+/// site as well), where the residual blocks come first (lab/oracles/r2-grouping/normal.R).
+#[test]
+fn a_grouped_random_intercept_of_a_normal_target() {
+    let tables = run(&format!(
+        "{}GENLINMIXED /DATA_STRUCTURE SUBJECTS=person /FIELDS TARGET=y /FIXED EFFECTS=arm dose\n\
+         /RANDOM USE_INTERCEPT=TRUE SUBJECTS=person GROUPING=site /BUILD_OPTIONS PCONVERGE=1E-10.",
+        grouping()
+    ));
+    grouped_agrees(
+        &tables,
+        &[
+            (3.93984178978, 0.555927088217),
+            (2.41190939991, 1.19157286528),
+            (1.75860575089, 0.991209118053),
+        ],
+        &[
+            ("Intercept", 10.4770818753, 0.641554663727),
+            ("[arm=1", 0.660265383973, 0.586722931624),
+            ("dose", 0.925310987633, 0.163640222403),
+        ],
+        614.700885914,
+    );
+    let cov = table(&tables, "Estimates of Covariance Parameters");
+    assert!(
+        matches!(&cov.rows[1][0], Cell::Text(t) if t.starts_with("Intercept [subject = person] [site = ")),
+        "{:?}",
+        cov.rows[1][0]
+    );
+    let tables = run(&format!(
+        "{}GENLINMIXED /DATA_STRUCTURE SUBJECTS=person REPEATED_MEASURES=visit GROUPING=site\n\
+         COVARIANCE_TYPE=IDENTITY /FIELDS TARGET=y /FIXED EFFECTS=arm dose\n\
+         /RANDOM USE_INTERCEPT=TRUE SUBJECTS=person GROUPING=site /BUILD_OPTIONS PCONVERGE=1E-10.",
+        grouping()
+    ));
+    grouped_agrees(
+        &tables,
+        &[
+            (1.17871761929, 0.234710849753),
+            (6.74088765539, 1.3489101514),
+            (3.10546214326, 1.17938858502),
+            (0.992014510132, 1.03375708128),
+        ],
+        &[
+            ("Intercept", 10.5510634948, 0.548323423389),
+            ("[arm=1", 0.677260412158, 0.583969914884),
+            ("dose", 0.895268080206, 0.120911289426),
+        ],
+        580.329851097,
+    );
+}
+
+/// A Kronecker structure grouped by arm, which is also a fixed effect: each arm has its own U
+/// and rho, from the REML likelihood written out over the two arms' blocks
+/// (lab/oracles/r2-grouping/normal.R, the data of lab/oracles/r1-kronecker).
+#[test]
+fn a_grouped_kronecker_structure_of_a_normal_target() {
+    let tables = run(&format!(
+        "{}GENLINMIXED /DATA_STRUCTURE SUBJECTS=person REPEATED_MEASURES=time\n\
+         KRONECKER_MEASURES=kind GROUPING=arm COVARIANCE_TYPE=UN_CS /FIELDS TARGET=y\n\
+         /FIXED EFFECTS=kind arm dose /BUILD_OPTIONS PCONVERGE=1E-10.",
+        kronecker()
+    ));
+    grouped_agrees(
+        &tables,
+        &[
+            (4.3314306585, 0.888715529473),
+            (1.09708566472, 0.584781425814),
+            (3.50438265859, 0.663742802529),
+            (0.159623405763, 0.104831193871),
+            (5.43404726908, 1.10819441442),
+            (2.84553778337, 0.760695773532),
+            (4.29655123515, 0.808625889289),
+            (0.168084657057, 0.104595159803),
+        ],
+        &[
+            ("Intercept", 10.3668118286, 0.612831115489),
+            ("[kind=1", 2.03942287005, 0.25121230201),
+            ("[arm=1", 1.67497263801, 0.407027834821),
+            ("dose", 0.641355751418, 0.153776337111),
+        ],
+        926.035811688,
+    );
+}
+
+/// A binary target with a clinic intercept grouped by arm, which varies within each clinic: by
+/// our rule each clinic has one intercept per arm, independent, with the variance of its arm
+/// (G diagonal over the clinic by arm columns, arm 1 first). The working model is iterated as
+/// for every binary target; the oracle is a separate program written from the Algorithms
+/// manual's pseudo likelihood method (lab/oracles/r2-grouping/pql.R).
+#[test]
+fn a_binary_target_with_an_intercept_grouped_within_its_subjects() {
+    let tables = run(&format!(
+        "{BINARY}GENLINMIXED /DATA_STRUCTURE SUBJECTS=clinic /FIELDS TARGET=cured\n\
+         /FIXED EFFECTS=dose arm /RANDOM USE_INTERCEPT=TRUE SUBJECTS=clinic GROUPING=arm\n\
+         /BUILD_OPTIONS PCONVERGE=1E-10."
+    ));
+    grouped_agrees(
+        &tables,
+        &[
+            (0.38619973457, 0.624027535908),
+            (1.21053906628, 1.11452111093),
+        ],
+        &[
+            ("Intercept", -0.198436209098, 0.745418432292),
+            ("dose", -0.276885780829, 0.21108308947),
+            ("[arm=1", 0.950081654143, 0.586061942789),
+        ],
+        423.776289681,
+    );
 }
 
 #[test]

@@ -1,0 +1,1 @@
+- [GENLINMIXED](docs/commands/genlinmixed.md) takes GROUPING on DATA_STRUCTURE and on RANDOM: each combination of the grouping fields' values fits its own covariance parameters, for every residual and random effect structure; on a nominal multinomial target, grouping a RANDOM by the target gives each category its own.

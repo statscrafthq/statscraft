@@ -5421,7 +5421,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         name: "GENLINMIXED",
         summary: "Generalized linear mixed model: a target with a normal, binomial, multinomial, gamma, inverse Gaussian, Poisson or negative binomial distribution and a link, fixed effects, random effects of subjects and repeated measures.",
         syntax: "GENLINMIXED [/DATA_STRUCTURE SUBJECTS=field[*field...] [REPEATED_MEASURES=field[*field...]]\n\
-                 \x20         [KRONECKER_MEASURES=field[*field...]] [COVARIANCE_TYPE=DIAGONAL | type] [SPCOORDS=field ...]]\n\
+                 \x20         [KRONECKER_MEASURES=field[*field...]] [GROUPING=field[*field...]]\n\
+                 \x20         [COVARIANCE_TYPE=DIAGONAL | type] [SPCOORDS=field ...]]\n\
                  \x20  /FIELDS TARGET=field [TRIALS=NONE | VALUE(n) | FIELD(field)] [ANALYSIS_WEIGHT=field]\n\
                  \x20         [OFFSET=NONE | VALUE(x) | FIELD(field)]\n\
                  \x20  [/TARGET_OPTIONS [REFERENCE=value]\n\
@@ -5430,7 +5431,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  \x20         POWER | PROBIT] [LINK_PARAMETER=x]]\n\
                  \x20  [/FIXED [EFFECTS=effects] [USE_INTERCEPT=TRUE | FALSE]]\n\
                  \x20  [/RANDOM [EFFECTS=effects] [USE_INTERCEPT=FALSE | TRUE] [SUBJECTS=field[*field...]]\n\
-                 \x20          [COVARIANCE_TYPE=type] [SOLUTION=FALSE | TRUE]] ...\n\
+                 \x20          [GROUPING=field[*field...]] [COVARIANCE_TYPE=type] [SOLUTION=FALSE | TRUE]] ...\n\
                  \x20  [/BUILD_OPTIONS [TARGET_CATEGORY_ORDER=ASCENDING | DESCENDING | DATA]\n\
                  \x20         [INPUTS_CATEGORY_ORDER=ASCENDING | DESCENDING | DATA] [MAX_ITERATIONS=100]\n\
                  \x20         [CONFIDENCE_LEVEL=95] [DF_METHOD=RESIDUAL | SATTERTHWAITE | KENWARD_ROGER]\n\
@@ -5456,6 +5457,14 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  and UN_UN of MIXED, with KRONECKER_MEASURES giving the fields of the unstructured first factor and\n\
                  REPEATED_MEASURES those of the second (both required with these types, KRONECKER_MEASURES only\n\
                  with them).\n\
+                 GROUPING, on DATA_STRUCTURE (where it needs REPEATED_MEASURES) or on a RANDOM, splits the cases\n\
+                 by the value combinations of its fields: every combination fits its own parameters of the same\n\
+                 type, and blocks of different combinations are independent, so a subject whose cases fall in two\n\
+                 combinations has a separate block in each. A grouping field may also serve as a subject, repeated\n\
+                 or effect field, or be the target when that is categorical; on a RANDOM of a nominal multinomial\n\
+                 target, grouping by the target gives the random effects of each category their own parameters.\n\
+                 The tables list the parameters combination by combination, in ascending order, each labelled\n\
+                 with its values.\n\
                  Without DISTRIBUTION a scale target is NORMAL, and one with TRIALS or a categorical one of two\n\
                  values BINOMIAL; the link defaults to IDENTITY, LOGIT, POWER(-1) for GAMMA, POWER(-2) for\n\
                  INVERSE_GAUSSIAN and LOG for POISSON and NEGATIVE_BINOMIAL. BINOMIAL takes either events with\n\

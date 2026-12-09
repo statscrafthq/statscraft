@@ -11,8 +11,9 @@
 //!   the others ignore it. KRONECKER_MEASURES=a*b gives the fields of the first, unstructured
 //!   factor of the Kronecker structures (UN_AR1, UN_CS, UN_UN), REPEATED_MEASURES those of the
 //!   second; the Kronecker structures need both, KRONECKER_MEASURES belongs to them alone, and
-//!   it may share fields with REPEATED_MEASURES but not be the same list. GROUPING is not
-//!   fitted, on DATA_STRUCTURE or on RANDOM: an error names what is.
+//!   it may share fields with REPEATED_MEASURES but not be the same list. GROUPING=a*b gives
+//!   each combination of the fields' values its own parameters of the residual structure; it
+//!   needs REPEATED_MEASURES.
 //! - FIELDS: TARGET=name, TRIALS=NONE | VALUE(n) | FIELD(name), ANALYSIS_WEIGHT=name,
 //!   OFFSET=NONE | VALUE(x) | FIELD(name). We also take a bare name or number for TRIALS and
 //!   OFFSET and the spelling ANALYSISWEIGHT.
@@ -21,7 +22,8 @@
 //!   an ordinal multinomial target into their cumulative forms). Without DISTRIBUTION the engine picks one from the target's measurement level.
 //! - FIXED: EFFECTS=terms, USE_INTERCEPT=TRUE (default) | FALSE.
 //! - RANDOM: EFFECTS, USE_INTERCEPT (FALSE by default; a block needs an effect or the
-//!   intercept), SUBJECTS, COVARIANCE_TYPE (VARIANCE_COMPONENTS by default), SOLUTION.
+//!   intercept), SUBJECTS, GROUPING (own parameters per combination of the fields' values),
+//!   COVARIANCE_TYPE (VARIANCE_COMPONENTS by default), SOLUTION.
 //! - BUILD_OPTIONS: TARGET_CATEGORY_ORDER, INPUTS_CATEGORY_ORDER (each ASCENDING, DESCENDING or DATA),
 //!   MAX_ITERATIONS (100), CONFIDENCE_LEVEL (95), DF_METHOD (RESIDUAL), COVB (MODEL | ROBUST),
 //!   PCONVERGE (1E-6), LCONVERGE and HCONVERGE (0), each with (ABSOLUTE | RELATIVE),
@@ -51,6 +53,8 @@ pub struct GlmmRandom {
     /// The effects, the intercept first when USE_INTERCEPT=TRUE.
     pub terms: Vec<Term>,
     pub subjects: Vec<String>,
+    /// GROUPING: each combination of these fields' values has its own parameters.
+    pub grouping: Vec<String>,
     pub covtype: CovType,
     pub solution: bool,
 }
@@ -98,6 +102,9 @@ pub struct GenLinMixed {
     pub spcoords: Vec<String>,
     /// DATA_STRUCTURE KRONECKER_MEASURES: the fields of the first factor of a Kronecker type.
     pub kronecker: Vec<String>,
+    /// DATA_STRUCTURE GROUPING: each combination of these fields' values has its own
+    /// parameters of the residual structure.
+    pub grouping: Vec<String>,
     pub target: String,
     pub trials: Option<GenlinTrials>,
     pub analysis_weight: Option<String>,
@@ -140,15 +147,6 @@ fn word_is(p: &Parser, word: &str) -> bool {
 fn at_setting(p: &Parser) -> bool {
     matches!(p.peek(), Some(TokenKind::Word(_)))
         && p.peek_at(1) == Some(&TokenKind::Punct(Punct::Eq))
-}
-
-/// The error for a keyword that belongs to a covariance structure the program does not fit;
-/// `offered` says what the place takes instead.
-fn not_fitted(p: &Parser, start: usize, what: &str, offered: &str) -> SyntaxError {
-    SyntaxError::new(
-        p.span_from(start),
-        format!("{what} of GENLINMIXED is not available: {offered}"),
-    )
 }
 
 fn choice<T: Copy>(p: &mut Parser, table: &[(&str, T)]) -> PResult<T> {
@@ -339,6 +337,7 @@ fn random(p: &mut Parser, span_start: usize) -> PResult<GlmmRandom> {
     let mut r = GlmmRandom {
         terms: Vec::new(),
         subjects: Vec::new(),
+        grouping: Vec::new(),
         covtype: CovType::Vc,
         solution: false,
     };
@@ -352,20 +351,12 @@ fn random(p: &mut Parser, span_start: usize) -> PResult<GlmmRandom> {
             "COVARIANCE_TYPE",
             "SOLUTION",
         ],
-        |p, keyword, start| {
+        |p, keyword, _| {
             match keyword {
                 "EFFECTS" => terms = effects(p)?,
                 "USE_INTERCEPT" => intercept = boolean(p)?,
                 "SUBJECTS" => r.subjects = crossed(p)?,
-                "GROUPING" => {
-                    return Err(not_fitted(
-                        p,
-                        start,
-                        "GROUPING on RANDOM",
-                        "a RANDOM block has one covariance matrix for all subjects; RANDOM takes \
-                         EFFECTS, USE_INTERCEPT, SUBJECTS, COVARIANCE_TYPE and SOLUTION",
-                    ));
-                }
+                "GROUPING" => r.grouping = crossed(p)?,
                 "COVARIANCE_TYPE" => r.covtype = covariance_type(p, false)?,
                 _ => r.solution = boolean(p)?,
             }
@@ -601,6 +592,7 @@ pub(crate) fn genlinmixed(p: &mut Parser) -> PResult<Command> {
         residual_covtype: CovType::Diag,
         spcoords: Vec::new(),
         kronecker: Vec::new(),
+        grouping: Vec::new(),
         target: String::new(),
         trials: None,
         analysis_weight: None,
@@ -675,23 +667,14 @@ pub(crate) fn genlinmixed(p: &mut Parser) -> PResult<Command> {
                         "COVARIANCE_TYPE",
                         "SPCOORDS",
                     ],
-                    |p, keyword, start| {
+                    |p, keyword, _| {
                         match keyword {
                             "SUBJECTS" => g.subjects = crossed(p)?,
                             "REPEATED_MEASURES" => g.repeated = crossed(p)?,
                             "COVARIANCE_TYPE" => g.residual_covtype = covariance_type(p, true)?,
                             "SPCOORDS" => g.spcoords = field_list(p)?,
                             "KRONECKER_MEASURES" => g.kronecker = crossed(p)?,
-                            other => {
-                                return Err(not_fitted(
-                                    p,
-                                    start,
-                                    other,
-                                    "grouped residual structures are not fitted; DATA_STRUCTURE \
-                                     takes SUBJECTS, REPEATED_MEASURES, KRONECKER_MEASURES, \
-                                     COVARIANCE_TYPE and SPCOORDS",
-                                ));
-                            }
+                            _ => g.grouping = crossed(p)?,
                         }
                         Ok(())
                     },
@@ -737,6 +720,12 @@ pub(crate) fn genlinmixed(p: &mut Parser) -> PResult<Command> {
                 };
                 if let Some(message) = message {
                     return Err(SyntaxError::new(p.span_from(start), message));
+                }
+                if !g.grouping.is_empty() && g.repeated.is_empty() {
+                    return Err(SyntaxError::new(
+                        p.span_from(start),
+                        "GROUPING on DATA_STRUCTURE needs REPEATED_MEASURES",
+                    ));
                 }
                 if g.residual_covtype.is_spatial() && g.spcoords.is_empty() {
                     return Err(SyntaxError::new(

@@ -23,6 +23,13 @@
 //!   scale is no longer fixed at 1. A spatial COVARIANCE_TYPE places the measurements by the
 //!   SPCOORDS fields, as on REPEATED of MIXED (a case needs valid coordinates). NEGATIVE_BINOMIAL has V(mu) = mu + k mu^2, k estimated by
 //!   maximum likelihood of the model without random or residual effects and then held fixed.
+//! - GROUPING (on DATA_STRUCTURE, which then needs REPEATED_MEASURES, and on RANDOM): every
+//!   value combination of its fields has its own block of the same structure, and blocks of
+//!   different combinations are independent: the residual subject is the subject within its
+//!   combination, and a random block holds the subjects with a case of its combination. A
+//!   grouping field may be any field but those of FIELDS other than a categorical target. For
+//!   a nominal multinomial target, a RANDOM grouped by the target has one block per category of
+//!   the model's rows; any other target groups by the value of each case.
 //! - COVB=ROBUST: C (sum over the independent subjects of X'V^-1 r r' V^-1 X) C with r = v - X b
 //!   of the final working model; Kenward-Roger keeps the model-based C.
 //! - EMMEANS: the means u = L b of the linear predictor, L as in MIXED (covariates at their mean
@@ -165,9 +172,20 @@ impl Multi {
             r * model.p
         };
         let sign = if ordinal { -1.0 } else { 1.0 };
-        for nz in &mut model.nz {
+        // a block grouped by the target of a nominal model has columns in the rows of its own
+        // category only
+        let categories = model.random_category.clone();
+        for (k, nz) in model.nz.iter_mut().enumerate() {
+            let only = categories.get(k).copied().flatten();
             *nz = (0..n * r)
-                .map(|a| nz[row(a).0].iter().map(|&(c, z)| (c, sign * z)).collect())
+                .map(|a| {
+                    let (i, j) = row(a);
+                    if only.is_some_and(|c| c != j) {
+                        Vec::new()
+                    } else {
+                        nz[i].iter().map(|&(c, z)| (c, sign * z)).collect()
+                    }
+                })
                 .collect();
         }
         for subject in &mut model.subject {
@@ -413,7 +431,7 @@ pub(super) fn renamed(message: &str) -> String {
 fn start_values(model: &Model) -> Vec<f64> {
     let blocks = || model.blocks.iter().enumerate();
     let none: Vec<f64> = blocks()
-        .flat_map(|(k, b)| b.start_values(if k == 0 { 1.0 } else { 0.0 }))
+        .flat_map(|(k, b)| b.start_values(if k < model.residuals { 1.0 } else { 0.0 }))
         .collect();
     let n = model.y.len();
     let s2 = model.evaluate(&none, super::Depth::Objective).map(|e| {
@@ -1786,11 +1804,26 @@ impl Engine {
         } else {
             Vec::new()
         };
+        // GROUPING fields may be any other field, the target included (checked below: it must
+        // be categorical), but no other field of FIELDS
+        let grouping_fields: Vec<&String> = command
+            .grouping
+            .iter()
+            .chain(command.random.iter().flat_map(|r| &r.grouping))
+            .collect();
+        let target_groups = grouping_fields.iter().any(|g| same(g, &command.target));
         for name in effect_fields
             .iter()
             .chain(&subject_fields)
             .chain(&command.repeated.iter().collect::<Vec<_>>())
             .chain(&coord_fields)
+            .chain(
+                &grouping_fields
+                    .iter()
+                    .copied()
+                    .filter(|g| !same(g, &command.target))
+                    .collect::<Vec<_>>(),
+            )
         {
             if fields.iter().any(|f| same(f, name)) {
                 return Err(Error(format!(
@@ -1867,6 +1900,7 @@ impl Engine {
             .chain(&subject_fields)
             .chain(&command.repeated.iter().collect::<Vec<_>>())
             .chain(&coord_fields)
+            .chain(&grouping_fields)
         {
             used.push(data.variable(name)?);
         }
@@ -1901,6 +1935,12 @@ impl Engine {
             None => GenlinDistribution::Multinomial,
         };
         let multinomial = distribution == GenlinDistribution::Multinomial;
+        if target_groups && !categorical && !multinomial {
+            return Err(Error(format!(
+                "GENLINMIXED: the target {} can be a GROUPING field only when it is categorical",
+                target.name()
+            )));
+        }
         // an ordinal target, or a scale one named multinomial, has ordered categories
         let ordinal = multinomial && target_measure != Measure::Nominal;
         let link = match command.link {
@@ -2182,6 +2222,7 @@ impl Engine {
                     subject: r.subjects.clone(),
                     covtype: r.covtype,
                     solution: r.solution,
+                    grouping: r.grouping.clone(),
                 })
                 .collect(),
             repeated: (!command.repeated.is_empty()).then(|| Repeated {
@@ -2200,6 +2241,7 @@ impl Engine {
                     Vec::new()
                 },
                 kronecker: command.kronecker.clone(),
+                grouping: command.grouping.clone(),
             }),
             regwgt: command.analysis_weight.clone(),
             save: Vec::new(),

@@ -107,6 +107,9 @@ pub struct RandomEffects {
     pub covtype: CovType,
     /// SOLUTION: show the predicted random effects.
     pub solution: bool,
+    /// GROUPING of GENLINMIXED: each combination of these variables' values has its own
+    /// parameters of the structure (MIXED has no grouping, so it leaves this empty).
+    pub grouping: Vec<String>,
 }
 
 /// The REPEATED subcommand.
@@ -119,6 +122,8 @@ pub struct Repeated {
     pub coords: Vec<String>,
     /// KRONECKER: the variables whose levels index the first factor of a Kronecker type.
     pub kronecker: Vec<String>,
+    /// GROUPING of GENLINMIXED, as on RandomEffects.
+    pub grouping: Vec<String>,
 }
 
 /// The temporary variables of SAVE.
@@ -548,6 +553,7 @@ fn random(p: &mut Parser) -> PResult<Option<RandomEffects>> {
         subject: Vec::new(),
         covtype: CovType::Vc,
         solution: false,
+        grouping: Vec::new(),
     };
     if p.eat(Punct::Or) {
         while !at_end(p) {
@@ -576,6 +582,7 @@ fn repeated(p: &mut Parser) -> PResult<Option<Repeated>> {
         covtype: CovType::Diag,
         coords: Vec::new(),
         kronecker: Vec::new(),
+        grouping: Vec::new(),
     };
     if !p.eat(Punct::Or) && !at_end(p) {
         return Err(p.unexpected(&["'|'"]));

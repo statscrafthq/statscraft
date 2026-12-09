@@ -857,12 +857,21 @@ struct Model {
     x: Vec<Vec<f64>>,
     p: usize,
     ml: bool,
-    /// The residual block first, then one per RANDOM subcommand.
+    /// The residual blocks first (one per GROUPING level of the repeated measures, else one),
+    /// then one per RANDOM subcommand and GROUPING level of it.
     blocks: Vec<Block>,
-    /// For each RANDOM: the nonzero columns of every case and its subject.
+    /// How many residual blocks lead `blocks`.
+    residuals: usize,
+    /// The residual block of every case when there are several, else empty.
+    residual_group: Vec<usize>,
+    /// For each random block: the nonzero columns of every case (none for a case of another
+    /// GROUPING level) and its subject.
     nz: Vec<Vec<Vec<(usize, f64)>>>,
     subject: Vec<Vec<usize>>,
-    /// REPEATED: the subject and the level of every case.
+    /// For each random block of a nominal target grouped by the target: the category of the
+    /// expanded rows it belongs to.
+    random_category: Vec<Option<usize>>,
+    /// REPEATED: the subject (within its GROUPING level) and the level of every case.
     repeated: Option<(Vec<usize>, Vec<usize>)>,
     /// The SPCOORDS values of every case for a spatial residual structure, else empty.
     coords: Vec<Vec<f64>>,
@@ -1102,7 +1111,7 @@ impl Model {
         for (&(k, s, c1), &j1) in &at {
             for (&(k2, s2, c2), &j2) in &at {
                 if k == k2 && s == s2 {
-                    g[j1][j2] = self.blocks[k + 1].value(th, c1, c2, What::Value);
+                    g[j1][j2] = self.blocks[k + self.residuals].value(th, c1, c2, What::Value);
                 }
             }
         }
@@ -1162,7 +1171,8 @@ impl Model {
                 0.0
             };
         }
-        let residual = &self.blocks[0];
+        // cases of different GROUPING levels are never in one subject, so a's block is c's
+        let residual = &self.blocks[self.residual_group.get(a).copied().unwrap_or(0)];
         if !residual.touches(what) {
             return 0.0;
         }
@@ -1184,7 +1194,7 @@ impl Model {
     fn entry(&self, th: &[f64], a: usize, c: usize, what: What) -> f64 {
         let mut v = self.residual_entry(th, a, c, what);
         let scale = self.root(a) * self.root(c);
-        for (k, block) in self.blocks[1..].iter().enumerate() {
+        for (k, block) in self.blocks[self.residuals..].iter().enumerate() {
             if !block.touches(what) || self.subject[k][a] != self.subject[k][c] {
                 continue;
             }
@@ -1215,7 +1225,7 @@ impl Model {
         // positive semidefinite (to rounding), though V = R + Z G Z' can stay positive definite
         // without it; with the residual fixed at W^-1 (GENLINMIXED) the weights also change
         // between outer iterations, and V would not stay positive definite for the new ones.
-        if self.blocks.iter().skip(1).any(|b| {
+        if self.blocks.iter().skip(self.residuals).any(|b| {
             let g: Matrix = (0..b.dim)
                 .map(|i| (0..b.dim).map(|j| b.value(th, i, j, What::Value)).collect())
                 .collect();
@@ -1864,7 +1874,7 @@ impl Model {
     fn combo(&self, th: &[f64], e: &Eval, lf: &[f64], lr: &RandomRow) -> Combo {
         let mut gl: BTreeMap<(usize, usize), Vec<f64>> = BTreeMap::new();
         for &(k, s, col, c) in lr {
-            let block = &self.blocks[k + 1];
+            let block = &self.blocks[k + self.residuals];
             let v = gl.entry((k, s)).or_insert_with(|| vec![0.0; block.dim]);
             for (j, vj) in v.iter_mut().enumerate() {
                 *vj += block.value(th, j, col, What::Value) * c;
@@ -2896,7 +2906,7 @@ fn fit_model(
 /// The unstructured random-effects blocks of more than one level whose matrix is singular (to
 /// rounding) at θ.
 fn singular_un_blocks(model: &Model, th: &[f64]) -> Vec<usize> {
-    (1..model.blocks.len())
+    (model.residuals..model.blocks.len())
         .filter(|&k| {
             let b = &model.blocks[k];
             if b.covtype != CovType::Un || b.dim < 2 {
@@ -3034,7 +3044,7 @@ fn boundary_fit(
     if !stopped && singular_un_blocks(model, th).is_empty() {
         return None;
     }
-    let blocks: Vec<usize> = (1..model.blocks.len())
+    let blocks: Vec<usize> = (model.residuals..model.blocks.len())
         .filter(|&k| model.blocks[k].covtype == CovType::Un && model.blocks[k].dim > 1)
         .collect();
     if blocks.is_empty() {
@@ -3226,14 +3236,18 @@ impl Engine {
             }
             None => None,
         };
-        // the subject and repeated variables, each once
+        // the subject, repeated and GROUPING variables, each once
         let mut group_names: Vec<String> = Vec::new();
-        let lists = command.random.iter().map(|r| &r.subject).chain(
-            command
-                .repeated
-                .iter()
-                .flat_map(|r| [&r.subject, &r.variables, &r.kronecker]),
-        );
+        let lists = command
+            .random
+            .iter()
+            .flat_map(|r| [&r.subject, &r.grouping])
+            .chain(
+                command
+                    .repeated
+                    .iter()
+                    .flat_map(|r| [&r.subject, &r.variables, &r.kronecker, &r.grouping]),
+            );
         for list in lists {
             for n in list {
                 if !group_names.iter().any(|g| g.eq_ignore_ascii_case(n)) {
@@ -3500,7 +3514,15 @@ impl Engine {
                     rep.subject.iter().map(group_column).collect();
                 let level_cols: Vec<&Vec<Option<Key>>> =
                     rep.variables.iter().map(group_column).collect();
-                let (subj, subjects) = index_by(&rows, &subject_cols);
+                let grouping_cols: Vec<&Vec<Option<Key>>> =
+                    rep.grouping.iter().map(group_column).collect();
+                // each GROUPING level has its own residual block; a subject's cases of two
+                // levels share nothing, so the model's subject is the subject within its level
+                let (_, own_subjects) = index_by(&rows, &subject_cols);
+                let (res_group, res_levels) = index_by(&rows, &grouping_cols);
+                let both: Vec<&Vec<Option<Key>>> =
+                    subject_cols.iter().chain(&grouping_cols).copied().collect();
+                let (subj, subjects) = index_by(&rows, &both);
                 let (mut level, distinct) = index_by(&rows, &level_cols);
                 // a Kronecker structure: the KRONECKER levels index its first factor and the
                 // repeated levels its second, level l1 * (repeated levels) + l2
@@ -3516,7 +3538,7 @@ impl Engine {
                 } else {
                     Vec::new()
                 };
-                for members in &subjects {
+                for members in &own_subjects {
                     let mut seen: Vec<usize> = members.iter().map(|&i| level[i]).collect();
                     seen.sort_unstable();
                     if seen.windows(2).any(|w| w[0] == w[1]) {
@@ -3540,55 +3562,74 @@ impl Engine {
                 } else {
                     (distinct.len(), 1)
                 };
-                let mut block = Block::new(covtype, vec![0; dim], 0, second);
-                if block.covtype != covtype {
-                    warnings.push(one_level(covtype, "REPEATED"));
-                }
-                if block.covtype.is_spatial() {
-                    let (mut near, mut all) = (Vec::new(), Vec::new());
-                    for members in &subjects {
-                        for &a in members {
-                            let to: Vec<f64> = members
-                                .iter()
-                                .filter(|&&c| c != a)
-                                .map(|&c| distance(&coords[a], &coords[c]))
-                                .filter(|d| *d > 0.0)
-                                .collect();
-                            // 1 - rho ln d is above 1 for points closer than 1: no correlation
-                            if block.covtype == CovType::SpLinl
-                                && let Some(d) = to.iter().copied().find(|d| *d < 1.0)
-                            {
-                                let label = rep
-                                    .subject
-                                    .iter()
-                                    .map(|v| {
-                                        let at = group_names
-                                            .iter()
-                                            .position(|g| g.eq_ignore_ascii_case(v))
-                                            .expect("listed");
-                                        let key = group_keys[at][rows[a]].as_ref().expect("valid");
-                                        format!("{v} = {}", shown.value(&group_vars[at], key))
-                                    })
-                                    .collect::<Vec<_>>()
-                                    .join(", ");
-                                return Err(Error(format!(
-                                    "MIXED: SP_LINEARLOG needs the measurements of a subject at least 1 apart, but two of the subject {label} are {d} apart; rescale the coordinates"
-                                )));
-                            }
-                            near.extend(to.iter().copied().reduce(f64::min));
-                            all.extend(to);
-                        }
+                let mut start = 0;
+                for gl in 0..res_levels.len() {
+                    let mut block = Block::new(covtype, vec![0; dim], start, second);
+                    if gl == 0 && block.covtype != covtype {
+                        warnings.push(one_level(covtype, "REPEATED"));
                     }
-                    block.spatial_start = spatial_start(block.covtype, &near, &all);
-                } else if !rep.coords.is_empty() && !covtype.is_spatial() {
+                    if block.covtype.is_spatial() {
+                        // the rate of each level starts from the distances within its subjects
+                        let (mut near, mut all) = (Vec::new(), Vec::new());
+                        for members in subjects.iter().filter(|m| res_group[m[0]] == gl) {
+                            for &a in members {
+                                let to: Vec<f64> = members
+                                    .iter()
+                                    .filter(|&&c| c != a)
+                                    .map(|&c| distance(&coords[a], &coords[c]))
+                                    .filter(|d| *d > 0.0)
+                                    .collect();
+                                // 1 - rho ln d is above 1 for points closer than 1: no correlation
+                                if block.covtype == CovType::SpLinl
+                                    && let Some(d) = to.iter().copied().find(|d| *d < 1.0)
+                                {
+                                    let label = rep
+                                        .subject
+                                        .iter()
+                                        .map(|v| {
+                                            let at = group_names
+                                                .iter()
+                                                .position(|g| g.eq_ignore_ascii_case(v))
+                                                .expect("listed");
+                                            let key =
+                                                group_keys[at][rows[a]].as_ref().expect("valid");
+                                            format!("{v} = {}", shown.value(&group_vars[at], key))
+                                        })
+                                        .collect::<Vec<_>>()
+                                        .join(", ");
+                                    return Err(Error(format!(
+                                        "MIXED: SP_LINEARLOG needs the measurements of a subject at least 1 apart, but two of the subject {label} are {d} apart; rescale the coordinates"
+                                    )));
+                                }
+                                near.extend(to.iter().copied().reduce(f64::min));
+                                all.extend(to);
+                            }
+                        }
+                        block.spatial_start = spatial_start(block.covtype, &near, &all);
+                    }
+                    too_few_levels(&block, "REPEATED")?;
+                    start += block.count;
+                    blocks.push(block);
+                }
+                if !rep.coords.is_empty() && !covtype.is_spatial() {
                     warnings.push(
                         "MIXED: SPCOORDS is ignored, since the residual structure is not a spatial one"
                             .to_string(),
                     );
                 }
-                too_few_levels(&block, "REPEATED")?;
-                blocks.push(block);
-                Some((subj, level, subjects.len(), distinct, kron_distinct))
+                // the subjects of each level
+                let level_subjects: Vec<usize> = (0..res_levels.len())
+                    .map(|gl| subjects.iter().filter(|m| res_group[m[0]] == gl).count())
+                    .collect();
+                Some((
+                    subj,
+                    level,
+                    level_subjects,
+                    distinct,
+                    kron_distinct,
+                    res_group,
+                    res_levels,
+                ))
             }
             None => {
                 let mut block = Block::new(CovType::Id, vec![0], 0, 1);
@@ -3599,51 +3640,129 @@ impl Engine {
                 None
             }
         };
-        let mut start = blocks[0].count;
-        for r in &command.random {
+        let residuals = blocks.len();
+        let mut start: usize = blocks.iter().map(|b| b.count).sum();
+        // "site = 1, arm = 2": the values of `names` in the case at row position i
+        let level_label = |names: &[&String], i: usize| -> String {
+            names
+                .iter()
+                .map(|v| {
+                    let at = group_names
+                        .iter()
+                        .position(|g| g.eq_ignore_ascii_case(v))
+                        .expect("listed");
+                    let key = group_keys[at][rows[i]].as_ref().expect("valid");
+                    format!("{v} = {}", shown.value(&group_vars[at], key))
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        // a nominal target: its categories' random effects are subjects of their own (see
+        // Multi::expand), so GROUPING by the target gives each category its own block
+        let nominal = glmm.and_then(|g| g.multi.as_ref()).filter(|m| !m.ordinal);
+        let is_target =
+            |name: &String| glmm.is_some() && name.eq_ignore_ascii_case(&command.dependent);
+        // for each random block: its RANDOM subcommand, its GROUPING level ("" without one) and
+        // the category of a nominal target it belongs to
+        let mut random_of: Vec<usize> = Vec::new();
+        let mut random_level: Vec<String> = Vec::new();
+        let mut random_category: Vec<Option<usize>> = Vec::new();
+        for (rk, r) in command.random.iter().enumerate() {
             let mut effects = effects_of(&r.terms, &factor_names, &covariate_names)?;
             relabel(&mut effects);
             crate::glm::check_columns("MIXED", &d, &effects)?;
-            let fit = Fit::new(&d, effects, &empty, command.singular);
-            let effect_of: Vec<usize> = fit
-                .effects
+            let by_category = nominal.is_some() && r.grouping.iter().any(is_target);
+            let case_fields: Vec<&String> = r
+                .grouping
                 .iter()
-                .enumerate()
-                .flat_map(|(k, e)| std::iter::repeat_n(k, e.cells.len()))
+                .filter(|g| !(by_category && is_target(g)))
                 .collect();
-            let block = Block::new(r.covtype, effect_of, start, 1);
-            if block.covtype != r.covtype {
-                warnings.push(one_level(r.covtype, "RANDOM"));
-            }
-            too_few_levels(&block, "RANDOM")?;
-            start += block.count;
-            blocks.push(block);
-            nz.push(
-                fit.design(&d)
-                    .iter()
-                    .map(|row| {
-                        row.iter()
-                            .enumerate()
-                            .filter(|(_, v)| **v != 0.0)
-                            .map(|(j, v)| (j, *v))
-                            .collect::<Vec<_>>()
-                    })
-                    .collect::<Vec<_>>(),
-            );
-            if r.subject.is_empty() {
-                subject.push(vec![0; n]);
-                subject_counts.push(1);
-                subject_first.push(vec![0]);
-                members.push(vec![(0..n).collect()]);
-            } else {
+            let grouping_cols: Vec<&Vec<Option<Key>>> =
+                case_fields.iter().map(|g| group_column(g)).collect();
+            let (group_index, group_levels) = index_by(&rows, &grouping_cols);
+            let categories: Vec<Option<usize>> = match nominal {
+                Some(m) if by_category => (0..m.rows()).map(Some).collect(),
+                _ => vec![None],
+            };
+            let target_written = r.grouping.iter().find(|g| is_target(g));
+            let all_subjects = (!r.subject.is_empty()).then(|| {
                 let cols: Vec<&Vec<Option<Key>>> = r.subject.iter().map(group_column).collect();
-                let (index, group_members) = index_by(&rows, &cols);
-                subject.push(index);
-                subject_counts.push(group_members.len());
-                subject_first.push(group_members.iter().map(|m| m[0]).collect());
-                members.push(group_members);
+                index_by(&rows, &cols).1
+            });
+            for (gl, level_rows) in group_levels.iter().enumerate() {
+                for &category in &categories {
+                    let fit = Fit::new(&d, effects.clone(), &empty, command.singular);
+                    let effect_of: Vec<usize> = fit
+                        .effects
+                        .iter()
+                        .enumerate()
+                        .flat_map(|(k, e)| std::iter::repeat_n(k, e.cells.len()))
+                        .collect();
+                    let block = Block::new(r.covtype, effect_of, start, 1);
+                    if random_of.last() != Some(&rk) && block.covtype != r.covtype {
+                        warnings.push(one_level(r.covtype, "RANDOM"));
+                    }
+                    too_few_levels(&block, "RANDOM")?;
+                    start += block.count;
+                    blocks.push(block);
+                    // a case of another level has no column in this block
+                    nz.push(
+                        fit.design(&d)
+                            .iter()
+                            .zip(&group_index)
+                            .map(|(row, &g)| {
+                                row.iter()
+                                    .enumerate()
+                                    .filter(|(_, v)| g == gl && **v != 0.0)
+                                    .map(|(j, v)| (j, *v))
+                                    .collect::<Vec<_>>()
+                            })
+                            .collect::<Vec<_>>(),
+                    );
+                    match &all_subjects {
+                        None => {
+                            subject.push(vec![0; n]);
+                            subject_counts.push(1);
+                            subject_first.push(vec![level_rows[0]]);
+                            members.push(vec![level_rows.clone()]);
+                        }
+                        Some(all) => {
+                            // the subjects with a case of this level, in their order
+                            let kept: Vec<Vec<usize>> = all
+                                .iter()
+                                .map(|m| {
+                                    m.iter()
+                                        .copied()
+                                        .filter(|&i| group_index[i] == gl)
+                                        .collect::<Vec<_>>()
+                                })
+                                .filter(|m| !m.is_empty())
+                                .collect();
+                            let mut index = vec![0; n];
+                            for (s, m) in kept.iter().enumerate() {
+                                for &i in m {
+                                    index[i] = s;
+                                }
+                            }
+                            subject.push(index);
+                            subject_counts.push(kept.len());
+                            subject_first.push(kept.iter().map(|m| m[0]).collect());
+                            members.push(kept);
+                        }
+                    }
+                    random_fits.push(fit);
+                    let mut label = level_label(&case_fields, level_rows[0]);
+                    if let (Some(c), Some(m), Some(t)) = (category, nominal, target_written) {
+                        if !label.is_empty() {
+                            label.push_str(", ");
+                        }
+                        label.push_str(&format!("{t} = {}", m.label(c)));
+                    }
+                    random_of.push(rk);
+                    random_level.push(label);
+                    random_category.push(category);
+                }
             }
-            random_fits.push(fit);
         }
         let np = start;
         // independent sets of cases
@@ -3656,7 +3775,7 @@ impl Engine {
             }
         };
         let mut map: HashMap<(usize, usize, usize), usize> = HashMap::new();
-        for (k, block) in blocks[1..].iter().enumerate() {
+        for (k, block) in blocks[residuals..].iter().enumerate() {
             let diagonal = matches!(block.covtype, CovType::Vc | CovType::Id | CovType::Diag);
             for i in 0..n {
                 for &(col, _) in &nz[k][i] {
@@ -3712,8 +3831,13 @@ impl Engine {
             p,
             ml: command.ml,
             blocks,
+            residuals,
+            residual_group: repeated
+                .as_ref()
+                .map_or_else(Vec::new, |(.., res_group, _)| res_group.clone()),
             nz,
             subject,
+            random_category,
             repeated: repeated
                 .as_ref()
                 .map(|(subj, level, ..)| (subj.clone(), level.clone())),
@@ -3833,17 +3957,27 @@ impl Engine {
         // Satterthwaite's df with every covariance parameter held at its bound: none to come from
         let held = inf.residual_df.is_none() && inf.kr.is_none() && all_held(sigma);
         let mut tables = Vec::new();
-        // labels shared by the tables: each RANDOM's subject suffix and the owner of each of
-        // its covariance parameters (VC: the effect, otherwise all its effects)
-        let subject_suffix: Vec<String> = command
-            .random
+        // labels shared by the tables: each random block's subject and GROUPING level suffix
+        // and the owner of each of its covariance parameters (VC: the effect, otherwise all its
+        // effects)
+        let level_suffix = |label: &String| -> String {
+            if label.is_empty() {
+                String::new()
+            } else {
+                format!(" [{label}]")
+            }
+        };
+        let subject_suffix: Vec<String> = random_of
             .iter()
-            .map(|r| {
-                if r.subject.is_empty() {
+            .zip(&random_level)
+            .map(|(&rk, label)| {
+                let r = &command.random[rk];
+                let subject = if r.subject.is_empty() {
                     String::new()
                 } else {
                     format!(" [subject = {}]", r.subject.join(" * "))
-                }
+                };
+                format!("{subject}{}", level_suffix(label))
             })
             .collect();
         let random_groups: Vec<Vec<String>> = random_fits
@@ -3851,14 +3985,15 @@ impl Engine {
             .enumerate()
             .map(|(k, fit)| {
                 let sfx = &subject_suffix[k];
-                if model.blocks[k + 1].covtype == CovType::Vc {
+                let block = &model.blocks[k + model.residuals];
+                if block.covtype == CovType::Vc {
                     fit.effects
                         .iter()
                         .map(|ef| format!("{}{sfx}", ef.label))
                         .collect()
                 } else {
                     let all: Vec<&str> = fit.effects.iter().map(|ef| ef.label.as_str()).collect();
-                    vec![format!("{}{sfx}", all.join(" + ")); model.blocks[k + 1].count]
+                    vec![format!("{}{sfx}", all.join(" + ")); block.count]
                 }
             })
             .collect();
@@ -3866,6 +4001,17 @@ impl Engine {
             "Repeated Measures"
         } else {
             "Residual"
+        };
+        // the label of each residual block: with GROUPING, its level too
+        let residual_labels: Vec<String> = match (&command.repeated, &repeated) {
+            (Some(rep), Some((.., res_levels))) if !rep.grouping.is_empty() => {
+                let names: Vec<&String> = rep.grouping.iter().collect();
+                res_levels
+                    .iter()
+                    .map(|m| format!("{residual_group} [{}]", level_label(&names, m[0])))
+                    .collect()
+            }
+            _ => vec![residual_group.to_string()],
         };
 
         // Case Processing Summary: the sorted values of the factors, repeated variables and
@@ -4020,10 +4166,12 @@ impl Engine {
                 Cell::Empty,
             ]);
         }
-        for (k, (r, fit)) in command.random.iter().zip(&random_fits).enumerate() {
-            let block = &model.blocks[k + 1];
+        for (k, fit) in random_fits.iter().enumerate() {
+            let r = &command.random[random_of[k]];
+            let block = &model.blocks[k + model.residuals];
             total_params += block.count;
             let subjects = r.subject.join(" * ");
+            let level = level_suffix(&random_level[k]);
             for (i, ef) in fit.effects.iter().enumerate() {
                 total_levels += ef.cells.len();
                 let params = match block.covtype {
@@ -4037,7 +4185,7 @@ impl Engine {
                     } else {
                         ""
                     }),
-                    text(ef.label.clone()),
+                    text(format!("{}{level}", ef.label)),
                     Cell::Number(ef.cells.len() as f64),
                     text(structure_name(block.covtype)),
                     number(params),
@@ -4047,10 +4195,7 @@ impl Engine {
             }
         }
         match (&command.repeated, &repeated) {
-            (Some(rep), Some((_, _, subjects, ..))) => {
-                let block = &model.blocks[0];
-                total_levels += block.dim;
-                total_params += block.count;
+            (Some(rep), Some((_, _, level_subjects, ..))) => {
                 let effect = if rep.covtype.is_kronecker() {
                     // the first factor by the second, as the structure's name says
                     format!(
@@ -4061,15 +4206,23 @@ impl Engine {
                 } else {
                     rep.variables.join(" * ")
                 };
-                rows_md.push(vec![
-                    text("Repeated Effects"),
-                    text(effect),
-                    Cell::Number(block.dim as f64),
-                    text(structure_name(block.covtype)),
-                    Cell::Number(block.count as f64),
-                    text(rep.subject.join(" * ")),
-                    Cell::Number(*subjects as f64),
-                ]);
+                // one row per GROUPING level, each with its own block and subjects
+                for (g, block) in model.blocks[..model.residuals].iter().enumerate() {
+                    total_levels += block.dim;
+                    total_params += block.count;
+                    let level = residual_labels[g]
+                        .strip_prefix(residual_group)
+                        .unwrap_or_default();
+                    rows_md.push(vec![
+                        text(if g == 0 { "Repeated Effects" } else { "" }),
+                        text(format!("{effect}{level}")),
+                        Cell::Number(block.dim as f64),
+                        text(structure_name(block.covtype)),
+                        Cell::Number(block.count as f64),
+                        text(rep.subject.join(" * ")),
+                        Cell::Number(level_subjects[g] as f64),
+                    ]);
+                }
             }
             _ if !model.unit_residual => {
                 total_params += 1;
@@ -4125,8 +4278,8 @@ impl Engine {
                 for (i, name) in block.names().into_iter().enumerate() {
                     let label = match k {
                         0 if command.repeated.is_none() => residual_group.to_string(),
-                        0 => format!("{residual_group} {name}"),
-                        _ => format!("{} {name}", random_groups[k - 1][i]),
+                        k if k < model.residuals => format!("{} {name}", residual_labels[k]),
+                        _ => format!("{} {name}", random_groups[k - model.residuals][i]),
                     };
                     columns.push(("Covariance Parameters".into(), label));
                 }
@@ -4489,8 +4642,9 @@ impl Engine {
                 ));
             }
         }
-        // the predicted random effects of each RANDOM with SOLUTION
-        for (k, r) in command.random.iter().enumerate() {
+        // the predicted random effects of each random block of a RANDOM with SOLUTION
+        for (k, &rk) in random_of.iter().enumerate() {
+            let r = &command.random[rk];
             let Some(predict) = predict.as_ref().filter(|_| r.solution) else {
                 continue;
             };
@@ -4509,12 +4663,15 @@ impl Engine {
             let zero = vec![0.0; p];
             let mut out = Vec::new();
             // a nominal target has the random effects of each subject once per category but
-            // the last, as subjects s * rows + j of the expanded model
+            // the last, as subjects s * rows + j of the expanded model; a block grouped by the
+            // target has those of its own category only
             let per = multi.filter(|m| !m.ordinal).map_or(1, |m| m.rows());
-            let subjects = subject_first[k]
-                .iter()
-                .enumerate()
-                .flat_map(|(s, &first)| (0..per).map(move |j| (s * per + j, first, j)));
+            let only = model.random_category[k];
+            let subjects = subject_first[k].iter().enumerate().flat_map(|(s, &first)| {
+                (0..per)
+                    .filter(move |&j| only.is_none_or(|c| c == j))
+                    .map(move |j| (s * per + j, first, j))
+            });
             for (s, first, j) in subjects {
                 let mut label = r
                     .subject
@@ -4645,12 +4802,11 @@ impl Engine {
                 cov_rows.push(row);
             }
         };
-        push_block(
-            &model.blocks[0],
-            vec![residual_group.into(); model.blocks[0].count],
-        );
+        for (g, block) in model.blocks[..model.residuals].iter().enumerate() {
+            push_block(block, vec![residual_labels[g].clone(); block.count]);
+        }
         for (k, groups) in random_groups.iter().enumerate() {
-            push_block(&model.blocks[k + 1], groups.clone());
+            push_block(&model.blocks[k + model.residuals], groups.clone());
         }
         if !bound_names.is_empty() {
             let (one, verb) = if bound_names.len() == 1 {
@@ -4678,7 +4834,7 @@ impl Engine {
         for &k in &fitted.singular {
             warnings.push(format!(
                 "MIXED: the covariance matrix of {} is singular at the estimate (the maximum is on the boundary of positive semidefinite matrices){}",
-                random_groups[k - 1][0],
+                random_groups[k - model.residuals][0],
                 if sigma.is_some() {
                     "; its standard errors and the degrees of freedom are taken along that boundary"
                 } else {
@@ -4704,7 +4860,7 @@ impl Engine {
         }
         if command.print.g {
             for (k, fit) in random_fits.iter().enumerate() {
-                let block = &model.blocks[k + 1];
+                let block = &model.blocks[k + model.residuals];
                 let names: Vec<String> = fit
                     .effects
                     .iter()
@@ -4725,8 +4881,9 @@ impl Engine {
             }
         }
         match (&command.repeated, &repeated) {
-            (Some(rep), Some((_, _, _, distinct, kron_distinct))) if command.print.r => {
-                let block = &model.blocks[0];
+            (Some(rep), Some((_, _, _, distinct, kron_distinct, res_group, _)))
+                if command.print.r =>
+            {
                 let level_names = |levels: &[Vec<usize>], vars: &[String]| -> Vec<String> {
                     levels
                         .iter()
@@ -4756,33 +4913,46 @@ impl Engine {
                         .flat_map(|k| second.iter().map(move |r| format!("{k} * {r}")))
                         .collect();
                 }
-                if block.covtype.is_spatial() {
-                    // the block of a spatial structure depends on each subject's coordinates:
-                    // the first subject's own measurements
-                    let (subj, level) = model.repeated.as_ref().expect("REPEATED");
-                    let mut first: Vec<usize> = (0..subj.len()).filter(|&i| subj[i] == 0).collect();
-                    first.sort_by_key(|&i| level[i]);
-                    let own: Vec<String> = first.iter().map(|&i| names[level[i]].clone()).collect();
-                    let at = |i: usize, j: usize| {
-                        let d = distance(&model.coords[first[i]], &model.coords[first[j]]);
-                        Cell::Number(block.value_at(&fitted.th, d, What::Value))
-                    };
-                    tables.push(matrix_table(
-                        "Residual Covariance (R) Matrix",
-                        &own,
-                        &at,
-                        format!(
-                            "{}, at the coordinates of the first subject. {caption}",
-                            structure_name(block.covtype)
-                        ),
-                    ));
-                } else {
-                    tables.push(matrix_table(
-                        "Residual Covariance (R) Matrix",
-                        &names,
-                        &|i, j| Cell::Number(block.value(&fitted.th, i, j, What::Value)),
-                        format!("{}. {caption}", structure_name(block.covtype)),
-                    ));
+                // one matrix per GROUPING level
+                for (g, block) in model.blocks[..model.residuals].iter().enumerate() {
+                    let level = residual_labels[g]
+                        .strip_prefix(residual_group)
+                        .unwrap_or_default();
+                    if block.covtype.is_spatial() {
+                        // the block of a spatial structure depends on each subject's
+                        // coordinates: the first subject's own measurements
+                        let (subj, level_of) = model.repeated.as_ref().expect("REPEATED");
+                        let s0 = (0..subj.len())
+                            .filter(|&i| res_group[i] == g)
+                            .map(|i| subj[i])
+                            .min()
+                            .unwrap_or(0);
+                        let mut first: Vec<usize> =
+                            (0..subj.len()).filter(|&i| subj[i] == s0).collect();
+                        first.sort_by_key(|&i| level_of[i]);
+                        let own: Vec<String> =
+                            first.iter().map(|&i| names[level_of[i]].clone()).collect();
+                        let at = |i: usize, j: usize| {
+                            let d = distance(&model.coords[first[i]], &model.coords[first[j]]);
+                            Cell::Number(block.value_at(&fitted.th, d, What::Value))
+                        };
+                        tables.push(matrix_table(
+                            "Residual Covariance (R) Matrix",
+                            &own,
+                            &at,
+                            format!(
+                                "{}{level}, at the coordinates of the first subject. {caption}",
+                                structure_name(block.covtype)
+                            ),
+                        ));
+                    } else {
+                        tables.push(matrix_table(
+                            "Residual Covariance (R) Matrix",
+                            &names,
+                            &|i, j| Cell::Number(block.value(&fitted.th, i, j, What::Value)),
+                            format!("{}{level}. {caption}", structure_name(block.covtype)),
+                        ));
+                    }
                 }
             }
             _ if command.print.r => {
