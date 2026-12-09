@@ -250,6 +250,7 @@ pub(crate) fn write_xport(
     ));
     let mut lost: Vec<&str> = Vec::new();
     let mut large: Vec<&str> = Vec::new();
+    let mut small: Vec<&str> = Vec::new();
     for case in 0..data.case_count() {
         for (v, (length, number)) in variables.iter().zip(&layout) {
             match (v.values(), number) {
@@ -271,7 +272,13 @@ pub(crate) fn write_xport(
                         Number::Datetime => x - SECONDS_TO_1960,
                     });
                     match x.map(hex_float) {
-                        Some(Some(bytes)) => out.extend(bytes),
+                        Some(Some(bytes)) => {
+                            // a number below the smallest hexadecimal float in size becomes 0
+                            if bytes == [0; 8] && x != Some(0.0) && !small.contains(&v.name()) {
+                                small.push(v.name());
+                            }
+                            out.extend(bytes);
+                        }
                         Some(None) => {
                             if !large.contains(&v.name()) {
                                 large.push(v.name());
@@ -296,6 +303,11 @@ pub(crate) fn write_xport(
             "{name}: values too large for a SAS number are written as missing"
         ));
     }
+    for name in small {
+        warnings.push(format!(
+            "{name}: values nearer 0 than 5.4E-79, the smallest SAS number, are written as 0"
+        ));
+    }
     Ok((out, warnings))
 }
 
@@ -311,5 +323,8 @@ mod tests {
         assert_eq!(hex_float(-118.625), Some([0xC2, 0x76, 0xA0, 0, 0, 0, 0, 0]));
         assert_eq!(hex_float(0.0), Some([0; 8]));
         assert_eq!(hex_float(1e80), None);
+        // 16^-65, the smallest size, is about 5.4E-79; below it the number becomes 0
+        assert_eq!(hex_float(1e-80), Some([0; 8]));
+        assert_ne!(hex_float(1e-78), Some([0; 8]));
     }
 }

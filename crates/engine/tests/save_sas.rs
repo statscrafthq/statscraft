@@ -224,3 +224,25 @@ fn a_lost_character_a_long_text_and_the_refused_forms() {
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// A number nearer 0 than the smallest hexadecimal float (16^-65, about 5.4E-79) is written as 0
+/// with a warning naming its variable; 0 itself, 1E-75 and 0.1 are written with no warning.
+#[test]
+fn numbers_too_small_for_a_sas_number_are_written_as_0_with_a_warning() {
+    let dir = temp_dir("small");
+    let data = "DATA LIST LIST /tiny fine.\nBEGIN DATA\n\
+                1E-80 0\n-1E-300 1E-75\n0.1 0.1\nEND DATA.\n";
+    let mut s = session(&dir, data);
+    let result = s
+        .run("SAVE TRANSLATE OUTFILE='t.xpt' /TYPE=SAS /VERSION=X.", None)
+        .unwrap();
+    let warnings: Vec<String> = result
+        .commands
+        .iter()
+        .flat_map(|c| c.warnings.clone())
+        .collect();
+    assert_eq!(
+        warnings,
+        ["tiny: values nearer 0 than 5.4E-79, the smallest SAS number, are written as 0"]
+    );
+}
