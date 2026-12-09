@@ -149,18 +149,39 @@ fn a_covariate_far_from_zero_is_kept_with_its_slope() {
 }
 
 #[test]
-fn a_logit_model_with_a_shifted_covariate_equals_the_unshifted_one() {
-    // logit LOGLINEAR (b given a): the covariate enters as b BY x, centred within each level of
-    // a; b BY (x + 1E6) spans what b BY x and b span, so the fit, its df and its residuals are
-    // those of x
-    let fit = |cov: &str| {
+fn a_logit_model_with_a_shifted_covariate_keeps_its_slopes() {
+    // logit LOGLINEAR (b given a), b and b BY x deviation coded: R glm(cnt ~ factor(a) +
+    // factor(b) + c1 + c2, poisson) with c1 = (b1 - b3) x, c2 = (b2 - b3) x gives LR
+    // 4.0249509733, Pearson 3.9296647745 on 2 df, b BY x -1.7331636233 and 0.2666087968; x + 1E6
+    // spans the same model (lab/oracles/prep-849-genlog/interaction_shift.R). Before the fix the
+    // two b BY xm columns were taken for copies of b: LR 26.83 on 4 df.
+    // R's fitted counts, in the table's order (b, then a)
+    let fitted = [
+        17.86751233,
+        9.37425685,
+        2.75823082,
+        13.16527183,
+        15.78618953,
+        11.04853864,
+        11.96721584,
+        16.83955362,
+        31.19323054,
+    ];
+    for cov in ["x", "xm"] {
         let tables = run_on(
             SHIFTED,
             &format!(
-                "LOGLINEAR b(1,3) BY a(1,3) WITH {cov} /PRINT=FREQ RESID /DESIGN=b b BY a b BY {cov}."
+                "LOGLINEAR b(1,3) BY a(1,3) WITH {cov} /PRINT=FREQ RESID ESTIM /DESIGN=b b BY {cov}."
             ),
         );
-        let lr = row(find(&tables, "Goodness-of-Fit Tests"), "Likelihood Ratio");
+        let fit = find(&tables, "Goodness-of-Fit Tests");
+        let lr = row(fit, "Likelihood Ratio");
+        close(lr[0], 4.0249509733, 1e-6, "likelihood ratio");
+        assert_eq!(lr[1], 2.0, "df with {cov}");
+        close(row(fit, "Pearson")[0], 3.9296647745, 1e-6, "Pearson");
+        let t = find(&tables, "Parameter Estimates");
+        close(parameter(t, 3.0)[0], -1.7331636233, 1e-6, "b(1) BY x");
+        close(parameter(t, 4.0)[0], 0.2666087968, 1e-6, "b(2) BY x");
         let cells = find(&tables, "Cell Counts and Residuals");
         let at = cells
             .column_titles()
@@ -168,14 +189,45 @@ fn a_logit_model_with_a_shifted_covariate_equals_the_unshifted_one() {
             .position(|t| t == "Expected Count")
             .expect("Expected Count");
         let expected: Vec<f64> = cells.rows.iter().map(|r| num(&r[at])).collect();
-        (lr[0], lr[1], expected)
-    };
-    let (lr, df, expected) = fit("x");
-    let (lr_m, df_m, expected_m) = fit("xm");
-    close(lr_m, lr, 1e-6, "likelihood ratio");
-    assert_eq!(df_m, df, "df");
-    for (got, want) in expected_m.iter().zip(&expected) {
-        close(*got, *want, 1e-6, "expected count");
+        assert_eq!(expected.len(), fitted.len(), "cells with {cov}");
+        for (got, want) in expected.iter().zip(&fitted) {
+            close(*got, *want, 1e-6, "expected count");
+        }
+    }
+}
+
+#[test]
+fn a_shifted_covariate_crossed_with_a_factor_keeps_its_slopes() {
+    // GENLOG a*x: one slope of x per level of a. R glm(cnt ~ factor(a) + factor(b) + s1 + s2 +
+    // s3, poisson) with sk = (a = k) x: slopes -1.7414955611, -0.6286066154, -0.0517015715, SE
+    // 0.6994955086, 0.7548498867, 0.5603746712, LR 0.8757066891, Pearson 0.8855663728 on 1 df,
+    // the same for x + 1E6 (lab/oracles/prep-849-genlog/interaction_shift.R). Before the fix the
+    // three a*xm columns were taken for copies of a: LR 26.83 on 4 df.
+    for cov in ["x", "xm"] {
+        let tables = run_on(
+            SHIFTED,
+            &format!("GENLOG a b WITH {cov} /PRINT=ESTIM /DESIGN=a b a*{cov}."),
+        );
+        let fit = find(&tables, "Goodness-of-Fit Tests");
+        let lr = row(fit, "Likelihood Ratio");
+        close(lr[0], 0.8757066891, 1e-6, "likelihood ratio");
+        assert_eq!(lr[1], 1.0, "df with {cov}");
+        close(
+            row(fit, "Pearson Chi-Square")[0],
+            0.8855663728,
+            1e-6,
+            "Pearson",
+        );
+        let t = find(&tables, "Parameter Estimates");
+        for (level, slope, se) in [
+            (1, -1.7414955611, 0.6994955086),
+            (2, -0.6286066154, 0.7548498867),
+            (3, -0.0517015715, 0.5603746712),
+        ] {
+            let estimate = row(t, &format!("[a = {level}] * {cov}"));
+            close(estimate[0], slope, 1e-6, "slope");
+            close(estimate[1], se, 1e-6, "SE of the slope");
+        }
     }
 }
 

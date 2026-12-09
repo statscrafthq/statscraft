@@ -1,0 +1,1 @@
+- [GENLOG](docs/commands/genlog.md) and [LOGLINEAR](docs/commands/loglinear.md) also keep a cell covariate far from 0 (such as x + 1000000) that enters through a factor, as in `a*x` or the `b BY x` of a logit model, with the slopes and fit of x; before, its columns were taken for copies of the factor's and left out.
