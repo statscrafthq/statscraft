@@ -41,6 +41,30 @@ fn an_empty_column_takes_its_cells_from_the_df() {
     assert_eq!(df, 1.0);
 }
 
+#[test]
+fn a_df_below_zero_is_shown_as_zero_with_a_note() {
+    // two empty columns: 9 cells - 5 parameters - 6 cells fitted as 0 = -2, shown as 0
+    let (tables, _) = run(
+        "DATA LIST FREE / a b n.\nBEGIN DATA\n1 1 12\n1 2 0\n1 3 0\n2 1 25\n2 2 0\n2 3 0\n\
+         3 1 7\n3 2 0\n3 3 0\nEND DATA.\nWEIGHT BY n.\n\
+         HILOGLINEAR a b (1,3) /DESIGN=a b.\n",
+    );
+    let (_, df) = likelihood_ratio(&tables);
+    assert_eq!(df, 0.0);
+    let caption = find(&tables, "Goodness-of-Fit Tests")
+        .caption
+        .clone()
+        .unwrap();
+    assert!(
+        caption.contains("6 cell(s) are fitted as 0; df is adjusted for them (unadjusted df 4)."),
+        "{caption}"
+    );
+    assert!(
+        caption.contains("outnumber the unadjusted df, so the df is shown as 0 and Sig. is empty"),
+        "{caption}"
+    );
+}
+
 const SMALL: &str = "DATA LIST FREE / a b c n.
 BEGIN DATA
 1 1 1 35

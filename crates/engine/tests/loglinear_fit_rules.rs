@@ -4,7 +4,7 @@
 //! lab/oracles/w3b-loglinear-audit/.
 
 use crate::common::{find, label, num, run_on};
-use statscraft_engine::Table;
+use statscraft_engine::{Cell, Table};
 
 /// A 3 x 3 table of counts with a cell covariate x = a * b; WEIGHT is set by each test.
 const TABLE: &str = "DATA LIST FREE / a b cnt.
@@ -149,6 +149,37 @@ fn a_covariate_far_from_zero_is_kept_with_its_slope() {
 }
 
 #[test]
+fn a_logit_model_with_a_shifted_covariate_equals_the_unshifted_one() {
+    // logit LOGLINEAR (b given a): the covariate enters as b BY x, centred within each level of
+    // a; b BY (x + 1E6) spans what b BY x and b span, so the fit, its df and its residuals are
+    // those of x
+    let fit = |cov: &str| {
+        let tables = run_on(
+            SHIFTED,
+            &format!(
+                "LOGLINEAR b(1,3) BY a(1,3) WITH {cov} /PRINT=FREQ RESID /DESIGN=b b BY a b BY {cov}."
+            ),
+        );
+        let lr = row(find(&tables, "Goodness-of-Fit Tests"), "Likelihood Ratio");
+        let cells = find(&tables, "Cell Counts and Residuals");
+        let at = cells
+            .column_titles()
+            .iter()
+            .position(|t| t == "Expected Count")
+            .expect("Expected Count");
+        let expected: Vec<f64> = cells.rows.iter().map(|r| num(&r[at])).collect();
+        (lr[0], lr[1], expected)
+    };
+    let (lr, df, expected) = fit("x");
+    let (lr_m, df_m, expected_m) = fit("xm");
+    close(lr_m, lr, 1e-6, "likelihood ratio");
+    assert_eq!(df_m, df, "df");
+    for (got, want) in expected_m.iter().zip(&expected) {
+        close(*got, *want, 1e-6, "expected count");
+    }
+}
+
+#[test]
 fn a_covariate_that_repeats_the_constant_is_still_redundant() {
     // c = 5 in every cell is the constant again; c = x + 1E6 beside x repeats x and the constant
     let tables = run_on(
@@ -276,4 +307,57 @@ fn the_infinite_parameters_do_not_depend_on_a_shift_of_a_covariate() {
         "the empty column makes parameters infinite"
     );
     assert_eq!(empty_rows("xm"), plain);
+}
+
+#[test]
+fn cells_fitted_as_zero_are_named_under_the_tables_that_they_change() {
+    let caption = |tables: &[statscraft_engine::Table], title: &str| {
+        find(tables, title).caption.clone().unwrap_or_default()
+    };
+    // GENLOG: the third column is fitted as 0, so the df leaves 3 cells out (9 - 5 - 3 = 1) and
+    // their standardized and adjusted residuals have no spread
+    let tables = run_on(
+        EMPTY_COLUMN,
+        "GENLOG a b /PRINT=FREQ ZRESID ADJRESID /DESIGN=a b.",
+    );
+    let fit = caption(&tables, "Goodness-of-Fit Tests");
+    assert!(
+        fit.contains("3 of the 9 cells have a count of 0 that the model fits as 0"),
+        "{fit}"
+    );
+    let cells = find(&tables, "Cell Counts and Residuals");
+    assert!(cells.rows.iter().any(|r| r.last() == Some(&Cell::Empty)));
+    let note = caption(&tables, "Cell Counts and Residuals");
+    assert!(
+        note.contains("An empty residual belongs to a cell fitted as 0"),
+        "{note}"
+    );
+    // the multinomial model: the same cells, the same reason
+    let tables = run_on(
+        EMPTY_COLUMN,
+        "GENLOG a BY b /MODEL=MULTINOMIAL /PRINT=FREQ ZRESID ADJRESID /DESIGN=a b.",
+    );
+    let note = caption(&tables, "Cell Counts and Residuals");
+    assert!(note.contains("An empty residual belongs to"), "{note}");
+    // without such cells there is no note
+    let full = EMPTY_COLUMN
+        .replace("1 3 0", "1 3 4")
+        .replace("2 3 0", "2 3 5")
+        .replace("3 3 0", "3 3 2");
+    let tables = run_on(&full, "GENLOG a b /PRINT=FREQ ZRESID ADJRESID /DESIGN=a b.");
+    assert_eq!(caption(&tables, "Goodness-of-Fit Tests"), "");
+    assert_eq!(caption(&tables, "Cell Counts and Residuals"), "");
+
+    // LOGLINEAR: the same cells
+    let tables = run_on(
+        EMPTY_COLUMN,
+        "LOGLINEAR a(1,3) b(1,3) /PRINT=FREQ RESID /DESIGN=a b.",
+    );
+    let fit = caption(&tables, "Goodness-of-Fit Tests");
+    assert!(fit.contains("3 cells with a count of 0"), "{fit}");
+    let note = caption(&tables, "Cell Counts and Residuals");
+    assert!(
+        note.contains("An empty residual belongs to a cell fitted as 0"),
+        "{note}"
+    );
 }

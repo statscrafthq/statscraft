@@ -739,25 +739,15 @@ impl Fit {
     fn hypothesis_after(&self, e: usize, before: &[usize]) -> Matrix {
         let (m, kept) = self.matrix_for(before, true);
         let (m, _) = self.sweep_on(&m, &kept, before);
-        let parent = |q: usize| {
-            self.centred
-                .as_ref()
-                .and_then(|c| c.centre[q])
-                .map(|(parent, _)| parent)
-        };
+        // no mapping back to the raw columns is needed: a column stays centred only when its
+        // parent is swept, and a swept column is set to 0 here, so the raw entry l_q + c_q
+        // l_parent is l_q; the row of a centred column swept on its parent is its raw row too
         self.effects[e]
             .range()
             .filter(|&r| !self.redundant[r])
             .map(|r| {
-                let row: Vec<f64> = (0..self.p)
-                    .map(|c| if before.contains(&c) { 0.0 } else { m[r][c] })
-                    .collect();
-                // back to the raw columns: l_q + c_q l_parent for a column centred by c_q
                 (0..self.p)
-                    .map(|q| match parent(q) {
-                        Some(pa) if kept[q] != 0.0 => row[q] + kept[q] * row[pa],
-                        _ => row[q],
-                    })
+                    .map(|c| if before.contains(&c) { 0.0 } else { m[r][c] })
                     .collect()
             })
             .collect()

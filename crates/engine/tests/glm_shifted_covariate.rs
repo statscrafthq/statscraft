@@ -282,3 +282,57 @@ fn repeated_measures_with_a_shifted_covariate_equal_the_unshifted_ones() {
         }
     }
 }
+
+#[test]
+fn type_one_and_two_with_a_shifted_covariate_equal_the_unshifted_ones() {
+    // the sequential and the Type II sums of squares of g, the covariate and the error do not
+    // depend on where 0 is, with the covariate entered first or last
+    for (sstype, roman) in [(1, "I"), (2, "II")] {
+        let column = format!("Type {roman} Sum of Squares");
+        for order in ["g COV", "COV g"] {
+            let syntax = |cov: &str| {
+                format!(
+                    "UNIANOVA y1 BY g WITH {cov} /METHOD=SSTYPE({sstype}) /DESIGN={}.",
+                    order.replace("COV", cov)
+                )
+            };
+            let base = crate::common::run_on(DATA, &syntax("x"));
+            for cov in ["xm", "xh"] {
+                let tables = crate::common::run_on(DATA, &syntax(cov));
+                for (row, base_row) in [("g", "g"), (cov, "x"), ("Error", "Error")] {
+                    for c in [column.as_str(), "df"] {
+                        same(
+                            value(&tables, BETWEEN, row, c),
+                            value(&base, BETWEEN, base_row, c),
+                            &format!("SSTYPE({sstype}) {order} {cov}: {row} {c}"),
+                        );
+                    }
+                }
+                same(
+                    value(&tables, BETWEEN, cov, "F"),
+                    value(&base, BETWEEN, "x", "F"),
+                    &format!("SSTYPE({sstype}) {order} {cov}: F"),
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn an_interaction_before_its_main_effect_keeps_the_raw_columns() {
+    // Type I with g * x before g sweeps the slope columns without their group: they are put
+    // back raw, which keeps about 5 digits of the cross-products at 1E6 (the known limit of the
+    // centred fit), so the shifted fit equals the fit on x to 1E-3 here, not 1E-9
+    let syntax =
+        |cov: &str| format!("UNIANOVA y1 BY g WITH {cov} /METHOD=SSTYPE(1) /DESIGN=g*{cov} g.");
+    let base = crate::common::run_on(DATA, &syntax("x"));
+    let tables = crate::common::run_on(DATA, &syntax("xm"));
+    for (row, base_row) in [("g * xm", "g * x"), ("g", "g"), ("Error", "Error")] {
+        close(
+            value(&tables, BETWEEN, row, "Type I Sum of Squares"),
+            value(&base, BETWEEN, base_row, "Type I Sum of Squares"),
+            1e-3,
+            row,
+        );
+    }
+}

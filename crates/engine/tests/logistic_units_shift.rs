@@ -153,13 +153,15 @@ VALUE LABELS idv 1 'Lakeside' 2 'Hillcrest Valley'.
 STRING code (A12).
 COMPUTE code = CONCAT('Station', STRING(g, F1.0), 'ABCD').
 LOGISTIC REGRESSION VARIABLES = y WITH x /ID=idv /CASEWISE PRED OUTLIER(1.5).
+LOGISTIC REGRESSION VARIABLES = y WITH x /ID=code /CASEWISE PRED OUTLIER(1.5).
+VALUE LABELS code 'Station1ABCD' 'North gate entrance'.
 LOGISTIC REGRESSION VARIABLES = y WITH x /ID=code /CASEWISE PRED OUTLIER(1.5).",
     );
     let lists: Vec<&Table> = tables
         .iter()
         .filter(|t| t.title == "Casewise List")
         .collect();
-    assert_eq!(lists.len(), 2);
+    assert_eq!(lists.len(), 3);
     // case 24 has g = 3 (no label), case 37 has g = 1
     let id_of = |t: &Table, k: f64| {
         let r = t
@@ -172,4 +174,7 @@ LOGISTIC REGRESSION VARIABLES = y WITH x /ID=code /CASEWISE PRED OUTLIER(1.5).",
     assert_eq!(id_of(lists[0], 37.0), "Lakeside");
     assert_eq!(id_of(lists[0], 24.0), "3");
     assert_eq!(id_of(lists[1], 37.0), "Station1");
+    // a string with a value label shows the label, cut the same way
+    assert_eq!(id_of(lists[2], 37.0), "North ga");
+    assert_eq!(id_of(lists[2], 24.0), "Station3");
 }
