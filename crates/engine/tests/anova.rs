@@ -539,3 +539,43 @@ fn warnings_and_errors() {
             .any(|w| w.contains("not of full rank"))
     );
 }
+
+#[test]
+fn weights_below_the_coefficients_leave_the_residual_without_a_mean_square() {
+    // PAT-14. Ten cases of weight 0.25 (W = 2.5) and three coefficients: the residual has
+    // W - 3 = -0.5 degrees of freedom. The sums of squares stay (weighted least squares, R in
+    // lab/oracles/pat-14); the residual df, its mean square and every F and Sig. are empty, with
+    // a warning, instead of a negative df, mean square and F.
+    let mut engine = Engine::default();
+    let t = run_on(
+        &mut engine,
+        "DATA LIST FREE /y x g.
+BEGIN DATA
+3.1 1 1  4.2 2 1  4.9 3 1  6.3 4 1  6.8 5 2  8.4 6 2  8.9 7 2  10.2 8 2  10.8 9 2  12.5 10 2
+END DATA.
+COMPUTE w = 0.25.
+WEIGHT BY w.
+ANOVA y BY g(1,2) WITH x.",
+    );
+    let y = anova_tables(&t)[0];
+    let residual = source(y, "Residual", "");
+    assert!((residual[0] - 0.127180555556).abs() < 1e-9, "{residual:?}");
+    assert!(residual[1..4].iter().all(|v| v.is_nan()), "{residual:?}");
+    let model = source(y, "Model", "");
+    assert!((model[0] - 21.0650694444).abs() < 1e-8 && model[1] == 2.0, "{model:?}");
+    assert!(model[3].is_nan() && model[4].is_nan(), "{model:?}");
+    for (group, name) in [("Covariates", "x"), ("Main Effects", "g")] {
+        let row = source(y, group, name);
+        assert!(row[3].is_nan() && row[4].is_nan(), "{group} {name}: {row:?}");
+    }
+    let total = source(y, "Total", "");
+    assert!((total[0] - 21.19225).abs() < 1e-8 && (total[1] - 1.5).abs() < 1e-12);
+    assert!(
+        engine
+            .warnings()
+            .iter()
+            .any(|w| w.contains("leaves the residual -0.50 degrees of freedom")),
+        "{:?}",
+        engine.warnings()
+    );
+}

@@ -531,19 +531,29 @@ impl Engine {
             push("Model", String::new(), (sst - sse, df_model), None);
             push("Residual", String::new(), (sse, df_error), None);
             push("Total", String::new(), (sst, w_total - 1.0), None);
-            let ms_error = sse / df_error;
+            // frequency weights that add up to the number of coefficients or less leave the
+            // residual no degrees of freedom: no error mean square, so no F or Sig.
+            let no_error = df_error <= 0.0;
+            if no_error {
+                warnings.push(format!(
+                    "ANOVA: the weights of the cases for {dep_name} add up to {w_total:.2}, which leaves the residual {df_error:.2} degrees of freedom, so its mean square and every F and Sig. are empty"
+                ));
+            }
+            let ms_error = if no_error { f64::NAN } else { sse / df_error };
             let show_coefficients = !coefficients.is_empty();
             let source_rows: Vec<Vec<Cell>> = sources
                 .iter()
                 .map(|s| {
                     let tested = !matches!(s.group.as_str(), "Residual" | "Total");
-                    let ms = s.ss / s.df;
+                    // a mean square needs positive degrees of freedom; only the residual's
+                    // can go below 0 (weights adding up to less than the coefficients)
+                    let ms = if s.df > 0.0 { s.ss / s.df } else { f64::NAN };
                     let f = ms / ms_error;
                     let mut row = vec![
                         text(s.group.clone()),
                         text(s.name.clone()),
                         number(Some(s.ss)),
-                        number(Some(s.df)),
+                        number(Some(s.df).filter(|df| *df >= 0.0)),
                         number(Some(ms)),
                         if tested { number(Some(f)) } else { Cell::Empty },
                         if tested {
