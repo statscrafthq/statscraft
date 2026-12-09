@@ -610,6 +610,52 @@ fn variable_file(dir: &std::path::Path, name: &str, columns: &[(&str, [&str; 8])
     path.display().to_string()
 }
 
+// A nominal restriction gives each category one quantification: -0 (RND of a small negative
+// number) and 0 are one category, so objects 2, 4 and 8 get the same value, as with +0 only.
+#[test]
+fn a_nominal_restriction_takes_minus_zero_and_zero_for_one_category() {
+    let dir = folder("zero");
+    let (minus, plus) = (dir.join("minus.sav"), dir.join("plus.sav"));
+    run_on(
+        &mut Engine::default(),
+        &format!(
+            "DATA LIST FREE /s.
+BEGIN DATA.
+1 -0.3 2 0.2 1 2 1 0.1
+END DATA.
+COMPUTE reg = RND(s).
+SAVE OUTFILE='{}' /KEEP=reg.
+COMPUTE reg = reg + 0.
+SAVE OUTFILE='{}' /KEEP=reg.
+",
+            minus.display(),
+            plus.display()
+        ),
+    );
+    let quantified = |file: &std::path::Path| {
+        let tables = run(
+            PLACES,
+            &format!(
+                "PROXSCAL o1 TO o8 /RESTRICTIONS=VARIABLES('{}') (NOMINAL) /INITIAL=TORGERSON \
+                 /PRINT=STRESS VARIABLES.",
+                file.display()
+            ),
+        );
+        (
+            column(&tables, "Transformed Independent Variables", 0),
+            stress(&tables, "Stress and Fit Measures"),
+        )
+    };
+    let (q, stress_minus) = quantified(&minus);
+    let (q_plus, stress_plus) = quantified(&plus);
+    assert!((q[1] - q[3]).abs() < 1e-12 && (q[1] - q[7]).abs() < 1e-12, "{q:?}");
+    for (a, b) in q.iter().zip(&q_plus) {
+        assert!((a - b).abs() < 1e-9, "{q:?} {q_plus:?}");
+    }
+    assert!((stress_minus - stress_plus).abs() < 1e-9);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 const V1: [&str; 8] = ["0.5", "5.2", "4.1", "3.9", "1.1", "-0.4", "1.4", "2.4"];
 const V2: [&str; 8] = ["1.6", "4.1", "-1.7", "3.8", "3.3", "-6.5", "3.6", "0.9"];
 

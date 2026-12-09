@@ -222,7 +222,7 @@ fn fit_target(
         Kind::Nominal => {
             let mut groups: Vec<(u64, f64, f64)> = Vec::new();
             for &i in &seen {
-                let key = xs(i).to_bits();
+                let key = crate::number_key(xs(i));
                 match groups.iter_mut().find(|g| g.0 == key) {
                     Some(g) => {
                         g.1 += target[i];
@@ -234,7 +234,7 @@ fn fit_target(
             for &i in &seen {
                 let g = groups
                     .iter()
-                    .find(|g| g.0 == xs(i).to_bits())
+                    .find(|g| g.0 == crate::number_key(xs(i)))
                     .expect("group");
                 out[i] = g.1 / g.2;
             }
