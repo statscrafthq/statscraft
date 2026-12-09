@@ -537,6 +537,22 @@ fn determinant_caption(det: f64) -> Option<String> {
     })
 }
 
+/// The determinant on its own, in the notation of `determinant_caption`: a small determinant
+/// in two decimals would read as 0.00, a singular matrix.
+fn determinant_table(title: &str, det: f64) -> Table {
+    let mut t = table(
+        title,
+        0,
+        &[plain(&["Determinant"])],
+        vec![vec![number(Some(det))]],
+    );
+    t.caption = None;
+    if det.abs() < 0.001 {
+        t.formats = vec![vec!["E11.3".into()]];
+    }
+    t
+}
+
 /// The squared multiple correlations, or the largest absolute correlation of each variable
 /// when R is singular.
 fn initial_communalities(r: &Matrix, inv: Option<&Matrix>) -> Vec<f64> {
@@ -1797,14 +1813,7 @@ impl Engine {
             }
             let caption = determinant_caption(det);
             if blocks.is_empty() {
-                let mut t = table(
-                    "Correlation Matrix",
-                    0,
-                    &[plain(&["Determinant"])],
-                    vec![vec![number(Some(det))]],
-                );
-                t.caption = None;
-                tables.push(t);
+                tables.push(determinant_table("Correlation Matrix", det));
             } else {
                 let mut t = square_table("Correlation Matrix", names, &blocks);
                 if print.det {
@@ -1823,16 +1832,7 @@ impl Engine {
                     }
                     tables.push(t);
                 }
-                Some(_) => {
-                    let mut t = table(
-                        "Covariance Matrix",
-                        0,
-                        &[plain(&["Determinant"])],
-                        vec![vec![number(Some(det_shown))]],
-                    );
-                    t.caption = None;
-                    tables.push(t);
-                }
+                Some(_) => tables.push(determinant_table("Covariance Matrix", det_shown)),
                 None => warnings.push(
                     "FACTOR: a correlation matrix without standard deviations has no covariances"
                         .into(),

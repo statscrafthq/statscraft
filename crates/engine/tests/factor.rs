@@ -1441,13 +1441,14 @@ fn covariance_det_inverse_and_scores_do_not_depend_on_the_unit() {
     for (a, e) in w.iter().zip(&want) {
         check(a, e, 1e-7, "coefficients with x1 in a large unit");
     }
-    // and in a unit 1E7 times smaller
+    // in a unit 1E7 times smaller the determinant is 5.48E-10: shown in E notation, not 0.00
     let tables = on_scales(
         "COMPUTE x1 = x1 * 1E-7.\n\
          FACTOR VARIABLES=x1 TO x5 /METHOD=COVARIANCE /PRINT=DET INV /CRITERIA=FACTORS(1).",
     );
     let d = find(&tables, "Covariance Matrix");
     relative(number(&d.rows[0][0]), 5.476915555185e-10, "small determinant");
+    assert_eq!(d.formats, vec![vec!["E11.3".to_string()]]);
     let inv = find(&tables, "Inverse of Covariance Matrix");
     relative(row(inv, "x1")[0], 1.67062464807522e14, "inverse x1, small unit");
 }
@@ -1473,6 +1474,18 @@ fn one_strong_component() -> (Engine, Vec<Vec<f64>>) {
             .unwrap();
     }
     (Engine::with_dataset(Some(data)), x)
+}
+
+#[test]
+fn a_small_correlation_determinant_shows_in_e_notation() {
+    let (mut engine, _) = one_strong_component();
+    let tables = run_on(
+        &mut engine,
+        "FACTOR VARIABLES=x1 TO x8 /PRINT=DET /CRITERIA=FACTORS(1).",
+    );
+    let d = find(&tables, "Correlation Matrix");
+    relative(number(&d.rows[0][0]), 7.734092317425e-11, "determinant");
+    assert_eq!(d.formats, vec![vec!["E11.3".to_string()]]);
 }
 
 #[test]

@@ -49,6 +49,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - The SD and CFVAR functions give the right result for values near 1E-200 or 1E300, where they gave 0 or system-missing because the squares of the values do not fit in a number.
 - [FACTOR](docs/commands/factor.md) with METHOD=COVARIANCE no longer calls the covariance matrix singular when a variable is in very large or very small units: the determinant, the inverse and the component scores are shown.
 - [FACTOR](docs/commands/factor.md) shows the score coefficients of rotated principal components when many components are kept; a determinant cut refused them for well-conditioned correlation matrices.
+- [FACTOR](docs/commands/factor.md) PRINT=DET on its own shows a small determinant in E notation, such as 2.113E-010, instead of 0.00.
 
 ## 0.62.0 (2026-12-08)
 
