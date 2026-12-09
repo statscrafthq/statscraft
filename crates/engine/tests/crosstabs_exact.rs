@@ -102,7 +102,8 @@ fn exact_measures() {
     for name in ["Kendall's tau-b", "Kendall's tau-c"] {
         close(&row(t, name, 0)[exact], 0.00109204520969227);
     }
-    assert_eq!(row(t, "Gamma", 0)[exact], Cell::Empty);
+    // gamma and the symmetric lambda: lab/oracles/crosstabs-exact-gamma/oracle.R, table a
+    close(&row(t, "Gamma", 0)[exact], 0.000874125874125875);
     close(
         &row(t, "Spearman Correlation", 0)[exact],
         0.00106266282736871,
@@ -114,8 +115,8 @@ fn exact_measures() {
 
     let t = table(&tables, "Directional Measures");
     let exact = column(t, "Exact Significance");
-    // lambda: symmetric (none), rows dependent, columns dependent
-    assert_eq!(row(t, "Lambda", 0)[exact], Cell::Empty);
+    // lambda: symmetric, rows dependent, columns dependent
+    close(&row(t, "Lambda", 0)[exact], 0.0290346907993967);
     let lambda: Vec<&Vec<Cell>> = (t.rows.iter())
         .filter(|r| {
             r.iter()
@@ -247,5 +248,67 @@ CROSSTABS r BY c /STATISTICS=CHISQ /METHOD=EXACT.");
     close(
         &row(t, "Fisher's Exact Test", 0)[column(t, "Exact Sig. (2-sided)")],
         0.0208933223639106,
+    );
+}
+
+/// Linear-by-linear and Pearson's r do not depend on the units of the scores, nor does their
+/// exact or Monte Carlo significance: the same 4 x 3 table with the row values x, x * 1E-7,
+/// x * 1E7, x + 1E6 and x + 1E9 gives the values of
+/// lab/oracles/w3d-crosstabs-audit/exact_linear_units_15.out (every table listed in R, scores
+/// centred) and, from the same seed, the same Monte Carlo estimate.
+#[test]
+fn linear_by_linear_significance_does_not_depend_on_units() {
+    let source = "DATA LIST FREE / x0 y w.
+BEGIN DATA
+1 1 5  1 2 3  1 3 2  2 1 2  2 2 6  2 3 4  3 1 1  3 2 2  3 3 5  4 1 1  4 3 3
+END DATA.
+WEIGHT BY w.
+COMPUTE x1 = x0.
+COMPUTE x2 = x0 * 1E-7.
+COMPUTE x3 = x0 * 1E7.
+COMPUTE x4 = x0 + 1E6.
+COMPUTE x5 = x0 + 1E9.
+";
+    let mut monte_carlo = Vec::new();
+    for x in ["x1", "x2", "x3", "x4", "x5"] {
+        let mut engine = Engine::default();
+        let syntax = format!(
+            "{source}CROSSTABS {x} BY y /STATISTICS=CHISQ CORR /METHOD=EXACT.
+SET SEED=7.
+CROSSTABS {x} BY y /STATISTICS=CHISQ /METHOD=MC SAMPLES(2000)."
+        );
+        let (commands, errors) = parse(&syntax);
+        assert!(errors.is_empty(), "{errors:?}");
+        let mut tables = Vec::new();
+        for command in &commands {
+            tables.extend(engine.execute(&command.command).expect("runs"));
+        }
+        let t = table(&tables, "Chi-Square Tests");
+        let linear = row(t, "Linear-by-Linear Association", 0);
+        close(
+            &linear[column(t, "Exact Sig. (2-sided)")],
+            0.0323459760710952,
+        );
+        close(
+            &linear[column(t, "Exact Sig. (1-sided)")],
+            0.0191492497124321,
+        );
+        close(&linear[column(t, "Point Probability")], 0.00853606722765353);
+        let t = table(&tables, "Symmetric Measures");
+        close(
+            &row(t, "Pearson's R", 0)[column(t, "Exact Significance")],
+            0.0323459760710952,
+        );
+        let t = (tables.iter())
+            .rfind(|t| t.title.starts_with("Chi-Square Tests"))
+            .expect("Monte Carlo table");
+        let at = (t.column_titles().iter())
+            .position(|c| c == "Monte Carlo Sig. (2-sided) / Significance")
+            .expect("column");
+        monte_carlo.push(row(t, "Linear-by-Linear Association", 0)[at].clone());
+    }
+    assert!(
+        monte_carlo.windows(2).all(|w| w[0] == w[1]),
+        "{monte_carlo:?}"
     );
 }

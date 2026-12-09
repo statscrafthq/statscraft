@@ -264,11 +264,9 @@ END DATA.
 }
 
 /// METHOD=MC estimates gamma, the symmetric lambda and the McNemar-Bowker test of a 3 x 3 table,
-/// and METHOD=EXACT the McNemar-Bowker test; the exact test of gamma and of the symmetric lambda
-/// is not there, and a warning names each of those two. A statistic with an exact test gets no
-/// warning.
+/// and METHOD=EXACT gives all three an exact significance without a warning.
 #[test]
-fn method_names_the_statistics_it_leaves_asymptotic() {
+fn method_gives_gamma_lambda_and_bowker_a_significance() {
     let data = "DATA LIST FREE /a b.
 BEGIN DATA.
 1 1
@@ -286,17 +284,25 @@ END DATA.
         data,
         &format!("CROSSTABS a BY b {statistics} /METHOD=EXACT."),
     );
-    for name in ["gamma", "symmetric lambda"] {
-        let said = format!("gives no exact significance for {name};");
+    assert!(warnings.is_empty(), "{warnings:?}");
+    for (title, name) in [
+        ("Symmetric Measures", "Gamma"),
+        ("Directional Measures", "Lambda"),
+    ] {
+        let t = (tables.iter())
+            .find(|t| t.title.starts_with(title))
+            .unwrap_or_else(|| panic!("no table {title}"));
+        let at = (t.column_titles().iter())
+            .position(|c| c == "Exact Significance")
+            .expect("exact column");
+        let row = (t.rows.iter())
+            .find(|row| row.iter().any(|c| c == &Cell::Text(name.into())))
+            .unwrap_or_else(|| panic!("no row {name}"));
         assert!(
-            warnings.iter().any(|w| w.contains(&said)),
-            "{said} {warnings:?}"
+            matches!(row[at], Cell::Number(p) if (0.0..=1.0).contains(&p)),
+            "{name}: {row:?}"
         );
     }
-    assert!(
-        warnings.iter().all(|w| !w.contains("McNemar-Bowker")),
-        "{warnings:?}"
-    );
     // the McNemar-Bowker line of the chi-square table has its exact significance
     let chi = (tables.iter())
         .find(|t| t.title.starts_with("Chi-Square Tests"))

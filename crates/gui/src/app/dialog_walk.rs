@@ -3448,12 +3448,6 @@ const MAXIMAL_WARNINGS: &[(&str, &str)] = &[
         "the general model needs at least three categories",
     ),
     ("Cox Regression", "no covariate entered or left the model"),
-    // METHOD=EXACT: gamma and the symmetric lambda have no exact test, only a Monte Carlo one
-    ("Crosstabs", "significance for gamma; only its asymptotic"),
-    (
-        "Crosstabs",
-        "significance for symmetric lambda; only its asymptotic",
-    ),
     (
         "Discriminant Analysis",
         "entered no variable, so no functions are computed",

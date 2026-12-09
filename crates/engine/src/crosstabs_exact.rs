@@ -21,10 +21,15 @@
 //!   chi-square, minus the log probability of the table for Fisher's test, lambda, Goodman and
 //!   Kruskal's tau): the significance is the probability of a value at least the observed one.
 //!   Signed ones (the sum of score products of linear-by-linear, Pearson's r and Spearman's
-//!   correlation, Kendall's S, the diagonal of kappa): two-sided, a distance from the mean at
+//!   correlation, the scores centred and scaled by the margins; Kendall's S; the diagonal of
+//!   kappa): two-sided, a distance from the mean at
 //!   least the observed one; one-sided, the tail on the observed side. The point probability is
 //!   that of the observed value; for Fisher's test that of the observed table. Values closer
 //!   than 1e-7 (relative) count as equal.
+//! - Gamma and the symmetric lambda are ratios, not sums over the cells, so they have no
+//!   network: EXACT lists every table with the margins, cell by cell with its probability, and
+//!   sums those as extreme as the observed one. TIMER bounds the listing (it holds nothing).
+//!   A table with no concordant and no discordant pair has no gamma and is never as extreme.
 //! - Monte Carlo: tables with the same margins drawn by shuffling the column categories of the
 //!   cases against their rows; the significance is the share of draws as extreme as the table,
 //!   with the interval p +- z root(p (1 - p) / samples) at the asked level, cut at 0 and 1.
@@ -52,9 +57,9 @@ pub(crate) enum Stat {
     LambdaColumns,
     TauRows,
     TauColumns,
-    /// Gamma: the concordant less the discordant pairs over their sum; Monte Carlo only.
+    /// Gamma: the concordant less the discordant pairs over their sum.
     Gamma,
-    /// The symmetric lambda; Monte Carlo only.
+    /// The symmetric lambda.
     SymmetricLambda,
     /// The McNemar-Bowker test of symmetry of a square table.
     Bowker,
@@ -143,8 +148,10 @@ enum Kind {
     Concordance,
     /// The largest cell of the column.
     Largest,
-    /// Gamma of the whole table: not a sum over the cells, so it has no network.
+    /// Gamma of the whole table: not a sum over the cells; its exact test runs `GammaTail`.
     Gamma,
+    /// sign (C - D) - half x^2 per cell: a tail of gamma, see `gamma_exact`.
+    GammaTail { sign: f64, half: f64 },
     /// The symmetric lambda of the whole table.
     SymmetricLambda,
     /// The McNemar-Bowker statistic from the pairs (n_ij, n_ji) of the square table, i < j.
@@ -152,7 +159,7 @@ enum Kind {
 }
 
 impl Kind {
-    /// A statistic of the whole table (or of its pairs) that has no network: Monte Carlo only.
+    /// A statistic of the whole table (or of its pairs) that has no network.
     fn is_whole(&self) -> bool {
         matches!(self, Kind::Gamma | Kind::SymmetricLambda | Kind::Bowker(_))
     }
@@ -476,13 +483,12 @@ impl Whole {
             Kind::Probability => -ln_p,
             Kind::Linear(a) => a[i][j] * n,
             Kind::Concordance => {
-                // the cases of the other rows that lie left of the column; those of the rows
-                // before i in this column are not
-                let placed = |k: usize| (self.rows[k] - at.left[k]) as f64;
-                let taken = (self.columns[j] - at.need) as f64;
-                let below = (0..i).map(placed).sum::<f64>() - taken;
-                let above: f64 = (i + 1..self.rows.len()).map(placed).sum();
-                n * (below - above)
+                let (concordant, discordant) = self.pairs(at, x);
+                concordant - discordant
+            }
+            Kind::GammaTail { sign, half } => {
+                let (concordant, discordant) = self.pairs(at, x);
+                sign * (concordant - discordant) - half * n * n
             }
             Kind::Largest => x.saturating_sub(at.largest) as f64,
             Kind::Gamma | Kind::SymmetricLambda | Kind::Bowker(_) => {
@@ -494,6 +500,265 @@ impl Whole {
             _ => 0,
         };
         (added, largest)
+    }
+
+    /// The concordant and the discordant pairs the cell makes when it takes x with the cases
+    /// left of its column: those of the rows before it, and those of the rows after it.
+    fn pairs(&self, at: &Spot, x: u64) -> (f64, f64) {
+        // the cases of the other rows that lie left of the column; those of the rows before i
+        // in this column are not
+        let placed = |k: usize| (self.rows[k] - at.left[k]) as f64;
+        let taken = (self.columns[at.j] - at.need) as f64;
+        let below = (0..at.i).map(placed).sum::<f64>() - taken;
+        let above: f64 = (at.i + 1..self.rows.len()).map(placed).sum();
+        (x as f64 * below, x as f64 * above)
+    }
+
+    /// The exact significance of gamma. With every row and column used, some pair of cases
+    /// differs on both, so the untied pairs C + D = K + Q / 2 are positive, Q the sum of the
+    /// squared cells and K fixed by the margins: gamma = S / (K + Q / 2) is at least g exactly
+    /// when S - g Q / 2 is at least g K, and at most -g when -S - g Q / 2 is at least g K. Both
+    /// are sums over the cells, so each tail is a run of the network. None when the clock runs
+    /// out or too much would be held.
+    fn gamma_exact(&self, clock: &mut Clock) -> Option<Outcome> {
+        let observed = self.gamma(&self.columns_cells);
+        let g = observed.abs();
+        let n = self.total() as f64;
+        let squares = |v: &[u64]| v.iter().map(|&m| (m * m) as f64).sum::<f64>();
+        let k = (n * n - squares(&self.rows) - squares(&self.columns)) / 2.0;
+        let mut tail = |sign: f64| -> Option<(f64, f64)> {
+            let kind = Kind::GammaTail {
+                sign,
+                half: g / 2.0,
+            };
+            let bounds = Bounds::new(g * k, None, &kind);
+            match self.exact_with(&kind, bounds, None, clock)? {
+                Outcome::Exact { two, point, .. } => Some((two, point)),
+                Outcome::MonteCarlo { .. } => unreachable!("an exact run"),
+            }
+        };
+        let (upper, upper_point) = tail(1.0)?;
+        let (lower, lower_point) = tail(-1.0)?;
+        // gamma 0: every table is as far from 0, and the two tails share the point
+        let two = if g <= 1e-7 { 1.0 } else { upper + lower };
+        let (one, point) = match observed >= 0.0 {
+            true => (upper, upper_point),
+            false => (lower, lower_point),
+        };
+        Some(Outcome::Exact {
+            two: two.min(1.0),
+            one: Some(one.min(1.0)),
+            point: point.min(1.0),
+        })
+    }
+
+    /// The exact significance of the symmetric lambda. Its denominator is fixed by the
+    /// margins, so the test is on the whole number V, the largest cells of the rows and of the
+    /// columns added up: the network adds a column's largest cell as the column closes and
+    /// keeps the rows' largest cells so far in the state; rows with the same total left and
+    /// largest cell trade places. A partial table whose V is sure to end above the observed one
+    /// counts at once, one sure to end below is dropped. Falls back to listing every table when
+    /// a state does not fit in 128 bits; None when the clock runs out or too much would be held.
+    fn lambda_exact(&self, clock: &mut Clock) -> Option<Outcome> {
+        let (r, c) = (self.rows.len(), self.columns.len());
+        // the state: the row totals left, the rows' largest cells, the column's largest cell
+        let digits = 2 * r + 1;
+        let base = u128::from(self.rows.iter().copied().max().unwrap_or(0)) + 1;
+        if (0..digits)
+            .try_fold(1u128, |room, _| room.checked_mul(base))
+            .is_none()
+        {
+            return self.listed(&Kind::SymmetricLambda, None, clock);
+        }
+        let pack = |state: &[u64]| -> u128 {
+            (state.iter().rev()).fold(0, |key, &m| key * base + u128::from(m))
+        };
+        let whole = |columns: &[Vec<u64>]| -> u64 {
+            let mut rows = vec![0; r];
+            let mut sum = 0;
+            for column in columns {
+                sum += column.iter().copied().max().unwrap_or(0);
+                for (m, &x) in rows.iter_mut().zip(column) {
+                    *m = (*m).max(x);
+                }
+            }
+            sum + rows.iter().sum::<u64>()
+        };
+        let observed = whole(&self.columns_cells) as i64;
+        // the least and the most the columns after each one can add
+        let mut least_after = vec![0i64; c + 1];
+        let mut most_after = vec![0i64; c + 1];
+        for j in (0..c).rev() {
+            least_after[j] = least_after[j + 1] + self.columns[j].div_ceil(r as u64) as i64;
+            most_after[j] = most_after[j + 1] + self.columns[j] as i64;
+        }
+        let mut start = self.rows.clone();
+        start.resize(digits, 0);
+        let mut stage: HashMap<u128, HashMap<i64, f64>> =
+            HashMap::from([(pack(&start), HashMap::from([(0, 1.0)]))]);
+        let (mut upper, mut point) = (0.0, 0.0);
+        let mut state = vec![0; digits];
+        for s in 0..r * c {
+            let (j, i) = (s / r, s % r);
+            let mut next: HashMap<u128, HashMap<i64, f64>> = HashMap::new();
+            clock.held[1] = 0;
+            for (key, parts) in stage {
+                let mut rest = key;
+                for m in state.iter_mut() {
+                    *m = (rest % base) as u64;
+                    rest /= base;
+                }
+                let left = &state[..r];
+                let need = left.iter().sum::<u64>() - self.after[j];
+                let others: u64 = left[i + 1..].iter().sum();
+                let at = Spot {
+                    j,
+                    i,
+                    left,
+                    need,
+                    largest: 0,
+                };
+                for x in need.saturating_sub(others)..=left[i].min(need) {
+                    clock.tick()?;
+                    let p = self.ln_cell(&at, x).exp();
+                    let mut child = state.clone();
+                    child[i] -= x;
+                    child[r + i] = child[r + i].max(x);
+                    child[2 * r] = child[2 * r].max(x);
+                    let open = i + 1 < r;
+                    let (added, lo, hi) = if open {
+                        // the column still needs need - x from the rows after i
+                        let still = need - x;
+                        let largest = child[2 * r];
+                        let lo = largest.max(still.div_ceil((r - i - 1) as u64));
+                        (0, lo as i64, largest.max(still) as i64)
+                    } else {
+                        // the column closes: its largest cell counts, the next starts afresh
+                        let largest = std::mem::take(&mut child[2 * r]) as i64;
+                        (largest, 0, 0)
+                    };
+                    let rows_now: u64 = child[r..2 * r].iter().sum();
+                    let rows_most: u64 = (0..r).map(|k| child[r + k].max(child[k])).sum();
+                    let lo = lo + rows_now as i64 + least_after[j + 1];
+                    let hi = hi + rows_most as i64 + most_after[j + 1];
+                    // rows alike in total left and largest cell trade places, apart for those
+                    // this column has passed
+                    let visited = if open { i + 1 } else { 0 };
+                    for (from, to) in [(0, visited), (visited, r)] {
+                        let mut pairs: Vec<(u64, u64)> =
+                            (from..to).map(|k| (child[k], child[r + k])).collect();
+                        pairs.sort_unstable();
+                        for (k, (t, m)) in (from..to).zip(pairs) {
+                            (child[k], child[r + k]) = (t, m);
+                        }
+                    }
+                    let mut node: Option<&mut HashMap<i64, f64>> = None;
+                    let mut grown = 0;
+                    for (&a, &q) in &parts {
+                        let v = a + added;
+                        if v + lo > observed {
+                            upper += q * p;
+                        } else if v + hi >= observed {
+                            let node = node.get_or_insert_with(|| {
+                                grown += 96;
+                                next.entry(pack(&child)).or_default()
+                            });
+                            let before = node.len();
+                            *node.entry(v).or_insert(0.0) += q * p;
+                            grown += 48 * (node.len() - before);
+                        }
+                    }
+                    clock.hold(1, grown)?;
+                }
+            }
+            stage = next;
+        }
+        // every column has closed: the rows' largest cells complete V
+        for (key, parts) in stage {
+            let mut rest = key;
+            for m in state.iter_mut() {
+                *m = (rest % base) as u64;
+                rest /= base;
+            }
+            let rows: i64 = state[r..2 * r].iter().sum::<u64>() as i64;
+            for (a, p) in parts {
+                upper += if a + rows >= observed { p } else { 0.0 };
+                point += if a + rows == observed { p } else { 0.0 };
+            }
+        }
+        Some(Outcome::Exact {
+            two: upper.min(1.0),
+            one: None,
+            point: point.min(1.0),
+        })
+    }
+
+    /// The exact significance of gamma or the symmetric lambda by listing every table with
+    /// the margins; None when the clock runs out.
+    fn listed(&self, kind: &Kind, centre: Option<f64>, clock: &mut Clock) -> Option<Outcome> {
+        let bounds = Bounds::new(self.value(kind, &self.columns_cells), centre, kind);
+        let mut walk = Listing {
+            cells: vec![vec![0; self.rows.len()]; self.columns.len()],
+            left: self.rows.clone(),
+            sums: [0.0; 3],
+        };
+        self.list(kind, &bounds, (0, 1.0, [0.0; 2]), &mut walk, clock)?;
+        let [upper, lower, point] = walk.sums;
+        let side = centre.map(|_| if bounds.upper_side { upper } else { lower });
+        Some(Outcome::Exact {
+            two: (upper + lower).min(1.0),
+            one: side.map(|p| p.min(1.0)),
+            point: point.min(1.0),
+        })
+    }
+
+    /// Fills the cells from step `s` on (column by column) in every way the margins allow;
+    /// `p` is the probability of the cells so far and `pairs` their concordant and discordant
+    /// pairs, which gamma takes at the end.
+    fn list(
+        &self,
+        kind: &Kind,
+        bounds: &Bounds,
+        (s, p, pairs): (usize, f64, [f64; 2]),
+        walk: &mut Listing,
+        clock: &mut Clock,
+    ) -> Option<()> {
+        let r = self.rows.len();
+        if s == r * self.columns.len() {
+            let v = match kind {
+                Kind::Gamma => (pairs[0] - pairs[1]) / (pairs[0] + pairs[1]),
+                _ => self.value(kind, &walk.cells),
+            };
+            let (upper, lower) = bounds.tail(v);
+            let close = (v - bounds.observed).abs() <= bounds.tolerance;
+            for (sum, hit) in walk.sums.iter_mut().zip([upper, lower, close]) {
+                *sum += if hit { p } else { 0.0 };
+            }
+            return Some(());
+        }
+        let (j, i) = (s / r, s % r);
+        let total: u64 = walk.left.iter().sum();
+        let need = total - self.after[j];
+        let others: u64 = walk.left[i + 1..].iter().sum();
+        for x in need.saturating_sub(others)..=walk.left[i].min(need) {
+            clock.tick()?;
+            let at = Spot {
+                j,
+                i,
+                left: &walk.left,
+                need,
+                largest: 0,
+            };
+            let ln_p = self.ln_cell(&at, x);
+            let (c, d) = self.pairs(&at, x);
+            walk.cells[j][i] = x;
+            walk.left[i] -= x;
+            let next = (s + 1, p * ln_p.exp(), [pairs[0] + c, pairs[1] + d]);
+            let done = self.list(kind, bounds, next, walk, clock);
+            walk.left[i] += x;
+            done?;
+        }
+        Some(())
     }
 
     /// The statistic of a table given by its columns.
@@ -589,7 +854,7 @@ impl Whole {
                 }
                 groups
             }
-            Kind::Linear(_) | Kind::Concordance => Vec::new(),
+            Kind::Linear(_) | Kind::Concordance | Kind::GammaTail { .. } => Vec::new(),
             Kind::Gamma | Kind::SymmetricLambda | Kind::Bowker(_) => {
                 unreachable!("a statistic of the whole table has no network")
             }
@@ -670,6 +935,17 @@ impl Whole {
     /// The exact significance, None when the clock runs out or too much would be held.
     fn exact(&self, kind: &Kind, centre: Option<f64>, clock: &mut Clock) -> Option<Outcome> {
         let bounds = Bounds::new(self.value(kind, &self.columns_cells), centre, kind);
+        self.exact_with(kind, bounds, centre, clock)
+    }
+
+    /// The exact significance against the thresholds of `bounds`.
+    fn exact_with(
+        &self,
+        kind: &Kind,
+        bounds: Bounds,
+        centre: Option<f64>,
+        clock: &mut Clock,
+    ) -> Option<Outcome> {
         let Bounds { lo, hi, .. } = bounds;
         let tol = bounds.tolerance;
         let grid = tol / 64.0;
@@ -765,8 +1041,13 @@ impl Whole {
     }
 }
 
-/// The table a statistic works on (0 the table, 1 its transpose, 2 the square table of kappa),
-/// what it adds up and its mean when it is signed.
+/// The cells, row totals left and tail sums (upper, lower, point) of a listing of tables.
+struct Listing {
+    cells: Vec<Vec<u64>>,
+    left: Vec<u64>,
+    sums: [f64; 3],
+}
+
 /// What a pair of cells of the McNemar-Bowker statistic adds: d^2 over the pair's cases s.
 fn pair_term(d: f64, s: u64) -> f64 {
     if s == 0 { 0.0 } else { d * d / s as f64 }
@@ -833,6 +1114,8 @@ fn bowker_exact(pairs: &[(u64, u64)], observed: f64, clock: &mut Clock) -> Optio
     })
 }
 
+/// The table a statistic works on (0 the table, 1 its transpose, 2 the square table of kappa),
+/// what it adds up and its mean when it is signed.
 fn test(
     stat: Stat,
     input: &Input,
@@ -856,6 +1139,25 @@ fn test(
         (at, Kind::Linear(a), Some(mean))
     };
     let (rows, columns) = (&table.rows, &table.columns);
+    // r and its significance do not change when the scores are shifted or stretched: centred
+    // and scaled by the margins, the sum of score products is free of the units, so the
+    // tolerance that judges two tables alike means the same on any scale
+    let standard = |v: Vec<f64>, totals: &[u64]| -> Vec<f64> {
+        let n = totals.iter().sum::<u64>() as f64;
+        let mean = v
+            .iter()
+            .zip(totals)
+            .map(|(x, &t)| x * t as f64)
+            .sum::<f64>()
+            / n;
+        let spread = v.iter().zip(totals);
+        let sd = (spread
+            .map(|(x, &t)| (x - mean).powi(2) * t as f64)
+            .sum::<f64>()
+            / n)
+            .sqrt();
+        v.iter().map(|x| (x - mean) / sd).collect()
+    };
     let found = match stat {
         Stat::Pearson => (
             0,
@@ -887,7 +1189,9 @@ fn test(
         Stat::TauColumns => (0, Kind::Squares(grid(&|i, _| 1.0 / rows[i] as f64)), None),
         Stat::Linear => {
             let (x, y) = input.values?;
-            linear(0, table, grid(&|i, j| x[kept_rows[i]] * y[kept_columns[j]]))
+            let x = standard(kept_rows.iter().map(|&i| x[i]).collect(), rows);
+            let y = standard(kept_columns.iter().map(|&j| y[j]).collect(), columns);
+            linear(0, table, grid(&|i, j| x[i] * y[j]))
         }
         Stat::Spearman => {
             input.values?;
@@ -902,6 +1206,7 @@ fn test(
                     .collect()
             };
             let (x, y) = (ranks(rows), ranks(columns));
+            let (x, y) = (standard(x, rows), standard(y, columns));
             linear(0, table, grid(&|i, j| x[i] * y[j]))
         }
         Stat::Kappa => {
@@ -985,16 +1290,11 @@ pub(crate) fn significances(
                     Kind::Bowker(pairs) => {
                         bowker_exact(pairs, table(at).value(&kind, &[]), &mut clock)
                     }
-                    // not a sum over the cells: no exact network, so said and left asymptotic
                     Kind::Gamma | Kind::SymmetricLambda => {
-                        let warning = format!(
-                            "CROSSTABS: METHOD=EXACT gives no exact significance for {}; only its asymptotic significance is shown, and METHOD=MC estimates it",
-                            stat.label()
-                        );
-                        if !warnings.contains(&warning) {
-                            warnings.push(warning);
+                        match kind {
+                            Kind::Gamma => table(at).gamma_exact(&mut clock),
+                            _ => table(at).lambda_exact(&mut clock),
                         }
-                        return None;
                     }
                     _ => table(at).exact(&kind, centre, &mut clock),
                 };
@@ -1281,19 +1581,103 @@ mod tests {
         }
     }
 
+    // Expected values: lab/oracles/crosstabs-exact-gamma/oracle.R, which lists every table
+    // with the margins in base R and takes gamma and lambda from their definitions.
     #[test]
-    fn exact_gamma_and_symmetric_lambda_are_left_out_with_a_warning() {
-        let f = table_a();
-        let mut warnings = Vec::new();
-        let found = significances(
-            &input(&f),
-            &[Stat::Gamma, Stat::SymmetricLambda],
-            CrosstabsMethod::Exact { minutes: 0.0 },
-            &mut Random::seeded(1),
-            &mut warnings,
-        );
-        assert!(found.is_empty());
-        assert_eq!(warnings.len(), 2, "{warnings:?}");
+    fn exact_gamma_and_symmetric_lambda_follow_the_listed_tables() {
+        let c = grid(&[
+            &[5.0, 2.0, 1.0, 0.0],
+            &[2.0, 6.0, 3.0, 1.0],
+            &[1.0, 2.0, 4.0, 3.0],
+        ]);
+        let d = grid(&[&[1.0, 4.0], &[2.0, 3.0], &[3.0, 1.0], &[5.0, 0.0]]);
+        // (table, gamma two-sided, one-sided, point; lambda upper, point)
+        for (f, gamma, lambda) in [
+            (
+                table_a(),
+                [0.0008741259, 0.0004370629, 0.0003672798],
+                [0.0290346908, 0.0219755734],
+            ),
+            (
+                table_b(),
+                [0.2435897436, 0.1707459207, 0.1048951049],
+                [0.4463869464, 0.2622377622],
+            ),
+            (
+                c,
+                [0.0016690172, 0.0008542547, 0.0001378101],
+                [0.0426416754, 0.0170610466],
+            ),
+            (
+                d,
+                [0.0060067212, 0.0036384324, 0.0026461327],
+                [0.0473922362, 0.0198459951],
+            ),
+        ] {
+            let mut warnings = Vec::new();
+            let found = significances(
+                &input(&f),
+                &[Stat::Gamma, Stat::SymmetricLambda],
+                CrosstabsMethod::Exact { minutes: 0.0 },
+                &mut Random::seeded(1),
+                &mut warnings,
+            );
+            assert!(warnings.is_empty(), "{warnings:?}");
+            let Outcome::Exact { two, one, point } = found[0].1 else {
+                panic!("{found:?}")
+            };
+            let one = one.expect("signed");
+            for (got, want) in [two, one, point].into_iter().zip(gamma) {
+                assert!((got - want).abs() < 1e-9, "gamma {got} {want}");
+            }
+            let Outcome::Exact { two, one, point } = found[1].1 else {
+                panic!("{found:?}")
+            };
+            assert!(one.is_none());
+            for (got, want) in [two, point].into_iter().zip(lambda) {
+                assert!((got - want).abs() < 1e-9, "lambda {got} {want}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_network_of_gamma_and_lambda_agrees_with_the_listing() {
+        let c = grid(&[
+            &[5.0, 2.0, 1.0, 0.0],
+            &[2.0, 6.0, 3.0, 1.0],
+            &[1.0, 2.0, 4.0, 3.0],
+        ]);
+        for f in [table_a(), table_b(), c] {
+            let (t, ..) = Whole::new(&f, false);
+            for (kind, centre) in [(Kind::Gamma, Some(0.0)), (Kind::SymmetricLambda, None)] {
+                let merged = match kind {
+                    Kind::Gamma => t.gamma_exact(&mut Clock::new(None)),
+                    _ => t.lambda_exact(&mut Clock::new(None)),
+                };
+                let listed = t.listed(&kind, centre, &mut Clock::new(None));
+                let (
+                    Some(Outcome::Exact { two, one, point }),
+                    Some(Outcome::Exact {
+                        two: t2,
+                        one: o2,
+                        point: p2,
+                    }),
+                ) = (merged, listed)
+                else {
+                    panic!()
+                };
+                assert!((two - t2).abs() < 1e-12 && (point - p2).abs() < 1e-12);
+                assert!(one.zip(o2).is_none_or(|(a, b)| (a - b).abs() < 1e-12));
+            }
+        }
+    }
+
+    #[test]
+    fn a_listing_past_its_time_gives_nothing() {
+        let (table, ..) = Whole::new(&table_a(), false);
+        let mut clock = Clock::new(Some(Instant::now() - Duration::from_secs(1)));
+        clock.ticks = 1023;
+        assert_eq!(table.listed(&Kind::Gamma, Some(0.0), &mut clock), None);
     }
 
     fn bowker_input(f: &[Vec<f64>]) -> Input<'_> {

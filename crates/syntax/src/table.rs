@@ -1392,13 +1392,13 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  tables: the chi-square table gets the exact two-sided significance and point probability of\n\
                  Pearson, likelihood ratio, Fisher's test (any size) and linear-by-linear (also one-sided), the\n\
                  McNemar-Bowker line of the chi-square table, and the measures tables an Exact Significance column\n\
-                 for every measure except gamma, eta and the symmetric lambda. TIMER(minutes) bounds each statistic\n\
-                 (0: no bound); one that runs over or needs too much memory keeps only its asymptotic value, with a\n\
+                 for every measure except eta. Gamma and the symmetric lambda are ratios, so their exact test does\n\
+                 more work than the others and can take longer. TIMER(minutes) bounds each statistic (0: no\n\
+                 bound); one that runs over or needs too much memory keeps only its asymptotic value, with a\n\
                  warning. MC instead draws SAMPLES random tables with those totals from the SET SEED generator and\n\
-                 shows the share at least as extreme, with its interval at CIN percent; this covers gamma and the\n\
-                 symmetric lambda too. McNemar-Bowker tests symmetry, so its draws split each pair of mirror cells\n\
-                 by a fair coin, as its exact test does, and do not keep the totals. CMH stays asymptotic. A warning\n\
-                 names gamma and the symmetric lambda under EXACT, where they are shown without an exact value.",
+                 shows the share at least as extreme, with its interval at CIN percent. McNemar-Bowker tests\n\
+                 symmetry, so its draws split each pair of mirror cells by a fair coin, as its exact test does, and\n\
+                 do not keep the totals. CMH stays asymptotic.",
         example: "GET FILE='survey.sav'.\n\
                  CROSSTABS /TABLES=recommend BY region.\n\
                  CROSSTABS /TABLES=switching BY age_group /CELLS=COUNT COLUMN /STATISTICS=CHISQ.\n\
