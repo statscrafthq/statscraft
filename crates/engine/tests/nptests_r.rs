@@ -476,3 +476,27 @@ fn two_independent_samples_with_ties() {
         near(number(intervals, row, 4), upper, 1e-9, "HL upper");
     }
 }
+
+// The null hypothesis names the parameters of the distribution in any unit: values of 1E-8 to
+// 8E-8 give "minimum 1E-8, maximum 8E-8", not "minimum 0, maximum 0".
+#[test]
+fn kolmogorov_smirnov_hypothesis_names_small_parameters() {
+    let tables = run("DATA LIST FREE /x.
+BEGIN DATA
+1E-8 2E-8 3E-8 4E-8 5E-8 6E-8 7E-8 8E-8
+END DATA.
+VARIABLE LEVEL x (SCALE).
+NPTESTS /ONESAMPLE TEST(x) KOLMOGOROV_SMIRNOV(UNIFORM=SAMPLE).");
+    let texts: Vec<&str> = tables
+        .iter()
+        .flat_map(|t| t.rows.iter().flatten())
+        .filter_map(|c| match c {
+            Cell::Text(t) if t.contains("Uniform distribution") => Some(t.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(!texts.is_empty(), "no hypothesis text");
+    for text in texts {
+        assert!(text.contains("(minimum 1E-8, maximum 8E-8)"), "{text}");
+    }
+}

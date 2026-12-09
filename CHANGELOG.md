@@ -56,6 +56,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - EXAMINE /MESTIMATORS also takes the spelling HAMPELS for HAMPEL.
 - [CROSSTABS](docs/commands/crosstabs.md) gives Fisher's exact test of a 2 x 2 table of any realistic size; past five million cases its cells were left empty without a word. Only a table of more than about 9E15 cases goes without it, with a note under the table.
 - [AGGREGATE](docs/commands/aggregate.md) takes OVERWRITE=YES, which lets a target replace the variable of its name, and /DOCUMENT, which keeps the document lines in an aggregated file; both were refused. An aggregated file now leaves the document lines behind without /DOCUMENT, as the manual says.
+- The hypothesis text of [NPTESTS](docs/commands/nptests.md) Kolmogorov-Smirnov tests shows very small or very large parameters in E notation ("minimum 1E-8"); before, values below 0.0000005 showed as 0.
 
 ## 0.62.0 (2026-12-08)
 
