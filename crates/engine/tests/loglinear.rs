@@ -286,11 +286,11 @@ fn hiloglinear_structural_zeros_adjust_the_df() {
 #[test]
 fn hiloglinear_cell_weights_above_1_act_as_1_with_a_warning() {
     // the algorithm starts each cell at its weight cut to 0..1: 2 and 1 give the same fit
-    let lr = |weights: &str| {
+    let lr = |weights: &str, criteria: &str| {
         let r = run(
             RATINGS,
             &format!(
-                "HILOGLINEAR before after (1,3) /CWEIGHT=({weights}) {TIGHT} /DESIGN=before after."
+                "HILOGLINEAR before after (1,3) /CWEIGHT=({weights}) {criteria} /DESIGN=before after."
             ),
         );
         let warned = r
@@ -305,11 +305,15 @@ fn hiloglinear_cell_weights_above_1_act_as_1_with_a_warning() {
             warned,
         )
     };
-    let (two, warned) = lr("2 1 0 3*1 0 2*1");
-    let (one, plain) = lr("2*1 0 3*1 0 2*1");
+    let (two, warned) = lr("2 1 0 3*1 0 2*1", TIGHT);
+    let (one, plain) = lr("2*1 0 3*1 0 2*1", TIGHT);
     close(two, 38.0385447823, 1e-8);
     close(one, two, 1e-12);
     assert!(warned && !plain);
+    // also under the default criteria, whose CONVERGE takes the weight as cut
+    let (two, _) = lr("2 1 0 3*1 0 2*1", "");
+    let (one, _) = lr("2*1 0 3*1 0 2*1", "");
+    close(one, two, 1e-12);
 }
 
 #[test]

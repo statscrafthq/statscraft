@@ -13,7 +13,7 @@
 //! - Fitting starts from 1 in every cell, or from the cell weight cut to [0, 1] under CWEIGHT
 //!   (a 0 is a structural zero), and scales the fitted table to each margin of the generating
 //!   class in turn. A cycle that moves no cell by CONVERGE or more stops it; the default is the
-//!   larger of 0.25 and a thousandth of the largest count times its cell weight. At most
+//!   larger of 0.25 and a thousandth of the largest count times its cell weight (cut to 1). At most
 //!   ITERATE cycles.
 //! - Pearson chi-square over cells fitted above 0; likelihood ratio over cells with a count
 //!   and a fit above 0. Unadjusted df: cells minus parameters (1 plus the product of
@@ -771,11 +771,8 @@ impl Context<'_> {
                 "HILOGLINEAR: cases in cells with a cell weight of 0 are not used".to_string(),
             );
         }
-        let largest = n
-            .iter()
-            .zip(cweights.iter().flatten().chain(std::iter::repeat(&1.0)))
-            .map(|(n, w)| n * w)
-            .fold(0.0, f64::max);
+        // with the weight as the fit uses it, cut to 1, so a weight above 1 acts as 1 here too
+        let largest = n.iter().zip(&m0).map(|(n, w)| n * w).fold(0.0, f64::max);
         let problem = Problem {
             levels: self.levels,
             n: n.clone(),
