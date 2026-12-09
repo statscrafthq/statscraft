@@ -8,7 +8,7 @@ Generalized linear mixed model: a target with a normal, binomial, multinomial, g
 
 ```text
 GENLINMIXED [/DATA_STRUCTURE SUBJECTS=field[*field...] [REPEATED_MEASURES=field[*field...]]
-          [COVARIANCE_TYPE=DIAGONAL | type]]
+          [COVARIANCE_TYPE=DIAGONAL | type] [SPCOORDS=field ...]]
    /FIELDS TARGET=field [TRIALS=NONE | VALUE(n) | FIELD(field)] [ANALYSIS_WEIGHT=field]
           [OFFSET=NONE | VALUE(x) | FIELD(field)]
    [/TARGET_OPTIONS [REFERENCE=value]
@@ -37,7 +37,7 @@ effects: a field, a\*b or a BY b, a(b); a field of scale level is a covariate, a
 
 INPUTS\_CATEGORY\_ORDER sorts the levels of every factor up (the default) or down, or keeps the order in which the cases show them (DATA); the last level is the reference, with its parameter set to 0.
 
-type: VARIANCE\_COMPONENTS (the default on RANDOM: one variance per effect; on DATA\_STRUCTURE the same as DIAGONAL), IDENTITY, DIAGONAL, UNSTRUCTURED, COMPOUND\_SYMMETRY, AR1, ARH1, ARMA11, CSH or TOEPLITZ, as the types of MIXED.
+type: VARIANCE\_COMPONENTS (the default on RANDOM: one variance per effect; on DATA\_STRUCTURE the same as DIAGONAL), IDENTITY, DIAGONAL, UNSTRUCTURED, COMPOUND\_SYMMETRY, AR1, ARH1, ARMA11, CSH or TOEPLITZ, as the types of MIXED. DATA\_STRUCTURE also takes the spatial types of MIXED, SP\_POWER, SP\_EXPONENTIAL, SP\_GAUSSIAN, SP\_LINEAR, SP\_LINEARLOG and SP\_SPHERICAL, with SPCOORDS naming the fields that place each measurement (other types ignore it).
 
 Without DISTRIBUTION a scale target is NORMAL, and one with TRIALS or a categorical one of two values BINOMIAL; the link defaults to IDENTITY, LOGIT, POWER(-1) for GAMMA, POWER(-2) for INVERSE\_GAUSSIAN and LOG for POISSON and NEGATIVE\_BINOMIAL. BINOMIAL takes either events with TRIALS or a target of two values; then the last value in TARGET\_CATEGORY\_ORDER (or REFERENCE) is the reference and the model is for the other one.
 
