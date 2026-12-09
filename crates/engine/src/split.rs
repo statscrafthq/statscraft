@@ -818,18 +818,25 @@ fn merge(names: &[String], group: Vec<(Vec<String>, Table)>) -> Table {
             }
         }
     }
-    let captions: Vec<&String> = group
-        .iter()
-        .filter_map(|(_, t)| t.caption.as_ref())
-        .collect();
-    if captions.iter().any(|c| Some(*c) != first.caption.as_ref()) {
-        let mut distinct: Vec<&String> = Vec::new();
-        for caption in captions {
-            if !distinct.contains(&caption) {
-                distinct.push(caption);
+    // a caption that every group has stays as it is; any other names the groups it is about,
+    // since a note of one group (such as that it found nothing) is not true of the others
+    if group.iter().any(|(_, t)| t.caption != first.caption) {
+        let mut distinct: Vec<(&String, Vec<String>)> = Vec::new();
+        for (values, part) in &group {
+            let Some(caption) = &part.caption else {
+                continue;
+            };
+            let name = group_name(Some(names), values);
+            match distinct.iter().position(|(c, _)| *c == caption) {
+                Some(at) => distinct[at].1.push(name),
+                None => distinct.push((caption, vec![name])),
             }
         }
-        table.caption = Some(distinct.into_iter().cloned().collect::<Vec<_>>().join("\n"));
+        let lines: Vec<String> = distinct
+            .iter()
+            .map(|(caption, who)| format!("{}: {caption}", who.join("; ")))
+            .collect();
+        table.caption = Some(lines.join("\n"));
     }
     table
 }

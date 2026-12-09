@@ -469,6 +469,32 @@ LIST.");
     assert!(warnings.iter().any(|w| w.contains("the weight is ignored")));
 }
 
+/// LAYERED joins the groups' tables into one: a note that only one group gives (it found
+/// nothing) names that group, and a note every group gives stays as it is.
+#[test]
+fn a_layered_note_of_one_group_names_its_group() {
+    let (tables, _) = run("DATA LIST FREE /g id.
+BEGIN DATA
+1 1
+1 1
+2 3
+2 4
+END DATA.
+SPLIT FILE LAYERED BY g.
+VALIDATEDATA ID=id.");
+    let duplicates = titled(&tables, "Duplicate Identifiers");
+    expect(duplicates, &[&["1", "1", "1", "1"], &["", "1", "2", "1"]]);
+    assert_eq!(
+        duplicates.caption.as_deref(),
+        Some("g = 2: No two cases share an identifier.")
+    );
+    let incomplete = titled(&tables, "Incomplete Identifiers");
+    assert_eq!(
+        incomplete.caption.as_deref(),
+        Some("Every case has a complete identifier.")
+    );
+}
+
 /// Households: two single-variable rules and one cross-variable rule, with outcome variables
 /// made by COMPUTE; one broken rule and two broken links.
 const HOMES: &str = "DATA LIST FREE /hid age kids (F2) status (A6).

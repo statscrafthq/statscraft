@@ -408,6 +408,29 @@ fn method_exact_chi_square_ks_and_median() {
     near(value(median, "Exact Sig.", 1), 0.00384752730837753, 12);
 }
 
+/// The note on small expected frequencies is each layered group's own and says which group:
+/// 6 cases in two categories expect 3 each, 10 cases expect 5 each.
+#[test]
+fn layered_chi_square_notes_name_their_group() {
+    let (tables, _) = run("DATA LIST FREE /g x.
+BEGIN DATA
+1 3  1 3  1 7  1 7  1 7  1 3
+2 7  2 3  2 3  2 7  2 3  2 7  2 3  2 3  2 7  2 3
+END DATA.
+SPLIT FILE LAYERED BY g.
+NPAR TESTS /CHISQUARE=x.");
+    let test = nth(&tables, "Chi-Square Test Statistics", 0);
+    assert_eq!(
+        test.caption.as_deref(),
+        Some(
+            "g = 1: x: 2 cells (100.0%) have expected frequencies less than 5. The minimum \
+             expected cell frequency is 3.\n\
+             g = 2: x: 0 cells (0.0%) have expected frequencies less than 5. The minimum \
+             expected cell frequency is 5."
+        )
+    );
+}
+
 #[test]
 fn weights_repeat_cases() {
     let weighted = "COMPUTE w2 = RND(weight * 2).\nWEIGHT BY w2.\n";
