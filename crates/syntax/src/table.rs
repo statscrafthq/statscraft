@@ -1611,7 +1611,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         summary: "Spearman's rho and Kendall's tau-b rank correlations with significance.",
         syntax: "NONPAR CORR [/VARIABLES=]varlist [WITH varlist] [/varlist ...]\n\
                  \x20           [/PRINT=SPEARMAN | KENDALL | BOTH  TWOTAIL | ONETAIL  SIG | NOSIG\n\
-                 \x20                   FULL | LOWER | LNODIAG] [/MISSING=PAIRWISE | LISTWISE [INCLUDE]] [/SAMPLE]\n\
+                 \x20                   FULL | LOWER | LNODIAG | NOMATRIX] [/MISSING=PAIRWISE | LISTWISE [INCLUDE]] [/SAMPLE]\n\
                  \x20           [/MATRIX=OUT(* | 'file' | dataset)] [/CI [METHOD(FHP | CC | BW)] [CILEVEL(95)]].\n\
                  CI adds the lower and upper limit of each coefficient by Fisher's transformation. For Spearman's rho\n\
                  the standard error is sqrt(1.06 / (W - 3)) (FHP, the default), or\n\
@@ -1619,6 +1619,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  transformed rho and W the sum of the weights of the pair; for Kendall's tau-b it is\n\
                  sqrt(0.437 / (W - 4)), with W above 4, whatever METHOD says. ONETAIL gives a bound as in\n\
                  CORRELATIONS.\n\
+                 NOMATRIX with CI shows, instead of the matrix, a Confidence Intervals table with one row for each\n\
+                 coefficient and different pair of variables and the statistics of the matrix as its columns;\n\
+                 without CI it is FULL.\n\
                  MATRIX writes the last list without WITH: the records N (as in CORRELATIONS) and RHO, or TAUB\n\
                  when only KENDALL is asked (BOTH writes rho alone), with VARNAME_ and one set per SPLIT FILE group.\n\
                  A list alone gives a square matrix, WITH a rectangular one (left variables in rows). Ties get\n\

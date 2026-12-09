@@ -1178,6 +1178,133 @@ fn nonpar_corr_ci_uses_the_three_standard_errors_of_spearmans_rho() {
     );
 }
 
+// NONPAR CORR /PRINT=NOMATRIX with /CI: no matrix, each different pair once per coefficient
+// with its coefficient, significance, N and interval (R in lab/oracles/w3d-corr: cor.test with
+// exact = FALSE, the manual's intervals); without /CI the keyword gives the full matrix.
+#[test]
+fn nonpar_corr_nomatrix_lists_each_pair_with_its_interval() {
+    let mut engine = Engine::default();
+    let t = run(
+        &mut engine,
+        &format!("{GAPS}NONPAR CORR a b c /PRINT=BOTH NOMATRIX /CI."),
+    );
+    assert!(!t.iter().any(|t| t.title == "Correlations"));
+    let table = t.iter().find(|t| t.title == "Confidence Intervals").unwrap();
+    assert_eq!(
+        table.columns,
+        [
+            "",
+            "",
+            "",
+            "Correlation Coefficient",
+            "Sig. (2-tailed)",
+            "N",
+            "95% CI Lower (2-tailed)",
+            "95% CI Upper (2-tailed)"
+        ]
+    );
+    let expected = [
+        (
+            "Kendall's tau_b",
+            "a",
+            "b",
+            [
+                0.3230495338451,
+                0.02722536666763,
+                24.0,
+                0.04530033667707,
+                0.5544370784111,
+            ],
+        ),
+        (
+            "",
+            "a",
+            "c",
+            [
+                -0.05544565326087,
+                0.7114753254714,
+                23.0,
+                -0.3388084355161,
+                0.2371392188476,
+            ],
+        ),
+        (
+            "",
+            "b",
+            "c",
+            [
+                0.2813852813853,
+                0.06682258499832,
+                22.0,
+                -0.01620116361587,
+                0.533177477144,
+            ],
+        ),
+        (
+            "Spearman's rho",
+            "a",
+            "b",
+            [
+                0.4179169483443,
+                0.04213824413093,
+                24.0,
+                0.004822178237301,
+                0.7091683389793,
+            ],
+        ),
+        (
+            "",
+            "a",
+            "c",
+            [
+                -0.08005930563163,
+                0.7165129500095,
+                23.0,
+                -0.4864876347818,
+                0.3548543637173,
+            ],
+        ),
+        (
+            "",
+            "b",
+            "c",
+            [
+                0.3709768492377,
+                0.08918063289216,
+                22.0,
+                -0.07325267114208,
+                0.692370590729,
+            ],
+        ),
+    ];
+    assert_eq!(table.rows.len(), expected.len());
+    for (row, (method, x, y, want)) in table.rows.iter().zip(expected) {
+        let lead = if method.is_empty() {
+            Cell::Empty
+        } else {
+            Cell::Text(method.to_string())
+        };
+        assert_eq!(row[0], lead);
+        for (got, want) in pair_numbers(&row[1..], x, y).into_iter().zip(want) {
+            near(Some(got), want, &format!("{method} {x} {y}"));
+        }
+    }
+    // without /CI NOMATRIX is FULL
+    let plain = run(
+        &mut engine,
+        &format!("{GAPS}NONPAR CORR a b c /PRINT=BOTH NOMATRIX."),
+    );
+    let full = run(
+        &mut engine,
+        &format!("{GAPS}NONPAR CORR a b c /PRINT=BOTH FULL."),
+    );
+    assert_eq!(plain[0].title, "Correlations");
+    assert_eq!(
+        (&plain[0].columns, &plain[0].rows),
+        (&full[0].columns, &full[0].rows)
+    );
+}
+
 // Kendall's tau-b gets Fisher's interval with the standard error sqrt(0.437 / (W - 4)) of the
 // Algorithms manual, whatever METHOD says (R in lab/oracles/w3d-corr, tau-b from cor()).
 #[test]

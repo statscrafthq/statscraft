@@ -44,6 +44,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - A string variable can take the AHEX format with [FORMATS](docs/commands/formats.md), PRINT FORMATS and WRITE FORMATS (twice its width), which LIST, PRINT and WRITE show as hex digits and data files keep; [ALTER TYPE](docs/commands/alter-type.md) AHEXMIN gives the AHEX format, and an AHEX target sets half its width in bytes. Data files with AHEX strings read with the right width.
 - [CORRELATIONS](docs/commands/correlations.md) accepts /PRINT=NOMATRIX: together with /CI it lists each pair of variables once with its coefficient and interval instead of the matrix. Before, the keyword was refused and stopped the whole syntax file.
 - [NONPAR CORR](docs/commands/nonpar-corr.md) /CI now gives Kendall's tau-b its confidence interval too, instead of leaving it out.
+- [NONPAR CORR](docs/commands/nonpar-corr.md) /PRINT=NOMATRIX with /CI lists each pair of variables once per coefficient with its interval instead of the matrix; before, the keyword was accepted and did nothing.
 
 ## 0.62.0 (2026-12-08)
 

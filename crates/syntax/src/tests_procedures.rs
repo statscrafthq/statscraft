@@ -914,6 +914,10 @@ fn nonpar_corr() {
         panic!()
     };
     assert!(!c.spearman && c.kendall && !c.listwise && !c.flag);
+    let Command::NonparCorr(c) = one("NONPAR CORR a b /PRINT=NOMATRIX /CI.") else {
+        panic!()
+    };
+    assert_eq!(c.layout, CorrelationsLayout::NoMatrix);
     // both keywords in one list, in either order, are BOTH
     for source in [
         "NONPAR CORR a b /PRINT=KENDALL SPEARMAN.",

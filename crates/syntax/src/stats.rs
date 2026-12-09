@@ -973,8 +973,8 @@ pub(crate) fn nonpar_corr(p: &mut Parser) -> PResult<Command> {
                 ("FULL", &[7]),
                 ("LOWER", &[8]),
                 ("LNODIAG", &[9]),
-                // the table is suppressed only together with /CI; without it FULL applies
-                ("NOMATRIX", &[7]),
+                // the engine leaves the matrix out only together with /CI; without it FULL applies
+                ("NOMATRIX", &[10]),
             ];
             // SPEARMAN and KENDALL given together name both coefficients, which is what BOTH
             // says; the manual shows them as alternatives and is silent on a pair
@@ -990,7 +990,8 @@ pub(crate) fn nonpar_corr(p: &mut Parser) -> PResult<Command> {
                     6 => (spearman, kendall) = (true, true),
                     7 => command.layout = CorrelationsLayout::Full,
                     8 => command.layout = CorrelationsLayout::Lower,
-                    _ => command.layout = CorrelationsLayout::LowerNoDiagonal,
+                    9 => command.layout = CorrelationsLayout::LowerNoDiagonal,
+                    _ => command.layout = CorrelationsLayout::NoMatrix,
                 }
             }
             if spearman || kendall {
