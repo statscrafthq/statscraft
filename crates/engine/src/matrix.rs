@@ -228,7 +228,7 @@ pub(crate) fn symmetric_eigen(a: &Matrix) -> Vec<(f64, Vec<f64>)> {
                 if apq == 0.0 {
                     continue;
                 }
-                if apq.abs() <= f64::EPSILON * (m[p][p] * m[q][q]).abs().sqrt() {
+                if apq.abs() <= f64::EPSILON * m[p][p].abs().sqrt() * m[q][q].abs().sqrt() {
                     m[p][q] = 0.0;
                     m[q][p] = 0.0;
                     continue;
