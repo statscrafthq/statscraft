@@ -1,4 +1,6 @@
-//! GLM repeated measures: PRINT TEST(MMATRIX) shows the whole transformation. Invented data.
+//! GLM repeated measures: PRINT TEST(MMATRIX) shows the whole transformation, and the tests of
+//! heteroskedasticity, which belong to a univariate model, are refused with a warning. Invented
+//! data.
 
 use crate::common::find;
 use statscraft_engine::{Cell, Engine, Table};
@@ -50,4 +52,18 @@ fn mmatrix_shows_the_average_and_every_within_contrast() {
             assert!((x - v).abs() < 1e-12, "{x} vs {v}");
         }
     }
+}
+
+#[test]
+fn heteroskedasticity_tests_are_refused_with_wsfactor() {
+    let (tables, warnings) = run("GLM y1 y2 y3 y4 BY g /WSFACTOR=time 4 /PRINT=MBP WHITE.\n");
+    assert!(
+        warnings.iter().any(|w| w.contains("not available with WSFACTOR")),
+        "{warnings:?}"
+    );
+    assert!(
+        !tables
+            .iter()
+            .any(|t| t.title.contains("Breusch-Pagan") || t.title.contains("White"))
+    );
 }

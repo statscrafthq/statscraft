@@ -6062,6 +6062,14 @@ impl Engine {
         label_of: &dyn Fn(usize, usize) -> String,
     ) -> Result<Vec<Table>, Error> {
         let ws = &command.wsfactors;
+        let asked = &command.print;
+        if asked.mbp || asked.bp || asked.f_test || asked.white {
+            // the repeated measures PRINT list has no tests of heteroskedasticity
+            warnings.push(
+                "GLM: PRINT MBP, BP, F and WHITE test the residuals of a univariate model and are not available with WSFACTOR; they are left out"
+                    .into(),
+            );
+        }
         let r: usize = ws.iter().map(|w| w.levels).product();
         if !dependents.len().is_multiple_of(r) {
             return Err(Error(format!(
