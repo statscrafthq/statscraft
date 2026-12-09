@@ -2085,7 +2085,18 @@ impl Engine {
         }
         let mut tables = match command {
             Command::Frequencies(command) => self.frequencies(command),
-            Command::Ctables(command) => self.ctables(command),
+            Command::Ctables(command) => {
+                if !command.ignored.is_empty() {
+                    let (list, verb) = match command.ignored.len() {
+                        1 => (command.ignored[0].clone(), "does"),
+                        _ => (command.ignored.join(", "), "do"),
+                    };
+                    self.warn(format!(
+                        "CTABLES /FORMAT: {list} {verb} not change the output; columns are as wide as their contents"
+                    ));
+                }
+                self.ctables(command)
+            }
             Command::Descriptives(command) => self.descriptives(command),
             Command::Crosstabs(command) => self.crosstabs(command),
             Command::MultResponse(command) => self.mult_response(command),

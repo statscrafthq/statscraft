@@ -1644,3 +1644,23 @@ fn the_standard_error_of_a_mean_rounds_the_cell_weight() {
         assert!((got.unwrap() - want).abs() < 1e-6, "{row:?}");
     }
 }
+
+#[test]
+fn column_width_keywords_warn_that_they_change_nothing() {
+    let source = "DATA LIST FREE / a.\nBEGIN DATA\n1 2 2\nEND DATA.\n";
+    let mut engine = Engine::default();
+    let plain = run_on(&mut engine, &format!("{source}CTABLES /TABLE a [COUNT].")).unwrap();
+    assert!(engine.warnings().is_empty(), "{:?}", engine.warnings());
+    let widths = run_on(
+        &mut engine,
+        &format!("{source}CTABLES /FORMAT MINCOLWIDTH=40 UNITS=CM /TABLE a [COUNT]."),
+    )
+    .unwrap();
+    assert_eq!(engine.warnings().len(), 1, "{:?}", engine.warnings());
+    let warning = &engine.warnings()[0];
+    assert!(
+        warning.contains("MINCOLWIDTH, UNITS") && warning.contains("not change the output"),
+        "{warning}"
+    );
+    assert_eq!(plain[0].rows, widths[0].rows);
+}

@@ -688,3 +688,12 @@ fn quoted_values_make_ranges_in_lists_and_computed_categories() {
         "['01-JAN-2020' THRU '31-DEC-2020'] + ['15-OCT-1582']"
     );
 }
+
+#[test]
+fn column_widths_are_read_and_listed_as_ignored() {
+    let c = one(
+        "CTABLES /FORMAT MINCOLWIDTH=40 MAXCOLWIDTH=DEFAULT UNITS=CM MINCOLWIDTH=DEFAULT /TABLE a.",
+    );
+    assert_eq!(c.ignored, ["MINCOLWIDTH", "MAXCOLWIDTH", "UNITS"]);
+    assert!(one("CTABLES /FORMAT EMPTY=BLANK /TABLE a.").ignored.is_empty());
+}

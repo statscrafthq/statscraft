@@ -32,6 +32,9 @@ pub struct Ctables {
     /// `/PPROPERTIES` in source order; they add up, a later setting replacing an earlier one.
     pub pproperties: Vec<Pproperties>,
     pub tables: Vec<CtablesTable>,
+    /// `/FORMAT` keywords that are read but change nothing (the column widths and their
+    /// units), in source order, each once.
+    pub ignored: Vec<String>,
 }
 
 /// `/PCOMPUTE &name = EXPR(expression)`: a category computed from other categories.
@@ -1114,19 +1117,30 @@ fn format_subcommand(p: &mut Parser, command: &mut Ctables) -> PResult<()> {
         } else if p.eat_keyword("MISSING") {
             equals(p)?;
             command.missing = Some(p.string("a quoted text")?);
-        } else if p.eat_keyword("MINCOLWIDTH") || p.eat_keyword("MAXCOLWIDTH") {
+        } else if let Some(keyword) = ["MINCOLWIDTH", "MAXCOLWIDTH"]
+            .into_iter()
+            .find(|k| p.eat_keyword(k))
+        {
             // column widths only matter to fixed-width output, which sizes columns itself
             equals(p)?;
             if !p.eat_keyword("DEFAULT") && p.number().is_none() {
                 return Err(p.unexpected(&["DEFAULT", "a number"]));
             }
+            ignore(command, keyword);
         } else if p.eat_keyword("UNITS") {
             choice(p, &["POINTS", "INCHES", "CM"])?;
+            ignore(command, "UNITS");
         } else {
             return Err(p.unexpected(&["EMPTY", "MISSING", "MINCOLWIDTH", "MAXCOLWIDTH", "UNITS"]));
         }
     }
     Ok(())
+}
+
+fn ignore(command: &mut Ctables, keyword: &str) {
+    if !command.ignored.iter().any(|k| k == keyword) {
+        command.ignored.push(keyword.into());
+    }
 }
 
 fn slabels(p: &mut Parser, table: &mut CtablesTable) -> PResult<()> {
@@ -1499,6 +1513,7 @@ pub(crate) fn ctables(p: &mut Parser) -> PResult<Command> {
         pcomputes: Vec::new(),
         pproperties: Vec::new(),
         tables: Vec::new(),
+        ignored: Vec::new(),
     };
     let mut first = true;
     loop {

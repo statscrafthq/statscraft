@@ -62,6 +62,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - [CROSSTABS](docs/commands/crosstabs.md) takes /HIDESMALLCOUNTS [COUNT=n]: a count below n shows as "<n" and its percentages are left empty.
 - [BREAKDOWN](docs/commands/breakdown.md) runs MEANS, as another name for it.
 - [REPORT](docs/commands/report.md) with ONEBREAKCOLUMN ON shows every break level's value on a line of its own, inner levels and their summary titles indented, instead of letting the inner level overwrite the outer one.
+- [CTABLES](docs/commands/ctables.md) warns when FORMAT gives MINCOLWIDTH, MAXCOLWIDTH or UNITS, which do not change the output.
 
 ## 0.62.0 (2026-12-08)
 
