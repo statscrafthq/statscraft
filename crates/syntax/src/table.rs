@@ -599,7 +599,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  NOMISSING): counts, or with PERCENT shares of the whole pie. HISTOGRAM (numeric variables) counts\n\
                  the valid values in equal bins: Sturges' number of bins, a width of 1, 2 or 5 times a power of\n\
                  ten (at least 1 for whole values); NORMAL adds the normal curve of all valid values. MIN(n) and\n\
-                 MAX(n) leave out the values outside; the n of FREQ(n) or PERCENT(n) is the top of the axis. Of\n\
+                 MAX(n) leave out the values outside. The n of FREQ(n) or PERCENT(n) is the top of the axis when\n\
+                 it reaches the tallest bar; a smaller n is ignored and the axis is scaled as without it. Of\n\
                  FREQ and PERCENT, MISSING and NOMISSING, NORMAL and NONORMAL the first given counts. A chart\n\
                  comes as its numbers: a data table in the text output, its description with --json, and a\n\
                  Vega-Lite specification with --vega-lite.",
@@ -1285,7 +1286,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  The row Valid N (listwise) counts the cases valid on every listed variable. String variables get no\n\
                  statistics; a warning names them. var (name) in the list adds a z-score under that name; SAVE adds\n\
                  one for every variable, named Z plus the variable name (ZSC001 to ZSC099, STDZ01 to STDZ09,\n\
-                 ZZZZ01 to ZZZZ09, ZQZQ01 to ZQZQ09 when that name is taken), labeled Zscore: plus the label.",
+                 ZZZZ01 to ZZZZ09, ZQZQ01 to ZQZQ09 when that name is taken). Its label is Zscore: and the\n\
+                 variable label; Zscore(name) when the variable has no label, and Zscore(name) and the label when\n\
+                 the z-score got one of those other names.",
         example: "GET FILE='survey.sav'.\n\
                  DESCRIPTIVES age spend satisfaction.\n\
                  DESCRIPTIVES spend /STATISTICS=MEAN SEMEAN STDDEV MIN MAX.\n\
@@ -1312,8 +1315,10 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  keeps user-missing values as categories.\n\
                  STATISTICS alone is CHISQ: Pearson, likelihood ratio, linear-by-linear (numeric variables), and for\n\
                  a 2 x 2 table Fisher's exact test (on whole counts, rounded or truncated by COUNT) and the\n\
-                 continuity correction. ALL is every statistic, CMH with 1. Each measure gives its value, asymptotic\n\
-                 standard error, approximate T and significance; a table with one row or column gets none but\n\
+                 continuity correction. ALL is every statistic, CMH with 1. Phi, Cramer's V and the contingency\n\
+                 coefficient give their value and significance, eta only its value, Goodman and Kruskal's tau its\n\
+                 value, asymptotic standard error and significance, and every other measure also the approximate\n\
+                 T. A table with one row or column gets no measure but\n\
                  kappa. Symmetric Measures holds PHI (phi, Cramer's V), CC (contingency coefficient), BTAU, CTAU\n\
                  (Kendall's tau-b, tau-c), GAMMA and CORR (Spearman, Pearson; numeric only). Directional Measures\n\
                  holds LAMBDA (lambda, Goodman and Kruskal's tau), UC (uncertainty coefficient), D (Somers' d) and\n\
@@ -1753,10 +1758,12 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  unmarked values. COMPARE=GROUPS (default) gives each dependent one plot with a box per cell;\n\
                  VARIABLES puts all dependents in one plot, grouped by cell. STEMLEAF lists the cases past the\n\
                  outlier bounds as extremes. NPPLOT adds the normal Q-Q plot (each distinct value against the normal\n\
-                 score of its mean rank over W + 1) and the detrended one. SPREADLEVEL needs a factor: per cell the\n\
-                 log of the interquartile range against the log of the median, with the slope and the power it\n\
-                 suggests (1 minus the slope); with a power p the values are raised to p first (0 takes logs), and\n\
-                 the Test of Homogeneity of Variance table gives Levene's tests on the same values. ALL is every plot.\n\
+                 score of its mean rank over W + 1) and the detrended one. SPREADLEVEL needs a factor. Alone it plots,\n\
+                 per cell, the natural log of the interquartile range against the natural log of the median, with\n\
+                 the slope and the power it suggests (1 minus the slope). SPREADLEVEL(p) first raises the values to\n\
+                 p (0 takes natural logs) and plots the interquartile range of those values against their median,\n\
+                 unlogged, with the slope only. The Test of Homogeneity of Variance table gives Levene's tests on\n\
+                 the same values. ALL is every plot.\n\
                  LISTWISE (default) leaves out a case missing on any dependent or factor, PAIRWISE only from the\n\
                  analyses of that variable. INCLUDE makes user-missing values of the dependents valid, REPORT makes\n\
                  missing values of the factors categories. Weighted when a weight variable is set (Shapiro-Wilk rounds\n\
@@ -5942,6 +5949,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  \x20  [/SUBPOP TABLE=var [BY var ...] [DISPLAY=LAYERED | SEPARATE]]\n\
                  \x20  [/MISSING [SCOPE=ANALYSIS | LISTWISE] [CLASSMISSING=EXCLUDE | INCLUDE]]\n\
                  \x20  [/JOINTPROB FILE='file' | dataset].\n\
+                 At least one of MEAN, SUM and RATIO is required, and MEAN and SUM need SUMMARY VARIABLES.\n\
                  The design comes from a plan written by CSPLAN; WEIGHT and SPLIT FILE do not apply. A case\n\
                  with a missing or non-positive weight, or a missing stratum, cluster, population size or\n\
                  inclusion probability, leaves the design. Totals are weighted sums; a mean is the total over\n\
