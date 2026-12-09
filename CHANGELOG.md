@@ -48,6 +48,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - [LOGISTIC REGRESSION](docs/commands/logistic-regression.md) fits a covariate in large units (such as x * 10000000) to the end instead of stopping after one step, and its leverage, Cook's distance, studentized residuals and DFBETA no longer depend on a covariate's distance from 0.
 - [LOGISTIC REGRESSION](docs/commands/logistic-regression.md) /ID labels the cases of the casewise list with the value labels of the ID variable, cut to eight characters, as it does strings.
 
+- PROBIT fits a model with as many dose groups as parameters: the chi-square test has 0 degrees of freedom and no significance.
 - [PROBIT](docs/commands/probit.md) confidence limits and relative median potency keep their digits for a dose far from 0, such as a dose plus 100000000.
 ## 0.62.0 (2026-12-08)
 
