@@ -47,6 +47,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - [NOMREG](docs/commands/nomreg.md) finds quasi-complete separation when LCONVERGE ends the fit early, and shows the estimates of separated data without standard errors.
 - [CSORDINAL](docs/commands/csordinal.md) finds quasi-complete separation as PLUM does, also when LCONVERGE ends the fit, instead of showing a coefficient of -102 with a standard error of 0.9.
 - [NOMREG](docs/commands/nomreg.md) PRINT=IC alone shows the Model Fitting Information table with AIC and BIC, instead of nothing.
+- NOMREG ignores TEST with a stepwise method on MODEL, with a warning, as the manual says; it used to stop with an error when the method left the tested effect out.
 
 ## 0.62.0 (2026-12-08)
 

@@ -1068,3 +1068,34 @@ fn print_ic_alone_shows_the_information_criteria() {
         check(&t, MFI, "Final", M2LL, 142.367209019);
     }
 }
+
+/// TEST with a stepwise method: the manual has TEST ignored then (the two exclude each other).
+/// It used to run on the final model, and to stop the whole command with an error when the
+/// method left the tested effect out (here km cannot enter with PIN 1E-5). Now both give the
+/// step summary and a warning, and no test.
+#[test]
+fn test_is_ignored_with_a_stepwise_method() {
+    for stepwise in ["", " /STEPWISE=PIN(0.00001)"] {
+        let mut engine = Engine::default();
+        let t = run(
+            &mut engine,
+            &format!(
+                "{DATA}NOMREG mode BY district WITH km /MODEL=district | FORWARD=km{stepwise}\n\
+                 /TEST=km 1."
+            ),
+        );
+        assert!(
+            engine
+                .warnings()
+                .iter()
+                .any(|w| w.contains("TEST is ignored")),
+            "{stepwise}: {:?}",
+            engine.warnings()
+        );
+        assert!(t.iter().any(|t| t.title == "Step Summary"), "{stepwise}");
+        assert!(
+            !t.iter().any(|t| t.title.starts_with("Custom Hypothesis Test")),
+            "{stepwise}"
+        );
+    }
+}
