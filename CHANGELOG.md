@@ -60,6 +60,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - MATRIX WRITE with an A format cuts a longer string to the width, as PRINT does, instead of writing asterisks.
 - MATRIX READ in free field reads two commas with nothing between them as a missing value, as DATA LIST FREE does, instead of dropping it and shifting the values that follow; a value that is not a number names its record and file in the error.
 - [MATRIX](docs/commands/matrix.md): INV, SOLVE, CHOL, EVAL, SVAL and CALL EIGEN and SVD of a matrix with a missing or infinite element give a missing result throughout instead of a mix of missing cells and numbers (SOLVE only in the columns whose right-hand side has one), and ALL and ANY count a missing element as false.
+- IDF functions at a probability of 0 or 1 give the end of the distribution's range when it is finite and system-missing (an error in [MATRIX](docs/commands/matrix.md)) when it is not, for every distribution; IDF.CHISQ(1, 3) no longer gives 2047. In MATRIX, CDF, SIG and PDF functions of an infinite value give their limits, such as 1 for CDF.F and CDF.POISSON.
 
 ## 0.62.0 (2026-12-08)
 

@@ -1409,3 +1409,28 @@ fn block_keeps_to_the_limit_on_elements() {
     let tables = matrix("PRINT BLOCK({1, 2}, 3).");
     close(&numbers(&tables[0]), &[&[1.0, 2.0, 0.0], &[0.0, 0.0, 3.0]], "BLOCK");
 }
+
+/// R (lab/oracles/matrix-f3/endpoints.out): pf, ppois, pnbinom and the other p functions are 1
+/// at Inf and 0 at -Inf, the d functions 0 there; qchisq(0, 3) = 0 and qlnorm(0) = 0, while
+/// qchisq(1, 3), qt(0, 3) and qtukey(1, 3, 12) are infinite, which the language reports as out
+/// of range, as it does for IDF.NORMAL(1, 0, 1).
+#[test]
+fn distribution_functions_at_the_ends_of_their_ranges() {
+    check(&[(
+        "{CDF.F(1/0, 2, 3), CDF.POISSON(1/0, 2), CDF.NEGBIN(1/0, 2, 0.4), CDF.IGAUSS(1/0, 1, 2), NCDF.T(-1/0, 3, 1), PDF.CHISQ(1/0, 3), IDF.LNORMAL(0, 1, 1), IDF.CHISQ(0, 3)}",
+        &[&[1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0]],
+    )]);
+    for call in [
+        "IDF.CHISQ(1, 3)",
+        "IDF.F(1, 2, 3)",
+        "IDF.T(0, 3)",
+        "IDF.GAMMA(1, 3, 1)",
+        "IDF.SRANGE(1, 3, 12)",
+        "IDF.NORMAL(1, 0, 1)",
+    ] {
+        assert_eq!(
+            fails(&format!("MATRIX.\nPRINT {call}.\nEND MATRIX.")),
+            format!("line 2, column 7: MATRIX: {call} is out of range of its parameters")
+        );
+    }
+}
