@@ -1273,12 +1273,13 @@ fn a_model_with_fixed_effects_only_is_a_generalized_linear_model() {
 // is 1 then 2, so arm 2 stays the reference as with ASCENDING (the test above).
 #[test]
 fn inputs_category_order_picks_the_reference_level_of_a_factor() {
-    let fit = |order: &str| {
+    let fit_after = |before: &str, order: &str| {
         run(&format!(
-            "{BINARY}GENLINMIXED /FIELDS TARGET=cured\n/FIXED EFFECTS=dose arm\n\
+            "{BINARY}{before}GENLINMIXED /FIELDS TARGET=cured\n/FIXED EFFECTS=dose arm\n\
              /BUILD_OPTIONS PCONVERGE=1E-10 INPUTS_CATEGORY_ORDER={order}."
         ))
     };
+    let fit = |order: &str| fit_after("", order);
     let fixed = "Estimates of Fixed Effects";
     let tables = fit("DESCENDING");
     for (row, b, se) in [
@@ -1289,11 +1290,19 @@ fn inputs_category_order_picks_the_reference_level_of_a_factor() {
         close(value(&tables, fixed, row, "Estimate"), b, row);
         close(value(&tables, fixed, row, "Std. Error"), se, row);
     }
+    // DATA follows the order the cases meet the levels: with arm 2 first, 1 comes last and is
+    // the reference, which ASCENDING never makes it; in file order (1 first) it is 2 again
+    let tables = fit_after("SORT CASES BY arm (D).\n", "DATA");
+    close(
+        value(&tables, fixed, "[arm=2]", "Estimate"),
+        -0.8714343766572,
+        "data order, arm 2 first",
+    );
     let tables = fit("DATA");
     close(
         value(&tables, fixed, "[arm=1]", "Estimate"),
         0.8714343766572,
-        "data order",
+        "data order, arm 1 first",
     );
 }
 
