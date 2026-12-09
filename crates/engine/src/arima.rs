@@ -1454,7 +1454,8 @@ impl Engine {
                 };
                 format!(
                     "{what}: the given {name} values make a model that is not {region}; \
-                     they were replaced by initial values computed from the data"
+                     they were replaced by initial values computed from the data, \
+                     or by 0 where those are outside the region too"
                 )
             })
             .collect();
