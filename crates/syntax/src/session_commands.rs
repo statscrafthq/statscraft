@@ -244,12 +244,16 @@ pub(crate) fn show(p: &mut Parser) -> PResult<Command> {
         };
         let name = setting(word)
             .or_else(|| {
-                let mut names = SHOW_ONLY.iter().copied();
-                // shortened as SET names are, an exact name first
+                let names = SHOW_ONLY.iter().copied();
+                // shortened as SET names are, an exact name first; a short form of two (EXT) is
+                // no name
                 names
                     .clone()
                     .find(|s| s.eq_ignore_ascii_case(word))
-                    .or_else(|| names.find(|s| matches_keyword(word, s)))
+                    .or_else(|| {
+                        let mut hits = names.filter(|s| matches_keyword(word, s));
+                        hits.next().filter(|_| hits.next().is_none())
+                    })
             })
             .or_else(|| word.eq_ignore_ascii_case("$VARS").then_some("$VARS"));
         let Some(name) = name else {

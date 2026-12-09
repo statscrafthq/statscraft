@@ -71,6 +71,11 @@ fn show_preserve_restore_cache_and_cd() {
         err("SHOW NONSENSE."),
         "line 1, column 6: unknown SHOW keyword NONSENSE"
     );
+    // EXT starts both EXTENSIONS and EXTPATHS, so it names neither
+    assert_eq!(
+        err("SHOW EXT."),
+        "line 1, column 6: unknown SHOW keyword EXT"
+    );
     assert_eq!(one("PRESERVE."), Command::Preserve(vec![]));
     assert_eq!(
         one("PRESERVE LOCALE."),
