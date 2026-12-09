@@ -58,7 +58,8 @@ fn mestimators(p: &mut Parser) -> PResult<Vec<MEstimator>> {
             MEstimator::Huber(constants(p, &[1.339])?[0])
         } else if p.eat_keyword("TUKEY") {
             MEstimator::Tukey(constants(p, &[4.685])?[0])
-        } else if p.eat_keyword("HAMPEL") {
+        // HAMPELS: the spelling of the manual's own example
+        } else if p.eat_keyword("HAMPEL") || p.eat_word("HAMPELS") {
             let c = constants(p, &[1.7, 3.4, 8.5])?;
             if !(0.0 < c[0] && c[0] <= c[1] && c[1] <= c[2]) {
                 let message = "Hampel's constants need 0 < a <= b <= c";
