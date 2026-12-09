@@ -4330,8 +4330,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  The season length is SEASONLENGTH, else the period of the DATE variables. The model is\n\
                  estimated over the USE range less missing values at its ends; forecasts run from the\n\
                  case after it to the end of PREDICT. Smoothing weights minimize the sum of squared\n\
-                 one-step errors, from start values found by smoothing backwards. ARIMA models are fitted\n\
-                 by exact maximum likelihood; a single lag value is an order (AR=2: lags 1 and 2), a list\n\
+                 one-step errors, from start values found by smoothing backwards; a weight at 0 or 1 has\n\
+                 no standard error. ARIMA models are fitted by exact maximum likelihood; a single lag\n\
+                 value is an order (AR=2: lags 1 and 2), a list\n\
                  of two or more names the lags. In a custom ARIMA model each predictor passes through a\n\
                  ratio of lag polynomials: TRANSFERFUNCTION sets the numerator lags (lag 0 is always in)\n\
                  and denominator lags, plain and seasonal, and how the predictor is transformed,\n\

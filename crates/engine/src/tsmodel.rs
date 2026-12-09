@@ -631,19 +631,44 @@ fn minimize(f: &dyn Fn(&[f64]) -> f64, d: usize) -> Vec<f64> {
     best
 }
 
+/// The parameter table's note when a smoothing weight is at an end of its range.
+const EDGE_NOTE: &str = "A smoothing weight at 0 or 1, the ends of its range, has no standard \
+                         error, t or significance.";
+
+/// Whether a smoothing weight sits at an end of its range [0, 1]: so near it that the central
+/// differences of `standard_errors` (step 1E-4 max(|v|, 0.1)) would leave the range.
+fn at_edge(v: f64) -> bool {
+    let h = 1e-4 * v.abs().max(1e-1);
+    v - h < 0.0 || v + h > 1.0
+}
+
 /// Standard errors from the observed information of (n / 2) ln f, f a sum of squares.
+/// A weight at an end of [0, 1] is not an interior optimum, so the information says nothing
+/// about it: it gets none, and the other weights are taken with it held where it is.
 fn standard_errors(f: &dyn Fn(&[f64]) -> Option<f64>, at: &[f64], n: usize) -> Vec<Option<f64>> {
     let half = n as f64 / 2.0;
-    let g = |t: &[f64]| f(t).map(|v| half * v.ln());
     let k = at.len();
+    let free: Vec<usize> = (0..k).filter(|&i| !at_edge(at[i])).collect();
+    let mut se = vec![None; k];
+    if free.is_empty() {
+        return se;
+    }
+    let g = |u: &[f64]| {
+        let mut t = at.to_vec();
+        for (&i, v) in free.iter().zip(u) {
+            t[i] = *v;
+        }
+        f(&t).map(|v| half * v.ln())
+    };
+    let point: Vec<f64> = free.iter().map(|&i| at[i]).collect();
     // smoothing weights lie between 0 and 1: a step of 0.1 floors the relative step
-    hessian(&g, at, &vec![1e-1; k])
-        .and_then(|h| inverse(&h).map(|(inv, _)| inv))
-        .map_or(vec![None; k], |inv| {
-            (0..k)
-                .map(|i| (inv[i][i] > 0.0).then(|| inv[i][i].sqrt()))
-                .collect()
-        })
+    if let Some((inv, _)) = hessian(&g, &point, &vec![1e-1; free.len()]).and_then(|h| inverse(&h))
+    {
+        for (j, &i) in free.iter().enumerate() {
+            se[i] = (inv[j][j] > 0.0).then(|| inv[j][j].sqrt());
+        }
+    }
+    se
 }
 
 /// The one-step fits over the estimation period and forecasts after it, with the standard
@@ -686,9 +711,17 @@ fn es_core(
     if t == EsType::WintersMultiplicative && z.iter().flatten().any(|v| *v <= 0.0) {
         return Err("needs values above 0 for Winters' multiplicative method".into());
     }
+    // The additive recursions move the level with the series and leave the errors alone, so
+    // the sums of squares are taken about the mean: a series far from 0 (such as values near
+    // 1E6) then loses no digits to the second differences of the standard errors.
+    let mean = match m.season {
+        Seasonality::Multiplicative => 0.0,
+        _ => z.iter().flatten().sum::<f64>() / valid as f64,
+    };
+    let centered: Vec<f64> = x.iter().map(|v| v - mean).collect();
     let sse = |v: &[f64]| {
         let q = es_params(t, v);
-        smooth(&x, &m, &backcast(&x, &m, &q), &q).sse
+        smooth(&centered, &m, &backcast(&centered, &m, &q), &q).sse
     };
     let params = match fixed {
         Some(v) => v.to_vec(),
@@ -2416,12 +2449,31 @@ impl Engine {
                         true => "ARIMA Model Parameters",
                         false => "Exponential Smoothing Model Parameters",
                     };
+                    let edge = !arima
+                        && set.iter().any(|&i| {
+                            let m = &runs[i].model;
+                            !matches!(m.kind, Kind::Arima(_))
+                                && m.params
+                                    .iter()
+                                    .zip(&m.se)
+                                    .any(|(p, se)| se.is_none() && at_edge(*p))
+                        });
+                    let caption = match edge {
+                        true => Some(
+                            [note.as_deref(), Some(EDGE_NOTE)]
+                                .into_iter()
+                                .flatten()
+                                .collect::<Vec<_>>()
+                                .join(" "),
+                        ),
+                        false => note.clone(),
+                    };
                     tables.push(table(
                         title,
                         2,
                         plain(&["Model", "Parameter", "Estimate", "SE", "t", "Sig."]),
                         rows,
-                        note.clone(),
+                        caption,
                     ));
                 }
                 let mut rows = Vec::new();

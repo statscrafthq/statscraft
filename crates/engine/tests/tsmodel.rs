@@ -76,14 +76,19 @@ fn texts(cell: &Cell) -> String {
     }
 }
 
-/// The estimate and standard error of a parameter row.
+/// The estimate and standard error of a parameter row; the SE is NaN when empty (a smoothing
+/// weight at 0 or 1 has none).
 fn parameter(tables: &[Table], title: &str, name: &str) -> (f64, f64) {
     let row = find(tables, title)
         .rows
         .iter()
         .find(|r| texts(&r[1]) == name)
         .unwrap_or_else(|| panic!("no parameter {name}"));
-    (num(&row[2]), num(&row[3]))
+    let se = match &row[3] {
+        Cell::Empty => f64::NAN,
+        cell => num(cell),
+    };
+    (num(&row[2]), se)
 }
 
 fn arima_estimate(tables: &[Table], name: &str) -> f64 {
@@ -922,5 +927,75 @@ fn a_square_root_transform_forecasts_back_to_the_original_scale() {
     assert_eq!(forecasts.rows.len(), 12);
     for (row, e) in forecasts.rows.iter().zip(expected) {
         assert!(close(num(&row[2]), e, 2e-3), "{:?} against {e}", row[2]);
+    }
+}
+
+/// A period-4 season on a wandering level around 100 (invented draws, 60 values).
+const SEASON4: &str = "109.921 101.611 92.562 102.72 113.001 101.834 91.289 100.736 109.475 \
+99.28 88.849 97.982 109.066 98.399 90.901 101.048 112.756 103.005 92.431 103.408 113.835 \
+104.828 96.296 106.389 115.823 105.406 96.184 107.542 117.005 106.342 97.526 108.297 117.543 \
+108.131 98.219 106.088 116.649 106.706 96.767 106.681 116.682 108.17 97.777 106.506 117.558 \
+107.783 97.016 107.531 116.185 106.411 97.384 106.212 115.449 104.381 93.859 103.99 113.958 \
+104.256 94.458 106.493";
+
+/// The estimate, SE, t and Sig. cells of one model's parameter row.
+fn model_parameter(tables: &[Table], model: &str, name: &str) -> (f64, Cell, Cell, Cell) {
+    let row = find(tables, "Exponential Smoothing Model Parameters")
+        .rows
+        .iter()
+        .find(|r| texts(&r[0]) == model && texts(&r[1]) == name)
+        .unwrap_or_else(|| panic!("no parameter {name} of {model}"));
+    (num(&row[2]), row[3].clone(), row[4].clone(), row[5].clone())
+}
+
+#[test]
+fn smoothing_standard_errors_ignore_the_level_and_skip_weights_at_an_end() {
+    let shifted = |method: &str| {
+        format!(
+            "{}COMPUTE sm = s + 1E6.\nTSMODEL /MODELDETAILS PRINT=PARAMETERS \
+             /AUXILIARY SEASONLENGTH=4 /MODEL DEPENDENT=s sm /EXSMOOTH TYPE={method}.\n",
+            data("s", SEASON4)
+        )
+    };
+    // Simple smoothing: the weight and its standard error from the observed information of
+    // (n / 2) ln SSE, recomputed in R about the mean (lab/oracles/tsmodel-2/simple_se.R):
+    // alpha 0.0455298, SE 0.0731805, the same for the series moved up by 1E6
+    let (tables, _) = run(&shifted("SIMPLE"));
+    for model in ["s-Model_1", "sm-Model_2"] {
+        let (alpha, se, _, _) = model_parameter(&tables, model, "Alpha (Level)");
+        assert!(close(alpha, 0.0455298, 1e-6), "{model} {alpha}");
+        assert!(close(num(&se), 0.0731805, 1e-5), "{model} {se:?}");
+    }
+    // Simple seasonal: the season weight ends at 1 and the Winters' level weight at 1, where the
+    // central differences would leave [0, 1]: no SE, t or Sig., a note, and the other weights
+    // the same with or without the shift
+    for (method, edge, inner) in [
+        ("SIMPLESEASONAL", "Delta (Season)", "Alpha (Level)"),
+        ("WINTERSADDITIVE", "Alpha (Level)", "Delta (Season)"),
+    ] {
+        let (tables, _) = run(&shifted(method));
+        for model in ["s-Model_1", "sm-Model_2"] {
+            let (weight, se, t, sig) = model_parameter(&tables, model, edge);
+            assert!(weight > 0.9999, "{method} {model} {weight}");
+            assert_eq!(
+                (se, t, sig),
+                (Cell::Empty, Cell::Empty, Cell::Empty),
+                "{method} {model}"
+            );
+        }
+        let caption = find(&tables, "Exponential Smoothing Model Parameters")
+            .caption
+            .clone()
+            .unwrap_or_default();
+        assert!(caption.contains("at 0 or 1"), "{method} {caption}");
+        let (a, se_a, _, _) = model_parameter(&tables, "s-Model_1", inner);
+        let (b, se_b, _, _) = model_parameter(&tables, "sm-Model_2", inner);
+        assert!(close(a, b, 1e-6), "{method} {a} {b}");
+        match (se_a, se_b) {
+            (Cell::Number(x), Cell::Number(y)) => {
+                assert!(close(x, y, 1e-6 * x.abs().max(1.0)), "{method} {x} {y}")
+            }
+            (x, y) => assert_eq!(x, y, "{method}"),
+        }
     }
 }
