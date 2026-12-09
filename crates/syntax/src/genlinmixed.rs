@@ -806,7 +806,7 @@ pub(crate) fn genlinmixed(p: &mut Parser) -> PResult<Command> {
                         "SCORING",
                         "SINGULAR",
                     ],
-                    |p, keyword, start| {
+                    |p, keyword, _| {
                         let order = [
                             ("ASCENDING", GenlinOrder::Ascending),
                             ("DESCENDING", GenlinOrder::Descending),
