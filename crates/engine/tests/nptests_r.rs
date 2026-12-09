@@ -122,6 +122,78 @@ fn number(t: &Table, row: usize, column: usize) -> f64 {
     }
 }
 
+fn run_source(source: &str) -> Vec<Table> {
+    let mut engine = Engine::default();
+    let (commands, errors) = parse(source);
+    assert!(errors.is_empty(), "{errors:?}");
+    let mut tables = Vec::new();
+    for command in &commands {
+        tables.extend(engine.execute(&command.command).expect("runs"));
+    }
+    tables
+}
+
+// A cut point computed from the data is compared as the decimal data mean it: the midpoint of
+// 0.1 and 0.7 is 0.4 (0.39999999999999997 in binary), so the six cases at 0.4 are successes, and
+// the mean of the runs data is 0.2, so the cases at 0.2 are in the first group; the data in
+// tenths give the same. R: lab/oracles/w3d-npar-1 (binomial_midpoint.R, runs_mean.R).
+#[test]
+fn cut_points_from_the_data_take_values_equal_to_them_in_any_unit() {
+    let t = run_source(
+        "DATA LIST FREE / x.
+BEGIN DATA
+0.1 0.4 0.4 0.4 0.4 0.4 0.4 0.7 0.2 0.6
+END DATA.
+COMPUTE x10 = x*10.
+VARIABLE LEVEL x x10 (SCALE).
+NPTESTS /ONESAMPLE TEST(x x10) BINOMIAL(TESTVALUE=0.3 CLOPPERPEARSON).
+",
+    );
+    let binomial = table(&t, "One-Sample Binomial Test")[0];
+    for column in 1..=2 {
+        assert_eq!(at(binomial, "Successes", column), 8.0, "column {column}");
+        near(
+            at(binomial, "Exact Sig. (1-sided test)", column),
+            0.0015903864,
+            1e-9,
+            "binomial",
+        );
+    }
+    // the hypothesis names the cut as the data show it
+    let summary = table(&t, "Hypothesis Test Summary")[0];
+    assert!(
+        matches!(&summary.rows[0][0], Cell::Text(s) if s.contains("<= 0.4 ")),
+        "{:?}",
+        summary.rows[0][0]
+    );
+    let t = run_source(
+        "DATA LIST FREE / x.
+BEGIN DATA
+0.1 0.2 0.1 0.3 0.2 0.1 0.3 0.1 0.3 0.2 0.1 0.3 0.3 0.2
+END DATA.
+COMPUTE x10 = x*10.
+VARIABLE LEVEL x x10 (SCALE).
+NPTESTS /ONESAMPLE TEST(x x10) RUNS(GROUPCONTINUOUS=CUTPOINT(SAMPLEMEAN)).
+",
+    );
+    let runs = table(&t, "One-Sample Runs Test")[0];
+    for column in 1..=2 {
+        assert_eq!(at(runs, "Number of Runs", column), 9.0, "column {column}");
+        near(
+            at(runs, "Standardized Test Statistic", column),
+            0.653935454725746,
+            1e-9,
+            "runs z",
+        );
+        near(
+            at(runs, "Asymptotic Sig. (2-sided test)", column),
+            0.513153390578291,
+            1e-9,
+            "runs p",
+        );
+    }
+}
+
 fn near(actual: f64, expected: f64, tolerance: f64, what: &str) {
     assert!(
         (actual - expected).abs() <= tolerance * (1.0 + expected.abs()),

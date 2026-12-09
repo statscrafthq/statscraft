@@ -868,6 +868,40 @@ fn binomial(run: &mut Run, variables: &[Variable], p: f64, split: BinomialSplit)
     vec![table("Binomial Test", 2, columns, rows)]
 }
 
+/// The weighted mean of (value, weight) pairs with a compensated (Neumaier) sum, so that its
+/// error stays within about one unit in the last place however many cases there are.
+pub(crate) fn accurate_mean(pairs: &[(f64, f64)]) -> Option<f64> {
+    let (mut sum, mut carry, mut total) = (0.0_f64, 0.0_f64, 0.0);
+    for &(x, w) in pairs {
+        let term = x * w;
+        let next = sum + term;
+        carry += if sum.abs() >= term.abs() {
+            (sum - next) + term
+        } else {
+            (term - next) + sum
+        };
+        sum = next;
+        total += w;
+    }
+    (total > 0.0).then(|| (sum + carry) / total)
+}
+
+/// A cut point computed from the data (a mean or a midpoint) can land a rounding error away
+/// from a value that equals it in decimal: the midpoint of 0.1 and 0.7 is 0.39999999999999997,
+/// not the stored 0.4. A data value within 4 units in the last place of the largest magnitude
+/// of the data is taken for the cut itself, so it falls on the side the test gives to values
+/// equal to the cut whatever the unit of the data.
+pub(crate) fn snap_cut(cut: f64, values: &[f64]) -> f64 {
+    let scale = values.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+    let tolerance = 4.0 * f64::EPSILON * scale;
+    values
+        .iter()
+        .copied()
+        .filter(|x| (x - cut).abs() <= tolerance)
+        .min_by(|a, b| (a - cut).abs().total_cmp(&(b - cut).abs()))
+        .unwrap_or(cut)
+}
+
 /// The median of weighted values as the runs and median tests define it: the middle case, or
 /// the mean of the two middle cases.
 pub(crate) fn middle(pairs: &[(f64, f64)]) -> Option<f64> {
@@ -916,7 +950,10 @@ fn runs(run: &mut Run, variables: &[Variable], cut: RunsCut) -> Vec<Table> {
         let n: f64 = pairs.iter().map(|p| p.1).sum();
         let value = match cut {
             RunsCut::Value(x) => Some(x),
-            RunsCut::Mean => (n > 0.0).then(|| pairs.iter().map(|(x, w)| x * w).sum::<f64>() / n),
+            RunsCut::Mean => {
+                let values: Vec<f64> = pairs.iter().map(|p| p.0).collect();
+                accurate_mean(&pairs).map(|m| snap_cut(m, &values))
+            }
             RunsCut::Median => middle(&pairs),
             RunsCut::Mode => {
                 let counts = tally(&pairs);

@@ -45,6 +45,31 @@ fn run(syntax: &str) -> Vec<Table> {
     run_on_expect(DATA, syntax)
 }
 
+// RUNS(MEAN): five 0.1, five 0.3 and two 0.2 have the mean 0.2, which a plain running sum makes
+// 0.20000000000000004; the two cases at 0.2 belong with the values at or above the mean, as
+// they do with the data in tenths (2). R: lab/oracles/w3d-npar-1/runs_mean.R.
+#[test]
+fn runs_at_the_mean_put_values_equal_to_it_on_the_upper_side_in_any_unit() {
+    let source = "DATA LIST FREE / x.
+BEGIN DATA
+0.1 0.1 0.1 0.2 0.3 0.1 0.3 0.3 0.1 0.3 0.3 0.2
+END DATA.
+COMPUTE x10 = x*10.
+NPAR TESTS /RUNS(MEAN)=x.
+NPAR TESTS /RUNS(MEAN)=x10.
+";
+    let tables = run_on_expect("", source);
+    for nth in 0..2 {
+        let what = format!("run {nth}");
+        let at = |label: &str| stat(&tables, "Runs Test", nth, label);
+        assert_eq!(at("Cases < Test Value"), 5.0, "{what}");
+        assert_eq!(at("Cases >= Test Value"), 7.0, "{what}");
+        assert_eq!(at("Number of Runs"), 6.0, "{what}");
+        near(at("Z"), -0.208206036642988, 1e-9, &what);
+        near(at("Asymp. Sig. (2-tailed)"), 0.835068095317080, 1e-9, &what);
+    }
+}
+
 /// The last number in the row of the `nth` table called `title` that has `label` in a cell.
 fn stat(tables: &[Table], title: &str, nth: usize, label: &str) -> f64 {
     let table = tables
