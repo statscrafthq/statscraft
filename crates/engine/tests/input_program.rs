@@ -1239,6 +1239,18 @@ fn leave_with_lag_sums_per_group() {
 }
 
 #[test]
+fn free_values_on_one_line_feed_one_run_each() {
+    // each run takes the next value of the line, so the program moves on and ends:
+    // n = 2, 1 and 3 give k = 1 2, then 1, then 1 2 3
+    let (s, _) = ran("INPUT PROGRAM.\nDATA LIST FREE / n.\nLOOP #k = 1 TO n.\nCOMPUTE k = #k.\n\
+         END CASE.\nEND LOOP.\nEND INPUT PROGRAM.\nBEGIN DATA\n2 1 3\nEND DATA.");
+    assert_eq!(
+        numbers(s.dataset().unwrap(), "k"),
+        [Some(1.0), Some(2.0), Some(1.0), Some(1.0), Some(2.0), Some(3.0)]
+    );
+}
+
+#[test]
 fn mistakes_in_input_programs_are_named() {
     let message = fails("INPUT PROGRAM.\nCOMPUTE x = 1.\nEND CASE.\nEND INPUT PROGRAM.");
     assert!(message.contains("would never end"), "{message}");

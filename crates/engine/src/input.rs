@@ -166,7 +166,8 @@ pub(crate) struct InputState {
     built: Vec<Dataset>,
     chunks: Vec<Dataset>,
     end_file: bool,
-    /// Records read so far.
+    /// Records read so far, and FREE values taken from a record read before: a run of the
+    /// program that adds to neither does not move on in the data.
     read: usize,
     /// FILE TYPE: its source; a DATA LIST reads the record the RECORD TYPE matched.
     file_type: Option<String>,
@@ -858,6 +859,9 @@ impl Engine {
                 })
             }
             DataLayout::Free => {
+                // a value left on a record read before moves the program on as a new record
+                // does; the values of a record read again (REREAD) do not
+                let fresh = again.is_none();
                 if let Some((_, record)) = again {
                     source.rest = data_list::values(&record.text, &list.delimiters).into();
                     source.rest_place = record.place;
@@ -866,6 +870,7 @@ impl Engine {
                 while found.len() < list.fields.len() {
                     if let Some(value) = source.rest.pop_front() {
                         found.push((value, source.rest_place.clone()));
+                        read += usize::from(fresh);
                         continue;
                     }
                     let Some((index, record)) = source.take() else {
