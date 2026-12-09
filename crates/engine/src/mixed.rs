@@ -109,6 +109,8 @@ const MOST_CASES: f64 = 5_000_000.0;
 enum Kind {
     Variance,
     Correlation,
+    /// A spatial range: above 0, its Wald interval on the log scale as for a variance.
+    Positive,
     General,
 }
 
@@ -330,7 +332,7 @@ impl Block {
                 match kind {
                     Kind::Variance => 1.3 + 0.1 * k,
                     Kind::Correlation => 0.31 + 0.6 * (k / (count as f64 + 1.0)),
-                    Kind::General => 0.7 + 0.05 * k,
+                    Kind::Positive | Kind::General => 0.7 + 0.05 * k,
                 }
             })
             .collect();
@@ -593,9 +595,11 @@ impl Block {
             CovType::Hf => rest(Kind::Variance, t, Kind::General),
             CovType::Fa1 | CovType::Fah1 => rest(Kind::General, t, Kind::Variance),
             CovType::SpPow => vec![Kind::Variance, Kind::Correlation],
-            CovType::SpExp | CovType::SpGau | CovType::SpLin | CovType::SpLinl | CovType::SpSph => {
-                vec![Kind::Variance, Kind::General]
+            CovType::SpExp | CovType::SpGau | CovType::SpSph => {
+                vec![Kind::Variance, Kind::Positive]
             }
+            // the linear rates are not bounded at 0, so their interval stays symmetric
+            CovType::SpLin | CovType::SpLinl => vec![Kind::Variance, Kind::General],
         }
     }
 
@@ -1151,6 +1155,7 @@ impl Model {
                     Kind::Variance if b.uses_sd() => *v > 0.0,
                     Kind::Variance => *v >= 0.0,
                     Kind::Correlation => v.abs() < 1.0,
+                    Kind::Positive => *v > 0.0,
                     Kind::General => v.is_finite(),
                 })
                 && b.in_range(th)
@@ -4508,7 +4513,7 @@ impl Engine {
                         .map_or(f64::NAN, |m| m[s][s].sqrt());
                     let wald = est / se;
                     let (lo, hi) = match kinds[i] {
-                        Kind::Variance => {
+                        Kind::Variance | Kind::Positive => {
                             let w = z * se / est;
                             (est * (-w).exp(), est * w.exp())
                         }

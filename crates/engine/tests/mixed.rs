@@ -1496,7 +1496,8 @@ fn numbers_agree_with_the_black_box_fits() {
 /// out and maximized in R. Each fit is then polished and differentiated by the same dense
 /// check as above (lab/oracles/r1-spatial). A profile of the likelihood shows one maximum over
 /// the rate for each target, and the same iteration run in R from the same start values
-/// reaches it.
+/// reaches it. A range is above 0, so its Wald interval is on the log scale, as a variance's:
+/// exp(log(r) +- z SE / r) (range_ci.R there).
 #[rustfmt::skip]
 const SPATIAL_CASES: &[Case] = &[
     Case {
@@ -1528,6 +1529,8 @@ const SPATIAL_CASES: &[Case] = &[
             ("Estimates of Covariance Parameters", "Repeated Measures / SP_EXPONENTIAL variance", "Std. Error", 0.893072985055),
             ("Estimates of Covariance Parameters", "Repeated Measures / SP_EXPONENTIAL range", "Estimate", 2.28666130152),
             ("Estimates of Covariance Parameters", "Repeated Measures / SP_EXPONENTIAL range", "Std. Error", 0.604782312157),
+            ("Estimates of Covariance Parameters", "Repeated Measures / SP_EXPONENTIAL range", "95% Confidence Interval / Lower Bound", 1.36167597689),
+            ("Estimates of Covariance Parameters", "Repeated Measures / SP_EXPONENTIAL range", "95% Confidence Interval / Upper Bound", 3.8399883648),
             ("Estimates of Fixed Effects", "Intercept", "Estimate", 19.7995059648),
             ("Estimates of Fixed Effects", "Intercept", "Std. Error", 0.535337150477),
             ("Estimates of Fixed Effects", "Intercept", "df", 69.4518165049),
@@ -1548,6 +1551,8 @@ const SPATIAL_CASES: &[Case] = &[
             ("Estimates of Covariance Parameters", "Repeated Measures / SP_EXPONENTIAL variance", "Std. Error", 0.869198954051),
             ("Estimates of Covariance Parameters", "Repeated Measures / SP_EXPONENTIAL range", "Estimate", 3.34909554944),
             ("Estimates of Covariance Parameters", "Repeated Measures / SP_EXPONENTIAL range", "Std. Error", 0.907901999442),
+            ("Estimates of Covariance Parameters", "Repeated Measures / SP_EXPONENTIAL range", "95% Confidence Interval / Lower Bound", 1.96868579632),
+            ("Estimates of Covariance Parameters", "Repeated Measures / SP_EXPONENTIAL range", "95% Confidence Interval / Upper Bound", 5.69742567363),
             ("Estimates of Fixed Effects", "Intercept", "Estimate", 19.7865860468),
             ("Estimates of Fixed Effects", "Intercept", "Std. Error", 0.576188543273),
             ("Estimates of Fixed Effects", "Intercept", "df", 71.1741742179),
@@ -1568,6 +1573,8 @@ const SPATIAL_CASES: &[Case] = &[
             ("Estimates of Covariance Parameters", "Repeated Measures / SP_GAUSSIAN variance", "Std. Error", 0.700748269603),
             ("Estimates of Covariance Parameters", "Repeated Measures / SP_GAUSSIAN range", "Estimate", 0.634685480806),
             ("Estimates of Covariance Parameters", "Repeated Measures / SP_GAUSSIAN range", "Std. Error", 0.0900736044173),
+            ("Estimates of Covariance Parameters", "Repeated Measures / SP_GAUSSIAN range", "95% Confidence Interval / Lower Bound", 0.480570741922),
+            ("Estimates of Covariance Parameters", "Repeated Measures / SP_GAUSSIAN range", "95% Confidence Interval / Upper Bound", 0.838223438104),
             ("Estimates of Fixed Effects", "Intercept", "Estimate", 19.7407818057),
             ("Estimates of Fixed Effects", "Intercept", "Std. Error", 0.466058025484),
             ("Estimates of Fixed Effects", "Intercept", "df", 92.7523381915),
@@ -1608,6 +1615,8 @@ const SPATIAL_CASES: &[Case] = &[
             ("Estimates of Covariance Parameters", "Repeated Measures / SP_SPHERICAL variance", "Std. Error", 0.953813920873),
             ("Estimates of Covariance Parameters", "Repeated Measures / SP_SPHERICAL range", "Estimate", 4.73930132463),
             ("Estimates of Covariance Parameters", "Repeated Measures / SP_SPHERICAL range", "Std. Error", 0.958871638131),
+            ("Estimates of Covariance Parameters", "Repeated Measures / SP_SPHERICAL range", "95% Confidence Interval / Lower Bound", 3.18783854312),
+            ("Estimates of Covariance Parameters", "Repeated Measures / SP_SPHERICAL range", "95% Confidence Interval / Upper Bound", 7.04583269881),
             ("Estimates of Fixed Effects", "Intercept", "Estimate", 19.7396774604),
             ("Estimates of Fixed Effects", "Intercept", "Std. Error", 0.525668153019),
             ("Estimates of Fixed Effects", "Intercept", "df", 71.69473295),
@@ -1668,6 +1677,8 @@ const SPATIAL_CASES: &[Case] = &[
             ("Estimates of Covariance Parameters", "Repeated Measures / SP_EXPONENTIAL variance", "Std. Error", 0.822123366134),
             ("Estimates of Covariance Parameters", "Repeated Measures / SP_EXPONENTIAL range", "Estimate", 2.18979331965),
             ("Estimates of Covariance Parameters", "Repeated Measures / SP_EXPONENTIAL range", "Std. Error", 0.565168762439),
+            ("Estimates of Covariance Parameters", "Repeated Measures / SP_EXPONENTIAL range", "95% Confidence Interval / Lower Bound", 1.32042754344),
+            ("Estimates of Covariance Parameters", "Repeated Measures / SP_EXPONENTIAL range", "95% Confidence Interval / Upper Bound", 3.63154707474),
             ("Estimates of Fixed Effects", "Intercept", "Estimate", 19.8004741366),
             ("Estimates of Fixed Effects", "Intercept", "Std. Error", 0.523970468273),
             ("Estimates of Fixed Effects", "Intercept", "df", 76.6152931407),
