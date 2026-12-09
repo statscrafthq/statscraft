@@ -194,6 +194,38 @@ NPTESTS /ONESAMPLE TEST(x x10) RUNS(GROUPCONTINUOUS=CUTPOINT(SAMPLEMEAN)).
     }
 }
 
+// The signed-rank tests take differences equal in decimal as ties (0.3 - 0.1 against 0.2), so
+// the data and the same data in tenths agree. R in exact tenths: lab/oracles/w3d-npar-2.
+#[test]
+fn wilcoxon_differences_equal_in_decimal_are_ties() {
+    let t = run_source(
+        "DATA LIST FREE / x y o.
+BEGIN DATA
+0.3 0.1 0.3 0.5 0.3 0.7 0.7 0.5 0.9 0.4 0.6 0.2 0.6 0.3 0.8 0.9 0.6 0.6 0.2 0.5 0.4
+0.8 0.4 0.1 0.5 0.4 0.9 0.7 0.6 0.8
+END DATA.
+COMPUTE x10 = x*10.
+COMPUTE y10 = y*10.
+COMPUTE o10 = o*10.
+VARIABLE LEVEL x y o x10 y10 o10 (SCALE).
+NPTESTS /RELATED TEST(x y) WILCOXON.
+NPTESTS /RELATED TEST(x10 y10) WILCOXON.
+NPTESTS /ONESAMPLE TEST(o) WILCOXON(TESTVALUE=0.5).
+NPTESTS /ONESAMPLE TEST(o10) WILCOXON(TESTVALUE=5).
+",
+    );
+    let summary = table(&t, "Hypothesis Test Summary");
+    assert_eq!(summary.len(), 4);
+    for (i, s) in summary.iter().enumerate() {
+        let want = if i < 2 {
+            0.12257499989831
+        } else {
+            0.441606179284375
+        };
+        near(number(s, 0, 2), want, 1e-9, &format!("test {i}"));
+    }
+}
+
 fn near(actual: f64, expected: f64, tolerance: f64, what: &str) {
     assert!(
         (actual - expected).abs() <= tolerance * (1.0 + expected.abs()),

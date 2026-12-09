@@ -70,6 +70,38 @@ NPAR TESTS /RUNS(MEAN)=x10.
     }
 }
 
+// Differences equal in decimal are ties: 0.3 - 0.1 and 0.5 - 0.3 are 0.19999999999999998 and
+// 0.2 in binary, one tie in the data. The data and the same data in tenths give one result.
+// R in exact tenths: lab/oracles/w3d-npar-2/oracle.R.
+#[test]
+fn wilcoxon_takes_differences_equal_in_decimal_as_ties() {
+    let source = "DATA LIST FREE / x y.
+BEGIN DATA
+0.3 0.1 0.5 0.3 0.7 0.5 0.4 0.6 0.6 0.3 0.9 0.6 0.2 0.5 0.8 0.4 0.5 0.4 0.7 0.6
+END DATA.
+COMPUTE x10 = x*10.
+COMPUTE y10 = y*10.
+NPAR TESTS /WILCOXON=x WITH y.
+NPAR TESTS /WILCOXON=x10 WITH y10.
+";
+    let tables = run_on_expect("", source);
+    for nth in 0..2 {
+        let what = format!("run {nth}");
+        near(
+            stat(&tables, "Wilcoxon Signed Ranks Test", nth, "Z"),
+            -1.54405503796494,
+            1e-9,
+            &what,
+        );
+        near(
+            stat(&tables, "Wilcoxon Signed Ranks Test", nth, "Asymp. Sig. (2-tailed)"),
+            0.12257499989831,
+            1e-9,
+            &what,
+        );
+    }
+}
+
 /// The last number in the row of the `nth` table called `title` that has `label` in a cell.
 fn stat(tables: &[Table], title: &str, nth: usize, label: &str) -> f64 {
     let table = tables

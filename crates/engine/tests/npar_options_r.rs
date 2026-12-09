@@ -430,18 +430,19 @@ fn exact_tests_moses_and_wald_wolfowitz_agree_with_r() {
         2.0 * [0.02403773886][0],
         "2 * pwilcox",
     );
-    // Wilcoxon signed ranks and the sign test
+    // Wilcoxon signed ranks and the sign test; two differences are 0.7 in the data and differ in
+    // binary, so they are one tie (R in exact tenths: lab/oracles/w3d-npar-2/npar_options_prepost.R)
     let t = run(
         "NPAR TESTS /WILCOXON=pre WITH post (PAIRED) /SIGN=pre WITH post (PAIRED) /METHOD=EXACT.",
     );
     let (wx, wz, sg) = (
         [
-            0.0001016668975,
-            0.9999034479,
-            0.0002033337951,
-            5.11482358e-06,
+            0.0001014759764,
+            0.9999036333,
+            0.0002029519528,
+            5.109235644e-06,
         ],
-        [-3.507458349, 0.0004524091695],
+        [-3.507736693, 0.0004519361194],
         [
             0.001430906355,
             0.0007154531777,
