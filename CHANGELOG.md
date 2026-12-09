@@ -52,6 +52,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - PROBIT fits a model with as many dose groups as parameters: the chi-square test has 0 degrees of freedom and no significance.
 - [PROBIT](docs/commands/probit.md) confidence limits and relative median potency keep their digits for a dose far from 0, such as a dose plus 100000000.
 - [GLM](docs/commands/glm.md), [UNIANOVA](docs/commands/unianova.md) and the commands that share their model (VARCOMP, MIXED, GENLIN and others) keep a covariate far from 0 with an ordinary spread (such as x + 1000000) in the model, and a covariate they leave out no longer takes the test of a factor with it: the factor is tested as in the model without the covariate.
+- [GLM](docs/commands/glm.md) and [UNIANOVA](docs/commands/unianova.md) fit each covariate about its mean (within each group for a covariate within a factor) and map the results back, so a covariate far from 0 gives the same tests, slopes and standard errors as without the shift, not only the first few digits.
 
 ## 0.62.0 (2026-12-08)
 
