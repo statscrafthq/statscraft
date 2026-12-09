@@ -614,3 +614,43 @@ fn both_methods_agree_on_a_larger_problem() {
         close(get("0.33 / [g=1]"), 1.777872340425532, method);
     }
 }
+
+/// Thirty invented cases: a response, a predictor x and a second covariate z.
+const SPREAD: &str = "DATA LIST FREE /y x z.
+BEGIN DATA.
+6.69 2.77 5.02  3.9 0.01 4.55  15.67 5.11 6.78  4.78 0.14 3.82  3.63 0.65 3.69  13.26 9.55 3.63
+5.48 0.86 4.97  6.78 2.9 4.11  13.75 8.81 5.71  5.09 1.23 5.15  4.89 1.75 5.01  6.5 4.41 4.62
+7.93 9.07 3.47  11.76 8.51 4.56  7.6 7.34 3.03  11.12 5.74 2.79  7.62 4.82 3.12  7.07 3.31 6.36
+3.75 1.58 1.85  8.36 4.8 3.26  7.28 2.04 5.97  8.47 6.8 4.63  7 3.64 8.09  5.14 3.5 3.78
+3.66 0.62 4.3  7.91 4.83 1.73  7.09 3.99 5.04  4.68 0.16 6.78  3.99 1.25 3.25  6.7 3.98 6.78
+END DATA.
+COMPUTE wide = x * 1E4.
+";
+
+#[test]
+fn saved_intervals_do_not_depend_on_the_units_of_a_predictor() {
+    // lab/oracles/w4d-qr-1/qr1.R: rq fits, the leverage from the QR decomposition of the raw
+    // design and the interval formulas of the algorithms description; the same with x and
+    // x * 1E4 (whose columns differ enough to be fitted on standardised columns)
+    let mut engine = Engine::default();
+    run(
+        &mut engine,
+        &format!(
+            "{SPREAD}QUANTILE REGRESSION y WITH wide z /SAVE CIPREDL(l0) CIPREDU(u0).
+QUANTILE REGRESSION y WITH wide z /CRITERIA IID=FALSE /SAVE CIPREDL(l1) CIPREDU(u1)."
+        ),
+    );
+    let expected = [
+        ("l0", [5.73084927907, 2.50705614336, 8.16643287137]),
+        ("u0", [7.1646399917, 4.7023909228, 10.6872008211]),
+        ("l1", [5.84690365285, 3.18325415483, 7.79072117879]),
+        ("u1", [7.04858561792, 4.02619291133, 11.06291251367]),
+    ];
+    for (name, want) in expected {
+        let got = values(&engine, name);
+        for (case, w) in want.iter().enumerate() {
+            let g = got[case].unwrap_or_else(|| panic!("{name} case {case} is missing"));
+            assert!((g - w).abs() <= 1e-7 * w.abs(), "{name} case {case}: {g} against {w}");
+        }
+    }
+}

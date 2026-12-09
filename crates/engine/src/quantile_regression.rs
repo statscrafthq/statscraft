@@ -351,6 +351,14 @@ impl Back {
         t
     }
 
+    /// A row of the raw design on the columns the fit ran on.
+    fn standardise(&self, row: &[f64]) -> Vec<f64> {
+        row.iter()
+            .zip(self.centre.iter().zip(&self.spread))
+            .map(|(v, (c, s))| (v - c) / s)
+            .collect()
+    }
+
     fn cov(&self, c: &Matrix) -> Matrix {
         let t = self.matrix();
         let tt: Matrix = (0..t.len())
@@ -1434,7 +1442,9 @@ impl Engine {
             for f in &fits {
                 let p = f.p.clamp(1e-10, 1.0 - 1e-10);
                 let half = |xr: &[f64]| -> Option<f64> {
-                    let quad: f64 = (0..k).map(|a| xr[a] * dot(&xwx_inv[a], xr)).sum();
+                    // xwx_inv belongs to the columns the fit ran on, so x goes onto them too
+                    let xs = back.standardise(xr);
+                    let quad: f64 = (0..k).map(|a| xs[a] * dot(&xwx_inv[a], &xs)).sum();
                     let base = (p * (1.0 - p) * quad.max(0.0)).sqrt();
                     let s = match (&f.spread, f.sparsity) {
                         (_, Some(s)) => s,
