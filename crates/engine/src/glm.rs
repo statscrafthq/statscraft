@@ -3287,7 +3287,7 @@ fn lack_of_fit(d: &Data, fit: &Fit, dependent: &str, flags: &Flags) -> Table {
         .map(|i| {
             (
                 d.level[i].clone(),
-                d.cov[i].iter().map(|v| v.to_bits()).collect(),
+                d.cov[i].iter().map(|&v| crate::number_key(v)).collect(),
                 i,
             )
         })

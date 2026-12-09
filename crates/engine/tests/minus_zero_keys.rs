@@ -73,3 +73,22 @@ fn nomreg_subpopulations() {
     );
     same_fit(&t, "Goodness-of-Fit", 2.0);
 }
+
+// UNIANOVA PRINT=LOF: pure error comes from the cases with the same predictor values, -0 and 0
+// among them. R: anova(lm(y ~ x), lm(y ~ factor(x))).
+#[test]
+fn unianova_lack_of_fit() {
+    let t = run_on(SUBPOPULATIONS, "UNIANOVA y WITH x /PRINT=LOF.");
+    let rows = numbers(&t, "Lack of Fit Tests", 0);
+    // Lack of Fit: SS, df, mean square, F, Sig.; Pure Error: SS, df
+    let near = |got: Option<f64>, want: f64| {
+        let got = got.expect("a number");
+        assert!((got - want).abs() <= 1e-9 * want.abs().max(1.0), "{got} vs {want}");
+    };
+    near(rows[0][1], 0.0606060606060632);
+    near(rows[0][2], 1.0);
+    near(rows[0][4], 0.0909090909090949);
+    near(rows[0][5], 0.769874999892132);
+    near(rows[1][1], 5.99999999999999);
+    near(rows[1][2], 9.0);
+}
