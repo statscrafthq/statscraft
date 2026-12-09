@@ -156,6 +156,7 @@ mod logistic_units_shift;
 mod loglinear;
 mod loglinear_fit_rules;
 mod loglinear_general;
+mod loglinear_syntax_rules;
 mod long_text_roundtrip;
 mod loops;
 mod macros;

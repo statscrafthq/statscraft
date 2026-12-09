@@ -273,11 +273,12 @@ impl Engine {
                     missing += 1.0;
                     continue 'cases;
                 };
-                let v = v.trunc();
+                // the range is checked on the value as given; only values inside it are truncated
                 let (lo, hi) = bounds[f];
                 if v < lo || v > hi {
                     outside = true;
                 }
+                let v = v.trunc();
                 index = index * levels[f] + (v - lo).max(0.0).min(hi - lo) as usize;
             }
             let mut covariate_values = Vec::with_capacity(covariates.len());
