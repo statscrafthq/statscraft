@@ -7062,7 +7062,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         syntax: "OMS [/SELECT kinds | ALL [EXCEPT=[kinds]]]\n\
                  \x20  [/IF [COMMANDS=['name' ...]] [SUBTYPES=['title' ...]] [LABELS=['text' ...]] [INSTANCES=[n ... LAST]]]\n\
                  \x20  [/EXCEPTIF [COMMANDS=[...]] [SUBTYPES=[...]] [LABELS=[...]]]\n\
-                 \x20  /DESTINATION [FORMAT=SAV | HTML | TEXT | TABTEXT | XLSX | DOC | PDF OUTFILE='file' | dataset]\n\
+                 \x20  /DESTINATION [FORMAT=SAV | HTML | TEXT | TABTEXT | XLSX | DOC | PDF\n\
+                 \x20       OUTFILE='file' | dataset | OUTPUTSET=LABELS | SUBTYPES [FOLDER='folder']]\n\
                  \x20       [VIEWER=YES | NO] [NUMBERED[='name']] [IMAGES=YES | NO] [IMAGEFORMAT=PNG | JPG | BMP] [CHARTSIZE=n]\n\
                  \x20  [/COLUMNS DIMNAMES=['name' ...] | SEQUENCE=[R1 R2 ... RALL C1 ... CALL]]\n\
                  \x20  [/TAG='name'] [/NOWARN].\n\
@@ -7083,9 +7084,14 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  TABTEXT, XLSX, DOC and PDF write as OUTPUT EXPORT does. VIEWER=NO keeps the chosen items\n\
                  out of the results; when several requests choose an item, the latest decides. COLUMNS puts\n\
                  the named row labels (DIMNAMES, by the header of their column) or positions (SEQUENCE) in\n\
-                 the columns and the rest in the rows, in the files only. OXML, SPV, XLS, the report formats,\n\
-                 XMLWORKSPACE and OUTPUTSET are not written: a warning, and the request only lists in\n\
-                 OMSINFO. Keywords that change nothing here, such as IMAGEMAP, give a warning unless NOWARN.",
+                 the columns and the rest in the rows, in the files only. OUTPUTSET writes each item to a file\n\
+                 of its own in FOLDER (the current folder without it; a missing last folder is made), named\n\
+                 after its label or its subtype (an item without a subtype, such as a chart, by its label), with\n\
+                 the extension of the format (.docx for DOC); a name some file already has gets _1, _2, ...\n\
+                 before the extension, and a character a file name cannot hold becomes _. NUMBERED then counts\n\
+                 the tables the request wrote. OXML, SPV, XLS, the report formats and XMLWORKSPACE are not\n\
+                 written: a warning, and the request only lists in OMSINFO. Keywords that change nothing here,\n\
+                 such as IMAGEMAP, give a warning unless NOWARN.",
         example: "OMS /SELECT TABLES /IF COMMANDS=['Descriptives'] /DESTINATION FORMAT=SAV OUTFILE='stats.sav'\n\
                  \x20 VIEWER=NO /TAG='desc'.",
         parse: oms::oms,

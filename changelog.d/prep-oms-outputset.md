@@ -1,0 +1,1 @@
+- [OMS](docs/commands/oms.md) /DESTINATION OUTPUTSET=LABELS or SUBTYPES writes each chosen table, chart or warning to a file of its own in FOLDER, named after its label or subtype, without replacing a file that is already there; before, such a request wrote nothing.

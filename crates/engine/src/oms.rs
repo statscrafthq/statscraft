@@ -45,8 +45,18 @@
 //!   the names keeps its layout. SEQUENCE counts row elements (R) by label column and column
 //!   elements (C) by header level, outermost first; L names nothing.
 //! - TEXT and TABTEXT leave charts out; HTML puts them in as pictures unless IMAGES=NO.
-//! - Formats Statscraft does not write (OXML, SPV, XLS and the report formats), XMLWORKSPACE
-//!   and OUTPUTSET give a warning; such a request writes nothing and hides nothing, and only
+//! - OUTPUTSET writes each object to a file of its own in FOLDER (the current folder without
+//!   it), named after its label (LABELS) or its subtype (SUBTYPES; an object without one, such
+//!   as a chart, by its label). A file that exists is never replaced: _1, _2, ... go before the
+//!   extension. FOLDER's last folder is made when missing; the one holding it must exist.
+//! - Choices for OUTPUTSET where the manual is silent: a character a file name cannot hold on
+//!   some system (\ / : * ? " < > | and control characters) becomes _; spaces at both ends and
+//!   dots at the end go; a name that is empty becomes Output, a device name of Windows (CON,
+//!   PRN, AUX, NUL, COM1 to COM9, LPT1 to LPT9) gets _ after it, and a name is cut to 200
+//!   bytes. The extension follows the format: .sav, .html, .txt (TEXT and TABTEXT), .xlsx,
+//!   .docx (DOC writes that format) and .pdf. NUMBERED counts the tables the request wrote.
+//! - Formats Statscraft does not write (OXML, SPV, XLS and the report formats) and
+//!   XMLWORKSPACE give a warning; such a request writes nothing and hides nothing, and only
 //!   OMSINFO lists it. Its other keywords that change nothing give a warning unless NOWARN.
 //! - A request without TAG is named $Oms1, $Oms2, ... in start order.
 //! - A file that cannot be written fails the command whose output it was writing.
@@ -91,6 +101,11 @@ struct Destination {
     tables: Vec<SavTable>,
     items: Vec<(String, Shown)>,
     written: bool,
+    /// OUTPUTSET (LABELS or SUBTYPES): each object goes to a file of its own in the folder
+    /// `outfile`.
+    set: Option<&'static str>,
+    /// The tables written before this file's, for NUMBERED.
+    sent: usize,
 }
 
 #[derive(Clone)]
@@ -365,6 +380,57 @@ fn decimals(format: &str) -> Option<usize> {
     format.rsplit_once('.').and_then(|(_, d)| d.parse().ok())
 }
 
+/// The name of an OUTPUTSET file made from an object's label or subtype (rules at the top).
+fn file_stem(name: &str) -> String {
+    let kept: String = name
+        .chars()
+        .map(|c| {
+            if c.is_control() || "\\/:*?\"<>|".contains(c) {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let cut = statscraft_data::cut_to(kept.trim(), 200);
+    let mut stem = cut
+        .trim_end_matches(|c: char| c == '.' || c.is_whitespace())
+        .to_string();
+    if stem.is_empty() {
+        stem = "Output".into();
+    }
+    let upper = stem.to_ascii_uppercase();
+    let numbered = |prefix: &str| {
+        upper.len() == 4 && upper.starts_with(prefix) && matches!(upper.as_bytes()[3], b'1'..=b'9')
+    };
+    if ["CON", "PRN", "AUX", "NUL"].contains(&upper.as_str()) || numbered("COM") || numbered("LPT")
+    {
+        stem.push('_');
+    }
+    stem
+}
+
+/// A path in `folder` for an object named `name`, written as `format`, that no file has yet.
+fn free_file(folder: &str, name: &str, format: &str) -> String {
+    let extension = match format {
+        "SAV" => "sav",
+        "HTML" => "html",
+        "TEXT" | "TABTEXT" => "txt",
+        "XLSX" => "xlsx",
+        "DOC" => "docx",
+        _ => "pdf",
+    };
+    let (folder, stem) = (std::path::Path::new(folder), file_stem(name));
+    let mut path = folder.join(format!("{stem}.{extension}"));
+    for n in 1.. {
+        if !path.exists() {
+            break;
+        }
+        path = folder.join(format!("{stem}_{n}.{extension}"));
+    }
+    path.display().to_string()
+}
+
 impl Destination {
     /// The data file of the tables so far.
     fn dataset(&self) -> Result<Dataset, Error> {
@@ -420,7 +486,7 @@ impl Destination {
                 for i in 0..row_labels {
                     text[3 + i].push(written_text(table, r, i));
                 }
-                numbers.push(Some(number as f64 + 1.0));
+                numbers.push(Some((self.sent + number) as f64 + 1.0));
                 for &(c, i) in &at {
                     if c < table.rows[r].len() {
                         let format = table.formats.get(r).and_then(|f| f.get(c)).cloned();
@@ -606,7 +672,43 @@ impl Engine {
                     tables: Vec::new(),
                     items: Vec::new(),
                     written: false,
+                    set: None,
+                    sent: 0,
                 }),
+            }
+            destination = Some(key);
+        }
+        if let (Some(format), Some(set)) = (writes, d.output_set) {
+            let folder = self.path(d.folder.as_deref().unwrap_or("."));
+            let folder = std::path::absolute(&folder).unwrap_or(folder);
+            // the manual: the last folder is made, the one that holds it must exist
+            if !folder.is_dir() {
+                if !folder.parent().is_some_and(|p| p.is_dir()) {
+                    return Err(Error(format!(
+                        "OMS: FOLDER {}: the folder that would hold it does not exist",
+                        folder.display()
+                    )));
+                }
+                if !self.dry_run {
+                    std::fs::create_dir(&folder).map_err(|e| {
+                        Error(format!("OMS: cannot make the folder {}: {e}", folder.display()))
+                    })?;
+                }
+            }
+            let key = format!("outputset {set} {format} {}", folder.display());
+            if !self.oms.destinations.iter().any(|x| x.key == key) {
+                self.oms.destinations.push(Destination {
+                    key: key.clone(),
+                    outfile: folder.display().to_string(),
+                    format,
+                    numbered: d.numbered.clone().filter(|_| format == "SAV"),
+                    spec: Arc::new(spec.clone()),
+                    tables: Vec::new(),
+                    items: Vec::new(),
+                    written: false,
+                    set: Some(set),
+                    sent: 0,
+                });
             }
             destination = Some(key);
         }
@@ -618,6 +720,9 @@ impl Engine {
             );
             if d.numbered.is_some() && writes != Some("SAV") {
                 warnings.push("OMS: NUMBERED applies to FORMAT=SAV only".into());
+            }
+            if d.folder.is_some() && d.output_set.is_none() {
+                warnings.push("OMS: FOLDER applies to OUTPUTSET only".into());
             }
         }
         let state = &mut self.oms;
@@ -708,7 +813,14 @@ impl Engine {
                 Cell::Text(r.tag.clone()),
                 Cell::Text(kind_names(&r.spec.kinds)),
                 Cell::Text(d.format.unwrap_or_default().to_string()),
-                Cell::Text(d.outfile.clone().unwrap_or_default()),
+                Cell::Text(match (&d.outfile, d.output_set) {
+                    (Some(file), _) => file.clone(),
+                    (None, Some(set)) => format!(
+                        "OUTPUTSET={set} in {}",
+                        d.folder.as_deref().unwrap_or(".")
+                    ),
+                    (None, None) => String::new(),
+                }),
                 Cell::Text(if d.viewer { "Yes" } else { "No" }.into()),
             ]
         });
@@ -855,6 +967,8 @@ impl Engine {
             ..Table::default()
         };
         let mut touched: Vec<String> = Vec::new();
+        // OUTPUTSET: each object written alone, with the name it takes the file from
+        let mut singles: Vec<(Destination, String)> = Vec::new();
         let mut notes = Vec::new();
         for (key, i, nowarn) in sent {
             let x = self
@@ -864,6 +978,10 @@ impl Engine {
                 .find(|x| x.key == key)
                 .expect("a request's destination is kept while it lasts");
             let item = &items[i];
+            let name = match (x.set, &item.subtype) {
+                (Some("SUBTYPES"), Some(subtype)) => subtype.clone(),
+                _ => item.label.clone(),
+            };
             let table = match item.what {
                 What::Table(t) => Some(&tables[t]),
                 What::Warnings => Some(&warnings_table),
@@ -877,25 +995,33 @@ impl Engine {
                     Some(columns) => pivot(table, columns),
                     None => table.clone(),
                 };
+                let table = SavTable {
+                    command: command.to_string(),
+                    subtype: item.subtype.clone().unwrap_or_default(),
+                    label: item.label.clone(),
+                    table,
+                };
+                if x.set.is_some() {
+                    let mut one = x.clone();
+                    one.tables = vec![table];
+                    x.sent += 1;
+                    singles.push((one, name));
+                    continue;
+                }
                 let first = x.tables.first().map(|t| t.table.row_headers);
-                if first.is_some_and(|n| n != table.row_headers) {
+                if first.is_some_and(|n| n != table.table.row_headers) {
                     if !nowarn {
                         notes.push(format!(
                             "OMS: the table {} has {} row label columns and the earlier tables of {} have {}; it was left out of that file",
-                            table.title,
-                            table.row_headers,
+                            table.table.title,
+                            table.table.row_headers,
                             x.outfile,
                             first.unwrap_or(0)
                         ));
                     }
                     continue;
                 }
-                x.tables.push(SavTable {
-                    command: command.to_string(),
-                    subtype: item.subtype.clone().unwrap_or_default(),
-                    label: item.label.clone(),
-                    table,
-                });
+                x.tables.push(table);
             } else {
                 let shown: Shown = match item.what {
                     What::Chart(c) if x.takes_charts() => {
@@ -912,6 +1038,12 @@ impl Engine {
                         (Arc::new(table), None)
                     }
                 };
+                if x.set.is_some() {
+                    let mut one = x.clone();
+                    one.items = vec![(command.to_string(), shown)];
+                    singles.push((one, name));
+                    continue;
+                }
                 x.items.push((command.to_string(), shown));
             }
             if !touched.contains(&key) {
@@ -920,6 +1052,13 @@ impl Engine {
         }
         for key in touched {
             self.write_destination(&key)?;
+        }
+        for (mut one, name) in singles {
+            one.outfile = free_file(&one.outfile, &name, one.format);
+            self.write_out(&one)?;
+            if let Some(x) = self.oms.destinations.iter_mut().find(|x| x.key == one.key) {
+                x.written = true;
+            }
         }
         // what a request keeps out of the results goes, the latest request deciding
         let keep = |what: fn(&What) -> Option<usize>, count: usize| -> Vec<bool> {
@@ -971,18 +1110,23 @@ impl Engine {
     fn write_destination(&mut self, key: &str) -> Result<(), Error> {
         let at = self.oms.destinations.iter().position(|x| x.key == key);
         let x = self.oms.destinations[at.expect("touched destinations exist")].clone();
+        if x.format == "SAV" && x.tables.is_empty() {
+            return Ok(());
+        }
+        self.write_out(&x)?;
+        self.oms.destinations[at.expect("checked")].written = true;
+        Ok(())
+    }
+
+    /// Writes the file of `x`: its tables as data, or its items as OUTPUT EXPORT does.
+    fn write_out(&mut self, x: &Destination) -> Result<(), Error> {
         let result = if x.format == "SAV" {
-            if x.tables.is_empty() {
-                return Ok(());
-            }
             let data = x.dataset()?;
             self.write_data_file(&x.outfile, data)
         } else {
             self.export_items(&x.export(), x.items.clone())
         };
-        result.map_err(|e| Error(format!("OMS: {}", e.0.replace("OUTPUT EXPORT: ", ""))))?;
-        self.oms.destinations[at.expect("checked")].written = true;
-        Ok(())
+        result.map_err(|e| Error(format!("OMS: {}", e.0.replace("OUTPUT EXPORT: ", ""))))
     }
 }
 

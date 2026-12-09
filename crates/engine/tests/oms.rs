@@ -340,3 +340,79 @@ fn an_unwritable_destination_warns_and_keeps_the_output() {
         "{warnings:?}"
     );
 }
+
+/// OUTPUTSET writes each chosen object to a file of its own in FOLDER, named after its subtype or
+/// its label; a name a file already has gets _1, and characters a file name cannot hold become _.
+#[test]
+fn outputset_writes_a_file_per_object() {
+    let dir = folder("outputset");
+    let (labels, subtypes) = (dir.join("labels"), dir.join("subtypes"));
+    // a file that is there already is kept
+    std::fs::create_dir(&subtypes).unwrap();
+    std::fs::write(subtypes.join("Statistics.sav"), b"kept").unwrap();
+    let mut s = Session::default();
+    run(
+        &mut s,
+        &format!("{DATA}VARIABLE LABELS grp 'Group: north/south?'.\n"),
+    );
+    run(
+        &mut s,
+        &format!(
+            "OMS /SELECT TABLES /DESTINATION FORMAT=SAV OUTPUTSET=SUBTYPES FOLDER='{}' NUMBERED.\n\
+             OMS /SELECT TABLES /DESTINATION FORMAT=TEXT OUTPUTSET=LABELS FOLDER='{}'.\n\
+             FREQUENCIES grp /STATISTICS=MEAN.\nDESCRIPTIVES score.\nOMSEND.",
+            path_text(&subtypes),
+            path_text(&labels)
+        ),
+    );
+    let listed = |dir: &std::path::Path| {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    };
+    assert_eq!(
+        listed(&subtypes),
+        [
+            "Descriptive Statistics.sav",
+            "Frequencies.sav",
+            "Statistics.sav",
+            "Statistics_1.sav"
+        ]
+    );
+    // the last folder of FOLDER is made
+    assert_eq!(
+        listed(&labels),
+        [
+            "Descriptive Statistics.txt",
+            "Group_ north_south_.txt",
+            "Statistics.txt"
+        ]
+    );
+    assert_eq!(std::fs::read(subtypes.join("Statistics.sav")).unwrap(), b"kept");
+    // each data file holds its own table, numbered in the order the request wrote them
+    let first = cases(&subtypes.join("Statistics_1.sav"));
+    assert!(
+        first[0].starts_with("Command_=FREQUENCIES Subtype_=Statistics Label_=Statistics TableNumber_=1 "),
+        "{first:?}"
+    );
+    let third = cases(&subtypes.join("Descriptive Statistics.sav"));
+    assert_eq!(third.len(), 3);
+    assert!(third[0].contains(" TableNumber_=3 "), "{third:?}");
+    let text = std::fs::read_to_string(labels.join("Group_ north_south_.txt")).unwrap();
+    assert!(text.contains("Group: north/south?"), "{text}");
+    // a folder whose parent is missing is an error
+    let error = s
+        .run(
+            &format!(
+                "OMS /DESTINATION FORMAT=SAV OUTPUTSET=LABELS FOLDER='{}'.",
+                path_text(&dir.join("no-such").join("deeper"))
+            ),
+            None,
+        )
+        .unwrap_err();
+    assert!(format!("{error:?}").contains("does not exist"), "{error:?}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}

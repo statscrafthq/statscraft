@@ -79,8 +79,12 @@ pub struct OmsDestination {
     pub format: Option<&'static str>,
     /// OUTFILE: a file in quotes, a file handle or a dataset name.
     pub outfile: Option<String>,
-    /// XMLWORKSPACE or OUTPUTSET, given instead of OUTFILE.
+    /// XMLWORKSPACE, given instead of OUTFILE.
     pub other_target: Option<&'static str>,
+    /// OUTPUTSET, given instead of OUTFILE: LABELS or SUBTYPES, a file per output object.
+    pub output_set: Option<&'static str>,
+    /// FOLDER: where OUTPUTSET writes its files.
+    pub folder: Option<String>,
     pub viewer: bool,
     /// NUMBERED: the name of the table number variable.
     pub numbered: Option<String>,
@@ -252,6 +256,8 @@ fn destination(p: &mut Parser, start: usize) -> PResult<OmsDestination> {
         format: None,
         outfile: None,
         other_target: None,
+        output_set: None,
+        folder: None,
         viewer: true,
         numbered: None,
         images: true,
@@ -279,10 +285,8 @@ fn destination(p: &mut Parser, start: usize) -> PResult<OmsDestination> {
                 p.string("a name in quotes")?;
                 d.other_target = Some(key);
             }
-            "OUTPUTSET" => {
-                expect_keyword(p, &["SUBTYPES", "LABELS"])?;
-                d.other_target = Some(key);
-            }
+            "OUTPUTSET" => d.output_set = Some(expect_keyword(p, &["SUBTYPES", "LABELS"])?),
+            "FOLDER" => d.folder = Some(p.string("a folder in quotes")?),
             "VIEWER" => d.viewer = yes_no(p)?,
             "NUMBERED" => {
                 let name = if equals {
@@ -311,7 +315,7 @@ fn destination(p: &mut Parser, start: usize) -> PResult<OmsDestination> {
                 }
                 _ => return Err(p.unexpected(&["a percentage from 10 to 200"])),
             },
-            "FOLDER" | "IMAGEROOT" | "REPORTTITLE" => {
+            "IMAGEROOT" | "REPORTTITLE" => {
                 p.string("a text in quotes")?;
                 d.ignored.push(key);
             }
@@ -332,13 +336,20 @@ fn destination(p: &mut Parser, start: usize) -> PResult<OmsDestination> {
             "/DESTINATION needs FORMAT with OUTFILE, or VIEWER, or both",
         ));
     }
-    if d.format.is_some() && d.outfile.is_none() && d.other_target.is_none() {
+    let targets = ["OUTFILE", "XMLWORKSPACE", "OUTPUTSET"].map(|k| seen.contains(&k));
+    if targets.iter().filter(|&&t| t).count() > 1 {
+        return Err(SyntaxError::new(
+            span,
+            "OUTFILE, XMLWORKSPACE and OUTPUTSET are alternatives on /DESTINATION; give one",
+        ));
+    }
+    if d.format.is_some() && targets == [false; 3] {
         return Err(SyntaxError::new(
             span,
             "FORMAT needs OUTFILE='file' on /DESTINATION",
         ));
     }
-    if d.format.is_none() && (d.outfile.is_some() || d.other_target.is_some()) {
+    if d.format.is_none() && targets.contains(&true) {
         return Err(SyntaxError::new(
             span,
             "OUTFILE needs FORMAT on /DESTINATION, such as FORMAT=SAV",
@@ -617,6 +628,21 @@ mod tests {
         assert!(error("OMS /COLUMNS SEQUENCE=[R1 R1] /DESTINATION VIEWER=NO.").contains("twice"));
         assert!(error("OMS /COLUMNS SEQUENCE=[RALL R1] /DESTINATION VIEWER=NO.").contains("RALL"));
         assert!(error("OMS /TAG='a' /TAG='b' /DESTINATION VIEWER=NO.").contains("twice"));
+        assert!(
+            error("OMS /DESTINATION FORMAT=SAV OUTFILE='a.sav' OUTPUTSET=LABELS.")
+                .contains("alternatives")
+        );
+        assert!(error("OMS /DESTINATION OUTPUTSET=LABELS VIEWER=NO.").contains("FORMAT"));
+    }
+
+    #[test]
+    fn outputset_takes_labels_or_subtypes_and_a_folder() {
+        let d = oms("OMS /DESTINATION FORMAT=SAV OUTPUTSET=SUBTYPES FOLDER='out/tables'.").destination;
+        assert_eq!(d.output_set, Some("SUBTYPES"));
+        assert_eq!(d.folder.as_deref(), Some("out/tables"));
+        assert!(d.outfile.is_none() && d.other_target.is_none() && d.ignored.is_empty());
+        let d = oms("OMS /DESTINATION FORMAT=HTML OUTPUTSET=LABELS.").destination;
+        assert_eq!((d.output_set, d.folder), (Some("LABELS"), None));
     }
 
     #[test]
