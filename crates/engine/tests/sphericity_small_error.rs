@@ -74,6 +74,12 @@ fn glm_leaves_an_undefined_epsilon_empty_with_a_note() {
     for k in [3, 4, 6] {
         assert_eq!(hf[k], Cell::Empty, "column {k}");
     }
+    // the averaged tests say why their Huynh-Feldt row is empty
+    let caption = |tables: &[Table], title: &str| find(tables, title).caption.clone().unwrap();
+    assert!(
+        caption(&tables, "Tests of Within-Subjects Effects")
+            .contains("An empty Huynh-Feldt row has an undefined epsilon")
+    );
     // a single case: no error variation, so no W and no epsilons but the lower bound
     let data = "DATA LIST FREE / y1 y2 y3 y4.\nBEGIN DATA\n10 12 15 13\nEND DATA.\n";
     let tables = run_on(data, "GLM y1 y2 y3 y4 /WSFACTOR=time 4.\n");
@@ -81,6 +87,20 @@ fn glm_leaves_an_undefined_epsilon_empty_with_a_note() {
     assert_eq!(m[1], Cell::Empty);
     assert_eq!(m[5], Cell::Empty);
     assert_eq!(m[6], Cell::Empty);
+    // with its own reason, not that of too few error df for Huynh-Feldt
+    let sphericity = caption(&tables, "Mauchly's Test of Sphericity");
+    assert!(
+        sphericity.contains("time has no error variation"),
+        "{sphericity}"
+    );
+    assert!(
+        !sphericity.contains("Huynh-Feldt epsilon that is empty"),
+        "{sphericity}"
+    );
+    assert!(
+        caption(&tables, "Tests of Within-Subjects Effects")
+            .contains("belongs to an effect with no error variation")
+    );
 }
 
 #[test]
@@ -110,6 +130,15 @@ fn manova_uses_the_same_epsilon() {
             .unwrap()
             .contains("Huynh-Feldt epsilon that is empty")
     );
+    // the averaged tests say why their Huynh-Feldt significance is empty
+    let averaged = find(&tables, "Averaged Tests of Significance");
+    assert!(
+        averaged
+            .caption
+            .as_deref()
+            .unwrap()
+            .contains("An empty Sig. (Huynh-Feldt) has an undefined epsilon")
+    );
 }
 
 #[test]
@@ -128,7 +157,22 @@ fn an_error_df_below_the_transformed_variables_leaves_the_multivariate_tests_emp
     for r in &mv.rows {
         assert!(r[2..].iter().all(|c| *c == Cell::Empty), "{r:?}");
     }
-    let m = &find(&tables, "Mauchly's Test of Sphericity").rows[0];
+    // the tables say why, as MANOVA's do
+    assert!(
+        mv.caption
+            .as_deref()
+            .unwrap()
+            .contains("fewer than the 3 transformed variables")
+    );
+    let sphericity = find(&tables, "Mauchly's Test of Sphericity");
+    assert!(
+        sphericity
+            .caption
+            .as_deref()
+            .unwrap()
+            .contains("fewer than the 3 transformed variables")
+    );
+    let m = &sphericity.rows[0];
     assert_eq!(m[1], Cell::Empty);
     assert_eq!(m[2], Cell::Empty);
     assert!(

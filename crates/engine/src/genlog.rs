@@ -726,12 +726,19 @@ impl Engine {
                     sig(pearson),
                 ],
             ],
-            (df < 0.0).then(|| {
-                format!(
+            match df < 0.0 {
+                true => Some(format!(
                     "The df and Sig. are empty: {zero_fitted} of the {cells} cells are fitted as 0, more than the {} parameters leave, so the model has no degrees of freedom.",
                     kept.len()
-                )
-            }),
+                )),
+                // the df counts these cells out (the manual's rule), which the table says
+                false => (zero_fitted > structural).then(|| {
+                    format!(
+                        "{} of the {cells} cells have a count of 0 that the model fits as 0; the df leaves them out.",
+                        zero_fitted - structural
+                    )
+                }),
+            },
         ));
         let p = command.print;
         let delta_note = (saturated && c.delta > 0.0).then(|| {
@@ -790,6 +797,12 @@ impl Engine {
             if structural > 0 {
                 notes.push("Cells without an expected count are structural zeros.".into());
             }
+            notes.extend(empty_residuals(
+                p.zresid.then_some(&zresid),
+                p.adjresid.then_some(&adjresid),
+                &in_use,
+                m,
+            ));
             tables.push(table(
                 "Cell Counts and Residuals",
                 nf,
@@ -1538,4 +1551,40 @@ pub(crate) fn kept_columns(
         }
     }
     kept
+}
+
+/// Why a standardized or adjusted residual shown is empty: a cell fitted as 0 has no spread, a
+/// multinomial cell fitted with its whole setting has none either, and a cell the design fits
+/// exactly (leverage 1) leaves no spread to the adjusted residual.
+fn empty_residuals(
+    zresid: Option<&Vec<Option<f64>>>,
+    adjresid: Option<&Vec<Option<f64>>>,
+    in_use: &[bool],
+    m: &[f64],
+) -> Option<String> {
+    let empty = |values: Option<&Vec<Option<f64>>>, i: usize| {
+        values.is_some_and(|v| in_use[i] && v[i].is_none())
+    };
+    let cells = 0..in_use.len();
+    let zero = cells
+        .clone()
+        .any(|i| m[i] <= 0.0 && (empty(zresid, i) || empty(adjresid, i)));
+    let whole = cells.clone().any(|i| m[i] > 0.0 && empty(zresid, i));
+    let exact = cells.into_iter().any(|i| m[i] > 0.0 && empty(adjresid, i));
+    let mut why = Vec::new();
+    if zero {
+        why.push("a cell fitted as 0");
+    }
+    if whole {
+        why.push("a cell fitted with the whole count of its multinomial setting");
+    }
+    if exact {
+        why.push("a cell the design fits exactly (leverage 1, for the adjusted residual)");
+    }
+    (!why.is_empty()).then(|| {
+        format!(
+            "An empty residual belongs to {}, where it has no spread to divide by.",
+            why.join(" or ")
+        )
+    })
 }

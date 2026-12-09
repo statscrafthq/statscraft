@@ -2224,6 +2224,8 @@ fn averaged_tables(
     }
     for a in 0..nm {
         let mut rows = Vec::new();
+        // corrected significances left empty, with the reason under the table
+        let (mut gg_empty, mut hf_empty) = (false, false);
         for &e in &errors {
             let group: Vec<(&Row, &Test)> = tests
                 .iter()
@@ -2255,6 +2257,8 @@ fn averaged_tables(
                     number(ok.then(|| f_p(f, dfh, dfe))),
                 ];
                 let (gg, hf) = epsilons(&t.e, t.dfe, a);
+                gg_empty |= pr.gg && ok && !gg.is_finite();
+                hf_empty |= pr.hf && ok && gg.is_finite() && hf.is_nan();
                 if pr.gg {
                     row.push(number(ok.then(|| f_p(f, dfh * gg, dfe * gg))));
                 }
@@ -2272,11 +2276,17 @@ fn averaged_tables(
                 rows.push(row);
             }
         }
-        let what = if nm > 1 {
+        let mut what = if nm > 1 {
             format!("{caption}; {}", w.measures[a])
         } else {
             caption.to_string()
         };
+        if hf_empty {
+            what += ". An empty Sig. (Huynh-Feldt) has an undefined epsilon: its error has too few degrees of freedom for the transformed variables";
+        }
+        if gg_empty {
+            what += ". An empty corrected Sig. belongs to an error with no variation, which leaves the epsilons undefined";
+        }
         out.push(table(
             "Averaged Tests of Significance",
             1,

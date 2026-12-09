@@ -686,7 +686,8 @@ impl Setup {
         let p = model_columns.len();
         let e_cells = (0..cells).filter(|&i| n_fit[i] * z[i] <= 0.0).count();
         let j_count: usize = self.levels[..self.n_dep].iter().product::<usize>().max(1);
-        let df = (rows_count * (j_count - 1)).saturating_sub(p + e_cells);
+        let free = rows_count * (j_count - 1);
+        let df = free.saturating_sub(p + e_cells);
         let mut pearson = 0.0;
         let mut lr = 0.0;
         for i in (0..cells).filter(|&i| in_use[i]) {
@@ -782,12 +783,32 @@ impl Setup {
                     row
                 })
                 .collect();
+            // why a residual shown is empty: no spread to divide by
+            let zero = (0..cells).any(|i| in_use[i] && m[i] <= 0.0);
+            let exact = (0..cells).any(|i| in_use[i] && m[i] > 0.0 && adjusted(i).is_none());
+            let why = match (zero, exact) {
+                (false, false) => None,
+                (true, false) => Some("a cell fitted as 0"),
+                (false, true) => Some("a cell the design fits exactly (leverage 1)"),
+                (true, true) => Some(
+                    "a cell fitted as 0, or for the adjusted residual a cell the design fits exactly (leverage 1)",
+                ),
+            };
+            let notes: Vec<String> = delta_note
+                .iter()
+                .cloned()
+                .chain(why.filter(|_| print.resid).map(|w| {
+                    format!(
+                        "An empty residual belongs to {w}, where it has no spread to divide by."
+                    )
+                }))
+                .collect();
             tables.push(table(
                 "Cell Counts and Residuals",
                 nf,
                 columns,
                 rows,
-                caption(delta_note.as_deref()),
+                caption((!notes.is_empty()).then(|| notes.join(" ")).as_deref()),
             ));
         }
         tables.push(table(
@@ -808,7 +829,7 @@ impl Setup {
                     sig(pearson),
                 ],
             ],
-            caption(None),
+            caption(fit_note(free, p, e_cells).as_deref()),
         ));
         // parameter numbers run over every column the effects generate
         if print.design {
@@ -1064,4 +1085,23 @@ fn rows_count_index(kept: &[usize], j: usize) -> usize {
 fn trim(v: f64) -> String {
     let s = format!("{v}");
     s.trim_end_matches(".0").to_string()
+}
+
+/// The note under Goodness-of-Fit Tests: the cells of count 0 the df leaves out, and a df of 0
+/// (shown for a count that comes out below 0, with Sig. empty).
+fn fit_note(free: usize, parameters: usize, zero_cells: usize) -> Option<String> {
+    let mut notes = Vec::new();
+    if zero_cells > 0 {
+        notes.push(format!(
+            "{zero_cells} cells with a count of 0 (or a structural zero) are left out of the df."
+        ));
+    }
+    match free.checked_sub(parameters + zero_cells) {
+        Some(0) => notes.push("Sig. is empty: the model has no degrees of freedom.".into()),
+        None => notes.push(format!(
+            "Sig. is empty and the df is shown as 0: the {parameters} parameters and {zero_cells} cells left out exceed the {free} free cells."
+        )),
+        Some(_) => {}
+    }
+    (!notes.is_empty()).then(|| notes.join(" "))
 }

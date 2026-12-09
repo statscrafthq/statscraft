@@ -783,12 +783,24 @@ impl Engine {
             } else {
                 String::new()
             };
+            // a saturated model: no test of fit and no heterogeneity factor (chi-square over df)
+            let saturated_note = match df > 0.0 {
+                true => String::new(),
+                false => {
+                    if command.heterogeneity >= 1.0 {
+                        warnings.push(format!(
+                            "PROBIT ({model}): the model has no degrees of freedom, so the heterogeneity factor that CRITERIA P(1) asks for in every case cannot be computed; the confidence limits use none"
+                        ));
+                    }
+                    " The model has as many parameters as dose groups (df 0), so the goodness-of-fit Sig. is empty and no heterogeneity factor applies.".into()
+                }
+            };
             tables.push(table(
                 "Chi-Square Tests",
                 1,
                 plain(&["", "Chi-Square", "df", "Sig."]),
                 rows,
-                caption(&het_note),
+                caption(&format!("{het_note}{saturated_note}")),
             ));
 
             if command.freq {

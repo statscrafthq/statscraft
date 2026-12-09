@@ -5436,6 +5436,44 @@ pub(crate) fn huynh_feldt(gg: f64, n: f64, d: f64, dfe: f64) -> f64 {
     if hf >= 1.0 / d { hf } else { f64::NAN }
 }
 
+/// The note under the multivariate tests and Mauchly's test of the within-subjects effects whose
+/// error has fewer degrees of freedom than transformed variables.
+pub(crate) fn singular_note(effects: &[(String, f64)], dfe: f64) -> String {
+    effects
+        .iter()
+        .map(|(name, d)| {
+            format!(
+                " The tests of {name} are empty: the error has {dfe} degrees of freedom, fewer than the {d} transformed variables, so its SSCP matrix is singular."
+            )
+        })
+        .collect()
+}
+
+/// The note under Mauchly's test of the within-subjects effects with no error variation.
+pub(crate) fn flat_note(effects: &[String]) -> String {
+    match effects.is_empty() {
+        true => String::new(),
+        false => format!(
+            " {} has no error variation (the model fits every case exactly), so Mauchly's W and the Greenhouse-Geisser and Huynh-Feldt epsilons are undefined and empty.",
+            effects.join(", ")
+        ),
+    }
+}
+
+/// The note under the averaged tests when a corrected test is empty.
+pub(crate) fn within_note(hf_undefined: bool, flat: &[String]) -> Option<String> {
+    let mut notes = Vec::new();
+    if hf_undefined {
+        notes.push(
+            "An empty Huynh-Feldt row has an undefined epsilon (see Mauchly's Test of Sphericity).",
+        );
+    }
+    if !flat.is_empty() {
+        notes.push("An empty Greenhouse-Geisser or Huynh-Feldt row belongs to an effect with no error variation.");
+    }
+    (!notes.is_empty()).then(|| notes.join(" "))
+}
+
 /// The note under a sphericity table when a Huynh-Feldt epsilon could not be formed.
 pub(crate) const HF_UNDEFINED: &str = " A Huynh-Feldt epsilon that is empty is undefined for these data (too few error degrees of freedom for the number of transformed variables); its corrected test is left empty.";
 
@@ -6195,6 +6233,9 @@ impl Engine {
         let mut mv_rows = Vec::new();
         let mut mauchly_rows = Vec::new();
         let mut hf_undefined = false;
+        // effects with no error variation (no W, no epsilons) and with too few error df
+        let mut flat: Vec<String> = Vec::new();
+        let mut singular: Vec<(String, f64)> = Vec::new();
         let mut averaged = Vec::new();
         let mut contrast_table_rows = Vec::new();
         let mut contrast_sources: Vec<(String, String, f64, f64, f64, f64)> = Vec::new();
@@ -6222,12 +6263,19 @@ impl Engine {
             let gg = trace(&se_avg).powi(2) / (dd * trace(&multiply(&se_avg, &se_avg)));
             let n = fit.n;
             let hf = huynh_feldt(gg, n, dd, dfe);
-            hf_undefined |= hf.is_nan();
+            // no error variation at all leaves the Greenhouse-Geisser epsilon undefined, a
+            // reason of its own
+            if gg.is_finite() {
+                hf_undefined |= hf.is_nan();
+            } else {
+                flat.push(name.clone());
+            }
             let lb = 1.0 / dd;
             // an error df below the number of transformed variables makes the error SSCP
             // singular: Mauchly's test and the multivariate tests are undefined
             let few = dfe < dd;
             if few {
+                singular.push((name.clone(), dd));
                 warnings.push(format!(
                     "GLM: the error has {dfe} degrees of freedom, fewer than the {dd} transformed variables of {name}, so its SSCP matrix is singular; the multivariate tests and Mauchly's test of {name} are left empty (the univariate tests stay)"
                 ));
@@ -6341,7 +6389,7 @@ impl Engine {
             multivariate_columns(&flags, true),
             mv_rows,
             Some(format!(
-                "Design: {}. Within Subjects Design: {}.",
+                "Design: {}. Within Subjects Design: {}.{}",
                 fit.effects
                     .iter()
                     .map(|e| e.label.clone())
@@ -6351,7 +6399,8 @@ impl Engine {
                     .iter()
                     .map(|s| within_label(s))
                     .collect::<Vec<_>>()
-                    .join(" + ")
+                    .join(" + "),
+                singular_note(&singular, dfe)
             )),
         ));
         let mut columns = plain(&[
@@ -6370,8 +6419,10 @@ impl Engine {
             columns,
             mauchly_rows,
             Some(format!(
-                "Tests the null hypothesis that the error covariance matrix of the orthonormalized transformed dependent variables is proportional to an identity matrix. The epsilons adjust the degrees of freedom of the averaged tests of significance.{}",
-                if hf_undefined { HF_UNDEFINED } else { "" }
+                "Tests the null hypothesis that the error covariance matrix of the orthonormalized transformed dependent variables is proportional to an identity matrix. The epsilons adjust the degrees of freedom of the averaged tests of significance.{}{}{}",
+                if hf_undefined { HF_UNDEFINED } else { "" },
+                singular_note(&singular, dfe),
+                flat_note(&flat)
             )),
         ));
         // Tests of Within-Subjects Effects
@@ -6470,7 +6521,7 @@ impl Engine {
             2,
             columns,
             ordered,
-            None,
+            within_note(hf_undefined, &flat),
         ));
         // Tests of Within-Subjects Contrasts
         let mut columns = plain(&[

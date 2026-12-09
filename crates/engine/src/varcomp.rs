@@ -395,18 +395,16 @@ fn maximize(
     }
     // scaled to a unit diagonal first, so a covariate's units do not make it look singular
     let information = negated(&e.fisher);
-    let cov = inverse_scaled(&information)
-        .or_else(|| inverse(&information))
-        .map(|(inv, _)| {
-            let s2 = th[k];
-            let mut j = vec![vec![0.0; k + 1]; k + 1];
-            for i in 0..k {
-                j[i][i] = s2;
-                j[i][k] = th[i];
-            }
-            j[k][k] = 1.0;
-            multiply(&multiply(&j, &inv), &transpose(&j))
-        });
+    let cov = units_free_inverse(&information).map(|(inv, _)| {
+        let s2 = th[k];
+        let mut j = vec![vec![0.0; k + 1]; k + 1];
+        for i in 0..k {
+            j[i][i] = s2;
+            j[i][k] = th[i];
+        }
+        j[k][k] = 1.0;
+        multiply(&multiply(&j, &inv), &transpose(&j))
+    });
     if cov.is_none() {
         warnings.push(
             "VARCOMP: the information matrix is singular; the asymptotic covariance matrix is left out"
@@ -649,6 +647,8 @@ impl Engine {
         let mut cov = None;
         // the components left out of the fit, empty on purpose
         let mut blank = vec![false; labels.len()];
+        // why they are empty, for the tables' notes
+        let blank_reason;
         let estimates = if let Some(t) = sstype {
             let sources = anova_sources(&fit, &random, t);
             if c.print.ss {
@@ -658,6 +658,8 @@ impl Engine {
                 tables.push(ems_table(&sources, &labels, t));
             }
             let (values, left_out) = anova_estimates(&sources, &random, fit.s[0][0] / dfe)?;
+            blank_reason =
+                "its random effect has no degrees of freedom of its own with these sums of squares";
             for (i, label) in &left_out {
                 blank[*i] = true;
                 warnings.push(format!(
@@ -669,6 +671,7 @@ impl Engine {
             // a random effect inside the space of the fixed effects (a factor with one level, say)
             // carries no information on its variance: it is left out of the fit and shown empty
             let left_out = confounded(&fit, &random);
+            blank_reason = "its random effect lies within the fixed effects";
             for (e, _) in fit.effects.iter().zip(&left_out).filter(|(_, l)| **l) {
                 warnings.push(format!(
                     "VARCOMP: the variance of {} cannot be estimated, because its random effect lies within the fixed effects (as a factor with one level does); it is shown empty and the other components are fitted without it",
@@ -718,11 +721,30 @@ impl Engine {
             }
             full
         };
-        if estimates
+        let overflow = estimates
             .iter()
             .zip(&blank)
-            .any(|(v, b)| !v.is_finite() && !b)
-        {
+            .any(|(v, b)| !v.is_finite() && !b);
+        let mut notes = String::new();
+        let left: Vec<&str> = labels
+            .iter()
+            .zip(&blank)
+            .filter(|(_, b)| **b)
+            .map(|(l, _)| l.as_str())
+            .collect();
+        if !left.is_empty() {
+            notes += &format!(
+                " The variance of {} cannot be estimated ({blank_reason}) and is empty.",
+                left.join(", ")
+            );
+        }
+        if overflow {
+            notes += match left.is_empty() {
+                true => " An empty estimate is beyond the range of numbers.",
+                false => " Any other empty estimate is beyond the range of numbers.",
+            };
+        }
+        if overflow {
             warnings.push(
                 "VARCOMP: a variance estimate is beyond the range of numbers (the values of the dependent variable are too large or too small for their squares); it is shown empty"
                     .into(),
@@ -739,17 +761,24 @@ impl Engine {
             plain(&["Component", "Estimate"]),
             rows,
             Some(format!(
-                "Dependent Variable: {dependent_text}. Method: {}.",
+                "Dependent Variable: {dependent_text}. Method: {}.{notes}",
                 method_text(c.method)
             )),
         ));
         if let Some(v) = &cov {
+            let row_note = match left.is_empty() {
+                true => String::new(),
+                false => format!(
+                    " The rows and columns of {} are empty: the component is not estimated.",
+                    left.join(", ")
+                ),
+            };
             tables.push(matrix_table(
                 "Asymptotic Covariance Matrix",
                 &labels,
                 &|i, j| crate::descriptives::number(Some(v[i][j])),
                 format!(
-                    "Dependent Variable: {dependent_text}. Method: {}.",
+                    "Dependent Variable: {dependent_text}. Method: {}.{row_note}",
                     method_text(c.method)
                 ),
             ));
@@ -894,7 +923,7 @@ fn anova_estimates(
     e.push(error_row);
     ms.push(mse);
     // scaled first: a random slope's coefficients grow with the square of its covariate's units
-    let (inv, _) = inverse_scaled(&e).or_else(|| inverse(&e)).ok_or_else(|| {
+    let (inv, _) = units_free_inverse(&e).ok_or_else(|| {
         Error(
             "VARCOMP: the equations of the random rows and the error row have no unique solution"
                 .into(),
@@ -1046,4 +1075,15 @@ fn out_data(
         }
     }
     Ok(out)
+}
+
+/// The inverse of `a` scaled to a unit diagonal, so that units do not make it look singular. The
+/// plain inverse only where no such scaling exists (a zero or non-finite diagonal entry): a
+/// matrix singular after scaling stays singular.
+fn units_free_inverse(a: &Matrix) -> Option<(Matrix, f64)> {
+    let scalable = (0..a.len()).all(|i| a[i][i] != 0.0 && a[i][i].is_finite());
+    match scalable {
+        true => inverse_scaled(a),
+        false => inverse(a),
+    }
 }
