@@ -3,7 +3,8 @@
 //! Rules, from the description of the matrix language:
 //! - A matrix variable holds a matrix of any size; COMPUTE, READ, GET, MGET, CALL and the LOOP
 //!   index create them. Names are compared without case. The variables are gone after END
-//!   MATRIX. A string element holds up to 8 bytes.
+//!   MATRIX. A string element holds up to 8 bytes; a longer string is cut after its last
+//!   whole character within them.
 //! - `+`, `-`, the elementwise operators and the relational and logical ones need matrices of
 //!   the same size, or a scalar, which goes with every element. `*` is the matrix product (or
 //!   a scalar times a matrix), `/` divides element by element, `**` raises a square matrix to a
@@ -181,19 +182,27 @@ impl Mat {
     }
 }
 
-/// A string of up to 8 bytes as the number that holds it.
+/// A string of up to 8 bytes as the number that holds it. A longer string is cut after its
+/// last whole character within 8 bytes, so that the element still holds valid text.
 pub(crate) fn pack(text: &str) -> f64 {
-    let mut bytes = [b' '; 8];
-    for (b, t) in bytes.iter_mut().zip(text.bytes()) {
-        *b = t;
+    let mut end = text.len().min(8);
+    while !text.is_char_boundary(end) {
+        end -= 1;
     }
+    let mut bytes = [b' '; 8];
+    bytes[..end].copy_from_slice(&text.as_bytes()[..end]);
     f64::from_bits(u64::from_le_bytes(bytes))
 }
 
-/// The string a number holds, without trailing blanks.
+/// The string a number holds, without trailing blanks: its bytes up to the first one that is
+/// not text, so that it never takes more than 8 bytes.
 pub(crate) fn unpack(value: f64) -> String {
     let bytes = value.to_bits().to_le_bytes();
-    String::from_utf8_lossy(&bytes).trim_end().to_string()
+    let valid = match std::str::from_utf8(&bytes) {
+        Ok(text) => text,
+        Err(e) => std::str::from_utf8(&bytes[..e.valid_up_to()]).expect("valid up to here"),
+    };
+    valid.trim_end().to_string()
 }
 
 /// An error with the place it comes from.
@@ -1904,6 +1913,11 @@ mod tests {
         assert_eq!(unpack(pack("Observe")), "Observe");
         assert_eq!(unpack(pack("Predicted")), "Predicte");
         assert_eq!(unpack(pack("")), "");
+        // a 2-byte character that would end at byte 9 is left out, not cut in two
+        assert_eq!(unpack(pack("aõõõõ")), "aõõõ");
+        // a number read as text stops at its first byte that is not text: never over 8 bytes
+        assert!(unpack(1.0).len() <= 8);
+        assert!(unpack(-1.5e300).len() <= 8);
     }
 
     #[test]
