@@ -43,6 +43,9 @@ no test or verification notes, no comparisons with other software, no internal h
 - [CD](docs/commands/cd.md) reads environment variables in the folder ($NAME, ${NAME}, %NAME%), and warns when it leaves out a last part that is neither a folder nor a file.
 - A string variable can take the AHEX format with [FORMATS](docs/commands/formats.md), PRINT FORMATS and WRITE FORMATS (twice its width), which LIST, PRINT and WRITE show as hex digits and data files keep; [ALTER TYPE](docs/commands/alter-type.md) AHEXMIN gives the AHEX format, and an AHEX target sets half its width in bytes. Data files with AHEX strings read with the right width.
 - [REGRESSION](docs/commands/regression.md) saves DFBETA and SDBETA for every case when a predictor has a large offset (such as a year or an ID near 1000000); before, both were empty with no warning.
+- A matrix file written by [REGRESSION](docs/commands/regression.md) with REGWGT reads back as a weighted analysis (the constant's standard error and the collinearity diagnostics match the direct run); with MISSING=PAIRWISE the constant's standard error uses the same number of cases as the degrees of freedom.
+- REGRESSION leaves the residual degrees of freedom, mean square, standard errors and the statistics drawn from them empty, with a warning, when the case weights add up to less than the number of coefficients; STEPWISE with an F to enter and a probability to remove no longer lets a variable enter and leave in turn; MATRIX=OUT(*) together with SAVE, CASEWISE, RESIDUALS or plots is an error, as the command cannot run them.
+- A matrix file written under SPLIT FILE must be read under the same split: reading it without the split is an error (before, the first group's matrix stood for the whole file), and [FACTOR](docs/commands/factor.md) now reads each group's own matrix.
 
 ## 0.62.0 (2026-12-08)
 
