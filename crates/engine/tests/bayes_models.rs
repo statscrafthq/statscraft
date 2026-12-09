@@ -559,3 +559,24 @@ fn correlation_charts_follow_maxplots() {
     let r = run("BAYES CORRELATION /INFERENCE VARIABLES=temp hard t1 ANALYSIS=BAYESFACTOR.");
     assert!(r.charts.is_empty());
 }
+
+#[test]
+fn rouder_with_case_weights_says_which_numbers_use_them() {
+    // the row's F and Sig. use the case weights, the Bayes factor of ROUDER does not: the
+    // caption says so; without case weights, or with the BIC factor, it does not need to
+    let rouder = "BAYES REPEATED t1 t2 t3 /INF ANA=BAYESF /ESTBF COMP=ROUDER \
+                  /CRITERIA SEED=7 MCSAMPLES=2000.";
+    let caption = |source: &str| {
+        run(source).tables[0]
+            .caption
+            .clone()
+            .unwrap_or_default()
+    };
+    let says = "F and Sig. use the case weights";
+    assert!(caption(&format!("COMPUTE cw = 2.\nWEIGHT BY cw.\n{rouder}")).contains(says));
+    assert!(!caption(rouder).contains(says));
+    assert!(
+        !caption("COMPUTE cw = 2.\nWEIGHT BY cw.\nBAYES REPEATED t1 t2 t3 /INF ANA=BAYESF.")
+            .contains(says)
+    );
+}

@@ -1351,8 +1351,9 @@ impl Engine {
         let sse = sst - ssc - sss;
         let mut out = Vec::new();
         if c.analysis.factor() {
+            let case_weighted = f.iter().any(|&f| f != 1.0);
             let (bf, how) = if c.rouder {
-                if f.iter().any(|&f| f != 1.0) {
+                if case_weighted {
                     run.warnings.push(
                         "ROUDER uses the regression weights only; the case weights are ignored"
                             .into(),
@@ -1413,9 +1414,17 @@ impl Engine {
                 "Bayes Factor",
             ];
             let mut t = table("Bayes Factor for Repeated Measures", &columns, rows);
-            t.caption = Some(format!(
+            let mut caption = format!(
                 "Bayes factor BF10 ({how}): the evidence for different condition means against equal ones."
-            ));
+            );
+            if c.rouder && case_weighted {
+                // the row mixes two data sets otherwise left unsaid (decided 2026-12-09)
+                caption.push_str(
+                    " The sums of squares, F and Sig. use the case weights; the Bayes factor does \
+                     not, as Rouder's method takes the regression weights only.",
+                );
+            }
+            t.caption = Some(caption);
             out.push(t);
         }
         // the large-sample normal posterior of the condition means

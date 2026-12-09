@@ -50,6 +50,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - [POWER MEANS INDEPENDENT](docs/commands/power-means-independent.md) with two standard deviations finds the sample sizes for NRATIO of 0.5 or less; it said that no sample size reaches the power.
 - [POWER PROPORTIONS INDEPENDENT](docs/commands/power-proportions-independent.md) METHOD=FISHER with ESTIMATE=BINOMIAL says in the table note that the sizes reach the power with the exact chi-square test and that the power of Fisher's test shown can be lower; the note said the sizes reach the power asked for.
 - POWER commands draw both surface charts of one pair of quantities when PLOT asks for both (N_XAXIS with ES_YAXIS and N_YAXIS with ES_XAXIS, say); the second was refused as a keyword given twice.
+- [BAYES REPEATED](docs/commands/bayes-repeated.md) with ESTBF=ROUDER and case weights says in the table note that the sums of squares, F and Sig. use the case weights and the Bayes factor does not.
 
 ## 0.62.0 (2026-12-08)
 

@@ -2155,7 +2155,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  ones with the subjects as a random effect. BIC uses a closed-form approximation from the\n\
                  sums of squares of conditions, subjects and the total. ROUDER averages the factor of a\n\
                  mixed model over MCSAMPLES draws of the two scale parameters, from SEED; it uses the\n\
-                 regression weights only. The posterior of each condition mean is the normal large-sample\n\
+                 regression weights only (with case weights the table says that its F and Sig. use them and\n\
+                 the factor does not). The posterior of each condition mean is the normal large-sample\n\
                  approximation, which needs no prior. PLOT draws the posterior densities of the listed\n\
                  means as chart data.",
         example: "BAYES REPEATED trial1 trial2 trial3 trial4\n\

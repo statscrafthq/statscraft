@@ -13,7 +13,7 @@ BAYES REPEATED varlist
    [/CRITERIA [CILEVEL=95] [SEED=RANDOM | n] [MCSAMPLES=30000]].
 ```
 
-Each case is a subject measured once under each of the two or more variables; a case missing on any of them is left out. BF10 weighs different condition means against equal ones with the subjects as a random effect. BIC uses a closed-form approximation from the sums of squares of conditions, subjects and the total. ROUDER averages the factor of a mixed model over MCSAMPLES draws of the two scale parameters, from SEED; it uses the regression weights only. The posterior of each condition mean is the normal large-sample approximation, which needs no prior. PLOT draws the posterior densities of the listed means as chart data.
+Each case is a subject measured once under each of the two or more variables; a case missing on any of them is left out. BF10 weighs different condition means against equal ones with the subjects as a random effect. BIC uses a closed-form approximation from the sums of squares of conditions, subjects and the total. ROUDER averages the factor of a mixed model over MCSAMPLES draws of the two scale parameters, from SEED; it uses the regression weights only (with case weights the table says that its F and Sig. use them and the factor does not). The posterior of each condition mean is the normal large-sample approximation, which needs no prior. PLOT draws the posterior densities of the listed means as chart data.
 
 ## Example
 
