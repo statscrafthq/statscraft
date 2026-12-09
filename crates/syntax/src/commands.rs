@@ -142,7 +142,7 @@ pub(crate) fn missing_values(p: &mut Parser) -> PResult<Command> {
     groups(p, |p| {
         let start = p.pos;
         let mut values = Vec::new();
-        while let Some(value) = p.value_or_range()? {
+        while let Some(value) = missing_value(p)? {
             values.push(value);
             p.eat(Punct::Comma);
         }
@@ -151,7 +151,7 @@ pub(crate) fn missing_values(p: &mut Parser) -> PResult<Command> {
         }
         let ranges = values
             .iter()
-            .filter(|v| matches!(v, MissingValue::Range(..)))
+            .filter(|v| matches!(v, MissingValue::Range(..) | MissingValue::QuotedRange(..)))
             .count();
         let limit = if ranges == 0 { 3 } else { 2 };
         if ranges > 1 || values.len() > limit {
@@ -163,6 +163,37 @@ pub(crate) fn missing_values(p: &mut Parser) -> PResult<Command> {
         Ok(values)
     })
     .map(Command::MissingValues)
+}
+
+/// A missing value or range; a range may have quoted ends, as a date variable's values are
+/// written in its format ('01-JAN-2020' THRU HI).
+fn missing_value(p: &mut Parser) -> PResult<Option<MissingValue>> {
+    let start = p.pos;
+    let low = if p.eat_word("LO") || p.eat_keyword("LOWEST") {
+        None
+    } else if let Some(TokenKind::Str(text)) = p.peek() {
+        let text = text.clone();
+        p.pos += 1;
+        Some(text)
+    } else {
+        return p.value_or_range();
+    };
+    let quoted_high = matches!(p.peek_at(1), Some(TokenKind::Str(_)));
+    if !p.eat_keyword("THRU") || (low.is_none() && !quoted_high) {
+        // a plain value, or a range with no quoted end
+        p.pos = start;
+        return p.value_or_range();
+    }
+    let high = if p.eat_word("HI") || p.eat_keyword("HIGHEST") {
+        None
+    } else if let Some(TokenKind::Str(text)) = p.peek() {
+        let text = text.clone();
+        p.pos += 1;
+        Some(text)
+    } else {
+        return Err(p.unexpected(&["a quoted value", "HIGHEST"]));
+    };
+    Ok(Some(MissingValue::QuotedRange(low, high)))
 }
 
 pub(crate) fn variable_level(p: &mut Parser) -> PResult<Command> {
@@ -304,6 +335,7 @@ fn recode_mapping(p: &mut Parser) -> PResult<RecodeMapping> {
             match p.value_or_range()? {
                 Some(MissingValue::Value(value)) => RecodeInput::Value(value),
                 Some(MissingValue::Range(low, high)) => RecodeInput::Range(low, high),
+                Some(MissingValue::QuotedRange(..)) => unreachable!("only MISSING VALUES reads it"),
                 None if inputs.is_empty() => {
                     return Err(p.unexpected(&["a value", "a range", "MISSING", "SYSMIS", "ELSE"]));
                 }

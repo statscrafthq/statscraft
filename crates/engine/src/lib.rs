@@ -1590,6 +1590,23 @@ impl Engine {
                                     };
                                     Ok(syntax::MissingValue::Value(read))
                                 }
+                                syntax::MissingValue::QuotedRange(low, high) => {
+                                    let end = |text: &Option<String>, open: Bound| match text {
+                                        None => Ok(open),
+                                        Some(text) => {
+                                            match self.dated(&name, Value::String(text.clone()))? {
+                                                Value::Number(n) => Ok(Bound::Number(n)),
+                                                Value::String(_) => Err(Error(format!(
+                                                    "{name}: a range takes numbers, or quoted \
+                                                     values of a date or time format"
+                                                ))),
+                                            }
+                                        }
+                                    };
+                                    let low = end(low, Bound::Lowest)?;
+                                    let high = end(high, Bound::Highest)?;
+                                    Ok(syntax::MissingValue::Range(low, high))
+                                }
                                 range => Ok(range.clone()),
                             })
                             .collect::<Result<Vec<_>, Error>>()?;
@@ -2445,6 +2462,9 @@ fn missing(values: &[syntax::MissingValue]) -> Result<MissingValues, Error> {
             syntax::MissingValue::Value(syntax::Value::Number(n)) => numbers.push(*n),
             syntax::MissingValue::Value(syntax::Value::String(s)) => strings.push(s.clone()),
             syntax::MissingValue::Range(low, high) => range = Some((bound(low), bound(high))),
+            syntax::MissingValue::QuotedRange(..) => {
+                unreachable!("MISSING VALUES reads quoted ends before this")
+            }
         }
     }
     Ok(match (range, numbers.as_slice(), strings.is_empty()) {

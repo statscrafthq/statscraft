@@ -1956,6 +1956,9 @@ pub enum MissingValue {
     Value(Value),
     /// `low THRU high`
     Range(Bound, Bound),
+    /// `'low' THRU 'high'`, an end None for LOWEST or HIGHEST: a range of a date variable written
+    /// in its format. Only MISSING VALUES reads it.
+    QuotedRange(Option<String>, Option<String>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

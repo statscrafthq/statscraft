@@ -691,6 +691,7 @@ fn pcompute_unary(p: &mut Parser) -> PResult<PcomputeExpr> {
     let expr = match p.value_or_range()? {
         Some(MissingValue::Value(value)) => PcomputeExpr::Category(value),
         Some(MissingValue::Range(low, high)) => PcomputeExpr::Range(low, high),
+        Some(MissingValue::QuotedRange(..)) => unreachable!("only MISSING VALUES reads it"),
         None => return Err(p.unexpected(&["a value", "a range"])),
     };
     p.expect(Punct::RBracket)?;
@@ -1268,6 +1269,7 @@ fn category_items(p: &mut Parser) -> PResult<Vec<CategoryItem>> {
         items.push(match p.value_or_range()? {
             Some(MissingValue::Value(value)) => CategoryItem::Value(value),
             Some(MissingValue::Range(low, high)) => CategoryItem::Range(low, high),
+            Some(MissingValue::QuotedRange(..)) => unreachable!("only MISSING VALUES reads it"),
             None => return Err(p.unexpected(&["a value", "a range", "']'"])),
         });
         p.eat(Punct::Comma);

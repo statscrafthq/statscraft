@@ -625,6 +625,28 @@ fn variable_labels() {
     assert_eq!(err("VARIABLE LABELS 'x'.").expected, ["a variable name"]);
 }
 
+/// MISSING VALUES reads a range with quoted ends, as a date variable's values are written.
+#[test]
+fn missing_values_take_quoted_range_ends() {
+    assert_eq!(
+        one("MISSING VALUES d ('01-JAN-2020' THRU HI) t (LO THRU '1:00:00') n (LO THRU 0)."),
+        Command::MissingValues(vec![
+            (
+                vec![var("d")],
+                vec![MissingValue::QuotedRange(Some("01-JAN-2020".into()), None)]
+            ),
+            (
+                vec![var("t")],
+                vec![MissingValue::QuotedRange(None, Some("1:00:00".into()))]
+            ),
+            (
+                vec![var("n")],
+                vec![MissingValue::Range(Bound::Lowest, Bound::Number(0.0))]
+            ),
+        ])
+    );
+}
+
 #[test]
 fn value_labels() {
     let group = |vars: Vec<VarItem>, labels: &[(Value, &str)]| ValueLabels {

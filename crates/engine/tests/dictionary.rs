@@ -504,7 +504,8 @@ fn long_document_lines_are_split_between_characters() {
 
 /// A numeric variable in a date or time format takes quoted values in VALUE LABELS, ADD VALUE
 /// LABELS and MISSING VALUES written in its format, read as its data would be: 2020-01-01 is
-/// 13797216000 seconds from 1582-10-14. A text that is no date of the format is an error.
+/// 13797216000 seconds from 1582-10-14; so do the ends of a missing-value range. A text that
+/// is no date of the format is an error.
 #[test]
 fn date_variables_take_quoted_dates_as_values() {
     let mut s = Session::default();
@@ -535,6 +536,28 @@ MISSING VALUES d ('31-DEC-2019').",
     assert_eq!(
         data.variable("t").unwrap().value_labels(),
         [(Value::Number(5400.0), "Ninety minutes".to_string())]
+    );
+    // a range of a date or time variable takes quoted ends too
+    run(
+        &mut s,
+        "MISSING VALUES d ('01-JAN-2020' THRU HI) / t (LO THRU '1:00:00').",
+    );
+    let data = s.dataset().unwrap();
+    assert_eq!(
+        data.variable("d").unwrap().missing_values(),
+        &statscraft_data::MissingValues::Range {
+            low: 13_797_216_000.0,
+            high: f64::MAX,
+            extra: None
+        }
+    );
+    assert_eq!(
+        data.variable("t").unwrap().missing_values(),
+        &statscraft_data::MissingValues::Range {
+            low: f64::MIN,
+            high: 3600.0,
+            extra: None
+        }
     );
     let errors = s.run("VALUE LABELS d 'soon' 'Later'.", None).unwrap_err();
     assert!(

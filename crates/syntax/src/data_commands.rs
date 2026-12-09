@@ -65,6 +65,7 @@ fn count_values(p: &mut Parser) -> PResult<Vec<RecodeInput>> {
             match p.value_or_range()? {
                 Some(MissingValue::Value(value)) => RecodeInput::Value(value),
                 Some(MissingValue::Range(low, high)) => RecodeInput::Range(low, high),
+                Some(MissingValue::QuotedRange(..)) => unreachable!("only MISSING VALUES reads it"),
                 None if values.is_empty() => return Err(p.unexpected(&EXPECTED)),
                 None => return Err(p.unexpected(&["a value", "')'"])),
             }

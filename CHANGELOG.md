@@ -54,6 +54,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - FILE LABEL refuses a label over 64 bytes at the command itself, not only when the data is saved, and a quoted label ends at its closing quote: text after it is not part of the label.
 - SYSFILE INFO takes PASSWORD='text' and ignores it, as for a file that is not encrypted.
 - VALUE LABELS, ADD VALUE LABELS and MISSING VALUES take a quoted date or time for a numeric variable in a date or time format, written in that format, as in VALUE LABELS d '01-JAN-2020' 'New year'.
+- MISSING VALUES takes quoted ends in a range of a date or time variable, as in MISSING VALUES d ('01-JAN-2020' THRU HI).
 - PRINT and WRITE apply one format given after a list of variables to every variable of the list, as in PRINT /id score (F7.2,1X).
 - DISPLAY NAMES, INDEX, VARIABLES, LABELS and DICTIONARY leave out the scratch variables of pending transformations, which the data never holds, and number the other variables as the data will hold them; DISPLAY SCRATCH lists them.
 - PRINT and WRITE show system variables such as $CASENUM and $DATE, in the formats the manual gives them.
