@@ -162,6 +162,16 @@ pub(crate) fn write_xport(
         return Err("the dataset has no variables".into());
     }
     let names = xport_names(variables.iter().map(|v| v.name()));
+    // as for Stata: every name the file holds in another form is named
+    let renamed: Vec<String> = variables
+        .iter()
+        .zip(&names)
+        .filter(|(v, n)| v.name() != n.as_str())
+        .map(|(v, n)| format!("{} as {n}", v.name()))
+        .collect();
+    if !renamed.is_empty() {
+        warnings.push(format!("names in the SAS file: {}", renamed.join(", ")));
+    }
     let created = stamp(now);
     // the descriptors, and per variable its length and kind
     let mut namestrs: Vec<u8> = Vec::new();

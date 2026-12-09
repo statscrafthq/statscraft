@@ -159,16 +159,21 @@ fn descriptor_names(b: &[u8], count: usize) -> Vec<String> {
 #[test]
 fn names_have_eight_bytes_and_the_data_set_is_named_after_the_file() {
     let dir = temp_dir("names");
-    let data = "DATA LIST LIST /first.name very_long_name_a Very_Long_Name_B @code (F1).\nBEGIN DATA\n1 2 3 4\nEND DATA.\n";
+    let data = "DATA LIST LIST /first.name very_long_name_a Very_Long_Name_B @code (F1) \u{d5}un (F1) id (F1).\nBEGIN DATA\n1 2 3 4 5 6\nEND DATA.\n";
     let mut s = session(&dir, data);
-    run(
-        &mut s,
-        "SAVE TRANSLATE OUTFILE='2nd wave.xpt' /TYPE=SAS /VERSION=X.",
+    let result = s
+        .run("SAVE TRANSLATE OUTFILE='2nd wave.xpt' /TYPE=SAS /VERSION=X.", None)
+        .unwrap();
+    // a name outside ASCII becomes V and its position; each changed name is in a warning
+    assert_eq!(
+        result.commands[0].warnings,
+        ["names in the SAS file: first.name as first_na, very_long_name_a as very_lon, \
+          Very_Long_Name_B as Very_Lo2, @code as _code, \u{d5}un as V5"]
     );
     let b = std::fs::read(dir.join("2nd wave.xpt")).unwrap();
     assert_eq!(
-        descriptor_names(&b, 4),
-        ["first_na", "very_lon", "Very_Lo2", "_code"]
+        descriptor_names(&b, 6),
+        ["first_na", "very_lon", "Very_Lo2", "_code", "V5", "id"]
     );
     // a file name that starts with a digit gets a V
     assert_eq!(String::from_utf8_lossy(&b[408..416]), "V2ND_WAV");

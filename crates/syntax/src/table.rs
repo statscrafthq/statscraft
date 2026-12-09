@@ -7419,8 +7419,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  Stata 14 on, else in ENCODING (default: the system's code page).\n\
                  SAS: TYPE=SAS /VERSION=X writes a transport file (the layout of version 5, which SAS and\n\
                  other software read); the other SAS versions are not written. Names are cut to 8 bytes,\n\
-                 with _ for any other character than a letter or digit, and made unique; the data set is\n\
-                 named after the file. The label is the variable label, else the name (40 bytes at most).\n\
+                 with _ for any other character than a letter or digit, and made unique; a name with a\n\
+                 character outside ASCII becomes V and its position. A warning lists the names changed. The\n\
+                 data set is named after the file. The label is the variable label, else the name (40 bytes at most).\n\
                  Dates are days since 1960-01-01 with the format DATE, dates with a time of day seconds with\n\
                  DATETIME, times seconds with TIME; other numbers have no format. Every missing value, user\n\
                  missing ones too, is the SAS missing value. Text is Windows Latin-1, 200 bytes at most; value\n\
