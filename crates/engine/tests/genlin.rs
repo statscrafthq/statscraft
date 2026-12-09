@@ -4139,8 +4139,9 @@ fn initial_under_split_file_must_fit_exactly() {
         "{message}"
     );
     let t = tables_of(&format!("{split}{model} /CRITERIA INITIAL=3 0.4 0 0.1 5."));
+    // under SPLIT FILE each row starts with its group
     close(
-        get(&t, PE, "(Scale)", B),
+        get(&t, PE, "1 / (Scale)", B),
         0.226346730543,
         1e-6,
         "split, with the scale",
