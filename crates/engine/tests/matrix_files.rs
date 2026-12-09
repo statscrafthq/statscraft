@@ -1052,7 +1052,10 @@ fn correlations_nomatrix_lists_each_pair_with_its_interval() {
     );
     assert!(t.iter().any(|t| t.title == "Descriptive Statistics"));
     assert!(!t.iter().any(|t| t.title == "Correlations"));
-    let table = t.iter().find(|t| t.title == "Confidence Intervals").unwrap();
+    let table = t
+        .iter()
+        .find(|t| t.title == "Confidence Intervals")
+        .unwrap();
     assert_eq!(
         table.columns,
         [
@@ -1111,7 +1114,10 @@ fn correlations_nomatrix_lists_each_pair_with_its_interval() {
         &mut engine,
         &format!("{GAPS}CORRELATIONS a b WITH b c /PRINT=NOMATRIX /CI."),
     );
-    let table = t.iter().find(|t| t.title == "Confidence Intervals").unwrap();
+    let table = t
+        .iter()
+        .find(|t| t.title == "Confidence Intervals")
+        .unwrap();
     let pairs: Vec<_> = table.rows.iter().map(|r| (&r[0], &r[1])).collect();
     let text = |s: &str| Cell::Text(s.to_string());
     assert_eq!(
@@ -1127,7 +1133,10 @@ fn correlations_nomatrix_lists_each_pair_with_its_interval() {
         &mut engine,
         &format!("{GAPS}CORRELATIONS a b c /PRINT=NOMATRIX."),
     );
-    let full = run(&mut engine, &format!("{GAPS}CORRELATIONS a b c /PRINT=FULL."));
+    let full = run(
+        &mut engine,
+        &format!("{GAPS}CORRELATIONS a b c /PRINT=FULL."),
+    );
     assert_eq!(plain[0].title, "Correlations");
     assert_eq!(
         (&plain[0].columns, &plain[0].rows),
@@ -1189,7 +1198,10 @@ fn nonpar_corr_nomatrix_lists_each_pair_with_its_interval() {
         &format!("{GAPS}NONPAR CORR a b c /PRINT=BOTH NOMATRIX /CI."),
     );
     assert!(!t.iter().any(|t| t.title == "Correlations"));
-    let table = t.iter().find(|t| t.title == "Confidence Intervals").unwrap();
+    let table = t
+        .iter()
+        .find(|t| t.title == "Confidence Intervals")
+        .unwrap();
     assert_eq!(
         table.columns,
         [
