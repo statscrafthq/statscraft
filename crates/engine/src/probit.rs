@@ -86,6 +86,13 @@ struct Fit {
     converged: bool,
     /// The fitted P of every unit.
     p: Vec<f64>,
+    /// The fit on the centred and scaled covariates (x = centre + spread x*): its parameters
+    /// and covariance, for the confidence limits of a dose, where a covariate far from 0 keeps
+    /// its digits.
+    centre: Vec<f64>,
+    spread: Vec<f64>,
+    theta_scaled: Vec<f64>,
+    cov_scaled: Matrix,
 }
 
 impl Fit {
@@ -235,6 +242,10 @@ fn fit(s: &Settings, units: &[Unit]) -> Result<Fit, Error> {
         })
         .collect();
     let mut f = fit_scaled(s, &scaled)?;
+    f.theta_scaled = f.theta.clone();
+    f.cov_scaled = f.cov.clone();
+    f.centre = centre.clone();
+    f.spread = spread.clone();
     let size = f.theta.len() + usize::from(f.c_free);
     // theta = T theta*
     let mut t = vec![vec![0.0; size]; size];
@@ -330,6 +341,10 @@ fn fit_scaled(s: &Settings, units: &[Unit]) -> Result<Fit, Error> {
         .map(|u| evaluate(&fixed, &theta, c, u).p)
         .collect();
     Ok(Fit {
+        theta_scaled: theta.clone(),
+        cov_scaled: cov.clone(),
+        centre: vec![0.0; s.slopes],
+        spread: vec![1.0; s.slopes],
         theta,
         c,
         c_free,
@@ -831,20 +846,33 @@ impl Engine {
                     );
                 }
             };
-            let (vb, b) = (fit.cov[0][0], fit.theta[0]);
+            // Fieller's limits on the centred and scaled covariate (x = centre + spread x*): on the
+            // given scale v(a) + 2 x cov(a, b) + x^2 v(b) of a dose near 1E8 is the difference of
+            // numbers near 1E16 and lost its digits
+            let (vb, b) = (fit.cov_scaled[0][0], fit.theta_scaled[0]);
+            let (centre, spread) = (
+                fit.centre.first().copied().unwrap_or(0.0),
+                fit.spread.first().copied().unwrap_or(1.0),
+            );
             if command.ci && single {
                 let mut rows = Vec::new();
                 for g in 0..q {
-                    let (a, va, cab) = (fit.theta[p + g], fit.cov[p + g][p + g], fit.cov[p + g][0]);
+                    let (a, va, cab) = (
+                        fit.theta_scaled[p + g],
+                        fit.cov_scaled[p + g][p + g],
+                        fit.cov_scaled[p + g][0],
+                    );
+                    let dose = |v: f64| centre + spread * v;
                     for rate in rates() {
                         let num = link.transform(rate) - a;
-                        let lim = fieller(num, b, va, vb, -cab, t_crit, h);
+                        let lim = fieller(num, b, va, vb, -cab, t_crit, h)
+                            .map(|(lo, hi)| (dose(lo), dose(hi)));
                         let mut row = Vec::new();
                         if factor_text.is_some() {
                             row.push(text(level_text(g)));
                         }
                         row.push(number(Some(rate)));
-                        row.extend(both_scales(num / b, lim));
+                        row.extend(both_scales(dose(num / b), lim));
                         rows.push(row);
                     }
                 }
@@ -867,12 +895,15 @@ impl Engine {
                 for j in 0..q {
                     for k in j + 1..q {
                         let (aj, ak) = (p + j, p + k);
-                        let num = fit.theta[ak] - fit.theta[aj];
-                        let v11 = fit.cov[aj][aj] + fit.cov[ak][ak] - 2.0 * fit.cov[aj][ak];
-                        let c_nb = fit.cov[ak][0] - fit.cov[aj][0];
-                        let lim = fieller(num, b, v11, vb, c_nb, t_crit, h);
+                        // a difference of doses: the centre cancels, the spread stays
+                        let (theta, cov) = (&fit.theta_scaled, &fit.cov_scaled);
+                        let num = theta[ak] - theta[aj];
+                        let v11 = cov[aj][aj] + cov[ak][ak] - 2.0 * cov[aj][ak];
+                        let c_nb = cov[ak][0] - cov[aj][0];
+                        let lim = fieller(num, b, v11, vb, c_nb, t_crit, h)
+                            .map(|(lo, hi)| (spread * lo, spread * hi));
                         let mut row = vec![text(level_text(j)), text(level_text(k))];
-                        row.extend(both_scales(num / b, lim));
+                        row.extend(both_scales(spread * num / b, lim));
                         rows.push(row);
                     }
                 }
