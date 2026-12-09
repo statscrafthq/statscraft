@@ -845,6 +845,12 @@ impl Engine {
             let mut u = self.random.borrow_mut();
             let mut draw = || u.uniform();
             let interval = (cr.interval_center, cr.interval_offset);
+            // MAXTIME counts from the start of the command: the search for the architecture
+            // and the starting weights count too
+            let deadline = c
+                .stopping
+                .max_time
+                .map(|m| started + std::time::Duration::from_secs_f64(60.0 * m));
             let sample = Sample::draw(&sets[0], &sets[1], cr.memsize.min(1000), &mut draw);
             let w0 = if a.automatic {
                 let (min, max) = (a.min_units.unwrap_or(1), a.max_units.unwrap_or(50));
@@ -855,11 +861,12 @@ impl Engine {
                     (start.clamp(min, max), min, max),
                     interval,
                     &mut draw,
+                    deadline,
                 );
                 net.sizes[1] = k;
                 w
             } else {
-                anneal(&net, &rows, &sample, interval, None, &mut draw).0
+                anneal(&net, &rows, &sample, interval, None, &mut draw, deadline).0
             };
             let mut order = sets[0].clone();
             shuffle(&mut order, &mut draw);
@@ -884,7 +891,7 @@ impl Engine {
                 },
                 error_steps: c.stopping.error_steps,
                 both: c.stopping.both,
-                max_minutes: c.stopping.max_time,
+                deadline,
                 max_epochs: c.stopping.max_epochs,
                 error_change: c.stopping.error_change,
                 error_ratio: c.stopping.error_ratio,
