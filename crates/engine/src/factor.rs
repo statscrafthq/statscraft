@@ -28,7 +28,7 @@
 
 use crate::descriptives::{case_weights, number};
 use crate::dist::{chi_square_p, t_p};
-use crate::matrix::{Matrix, inverse, multiply, symmetric_eigen, transpose};
+use crate::matrix::{Matrix, inverse, inverse_scaled, multiply, symmetric_eigen, transpose};
 use crate::matrix_file::MatrixRows;
 use crate::means::is_valid;
 use crate::npar_tests::text;
@@ -1731,9 +1731,10 @@ impl Engine {
         };
         let inv = inv.map(|(inv, _)| inv);
         // DET and INV describe the matrix that METHOD names; KMO and the anti-image matrices
-        // stay on the correlations
+        // stay on the correlations. Scaled, so a variable in a large or small unit does not
+        // make the covariance matrix look singular.
         let (det_shown, inv_shown) = match covariance {
-            true => match inverse(sigma) {
+            true => match inverse_scaled(sigma) {
                 Some((inv, det)) => (det, Some(inv)),
                 None => (0.0, None),
             },
@@ -2934,7 +2935,8 @@ fn score_coefficients(
                 .zip(var)
                 .map(|(row, v)| row.iter().map(|x| x * v).collect())
                 .collect();
-            let (inner_inv, _) = inverse(&multiply(&transpose(pattern), &weighted))?;
+            // P'DP holds the raw eigenvalues, which differ by the square of the unit ratio
+            let (inner_inv, _) = inverse_scaled(&multiply(&transpose(pattern), &weighted))?;
             Some(multiply(&weighted, &inner_inv))
         }
         ScoreMethod::Regression => match (&extracted.pc_values, rotated) {

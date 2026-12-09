@@ -1401,6 +1401,57 @@ fn covariance_det_and_inverse_describe_the_covariance_matrix() {
     );
 }
 
+/// `actual` within a relative 1e-9 of `expected`, however small `expected` is.
+fn relative(actual: f64, expected: f64, what: &str) {
+    assert!(
+        (actual / expected - 1.0).abs() <= 1e-9,
+        "{what}: ours {actual:e}, expected {expected:e}"
+    );
+}
+
+#[test]
+fn covariance_det_inverse_and_scores_do_not_depend_on_the_unit() {
+    // x1 in a unit 1E8 times larger: the covariances of x1 grow by 1E8 and 1E16 but the matrix
+    // is no closer to singular, so DET, INV and the component scores stay. Expected numbers
+    // from R (lab/oracles/factor-1/factor1.R): det and inverse of the covariance matrix by
+    // scaling it to correlations and back, the components by a Jacobi eigen decomposition
+    // (accurate on such a graded matrix), the z-score coefficients as sd V diag(1/sqrt(values)).
+    let tables = on_scales(
+        "COMPUTE x1 = x1 * 1E8.\n\
+         FACTOR VARIABLES=x1 TO x5 /METHOD=COVARIANCE /PRINT=DET INV FSCORE \
+         /CRITERIA=FACTORS(2) /ROTATION=NOROTATE.",
+    );
+    let d = find(&tables, "Covariance Matrix");
+    relative(number(&d.rows[0][0]), 5.476915555185e20, "determinant");
+    let inv = find(&tables, "Inverse of Covariance Matrix");
+    relative(row(inv, "x1")[0], 1.67062464807522e-16, "inverse x1");
+    relative(row(inv, "x3")[2], 0.00974760570114364, "inverse x3");
+    relative(row(inv, "x5")[4], 0.00185643530656008, "inverse x5");
+    let w = rows(
+        find(&tables, "Component Score Coefficient Matrix"),
+        &["x1", "x2", "x3", "x4", "x5"],
+    );
+    let want = [
+        [1.0, -0.244083992872505],
+        [0.0, 0.001563219608474357],
+        [0.0, 0.06716037738142637],
+        [0.0, 0.000134272282205453],
+        [0.0, 1.002384264683677],
+    ];
+    for (a, e) in w.iter().zip(&want) {
+        check(a, e, 1e-7, "coefficients with x1 in a large unit");
+    }
+    // and in a unit 1E7 times smaller
+    let tables = on_scales(
+        "COMPUTE x1 = x1 * 1E-7.\n\
+         FACTOR VARIABLES=x1 TO x5 /METHOD=COVARIANCE /PRINT=DET INV /CRITERIA=FACTORS(1).",
+    );
+    let d = find(&tables, "Covariance Matrix");
+    relative(number(&d.rows[0][0]), 5.476915555185e-10, "small determinant");
+    let inv = find(&tables, "Inverse of Covariance Matrix");
+    relative(row(inv, "x1")[0], 1.67062464807522e14, "inverse x1, small unit");
+}
+
 #[test]
 fn covariance_needs_a_method_that_works_on_covariances() {
     for method in ["ML", "GLS", "ULS", "ALPHA"] {

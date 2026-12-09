@@ -47,6 +47,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - [COMPUTE](docs/commands/compute.md), IF, SELECT IF and the other transformations warn when an operation gives system-missing because its result is undefined or too large (division by 0, the square root or logarithm of a negative number, the other domain errors, and an invalid argument of a date function such as a day of 32), naming the operation and the number of cases.
 - The NUMBER function reads with the DTIME, WKDAY and MONTH formats, and DATA LIST reads WKDAY and MONTH fields: a day name from two letters on (Sunday is 1), a month as a number from 1 to 12 or its name from three letters on.
 - The SD and CFVAR functions give the right result for values near 1E-200 or 1E300, where they gave 0 or system-missing because the squares of the values do not fit in a number.
+- [FACTOR](docs/commands/factor.md) with METHOD=COVARIANCE no longer calls the covariance matrix singular when a variable is in very large or very small units: the determinant, the inverse and the component scores are shown.
 
 ## 0.62.0 (2026-12-08)
 
