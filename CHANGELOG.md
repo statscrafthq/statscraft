@@ -6,7 +6,6 @@ no test or verification notes, no comparisons with other software, no internal h
 
 ## Unreleased
 
-- [SIMRUN](docs/commands/simrun.md) /TORNADO TYPE=VARIANCE: the total share of variance measures the target from its mean, so a target with a large mean no longer gets shares outside 0 to 1 from rounding of two large, nearly equal numbers; a plan with correlated inputs gets a warning that the shares treat the inputs as independent.
 - The [BEGIN EXPR](docs/commands/begin-expr.md) page says that STRING and string value labels are refused, since the inputs of a model are numeric; the simulation messages for this, for model files of other procedures, SIMPLAN SOURCE='file' and MULTIWAY=YES say what is refused.
 - [SET](docs/commands/set.md) MNEST above 100 warns that macro calls nest at most 100 levels deep, and [SHOW](docs/commands/show.md) MNEST notes it.
 - [RESTORE](docs/commands/restore.md) leaves SET MEXPAND as it is: [PRESERVE](docs/commands/preserve.md) stores every other setting.
@@ -17,18 +16,6 @@ no test or verification notes, no comparisons with other software, no internal h
 - `\n` in a variable or value label is a line break where the label shows in a table's headers and row labels: in the window, in Excel (a wrapped cell), as `<br>` in Markdown and HTML, and as a new line in the text export. The label, body cells and JSON keep the text as written.
 - `\n` in a variable or value label is a line break where the label shows in a table's headers and row labels: in the window, in Excel (a wrapped cell), as `<br>` in Markdown and HTML, as a new line in the text export, and in chart axis titles, category labels and legends. Table and chart titles stay one line, the break a space. The label, body cells and JSON keep the text as written.
 - `\n` in a variable or value label is a line break where the label shows in a table's headers and row labels: in the window, in Excel (a wrapped cell), in Word and PowerPoint tables, as `<br>` in Markdown and HTML, as a new line in the text export, and in chart axis titles, category labels and legends. Table and chart titles stay one line, the break a space. The label, body cells and JSON keep the text as written.
-- Help: NAIVEBAYES says that TIMER stops the choice of predictors with an error and that MEMALLOCATE changes nothing; RATIO STATISTICS says where the record of a group with a missing value goes in OUTFILE. The pages of BOOTSTRAP, IGRAPH, MLP and RBF show their latest help text.
-- [XGRAPH](docs/commands/xgraph.md) and IGRAPH error-bar messages name /ERRORBAR, not GRAPH's INTERVAL.
-- [RATIO STATISTICS](docs/commands/ratio-statistics.md): the page and the table note say that the median's confidence interval is empty in a group too small to reach the level asked.
-- [IGRAPH](docs/commands/igraph.md) HISTOGRAM X1INTERVAL and X1START get a warning of their own, saying the bins are chosen as for FREQUENCIES, instead of being called settings that only change the look; the page names the refusal of CUM with CURVE=ON.
-- [XGRAPH](docs/commands/xgraph.md) and IGRAPH error-bar messages name /ERRORBAR, not GRAPH's INTERVAL.
-- [SET](docs/commands/set.md) MIOUTPUT no longer warns that Statscraft ignores it: the procedures on imputed data follow it.
-- [BOOTSTRAP](docs/commands/bootstrap.md) warns when the procedure it applies to makes none of the tables it resamples (ONEWAY with only its ANOVA table, for example), instead of being used up without a word.
-- [NPPLOT](docs/commands/npplot.md) warnings name the command once, as NPPLOT, instead of "NPPLOT: PPLOT:".
-- [MLP](docs/commands/mlp.md) TRAININGTIMER MAXTIME now bounds the whole command, the search for the automatic architecture and the starting weights included; before, only the final training was timed, so a run could go on for many minutes past MAXTIME.
-- [RBF](docs/commands/rbf.md) refuses a MAXUNITS below the automatic MINUNITS, or a MINUNITS above the automatic MAXUNITS, instead of moving the bound; the message for MINUNITS without MAXUNITS says they must be given together.
-- [SIMPLAN](docs/commands/simplan.md) gives the right Anderson-Darling p-value of a uniform fit whose statistic is 2 or more: it was the complement, so a poor uniform fit showed a p-value near 1.
-- A waiting [TIME PROGRAM](docs/commands/time-program.md) stays for the COXREG of a later run: the end of a run no longer drops it, and a session started with -s (also an MCP file session) keeps it in its settings file. Before, the COXREG had to be in the same run as the program.
 - [SHOW](docs/commands/show.md) takes its own names (DIRECTORY, VERSION, ENVIRONMENT and the others) shortened to three or more letters, as it already took the SET names.
 - [ANOVA](docs/commands/anova.md) and [VARCOMP](docs/commands/varcomp.md) fit models with many parameters over many cases (for example a factor of 300 levels over a million cases), which they refused before; the message of a model too large to fit now names its size and the limit.
 - [TSMODEL](docs/commands/tsmodel.md) gives the same standard errors of smoothing weights for a series far from 0 (such as values near a million) as for the same series near 0, and leaves the standard error, t and significance of a weight at 0 or 1 empty, with a note, instead of a test that does not apply there.
@@ -55,11 +42,6 @@ no test or verification notes, no comparisons with other software, no internal h
 - Inside [DO IF](docs/commands/do-if.md) and [LOOP](docs/commands/loop.md), commands that only change the dictionary (labels, missing values, formats, WEIGHT and the like) or need no data (SET, TITLE, DISPLAY and the like) are no longer refused: they take effect at once and for every case, with a warning that the condition does not apply to them.
 - [CD](docs/commands/cd.md) reads environment variables in the folder ($NAME, ${NAME}, %NAME%), and warns when it leaves out a last part that is neither a folder nor a file.
 - A string variable can take the AHEX format with [FORMATS](docs/commands/formats.md), PRINT FORMATS and WRITE FORMATS (twice its width), which LIST, PRINT and WRITE show as hex digits and data files keep; [ALTER TYPE](docs/commands/alter-type.md) AHEXMIN gives the AHEX format, and an AHEX target sets half its width in bytes. Data files with AHEX strings read with the right width.
-- [DISCRIMINANT](docs/commands/discriminant.md) CLASSIFY=UNSELECTED and UNCLASSIFIED no longer print an empty block or "NaN% ... correctly classified", and the Classification Processing Summary puts the cases CLASSIFY leaves out on a row of their own instead of counting them as missing a discriminating variable.
-- [DISCRIMINANT](docs/commands/discriminant.md) cross-validation classifies the only case of a group among the groups that are left, and leaves out, with a warning, a case that cannot be classified without itself, instead of counting it as correct.
-- DISCRIMINANT MISSING=INCLUDE keeps cases with a user-missing group code out of the analysis, as for any missing group code; they are still classified.
-- DISCRIMINANT CLASSIFY=SEPARATE classifies with the functions a group's covariance matrix supports when that matrix is singular (a group with fewer cases than functions), with a warning, instead of stopping with an error.
-- [CLUSTER](docs/commands/cluster.md) gives the same agglomeration schedule whatever the unit of the variables: very small distances no longer count as ties.
 
 ## 0.62.0 (2026-12-08)
 
