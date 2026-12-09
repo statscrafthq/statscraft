@@ -2034,6 +2034,10 @@ fn binary(op: MatrixOp, a: &Mat, b: &Mat) -> Result<Mat, String> {
                 n >>= 1;
             }
             if e < 0.0 {
+                // as INV: a missing or infinite element leaves no inverse to trust
+                if !functions::finite(&result) {
+                    return Ok(Mat::filled(a.rows, a.cols, f64::NAN));
+                }
                 return functions::invert(&result)
                     .ok_or_else(|| "** with a negative power needs a nonsingular matrix".into());
             }

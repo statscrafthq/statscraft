@@ -24,6 +24,9 @@
 //! Choices where the manual is silent:
 //! - RND rounds a half away from zero, as RND does in COMPUTE (PSPP rounds it to even).
 //! - DESIGN orders the columns of one variable by value.
+//! - INV, SOLVE, CHOL, EVAL, SVAL and CALL EIGEN and SVD of a matrix with a missing or infinite
+//!   element are missing throughout (SOLVE: the columns whose right-hand side holds one), as
+//!   GINV. ALL and ANY take a missing element as not nonzero, as AND and OR take it as false.
 //! - MAGIC: the Siamese square for odd sizes, the complement square for multiples of 4 and
 //!   the LUX square for the other even sizes; PSPP gives other squares for even sizes.
 //! - Eigenvectors (EIGEN) and singular vectors (SVD) are scaled to length 1 with their largest
@@ -78,6 +81,13 @@ fn square(m: &Mat, function: &str) -> Result<()> {
             m.dims()
         ))
     }
+}
+
+/// Whether every element is a finite number. A missing or infinite element makes INV, SOLVE,
+/// CHOL, EVAL, SVAL, GINV and the CALL forms missing throughout: a partial result would look
+/// valid.
+pub(crate) fn finite(m: &Mat) -> bool {
+    m.data.iter().all(|x| x.is_finite())
 }
 
 fn largest(m: &Mat) -> f64 {
@@ -189,8 +199,9 @@ pub(crate) fn call(
     let bool_value = |b: bool| f64::from(u8::from(b));
     match name {
         "ABS" => one(each(a, f64::abs)),
-        "ALL" => s(bool_value(a.data.iter().all(|v| *v != 0.0))),
-        "ANY" => s(bool_value(a.data.iter().any(|v| *v != 0.0))),
+        // a missing element is not a nonzero value: false, as in AND and OR
+        "ALL" => s(bool_value(a.data.iter().all(|v| *v != 0.0 && !v.is_nan()))),
+        "ANY" => s(bool_value(a.data.iter().any(|v| *v != 0.0 && !v.is_nan()))),
         "ARSIN" => each_checked(
             a,
             name,
@@ -331,6 +342,9 @@ pub(crate) fn call(
         }
         "INV" => {
             square(a, name)?;
+            if !finite(a) {
+                return one(Mat::filled(a.rows, a.cols, f64::NAN));
+            }
             match invert(a) {
                 Some(inverse) => one(inverse),
                 None => Err("INV needs a nonsingular matrix, but this one is singular".into()),
@@ -346,12 +360,26 @@ pub(crate) fn call(
                     a.dims()
                 ));
             }
-            solve(a, b).ok_or_else(|| {
-                "SOLVE needs a nonsingular first argument, but it is singular".into()
-            })
+            // a missing or infinite element leaves no system to judge or solve: all of X
+            // when it is in the first argument, else the columns of X whose column holds it
+            if !finite(a) {
+                return one(Mat::filled(b.rows, b.cols, f64::NAN));
+            }
+            let mut x = solve(a, b).ok_or_else(|| {
+                "SOLVE needs a nonsingular first argument, but it is singular".to_string()
+            })?;
+            for j in 0..b.cols {
+                if (0..b.rows).any(|i| !b.at(i, j).is_finite()) {
+                    (0..x.rows).for_each(|i| x.set(i, j, f64::NAN));
+                }
+            }
+            one(x)
         }
         "CHOL" => {
             symmetric(a, name)?;
+            if !finite(a) {
+                return one(Mat::filled(a.rows, a.cols, f64::NAN));
+            }
             cholesky(a).ok_or_else(|| "CHOL needs a positive definite matrix".into())
         }
         "EVAL" => {
@@ -362,7 +390,12 @@ pub(crate) fn call(
         "SVAL" => {
             let (_, q, _) = thin_svd(a);
             let n = a.rows.min(a.cols);
-            one(Mat::new(n, 1, (0..n).map(|i| q.at(i, i)).collect()))
+            let values: Vec<f64> = (0..n).map(|i| q.at(i, i)).collect();
+            // as GINV: no singular value is to be trusted when one of them overflowed
+            if !finite(a) || values.iter().any(|v| !v.is_finite()) {
+                return one(Mat::filled(n, 1, f64::NAN));
+            }
+            one(Mat::new(n, 1, values))
         }
         "RANK" => {
             // as GINV: a missing or infinite element, or sums of squares that overflow, leave
@@ -604,6 +637,9 @@ fn orient(v: &mut [f64]) {
 /// as the columns of a matrix.
 pub(crate) fn eigen(a: &Mat) -> (Mat, Mat) {
     let n = a.rows;
+    if !finite(a) {
+        return (Mat::filled(n, 1, f64::NAN), Mat::filled(n, n, f64::NAN));
+    }
     let pairs = crate::matrix::symmetric_eigen(&a.to_rows());
     let mut vectors = Mat::filled(n, n, 0.0);
     let mut values = Vec::with_capacity(n);
@@ -621,7 +657,12 @@ pub(crate) fn eigen(a: &Mat) -> (Mat, Mat) {
 /// the singular values from the largest on its diagonal, V square with the columns of A. By
 /// one-sided Jacobi rotations.
 pub(crate) fn svd(a: &Mat) -> (Mat, Mat, Mat) {
-    svd_basis(a, true)
+    let (u, q, v) = svd_basis(a, true);
+    if !finite(a) || !finite(&q) {
+        let missing = |m: &Mat| Mat::filled(m.rows, m.cols, f64::NAN);
+        return (missing(&u), missing(&q), missing(&v));
+    }
+    (u, q, v)
 }
 
 /// As `svd`, but the vectors of the longer side are only those of the singular values above

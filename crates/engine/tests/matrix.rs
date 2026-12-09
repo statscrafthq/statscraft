@@ -577,6 +577,71 @@ fn call_eigen_and_svd() {
     );
 }
 
+/// A missing (0/0) or infinite (1/0) element leaves no decomposition or system to trust, as the
+/// recorded GINV rule says: INV, ** with a negative power, CHOL, EVAL, SVAL and the CALL forms are
+/// missing throughout, not missing in some cells and a number in others (CHOL({4, NaN; NaN, 9})
+/// gave 2 in its corner, and {1, Inf; 0, 1} was called singular). SOLVE is missing throughout
+/// for such a first argument and in the columns whose right-hand side holds one; each column is
+/// its own system (2 x1 + x2 = 1, x2 = 2 gives -0.5 and 2). ALL and ANY count a missing element
+/// as false, as AND does: ALL({1, NaN}) = 0, ANY({0, NaN}) = 0.
+#[test]
+fn a_missing_or_infinite_element_leaves_no_decomposition() {
+    let tables = matrix(
+        "COMPUTE z = 0.
+COMPUTE n = z/z.
+COMPUTE m = {1, n; 0, 1}.
+PRINT SOLVE(m, {1; 2}).
+PRINT SOLVE({1, 1/z; 0, 1}, {1; 2}).
+PRINT SOLVE({2, 1; 0, 1}, {1, 1; n, 2}).
+PRINT SOLVE({2, 0; 0, 4}, {2; 1/z}).
+PRINT SOLVE({2, 1; 0, 1}, {1; 2}).
+PRINT INV(m).
+PRINT (m ** (-1)).
+PRINT CHOL({4, n; n, 9}).
+PRINT CHOL({4, 0; 0, 1/z}).
+PRINT SVAL({3, 0, 0; 0, 2, 0; 0, 0, n}).
+PRINT SVAL({1, 1/z; 2, 3}).
+PRINT EVAL({3, 0, 0; 0, 2, 0; 0, 0, n}).
+CALL EIGEN({3, 0; 0, n}, V, E).
+PRINT V.
+PRINT E.
+CALL SVD({3, 0; 0, n}, U, Q, W).
+PRINT Q.
+PRINT ({ALL({1, n}), ANY({0, n}), ANY({1, n}), ALL({1, -2})}).",
+    );
+    let got: Vec<String> = tables
+        .iter()
+        .map(|t| {
+            texts(t)
+                .iter()
+                .map(|row| row[1..].join(" "))
+                .collect::<Vec<_>>()
+                .join("; ")
+        })
+        .collect();
+    assert_eq!(
+        got,
+        [
+            "NaN; NaN",
+            "NaN; NaN",
+            "NaN -0.5; NaN 2",
+            "NaN; NaN",
+            "-0.5; 2",
+            "NaN NaN; NaN NaN",
+            "NaN NaN; NaN NaN",
+            "NaN NaN; NaN NaN",
+            "NaN NaN; NaN NaN",
+            "NaN; NaN; NaN",
+            "NaN; NaN",
+            "NaN; NaN; NaN",
+            "NaN NaN; NaN NaN",
+            "NaN; NaN",
+            "NaN NaN; NaN NaN",
+            "0 0 1 1"
+        ]
+    );
+}
+
 #[test]
 fn eigenvalues_of_a_small_block_and_of_very_large_or_small_matrices() {
     // a variable of variance 1E16 apart from two correlated ones: the block {1, 0.9; 0.9, 1}
