@@ -1584,8 +1584,13 @@ impl Engine {
             Command::SeriesPlot(spec) => {
                 let spec = self.series_plot_spec(spec)?;
                 let from = self.charts.len();
+                let split = self.active().is_ok_and(|d| d.split_file().is_some());
                 let tables = self.procedure(&Command::SeriesPlot(Box::new(spec.clone())))?;
-                self.uniform_split(&spec, from);
+                // only the charts of split groups share an axis; several charts of one group
+                // (one per series) keep their own
+                if split {
+                    self.uniform_split(&spec, from);
+                }
                 return Ok(tables);
             }
             Command::Curvefit(spec) => {
