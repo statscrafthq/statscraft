@@ -88,7 +88,8 @@ use crate::shown::{Show, Shown};
 use crate::{Cell, Engine, Error, Table};
 use statscraft_data::{Measure, Values, Variable};
 use statscraft_syntax::{
-    CovType, CustomTest, DfMethod, Emmeans, LRow, Mixed, MixedTemp, RefCat, Term, Value,
+    CovType, CustomTest, DfMethod, Emmeans, GenlinOrder, LRow, Mixed, MixedTemp, RefCat, Term,
+    Value,
 };
 
 mod genlinmixed;
@@ -3040,7 +3041,12 @@ impl Engine {
         for col in &factor_keys {
             let mut found: Vec<Key> =
                 distinct_keys(rows.iter().map(|&k| col[k].as_ref().expect("valid")));
-            found.sort_by(|a, b| a.compare(b));
+            // the last level is the reference: GENLINMIXED may sort down or keep the order met
+            match glmm.map_or(GenlinOrder::Ascending, |g| g.command.inputs_order) {
+                GenlinOrder::Ascending => found.sort_by(|a, b| a.compare(b)),
+                GenlinOrder::Descending => found.sort_by(|a, b| b.compare(a)),
+                GenlinOrder::Data => {}
+            }
             levels.push(found);
         }
         if copies.is_empty() {

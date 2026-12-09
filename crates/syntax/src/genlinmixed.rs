@@ -17,7 +17,7 @@
 //! - FIXED: EFFECTS=terms, USE_INTERCEPT=TRUE (default) | FALSE.
 //! - RANDOM: EFFECTS, USE_INTERCEPT (FALSE by default; a block needs an effect or the
 //!   intercept), SUBJECTS, COVARIANCE_TYPE (VARIANCE_COMPONENTS by default), SOLUTION.
-//! - BUILD_OPTIONS: TARGET_CATEGORY_ORDER, INPUTS_CATEGORY_ORDER (ASCENDING),
+//! - BUILD_OPTIONS: TARGET_CATEGORY_ORDER, INPUTS_CATEGORY_ORDER (each ASCENDING, DESCENDING or DATA),
 //!   MAX_ITERATIONS (100), CONFIDENCE_LEVEL (95), DF_METHOD (RESIDUAL), COVB (MODEL | ROBUST),
 //!   PCONVERGE (1E-6), LCONVERGE and HCONVERGE (0), each with (ABSOLUTE | RELATIVE),
 //!   SCORING (0), SINGULAR (1E-12).
@@ -101,6 +101,9 @@ pub struct GenLinMixed {
     pub intercept: bool,
     pub random: Vec<GlmmRandom>,
     pub target_order: GenlinOrder,
+    /// INPUTS_CATEGORY_ORDER: the order of the levels of the factors, whose last is the
+    /// reference.
+    pub inputs_order: GenlinOrder,
     pub max_iterations: usize,
     pub confidence: f64,
     pub df_method: DfMethod,
@@ -589,6 +592,7 @@ pub(crate) fn genlinmixed(p: &mut Parser) -> PResult<Command> {
         intercept: true,
         random: Vec::new(),
         target_order: GenlinOrder::Ascending,
+        inputs_order: GenlinOrder::Ascending,
         max_iterations: 100,
         confidence: 95.0,
         df_method: DfMethod::Residual,
@@ -810,15 +814,7 @@ pub(crate) fn genlinmixed(p: &mut Parser) -> PResult<Command> {
                         ];
                         match keyword {
                             "TARGET_CATEGORY_ORDER" => g.target_order = choice(p, &order)?,
-                            "INPUTS_CATEGORY_ORDER" => {
-                                if choice(p, &order)? != GenlinOrder::Ascending {
-                                    return Err(SyntaxError::new(
-                                        p.span_from(start),
-                                        "INPUTS_CATEGORY_ORDER of GENLINMIXED takes ASCENDING: the \
-                                         levels of the factors are sorted in ascending order",
-                                    ));
-                                }
-                            }
+                            "INPUTS_CATEGORY_ORDER" => g.inputs_order = choice(p, &order)?,
                             "MAX_ITERATIONS" => g.max_iterations = whole(p, keyword)?,
                             "CONFIDENCE_LEVEL" => {
                                 let at = p.pos;

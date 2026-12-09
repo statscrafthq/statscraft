@@ -5337,7 +5337,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  \x20  [/FIXED [EFFECTS=effects] [USE_INTERCEPT=TRUE | FALSE]]\n\
                  \x20  [/RANDOM [EFFECTS=effects] [USE_INTERCEPT=FALSE | TRUE] [SUBJECTS=field[*field...]]\n\
                  \x20          [COVARIANCE_TYPE=type] [SOLUTION=FALSE | TRUE]] ...\n\
-                 \x20  [/BUILD_OPTIONS [TARGET_CATEGORY_ORDER=ASCENDING | DESCENDING | DATA] [MAX_ITERATIONS=100]\n\
+                 \x20  [/BUILD_OPTIONS [TARGET_CATEGORY_ORDER=ASCENDING | DESCENDING | DATA]\n\
+                 \x20         [INPUTS_CATEGORY_ORDER=ASCENDING | DESCENDING | DATA] [MAX_ITERATIONS=100]\n\
                  \x20         [CONFIDENCE_LEVEL=95] [DF_METHOD=RESIDUAL | SATTERTHWAITE | KENWARD_ROGER]\n\
                  \x20         [COVB=MODEL | ROBUST] [PCONVERGE=1E-6[(ABSOLUTE | RELATIVE)]] [LCONVERGE=0[(...)]]\n\
                  \x20         [HCONVERGE=0[(...)]] [SCORING=0] [SINGULAR=1E-12]]\n\
@@ -5350,6 +5351,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  \x20         [CONFIDENCE[(name)]] [CONFIDENCE_METHOD(PREDICTEDPROBABILITY | PROBABILITYIMPROVEMENT)]\n\
                  \x20         [CONFIDENCE_INTERVALS[(root)]] [PEARSON_RESIDUALS[(name)]]]\n\
                  effects: a field, a*b or a BY b, a(b); a field of scale level is a covariate, any other a factor.\n\
+                 INPUTS_CATEGORY_ORDER sorts the levels of every factor up (the default) or down, or keeps the\n\
+                 order in which the cases show them (DATA); the last level is the reference, with its parameter\n\
+                 set to 0.\n\
                  type: VARIANCE_COMPONENTS (the default on RANDOM: one variance per effect; on DATA_STRUCTURE the\n\
                  same as DIAGONAL), IDENTITY, DIAGONAL, UNSTRUCTURED, COMPOUND_SYMMETRY, AR1, ARH1, ARMA11, CSH or\n\
                  TOEPLITZ, as the types of MIXED.\n\
