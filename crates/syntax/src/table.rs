@@ -630,8 +630,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         name: "COUNT",
         summary: "Count, per case, how many variables hold one of the listed values.",
         syntax: "COUNT target = varlist (values) [varlist (values) ...] [/ target = ...].\n\
-                 values: values, low THRU high (with LOWEST or HIGHEST), MISSING, SYSMIS.\n\
-                 A value or range counts user-missing values too; a string variable takes quoted values only.",
+                 values: values, low THRU high (with LOWEST or LO, HIGHEST or HI), MISSING, SYSMIS.\n\
+                 A value or range counts user-missing values too. A string variable takes quoted values and\n\
+                 MISSING, which counts its user-missing values.",
         example: "COUNT channels = q5_1 TO q5_5 (1) / unanswered = q1 q2 (MISSING).",
         parse: data_commands::count,
     },
@@ -930,11 +931,14 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         summary: "Assign the value of an expression to a variable.",
         syntax: "COMPUTE target = expression.\n\
                  The command sets target to the value of the expression for every case. A new target is numeric with\n\
-                 format F8.2; an existing one keeps its format and labels. A string target must exist first (STRING),\n\
+                 the format of SET FORMAT (F8.2 unless changed); an existing one keeps its format and labels. A string target must exist first (STRING),\n\
                  and a longer text is cut to its width.\n\
                  When a value the expression needs is missing (system-missing, or a user-missing value of the\n\
                  variable), the result is system-missing, except in functions that skip missing values, such as MEAN,\n\
-                 SUM and NVALID, and in MISSING, SYSMIS and VALUE. Operators and functions are listed under the\n\
+                 SUM and NVALID, and in MISSING, SYSMIS and VALUE. Where the missing value cannot change the result,\n\
+                 the result stands: 0 times or divided by a missing value is 0, as is MOD(0, missing); false AND\n\
+                 missing is false and true OR missing is true. A user-missing value of a string variable is used as\n\
+                 it is. Operators and functions are listed under the\n\
                  general rules on the command index and in statscraft help.\n\
                  COMPUTE is a transformation: it runs when the next procedure or EXECUTE reads the data.",
         example: "GET FILE='survey.sav'.\n\
@@ -950,7 +954,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         syntax: "IF (condition) target = expression.\n\
                  The parentheses around the condition are optional. The command sets target only for the cases where\n\
                  the condition is true; where it is false or missing the target keeps its value. A new target starts\n\
-                 as system-missing (numeric, F8.2) for every case, so cases the condition leaves out stay missing. A\n\
+                 as system-missing (numeric, in the SET FORMAT format) for every case, so cases the condition leaves out stay missing. A\n\
                  string target must exist first (STRING). Several IF commands in a row are checked one after another,\n\
                  so a later one may overwrite an earlier one.",
         example: "GET FILE='survey.sav'.\n\
@@ -980,7 +984,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         name: "RECODE",
         summary: "Map values of variables to new values.",
         syntax: "RECODE varlist (inputs = output) [(inputs = output) ...] [INTO newvars] [/ varlist ...].\n\
-                 inputs: values, low THRU high (with LOWEST or HIGHEST), MISSING, SYSMIS, ELSE.\n\
+                 inputs: values, low THRU high (with LOWEST or LO, HIGHEST or HI), MISSING, SYSMIS, ELSE.\n\
                  (CONVERT), for a string into a numeric target: at its place, a string that reads as a number\n\
                  becomes that number and a blank one system-missing; other strings go on to the next (inputs).\n\
                  output: a value, SYSMIS or COPY.\n\
@@ -1008,8 +1012,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         name: "NUMERIC",
         summary: "Declare new numeric variables, filled with system-missing.",
         syntax: "NUMERIC names [(format)] [/ names [(format)] ...].\n\
-                 Without a format the variables get F8.2. Each name must be new, and every case starts as\n\
-                 system-missing. COMPUTE and IF make numeric variables too; NUMERIC is needed when a variable must\n\
+                 Without a format the variables get the SET FORMAT format (F8.2 unless changed). Each name must be\n\
+                 new, and every case starts as system-missing (a scratch variable at 0). COMPUTE and IF make numeric variables too; NUMERIC is needed when a variable must\n\
                  exist first, for example inside a DO IF block or with a given format.",
         example: "NUMERIC score (F5.1) / flag.",
         parse: commands::numeric,
@@ -1097,7 +1101,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         syntax: "VECTOR name = first TO last [/ ...].\n\
                  VECTOR prefix [, prefix ...] (n [format]) [/ ...].\n\
                  The first form refers to existing variables, all numeric or all strings of one width;\n\
-                 the second creates prefix1 to prefixn (F8.2, or the format given). v(i) reads an element\n\
+                 the second creates prefix1 to prefixn (in the SET FORMAT format, or the format given). v(i) reads an element\n\
                  in expressions and is a target of COMPUTE and IF. A vector lasts until the next procedure.",
         example: "VECTOR q = q1 TO q10 / new (5, F2).",
         parse: loops::vector,

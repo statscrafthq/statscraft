@@ -10,9 +10,9 @@ Count, per case, how many variables hold one of the listed values.
 COUNT target = varlist (values) [varlist (values) ...] [/ target = ...].
 ```
 
-values: values, low THRU high (with LOWEST or HIGHEST), MISSING, SYSMIS.
+values: values, low THRU high (with LOWEST or LO, HIGHEST or HI), MISSING, SYSMIS.
 
-A value or range counts user-missing values too; a string variable takes quoted values only.
+A value or range counts user-missing values too. A string variable takes quoted values and MISSING, which counts its user-missing values.
 
 ## Example
 

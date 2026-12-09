@@ -10,7 +10,7 @@ Map values of variables to new values.
 RECODE varlist (inputs = output) [(inputs = output) ...] [INTO newvars] [/ varlist ...].
 ```
 
-inputs: values, low THRU high (with LOWEST or HIGHEST), MISSING, SYSMIS, ELSE.
+inputs: values, low THRU high (with LOWEST or LO, HIGHEST or HI), MISSING, SYSMIS, ELSE.
 
 (CONVERT), for a string into a numeric target: at its place, a string that reads as a number becomes that number and a blank one system-missing; other strings go on to the next (inputs).
 

@@ -10,9 +10,9 @@ Assign the value of an expression to a variable.
 COMPUTE target = expression.
 ```
 
-The command sets target to the value of the expression for every case. A new target is numeric with format F8.2; an existing one keeps its format and labels. A string target must exist first (STRING), and a longer text is cut to its width.
+The command sets target to the value of the expression for every case. A new target is numeric with the format of SET FORMAT (F8.2 unless changed); an existing one keeps its format and labels. A string target must exist first (STRING), and a longer text is cut to its width.
 
-When a value the expression needs is missing (system-missing, or a user-missing value of the variable), the result is system-missing, except in functions that skip missing values, such as MEAN, SUM and NVALID, and in MISSING, SYSMIS and VALUE. Operators and functions are listed under the general rules on the command index and in statscraft help.
+When a value the expression needs is missing (system-missing, or a user-missing value of the variable), the result is system-missing, except in functions that skip missing values, such as MEAN, SUM and NVALID, and in MISSING, SYSMIS and VALUE. Where the missing value cannot change the result, the result stands: 0 times or divided by a missing value is 0, as is MOD(0, missing); false AND missing is false and true OR missing is true. A user-missing value of a string variable is used as it is. Operators and functions are listed under the general rules on the command index and in statscraft help.
 
 COMPUTE is a transformation: it runs when the next procedure or EXECUTE reads the data.
 
