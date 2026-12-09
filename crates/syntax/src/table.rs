@@ -465,8 +465,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  Matrices: {1, 2; 3, 4} (commas between elements, semicolons between rows; the parts may be\n\
                  matrices), a:b and a:b:step for whole numbers, m(i, j) and v(i) with vectors of positions or\n\
                  : for all.\n\
-                 Operators from the tightest: unary -, :, ** (matrix power) and &**, * (matrix product), /\n\
-                 &* and &/ (elementwise), + -, < <= > >= = <> (or LT LE GT GE EQ NE), NOT, AND, OR and XOR;\n\
+                 Operators from the tightest: unary -, :, ** (matrix power) and &**, then * (matrix product), /,\n\
+                 &* and &/ (elementwise) as one level read from left to right, then + -, < <= > >= = <> (or LT LE GT\n\
+                 GE EQ NE), NOT, AND, OR and XOR;\n\
                  a scalar goes with any matrix. PRINT, WRITE, SAVE and MSAVE take a name, a call, a matrix in\n\
                  braces or a power of one; other expressions go in parentheses, as (A+B). In the expression of\n\
                  a subcommand a slash starts the next subcommand, so a division goes in brackets.\n\
@@ -479,7 +480,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  matrix.\n\
                  PRINT gives a table; without FORMAT the numbers share one format and are divided by a power\n\
                  of 10, named in the caption, when they are very large or small. A string element holds up to\n\
-                 8 bytes and prints with an A format. Every loop, also one with an index, stops after SET\n\
+                 8 bytes; PRINT shows it only with an A format such as /FORMAT=A8, and without one its bytes\n\
+                 print as a number. Every loop, also one with an index, stops after SET\n\
                  MXLOOPS iterations (default 40) with a warning. The first READ, WRITE, SAVE and MSAVE name\n\
                  their file; later ones use the last one named. SAVE, MSAVE and WRITE write their files at END\n\
                  MATRIX; SAVE /OUTFILE=* replaces the active dataset then. An error stops the program at its\n\
@@ -3659,7 +3661,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  training cases are clustered by the two-step method (covariates as continuous, factors as\n\
                  categorical variables). Each hidden unit is a Gaussian at a cluster's means and category shares,\n\
                  its width the square root of OVERLAP (AUTO: 1 + 0.1 per input unit) times the root mean square of\n\
-                 the cluster's standard deviations and of p(1 - p) for categories. NRBF (default) divides the units\n\
+                 the cluster's standard deviations and of sqrt(p(1 - p)) for categories. NRBF (default) divides the units\n\
                  by their sum; ORBF keeps them and adds a bias. The output weights are least squares, with identity\n\
                  outputs and the sum of squares error for every dependent. Without NUMUNITS the number of units is\n\
                  searched between MINUNITS and MAXUNITS (AUTO: from the two-step cluster count K and the R output\n\
@@ -4151,13 +4153,15 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  no estimate changes by PAREPS (default TSET CNVERGE), when the adjusted sum of squares\n\
                  changes by less than SSQPCT percent, or when the Marquardt constant passes MXLAMB.\n\
                  MXITER=0 takes the initial values as final. AR, MA, SAR, SMA, REG and CON give initial\n\
-                 values in the order of the lags. Output: the iteration history (TSET PRINT=BRIEF leaves\n\
-                 it out, DETAILED adds the estimates of each step), the estimates with standard errors,\n\
+                 values in the order of the lags. Output: the iteration history (TSET PRINT=DETAILED adds the\n\
+                 estimates of each step), the estimates with standard errors,\n\
                  t and approximate significance, the residual variance and standard error, the\n\
-                 log-likelihood, AIC and SBC, and the covariance and correlation of the estimates. TSET\n\
+                 log-likelihood, AIC and SBC, and the covariance and correlation of the estimates; TSET\n\
+                 PRINT=BRIEF leaves out the iteration history and both matrices. TSET\n\
                  NEWVAR saves FIT_n, ERR_n, LCL_n, UCL_n and SEP_n: one-step fitted values (EXACT: from\n\
                  the Kalman filter; CLS: past errors 0 and missing past values at the mean of the\n\
-                 differenced series; AUTOINIT: the first values of the series as their own fits), the\n\
+                 differenced series; AUTOINIT: the recursion starts from the first d + p + s(sd + sp)\n\
+                 values, which get no fit or residual), the\n\
                  residuals on the log scale, the prediction limits and standard errors. Fits, limits\n\
                  and standard errors are taken back from logs. With PREDICT the fit continues as\n\
                  forecasts; with regressors only where they are valid, and the file is not extended.\n\
