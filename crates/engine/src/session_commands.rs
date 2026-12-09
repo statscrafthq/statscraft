@@ -462,8 +462,8 @@ impl Engine {
             }
             (settings_before, cwd_before) = (settings, cwd);
         }
-        if let Some((program, texts)) = (self.time_program.as_ref())
-            .and_then(|p| p.texts.as_ref().map(|texts| (p, texts)))
+        if let Some((program, texts)) =
+            (self.time_program.as_ref()).and_then(|p| p.texts.as_ref().map(|texts| (p, texts)))
         {
             out.push_str("TIME PROGRAM.\n");
             // the vectors defined before it, which the program may name, as its first commands;

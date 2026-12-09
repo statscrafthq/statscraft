@@ -452,7 +452,11 @@ fn maxtime_bounds_the_search_for_the_architecture_too() {
     for i in 0..60u32 {
         let x1 = (f64::from(i) * 0.37).sin();
         let x2 = f64::from((i * i) % 17) / 4.0;
-        data.push_str(&format!("{} {} {x1:.3} {x2:.2}\n", i % 3 + 1, (i * 7 / 5) % 3 + 1));
+        data.push_str(&format!(
+            "{} {} {x1:.3} {x2:.2}\n",
+            i % 3 + 1,
+            (i * 7 / 5) % 3 + 1
+        ));
     }
     data.push_str("END DATA.\n");
     let mut e = Engine::default();

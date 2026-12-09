@@ -677,7 +677,9 @@ impl Engine {
     /// True when a waiting time program cannot go into a session file: one of its commands ran
     /// without its text.
     pub(crate) fn time_program_unwritable(&self) -> bool {
-        self.time_program.as_ref().is_some_and(|p| p.texts.is_none())
+        self.time_program
+            .as_ref()
+            .is_some_and(|p| p.texts.is_none())
     }
 
     pub(crate) fn coxreg(&mut self, command: &Coxreg) -> Result<Vec<Table>, Error> {

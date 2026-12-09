@@ -379,7 +379,9 @@ END DATA.
         .collect();
     assert_eq!(
         warnings,
-        ["IGRAPH: X1INTERVAL, X1START are ignored: the histogram's bins are chosen as for FREQUENCIES"]
+        [
+            "IGRAPH: X1INTERVAL, X1START are ignored: the histogram's bins are chosen as for FREQUENCIES"
+        ]
     );
 }
 
