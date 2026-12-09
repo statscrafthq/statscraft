@@ -5564,7 +5564,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         syntax: "BEGIN GPL\n\
                  \x20 chart program\n\
                  \x20END GPL.\n\
-                 BEGIN GPL and END GPL each stand alone on their line. The block belongs to the GGRAPH before it\n\
+                 The lines BEGIN GPL and END GPL each stand alone on a line. The block belongs to the GGRAPH before it\n\
                  (one block for each GRAPHSPEC with SOURCE=INLINE); see GGRAPH for the statements it reads.",
         example: "BEGIN GPL\n\
                  SOURCE: s=userSource(id(\"sales\"))\n\
