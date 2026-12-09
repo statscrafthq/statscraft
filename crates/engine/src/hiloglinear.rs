@@ -1238,13 +1238,15 @@ mod tests {
         (number(0, 2), number(0, 1))
     }
 
-    /// A declared level with no case leaves the model as it is for the levels with cases: the df
-    /// and the chi-square are those of the 2 x 2 table (the df used to fall to 0 or below).
+    /// A declared level with no case leaves the chi-square of the 2 x 2 table as it is; its cells
+    /// are fitted as 0, so the Algorithms chapter's adjusted df (cells minus parameters minus
+    /// cells fitted as 0) takes them out: 6 - 4 - 2 = 0 for a(1,3), 8 - 5 - 4 below 0 for a(1,4),
+    /// shown as 0.
     #[test]
-    fn an_empty_category_does_not_change_the_goodness_of_fit() {
+    fn an_empty_category_keeps_the_chi_square_and_its_cells_leave_the_df() {
         let (df, lr) = fit_of("1,2");
         assert_eq!(df, 1.0);
-        assert_eq!(fit_of("1,3"), (df, lr));
-        assert_eq!(fit_of("1,4"), (df, lr));
+        assert_eq!(fit_of("1,3"), (0.0, lr));
+        assert_eq!(fit_of("1,4"), (0.0, lr));
     }
 }
