@@ -520,7 +520,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         summary: "Set the labels of variables.",
         syntax: "VARIABLE LABELS var 'label' [[/] var 'label' ...].\n\
                  A label replaces the variable's earlier one and is shown in place of the name in the output. An\n\
-                 empty label ('') clears it. Scratch variables (names that start with #) take no label.",
+                 empty label ('') clears it. A label may be joined from quoted pieces with +. Naming a scratch\n\
+                 variable (a name that starts with #) is an error.",
         example: "VARIABLE LABELS spend 'Monthly bill in euros' / age_group 'Age band'.",
         parse: commands::variable_labels,
     },
@@ -528,7 +529,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         name: "VALUE LABELS",
         summary: "Replace the value labels of variables.",
         syntax: "VALUE LABELS varlist value 'label' [value 'label' ...] [/ varlist ...].\n\
-                 Values are numbers or quoted strings. A varlist with no labels removes its labels.",
+                 Values are numbers or quoted strings; a label may be joined from quoted pieces with +. A varlist\n\
+                 with no labels removes its labels.",
         example: "VALUE LABELS gender 1 'Male' 2 'Female' / plan 'b' 'Basic' 'p' 'Premium'.",
         parse: commands::value_labels,
     },
@@ -538,7 +540,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         syntax: "MISSING VALUES varlist (values) [[/] varlist (values) ...].\n\
                  values: up to three values, or one range with at most one extra value.\n\
                  range: low THRU high, LOWEST THRU high, low THRU HIGHEST (LO and HI also work).\n\
-                 Empty parentheses clear the missing values.",
+                 Empty parentheses clear the missing values. ALL names every variable; with values they must all\n\
+                 be numeric or all strings, and ALL () clears them all. A string missing value holds at most 8\n\
+                 bytes.",
         example: "MISSING VALUES q1 q2 (98, 99) / income (LOWEST THRU -1, 999999) / plan ().",
         parse: commands::missing_values,
     },
@@ -7013,15 +7017,17 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         summary: "Add free text to the documents of the data file.",
         syntax: "DOCUMENT text.\n\
                  The text may run over several lines and hold blank lines; a line ending in a period\n\
-                 ends it. Every line becomes a line of the documents.",
+                 ends it. Every line becomes a line of the documents, and a line with the date, such as\n\
+                 (Entered 2026-03-14), follows them.",
         example: "DOCUMENT Weights were trimmed at 5.",
         parse: dictionary::document,
     },
     CommandSpec {
         name: "ADD DOCUMENT",
         summary: "Add quoted lines to the documents of the data file.",
-        syntax: "ADD DOCUMENT 'line' ['line' ...].\n\
-                 Each string is one line; an empty string gives a blank line.",
+        syntax: "ADD DOCUMENT ['line' ...].\n\
+                 Each string is one line; an empty string gives a blank line. A line with the date, such as\n\
+                 (Entered 2026-03-14), follows them, also when no string is given.",
         example: "ADD DOCUMENT 'Cleaned on 10 November.' 'Outliers removed.'",
         parse: dictionary::add_document,
     },

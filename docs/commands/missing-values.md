@@ -14,7 +14,7 @@ values: up to three values, or one range with at most one extra value.
 
 range: low THRU high, LOWEST THRU high, low THRU HIGHEST (LO and HI also work).
 
-Empty parentheses clear the missing values.
+Empty parentheses clear the missing values. ALL names every variable; with values they must all be numeric or all strings, and ALL () clears them all. A string missing value holds at most 8 bytes.
 
 ## Example
 

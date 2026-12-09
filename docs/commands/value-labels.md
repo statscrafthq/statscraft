@@ -10,7 +10,7 @@ Replace the value labels of variables.
 VALUE LABELS varlist value 'label' [value 'label' ...] [/ varlist ...].
 ```
 
-Values are numbers or quoted strings. A varlist with no labels removes its labels.
+Values are numbers or quoted strings; a label may be joined from quoted pieces with +. A varlist with no labels removes its labels.
 
 ## Example
 

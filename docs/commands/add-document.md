@@ -7,10 +7,10 @@ Add quoted lines to the documents of the data file.
 ## Syntax
 
 ```text
-ADD DOCUMENT 'line' ['line' ...].
+ADD DOCUMENT ['line' ...].
 ```
 
-Each string is one line; an empty string gives a blank line.
+Each string is one line; an empty string gives a blank line. A line with the date, such as (Entered 2026-03-14), follows them, also when no string is given.
 
 ## Example
 
