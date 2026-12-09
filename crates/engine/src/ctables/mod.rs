@@ -2446,7 +2446,10 @@ impl Section {
                 .find(|(f, _)| *f == summary.function)
                 .map_or_else(|| format.clone(), |(_, f)| f.clone());
             // a computed count is a count shown, so HIDESMALLCOUNTS hides it too
-            return (displayed(self.value(key, summary), summary, command), format);
+            return (
+                displayed(self.value(key, summary), summary, command),
+                format,
+            );
         }
         let empty = Tally::default();
         let Some(tally) = self.tally(key, summary, &empty) else {
@@ -2469,7 +2472,10 @@ impl Section {
                 EmptyCells::Text(text) => return (Cell::Text(text.clone()), format.clone()),
             }
         }
-        (displayed(self.value(key, summary), summary, command), format.clone())
+        (
+            displayed(self.value(key, summary), summary, command),
+            format.clone(),
+        )
     }
 
     /// The statistic behind the cell at `key` in `slot` that shows `value`, for plugins: none

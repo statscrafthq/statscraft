@@ -798,7 +798,9 @@ fn significance_formats(table: &mut Table) {
         return;
     }
     // the formats take the shape of the rows once one is set
-    table.formats.resize(table.rows.len().max(table.formats.len()), Vec::new());
+    table
+        .formats
+        .resize(table.rows.len().max(table.formats.len()), Vec::new());
     for (formats, row) in table.formats.iter_mut().zip(&table.rows) {
         if formats.len() < row.len() {
             formats.resize(row.len(), String::new());

@@ -1362,18 +1362,37 @@ mod tests {
             let (bytes, warnings) = write_dta(&d, &options(version)).unwrap();
             let wanted = "x: values above 8.98846567431158E307, the largest Stata number, are \
                           written as missing";
-            assert!(warnings.iter().any(|w| w == wanted), "{version} {warnings:?}");
-            for gone in [9e307, 1.7e308] {
+            assert!(
+                warnings.iter().any(|w| w == wanted),
+                "{version} {warnings:?}"
+            );
+            for gone in [9e307_f64, 1.7e308] {
                 let image = gone.to_bits().to_le_bytes();
                 assert!(!bytes.windows(8).any(|w| w == image), "{version} {gone}");
             }
             let dot = 0x7fe0_0000_0000_0000u64.to_le_bytes();
-            assert_eq!(bytes.windows(8).filter(|w| *w == dot).count(), 2, "{version}");
+            assert_eq!(
+                bytes.windows(8).filter(|w| *w == dot).count(),
+                2,
+                "{version}"
+            );
             let back = read_dta(&bytes, options(version).encoding).unwrap().0;
-            let x: Vec<Option<f64>> = back.variable("x").unwrap().numeric().unwrap().iter().collect();
+            let x: Vec<Option<f64>> = back
+                .variable("x")
+                .unwrap()
+                .numeric()
+                .unwrap()
+                .iter()
+                .collect();
             assert_eq!(
                 x,
-                [Some(1.0), Some(8.98846567431157e307), None, Some(-1e308), None],
+                [
+                    Some(1.0),
+                    Some(8.98846567431157e307),
+                    None,
+                    Some(-1e308),
+                    None
+                ],
                 "{version}"
             );
         }
