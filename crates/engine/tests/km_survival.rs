@@ -792,9 +792,7 @@ fn write_is_refused_when_calculate_asks_for_comparisons_only() {
 fn a_median_in_the_open_last_interval_uses_the_width_before_it() {
     // survival 0.5 at 2 and at 4, then 0 in the open interval from 4: the median is
     // 4 + 2 (0.5 - 0.5) / (0.5 - 0) = 4, not 4+
-    let (tables, ..) = run(
-        "DATA LIST LIST /t s.\nBEGIN DATA\n1 1\n5 1\nEND DATA.\n\
-         SURVIVAL t /INTERVAL=THRU 4 BY 2 /STATUS=s(1).",
-    );
+    let (tables, ..) = run("DATA LIST LIST /t s.\nBEGIN DATA\n1 1\n5 1\nEND DATA.\n\
+         SURVIVAL t /INTERVAL=THRU 4 BY 2 /STATUS=s(1).");
     close(num(&table(&tables, "Median Survival Time").rows[0][3]), 4.0);
 }

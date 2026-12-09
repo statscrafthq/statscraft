@@ -21,9 +21,7 @@ END DATA.
 fn a_fraction_outside_the_range_is_out_of_range_and_one_inside_is_truncated() {
     let tables = run_on(DATA, "LOGLINEAR a(1,2) b(1,2) /PRINT=FREQ /DESIGN=a b.\n");
     let info = find(&tables, "Data Information");
-    let count = |name: &str| {
-        num(&info.rows.iter().find(|r| label(&r[1]) == name).unwrap()[2])
-    };
+    let count = |name: &str| num(&info.rows.iter().find(|r| label(&r[1]) == name).unwrap()[2]);
     // 2.5 and 0.5 are outside 1 to 2; 1.5 is inside and counts as 1
     assert_eq!(count("Valid"), 7.0);
     assert_eq!(count("Out of range"), 2.0);

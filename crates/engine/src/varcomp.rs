@@ -861,6 +861,9 @@ fn model_of(fit: &Fit, random: &[bool], left_out: &[bool]) -> Result<Model, Erro
     })
 }
 
+/// The position and name of each random effect left out of the ANOVA estimates.
+type LeftOut = Vec<(usize, String)>;
+
 /// The ANOVA estimates, NaN for a random effect with no degrees of freedom of its own: its
 /// variance has no mean square to come from, so it is left out (its EMS column dropped, as if 0)
 /// and the others are solved without it. The second value gives the position and name of those
@@ -869,7 +872,7 @@ fn anova_estimates(
     sources: &[Source],
     random: &[bool],
     mse: f64,
-) -> Result<(Vec<f64>, Vec<(usize, String)>), Error> {
+) -> Result<(Vec<f64>, LeftOut), Error> {
     let k = random.iter().filter(|&&r| r).count();
     let randoms: Vec<&Source> = sources
         .iter()
