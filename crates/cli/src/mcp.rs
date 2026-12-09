@@ -1242,7 +1242,7 @@ impl Server {
 
     /// Runs syntax in a session and keeps the result there, so the next call builds on it. The
     /// result has ok, the tables of each command with raw numbers, the warnings, the variables
-    /// added, changed and removed, and the case counts. A run is all or nothing: when ok is
+    /// added, changed and removed, and the case counts. For the session a run is all or nothing: when ok is
     /// false the session's data stays as it was, though files that commands before the failing
     /// one wrote or erased stay changed; fix the line the error names and run again. Syntax can write
     /// files (SAVE, WRITE, OUTPUT EXPORT, a procedure's OUTFILE) and delete them (ERASE), so
