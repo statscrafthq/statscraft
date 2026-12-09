@@ -45,6 +45,8 @@ no test or verification notes, no comparisons with other software, no internal h
 - [GENLOG](docs/commands/genlog.md) and [LOGLINEAR](docs/commands/loglinear.md) fit tables of fractional counts (such as weights of cnt / 100000) to the same estimates as the whole counts, instead of stopping early with wrong estimates and a negative likelihood ratio.
 - [GENLOG](docs/commands/genlog.md) and [LOGLINEAR](docs/commands/loglinear.md) keep a cell covariate far from 0 (such as x + 1000000) in the model with its full slope, instead of declaring it redundant and fitting the model without it.
 - [GENLOG](docs/commands/genlog.md) and [LOGLINEAR](docs/commands/loglinear.md) fit a cell whose maximum likelihood fit is 0 (such as an empty column under independence) as 0: GENLOG takes it out of the degrees of freedom and leaves the infinite parameter estimates empty with a note, and LOGLINEAR shows no estimates, as for any expected count of 0.
+- [LOGISTIC REGRESSION](docs/commands/logistic-regression.md) fits a covariate in large units (such as x * 10000000) to the end instead of stopping after one step, and its leverage, Cook's distance, studentized residuals and DFBETA no longer depend on a covariate's distance from 0.
+- [LOGISTIC REGRESSION](docs/commands/logistic-regression.md) /ID labels the cases of the casewise list with the value labels of the ID variable, cut to eight characters, as it does strings.
 
 ## 0.62.0 (2026-12-08)
 

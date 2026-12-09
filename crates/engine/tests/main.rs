@@ -147,6 +147,7 @@ mod logic_r;
 mod logistic;
 mod logistic_audit_r;
 mod logistic_r;
+mod logistic_units_shift;
 mod loglinear;
 mod loglinear_fit_rules;
 mod loglinear_general;
