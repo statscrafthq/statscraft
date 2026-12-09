@@ -3060,6 +3060,16 @@ impl Engine {
             ));
         }
         let labels = Shown::labels(shown.currencies.clone());
+        // each factor's levels in ascending order, as positions in its own order (GENLINMIXED
+        // may order them down or as the data meet them), to find a case's level by bisection
+        let ascending: Vec<Vec<usize>> = levels
+            .iter()
+            .map(|ls| {
+                let mut up: Vec<usize> = (0..ls.len()).collect();
+                up.sort_by(|&a, &b| ls[a].compare(&ls[b]));
+                up
+            })
+            .collect();
         let mut d = Data {
             factors: factor_names.clone(),
             factor_texts: factor_vars.iter().map(|v| shown.variable(v)).collect(),
@@ -3082,9 +3092,13 @@ impl Engine {
                     factor_keys
                         .iter()
                         .zip(&levels)
-                        .map(|(col, ls)| {
+                        .zip(&ascending)
+                        .map(|((col, ls), up)| {
                             let key = col[k].as_ref().expect("valid");
-                            ls.binary_search_by(|l| l.compare(key)).expect("a level")
+                            let at = up
+                                .binary_search_by(|&i| ls[i].compare(key))
+                                .expect("a level");
+                            up[at]
                         })
                         .collect()
                 })
