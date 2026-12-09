@@ -212,13 +212,12 @@ pub(crate) fn sysfile_info(p: &mut Parser) -> PResult<Command> {
         p.eat(Punct::Eq);
     }
     let file = p.file("a quoted file path")?;
+    // read and dropped: an unencrypted file ignores it, and an encrypted one cannot be read
     if p.eat_keyword("PASSWORD") {
-        return Err(SyntaxError::new(
-            p.span_from(p.pos - 1),
-            "encrypted data files are not supported",
-        ));
+        p.eat(Punct::Eq);
+        p.string("a quoted password")?;
     }
-    p.finish(&[])?;
+    p.finish(&["PASSWORD"])?;
     Ok(Command::SysfileInfo(file))
 }
 

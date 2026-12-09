@@ -69,7 +69,11 @@ fn file_commands_need_their_keywords() {
         one("SYSFILE INFO FILE='x.sav'."),
         Command::SysfileInfo("x.sav".into())
     );
-    assert!(err("SYSFILE INFO 'x.sav' PASSWORD='p'.").contains("encrypted"));
+    // a password is read and dropped: an unencrypted file ignores it
+    assert_eq!(
+        one("SYSFILE INFO FILE='x.sav' PASSWORD='p'."),
+        Command::SysfileInfo("x.sav".into())
+    );
     assert_eq!(
         one("PERMISSIONS FILE='x.sav' /PERMISSIONS READONLY."),
         Command::Permissions {
