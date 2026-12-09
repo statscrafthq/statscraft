@@ -139,10 +139,15 @@ fn cell_weights_and_generalized_residuals() {
 
 #[test]
 fn missing_and_subcommand_errors() {
-    assert!(ll("LOGLINEAR a b (1,2) /MISSING=INCLUDE.").include);
-    assert!(!ll("LOGLINEAR a b (1,2) /MISSING=DEFAULT.").include);
+    assert!(ll("LOGLINEAR a b (1,2) /MISSING=INCLUDE.").models[0].include);
+    assert!(!ll("LOGLINEAR a b (1,2) /MISSING=DEFAULT.").models[0].include);
     // every LOGLINEAR subcommand may be given again; a later one overrides
-    assert!(!ll("LOGLINEAR a b (1,2) /MISSING=INCLUDE /MISSING=EXCLUDE.").include);
+    assert!(!ll("LOGLINEAR a b (1,2) /MISSING=INCLUDE /MISSING=EXCLUDE.").models[0].include);
+    // MISSING carries from design to design until the next one
+    let c =
+        ll("LOGLINEAR a b (1,2) /MISSING=INCLUDE /DESIGN /DESIGN=a b /MISSING=EXCLUDE /DESIGN=a.");
+    let include: Vec<bool> = c.models.iter().map(|m| m.include).collect();
+    assert_eq!(include, [true, true, false]);
     assert!(err("LOGLINEAR a b (1,2) /BOGUS.").contains("unknown subcommand"));
     assert!(err("LOGLINEAR a b (1,2) /CRITERIA=ITERATE(0).").contains("whole number"));
     assert!(err("LOGLINEAR a b (1,2) /CRITERIA=DELTA(-1).").contains("not negative"));
