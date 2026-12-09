@@ -84,6 +84,8 @@ struct Setup<'a> {
     n: f64,
     /// The charts designs draw (PMEANS PLOT, RESIDUALS PLOT), taken by the command at the end.
     charts: &'a std::cell::RefCell<Vec<Chart>>,
+    /// The warnings of the designs, which work on `&self`; the command passes them on.
+    warnings: &'a std::cell::RefCell<Vec<String>>,
 }
 
 /// A term: its columns in X, its error number and the error it is tested against.
@@ -525,12 +527,14 @@ impl Engine {
             None,
         )];
         let charts = std::cell::RefCell::new(Vec::new());
+        let warnings = std::cell::RefCell::new(Vec::new());
         let setup = Setup {
             factors: &factors,
             cont: &cont,
             cases: &cases,
             n,
             charts: &charts,
+            warnings: &warnings,
         };
         tables.extend(setup.cell_tables(c, deps.len())?);
         let mut plot_warnings = Vec::new();
@@ -555,7 +559,18 @@ impl Engine {
         }
         let result = self.manova_designs(c, &setup, tables, deps.len(), nvary);
         self.charts.extend(charts.into_inner());
+        self.manova_warnings(warnings.into_inner());
         result
+    }
+
+    /// The warnings the designs gathered, each once (a design, an analysis group and a split of
+    /// the dependents can meet the same one).
+    fn manova_warnings(&mut self, warnings: Vec<String>) {
+        for w in warnings {
+            if !self.warnings().contains(&w) {
+                self.warn(w);
+            }
+        }
     }
 
     /// The designs of the command on the cases `setup` holds.
@@ -1307,6 +1322,30 @@ impl Engine {
             }
         }
         let default_error = error_of(default)?;
+        // WITHIN is the default unless the cells hold no variance: with no within-cell degrees
+        // of freedom (one case per cell, or weights adding up to no more than the cells) the
+        // effects go against RESIDUAL; the warning and the captions of the tests say so
+        let switched = d.error.is_none() && !continuous && df_w <= 0.0;
+        if switched {
+            s.warnings.borrow_mut().push(format!(
+                "MANOVA: the {} cells leave no degrees of freedom within cells (the weights add up to {:.2}), so the effects are tested against the RESIDUAL error term instead of WITHIN CELLS",
+                sums.len(),
+                s.n
+            ));
+        }
+        if let Some((_, dfe)) = &default_error
+            && *dfe <= 0.0
+        {
+            s.warnings.borrow_mut().push(format!(
+                "MANOVA: the {} error term has {dfe:.2} degrees of freedom, so the tests against it are empty",
+                error_name(default)
+            ));
+        }
+        let tested = if switched {
+            format!("{method}; tested against RESIDUAL (no degrees of freedom within cells)")
+        } else {
+            method.to_string()
+        };
         // the default error after the covariates, with its df
         let adjusted = default_error.as_ref().map(|(se, dfe)| {
             let (ea, qq) = adjust(se, p);
@@ -1366,7 +1405,7 @@ impl Engine {
                 &names,
                 pr,
                 d.power,
-                &cap(method),
+                &cap(&tested),
             ));
             if let Some(dc) = &d.discrim {
                 // the estimates of each effect's parameters (the covariates' coefficients for
@@ -1416,7 +1455,7 @@ impl Engine {
                 s.n,
                 pr,
                 d.power,
-                &cap(method),
+                &cap(&tested),
             ));
         }
         if let (Some((se, dfe)), true) = (&default_error, q > 0) {

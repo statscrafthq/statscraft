@@ -2202,3 +2202,79 @@ fn a_constant_dependent_variable_has_no_r_squared() {
         "{caption}"
     );
 }
+
+#[test]
+fn no_degrees_of_freedom_within_cells_switch_to_residual_with_a_warning() {
+    // PAT-16. Ten cases of weight 0.08 (W = 0.8) in two cells: no degrees of freedom within
+    // cells, so the default error term is RESIDUAL; that term has none either (the design is
+    // saturated), so its tests are empty. Both are said in warnings, and the captions of the
+    // tests name the error term.
+    let source = "DATA LIST FREE /y x g.
+BEGIN DATA
+3.4 1.2 1  4.0 2.1 1  5.2 2.8 1  6.1 4.3 1  6.6 5.0 2  8.0 5.7 2  9.1 7.2 2  9.9 7.8 2
+11.2 9.1 2  12.0 9.8 2
+END DATA.
+COMPUTE w = 0.08.
+WEIGHT BY w.
+MANOVA y x BY g(1,2) /PRINT=SIGNIF(MULTIV UNIV).";
+    let (commands, errors) = parse(source);
+    assert!(errors.is_empty(), "{errors:?}");
+    let mut engine = Engine::default();
+    let mut tables = Vec::new();
+    for command in &commands {
+        tables.extend(engine.execute(&command.command).expect("runs"));
+    }
+    let warnings = engine.warnings();
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("tested against the RESIDUAL error term")),
+        "{warnings:?}"
+    );
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("RESIDUAL error term has 0.00 degrees of freedom")),
+        "{warnings:?}"
+    );
+    let univariate = tables
+        .iter()
+        .find(|t| t.title == "Univariate F-tests")
+        .expect("univariate tests");
+    assert!(
+        univariate
+            .caption
+            .as_deref()
+            .is_some_and(|c| c.contains("tested against RESIDUAL")),
+        "{:?}",
+        univariate.caption
+    );
+    // one case per cell without weights: the same switch, and RESIDUAL has 1 df here
+    let (commands, _) = parse(
+        "DATA LIST FREE /y a b.
+BEGIN DATA
+2.5 1 1  3.9 1 2  4.4 2 1  6.8 2 2
+END DATA.
+MANOVA y BY a(1,2) b(1,2) /DESIGN=a b.",
+    );
+    let mut engine = Engine::default();
+    for command in &commands {
+        engine.execute(&command.command).expect("runs");
+    }
+    assert!(
+        engine
+            .warnings()
+            .iter()
+            .any(|w| w.contains("the 4 cells leave no degrees of freedom within cells")),
+        "{:?}",
+        engine.warnings()
+    );
+    assert!(
+        !engine
+            .warnings()
+            .iter()
+            .any(|w| w.contains("degrees of freedom, so the tests")),
+        "{:?}",
+        engine.warnings()
+    );
+}

@@ -332,18 +332,21 @@ impl Engine {
             None,
         )];
         let charts = std::cell::RefCell::new(Vec::new());
+        let warnings = std::cell::RefCell::new(Vec::new());
         let setup = Setup {
             factors: &factors,
             cont: &cont,
             cases: &cases,
             n,
             charts: &charts,
+            warnings: &warnings,
         };
         if c.matrix.output.is_some() {
             *matrix_part = Some(self.manova_matrix_out(&setup, vec![None; cont.len()])?);
         }
         let result = self.manova_designs(c, &setup, tables, deps.len(), nvary);
         self.charts.extend(charts.into_inner());
+        self.manova_warnings(warnings.into_inner());
         result
     }
 }
