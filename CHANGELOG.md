@@ -47,6 +47,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - [PROXIMITIES](docs/commands/proximities.md) MEASURE=K1 or SS3 with RESCALE spreads the pairs over 0 to 1: the value 9999.999 that marks an undefined measure no longer sets the maximum, and it stays in the matrix as it was.
 - [PROXSCAL](docs/commands/proxscal.md) with TABLE row BY column uses the weight variable of the data as the weight of each case's proximity, as the syntax says; without TABLE it is still not used, with a warning.
 - [PROXSCAL](docs/commands/proxscal.md) with TRANSFORMATION=INTERVAL or SPLINE fits a source whose proximities are all equal with a constant transformation, with a warning, instead of leaving it out of the stress or giving a solution of zeros.
+- [PROXSCAL](docs/commands/proxscal.md) SHAPE=BOTH gives a pair the mean of the weights of its two triangles: a symmetric matrix now gives the same coordinates and transformed proximities as its lower triangle (they were smaller by the root of 2), and a pair given in one triangle only weighs as much as the others.
 
 ## 0.62.0 (2026-12-08)
 

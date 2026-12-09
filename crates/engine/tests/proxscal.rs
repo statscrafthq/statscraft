@@ -1114,3 +1114,36 @@ END DATA.
         }
     }
 }
+
+#[test]
+fn both_triangles_average_the_weights_of_a_pair() {
+    // a symmetric matrix read whole (BOTH) gives what its lower triangle gives: the same
+    // coordinates, not ones shrunk by the root of 2
+    let lower = run(PLACES, &format!("PROXSCAL o1 TO o8 {TIGHT}."));
+    let both = run(PLACES, &format!("PROXSCAL o1 TO o8 /SHAPE=BOTH {TIGHT}."));
+    let (a, b) = (
+        coordinates(&lower, "Final Coordinates"),
+        coordinates(&both, "Final Coordinates"),
+    );
+    for (p, q) in a.iter().zip(&b) {
+        assert!((p[0] - q[0]).abs() < 1e-9 && (p[1] - q[1]).abs() < 1e-9, "{a:?} against {b:?}");
+    }
+    // the pair (4, 1) is given only above the diagonal: it weighs as much as the pairs given in
+    // both triangles, so the fit is that of the full symmetric matrix, normalized raw stress
+    // 0.001968966 by the oracle (lab/oracles/w3a-proxscal-audit/weight_table.R, unweighted)
+    let tables = run(
+        "DATA LIST FREE / a b c d e f.
+BEGIN DATA
+0 3 4 6 7 8
+3 0 2 5 6 9
+4 2 0 3 4 7
+. 5 3 0 2 4
+7 6 4 2 0 3
+8 9 7 4 3 0
+END DATA.
+",
+        &format!("PROXSCAL a TO f /SHAPE=BOTH {TIGHT}."),
+    );
+    let got = stress(&tables, "Stress and Fit Measures");
+    assert!((got - 0.001968966).abs() < 1e-8, "{got}");
+}

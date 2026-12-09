@@ -2999,9 +2999,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  row BY column [BY source] reads one proximity per case, with each variable a source or the source in\n\
                  a third variable; TABLE=source names the matrix of each case. MATRIX=IN reads a matrix file from\n\
                  PROXIMITIES or CLUSTER as one source.\n\
-                 SHAPE=LOWER (the default) or UPPER picks a triangle; BOTH takes the weighted mean of the two. The\n\
-                 diagonal is not used. WEIGHTS gives each proximity variable a weight variable; a missing proximity\n\
-                 or weight counts as weight 0. With TABLE row BY column the weight variable of the data multiplies\n\
+                 SHAPE=LOWER (the default) or UPPER picks a triangle; BOTH takes the weighted mean of the two\n\
+                 with the mean of their weights. The diagonal is not used. WEIGHTS gives each proximity variable a\n\
+                 weight variable; a missing proximity or weight counts as weight 0. With TABLE row BY column the weight variable of the data multiplies\n\
                  the weight of each case's proximity; without TABLE it is not used.\n\
                  TRANSFORMATION=RATIO (the default) keeps the proximities as they are; INTERVAL is used instead, with\n\
                  a warning, for similarities or negative values. INTERVAL adds an intercept, ORDINAL keeps only the\n\
