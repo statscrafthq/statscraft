@@ -314,14 +314,6 @@ pub(crate) fn plan(
     for (k, columns) in library.iter().enumerate() {
         candidates.push((columns[0].1.len(), 1, k));
     }
-    // two-level factors get two-level plans only, as the manual's rule for them says: a column
-    // of more symbols folded onto two levels leaves the levels unequally often
-    if levels.iter().all(|&l| l == 2) {
-        candidates.retain(|&(_, p, k)| match p {
-            1 => library[k].iter().all(|c| c.0 == 2),
-            _ => p <= 2,
-        });
-    }
     if full <= MAX_CASES as f64 {
         candidates.push((full as usize, 0, 0));
     }
@@ -329,6 +321,15 @@ pub(crate) fn plan(
         for k in (1..).take_while(|&k| pow(p, k) <= MAX_CASES) {
             candidates.push((pow(p, k), p, k));
         }
+    }
+    // two-level factors get two-level plans only, as the manual's rule for them says: a column
+    // of more symbols folded onto two levels leaves the levels unequally often (filtered once
+    // every candidate is in, the GF(3), GF(5) and GF(7) plans included)
+    if levels.iter().all(|&l| l == 2) {
+        candidates.retain(|&(_, p, k)| match p {
+            1 => library[k].iter().all(|c| c.0 == 2),
+            _ => p <= 2,
+        });
     }
     candidates.sort_unstable();
     let mut build = |&(_, p, k): &(usize, usize, usize)| match p {
