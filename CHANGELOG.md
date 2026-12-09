@@ -50,6 +50,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - NOMREG ignores TEST with a stepwise method on MODEL, with a warning, as the manual says; it used to stop with an error when the method left the tested effect out.
 - [PLUM](docs/commands/plum.md) TEST accepts an effect that is in both LOCATION and SCALE, named once with its location values and then its scale values.
 - NLR and CNLR: a warning says when cases left out because the model could not be computed at the starting values can be computed at the estimates, since the result then depends on the starting values.
+- CNLR: a parameter fixed by an equality, or by a bound the estimates rest on, gets no standard error or confidence interval, and the standard errors and degrees of freedom of the others are those of the free parameters.
 
 ## 0.62.0 (2026-12-08)
 

@@ -268,3 +268,95 @@ fn iter_alone_bounds_a_fit_without_nonlinear_constraints() {
     near(estimate(&t, "a"), 10.2670933528832, "a");
     near(estimate(&t, "b"), 2.9314961966467, "b");
 }
+
+/// The estimate, standard error and interval of a parameter; NaN for an empty cell.
+fn statistics(tables: &[Table], name: &str) -> Vec<f64> {
+    let t = tables
+        .iter()
+        .find(|t| t.title == "Parameter Estimates")
+        .expect("estimates");
+    let row = t
+        .rows
+        .iter()
+        .find(|r| matches!(&r[0], Cell::Text(s) if s == name))
+        .expect("row");
+    row[1..]
+        .iter()
+        .map(|c| match c {
+            Cell::Number(n) => *n,
+            Cell::Empty => f64::NAN,
+            other => panic!("{other:?}"),
+        })
+        .collect()
+}
+
+/// The degrees of freedom of a row of the analysis of variance.
+fn df(tables: &[Table], source: &str) -> f64 {
+    let t = tables
+        .iter()
+        .find(|t| t.title == "Analysis of Variance")
+        .expect("anova");
+    let row = t
+        .rows
+        .iter()
+        .find(|r| matches!(&r[0], Cell::Text(s) if s == source))
+        .expect("row");
+    match row[1] {
+        Cell::Number(n) => n,
+        _ => panic!("no number"),
+    }
+}
+
+/// A constraint met exactly at the estimates is held fixed in the statistics: a parameter it
+/// fixes has no standard error or interval, and the others are those of the free parameters
+/// (R: the held parameter as a known constant, the others by least squares, t on 12 minus the
+/// free parameters; lab/oracles/cnlr-5/held.R).
+#[test]
+fn constraints_met_at_the_estimates_are_held_fixed_in_the_statistics() {
+    let empty = |v: &[f64]| v.iter().all(|x| x.is_nan());
+    // a = 10: b alone, 11 residual df
+    let t = run(&format!("{MODEL}CNLR y /BOUNDS a = 10 {TIGHT}."));
+    let a = statistics(&t, "a");
+    near(a[0], 10.0, "a");
+    assert!(empty(&a[1..]), "{a:?}");
+    let b = statistics(&t, "b");
+    near(b[0], 2.72981723898805, "b");
+    near(b[1], 0.113525075320725, "standard error of b");
+    near(b[2], 2.47995023290885, "lower bound of b");
+    near(b[3], 2.97968424506725, "upper bound of b");
+    assert_eq!(df(&t, "Regression"), 1.0);
+    assert_eq!(df(&t, "Residual"), 11.0);
+    let caption = t
+        .iter()
+        .find(|t| t.title == "Parameter Estimates")
+        .and_then(|t| t.caption.clone())
+        .expect("caption");
+    assert!(caption.contains("held fixed"), "{caption}");
+    // b <= 2.5, met at the estimates: a alone
+    let t = run(&format!("{MODEL}CNLR y /BOUNDS b <= 2.5 {TIGHT}."));
+    let a = statistics(&t, "a");
+    near(a[1], 0.145830240558759, "standard error of a");
+    near(a[2], 9.46933067336621, "lower bound of a");
+    near(a[3], 10.1112710640911, "upper bound of a");
+    assert!(empty(&statistics(&t, "b")[1..]));
+    assert_eq!(df(&t, "Residual"), 11.0);
+    // a = 4 b leaves one free direction: neither is fixed, se(a) = 4 se(b), correlation 1
+    let t = run(&format!("{MODEL}CNLR y /BOUNDS a = 4 * b {TIGHT}."));
+    near(statistics(&t, "b")[1], 0.0512380313180422, "standard error of b");
+    near(statistics(&t, "a")[1], 0.204952125272169, "standard error of a");
+    near(statistics(&t, "a")[2], 9.32288867827894, "lower bound of a");
+    assert_eq!(df(&t, "Residual"), 11.0);
+    let corr = t
+        .iter()
+        .find(|t| t.title.starts_with("Asymptotic Correlation"))
+        .expect("correlations");
+    match corr.rows[0][2] {
+        Cell::Number(r) => near(r, 1.0, "correlation"),
+        _ => panic!("no number"),
+    }
+    // bounds the estimates do not reach change nothing: the statistics of the free fit
+    let t = run(&format!("{MODEL}CNLR y /BOUNDS b <= 9; a >= 0 {TIGHT}."));
+    near(statistics(&t, "a")[1], 0.33869772610108, "free standard error of a");
+    near(statistics(&t, "b")[1], 0.28369896547377, "free standard error of b");
+    assert_eq!(df(&t, "Residual"), 10.0);
+}
