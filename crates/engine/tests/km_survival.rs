@@ -792,6 +792,42 @@ fn a_comparison_of_cases_weighing_one_or_less_is_left_empty() {
 }
 
 #[test]
+fn only_the_table_with_a_light_comparison_says_so() {
+    // plans 1 and 2 weigh 0.01 a case and plan 3 weighs 1: only the pair (1, 2) weighs 1 or
+    // less, so the overall test is shown and its table has no note about light tests
+    let (tables, ..) = run(
+        "COMPUTE wf = 0.01.\nIF (plan = 3) wf = 1.\nWEIGHT BY wf.\nSURVIVAL weeks BY plan(1,3) \
+         /INTERVAL=THRU 30 BY 5 /STATUS=outcome(1) /PRINT=NOTABLE /COMPARE /CALCULATE=PAIRWISE.",
+    );
+    let overall = table(&tables, "Overall Comparisons");
+    let r = &overall.rows[0];
+    assert!(matches!(r[r.len() - 3], Cell::Number(_)), "{r:?}");
+    assert!(
+        !overall
+            .caption
+            .as_deref()
+            .unwrap()
+            .contains("weigh 1 or less"),
+        "{:?}",
+        overall.caption
+    );
+    let pairs = table(&tables, "Pairwise Comparisons");
+    let empty = pairs
+        .rows
+        .iter()
+        .filter(|r| r[r.len() - 3..].iter().all(|c| *c == Cell::Empty))
+        .count();
+    assert_eq!(empty, 1, "only the pair (1, 2) is light");
+    assert!(
+        pairs
+            .caption
+            .as_deref()
+            .unwrap()
+            .contains("weigh 1 or less")
+    );
+}
+
+#[test]
 fn write_is_refused_when_calculate_asks_for_comparisons_only() {
     let (_, errors) = parse(
         "SURVIVAL weeks BY plan(1,3) /INTERVAL=THRU 30 BY 5 /STATUS=outcome(1) /COMPARE \

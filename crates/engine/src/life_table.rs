@@ -530,7 +530,8 @@ impl Engine {
         let mut overall_rows = Vec::new();
         let mut pair_rows = Vec::new();
         // a comparison left empty because its cases weigh 1 or less in all
-        let mut light = false;
+        // each table says it has a test left empty for its weight only when it has one
+        let (mut overall_light, mut pair_light) = (false, false);
         let mut median_rows = Vec::new();
         let has_second = !second_names.is_empty();
         let firsts: Vec<Option<&ControlVar>> = match controls.first() {
@@ -724,7 +725,7 @@ impl Engine {
                             let weighs_little = |c: &[(f64, bool, f64, usize)]| {
                                 c.iter().map(|x| x.2).sum::<f64>() <= 1.0
                             };
-                            light |= weighs_little(&all);
+                            overall_light |= weighs_little(&all);
                             let mut row = lead.clone();
                             row.extend(result(gehan(&all, groups.len())));
                             overall_rows.push(row);
@@ -736,7 +737,7 @@ impl Engine {
                                             .filter(|c| c.3 == i || c.3 == j)
                                             .map(|&(t, e, w, g)| (t, e, w, usize::from(g == j)))
                                             .collect();
-                                        light |= weighs_little(&pair);
+                                        pair_light |= weighs_little(&pair);
                                         let mut row = lead.clone();
                                         for k in [i, j] {
                                             let text = groups[k]
@@ -914,7 +915,7 @@ impl Engine {
                 caption: Some(format!(
                     "Tests whether the groups of the control share one survival distribution. \
                      {method}{}",
-                    if light { LIGHT } else { "" }
+                    if overall_light { LIGHT } else { "" }
                 )),
                 ..Table::default()
             });
@@ -936,7 +937,7 @@ impl Engine {
                 row_headers: lead_columns.len() + 2,
                 columns,
                 rows: pair_rows,
-                caption: Some(format!("{method}{}", if light { LIGHT } else { "" })),
+                caption: Some(format!("{method}{}", if pair_light { LIGHT } else { "" })),
                 ..Table::default()
             });
         }
