@@ -1219,8 +1219,8 @@ impl Engine {
                             .unwrap_or_else(|| number(value))
                     }
                     Values::String(values) => {
-                        let value = values.get(k);
-                        labelled(&|l| matches!(l, Value::String(a) if a == value))
+                        let value = values.get(k).trim_end();
+                        labelled(&|l| matches!(l, Value::String(a) if a.trim_end() == value))
                             .unwrap_or_else(|| first_eight(value))
                     }
                 });

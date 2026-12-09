@@ -138,7 +138,12 @@ fn a_covariate_far_from_zero_is_kept_with_its_slope() {
         close(estimate[0], slope, tolerance, "LOGLINEAR slope");
         close(estimate[1], se, tolerance, "LOGLINEAR SE");
         let fit = row(find(&tables, "Goodness-of-Fit Tests"), "Likelihood Ratio");
-        close(fit[0], 26.7876576758, tolerance, "LOGLINEAR likelihood ratio");
+        close(
+            fit[0],
+            26.7876576758,
+            tolerance,
+            "LOGLINEAR likelihood ratio",
+        );
         assert_eq!(fit[1], 3.0, "LOGLINEAR df");
     }
 }
@@ -152,12 +157,11 @@ fn a_covariate_that_repeats_the_constant_is_still_redundant() {
 GENLOG a b WITH x c /PRINT=ESTIM /DESIGN=a b c.",
     );
     let t = find(&tables, "Parameter Estimates");
-    let c = t
-        .rows
-        .iter()
-        .find(|r| label(&r[0]) == "c")
-        .expect("row c");
-    assert!(matches!(c[2], statscraft_engine::Cell::Empty), "c has no SE");
+    let c = t.rows.iter().find(|r| label(&r[0]) == "c").expect("row c");
+    assert!(
+        matches!(c[2], statscraft_engine::Cell::Empty),
+        "c has no SE"
+    );
     let tables = run_on(
         SHIFTED,
         "GENLOG a b WITH x xm /PRINT=ESTIM /DESIGN=a b x xm.",
@@ -168,7 +172,10 @@ GENLOG a b WITH x c /PRINT=ESTIM /DESIGN=a b c.",
         .iter()
         .find(|r| label(&r[0]) == "xm")
         .expect("row xm");
-    assert!(matches!(xm[2], statscraft_engine::Cell::Empty), "xm has no SE");
+    assert!(
+        matches!(xm[2], statscraft_engine::Cell::Empty),
+        "xm has no SE"
+    );
     let fit = row(find(&tables, "Goodness-of-Fit Tests"), "Likelihood Ratio");
     close(fit[0], 26.7876576758, 1e-6, "likelihood ratio with x");
 }
@@ -197,10 +204,7 @@ fn cells_whose_fit_heads_for_zero_are_fitted_as_zero() {
     // [a = 1] is 0.518794; the parameters that keep the third column at 0 have no finite estimate
     // (glm: b3 -34.96 with SE 3.6E6). lab/oracles/w3b-loglinear-audit/zero_fitted.R. Before the fix
     // df was 4 and [b = 1] showed 11.35, a number that grew with the iterations.
-    let tables = run_on(
-        EMPTY_COLUMN,
-        "GENLOG a b /PRINT=FREQ ESTIM /DESIGN=a b.",
-    );
+    let tables = run_on(EMPTY_COLUMN, "GENLOG a b /PRINT=FREQ ESTIM /DESIGN=a b.");
     let fit = row(find(&tables, "Goodness-of-Fit Tests"), "Likelihood Ratio");
     close(fit[0], 19.136818732, 1e-6, "likelihood ratio");
     assert_eq!(fit[1], 1.0, "df");
@@ -215,7 +219,9 @@ fn cells_whose_fit_heads_for_zero_are_fitted_as_zero() {
             .find(|r| label(&r[0]) == name)
             .unwrap_or_else(|| panic!("no row {name}"));
         assert!(
-            r[1..].iter().all(|c| matches!(c, statscraft_engine::Cell::Empty)),
+            r[1..]
+                .iter()
+                .all(|c| matches!(c, statscraft_engine::Cell::Empty)),
             "{name} has no finite estimate: {r:?}"
         );
     }
