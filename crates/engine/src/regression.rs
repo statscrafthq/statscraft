@@ -1045,6 +1045,11 @@ impl Engine {
                 (0..names.len()).map(|i| mo.cov[i][i].sqrt()).collect(),
             );
             out.counts(&mo.c);
+            // the sums of the regression weights, so that a REGRESSION reading the file is
+            // weighted as the manual asks (the intercept's variance divides by W, not by C)
+            if command.regwgt.is_some() {
+                out.counts_as(REGWGT_ROW, &mo.w);
+            }
             out.matrix(if command.origin { "OCORR" } else { "CORR" }, &mo.corr);
             out
         });
@@ -1279,6 +1284,10 @@ impl Engine {
     }
 }
 
+/// The ROWTYPE_ of the records that hold the sums of the regression weights in a matrix file
+/// written with REGWGT. The manual names no record for them; other readers skip it.
+const REGWGT_ROW: &str = "N_REGWGT";
+
 /// The moments of the variables from matrix materials: the means, standard deviations, counts
 /// and the correlations (OCORR when the equation goes through the origin).
 fn matrix_moments(
@@ -1342,7 +1351,11 @@ fn matrix_moments(
     let cov = (0..p)
         .map(|i| (0..p).map(|j| corr[i][j] * sd[i] * sd[j]).collect())
         .collect();
-    let w = (0..p).map(|i| c[i][i]).collect();
+    // a file written with REGWGT has the sums of the weights; else W is C
+    let w = match m.counts_of(REGWGT_ROW, &found).map_err(fail)? {
+        Some(w) => w,
+        None => c.clone(),
+    };
     Ok(Moments {
         mean,
         cov,

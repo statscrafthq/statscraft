@@ -55,12 +55,17 @@ impl MatrixRows {
 
     /// N: one record when the counts of all pairs agree, else a matrix.
     pub(crate) fn counts(&mut self, n: &Matrix) {
+        self.counts_as("N", n);
+    }
+
+    /// Counts as records of `kind`: one vector when all are equal, else a matrix.
+    pub(crate) fn counts_as(&mut self, kind: &str, n: &Matrix) {
         let first = n.first().and_then(|r| r.first()).copied();
         if n.iter().flatten().all(|v| Some(*v) == first) {
             let row = vec![first.unwrap_or(f64::NAN); self.names.len()];
-            self.push("N", "", row);
+            self.push(kind, "", row);
         } else {
-            self.matrix("N", n);
+            self.matrix(kind, n);
         }
     }
 }
@@ -252,14 +257,20 @@ impl Materials {
     /// N as the count behind each pair: a matrix of records as it is, a single record as the
     /// smaller count of the two variables.
     pub(crate) fn counts(&self, names: &[String]) -> Result<Option<Matrix>, String> {
+        self.counts_of("N", names)
+    }
+
+    /// The records of `kind` read as counts: a matrix, or a vector whose pairs take the
+    /// smaller count.
+    pub(crate) fn counts_of(&self, kind: &str, names: &[String]) -> Result<Option<Matrix>, String> {
         let varname = self.data.variable(&self.varname).expect("VARNAME_");
         let by_variable = self
-            .of_kind("N")
+            .of_kind(kind)
             .any(|r| !value_text(&varname, r).trim().is_empty());
         if by_variable {
-            return self.matrix("N", names);
+            return self.matrix(kind, names);
         }
-        Ok(self.vector("N", names).map(|n| {
+        Ok(self.vector(kind, names).map(|n| {
             names
                 .iter()
                 .enumerate()

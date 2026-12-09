@@ -1157,3 +1157,28 @@ fn regression_matrix_out_to_the_active_dataset_refuses_residuals() {
 /// intercept's variance and the collinearity cross-products use W, the sum of the regression
 /// weights, which the N record (C) does not give; the file now carries W in N_REGWGT records,
 /// so the round trip gives the weighted fit (the direct run agrees with R's weighted `lm`,
+/// lab/oracles/w3b-regression-audit/r1_regwgt_matrix.R). Before, the constant's standard
+/// error and the eigenvalues came out as if W were C.
+#[test]
+fn regression_matrix_written_with_regwgt_reads_back_weighted() {
+    let path = scratch_file("regwgt.sav");
+    let weight = "COMPUTE wt = 0.5 + x1 / 2.\n";
+    let request = "/DEPENDENT=y /METHOD=ENTER x1 x2 /STATISTICS=COEFF R ANOVA COLLIN.";
+    let mut engine = Engine::default();
+    let direct = run(
+        &mut engine,
+        &format!("{PAY}{weight}REGRESSION MATRIX=OUT('{path}') /REGWGT=wt {request}\n"),
+    );
+    let again = run(
+        &mut engine,
+        &format!("REGRESSION MATRIX=IN('{path}') {request}\n"),
+    );
+    for title in [
+        "Model Summary",
+        "ANOVA",
+        "Coefficients",
+        "Collinearity Diagnostics",
+    ] {
+        same(&direct, &again, title);
+    }
+}
