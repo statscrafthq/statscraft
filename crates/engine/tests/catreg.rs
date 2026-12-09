@@ -40,6 +40,26 @@ fn run_error(source: &str) -> String {
     panic!("no error");
 }
 
+// DISCRETIZATION keeps every valid value: -0 (RND of a small negative number) and 0 are one
+// value, and the cases at 0 stay in the analysis; the same data with +0 only agree.
+#[test]
+fn discretization_takes_minus_zero_and_zero_for_one_value() {
+    let t = tables(
+        "DATA LIST FREE /s y x2.
+BEGIN DATA
+-0.3 1 3 0.2 2 1 -0.4 1 2 0.1 3 3 1.2 4 1 1.3 3 2 2.1 5 1 2.2 4 3 -0.2 2 2 0.3 2 1
+END DATA.
+COMPUTE x = RND(s).
+CATREG VARIABLES=y x x2 /ANALYSIS=y(LEVEL=NUME) WITH x(LEVEL=NUME) x2(LEVEL=NUME)
+  /DISCRETIZATION=x(RANKING) x2(RANKING) y(RANKING).
+",
+    );
+    let valid = value(&t, "Case Processing Summary", "Valid Active Cases", "N");
+    assert_eq!(valid, 10.0);
+    let excluded = value(&t, "Case Processing Summary", "Excluded Cases", "N");
+    assert_eq!(excluded, 0.0);
+}
+
 fn value(tables: &[Table], title: &str, row: &str, column: &str) -> f64 {
     let t = tables
         .iter()

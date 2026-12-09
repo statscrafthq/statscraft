@@ -143,7 +143,7 @@ pub(crate) fn mean_sd(values: &[f64]) -> (f64, f64) {
 /// Recodes the valid values as `how` says; the map goes from a value to its code.
 pub(crate) fn discretize(values: &[f64], how: Discretize) -> BTreeMap<u64, f64> {
     let levels = distinct(values);
-    let key = |x: f64| x.to_bits();
+    let key = crate::number_key;
     let mut map = BTreeMap::new();
     if levels.is_empty() {
         return map;
@@ -278,7 +278,7 @@ pub(crate) fn code_variable(
                 }
             }
             raw.iter()
-                .map(|x| x.and_then(|x| map.get(&x.to_bits()).copied()))
+                .map(|x| x.and_then(|x| map.get(&crate::number_key(x)).copied()))
                 .collect()
         }
     };
