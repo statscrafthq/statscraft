@@ -677,8 +677,31 @@ impl Engine {
             }
             return counts;
         }
-        let draws = w.iter().map(|v| v.max(0.0)).sum::<f64>().round() as usize;
-        for k in weighted_sample(w, draws, || self.random.borrow_mut().uniform()) {
+        let total: f64 = w.iter().map(|v| v.max(0.0)).sum();
+        let draws = total.round();
+        if draws > 100_000.0 {
+            // the same multinomial law drawn as one binomial per case (each of the units left,
+            // given the weight left), so a total like a population count costs one draw per case
+            // the weight from each case on, summed from the end so that subtracting large
+            // weights never wipes out small ones
+            let mut rest = vec![0.0; n + 1];
+            for k in (0..n).rev() {
+                rest[k] = rest[k + 1] + w[k].max(0.0);
+            }
+            let mut random = self.random.borrow_mut();
+            let last = w.iter().rposition(|&v| v > 0.0);
+            let mut left = draws;
+            for (k, &v) in w.iter().enumerate() {
+                if Some(k) == last {
+                    counts[k] = left;
+                    break;
+                }
+                counts[k] = random.binomial(left, v.max(0.0) / rest[k]);
+                left -= counts[k];
+            }
+            return counts;
+        }
+        for k in weighted_sample(w, draws as usize, || self.random.borrow_mut().uniform()) {
             counts[k] += 1.0;
         }
         counts
@@ -1745,5 +1768,24 @@ mod tests {
             None,
         )));
         assert_eq!(enet.len(), 9);
+    }
+
+    #[test]
+    fn huge_weights_draw_counts_case_by_case() {
+        // 1E150 units cannot be drawn one by one; the counts still add up to the total, a
+        // case of weight 0 gets none, and each share is its weight's to many digits
+        let engine = Engine::default();
+        let w = [1e150, 2e150, 0.0, 1e150];
+        let counts = engine.draw_counts(&w);
+        let total: f64 = counts.iter().sum();
+        assert!((total - 4e150).abs() <= 1e-12 * 4e150, "{counts:?}");
+        assert_eq!(counts[2], 0.0);
+        for (c, v) in counts.iter().zip(w) {
+            assert!((c / 4e150 - v / 4e150).abs() < 1e-9, "{counts:?}");
+        }
+        // a small weight after a huge one keeps its own share: none of the units go astray
+        let counts = engine.draw_counts(&[1e17, 1.0, 1.0]);
+        assert_eq!(counts.iter().sum::<f64>(), 1e17, "{counts:?}");
+        assert!(counts[1] + counts[2] < 100.0, "{counts:?}");
     }
 }
