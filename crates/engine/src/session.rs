@@ -77,6 +77,15 @@ impl Failure {
 /// messages already ("FACTOR: ...", "SET LOCALE: ..."), also after the name of a split group
 /// ("g = 1: FACTOR: ...", shown as "FACTOR: g = 1: ...").
 fn with_command(command: &str, message: &str) -> String {
+    // NPPLOT runs PPLOT, whose messages name PPLOT: they take the name the command was given
+    let renamed;
+    let message = match command == "NPPLOT" && message.contains("PPLOT: ") {
+        true => {
+            renamed = message.replace("PPLOT: ", "NPPLOT: ");
+            renamed.as_str()
+        }
+        false => message,
+    };
     if command.is_empty() || own_name(command, message).is_some() || subject(command, message) {
         return message.to_string();
     }
@@ -1387,6 +1396,15 @@ mod tests {
             "PPLOT: z is empty"
         );
         assert_eq!(with_command("PPLOT", "z is empty"), "PPLOT: z is empty");
+        // NPPLOT is PPLOT by another name, and its messages carry the name it was given once
+        assert_eq!(
+            with_command("NPPLOT", "PPLOT: z is left out: it is negative"),
+            "NPPLOT: z is left out: it is negative"
+        );
+        assert_eq!(
+            with_command("NPPLOT", "g = 1: PPLOT: z is empty"),
+            "NPPLOT: g = 1: z is empty"
+        );
         assert_eq!(
             with_command("PPLOT", "PPLOT APPLY: no earlier PPLOT"),
             "PPLOT APPLY: no earlier PPLOT"
