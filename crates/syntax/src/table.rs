@@ -2030,7 +2030,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  group too small to reach that level). Without\n\
                  PRINT only the case processing summary shows. The groups may include a missing value. OUTFILE\n\
                  writes the overall record first, the group variable empty, then one record per group; it is\n\
-                 not available under SPLIT FILE. A subcommand without content is ignored.",
+                 not available under SPLIT FILE. A group whose value is missing comes right after the overall\n\
+                 record, with the same empty group value, so the order of the two tells them apart. A subcommand without content is ignored.",
         example: "RATIO STATISTICS rent WITH income BY district (DESCENDING)\n\
                   \x20 /PRINT=MEDIAN COD PRD WCOC(10 25) CIN(90).",
         parse: ratio_statistics::ratio_statistics,
@@ -2876,8 +2877,10 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  constant. PERCENT draws the training cases from the SET SEED generator; VARIABLE takes cases\n\
                  equal to 1. Frequency weights are rounded (below 0.5 left out). SPLIT FILE is not used.\n\
                  SAVE adds PredictedValue and PredictedProbability_1 to _n (25 by default) for the first n\n\
-                 target categories. OUTFILE MODEL writes Statscraft's own JSON model. MEMALLOCATE and TIMER\n\
-                 are checked; every case is kept in memory.",
+                 target categories. OUTFILE MODEL writes Statscraft's own JSON model. TIMER is a limit in\n\
+                 minutes (5 by default, 0 for none) on the choice of predictors: past it the command stops\n\
+                 with an error and shows no results. MEMALLOCATE is checked and changes nothing, since every\n\
+                 case is kept in memory.",
         example: "NAIVEBAYES churn BY region plan WITH tenure spend /TRAININGSAMPLE PERCENT=70\n\
                   \x20 /SUBSET MAXSIZE=3 /CRITERIA BINS=5 /SAVE PREDVAL PREDPROB(prob).",
         parse: naivebayes::naivebayes,

@@ -39,7 +39,7 @@ POINTLABEL with ALL labels the points. FITLINE adds a least squares line, a line
 
 A variable takes its TYPE from its measurement level when none is given. A scale COLOR variable only colors the elements, so it is ignored. CATORDER sorts the categories of a variable by value (the default), label, weighted count or first case. PANEL repeats the chart for each combination of the panel categories. TITLE, SUBTITLE and CAPTION go above and below the chart (a \\n inside becomes a space); VIEWNAME names it in the outline. X1 and Y TITLE name the axes, MAX sets the top of the axis. A case missing on a variable of the chart is left out; MISSING works as in GRAPH. With SPLIT FILE each group gets a chart.
 
-Keywords that only change the look (CHARTLOOK, the LENGTH subcommands, EFFECT, SIZE, KEY=OFF, LEGEND=OFF, MIN, label, baseline, whisker, cap and line style settings, JITTER, SHOWEMPTY, X1INTERVAL and X1START, FORMAT) are accepted and named in one warning. REFLINE, SPIKE, FITLINE METHOD=LLR, FITLINE INTERVAL and SPIKE=ON cannot be drawn and give an error, as do X2 outside a scatterplot and a mix of elements other than those above.
+Keywords that only change the look (CHARTLOOK, the LENGTH subcommands, EFFECT, SIZE, KEY=OFF, LEGEND=OFF, MIN, label, baseline, whisker, cap and line style settings, JITTER, SHOWEMPTY, FORMAT) are accepted and named in one warning. X1INTERVAL NUM or WIDTH and X1START are accepted and ignored with a warning of their own: the bins are chosen as for FREQUENCIES. REFLINE, SPIKE, FITLINE METHOD=LLR, FITLINE INTERVAL and SPIKE=ON cannot be drawn and give an error, as do X2 outside a scatterplot, CUM with CURVE=ON and a mix of elements other than those above.
 
 ## Example
 
