@@ -2108,6 +2108,10 @@ pub struct Aggregate {
     pub outfile: Option<String>,
     /// `MODE=ADDVARIABLES`: keep the cases and add the results to each of them.
     pub add_variables: bool,
+    /// `OVERWRITE=YES`: with ADDVARIABLES, a target named like an existing variable replaces it.
+    pub overwrite: bool,
+    /// `/DOCUMENT`: an aggregated file keeps the document lines of the active dataset.
+    pub document: bool,
     /// `/PRESORTED`: a group is a run of adjacent cases with the same break values.
     pub presorted: bool,
     /// `/MISSING=COLUMNWISE`: a group with a missing source value gets a missing result.

@@ -145,6 +145,8 @@ fn aggregate() {
         Command::Aggregate(Aggregate {
             outfile: None,
             add_variables: true,
+            overwrite: false,
+            document: false,
             presorted: false,
             columnwise: false,
             breaks: vec![key(vec![var("region"), var("gender")], true)],
@@ -189,6 +191,17 @@ fn aggregate() {
     assert!(!to_file.add_variables && to_file.breaks.is_empty());
     assert_eq!(to_file.aggregations[1].targets, targets(&["missing"]));
     assert_eq!(to_file.aggregations[1].function, F::Nmiss);
+    let Command::Aggregate(over) =
+        one("AGGREGATE OUTFILE=* MODE=ADDVARIABLES OVERWRITE=YES /DOCUMENT /BREAK=g /x = MEAN(x).")
+    else {
+        panic!("not AGGREGATE");
+    };
+    assert!(over.add_variables && over.overwrite && over.document);
+    assert!(!to_file.overwrite && !to_file.document);
+    assert_eq!(
+        err("AGGREGATE OUTFILE=* OVERWRITE=MAYBE /x = MEAN(x).").expected,
+        ["YES", "NO"]
+    );
 }
 
 #[test]

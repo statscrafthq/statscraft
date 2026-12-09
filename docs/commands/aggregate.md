@@ -7,8 +7,8 @@ Aggregate groups of cases into new variables or a new dataset.
 ## Syntax
 
 ```text
-AGGREGATE [/OUTFILE=* | 'path' | dataset [MODE=ADDVARIABLES | REPLACE]] [/MISSING=COLUMNWISE] [/PRESORTED]
-          [/BREAK=varlist [(A | D)] ...]
+AGGREGATE [/OUTFILE=* | 'path' | dataset [MODE=ADDVARIABLES | REPLACE] [OVERWRITE=NO | YES]]
+          [/MISSING=COLUMNWISE] [/DOCUMENT] [/PRESORTED] [/BREAK=varlist [(A | D)] ...]
           /target ['label'] [target ...] = function(varlist) [/target ...].
 ```
 
@@ -17,6 +17,10 @@ OUTFILE=\* replaces the active dataset with one case per break group (break vari
 OUTFILE='path' writes the aggregated dataset to a file and leaves the active dataset alone; OUTFILE=dataset puts it into a dataset that DATASET DECLARE or DATASET NAME defined.
 
 Without OUTFILE the targets are added to every case, as with OUTFILE=\* MODE=ADDVARIABLES.
+
+A target may not have the name of an existing variable, unless OVERWRITE=YES (OUTFILE=\* only): then it replaces that variable, values and dictionary, in its place.
+
+An aggregated dataset leaves the document lines of the file behind; DOCUMENT keeps them. MODE=ADDVARIABLES keeps them anyway.
 
 functions: SUM MEAN SD MEDIAN MIN MAX FIRST LAST N NU NMISS NUMISS; N and NU also without (varlist).
 
