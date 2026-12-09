@@ -463,15 +463,16 @@ pub(crate) fn train(
                 *best = (et, k, w.clone());
             }
         }
+        // past MAXTIME the time limit is why training ends, whatever else this step met
+        if past(s.deadline) {
+            break Stop::Time;
+        }
         if !going {
             break Stop::Converged;
         }
         let stalled = |best: &(f64, usize, Vec<f64>)| k - best.1 >= s.error_steps;
         if best_test.as_ref().is_some_and(stalled) || (watch_train && stalled(&best_train)) {
             break Stop::ErrorSteps(s.error_steps);
-        }
-        if past(s.deadline) {
-            break Stop::Time;
         }
         if k >= max_epochs {
             break Stop::Epochs(max_epochs);
