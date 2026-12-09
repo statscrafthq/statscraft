@@ -3753,7 +3753,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  ONLINE and MINIBATCH use GRADIENTDESCENT on the cases in a random order, the learning rate falling\n\
                  from LEARNINGINITIAL to LEARNINGLOWER over LEARNINGEPOCHS passes. Training stops when the error\n\
                  (testing cases when there are any) has not reached a new low for ERRORSTEPS steps, at MAXTIME\n\
-                 minutes, after MAXEPOCHS passes (AUTO: twice the weights plus 1, at least 100), or when the\n\
+                 minutes from the start of the command (the automatic architecture and the starting weights then\n\
+                 keep the best network found so far), after MAXEPOCHS passes (AUTO: twice the weights plus 1, at least 100), or when the\n\
                  training error changes by less than ERRORCHANGE or falls below ERRORRATIO times that of predicting\n\
                  the means; the weights kept are those of the lowest error. Tables: Case Processing Summary (CPS),\n\
                  Network Information, Model Summary with the error, the relative error or percent incorrect and the\n\

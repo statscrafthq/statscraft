@@ -30,6 +30,7 @@
 //!   trained when it improves; the whole repeated up to 3 times while the ratio exceeds 0.1.
 
 use statscraft_syntax::{Activation, Training};
+use std::time::Instant;
 
 /// A network's shape; the weights are kept apart, as one vector.
 #[derive(Clone, Debug)]
@@ -216,7 +217,8 @@ pub(crate) struct Settings {
     pub batch: usize,
     pub error_steps: usize,
     pub both: bool,
-    pub max_minutes: Option<f64>,
+    /// When training must stop: the start of the command plus MAXTIME.
+    pub deadline: Option<Instant>,
     pub max_epochs: Option<usize>,
     pub error_change: f64,
     pub error_ratio: f64,
@@ -237,7 +239,7 @@ impl Settings {
             batch: 1,
             error_steps: 1,
             both: false,
-            max_minutes: None,
+            deadline: None,
             max_epochs: None,
             error_change: 0.0001,
             error_ratio: 0.001,
@@ -419,7 +421,6 @@ pub(crate) fn train(
     test: &[usize],
     order: &[usize],
 ) -> Trained {
-    let started = std::time::Instant::now();
     let batch = s.training == Training::Batch;
     let mut opt = match s.scaled_conjugate && batch {
         true => {
@@ -469,9 +470,7 @@ pub(crate) fn train(
         if best_test.as_ref().is_some_and(stalled) || (watch_train && stalled(&best_train)) {
             break Stop::ErrorSteps(s.error_steps);
         }
-        if s.max_minutes
-            .is_some_and(|m| started.elapsed().as_secs_f64() > 60.0 * m)
-        {
+        if past(s.deadline) {
             break Stop::Time;
         }
         if k >= max_epochs {
@@ -544,8 +543,14 @@ fn ratio(net: &Net, w: &[f64], rows: &[Row], set: &[usize]) -> f64 {
     net.error(w, rows, set) / (net.null_error(rows, set) + 1e-10)
 }
 
+/// Whether the time of TRAININGTIMER is up.
+pub(crate) fn past(deadline: Option<Instant>) -> bool {
+    deadline.is_some_and(|d| Instant::now() >= d)
+}
+
 /// Alternated simulated annealing and training on the sample; from `start` when given (then
-/// only once, without the random start). Returns the weights and their test error.
+/// only once, without the random start). Returns the weights and their test error. Past the
+/// deadline it stops with the best weights so far.
 pub(crate) fn anneal(
     net: &Net,
     rows: &[Row],
@@ -553,8 +558,12 @@ pub(crate) fn anneal(
     (center, offset): (f64, f64),
     start: Option<Vec<f64>>,
     u: Draw,
+    deadline: Option<Instant>,
 ) -> (Vec<f64>, f64) {
-    let s = Settings::defaults();
+    let s = Settings {
+        deadline,
+        ..Settings::defaults()
+    };
     let n = net.weights();
     let tested = |w: &[f64]| match sample.test.is_empty() {
         true => net.error(w, rows, &sample.train),
@@ -583,7 +592,7 @@ pub(crate) fn anneal(
         });
         for k1 in 0.. {
             w = train(net, &s, w, rows, &sample.train, &sample.test, &sample.train).w;
-            if ratio(net, &w, rows, &sample.train) <= 0.05 || k1 + 1 >= 4 {
+            if ratio(net, &w, rows, &sample.train) <= 0.05 || k1 + 1 >= 4 || past(deadline) {
                 break;
             }
             let size = 0.5f64.powi(k1 + 1) * offset;
@@ -601,7 +610,7 @@ pub(crate) fn anneal(
         if result.as_ref().is_none_or(|r| e < r.1) {
             result = Some((w, e));
         }
-        if fit <= 0.1 {
+        if fit <= 0.1 || past(deadline) {
             break;
         }
     }
@@ -642,7 +651,8 @@ fn with_one_more(net: &Net, w: &[f64], interval: (f64, f64), u: Draw) -> Vec<f64
 }
 
 /// The automatic architecture: the number of units in one hidden layer, from `k0` within
-/// [min, max], and the weights found for it on the sample.
+/// [min, max], and the weights found for it on the sample. Past the deadline the search
+/// stops with the best network so far.
 pub(crate) fn choose_units(
     net: &Net,
     rows: &[Row],
@@ -650,6 +660,7 @@ pub(crate) fn choose_units(
     (k0, min, max): (usize, usize, usize),
     interval: (f64, f64),
     u: Draw,
+    deadline: Option<Instant>,
 ) -> (usize, Vec<f64>) {
     let shaped = |k: usize| Net {
         sizes: vec![net.sizes[0], k, net.sizes[2]],
@@ -658,7 +669,7 @@ pub(crate) fn choose_units(
     let train_ratio = |k: usize, w: &[f64]| ratio(&shaped(k), w, rows, &sample.train);
     let mut overall: Option<(usize, Vec<f64>, f64)> = None;
     for _ in 0..5 {
-        let (w0, e0) = anneal(&shaped(k0), rows, sample, interval, None, u);
+        let (w0, e0) = anneal(&shaped(k0), rows, sample, interval, None, u, deadline);
         let mut tried = vec![(k0, w0.clone(), e0)];
         let mut down = k0 > min;
         if !down && train_ratio(k0, &w0) <= 0.01 {
@@ -684,7 +695,7 @@ pub(crate) fn choose_units(
                 }
                 false => (k + 1, with_one_more(&shaped(k), &w, interval, u)),
             };
-            let (w1, e1) = anneal(&shaped(k1), rows, sample, interval, Some(start), u);
+            let (w1, e1) = anneal(&shaped(k1), rows, sample, interval, Some(start), u, deadline);
             tried.push((k1, w1.clone(), e1));
             let dropped = e1 < e;
             (k, w, e) = (k1, w1, e1);
@@ -697,7 +708,7 @@ pub(crate) fn choose_units(
                     k < max
                 }
                 _ => false,
-            };
+            } && !past(deadline);
         }
         // the lowest test error; on a tie the fewer units
         let best = tried
@@ -708,7 +719,7 @@ pub(crate) fn choose_units(
         if overall.as_ref().is_none_or(|o| best.2 < o.2) {
             overall = Some(best);
         }
-        if fit <= 0.1 {
+        if fit <= 0.1 || past(deadline) {
             break;
         }
     }

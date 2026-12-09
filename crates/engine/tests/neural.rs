@@ -443,3 +443,34 @@ fn mlp_warns_when_training_ends_worse_than_the_mean() {
         "{rescaled:?}"
     );
 }
+
+#[test]
+fn maxtime_bounds_the_search_for_the_architecture_too() {
+    // 60 invented cases, three classes by two factors and two covariates; the automatic
+    // architecture searches for minutes on such data, so MAXTIME must cut the search short
+    let mut data = String::from("DATA LIST FREE /c f x1 x2.\nBEGIN DATA.\n");
+    for i in 0..60u32 {
+        let x1 = (f64::from(i) * 0.37).sin();
+        let x2 = f64::from((i * i) % 17) / 4.0;
+        data.push_str(&format!("{} {} {x1:.3} {x2:.2}\n", i % 3 + 1, (i * 7 / 5) % 3 + 1));
+    }
+    data.push_str("END DATA.\n");
+    let mut e = Engine::default();
+    let started = std::time::Instant::now();
+    let tables = run(
+        &mut e,
+        &format!(
+            "{data}SET SEED=123.\n\
+             MLP c BY f WITH x1 x2 /STOPPINGRULES TRAININGTIMER=ON (MAXTIME=0.0001) /PRINT SUMMARY."
+        ),
+    );
+    // 0.0001 minutes is 6 ms; a minute leaves room for a slow machine and is far below the
+    // minutes the search takes without the limit
+    assert!(started.elapsed().as_secs() < 60, "{:?}", started.elapsed());
+    let summary = table(&tables, "Model Summary");
+    let rule = summary.rows.iter().flatten().find_map(|c| match c {
+        Cell::Text(t) if t.contains("time limit") => Some(t.clone()),
+        _ => None,
+    });
+    assert_eq!(rule.as_deref(), Some("The training time limit was reached"));
+}
