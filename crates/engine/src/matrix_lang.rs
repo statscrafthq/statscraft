@@ -24,8 +24,8 @@
 //!   unless EOF was called for the file since. EOF(file) is 1 when the last READ of the file
 //!   took its last record.
 //! - WRITE writes each row from a new record, in fields of a fixed width or separated by a
-//!   blank (each number as precise as needed), going on over the next records when the field
-//!   is full. TRIANGULAR writes the lower triangle. HOLD keeps the last line open for the next
+//!   blank (each number as precise as needed, also when FORMAT gives a type without a width),
+//!   going on over the next records when the field is full. TRIANGULAR writes the lower triangle. HOLD keeps the last line open for the next
 //!   WRITE to the file.
 //! - GET reads the cases of the active dataset or a data file as rows; string variables are
 //!   skipped with a warning; weights are ignored. A missing value needs MISSING: ACCEPT takes
@@ -1156,10 +1156,13 @@ impl Machine<'_> {
                     let w = width.expect("checked");
                     crate::format_value(v, &format!("{}{}.{}", f.kind.name(), w, f.decimals), false)
                 }
-                Some(f) => {
-                    crate::format_value(v, &format!("{}40.{}", f.kind.name(), f.decimals), true)
+                // no width: free field, each value as precise as it needs to be
+                Some(f) if f.kind == statscraft_syntax::FormatType::E => free_exponent(v),
+                Some(f) if f.kind != statscraft_syntax::FormatType::F => {
+                    let format = format!("{}40.{}", f.kind.name(), shortest_decimals(v));
+                    crate::format_value(v, &format, true)
                 }
-                None => free_number(v),
+                _ => free_number(v),
             }
         };
         let position = match self
@@ -1765,6 +1768,29 @@ fn free_number(v: f64) -> String {
     } else {
         format!("{v}")
     }
+}
+
+/// A number in E notation with as many digits as it needs, as 1.25E+003.
+fn free_exponent(v: f64) -> String {
+    if v.is_nan() {
+        return ".".into();
+    }
+    let text = format!("{v:e}");
+    match text.split_once('e') {
+        Some((mantissa, exponent)) => {
+            let exponent: i32 = exponent.parse().expect("an exponent");
+            format!("{mantissa}E{exponent:+04}")
+        }
+        None => text,
+    }
+}
+
+/// The decimals that show a number without losing precision, at most the 16 a format allows.
+fn shortest_decimals(v: f64) -> usize {
+    format!("{v}")
+        .split_once('.')
+        .map_or(0, |(_, decimals)| decimals.len())
+        .min(16)
 }
 
 /// The values, format and caption of PRINT without FORMAT.
