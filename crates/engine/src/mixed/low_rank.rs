@@ -171,8 +171,12 @@ impl Model {
     fn base_blocks(&self, cases: &[usize], low: &[bool]) -> Vec<Vec<usize>> {
         let m = cases.len();
         let diagonal = |t: CovType| matches!(t, CovType::Vc | CovType::Id | CovType::Diag);
-        // a diagonal residual structure links no two cases, even of one REPEATED subject
-        let residual_linked = !diagonal(self.blocks[0].covtype);
+        // a diagonal residual structure links no two cases, even of one REPEATED subject; under
+        // GROUPING a level's block may be reduced to a simpler type, so any block that is not
+        // diagonal links them
+        let residual_linked = self.blocks[..self.residuals]
+            .iter()
+            .any(|b| !diagonal(b.covtype));
         let mut parent: Vec<usize> = (0..m).collect();
         let mut first: HashMap<(usize, usize, usize), usize> = HashMap::new();
         let mut link = |key: (usize, usize, usize), a: usize| {
