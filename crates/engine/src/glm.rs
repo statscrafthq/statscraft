@@ -5528,6 +5528,67 @@ fn m_matrix_table(dependents: &[String], m: &Matrix, names: &[String]) -> Table 
     )
 }
 
+/// The whole transformation of a repeated measures model, for PRINT TEST(MMATRIX): for each
+/// measure the average of its cells, then the contrast columns of each within-subjects effect,
+/// named as in the contrast tests (the measure first when there are several).
+fn full_m_matrix(
+    command: &Glm,
+    measures: &[String],
+    r: usize,
+) -> Result<(Matrix, Vec<String>), Error> {
+    let ws = &command.wsfactors;
+    let mut block: Matrix = vec![vec![1.0 / (r as f64).sqrt()]; r];
+    let mut labels = Vec::new();
+    for set in within_design(command)? {
+        let mut parts = Vec::new();
+        let mut names: Vec<Vec<String>> = Vec::new();
+        for (k, w) in ws.iter().enumerate() {
+            if set.contains(&k) {
+                parts.push(contrast_matrix(w, &w.contrast)?);
+                names.push(
+                    contrast_rows(&w.contrast, w.levels)
+                        .map(|rows| rows.into_iter().map(|(n, _)| n).collect())
+                        .unwrap_or_default(),
+                );
+            } else {
+                parts.push(vec![vec![1.0]; w.levels]);
+            }
+        }
+        let columns = kronecker(&parts);
+        for (row, extra) in block.iter_mut().zip(&columns) {
+            row.extend(extra);
+        }
+        let effect = set
+            .iter()
+            .map(|&k| ws[k].name.clone())
+            .collect::<Vec<_>>()
+            .join(" * ");
+        for c in combinations(&names.iter().map(Vec::len).collect::<Vec<_>>()) {
+            let name = c
+                .iter()
+                .enumerate()
+                .map(|(i, &j)| names[i][j].clone())
+                .collect::<Vec<_>>()
+                .join(" * ");
+            labels.push(format!("{effect}: {name}"));
+        }
+    }
+    let several = measures.len() > 1;
+    let columns = measures
+        .iter()
+        .flat_map(|m| {
+            std::iter::once(m.clone()).chain(labels.iter().map(move |l| {
+                if several {
+                    format!("{m} {l}")
+                } else {
+                    l.clone()
+                }
+            }))
+        })
+        .collect();
+    Ok((block_diagonal(&block, measures.len()), columns))
+}
+
 /// The custom hypotheses of a repeated measures model (CONTRAST, LMATRIX, KMATRIX, MMATRIX):
 /// unless MMATRIX gives another, the transformation is the average of each measure's cells
 /// over the root of their number, as the manual says, so the tests are on the transformed
@@ -5557,8 +5618,13 @@ fn rm_hypotheses(
     let flags = flags_of(command);
     let mut out = Vec::new();
     if command.print.mmatrix {
-        let (matrix, columns) = given.as_ref().unwrap_or(&default);
-        out.push(m_matrix_table(dependents, matrix, columns));
+        out.push(match &given {
+            Some((matrix, columns)) => m_matrix_table(dependents, matrix, columns),
+            None => {
+                let (matrix, columns) = full_m_matrix(command, names, r)?;
+                m_matrix_table(dependents, &matrix, &columns)
+            }
+        });
     }
     out.extend(custom_hypotheses(
         command,
