@@ -416,9 +416,9 @@ impl Engine {
         self.session.active_name = active;
     }
 
-    /// The file handles, SET values, PRESERVE levels and CD folder as syntax that
-    /// `restore_settings` reads back: the handles, then the outermost level first, each later
-    /// level after a PRESERVE with what it changed.
+    /// The file handles, SET values, PRESERVE levels, CD folder and waiting TIME PROGRAM as
+    /// syntax that `restore_settings` reads back: the handles, then the outermost level first,
+    /// each later level after a PRESERVE with what it changed, then the program.
     pub fn settings_syntax(&self) -> String {
         let s = &self.session;
         let current = (&s.settings, &s.cwd);
@@ -462,6 +462,13 @@ impl Engine {
             }
             (settings_before, cwd_before) = (settings, cwd);
         }
+        if let Some(texts) = self.time_program.as_ref().and_then(|p| p.texts.as_ref()) {
+            out.push_str("TIME PROGRAM.\n");
+            for text in texts {
+                out.push_str(text);
+                out.push('\n');
+            }
+        }
         out
     }
 
@@ -471,8 +478,25 @@ impl Engine {
         if let Some(e) = errors.first() {
             return Err(Error(format!("line {}: {}", e.span.line, e.message)));
         }
+        let lines: Vec<&str> = text.lines().collect();
         for p in parsed {
+            if let Some(program) = self.time_program.as_mut()
+                && (crate::is_transformation(&p.command)
+                    || matches!(p.command, Command::Loop(_) | Command::EndLoop(_)))
+            {
+                let first = p.first_line as usize - 1;
+                let text = lines[first..(p.last_line as usize).min(lines.len())].join("\n");
+                program.commands.push(p.command);
+                program.texts.get_or_insert_with(Vec::new).push(text);
+                continue;
+            }
             match &p.command {
+                Command::TimeProgram => {
+                    self.time_program = Some(crate::coxreg::TimeProgram {
+                        texts: Some(Vec::new()),
+                        ..Default::default()
+                    });
+                }
                 Command::Set(_) | Command::Preserve(_) => {
                     self.execute_session(&p.command)?;
                 }
@@ -493,7 +517,7 @@ impl Engine {
                 }
                 _ => {
                     return Err(Error(format!(
-                        "line {}: only FILE HANDLE, SET, PRESERVE and CD belong here",
+                        "line {}: only FILE HANDLE, SET, PRESERVE, CD and a TIME PROGRAM belong here",
                         p.first_line
                     )));
                 }

@@ -57,6 +57,9 @@ use statscraft_syntax::{
 pub(crate) struct TimeProgram {
     pub collecting: bool,
     pub commands: Vec<Command>,
+    /// The commands as syntax, for a session file to keep the program between runs; None
+    /// when one of them ran without its text (the engine used without a session).
+    pub texts: Option<Vec<String>>,
     /// The vectors when COXREG took the program up, which its data pass then clears.
     pub vectors: std::collections::HashMap<String, std::sync::Arc<Vec<String>>>,
 }

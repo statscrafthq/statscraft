@@ -971,6 +971,8 @@ pub struct Engine {
     pub(crate) notes: std::cell::RefCell<Vec<String>>,
     /// TIME PROGRAM: the transformations that define time-dependent covariates for COXREG.
     time_program: Option<coxreg::TimeProgram>,
+    /// The syntax of the command a session runs now, which a time program keeps.
+    pub(crate) command_text: Option<String>,
     /// MODEL PROGRAM: the parameters, the model program and the derivatives program for NLR.
     model_program: Option<nlr::ModelProgram>,
     /// The time program the running COXREG took up.
@@ -1371,6 +1373,10 @@ impl Engine {
                 || matches!(command, Command::Loop(_) | Command::EndLoop(_))
             {
                 program.commands.push(command.clone());
+                match (&mut program.texts, &self.command_text) {
+                    (Some(texts), Some(text)) => texts.push(text.clone()),
+                    _ => program.texts = None,
+                }
                 return Ok(Vec::new());
             }
             program.collecting = false;
@@ -1922,6 +1928,7 @@ impl Engine {
             Command::TimeProgram => {
                 self.time_program = Some(coxreg::TimeProgram {
                     collecting: true,
+                    texts: Some(Vec::new()),
                     ..Default::default()
                 });
             }

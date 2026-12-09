@@ -458,7 +458,8 @@ fn macros_file(data: &std::path::Path) -> PathBuf {
     data.with_file_name("macros.sps")
 }
 
-/// The SET values, PRESERVE levels and CD folder of a session, kept as syntax.
+/// The SET values, PRESERVE levels, CD folder and waiting TIME PROGRAM of a session, kept as
+/// syntax.
 fn settings_file(data: &std::path::Path) -> PathBuf {
     data.with_file_name("settings.sps")
 }
@@ -680,7 +681,7 @@ fn save_session(path: &std::path::Path, session: &Session) -> Result<(), String>
     save_output(path, session)?;
     std::fs::write(macros_file(path), session.macros().to_syntax()).map_err(|e| e.to_string())?;
     let settings = format!(
-        "* The SET values, PRESERVE levels and CD folder of this session.\n{}",
+        "* The SET values, PRESERVE levels, CD folder and waiting TIME PROGRAM of this session.\n{}",
         session.settings_syntax()
     );
     std::fs::write(settings_file(path), settings).map_err(|e| e.to_string())

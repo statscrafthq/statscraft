@@ -1219,3 +1219,56 @@ fn outfile_table_has_a_record_per_stratum_and_event_time() {
     // no PATTERN: the baseline and the means only
     assert!(engine.dataset().unwrap().variable("SURVIVAL_1").is_err());
 }
+
+#[test]
+fn a_waiting_time_program_stays_for_the_coxreg_of_a_later_run() {
+    use crate::common::tables as of;
+    use statscraft_engine::session::Session;
+    let program = "TIME PROGRAM.\nCOMPUTE spend_t = spend * LN(T_ + 1).";
+    let cox = "COXREG months WITH spend_t /STATUS=ended(1).";
+    let equation = |session: &mut Session, source: &str| {
+        let result = session.run(source, None).unwrap();
+        let table = of(&result)
+            .into_iter()
+            .find(|t| t.title == "Variables in the Equation")
+            .cloned()
+            .expect("the equation");
+        table.rows
+    };
+    let mut one = Session::default();
+    one.run(DATA, None).unwrap();
+    let expected = equation(&mut one, &format!("{program}\n{cox}"));
+
+    // the end of the run that gave the program leaves it waiting, also through a run that
+    // stops at an error (the session goes back to how it was before that run)
+    let mut later = Session::default();
+    later.run(DATA, None).unwrap();
+    later.run(program, None).unwrap();
+    assert!(
+        later
+            .run("COXREG months WITH spend_t nonexistent /STATUS=ended(1).", None)
+            .is_err()
+    );
+    assert_eq!(equation(&mut later, cox), expected);
+    // COXREG used it up
+    assert!(later.run(cox, None).is_err());
+
+    // the session file keeps it as syntax: a new session that reads it back has the program
+    let mut saved = Session::default();
+    saved.run(DATA, None).unwrap();
+    saved.run(program, None).unwrap();
+    let text = saved.settings_syntax();
+    assert_eq!(text, "TIME PROGRAM.\nCOMPUTE spend_t = spend * LN ( T_ + 1 ).\n");
+    let mut next = Session::with_dataset(saved.dataset().cloned());
+    next.restore_settings(&text).unwrap();
+    assert_eq!(next.settings_syntax(), text);
+    assert_eq!(equation(&mut next, cox), expected);
+
+    // the end of the run ends the program's list: a COMPUTE in the next run changes the data
+    let mut closed = Session::default();
+    closed.run(DATA, None).unwrap();
+    closed.run(program, None).unwrap();
+    closed.run("COMPUTE other = 1.", None).unwrap();
+    assert!(closed.dataset().unwrap().variable_index("other").is_some());
+    assert_eq!(equation(&mut closed, cox), expected);
+}
