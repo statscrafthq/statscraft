@@ -43,6 +43,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - [CD](docs/commands/cd.md) reads environment variables in the folder ($NAME, ${NAME}, %NAME%), and warns when it leaves out a last part that is neither a folder nor a file.
 - A string variable can take the AHEX format with [FORMATS](docs/commands/formats.md), PRINT FORMATS and WRITE FORMATS (twice its width), which LIST, PRINT and WRITE show as hex digits and data files keep; [ALTER TYPE](docs/commands/alter-type.md) AHEXMIN gives the AHEX format, and an AHEX target sets half its width in bytes. Data files with AHEX strings read with the right width.
 - [PLUM](docs/commands/plum.md) no longer stops with an error when a factor level has all its cases in one category: it names complete and quasi-complete separation in a warning and shows the estimates without standard errors, since they do not exist.
+- PLUM also finds separation when LCONVERGE ends the fit early: it no longer shows the estimates of separated data with standard errors and no warning.
 
 ## 0.62.0 (2026-12-08)
 

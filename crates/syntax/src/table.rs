@@ -4429,7 +4429,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  fitted model gives every case its own category with a probability above 0.99 (complete), or when\n\
                  some case gets that (or some category a probability below 0.001) while the information matrix is\n\
                  nearly singular (quasi-complete). Then no maximum likelihood estimates exist: a warning says so,\n\
-                 the estimates of the last iteration have no standard errors, and TEST is left out.\n\
+                 the estimates of the last iteration have no standard errors, and TEST is left out. When LCONVERGE\n\
+                 ended the fit, the iterations go on without it to look for separation.\n\
                  Tables: Case Processing Summary and Model Fitting Information (-2 log likelihood of the thresholds\n\
                  alone and of the final model, their difference as a chi-square) always; Goodness-of-Fit (FIT:\n\
                  Pearson and deviance over the pooled cells), Pseudo R-Square (SUMMARY: Cox and Snell, Nagelkerke,\n\
