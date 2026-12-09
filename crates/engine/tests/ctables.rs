@@ -259,6 +259,42 @@ fn small_counts_show_as_less_than_the_cutoff() {
     }
 }
 
+/// A computed category's count is a count shown in the table, so HIDESMALLCOUNTS hides it as
+/// well: otherwise `[1]` would show the hidden count again. Counts by hand: g = 1 has 2 and 1
+/// cases in b = 1 and 2, g = 2 has 1 and 5; [2] - [1] is -1 and 4, [1] + [2] is 3 and 6.
+#[test]
+fn small_counts_stay_hidden_in_computed_categories() {
+    let mut engine = Engine::default();
+    let tables = run_on(
+        &mut engine,
+        "DATA LIST FREE / g b.
+BEGIN DATA
+1 1  1 1  1 2  2 1  2 2  2 2  2 2  2 2  2 2
+END DATA.
+CTABLES /HIDESMALLCOUNTS COUNT=3
+  /PCOMPUTE &a=EXPR([1]) /PCOMPUTE &d=EXPR([2]-[1]) /PCOMPUTE &s=EXPR([1]+[2])
+  /TABLE g [COUNT] BY b /CATEGORIES VARIABLES=g [1, 2, &a, &d, &s].",
+    )
+    .unwrap();
+    let t = &tables[0];
+    let shown = |r: usize| -> Vec<String> {
+        t.rows[r][t.row_headers..]
+            .iter()
+            .map(|c| match c {
+                Cell::Number(n) => n.to_string(),
+                Cell::Text(text) => text.clone(),
+                other => panic!("not a count: {other:?}"),
+            })
+            .collect()
+    };
+    assert_eq!(shown(0), ["<3", "<3"]);
+    assert_eq!(shown(1), ["<3", "5"]);
+    // the computed rows: [1], [2] - [1], [1] + [2]
+    assert_eq!(shown(2), ["<3", "<3"]);
+    assert_eq!(shown(3), ["<3", "4"]);
+    assert_eq!(shown(4), ["3", "6"]);
+}
+
 // Computed categories (Command Syntax Reference, PCOMPUTE and PPROPERTIES): for every summary the
 // value of &name is its expression over the same summary of the categories it names; a range
 // adds up the listed categories in it, TOTAL is the total. Totals and tests leave computed

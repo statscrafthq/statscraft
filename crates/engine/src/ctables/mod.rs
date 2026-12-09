@@ -526,6 +526,29 @@ fn statistic(summary: &Summary, tally: &Tally, effective: bool) -> Option<f64> {
     result.filter(|v| v.is_finite())
 }
 
+/// The cell that shows `value` of `summary`: the MISSING text or an empty cell for no value, and
+/// `<n` for a summary in the count format (weighted or not) below the HIDESMALLCOUNTS cutoff, in
+/// the categories of the data and in computed ones alike.
+fn displayed(value: Option<f64>, summary: &Summary, command: &Ctables) -> Cell {
+    let count_format = summary.function.estimate == Estimate::Value
+        && matches!(
+            summary.function.statistic,
+            Statistic::Count
+                | Statistic::Validn
+                | Statistic::Totaln
+                | Statistic::Responses
+                | Statistic::Ecount
+                | Statistic::Evalidn
+                | Statistic::Etotaln
+        );
+    match (value, &command.missing, command.hide_small_counts) {
+        (Some(v), _, Some(n)) if count_format && v < f64::from(n) => Cell::Text(format!("<{n}")),
+        (Some(v), ..) => Cell::Number(v),
+        (None, Some(text), _) => Cell::Text(text.clone()),
+        (None, None, _) => Cell::Empty,
+    }
+}
+
 /// The case weights; a missing or negative weight counts as zero. Fractional survey weights are
 /// used as they are, as in FREQUENCIES and CROSSTABS; only standard errors, confidence limits
 /// and tests round the weight of a cell or category (Weights and Rounding). GNU PSPP rounds
@@ -2422,12 +2445,8 @@ impl Section {
                 .iter()
                 .find(|(f, _)| *f == summary.function)
                 .map_or_else(|| format.clone(), |(_, f)| f.clone());
-            let cell = match (self.value(key, summary), &command.missing) {
-                (Some(v), _) => Cell::Number(v),
-                (None, Some(text)) => Cell::Text(text.clone()),
-                (None, None) => Cell::Empty,
-            };
-            return (cell, format);
+            // a computed count is a count shown, so HIDESMALLCOUNTS hides it too
+            return (displayed(self.value(key, summary), summary, command), format);
         }
         let empty = Tally::default();
         let Some(tally) = self.tally(key, summary, &empty) else {
@@ -2450,28 +2469,7 @@ impl Section {
                 EmptyCells::Text(text) => return (Cell::Text(text.clone()), format.clone()),
             }
         }
-        let value = self.value(key, summary);
-        // HIDESMALLCOUNTS hides the summaries shown in the count format, weighted or not
-        let count_format = summary.function.estimate == Estimate::Value
-            && matches!(
-                summary.function.statistic,
-                Statistic::Count
-                    | Statistic::Validn
-                    | Statistic::Totaln
-                    | Statistic::Responses
-                    | Statistic::Ecount
-                    | Statistic::Evalidn
-                    | Statistic::Etotaln
-            );
-        let cell = match (value, &command.missing, command.hide_small_counts) {
-            (Some(v), _, Some(n)) if count_format && v < f64::from(n) => {
-                Cell::Text(format!("<{n}"))
-            }
-            (Some(v), ..) => Cell::Number(v),
-            (None, Some(text), _) => Cell::Text(text.clone()),
-            (None, None, _) => Cell::Empty,
-        };
-        (cell, format.clone())
+        (displayed(self.value(key, summary), summary, command), format.clone())
     }
 
     /// The statistic behind the cell at `key` in `slot` that shows `value`, for plugins: none
