@@ -258,7 +258,7 @@ impl TsOutputs {
     }
 }
 
-/// A list of lags as TSMODEL reads it: empty is order 0, one value an order.
+/// A list of lags as TSMODEL reads it: empty is order 0, every value a lag.
 /// One number in a box is an order, several are the lags; the syntax names lags, so an order
 /// of 2 or more is written as the list of its lags.
 fn lags(text: &str, what: &str) -> Result<String, String> {

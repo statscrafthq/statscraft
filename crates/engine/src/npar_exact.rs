@@ -11,8 +11,8 @@
 use crate::ctables::FastMap;
 
 /// The most distinct states the Kruskal-Wallis, Jonckheere-Terpstra and within-case walks keep
-/// at once: with its key and map entry a state takes about 100 bytes and two maps live at a
-/// time, so about 200 MB at most. The step budgets alone let a walk of 43 cases in three groups
+/// at once: with its key and map entry a state takes about 100 bytes for three groups, more
+/// with more groups, and two maps live at a time, so a few hundred MB at most. The step budgets alone let a walk of 43 cases in three groups
 /// reach 1.4 GB.
 pub(crate) const MOST_STATES: usize = 1_000_000;
 use crate::npar_tests::ln_choose;

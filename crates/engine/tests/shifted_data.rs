@@ -55,8 +55,9 @@ fn eta_and_pearson_of_a_crosstabulation_do_not_depend_on_where_the_values_are() 
     assert!(has_row(&t, "Pearson's R", &[r], 1e-6), "{}", shown(&t));
 }
 
-// Seconds near 1.38E10: 0, 0.2, 0.4, 0.6 further on. W and p are those of the four values without
-// the offset (R shapiro.test on 0, 0.2, 0.4, 0.6); R on the raw clock readings is off by 3E-7.
+// Seconds near 1.38E10: 0, 0.2, 0.4, 0.6 further on. W and p are R's shapiro.test on the
+// distances from the first reading as stored (0, 0.20000076293945312, 0.39999961853027344,
+// 0.60000038146972656), the offset taken out exactly.
 #[test]
 fn shapiro_wilk_of_clock_readings_is_not_left_out() {
     let t = run(
