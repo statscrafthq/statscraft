@@ -323,7 +323,8 @@ pub(crate) fn agglomerate(s: &Matrix, similarity: bool, method: Linkage) -> Vec<
     let mut stages = Vec::with_capacity(n.saturating_sub(1));
     // a pair is better when sign * value is smaller by the margin
     let sign = if similarity { -1.0 } else { 1.0 };
-    let margin = |best: f64| 1e-10 * best.abs().max(1.0);
+    // relative only, so the schedule does not depend on the unit of the proximities
+    let margin = |best: f64| 1e-10 * best.abs();
     let better = |c: f64, best: f64| sign * c < sign * best - margin(best);
     // for each row i, a bound at or below sign * value of every pair (i, j > i); stale after a
     // merge removes or raises a pair, which only makes the bound lower than it needs to be
@@ -1026,7 +1027,7 @@ mod tests {
         let mut ward = 0.0;
         let mut stages = Vec::with_capacity(n.saturating_sub(1));
         let better = |c: f64, best: f64| {
-            let margin = 1e-10 * best.abs().max(1.0);
+            let margin = 1e-10 * best.abs();
             match similarity {
                 true => c > best + margin,
                 false => c < best - margin,

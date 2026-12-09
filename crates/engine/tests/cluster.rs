@@ -641,3 +641,40 @@ fn saved_clusters_need_the_cases_the_matrix_was_made_from() {
     let e = error("CLUSTER x y /MATRIX=OUT(*).\nCLUSTER /MATRIX=IN(*) /SAVE=CLUSTER(2).");
     assert!(e.contains("the matrix is the active dataset"), "{e}");
 }
+
+#[test]
+fn the_schedule_does_not_depend_on_the_unit() {
+    // R hclust on the squared distances (lab/oracles/w2a-cluster-audit/units.R) gives the
+    // same merges in both units, the heights scaled by the square of the factor
+    let data = "DATA LIST FREE / x0 y0.
+BEGIN DATA
+1.0 1.0
+5.0 5.2
+1.3 0.9
+5.1 4.8
+9.0 1.0
+8.7 1.4
+END DATA.
+";
+    for factor in ["1", "1e-6"] {
+        let tables = run_on(
+            &mut Engine::default(),
+            &format!(
+                "{data}COMPUTE x=x0*{factor}.\nCOMPUTE y=y0*{factor}.\n\
+                 CLUSTER x y /METHOD=SINGLE /MEASURE=SEUCLID /PRINT=SCHEDULE /PLOT=NONE."
+            ),
+        );
+        let scale: f64 = factor.parse::<f64>().unwrap().powi(2);
+        let t = schedules(&tables)[0];
+        let ours: Vec<(usize, usize)> = schedule(t).iter().map(|s| (s.0, s.1)).collect();
+        assert_eq!(
+            ours,
+            [(1, 3), (2, 4), (5, 6), (2, 5), (1, 2)],
+            "factor {factor}"
+        );
+        let heights: Vec<f64> = schedule(t).iter().map(|s| s.2 / scale).collect();
+        for (h, e) in heights.iter().zip([0.1, 0.17, 0.25, 24.52, 29.65]) {
+            assert!((h - e).abs() < 1e-6, "factor {factor}: {heights:?}");
+        }
+    }
+}
