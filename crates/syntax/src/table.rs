@@ -3882,8 +3882,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  the counts. Factors after BY are the independent ones of a logit model, each combination of them\n\
                  a row whose total the model keeps. Cell covariates (WITH) take the weighted mean of the cases in\n\
                  the cell. At most 10 factors and 200 covariates.\n\
-                 Every DESIGN fits its own model with the CWEIGHT, GRESID, CONTRAST, CRITERIA, PRINT and PLOT given\n\
-                 before it, which carry over to the next DESIGN; the DESIGN does not. A DESIGN without effects, or\n\
+                 Every DESIGN fits its own model with the CWEIGHT, GRESID, CONTRAST, CRITERIA, PRINT, PLOT and MISSING\n\
+                 given before it, which carry over to the next DESIGN; the DESIGN does not. A DESIGN without effects, or\n\
                  the model added when the command does not end with DESIGN (with a warning), is the saturated model\n\
                  of every effect, which also shows ESTIM by default. A factor of K categories gives K - 1 columns:\n\
                  DEVIATION (the default, the last category is the reference) estimates each category against the\n\

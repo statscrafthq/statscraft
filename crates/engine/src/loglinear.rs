@@ -252,75 +252,6 @@ impl Engine {
             .map(|v| v.numeric())
             .collect::<Result<_, _>>()?;
         let weights = case_weights(data)?;
-        let mut n = vec![0.0; cells];
-        let mut covariate_means: Vec<CellMeans> =
-            covariates.iter().map(|_| CellMeans::new(cells)).collect();
-        let mut extra_means: Vec<CellMeans> =
-            extra_names.iter().map(|_| CellMeans::new(cells)).collect();
-        let (mut valid, mut out_of_range, mut missing, mut weighted) = (0.0, 0.0, 0.0, 0.0);
-        'cases: for k in 0..data.case_count() {
-            let w = weights.as_ref().map_or(1.0, |w| w[k]);
-            if w <= 0.0 {
-                continue;
-            }
-            let mut index = 0;
-            let mut outside = false;
-            for (f, column) in factor_columns.iter().enumerate() {
-                let Some(v) = column
-                    .get(k)
-                    .filter(|v| command.include || !factor_vars[f].is_user_missing(*v))
-                else {
-                    missing += 1.0;
-                    continue 'cases;
-                };
-                // the range is checked on the value as given; only values inside it are truncated
-                let (lo, hi) = bounds[f];
-                if v < lo || v > hi {
-                    outside = true;
-                }
-                let v = v.trunc();
-                index = index * levels[f] + (v - lo).max(0.0).min(hi - lo) as usize;
-            }
-            let mut covariate_values = Vec::with_capacity(covariates.len());
-            for (c, column) in covariate_columns.iter().enumerate() {
-                match column
-                    .get(k)
-                    .filter(|v| command.include || !covariate_vars[c].is_user_missing(*v))
-                {
-                    Some(v) => covariate_values.push(v),
-                    None => {
-                        missing += 1.0;
-                        continue 'cases;
-                    }
-                }
-            }
-            if outside {
-                out_of_range += 1.0;
-                continue;
-            }
-            valid += 1.0;
-            weighted += w;
-            n[index] += w;
-            for (means, v) in covariate_means.iter_mut().zip(&covariate_values) {
-                means.sum[index] += w * v;
-                means.weight[index] += w;
-            }
-            for (e, column) in extra_columns.iter().enumerate() {
-                if let Some(x) = column.get(k).filter(|x| !extra_vars[e].is_user_missing(*x)) {
-                    extra_means[e].sum[index] += w * x;
-                    extra_means[e].weight[index] += w;
-                }
-            }
-        }
-        if weighted <= 0.0 {
-            return Err(Error(
-                "LOGLINEAR: no case has valid values within the ranges".into(),
-            ));
-        }
-        let mut extras = extra_means.into_iter();
-        let cweight_variable = cweight_name.as_ref().and_then(|_| extras.next());
-        let gresid_variables: Vec<(String, CellMeans)> =
-            gresid_names.iter().cloned().zip(extras).collect();
         let value_text: Vec<Vec<String>> = factor_vars
             .iter()
             .enumerate()
@@ -331,47 +262,77 @@ impl Engine {
             })
             .collect();
         let headers: Vec<String> = factor_vars.iter().map(|v| shown.variable(v)).collect();
-        let mut tables = Vec::new();
-        let mut rows = vec![
-            vec![text("Cases"), text("Valid"), Cell::Number(valid)],
-            vec![text(""), text("Out of range"), Cell::Number(out_of_range)],
-            vec![text(""), text("Missing"), Cell::Number(missing)],
-            vec![text(""), text("Weighted valid"), Cell::Number(weighted)],
-        ];
-        for (f, header) in headers.iter().enumerate() {
-            rows.push(vec![
-                text(if f == 0 { "Categories" } else { "" }),
-                text(header),
-                Cell::Number(levels[f] as f64),
-            ]);
-        }
-        for (c, v) in covariate_vars.iter().enumerate() {
-            rows.push(vec![
-                text(if c == 0 { "Cell covariates" } else { "" }),
-                text(shown.variable(v)),
-                Cell::Empty,
-            ]);
-        }
-        tables.push(table(
-            "Data Information",
-            2,
-            plain(&["", "", "N"]),
-            rows,
-            None,
-        ));
-        let setup = Setup {
-            names,
-            headers,
-            levels,
-            value_text,
-            n_dep,
-            covariates,
-            cells,
-            n,
-            covariate_means,
-            cweight_variable,
-            gresid_variables,
+        // the cells of the table for one MISSING setting; MISSING carries from DESIGN to DESIGN
+        // like every other subcommand, so models may count different cases
+        let tally = |include: bool| {
+            let mut n = vec![0.0; cells];
+            let mut covariate_means: Vec<CellMeans> =
+                covariates.iter().map(|_| CellMeans::new(cells)).collect();
+            let mut extra_means: Vec<CellMeans> =
+                extra_names.iter().map(|_| CellMeans::new(cells)).collect();
+            let (mut valid, mut out_of_range, mut missing, mut weighted) = (0.0, 0.0, 0.0, 0.0);
+            'cases: for k in 0..data.case_count() {
+                let w = weights.as_ref().map_or(1.0, |w| w[k]);
+                if w <= 0.0 {
+                    continue;
+                }
+                let mut index = 0;
+                let mut outside = false;
+                for (f, column) in factor_columns.iter().enumerate() {
+                    let Some(v) = column
+                        .get(k)
+                        .filter(|v| include || !factor_vars[f].is_user_missing(*v))
+                    else {
+                        missing += 1.0;
+                        continue 'cases;
+                    };
+                    // the range is checked on the value as given; only values inside it are truncated
+                    let (lo, hi) = bounds[f];
+                    if v < lo || v > hi {
+                        outside = true;
+                    }
+                    let v = v.trunc();
+                    index = index * levels[f] + (v - lo).max(0.0).min(hi - lo) as usize;
+                }
+                let mut covariate_values = Vec::with_capacity(covariates.len());
+                for (c, column) in covariate_columns.iter().enumerate() {
+                    match column
+                        .get(k)
+                        .filter(|v| include || !covariate_vars[c].is_user_missing(*v))
+                    {
+                        Some(v) => covariate_values.push(v),
+                        None => {
+                            missing += 1.0;
+                            continue 'cases;
+                        }
+                    }
+                }
+                if outside {
+                    out_of_range += 1.0;
+                    continue;
+                }
+                valid += 1.0;
+                weighted += w;
+                n[index] += w;
+                for (means, v) in covariate_means.iter_mut().zip(&covariate_values) {
+                    means.sum[index] += w * v;
+                    means.weight[index] += w;
+                }
+                for (e, column) in extra_columns.iter().enumerate() {
+                    if let Some(x) = column.get(k).filter(|x| !extra_vars[e].is_user_missing(*x)) {
+                        extra_means[e].sum[index] += w * x;
+                        extra_means[e].weight[index] += w;
+                    }
+                }
+            }
+            (
+                n,
+                covariate_means,
+                extra_means,
+                [valid, out_of_range, missing, weighted],
+            )
         };
+        let mut tables = Vec::new();
         let mut warnings = Vec::new();
         let mut charts = Vec::new();
         if command.implicit_design {
@@ -380,10 +341,84 @@ impl Engine {
                     .to_string(),
             );
         }
+        let mixed = command
+            .models
+            .iter()
+            .any(|m| m.include != command.models[0].include);
         let many = command.models.len() > 1;
-        for (d, model) in command.models.iter().enumerate() {
-            let label = many.then(|| format!("Design {}", d + 1));
-            setup.fit(model, label, &mut tables, &mut charts, &mut warnings)?;
+        let mut d = 0;
+        while d < command.models.len() {
+            let include = command.models[d].include;
+            let run = command.models[d..]
+                .iter()
+                .take_while(|m| m.include == include)
+                .count();
+            let (n, covariate_means, extra_means, [valid, out_of_range, missing, weighted]) =
+                tally(include);
+            if weighted <= 0.0 {
+                return Err(Error(
+                    "LOGLINEAR: no case has valid values within the ranges".into(),
+                ));
+            }
+            let mut extras = extra_means.into_iter();
+            let cweight_variable = cweight_name.as_ref().and_then(|_| extras.next());
+            let gresid_variables: Vec<(String, CellMeans)> =
+                gresid_names.iter().cloned().zip(extras).collect();
+            // with MISSING changed between designs each Data Information says which designs it serves
+            let selection_note = mixed.then(|| {
+                let designs = if run == 1 {
+                    format!("Design {}", d + 1)
+                } else {
+                    format!("Designs {} to {}", d + 1, d + run)
+                };
+                let what = if include { "included" } else { "excluded" };
+                format!("{designs}: user-missing values are {what} (MISSING)")
+            });
+            let mut rows = vec![
+                vec![text("Cases"), text("Valid"), Cell::Number(valid)],
+                vec![text(""), text("Out of range"), Cell::Number(out_of_range)],
+                vec![text(""), text("Missing"), Cell::Number(missing)],
+                vec![text(""), text("Weighted valid"), Cell::Number(weighted)],
+            ];
+            for (f, header) in headers.iter().enumerate() {
+                rows.push(vec![
+                    text(if f == 0 { "Categories" } else { "" }),
+                    text(header),
+                    Cell::Number(levels[f] as f64),
+                ]);
+            }
+            for (c, v) in covariate_vars.iter().enumerate() {
+                rows.push(vec![
+                    text(if c == 0 { "Cell covariates" } else { "" }),
+                    text(shown.variable(v)),
+                    Cell::Empty,
+                ]);
+            }
+            tables.push(table(
+                "Data Information",
+                2,
+                plain(&["", "", "N"]),
+                rows,
+                selection_note.clone(),
+            ));
+            let setup = Setup {
+                names: names.clone(),
+                headers: headers.clone(),
+                levels: levels.clone(),
+                value_text: value_text.clone(),
+                n_dep,
+                covariates: covariates.clone(),
+                cells,
+                n,
+                covariate_means,
+                cweight_variable,
+                gresid_variables,
+            };
+            for (k, model) in command.models[d..d + run].iter().enumerate() {
+                let label = many.then(|| format!("Design {}", d + k + 1));
+                setup.fit(model, label, &mut tables, &mut charts, &mut warnings)?;
+            }
+            d += run;
         }
         for w in warnings {
             self.warn(w);

@@ -99,6 +99,8 @@ pub struct LoglinearModel {
     pub print: LoglinearPrint,
     pub plot_resid: bool,
     pub plot_normal: bool,
+    /// MISSING=INCLUDE: user-missing values count as valid for this model.
+    pub include: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -110,7 +112,6 @@ pub struct Loglinear {
     pub models: Vec<LoglinearModel>,
     /// The last model was added because the command did not end with DESIGN.
     pub implicit_design: bool,
-    pub include: bool,
 }
 
 fn ranges(p: &mut Parser, stop: &[&str]) -> PResult<Vec<HiloRange>> {
@@ -306,6 +307,7 @@ pub(crate) fn loglinear(p: &mut Parser) -> PResult<Command> {
         print: LoglinearPrint::default(),
         plot_resid: false,
         plot_normal: false,
+        include: false,
     };
     let mut command = Loglinear {
         dependents,
@@ -313,7 +315,6 @@ pub(crate) fn loglinear(p: &mut Parser) -> PResult<Command> {
         covariates,
         models: Vec::new(),
         implicit_design: false,
-        include: false,
     };
     let mut last_was_design = false;
     let mut cweight_variable = false;
@@ -387,9 +388,9 @@ pub(crate) fn loglinear(p: &mut Parser) -> PResult<Command> {
         } else if p.eat_keyword("PLOT") {
             plot(p, &mut current.plot_resid, &mut current.plot_normal)?;
         } else if p.eat_keyword("MISSING") {
-            // every subcommand may be repeated; the case selection is one for the command, so
-            // the last MISSING holds
-            command.include = missing(p)?;
+            // like every subcommand but DESIGN, MISSING holds for the designs after it until
+            // the next MISSING
+            current.include = missing(p)?;
         } else {
             return Err(p.subcommand_error("LOGLINEAR", &[]));
         }
