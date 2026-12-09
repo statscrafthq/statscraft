@@ -36,7 +36,9 @@ CTABLES and so on) on the user's data files. Work in this loop:
 4. Call run_syntax in small steps; the session keeps the data, settings and macros between calls.
 5. Read ok, errors (with line, column, expected and hint) and the warnings of each command. Fix the \
 line an error points to and run the same syntax again; a failed run leaves the session's data as \
-it was, but files that commands before the failing one wrote or erased stay changed.
+it was, but files that commands before the failing one wrote or erased stay changed. A run \
+that stopped after some commands still gives their tables in commands, and in \
+saved_data_files the data files SAVE and its kin wrote (other files they wrote are not listed).
 6. Report numbers exactly as the result tables give them. Never compute statistics yourself.
 Nothing is written to disk unless the syntax or the xlsx argument says so; many commands write \
 files (SAVE, XSAVE, WRITE, OUTPUT SAVE, OUTPUT EXPORT, OMS, the OUTFILE of procedures) and ERASE \
@@ -633,6 +635,10 @@ fn run_reply(
     let mut value = result.to_json(vega_lite);
     let output = result.output_with(false, check_only, vega_lite);
     let mut text = format!("ok: {}\n", result.ok);
+    // a run that stopped at an error: the output below is that of the commands before it
+    for e in &result.errors {
+        text.push_str(&format!("error: {}\n", e.text()));
+    }
     if let Some(trail) = &result.trail {
         let (shown, linux) = both(trail);
         text.push_str(&format!("syntax kept in: {shown}\n"));
@@ -640,7 +646,8 @@ fn run_reply(
             value["trail_wsl"] = linux.into();
         }
     }
-    let workbook = xlsx.filter(|_| result.ok && !check_only);
+    // a run that stopped writes its workbook too, with the output before the error
+    let workbook = xlsx.filter(|_| !check_only);
     if let Some(path) = workbook.and_then(|p| std::path::absolute(p).ok()) {
         let path = path.to_string_lossy();
         if let (shown, Some(linux)) = both(&path) {

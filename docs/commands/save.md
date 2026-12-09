@@ -8,8 +8,11 @@ Write the active dataset to a data file.
 
 ```text
 SAVE OUTFILE='path' | handle [/COMPRESSED | /UNCOMPRESSED | /ZCOMPRESSED] [/KEEP=varlist] [/DROP=varlist]
-     [/RENAME=(old = new) ...] [/MAP].
+     [/RENAME=(old = new) ...] [/MAP] [/UNSELECTED=RETAIN | DELETE]
+     [/PERMISSIONS=READONLY | WRITEABLE] [/VERSION=3] [/PASSPROTECT PASSWORD=NONE].
 ```
+
+Cases that FILTER or USE leaves out are saved too unless UNSELECTED=DELETE. PERMISSIONS makes the file read-only, or writeable again (WRITEABLE also replaces a read-only file). The file is always in the VERSION=3 form and never encrypted, so VERSION=2 and a password are refused; NAMES is refused too.
 
 KEEP, DROP and RENAME shape the saved file only; the active dataset stays as it is. MAP lists the variables of the file as the options before it leave them, each with its name in the active dataset; it may come as often as you like.
 

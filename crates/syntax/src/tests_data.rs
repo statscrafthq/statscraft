@@ -65,23 +65,46 @@ fn count() {
 fn sort_cases() {
     assert_eq!(
         one("SORT CASES BY region gender (D) age income (A) id."),
-        Command::SortCases(vec![
-            key(vec![var("region"), var("gender")], true),
-            key(vec![var("age"), var("income")], false),
-            key(vec![var("id")], false),
-        ])
+        Command::SortCases(
+            vec![
+                key(vec![var("region"), var("gender")], true),
+                key(vec![var("age"), var("income")], false),
+                key(vec![var("id")], false),
+            ],
+            None,
+            vec![]
+        )
     );
     assert_eq!(
         one("sort cases q1 to q5 (down) age (UP)."),
-        Command::SortCases(vec![
-            key(vec![range("q1", "q5")], true),
-            key(vec![var("age")], false),
-        ])
+        Command::SortCases(
+            vec![
+                key(vec![range("q1", "q5")], true),
+                key(vec![var("age")], false),
+            ],
+            None,
+            vec![]
+        )
     );
     let error = err("SORT CASES BY age (X).");
     assert_eq!(error.message, "unexpected word X");
     assert_eq!(error.expected, ["A", "D"]);
     assert_eq!(err("SORT CASES BY.").expected, ["a variable name"]);
+    assert_eq!(
+        one(
+            "SORT CASES BY id /OUTFILE='sorted.sav' INDEX=NO SIZE=DEFAULT /PASSPROTECT PASSWORD=NONE."
+        ),
+        Command::SortCases(
+            vec![key(vec![var("id")], false)],
+            Some("sorted.sav".into()),
+            vec!["INDEX".into(), "SIZE".into()]
+        )
+    );
+    assert!(
+        err("SORT CASES BY id /PASSPROTECT PASSWORD='x'.")
+            .message
+            .contains("does not encrypt")
+    );
     assert_eq!(err("SORT CASES BY age 5.").message, "unexpected number 5");
 }
 

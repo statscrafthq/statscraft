@@ -529,6 +529,7 @@ fn get_file() {
     let expected = |file: &str| Command::Get {
         file: file.to_string(),
         options: vec![],
+        ignored: vec![],
     };
     assert_eq!(
         one("GET FILE='data/survey.sav'."),
@@ -557,6 +558,7 @@ fn get_file() {
                 )]),
                 FileOption::Map,
             ],
+            ignored: vec![],
         }
     );
     let error = err("GET FILE='a.sav' /FAST.");
@@ -574,6 +576,8 @@ fn save_outfile() {
         outfile: outfile.to_string(),
         compression,
         options: vec![],
+        delete_unselected: false,
+        read_only: None,
     };
     assert_eq!(one("SAVE OUTFILE='out.sav'."), expected("out.sav", None));
     assert_eq!(
@@ -596,6 +600,54 @@ fn save_outfile() {
     assert_eq!(
         err("SAVE OUTFILE='a.sav' /FAST.").message,
         "unknown subcommand FAST of SAVE"
+    );
+    // UNSELECTED, PERMISSIONS, VERSION=3 and PASSPROTECT PASSWORD=NONE are taken
+    let Command::Save {
+        delete_unselected,
+        read_only,
+        ..
+    } = one(
+        "SAVE OUTFILE='a.sav' /UNSELECTED=DELETE /PERMISSIONS=READONLY /VERSION=3 \
+         /PASSPROTECT PASSWORD=NONE ENCRYPTEDPW=NO.",
+    )
+    else {
+        panic!()
+    };
+    assert!(delete_unselected);
+    assert_eq!(read_only, Some(true));
+    let Command::Save {
+        delete_unselected, ..
+    } = one("SAVE OUTFILE='a.sav' /UNSELECTED /VERSION.")
+    else {
+        panic!()
+    };
+    assert!(!delete_unselected);
+    for (source, says) in [
+        ("SAVE OUTFILE='a.sav' /VERSION=2.", "VERSION=2 is refused"),
+        (
+            "SAVE OUTFILE='a.sav' /PASSPROTECT PASSWORD='secret'.",
+            "does not encrypt",
+        ),
+        ("SAVE OUTFILE='a.sav' /NAMES.", "SAVE /NAMES is refused"),
+    ] {
+        let message = err(source).message;
+        assert!(message.contains(says), "{source}: {message}");
+    }
+    // LOCK and a password after a file to read are read and noted, for a warning
+    match one("GET FILE='a.sav' LOCK=NO PASSWORD='p' /KEEP=x.") {
+        Command::Get { ignored, .. } => assert_eq!(ignored, ["LOCK", "PASSWORD"]),
+        other => panic!("{other:?}"),
+    }
+    for source in [
+        "MATCH FILES /FILE='a.sav' PASSWORD='p' /FILE=* /BY k.",
+        "ADD FILES /FILE='a.sav' PASSWORD='p' /FILE=*.",
+        "UPDATE FILE=* /FILE='b.sav' PASSWORD='p' /BY k.",
+    ] {
+        one(source);
+    }
+    assert_eq!(
+        err("GET FILE='a.sav' /UNSELECTED=RETAIN.").message,
+        "unknown subcommand UNSELECTED of GET"
     );
     assert_eq!(err("SAVE 'a.sav'.").expected, ["OUTFILE"]);
 }
@@ -625,6 +677,28 @@ fn variable_labels() {
     assert_eq!(err("VARIABLE LABELS 'x'.").expected, ["a variable name"]);
 }
 
+/// MISSING VALUES reads a range with quoted ends, as a date variable's values are written.
+#[test]
+fn missing_values_take_quoted_range_ends() {
+    assert_eq!(
+        one("MISSING VALUES d ('01-JAN-2020' THRU HI) t (LO THRU '1:00:00') n (LO THRU 0)."),
+        Command::MissingValues(vec![
+            (
+                vec![var("d")],
+                vec![MissingValue::QuotedRange(Some("01-JAN-2020".into()), None)]
+            ),
+            (
+                vec![var("t")],
+                vec![MissingValue::QuotedRange(None, Some("1:00:00".into()))]
+            ),
+            (
+                vec![var("n")],
+                vec![MissingValue::Range(Bound::Lowest, Bound::Number(0.0))]
+            ),
+        ])
+    );
+}
+
 #[test]
 fn value_labels() {
     let group = |vars: Vec<VarItem>, labels: &[(Value, &str)]| ValueLabels {
@@ -639,6 +713,14 @@ fn value_labels() {
         Command::ValueLabels(vec![group(
             vec![var("gender")],
             &[(num(1.0), "Male"), (num(2.0), "Female")]
+        )])
+    );
+    // an equals sign may follow the command name
+    assert_eq!(
+        one("VALUE LABELS=town area 'n' 'North'."),
+        Command::ValueLabels(vec![group(
+            vec![var("town"), var("area")],
+            &[(text("n"), "North")]
         )])
     );
     let source = "value labels /q1 TO q3, extra -1 'Refused' 1.5 \"Half\"\n\

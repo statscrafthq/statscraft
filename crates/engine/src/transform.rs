@@ -626,7 +626,7 @@ pub(crate) fn unconditional_in_block(command: &Command) -> bool {
             | Command::Tshow
             | Command::FileHandle { .. }
             | Command::Cd(_)
-            | Command::SysfileInfo(_)
+            | Command::SysfileInfo(..)
             | Command::Oms(_)
             | Command::Omsend(_)
             | Command::Omsinfo

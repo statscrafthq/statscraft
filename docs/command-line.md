@@ -89,7 +89,7 @@ statscraft run -s demo -e "FREQUENCIES VARIABLES=gender."
 echo "DESCRIPTIVES VARIABLES=age spend." | statscraft run -s demo -
 ```
 
-For the session and the workbook a run is all or nothing. When any command fails, nothing is saved: not the session, not the workbook. Files that earlier commands wrote or deleted (`SAVE`, `WRITE`, `ERASE` and the like) stay written or deleted.
+For the session a run is all or nothing: when any command fails, the session stays as it was. The output does not: the run stops at the failing command, prints the tables of the commands before it, writes them to the `--xlsx` workbook followed by a "Run stopped" sheet with the error, and exits with an error. With `--json` the result has `"ok": false`, the `errors`, the `commands` before the error and, under `saved_data_files`, the data files `SAVE`, `SAVE TRANSLATE`, `SAVE CODEPAGE` and `EXPORT` wrote before it; other files the commands wrote (`WRITE`, `XSAVE`, a procedure's `OUTFILE`, `OUTPUT SAVE`, `OMS` and the like) are not listed there. Files that earlier commands wrote or deleted (`SAVE`, `WRITE`, `ERASE` and the like) stay written or deleted.
 
 ## check
 
@@ -142,7 +142,7 @@ A session keeps:
 TEMPORARY, N OF CASES, scratch variables and VECTOR end with the run that gives them. An open DO IF or LOOP fails the run.
 
 - The first run of a new session starts without data, so it usually begins with `GET FILE`.
-- For the session a run is all or nothing: when one command fails, the session stays as it was. Files that earlier commands of the run wrote or erased stay changed. Fix the line and run it again.
+- For the session a run is all or nothing: when one command fails, the session stays as it was, and the run's syntax is not added to `syntax.sps`. The tables of the commands before the failing one are still shown and exported. Files that earlier commands of the run wrote or erased stay changed. Fix the line and run it again.
 - `describe -s NAME` shows the active dataset and what the session keeps (see [describe](#describe)).
 - Sessions live in `.statscraft/sessions/<name>/` under the current folder. Delete that folder to start over.
 - Tables pile up in the session's output from run to run. `OUTPUT CLOSE ALL.` empties it. `--xlsx` writes only the tables of its own run; to write the tables of several runs at once, end with `OUTPUT EXPORT` (see [Excel export](#excel-export)).

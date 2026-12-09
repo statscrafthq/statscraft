@@ -840,9 +840,9 @@ pub fn cell_text(table: &Table, row: usize, column: usize) -> String {
         (Cell::Number(n), Some(format)) => {
             format_value_decimal(*n, format, true, table.decimal_comma)
         }
-        (Cell::Number(n), None) if n.fract() == 0.0 => format!("{n:.0}"),
-        (Cell::Number(n), None) if table.decimal_comma => format!("{n:.2}").replace('.', ","),
-        (Cell::Number(n), None) => format!("{n:.2}"),
+        // a number near 0 shows enough digits not to show as 0
+        (Cell::Number(n), None) if table.decimal_comma => format::plain_text(*n).replace('.', ","),
+        (Cell::Number(n), None) => format::plain_text(*n),
         (Cell::Empty, _) => String::new(),
     }
 }
@@ -1001,6 +1001,8 @@ pub struct Engine {
     place: Option<(String, u32)>,
     /// See `error_command`.
     error_command: Option<(String, u32)>,
+    /// See `failed_tables`.
+    partial: Vec<Table>,
     /// The file named by PROCEDURE OUTPUT, for the procedures that write their results.
     procedure_output: Option<std::path::PathBuf>,
     /// While a procedure runs on a split group: its number from 1, else 0.
@@ -1130,6 +1132,12 @@ impl Engine {
     /// command than the one executed: a command inside a LOOP, which runs at its END LOOP.
     pub fn error_command(&mut self) -> Option<(String, u32)> {
         self.error_command.take()
+    }
+
+    /// The tables a failed `execute` made before its error, when its command shows them: the
+    /// PRINT and DISPLAY tables of a MATRIX program.
+    pub fn failed_tables(&mut self) -> Vec<Table> {
+        std::mem::take(&mut self.partial)
     }
 }
 
@@ -1308,6 +1316,7 @@ impl Engine {
         self.charts.clear();
         self.error_at = None;
         self.error_command = None;
+        self.partial.clear();
         match self.gpl_step(command)? {
             ggraph::GplStep::Pass => {}
             ggraph::GplStep::Wait => return Ok(Vec::new()),
@@ -1493,7 +1502,17 @@ impl Engine {
             ));
         }
         match command {
-            Command::Get { file, options } => {
+            Command::Get {
+                file,
+                options,
+                ignored,
+            } => {
+                for keyword in ignored {
+                    self.warn(match keyword.as_str() {
+                        "LOCK" => "GET: the file is not in a repository, so LOCK is not used",
+                        _ => "GET: the file is not encrypted, so PASSWORD is not used",
+                    });
+                }
                 let path = self.path(file);
                 let read = Dataset::read_sav(&path)?;
                 // /MAP: the names in the file next to those the options leave
@@ -1512,9 +1531,14 @@ impl Engine {
                 outfile,
                 compression,
                 options,
+                delete_unselected,
+                read_only,
             } => {
                 self.begin_pass()?;
-                let active = self.active()?.clone();
+                let mut active = self.active()?.clone();
+                if *delete_unselected {
+                    self.drop_unselected(&mut active)?;
+                }
                 // /MAP: the names in the file next to those in the active dataset
                 let names: Vec<String> = active.variable_names().map(str::to_string).collect();
                 let same = |names: Vec<&str>| names.into_iter().map(str::to_string).collect();
@@ -1522,7 +1546,14 @@ impl Engine {
                 let data = self.file_options(active, options, false)?;
                 if !self.dry_run {
                     let path = self.path(outfile);
+                    // WRITEABLE may replace a file an earlier SAVE made read-only
+                    if *read_only == Some(false) && path.exists() {
+                        output::set_permissions(&path, false)?;
+                    }
                     data.write_sav_as(&path, sav_compression(*compression))?;
+                    if let Some(read_only) = read_only {
+                        output::set_permissions(&path, *read_only)?;
+                    }
                     let path = std::path::absolute(&path).unwrap_or(path);
                     self.active_mut()?.set_file(Some(path));
                 }
@@ -1558,11 +1589,11 @@ impl Engine {
                 for group in groups {
                     no_scratch(&self.expand(&group.vars)?, "VALUE LABELS")?;
                     for name in self.expand(&group.vars)? {
-                        let labels = group
-                            .labels
-                            .iter()
-                            .map(|(v, l)| (value(v), l.clone()))
-                            .collect();
+                        let mut labels = Vec::with_capacity(group.labels.len());
+                        for (v, l) in &group.labels {
+                            let v = self.dated(&name, value(v))?;
+                            labels.push((self.fit_value(&name, v), l.clone()));
+                        }
                         self.active_mut()?.set_value_labels(&name, labels)?;
                     }
                 }
@@ -1571,8 +1602,38 @@ impl Engine {
                 for (vars, values) in groups {
                     no_scratch(&self.expand(vars)?, "MISSING VALUES")?;
                     for name in self.expand(vars)? {
+                        let values = values
+                            .iter()
+                            .map(|v| match v {
+                                syntax::MissingValue::Value(given) => {
+                                    let read = match self.dated(&name, value(given))? {
+                                        Value::Number(n) => syntax::Value::Number(n),
+                                        Value::String(s) => syntax::Value::String(s),
+                                    };
+                                    Ok(syntax::MissingValue::Value(read))
+                                }
+                                syntax::MissingValue::QuotedRange(low, high) => {
+                                    let end = |text: &Option<String>, open: Bound| match text {
+                                        None => Ok(open),
+                                        Some(text) => {
+                                            match self.dated(&name, Value::String(text.clone()))? {
+                                                Value::Number(n) => Ok(Bound::Number(n)),
+                                                Value::String(_) => Err(Error(format!(
+                                                    "{name}: a range takes numbers, or quoted \
+                                                     values of a date or time format"
+                                                ))),
+                                            }
+                                        }
+                                    };
+                                    let low = end(low, Bound::Lowest)?;
+                                    let high = end(high, Bound::Highest)?;
+                                    Ok(syntax::MissingValue::Range(low, high))
+                                }
+                                range => Ok(range.clone()),
+                            })
+                            .collect::<Result<Vec<_>, Error>>()?;
                         self.active_mut()?
-                            .set_missing_values(&name, missing(values)?)?;
+                            .set_missing_values(&name, missing(&values)?)?;
                     }
                 }
             }
@@ -1972,11 +2033,27 @@ impl Engine {
                 self.warn_reversed(inputs);
                 self.all_or_nothing(|engine| engine.count(counts))?
             }
-            Command::SortCases(keys) => {
+            Command::SortCases(keys, outfile, ignored) => {
                 self.not_temporary("SORT CASES")?;
+                if !ignored.is_empty() {
+                    let verb = if ignored.len() > 1 { "are" } else { "is" };
+                    self.warn(format!(
+                        "SORT CASES: {} {verb} not used: the file is written without an index",
+                        ignored.join(" and ")
+                    ));
+                }
                 self.begin_pass()?;
                 self.sort_cases(keys)?;
                 self.ts_use = None;
+                // /OUTFILE: the sorted cases saved as SAVE would save them
+                if let Some(outfile) = outfile
+                    && !self.dry_run
+                {
+                    let path = self.path(outfile);
+                    self.active()?.write_sav_as(&path, sav_compression(None))?;
+                    let path = std::path::absolute(&path).unwrap_or(path);
+                    self.active_mut()?.set_file(Some(path));
+                }
                 if self.active()?.split_file().is_some() {
                     self.active_mut()?.set_split_file(None)?;
                     self.warn("SORT CASES turns SPLIT FILE off; give SPLIT FILE again to split");
@@ -2382,6 +2459,53 @@ fn no_scratch<'a>(names: impl IntoIterator<Item = &'a String>, command: &str) ->
     }
 }
 
+impl Engine {
+    /// A string value for a label of `name`, cut to the variable's width with a warning when it
+    /// is longer (the label then goes with the cut value); any other value as it is.
+    pub(crate) fn fit_value(&mut self, name: &str, value: Value) -> Value {
+        let width = (self.active().ok())
+            .and_then(|d| d.variable(name).ok())
+            .and_then(|v| v.string_width());
+        let (Value::String(text), Some(width)) = (&value, width) else {
+            return value;
+        };
+        let text = text.trim_end_matches(' ');
+        if text.len() <= width {
+            return value;
+        }
+        let mut end = width;
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        let cut = &text[..end];
+        self.warn(format!(
+            "{name}: the value \"{text}\" is longer than the variable's {width} bytes; the label goes \
+             with \"{cut}\""
+        ));
+        Value::String(cut.to_string())
+    }
+
+    /// A quoted value that VALUE LABELS or MISSING VALUES give a numeric variable in a date or
+    /// time format, read with that format as its data would be; any other value as it is.
+    pub(crate) fn dated(&self, name: &str, value: Value) -> Result<Value, Error> {
+        let Value::String(text) = &value else {
+            return Ok(value);
+        };
+        let variable = self.active()?.variable(name)?;
+        let format = variable.format();
+        if variable.is_string() || !crate::format::is_date_or_time(format) {
+            return Ok(value);
+        }
+        crate::expr::read_with(text.trim(), format, self.reading())
+            .map(Value::Number)
+            .ok_or_else(|| {
+                Error(format!(
+                    "{name}: '{text}' is not a value of its format {format}"
+                ))
+            })
+    }
+}
+
 fn value(v: &syntax::Value) -> Value {
     match v {
         syntax::Value::Number(n) => Value::Number(*n),
@@ -2401,6 +2525,9 @@ fn missing(values: &[syntax::MissingValue]) -> Result<MissingValues, Error> {
             syntax::MissingValue::Value(syntax::Value::Number(n)) => numbers.push(*n),
             syntax::MissingValue::Value(syntax::Value::String(s)) => strings.push(s.clone()),
             syntax::MissingValue::Range(low, high) => range = Some((bound(low), bound(high))),
+            syntax::MissingValue::QuotedRange(..) => {
+                unreachable!("MISSING VALUES reads quoted ends before this")
+            }
         }
     }
     Ok(match (range, numbers.as_slice(), strings.is_empty()) {

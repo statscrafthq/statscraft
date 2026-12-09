@@ -280,6 +280,18 @@ fn save_and_get_keep_drop_and_rename_and_apply_dictionary() {
     );
     let id = s.dataset().unwrap().variable("id").unwrap();
     assert_eq!(id.value_labels(), [(Value::Number(1.0), "one".to_string())]);
+    // with NEWVARS a target the data lacks is made from the source, with no values
+    run(
+        &mut s,
+        "APPLY DICTIONARY FROM * /SOURCE VARIABLES=points /TARGET VARIABLES=id fresh /NEWVARS.",
+    );
+    let data = s.dataset().unwrap();
+    let fresh = data.variable("fresh").unwrap();
+    assert_eq!(
+        fresh.value_labels(),
+        [(Value::Number(1.0), "one".to_string())]
+    );
+    assert!(numbers(data, "fresh").iter().all(Option::is_none));
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -466,4 +478,151 @@ fn ahex_shows_a_string_in_hex_at_twice_its_width() {
     let name = data.variable("name").unwrap();
     assert_eq!((name.format(), name.string_width()), ("AHEX8", Some(4)));
     assert_eq!(strings(data, "name")[0], "Anna");
+}
+
+/// A file holds document lines of 80 bytes, so SAVE splits a longer line into lines of at most
+/// 80 bytes between characters: 90 letters become 80 and 10, and 79 letters followed by õõ
+/// (2 bytes each in UTF-8) become 79 letters and õõ, with no letter cut in two.
+#[test]
+fn long_document_lines_are_split_between_characters() {
+    let mut s = session();
+    let long = "x".repeat(90);
+    let edge = format!("{}õõ", "y".repeat(79));
+    // DOCUMENT takes long lines (ADD DOCUMENT refuses a line over 80 bytes, as the manual says)
+    run(&mut s, &format!("DOCUMENT {long}.\nDOCUMENT {edge}."));
+    let file = format!("statscraft-documents-{}.sav", std::process::id());
+    let path = std::env::temp_dir().join(file);
+    s.dataset().unwrap().write_sav(&path).unwrap();
+    let read = Dataset::read_sav(&path).unwrap();
+    let _ = std::fs::remove_file(&path);
+    let documents: Vec<&str> = read
+        .documents()
+        .iter()
+        .map(String::as_str)
+        .filter(|line| !line.starts_with("(Entered"))
+        .collect();
+    let (x80, x10, y79) = ("x".repeat(80), "x".repeat(10), "y".repeat(79));
+    assert_eq!(documents, [&x80[..], &x10[..], &y79[..], "õõ"]);
+}
+
+/// A numeric variable in a date or time format takes quoted values in VALUE LABELS, ADD VALUE
+/// LABELS and MISSING VALUES written in its format, read as its data would be: 2020-01-01 is
+/// 13797216000 seconds from 1582-10-14; so do the ends of a missing-value range. A text that
+/// is no date of the format is an error.
+#[test]
+fn date_variables_take_quoted_dates_as_values() {
+    let mut s = Session::default();
+    run(
+        &mut s,
+        "DATA LIST LIST /d (DATE11) t (TIME8).
+BEGIN DATA
+01-JAN-2020 1:30:00
+02-JAN-2020 2:00:00
+END DATA.
+VALUE LABELS d '01-JAN-2020' 'New year'.
+ADD VALUE LABELS d '02-JAN-2020' 'Day two' / t '1:30:00' 'Ninety minutes'.
+MISSING VALUES d ('31-DEC-2019').",
+    );
+    let data = s.dataset().unwrap();
+    let d = data.variable("d").unwrap();
+    assert_eq!(
+        d.value_labels(),
+        [
+            (Value::Number(13_797_216_000.0), "New year".to_string()),
+            (Value::Number(13_797_302_400.0), "Day two".to_string()),
+        ]
+    );
+    assert_eq!(
+        d.missing_values(),
+        &statscraft_data::MissingValues::Numbers(vec![13_797_129_600.0])
+    );
+    assert_eq!(
+        data.variable("t").unwrap().value_labels(),
+        [(Value::Number(5400.0), "Ninety minutes".to_string())]
+    );
+    // a range of a date or time variable takes quoted ends too
+    run(
+        &mut s,
+        "MISSING VALUES d ('01-JAN-2020' THRU HI) / t (LO THRU '1:00:00').",
+    );
+    let data = s.dataset().unwrap();
+    assert_eq!(
+        data.variable("d").unwrap().missing_values(),
+        &statscraft_data::MissingValues::Range {
+            low: 13_797_216_000.0,
+            high: f64::MAX,
+            extra: None
+        }
+    );
+    assert_eq!(
+        data.variable("t").unwrap().missing_values(),
+        &statscraft_data::MissingValues::Range {
+            low: f64::MIN,
+            high: 3600.0,
+            extra: None
+        }
+    );
+    let errors = s.run("VALUE LABELS d 'soon' 'Later'.", None).unwrap_err();
+    assert!(
+        errors[0]
+            .message
+            .contains("d: 'soon' is not a value of its format DATE11"),
+        "{errors:?}"
+    );
+}
+
+/// A scratch variable of pending transformations is no variable of the data: DISPLAY INDEX
+/// and NAMES leave it out and number the others as the data will hold them, unless /VARIABLES
+/// names it; DISPLAY SCRATCH lists it.
+#[test]
+fn display_lists_scratch_variables_only_under_scratch() {
+    let mut s = session();
+    let result = run(
+        &mut s,
+        "COMPUTE #tenfold = id * 10.\nCOMPUTE extra = #tenfold + 1.\n\
+         DISPLAY INDEX.\nDISPLAY SCRATCH.\nDISPLAY NAMES /VARIABLES=#tenfold.",
+    );
+    let shown = crate::common::tables(&result);
+    let column = |t: usize, c: usize| -> Vec<String> {
+        (0..shown[t].rows.len())
+            .map(|r| statscraft_engine::cell_text(shown[t], r, c))
+            .collect()
+    };
+    assert_eq!(column(0, 0), ["id", "score", "name", "code", "extra"]);
+    assert_eq!(column(0, 1), ["1", "2", "3", "4", "5"]);
+    assert_eq!(column(1, 0), ["#tenfold"]);
+    // one that /VARIABLES names is listed
+    assert_eq!(column(2, 0), ["#tenfold"]);
+}
+
+#[test]
+fn long_label_values_are_cut_and_left_out_text_is_named() {
+    let mut s = session();
+    // a string value longer than the variable is cut, with a warning, and keeps its label
+    let result = run(
+        &mut s,
+        "VALUE LABELS code 'abcdefgh' 'long'.\nADD VALUE LABELS code 'xyzxyzq' 'other'.\n\
+         FILE LABEL 'Wave 2' cleaned.",
+    );
+    let data = s.dataset().unwrap();
+    assert_eq!(
+        data.variable("code").unwrap().value_labels(),
+        [
+            (Value::String("abcdef".into()), "long".to_string()),
+            (Value::String("xyzxyz".into()), "other".to_string()),
+        ]
+    );
+    assert_eq!(data.file_label(), Some("Wave 2"));
+    let warnings: Vec<&String> = result.commands.iter().flat_map(|c| &c.warnings).collect();
+    assert_eq!(warnings.len(), 3, "{warnings:?}");
+    assert!(warnings[0].contains("\"abcdef\""), "{warnings:?}");
+    assert!(
+        warnings[2].contains("after the closing quote"),
+        "{warnings:?}"
+    );
+    // an ADD DOCUMENT line over 80 bytes is an error at the command
+    let errors = s
+        .run(&format!("ADD DOCUMENT 'ok' '{}'.", "x".repeat(81)), None)
+        .unwrap_err();
+    assert_eq!(errors[0].line, Some(1), "{errors:?}");
 }

@@ -88,6 +88,12 @@ impl Engine {
             old.extend(group_old);
             new.extend(group_new);
         }
+        // a # name is a scratch variable, which the next data pass would drop with its values
+        if let Some(name) = new.iter().find(|n| n.starts_with('#')) {
+            return Err(Error(format!(
+                "{name} is a scratch variable name: a variable of the data cannot be renamed to it"
+            )));
+        }
         if let Some(name) = duplicate(&old) {
             return Err(Error(format!("{name} is renamed twice")));
         }

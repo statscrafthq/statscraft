@@ -166,7 +166,8 @@ pub(crate) struct InputState {
     built: Vec<Dataset>,
     chunks: Vec<Dataset>,
     end_file: bool,
-    /// Records read so far.
+    /// Records read so far, and FREE values taken from a record read before: a run of the
+    /// program that adds to neither does not move on in the data.
     read: usize,
     /// FILE TYPE: its source; a DATA LIST reads the record the RECORD TYPE matched.
     file_type: Option<String>,
@@ -389,6 +390,7 @@ impl Engine {
         program: Program,
         inline: Option<Vec<Record>>,
     ) -> Result<Vec<Table>, Error> {
+        self.check_xsave_files(&program.body)?;
         let mut sources = HashMap::new();
         if let Some(records) = inline {
             sources.insert(String::new(), Source::new(records));
@@ -857,6 +859,9 @@ impl Engine {
                 })
             }
             DataLayout::Free => {
+                // a value left on a record read before moves the program on as a new record
+                // does; the values of a record read again (REREAD) do not
+                let fresh = again.is_none();
                 if let Some((_, record)) = again {
                     source.rest = data_list::values(&record.text, &list.delimiters).into();
                     source.rest_place = record.place;
@@ -865,6 +870,7 @@ impl Engine {
                 while found.len() < list.fields.len() {
                     if let Some(value) = source.rest.pop_front() {
                         found.push((value, source.rest_place.clone()));
+                        read += usize::from(fresh);
                         continue;
                     }
                     let Some((index, record)) = source.take() else {
@@ -1427,6 +1433,9 @@ impl Engine {
                 continue;
             }
             let mut warnings = Vec::new();
+            // the identifier of a new highest-level record goes in only after DUPLICATE=CASE has
+            // built the case of the record before it, which keeps its own identifier
+            let mut new_id = None;
             if let Some(case) = &file_type.case {
                 let field = id_field(case, walk.sections[s].spec.case);
                 let value = read_id(&field, &record, reading, &mut warnings);
@@ -1435,7 +1444,7 @@ impl Engine {
                         Read::Number(n) => Read::Number(*n),
                         Read::Text(t) => Read::Text(t.clone()),
                     });
-                    self.set_id(case, value)?;
+                    new_id = Some((case, value));
                 } else if let Some(top) = &top
                     && !same(top, &value)
                 {
@@ -1483,6 +1492,9 @@ impl Engine {
                 }
                 let names = blank(self, level);
                 self.reset(&names)?;
+            }
+            if let Some((case, value)) = new_id {
+                self.set_id(case, value)?;
             }
             self.state().warnings.extend(warnings);
             self.set_id(&file_type.record, id)?;

@@ -51,7 +51,9 @@
 //!   10^9 or more, or below 10^-3 throughout, are divided by a power of 10 that the caption
 //!   names. Infinities and undefined values show as +Inf, -Inf and NaN. SPACE has no effect on
 //!   a table.
-//! - An error stops the program at the statement that caused it; nothing is saved or written.
+//! - An error stops the program at the statement that caused it; the tables made before it
+//!   still show, and nothing is saved or written. An error writing a file at END MATRIX
+//!   points to the first statement that named the file.
 //! - A loop stopped by MXLOOPS leaves its index at the value the next trip would have had.
 //! - A loop stopped by MXLOOPS gives a warning.
 //! - SAVE, MSAVE and WRITE write their files at END MATRIX; a GET of such a file during the
@@ -246,8 +248,9 @@ struct ReadFile {
 }
 
 /// A text file that WRITE writes.
-#[derive(Default)]
 struct WriteFile {
+    /// The first WRITE to the file: where an error writing it points.
+    span: Span,
     lines: Vec<String>,
     /// HOLD: the last line, still open.
     held: Option<String>,
@@ -255,6 +258,8 @@ struct WriteFile {
 
 /// The cases of SAVE for one file.
 struct SaveFile {
+    /// The first SAVE to the file: where an error writing it points.
+    span: Span,
     names: Vec<String>,
     strings: Vec<bool>,
     rows: Vec<Vec<f64>>,
@@ -262,6 +267,8 @@ struct SaveFile {
 
 /// The records of MSAVE.
 struct MatrixFile {
+    /// The first MSAVE: where an error writing its file points.
+    span: Span,
     outfile: String,
     snames: Vec<String>,
     fnames: Vec<String>,
@@ -311,33 +318,42 @@ impl Engine {
             msave,
             ..
         } = machine;
-        if let Err(fault) = result {
+        // the tables of the statements before an error still show, as output before an error
+        // does; no file of SAVE, MSAVE or WRITE is written
+        let failed = match result {
+            Err(fault) => Some(fault),
+            Ok(()) => self.finish_matrix(writes, saves, msave).err(),
+        };
+        if let Some(fault) = failed {
             self.error_at = Some((fault.span.line, fault.span.column));
             self.end_pass(before.as_ref());
+            self.partial = tables;
             return Err(Error(fault.message));
         }
-        self.finish_matrix(writes, saves, msave)?;
         self.end_pass(before.as_ref());
         Ok(tables)
     }
 
+    /// Writes the files of SAVE, MSAVE and WRITE at END MATRIX; an error points to the
+    /// statement that named the file.
     fn finish_matrix(
         &mut self,
         writes: Vec<(String, WriteFile)>,
         saves: Vec<(Option<String>, SaveFile)>,
         msave: Option<MatrixFile>,
-    ) -> Result<(), Error> {
+    ) -> Run<()> {
         for (file, mut written) in writes {
             written.lines.extend(written.held.take());
             if !self.dry_run {
                 let mut text = written.lines.join("\n");
                 text.push('\n');
                 statscraft_data::write_bytes(&self.path(&file), text.as_bytes())
-                    .map_err(|e| Error(format!("cannot write {file}: {e}")))?;
+                    .map_err(|e| fault(written.span, format!("cannot write {file}: {e}")))?;
             }
         }
         for (target, save) in saves {
-            let data = save_dataset(&save)?;
+            let at = |e: Error| fault(save.span, e.0);
+            let data = save_dataset(&save).map_err(at)?;
             match target {
                 None => {
                     self.park_active();
@@ -346,12 +362,13 @@ impl Engine {
                     self.temporary = None;
                     self.case_limit = None;
                 }
-                Some(file) => self.write_data_file(&file, data)?,
+                Some(file) => self.write_data_file(&file, data).map_err(at)?,
             }
         }
         if let Some(file) = msave {
-            let data = matrix_dataset(&file)?;
-            self.write_data_file(&file.outfile, data)?;
+            let at = |e: Error| fault(file.span, e.0);
+            let data = matrix_dataset(&file).map_err(at)?;
+            self.write_data_file(&file.outfile, data).map_err(at)?;
         }
         Ok(())
     }
@@ -1197,8 +1214,12 @@ impl Machine<'_> {
         {
             Some(at) => at,
             None => {
-                self.writes
-                    .push((write.outfile.clone(), WriteFile::default()));
+                let file = WriteFile {
+                    span,
+                    lines: Vec::new(),
+                    held: None,
+                };
+                self.writes.push((write.outfile.clone(), file));
                 self.writes.len() - 1
             }
         };
@@ -1452,6 +1473,7 @@ impl Machine<'_> {
                 self.saves.push((
                     save.outfile.clone(),
                     SaveFile {
+                        span,
                         names,
                         strings,
                         rows: Vec::new(),
@@ -1654,6 +1676,7 @@ impl Machine<'_> {
         let split = vector(self, &msave.split)?;
         let factor = vector(self, &msave.factor)?;
         let file = self.msave.get_or_insert_with(|| MatrixFile {
+            span,
             outfile: msave.outfile.clone(),
             snames: Vec::new(),
             fnames: Vec::new(),

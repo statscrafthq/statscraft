@@ -428,7 +428,7 @@ impl Engine {
                 | Command::Weight(_)
                 | Command::Display(_)
                 | Command::Cd(_)
-                | Command::SysfileInfo(_) => false,
+                | Command::SysfileInfo(..) => false,
                 // a dictionary command waits only while the kept commands create no variable
                 // it could name, because such a variable exists only once they have run
                 Command::VariableLabels(_)
@@ -471,6 +471,7 @@ impl Engine {
         };
         let places = std::mem::take(&mut self.pending_places);
         let place = |i: usize| places.get(i).cloned().flatten();
+        self.check_xsave_files(&commands)?;
         let base = self.active()?.clone();
         let blocks = std::mem::take(&mut self.blocks);
         let assigned = std::mem::take(&mut self.scratch_assigned);

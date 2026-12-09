@@ -229,9 +229,27 @@ fn main() -> ExitCode {
             json,
             describe(file, session, json).map(|text| print!("{text}")),
         ),
-        Cmd::Run { args, xlsx, charts } => (args.json, run(args, false, &xlsx, Some(&charts))),
-        Cmd::Chart { args, xlsx, charts } => (args.json, add_chart(args, &xlsx, &charts)),
-        Cmd::Check(args) => (args.json, run(args, true, &XlsxArgs::default(), None)),
+        Cmd::Run { args, xlsx, charts } => {
+            let json = args.json;
+            match run(args, false, &xlsx, Some(&charts)) {
+                Ok(code) => return code,
+                Err(failures) => (json, Err(failures)),
+            }
+        }
+        Cmd::Chart { args, xlsx, charts } => {
+            let json = args.json;
+            match add_chart(args, &xlsx, &charts) {
+                Ok(code) => return code,
+                Err(failures) => (json, Err(failures)),
+            }
+        }
+        Cmd::Check(args) => {
+            let json = args.json;
+            match run(args, true, &XlsxArgs::default(), None) {
+                Ok(code) => return code,
+                Err(failures) => (json, Err(failures)),
+            }
+        }
         Cmd::Export(args) => (
             false,
             export(args, std::env::current_dir().ok())
@@ -764,12 +782,14 @@ fn parse_lines(spec: &str) -> Result<(u32, u32), Vec<Failure>> {
     }
 }
 
+/// A run that stopped at an error prints the output of the commands before it, then the
+/// errors, and fails.
 fn run(
     args: RunArgs,
     check_only: bool,
     xlsx: &XlsxArgs,
     charts: Option<&ChartArgs>,
-) -> Result<(), Vec<Failure>> {
+) -> Result<ExitCode, Vec<Failure>> {
     let result = run_result(&args, check_only, xlsx)?;
     if let Some(charts) = charts {
         write_charts(&result, charts)?;
@@ -778,7 +798,15 @@ fn run(
         "{}",
         result.output_with(args.json, check_only, args.vega_lite)
     );
-    Ok(())
+    if result.ok {
+        return Ok(ExitCode::SUCCESS);
+    }
+    if !args.json {
+        for f in &result.errors {
+            eprintln!("error: {}", f.text());
+        }
+    }
+    Ok(ExitCode::FAILURE)
 }
 
 /// The syntax that adds the chart `json` to the output: BEGIN CHART, a Statscraft extension.
@@ -791,7 +819,7 @@ fn add_chart(
     input: ChartFileArgs,
     xlsx: &XlsxArgs,
     charts: &ChartArgs,
-) -> Result<(), Vec<Failure>> {
+) -> Result<ExitCode, Vec<Failure>> {
     let mut args = RunArgs {
         file: Some(input.file),
         text: None,
@@ -851,13 +879,16 @@ fn run_result(
     );
     // shortcut: check runs the commands on a copy (file writes skipped) instead of a separate
     // validation pass, so it costs as much as a run; add a validation pass if that gets slow.
-    let mut result = if check_only {
+    let ran = if check_only {
         session.check(&source, lines)
     } else {
         session.run(&source, lines)
-    }?;
+    };
+    // a run that stopped after some commands keeps their output; the session stays as it was
+    let mut result = ran.or_else(|errors| session.stopped_result(errors))?;
     result.session = args.session.clone();
-    // a run is all or nothing: a failure above returned before anything was saved
+    // for the session a run is all or nothing: a failure above returned, and a run that
+    // stopped (`ok` false) returns below, before anything of the session was saved
     let changed = std::mem::take(&mut result.saved);
     // only when a workbook is written: the plugins' look is for the workbook
     if !check_only && !xlsx.plugin.is_empty() && xlsx.xlsx.is_some() {
@@ -871,7 +902,7 @@ fn run_result(
     }
     // before the session is saved, so a workbook that cannot be written leaves the session as it was
     write_workbook(&result, xlsx)?;
-    if let (false, Some(name)) = (check_only, &args.session) {
+    if let (false, true, Some(name)) = (check_only, result.ok, &args.session) {
         let path = session_file(name)?;
         // also before: a run whose syntax cannot be kept changes nothing
         let trail = keep_trail(&path, &statscraft_engine::live::last_syntax(&session))
@@ -981,7 +1012,8 @@ fn read_output(
 /// Sends a run or check to the window and writes the workbook from its reply.
 fn run_in_window(request: Request, xlsx: &XlsxArgs) -> Result<RunResult, Vec<Failure>> {
     let check_only = request.action == Action::Check;
-    let reply = live::send(&live::endpoint_file(), request)?;
+    // a run that stopped after some commands comes as a failure that holds their output
+    let reply = live::send(&live::endpoint_file(), request).or_else(live::stopped_reply)?;
     let mut result: RunResult = serde_json::from_str(&reply).map_err(|e| {
         vec![Failure::plain(
             "session",
@@ -990,7 +1022,7 @@ fn run_in_window(request: Request, xlsx: &XlsxArgs) -> Result<RunResult, Vec<Fai
     })?;
     // as in a file session, with the settings the window's active data holds after the run;
     // a run without tables has nothing to read them for
-    if !check_only && result.ok && !xlsx.plugin.is_empty() && xlsx.xlsx.is_some() {
+    if !check_only && !xlsx.plugin.is_empty() && xlsx.xlsx.is_some() {
         let tables = result.commands.iter().any(|c| !c.tables.is_empty());
         let attributes = if tables {
             window_attributes()?
@@ -1125,10 +1157,13 @@ fn write_workbook(result: &RunResult, xlsx: &XlsxArgs) -> Result<(), Vec<Failure
             }
         }
     }
+    // a run that stopped: the tables of the commands before the error, then where it stopped
+    let note = result.stop_note();
     let items = commands.iter().flat_map(|(tables, charts)| {
         let tables = tables.iter().map(Item::Table);
         tables.chain(charts.iter().map(Item::Chart))
     });
+    let items = items.chain(note.as_ref().map(Item::Table));
     statscraft_export::write_xlsx(path, items, xlsx.xlsx_one_sheet)
         .map_err(|e| vec![Failure::plain("file", format!("{}: {e}", path.display()))])
 }

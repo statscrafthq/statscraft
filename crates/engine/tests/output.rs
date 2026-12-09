@@ -215,6 +215,8 @@ fn clear_transformations_drops_a_write_behind_commands_that_take_effect_at_once(
     assert_eq!(
         std::fs::read_to_string(&made)
             .unwrap()
+            // WRITE starts the file with a byte order mark
+            .trim_start_matches('\u{feff}')
             .split_whitespace()
             .collect::<Vec<_>>(),
         ["1", "2", "3"]
@@ -237,6 +239,8 @@ fn a_cd_after_a_waiting_write_does_not_move_its_file() {
         ),
     );
     let lines = std::fs::read_to_string(dir.join("kept.txt")).unwrap();
+    // WRITE starts the file with a byte order mark
+    let lines = lines.trim_start_matches('\u{feff}');
     assert_eq!(lines.split_whitespace().collect::<Vec<_>>(), ["2", "3"]);
     assert!(!dir.join("sub").join("kept.txt").exists());
     // the same inside a LOOP, whose CD runs while the loop is being read
@@ -363,6 +367,32 @@ fn sysfile_info_shows_a_file_dictionary_without_opening_it() {
     assert!(info.contains(&("Cases".into(), "3".into())));
     assert!(info.contains(&("Variables".into(), "3".into())));
     assert_eq!(tables[1].rows.len(), 3);
+    assert!(result.commands[0].warnings.is_empty());
+    // the file is not encrypted, so a password is not used, and the warning says so
+    let result = run(
+        &mut s,
+        &format!("SYSFILE INFO '{}' PASSWORD='secret'.", file.display()),
+    );
+    assert_eq!(
+        result.commands[0].warnings,
+        ["SYSFILE INFO: the file is not encrypted, so PASSWORD is not used"]
+    );
+    // GET LOCK and SORT CASES INDEX change nothing on a plain file, and say so
+    let result = run(
+        &mut s,
+        &format!(
+            "GET FILE='{0}' LOCK=YES.\nSORT CASES BY id /OUTFILE='{0}' INDEX=YES SIZE=DEFAULT.",
+            file.display()
+        ),
+    );
+    assert_eq!(
+        result.commands[0].warnings,
+        ["GET: the file is not in a repository, so LOCK is not used"]
+    );
+    assert_eq!(
+        result.commands[1].warnings,
+        ["SORT CASES: INDEX and SIZE are not used: the file is written without an index"]
+    );
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -524,6 +554,37 @@ fn print_places_texts_columns_and_format_lists() {
     );
 }
 
+/// A format after a list of variables applies to each variable of the list, with the skips
+/// around it each time.
+#[test]
+fn one_format_after_a_list_applies_to_every_variable_of_it() {
+    let mut s = session();
+    let result = run(&mut s, "PRINT /id score (F7.2,1X).\nEXECUTE.");
+    let lines = &pages(&result)[0];
+    assert_eq!(lines[..2], ["   1.00   12.50", "   2.00   -3.00"]);
+    let error = fails(&mut s, "PRINT /id name score (F3,A6).\nEXECUTE.");
+    assert!(
+        error.contains("3 variables but 2 formats: give one format, or one per variable"),
+        "{error}"
+    );
+}
+
+/// System variables show on PRINT and WRITE in the formats the manual gives them: $CASENUM
+/// in F8.0.
+#[test]
+fn print_and_write_show_system_variables() {
+    let mut s = session();
+    let result = run(
+        &mut s,
+        "PRINT /$CASENUM id.\nWRITE /$casenum (F2) id.\nEXECUTE.",
+    );
+    let lines = &pages(&result)[0];
+    assert_eq!(
+        lines[..4],
+        ["       1   1 ", " 1  1", "       2   2 ", " 2  2"]
+    );
+}
+
 #[test]
 fn print_eject_starts_a_page_and_print_space_adds_lines() {
     let mut s = session();
@@ -584,7 +645,12 @@ fn print_table_records_and_errors() {
         result.commands[1].warnings,
         ["RECORDS=1 does not match the 2 lines given; RECORDS is ignored"]
     );
-    assert!(fails(&mut s, "PRINT /id name (F3).\nEXECUTE.").contains("2 variables but 1 formats"));
+    // one format after a list goes to every variable of it, so a string among them needs A
+    assert!(fails(&mut s, "PRINT /id name (F3).\nEXECUTE.").contains("give it an A format"));
+    assert!(
+        fails(&mut s, "PRINT /id name score (F3, A6).\nEXECUTE.")
+            .contains("3 variables but 2 formats")
+    );
     assert!(fails(&mut s, "PRINT /name (F3).\nEXECUTE.").contains("give it an A format"));
     assert!(fails(&mut s, "PRINT /id score 1-5.\nEXECUTE.").contains("shared equally"));
     assert!(fails(&mut s, "PRINT /nothing.\nEXECUTE.").contains("unknown variable"));
@@ -610,13 +676,38 @@ fn write_to_files_in_encodings() {
     let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
     assert_eq!(
         read("w.txt"),
-        "  1Ann     12.50\n  2Bob     -3.00\n  3Cy           \n"
+        "\u{feff}  1Ann     12.50\n  2Bob     -3.00\n  3Cy           \n"
     );
+    // DATA LIST reads that file back: the mark is not part of the first record
+    let mut back = session();
+    run(
+        &mut back,
+        &format!(
+            "DATA LIST FILE='{}' /id 1-3 score 10-15.\nEXECUTE.",
+            file("w.txt")
+        ),
+    );
+    let data = back.dataset().unwrap();
+    assert_eq!(numbers(data, "id"), [Some(1.0), Some(2.0), Some(3.0)]);
+    assert_eq!(numbers(data, "score"), [Some(12.5), Some(-3.0), None]);
     assert_eq!(read("p.txt"), "   1 \n1h\n \n   2 \n1h\n \n   3 \n1h\n \n");
     assert_eq!(read("u8.txt"), "Ann   \nBob   \nCy    \n");
     let bytes = std::fs::read(dir.join("u16.txt")).unwrap();
     assert_eq!(bytes[..4], [0xFF, 0xFE, b'A', 0]);
     assert_eq!(bytes.len(), 2 + 3 * 7 * 2);
+    // WRITE BOM=NO leaves the mark out of the default UTF-8 file; BOM=NO leaves it out of a
+    // PRINT file in a named UTF encoding
+    run(
+        &mut s,
+        &format!(
+            "WRITE OUTFILE='{0}' BOM=NO /id.\n\
+             PRINT OUTFILE='{1}' ENCODING='UTF-8' BOM=NO /id.\nEXECUTE.",
+            file("yes.txt"),
+            file("no.txt")
+        ),
+    );
+    assert_eq!(read("yes.txt"), "  1\n  2\n  3\n");
+    assert_eq!(read("no.txt"), "   1 \n   2 \n   3 \n");
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -651,7 +742,7 @@ fn print_and_write_formats_set_one_format_each() {
     assert_eq!(data.variable("id").unwrap().write_format(), "F5.1");
     assert_eq!(
         std::fs::read_to_string(&out).unwrap(),
-        "  1.0  12.50\n  2.0  -3.00\n  3.0       \n"
+        "\u{feff}  1.0  12.50\n  2.0  -3.00\n  3.0       \n"
     );
     // FORMATS sets both again
     run(&mut s, "FORMATS id (F4).");
@@ -705,6 +796,101 @@ fn xsave_writes_the_cases_as_they_pass() {
     let saved = Dataset::read_sav(&file).unwrap();
     assert_eq!(numbers(&saved, "id"), [Some(101.0), Some(102.0)]);
     assert_eq!(numbers(s.dataset().unwrap(), "id"), [Some(1.0), Some(2.0)]);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn two_xsave_commands_may_not_write_one_file() {
+    // one XSAVE per file in a set of transformations, even when the two are written alike;
+    // before, two alike wrote every case twice
+    let dir = folder("xsave-twice");
+    let file = dir.join("x.sav").display().to_string();
+    let mut s = session();
+    let message = fails(
+        &mut s,
+        &format!(
+            "XSAVE OUTFILE='{file}'.\nCOMPUTE z = id * 10.\nXSAVE OUTFILE='{file}'.\nEXECUTE."
+        ),
+    );
+    assert!(
+        message.contains(&format!("two XSAVE commands write {file} in one data pass")),
+        "{message}"
+    );
+    assert!(!std::path::Path::new(&file).exists());
+    // one XSAVE inside DO REPEAT is one command per round: two rounds, the same error
+    let message = fails(
+        &mut s,
+        &format!("DO REPEAT k = 1 2.\nXSAVE OUTFILE='{file}'.\nEND REPEAT.\nEXECUTE."),
+    );
+    assert!(
+        message.contains(&format!("two XSAVE commands write {file} in one data pass")),
+        "{message}"
+    );
+    assert!(!std::path::Path::new(&file).exists());
+    // a stand-in in the file name gives each round its own file, which is fine
+    let (a, b) = (dir.join("a.sav"), dir.join("b.sav"));
+    run(
+        &mut s,
+        &format!(
+            "DO REPEAT f = '{}' '{}'.\nXSAVE OUTFILE=f.\nEND REPEAT.\nEXECUTE.",
+            a.display(),
+            b.display()
+        ),
+    );
+    for path in [a, b] {
+        let saved = Dataset::read_sav(&path).unwrap();
+        assert_eq!(saved.case_count(), s.dataset().unwrap().case_count());
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn save_unselected_delete_and_permissions() {
+    let dir = folder("save-unselected");
+    let file = dir.join("kept.sav").display().to_string();
+    let mut s = session();
+    // FILTER: case 2 is left out of the file, and the file is made read-only
+    run(
+        &mut s,
+        &format!(
+            "COMPUTE keep = id <> 2.\nFILTER BY keep.\n\
+             SAVE OUTFILE='{file}' /UNSELECTED=DELETE /PERMISSIONS=READONLY."
+        ),
+    );
+    let saved = Dataset::read_sav(&file).unwrap();
+    assert_eq!(numbers(&saved, "id"), [Some(1.0), Some(3.0)]);
+    assert!(std::fs::metadata(&file).unwrap().permissions().readonly());
+    // RETAIN, the default, writes every case; WRITEABLE replaces the read-only file
+    run(
+        &mut s,
+        &format!("SAVE OUTFILE='{file}' /UNSELECTED=RETAIN /PERMISSIONS=WRITEABLE."),
+    );
+    let saved = Dataset::read_sav(&file).unwrap();
+    assert_eq!(numbers(&saved, "id"), [Some(1.0), Some(2.0), Some(3.0)]);
+    assert!(!std::fs::metadata(&file).unwrap().permissions().readonly());
+    // USE: the cases outside the range are left out
+    run(
+        &mut s,
+        &format!("FILTER OFF.\nUSE 2 THRU 3.\nSAVE OUTFILE='{file}' /UNSELECTED=DELETE."),
+    );
+    let saved = Dataset::read_sav(&file).unwrap();
+    assert_eq!(numbers(&saved, "id"), [Some(2.0), Some(3.0)]);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn sort_cases_outfile_saves_the_sorted_cases() {
+    let dir = folder("sort-outfile");
+    let file = dir.join("sorted.sav").display().to_string();
+    let mut s = session();
+    run(
+        &mut s,
+        &format!("SORT CASES BY score /OUTFILE='{file}' INDEX=NO /PASSPROTECT PASSWORD=NONE."),
+    );
+    let saved = Dataset::read_sav(&file).unwrap();
+    // scores 12.5, -3 and system-missing, low to high; system-missing sorts first
+    assert_eq!(numbers(&saved, "id"), [Some(3.0), Some(2.0), Some(1.0)]);
+    assert_eq!(numbers(&saved, "id"), numbers(s.dataset().unwrap(), "id"));
     std::fs::remove_dir_all(dir).unwrap();
 }
 

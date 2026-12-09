@@ -13,7 +13,7 @@ EXPORT OUTFILE='path' | handle [/TYPE=COMM | TAPE] [/UNSELECTED=RETAIN | DELETE]
 
 KEEP, DROP and RENAME shape the file only, in the order written; KEEP sets the order of the variables. Each MAP shows the variables as the subcommands before it leave them.
 
-UNSELECTED=DELETE leaves out the cases FILTER leaves out. DIGITS rounds values that are not whole to n significant digits; without it every value is written exactly.
+UNSELECTED=DELETE leaves out the cases FILTER or USE leaves out. DIGITS rounds values that are not whole to n significant digits; without it every value is written exactly.
 
 The file holds names (upper case, at most 8 bytes: longer ones are shortened and made unique, as MYLONGRO and MYLONG\_2), variable and value labels, missing values, formats, the weight variable and documents. Strings hold at most 255 bytes.
 

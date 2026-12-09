@@ -101,11 +101,15 @@ impl Engine {
             Some(encoding) => {
                 statscraft_syntax::decode_text(&bytes, Some(&encoding)).map_err(Error)?
             }
-            None => (
-                String::from_utf8(bytes)
-                    .map_err(|_| Error(format!("{file} is not UTF-8 text; save it as UTF-8")))?,
-                false,
-            ),
+            None => {
+                let mut text = String::from_utf8(bytes)
+                    .map_err(|_| Error(format!("{file} is not UTF-8 text; save it as UTF-8")))?;
+                // the byte order mark that WRITE puts first is no data
+                if text.starts_with('\u{feff}') {
+                    text.replace_range(..3, "");
+                }
+                (text, false)
+            }
         };
         let records = text.lines().enumerate().map(|(i, line)| Record {
             place: format!("record {} of {file}", i + 1),

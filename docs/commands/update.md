@@ -7,7 +7,7 @@ Replace values of a primary file with the values of transaction files, by key.
 ## Syntax
 
 ```text
-UPDATE FILE=* | 'path' | dataset [/RENAME=(old = new) ...] [/IN=var]
+UPDATE FILE=* | 'path' [PASSWORD='text'] | dataset [/RENAME=(old = new) ...] [/IN=var]
        /FILE=... [/RENAME=...] [/IN=var] [/FILE=...] /BY varlist
        [/MAP] [/KEEP=varlist [ALL]] [/DROP=varlist].
 ```
@@ -16,7 +16,7 @@ The first FILE is the primary file, which may hold each key once; the others are
 
 IN adds a variable at the end, 1 for the cases that file holds, else 0 (F1.0); KEEP and DROP cannot name it. MAP lists the variables at that point with their names in each file.
 
-There is no FIRST or LAST, since every key gives one case. The weight and the documents follow MATCH FILES. FILE=\* cannot follow TEMPORARY. ALL at the end of KEEP keeps the other variables after the ones named.
+There is no FIRST or LAST, since every key gives one case. The weight and the documents follow MATCH FILES. FILE=\* cannot follow TEMPORARY. ALL at the end of KEEP keeps the other variables after the ones named. PASSWORD after a FILE is read and changes nothing: encrypted data files cannot be read.
 
 ## Example
 

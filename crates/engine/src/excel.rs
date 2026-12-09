@@ -15,7 +15,11 @@ fn number_format(format: &str, value: f64) -> String {
         .unwrap_or(format.len());
     let (kind, size) = format.split_at(letters);
     let decimals = match size.split_once('.') {
-        _ if format.is_empty() => usize::from(value.fract() != 0.0) * 2,
+        // as the text shows it (`plain_text`)
+        _ if format.is_empty() => match crate::format::plain_decimals(value) {
+            Some(decimals) => decimals,
+            None => return "0.0E+00".to_string(),
+        },
         Some((_, d)) => d.parse().unwrap_or(0),
         None => 0,
     };

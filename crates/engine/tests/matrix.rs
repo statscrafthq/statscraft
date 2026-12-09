@@ -1309,6 +1309,43 @@ fn errors_stop_the_program_at_their_statement() {
     );
     assert!(failed.is_err());
     assert!(session.dataset().is_none());
+    // the tables before the error still show, and the files of SAVE and WRITE are not written
+    let dir = std::env::temp_dir().join(format!("statscraft-matrix-stop-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let out = dir.join("never.txt");
+    let source = format!(
+        "MATRIX.\nPRINT {{7, 8}}.\nWRITE {{1}} /OUTFILE='{}' /FIELD=1 TO 8.\nPRINT NOPE.\n\
+         PRINT {{9}}.\nEND MATRIX.",
+        out.display()
+    );
+    let errors = session.run(&source, None).unwrap_err();
+    assert_eq!(errors[0].line, Some(4));
+    let stopped = session.take_stopped();
+    assert_eq!(stopped.commands.len(), 1);
+    assert_eq!(stopped.commands[0].name, "MATRIX");
+    let tables = &stopped.commands[0].tables;
+    assert_eq!(
+        tables.len(),
+        1,
+        "the PRINT before the error, not the one after"
+    );
+    close(&numbers(&tables[0]), &[&[7.0, 8.0]], "kept");
+    assert!(!out.exists());
+    // an error writing a file at END MATRIX points to the statement that named it
+    let blocked = dir.join("plain-file");
+    std::fs::write(&blocked, "a file, not a folder").unwrap();
+    let source = format!(
+        "MATRIX.\nPRINT {{7}}.\nWRITE {{1}} /OUTFILE='{}' /FIELD=1 TO 8.\nEND MATRIX.",
+        blocked.join("x.txt").display()
+    );
+    let errors = session.run(&source, None).unwrap_err();
+    assert_eq!(
+        (errors[0].line, errors[0].column),
+        (Some(3), Some(1)),
+        "{errors:?}"
+    );
+    assert_eq!(session.take_stopped().commands[0].tables.len(), 1);
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]

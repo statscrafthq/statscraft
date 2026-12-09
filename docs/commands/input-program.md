@@ -9,11 +9,10 @@ Start an input program: commands that build the cases of a new active dataset.
 ```text
 INPUT PROGRAM.
   DATA LIST, REREAD, REPEATING DATA, END CASE, END FILE and transformations
+  END INPUT PROGRAM.
 ```
 
-END INPUT PROGRAM.
-
-The commands run again and again, each time from the top, until a DATA LIST runs out of data or END FILE runs. Each run builds a case at its end, or at each END CASE when the program has one. Before each case the variables are blank or system-missing again, except scratch variables and those named on LEAVE. A run that reads no record and does not end the file is an error, since it would repeat forever. SELECT IF, SAMPLE, FILTER, TEMPORARY and procedures cannot stand inside. The program runs right away, or at BEGIN DATA when it reads inline data.
+The commands run again and again, each time from the top, until a DATA LIST runs out of data or END FILE runs. Each run builds a case at its end, or at each END CASE when the program has one. Before each case the variables are blank or system-missing again, except scratch variables and those named on LEAVE. A run that reads no data and does not end the file is an error, since it would repeat forever. SELECT IF, SAMPLE, FILTER, TEMPORARY and procedures cannot stand inside. The program runs right away, or at BEGIN DATA when it reads inline data.
 
 ## Example
 

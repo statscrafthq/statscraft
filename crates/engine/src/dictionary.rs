@@ -12,6 +12,7 @@ use crate::{Cell, Engine, Error, Table, format_value};
 use statscraft_data::{Dataset, MissingValues, NewValues, Values, cut_to};
 use statscraft_syntax::{
     AlterTarget, AlterType, ApplyDictionary, AttributeChange, Command, FileOption, FormatType,
+    VarItem,
 };
 
 /// Today as YYYY-MM-DD, from the system clock (UTC).
@@ -157,18 +158,25 @@ impl Engine {
             Command::AddValueLabels(groups) => {
                 for group in groups {
                     for name in self.expand(&group.vars)? {
-                        let data = self.active_mut()?;
-                        let mut labels = data.variable(&name)?.value_labels().to_vec();
+                        let mut labels = self.active()?.variable(&name)?.value_labels().to_vec();
                         for (value, label) in &group.labels {
-                            let value = crate::value(value);
+                            let value = self.dated(&name, crate::value(value))?;
+                            let value = self.fit_value(&name, value);
                             labels.retain(|(v, _)| *v != value);
                             labels.push((value, label.clone()));
                         }
-                        data.set_value_labels(&name, labels)?;
+                        self.active_mut()?.set_value_labels(&name, labels)?;
                     }
                 }
             }
-            Command::FileLabel(label) => self.active_mut()?.set_file_label(Some(label)),
+            Command::FileLabel(label, cut) => {
+                self.active_mut()?.set_file_label(Some(label));
+                if *cut {
+                    self.warn(format!(
+                        "FILE LABEL: the text after the closing quote is not part of the label, which is \"{label}\""
+                    ));
+                }
+            }
             Command::AddDocument(lines) => {
                 let data = self.active_mut()?;
                 let mut documents = data.documents().to_vec();
@@ -463,6 +471,24 @@ impl Engine {
             for name in &source_names {
                 if data.variable_index(name).is_none() {
                     data.copy_variable(&source, name, &blank)?;
+                }
+            }
+        }
+        // with SOURCE and TARGET, a TARGET name the active dataset lacks is made from the one
+        // SOURCE variable, with its dictionary entry and no values
+        if let (true, true, Some(items), [from]) = (
+            apply.newvars,
+            one_to_many,
+            &apply.target,
+            source_names.as_slice(),
+        ) {
+            let data = self.dataset.get_or_insert_with(|| Dataset::new(0));
+            let blank = vec![None; data.case_count()];
+            for item in items {
+                if let VarItem::Name(name) = item
+                    && data.variable_index(name).is_none()
+                {
+                    data.copy_variable_as(&source, from, name, &blank)?;
                 }
             }
         }

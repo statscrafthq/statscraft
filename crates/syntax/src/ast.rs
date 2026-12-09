@@ -7,6 +7,8 @@ pub enum Command {
         file: String,
         /// `/KEEP`, `/DROP` and `/RENAME` in the order written.
         options: Vec<FileOption>,
+        /// LOCK and PASSWORD as given: they change nothing on a plain file, with a warning.
+        ignored: Vec<String>,
     },
     Save {
         outfile: String,
@@ -14,6 +16,10 @@ pub enum Command {
         compression: Option<Compression>,
         /// `/KEEP`, `/DROP` and `/RENAME` in the order written; the active dataset stays as is.
         options: Vec<FileOption>,
+        /// UNSELECTED=DELETE: the cases that FILTER or USE leaves out are not written.
+        delete_unselected: bool,
+        /// PERMISSIONS=READONLY is Some(true), WRITEABLE Some(false).
+        read_only: Option<bool>,
     },
     /// (variable, label) pairs in source order.
     VariableLabels(Vec<(String, String)>),
@@ -27,7 +33,9 @@ pub enum Command {
     Frequencies(Frequencies),
     Execute,
     Count(Vec<Count>),
-    SortCases(Vec<SortKey>),
+    /// The keys, and /OUTFILE: a data file the sorted cases are saved to.
+    /// The keys, OUTFILE, and the OUTFILE settings given that change nothing (INDEX, SIZE).
+    SortCases(Vec<SortKey>, Option<String>, Vec<String>),
     /// (old names, new names) groups. All groups rename at the same moment, so names may swap.
     RenameVariables(Vec<(Vec<VarItem>, Vec<VarItem>)>),
     DeleteVariables(Vec<VarItem>),
@@ -259,7 +267,8 @@ pub enum Command {
     List(List),
     /// Like VALUE LABELS, but the other labels of the variables stay.
     AddValueLabels(Vec<ValueLabels>),
-    FileLabel(String),
+    /// The label, and whether text after its closing quote was left out of it.
+    FileLabel(String, bool),
     /// DOCUMENT or ADD DOCUMENT: the lines to add.
     AddDocument(Vec<String>),
     DropDocuments,
@@ -317,7 +326,8 @@ pub enum Command {
     /// `ERASE FILE='path'`
     Erase(String),
     /// `SYSFILE INFO FILE='path'`
-    SysfileInfo(String),
+    /// The file, and whether PASSWORD was given (unused: only unencrypted files are read).
+    SysfileInfo(String, bool),
     Permissions {
         file: String,
         read_only: bool,
@@ -1956,6 +1966,9 @@ pub enum MissingValue {
     Value(Value),
     /// `low THRU high`
     Range(Bound, Bound),
+    /// `'low' THRU 'high'`, an end None for LOWEST or HIGHEST: a range of a date variable written
+    /// in its format. Only MISSING VALUES reads it.
+    QuotedRange(Option<String>, Option<String>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

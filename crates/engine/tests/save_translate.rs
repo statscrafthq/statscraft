@@ -321,7 +321,9 @@ fn types_and_options_that_are_refused() {
         ),
         (
             "SAVE TRANSLATE OUTFILE='a.xlsx' /APPEND.",
-            "subcommand APPEND of SAVE TRANSLATE is not supported",
+            "SAVE TRANSLATE writes a new file with one sheet and does not add a sheet to a \
+             workbook or rows to a database table, so APPEND is refused; write each sheet to a \
+             file of its own",
         ),
         (
             "SAVE TRANSLATE OUTFILE='a.csv' /TEXTOPTIONS DELIMITER=',' DECIMAL=COMMA.",

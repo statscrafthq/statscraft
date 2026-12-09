@@ -586,6 +586,22 @@ fn format_arg(function: &str, expr: &Expr) -> Result<(String, usize, usize), Err
 
 /// The first `width` characters of `text` read in the format `kind`; the SET BLANKS value when
 /// they are blank, None when they cannot be read.
+/// `text` read with the format `format` (such as DATE11) as NUMBER reads it, the width at least
+/// the length of the text; None when the text is no value of the format or NUMBER cannot read
+/// with it.
+pub(crate) fn read_with(
+    text: &str,
+    format: &str,
+    reading: crate::data_list::Reading,
+) -> Option<f64> {
+    let letters = format.find(|c: char| !c.is_ascii_alphabetic());
+    let (kind, size) = format.split_at(letters.unwrap_or(format.len()));
+    let (width, decimals) = size.split_once('.').unwrap_or((size, "0"));
+    let width = width.parse::<usize>().ok()?.max(text.chars().count());
+    let kind = kind.to_ascii_uppercase();
+    read_number(text, &kind, width, decimals.parse().ok()?, reading)
+}
+
 fn read_number(
     text: &str,
     kind: &str,

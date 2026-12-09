@@ -15,7 +15,7 @@ use crate::{
     Dataset, Dictionary, Error, Measure, MissingValues, MultipleResponseSet, Value, VariableDef,
     VariableSet, non_empty,
 };
-use arrow::array::RecordBatch;
+use arrow::array::{Array, AsArray, RecordBatch};
 use arrow::datatypes::{DataType, Field, Schema};
 use statscraft_sav::constants::SavFormat;
 use std::path::Path;
@@ -144,11 +144,21 @@ impl Dataset {
         let columns = batch.columns().to_vec();
         let mut variables = Vec::with_capacity(batch.num_columns());
         for (name, column) in meta.variable_names.iter().zip(batch.columns()) {
-            let format = meta.variable_formats.swap_remove(name).unwrap_or_default();
+            let mut format = meta.variable_formats.swap_remove(name).unwrap_or_default();
+            let mut write_format = meta.variable_write_formats.swap_remove(name);
             let width = (column.data_type() == &DataType::Utf8View).then(|| {
                 // the declared width is in the format (A10, AHEX20 for 10 bytes); the reader's
                 // storage width is padded
-                statscraft_sav::constants::SavFormat::string_width(&format).unwrap_or(0)
+                let declared =
+                    statscraft_sav::constants::SavFormat::string_width(&format).unwrap_or(0);
+                // text of a code-page file can take more bytes in UTF-8 than its width: the
+                // variable widens to its longest value, so nothing is cut
+                let width = declared.max(longest(column.as_ref()));
+                if width > declared {
+                    format = format!("A{width}");
+                    write_format = None;
+                }
+                width
             });
             variables.push(VariableDef {
                 name: name.clone(),
@@ -179,7 +189,7 @@ impl Dataset {
                         .into_iter()
                         .flatten()
                         .collect(),
-                    write_format: meta.variable_write_formats.swap_remove(name),
+                    write_format,
                 },
             });
         }
@@ -479,6 +489,15 @@ fn writer_missing(missing: &MissingValues) -> Vec<statscraft_sav::MissingSpec> {
             .map(|s| MissingSpec::StringValue(s.clone()))
             .collect(),
     }
+}
+
+/// The longest value of a string column in UTF-8 bytes, trailing blanks left out.
+fn longest(column: &dyn Array) -> usize {
+    let values = column.as_string_view().iter().flatten();
+    values
+        .map(|v| v.trim_end_matches(' ').len())
+        .max()
+        .unwrap_or(0)
 }
 
 /// The canonical name of an encoding `write_sav` can write in.

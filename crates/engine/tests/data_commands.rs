@@ -445,6 +445,11 @@ RENAME VARIABLES region = area weight = w.",
             "RENAME VARIABLES (age = x) (AGE = y).",
             "age is renamed twice",
         ),
+        // a scratch name would lose the variable and its values at the next data pass
+        (
+            "RENAME VARIABLES (age = #x).",
+            "#x is a scratch variable name: a variable of the data cannot be renamed to it",
+        ),
         (
             "RENAME VARIABLES (resp_id = id) (id = id2).",
             "unknown variable id",

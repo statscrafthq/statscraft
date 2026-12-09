@@ -8,15 +8,6 @@ use crate::error::SyntaxError;
 use crate::lexer::{Punct, TokenKind};
 use crate::parser::{PResult, Parser};
 
-const FILE_SUBCOMMANDS: [&str; 6] = [
-    "KEEP",
-    "DROP",
-    "RENAME",
-    "NAMES",
-    "PERMISSIONS",
-    "UNSELECTED",
-];
-
 /// `[/]KEYWORD[=]'path'`
 fn file_path(p: &mut Parser, keyword: &str) -> PResult<String> {
     p.eat(Punct::Slash);
@@ -47,42 +38,123 @@ pub(crate) fn file_option(p: &mut Parser) -> PResult<Option<FileOption>> {
 
 pub(crate) fn get(p: &mut Parser) -> PResult<Command> {
     let file = file_path(p, "FILE")?;
+    // LOCK is about files kept in a repository and PASSWORD about an encrypted file, which
+    // cannot be read; on a plain file both change nothing, so they are read and noted
+    let mut ignored = Vec::new();
+    loop {
+        if p.eat_word("LOCK") {
+            p.eat(Punct::Eq);
+            if !p.eat_word("YES") && !p.eat_word("NO") {
+                return Err(p.unexpected(&["YES", "NO"]));
+            }
+            ignored.push("LOCK".to_string());
+        } else if p.eat_word("PASSWORD") {
+            p.eat(Punct::Eq);
+            p.string("a quoted password")?;
+            ignored.push("PASSWORD".to_string());
+        } else {
+            break;
+        }
+    }
     let mut options = Vec::new();
     while p.eat(Punct::Slash) {
         match file_option(p)? {
             Some(option) => options.push(option),
-            None => return Err(p.subcommand_error("GET", &FILE_SUBCOMMANDS)),
+            None => return Err(p.subcommand_error("GET", &[])),
         }
     }
     p.finish(&["'/'"])?;
-    Ok(Command::Get { file, options })
+    Ok(Command::Get {
+        file,
+        options,
+        ignored,
+    })
 }
 
 pub(crate) fn save(p: &mut Parser) -> PResult<Command> {
     let outfile = file_path(p, "OUTFILE")?;
     let mut compression = None;
     let mut options = Vec::new();
+    let mut delete_unselected = false;
+    let mut read_only = None;
     while p.eat(Punct::Slash) {
+        let start = p.pos;
         if let Some(option) = file_option(p)? {
             options.push(option);
-            continue;
-        }
-        compression = Some(if p.eat_keyword("COMPRESSED") {
-            Compression::Compressed
-        } else if p.eat_keyword("UNCOMPRESSED") {
-            Compression::Uncompressed
-        } else if p.eat_keyword("ZCOMPRESSED") {
-            Compression::ZCompressed
+        } else if p.eat_keyword("UNSELECTED") {
+            p.eat(Punct::Eq);
+            delete_unselected = p.eat_keyword("DELETE");
+            if !delete_unselected {
+                p.eat_keyword("RETAIN");
+            }
+        } else if p.eat_keyword("PERMISSIONS") {
+            p.eat(Punct::Eq);
+            read_only = Some(crate::output::read_only(p)?);
+        } else if p.eat_keyword("VERSION") {
+            p.eat(Punct::Eq);
+            // 3, the default, is the only form written
+            if let Some(version) = p.number()
+                && version != 3.0
+            {
+                return Err(SyntaxError::new(
+                    p.span_from(start),
+                    "SAVE writes the file in the form of VERSION=3 only, which keeps long names \
+                     and long strings; VERSION=2 is refused",
+                ));
+            }
+        } else if p.eat_keyword("PASSPROTECT") {
+            passprotect_none(p, start, "SAVE")?;
+        } else if p.at_keyword("NAMES") {
+            return Err(SyntaxError::new(
+                p.span(),
+                "SAVE /NAMES is refused: the file keeps the long names, and the 8-byte names \
+                 that the writer adds for older readers are not listed",
+            ));
         } else {
-            return Err(p.subcommand_error("SAVE", &FILE_SUBCOMMANDS));
-        });
+            compression = Some(if p.eat_keyword("COMPRESSED") {
+                Compression::Compressed
+            } else if p.eat_keyword("UNCOMPRESSED") {
+                Compression::Uncompressed
+            } else if p.eat_keyword("ZCOMPRESSED") {
+                Compression::ZCompressed
+            } else {
+                return Err(p.subcommand_error("SAVE", &[]));
+            });
+        }
     }
     p.finish(&["'/'"])?;
     Ok(Command::Save {
         outfile,
         compression,
         options,
+        delete_unselected,
+        read_only,
     })
+}
+
+/// `PASSPROTECT PASSWORD=NONE [ENCRYPTEDPW=NO|YES]`, after the word PASSPROTECT: a password is
+/// refused, since Statscraft does not encrypt data files.
+pub(crate) fn passprotect_none(p: &mut Parser, start: usize, command: &str) -> PResult<()> {
+    if !p.eat_keyword("PASSWORD") {
+        return Err(p.unexpected(&["PASSWORD"]));
+    }
+    p.eat(Punct::Eq);
+    if !p.eat_keyword("NONE") {
+        return Err(SyntaxError::new(
+            p.span_from(start),
+            format!(
+                "Statscraft does not encrypt data files: {command} takes PASSPROTECT \
+                 PASSWORD=NONE only"
+            ),
+        ));
+    }
+    if p.eat_keyword("ENCRYPTEDPW") {
+        p.eat(Punct::Eq);
+        if !p.eat_keyword("NO") && !p.eat_keyword("YES") {
+            return Err(p.unexpected(&["NO", "YES"]));
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn variable_labels(p: &mut Parser) -> PResult<Command> {
@@ -99,6 +171,8 @@ pub(crate) fn variable_labels(p: &mut Parser) -> PResult<Command> {
 
 pub(crate) fn value_labels(p: &mut Parser) -> PResult<Command> {
     let mut groups = Vec::new();
+    // the manual's examples also write VALUE LABELS=var ...
+    p.eat(Punct::Eq);
     p.eat(Punct::Slash);
     loop {
         let vars = p.var_list()?;
@@ -140,7 +214,7 @@ pub(crate) fn missing_values(p: &mut Parser) -> PResult<Command> {
     groups(p, |p| {
         let start = p.pos;
         let mut values = Vec::new();
-        while let Some(value) = p.value_or_range()? {
+        while let Some(value) = missing_value(p)? {
             values.push(value);
             p.eat(Punct::Comma);
         }
@@ -149,7 +223,7 @@ pub(crate) fn missing_values(p: &mut Parser) -> PResult<Command> {
         }
         let ranges = values
             .iter()
-            .filter(|v| matches!(v, MissingValue::Range(..)))
+            .filter(|v| matches!(v, MissingValue::Range(..) | MissingValue::QuotedRange(..)))
             .count();
         let limit = if ranges == 0 { 3 } else { 2 };
         if ranges > 1 || values.len() > limit {
@@ -161,6 +235,37 @@ pub(crate) fn missing_values(p: &mut Parser) -> PResult<Command> {
         Ok(values)
     })
     .map(Command::MissingValues)
+}
+
+/// A missing value or range; a range may have quoted ends, as a date variable's values are
+/// written in its format ('01-JAN-2020' THRU HI).
+fn missing_value(p: &mut Parser) -> PResult<Option<MissingValue>> {
+    let start = p.pos;
+    let low = if p.eat_word("LO") || p.eat_keyword("LOWEST") {
+        None
+    } else if let Some(TokenKind::Str(text)) = p.peek() {
+        let text = text.clone();
+        p.pos += 1;
+        Some(text)
+    } else {
+        return p.value_or_range();
+    };
+    let quoted_high = matches!(p.peek_at(1), Some(TokenKind::Str(_)));
+    if !p.eat_keyword("THRU") || (low.is_none() && !quoted_high) {
+        // a plain value, or a range with no quoted end
+        p.pos = start;
+        return p.value_or_range();
+    }
+    let high = if p.eat_word("HI") || p.eat_keyword("HIGHEST") {
+        None
+    } else if let Some(TokenKind::Str(text)) = p.peek() {
+        let text = text.clone();
+        p.pos += 1;
+        Some(text)
+    } else {
+        return Err(p.unexpected(&["a quoted value", "HIGHEST"]));
+    };
+    Ok(Some(MissingValue::QuotedRange(low, high)))
 }
 
 pub(crate) fn variable_level(p: &mut Parser) -> PResult<Command> {
@@ -302,6 +407,7 @@ fn recode_mapping(p: &mut Parser) -> PResult<RecodeMapping> {
             match p.value_or_range()? {
                 Some(MissingValue::Value(value)) => RecodeInput::Value(value),
                 Some(MissingValue::Range(low, high)) => RecodeInput::Range(low, high),
+                Some(MissingValue::QuotedRange(..)) => unreachable!("only MISSING VALUES reads it"),
                 None if inputs.is_empty() => {
                     return Err(p.unexpected(&["a value", "a range", "MISSING", "SYSMIS", "ELSE"]));
                 }

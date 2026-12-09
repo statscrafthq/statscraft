@@ -63,13 +63,17 @@ fn file_commands_need_their_keywords() {
     assert!(err("ERASE 'a.txt'.").contains("expected: FILE"));
     assert_eq!(
         one("SYSFILE INFO 'x.sav'."),
-        Command::SysfileInfo("x.sav".into())
+        Command::SysfileInfo("x.sav".into(), false)
     );
     assert_eq!(
         one("SYSFILE INFO FILE='x.sav'."),
-        Command::SysfileInfo("x.sav".into())
+        Command::SysfileInfo("x.sav".into(), false)
     );
-    assert!(err("SYSFILE INFO 'x.sav' PASSWORD='p'.").contains("encrypted"));
+    // a password is read and noted: an unencrypted file ignores it, with a warning
+    assert_eq!(
+        one("SYSFILE INFO FILE='x.sav' PASSWORD='p'."),
+        Command::SysfileInfo("x.sav".into(), true)
+    );
     assert_eq!(
         one("PERMISSIONS FILE='x.sav' /PERMISSIONS READONLY."),
         Command::Permissions {
@@ -227,13 +231,16 @@ fn print_reads_subcommands_then_lines_of_items() {
     let p = print("WRITE OUTFILE=out ENCODING='UTF16LE' BOM=NO /ALL.");
     assert_eq!(p.kind, PrintKind::Write);
     assert_eq!(p.outfile.as_deref(), Some("out"));
-    assert!(p.no_bom);
+    assert_eq!(p.bom, Some(false));
     assert_eq!(
         p.lines,
         vec![vec![PrintItem::Variables(vec![VarItem::All], None)]]
     );
     assert!(err("PRINT a b.").contains("'/' and the variables"));
-    assert!(err("PRINT BOM=NO /a.").contains("expected: OUTFILE"));
+    // BOM is taken on every command of the family, as on WRITE
+    assert_eq!(print("PRINT OUTFILE='p.txt' BOM=NO /a.").bom, Some(false));
+    assert_eq!(print("WRITE BOM=YES /a.").bom, Some(true));
+    assert!(err("PRINT BOM=MAYBE /a.").contains("expected: YES, NO"));
     assert!(err("PRINT /a (PIB2).").contains("not supported"));
     assert!(err("PRINT /a 5-3.").contains("comes before"));
 }
@@ -245,6 +252,7 @@ fn print_space_formats_and_xsave() {
         Command::PrintSpace(PrintSpace {
             outfile: None,
             encoding: None,
+            bom: None,
             lines: None
         })
     );
@@ -280,4 +288,27 @@ fn print_space_formats_and_xsave() {
     }
     assert!(err("XSAVE /KEEP a.").contains("XSAVE needs OUTFILE"));
     assert!(err("XSAVE OUTFILE='x' /WHAT.").contains("expected: OUTFILE"));
+}
+
+/// nX at the start of a format list is a skip also among the first words after the command
+/// name, which are read before the command is known: PRINT and WRITE read them again.
+#[test]
+fn a_skip_among_the_first_words_is_a_skip() {
+    for source in ["PRINT /id (1X,F2) n.", "WRITE /id (3X,F2) n."] {
+        let p = print(source);
+        assert_eq!(
+            p.lines,
+            vec![vec![
+                PrintItem::Variables(
+                    names(&["id"]),
+                    Some(Placement::Formats(vec![
+                        FormatItem::Skip(if source.starts_with("PRINT") { 1 } else { 3 }),
+                        FormatItem::Format(f(FormatType::F, 2, 0)),
+                    ]))
+                ),
+                PrintItem::Variables(names(&["n"]), None),
+            ]],
+            "{source}"
+        );
+    }
 }

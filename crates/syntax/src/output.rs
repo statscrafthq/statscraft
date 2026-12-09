@@ -24,8 +24,8 @@ pub struct Print {
     /// None: the lines go to the output.
     pub outfile: Option<String>,
     pub encoding: Option<String>,
-    /// WRITE BOM=NO
-    pub no_bom: bool,
+    /// BOM=YES or NO; None when not given.
+    pub bom: Option<bool>,
     /// RECORDS=n as given; it only says how many lines are expected.
     pub records: Option<u32>,
     /// TABLE: a table of where each variable goes.
@@ -73,6 +73,8 @@ pub enum FormatItem {
 pub struct PrintSpace {
     pub outfile: Option<String>,
     pub encoding: Option<String>,
+    /// BOM=YES or NO; None when not given.
+    pub bom: Option<bool>,
     /// How many lines; None is one.
     pub lines: Option<Expr>,
 }
@@ -212,14 +214,14 @@ pub(crate) fn sysfile_info(p: &mut Parser) -> PResult<Command> {
         p.eat(Punct::Eq);
     }
     let file = p.file("a quoted file path")?;
-    if p.eat_keyword("PASSWORD") {
-        return Err(SyntaxError::new(
-            p.span_from(p.pos - 1),
-            "encrypted data files are not supported",
-        ));
+    // an unencrypted file ignores it, and an encrypted one cannot be read
+    let password = p.eat_keyword("PASSWORD");
+    if password {
+        p.eat(Punct::Eq);
+        p.string("a quoted password")?;
     }
-    p.finish(&[])?;
-    Ok(Command::SysfileInfo(file))
+    p.finish(&["PASSWORD"])?;
+    Ok(Command::SysfileInfo(file, password))
 }
 
 /// `PERMISSIONS FILE='file' /PERMISSIONS READONLY | WRITEABLE`
@@ -240,7 +242,7 @@ pub(crate) fn permissions(p: &mut Parser) -> PResult<Command> {
     Ok(Command::Permissions { file, read_only })
 }
 
-fn read_only(p: &mut Parser) -> PResult<bool> {
+pub(crate) fn read_only(p: &mut Parser) -> PResult<bool> {
     if p.eat_keyword("READONLY") {
         Ok(true)
     } else if p.eat_keyword("WRITEABLE") {
@@ -586,15 +588,12 @@ fn print_command(p: &mut Parser, kind: PrintKind) -> PResult<Command> {
         kind,
         outfile: None,
         encoding: None,
-        no_bom: false,
+        bom: None,
         records: None,
         table: false,
         lines: Vec::new(),
     };
-    let mut known = vec!["OUTFILE", "ENCODING", "RECORDS", "TABLE", "NOTABLE"];
-    if kind == PrintKind::Write {
-        known.push("BOM");
-    }
+    let known = ["OUTFILE", "ENCODING", "BOM", "RECORDS", "TABLE", "NOTABLE"];
     // PRINT EJECT alone only starts a new page
     while !p.at(Punct::Slash) && !(kind == PrintKind::PrintEject && p.peek().is_none()) {
         if p.eat_keyword("OUTFILE") {
@@ -612,17 +611,10 @@ fn print_command(p: &mut Parser, kind: PrintKind) -> PResult<Command> {
             print.table = true;
         } else if p.eat_keyword("NOTABLE") {
             print.table = false;
-        } else if kind == PrintKind::Write && p.eat_keyword("BOM") {
-            p.eat(Punct::Eq);
-            if p.eat_keyword("NO") {
-                print.no_bom = true;
-            } else if p.eat_keyword("YES") {
-                print.no_bom = false;
-            } else {
-                return Err(p.unexpected(&["YES", "NO"]));
-            }
+        } else if p.eat_keyword("BOM") {
+            print.bom = Some(bom(p)?);
         } else {
-            let mut expected = known.clone();
+            let mut expected = known.to_vec();
             expected.push("'/' and the variables");
             return Err(p.unexpected(&expected));
         }
@@ -651,10 +643,23 @@ pub(crate) fn write(p: &mut Parser) -> PResult<Command> {
 }
 
 /// `PRINT SPACE [OUTFILE=file] [ENCODING='name'] [expression]`
+/// The value of BOM, after the keyword: YES or NO.
+fn bom(p: &mut Parser) -> PResult<bool> {
+    p.eat(Punct::Eq);
+    if p.eat_keyword("NO") {
+        Ok(false)
+    } else if p.eat_keyword("YES") {
+        Ok(true)
+    } else {
+        Err(p.unexpected(&["YES", "NO"]))
+    }
+}
+
 pub(crate) fn print_space(p: &mut Parser) -> PResult<Command> {
     let mut space = PrintSpace {
         outfile: None,
         encoding: None,
+        bom: None,
         lines: None,
     };
     loop {
@@ -667,6 +672,9 @@ pub(crate) fn print_space(p: &mut Parser) -> PResult<Command> {
         } else if keyword(p, "ENCODING") {
             p.pos += 2;
             space.encoding = Some(p.string("a quoted encoding")?);
+        } else if keyword(p, "BOM") {
+            p.pos += 1;
+            space.bom = Some(bom(p)?);
         } else {
             break;
         }

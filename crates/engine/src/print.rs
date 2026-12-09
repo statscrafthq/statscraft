@@ -7,14 +7,16 @@
 //! - A slash starts a line. Variables without a format show in their print format (PRINT) or
 //!   write format (WRITE); PRINT puts a blank after each. A format list or columns after a list
 //!   of variables apply to all of them (an asterisk or a text ends the list), with no blank
-//!   after. Columns are shared equally by the variables; a format list needs one format per
-//!   variable; Tn goes to column n and nX skips n columns. A text goes where it stands, or from
-//!   the column after it.
+//!   after. Columns are shared equally by the variables; a format list holds one format, which
+//!   each variable takes, or one per variable; Tn goes to column n and nX skips n columns. A
+//!   text goes where it stands, or from the column after it.
+//! - System variables ($CASENUM, $DATE and the others) show in the formats the manual gives
+//!   them; $SYSMIS, which has none there, in F8.2.
 //! - User-missing values show as valid values. System-missing is a period on PRINT and blanks on
 //!   WRITE.
 //! - PRINT EJECT starts a new page; PRINT SPACE gives blank lines, as many as its expression.
-//! - WRITE has no carriage control. ENCODING applies only with OUTFILE; a UTF encoding gets a
-//!   byte order mark unless BOM=NO.
+//! - WRITE has no carriage control. ENCODING applies only with OUTFILE; the file is UTF-8 by
+//!   default and, in any UTF encoding, starts with a byte order mark unless BOM=NO.
 //! - XSAVE writes the cases as they reach it, scratch variables left out; KEEP, DROP and RENAME
 //!   shape the file as on SAVE, and MAP lists its variables.
 //!
@@ -27,14 +29,17 @@
 //!   one pass that name the same file write to it in case order.
 //! - PRINT SPACE with a negative or missing number of lines prints one line, with a warning,
 //!   as PSPP does; a fraction is cut off.
-//! - Without ENCODING the file is UTF-8 without a byte order mark. RECORDS that does not match
-//!   the lines gives a warning. A line has no length limit.
+//! - PRINT, PRINT EJECT and PRINT SPACE take BOM as WRITE does. The manual gives them no byte
+//!   order mark rule: their file has one in a named UTF encoding unless BOM=NO, and in the
+//!   default UTF-8 only with BOM=YES. RECORDS that does not match the lines gives a warning. A
+//!   line has no length limit.
 //! - The pass at the end of a run (see `Engine::finish`) also runs them.
 
+use crate::expr::Column;
 use crate::{Cell, Engine, Error, Table};
 use statscraft_data::{Dataset, Values};
 use statscraft_syntax::{
-    Command, FormatItem, Placement, Print, PrintItem, PrintKind, PrintSpace, Xsave,
+    Command, Expr, FormatItem, Placement, Print, PrintItem, PrintKind, PrintSpace, VarItem, Xsave,
 };
 use std::path::PathBuf;
 
@@ -45,7 +50,8 @@ pub(crate) enum CaseOutput {
         /// As written; None: the output.
         file: Option<String>,
         encoding: Option<String>,
-        bom: bool,
+        /// BOM=YES or NO, None when not given.
+        bom: Option<bool>,
         /// PRINT: a carriage control character starts each line in a file.
         carriage: bool,
         /// PRINT EJECT: a new page starts with these lines.
@@ -69,6 +75,56 @@ struct Layout {
 }
 
 /// (type, width, decimals) of a format text such as "F8.2".
+/// The value of the one case that PRINT shows.
+enum Shown<'a> {
+    Number(Option<f64>),
+    Text(&'a str),
+}
+
+/// What the layout needs of a variable, or of a system variable such as $CASENUM.
+struct Printed {
+    /// None for a number.
+    string_width: Option<usize>,
+    format: String,
+    write_format: String,
+}
+
+/// A variable of `data` or a system variable, which shows in the format the manual gives it.
+fn printed(data: &Dataset, name: &str) -> Result<Printed, Error> {
+    if name.starts_with('$') {
+        let format =
+            system_format(name).ok_or_else(|| Error(format!("unknown system variable {name}")))?;
+        let string_width = format.strip_prefix('A').and_then(|w| w.parse().ok());
+        return Ok(Printed {
+            string_width,
+            format: format.to_string(),
+            write_format: format.to_string(),
+        });
+    }
+    let variable = data.variable(name)?;
+    Ok(Printed {
+        string_width: variable.string_width(),
+        format: variable.format().to_string(),
+        write_format: variable.write_format().to_string(),
+    })
+}
+
+/// The format of a system variable, as the manual gives it; $SYSMIS, for which it gives none,
+/// shows as F8.2, the default for numbers.
+fn system_format(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "$CASENUM" => "F8.0",
+        "$JDATE" => "F6.0",
+        "$TIME" => "F20.0",
+        "$LENGTH" => "F11.0",
+        "$WIDTH" => "F3.0",
+        "$SYSMIS" => "F8.2",
+        "$DATE" => "A9",
+        "$DATE11" => "A11",
+        _ => return None,
+    })
+}
+
 fn split_format(format: &str) -> (String, usize, usize) {
     let format = format.split_once(' ').map_or(format, |(f, _)| f);
     let letters = format
@@ -116,10 +172,18 @@ fn pad(text: &str, width: usize) -> String {
 }
 
 /// The bytes of `text` in an encoding named on ENCODING.
-fn encode(text: &str, encoding: Option<&str>, bom: bool) -> Result<Vec<u8>, Error> {
+fn encode(text: &str, encoding: Option<&str>, bom: Option<bool>) -> Result<Vec<u8>, Error> {
     let Some(name) = encoding else {
-        return Ok(text.as_bytes().to_vec());
+        // UTF-8, with a byte order mark when the command asks for one (WRITE does unless BOM=NO)
+        let mut bytes = match bom {
+            Some(true) => vec![0xEF, 0xBB, 0xBF],
+            _ => Vec::new(),
+        };
+        bytes.extend(text.as_bytes());
+        return Ok(bytes);
     };
+    // a named UTF encoding has a byte order mark unless BOM=NO
+    let bom = bom.unwrap_or(true);
     let key: String = name
         .chars()
         .filter(|c| c.is_ascii_alphanumeric())
@@ -197,7 +261,13 @@ impl Engine {
                     self.case_outputs.push(CaseOutput::Lines {
                         file: print.outfile.clone(),
                         encoding: print.encoding.clone(),
-                        bom: !print.no_bom,
+                        // WRITE files have a byte order mark unless BOM=NO, as the manual
+                        // says; the manual gives PRINT none, so PRINT has one only when asked
+                        // or in a named UTF encoding
+                        bom: match print.kind {
+                            PrintKind::Write => Some(print.bom.unwrap_or(true)),
+                            _ => print.bom,
+                        },
                         carriage: print.kind != PrintKind::Write,
                         eject: print.kind == PrintKind::PrintEject,
                         lines,
@@ -241,7 +311,7 @@ impl Engine {
             self.case_outputs.push(CaseOutput::Lines {
                 file: space.outfile.clone(),
                 encoding: space.encoding.clone(),
-                bom: true,
+                bom: space.bom,
                 carriage: true,
                 eject: false,
                 lines: vec![String::new(); count],
@@ -298,6 +368,19 @@ impl Engine {
     }
 
     /// Where every variable and text of the command goes.
+    /// The variables of a PRINT list: those of the data, and system variables such as $CASENUM
+    /// in upper case.
+    fn print_names(&self, vars: &[VarItem]) -> Result<Vec<String>, Error> {
+        let mut names = Vec::new();
+        for item in vars {
+            match item {
+                VarItem::Name(name) if name.starts_with('$') => names.push(name.to_uppercase()),
+                _ => names.extend(self.expand(std::slice::from_ref(item))?),
+            }
+        }
+        Ok(names)
+    }
+
     fn layout(&self, print: &Print) -> Result<Layout, Error> {
         let data = self.active()?;
         let write = print.kind == PrintKind::Write;
@@ -325,19 +408,19 @@ impl Engine {
                         cursor += width;
                     }
                     PrintItem::Variables(vars, placement) => {
-                        let names = self.expand(vars)?;
+                        let names = self.print_names(vars)?;
                         let fits = |name: &str, kind: &str, width: usize| -> Result<(), Error> {
-                            let variable = data.variable(name)?;
-                            let string = variable.is_string();
+                            let variable = printed(data, name)?;
+                            let string = variable.string_width.is_some();
                             // WRITE writes a string in its full width
                             let full = match kind {
-                                "AHEX" => variable.string_width().map(|w| w * 2),
-                                _ => variable.string_width(),
+                                "AHEX" => variable.string_width.map(|w| w * 2),
+                                _ => variable.string_width,
                             };
                             if write && string && full.is_some_and(|full| full != width) {
                                 return Err(Error(format!(
                                     "{name} is {} bytes wide; WRITE needs {kind}{} for it",
-                                    variable.string_width().unwrap_or(0),
+                                    variable.string_width.unwrap_or(0),
                                     full.unwrap_or(0)
                                 )));
                             }
@@ -354,10 +437,9 @@ impl Engine {
                         match placement {
                             None => {
                                 for name in names {
-                                    let v = data.variable(&name)?;
-                                    let format = if write { v.write_format() } else { v.format() };
-                                    let width = split_format(format).1;
-                                    let format = format.to_string();
+                                    let v = printed(data, &name)?;
+                                    let format = if write { v.write_format } else { v.format };
+                                    let width = split_format(&format).1;
                                     placed.push((cursor, Piece::Value { name, format }));
                                     cursor += width;
                                     if !write {
@@ -382,7 +464,7 @@ impl Engine {
                                 }
                                 let share = columns / names.len();
                                 for (i, name) in names.into_iter().enumerate() {
-                                    let string = data.variable(&name)?.is_string();
+                                    let string = printed(data, &name)?.string_width.is_some();
                                     let kind = match kind {
                                         Some(kind) => kind.name(),
                                         None if string => "A",
@@ -403,15 +485,18 @@ impl Engine {
                                     .iter()
                                     .filter(|i| matches!(i, FormatItem::Format(_)))
                                     .count();
-                                if formats != names.len() {
+                                // one format after a list applies to every variable of
+                                // the list, with the skips and tabs around it each time
+                                let repeats = if formats == 1 { names.len() } else { 1 };
+                                if formats * repeats != names.len() {
                                     return Err(Error(format!(
-                                        "{} variables but {formats} formats: give one format \
-                                         per variable",
+                                        "{} variables but {formats} formats: give one format, \
+                                         or one per variable",
                                         names.len()
                                     )));
                                 }
                                 let mut names = names.into_iter();
-                                for item in items {
+                                for item in items.iter().cycle().take(items.len() * repeats) {
                                     match item {
                                         FormatItem::Tab(column) => cursor = *column as usize,
                                         FormatItem::Skip(n) => cursor += *n as usize,
@@ -472,16 +557,31 @@ impl Engine {
         comma: bool,
     ) -> Result<String, Error> {
         let (kind, width, decimals) = split_format(format);
-        Ok(match data.variable(name)?.values() {
-            Values::String(values) => {
-                let value = values.get(0);
+        let system = if name.starts_with('$') {
+            Some(
+                self.evaluator(None)?
+                    .eval(&Expr::Variable(name.to_string()))?,
+            )
+        } else {
+            None
+        };
+        let values = match &system {
+            Some(Column::Number(values)) => Shown::Number(values[0]),
+            Some(Column::String(values)) => Shown::Text(values[0].trim_end()),
+            None => match data.variable(name)?.values() {
+                Values::String(values) => Shown::Text(values.get(0)),
+                Values::Numeric(values) => Shown::Number(values.get(0)),
+            },
+        };
+        Ok(match values {
+            Shown::Text(value) => {
                 if kind == "AHEX" {
                     ahex(value, width)
                 } else {
                     pad(value, width)
                 }
             }
-            Values::Numeric(values) => match values.get(0) {
+            Shown::Number(value) => match value {
                 None if write => " ".repeat(width),
                 None => {
                     let at = if decimals > 0 && decimals + 1 < width {
@@ -543,9 +643,53 @@ impl Engine {
     }
 
     /// At the end of a case-by-case pass: shows the lines, writes the files.
+    /// Two XSAVE commands of one set of transformations may not name the same file, even when
+    /// they are written alike: each would add every case it reaches to the one file.
+    pub(crate) fn check_xsave_files(&self, commands: &[Command]) -> Result<(), Error> {
+        self.collect_xsave_files(commands, &mut Vec::new())
+    }
+
+    fn collect_xsave_files(
+        &self,
+        commands: &[Command],
+        paths: &mut Vec<PathBuf>,
+    ) -> Result<(), Error> {
+        for command in commands {
+            match command {
+                Command::Xsave(xsave) => {
+                    let path = self.path(&xsave.outfile);
+                    if paths.contains(&path) {
+                        return Err(Error(format!(
+                            "two XSAVE commands write {} in one data pass",
+                            path.display()
+                        )));
+                    }
+                    paths.push(path);
+                }
+                // a DO REPEAT kept for the data pass makes its commands case by case: its XSAVE
+                // commands are those of every round. Lists or commands that cannot be made
+                // here are left to the run, which reports them.
+                Command::DoRepeat(repeat) => {
+                    let Ok(bodies) = self.repeat_bodies(repeat) else {
+                        continue;
+                    };
+                    for body in bodies {
+                        let made: Vec<Command> = statscraft_syntax::parse_raws(&body)
+                            .into_iter()
+                            .filter_map(|(_, parsed)| parsed.ok())
+                            .collect();
+                        self.collect_xsave_files(&made, paths)?;
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn emit_case_output(&mut self, outputs: Vec<CaseOutput>) -> Result<(), Error> {
         let mut tables: Vec<Table> = Vec::new();
-        let mut texts: Vec<(PathBuf, Option<String>, bool, String)> = Vec::new();
+        let mut texts: Vec<(PathBuf, Option<String>, Option<bool>, String)> = Vec::new();
         let mut saves: Vec<(PathBuf, Box<Xsave>, Vec<Dataset>)> = Vec::new();
         for output in outputs {
             match output {
@@ -594,13 +738,8 @@ impl Engine {
                 }
                 CaseOutput::Case { xsave, data } => {
                     let path = self.path(&xsave.outfile);
+                    // one XSAVE per file (check_xsave_files), so these are its cases in order
                     match saves.iter_mut().find(|s| s.0 == path) {
-                        Some(save) if save.1 != xsave => {
-                            return Err(Error(format!(
-                                "two XSAVE commands write {} in one data pass",
-                                path.display()
-                            )));
-                        }
                         Some(save) => save.2.push(data),
                         None => saves.push((path, xsave, vec![data])),
                     }

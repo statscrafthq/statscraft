@@ -7,10 +7,10 @@ Show the dictionary of a data file without opening it as the active dataset.
 ## Syntax
 
 ```text
-SYSFILE INFO [FILE=] 'path'.
+SYSFILE INFO [FILE=] 'path' [PASSWORD='text'].
 ```
 
-A table of the file (label, cases, variables, documents) and the tables of DISPLAY DICTIONARY.
+A table of the file (label, cases, variables, documents) and the tables of DISPLAY DICTIONARY. PASSWORD changes nothing, with a warning: encrypted data files cannot be read.
 
 ## Example
 
