@@ -964,6 +964,28 @@ fn read_and_write_text_files() {
 }
 
 #[test]
+fn read_fixed_fields_take_a_short_record_as_blank_to_its_end() {
+    let dir = folder("short");
+    // the first record stops after its second field of 10 columns, as an editor that trims
+    // trailing blanks leaves it
+    std::fs::write(
+        dir.join("short.txt"),
+        "         7         8\n         4         5         6\n",
+    )
+    .unwrap();
+    let (_, tables, warnings) = run(&format!(
+        "CD '{}'.\nMATRIX.\nREAD A /FILE='short.txt' /FIELD=1 TO 30 BY 10 /SIZE={{2, 3}}.\nPRINT A.\nEND MATRIX.",
+        dir.display()
+    ));
+    assert_eq!(
+        texts(&tables[0]),
+        [["row1", "7", "8", "NaN"], ["row2", "4", "5", "6"]]
+    );
+    assert!(warnings.is_empty(), "{warnings:?}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn display_and_release() {
     let (_, tables, warnings) = run(
         "MATRIX.\nCOMPUTE A = {1, 2}.\nCOMPUTE b = IDENT(3).\nDISPLAY.\nRELEASE A, C.\nDISPLAY DICTIONARY.\nEND MATRIX.",

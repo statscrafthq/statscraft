@@ -56,8 +56,8 @@
 //!   cases at once (MGET reads the file as it is, as the manual says).
 //! - Division by zero gives an infinity or NaN, as in floating point; LN, SQRT and the like
 //!   check their arguments.
-//! - Blank fixed fields that READ reads are system-missing (NaN); running out of records fills
-//!   the rest with NaN and warns.
+//! - Blank fixed fields that READ reads are system-missing (NaN), also those past the end of a
+//!   short record; running out of records fills the rest with NaN and warns.
 
 use crate::matrix_functions as functions;
 use crate::{Cell, Engine, Error, Table};
@@ -1713,12 +1713,10 @@ fn split_field(record: &str, first: usize, last: usize, width: Option<usize>) ->
         .collect();
     match width {
         Some(w) => {
+            // every record has the same fields; one the record does not reach is blank
             let area: Vec<char> = area.chars().collect();
-            let used = area.len();
-            // a field the record does not reach is no value
             (0..(last - first + 1) / w)
-                .filter(|k| k * w < used)
-                .map(|k| area[k * w..((k + 1) * w).min(used)].iter().collect())
+                .map(|k| area.iter().skip(k * w).take(w).collect())
                 .collect()
         }
         None => area

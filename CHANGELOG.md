@@ -52,6 +52,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - [MATRIX](docs/commands/matrix.md): a string over 8 bytes is cut after its last whole character, so text with letters such as õ or ä no longer ends in a broken character and SAVE with STRINGS writes it.
 - MATRIX MGET reads a matrix file split by a string variable into one matrix per group (CRS1, CRS2, ...) instead of one matrix with all groups stacked.
 - MATRIX GET of the active dataset leaves out the cases that FILTER (and USE) leave out, and stops with an error under SPLIT FILE instead of reading all groups as one.
+- MATRIX READ with fixed fields takes the fields a short record does not reach as blank (missing) instead of filling them from the next record, which shifted the rest of the matrix.
 
 ## 0.62.0 (2026-12-08)
 
