@@ -1554,3 +1554,45 @@ fn a_covariate_in_other_units_beside_a_singular_information_matrix() {
         }
     }
 }
+
+/// Quasi-complete separation, on the invented data of the PLUM test of the same name: the five
+/// cases with g = 1 are all in category 1, so the g = 1 effect has no finite estimate
+/// (lab/oracles/w4d-separation). From CHKSEP on the check finds it; LCONVERGE ends the
+/// iterations long before, and the iterations without it find it. Both give the warning and
+/// leave the standard errors empty (they were 0.90 for an estimate of -102.6 and of -10.6).
+#[test]
+fn csordinal_quasi_complete_separation_has_no_standard_errors() {
+    let dir = std::env::temp_dir().join(format!(
+        "statscraft-csreg-separation-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let source = format!(
+        "DATA LIST FREE /y g.\nBEGIN DATA.\n1 1 1 1 1 1 1 1 1 1\n\
+         2 2 1 2 3 2 2 2 3 2 2 2 1 2 3 2 2 2 3 2\nEND DATA.\nCOMPUTE w = 1.\nCD '{}'.\n\
+         CSPLAN ANALYSIS /PLAN FILE='srs.json' /PLANVARS ANALYSISWEIGHT=w\n\
+         \x20 /SRSESTIMATOR TYPE=WR /DESIGN /ESTIMATOR TYPE=WR.\n",
+        dir.display()
+    );
+    for criteria in ["", " /CRITERIA LCONVERGE=[0.0001]"] {
+        let (engine, tables) = run(&format!(
+            "{source}CSORDINAL y BY g /PLAN FILE='srs.json'{criteria} /STATISTICS PARAMETER SE.\n"
+        ));
+        assert!(
+            engine
+                .warnings()
+                .iter()
+                .any(|w| w.contains("Quasi-complete separation")),
+            "{criteria}: {:?}",
+            engine.warnings()
+        );
+        let p = find(&tables, "Parameter Estimates", 0);
+        for row in ["Threshold / [y=1]", "Threshold / [y=2]", "Location / [g=1]"] {
+            assert!(
+                matches!(cell(p, row, "Std. Error"), Cell::Empty),
+                "{criteria} {row}: {:?}",
+                cell(p, row, "Std. Error")
+            );
+        }
+    }
+}

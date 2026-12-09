@@ -8,8 +8,11 @@
 //! - A step solves J d = score, J the observed information (Newton-Raphson) or the expected one
 //!   (Fisher scoring, the first n steps of FISHER(n)). A step is halved, up to MXSTEP sizes, until
 //!   the log likelihood does not fall and every case keeps a positive probability of its own
-//!   category. Convergence, MXITER and CHKSEP work as in CSLOGISTIC; a fit that converges while
-//!   still scoring goes on with Newton-Raphson.
+//!   category. Convergence and MXITER work as in CSLOGISTIC; a fit that converges while still
+//!   scoring goes on with Newton-Raphson.
+//! - From iteration CHKSEP on, and after the last iteration, the data are checked for complete
+//!   and quasi-complete separation by PLUM's rule for this model; separation stops the fit, and
+//!   its estimates, which do not exist, get no standard errors. CHKSEP 0 turns the check off.
 //! - The score of case i is the derivative of log P(y_i) at the estimates, unweighted; the
 //!   covariance uses the observed information at the estimates.
 //! - NONPARALLEL fits the general model, link(P(Y <= k | x)) = theta_k - x'b_k with a set of
@@ -17,7 +20,9 @@
 
 use super::{Logistic, information_inverse};
 use crate::matrix::Matrix;
-use crate::plum::{Model, cell_probabilities, negated, quantile, solve};
+use crate::plum::{
+    COMPLETE_SEPARATION, Model, QUASI_SEPARATION, cell_probabilities, negated, quantile, solve,
+};
 use statscraft_syntax::{CsCriteria, PlumLink};
 
 /// What the fit gives: the parameters (thresholds first), the likelihoods and probabilities,
@@ -27,6 +32,8 @@ pub(super) struct Ordinal {
     pub(super) fit: Logistic,
     pub(super) scores: Vec<Vec<f64>>,
     pub(super) information: Matrix,
+    /// Separation found: Some(true) complete, Some(false) quasi-complete.
+    pub(super) separation: Option<bool>,
 }
 
 /// Fits the model to rows `x` (the non-redundant regression columns) with weights `w` and
@@ -83,6 +90,20 @@ pub(super) fn fit(
     let mut history = vec![(0, -2.0 * eval.l, 0, b.clone())];
     let mut fisher = c.fisher;
     let mut iteration = 0;
+    // the separation check reads the information as if each case counted once, so that the
+    // size of the weights does not decide
+    let per_case = x.len() as f64 / all;
+    let separation_at = |b: &[f64], information: &Matrix| {
+        let information: Matrix = information
+            .iter()
+            .map(|row| row.iter().map(|v| v * per_case).collect())
+            .collect();
+        model.separation(b, &information)
+    };
+    let mut separation = None;
+    // whether the last iteration met a convergence criterion, and whether no step helped
+    let mut last_converged = false;
+    let mut halted = false;
     while iteration < c.mxiter as usize {
         let scoring = (iteration as u32) < fisher;
         // Newton-Raphson; Fisher scoring when asked or where the observed information gives no
@@ -121,6 +142,7 @@ pub(super) fn fit(
                 "{who}: the log pseudo-likelihood did not increase with any of the {} step sizes (MXSTEP) at iteration {iteration}; the estimates before it are shown",
                 c.mxstep
             ));
+            halted = true;
             break;
         };
         let (pc, relative_p) = c.pconverge;
@@ -143,27 +165,42 @@ pub(super) fn fit(
         eval = next;
         history.push((iteration, -2.0 * eval.l, halvings, b.clone()));
         let converged = (pc > 0.0 && change < pc) || (lc > 0.0 && ll_change < lc);
+        last_converged = converged;
         if converged && !scoring {
             break;
         }
         if converged {
             fisher = 0;
         }
-        if c.chksep > 0
-            && iteration >= c.chksep as usize
-            && (0..x.len()).all(|r| probabilities(&model, &b, r)[y[r]] > 1.0 - 1e-8)
-        {
-            warnings.push(format!(
-                "{who}: complete separation at iteration {iteration}: every case is predicted with certainty, so the estimates are not reliable"
-            ));
-            break;
+        if c.chksep > 0 && iteration >= c.chksep as usize {
+            separation = separation_at(&b, &eval.information);
+            if separation.is_some() {
+                break;
+            }
         }
-        if iteration == c.mxiter as usize && !converged {
+    }
+    if c.chksep > 0 && separation.is_none() {
+        separation = separation_at(&b, &eval.information);
+        // LCONVERGE can end the iterations while an estimate still runs off to infinity, long
+        // before the information matrix is nearly singular: the iterations without it tell
+        if separation.is_none() && last_converged && c.lconverge.0 > 0.0 {
+            let without = CsCriteria {
+                lconverge: (0.0, c.lconverge.1),
+                ..*c
+            };
+            separation = fit(link, x, w, y, k, &without, general, &mut Vec::new()).separation;
+        }
+    }
+    match separation {
+        Some(true) => warnings.push(format!("{who}: {COMPLETE_SEPARATION}")),
+        Some(false) => warnings.push(format!("{who}: {QUASI_SEPARATION}")),
+        None if iteration > 0 && iteration == c.mxiter as usize && !last_converged && !halted => {
             warnings.push(format!(
                 "{who}: the estimates did not converge within {} iterations (MXITER)",
                 c.mxiter
             ));
         }
+        None => {}
     }
     let scores = (0..x.len())
         .map(|r| {
@@ -192,6 +229,7 @@ pub(super) fn fit(
         },
         scores,
         information: negated(&eval.hessian),
+        separation,
     }
 }
 
