@@ -1114,3 +1114,30 @@ PRINT ({n, 1} AND 1).",
         "line 3, column 7: MATRIX: DESIGN needs a value in every element, but element (2, 1) is missing"
     );
 }
+
+/// A range counts whole numbers from its start to its end: the count of {-1E19:1E19} overflowed
+/// and gave an empty vector, {-5E18:5E18:1E18} (11 numbers) was refused as too many, and a
+/// missing start counted from 0. Whole numbers are exact only up to 2**53, so an end or an
+/// increment beyond it, or a missing one, is an error, as a missing index is.
+#[test]
+fn a_range_needs_ends_that_are_exact_whole_numbers() {
+    let tables = matrix("PRINT NCOL({9007199254740990:9007199254740992}).");
+    close(&numbers(&tables[0]), &[&[3.0]], "range at 2**53");
+    for (range, what, value) in [
+        ("{-1E19:1E19}", "start", "-10000000000000000000"),
+        ("{-5E18:5E18:1E18}", "start", "-5000000000000000000"),
+        ("{1:3:1E19}", "increment", "10000000000000000000"),
+        ("{(z/z):3}", "start", "NaN"),
+        ("{1:(1/z)}", "end", "inf"),
+    ] {
+        let error = fails(&format!(
+            "MATRIX.\nCOMPUTE z = 0.\nCOMPUTE r = {range}.\nEND MATRIX."
+        ));
+        assert!(
+            error.contains(&format!(
+                "MATRIX: the {what} of a range must be a number from -2**53 to 2**53, but it is {value}"
+            )),
+            "{range}: {error}"
+        );
+    }
+}
