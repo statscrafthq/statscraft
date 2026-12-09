@@ -50,6 +50,8 @@ no test or verification notes, no comparisons with other software, no internal h
 - GLM with WSFACTOR warns that PRINT MBP, BP, F and WHITE are not available there, instead of leaving them out without a word.
 - [GLM](docs/commands/glm.md) repeated measures with PRINT=TEST(MMATRIX) shows the whole transformation: the average and the contrast columns of every within-subjects effect.
 - COXREG `/OUTFILE=PARAMETER('file')` writes the final model as a JSON file: the coefficient and mean of every covariate column.
+- WLS and REGRESSION with regression weights treat a dependent variable whose values are all equal as constant whatever the weights: WLS stops with its error and REGRESSION leaves the equation out with a warning, instead of a log-likelihood near 1000 and a t of about 1E16 for some weights.
+- WLS leaves out an independent whose tolerance under a power's weights is below 0.0001 (nearly a combination of the others), as REGRESSION does, with a warning naming it, the power and the tolerance; its Coefficients row stays empty and the log-likelihood counts only the coefficients fitted.
 
 ## 0.62.0 (2026-12-08)
 

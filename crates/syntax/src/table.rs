@@ -4086,7 +4086,10 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  Values table lists it and the power with the largest one is used. For that power (or for\n\
                  the WEIGHT variable) come the Model Summary (R, R square, adjusted R square, standard error\n\
                  and log-likelihood), ANOVA and Coefficients (B, standard error, standardized Beta with its\n\
-                 standard error, t and significance). PRINT=ALL adds the coefficients of every power;\n\
+                 standard error, t and significance). Under each power's weights the independents enter in\n\
+                 order, and one whose tolerance (1 minus its R square on those already in), or that of one\n\
+                 already in, would fall below 0.0001 is left out with a warning; its Coefficients row stays\n\
+                 empty and p counts only the coefficients fitted. PRINT=ALL adds the coefficients of every power;\n\
                  without PRINT, TSET PRINT=DETAILED does the same and BRIEF leaves out the log-likelihoods.\n\
                  SAVE=WEIGHT keeps the chosen weights as WGT_n, the first free n. Without SAVE, TSET NEWVAR\n\
                  decides: CURRENT (the default) saves WGT_1, replacing it, ALL the next free WGT_n, NONE\n\

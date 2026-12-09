@@ -6,7 +6,9 @@
 //!   source to the first independent, with a warning when neither SOURCE, DELTA nor WEIGHT is
 //!   given. Powers outside -6.5 to 7.5 move to the nearer end.
 //! - The fit is ordinary least squares with weights c g (c the case weight, g the regression
-//!   weight); degrees of freedom count the case weights.
+//!   weight); degrees of freedom count the case weights. As in REGRESSION's ENTER, the
+//!   independents enter in order and one whose tolerance (or that of one already in) would
+//!   fall below 0.0001 under that power's weights is left out with a warning.
 //! - Log-likelihood: 0.5 (-n ln 2 pi - n ln s^2 + sum c ln g - (n - p)), s^2 the mean square
 //!   error and p the number of coefficients. The power with the largest one is reported in
 //!   full (the first on a tie) and its weights saved.
@@ -240,13 +242,24 @@ pub(crate) fn summary_table(
 }
 
 /// B, its standard error, Beta with its standard error, t and significance for every
-/// predictor, then the constant.
-fn coefficients_table(ls: &LeastSquares, names: &[String], caption: Option<String>) -> Table {
+/// predictor, then the constant. A predictor not in `kept` (left out for its tolerance) has
+/// a row with no numbers.
+fn coefficients_table(
+    ls: &LeastSquares,
+    names: &[String],
+    kept: &[usize],
+    caption: Option<String>,
+) -> Table {
     let df = ls.df_res();
     let mut rows: Vec<Vec<Cell>> = names
         .iter()
         .enumerate()
-        .map(|(a, name)| {
+        .map(|(column, name)| {
+            let Some(a) = kept.iter().position(|&k| k == column) else {
+                let mut row = vec![text(name.clone())];
+                row.extend(vec![Cell::Empty; 6]);
+                return row;
+            };
             let (b, se) = (ls.slopes[a], ls.slope_se(a));
             let (beta, beta_se) = ls.beta(a);
             vec![
@@ -291,6 +304,74 @@ fn log_likelihood(ls: &LeastSquares, c: &[f64], g: &[f64]) -> f64 {
     let log_weights: f64 = c.iter().zip(g).map(|(c, g)| c * g.ln()).sum();
     0.5 * (-ls.n * (2.0 * std::f64::consts::PI).ln() - ls.n * ls.mse().ln() + log_weights
         - (ls.n - p))
+}
+
+/// The smallest tolerance an independent may have, REGRESSION's default.
+const TOLERANCE: f64 = 0.0001;
+
+/// The independents (columns of `x`) REGRESSION's ENTER takes with the weights c g: in order,
+/// each one unless its tolerance, or that of one already in, would fall below TOLERANCE.
+/// Returns the columns kept and those left out with their tolerance among the kept ones.
+fn entered(
+    x: &[Vec<f64>],
+    c: &[f64],
+    g: &[f64],
+    constant: bool,
+) -> (Vec<usize>, Vec<(usize, f64)>) {
+    let k = x.first().map_or(0, Vec::len);
+    let w: Vec<f64> = c.iter().zip(g).map(|(c, g)| c * g).collect();
+    let sum_w: f64 = w.iter().sum();
+    let means: Vec<f64> = (0..k)
+        .map(|a| match constant {
+            true => {
+                let first = x[0][a];
+                first + x.iter().zip(&w).map(|(r, wi)| wi * (r[a] - first)).sum::<f64>() / sum_w
+            }
+            false => 0.0,
+        })
+        .collect();
+    let cross = |a: usize, b: usize| -> f64 {
+        x.iter()
+            .zip(&w)
+            .map(|(r, wi)| wi * (r[a] - means[a]) * (r[b] - means[b]))
+            .sum()
+    };
+    let ss: Vec<f64> = (0..k).map(|a| cross(a, a)).collect();
+    let mut kept: Vec<usize> = Vec::new();
+    let mut left = Vec::new();
+    for (a, &own) in ss.iter().enumerate() {
+        // a predictor that does not vary is not judged here: the fit stops with its error
+        if own <= 0.0 {
+            kept.push(a);
+            continue;
+        }
+        let trial: Vec<usize> = kept
+            .iter()
+            .copied()
+            .filter(|&i| ss[i] > 0.0)
+            .chain([a])
+            .collect();
+        let r: Matrix = trial
+            .iter()
+            .map(|&i| {
+                trial
+                    .iter()
+                    .map(|&j| cross(i, j) / (ss[i] * ss[j]).sqrt())
+                    .collect()
+            })
+            .collect();
+        // the tolerance of each is 1 - R2 on the others, 1 over its diagonal of R^-1
+        let tolerances: Vec<f64> = match inverse(&r) {
+            Some((inv, _)) => inv.iter().enumerate().map(|(i, row)| 1.0 / row[i]).collect(),
+            None => vec![0.0; trial.len()],
+        };
+        if tolerances.iter().all(|t| *t >= TOLERANCE) {
+            kept.push(a);
+        } else {
+            left.push((a, tolerances[trial.len() - 1].max(0.0)));
+        }
+    }
+    (kept, left)
 }
 
 /// The powers WLS takes, at most this far from 0.
@@ -439,31 +520,52 @@ impl Engine {
                 None => base.iter().map(|s| s.powf(-power)).collect(),
             }
         };
-        let fit = |power: f64| -> Result<LeastSquares, Error> {
-            least_squares(&x, &yv, &c, &weights_for(power), constant).ok_or_else(|| {
+        let names: Vec<String> = independents.iter().map(|n| shown.named(data, n)).collect();
+        // each power is REGRESSION with its own weights, so it decides its own independents
+        let mut left_out: Vec<String> = Vec::new();
+        let mut fit = |power: f64| -> Result<(LeastSquares, Vec<usize>), Error> {
+            let g = weights_for(power);
+            let (kept, left) = entered(&x, &c, &g, constant);
+            for (a, tolerance) in left {
+                let at = match command.weight {
+                    Some(_) => String::new(),
+                    None => format!(" at power {power}"),
+                };
+                left_out.push(format!(
+                    "{} is left out of the equation{at}: its tolerance {tolerance:.3e} is below {TOLERANCE}",
+                    names[a]
+                ));
+            }
+            let x_kept: Vec<Vec<f64>> = x
+                .iter()
+                .map(|row| kept.iter().map(|&a| row[a]).collect())
+                .collect();
+            let ls = least_squares(&x_kept, &yv, &c, &g, constant).ok_or_else(|| {
                 Error(
                     "WLS cannot fit the model: a variable is constant or the independents are linearly dependent"
                         .into(),
                 )
-            })
+            })?;
+            Ok((ls, kept))
         };
-        let names: Vec<String> = independents.iter().map(|n| shown.named(data, n)).collect();
         let dependent = shown.named(data, &command.dependent);
         let mut tables = Vec::new();
-        let (best, ls) = if command.weight.is_some() {
-            (None, fit(1.0)?)
+        let (best, ls, kept) = if command.weight.is_some() {
+            let (ls, kept) = fit(1.0)?;
+            (None, ls, kept)
         } else {
-            let mut values: Vec<(f64, LeastSquares, f64)> = Vec::new();
+            let mut values: Vec<(f64, LeastSquares, f64, Vec<usize>)> = Vec::new();
             for &power in &powers {
-                let ls = fit(power)?;
+                let (ls, kept) = fit(power)?;
+                // the log-likelihood counts the coefficients fitted at this power
                 let ll = log_likelihood(&ls, &c, &weights_for(power));
-                values.push((power, ls, ll));
+                values.push((power, ls, ll, kept));
             }
             let best =
                 (0..values.len()).fold(0, |b, i| if values[i].2 > values[b].2 { i } else { b });
             let rows = values
                 .iter()
-                .map(|(power, _, ll)| vec![Cell::Number(*power), number(Some(*ll))])
+                .map(|(power, _, ll, _)| vec![Cell::Number(*power), number(Some(*ll))])
                 .collect();
             let source_text = shown.named(data, weight_name);
             if !brief {
@@ -479,17 +581,19 @@ impl Engine {
                 ));
             }
             if print_all {
-                for (power, ls, _) in &values {
+                for (power, ls, _, kept) in &values {
                     tables.push(coefficients_table(
                         ls,
                         &names,
+                        kept,
                         Some(format!("Dependent variable: {dependent}. Power {power}.")),
                     ));
                 }
             }
-            let (power, ls, _) = values.swap_remove(best);
-            (Some(power), ls)
+            let (power, ls, _, kept) = values.swap_remove(best);
+            (Some(power), ls, kept)
         };
+        warnings.extend(left_out);
         let g = weights_for(best.unwrap_or(1.0));
         let ll = log_likelihood(&ls, &c, &g);
         let weighting = match best {
@@ -505,7 +609,7 @@ impl Engine {
             caption.clone(),
         ));
         tables.push(anova_table(&ls, caption.clone()));
-        tables.push(coefficients_table(&ls, &names, caption));
+        tables.push(coefficients_table(&ls, &names, &kept, caption));
         for warning in warnings {
             self.warn(warning);
         }

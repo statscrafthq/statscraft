@@ -1101,3 +1101,58 @@ fn curvefit_apply_fit_of_a_named_model_uses_that_models_estimates() {
     );
     close(values(&r, "FIT_1")[2].unwrap(), 6.615780141844, 1e-9);
 }
+
+#[test]
+fn an_independent_below_the_tolerance_is_left_out() {
+    // near is area + staff plus a small curve, so its weighted tolerance among the three is
+    // about 5E-9 at every power (lab/oracles/w4d-wls-2/wls_tolerance.R); entered third, it is
+    // left out as REGRESSION's ENTER does, and each power is lm on area and staff alone
+    let data = format!(
+        "{SHOPS}COMPUTE near = area + staff + 1E-4 * (staff - 2 * area) ** 2.\nCOMPUTE inv = 1 / area.\n"
+    );
+    let r = run(
+        &data,
+        "WLS cost WITH area staff near /SOURCE=area /POWER=0 TO 2 BY 1 /PRINT=ALL.",
+    );
+    let ll = find(&r.tables, "Log-Likelihood Values", 0);
+    for (line, value) in ll
+        .rows
+        .iter()
+        .zip([-42.5972205932, -40.8131543524, -39.3675249260])
+    {
+        close(num(&line[1]), value, 1e-9);
+    }
+    for power in ["0", "1", "2"] {
+        assert!(
+            r.warnings
+                .iter()
+                .any(|w| w.contains(&format!("near is left out of the equation at power {power}:"))
+                    && w.contains("below 0.0001")),
+            "{:?}",
+            r.warnings
+        );
+    }
+    // three coefficient tables for PRINT=ALL, then the best one (power 2)
+    let best = find(&r.tables, "Coefficients", 3);
+    close(num(&row(best, &["area"])[1]), 6.2442302985, 1e-9);
+    close(num(&row(best, &["area"])[2]), 1.5628560915, 1e-8);
+    close(num(&row(best, &["staff"])[1]), 1.2428487824, 1e-9);
+    close(num(&row(best, &["(Constant)"])[1]), 1.8695023259, 1e-9);
+    assert!(row(best, &["near"])[1..].iter().all(|c| *c == Cell::Empty));
+    let power_one = find(&r.tables, "Coefficients", 1);
+    close(num(&row(power_one, &["staff"])[1]), 1.6851618172, 1e-9);
+    // with WEIGHT there is no power to name
+    let r = run(&data, "WLS cost WITH area staff near /WEIGHT=inv.");
+    assert!(
+        r.warnings
+            .iter()
+            .any(|w| w.contains("near is left out of the equation: its tolerance")),
+        "{:?}",
+        r.warnings
+    );
+    close(
+        num(&row(find(&r.tables, "Coefficients", 0), &["area"])[1]),
+        5.8838483236,
+        1e-9,
+    );
+}
