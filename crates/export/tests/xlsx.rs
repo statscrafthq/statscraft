@@ -213,7 +213,7 @@ fn expected_format(format: &str, value: f64) -> &'static str {
         "" if value.fract() == 0.0 => "0",
         "" => "0.00",
         "F40.0" => "0",
-        "F8.3" => "0.000",
+        "F8.3" | "F5.3" => "0.000",
         "PCT40.1" => "0.0\"%\"",
         "COMMA12.2" => "#,##0.00",
         "COMMA10" => "#,##0",
