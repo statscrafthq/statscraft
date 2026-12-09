@@ -168,20 +168,23 @@ pub(crate) fn life_table(cases: &[(f64, bool, f64)], starts: &[f64]) -> Vec<Line
     out
 }
 
-/// The median survival time; `Err(start)` when it lies at or past the start of the last
-/// interval that cases entered.
+/// The median survival time; `Err(start)` when the survival stays at 0.5 or above, with the
+/// start of the last interval that cases entered. In the open last interval the median is
+/// interpolated with the width of the interval before it (the manual's rule).
 pub(crate) fn median(lines: &[Line]) -> Result<f64, f64> {
     // the start of the last interval any case entered: no claim reaches past the data
     let open = lines.last().map_or(0.0, |l| l.start);
     let mut previous = 1.0;
+    let mut previous_width = None;
     for line in lines {
         if line.cumulative < 0.5 && previous >= 0.5 {
-            return match line.width {
+            return match line.width.or(previous_width) {
                 Some(h) => Ok(line.start + h * (previous - 0.5) / (previous - line.cumulative)),
                 None => Err(open),
             };
         }
         previous = line.cumulative;
+        previous_width = line.width;
     }
     Err(open)
 }

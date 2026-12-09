@@ -522,11 +522,22 @@ fn survival_stretched_intervals_and_the_open_median() {
         num(&table(&tables, "Median Survival Time").rows[0][3]),
         18.2973491454,
     );
-    // survival stays above one half up to the open interval
+    // survival stays above one half up to the open interval and falls below it there: the
+    // median is interpolated with the width of the interval before,
+    // 10 + 5 (P2 - 0.5) / (P2 - P3) with P2 = 0.742063492063 and P3 = 0.171245421245
     let (tables, ..) = run("SURVIVAL weeks /INTERVAL=THRU 10 BY 5 /STATUS=outcome(1).");
+    close(
+        num(&table(&tables, "Median Survival Time").rows[0][3]),
+        12.1203208556,
+    );
+    assert!(table(&tables, "Life Table of weeks").caption.is_some());
+    // survival that never falls below one half: the start of the open interval and a plus
+    let (tables, ..) = run(
+        "DATA LIST LIST /t s.\nBEGIN DATA\n1 1\n12 0\n13 0\n14 0\nEND DATA.\n\
+         SURVIVAL t /INTERVAL=THRU 10 BY 5 /STATUS=s(1).",
+    );
     let median = &table(&tables, "Median Survival Time").rows[0][3];
     assert_eq!(text(median), "10+");
-    assert!(table(&tables, "Life Table of weeks").caption.is_some());
     // every case leaves before the open interval, and every median is a number: no notes
     let (tables, ..) = run("SURVIVAL weeks /INTERVAL=THRU 60 BY 6 /STATUS=outcome(1).");
     assert!(table(&tables, "Life Table of weeks").caption.is_none());
@@ -775,4 +786,15 @@ fn write_is_refused_when_calculate_asks_for_comparisons_only() {
         errors.iter().any(|e| e.message.contains("cannot WRITE")),
         "{errors:?}"
     );
+}
+
+#[test]
+fn a_median_in_the_open_last_interval_uses_the_width_before_it() {
+    // survival 0.5 at 2 and at 4, then 0 in the open interval from 4: the median is
+    // 4 + 2 (0.5 - 0.5) / (0.5 - 0) = 4, not 4+
+    let (tables, ..) = run(
+        "DATA LIST LIST /t s.\nBEGIN DATA\n1 1\n5 1\nEND DATA.\n\
+         SURVIVAL t /INTERVAL=THRU 4 BY 2 /STATUS=s(1).",
+    );
+    close(num(&table(&tables, "Median Survival Time").rows[0][3]), 4.0);
 }
