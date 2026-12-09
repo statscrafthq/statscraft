@@ -656,6 +656,27 @@ QUANTILE REGRESSION y WITH wide z /CRITERIA IID=FALSE /SAVE CIPREDL(l1) CIPREDU(
 }
 
 #[test]
+fn a_predictor_far_from_zero_stays_in_the_model() {
+    // lab/oracles/w4d-qr-1/qr1.R: rq keeps x + 1E6 and gives the slopes of x; only the
+    // intercept moves (1.694675451874 - 1E6 * 0.958952898228)
+    let mut engine = Engine::default();
+    let tables = run(
+        &mut engine,
+        &format!("{SPREAD}COMPUTE far = x + 1E6.\nQUANTILE REGRESSION y WITH far z /PRINT PARAMETER."),
+    );
+    let get = |row: &str| number(cell(&tables, "Parameter Estimates", row, "Coefficient"));
+    close(get("0.5 / far"), 0.958952898228, "far");
+    close(get("0.5 / z"), 0.41768319829, "z");
+    close(get("0.5 / Intercept"), -958951.203552, "intercept");
+    let caption = tables
+        .iter()
+        .find(|t| t.title == "Parameter Estimates")
+        .and_then(|t| t.caption.clone())
+        .unwrap();
+    assert!(!caption.contains("redundant"), "{caption}");
+}
+
+#[test]
 fn a_sparsity_of_zero_leaves_the_standard_errors_empty() {
     // at quantile 0.01 of 30 cases the Bofinger bandwidth is 0.0140 and both ranks
     // ceil(30 (0.01 +- 0.0140)) come to 1 (lab/oracles/w4d-qr-1/qr1.R): the same residual, so
