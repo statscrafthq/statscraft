@@ -543,6 +543,49 @@ fn independent_cut_points() {
     close(&t.rows[1][3], 21.0);
 }
 
+/// Ten cases at 0.1, 0.15 and 0.2 and the same in hundredths. The middle of the range is 0.15,
+/// but 0.1 + 0.2 is 0.30000000000000004 in binary, so a plain (low + high) / 2 lies above the
+/// four cases at 0.15.
+const TENTHS: &str = "DATA LIST FREE /v s.
+BEGIN DATA
+0.1 0 0.15 1 0.15 1 0.2 1 0.1 0 0.15 1 0.2 0 0.1 1 0.15 1 0.2 1
+END DATA.
+COMPUTE v100 = v * 100.
+";
+
+// R: lab/oracles/pat-18-21 (midpoint.R), the groups decided in exact hundredths.
+#[test]
+fn midpoint_takes_the_values_equal_to_it_in_any_unit() {
+    for (v, cut) in [("v", "0.15"), ("v100", "15")] {
+        // 7 of 10 at or above the midpoint
+        let (tables, _) = run(&format!(
+            "{TENTHS}PROPORTIONS /ONESAMPLE {v} /SUCCESS=MIDPOINT."
+        ));
+        let r = row(titled(&tables, "One-Sample Proportions Tests"), "Score");
+        close(&r[2], 7.0);
+        close(&r[7], 1.26491106406735);
+        close(&r[8], 0.205903210732068);
+        let t = titled(&tables, "One-Sample Proportions Confidence Intervals");
+        bounds(row(t, "Wilson Score"), 0.396778147461145, 0.892208732593699);
+        // below: 1 of 3; at or above: 6 of 7
+        let (tables, _) = run(&format!(
+            "{TENTHS}PROPORTIONS /INDEPENDENTSAMPLES s BY {v} SELECT=MIDPOINT."
+        ));
+        let t = titled(&tables, "Independent-Samples Proportions Statistics");
+        assert_eq!(t.rows[0][1], Cell::Text(format!("{v} = < {cut}")));
+        close(&t.rows[0][3], 3.0);
+        close(&t.rows[1][2], 6.0);
+        close(&t.rows[1][3], 7.0);
+        let r = row(
+            titled(&tables, "Independent-Samples Proportions Tests"),
+            "Wald H0",
+        );
+        close(&r[2], -0.523809523809524);
+        close(&r[4], -1.65643115532629);
+        close(&r[5], 0.0976345361407197);
+    }
+}
+
 #[test]
 fn errors_and_skips() {
     let e = fails(&format!(

@@ -20,7 +20,7 @@
 use crate::crosstabs::{Key, categories};
 use crate::descriptives::{case_weights, number};
 use crate::dist::{beta_i, normal_cdf, normal_quantile, solve};
-use crate::npar_tests::{binomial_cdf, ln_choose, table, text};
+use crate::npar_tests::{binomial_cdf, ln_choose, snap_cut, table, text};
 use crate::{Cell, Engine, Error, Table};
 use statscraft_data::Variable;
 use statscraft_syntax::{
@@ -439,9 +439,10 @@ impl Rule {
                     .collect(),
             ),
             ProportionsSuccess::Midpoint => {
-                let low = numbers.clone().fold(f64::INFINITY, f64::min);
-                let high = numbers.fold(f64::NEG_INFINITY, f64::max);
-                Rule::AtLeast((low + high) / 2.0)
+                let values: Vec<f64> = numbers.collect();
+                let low = values.iter().copied().fold(f64::INFINITY, f64::min);
+                let high = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                Rule::AtLeast(snap_cut((low + high) / 2.0, &values))
             }
             ProportionsSuccess::Cutpoint(c) => Rule::AtLeast(*c),
         }
@@ -802,9 +803,10 @@ impl Engine {
                         let cut = match select {
                             ProportionsGroups::Cutpoint(c) => *c,
                             _ => {
-                                let values = base.iter().filter_map(|&c| at(c));
-                                let low = values.clone().fold(f64::INFINITY, f64::min);
-                                (low + values.fold(f64::NEG_INFINITY, f64::max)) / 2.0
+                                let values: Vec<f64> = base.iter().filter_map(|&c| at(c)).collect();
+                                let low = values.iter().copied().fold(f64::INFINITY, f64::min);
+                                let high = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                                snap_cut((low + high) / 2.0, &values)
                             }
                         };
                         let membership = (0..cases)
