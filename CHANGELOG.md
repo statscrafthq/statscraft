@@ -51,6 +51,8 @@ no test or verification notes, no comparisons with other software, no internal h
 - PROBIT with an estimated natural response rate no longer stops on a singular information matrix at its starting point.
 - PROBIT fits a model with as many dose groups as parameters: the chi-square test has 0 degrees of freedom and no significance.
 - [PROBIT](docs/commands/probit.md) confidence limits and relative median potency keep their digits for a dose far from 0, such as a dose plus 100000000.
+- [GLM](docs/commands/glm.md), [UNIANOVA](docs/commands/unianova.md) and the commands that share their model (VARCOMP, MIXED, GENLIN and others) keep a covariate far from 0 with an ordinary spread (such as x + 1000000) in the model, and a covariate they leave out no longer takes the test of a factor with it: the factor is tested as in the model without the covariate.
+
 ## 0.62.0 (2026-12-08)
 
 Variables can now be reordered directly in the data editor, and cut, copy and paste work across both Variable View and Data View with standard keyboard shortcuts and context menus. This release also adds unit-independent results for multiple imputation and Bayesian regression, plus safer handling of undefined standard errors in KM and complex samples.

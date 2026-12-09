@@ -32,7 +32,6 @@
 
 use crate::glm::{
     Fit, Part, between_factors, default_terms, effects_of, ginverse, intercept_term, model_data,
-    sweep_in_order,
 };
 use crate::matrix::{Matrix, inverse, multiply, transpose};
 use crate::mixed::{cholesky_inverse, matrix_table};
@@ -744,7 +743,7 @@ fn model_of(fit: &Fit, random: &[bool]) -> Result<Model, Error> {
         .filter(|(_, r)| !**r)
         .flat_map(|(e, _)| e.range())
         .collect();
-    let (_, swept) = sweep_in_order(&fit.zwz, &fixed, fit.eps);
+    let (_, swept) = fit.sweep(&fit.zwz, &fixed);
     let mut idx: Vec<usize> = fixed.into_iter().filter(|&j| swept[j]).collect();
     let r = idx.len();
     let mut blocks = Vec::new();

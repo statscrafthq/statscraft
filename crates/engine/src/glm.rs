@@ -323,6 +323,10 @@ pub(crate) struct Fit {
     pub(crate) rank: usize,
     pub(crate) n: f64,
     pub(crate) eps: f64,
+    /// The cross-products of the design with every covariate column taken from its weighted
+    /// mean, for the redundancy decisions only (see `sweep_shift_free`); None without an
+    /// intercept or without covariates.
+    zwz_c: Option<Matrix>,
     /// Each dependent's raw sum of squares, whatever the shift the fit worked with.
     raw_y: Vec<f64>,
     /// What was taken from each dependent before the cross-products (0 for `new`).
@@ -366,6 +370,35 @@ impl Fit {
                 first + used().map(|i| data.w(i) * (y[i][j] - first)).sum::<f64>() / total_w
             })
             .collect();
+        // the weighted mean of each covariate column (an effect with a covariate), as the first
+        // value plus the mean of the deviations from it, so a covariate far from 0 keeps its
+        // digits; factor columns are 0/1 and are not centred
+        let covariate_column: Vec<bool> = (0..p)
+            .map(|a| {
+                effects
+                    .iter()
+                    .any(|e| e.range().contains(&a) && !e.covariates.is_empty())
+            })
+            .collect();
+        let centre: Option<Vec<f64>> = (has_intercept && covariate_column.contains(&true))
+            .then(|| {
+                let mut first: Vec<Option<f64>> = vec![None; p];
+                let mut deviations = vec![0.0; p];
+                for i in used() {
+                    let row = design_row(data, &effects, i);
+                    for a in (0..p).filter(|&a| covariate_column[a]) {
+                        let f = *first[a].get_or_insert(row[a]);
+                        deviations[a] += data.w(i) * (row[a] - f);
+                    }
+                }
+                (0..p)
+                    .map(|a| match first[a] {
+                        Some(f) if covariate_column[a] => f + deviations[a] / total_w,
+                        _ => 0.0,
+                    })
+                    .collect()
+            });
+        let mut zwz_c = centre.as_ref().map(|_| vec![vec![0.0; p]; p]);
         let mut raw_y = vec![0.0; r];
         let mut zwz = vec![vec![0.0; p + r]; p + r];
         for (i, yi) in y.iter().enumerate().take(data.rows()) {
@@ -386,8 +419,21 @@ impl Fit {
                     zwz[a][b] += w * z[a] * z[b];
                 }
             }
+            if let (Some(c), Some(centre)) = (zwz_c.as_mut(), centre.as_ref()) {
+                let zc: Vec<f64> = (0..p).map(|a| z[a] - centre[a]).collect();
+                for a in (0..p).filter(|&a| zc[a] != 0.0) {
+                    for b in 0..p {
+                        c[a][b] += w * zc[a] * zc[b];
+                    }
+                }
+            }
         }
-        let (m, swept) = sweep_in_order(&zwz, &(0..p).collect::<Vec<_>>(), eps);
+        let (m, swept) = sweep_shift_free(
+            &zwz,
+            zwz_c.as_ref(),
+            &(0..p).collect::<Vec<_>>(),
+            eps,
+        );
         let ginv = (0..p)
             .map(|i| {
                 (0..p)
@@ -423,6 +469,7 @@ impl Fit {
             rank,
             n: data.n(),
             eps,
+            zwz_c,
             raw_y,
             shift,
             h_kept: std::sync::OnceLock::new(),
@@ -473,12 +520,18 @@ impl Fit {
         self.n - self.rank as f64
     }
 
+    /// `raw` (Z'WZ or its unshifted form) swept on the columns of `order` that are not
+    /// redundant among them, judged shift-free (see `sweep_shift_free`).
+    pub(crate) fn sweep(&self, raw: &Matrix, order: &[usize]) -> (Matrix, Vec<bool>) {
+        sweep_shift_free(raw, self.zwz_c.as_ref(), order, self.eps)
+    }
+
     /// The error SSCP after sweeping the columns `order`, with the number of columns swept.
     pub(crate) fn error_after(&self, order: &[usize]) -> (Matrix, usize) {
         let (m, swept) = if order.contains(&0) {
-            sweep_in_order(&self.zwz, order, self.eps)
+            self.sweep(&self.zwz, order)
         } else {
-            sweep_in_order(&self.zwz_raw(), order, self.eps)
+            self.sweep(&self.zwz_raw(), order)
         };
         let p = self.p;
         let s = (0..self.r)
@@ -602,7 +655,7 @@ impl Fit {
     /// The rows of X'WX of effect `e` after sweeping the columns `before`, with those columns
     /// set to 0, leaving out the rows of redundant columns.
     fn hypothesis_after(&self, e: usize, before: &[usize]) -> Matrix {
-        let (m, _) = sweep_in_order(&self.zwz, before, self.eps);
+        let (m, _) = self.sweep(&self.zwz, before);
         self.effects[e]
             .range()
             .filter(|&r| !self.redundant[r])
@@ -652,7 +705,15 @@ impl Fit {
             if j == e || other.contains(effect) {
                 continue;
             }
-            for c in other.range() {
+            // A redundant covariate column has no parameter to keep out of the hypothesis, and its
+            // column of H holds its regression on the kept columns, factor columns of `effect`
+            // among them: eliminating on it used up the row of `effect` (UNIANOVA y BY g WITH
+            // x + 1E8 tested the intercept under the name of g). Factor columns keep the
+            // elimination they always had.
+            for c in other
+                .range()
+                .filter(|&c| !(self.redundant[c] && !other.covariates.is_empty()))
+            {
                 if let Some(r) = (0..p).find(|&r| alive[r] && rows[r][c].abs() > tol[c]) {
                     eliminate(&mut rows, r, c);
                     rows[r] = vec![0.0; p];
@@ -780,6 +841,43 @@ impl Fit {
         }
         row
     }
+}
+
+/// As `sweep_in_order`, but when `centred` holds the design's cross-products with each covariate
+/// column taken from its mean and `order` starts with the intercept, which columns are swept is
+/// decided there: a column is redundant when what is left of it falls to `eps` of its centred
+/// size, or below 1E-14 of its raw sum of squares (R's lm drops a column at 1E-7 of its norm).
+/// So x + 1E6 with an ordinary spread is not taken for the intercept again, and x * 10 + 1.3E10
+/// is still left out, as lm leaves it out. `raw` is then swept on those columns.
+pub(crate) fn sweep_shift_free(
+    raw: &Matrix,
+    centred: Option<&Matrix>,
+    order: &[usize],
+    eps: f64,
+) -> (Matrix, Vec<bool>) {
+    let Some(c) = centred.filter(|_| order.first() == Some(&0)) else {
+        return sweep_in_order(raw, order, eps);
+    };
+    let mut decided = c.clone();
+    let mut keep = vec![false; c.len()];
+    for &k in order.iter().filter(|&&k| k < c.len()) {
+        let pivot = decided[k][k];
+        if c[k][k] > 0.0 && pivot > eps * c[k][k] && pivot > 1e-14 * raw[k][k] {
+            sweep(&mut decided, k);
+            keep[k] = true;
+        }
+    }
+    let mut m = raw.clone();
+    let mut swept = vec![false; raw.len()];
+    for &k in order {
+        // shortcut: the raw cross-products of a covariate at 1E6 keep about five digits of what
+        // the intercept leaves of it; fitting on centred columns (roadmap) would keep them all
+        if k < keep.len() && keep[k] && m[k][k] > 0.0 {
+            sweep(&mut m, k);
+            swept[k] = true;
+        }
+    }
+    (m, swept)
 }
 
 /// Sweeps the pivots of `order` in turn, skipping those that fall to `eps` of their original
