@@ -289,6 +289,7 @@ pub(crate) fn call(
         "BLOCK" => {
             let rows = args.iter().map(|m| m.rows).sum();
             let cols = args.iter().map(|m| m.cols).sum();
+            fits(rows, cols)?;
             let mut out = Mat::filled(rows, cols, 0.0);
             let (mut r0, mut c0) = (0, 0);
             for m in args {
