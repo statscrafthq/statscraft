@@ -1509,3 +1509,53 @@ fn equal_priors_agree_with_rpart() {
         R_EQUAL,
     );
 }
+
+/// 1,300 cases of a dependent with 130 categories: y = i mod 130 + 1, a scale predictor that
+/// follows it, x = y + (7 i mod 13), and a nominal predictor of three categories, g = i mod 3 + 1.
+const MANY_CLASSES: &str = "INPUT PROGRAM.
+LOOP #i = 1 TO 1300.
+COMPUTE y = MOD(#i, 130) + 1.
+COMPUTE x = y + MOD(7 * #i, 13).
+COMPUTE g = MOD(#i, 3) + 1.
+END CASE.
+END LOOP.
+END FILE.
+END INPUT PROGRAM.
+EXECUTE.";
+
+#[test]
+fn the_dependents_category_limits_are_those_of_each_method() {
+    // the manual: 126 categories for a CHAID dependent, 127 for QUEST when a predictor is
+    // nominal, no limit for CRT; CRT and QUEST save the probabilities of the first 126 only
+    let mut engine = Engine::default();
+    run(&mut engine, MANY_CLASSES);
+    run(
+        &mut engine,
+        "TREE y [n] BY x [s] /METHOD TYPE=CRT /PRINT NONE /TREE DISPLAY=NONE /SAVE PREDPROB(p).",
+    );
+    let data = engine.dataset().unwrap();
+    assert!(data.variable("p_126").is_ok());
+    assert!(data.variable("p_127").is_err());
+    assert!(
+        engine
+            .warnings()
+            .iter()
+            .any(|w| w.contains("the first 126 of the 130 categories of y")),
+        "{:?}",
+        engine.warnings()
+    );
+    run(
+        &mut engine,
+        "TREE y [n] BY x [s] /METHOD TYPE=QUEST /PRINT NONE /TREE DISPLAY=NONE.",
+    );
+    let message = error(
+        &mut engine,
+        "TREE y [n] BY x [s] g [n] /METHOD TYPE=QUEST /PRINT NONE /TREE DISPLAY=NONE.",
+    );
+    assert!(message.contains("at most 127 categories; y has 130"), "{message}");
+    let message = error(
+        &mut engine,
+        "TREE y [n] BY g [n] /PRINT NONE /TREE DISPLAY=NONE.",
+    );
+    assert!(message.contains("y has more than 126 categories"), "{message}");
+}

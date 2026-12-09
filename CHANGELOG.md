@@ -52,6 +52,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - [FACTOR](docs/commands/factor.md) PRINT=DET on its own shows a small determinant in E notation, such as 2.113E-010, instead of 0.00.
 - [RELIABILITY](docs/commands/reliability.md) keeps the squared multiple correlations, lambda 6 and the parallel model's goodness-of-fit test when an item is in very large or very small units.
 - [RELIABILITY](docs/commands/reliability.md) MODEL=PARALLEL and STRICTPARALLEL give the goodness-of-fit test for scales of many items in very large or very small units, where it used to be empty or called the covariance matrix singular.
+- [TREE](docs/commands/tree.md) grows CRT and QUEST trees for a dependent of more than 126 categories (QUEST up to 127 when a predictor is nominal); SAVE PREDPROB then saves the first 126 probabilities, with a warning.
 
 ## 0.62.0 (2026-12-08)
 

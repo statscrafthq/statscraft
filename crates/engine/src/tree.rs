@@ -1000,6 +1000,10 @@ fn numbers_of(keys: &[Key]) -> Vec<f64> {
         .collect()
 }
 
+/// The categories of the dependent that SAVE PREDPROB saves a probability for, the first ones;
+/// the manual's limit (only CRT and QUEST trees have more categories).
+const MAX_SAVED_PROBABILITIES: usize = 126;
+
 fn sorted_unique(mut keys: Vec<Key>) -> Vec<Key> {
     keys.sort_by(|a, b| a.compare(b));
     keys.dedup();
@@ -1227,7 +1231,9 @@ impl Engine {
                 dependent.name()
             )));
         }
-        if classes.len() > 126 {
+        // the manual limits a CHAID dependent to 126 categories; QUEST's limit depends on the
+        // predictors (below), CRT has none
+        if !command.crt && !command.quest && classes.len() > 126 {
             return Err(Error(format!(
                 "the dependent variable {} has more than 126 categories",
                 dependent.name()
@@ -1273,6 +1279,18 @@ impl Engine {
             {
                 warnings.push(message("SAVE PREDPROB"));
             }
+        } else if classes.len() > MAX_SAVED_PROBABILITIES
+            && command
+                .save
+                .iter()
+                .any(|(what, _)| *what == TreeSave::PredictedProbability)
+        {
+            warnings.push(format!(
+                "SAVE PREDPROB saves the probabilities of the first {MAX_SAVED_PROBABILITIES} of \
+                 the {} categories of {} only",
+                classes.len(),
+                dependent.name()
+            ));
         }
         if let Some(spec) = &command.rules
             && matches!(
@@ -1565,7 +1583,9 @@ impl Engine {
                             keys.len()
                         )));
                     }
-                    if keys.len() > 126 {
+                    // the manual limits a CHAID predictor to 126 categories when the dependent
+                    // is categorical
+                    if !command.crt && !command.quest && !scale_dep && keys.len() > 126 {
                         return Err(Error(format!(
                             "the predictor {} has more than 126 categories",
                             variable.name()
@@ -1593,6 +1613,14 @@ impl Engine {
                     }
                 };
                 coded.push(predictor);
+            }
+            if command.quest && classes.len() > 127 && coded.iter().any(|p| p.nominal) {
+                return Err(Error(format!(
+                    "METHOD TYPE=QUEST with a nominal predictor allows the dependent variable at \
+                     most 127 categories; {} has {}",
+                    dependent.name(),
+                    classes.len()
+                )));
             }
             if command.quest {
                 // a nominal predictor of more than two categories is scored once, on the whole sample
@@ -2201,7 +2229,8 @@ impl Engine {
                     }
                     TreeSave::PredictedProbability => {
                         let root = given.as_deref().unwrap_or("PredictedProbability");
-                        for (j, class_label) in class_labels.iter().enumerate() {
+                        let saved = class_labels.iter().take(MAX_SAVED_PROBABILITIES);
+                        for (j, class_label) in saved.enumerate() {
                             let name = fresh(data, &None, &format!("{root}_{}", j + 1))?;
                             let mut values = vec![None; case_count];
                             for (i, &c) in case_numbers.iter().enumerate() {
