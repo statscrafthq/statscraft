@@ -539,6 +539,19 @@ fn one_format_after_a_list_applies_to_every_variable_of_it() {
     );
 }
 
+/// System variables show on PRINT and WRITE in the formats the manual gives them: $CASENUM
+/// in F8.0.
+#[test]
+fn print_and_write_show_system_variables() {
+    let mut s = session();
+    let result = run(&mut s, "PRINT /$CASENUM id.\nWRITE /$casenum (F2) id.\nEXECUTE.");
+    let lines = &pages(&result)[0];
+    assert_eq!(
+        lines[..4],
+        ["       1   1 ", " 1  1", "       2   2 ", " 2  2"]
+    );
+}
+
 #[test]
 fn print_eject_starts_a_page_and_print_space_adds_lines() {
     let mut s = session();

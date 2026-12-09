@@ -56,6 +56,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - VALUE LABELS, ADD VALUE LABELS and MISSING VALUES take a quoted date or time for a numeric variable in a date or time format, written in that format, as in VALUE LABELS d '01-JAN-2020' 'New year'.
 - PRINT and WRITE apply one format given after a list of variables to every variable of the list, as in PRINT /id score (F7.2,1X).
 - DISPLAY NAMES, INDEX, VARIABLES, LABELS and DICTIONARY leave out the scratch variables of pending transformations, which the data never holds, and number the other variables as the data will hold them; DISPLAY SCRATCH lists them.
+- PRINT and WRITE show system variables such as $CASENUM and $DATE, in the formats the manual gives them.
 
 ## 0.62.0 (2026-12-08)
 
