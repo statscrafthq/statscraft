@@ -58,6 +58,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - MATRIX PRINT and WRITE with an E format that gives a width but no decimals (such as E13) fill the width with digits instead of showing none: 1.5 in E13 is 1.50000E+000.
 - MATRIX LOOP gives its index the first value before the first test, so a loop that runs no trip still creates it, and a loop that runs to its end leaves the index one step past the last value, as the LOOP of transformations does.
 - MATRIX WRITE with an A format cuts a longer string to the width, as PRINT does, instead of writing asterisks.
+- MATRIX READ in free field reads two commas with nothing between them as a missing value, as DATA LIST FREE does, instead of dropping it and shifting the values that follow; a value that is not a number names its record and file in the error.
 
 ## 0.62.0 (2026-12-08)
 
