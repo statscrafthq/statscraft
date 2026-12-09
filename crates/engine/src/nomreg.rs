@@ -1229,7 +1229,7 @@ impl Engine {
                 .chain(
                     sub_covariates
                         .iter()
-                        .map(|&v| cov_values[v][k].expect("valid").to_bits()),
+                        .map(|&v| crate::number_key(cov_values[v][k].expect("valid"))),
                 )
                 .collect();
             let next = members.len();

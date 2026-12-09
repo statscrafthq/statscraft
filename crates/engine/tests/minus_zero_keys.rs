@@ -63,3 +63,13 @@ fn plum_subpopulations() {
     );
     same_fit(&t, "Goodness-of-Fit", 3.0);
 }
+
+// NOMREG: three subpopulations, 3 x (3 - 1) - 2 x (3 - 1) = 2 df.
+#[test]
+fn nomreg_subpopulations() {
+    let t = run_on(
+        SUBPOPULATIONS,
+        "NOMREG y WITH x /PRINT=FIT.\nNOMREG y WITH xp /PRINT=FIT.",
+    );
+    same_fit(&t, "Goodness-of-Fit", 2.0);
+}
