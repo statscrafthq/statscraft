@@ -457,6 +457,122 @@ fn column_letters(block: &Block, i: usize, adjust: Adjust) -> Vec<String> {
         .collect()
 }
 
+/// SHOWDIM=n: the crosstabulation (layer columns, the row label, the statistic, the column
+/// categories and Total) with the variables after the n-th BY moved from its row headers into
+/// layers: a table for each combination of their categories, in the order of the blocks, its
+/// title naming them. With n=1 the column variable moves too, and the cell statistics become
+/// the columns; a column category that a block lacks gives no table for that block. An n of
+/// the number of dimensions or more changes nothing.
+fn show_dims(table: Table, layers: usize, show_dim: Option<usize>) -> Vec<Table> {
+    let n = match show_dim {
+        Some(n) if n < layers + 2 => n,
+        _ => return vec![table],
+    };
+    let moved: Vec<usize> = (n.max(2) - 2..layers).collect();
+    let text = |cell: &Cell| match cell {
+        Cell::Text(t) => t.clone(),
+        _ => String::new(),
+    };
+    // the blocks of the moved layers, in their order
+    let mut groups: Vec<(Vec<String>, Vec<&Vec<Cell>>)> = Vec::new();
+    for row in &table.rows {
+        let key: Vec<String> = moved.iter().map(|&k| text(&row[k])).collect();
+        match groups.iter_mut().find(|(k, _)| *k == key) {
+            Some((_, rows)) => rows.push(row),
+            None => groups.push((key, vec![row])),
+        }
+    }
+    let base = Table {
+        rows: Vec::new(),
+        ..table.clone()
+    };
+    let named = |parts: Vec<String>| format!("{} ({})", table.title, parts.join(", "));
+    let layer_parts = |key: &[String]| -> Vec<String> {
+        (moved.iter().zip(key))
+            .map(|(&k, value)| format!("{}: {value}", table.columns[k]))
+            .collect()
+    };
+    let mut out = Vec::new();
+    if n >= 2 {
+        let keep = |k: &usize| !moved.contains(k);
+        let pick = |row: &Vec<Cell>| -> Vec<Cell> {
+            (row.iter().enumerate())
+                .filter(|(k, _)| keep(k))
+                .map(|(_, c)| c.clone())
+                .collect()
+        };
+        for (key, rows) in &groups {
+            out.push(Table {
+                title: named(layer_parts(key)),
+                row_headers: table.row_headers - moved.len(),
+                columns: (table.columns.iter().enumerate())
+                    .filter(|(k, _)| keep(k))
+                    .map(|(_, c)| c.clone())
+                    .collect(),
+                column_groups: (table.column_groups.iter().enumerate())
+                    .filter(|(k, _)| keep(k))
+                    .map(|(_, g)| g.clone())
+                    .collect(),
+                rows: rows.iter().map(|&row| pick(row)).collect(),
+                ..base.clone()
+            });
+        }
+        return out;
+    }
+    // n = 1: a table for each layer block and column category, a column for each statistic
+    let (label_at, statistic_at) = (layers, layers + 1);
+    let column_variable = (table.column_groups.iter())
+        .find_map(|g| g.first().cloned())
+        .unwrap_or_default();
+    for (key, rows) in &groups {
+        let mut labels: Vec<String> = Vec::new();
+        let mut statistics: Vec<String> = Vec::new();
+        for row in rows {
+            for (list, at) in [(&mut labels, label_at), (&mut statistics, statistic_at)] {
+                if !list.contains(&text(&row[at])) {
+                    list.push(text(&row[at]));
+                }
+            }
+        }
+        for j in statistic_at + 1..table.columns.len() {
+            let cell = |label: &String, statistic: &String| {
+                (rows.iter())
+                    .find(|row| {
+                        text(&row[label_at]) == *label && text(&row[statistic_at]) == *statistic
+                    })
+                    .map_or(Cell::Empty, |row| row[j].clone())
+            };
+            let new_rows: Vec<Vec<Cell>> = (labels.iter())
+                .map(|label| {
+                    let values = statistics.iter().map(|statistic| cell(label, statistic));
+                    std::iter::once(Cell::Text(label.clone()))
+                        .chain(values)
+                        .collect()
+                })
+                .collect();
+            if new_rows
+                .iter()
+                .all(|row| row[1..].iter().all(|c| *c == Cell::Empty))
+            {
+                continue;
+            }
+            let mut parts = vec![format!("{column_variable}: {}", table.columns[j])];
+            parts.extend(layer_parts(key));
+            let mut columns = vec![table.columns[label_at].clone()];
+            columns.extend(statistics.iter().cloned());
+            out.push(Table {
+                title: named(parts),
+                row_headers: 1,
+                columns,
+                column_groups: Vec::new(),
+                rows: new_rows,
+                ..base.clone()
+            });
+        }
+    }
+    out
+}
+
 pub(crate) fn cell_name(statistic: C) -> &'static str {
     match statistic {
         C::Count => "Count",
@@ -810,7 +926,7 @@ fn tables(
         let marked = shown_blocks
             .iter()
             .any(|b| b.missing.iter().flatten().any(|m| *m));
-        out.push(Table {
+        let table = Table {
             title: title.clone(),
             row_headers: headers,
             columns,
@@ -833,7 +949,8 @@ fn tables(
                 (!notes.is_empty()).then(|| notes.join(" "))
             },
             ..Table::default()
-        });
+        };
+        out.extend(show_dims(table, variables.len() - 2, command.show_dim));
     }
 
     let mcnemar = command.measures.contains(&CrosstabsMeasure::Mcnemar);

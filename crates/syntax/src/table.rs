@@ -1349,7 +1349,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  \x20\x20\x20\x20\x20\x20\x20\x20\x20\x20[/COUNT=[ASIS | CASE | CELL] [ROUND | TRUNCATE]] [/BARCHART]\n\
                  \x20\x20\x20\x20\x20\x20\x20\x20\x20\x20[/WRITE[=NONE | CELLS | ALL]]\n\
                  \x20\x20\x20\x20\x20\x20\x20\x20\x20\x20[/METHOD=MC [CIN(99)] [SAMPLES(10000)] | EXACT [TIMER(5)]]\n\
-                 \x20\x20\x20\x20\x20\x20\x20\x20\x20\x20[/HIDESMALLCOUNTS [COUNT=5]].\n\
+                 \x20\x20\x20\x20\x20\x20\x20\x20\x20\x20[/HIDESMALLCOUNTS [COUNT=5]] [/SHOWDIM=n].\n\
                  The command makes one contingency table per pair of row and column variable; layer variables split\n\
                  it into blocks. The first TABLES= keyword may be left out. A Case Processing Summary comes first:\n\
                  the valid, missing and total cases of each table (weighted). CELLS defaults to COUNT; CELLS alone is\n\
@@ -1406,6 +1406,12 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  whose total is below 2 takes no part and shows a period, as does every column of a row with fewer\n\
                  than two taking part. Without COUNT or COLUMN the counts are shown. The tests need general mode:\n\
                  with VARIABLES they are not done, with a warning.\n\
+                 SHOWDIM=n keeps the variables before the n-th BY as rows and columns of the crosstabulation and\n\
+                 makes those after it layers: a table for each combination of their categories, whose title names\n\
+                 them, instead of label columns at the left. SHOWDIM=1 makes the column variable a layer too, each\n\
+                 column category and Total giving a table whose columns are the cell statistics; a layer without\n\
+                 cases in that column gives no table. An n of at least the number of variables in the table\n\
+                 changes nothing. It works in general mode only, not with VARIABLES.\n\
                  WRITE writes one record per cell to the file of the PROCEDURE OUTPUT before the command, after an\n\
                  Output File Summary table. Columns 1-16 hold the split-file group (from 1), table number and count\n\
                  as whole numbers; then come the row, column and control values in 8-column fields (whole numbers in\n\

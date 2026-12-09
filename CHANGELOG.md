@@ -62,7 +62,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - [CROSSTABS](docs/commands/crosstabs.md) takes /HIDESMALLCOUNTS [COUNT=n]: a count below n shows as "<n" and its percentages and residuals are left empty.
 - [CROSSTABS](docs/commands/crosstabs.md) /CELLS=PROP and BPROP compare the column proportions in each row with pairwise z tests (BPROP with the Bonferroni adjustment) and mark columns that do not differ with a shared letter; CELLS=ALL includes BPROP.
 - [CROSSTABS](docs/commands/crosstabs.md) /CELLS=PROP and BPROP compare the column proportions in each row with pairwise z tests (BPROP with the Bonferroni adjustment) and mark columns that do not differ with a shared letter; CELLS=ALL includes BPROP. The Crosstabs dialog has a box for each.
-- CROSSTABS /SHOWDIM now gives an error that says what CROSSTABS shows and points to CTABLES, which places variables in layers.
+- [CROSSTABS](docs/commands/crosstabs.md) takes /SHOWDIM=n: the variables after the n-th BY become layers, a table for each of their category combinations; SHOWDIM=1 also turns the column categories into layers and the cell statistics into columns.
 - [CROSSTABS](docs/commands/crosstabs.md) takes /HIDESMALLCOUNTS [COUNT=n]: a count below n shows as "<n" and its percentages are left empty.
 - [BREAKDOWN](docs/commands/breakdown.md) runs MEANS, as another name for it.
 - [REPORT](docs/commands/report.md) with ONEBREAKCOLUMN ON shows every break level's value on a line of its own, inner levels and their summary titles indented, instead of letting the inner level overwrite the outer one.

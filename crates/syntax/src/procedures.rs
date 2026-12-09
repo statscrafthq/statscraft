@@ -400,10 +400,12 @@ pub(crate) fn crosstabs(p: &mut Parser) -> PResult<Command> {
         layout_words: Vec::new(),
         hide_small_counts: None,
         prop: None,
+        show_dim: None,
     };
     let mut cells: Option<Vec<CrosstabsCell>> = None;
     let mut no_tables = false;
     let mut hide_at = None;
+    let mut show_dim_at = None;
     const NAMED: [&str; 12] = [
         "TABLES",
         "VARIABLES",
@@ -650,11 +652,19 @@ pub(crate) fn crosstabs(p: &mut Parser) -> PResult<Command> {
         } else if p.eat_keyword("METHOD") {
             p.eat(Punct::Eq);
             command.method = Some(crosstabs_method(p)?);
-        } else if matches!(p.peek(), Some(TokenKind::Word(w)) if matches_keyword(w, "SHOWDIM")) {
-            let message = "CROSSTABS shows the row and column variables as rows and columns and \
-                           splits the table into blocks by the layer variables; CTABLES places \
-                           variables in layers";
-            return Err(SyntaxError::new(p.span(), message));
+        } else if p.eat_keyword("SHOWDIM") {
+            show_dim_at = Some(p.span_from(p.pos - 1));
+            p.eat(Punct::Eq);
+            let start = p.pos;
+            command.show_dim = match p.number() {
+                Some(n) if n >= 1.0 && n.fract() == 0.0 && n <= f64::from(u32::MAX) => {
+                    Some(n as usize)
+                }
+                _ => {
+                    let message = "SHOWDIM must be a positive whole number";
+                    return Err(SyntaxError::new(p.span_from(start), message));
+                }
+            };
         } else if p.eat_keyword("HIDESMALLCOUNTS") {
             // COUNT=n, 5 when left out; 0 means no cutoff
             hide_at = Some(p.span_from(p.pos - 1));
@@ -683,6 +693,10 @@ pub(crate) fn crosstabs(p: &mut Parser) -> PResult<Command> {
     }
     if let Some(at) = hide_at.filter(|_| !command.ranges.is_empty()) {
         let message = "HIDESMALLCOUNTS works in general mode only, not with VARIABLES";
+        return Err(SyntaxError::new(at, message));
+    }
+    if let Some(at) = show_dim_at.filter(|_| !command.ranges.is_empty()) {
+        let message = "SHOWDIM works in general mode only, not with VARIABLES";
         return Err(SyntaxError::new(at, message));
     }
     p.finish(&["'/'"])?;

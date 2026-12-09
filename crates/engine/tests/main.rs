@@ -49,6 +49,7 @@ mod crosstabs_exact;
 mod crosstabs_prop_r;
 mod crosstabs_r;
 mod crosstabs_rounding_r;
+mod crosstabs_showdim;
 mod crosstabs_write;
 mod cs_cox;
 mod cs_km_wave1;

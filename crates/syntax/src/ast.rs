@@ -1092,6 +1092,9 @@ pub struct Crosstabs {
     /// every row, unadjusted (PROP) or Bonferroni-adjusted (BPROP, which wins over PROP and
     /// which ALL includes). None without them.
     pub prop: Option<crate::ctables::Adjust>,
+    /// `/SHOWDIM=n` (general mode): the variables after the n-th BY become layers of the
+    /// crosstabulation; None shows every dimension as rows or columns.
+    pub show_dim: Option<usize>,
 }
 
 /// CROSSTABS /WRITE.

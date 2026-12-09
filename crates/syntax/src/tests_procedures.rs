@@ -116,6 +116,7 @@ fn crosstabs() {
             layout_words: Vec::new(),
             hide_small_counts: None,
             prop: None,
+            show_dim: None,
         })
     );
     assert_eq!(
@@ -143,6 +144,7 @@ fn crosstabs() {
             layout_words: Vec::new(),
             hide_small_counts: None,
             prop: None,
+            show_dim: None,
         })
     );
     // integer mode: a range after a list covers the whole list; fractions are cut off
@@ -294,13 +296,29 @@ fn crosstabs() {
             .message
             .contains("general mode")
     );
-    let e = err("CROSSTABS a BY b /SHOWDIM=1.");
+    // SHOWDIM: a positive whole number, general mode only
+    let show = |text: &str| {
+        let Command::Crosstabs(c) = one(text) else {
+            panic!()
+        };
+        c.show_dim
+    };
+    assert_eq!(show("CROSSTABS a BY b BY c /SHOWDIM=2."), Some(2));
+    assert_eq!(show("CROSSTABS a BY b /SHOWDIM 5."), Some(5));
+    assert_eq!(show("CROSSTABS a BY b."), None);
+    for bad in ["0", "1.5", "-1", "X"] {
+        let e = err(&format!("CROSSTABS a BY b /SHOWDIM={bad}."));
+        assert!(
+            e.message.contains("positive whole number"),
+            "{bad}: {}",
+            e.message
+        );
+    }
     assert!(
-        e.message.contains("blocks by the layer variables"),
-        "{}",
-        e.message
+        err("CROSSTABS VARIABLES=a b (1,3) /TABLES=a BY b /SHOWDIM=1.")
+            .message
+            .contains("general mode")
     );
-    assert!(!e.message.contains("not supported"));
     // RESIDUALS is RESID spelled out
     let Command::Crosstabs(c) = one("CROSSTABS a BY b /CELLS=EXPECTED RESIDUALS.") else {
         panic!()

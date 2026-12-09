@@ -15,7 +15,7 @@ CROSSTABS [/][TABLES=]rowvars BY colvars [BY layervars ...] [/TABLES=...]
           [/COUNT=[ASIS | CASE | CELL] [ROUND | TRUNCATE]] [/BARCHART]
           [/WRITE[=NONE | CELLS | ALL]]
           [/METHOD=MC [CIN(99)] [SAMPLES(10000)] | EXACT [TIMER(5)]]
-          [/HIDESMALLCOUNTS [COUNT=5]].
+          [/HIDESMALLCOUNTS [COUNT=5]] [/SHOWDIM=n].
 ```
 
 The command makes one contingency table per pair of row and column variable; layer variables split it into blocks. The first TABLES= keyword may be left out. A Case Processing Summary comes first: the valid, missing and total cases of each table (weighted). CELLS defaults to COUNT; CELLS alone is COUNT ROW COLUMN TOTAL. RESIDUALS is another spelling of RESID. Percentages run from 0 to 100. FORMAT=DVALUE orders the rows from the highest value; columns stay ascending. NOTABLES, like CELLS=NONE, drops the tables and keeps the statistics. MISSING=TABLE (default) leaves out a case missing on any variable of the table; INCLUDE keeps user-missing values as categories.
@@ -35,6 +35,8 @@ BARCHART adds a clustered bar chart per table: a cluster per row category, a bar
 HIDESMALLCOUNTS shows a count below COUNT (5 when left out) as "\<n", n being that number, in the cells and the totals, and leaves its row, column and total percentages and its residuals (which would give the count back) empty; COUNT is 0 (no cutoff) or a whole number of 2 or more. It works in general mode only, not with VARIABLES.
 
 PROP compares the column proportions of every row: each pair of columns gets a z test of its two proportions, pooled over the two columns with their totals rounded to whole numbers. A Column Test line under each row's cells gives the columns letters, and two columns share a letter exactly when they do not differ at the 0.05 level. BPROP multiplies each p-value by the number of pairs in the row (Bonferroni) and wins over PROP; ALL includes BPROP. A column whose proportion is 0 or 1 or whose total is below 2 takes no part and shows a period, as does every column of a row with fewer than two taking part. Without COUNT or COLUMN the counts are shown. The tests need general mode: with VARIABLES they are not done, with a warning.
+
+SHOWDIM=n keeps the variables before the n-th BY as rows and columns of the crosstabulation and makes those after it layers: a table for each combination of their categories, whose title names them, instead of label columns at the left. SHOWDIM=1 makes the column variable a layer too, each column category and Total giving a table whose columns are the cell statistics; a layer without cases in that column gives no table. An n of at least the number of variables in the table changes nothing. It works in general mode only, not with VARIABLES.
 
 WRITE writes one record per cell to the file of the PROCEDURE OUTPUT before the command, after an Output File Summary table. Columns 1-16 hold the split-file group (from 1), table number and count as whole numbers; then come the row, column and control values in 8-column fields (whole numbers in integer mode, else as the variable prints, text to the left). Records go a table column at a time, the last control variable changing slowest. CELLS (also bare WRITE) writes the non-empty cells without a missing value, or with them under MISSING=INCLUDE or REPORT; ALL (integer mode only) every cell of the ranges. A long string variable or more than eight dimensions is an error.
 
