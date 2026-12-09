@@ -46,6 +46,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - In [COMPUTE](docs/commands/compute.md) and the other transformations, a string variable used in a string function no longer carries the blanks that pad it to its width: `CONCAT(first, ' ', last)` gives `Mari Tamm`, and LENGTH, CHAR.INDEX and the padding functions see the value itself. NTRIM keeps the blanks when they are wanted.
 - [COMPUTE](docs/commands/compute.md), IF, SELECT IF and the other transformations warn when an operation gives system-missing because its result is undefined or too large (division by 0, the square root or logarithm of a negative number, the other domain errors, and an invalid argument of a date function such as a day of 32), naming the operation and the number of cases.
 - The NUMBER function reads with the DTIME, WKDAY and MONTH formats, and DATA LIST reads WKDAY and MONTH fields: a day name from two letters on (Sunday is 1), a month as a number from 1 to 12 or its name from three letters on.
+- The SD and CFVAR functions give the right result for values near 1E-200 or 1E300, where they gave 0 or system-missing because the squares of the values do not fit in a number.
 
 ## 0.62.0 (2026-12-08)
 

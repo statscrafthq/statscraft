@@ -9,6 +9,8 @@
 //! (the default is 2 for SD, VARIANCE and CFVAR, 1 for the others), over values near 1e15 whose
 //! variance a one-pass formula loses, and over values whose square overflows. The expected
 //! values are R's `sum`, `mean`, `median`, `sd`, `var`, `min`, `max`, `lgamma` and the rest, with
+//! SD and CFVAR of values whose squares underflow or overflow from `sd` of the values divided by
+//! their largest size and multiplied back (lab/oracles/og2-f3; plain `sd` gives 0 or Inf there),
 //! the rules of the guide written out in R where R differs: RND rounds a half away from 0, R to
 //! even; MOD takes the sign of the dividend, R's `%%` that of the divisor, so the sign is put
 //! back on the remainder of the absolute values; a value R reports as infinite or NaN is
@@ -544,27 +546,27 @@ const GRID: &[(&str, f64)] = &[
     ),
     (
         "SD(-9.9999999999999998e-201, 2e-200, 4.9999999999999999e-200)",
-        0.0,
+        3e-200,
     ),
     (
         "SD.1(-9.9999999999999998e-201, 2e-200, 4.9999999999999999e-200)",
-        0.0,
+        3e-200,
     ),
     (
         "SD.2(-9.9999999999999998e-201, 2e-200, 4.9999999999999999e-200)",
-        0.0,
+        3e-200,
     ),
     (
         "SD.3(-9.9999999999999998e-201, 2e-200, 4.9999999999999999e-200)",
-        0.0,
+        3e-200,
     ),
     (
         "SD.5(-9.9999999999999998e-201, 2e-200, 4.9999999999999999e-200)",
         NAN,
     ),
-    ("SD(1e+308, $SYSMIS, -1e+308)", NAN),
-    ("SD.1(1e+308, $SYSMIS, -1e+308)", NAN),
-    ("SD.2(1e+308, $SYSMIS, -1e+308)", NAN),
+    ("SD(1e+308, $SYSMIS, -1e+308)", 1.4142135623730951e+308),
+    ("SD.1(1e+308, $SYSMIS, -1e+308)", 1.4142135623730951e+308),
+    ("SD.2(1e+308, $SYSMIS, -1e+308)", 1.4142135623730951e+308),
     ("SD.3(1e+308, $SYSMIS, -1e+308)", NAN),
     ("SD.5(1e+308, $SYSMIS, -1e+308)", NAN),
     ("SD(10, 10, 10)", 0.0),
@@ -734,19 +736,19 @@ const GRID: &[(&str, f64)] = &[
     ),
     (
         "CFVAR(-9.9999999999999998e-201, 2e-200, 4.9999999999999999e-200)",
-        0.0,
+        1.5,
     ),
     (
         "CFVAR.1(-9.9999999999999998e-201, 2e-200, 4.9999999999999999e-200)",
-        0.0,
+        1.5,
     ),
     (
         "CFVAR.2(-9.9999999999999998e-201, 2e-200, 4.9999999999999999e-200)",
-        0.0,
+        1.5,
     ),
     (
         "CFVAR.3(-9.9999999999999998e-201, 2e-200, 4.9999999999999999e-200)",
-        0.0,
+        1.5,
     ),
     (
         "CFVAR.5(-9.9999999999999998e-201, 2e-200, 4.9999999999999999e-200)",

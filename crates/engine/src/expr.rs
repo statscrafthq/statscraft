@@ -485,10 +485,28 @@ fn mean_of(values: &[f64]) -> f64 {
     }
 }
 
-fn variance(values: &[f64]) -> f64 {
+/// The variance and the mean of the values divided by a power of two near the largest of them,
+/// and that power: the squares of the deviations then neither overflow nor vanish, so an SD or
+/// CFVAR of values near 1E300 or 1E-200 is computed although their squares are not numbers a
+/// double holds. A power of two divides exactly, so other values give the same bits as before.
+fn scaled_variance(values: &[f64]) -> (f64, f64, f64) {
     let n = values.len() as f64;
-    let mean = mean_of(values);
-    values.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / (n - 1.0)
+    let largest = values.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+    let scale = if largest > 0.0 && largest.is_finite() {
+        2f64.powi(largest.log2().floor() as i32)
+    } else {
+        1.0
+    };
+    let scaled: Vec<f64> = values.iter().map(|v| v / scale).collect();
+    let mean = mean_of(&scaled);
+    let squares: f64 = scaled.iter().map(|v| (v - mean).powi(2)).sum();
+    (squares / (n - 1.0), mean, scale)
+}
+
+/// Not finite (missing) when the variance is too large for a double, 0 when too small.
+fn variance(values: &[f64]) -> f64 {
+    let (variance, _, scale) = scaled_variance(values);
+    variance * scale * scale
 }
 
 fn statistic(name: &str, values: &[f64]) -> f64 {
@@ -508,9 +526,16 @@ fn statistic(name: &str, values: &[f64]) -> f64 {
         "MIN" => values.iter().copied().fold(f64::INFINITY, f64::min),
         "MAX" => values.iter().copied().fold(f64::NEG_INFINITY, f64::max),
         "VARIANCE" => variance(values),
-        "SD" => variance(values).sqrt(),
-        // a mean of zero gives a result that is not finite, which becomes missing
-        _ => variance(values).sqrt() / mean_of(values),
+        "SD" => {
+            let (variance, _, scale) = scaled_variance(values);
+            variance.sqrt() * scale
+        }
+        // the scale cancels; a mean of zero gives a result that is not finite, which becomes
+        // missing
+        _ => {
+            let (variance, mean, _) = scaled_variance(values);
+            variance.sqrt() / mean
+        }
     }
 }
 
