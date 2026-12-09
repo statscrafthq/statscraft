@@ -977,7 +977,7 @@ impl Engine {
                             }
                         };
                         if let Some(w) = w
-                            && !warnings.iter().any(|x| *x == w)
+                            && !warnings.contains(&w)
                         {
                             warnings.push(w);
                         }
