@@ -709,6 +709,8 @@ fn null_model_gives_the_initial_likelihood_and_the_baseline() {
     // without covariates the baseline survival is the Kaplan-Meier estimate (R's survfit)
     let table = t.iter().find(|t| t.title == "Survival Table").unwrap();
     near(num(&row_of(table, 5.0)[2]), 0.7076923076923, 1e-12);
+    // no covariate, so no Covariate Means table
+    assert!(t.iter().all(|t| t.title != "Covariate Means"));
 }
 
 #[test]

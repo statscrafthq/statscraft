@@ -1502,7 +1502,8 @@ impl Engine {
                     .into(),
             );
         } else {
-            if command.print.baseline || wants_plots {
+            // with no covariate the table would be a header only
+            if (command.print.baseline || wants_plots) && !names.is_empty() {
                 let mut columns = plain(&["", "Mean"]);
                 columns.extend(
                     (1..=command.patterns.len()).map(|i| (String::new(), format!("Pattern {i}"))),
