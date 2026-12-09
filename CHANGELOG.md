@@ -49,6 +49,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - SAVE TRANSLATE /TYPE=STATA writes a number above 8.98846567431158E307, the largest a Stata file holds, as missing with a warning; before, it was written as it is and read in Stata as one of its extended missing values.
 - Significance values (the Sig. columns and rows of every table) show three decimals in the output and in the Excel export, so a p of .046 no longer shows as 0.05 next to a mark of significance at the 0.05 level.
 - The Excel export shows values in a DOT format with thousands grouped, as COMMA values are.
+- [CTABLES](docs/commands/ctables.md) shows a period, the default of FORMAT MISSING, in a cell with cases whose statistic cannot be computed (a standard deviation of one case, say); such cells were empty, like cells without cases.
 
 ## 0.62.0 (2026-12-08)
 

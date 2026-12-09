@@ -1182,8 +1182,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  BEFORE; its percentage base takes in every category totaled. EMPTY=EXCLUDE hides categories\n\
                  without cases. User-missing categories show only with MISSING=INCLUDE, system-missing ones\n\
                  never. An empty count shows 0, or blank or text with FORMAT EMPTY; FORMAT MISSING='text' fills\n\
-                 cells that cannot be computed (else blank). MINCOLWIDTH, MAXCOLWIDTH and UNITS are accepted and\n\
-                 change nothing: the output sets the column widths itself.\n\
+                 cells with cases whose statistic cannot be computed (a period by default). MINCOLWIDTH,\n\
+                 MAXCOLWIDTH and UNITS are accepted and change nothing: the output sets the column widths\n\
+                 itself.\n\
                  An explicit list fixes the categories and their order: VARIABLES=q1 [3, 1, 4 THRU 6, OTHERNM,\n\
                  MISSING]. OTHERNM is every valid value not named, ascending; MISSING every user-missing value; a\n\
                  value named twice takes its last place; KEY does not apply. A case whose valid value is not listed\n\

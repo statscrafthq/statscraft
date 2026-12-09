@@ -81,7 +81,12 @@ fn check(tables: &[Table], expected: &[(&str, &str, &str, f64)]) {
             .position(|k| k == column)
             .unwrap_or_else(|| panic!("{title}: no column {column} in {:?}", t.column_titles()));
         if want.is_nan() {
-            assert_eq!(t.rows[r][c], Cell::Empty, "{title} / {row} / {column}");
+            // no cases: empty; cases but no value: the period of FORMAT MISSING
+            assert!(
+                matches!(&t.rows[r][c], Cell::Empty) || matches!(&t.rows[r][c], Cell::Text(x) if x == "."),
+                "{title} / {row} / {column}: {:?}",
+                t.rows[r][c]
+            );
             continue;
         }
         let Cell::Number(n) = &t.rows[r][c] else {

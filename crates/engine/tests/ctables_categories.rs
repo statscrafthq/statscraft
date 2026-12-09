@@ -40,7 +40,9 @@ fn numbers(t: &Table, row: usize) -> Vec<Option<f64>> {
         .iter()
         .map(|c| match c {
             Cell::Number(n) => Some((n * 1e6).round() / 1e6),
+            // FORMAT MISSING: a statistic that cannot be computed shows a period
             Cell::Empty => None,
+            Cell::Text(t) if t == "." => None,
             other => panic!("not a number: {other:?}"),
         })
         .collect()

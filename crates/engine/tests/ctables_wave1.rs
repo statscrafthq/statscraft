@@ -20,7 +20,9 @@ fn cells(table: &Table, row: usize) -> Vec<Option<f64>> {
         .iter()
         .map(|c| match c {
             Cell::Number(n) => Some(*n),
+            // FORMAT MISSING: a statistic that cannot be computed shows a period
             Cell::Empty => None,
+            Cell::Text(t) if t == "." => None,
             other => panic!("not a number: {other:?}"),
         })
         .collect()
@@ -316,4 +318,30 @@ MRSETS /MDGROUP NAME=$m VARIABLES=m1 m2 VALUE=1.
         "CTABLES /TABLE $m [COLPCT.VALIDN PCT5.1] BY g /SIGTEST TYPE=CHISQUARE.",
     );
     assert!(e.contains("nothing is left to test"), "{e}");
+}
+
+#[test]
+fn a_statistic_that_cannot_be_computed_shows_a_period() {
+    // g = 1 has one case: its standard deviation has no value, and a cell with cases shows the
+    // text of FORMAT MISSING, a period by default
+    let data = "DATA LIST FREE / g x.
+BEGIN DATA
+1 4
+2 4
+2 9
+END DATA.
+";
+    let shown = |syntax: &str| -> Vec<Vec<Cell>> {
+        let tables = run_on(data, syntax);
+        tables[0]
+            .rows
+            .iter()
+            .map(|r| r[tables[0].row_headers..].to_vec())
+            .collect()
+    };
+    let rows = shown("CTABLES /TABLE g [C] > x [COUNT, MEAN, STDDEV].");
+    assert_eq!(rows[0], [Cell::Number(1.0), Cell::Number(4.0), Cell::Text(".".into())]);
+    assert!(matches!(rows[1][2], Cell::Number(_)), "{:?}", rows[1]);
+    let rows = shown("CTABLES /FORMAT MISSING='n/a' /TABLE g [C] > x [COUNT, MEAN, STDDEV].");
+    assert_eq!(rows[0][2], Cell::Text("n/a".into()));
 }
