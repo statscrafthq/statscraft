@@ -904,10 +904,16 @@ impl Engine {
         }
         names.extend(inputs.iter().map(|n| (n.clone(), false)));
         let cases = data.case_count();
-        let freq: Vec<f64> = match case_weights(data)? {
+        let weights = case_weights(data)?;
+        // the algorithm's notation: a frequency weight is rounded to the nearest whole number of
+        // cases, so a case weighted under 0.5 drops out; the run says so
+        let freq: Vec<f64> = match &weights {
             Some(w) => w.iter().map(|w| w.round()).collect(),
             None => vec![1.0; cases],
         };
+        let rounded_away = weights.as_ref().map_or(0, |w| {
+            w.iter().filter(|&&w| w > 0.0 && w.round() == 0.0).count()
+        });
         if let Some(w) = data.weight_variable()
             && names.iter().any(|(n, _)| same(n, w))
         {
@@ -936,6 +942,29 @@ impl Engine {
             .filter(|&c| freq[c] > 0.0)
             .filter_map(|c| analysis[c].map(|w| (c, freq[c], w)))
             .collect();
+        if used.is_empty() && cases > 0 {
+            let mut needs = Vec::new();
+            if let Some(w) = data.weight_variable() {
+                needs.push(format!(
+                    "a weight {w} of at least 0.5 (frequency weights are rounded to whole cases)"
+                ));
+            }
+            if let Some(a) = &command.analysis_weight {
+                needs.push(format!("a positive analysis weight {a}"));
+            }
+            if !needs.is_empty() {
+                return Err(Error(format!(
+                    "ADP: no case is left to prepare from: none has {}",
+                    needs.join(" and ")
+                )));
+            }
+        }
+        let rounding_note = data.weight_variable().filter(|_| rounded_away > 0).map(|w| {
+            format!(
+                "ADP leaves out {rounded_away} case(s) whose weight {w} is under 0.5: frequency \
+                 weights are rounded to whole cases"
+            )
+        });
         let taken = |n: &str, fields: &[Field]| {
             data.variable_index(n).is_some()
                 || fields.iter().any(|f| same(&f.name, n) || same(&f.out, n))
@@ -1727,6 +1756,9 @@ impl Engine {
             })?;
         }
 
+        if let Some(note) = rounding_note {
+            self.warn(note);
+        }
         let shown = self.shown();
         let data = self.active()?;
         let rows = fields

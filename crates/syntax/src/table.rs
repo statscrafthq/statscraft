@@ -2691,7 +2691,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  neighbouring categories until each holds MINPCT of the cases. With a continuous target and\n\
                  CONSTRUCTION=YES the continuous inputs left are grouped by correlation (level 0.9 down to\n\
                  0.2, at most five to a group) and each group is replaced by its first principal component,\n\
-                 written as a COMPUTE into the syntax file (ROOT names them ROOT1, ROOT2, ...). Frequency weights are rounded; analysis weights weigh means and spreads.\n\
+                 written as a COMPUTE into the syntax file (ROOT names them ROOT1, ROOT2, ...). Frequency weights are rounded, cases with a weight\n\
+                 under 0.5 left out with a warning; analysis weights weigh means and spreads.\n\
                  SPLIT FILE is not used. The table lists each field, its prepared field and the actions.",
         example: "ADP /FIELDS TARGET=churned INPUT=tenure plan region signup\n\
                   \x20 /PREPDATETIME DATEDURATION=YES(REFERENCE=YMD('2025-01-01') UNIT=MONTHS)\n\

@@ -623,6 +623,47 @@ fn errors_and_warnings() {
     );
 }
 
+#[test]
+fn frequency_weights_count_as_rounded_whole_cases() {
+    // the algorithm rounds a frequency weight to the nearest whole number: 0.3 to 0 (the case
+    // drops out), 0.6 and 1.4 to 1, 2.6 to 3. The cases then count as x = 2, 3, 4, 5, 5, 5, 6, 7:
+    // n 8, mean 37 / 8 = 4.625, sum of squares 17.875, SD sqrt(17.875 / 7); the z scores are
+    // written for every case, the dropped one included
+    let data = "DATA LIST FREE /x w.\nBEGIN DATA.\n1 0.3 2 0.6 3 1.4 4 1 5 2.6 6 1 7 1\nEND DATA.\n\
+                VARIABLE LEVEL x (SCALE).\nWEIGHT BY w.\n";
+    let options = "/FIELDS INPUT=x /OUTLIERHANDLING INPUT=NO TARGET=NO \
+                   /RESCALE INPUT=ZSCORE(MEAN=0 SD=1)";
+    let (_, _, engine) = prepare(data, options);
+    let sd = (17.875f64 / 7.0).sqrt();
+    close(
+        &numbers(&engine, "x_transformed"),
+        &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0].map(|x| (x - 4.625) / sd),
+    );
+    // the case left out by the rounding is named in a warning
+    let dir = std::env::temp_dir().join(format!("statscraft-adp-round-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (engine, _) = run(&format!(
+        "{data}CD '{}'.\nADP {options} /OUTFILE PREPXML='p.sps'.",
+        dir.display()
+    ));
+    std::fs::remove_dir_all(&dir).unwrap();
+    let warnings = engine.warnings().join("\n");
+    assert!(
+        warnings.contains("leaves out 1 case(s) whose weight w is under 0.5"),
+        "{warnings}"
+    );
+    // every weight under 0.5: the error names the weights, not the values
+    let error = fails(
+        "DATA LIST FREE /y x w.\nBEGIN DATA.\n1 2 0.1 2 4 0.2 3 1 0.3 4 3 0.4 5 5 0.1\nEND DATA.\n\
+         WEIGHT BY w.\nADP /FIELDS TARGET=y INPUT=x /OUTFILE PREPXML='p.sps'.",
+    );
+    assert!(
+        error.contains("no case is left to prepare from")
+            && error.contains("weight w of at least 0.5"),
+        "{error}"
+    );
+}
+
 /// Forty cases: x1, x2 and x3 follow one source with different noise, x4 is a second source,
 /// x5 is noise, y depends on the two sources. The expectations are an R implementation of the
 /// manual's steps (cor.test for the p-values, eigen of the covariance matrix, the partial
