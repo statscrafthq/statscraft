@@ -532,10 +532,8 @@ fn hiloglinear_maxorder_limits_the_terms() {
     assert_eq!(fits.len(), 2);
     close(row(fits[0], &["Likelihood Ratio"])[0], 0.935357061240, 1e-8);
     close(row(fits[1], &["Likelihood Ratio"])[0], 33.4956543176, 1e-8);
-    assert_eq!(
-        fits[1].caption.as_deref(),
-        Some("Design 2. Sig. is empty: the model has no degrees of freedom.")
-    );
+    // MAXORDER=1 cuts the design to the main effects, which leave degrees of freedom
+    assert_eq!(fits[1].caption.as_deref(), Some("Design 2"));
     assert!(
         r.tables
             .iter()
