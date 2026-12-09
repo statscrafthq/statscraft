@@ -1176,7 +1176,12 @@ END DATA.
         let mut engine = Engine::default();
         let tables = run_on(
             &mut engine,
-            &format!("{data}PROXSCAL a TO d /TRANSFORMATION={transformation} {TIGHT}."),
+            // the classical start of four equal distances is any flat view of a regular
+            // tetrahedron (a tied eigenvalue), so several random starts find the square
+            &format!(
+                "{data}PROXSCAL a TO d /TRANSFORMATION={transformation} /INITIAL=RANDOM(10) \
+                 /CRITERIA=MAXITER(100000) DIFFSTRESS(0) MINSTRESS(0)."
+            ),
         );
         let got = stress(&tables, "Stress and Fit Measures");
         assert!(
