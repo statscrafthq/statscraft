@@ -461,12 +461,20 @@ pub(crate) fn call(
 /// One value per column, folded from `start`.
 /// The larger of two values, missing when either is (f64::max would drop a missing one).
 fn larger(x: f64, y: f64) -> f64 {
-    if x.is_nan() || y.is_nan() { f64::NAN } else { x.max(y) }
+    if x.is_nan() || y.is_nan() {
+        f64::NAN
+    } else {
+        x.max(y)
+    }
 }
 
 /// The smaller of two values, missing when either is.
 fn smaller(x: f64, y: f64) -> f64 {
-    if x.is_nan() || y.is_nan() { f64::NAN } else { x.min(y) }
+    if x.is_nan() || y.is_nan() {
+        f64::NAN
+    } else {
+        x.min(y)
+    }
 }
 
 fn by_columns(m: &Mat, start: f64, f: impl Fn(f64, f64) -> f64) -> Mat {
@@ -1116,9 +1124,9 @@ mod tests {
         // below the smallest number
         let big = Mat::new(2, 3, vec![1e200, 1e200, 1.0, 1e200, -1e200, 2.0]);
         let g = call("GINV", &[big], &random, &mut Vec::new()).unwrap();
-        let expected = [5e-201, 5e-201, 5e-201, -5e-201, 0.0, 0.0];
+        let tiny = [5e-201, 5e-201, 5e-201, -5e-201, 0.0, 0.0];
         assert_eq!((g.rows, g.cols), (3, 2));
-        for (x, y) in g.data.iter().zip(expected) {
+        for (x, y) in g.data.iter().zip(tiny) {
             assert!((x - y).abs() <= 1e-12 * 5e-201, "{g:?}");
         }
         // a wide matrix: the generalized inverse of the transpose is the transposed one
