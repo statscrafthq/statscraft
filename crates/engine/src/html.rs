@@ -191,7 +191,8 @@ pub fn table_html(table: &Table, notes: bool) -> String {
                 n => format!(" colspan=\"{n}\""),
             };
             let more = header_attributes(table, line, cell.first, cell.span);
-            html.push_str(&format!("<th{span}{more}>{}</th>", escape(&cell.label)));
+            let label = escape(&cell.label).replace('\n', "<br>");
+            html.push_str(&format!("<th{span}{more}>{label}</th>"));
         }
         html.push_str("</tr>\n");
     }
@@ -202,7 +203,7 @@ pub fn table_html(table: &Table, notes: bool) -> String {
     for (r, spans) in row_spans(table).iter().enumerate() {
         if starts.binary_search(&r).is_ok() {
             let more = cell_attributes(table, r, 0);
-            let label = escape(&cell_text(table, r, 0));
+            let label = escape(&cell_text(table, r, 0)).replace('\n', "<br>");
             html.push_str(&format!(
                 "<tr><th colspan=\"{width}\"{more}>{label}</th></tr>\n"
             ));
@@ -214,7 +215,7 @@ pub fn table_html(table: &Table, notes: bool) -> String {
                 true => 0,
                 false => c,
             };
-            let text = escape(&cell_text(table, r, own));
+            let text = escape(&cell_text(table, r, own)).replace('\n', "<br>");
             if c < table.row_headers {
                 let more = |n| label_attributes(table, r, own, n);
                 match spans.get(c).copied().unwrap_or(1) {

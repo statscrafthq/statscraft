@@ -715,7 +715,7 @@ pub fn header_rows(table: &Table) -> Vec<Vec<HeaderCell>> {
                     _ => cells.push(HeaderCell {
                         first: column,
                         span: 1,
-                        label: label(column, level).to_string(),
+                        label: label_lines(label(column, level)),
                     }),
                 }
             }
@@ -724,7 +724,37 @@ pub fn header_rows(table: &Table) -> Vec<Vec<HeaderCell>> {
         .collect()
 }
 
+/// A label as shown in a header or row label cell: the manual lets a variable or value label
+/// hold "\n" (the two characters) where it breaks in tables, so each one becomes a line break
+/// and the spaces around it go. Body cells, titles, the data and JSON keep the text as written.
+pub fn label_lines(text: &str) -> String {
+    if !text.contains("\\n") {
+        return text.to_string();
+    }
+    let parts: Vec<&str> = text.split("\\n").collect();
+    let last = parts.len() - 1;
+    let lines: Vec<&str> = (parts.iter().enumerate())
+        .map(|(i, part)| match (i > 0, i < last) {
+            (true, true) => part.trim(),
+            (true, false) => part.trim_start(),
+            (false, true) => part.trim_end(),
+            (false, false) => *part,
+        })
+        .collect();
+    lines.join("\n")
+}
+
+/// A cell as text with its labels as written (no line breaks): for what edits tables and
+/// matches their labels, such as OUTPUT MODIFY.
+pub(crate) fn written_text(table: &Table, row: usize, column: usize) -> String {
+    match &table.rows[row][column] {
+        Cell::Text(t) => t.clone(),
+        _ => cell_text(table, row, column),
+    }
+}
+
 /// A result cell as text, in its display format. The same rules as the command line output.
+/// A row label (a cell of the first `row_headers` columns) shows its line breaks.
 pub fn cell_text(table: &Table, row: usize, column: usize) -> String {
     let format = table
         .formats
@@ -732,6 +762,7 @@ pub fn cell_text(table: &Table, row: usize, column: usize) -> String {
         .and_then(|f| f.get(column))
         .filter(|f| !f.is_empty());
     match (&table.rows[row][column], format) {
+        (Cell::Text(t), _) if column < table.row_headers => label_lines(t),
         (Cell::Text(t), _) => t.clone(),
         (Cell::Number(n), Some(format)) => {
             format_value_decimal(*n, format, true, table.decimal_comma)

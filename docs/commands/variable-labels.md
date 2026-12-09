@@ -12,6 +12,8 @@ VARIABLE LABELS var 'label' [[/] var 'label' ...].
 
 A label replaces the variable's earlier one and is shown in place of the name in the output. An empty label ('') clears it. A label may be joined from quoted pieces with +. Naming a scratch variable (a name that starts with \#) is an error.
 
+The two characters \\n in a label break it into lines where a table shows it, in its headers and row labels; the label itself keeps them.
+
 ## Example
 
 ```text

@@ -522,7 +522,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         syntax: "VARIABLE LABELS var 'label' [[/] var 'label' ...].\n\
                  A label replaces the variable's earlier one and is shown in place of the name in the output. An\n\
                  empty label ('') clears it. A label may be joined from quoted pieces with +. Naming a scratch\n\
-                 variable (a name that starts with #) is an error.",
+                 variable (a name that starts with #) is an error.\n\
+                 The two characters \\n in a label break it into lines where a table shows it, in its headers\n\
+                 and row labels; the label itself keeps them.",
         example: "VARIABLE LABELS spend 'Monthly bill in euros' / age_group 'Age band'.",
         parse: commands::variable_labels,
     },
@@ -531,7 +533,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         summary: "Replace the value labels of variables.",
         syntax: "VALUE LABELS varlist value 'label' [value 'label' ...] [/ varlist ...].\n\
                  Values are numbers or quoted strings; a label may be joined from quoted pieces with +. A varlist\n\
-                 with no labels removes its labels.",
+                 with no labels removes its labels.\n\
+                 The two characters \\n in a label break it into lines where a table shows it, in its headers\n\
+                 and row labels; the label itself keeps them.",
         example: "VALUE LABELS gender 1 'Male' 2 'Female' / plan 'b' 'Basic' 'p' 'Premium'.",
         parse: commands::value_labels,
     },
@@ -7056,7 +7060,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         name: "ADD VALUE LABELS",
         summary: "Add or change value labels, keeping the other labels of the variables.",
         syntax: "ADD VALUE LABELS varlist value 'label' [value 'label' ...] [/ varlist ...].\n\
-                 Values are numbers or quoted strings; a label may be joined from pieces with +.",
+                 Values are numbers or quoted strings; a label may be joined from pieces with +.\n\
+                 The two characters \\n in a label break it into lines where a table shows it, in its headers\n\
+                 and row labels; the label itself keeps them.",
         example: "ADD VALUE LABELS q1 TO q5 9 'No answer' / plan 'x' 'Unknown'.",
         parse: dictionary::add_value_labels,
     },

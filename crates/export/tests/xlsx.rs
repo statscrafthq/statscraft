@@ -554,3 +554,23 @@ fn dates_times_and_currencies_stay_numbers_with_an_excel_format() {
     has(1.0 / 24.0, "[hh]:mm:ss");
     has(1.0, "\\$#,##0.00;\\(\\$#,##0.00\\)");
 }
+
+#[test]
+fn label_line_breaks_are_lines_of_wrapped_cells() {
+    // "\n" in a variable and a value label: line breaks in the header and the row label cells
+    let tables = tables(
+        "VARIABLE LABELS gender 'Gender of \\n respondent'.\n\
+         VALUE LABELS gender 1 'Male' 2 'Female' 3 'Other or \\n self-described'.\n\
+         CROSSTABS gender BY region.",
+    );
+    let written = Cell::Text("Other or \\n self-described".into());
+    let table = tables
+        .iter()
+        .find(|t| t.rows.iter().any(|r| r.contains(&written)))
+        .expect("the crosstabulation keeps the label as written");
+    let sheets = round_trip("line-breaks", std::slice::from_ref(table), true);
+    check_table(&sheets[0], table, 0);
+    let texts: Vec<&Value> = sheets[0].cells.values().map(|c| &c.value).collect();
+    assert!(texts.contains(&&Value::Text("Other or\nself-described".into())));
+    assert!(texts.contains(&&Value::Text("Gender of\nrespondent".into())));
+}

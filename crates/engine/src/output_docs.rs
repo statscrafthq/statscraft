@@ -964,6 +964,13 @@ fn right(table: &Table, row: usize, column: usize) -> bool {
 
 /// `text` cut into lines of at most `width` characters, at blanks where it can.
 fn wrap(text: &str, width: Option<u32>) -> Vec<String> {
+    // a line break (of a label) starts a new line
+    if text.contains('\n') {
+        return text
+            .split('\n')
+            .flat_map(|line| wrap(line, width))
+            .collect();
+    }
     let Some(width) = width.map(|w| w.max(1) as usize) else {
         return vec![text.to_string()];
     };
@@ -1134,5 +1141,8 @@ mod tests {
         assert_eq!(wrap("a b c", Some(3)), ["a b", "c"]);
         assert_eq!(wrap("", Some(3)), [""]);
         assert_eq!(wrap("as is", None), ["as is"]);
+        // a label's line break starts a new line, with or without a width
+        assert_eq!(wrap("ab\ncd", None), ["ab", "cd"]);
+        assert_eq!(wrap("ab cd\nef", Some(2)), ["ab", "cd", "ef"]);
     }
 }

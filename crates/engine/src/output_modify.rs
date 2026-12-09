@@ -42,7 +42,7 @@
 //! - What changes nothing (fonts, colors, sizes, looks) gives a warning naming the keyword.
 
 use crate::output_file::{self, CommandItem, Item};
-use crate::{Cell, Chart, Engine, Error, Table, cell_text};
+use crate::{Cell, Chart, Engine, Error, Table, cell_text, written_text};
 use chrono::{DateTime, Local};
 use serde::{Deserialize, Serialize};
 use statscraft_syntax::{
@@ -468,7 +468,7 @@ fn places(table: &Table, spec: &TableCells, warn: &mut dyn FnMut(String)) -> Pla
             CellArea::Headers => {
                 for r in 0..table.rows.len() {
                     for c in 0..rh.min(table.rows[r].len()) {
-                        texts.push((Place::Cell(r, c), cell_text(table, r, c)));
+                        texts.push((Place::Cell(r, c), written_text(table, r, c)));
                     }
                 }
                 for (c, column) in table.columns.iter().enumerate().take(width) {
@@ -678,7 +678,7 @@ fn table_cells(table: &mut Table, spec: &TableCells, warn: &mut dyn FnMut(String
 fn sort_rows(table: &mut Table, by: &SortColumn, descending: bool) -> Result<(), String> {
     // nested: an outer row label spans rows, so it repeats from one row to the next
     let rh = table.row_headers.min(table.columns.len());
-    let label = |r: usize, c: usize| table.rows[r].get(c).map(|_| cell_text(table, r, c));
+    let label = |r: usize, c: usize| table.rows[r].get(c).map(|_| written_text(table, r, c));
     let nested = (0..rh.saturating_sub(1))
         .any(|c| (1..table.rows.len()).any(|r| label(r, c) == label(r - 1, c)));
     if nested {
@@ -736,7 +736,7 @@ fn transpose(table: &Table) -> Table {
         levels
     };
     let label = |r: usize, c: usize| match table.rows[r].get(c) {
-        Some(_) => cell_text(table, r, c),
+        Some(_) => written_text(table, r, c),
         None => String::new(),
     };
     let mut columns = vec![String::new(); depth];

@@ -136,6 +136,7 @@ mod io_files;
 mod keyed_data_list;
 mod km_survival;
 mod knn;
+mod label_line_breaks;
 mod lag_sample_r;
 mod large_offsets;
 mod large_weights_rank_tests;

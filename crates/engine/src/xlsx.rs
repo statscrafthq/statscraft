@@ -309,8 +309,10 @@ fn put_padded(
     let column_of = |c: usize| left + col(c) as u16;
     // the characters each sheet column of the table needs
     let mut own = vec![0; table.columns.len() - shift + pad];
+    // a label with line breaks needs room for its longest line
+    let longest = |text: &str| text.lines().map(|l| l.chars().count()).max().unwrap_or(0);
     let fit = |own: &mut Vec<usize>, c: usize, text: &str| {
-        own[col(c)] = own[col(c)].max(text.chars().count().min(MAX_WIDTH));
+        own[col(c)] = own[col(c)].max(longest(text).min(MAX_WIDTH));
     };
 
     if !table.title.is_empty() {
@@ -466,7 +468,7 @@ fn put_padded(
     for cell in spans {
         let columns = col(cell.first)..col(cell.first) + cell.span;
         let room = own[columns.clone()].iter().sum::<usize>() + cell.span - 1;
-        let need = cell.label.chars().count().min(MAX_WIDTH);
+        let need = longest(&cell.label).min(MAX_WIDTH);
         let share = need.saturating_sub(room).div_ceil(cell.span);
         own[columns].iter_mut().for_each(|w| *w += share);
     }

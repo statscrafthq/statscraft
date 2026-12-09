@@ -192,7 +192,9 @@ impl Layout {
             .iter()
             .flat_map(|row| row.iter().map(|(t, _)| t).enumerate());
         for (c, text) in cells.chain(one_column.map(|h| (h.first, &h.label))) {
-            widths[c] = widths[c].max(picture::text_width(text, BODY));
+            // a label with line breaks is as wide as its longest line
+            let widest = text.lines().map(|line| picture::text_width(line, BODY));
+            widths[c] = widths[c].max(widest.fold(0.0, f32::max));
         }
         for w in &mut widths {
             *w = w.min(FRAME * WIDEST) + 2.0 * PAD.0;
