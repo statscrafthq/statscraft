@@ -1057,7 +1057,7 @@ impl Engine {
         }
         for (mut one, name) in singles {
             one.outfile = free_file(&one.outfile, &name, one.format);
-            self.write_destination(&one)?;
+            self.write_target(&one)?;
             if let Some(x) = self.oms.destinations.iter_mut().find(|x| x.key == one.key) {
                 x.written = true;
             }
@@ -1115,13 +1115,13 @@ impl Engine {
         if x.format == "SAV" && x.tables.is_empty() {
             return Ok(());
         }
-        self.write_destination(&x)?;
+        self.write_target(&x)?;
         self.oms.destinations[at.expect("checked")].written = true;
         Ok(())
     }
 
     /// Writes the file of `x`: its tables as data, or its items as OUTPUT EXPORT does.
-    fn write_destination(&mut self, x: &Destination) -> Result<(), Error> {
+    fn write_target(&mut self, x: &Destination) -> Result<(), Error> {
         let result = if x.format == "SAV" {
             let data = x.dataset()?;
             self.write_data_file(&x.outfile, data)
