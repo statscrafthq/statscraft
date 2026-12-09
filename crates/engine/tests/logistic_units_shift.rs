@@ -108,12 +108,32 @@ LOGISTIC REGRESSION VARIABLES = y WITH x8
     };
     let at = |name: &str| column(t, name);
     let r24 = case(24.0);
-    close(num(&r24[at("Lever")]), 0.047361, 1e-4, "leverage of case 24");
-    close(num(&r24[at("SResid")]), -2.234953, 1e-5, "SRESID of case 24");
+    close(
+        num(&r24[at("Lever")]),
+        0.047361,
+        1e-4,
+        "leverage of case 24",
+    );
+    close(
+        num(&r24[at("SResid")]),
+        -2.234953,
+        1e-5,
+        "SRESID of case 24",
+    );
     close(num(&r24[at("Cook")]), 0.487039, 1e-5, "Cook of case 24");
-    close(num(&r24[at("x8")]), -0.368633, 1e-5, "DFBETA of x8, case 24");
+    close(
+        num(&r24[at("x8")]),
+        -0.368633,
+        1e-5,
+        "DFBETA of x8, case 24",
+    );
     let r37 = case(37.0);
-    close(num(&r37[at("Lever")]), 0.039289, 1e-4, "leverage of case 37");
+    close(
+        num(&r37[at("Lever")]),
+        0.039289,
+        1e-4,
+        "leverage of case 37",
+    );
     close(num(&r37[at("Cook")]), 0.919293, 1e-5, "Cook of case 37");
 }
 

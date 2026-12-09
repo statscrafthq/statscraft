@@ -75,8 +75,18 @@ fn a_covariate_at_a_million_stays_in_the_model() {
     // the within effect g by time is the one with the covariate in the model
     let tables = crate::common::run_on(DATA, "GLM y1 y2 y3 y4 BY g WITH xm /WSFACTOR=time 4.");
     let key = "time * g / Pillai's Trace";
-    close(value(&tables, "Multivariate Tests", key, "Value"), 0.65709726, 1e-3, key);
-    close(value(&tables, "Multivariate Tests", key, "F"), 5.7488364, 1e-3, key);
+    close(
+        value(&tables, "Multivariate Tests", key, "Value"),
+        0.65709726,
+        1e-3,
+        key,
+    );
+    close(
+        value(&tables, "Multivariate Tests", key, "F"),
+        5.7488364,
+        1e-3,
+        key,
+    );
 }
 
 #[test]
@@ -97,7 +107,12 @@ fn a_covariate_left_out_does_not_take_the_test_of_a_factor() {
         ("time * g / Pillai's Trace", 0.6228391, 5.5046277),
         ("time / Pillai's Trace", 0.91257707, 34.795489),
     ] {
-        close(value(&tables, "Multivariate Tests", key, "Value"), pillai, 1e-6, key);
+        close(
+            value(&tables, "Multivariate Tests", key, "Value"),
+            pillai,
+            1e-6,
+            key,
+        );
         close(value(&tables, "Multivariate Tests", key, "F"), f, 1e-6, key);
     }
 }

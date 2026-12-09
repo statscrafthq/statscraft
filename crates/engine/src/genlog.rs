@@ -1334,12 +1334,13 @@ pub(crate) fn newton(
     // CONVERGE times the mean count when that is below 1, the manual's rule for counts of 1 and
     // more.
     let used = (0..cells).filter(|&i| in_use[i]).count();
-    let mean_count = (0..cells)
-        .filter(|&i| in_use[i])
-        .map(|i| n[i])
-        .sum::<f64>()
-        / used.max(1) as f64;
-    let unit = if mean_count > 0.0 { mean_count.min(1.0) } else { 1.0 };
+    let mean_count =
+        (0..cells).filter(|&i| in_use[i]).map(|i| n[i]).sum::<f64>() / used.max(1) as f64;
+    let unit = if mean_count > 0.0 {
+        mean_count.min(1.0)
+    } else {
+        1.0
+    };
     let mut beta = vec![0.0; p];
     let mut steps = Vec::new();
     let mut converged = false;
@@ -1394,7 +1395,13 @@ pub(crate) fn newton(
             (sum / scored.len() as f64).sqrt()
         };
         fall = (0..cells)
-            .map(|i| if m[i] > 0.0 { (m[i] - next[i]) / m[i] } else { 0.0 })
+            .map(|i| {
+                if m[i] > 0.0 {
+                    (m[i] - next[i]) / m[i]
+                } else {
+                    0.0
+                }
+            })
             .collect();
         m = next;
         steps.push(Step {

@@ -380,8 +380,8 @@ impl Fit {
                     .any(|e| e.range().contains(&a) && !e.covariates.is_empty())
             })
             .collect();
-        let centre: Option<Vec<f64>> = (has_intercept && covariate_column.contains(&true))
-            .then(|| {
+        let centre: Option<Vec<f64>> =
+            (has_intercept && covariate_column.contains(&true)).then(|| {
                 let mut first: Vec<Option<f64>> = vec![None; p];
                 let mut deviations = vec![0.0; p];
                 for i in used() {
@@ -428,12 +428,7 @@ impl Fit {
                 }
             }
         }
-        let (m, swept) = sweep_shift_free(
-            &zwz,
-            zwz_c.as_ref(),
-            &(0..p).collect::<Vec<_>>(),
-            eps,
-        );
+        let (m, swept) = sweep_shift_free(&zwz, zwz_c.as_ref(), &(0..p).collect::<Vec<_>>(), eps);
         let ginv = (0..p)
             .map(|i| {
                 (0..p)
