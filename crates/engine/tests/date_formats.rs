@@ -352,6 +352,8 @@ fn blanks_separate_the_parts_of_a_time() {
         values.iter().map(|s| s.trim()).collect::<Vec<_>>(),
         ["787.0", "368120.5", "13771693510.0"]
     );
+}
+
 /// NUMBER reads with DTIME, WKDAY and MONTH as DATA LIST does: days and a time of day; at least
 /// two letters of a day name (Sunday 1); a month number from 1 to 12 or at least three letters
 /// of its name. A text that is none of these is system-missing.
