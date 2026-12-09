@@ -57,6 +57,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - MATRIX WRITE with a format type but no width (FORMAT=F, E or COMMA) writes each number with all its digits, as WRITE without FORMAT does, instead of rounding it to a whole number.
 - MATRIX PRINT and WRITE with an E format that gives a width but no decimals (such as E13) fill the width with digits instead of showing none: 1.5 in E13 is 1.50000E+000.
 - MATRIX LOOP gives its index the first value before the first test, so a loop that runs no trip still creates it, and a loop that runs to its end leaves the index one step past the last value, as the LOOP of transformations does.
+- MATRIX WRITE with an A format cuts a longer string to the width, as PRINT does, instead of writing asterisks.
 
 ## 0.62.0 (2026-12-08)
 

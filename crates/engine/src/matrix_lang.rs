@@ -28,8 +28,9 @@
 //!   took its last record.
 //! - WRITE writes each row from a new record, in fields of a fixed width or separated by a
 //!   blank (each number as precise as needed, also when FORMAT gives a type without a width),
-//!   going on over the next records when the field is full. TRIANGULAR writes the lower triangle. HOLD keeps the last line open for the next
-//!   WRITE to the file.
+//!   going on over the next records when the field is full. TRIANGULAR writes the lower
+//!   triangle. HOLD keeps the last line open for the next WRITE to the file. An E format with
+//!   a width and no decimals, in WRITE or PRINT, takes as many decimals as the width holds.
 //! - GET reads the cases of the active dataset or a data file as rows; string variables are
 //!   skipped with a warning; weights are ignored. A missing value needs MISSING: ACCEPT takes
 //!   user-missing values as they are (system-missing ones then need SYSMIS), OMIT leaves the
@@ -1209,12 +1210,16 @@ impl Machine<'_> {
                 let piece = match width {
                     Some(w) => {
                         let t = text(v);
-                        let t: String = if t.chars().count() > w {
-                            "*".repeat(w)
-                        } else {
-                            t
+                        let string =
+                            format.is_some_and(|f| f.kind == statscraft_syntax::FormatType::A);
+                        // a string is cut to the width, as PRINT does; a number that does not
+                        // fit shows asterisks
+                        let t: String = match t.chars().count() > w {
+                            true if string => t.chars().take(w).collect(),
+                            true => "*".repeat(w),
+                            false => t,
                         };
-                        if format.is_some_and(|f| f.kind == statscraft_syntax::FormatType::A) {
+                        if string {
                             format!("{t:<w$}")
                         } else {
                             format!("{t:>w$}")
