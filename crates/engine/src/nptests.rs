@@ -2506,8 +2506,16 @@ fn estimate(distribution: KsDistribution, values: &[(f64, f64)]) -> Vec<f64> {
     }
 }
 
+/// Six decimals, or six significant digits in E notation where six decimals would lose the
+/// number (below 1E-4) or grow too long (1E15 and above).
 fn short(x: f64) -> String {
-    crate::examine::short(x)
+    if x == 0.0 || !x.is_finite() || (1e-4..1e15).contains(&x.abs()) {
+        return crate::examine::short(x);
+    }
+    let text = format!("{x:.5e}");
+    let (mantissa, exponent) = text.split_once('e').expect("E notation");
+    let mantissa = mantissa.trim_end_matches('0').trim_end_matches('.');
+    format!("{mantissa}E{exponent}")
 }
 
 fn default_binomial() -> statscraft_syntax::NpBinomial {
