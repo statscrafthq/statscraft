@@ -3873,47 +3873,72 @@ impl Engine {
             ));
         }
         if print.lmatrix || print.gef {
-            if multinomial {
-                warnings.push(
-                    "GENLIN: PRINT LMATRIX and GEF are not supported for the ordinal multinomial model; they are ignored".into(),
-                );
-            } else {
-                if print.lmatrix {
-                    for &t in &types {
-                        let roman = if t == 1 { "I" } else { "III" };
-                        let type1 = (t == 1).then(type1_of);
-                        for &e in &tested {
-                            let rows = l_rows(t, e, &type1);
-                            if rows.is_empty() {
-                                continue;
-                            }
-                            let label = if design.effects[e].is_intercept() {
-                                "(Intercept)".to_string()
-                            } else {
-                                design.effects[e].label.clone()
-                            };
-                            tables.push(l_prime_table(
-                                &d,
-                                &design,
-                                &format!("Contrast Coefficients (L' Matrix): Type {roman} {label}"),
-                                format!("{caption} Each column is a row of L, the hypothesis the Type {roman} test of {label} tests."),
-                                (1..=rows.len()).map(|i| format!("L{i}")).collect(),
-                                &rows,
-                            ));
+            // the ordinal model has thresholds in place of the intercept: L B is estimable when
+            // the sum of its threshold coefficients and the rest form an estimable function of
+            // the design with the intercept, so a row per threshold replaces the intercept's row
+            // (the design's first column). `thresholds` holds those rows' values for each column
+            // of L', none meaning 0.
+            let l_table = |title: &str, caption: String, rows: &[Vec<f64>], thresholds: &[Vec<f64>]| {
+                let columns = (1..=rows.len()).map(|i| format!("L{i}")).collect();
+                let mut out = l_prime_table(&d, &design, title, caption, columns, rows);
+                if multinomial {
+                    out.rows.remove(0);
+                    let threshold_rows = parameters[..offset_b].iter().enumerate().map(|(j, p)| {
+                        let mut row = vec![text(format!("Threshold {}", p.name))];
+                        row.extend(
+                            (0..rows.len())
+                                .map(|c| number(Some(thresholds.get(c).map_or(0.0, |l| l[j])))),
+                        );
+                        row
+                    });
+                    out.rows.splice(0..0, threshold_rows);
+                }
+                out
+            };
+            if print.lmatrix {
+                for &t in &types {
+                    let roman = if t == 1 { "I" } else { "III" };
+                    let type1 = (t == 1).then(type1_of);
+                    for &e in &tested {
+                        let rows = l_rows(t, e, &type1);
+                        if rows.is_empty() {
+                            continue;
                         }
+                        let label = if design.effects[e].is_intercept() {
+                            "(Intercept)".to_string()
+                        } else {
+                            design.effects[e].label.clone()
+                        };
+                        // the tests of the ordinal model do not involve the thresholds
+                        tables.push(l_table(
+                            &format!("Contrast Coefficients (L' Matrix): Type {roman} {label}"),
+                            format!("{caption} Each column is a row of L, the hypothesis the Type {roman} test of {label} tests."),
+                            &rows,
+                            &[],
+                        ));
                     }
                 }
-                if print.gef {
-                    let basis = gef_basis(&design.h(), &design.redundant);
-                    tables.push(l_prime_table(
-                        &d,
-                        &design,
-                        "General Estimable Function",
-                        format!("{caption} Each column is a free coefficient; a parameter's coefficient in any estimable function is the combination of them in its row."),
-                        (1..=basis.len()).map(|i| format!("L{i}")).collect(),
-                        &basis,
-                    ));
+            }
+            if print.gef {
+                let mut basis = gef_basis(&design.h(), &design.redundant);
+                let mut thresholds: Vec<Vec<f64>> = Vec::new();
+                if multinomial {
+                    // the free coefficient of the intercept becomes one per threshold, each with
+                    // the intercept's coefficients in the redundant columns
+                    let intercept = basis.remove(0);
+                    let mut split = vec![intercept; offset_b];
+                    split.append(&mut basis);
+                    basis = split;
+                    thresholds = (0..offset_b)
+                        .map(|j| (0..offset_b).map(|i| f64::from(u8::from(i == j))).collect())
+                        .collect();
                 }
+                tables.push(l_table(
+                    "General Estimable Function",
+                    format!("{caption} Each column is a free coefficient; a parameter's coefficient in any estimable function is the combination of them in its row."),
+                    &basis,
+                    &thresholds,
+                ));
             }
         }
         // parameter estimates

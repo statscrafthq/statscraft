@@ -2831,14 +2831,92 @@ fn lmatrix_rows_are_the_tested_hypotheses_and_gef_is_the_general_form() {
             close(get(&t, gef, r, &format!("L{}", c + 1)), *v, 1e-12, r);
         }
     }
-    // the ordinal model has thresholds in place of the intercept: ignored for now
-    let t = tables_of(&format!(
-        "{TASTES}GENLIN taste WITH sugar /MODEL sugar DISTRIBUTION=MULTINOMIAL LINK=CUMLOGIT /PRINT LMATRIX GEF SOLUTION."
-    ));
-    assert!(
-        t.iter()
-            .all(|t| !t.title.contains("L'") && t.title != "General Estimable Function")
+}
+
+// The ordinal model: a row per threshold stands where the intercept's row would be. The tests
+// give the thresholds 0 and are built over the design with its intercept as for the other
+// distributions; L B is estimable when the sum of the threshold coefficients and the rest are an
+// estimable function of that design, so in the general estimable function each threshold has
+// its own free coefficient and the redundant level carries their sum. Expected values:
+// lab/oracles/genlin-ordinal-lmatrix/lmatrix.R (the L matrices written out by hand, the Type I
+// rows from the residuals of the earlier columns, their estimability checked, and the Wald
+// statistics from ordinal::clm).
+#[test]
+fn ordinal_lmatrix_and_gef_put_the_thresholds_in_place_of_the_intercept() {
+    let mut engine = Engine::default();
+    let t = run(
+        &mut engine,
+        &format!(
+            "{TASTES}GENLIN taste BY recipe WITH sugar /MODEL recipe sugar DISTRIBUTION=MULTINOMIAL \
+             /CRITERIA ANALYSISTYPE=ALL /PRINT LMATRIX GEF SUMMARY."
+        ),
     );
+    assert!(
+        engine.warnings().iter().all(|w| !w.contains("LMATRIX")),
+        "{:?}",
+        engine.warnings()
+    );
+    let rows = [
+        "Threshold [taste = 1]",
+        "Threshold [taste = 2]",
+        "Threshold [taste = 3]",
+        "[recipe=1]",
+        "[recipe=2]",
+        "[recipe=3] (redundant)",
+        "sugar",
+    ];
+    let check = |title: &str, want: &[[f64; 7]]| {
+        assert_eq!(row_keys(find(&t, title)), rows, "{title}");
+        for (c, column) in want.iter().enumerate() {
+            for (r, v) in rows.iter().zip(column.iter()) {
+                close(get(&t, title, r, &format!("L{}", c + 1)), *v, 1e-9, r);
+            }
+        }
+    };
+    // Type III recipe: [recipe=1] and [recipe=2] each against [recipe=3]
+    check(
+        "Contrast Coefficients (L' Matrix): Type III recipe",
+        &[
+            [0.0, 0.0, 0.0, 1.0, 0.0, -1.0, 0.0],
+            [0.0, 0.0, 0.0, 0.0, 1.0, -1.0, 0.0],
+        ],
+    );
+    // Type I recipe: the reduction of X'X after the intercept
+    check(
+        "Contrast Coefficients (L' Matrix): Type I recipe",
+        &[
+            [0.0, 0.0, 0.0, 1.0, -0.5, -0.5, -0.16],
+            [0.0, 0.0, 0.0, 0.0, 1.0, -1.0, 0.053333333333333],
+        ],
+    );
+    for kind in ["I", "III"] {
+        check(
+            &format!("Contrast Coefficients (L' Matrix): Type {kind} sugar"),
+            &[[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]],
+        );
+    }
+    // the rows are the hypotheses tested: the Wald statistics of the same rows
+    let tests = "Tests of Model Effects";
+    for (row, column, want) in [
+        ("recipe", "Type III / Wald Chi-Square", 2.813811155497),
+        ("recipe", "Type I / Wald Chi-Square", 2.582236968124),
+        ("sugar", "Type III / Wald Chi-Square", 1.905196329122),
+        ("sugar", "Type I / Wald Chi-Square", 1.905196329122),
+    ] {
+        close(get(&t, tests, row, column), want, 1e-4, column);
+    }
+    check(
+        "General Estimable Function",
+        &[
+            [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0, 0.0, -1.0, 0.0],
+            [0.0, 0.0, 0.0, 0.0, 1.0, -1.0, 0.0],
+            [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0],
+        ],
+    );
+    assert_eq!(find(&t, "General Estimable Function").columns.len(), 7);
 }
 
 // With EMMEANS the L' of each estimated marginal mean is printed too: for the factor with three

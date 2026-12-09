@@ -5146,7 +5146,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  LAGRANGE tests a fixed scale (NORMAL, GAMMA or IGAUSS) or a fixed NEGBIN k with 1 df; for k = 0 it\n\
                  gives the z of the dispersion regression. HISTORY(n) lists every n-th iteration and the last, then\n\
                  the final gradient and Hessian. GEF shows the general estimable function and LMATRIX the L' matrix\n\
-                 of each test and marginal mean, neither for the ordinal model.\n\
+                 of each test and marginal mean. In the ordinal model a row per threshold stands where the intercept\n\
+                 would be: the tests give the thresholds 0, and in the general estimable function each threshold\n\
+                 has a free coefficient of its own, their sum acting as the intercept's.\n\
                  INITIAL gives numbers for all parameters in table order, redundant ones included (fewer is an\n\
                  error), then may give the scale parameter and end with NEGBIN(k); numbers after those are not used.\n\
                  The scale value starts the search for the scale when SCALE=MLE estimates it for GAMMA or TWEEDIE\n\

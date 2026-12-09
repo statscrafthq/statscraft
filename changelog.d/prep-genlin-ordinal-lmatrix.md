@@ -1,0 +1,1 @@
+- [GENLIN](docs/commands/genlin.md) PRINT LMATRIX and GEF now work for the ordinal multinomial model: the L' matrices of the effect tests and the general estimable function show a row per threshold where the intercept would be. Before, both were ignored with a warning.
