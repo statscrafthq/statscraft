@@ -237,10 +237,10 @@ fn eighteen(split: bool) -> Columns {
         false => vec![(6, row(&|i| i))],
         true => vec![(2, row(&|i| i % 2)), (3, row(&|i| i / 2))],
     };
-    for j in 0..6 {
+    columns.extend((0..6).map(|j| {
         let column = runs.iter().map(|&(i, t)| (DIFFERENCES[i][j] + t) % 3);
-        columns.push((3, column.collect()));
-    }
+        (3, column.collect())
+    }));
     columns
 }
 
@@ -288,8 +288,15 @@ fn library_plan(
         })
         .collect();
     let runs = columns[0].1.len();
-    let run = |r: usize| (0..levels.len()).map(|f| maps[f][columns[chosen[f]].1[r]]);
-    Some((0..runs).map(|r| run(r).collect()).collect())
+    Some(
+        (0..runs)
+            .map(|r| {
+                (0..levels.len())
+                    .map(|f| maps[f][columns[chosen[f]].1[r]])
+                    .collect()
+            })
+            .collect(),
+    )
 }
 
 /// The smallest orthogonal plan with at least `minimum` runs, else the largest there is; the
