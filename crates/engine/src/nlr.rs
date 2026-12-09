@@ -1118,7 +1118,8 @@ impl Engine {
             saved.push((name.clone(), values, false));
         }
         if save.derivatives {
-            // the derivative of every parameter, those the program did not give numerically
+            // the derivative of every parameter, those the program did not give numerically; with
+            // a loss (CNLR) they are of the loss, as the program's are, else of the prediction
             for k in 0..p {
                 let column: Vec<Option<f64>> = match &current.derivatives[k] {
                     Some(d) => d.iter().map(|v| opt(*v)).collect(),
@@ -1128,8 +1129,12 @@ impl Engine {
                         up[k] += h;
                         down[k] -= h;
                         let (u, d) = (runner.run(&up, false)?, runner.run(&down, false)?);
+                        let (fu, fd) = (
+                            u.loss.as_ref().unwrap_or(&u.pred),
+                            d.loss.as_ref().unwrap_or(&d.pred),
+                        );
                         (0..cases)
-                            .map(|i| opt((u.pred[i] - d.pred[i]) / (2.0 * h)))
+                            .map(|i| opt((fu[i] - fd[i]) / (2.0 * h)))
                             .collect()
                     }
                 };

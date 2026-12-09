@@ -395,3 +395,27 @@ fn a_loss_with_a_weight_the_program_changes_is_minimized() {
         near(fit[3], 2.52034145159067, "b");
     }
 }
+
+/// With LOSS the derivatives the program gives are those of the loss, so SAVE DERIVATIVES
+/// writes the loss's derivative for a parameter the program leaves out too. Pseudo-Huber loss
+/// with delta 0.5: dL/da = -s x / (b + x) and dL/db = s a x / (b + x)^2, s = r / sqrt(1 + (r /
+/// 0.5)^2), at the final estimates.
+#[test]
+fn saved_derivatives_with_a_loss_are_all_of_the_loss() {
+    let program = "MODEL PROGRAM a=8 b=1.\nCOMPUTE pred = a * x / (b + x).\n\
+        COMPUTE r = y - pred.\nCOMPUTE loss = 0.25 * (SQRT(1 + (r / 0.5)**2) - 1).\n\
+        DERIVATIVES.\nCOMPUTE D.a = -(r / SQRT(1 + (r / 0.5)**2)) * x / (b + x).\n";
+    let t = run(&format!(
+        "{program}CNLR y /LOSS=loss /SAVE=DERIVATIVES {TIGHT}.\n\
+         FORMATS D.a D.b (F20.12).\nLIST x y D.a D.b."
+    ));
+    let fit = loss_fit(&t);
+    let (a, b) = (fit[2], fit[3]);
+    for case in listed(&t) {
+        let (x, y) = (case[0], case[1]);
+        let r = y - a * x / (b + x);
+        let s = r / (1.0 + (r / 0.5).powi(2)).sqrt();
+        near(case[2], -s * x / (b + x), "D.a, given");
+        near(case[3], s * a * x / (b + x).powi(2), "D.b, estimated");
+    }
+}

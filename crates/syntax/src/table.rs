@@ -3509,7 +3509,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  follow; a bound met exactly at the estimates is held fixed there, so a parameter it fixes has no\n\
                  standard error and the degrees of freedom count the free parameters. LOSS names a variable of the model\n\
                  program that holds the loss of a case; the weighted sum of it is minimized, derivatives in the\n\
-                 DERIVATIVES program are then those of the loss, and only the iteration history with the final\n\
+                 DERIVATIVES program and the saved derivatives are then those of the loss, and only the iteration history with the final\n\
                  estimates is shown. BOOTSTRAP re-estimates the model on samples drawn from the cases with\n\
                  replacement (10 p (p + 1) / 2 of them unless a number is given, p the parameters) and shows the\n\
                  bootstrap standard errors, the 95% trimmed range and the correlations of the estimates;\n\
