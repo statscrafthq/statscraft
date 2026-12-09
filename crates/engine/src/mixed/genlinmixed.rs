@@ -38,7 +38,10 @@
 
 use std::cell::Cell;
 
-use super::{CaseBlocks, Eval, Fitted, cholesky_inverse, find, warn_empty, warn_empty_emmeans};
+use super::{
+    CaseBlocks, Eval, Fitted, cholesky_inverse, find, rounded_variance, warn_empty,
+    warn_empty_emmeans,
+};
 use super::{
     FixedPart, Model, Predict, RandomRow, What, ci_title, dot, fit_model, mat_vec, product,
 };
@@ -1570,12 +1573,25 @@ impl Glmm<'_> {
             .zip(&lrs)
             .map(|(&a, lr)| model.combo(pr.th, pr.e, &model.x[a], lr))
             .collect();
-        let cov: Matrix = combos
+        // each covariance with the total size of its terms, for the rounding rule
+        let parts: Vec<Vec<[f64; 3]>> = combos
             .iter()
             .map(|a| {
                 combos
                     .iter()
-                    .map(|b| Model::combo_cov(pr.e, a, b))
+                    .map(|b| Model::combo_cov_parts(pr.e, a, b))
+                    .collect()
+            })
+            .collect();
+        let cov: Matrix = parts
+            .iter()
+            .map(|row| row.iter().map(|[f, g, w]| f + g - w).collect())
+            .collect();
+        let size: Matrix = parts
+            .iter()
+            .map(|row| {
+                row.iter()
+                    .map(|t| t.iter().map(|v| v.abs()).sum())
                     .collect()
             })
             .collect();
@@ -1585,13 +1601,12 @@ impl Glmm<'_> {
             .enumerate()
             .map(|(j, (&a, lr))| pr.df(cov[j][j], &model.x[a], lr))
             .collect();
-        // a tiny negative from rounding is 0; a variance that is not defined stays empty
-        let se = |var: f64| if var < 0.0 { 0.0 } else { var.sqrt() };
+        let se = |var: f64, size: f64| rounded_variance(var, size).sqrt();
         let mut why = None;
         if m.ordinal {
             let bounds: Vec<(f64, f64)> = (0..own.len())
                 .map(|j| {
-                    let se = se(cov[j][j]);
+                    let se = se(cov[j][j], size[j][j]);
                     why = why.or(pr.empty_reason(se, df[j]));
                     let half = t_at(alpha, df[j]) * se;
                     let (a, b) = (
@@ -1622,11 +1637,14 @@ impl Glmm<'_> {
         let t = t_at(alpha, least);
         let bounds: Vec<(f64, f64)> = (0..=r)
             .map(|k| {
-                let var: f64 = (0..r)
-                    .flat_map(|j| (0..r).map(move |l| (j, l)))
+                let pairs = move || (0..r).flat_map(move |j| (0..r).map(move |l| (j, l)));
+                let var: f64 = pairs()
                     .map(|(j, l)| grad(j, k) * cov[j][l] * grad(l, k))
                     .sum();
-                let se = se(var);
+                let total: f64 = pairs()
+                    .map(|(j, l)| (grad(j, k) * grad(l, k)).abs() * size[j][l])
+                    .sum();
+                let se = se(var, total);
                 why = why.or(pr.empty_reason(se, least));
                 let half = t * se;
                 (pi[k] - half, pi[k] + half)
@@ -2220,6 +2238,16 @@ mod tests {
             (adjusted[0] - 0.03).abs() < 1e-12 && (adjusted[2] - 0.06).abs() < 1e-12,
             "{adjusted:?}"
         );
+    }
+
+    #[test]
+    fn a_variance_below_zero_is_zero_only_within_rounding() {
+        // terms of total size 3 (say 1 + 1 - 1): -1e-9 is rounding, -1e-6 is not a variance
+        let v = super::rounded_variance;
+        assert_eq!(v(0.25, 3.0), 0.25);
+        assert_eq!(v(-1e-9, 3.0), 0.0);
+        assert!(v(-1e-6, 3.0).is_nan());
+        assert!(v(f64::NAN, 3.0).is_nan());
     }
 
     #[test]

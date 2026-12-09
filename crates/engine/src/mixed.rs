@@ -1634,19 +1634,23 @@ impl Model {
         [dot(&a.d, &mat_vec(&e.a_inv, &b.d)), lgl, wvw]
     }
 
-    /// The prediction error variance of a combination. A small negative from rounding is 0;
-    /// a negative beyond rounding (the fitted covariances are not positive definite) is no
-    /// variance and NaN, as is one that is not defined.
+    /// The prediction error variance of a combination, as `rounded_variance` takes it.
     fn combo_var(e: &Eval, c: &Combo) -> f64 {
         let [fixed, lgl, wvw] = Model::combo_cov_parts(e, c, c);
-        let var = fixed + lgl - wvw;
-        if var >= 0.0 {
-            var
-        } else if var >= -1e-8 * (fixed.abs() + lgl.abs() + wvw.abs()) {
-            0.0
-        } else {
-            f64::NAN
-        }
+        rounded_variance(fixed + lgl - wvw, fixed.abs() + lgl.abs() + wvw.abs())
+    }
+}
+
+/// A variance summed from terms of total absolute size `size`. A small negative from rounding
+/// (within 1e-8 of that size) is 0; a negative beyond rounding (the fitted covariances are not
+/// positive definite) is no variance and NaN, as is one that is not defined.
+fn rounded_variance(var: f64, size: f64) -> f64 {
+    if var >= 0.0 {
+        var
+    } else if var >= -1e-8 * size {
+        0.0
+    } else {
+        f64::NAN
     }
 }
 
