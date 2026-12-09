@@ -1276,9 +1276,16 @@ fn partial_gammas(
             p += gp;
             q += gq;
         }
-        let names: Vec<String> = set.iter().map(|&v| shown.variable(&variables[v + 2])).collect();
+        let names: Vec<String> = set
+            .iter()
+            .map(|&v| shown.variable(&variables[v + 2]))
+            .collect();
         out.push(vec![
-            Cell::Text(if n == 0 { "Partial".into() } else { String::new() }),
+            Cell::Text(if n == 0 {
+                "Partial".into()
+            } else {
+                String::new()
+            }),
             Cell::Text(names.join(", ")),
             number(Some((p - q) / (p + q))),
             Cell::Empty,

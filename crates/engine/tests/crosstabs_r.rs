@@ -590,29 +590,59 @@ BEGIN DATA
 END DATA.
 WEIGHT BY w.
 ";
-    let tables = run(data, "CROSSTABS r BY c BY a BY b /CELLS=NONE /STATISTICS=GAMMA.");
+    let tables = run(
+        data,
+        "CROSSTABS r BY c BY a BY b /CELLS=NONE /STATISTICS=GAMMA.",
+    );
     let t = "Zero-Order and Partial Gammas";
     let at = |labels: &[&str], column: &str| get(&tables, t, labels, column);
-    near(at(&["Zero-Order"], "Value"), 0.625441696113074, "zero-order gamma");
+    near(
+        at(&["Zero-Order"], "Value"),
+        0.625441696113074,
+        "zero-order gamma",
+    );
     near(
         at(&["Zero-Order"], "Asymptotic Standard Error"),
         0.0743148278564791,
         "its standard error",
     );
-    near(at(&["Zero-Order"], "Approximate T"), 7.29307755454257, "its T");
+    near(
+        at(&["Zero-Order"], "Approximate T"),
+        7.29307755454257,
+        "its T",
+    );
     near(
         at(&["Zero-Order"], "Approximate Significance"),
         3.02953578024764e-13,
         "its significance",
     );
-    near(at(&["Partial", "a"], "Value"), 0.621875918847398, "controlling for a");
-    near(at(&["Partial", "b"], "Value"), 0.623196938475125, "controlling for b");
-    near(at(&["Partial", "a, b"], "Value"), 0.622950819672131, "controlling for both");
+    near(
+        at(&["Partial", "a"], "Value"),
+        0.621875918847398,
+        "controlling for a",
+    );
+    near(
+        at(&["Partial", "b"], "Value"),
+        0.623196938475125,
+        "controlling for b",
+    );
+    near(
+        at(&["Partial", "a, b"], "Value"),
+        0.622950819672131,
+        "controlling for both",
+    );
     // one control variable: the zero-order and the one partial gamma
     let tables = run(data, "CROSSTABS r BY c BY a /CELLS=NONE /STATISTICS=GAMMA.");
-    let pg = tables.iter().find(|x| x.title.starts_with(t)).expect("table");
+    let pg = tables
+        .iter()
+        .find(|x| x.title.starts_with(t))
+        .expect("table");
     assert_eq!(pg.rows.len(), 2);
-    near(get(&tables, t, &["Partial", "a"], "Value"), 0.621875918847398, "a alone");
+    near(
+        get(&tables, t, &["Partial", "a"], "Value"),
+        0.621875918847398,
+        "a alone",
+    );
     // no table without a control variable
     let tables = run(data, "CROSSTABS r BY c /CELLS=NONE /STATISTICS=GAMMA.");
     assert!(!tables.iter().any(|x| x.title.starts_with(t)));
