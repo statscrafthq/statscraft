@@ -46,6 +46,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - [CTABLES](docs/commands/ctables.md) leaves MEAN.SE, SUM.SE and their confidence limits empty for a cell whose weights sum to 1 or less, as it does for SEMEAN, instead of a stray letter in the table and in the Excel export.
 - [CTABLES](docs/commands/ctables.md) HIDESMALLCOUNTS also hides small counts in computed categories (PCOMPUTE), so a hidden count can no longer be read from a category such as `[1]`.
 - A saved .sav file names a string variable wider than 8 bytes by its full name where its missing values are stored, so programs that match that name can open the file.
+- SAVE TRANSLATE /TYPE=STATA writes a number above 8.98846567431158E307, the largest a Stata file holds, as missing with a warning; before, it was written as it is and read in Stata as one of its extended missing values.
 
 ## 0.62.0 (2026-12-08)
 

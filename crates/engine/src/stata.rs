@@ -813,6 +813,9 @@ pub(crate) fn write_dta(data: &Dataset, o: &DtaOptions) -> Result<(Vec<u8>, Vec<
     let label_limit = if o.version <= 8 { 80 } else { 32_000 };
     let mut cut_strings = Vec::new();
     let mut dropped_labels = Vec::new();
+    let mut too_large = Vec::new();
+    // the largest double Stata holds; the bit patterns above it are its missing values
+    let largest = f64::from_bits(0x7fdf_ffff_ffff_ffff);
     let mut columns = Vec::with_capacity(variables.len());
     for (v, name) in variables.iter().zip(names) {
         let label = fit(v.label().unwrap_or_default(), 80)?;
@@ -858,17 +861,28 @@ pub(crate) fn write_dta(data: &Dataset, o: &DtaOptions) -> Result<(Vec<u8>, Vec<
                     "DATETIME" | "YMDHMS" => (Some("%tdD_m_Y"), 1),
                     _ => (None, 0),
                 };
+                let mut beyond = false;
                 let numbers: Vec<Option<f64>> = values
                     .iter()
                     .map(|x| {
                         let x = x.filter(|&x| !(o.recode_missing && v.is_user_missing(x)))?;
-                        Some(match scale {
+                        let x = match scale {
                             1 => (x - SECONDS_TO_1960) / 86_400.0,
                             2 => (x - SECONDS_TO_1960) * 1000.0,
                             _ => x,
-                        })
+                        };
+                        // written as it is, it would read as one of Stata's extended missing
+                        // values (.a to .z); the system-missing value says what happened
+                        if x > largest || x.is_nan() {
+                            beyond = true;
+                            return None;
+                        }
+                        Some(x)
                     })
                     .collect();
+                if beyond {
+                    too_large.push(v.name().to_string());
+                }
                 let t = storage(&numbers);
                 let format = match stata_format {
                     // format 113 knows dates only by the old %d
@@ -917,6 +931,12 @@ pub(crate) fn write_dta(data: &Dataset, o: &DtaOptions) -> Result<(Vec<u8>, Vec<
             max_string.unwrap_or_default(),
             if o.se { "" } else { " (EDITION=SE keeps more)" },
             cut_strings.join(", ")
+        ));
+    }
+    for name in &too_large {
+        warnings.push(format!(
+            "{name}: values above 8.98846567431158E307, the largest Stata number, are written as \
+             missing"
         ));
     }
     if !dropped_labels.is_empty() {
@@ -1326,6 +1346,36 @@ mod tests {
                 );
                 assert_eq!(back.file_label(), Some("Course feedback, spring wave"));
             }
+        }
+    }
+
+    /// Doubles above Stata's largest number are its extended missing values (9E307 would read as
+    /// .e): they are written as the system-missing value with a warning; the largest number
+    /// itself and large negative numbers are kept.
+    #[test]
+    fn numbers_beyond_the_largest_stata_number_are_written_as_missing() {
+        let big = [1.0, 8.98846567431157e307, 9e307, -1e308, 1.7e308];
+        let mut d = Dataset::new(big.len());
+        d.set_numeric_values("x", big.iter().map(|&v| Some(v)).collect())
+            .unwrap();
+        for version in [8, 14] {
+            let (bytes, warnings) = write_dta(&d, &options(version)).unwrap();
+            let wanted = "x: values above 8.98846567431158E307, the largest Stata number, are \
+                          written as missing";
+            assert!(warnings.iter().any(|w| w == wanted), "{version} {warnings:?}");
+            for gone in [9e307, 1.7e308] {
+                let image = gone.to_bits().to_le_bytes();
+                assert!(!bytes.windows(8).any(|w| w == image), "{version} {gone}");
+            }
+            let dot = 0x7fe0_0000_0000_0000u64.to_le_bytes();
+            assert_eq!(bytes.windows(8).filter(|w| *w == dot).count(), 2, "{version}");
+            let back = read_dta(&bytes, options(version).encoding).unwrap().0;
+            let x: Vec<Option<f64>> = back.variable("x").unwrap().numeric().unwrap().iter().collect();
+            assert_eq!(
+                x,
+                [Some(1.0), Some(8.98846567431157e307), None, Some(-1e308), None],
+                "{version}"
+            );
         }
     }
 
