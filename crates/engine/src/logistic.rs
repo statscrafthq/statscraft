@@ -38,7 +38,7 @@ use crate::npar_tests::text;
 use crate::pooling::{Kind, PoolItem};
 use crate::regression::{plain, table};
 use crate::{Cell, Engine, Error, Table};
-use statscraft_data::{Measure, Values};
+use statscraft_data::{Measure, Value, Values};
 use statscraft_syntax::{
     Contrast, Logistic, LogisticCriteria, LogisticMethodKind, LogisticTemp, Removal,
 };
@@ -118,6 +118,11 @@ struct Fit {
     constant: bool,
     b: Vec<f64>,
     cov: Matrix,
+    /// The covariance of the coefficients of the centred and scaled covariates the fit ran on,
+    /// and the matrix that maps those coefficients to `b` (b = back beta): case statistics are
+    /// worked out there, where a covariate far from 0 keeps its digits.
+    cov_scaled: Matrix,
+    back: Matrix,
     ll: f64,
     /// -2 log likelihood and the coefficients after each iteration.
     history: Vec<(f64, Vec<f64>)>,
@@ -291,9 +296,13 @@ fn fit(design: &Design, cols: &[usize], constant: bool, criteria: &LogisticCrite
             );
             break;
         }
+        // BCON on the estimates as given and on those of the centred and scaled covariates the
+        // fit runs on: a covariate in large units (x * 1E7) has a coefficient that always changes
+        // by less than BCON, which stopped the fit after one step
         if rescale
             .vector(&delta)
             .iter()
+            .chain(&delta)
             .all(|d| d.abs() < criteria.bcon)
         {
             note = format!(
@@ -316,15 +325,15 @@ fn fit(design: &Design, cols: &[usize], constant: bool, criteria: &LogisticCrite
         }
     }
     let (info, _) = information(design, cols, constant, &beta);
-    let cov = inverse(&info).map_or_else(
-        || vec![vec![f64::NAN; p]; p],
-        |(inv, _)| rescale.covariance(&inv),
-    );
+    let cov_scaled = inverse(&info).map_or_else(|| vec![vec![f64::NAN; p]; p], |(inv, _)| inv);
+    let cov = rescale.covariance(&cov_scaled);
     Fit {
         cols: cols.to_vec(),
         constant,
         b: rescale.vector(&beta),
         cov,
+        cov_scaled,
+        back: rescale.back,
         ll,
         history,
         note,
@@ -537,10 +546,19 @@ fn case_stats(design: &Design, fit: &Fit, i: usize, cut: f64) -> CaseStats {
     let x = design.row(i, &fit.cols, fit.constant);
     let p = x.len();
     let v = pi * (1.0 - pi);
-    let gx: Vec<f64> = (0..p)
-        .map(|r| (0..p).map(|s| fit.cov[r][s] * x[s]).sum())
+    // in the centred and scaled coefficients: x_s = T'x (each covariate (x - mean) / spread),
+    // h = v x_s' C_s x_s, and C x = T C_s x_s. On the given scale x' C x of a covariate at 1E8
+    // is the difference of numbers near 1E16 and kept no digits.
+    let xs: Vec<f64> = (0..p)
+        .map(|k| (0..p).map(|r| fit.back[r][k] * x[r]).sum())
         .collect();
-    let h = v * x.iter().zip(&gx).map(|(a, b)| a * b).sum::<f64>();
+    let gs: Vec<f64> = (0..p)
+        .map(|r| (0..p).map(|s| fit.cov_scaled[r][s] * xs[s]).sum())
+        .collect();
+    let gx: Vec<f64> = (0..p)
+        .map(|r| (0..p).map(|s| fit.back[r][s] * gs[s]).sum())
+        .collect();
+    let h = v * xs.iter().zip(&gs).map(|(a, b)| a * b).sum::<f64>();
     // the leverage of an unselected case, which the fit did not use: v x' C x already holds its
     // weight v, so as an added case it has h / (1 + h)
     let h = if unselected { h / (1.0 + h) } else { h };
@@ -1184,9 +1202,27 @@ impl Engine {
             let k = design.case[i];
             let mut row = vec![Cell::Number(number_of(k) as f64)];
             if let Some(v) = &id {
+                // the value label, else the value; a label or a string shows its first eight
+                // characters (the ID subcommand)
+                let first_eight = |t: &str| text(t.chars().take(8).collect::<String>());
+                let labelled = |wanted: &dyn Fn(&Value) -> bool| {
+                    v.value_labels()
+                        .iter()
+                        .find(|(value, _)| wanted(value))
+                        .map(|(_, label)| first_eight(label))
+                };
                 row.push(match v.values() {
-                    Values::Numeric(values) => number(values.get(k)),
-                    Values::String(values) => text(values.get(k).trim_end().to_string()),
+                    Values::Numeric(values) => {
+                        let value = values.get(k);
+                        value
+                            .and_then(|x| labelled(&|l| matches!(l, Value::Number(a) if *a == x)))
+                            .unwrap_or_else(|| number(value))
+                    }
+                    Values::String(values) => {
+                        let value = values.get(k);
+                        labelled(&|l| matches!(l, Value::String(a) if a == value))
+                            .unwrap_or_else(|| first_eight(value))
+                    }
                 });
             }
             row.push(text(if design.sel[i] { "S" } else { "U" }));
