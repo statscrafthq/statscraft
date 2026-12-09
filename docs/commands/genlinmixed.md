@@ -42,7 +42,7 @@ type: VARIANCE\_COMPONENTS (the default on RANDOM: one variance per effect; on D
 
 GROUPING, on DATA\_STRUCTURE (where it needs REPEATED\_MEASURES) or on a RANDOM, splits the cases by the value combinations of its fields: every combination fits its own parameters of the same type, and blocks of different combinations are independent, so a subject whose cases fall in two combinations has a separate block in each. A grouping field may also serve as a subject, repeated or effect field, or be the target when that is categorical; on a RANDOM of a nominal multinomial target, grouping by the target gives the random effects of each category their own parameters.
 
-The tables list the parameters combination by combination, in ascending order, each labelled with its values.
+The block of a combination covers only the repeated levels and the random effect columns that its own cases have. The tables list the parameters combination by combination, in ascending order, each labelled with its values.
 
 Without DISTRIBUTION a scale target is NORMAL, and one with TRIALS or a categorical one of two values BINOMIAL; the link defaults to IDENTITY, LOGIT, POWER(-1) for GAMMA, POWER(-2) for INVERSE\_GAUSSIAN and LOG for POISSON and NEGATIVE\_BINOMIAL. BINOMIAL takes either events with TRIALS or a target of two values; then the last value in TARGET\_CATEGORY\_ORDER (or REFERENCE) is the reference and the model is for the other one.
 

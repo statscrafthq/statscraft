@@ -5465,8 +5465,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  combinations has a separate block in each. A grouping field may also serve as a subject, repeated\n\
                  or effect field, or be the target when that is categorical; on a RANDOM of a nominal multinomial\n\
                  target, grouping by the target gives the random effects of each category their own parameters.\n\
-                 The tables list the parameters combination by combination, in ascending order, each labelled\n\
-                 with its values.\n\
+                 The block of a combination covers only the repeated levels and the random effect columns that\n\
+                 its own cases have. The tables list the parameters combination by combination, in ascending\n\
+                 order, each labelled with its values.\n\
                  Without DISTRIBUTION a scale target is NORMAL, and one with TRIALS or a categorical one of two\n\
                  values BINOMIAL; the link defaults to IDENTITY, LOGIT, POWER(-1) for GAMMA, POWER(-2) for\n\
                  INVERSE_GAUSSIAN and LOG for POISSON and NEGATIVE_BINOMIAL. BINOMIAL takes either events with\n\

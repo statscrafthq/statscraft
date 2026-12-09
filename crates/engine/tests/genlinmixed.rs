@@ -2098,3 +2098,88 @@ GENLINMIXED /DATA_STRUCTURE SUBJECTS=s /FIELDS TARGET=c
         engine.warnings()
     );
 }
+
+/// Each GROUPING combination's block covers only the levels and random effect columns its own
+/// cases have, so a level one combination lacks takes no parameter there (it would enter
+/// nothing and stop the fit). Each grouped fit is compared with an ungrouped fit of the same
+/// model: with every person at one site, DIAGONAL grouped by site where site 2 has no visit 4 is
+/// DIAGONAL over the seven site by visit levels; AR1 grouped by its own repeated field has
+/// blocks of one level, a variance each, so it is DIAGONAL over visit; and a random effect of
+/// site grouped by site is the ungrouped DIAGONAL over the site columns, which is also the
+/// person intercept with a variance per site checked above (-2 REPL 614.700885914).
+#[test]
+fn a_grouping_combination_covers_only_its_own_levels() {
+    let g = grouping();
+    let fit = |extra: &str, structure: &str, random: &str| {
+        run(&format!(
+            "{g}{extra}GENLINMIXED /DATA_STRUCTURE SUBJECTS=person {structure}\n\
+             /FIELDS TARGET=y /FIXED EFFECTS=arm dose {random}/BUILD_OPTIONS PCONVERGE=1E-10."
+        ))
+    };
+    let lacking = "SELECT IF NOT (site = 2 AND visit = 4).\n";
+    let pairs = [
+        (
+            fit(
+                lacking,
+                "REPEATED_MEASURES=visit GROUPING=site COVARIANCE_TYPE=DIAGONAL",
+                "",
+            ),
+            fit(
+                lacking,
+                "REPEATED_MEASURES=site*visit COVARIANCE_TYPE=DIAGONAL",
+                "",
+            ),
+            7,
+        ),
+        (
+            fit(
+                "",
+                "REPEATED_MEASURES=visit GROUPING=visit COVARIANCE_TYPE=AR1",
+                "",
+            ),
+            fit("", "REPEATED_MEASURES=visit COVARIANCE_TYPE=DIAGONAL", ""),
+            4,
+        ),
+        (
+            fit(
+                "",
+                "",
+                "/RANDOM EFFECTS=site USE_INTERCEPT=FALSE SUBJECTS=person GROUPING=site \
+                 COVARIANCE_TYPE=DIAGONAL ",
+            ),
+            fit(
+                "",
+                "",
+                "/RANDOM EFFECTS=site USE_INTERCEPT=FALSE SUBJECTS=person COVARIANCE_TYPE=DIAGONAL ",
+            ),
+            3,
+        ),
+    ];
+    let cov = "Estimates of Covariance Parameters";
+    for (k, (grouped, plain, count)) in pairs.iter().enumerate() {
+        assert_eq!(table(grouped, cov).rows.len(), *count, "case {k}");
+        assert_eq!(table(plain, cov).rows.len(), *count, "case {k}");
+        let m2 = |t: &[Table]| {
+            value(
+                t,
+                "Information Criteria",
+                "-2 Restricted Log Pseudo",
+                "Value",
+            )
+        };
+        close(m2(grouped), m2(plain), "-2 REPL");
+        if k == 2 {
+            close(m2(grouped), 614.700885914, "-2 REPL");
+        }
+        for row in 0..*count {
+            let (a, b) = (
+                nth(grouped, cov, row, "Estimate"),
+                nth(plain, cov, row, "Estimate"),
+            );
+            assert!(
+                (a - b).abs() <= 1e-6 * b.abs().max(1.0),
+                "case {k} row {row}: {a} vs {b}"
+            );
+        }
+    }
+}

@@ -3573,13 +3573,11 @@ impl Engine {
                 };
                 // without KRONECKER one first level
                 let (first_of, kron_distinct) = index_by(&rows, &kron_cols);
-                let level: Vec<usize> = first_of
-                    .iter()
-                    .zip(&second_of)
-                    .map(|(f, l)| f * distinct.len() + l)
-                    .collect();
                 for members in &own_subjects {
-                    let mut seen: Vec<usize> = members.iter().map(|&i| level[i]).collect();
+                    let mut seen: Vec<usize> = members
+                        .iter()
+                        .map(|&i| first_of[i] * distinct.len() + second_of[i])
+                        .collect();
                     seen.sort_unstable();
                     if seen.windows(2).any(|w| w[0] == w[1]) {
                         return Err(Error(if kronecker {
@@ -3597,13 +3595,32 @@ impl Engine {
                     );
                     covtype = CovType::Diag;
                 }
-                let (dim, second) = if kronecker {
-                    (kron_distinct.len() * distinct.len(), distinct.len())
-                } else {
-                    (distinct.len(), 1)
-                };
+                // each GROUPING level's block covers the levels its cases have, numbered in
+                // order within the level: a level no case of the group has would enter nothing
+                let mut level = vec![0; rows.len()];
+                let mut present: Vec<(Vec<usize>, Vec<usize>)> = Vec::new();
+                for gl in 0..res_levels.len() {
+                    let cases: Vec<usize> =
+                        (0..rows.len()).filter(|&i| res_group[i] == gl).collect();
+                    let own = |of: &[usize]| {
+                        let mut v: Vec<usize> = cases.iter().map(|&i| of[i]).collect();
+                        v.sort_unstable();
+                        v.dedup();
+                        v
+                    };
+                    let (firsts, seconds) = (own(&first_of), own(&second_of));
+                    for &i in &cases {
+                        let f = firsts.binary_search(&first_of[i]).expect("present");
+                        let l = seconds.binary_search(&second_of[i]).expect("present");
+                        level[i] = f * seconds.len() + l;
+                    }
+                    present.push((firsts, seconds));
+                }
                 let mut start = 0;
                 for gl in 0..res_levels.len() {
+                    let (firsts, seconds) = &present[gl];
+                    let second = if kronecker { seconds.len() } else { 1 };
+                    let dim = firsts.len() * seconds.len();
                     let mut block = Block::new(covtype, vec![0; dim], start, second);
                     if gl == 0 && block.covtype != covtype {
                         warnings.push(one_level(covtype, "REPEATED"));
@@ -3669,7 +3686,7 @@ impl Engine {
                     level,
                     level_subjects,
                     (distinct, second_vars),
-                    kron_distinct,
+                    (kron_distinct, present),
                     res_group,
                     res_levels,
                 ))
@@ -4943,9 +4960,10 @@ impl Engine {
             }
         }
         match (&command.repeated, &repeated) {
-            (Some(rep), Some((_, _, _, (distinct, second_vars), kron_distinct, res_group, _)))
-                if command.print.r =>
-            {
+            (
+                Some(rep),
+                Some((_, _, _, (distinct, second_vars), (kron_distinct, present), res_group, _)),
+            ) if command.print.r => {
                 let level_names = |levels: &[Vec<usize>], vars: &[String]| -> Vec<String> {
                     levels
                         .iter()
@@ -4965,18 +4983,26 @@ impl Engine {
                         })
                         .collect()
                 };
-                let mut names = level_names(distinct, second_vars);
-                if rep.covtype.is_kronecker() {
-                    // every pair of a first factor level and a second factor level, also a
-                    // pair that no case has
-                    let second = names;
-                    names = level_names(kron_distinct, &rep.kronecker)
-                        .iter()
-                        .flat_map(|k| second.iter().map(move |r| format!("{k} * {r}")))
-                        .collect();
-                }
-                // one matrix per GROUPING level
+                let all_second = level_names(distinct, second_vars);
+                let all_first = level_names(kron_distinct, &rep.kronecker);
+                // one matrix per GROUPING level, over the levels its cases have
                 for (g, block) in model.blocks[..model.residuals].iter().enumerate() {
+                    let (firsts, seconds) = &present[g];
+                    let second: Vec<&String> = seconds.iter().map(|&l| &all_second[l]).collect();
+                    let names: Vec<String> = if rep.covtype.is_kronecker() {
+                        // every pair of a first factor level and a second factor level, also a
+                        // pair that no case has
+                        firsts
+                            .iter()
+                            .flat_map(|&f| {
+                                second
+                                    .iter()
+                                    .map(move |r| format!("{} * {r}", all_first[f]))
+                            })
+                            .collect()
+                    } else {
+                        second.iter().map(|r| r.to_string()).collect()
+                    };
                     let level = residual_labels[g]
                         .strip_prefix(residual_group)
                         .unwrap_or_default();
