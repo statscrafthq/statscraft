@@ -423,7 +423,7 @@ fn saved_derivatives_with_a_loss_are_all_of_the_loss() {
         DERIVATIVES.\nCOMPUTE D.a = -(r / SQRT(1 + (r / 0.5)**2)) * x / (b + x).\n";
     let t = run(&format!(
         "{program}CNLR y /LOSS=loss /SAVE=DERIVATIVES {TIGHT}.\n\
-         FORMATS D.a D.b (F20.12).\nLIST x y D.a D.b."
+         FORMATS x y (F8.3) D.a D.b (F20.12).\nLIST x y D.a D.b."
     ));
     // the R minimum of this loss (as in the pseudo-Huber test above): the saved derivatives
     // belong to the final estimates
