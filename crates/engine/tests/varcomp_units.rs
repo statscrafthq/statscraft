@@ -156,3 +156,44 @@ fn a_random_factor_with_one_level_is_left_out_and_shown_empty() {
         );
     }
 }
+
+#[test]
+fn the_anova_method_leaves_a_random_effect_without_df_empty() {
+    // one level: no mean square of its own; the other components are those of the design
+    // without it
+    for t in [1, 3] {
+        let method = format!("SSTYPE({t})");
+        let without = run_on(
+            DATA,
+            &format!("VARCOMP y BY trt s /RANDOM=s /METHOD={method} /DESIGN=trt s.\n"),
+        );
+        let without = find(&without, "Variance Estimates");
+        let source = format!(
+            "{DATA}COMPUTE one = 1.\nVARCOMP y BY trt one s /RANDOM=one s /METHOD={method} \
+             /DESIGN=trt one s.\n"
+        );
+        let (commands, errors) = statscraft_syntax::parse(&source);
+        assert!(errors.is_empty(), "{errors:?}");
+        let mut engine = statscraft_engine::Engine::default();
+        let mut tables = Vec::new();
+        for command in &commands {
+            tables = engine.execute(&command.command).unwrap();
+        }
+        let t = find(&tables, "Variance Estimates");
+        let get = |t: &Table, name: &str| {
+            t.rows.iter().find(|r| label(&r[0]) == name).unwrap()[1].clone()
+        };
+        assert_eq!(get(t, "Var(one)"), statscraft_engine::Cell::Empty);
+        for name in ["Var(s)", "Var(Error)"] {
+            close(num(&get(t, name)), num(&get(without, name)), 1e-9);
+        }
+        assert!(
+            engine
+                .warnings()
+                .iter()
+                .any(|w| w.contains("variance of one cannot be estimated")),
+            "{:?}",
+            engine.warnings()
+        );
+    }
+}

@@ -657,7 +657,14 @@ impl Engine {
             if c.print.ems {
                 tables.push(ems_table(&sources, &labels, t));
             }
-            anova_estimates(&sources, &random, fit.s[0][0] / dfe)?
+            let (values, left_out) = anova_estimates(&sources, &random, fit.s[0][0] / dfe)?;
+            for (i, label) in &left_out {
+                blank[*i] = true;
+                warnings.push(format!(
+                    "VARCOMP: the variance of {label} cannot be estimated, because its random effect has no degrees of freedom of its own with these sums of squares; it is shown empty and the other components are solved without it"
+                ));
+            }
+            values
         } else {
             // a random effect inside the space of the fixed effects (a factor with one level, say)
             // carries no information on its variance: it is left out of the fit and shown empty
@@ -854,22 +861,36 @@ fn model_of(fit: &Fit, random: &[bool], left_out: &[bool]) -> Result<Model, Erro
     })
 }
 
-fn anova_estimates(sources: &[Source], random: &[bool], mse: f64) -> Result<Vec<f64>, Error> {
+/// The ANOVA estimates, NaN for a random effect with no degrees of freedom of its own: its
+/// variance has no mean square to come from, so it is left out (its EMS column dropped, as if 0)
+/// and the others are solved without it. The second value gives the position and name of those
+/// left out.
+fn anova_estimates(
+    sources: &[Source],
+    random: &[bool],
+    mse: f64,
+) -> Result<(Vec<f64>, Vec<(usize, String)>), Error> {
     let k = random.iter().filter(|&&r| r).count();
+    let randoms: Vec<&Source> = sources
+        .iter()
+        .zip(random)
+        .filter(|(_, r)| **r)
+        .map(|(s, _)| s)
+        .collect();
+    // the components solved for, the error last
+    let kept: Vec<usize> = (0..k)
+        .filter(|&i| randoms[i].df > 0)
+        .chain([k])
+        .collect();
     let mut e = Vec::new();
     let mut ms = Vec::new();
-    for (s, _) in sources.iter().zip(random).filter(|(_, r)| **r) {
-        if s.df == 0 {
-            return Err(Error(format!(
-                "VARCOMP: the random effect {} has no degrees of freedom of its own with these sums of squares",
-                s.label
-            )));
-        }
-        e.push(s.ems.clone());
+    for &i in &kept[..kept.len() - 1] {
+        let s = randoms[i];
+        e.push(kept.iter().map(|&j| s.ems[j]).collect::<Vec<f64>>());
         ms.push(s.ss / s.df as f64);
     }
-    let mut error_row = vec![0.0; k + 1];
-    error_row[k] = 1.0;
+    let mut error_row = vec![0.0; kept.len()];
+    error_row[kept.len() - 1] = 1.0;
     e.push(error_row);
     ms.push(mse);
     // scaled first: a random slope's coefficients grow with the square of its covariate's units
@@ -879,10 +900,15 @@ fn anova_estimates(sources: &[Source], random: &[bool], mse: f64) -> Result<Vec<
                 .into(),
         )
     })?;
-    Ok(inv
-        .iter()
-        .map(|row| row.iter().zip(&ms).map(|(a, b)| a * b).sum())
-        .collect())
+    let mut out = vec![f64::NAN; k + 1];
+    for (row, &i) in inv.iter().zip(&kept) {
+        out[i] = row.iter().zip(&ms).map(|(a, b)| a * b).sum();
+    }
+    let left_out = (0..k)
+        .filter(|i| !kept.contains(i))
+        .map(|i| (i, randoms[i].label.clone()))
+        .collect();
+    Ok((out, left_out))
 }
 
 fn ss_table(sources: &[Source], d: &crate::glm::Data, fit: &Fit, sstype: u8) -> Table {

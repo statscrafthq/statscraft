@@ -43,6 +43,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - [CD](docs/commands/cd.md) reads environment variables in the folder ($NAME, ${NAME}, %NAME%), and warns when it leaves out a last part that is neither a folder nor a file.
 - A string variable can take the AHEX format with [FORMATS](docs/commands/formats.md), PRINT FORMATS and WRITE FORMATS (twice its width), which LIST, PRINT and WRITE show as hex digits and data files keep; [ALTER TYPE](docs/commands/alter-type.md) AHEXMIN gives the AHEX format, and an AHEX target sets half its width in bytes. Data files with AHEX strings read with the right width.
 - VARCOMP with MINQUE, ML or REML shows the variance of a random effect that lies within the fixed effects (such as a factor with one level) empty with a warning, and fits the other components without it.
+- VARCOMP shows the variance of a random effect that cannot be estimated (such as a factor with one level) empty with a warning, and computes the other components without it, for every method.
 - [VARCOMP](docs/commands/varcomp.md) gives the same components for a random slope on a covariate in any units: MINQUE no longer drops the slope, the ANOVA method no longer refuses the design, and ML and REML keep their covariance matrix.
 
 ## 0.62.0 (2026-12-08)
