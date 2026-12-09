@@ -403,15 +403,18 @@ impl Engine {
                                     .iter()
                                     .filter(|i| matches!(i, FormatItem::Format(_)))
                                     .count();
-                                if formats != names.len() {
+                                // one format after a list applies to every variable of
+                                // the list, with the skips and tabs around it each time
+                                let repeats = if formats == 1 { names.len() } else { 1 };
+                                if formats * repeats != names.len() {
                                     return Err(Error(format!(
-                                        "{} variables but {formats} formats: give one format \
-                                         per variable",
+                                        "{} variables but {formats} formats: give one format, \
+                                         or one per variable",
                                         names.len()
                                     )));
                                 }
                                 let mut names = names.into_iter();
-                                for item in items {
+                                for item in items.iter().cycle().take(items.len() * repeats) {
                                     match item {
                                         FormatItem::Tab(column) => cursor = *column as usize,
                                         FormatItem::Skip(n) => cursor += *n as usize,

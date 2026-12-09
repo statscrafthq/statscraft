@@ -524,6 +524,21 @@ fn print_places_texts_columns_and_format_lists() {
     );
 }
 
+/// A format after a list of variables applies to each variable of the list, with the skips
+/// around it each time.
+#[test]
+fn one_format_after_a_list_applies_to_every_variable_of_it() {
+    let mut s = session();
+    let result = run(&mut s, "PRINT /id score (F7.2,1X).\nEXECUTE.");
+    let lines = &pages(&result)[0];
+    assert_eq!(lines[..2], ["   1.00   12.50", "   2.00   -3.00"]);
+    let error = fails(&mut s, "PRINT /id name score (F3,A6).\nEXECUTE.");
+    assert!(
+        error.contains("3 variables but 2 formats: give one format, or one per variable"),
+        "{error}"
+    );
+}
+
 #[test]
 fn print_eject_starts_a_page_and_print_space_adds_lines() {
     let mut s = session();
