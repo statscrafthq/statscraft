@@ -254,6 +254,31 @@ fn independent_groups_by_level_midpoint_and_direction() {
     row_close(&diff.rows[0], 1, &[-0.7311434644864528]);
 }
 
+// The middle of 0.1 and 0.2 is 0.15, which (0.1 + 0.2) / 2 misses in binary
+// (0.15000000000000002): the four cases at 0.15 belong to the upper group, in any unit. Areas
+// over every positive-negative pair: above, positives 4.2 4.9 6.3 8.4 10.8 12.5 against the
+// negative 8.9 give 2 / 6; below, the positive 10.2 beats both negatives 3.1 and 6.8.
+// R: lab/oracles/pat-18-21 (midpoint.R).
+#[test]
+fn midpoint_takes_the_group_values_equal_to_it_in_any_unit() {
+    for (v, cut) in [("v", "0.15"), ("v100", "15")] {
+        let (tables, ..) = ok(&format!(
+            "DATA LIST FREE /v y s.
+BEGIN DATA
+0.1 3.1 0  0.15 4.2 1  0.15 4.9 1  0.2 6.3 1  0.1 6.8 0
+0.15 8.4 1  0.2 8.9 0  0.1 10.2 1  0.15 10.8 1  0.2 12.5 1
+END DATA.
+COMPUTE v100 = v * 100.
+ROC ANALYSIS y BY s (1) /DESIGN GROUP={v} SELECT=MIDPOINT /PLOT CURVE=NONE."
+        ));
+        let areas = titled(&tables, "Area Under the ROC Curve");
+        assert_eq!(areas.rows[0][1], Cell::Text(format!("≥ {cut}")));
+        row_close(&areas.rows[0], 2, &[1.0 / 3.0]);
+        assert_eq!(areas.rows[1][1], Cell::Text(format!("< {cut}")));
+        row_close(&areas.rows[1], 2, &[1.0]);
+    }
+}
+
 #[test]
 fn rounded_weights_count_cases_and_negexpo() {
     // case 12 (weight 0.4) is missing; weights 2, 1.4 and 1.6 count as 2, 1 and 2 cases,
