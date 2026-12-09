@@ -49,6 +49,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - [TSAPPLY](docs/commands/tsapply.md) without reestimation reports the models when the forecast period ends inside their cases (no PREDICT past the file, for example), with a note that there are no forecasts; before, it stopped with "no model could be estimated".
 - [POWER MEANS INDEPENDENT](docs/commands/power-means-independent.md) with two standard deviations finds the sample sizes for NRATIO of 0.5 or less; it said that no sample size reaches the power.
 - [POWER PROPORTIONS INDEPENDENT](docs/commands/power-proportions-independent.md) METHOD=FISHER with ESTIMATE=BINOMIAL says in the table note that the sizes reach the power with the exact chi-square test and that the power of Fisher's test shown can be lower; the note said the sizes reach the power asked for.
+- POWER commands draw both surface charts of one pair of quantities when PLOT asks for both (N_XAXIS with ES_YAXIS and N_YAXIS with ES_XAXIS, say); the second was refused as a keyword given twice.
 
 ## 0.62.0 (2026-12-08)
 

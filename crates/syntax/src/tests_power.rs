@@ -235,3 +235,26 @@ fn errors_of_the_later_commands() {
         .contains("not both")
     );
 }
+
+#[test]
+fn both_surfaces_of_one_pair_in_one_plot() {
+    // N over ES and ES over N are two charts, each asked by its own pair of keywords
+    let c = power(
+        "POWER MEANS ONESAMPLE /PARAMETERS POWER=0.8 SD=2 MEAN=1 \
+         /PLOT N_XAXIS ES_YAXIS N_YAXIS(10 80) ES_XAXIS.",
+    );
+    let surfaces: Vec<(&str, Option<&str>)> = c
+        .plots
+        .iter()
+        .map(|p| (p.x.as_str(), p.y.as_deref()))
+        .collect();
+    assert_eq!(surfaces, [("N", Some("ES")), ("ES", Some("N"))]);
+    assert!(
+        err("POWER MEANS ONESAMPLE /PARAMETERS POWER=0.8 SD=2 MEAN=1 /PLOT N_XAXIS N_YAXIS.")
+            .contains("both axes")
+    );
+    assert!(
+        err("POWER MEANS ONESAMPLE /PARAMETERS POWER=0.8 SD=2 MEAN=1 /PLOT N_XAXIS ES_YAXIS N_XAXIS ES_YAXIS.")
+            .contains("N_XAXIS is given twice")
+    );
+}

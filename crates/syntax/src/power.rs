@@ -828,9 +828,10 @@ fn plot(p: &mut Parser, c: &mut Power) -> PResult<()> {
     options.push(("HROTATE".into(), usize::MAX, Range::None));
     options.sort_by_key(|o| o.0.len());
     let names: Vec<String> = options.iter().map(|o| o.0.clone()).collect();
-    // per surface: (name, range) of the x and the y axis, and where it was named
-    let mut axes: Vec<[Given; 2]> = vec![[None, None]; surfaces.len()];
-    let mut at: Vec<usize> = vec![0; surfaces.len()];
+    // per pair of quantities a and b two surfaces, a over b (a_XAXIS with b_YAXIS) and b over a
+    // (b_XAXIS with a_YAXIS): (name, range) of the x and the y axis, and where it was named
+    let mut axes: Vec<[[Given; 2]; 2]> = vec![[[None, None], [None, None]]; surfaces.len()];
+    let mut at: Vec<[usize; 2]> = vec![[0, 0]; surfaces.len()];
     while !at_end(p) {
         let Some(i) = pick(p, &names) else {
             let expected: Vec<&str> = names.iter().map(String::as_str).collect();
@@ -862,35 +863,34 @@ fn plot(p: &mut Parser, c: &mut Power) -> PResult<()> {
             let (base, side) = name.split_at(name.len() - 6);
             let range = plot_range(p, base, range)?;
             let slot = usize::from(side == "_YAXIS");
-            if axes[surface][slot].is_some() {
+            let first = surfaces[surface][0].0 == base;
+            let chart = usize::from(first == (slot == 1));
+            if axes[surface][chart][slot].is_some() {
                 return fail(p, start, format!("{name} is given twice"));
             }
-            axes[surface][slot] = Some((base.to_string(), range));
-            at[surface] = start;
+            axes[surface][chart][slot] = Some((base.to_string(), range));
+            at[surface][chart] = start;
         }
         p.eat(Punct::Comma);
     }
-    for (surface, [x, y]) in axes.into_iter().enumerate() {
-        match (x, y) {
-            (Some((x, x_range)), Some((y, y_range))) if x != y => c.plots.push(PowerPlot {
-                x,
-                x_range,
-                y: Some(y),
-                y_range,
-            }),
-            (None, None) => {}
-            (x, y) => {
-                let [a, b] = &surfaces[surface];
-                let message = match (x, y) {
-                    (Some((x, _)), Some(_)) => {
-                        format!("{x}_XAXIS and {x}_YAXIS cannot form one chart")
-                    }
-                    _ => format!(
+    for (surface, charts) in axes.into_iter().enumerate() {
+        for (chart, [x, y]) in charts.into_iter().enumerate() {
+            match (x, y) {
+                (Some((x, x_range)), Some((y, y_range))) => c.plots.push(PowerPlot {
+                    x,
+                    x_range,
+                    y: Some(y),
+                    y_range,
+                }),
+                (None, None) => {}
+                _ => {
+                    let [a, b] = &surfaces[surface];
+                    let message = format!(
                         "a surface chart needs both axes: {}_XAXIS with {}_YAXIS, or {}_YAXIS with {}_XAXIS",
                         a.0, b.0, a.0, b.0
-                    ),
-                };
-                return fail(p, at[surface], message);
+                    );
+                    return fail(p, at[surface][chart], message);
+                }
             }
         }
     }

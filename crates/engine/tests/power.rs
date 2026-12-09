@@ -458,3 +458,12 @@ fn a_fisher_search_does_not_claim_the_power_it_misses() {
     let r = run("POWER PROPORTIONS INDEPENDENT /PARAMETERS POWER=0.8 PROPORTIONS=0.3 0.6.");
     assert!(r.table.caption.unwrap().contains("Actual Power is the power they give"));
 }
+
+#[test]
+fn both_surfaces_of_one_pair_are_drawn() {
+    let r = run(
+        "POWER MEANS ONESAMPLE /PARAMETERS POWER=0.8 SD=2 MEAN=1 \
+         /PLOT N_XAXIS ES_YAXIS N_YAXIS ES_XAXIS.",
+    );
+    assert_eq!(r.charts.len(), 2, "{:?}", r.warnings);
+}
