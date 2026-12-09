@@ -48,6 +48,8 @@ pub enum PcomputeExpr {
     Category(Value),
     /// `[low THRU high]`: the sum of the summaries of the categories in the range.
     Range(Bound, Bound),
+    /// `['low' THRU 'high']`: a range with quoted bounds (strings or dates), None for LO or HI.
+    TextRange(Option<String>, Option<String>),
     /// `TOTAL`: the summary of the total.
     Total,
     /// `SUBTOTAL` or `SUBTOTAL[n]`: the summary of the only subtotal of the list, or of its nth
@@ -104,6 +106,7 @@ impl std::fmt::Display for PcomputeExpr {
             PcomputeExpr::Category(Value::Number(n)) => write!(f, "[{n}]"),
             PcomputeExpr::Category(Value::String(s)) => write!(f, "['{s}']"),
             PcomputeExpr::Range(low, high) => write!(f, "[{} THRU {}]", bound(low), bound(high)),
+            PcomputeExpr::TextRange(low, high) => write!(f, "[{}]", quoted_range(low, high)),
             PcomputeExpr::Total => f.write_str("TOTAL"),
             PcomputeExpr::Subtotal(None) => f.write_str("SUBTOTAL"),
             PcomputeExpr::Subtotal(Some(n)) => write!(f, "SUBTOTAL[{n}]"),
@@ -411,6 +414,8 @@ pub enum CategoryOrder {
 pub enum CategoryItem {
     Value(Value),
     Range(Bound, Bound),
+    /// `'low' THRU 'high'`: a range with quoted bounds (strings or dates), None for LO or HI.
+    TextRange(Option<String>, Option<String>),
     /// A variable of a multiple dichotomy set.
     Name(String),
     /// `&name`: a category computed by /PCOMPUTE, without the "&".
@@ -675,6 +680,10 @@ fn pcompute_unary(p: &mut Parser) -> PResult<PcomputeExpr> {
     if let Some(expr) = keyword {
         p.expect(Punct::RBracket)?;
         return Ok(expr);
+    }
+    if let Some((low, high)) = quoted_bounds(p)? {
+        p.expect(Punct::RBracket)?;
+        return Ok(PcomputeExpr::TextRange(low, high));
     }
     let expr = match p.value_or_range()? {
         Some(MissingValue::Value(value)) => PcomputeExpr::Category(value),
@@ -1157,6 +1166,48 @@ fn clabels(p: &mut Parser, table: &mut CtablesTable) -> PResult<()> {
     Ok(())
 }
 
+/// A range with a quoted bound: `'a' THRU 'm'`, `LO THRU 'm'`, `'a' THRU HI` (None for LO and
+/// HI). Anything else, a numeric range included, is left for `value_or_range`.
+fn quoted_bounds(p: &mut Parser) -> PResult<Option<(Option<String>, Option<String>)>> {
+    let start = p.pos;
+    let quoted = |p: &Parser| matches!(p.peek(), Some(TokenKind::Str(_)));
+    let low = if p.eat_word("LO") || p.eat_keyword("LOWEST") {
+        None
+    } else if quoted(p) {
+        Some(p.string("a quoted value")?)
+    } else {
+        return Ok(None);
+    };
+    if !p.eat_keyword("THRU") {
+        p.pos = start;
+        return Ok(None);
+    }
+    let high = if p.eat_word("HI") || p.eat_keyword("HIGHEST") {
+        None
+    } else if quoted(p) {
+        Some(p.string("a quoted value")?)
+    } else if low.is_none() {
+        p.pos = start;
+        return Ok(None);
+    } else {
+        return Err(p.unexpected(&["a quoted value", "HIGHEST"]));
+    };
+    if low.is_none() && high.is_none() {
+        p.pos = start;
+        return Ok(None);
+    }
+    Ok(Some((low, high)))
+}
+
+/// A quoted range as written: `'a' THRU 'm'`, LO and HI for open ends.
+pub fn quoted_range(low: &Option<String>, high: &Option<String>) -> String {
+    let end = |b: &Option<String>, open: &str| match b {
+        Some(text) => format!("'{text}'"),
+        None => open.to_string(),
+    };
+    format!("{} THRU {}", end(low, "LO"), end(high, "HI"))
+}
+
 fn category_items(p: &mut Parser) -> PResult<Vec<CategoryItem>> {
     let mut items = Vec::new();
     while !p.eat(Punct::RBracket) {
@@ -1192,6 +1243,11 @@ fn category_items(p: &mut Parser) -> PResult<Vec<CategoryItem>> {
         if matches!(p.peek(), Some(TokenKind::Word(w)) if !w.eq_ignore_ascii_case("LO") && !matches_keyword(w, "LOWEST"))
         {
             items.push(CategoryItem::Name(p.name("a variable name")?));
+            p.eat(Punct::Comma);
+            continue;
+        }
+        if let Some((low, high)) = quoted_bounds(p)? {
+            items.push(CategoryItem::TextRange(low, high));
             p.eat(Punct::Comma);
             continue;
         }

@@ -378,3 +378,62 @@ MRSETS /MDGROUP NAME=$m VARIABLES=m1 m2 VALUE=1.
     );
     assert!(e.contains("ETOTALN"), "{e}");
 }
+
+#[test]
+fn quoted_dates_and_quoted_ranges_name_categories() {
+    // a date is written in quotes in the variable's format, in a category list and in a
+    // computed category; a range takes quoted ends, by text order for a string variable
+    let data = "DATA LIST FREE / d (DATE11) s (A8) g.
+BEGIN DATA
+15-OCT-1582 a 1
+01-JAN-2020 b 1
+01-JAN-2020 m 2
+31-DEC-9999 z 2
+END DATA.
+";
+    let counts = |syntax: &str| -> Vec<f64> {
+        let tables = run_on(data, syntax);
+        let t = &tables[0];
+        t.rows
+            .iter()
+            .map(|r| match r.last() {
+                Some(Cell::Number(n)) => *n,
+                other => panic!("{other:?} in {:?}", t.rows),
+            })
+            .collect()
+    };
+    assert_eq!(
+        counts("CTABLES /TABLE d [C][COUNT] /CATEGORIES VARIABLES=d ['01-JAN-2020', '15-OCT-1582']."),
+        [2.0, 1.0]
+    );
+    assert_eq!(
+        counts(
+            "CTABLES /PCOMPUTE &x=EXPR(['01-JAN-2020'] + ['15-OCT-1582']) \
+             /TABLE d [C][COUNT] /CATEGORIES VARIABLES=d [OTHERNM, &x]."
+        ),
+        [1.0, 2.0, 1.0, 3.0]
+    );
+    assert_eq!(
+        counts("CTABLES /TABLE d [C][COUNT] /CATEGORIES VARIABLES=d ['01-JAN-2000' THRU HI]."),
+        [2.0, 1.0]
+    );
+    assert_eq!(
+        counts("CTABLES /TABLE s [COUNT] /CATEGORIES VARIABLES=s ['a' THRU 'm']."),
+        [1.0, 1.0, 1.0]
+    );
+    assert_eq!(
+        counts("CTABLES /TABLE s [COUNT] /CATEGORIES VARIABLES=s [LO THRU 'b', 'z']."),
+        [1.0, 1.0, 1.0]
+    );
+    assert_eq!(
+        counts(
+            "CTABLES /PCOMPUTE &early=EXPR([LO THRU 'm']) \
+             /TABLE s [COUNT] /CATEGORIES VARIABLES=s [OTHERNM, &early]."
+        ),
+        [1.0, 1.0, 1.0, 1.0, 3.0]
+    );
+    let e = error(data, "CTABLES /TABLE g [COUNT] /CATEGORIES VARIABLES=g ['1'].");
+    assert!(e.contains("g is numeric"), "{e}");
+    let e = error(data, "CTABLES /TABLE d [C][COUNT] /CATEGORIES VARIABLES=d ['2020-13-45'].");
+    assert!(e.contains("not a value in the DATE11 format of d"), "{e}");
+}

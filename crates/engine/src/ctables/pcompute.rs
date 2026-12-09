@@ -18,8 +18,9 @@
 //!   summary, and HIDESOURCECATS=YES, which hides the categories and the total the expression uses
 //!   (they are still computed); it cannot go with tests.
 
-use super::{Category, CategoryList, Key, in_range};
+use super::{Category, CategoryList, Key, in_quoted_range, in_range, quoted_bounds, quoted_key};
 use crate::Error;
+use statscraft_data::Variable;
 use statscraft_syntax::{Ctables, PcomputeExpr, PcomputeOp, SummaryFunction, Value as SyntaxValue};
 
 /// An expression with its categories resolved to positions in the category list.
@@ -92,7 +93,8 @@ pub(super) fn placeholder() -> Category {
 /// PPROPERTIES subcommands.
 pub(super) fn resolve(
     variable: &str,
-    numeric: bool,
+    data: &Variable,
+    epoch: Option<f64>,
     list: &mut CategoryList,
     names: &[String],
     command: &Ctables,
@@ -112,7 +114,7 @@ pub(super) fn resolve(
                 "/CATEGORIES for {variable}: &{name} is not defined by a /PCOMPUTE subcommand"
             )));
         };
-        let calc = calc(&pcompute.expr, variable, numeric, list, name)?;
+        let calc = calc(&pcompute.expr, (variable, data, epoch), list, name)?;
         let (mut label, mut formats, mut hide_sources) = (None, Vec::new(), false);
         for props in &command.pproperties {
             if !props.names.iter().any(|n| n.eq_ignore_ascii_case(name)) {
@@ -179,12 +181,13 @@ fn item_references(label: &str, items: &[String]) -> Result<String, usize> {
 /// The expression with its categories resolved against the list.
 fn calc(
     expr: &PcomputeExpr,
-    variable: &str,
-    numeric: bool,
+    (variable, data, epoch): (&str, &Variable, Option<f64>),
     list: &CategoryList,
     name: &str,
 ) -> Result<Calc, Error> {
-    let recurse = |e: &PcomputeExpr| calc(e, variable, numeric, list, name);
+    let recurse = |e: &PcomputeExpr| calc(e, (variable, data, epoch), list, name);
+    let numeric = !data.is_string();
+    let what = format!("/PCOMPUTE &{name}");
     let shown = |key: &Key| {
         list.categories
             .iter()
@@ -192,14 +195,13 @@ fn calc(
     };
     Ok(match expr {
         PcomputeExpr::Category(value) => {
+            // a quoted category of a numeric variable is a date or time in its format
             let key = match (value, numeric) {
                 (SyntaxValue::Number(n), true) => Key::Number(*n + 0.0),
-                (SyntaxValue::String(s), false) => Key::Text(s.trim_end().to_string()),
-                (_, true) => {
-                    return Err(Error(format!(
-                        "/PCOMPUTE &{name}: {variable} is numeric, so {expr} must name a number"
-                    )));
-                }
+                (SyntaxValue::String(s), _) => match quoted_key(data, s, epoch) {
+                    Some(key) => key,
+                    None => return Err(Error(super::not_quoted(data, s, &what))),
+                },
                 (_, false) => {
                     return Err(Error(format!(
                         "/PCOMPUTE &{name}: {variable} is a string variable, so {expr} must name a quoted string"
@@ -213,6 +215,18 @@ fn calc(
                 )));
             };
             Calc::Category(k)
+        }
+        PcomputeExpr::TextRange(low, high) => {
+            let (low, high) = quoted_bounds(data, low, high, epoch, &what)?;
+            Calc::Sum(
+                (0..list.categories.len())
+                    .filter(|&k| {
+                        let c = &list.categories[k];
+                        c.computed.is_none()
+                            && c.key.as_ref().is_some_and(|key| in_quoted_range(key, &low, &high))
+                    })
+                    .collect(),
+            )
         }
         PcomputeExpr::Range(low, high) => Calc::Sum(
             (0..list.categories.len())

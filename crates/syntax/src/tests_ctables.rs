@@ -664,3 +664,25 @@ fn smissing_variable_or_listwise() {
     let e = err("CTABLES /SMISSING PAIRWISE /TABLE a.");
     assert!(e.expected.iter().any(|x| x == "LISTWISE"), "{e:?}");
 }
+
+#[test]
+fn quoted_values_make_ranges_in_lists_and_computed_categories() {
+    let c = one("CTABLES /TABLE s /CATEGORIES VARIABLES=s ['a' THRU 'm', LO THRU 'c', 'x' THRU HI, 'q', 1 THRU 2].");
+    assert_eq!(
+        c.tables[0].categories[0].values,
+        Some(vec![
+            CategoryItem::TextRange(Some("a".into()), Some("m".into())),
+            CategoryItem::TextRange(None, Some("c".into())),
+            CategoryItem::TextRange(Some("x".into()), None),
+            CategoryItem::Value(Value::String("q".into())),
+            CategoryItem::Range(Bound::Number(1.0), Bound::Number(2.0)),
+        ])
+    );
+    let c = one(
+        "CTABLES /PCOMPUTE &x=EXPR(['01-JAN-2020' THRU '31-DEC-2020'] + ['15-OCT-1582']) /TABLE d.",
+    );
+    assert_eq!(
+        c.pcomputes[0].expr.to_string(),
+        "['01-JAN-2020' THRU '31-DEC-2020'] + ['15-OCT-1582']"
+    );
+}

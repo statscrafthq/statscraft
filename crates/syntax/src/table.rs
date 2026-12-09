@@ -1188,8 +1188,11 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  An explicit list fixes the categories and their order: VARIABLES=q1 [3, 1, 4 THRU 6, OTHERNM,\n\
                  MISSING]. OTHERNM is every valid value not named, ascending; MISSING every user-missing value; a\n\
                  value named twice takes its last place; KEY does not apply. A case whose valid value is not listed\n\
-                 is not in the table. SUBTOTAL='label' sums the categories before it back to the previous subtotal\n\
-                 (with POSITION=BEFORE, those after it up to the next); HSUBTOTAL also hides them. A subtotal counts\n\
+                 is not in the table. String values and dates are quoted, a date or time as the variable's format\n\
+                 writes it ('01-JAN-2020'); a range may have quoted ends ('a' THRU 'm', in text order, or LO THRU\n\
+                 '30-JUN-2020'), in lists and in PCOMPUTE alike. SUBTOTAL='label' sums the categories before it\n\
+                 back to the previous subtotal (with POSITION=BEFORE, those after it up to the next); HSUBTOTAL also\n\
+                 hides them. A subtotal counts\n\
                  a case once and has every summary a total has.\n\
                  Layers (rows BY columns BY layers, or rows BY BY layers) give a table per layer category, titled by\n\
                  it: every combination of nested layer variables and every category of stacked ones. Percentages stay\n\

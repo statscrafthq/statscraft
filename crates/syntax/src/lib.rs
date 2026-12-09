@@ -286,7 +286,7 @@ pub use ctables::{
     Adjust, AxisExpr, AxisVariable, Categories, CategoryItem, CategoryOrder, CompareKind,
     CompareStyle, Comparetest, Ctables, CtablesTable, EmptyCells, Estimate, LabelsMoved,
     PcomputeExpr, PcomputeOp, PercentBase, PercentOf, Pproperties, Sigtest, Statistic, Summary,
-    SummaryFunction, VlabelsDisplay,
+    SummaryFunction, VlabelsDisplay, quoted_range,
 };
 pub use data_list::numbered_names;
 pub use datacheck::{

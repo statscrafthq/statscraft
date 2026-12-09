@@ -626,6 +626,94 @@ fn category_label(variables: &[Variable], key: &Key, shown: &Shown) -> String {
     shown.values.join(&value, label)
 }
 
+/// The date or time format of a numeric variable, which reads its quoted values.
+fn date_format(variable: &Variable) -> Option<statscraft_syntax::Format> {
+    use statscraft_syntax::FormatType;
+    let spec = variable.format().to_uppercase();
+    let name = spec.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
+    let kind = match name {
+        "DATE" => FormatType::Date,
+        "ADATE" => FormatType::Adate,
+        "EDATE" => FormatType::Edate,
+        "SDATE" => FormatType::Sdate,
+        "JDATE" => FormatType::Jdate,
+        "QYR" => FormatType::Qyr,
+        "MOYR" => FormatType::Moyr,
+        "WKYR" => FormatType::Wkyr,
+        "DATETIME" => FormatType::Datetime,
+        "YMDHMS" => FormatType::Ymdhms,
+        "TIME" => FormatType::Time,
+        "MTIME" => FormatType::Mtime,
+        _ => return None,
+    };
+    let width = spec[name.len()..]
+        .split('.')
+        .next()
+        .and_then(|w| w.parse().ok())
+        .unwrap_or(0);
+    Some(statscraft_syntax::Format {
+        kind,
+        width,
+        decimals: 0,
+    })
+}
+
+/// A quoted value of a category list or a computed category as a key of `variable`: the text
+/// for a string variable, for a numeric one the date or time it reads as in the variable's
+/// format (None when the format is no date or time format, or the text does not read in it).
+fn quoted_key(variable: &Variable, text: &str, epoch: Option<f64>) -> Option<Key> {
+    if variable.is_string() {
+        return Some(Key::Text(text.trim_end().to_string()));
+    }
+    match crate::get_data::number(text, date_format(variable)?, false, epoch) {
+        Ok(Some(v)) => Some(Key::Number(v + 0.0)),
+        _ => None,
+    }
+}
+
+/// The ends of a range with quoted bounds as keys of `variable` (None for LO and HI), or the
+/// error that names the bound that does not read; `what` begins the message.
+fn quoted_bounds(
+    variable: &Variable,
+    low: &Option<String>,
+    high: &Option<String>,
+    epoch: Option<f64>,
+    what: &str,
+) -> Result<(Option<Key>, Option<Key>), Error> {
+    let read = |b: &Option<String>| -> Result<Option<Key>, Error> {
+        match b {
+            None => Ok(None),
+            Some(text) => quoted_key(variable, text, epoch)
+                .map(Some)
+                .ok_or_else(|| Error(not_quoted(variable, text, what))),
+        }
+    };
+    Ok((read(low)?, read(high)?))
+}
+
+/// The error of a quoted value that a numeric variable cannot read; `what` begins it.
+fn not_quoted(variable: &Variable, text: &str, what: &str) -> String {
+    let name = variable.name();
+    match date_format(variable) {
+        Some(_) => format!(
+            "{what}: '{text}' is not a value in the {} format of {name}",
+            variable.format()
+        ),
+        None => format!(
+            "{what}: {name} is numeric, so its values are numbers, not quoted strings (quoted \
+             values are for string variables and dates or times)"
+        ),
+    }
+}
+
+/// Whether `key` lies from `low` to `high` (None: open), both ends included.
+fn in_quoted_range(key: &Key, low: &Option<Key>, high: &Option<Key>) -> bool {
+    use std::cmp::Ordering::{Greater, Less};
+    let same_kind = |b: &Key| matches!((key, b), (Key::Number(_), Key::Number(_)) | (Key::Text(_), Key::Text(_)));
+    low.as_ref().is_none_or(|l| same_kind(l) && key.compare(l) != Less)
+        && high.as_ref().is_none_or(|h| same_kind(h) && key.compare(h) != Greater)
+}
+
 fn in_range(key: &Key, low: &Bound, high: &Bound) -> bool {
     let Key::Number(v) = key else {
         return false;
@@ -671,6 +759,7 @@ fn categories(
     command: Option<&Ctables>,
     shown: &Shown,
     weights: Option<&[f64]>,
+    epoch: Option<f64>,
 ) -> Result<CategoryList, Error> {
     let variable = &variables[0];
     let mut seen: Vec<Key> = Vec::new();
@@ -722,21 +811,31 @@ fn categories(
     let (mut listed_missing, mut listed_other) = (false, false);
     let keys: Vec<Wanted> = match spec.and_then(|s| s.values.as_ref()) {
         Some(items) => {
+            let what = format!("/CATEGORIES for {name}");
+            // a quoted value of a numeric variable is a date or time in its format
             let key = |v: &SyntaxValue| match (v, variable.is_string()) {
                 (SyntaxValue::Number(n), false) => Ok(Key::Number(*n + 0.0)),
-                (SyntaxValue::String(s), true) => Ok(Key::Text(s.trim_end().to_string())),
+                (SyntaxValue::String(s), _) => quoted_key(variable, s, epoch)
+                    .ok_or_else(|| Error(not_quoted(variable, s, &what))),
                 (_, true) => Err(Error(format!(
-                    "/CATEGORIES for {name}: {name} is a string variable, so its values are written in quotes"
-                ))),
-                (_, false) => Err(Error(format!(
-                    "/CATEGORIES for {name}: {name} is numeric, so its values are numbers, not quoted strings"
+                    "{what}: {name} is a string variable, so its values are written in quotes"
                 ))),
             };
+            let ranges: Vec<Option<(Option<Key>, Option<Key>)>> = items
+                .iter()
+                .map(|item| match item {
+                    CategoryItem::TextRange(low, high) => {
+                        quoted_bounds(variable, low, high, epoch, &what).map(Some)
+                    }
+                    _ => Ok(None),
+                })
+                .collect::<Result<_, _>>()?;
             // the values the list names, alone or in a range, which OTHERNM leaves out
             let named = |k: &Key| {
-                items.iter().any(|item| match item {
-                    CategoryItem::Value(v) => key(v).is_ok_and(|v| v == *k),
-                    CategoryItem::Range(low, high) => in_range(k, low, high),
+                items.iter().zip(&ranges).any(|(item, range)| match (item, range) {
+                    (CategoryItem::Value(v), _) => key(v).is_ok_and(|v| v == *k),
+                    (CategoryItem::Range(low, high), _) => in_range(k, low, high),
+                    (_, Some((low, high))) => in_quoted_range(k, low, high),
                     _ => false,
                 })
             };
@@ -746,7 +845,7 @@ fn categories(
                 found
             };
             let mut wanted: Vec<Wanted> = Vec::new();
-            for item in items {
+            for (item, range) in items.iter().zip(&ranges) {
                 match item {
                     CategoryItem::Value(v) => wanted.push(Wanted::Value(key(v)?, false)),
                     CategoryItem::Missing => {
@@ -777,10 +876,15 @@ fn categories(
                     CategoryItem::Range(low, high) => {
                         if variable.is_string() {
                             return Err(Error(format!(
-                                "/CATEGORIES for {name}: ranges (THRU) work only for numeric variables"
+                                "/CATEGORIES for {name}: {name} is a string variable, so the ends of a range are written in quotes, such as 'a' THRU 'm'"
                             )));
                         }
                         let found = ascending(&|k| in_range(k, low, high));
+                        wanted.extend(found.into_iter().map(|k| Wanted::Value(k, false)));
+                    }
+                    CategoryItem::TextRange(..) => {
+                        let (low, high) = range.as_ref().expect("read above");
+                        let found = ascending(&|k| in_quoted_range(k, low, high));
                         wanted.extend(found.into_iter().map(|k| Wanted::Value(k, false)));
                     }
                 }
@@ -891,7 +995,8 @@ fn categories(
             .collect();
         pcompute::resolve(
             name,
-            !variable.is_string(),
+            variable,
+            epoch,
             &mut list,
             &computed,
             command,
@@ -917,6 +1022,7 @@ fn item_label(variables: &[Variable], item: &CategoryItem, shown: &Shown) -> Str
             category_label(variables, &Key::Text(s.trim_end().to_string()), shown)
         }
         CategoryItem::Range(low, high) => format!("{} THRU {}", bound(low), bound(high)),
+        CategoryItem::TextRange(low, high) => statscraft_syntax::quoted_range(low, high),
         CategoryItem::Name(n) => n.clone(),
         CategoryItem::Computed(n) => format!("&{n}"),
         CategoryItem::Subtotal { label, .. } => label.clone().unwrap_or_else(|| "Subtotal".into()),
@@ -1494,8 +1600,9 @@ impl Engine {
                     spec = Some(categories);
                 }
             }
+            let epoch = self.reading().epoch;
             let mut list = match &var.set {
-                Some(set) => mrsets::set_categories(set, spec, &shown, weights)?,
+                Some(set) => mrsets::set_categories(set, spec, &shown, weights, epoch)?,
                 None => categories(
                     var.variable.name(),
                     &[var.variable],
@@ -1503,6 +1610,7 @@ impl Engine {
                     Some(command),
                     &shown,
                     weights,
+                    epoch,
                 )?,
             };
             if let Some(spec) = spec.filter(|s| s.values.is_none()) {

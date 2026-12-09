@@ -52,6 +52,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - [CTABLES](docs/commands/ctables.md) shows a period, the default of FORMAT MISSING, in a cell with cases whose statistic cannot be computed (a standard deviation of one case, say); such cells were empty, like cells without cases.
 - [CTABLES](docs/commands/ctables.md) TOTALS [VALIDN] and [TOTALN] work on a multiple response set as on a categorical variable; they were refused.
 - [CTABLES](docs/commands/ctables.md) COMPARETEST TYPE=MEAN with a multiple response set no longer says in its caption that the variance is pooled from all tested categories; a set pools the two categories compared.
+- [CTABLES](docs/commands/ctables.md) reads a quoted value of a date or time variable in the variable's format, in /CATEGORIES lists and in /PCOMPUTE, and takes ranges with quoted ends ('a' THRU 'm', LO THRU 'c', '01-JAN-2020' THRU HI) for string, date and time variables.
 
 ## 0.62.0 (2026-12-08)
 

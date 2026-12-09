@@ -145,6 +145,7 @@ pub(super) fn set_categories(
     spec: Option<&Categories>,
     shown: &Shown,
     weights: Option<&[f64]>,
+    epoch: Option<f64>,
 ) -> Result<CategoryList, Error> {
     let names = spec
         .and_then(|s| s.values.as_ref())
@@ -156,7 +157,7 @@ pub(super) fn set_categories(
                 set.name
             )));
         }
-        return categories(set.name, &set.variables, spec, None, shown, weights);
+        return categories(set.name, &set.variables, spec, None, shown, weights, epoch);
     };
     let label = |v: &Variable| {
         let counted_label = v.value_labels().iter().find_map(|(value, label)| {
