@@ -38,7 +38,7 @@
 
 use std::cell::Cell;
 
-use super::{CaseBlocks, Eval, Fitted, cholesky_inverse, find};
+use super::{CaseBlocks, Eval, Fitted, cholesky_inverse, find, warn_empty_emmeans};
 use super::{
     FixedPart, Model, Predict, RandomRow, What, ci_title, dot, fit_model, mat_vec, product,
 };
@@ -816,7 +816,7 @@ impl Glmm<'_> {
             );
         } else {
             for em in &self.command.emmeans {
-                tables.extend(self.emmeans(part, em, label_of)?);
+                tables.extend(self.emmeans(part, em, label_of, warnings)?);
             }
         }
         let saved = match (&self.command.save, &self.multi) {
@@ -900,6 +900,7 @@ impl Glmm<'_> {
         part: &FixedPart,
         em: &GlmmEmmeans,
         label_of: &dyn Fn(usize, usize) -> String,
+        warnings: &mut Vec<String>,
     ) -> Result<Vec<Table>, Error> {
         let d = part.d;
         let find = |name: &str| {
@@ -999,6 +1000,9 @@ impl Glmm<'_> {
             level_cells(combo, &mut row, n == 0);
             match mean {
                 Some((_, u, se, df)) => {
+                    if let Some(why) = part.inf.empty_reason(*se, *df) {
+                        warn_empty_emmeans(warnings, part.dependent, why);
+                    }
                     let half = t_at(alpha, *df) * se;
                     let (m, lo, hi) = if original {
                         let (lo, hi) = self.interval(*u, half);
@@ -1123,6 +1127,9 @@ impl Glmm<'_> {
                 }
                 if ok {
                     let (_, se, df) = part.inf.estimate(&row);
+                    if let Some(why) = part.inf.empty_reason(se, df) {
+                        warn_empty_emmeans(warnings, part.dependent, why);
+                    }
                     set.push((n, row, value, se, df));
                 } else {
                     missing = true;

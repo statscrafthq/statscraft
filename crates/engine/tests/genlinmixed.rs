@@ -1515,3 +1515,47 @@ fn target_categories_come_from_the_cases_used() {
         );
     }
 }
+
+#[test]
+fn emmeans_say_why_their_degrees_of_freedom_are_empty() {
+    // Two subjects with an unstructured 2 x 2 covariance and Satterthwaite's df: the Hessian of
+    // the covariance parameters is not positive definite, so the df, intervals and Sig. of
+    // EMMEANS are empty and a warning names that reason for EMMEANS. The means are the group
+    // means by hand: (2.7 + 6.1) / 2 = 4.4 and (5.3 + 4.0) / 2 = 4.65.
+    let (commands, errors) = parse(
+        "DATA LIST FREE /y g s.
+BEGIN DATA
+2.7 1 1  5.3 2 1  6.1 1 2  4.0 2 2
+END DATA.
+GENLINMIXED /DATA_STRUCTURE SUBJECTS=s REPEATED_MEASURES=g COVARIANCE_TYPE=UNSTRUCTURED
+  /FIELDS TARGET=y /FIXED EFFECTS=g /BUILD_OPTIONS DF_METHOD=SATTERTHWAITE
+  /EMMEANS TABLES=g COMPARE=g CONTRAST=PAIRWISE.",
+    );
+    assert!(errors.is_empty(), "{errors:?}");
+    let mut engine = Engine::default();
+    let mut tables = Vec::new();
+    for command in &commands {
+        tables.extend(engine.execute(&command.command).expect("runs"));
+    }
+    let means = table(&tables, "Estimated Marginal Means: g");
+    for (row, want) in means.rows.iter().zip([4.4, 4.65]) {
+        assert!(
+            matches!(row[1], Cell::Number(m) if (m - want).abs() < 1e-6),
+            "{row:?}"
+        );
+        assert!(row[3..].iter().all(|c| matches!(c, Cell::Empty)), "{row:?}");
+    }
+    let contrasts = table(&tables, "Contrast Estimates: g");
+    assert!(
+        matches!(contrasts.rows[0][5], Cell::Empty),
+        "{:?}",
+        contrasts.rows[0]
+    );
+    assert!(
+        engine.warnings().iter().any(|w| w.contains(
+            "GENLINMIXED: EMMEANS for y: the Hessian of the covariance parameters is not positive definite"
+        )),
+        "{:?}",
+        engine.warnings()
+    );
+}

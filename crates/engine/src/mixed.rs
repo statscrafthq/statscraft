@@ -1764,10 +1764,11 @@ impl<'a> Predict<'a> {
 }
 
 /// The t value of a two-sided interval at `alpha` on `df`, NaN when df is not known.
-/// EMMEANS: a warning for standard errors or df that are empty, once per reason.
+/// EMMEANS (MIXED and GENLINMIXED, whose warnings are renamed): a warning for standard
+/// errors or df that are empty, once per reason.
 fn warn_empty_emmeans(warnings: &mut Vec<String>, dependent: &str, why: &str) {
     let w = format!(
-        "MIXED: EMMEANS for {dependent}: {why}, so the standard errors, df, confidence intervals and significances that need them are empty"
+        "MIXED: EMMEANS for {dependent}: {why}; the standard errors, df, confidence intervals and significances that need them are empty"
     );
     if !warnings.contains(&w) {
         warnings.push(w);
