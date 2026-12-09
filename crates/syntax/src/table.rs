@@ -485,8 +485,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  print as a number. Every loop, also one with an index, stops after SET\n\
                  MXLOOPS iterations (default 40) with a warning. The first READ, WRITE, SAVE and MSAVE name\n\
                  their file; later ones use the last one named. SAVE, MSAVE and WRITE write their files at END\n\
-                 MATRIX; SAVE /OUTFILE=* replaces the active dataset then. An error stops the program at its\n\
-                 statement, and nothing is saved.",
+                 MATRIX; SAVE /OUTFILE=* replaces the active dataset then. GET of the active dataset reads the\n\
+                 cases that FILTER and USE keep, and stops with an error under SPLIT FILE. An error stops the\n\
+                 program at its statement, and nothing is saved.",
         example: "MATRIX.\nCOMPUTE A = {4, 2; 2, 3}.\nCALL EIGEN(A, V, E).\nPRINT E /TITLE='Eigenvalues'.\nPRINT INV(A) /FORMAT=F8.3.\nEND MATRIX.",
         parse: matrix::matrix_command,
     },

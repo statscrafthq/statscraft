@@ -51,6 +51,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - [MATRIX](docs/commands/matrix.md): a matrix product no longer skips 0 times a missing or infinite element, so A * B and SSCP give the same missing cells in either order. A missing element makes MMAX, MMIN, the CMAX, CMIN, RMAX and RMIN of its column or row, RANK, GRADE and RNKORDER missing instead of a value from the other elements, DESIGN stops with an error, and NOT treats it as false, as AND and OR do. A range such as {1:n} needs ends and an increment that are numbers within 2**53, so a missing or huge end is an error instead of a silent 0 or an empty vector. BLOCK and joining matrices with braces keep to the limit of 100,000,000 elements, as the other ways to build a matrix do.
 - [MATRIX](docs/commands/matrix.md): a string over 8 bytes is cut after its last whole character, so text with letters such as õ or ä no longer ends in a broken character and SAVE with STRINGS writes it.
 - MATRIX MGET reads a matrix file split by a string variable into one matrix per group (CRS1, CRS2, ...) instead of one matrix with all groups stacked.
+- MATRIX GET of the active dataset leaves out the cases that FILTER (and USE) leave out, and stops with an error under SPLIT FILE instead of reading all groups as one.
 
 ## 0.62.0 (2026-12-08)
 
