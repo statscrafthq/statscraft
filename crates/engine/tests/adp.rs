@@ -276,7 +276,7 @@ fn outliers_by_the_robust_mean_and_sd() {
     );
     want[39] = 20.0;
     close(&numbers(&engine, "x_transformed"), &want);
-    // with a cutoff of 1.5 SD: 20 +- 1.5 sqrt(130) = 2.8733 and 37.1267
+    // with a cutoff of 1.5 SD: 20 +- 1.5 sqrt(130) = 2.8974 and 37.1026
     let (_, _, engine) = prepare(
         &data,
         "/FIELDS INPUT=x /OUTLIERHANDLING CUTOFF=SD(1.5) /RESCALE INPUT=NONE",
