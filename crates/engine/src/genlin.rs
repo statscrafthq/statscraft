@@ -4488,7 +4488,7 @@ fn not_converged(crit: &GenlinCriteria, halving_failed: bool) -> String {
 /// element below sqrt(1E-7). -H is taken with each predictor scaled to a root mean square of
 /// 1 (`rms`), so that its units do not decide (the manual compares the raw values, the same for
 /// an intercept and predictors of unit size).
-fn separation(
+pub(crate) fn separation(
     own: &[Option<f64>],
     smallest: f64,
     information: &Matrix,
@@ -4512,7 +4512,7 @@ fn separation(
 
 /// The root mean square of each column of `x` over the frequency weights `f` (1 for a column of
 /// zeros).
-fn root_mean_squares(x: &[Vec<f64>], f: &[f64]) -> Vec<f64> {
+pub(crate) fn root_mean_squares(x: &[Vec<f64>], f: &[f64]) -> Vec<f64> {
     let q = x.first().map_or(0, Vec::len);
     let total: f64 = f.iter().sum();
     (0..q)

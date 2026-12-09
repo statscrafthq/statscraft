@@ -667,7 +667,7 @@ fn a_predictor_that_separates_a_binary_outcome_is_reported() {
             "GENLIN b WITH x /MODEL x DISTRIBUTION=BINOMIAL LINK=LOGIT.",
             "step-halving",
         ),
-        ("PLUM b WITH x.", "converge"),
+        ("PLUM b WITH x.", "separation"),
         (
             "COMPUTE one = 1.\nPROBIT b OF one WITH x /LOG=NONE.",
             "convergence",
