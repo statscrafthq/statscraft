@@ -928,9 +928,8 @@ fn slide_table(table: &Table, notes: bool, (x, y): (i64, i64), width: i64) -> St
             let _ = write!(
                 out,
                 "<a:tc{span_attr}><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:pPr{align}/>\
-                 <a:r><a:rPr lang=\"en-US\" sz=\"1200\"/><a:t>{}</a:t></a:r></a:p></a:txBody>\
-                 <a:tcPr/></a:tc>",
-                escape(text)
+                 {}</a:p></a:txBody><a:tcPr/></a:tc>",
+                slide_runs(text)
             );
             for _ in 1..*span {
                 out.push_str(
@@ -1104,9 +1103,8 @@ fn page_table(table: &Table) -> String {
             let bold = if header { "<w:rPr><w:b/></w:rPr>" } else { "" };
             let _ = write!(
                 out,
-                "<w:tc><w:tcPr>{span}</w:tcPr><w:p>{align}<w:r>{bold}\
-                 <w:t xml:space=\"preserve\">{}</w:t></w:r></w:p></w:tc>",
-                escape(text)
+                "<w:tc><w:tcPr>{span}</w:tcPr><w:p>{align}<w:r>{bold}{}</w:r></w:p></w:tc>",
+                word_text(text)
             );
         }
         out.push_str("</w:tr>");
@@ -1114,9 +1112,42 @@ fn page_table(table: &Table) -> String {
     out + "</w:tbl>"
 }
 
+/// The text of a Word table cell's run: a line break (of a label) is <w:br/>.
+fn word_text(text: &str) -> String {
+    let lines: Vec<String> = (text.split('\n'))
+        .map(|line| format!("<w:t xml:space=\"preserve\">{}</w:t>", escape(line)))
+        .collect();
+    lines.join("<w:br/>")
+}
+
+/// The runs of a slide table cell's paragraph: a line break (of a label) is <a:br>.
+fn slide_runs(text: &str) -> String {
+    let look = "<a:rPr lang=\"en-US\" sz=\"1200\"/>";
+    let runs: Vec<String> = (text.split('\n'))
+        .map(|line| format!("<a:r>{look}<a:t>{}</a:t></a:r>", escape(line)))
+        .collect();
+    runs.join(&format!("<a:br>{look}</a:br>"))
+}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn label_line_breaks_are_breaks_in_word_and_slide_tables() {
+        let t = |line: &str| format!("<w:t xml:space=\"preserve\">{line}</w:t>");
+        assert_eq!(word_text("plain"), t("plain"));
+        assert_eq!(
+            word_text("First\nB & C"),
+            format!("{}<w:br/>{}", t("First"), t("B &amp; C"))
+        );
+        let runs = slide_runs("First\ngroup");
+        assert_eq!(runs.matches("<a:br>").count(), 1);
+        assert!(runs.starts_with("<a:r>") && runs.ends_with("<a:t>group</a:t></a:r>"));
+        assert!(runs.contains(
+            "<a:t>First</a:t></a:r><a:br><a:rPr lang=\"en-US\" sz=\"1200\"/></a:br><a:r>"
+        ));
+        assert_eq!(slide_runs("one").matches("<a:r>").count(), 1);
+    }
 
     #[test]
     fn the_pass_adds_its_elements_once() {
