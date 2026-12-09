@@ -852,6 +852,35 @@ fn wls_weight_variable_and_defaults() {
     assert!(caption.contains("area to the power 0.5"), "{caption}");
 }
 
+#[test]
+fn a_constant_dependent_has_no_fit_whatever_the_weights() {
+    // the sum of squares about the mean of equal values is 0 by definition, so there is no
+    // residual variance and no log-likelihood; with these weights a mean taken as
+    // sum(w y) / sum(w) missed 5 (area to the power -1 or -2) or 0.7 (1 / staff) by a
+    // rounding, and WLS reported a log-likelihood near 1000 with t about 1E16
+    let data = format!("{SHOPS}COMPUTE k = 5.\nCOMPUTE j = 0.7.\nCOMPUTE inv = 1 / staff.\n");
+    for source in [
+        "WLS k WITH area staff /SOURCE=area /POWER=1.",
+        "WLS k WITH area staff /SOURCE=area /POWER=2.",
+        "WLS k WITH area staff /SOURCE=area /POWER=0 TO 2 BY 0.5.",
+        "WLS j WITH area staff /WEIGHT=inv.",
+    ] {
+        let message = error(&data, source);
+        assert!(message.contains("a variable is constant"), "{source}: {message}");
+    }
+    // REGRESSION with the same regression weights leaves the equation out with a warning
+    let r = run(
+        &data,
+        "REGRESSION /DEPENDENT=j /METHOD=ENTER area staff /REGWGT=inv.",
+    );
+    assert!(
+        r.warnings.iter().any(|w| w.contains("j has no variance")),
+        "{:?}",
+        r.warnings
+    );
+    assert!(!r.tables.iter().any(|t| t.title == "Coefficients"));
+}
+
 /// Two runs' tables agree: the same titles and shapes, the words equal, the numbers to 1e-9.
 fn same_tables(got: &[Table], want: &[Table]) {
     assert_eq!(got.len(), want.len(), "number of tables");

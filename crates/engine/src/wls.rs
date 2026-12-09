@@ -133,8 +133,13 @@ pub(crate) fn least_squares(
     let w: Vec<f64> = c.iter().zip(g).map(|(c, g)| c * g).collect();
     let sum_w: f64 = w.iter().sum();
     let n: f64 = c.iter().sum();
-    let mean = |f: &dyn Fn(usize) -> f64| match constant {
-        true => (0..y.len()).map(|i| w[i] * f(i)).sum::<f64>() / sum_w,
+    // the first value plus the weighted mean of the deviations from it: a column of equal
+    // values gets exactly that value as its mean, so it has no spread from rounding
+    let mean = |f: &dyn Fn(usize) -> f64| match constant && !y.is_empty() {
+        true => {
+            let first = f(0);
+            first + (0..y.len()).map(|i| w[i] * (f(i) - first)).sum::<f64>() / sum_w
+        }
         false => 0.0,
     };
     let means: Vec<f64> = (0..k).map(|a| mean(&|i| x[i][a])).collect();
