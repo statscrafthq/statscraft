@@ -1770,7 +1770,11 @@ impl Engine {
                     .count();
                 let missing_var = in_scope - classified.len();
                 let mut summary = vec![
-                    vec![text("Processed"), Cell::Empty, Cell::Number(processed as f64)],
+                    vec![
+                        text("Processed"),
+                        Cell::Empty,
+                        Cell::Number(processed as f64),
+                    ],
                     vec![
                         text("Excluded"),
                         text("Missing or out-of-range group codes"),

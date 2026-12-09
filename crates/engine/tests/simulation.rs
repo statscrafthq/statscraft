@@ -287,9 +287,10 @@ SIMRUN /PLAN FILE='*\\p' /CRITERIA SEED=11 /TORNADO TYPE=VARIANCE /PRINT DESCRIP
     );
     run_on(&mut engine, &source);
     assert!(
-        engine.warnings().iter().any(|w| w.contains(
-            "as if the inputs were independent, but the plan correlates a, b"
-        )),
+        engine
+            .warnings()
+            .iter()
+            .any(|w| w.contains("as if the inputs were independent, but the plan correlates a, b")),
         "{:?}",
         engine.warnings()
     );

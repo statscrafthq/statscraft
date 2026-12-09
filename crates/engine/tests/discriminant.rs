@@ -657,9 +657,15 @@ fn classify_unselected_and_unclassified_leave_out_what_they_do_not_classify() {
         .collect();
     assert_eq!(results.len(), 1);
     let caption = results[0].caption.clone().unwrap_or_default();
-    assert!(caption.starts_with("Cases Not Selected") && !caption.contains("NaN"), "{caption}");
+    assert!(
+        caption.starts_with("Cases Not Selected") && !caption.contains("NaN"),
+        "{caption}"
+    );
     let summary = find(&tables, "Classification Processing Summary");
-    assert_eq!(row(summary, "At least one missing discriminating variable")[0], 0.0);
+    assert_eq!(
+        row(summary, "At least one missing discriminating variable")[0],
+        0.0
+    );
     let processed = row(summary, "Processed")[0];
     let left_out = row(summary, "Selected cases (CLASSIFY=UNSELECTED)")[0];
     assert_eq!(left_out + row(summary, "Used in Output")[0], processed);
@@ -668,10 +674,19 @@ fn classify_unselected_and_unclassified_leave_out_what_they_do_not_classify() {
     );
     let results = find(&tables, "Classification Results");
     let caption = results.caption.clone().unwrap_or_default();
-    assert!(!caption.contains("NaN") && !caption.contains("correctly classified"), "{caption}");
+    assert!(
+        !caption.contains("NaN") && !caption.contains("correctly classified"),
+        "{caption}"
+    );
     let summary = find(&tables, "Classification Processing Summary");
-    assert_eq!(row(summary, "At least one missing discriminating variable")[0], 0.0);
-    assert_eq!(row(summary, "Grouped cases (CLASSIFY=UNCLASSIFIED)")[0], 37.0);
+    assert_eq!(
+        row(summary, "At least one missing discriminating variable")[0],
+        0.0
+    );
+    assert_eq!(
+        row(summary, "Grouped cases (CLASSIFY=UNCLASSIFIED)")[0],
+        37.0
+    );
     assert_eq!(row(summary, "Used in Output")[0], 2.0);
 }
 
