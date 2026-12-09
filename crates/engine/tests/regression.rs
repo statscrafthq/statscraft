@@ -2738,7 +2738,11 @@ fn weights_below_the_coefficient_count_leave_the_residual_statistics_empty() {
         ("ANOVA", "1 / Residual", "Mean Square"),
         ("Model Summary", "1", "Adjusted R Square"),
         ("Model Summary", "1", "Change Statistics / df2"),
-        ("Coefficients", "1 / (Constant)", "Std. Error"),
+        (
+            "Coefficients",
+            "1 / (Constant)",
+            "Unstandardized Coefficients / Std. Error",
+        ),
     ] {
         assert_eq!(
             cell(&tables, title, row, column),
