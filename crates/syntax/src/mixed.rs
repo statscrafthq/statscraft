@@ -12,7 +12,8 @@
 //!   ARH1, ARMA11, CSH, CSR, FA1, FAH1, HF, TP, TPH, UNR; the spatial and Kronecker types belong
 //!   to REPEATED only. Effects on one RANDOM share one covariance block.
 //! - REPEATED: variables joined by `*`, then `|` with SUBJECT (required) and COVTYPE (DIAG by
-//!   default; VC there means DIAG).
+//!   default; VC there means DIAG). The spatial and Kronecker types and KRONECKER and SPCOORDS
+//!   are not fitted: an error names the structures that are.
 //! - METHOD: REML (default) or ML. MISSING: EXCLUDE (default) or INCLUDE.
 //! - CRITERIA: CIN(95), MXITER(100), MXSTEP(10), SCORING(1), SINGULAR(1E-12), PCONVERGE(1E-6),
 //!   LCONVERGE(0) and HCONVERGE(0), the three with ABSOLUTE (default) or RELATIVE, and
@@ -194,8 +195,8 @@ impl CovType {
     }
 }
 
-/// Structures of REPEATED only, not supported.
-const COVTYPES_LATER: [&str; 9] = [
+/// Structures of REPEATED only that are not fitted.
+const COVTYPES_NOT_FITTED: [&str; 9] = [
     "SP_POWER",
     "SP_EXPONENTIAL",
     "SP_GAUSSIAN",
@@ -207,8 +208,16 @@ const COVTYPES_LATER: [&str; 9] = [
     "UN_UN",
 ];
 
-fn not_yet(p: &Parser, what: String) -> SyntaxError {
-    SyntaxError::new(p.span(), format!("{what} is not supported"))
+/// The error for a part of REPEATED that belongs to the spatial and Kronecker structures.
+fn not_fitted(p: &Parser, what: String) -> SyntaxError {
+    let names: Vec<&str> = COVTYPES.iter().map(|(n, _)| *n).collect();
+    SyntaxError::new(
+        p.span(),
+        format!(
+            "{what}: the spatial and Kronecker product structures are not fitted; COVTYPE takes {}",
+            names.join(", ")
+        ),
+    )
 }
 
 /// The word at the cursor in capitals, if any.
@@ -233,14 +242,14 @@ fn covtype(p: &mut Parser, repeated: bool) -> PResult<CovType> {
             p.pos += 1;
             return Ok(*t);
         }
-        if let Some(n) = COVTYPES_LATER.iter().find(|n| w == **n) {
+        if let Some(n) = COVTYPES_NOT_FITTED.iter().find(|n| w == **n) {
             if !repeated {
                 return Err(SyntaxError::new(
                     p.span(),
                     format!("COVTYPE({n}) belongs on REPEATED, not on RANDOM"),
                 ));
             }
-            return Err(not_yet(p, format!("COVTYPE({n})")));
+            return Err(not_fitted(p, format!("COVTYPE({n})")));
         }
         let names: Vec<&str> = COVTYPES.iter().map(|(n, _)| *n).collect();
         Err(p.unexpected(&names))
@@ -518,7 +527,7 @@ fn repeated(p: &mut Parser) -> PResult<Option<Repeated>> {
             r.covtype = covtype(p, true)?;
         } else if p.at_keyword("KRONECKER") || p.at_keyword("SPCOORDS") {
             let w = word(p).unwrap_or_default();
-            return Err(not_yet(p, format!("{w} on REPEATED")));
+            return Err(not_fitted(p, format!("{w} on REPEATED")));
         } else {
             return Err(p.unexpected(&["SUBJECT", "COVTYPE"]));
         }

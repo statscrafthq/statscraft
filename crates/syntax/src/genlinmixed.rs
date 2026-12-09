@@ -5,9 +5,9 @@
 //!   each); every other subcommand appears once. A subcommand is never empty and a keyword
 //!   appears once within it. Names and keywords are written in full.
 //! - DATA_STRUCTURE: SUBJECTS=a*b (or a BY b) is required there. REPEATED_MEASURES=a*b gives
-//!   the residual block of each subject, COVARIANCE_TYPE its structure (DIAGONAL by default;
-//!   the spatial and Kronecker ones are not supported, nor KRONECKER_MEASURES, GROUPING and
-//!   SPCOORDS).
+//!   the residual block of each subject, COVARIANCE_TYPE its structure (DIAGONAL by default).
+//!   The spatial and Kronecker structures, KRONECKER_MEASURES, GROUPING and SPCOORDS are not
+//!   fitted, nor GROUPING on RANDOM: an error names what is.
 //! - FIELDS: TARGET=name, TRIALS=NONE | VALUE(n) | FIELD(name), ANALYSIS_WEIGHT=name,
 //!   OFFSET=NONE | VALUE(x) | FIELD(name). We also take a bare name or number for TRIALS and
 //!   OFFSET and the spelling ANALYSISWEIGHT.
@@ -17,7 +17,7 @@
 //! - FIXED: EFFECTS=terms, USE_INTERCEPT=TRUE (default) | FALSE.
 //! - RANDOM: EFFECTS, USE_INTERCEPT (FALSE by default; a block needs an effect or the
 //!   intercept), SUBJECTS, COVARIANCE_TYPE (VARIANCE_COMPONENTS by default), SOLUTION.
-//! - BUILD_OPTIONS: TARGET_CATEGORY_ORDER, INPUTS_CATEGORY_ORDER (ASCENDING only for now),
+//! - BUILD_OPTIONS: TARGET_CATEGORY_ORDER, INPUTS_CATEGORY_ORDER (ASCENDING),
 //!   MAX_ITERATIONS (100), CONFIDENCE_LEVEL (95), DF_METHOD (RESIDUAL), COVB (MODEL | ROBUST),
 //!   PCONVERGE (1E-6), LCONVERGE and HCONVERGE (0), each with (ABSOLUTE | RELATIVE),
 //!   SCORING (0), SINGULAR (1E-12).
@@ -130,10 +130,12 @@ fn at_setting(p: &Parser) -> bool {
         && p.peek_at(1) == Some(&TokenKind::Punct(Punct::Eq))
 }
 
-fn not_yet(p: &Parser, start: usize, what: &str) -> SyntaxError {
+/// The error for a keyword that belongs to a covariance structure the program does not fit;
+/// `offered` says what the place takes instead.
+fn not_fitted(p: &Parser, start: usize, what: &str, offered: &str) -> SyntaxError {
     SyntaxError::new(
         p.span_from(start),
-        format!("{what} of GENLINMIXED is not supported"),
+        format!("{what} of GENLINMIXED is not available: {offered}"),
     )
 }
 
@@ -266,7 +268,14 @@ fn covariance_type(p: &mut Parser, residual: bool) -> PResult<CovType> {
     ];
     match choice(p, &types)? {
         Some(t) => Ok(t),
-        None if residual => Err(not_yet(p, start, "this COVARIANCE_TYPE")),
+        None if residual => Err(not_fitted(
+            p,
+            start,
+            "this COVARIANCE_TYPE",
+            "the spatial and Kronecker product structures are not fitted; repeated measures take \
+             DIAGONAL, AR1, ARH1, ARMA11, COMPOUND_SYMMETRY, CSH, IDENTITY, TOEPLITZ, UNSTRUCTURED \
+             or VARIANCE_COMPONENTS",
+        )),
         None => Err(SyntaxError::new(
             p.span_from(start),
             "this COVARIANCE_TYPE belongs to repeated measures on DATA_STRUCTURE, not to RANDOM",
@@ -327,7 +336,15 @@ fn random(p: &mut Parser, span_start: usize) -> PResult<GlmmRandom> {
                 "EFFECTS" => terms = effects(p)?,
                 "USE_INTERCEPT" => intercept = boolean(p)?,
                 "SUBJECTS" => r.subjects = crossed(p)?,
-                "GROUPING" => return Err(not_yet(p, start, "GROUPING on RANDOM")),
+                "GROUPING" => {
+                    return Err(not_fitted(
+                        p,
+                        start,
+                        "GROUPING on RANDOM",
+                        "a RANDOM block has one covariance matrix for all subjects; RANDOM takes \
+                         EFFECTS, USE_INTERCEPT, SUBJECTS, COVARIANCE_TYPE and SOLUTION",
+                    ));
+                }
                 "COVARIANCE_TYPE" => r.covtype = covariance_type(p, false)?,
                 _ => r.solution = boolean(p)?,
             }
@@ -639,7 +656,16 @@ pub(crate) fn genlinmixed(p: &mut Parser) -> PResult<Command> {
                             "SUBJECTS" => g.subjects = crossed(p)?,
                             "REPEATED_MEASURES" => g.repeated = crossed(p)?,
                             "COVARIANCE_TYPE" => g.residual_covtype = covariance_type(p, true)?,
-                            other => return Err(not_yet(p, start, other)),
+                            other => {
+                                return Err(not_fitted(
+                                    p,
+                                    start,
+                                    other,
+                                    "grouped, Kronecker and spatial residual structures are not \
+                                     fitted; DATA_STRUCTURE takes SUBJECTS, REPEATED_MEASURES and \
+                                     COVARIANCE_TYPE",
+                                ));
+                            }
                         }
                         Ok(())
                     },
@@ -786,10 +812,10 @@ pub(crate) fn genlinmixed(p: &mut Parser) -> PResult<Command> {
                             "TARGET_CATEGORY_ORDER" => g.target_order = choice(p, &order)?,
                             "INPUTS_CATEGORY_ORDER" => {
                                 if choice(p, &order)? != GenlinOrder::Ascending {
-                                    return Err(not_yet(
-                                        p,
-                                        start,
-                                        "INPUTS_CATEGORY_ORDER other than ASCENDING",
+                                    return Err(SyntaxError::new(
+                                        p.span_from(start),
+                                        "INPUTS_CATEGORY_ORDER of GENLINMIXED takes ASCENDING: the \
+                                         levels of the factors are sorted in ascending order",
                                     ));
                                 }
                             }

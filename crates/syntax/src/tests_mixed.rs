@@ -150,7 +150,7 @@ fn random_with_the_same_effects_and_subjects_keeps_the_last() {
 }
 
 #[test]
-fn what_is_not_supported_yet_says_so() {
+fn spatial_and_kronecker_structures_name_the_ones_that_are_fitted() {
     for (source, word) in [
         (
             "MIXED gain /REPEATED=week | SUBJECT(farm) COVTYPE(UN_AR1).",
@@ -163,7 +163,7 @@ fn what_is_not_supported_yet_says_so() {
     ] {
         let message = err(source);
         assert!(
-            message.contains(word) && message.contains("not supported"),
+            message.contains(word) && message.contains("not fitted") && message.contains("ARH1"),
             "{source}: {message}"
         );
     }

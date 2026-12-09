@@ -122,11 +122,11 @@ fn errors_name_what_is_wrong_or_not_supported_yet() {
         ),
         (
             "GENLINMIXED /DATA_STRUCTURE SUBJECTS=id KRONECKER_MEASURES=t /FIELDS TARGET=y.",
-            "not supported",
+            "DATA_STRUCTURE takes SUBJECTS, REPEATED_MEASURES and COVARIANCE_TYPE",
         ),
         (
             "GENLINMIXED /DATA_STRUCTURE SUBJECTS=id REPEATED_MEASURES=t COVARIANCE_TYPE=SP_POWER /FIELDS TARGET=y.",
-            "not supported",
+            "repeated measures take DIAGONAL",
         ),
         (
             "GENLINMIXED /DATA_STRUCTURE COVARIANCE_TYPE=AR1 /FIELDS TARGET=y.",
@@ -134,7 +134,7 @@ fn errors_name_what_is_wrong_or_not_supported_yet() {
         ),
         (
             "GENLINMIXED /FIELDS TARGET=y /RANDOM EFFECTS=a GROUPING=g.",
-            "not supported",
+            "one covariance matrix for all subjects",
         ),
         (
             "GENLINMIXED /FIELDS TARGET=y /RANDOM EFFECTS=a COVARIANCE_TYPE=UN_AR1.",
@@ -142,7 +142,7 @@ fn errors_name_what_is_wrong_or_not_supported_yet() {
         ),
         (
             "GENLINMIXED /FIELDS TARGET=y /BUILD_OPTIONS INPUTS_CATEGORY_ORDER=DATA.",
-            "not supported",
+            "takes ASCENDING",
         ),
         (
             "GENLINMIXED /FIELDS TARGET=y /BUILD_OPTIONS CONFIDENCE_LEVEL=100.",

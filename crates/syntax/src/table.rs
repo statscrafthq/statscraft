@@ -3400,7 +3400,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  data, into the variable PRED unless the PRED subcommand of NLR names another. Every parameter is\n\
                  named once and needs a starting value, here or from the FILE of NLR; a value of zero says\n\
                  nothing about the scale of the parameter, so avoid it. VARIABLE LABELS and FORMATS for the\n\
-                 predicted values may stand among the transformations. The model program changes neither the\n\
+                 predicted values may stand among the transformations; PRINT, PRINT SPACE, WRITE and XSAVE may not,\n\
+                 as they would act on every case at every evaluation, and NLR stops with an error when the\n\
+                 program or its derivatives program holds one. The model program changes neither the\n\
                  data nor the variables: its parameters and the variables it creates exist only while NLR runs.\n\
                  DERIVATIVES. inside the program starts the derivatives program, whose COMPUTE commands give the\n\
                  derivative of the predicted value for a parameter in the variable D.parameter; a derivative it\n\
@@ -3418,7 +3420,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  example D.b1 for b1. The commands may use the parameters, the variables of the data, the\n\
                  variables of the model program and the derivatives computed before. Give the derivatives of\n\
                  some of the parameters or of all; NLR estimates the others numerically and, at the start,\n\
-                 compares the derivatives given with numerical ones (CKDER of CRITERIA).",
+                 compares the derivatives given with numerical ones (CKDER of CRITERIA). As in the model program,\n\
+                 PRINT, PRINT SPACE, WRITE and XSAVE are errors here.",
         example: "DERIVATIVES.\nCOMPUTE D.b0 = EXP(b1 * dose).\nCOMPUTE D.b1 = b0 * dose * D.b0.",
         parse: nlr::derivatives,
     },
