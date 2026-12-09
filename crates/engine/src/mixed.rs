@@ -1773,17 +1773,34 @@ impl<'a> Predict<'a> {
                     .collect()
             })
             .collect();
+        // the rows combined with coefficients v
+        let combine = |v: &[f64]| -> (Vec<f64>, RandomRow) {
+            let lf = (0..self.model.p)
+                .map(|j| v.iter().zip(rows).map(|(c, r)| c * r.0[j]).sum())
+                .collect();
+            let lr = v
+                .iter()
+                .zip(rows)
+                .flat_map(|(c, r)| r.1.iter().map(move |&(k, s, col, x)| (k, s, col, c * x)))
+                .collect();
+            (lf, lr)
+        };
+        // a direction whose prediction error variance is below zero beyond rounding leaves the
+        // F test undefined (NaN), instead of a test over the other directions only
+        let pairs = symmetric_eigen(&lcl);
+        let negative = pairs.iter().filter(|(d, _)| *d < 0.0).any(|(_, v)| {
+            let (lf, lr) = combine(v);
+            Model::combo_var(self.e, &self.model.combo(self.th, self.e, &lf, &lr)).is_nan()
+        });
+        if negative {
+            let top = pairs.iter().map(|(d, _)| d.abs()).fold(0.0, f64::max);
+            let q = pairs.iter().filter(|(d, _)| d.abs() > 1e-8 * top).count();
+            return Some((q, f64::NAN, f64::NAN));
+        }
         let used: Vec<(f64, Vec<f64>, RandomRow, f64)> = directions(&lcl)
             .into_iter()
             .map(|(d, v)| {
-                let lf: Vec<f64> = (0..self.model.p)
-                    .map(|j| v.iter().zip(rows).map(|(c, r)| c * r.0[j]).sum())
-                    .collect();
-                let lr: RandomRow = v
-                    .iter()
-                    .zip(rows)
-                    .flat_map(|(c, r)| r.1.iter().map(move |&(k, s, col, x)| (k, s, col, c * x)))
-                    .collect();
+                let (lf, lr) = combine(&v);
                 let shift = v
                     .iter()
                     .zip(&combos)
@@ -2292,7 +2309,18 @@ impl FixedPart<'_> {
             Some(caption.clone()),
         ));
         let joint = match random {
-            Some((predict, _)) if any_random => predict.f_test(&l, &a),
+            Some((predict, _)) if any_random => {
+                let joint = predict.f_test(&l, &a);
+                if joint.is_some_and(|(_, _, f)| f.is_nan()) {
+                    warn_empty(
+                        warnings,
+                        &format!("TEST {title} for {}", self.dependent),
+                        "a combination of the tested rows has a prediction error variance below zero at the fitted covariance parameters",
+                        "F, denominator df and significance of the joint test",
+                    );
+                }
+                joint
+            }
             _ => {
                 let fixed: Matrix = l.into_iter().map(|(lf, _)| lf).collect();
                 self.inf.f_test(&fixed, &a)

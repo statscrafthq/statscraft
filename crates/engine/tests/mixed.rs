@@ -2421,3 +2421,34 @@ MIXED y BY g /FIXED=g /RANDOM=INTERCEPT | SUBJECT(s)
         engine.warnings()
     );
 }
+
+#[test]
+fn a_joint_test_with_a_negative_direction_is_empty_with_a_reason() {
+    // The data of the tests above. The first row has a prediction error variance of about
+    // -0.025 (worked out by hand), so the two rows together have a direction below zero. The
+    // F test used to drop that direction and test one df; now it keeps both df, leaves F, its
+    // df and Sig. empty and says why. By hand: the second row, g1 - g2, has the standard
+    // error sqrt((UN(1,1) + UN(2,2) - 2 UN(2,1)) / 3), the intercept variance cancelling.
+    let (engine, t) = run("DATA LIST FREE /y g s.
+BEGIN DATA
+2.7 1 1  5.3 2 1  6.1 1 2  4.0 2 2  3.3 1 3  4.8 2 3
+END DATA.
+MIXED y BY g /FIXED=g /RANDOM=INTERCEPT | SUBJECT(s)
+ /REPEATED=g | SUBJECT(s) COVTYPE(UN)
+ /TEST 'two' intercept 1 g 0.5 0.5 | intercept 1; g 1 -1.");
+    let se = ((2.860520833333333_f64 + 0.11833333333333307 + 2.0 * 1.640625) / 3.0).sqrt();
+    let got = cell(&t, "Contrast Estimates", "L2", "Std. Error").expect("a standard error");
+    assert!((got - se).abs() < 1e-6, "{got} vs {se}");
+    let joint = "Test Results";
+    assert_eq!(cell(&t, joint, "two", "Numerator df"), Some(2.0));
+    for column in ["Denominator df", "F", "Sig."] {
+        assert_eq!(cell(&t, joint, "two", column), None, "{column}");
+    }
+    assert!(
+        engine.warnings().iter().any(|w| w.contains(
+            "MIXED: TEST two for y: a combination of the tested rows has a prediction error variance below zero"
+        )),
+        "{:?}",
+        engine.warnings()
+    );
+}
