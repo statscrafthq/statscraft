@@ -6840,7 +6840,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  )ETIME. SORT orders the rows by a column; empty cells go last, rows labelled Total stay, and a\n\
                  table with nested row labels stays as it is. TABLECELLS picks rows or columns by label (any\n\
                  header level) or position, keeps the cells that meet every comparison on x (ABS(x), SYSMIS,\n\
-                 numbers or quoted text) and then TOP or BOTTOM, and changes what APPLYTO names: FORMAT\n\
+                 numbers or quoted text) and then TOP or BOTTOM (PARENT and CHILD conditions are refused), and\n\
+                 changes what APPLYTO names: FORMAT\n\
                  changes how numbers show, REPLACE puts in a value, HIDE takes the picked rows or columns out.\n\
                  Keywords may be shortened to three letters. Fonts, colors, styles, sizes, column widths,\n\
                  table looks, layers, PIVOT, UNGROUP and chart templates change nothing and say so in a\n\
