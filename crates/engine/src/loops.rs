@@ -16,7 +16,7 @@
 
 use crate::expr::Column;
 use crate::rows::{expr_names, has_lag, is_scratch};
-use crate::transform::Block;
+use crate::transform::{Block, block_error};
 use crate::variables::new_names;
 use crate::{Cell, Engine, Error, Table};
 use statscraft_data::Values;
@@ -32,7 +32,14 @@ pub(crate) struct Collecting {
     body: Vec<Command>,
     /// LOOPs opened inside and not closed yet.
     nested: usize,
+    /// The name and line of the LOOP and of each command of the body, for the errors that come
+    /// when the loop runs.
+    header_place: Option<Place>,
+    places: Vec<Option<Place>>,
 }
+
+/// A command's name and first line.
+type Place = (String, u32);
 
 /// The deepest nesting of LOOPs: a run's thread has a 2 MiB stack.
 const MAX_NESTED_LOOPS: usize = 100;
@@ -41,7 +48,7 @@ impl Engine {
     /// LOOP, END LOOP and the commands between them: collected, then run as one. Returns
     /// None when the command is not part of a loop.
     pub(crate) fn collect_loop(&mut self, command: &Command) -> Option<Result<Vec<Table>, Error>> {
-        let Some(collecting) = self.collecting.as_mut() else {
+        if self.collecting.is_none() {
             if let Command::Loop(header) = command {
                 if let Err(e) = self.check_block(command) {
                     return Some(Err(e));
@@ -50,11 +57,19 @@ impl Engine {
                     header: header.clone(),
                     body: Vec::new(),
                     nested: 0,
+                    header_place: self.place.clone(),
+                    places: Vec::new(),
                 });
                 return Some(Ok(Vec::new()));
             }
             return None;
-        };
+        }
+        // a command a loop cannot hold fails here, at its own line, not at END LOOP
+        if !Self::allowed_in_block(command, self.input.is_some()) {
+            self.collecting = None;
+            return Some(Err(block_error()));
+        }
+        let collecting = self.collecting.as_mut().expect("checked above");
         match command {
             // each level runs one level deeper on the stack
             Command::Loop(_) if collecting.nested + 2 > MAX_NESTED_LOOPS => {
@@ -72,6 +87,7 @@ impl Engine {
             _ => {}
         }
         collecting.body.push(command.clone());
+        collecting.places.push(self.place.clone());
         Some(Ok(Vec::new()))
     }
 
@@ -92,7 +108,12 @@ impl Engine {
                 return Ok(Vec::new());
             }
         }
-        self.run_loop(&done.header, &done.body, until)
+        let outcome = self.run_loop(&done.header, &done.body, &done.places, until);
+        // what fails outside the body (the LOOP's own values) belongs to the LOOP command
+        if outcome.is_err() && self.error_command.is_none() {
+            self.error_command = done.header_place;
+        }
+        outcome
     }
 
     /// True when a loop must run case by case: it calls LAG or reads a scratch variable that
@@ -192,6 +213,7 @@ impl Engine {
         &mut self,
         header: &LoopHeader,
         body: &[Command],
+        places: &[Option<Place>],
         until: Option<&Expr>,
     ) -> Result<Vec<Table>, Error> {
         let cases = self.active()?.case_count();
@@ -271,8 +293,21 @@ impl Engine {
                 }
                 let depth = self.blocks.len();
                 self.blocks.push(Block::for_loop(running.clone()));
-                for command in body {
-                    tables.extend(self.execute(command)?);
+                for (command, place) in body.iter().zip(places) {
+                    // a LOOP inside keeps the places of its own commands
+                    let outer = std::mem::replace(&mut self.place, place.clone());
+                    let done = self.execute(command);
+                    self.place = outer;
+                    match done {
+                        Ok(more) => tables.extend(more),
+                        Err(e) => {
+                            // the innermost failing command is named first; keep it
+                            if self.error_command.is_none() {
+                                self.error_command = place.clone();
+                            }
+                            return Err(e);
+                        }
+                    }
                     warnings.append(&mut self.warnings);
                 }
                 if self.blocks.len() != depth + 1 {

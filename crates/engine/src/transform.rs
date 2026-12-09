@@ -161,9 +161,10 @@ impl Engine {
         Ok(())
     }
 
-    /// Inside DO IF only the commands that honour `active_cases` may run.
-    pub(crate) fn check_block(&self, command: &Command) -> Result<(), Error> {
-        let allowed = matches!(
+    /// Whether a DO IF or LOOP block may hold the command (`input`: inside an input program):
+    /// the commands that honour `active_cases`.
+    pub(crate) fn allowed_in_block(command: &Command, input: bool) -> bool {
+        matches!(
             command,
             Command::Compute { .. }
                 | Command::VectorAssign { .. }
@@ -187,22 +188,19 @@ impl Engine {
                 | Command::EndFile
                 | Command::Reread { .. }
                 | Command::RepeatingData(_)
-        ) || (self.input.is_some()
-            && matches!(command, Command::DataList(_) | Command::KeyedDataList(_)));
+        ) || (input && matches!(command, Command::DataList(_) | Command::KeyedDataList(_)))
+    }
+
+    /// Inside DO IF only the commands that honour `active_cases` may run.
+    pub(crate) fn check_block(&self, command: &Command) -> Result<(), Error> {
         let open = match self.pending {
             Some(_) => self.pending_depth > 0,
             None => !self.blocks.is_empty(),
         };
-        if !open || allowed {
+        if !open || Self::allowed_in_block(command, self.input.is_some()) {
             return Ok(());
         }
-        Err(Error(
-            "this command cannot be used inside DO IF or LOOP; only COMPUTE, IF, RECODE, COUNT, \
-             SAMPLE, VECTOR, DO REPEAT, BREAK, PRINT, PRINT SPACE, WRITE, XSAVE, nested DO IF \
-             and LOOP, and in an input program DATA LIST, KEYED DATA LIST, END CASE, END FILE, REREAD and \
-             REPEATING DATA can"
-                .into(),
-        ))
+        Err(block_error())
     }
 
     pub(crate) fn evaluator<'a>(
@@ -516,4 +514,15 @@ impl Engine {
             .map(|_| ())
             .ok_or_else(|| Error("END IF without DO IF".into()))
     }
+}
+
+/// The error of a command that a DO IF or LOOP block cannot hold.
+pub(crate) fn block_error() -> Error {
+    Error(
+        "this command cannot be used inside DO IF or LOOP; only COMPUTE, IF, RECODE, COUNT, \
+         SAMPLE, VECTOR, DO REPEAT, BREAK, PRINT, PRINT SPACE, WRITE, XSAVE, nested DO IF \
+         and LOOP, and in an input program DATA LIST, KEYED DATA LIST, END CASE, END FILE, REREAD and \
+         REPEATING DATA can"
+            .into(),
+    )
 }

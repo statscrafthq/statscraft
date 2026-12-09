@@ -887,6 +887,11 @@ pub struct Engine {
     oms: oms::State,
     /// See `error_position`.
     error_at: Option<(u32, u32)>,
+    /// The name and first line of the command being run, as the session gives them
+    /// (`set_command_place`): a LOOP keeps them with the commands it collects.
+    place: Option<(String, u32)>,
+    /// See `error_command`.
+    error_command: Option<(String, u32)>,
     /// The file named by PROCEDURE OUTPUT, for the procedures that write their results.
     procedure_output: Option<std::path::PathBuf>,
     /// While a procedure runs on a split group: its number from 1, else 0.
@@ -1005,6 +1010,18 @@ impl Engine {
     pub fn error_position(&mut self) -> Option<(u32, u32)> {
         self.error_at.take()
     }
+
+    /// Tells the engine the name and first line of the command it runs next, so that a command
+    /// run later, inside a LOOP, can be named where it fails.
+    pub fn set_command_place(&mut self, name: &str, line: u32) {
+        self.place = Some((name.to_string(), line));
+    }
+
+    /// The command a failed `execute` went wrong in, as (name, first line), when it is another
+    /// command than the one executed: a command inside a LOOP, which runs at its END LOOP.
+    pub fn error_command(&mut self) -> Option<(String, u32)> {
+        self.error_command.take()
+    }
 }
 
 /// Variable names of `data` in dictionary order and spelling for a syntax variable list.
@@ -1121,6 +1138,7 @@ impl Engine {
         self.warnings.clear();
         self.charts.clear();
         self.error_at = None;
+        self.error_command = None;
         match self.gpl_step(command)? {
             ggraph::GplStep::Pass => {}
             ggraph::GplStep::Wait => return Ok(Vec::new()),

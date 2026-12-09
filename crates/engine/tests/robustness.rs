@@ -1879,3 +1879,29 @@ fn an_error_in_a_macro_expansion_says_so_whatever_hint_it_has() {
         "{hint}"
     );
 }
+
+/// A command inside a LOOP runs at END LOOP, but its error names it and its own line: a body
+/// command, the LOOP's own values, a command a loop cannot hold, and one in a nested loop.
+#[test]
+fn an_error_inside_a_loop_names_the_command_and_its_line() {
+    let data = "DATA LIST FREE / y.\nBEGIN DATA\n1\nEND DATA.\n";
+    for (body, command, line) in [
+        (
+            "LOOP #k = 1 TO 2.\nCOMPUTE a = 1.\nCOMPUTE b = nosuch + 1.\nCOMPUTE c = 1.\nEND LOOP.\n",
+            "COMPUTE",
+            7,
+        ),
+        ("LOOP #k = 1 TO nosuch.\nCOMPUTE a = 1.\nEND LOOP.\n", "LOOP", 5),
+        ("LOOP #k = 1 TO 2.\nSELECT IF y > 0.\nEND LOOP.\n", "SELECT IF", 6),
+        (
+            "LOOP #k = 1 TO 2.\nLOOP #j = 1 TO 2.\nCOMPUTE b = nosuch.\nEND LOOP.\nEND LOOP.\n",
+            "COMPUTE",
+            7,
+        ),
+    ] {
+        let source = format!("{data}{body}LIST.");
+        let errors = failures(&source);
+        assert_eq!(errors[0].line, Some(line), "{source:?}: {errors:?}");
+        assert_eq!(errors[0].command.as_deref(), Some(command), "{source:?}");
+    }
+}

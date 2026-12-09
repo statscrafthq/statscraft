@@ -1127,10 +1127,16 @@ fn run(
             }),
             None => Vec::new(),
         };
+        engine.set_command_place(&raw.name, raw.first_line);
         let mut tables = match engine.execute(command) {
             Ok(tables) => tables,
             Err(e) => {
                 let mut failure = fail(e);
+                // a command inside a LOOP fails when the loop runs, at END LOOP: name it
+                if let Some((name, line)) = engine.error_command() {
+                    failure[0].command = Some(name);
+                    failure[0].line = Some(line);
+                }
                 // a statement of a MATRIX program knows its own place
                 if let Some((line, column)) = engine.error_position() {
                     failure[0].line = Some(line);

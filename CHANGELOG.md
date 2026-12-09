@@ -28,6 +28,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - ADP: a warning counts the cases left out because their frequency weight is under 0.5, and when no case is left the error names the weights instead of reporting the target as having no valid values.
 - MVA: Little's MCAR test keeps its degrees of freedom when the variable list holds a constant or a variable that is a linear combination of others.
 - With SPLIT FILE LAYERED, a table note that only some groups give (such as VALIDATEDATA's "No two cases share an identifier.") now names those groups instead of reading as true of the whole table.
+- An error inside [LOOP](docs/commands/loop.md) names the command and the line it is on, also in a nested loop, instead of the END LOOP line; a command a loop cannot hold is refused at its own line.
 
 ## 0.62.0 (2026-12-08)
 
