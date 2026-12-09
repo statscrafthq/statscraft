@@ -1405,6 +1405,24 @@ impl Infer<'_> {
         }
     }
 
+    /// Why the standard error or the df of an estimate (and with them its interval and test)
+    /// is empty; None when both are defined.
+    fn empty_reason(&self, se: f64, df: f64) -> Option<&'static str> {
+        if !se.is_finite() {
+            Some("the variance of an estimate is not defined at the fitted covariance parameters")
+        } else if df.is_finite() && df > 0.0 {
+            None
+        } else if self.residual_df.is_some() {
+            Some("the residual has no degrees of freedom")
+        } else if self.sigma.is_none() && self.kr.is_none() {
+            Some(
+                "the Hessian of the covariance parameters is not positive definite, so the degrees of freedom are not defined",
+            )
+        } else {
+            Some("the degrees of freedom of an estimate are not defined at the fitted covariance parameters")
+        }
+    }
+
     /// l b with its standard error and degrees of freedom.
     fn estimate(&self, l: &[f64]) -> (f64, f64, f64) {
         let b = dot(l, &self.e.beta);
@@ -1746,6 +1764,16 @@ impl<'a> Predict<'a> {
 }
 
 /// The t value of a two-sided interval at `alpha` on `df`, NaN when df is not known.
+/// EMMEANS: a warning for standard errors or df that are empty, once per reason.
+fn warn_empty_emmeans(warnings: &mut Vec<String>, dependent: &str, why: &str) {
+    let w = format!(
+        "MIXED: EMMEANS for {dependent}: {why}, so the standard errors, df, confidence intervals and significances that need them are empty"
+    );
+    if !warnings.contains(&w) {
+        warnings.push(w);
+    }
+}
+
 fn t_crit(alpha: f64, df: f64) -> f64 {
     if df.is_finite() {
         t_quantile(alpha / 2.0, df)
@@ -1782,6 +1810,7 @@ impl FixedPart<'_> {
         e: &Emmeans,
         label_of: &dyn Fn(usize, usize) -> String,
         level_of: &dyn Fn(usize, &Value) -> Option<usize>,
+        warnings: &mut Vec<String>,
     ) -> Result<Vec<Table>, Error> {
         let d = self.d;
         let find = |name: &str| -> Result<usize, Error> {
@@ -1843,6 +1872,9 @@ impl FixedPart<'_> {
             match l {
                 Some(l) => {
                     let (m, se, df) = self.inf.estimate(l);
+                    if let Some(why) = self.inf.empty_reason(se, df) {
+                        warn_empty_emmeans(warnings, self.dependent, why);
+                    }
                     let tc = t_crit(alpha, df);
                     row.extend([m, se, df, m - tc * se, m + tc * se].map(|v| number(Some(v))));
                 }
@@ -1971,6 +2003,9 @@ impl FixedPart<'_> {
                 match difference(mean_at(other, i), mean_at(other, j)) {
                     Some(diff) => {
                         let (md, se, df) = self.inf.estimate(&diff);
+                        if let Some(why) = self.inf.empty_reason(se, df) {
+                            warn_empty_emmeans(warnings, self.dependent, why);
+                        }
                         let p = adjusted(t_p(md / se, df), m, e.adjustment);
                         let tc = if df.is_finite() {
                             adjusted_t(alpha, m, df, e.adjustment)
@@ -4192,7 +4227,7 @@ impl Engine {
             })
         };
         for em in &command.emmeans {
-            tables.extend(part.emmeans(em, &label_of, &level_of)?);
+            tables.extend(part.emmeans(em, &label_of, &level_of, &mut warnings)?);
         }
         let after = match glmm {
             Some(g) => {

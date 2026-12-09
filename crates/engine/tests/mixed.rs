@@ -2304,3 +2304,27 @@ fn kenward_roger_with_a_singular_expected_information_falls_back_with_a_warning(
     // the tests are still made, with Satterthwaite's degrees of freedom
     assert!(cell(&t, "Type III Tests of Fixed Effects", "x", "F").is_some());
 }
+
+#[test]
+fn emmeans_say_why_their_degrees_of_freedom_are_empty() {
+    // Two subjects with an unstructured 2 x 2 residual covariance: the Hessian of the
+    // covariance parameters is not positive definite at the estimate, so Satterthwaite's df,
+    // the intervals and Sig. of EMMEANS are empty; a warning now names that reason for EMMEANS.
+    let (engine, tables) = run("DATA LIST FREE /y g s.
+BEGIN DATA
+2.7 1 1  5.3 2 1  6.1 1 2  4.0 2 2
+END DATA.
+MIXED y BY g /FIXED=g /REPEATED=g | SUBJECT(s) COVTYPE(UN) /EMMEANS=TABLES(g) COMPARE.");
+    let means = tables
+        .iter()
+        .find(|t| t.title == "Estimated Marginal Means: g")
+        .expect("the means");
+    assert!(matches!(means.rows[0][3], Cell::Empty), "{:?}", means.rows[0]);
+    assert!(
+        engine.warnings().iter().any(|w| w.contains(
+            "EMMEANS for y: the Hessian of the covariance parameters is not positive definite, so the degrees of freedom are not defined"
+        )),
+        "{:?}",
+        engine.warnings()
+    );
+}

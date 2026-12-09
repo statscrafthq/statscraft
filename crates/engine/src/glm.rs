@@ -3942,7 +3942,10 @@ fn combination_value(fit: &Fit, h: &Matrix, terms: &Combination) -> Option<(f64,
             var += a * b * quad(la, &fit.ginv, lb) * quad(ca, &sigma, cb);
         }
     }
-    Some((mean, var.max(0.0).sqrt()))
+    // a rounding below 0 is 0; a variance with no error df (NaN) stays NaN, where f64::max
+    // would make it a standard error of 0
+    let var = if var < 0.0 { 0.0 } else { var };
+    Some((mean, var.sqrt()))
 }
 
 /// EMMEANS of a repeated measures model: the estimated marginal means of the dependent variables
@@ -6139,6 +6142,13 @@ impl Engine {
             label_of,
             warnings,
         )?);
+        // the means stay; their standard errors, intervals and tests need the error
+        if !command.emmeans.is_empty() && fit.df_error() <= 0.0 {
+            let w = "EMMEANS: the error has no degrees of freedom, so the standard errors, confidence intervals and significances are empty".to_string();
+            if !warnings.contains(&w) {
+                warnings.push(w);
+            }
+        }
         for e in &command.emmeans {
             out.extend(rm_emmeans_tables(command, d, &fit, ws, e, label_of)?);
         }

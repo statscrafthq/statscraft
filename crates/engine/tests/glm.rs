@@ -3342,3 +3342,43 @@ UNIANOVA y BY g /EMMEANS=TABLES(g) COMPARE ADJ({adjustment})."
         );
     }
 }
+
+/// One subject in each group leaves the repeated measures model no error degrees of freedom:
+/// the estimated marginal means of t stay (the averages over the groups, 4.1 and 5.25), but
+/// their standard errors and the comparison's Sig. are empty with a warning, where a variance
+/// with no df used to come out as a standard error of 0 and Sig. 0.
+#[test]
+fn repeated_measures_emmeans_without_error_df_are_empty_with_a_reason() {
+    let mut engine = Engine::default();
+    let t = run(
+        &mut engine,
+        "DATA LIST FREE /a1 a2 g.
+BEGIN DATA
+3.2 4.1 1  5.0 6.4 2
+END DATA.
+GLM a1 a2 BY g /WSFACTOR=t 2 /EMMEANS=TABLES(t) COMPARE.",
+    );
+    let means = t
+        .iter()
+        .find(|t| t.title == "Estimated Marginal Means: t")
+        .expect("the means of t");
+    for (row, want) in means.rows.iter().zip([4.1, 5.25]) {
+        assert!(close(number(&row[1]), want), "{row:?}");
+        assert!(matches!(row[2], Cell::Empty), "{row:?}");
+    }
+    let pairs = t
+        .iter()
+        .find(|t| t.title == "Pairwise Comparisons")
+        .expect("the comparisons");
+    for row in &pairs.rows {
+        assert!(row[3..].iter().all(|c| matches!(c, Cell::Empty)), "{row:?}");
+    }
+    assert!(
+        engine
+            .warnings()
+            .iter()
+            .any(|w| w.contains("EMMEANS: the error has no degrees of freedom")),
+        "{:?}",
+        engine.warnings()
+    );
+}
