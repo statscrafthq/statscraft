@@ -789,7 +789,7 @@ fn arima_core(
     let x_used: Vec<Values> = x.iter().map(|c| c[..est].to_vec()).collect();
     let theta0 = match fixed {
         Some(v) => v.to_vec(),
-        None => initial_values(st, &y_used, &x_used, &Estimates::default()),
+        None => initial_values(st, &y_used, &x_used, &Estimates::default()).0,
     };
     let controls = Controls {
         mxiter: if fixed.is_some() { 0 } else { 200 },

@@ -710,13 +710,14 @@ pub(crate) fn differenced(x: &[Option<f64>], poly: &[f64]) -> Values {
         .collect()
 }
 
-/// Initial values of every parameter.
+/// Initial values of every parameter, and the kinds (AR, MA, SAR, SMA) whose given values were
+/// outside the stationary or invertible region and were replaced.
 pub(crate) fn initial_values(
     st: &Structure,
     y: &[Option<f64>],
     x: &[Vec<Option<f64>>],
     given: &Estimates,
-) -> Vec<f64> {
+) -> (Vec<f64>, Vec<&'static str>) {
     let poly = st.difference();
     let dy = differenced(y, &poly);
     // an innovational outlier is a pulse on the differenced scale
@@ -796,23 +797,31 @@ pub(crate) fn initial_values(
     let mut sar = choose(&given.sar, &st.sar, &sphi);
     let mut ma = choose(&given.ma, &st.ma, &theta);
     let mut sma = choose(&given.sma, &st.sma, &stheta);
-    // computed values outside the stationary or invertible region start at 0
+    // values outside the stationary or invertible region: given ones are replaced by the
+    // computed ones (the manual: ARIMA resets an inappropriate initial value and says so),
+    // computed ones that are outside too start at 0
     let unusable = |lags: &[usize], v: &[f64]| {
         let poly = lag_poly(lags, v, 1);
         let phi: Vec<f64> = poly[1..].iter().map(|c| -c).collect();
         !stationary(&phi)
     };
-    if given.ar.len() != st.ar.len() && unusable(&st.ar, &ar) {
-        ar.fill(0.0);
-    }
-    if given.sar.len() != st.sar.len() && unusable(&st.sar, &sar) {
-        sar.fill(0.0);
-    }
-    if given.ma.len() != st.ma.len() && unusable(&st.ma, &ma) {
-        ma.fill(0.0);
-    }
-    if given.sma.len() != st.sma.len() && unusable(&st.sma, &sma) {
-        sma.fill(0.0);
+    let mut reset = Vec::new();
+    for (name, given, lags, computed, values) in [
+        ("AR", &given.ar, &st.ar, &phi, &mut ar),
+        ("MA", &given.ma, &st.ma, &theta, &mut ma),
+        ("SAR", &given.sar, &st.sar, &sphi, &mut sar),
+        ("SMA", &given.sma, &st.sma, &stheta, &mut sma),
+    ] {
+        if !unusable(lags, values) {
+            continue;
+        }
+        if given.len() == lags.len() {
+            reset.push(name);
+            *values = pick(computed, lags);
+        }
+        if unusable(lags, values) {
+            values.fill(0.0);
+        }
     }
     let mut theta0 = Vec::new();
     for part in [ar, ma, sar, sma, reg] {
@@ -821,7 +830,7 @@ pub(crate) fn initial_values(
     if st.constant {
         theta0.push(con);
     }
-    theta0
+    (theta0, reset)
 }
 
 /// One line of the iteration history: SSQ', the Marquardt constant and the estimates.
@@ -976,16 +985,25 @@ pub(crate) fn estimate(
     } else {
         format!("the maximum of {mxiter} iterations was reached")
     };
+    // The damping of each parameter is the largest diagonal of the cross-products it has had
+    // (Moré 1977): a parameter whose column fades near the edge of the invertible region (an MA
+    // weight near 1) stays damped as before, so its overshoot does not freeze the others.
+    let mut scale = vec![0.0_f64; k];
     'iterate: for _ in 0..mxiter {
         let Some(r) = residuals(&theta) else { break };
         let Some(j) = jacobian(&residuals, &theta, r.len()) else {
             break;
         };
         let (a, g) = cross(&j, &r);
+        for i in 0..k {
+            scale[i] = scale[i].max(a[i][i]);
+        }
+        // a column of zeros is damped on a floor relative to the others, in any unit
+        let floor = 1e-12 * scale.iter().copied().fold(0.0, f64::max);
         loop {
             let mut damped = a.clone();
             for i in 0..k {
-                damped[i][i] += lambda * a[i][i].max(1e-12);
+                damped[i][i] += lambda * scale[i].max(floor);
             }
             let step = solve(&damped, &g.iter().map(|v| -v).collect::<Vec<_>>());
             let candidate: Option<(Vec<f64>, f64)> = step.and_then(|s| {
@@ -1319,8 +1337,20 @@ impl Engine {
         check_count("REG", &given.reg, st.regressors)?;
         let y_used: Values = y[..used_len].to_vec();
         let x_used: Vec<Values> = x.iter().map(|c| c[..used_len].to_vec()).collect();
-        let theta0 = initial_values(&st, &y_used, &x_used, &given);
-        let mut warnings = Vec::new();
+        let (theta0, reset) = initial_values(&st, &y_used, &x_used, &given);
+        let mut warnings: Vec<String> = reset
+            .iter()
+            .map(|name| {
+                let region = match name.contains("AR") {
+                    true => "stationary",
+                    false => "invertible",
+                };
+                format!(
+                    "{what}: the given {name} values make a model that is not {region}; \
+                     they were replaced by initial values computed from the data"
+                )
+            })
+            .collect();
         let controls = Controls {
             mxiter: spec.mxiter.unwrap_or(10) as usize,
             mxlamb: spec.mxlamb.unwrap_or(1e9),

@@ -287,9 +287,6 @@ fn arima_errors() {
         error(&format!("{bakery}ARIMA sales WITH sun /MODEL=(0,1,0).\n"))
             .contains("regressor sun must be valid")
     );
-    assert!(
-        error(&format!("{tank}ARIMA level /P=1 /AR=1.5 /MXITER=0.\n")).contains("nonstationary")
-    );
 }
 
 #[test]
