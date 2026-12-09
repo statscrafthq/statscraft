@@ -2026,7 +2026,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  distance from the median (over N - 1) in percent of the median. BCOC is the percent of ratios\n\
                  from low to high, ends included; WCOC the percent within that many percent of the median. CIN\n\
                  adds intervals to MEAN and WGTMEAN (t with N - 1 df, a delta method variance for WGTMEAN) and\n\
-                 to MEDIAN (from order statistics, with the actual coverage, at least the level asked). Without\n\
+                 to MEDIAN (from order statistics, with the actual coverage, at least the level asked; empty in a\n\
+                 group too small to reach that level). Without\n\
                  PRINT only the case processing summary shows. The groups may include a missing value. OUTFILE\n\
                  writes the overall record first, the group variable empty, then one record per group; it is\n\
                  not available under SPLIT FILE. A subcommand without content is ignored.",

@@ -377,8 +377,9 @@ impl Engine {
                 if items.iter().any(|i| i.group.is_some()) {
                     t.caption = Some(
                         "The interval for the median is built from order statistics, without \
-                         assuming a distribution; its actual coverage may exceed the level asked. \
-                         The other intervals assume normally distributed ratios."
+                         assuming a distribution; its actual coverage may exceed the level asked, \
+                         and it is empty in a group too small for any pair of order statistics to \
+                         reach that level. The other intervals assume normally distributed ratios."
                             .into(),
                     );
                 }
