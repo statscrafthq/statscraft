@@ -199,17 +199,11 @@ pub(crate) fn save_translate(p: &mut Parser) -> PResult<Command> {
         "STATA" => {
             command.stata_version = match version.as_deref().map(str::parse::<u32>) {
                 None => 14,
-                Some(Ok(v @ 8..)) => v,
-                Some(Ok(4..=7)) => {
-                    return Err(SyntaxError::new(
-                        span,
-                        "files for Stata 4 to 7 are not supported; use /VERSION=8 or later",
-                    ));
-                }
+                Some(Ok(v @ 4..)) => v,
                 _ => {
                     return Err(SyntaxError::new(
                         span,
-                        "TYPE=STATA takes /VERSION=8 to 14 (default 14)",
+                        "TYPE=STATA takes /VERSION=4 to 14 (default 14)",
                     ));
                 }
             };

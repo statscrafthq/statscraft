@@ -217,7 +217,11 @@ impl Engine {
         let dbase = matches!(command.kind, TranslateType::Dbase3 | TranslateType::Dbase4);
         let sas = command.kind == TranslateType::SasTransport;
         let file_names = |names: Vec<&str>| match (stata, dbase, sas) {
-            (true, ..) => stata_names(names, unicode),
+            (true, ..) => stata_names(
+                names,
+                unicode,
+                if command.stata_version < 7 { 8 } else { 32 },
+            ),
             (_, true, _) => dbf_names(names),
             (.., true) => xport_names(names),
             _ => names.into_iter().map(str::to_string).collect(),

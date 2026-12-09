@@ -508,6 +508,10 @@ fn export_import_and_get_translate() {
         panic!()
     };
     assert_eq!((dta.stata_version, dta.stata_se), (14, false));
+    let Command::SaveTranslate(dta) = one("SAVE TRANSLATE OUTFILE='old.dta' /VERSION=5.") else {
+        panic!()
+    };
+    assert_eq!(dta.stata_version, 5);
     for (syntax, kind) in [
         (
             "SAVE TRANSLATE OUTFILE='a.dbf' /TYPE=DB3.",

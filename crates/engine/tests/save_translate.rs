@@ -304,12 +304,12 @@ fn types_and_options_that_are_refused() {
             "SAVE TRANSLATE needs /TYPE=CSV, TAB, STATA, SAS /VERSION=X, DB3, DB4 or XLS /VERSION=12",
         ),
         (
-            "SAVE TRANSLATE OUTFILE='a.dta' /VERSION=6.",
-            "files for Stata 4 to 7 are not supported; use /VERSION=8 or later",
+            "SAVE TRANSLATE OUTFILE='a.dta' /VERSION=3.",
+            "TYPE=STATA takes /VERSION=4 to 14 (default 14)",
         ),
         (
             "SAVE TRANSLATE OUTFILE='a.dta' /TYPE=STATA /VERSION=X.",
-            "TYPE=STATA takes /VERSION=8 to 14 (default 14)",
+            "TYPE=STATA takes /VERSION=4 to 14 (default 14)",
         ),
         (
             "SAVE TRANSLATE OUTFILE='a.dta' /ENCODING='klingon'.",
@@ -330,6 +330,54 @@ fn types_and_options_that_are_refused() {
     ];
     for (syntax, expected) in cases {
         assert_eq!(error(&mut s, syntax), expected, "{syntax}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// VERSION 4 to 7 write the formats of those releases (105, 108, 110, and 111 with
+/// EDITION=SE), which GET STATA reads back; before Stata 7 names hold 8 bytes, and MAP shows
+/// them so.
+#[test]
+fn stata_4_to_7_files_round_trip() {
+    let dir = temp_dir("stata-old");
+    for (version, format) in [
+        ("4", 105),
+        ("5", 105),
+        ("6", 108),
+        ("7", 110),
+        ("7 /EDITION=SE", 111),
+    ] {
+        let mut s = session(&dir);
+        run(&mut s, "RENAME VARIABLES (score=testscore).");
+        let tables = s
+            .run(
+                &format!("SAVE TRANSLATE OUTFILE='old.dta' /VERSION={version} /MAP /REPLACE."),
+                None,
+            )
+            .unwrap();
+        let bytes = std::fs::read(dir.join("old.dta")).unwrap();
+        assert_eq!(bytes[0], format, "{version}");
+        let map = format!("{:?}", tables.commands[0].tables[0].rows);
+        let short = version.starts_with(['4', '5', '6']);
+        assert_eq!(map.contains("testscor\""), short, "{version}: {map}");
+        run(&mut s, "GET STATA FILE='old.dta'.");
+        let data = s.dataset().unwrap();
+        let score = if short { "testscor" } else { "testscore" };
+        assert_eq!(
+            numbers(data, score),
+            [Some(1.5), None, Some(2.25)],
+            "{version}"
+        );
+        assert_eq!(data.variable(score).unwrap().label(), Some("Test score"));
+        assert_eq!(strings(data, "name"), ["Ann Lee", "Bob, Jr", "Cy \"C\""]);
+        assert_eq!(numbers(data, "grp"), [Some(1.0), Some(2.0), Some(9.0)]);
+        let labels = data.variable("grp").unwrap().value_labels();
+        assert_eq!(labels.len(), 3, "{version}");
+        let day = |n: f64| Some(n * 86_400.0);
+        assert_eq!(
+            numbers(data, "born"),
+            [day(159_691.0), day(152_384.0), day(161_210.0)]
+        );
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }

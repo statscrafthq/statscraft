@@ -1,10 +1,15 @@
 //! Stata data files (.dta): GET STATA reads them, SAVE TRANSLATE /TYPE=STATA writes them.
 //!
-//! The format, from the descriptions Stata publishes: formats 113 (Stata 8 and 9), 114 (10 and
-//! 11) and 115 (12) are a fixed binary header and fixed-width dictionary arrays; formats 117
+//! The format, from the descriptions Stata publishes: formats 104 (Stata 4), 105 (5), 108 (6),
+//! 110 (7), 111 (7 SE), 113 (8 and 9), 114 (10 and 11) and 115 (12) are a fixed binary header
+//! and fixed-width dictionary arrays; formats 117
 //! (13), 118 (14 to 19) and 119 (more than 32,767 variables) put each part between tags such as
 //! `<data>` and add long strings (strL). Numbers are in the byte order the header names. Every
-//! numeric type keeps its largest values for the missing values `.` and `.a` to `.z`.
+//! numeric type keeps its largest values for the missing values `.` and `.a` to `.z`; before
+//! format 113 there is only `.`, the largest value of each type (2^333 for a double up to format
+//! 105). Before format 111 the types are letters (b, i, l, f, d) and strN is N + 127; up to format
+//! 108 names are 8 bytes; up to format 105 labels are 31 bytes and a value label is 8 bytes for a
+//! 2-byte value; format 104 has no time stamp and no expansion fields.
 //!
 //! Choices where the manual is silent:
 //! - A %tc or %tC variable (a date with a time of day) becomes DATETIME, not DATE, so the time
@@ -89,10 +94,31 @@ struct Layout {
     label: usize,
 }
 
+/// The type letters of formats before 111 and the numeric codes after; strN is N + 127 there.
+const LETTERS: [(u8, Type); 5] = [
+    (b'b', Type::Byte),
+    (b'i', Type::Int),
+    (b'l', Type::Long),
+    (b'f', Type::Float),
+    (b'd', Type::Double),
+];
+const CODES: [(u8, Type); 5] = [
+    (251, Type::Byte),
+    (252, Type::Int),
+    (253, Type::Long),
+    (254, Type::Float),
+    (255, Type::Double),
+];
+/// The double missing value up to format 105: 2^333.
+const OLD_DOUBLE_MISSING: f64 = f64::from_bits(0x54c0_0000_0000_0000);
+
 impl Layout {
     fn new(format: u16) -> Layout {
         let (name, fmt, label) = match format {
-            113 => (33, 12, 81),
+            104 => (9, 7, 32),
+            105 => (9, 12, 32),
+            108 => (9, 12, 81),
+            110..=113 => (33, 12, 81),
             114..=117 => (33, 49, 81),
             _ => (129, 57, 321),
         };
@@ -102,6 +128,20 @@ impl Layout {
             name,
             fmt,
             label,
+        }
+    }
+
+    /// Bytes of the data label in the header of a format before 117.
+    fn data_label(&self) -> usize {
+        if self.format <= 105 { 32 } else { 81 }
+    }
+
+    /// Bytes of the length of an expansion field; none in format 104.
+    fn expansion_length(&self) -> usize {
+        match self.format {
+            104 => 0,
+            105..=108 => 2,
+            _ => 4,
         }
     }
 
@@ -185,13 +225,22 @@ impl Decoder {
     }
 }
 
-/// A numeric value, or None for any of Stata's missing values.
-fn number(t: Type, raw: &[u8], big: bool) -> Option<f64> {
+/// A numeric value of a file of the given format, or None for any of Stata's missing values.
+fn number(t: Type, raw: &[u8], big: bool, format: u16) -> Option<f64> {
     let u = uint(raw, big);
+    // the largest valid byte, int and long; before format 113 only the largest value is missing
+    let (byte, int, long) = match format {
+        ..113 => (126.0, 32_766.0, 2_147_483_646.0),
+        _ => (100.0, 32_740.0, 2_147_483_620.0),
+    };
     match t {
-        Type::Byte => Some(f64::from(u as u8 as i8)).filter(|&v| v <= 100.0),
-        Type::Int => Some(f64::from(u as u16 as i16)).filter(|&v| v <= 32_740.0),
-        Type::Long => Some(f64::from(u as u32 as i32)).filter(|&v| v <= 2_147_483_620.0),
+        Type::Byte => Some(f64::from(u as u8 as i8)).filter(|&v| v <= byte),
+        Type::Int => Some(f64::from(u as u16 as i16)).filter(|&v| v <= int),
+        Type::Long => Some(f64::from(u as u32 as i32)).filter(|&v| v <= long),
+        Type::Double if format <= 105 => {
+            let v = f64::from_bits(u);
+            (v < OLD_DOUBLE_MISSING).then_some(v)
+        }
         Type::Float => {
             let v = f32::from_bits(u as u32);
             (v <= f32::from_bits(0x7eff_ffff)).then_some(f64::from(v))
@@ -339,10 +388,10 @@ pub(crate) fn read_dta(
     } else {
         let head = r.take(4)?;
         match head[0] {
-            113..=115 => {}
-            104..=112 => {
+            104 | 105 | 108 | 110 | 111 | 113..=115 => {}
+            102 | 103 => {
                 return Err(format!(
-                    "files of Stata 7 and older (format {}) are not supported; formats 113 to \
+                    "files of Stata 3 and older (format {}) are not supported; formats 104 to \
                      119 are",
                     head[0]
                 ));
@@ -356,9 +405,13 @@ pub(crate) fn read_dta(
         };
         let k = r.uint(2)?;
         let n = r.uint(4)?;
-        let label = c_string(r.take(81)?);
-        r.take(18)?;
-        (Layout::new(u16::from(head[0])), k, n, label)
+        let layout = Layout::new(u16::from(head[0]));
+        let label = c_string(r.take(layout.data_label())?);
+        // the time stamp
+        if layout.format >= 105 {
+            r.take(18)?;
+        }
+        (layout, k, n, label)
     };
     let decoder = Decoder {
         utf8: layout.format >= 118,
@@ -371,16 +424,24 @@ pub(crate) fn read_dta(
         ));
     }
     let mut types = Vec::with_capacity(k.min(1 << 16));
+    let letters = layout.format < 111;
+    let table = if letters { &LETTERS } else { &CODES };
     for _ in 0..k {
         let code = r.uint(if tagged { 2 } else { 1 })?;
+        if !tagged && let Some((_, t)) = table.iter().find(|(c, _)| u64::from(*c) == code) {
+            types.push(*t);
+            continue;
+        }
         types.push(match (tagged, code) {
-            (true, 1..=2045) | (false, 1..=244) => Type::Str(code as usize),
+            (true, 1..=2045) => Type::Str(code as usize),
             (true, 32768) => Type::StrL,
-            (true, 65526) | (false, 255) => Type::Double,
-            (true, 65527) | (false, 254) => Type::Float,
-            (true, 65528) | (false, 253) => Type::Long,
-            (true, 65529) | (false, 252) => Type::Int,
-            (true, 65530) | (false, 251) => Type::Byte,
+            (true, 65526) => Type::Double,
+            (true, 65527) => Type::Float,
+            (true, 65528) => Type::Long,
+            (true, 65529) => Type::Int,
+            (true, 65530) => Type::Byte,
+            (false, 128..=255) if letters => Type::Str(code as usize - 127),
+            (false, 1..=244) if !letters => Type::Str(code as usize),
             _ => return Err(format!("unknown variable type {code}")),
         });
     }
@@ -413,10 +474,11 @@ pub(crate) fn read_dta(
         }
         r.tag("</characteristics><data>")?;
     } else {
-        // expansion fields: a type byte and a length until both are zero
-        loop {
+        // expansion fields: a type byte and a length until both are zero; none in format 104
+        let size = layout.expansion_length();
+        while size > 0 {
             let kind = r.uint(1)?;
-            let length = r.uint(4)?;
+            let length = r.uint(size)?;
             if kind == 0 && length == 0 {
                 break;
             }
@@ -459,7 +521,7 @@ pub(crate) fn read_dta(
                     let o = uint(&raw[v_bytes..], r.big);
                     refs[i].push((v, o));
                 }
-                t => numbers[i].push(number(t, raw, r.big)),
+                t => numbers[i].push(number(t, raw, r.big, layout.format)),
             }
         }
     }
@@ -495,6 +557,21 @@ pub(crate) fn read_dta(
             r.tag("<lbl>")?;
         } else if r.pos >= bytes.len() {
             break;
+        }
+        if layout.format <= 105 {
+            // n, the name, a padding byte, n 2-byte values and n texts of 8 bytes
+            let count = r.uint(2)? as usize;
+            let name = decoder.decode(c_string(r.take(layout.name)?));
+            r.take(1)?;
+            let values = (0..count)
+                .map(|_| r.uint(2).map(|v| f64::from(v as u16 as i16)))
+                .collect::<Result<Vec<_>, _>>()?;
+            let mut entries = Vec::with_capacity(count);
+            for value in values {
+                entries.push((value, decoder.decode(c_string(r.take(8)?))));
+            }
+            tables.insert(name, entries);
+            continue;
         }
         let length = r.uint(4)? as usize;
         let name = decoder.decode(c_string(r.take(layout.name)?));
@@ -630,9 +707,9 @@ pub(crate) fn read_dta(
 
 /// How SAVE TRANSLATE /TYPE=STATA writes.
 pub(crate) struct DtaOptions {
-    /// The Stata release of VERSION: 8 or later.
+    /// The Stata release of VERSION: 4 or later.
     pub version: u32,
-    /// EDITION=SE
+    /// EDITION=SE; Stata 4 to 6 have one edition, with the limits of INTERCOOLED.
     pub se: bool,
     /// ENCODING for files before Stata 14; None is the locale's.
     pub encoding: Option<&'static Encoding>,
@@ -645,7 +722,11 @@ pub(crate) struct DtaOptions {
 impl DtaOptions {
     fn format(&self) -> u16 {
         match self.version {
-            ..=9 => 113,
+            ..=5 => 105,
+            6 => 108,
+            7 if self.se => 111,
+            7 => 110,
+            8 | 9 => 113,
             10 | 11 => 114,
             12 => 115,
             13 => 117,
@@ -654,12 +735,13 @@ impl DtaOptions {
     }
 }
 
-/// The names the variables get in a Stata file: letters, digits and _ only, at most 32 bytes,
-/// no Stata reserved word, unique; before Stata 14 a name that is not ASCII becomes v and its
-/// position.
+/// The names the variables get in a Stata file: letters, digits and _ only, at most `longest`
+/// bytes (32, or 8 before Stata 7), no Stata reserved word, unique; before Stata 14 a name that
+/// is not ASCII becomes v and its position.
 pub(crate) fn stata_names<'a>(
     names: impl IntoIterator<Item = &'a str>,
     unicode: bool,
+    longest: usize,
 ) -> Vec<String> {
     let mut taken: Vec<String> = Vec::new();
     for (position, name) in names.into_iter().enumerate() {
@@ -676,11 +758,11 @@ pub(crate) fn stata_names<'a>(
         if typed || STATA_RESERVED.contains(&clean.as_str()) {
             clean.push('_');
         }
-        let mut short = cut_to(&clean, 32).to_string();
+        let mut short = cut_to(&clean, longest).to_string();
         let mut n = 2;
         while taken.contains(&short) {
             let suffix = format!("_{n}");
-            short = format!("{}{suffix}", cut_to(&clean, 32 - suffix.len()));
+            short = format!("{}{suffix}", cut_to(&clean, longest - suffix.len()));
             n += 1;
         }
         taken.push(short);
@@ -781,8 +863,10 @@ pub(crate) fn write_dta(data: &Dataset, o: &DtaOptions) -> Result<(Vec<u8>, Vec<
         Ok(bytes)
     };
     let mut warnings = Vec::new();
-    let max_variables = if o.se { 32_767 } else { 2_047 };
-    let max_string = match (o.se, format >= 117) {
+    // Stata 4 to 6 have one edition, with the limits of INTERCOOLED
+    let se = o.se && o.version >= 7;
+    let max_variables = if se { 32_767 } else { 2_047 };
+    let max_string = match (se, format >= 117) {
         (false, _) => Some(80),
         (true, false) => Some(244),
         (true, true) => None,
@@ -792,7 +876,7 @@ pub(crate) fn write_dta(data: &Dataset, o: &DtaOptions) -> Result<(Vec<u8>, Vec<
         warnings.push(format!(
             "the file holds {max_variables} variables: the last {} are left out{}",
             variables.len() - max_variables,
-            if o.se {
+            if se || o.version < 7 {
                 ""
             } else {
                 " (EDITION=SE holds 32767)"
@@ -800,7 +884,11 @@ pub(crate) fn write_dta(data: &Dataset, o: &DtaOptions) -> Result<(Vec<u8>, Vec<
         ));
         variables.truncate(max_variables);
     }
-    let names = stata_names(variables.iter().map(|v| v.name()), unicode);
+    let names = stata_names(
+        variables.iter().map(|v| v.name()),
+        unicode,
+        (layout.name - 1).min(32),
+    );
     let renamed: Vec<String> = variables
         .iter()
         .zip(&names)
@@ -810,15 +898,37 @@ pub(crate) fn write_dta(data: &Dataset, o: &DtaOptions) -> Result<(Vec<u8>, Vec<
     if !renamed.is_empty() {
         warnings.push(format!("names in the Stata file: {}", renamed.join(", ")));
     }
-    let label_limit = if o.version <= 8 { 80 } else { 32_000 };
+    // up to format 105 a value label is 8 bytes for a 2-byte value
+    let old_labels = format <= 105;
+    let label_limit = match o.version {
+        ..=5 => 8,
+        6..=8 => 80,
+        _ => 32_000,
+    };
+    let (lowest_label, highest_label) = match old_labels {
+        true => (-32_767.0, 32_766.0),
+        false => (-2_147_483_647.0, 2_147_483_620.0),
+    };
+    // labels: 80 bytes, or what the fields of formats up to 105 hold
+    let variable_label_limit = (layout.label - 1).min(80);
+    let mut cut_labels = Vec::new();
+    let mut cut_value_labels = Vec::new();
     let mut cut_strings = Vec::new();
     let mut dropped_labels = Vec::new();
     let mut too_large = Vec::new();
-    // the largest double Stata holds; the bit patterns above it are its missing values
-    let largest = f64::from_bits(0x7fdf_ffff_ffff_ffff);
+    // the largest double Stata holds; the bit patterns above it are its missing values (from
+    // 2^333 up to format 105)
+    let largest = match format {
+        ..=105 => f64::from_bits(0x54bf_ffff_ffff_ffff),
+        _ => f64::from_bits(0x7fdf_ffff_ffff_ffff),
+    };
     let mut columns = Vec::with_capacity(variables.len());
     for (v, name) in variables.iter().zip(names) {
-        let label = fit(v.label().unwrap_or_default(), 80)?;
+        let label = fit(v.label().unwrap_or_default(), variable_label_limit)?;
+        // the manual keeps 80 bytes; a format 105 field holds fewer
+        if label.len() < fit(v.label().unwrap_or_default(), 80)?.len() {
+            cut_labels.push(v.name().to_string());
+        }
         let column = match v.values() {
             Values::String(values) => {
                 let declared = v.string_width().unwrap_or(1);
@@ -899,10 +1009,16 @@ pub(crate) fn write_dta(data: &Dataset, o: &DtaOptions) -> Result<(Vec<u8>, Vec<
                 for (value, text) in v.value_labels() {
                     match value {
                         Value::Number(x)
-                            if x.fract() == 0.0
-                                && (-2_147_483_647.0..=2_147_483_620.0).contains(x) =>
+                            if x.fract() == 0.0 && (lowest_label..=highest_label).contains(x) =>
                         {
-                            value_labels.push((*x as i32, fit(text, label_limit)?));
+                            let bytes = fit(text, label_limit)?;
+                            if old_labels
+                                && bytes.len() < fit(text, 80)?.len()
+                                && cut_value_labels.last() != Some(&v.name())
+                            {
+                                cut_value_labels.push(v.name());
+                            }
+                            value_labels.push((*x as i32, bytes));
                         }
                         _ => {
                             if dropped_labels.last().map(String::as_str) != Some(v.name()) {
@@ -929,21 +1045,45 @@ pub(crate) fn write_dta(data: &Dataset, o: &DtaOptions) -> Result<(Vec<u8>, Vec<
         warnings.push(format!(
             "strings are cut to {} bytes{}: {}",
             max_string.unwrap_or_default(),
-            if o.se { "" } else { " (EDITION=SE keeps more)" },
+            if se || o.version < 7 {
+                ""
+            } else {
+                " (EDITION=SE keeps more)"
+            },
             cut_strings.join(", ")
         ));
     }
+    let largest_text = match format {
+        ..=105 => "1.74980072236366E100",
+        _ => "8.98846567431158E307",
+    };
     for name in &too_large {
         warnings.push(format!(
-            "{name}: values above 8.98846567431158E307, the largest Stata number, are written as \
+            "{name}: values above {largest_text}, the largest Stata number, are written as \
              missing"
         ));
     }
     if !dropped_labels.is_empty() {
+        let range = match old_labels {
+            true => "whole numbers from -32767 to 32766",
+            false => "whole numbers",
+        };
         warnings.push(format!(
-            "a Stata file holds value labels only for whole numbers: labels of strings and other \
+            "a Stata file holds value labels only for {range}: labels of strings and other \
              values are left out for {}",
             dropped_labels.join(", ")
+        ));
+    }
+    if !cut_labels.is_empty() {
+        warnings.push(format!(
+            "a Stata 4 or 5 file holds variable labels of 31 bytes: cut for {}",
+            cut_labels.join(", ")
+        ));
+    }
+    if !cut_value_labels.is_empty() {
+        warnings.push(format!(
+            "a Stata 4 or 5 file holds value labels of 8 bytes: cut for {}",
+            cut_value_labels.join(", ")
         ));
     }
     let cases = data.case_count();
@@ -951,7 +1091,22 @@ pub(crate) fn write_dta(data: &Dataset, o: &DtaOptions) -> Result<(Vec<u8>, Vec<
         return Err("too many cases for this Stata version; use /VERSION=14".into());
     }
 
+    // the manual keeps 80 bytes; formats up to 105 hold 31
     let file_label = fit(data.file_label().unwrap_or_default(), 80)?;
+    let file_label = match layout.tagged {
+        true => file_label,
+        false => {
+            let short = fit(
+                data.file_label().unwrap_or_default(),
+                layout.data_label() - 1,
+            )?;
+            if short.len() < file_label.len() {
+                warnings
+                    .push("a Stata 4 or 5 file holds a file label of 31 bytes: it is cut".into());
+            }
+            short
+        }
+    };
     let stamp = chrono::Local::now().format("%d %b %Y %H:%M").to_string();
     let k = columns.len() as u64;
     let mut w = Writer {
@@ -984,7 +1139,7 @@ pub(crate) fn write_dta(data: &Dataset, o: &DtaOptions) -> Result<(Vec<u8>, Vec<
             .extend([format as u8, if o.big { 1 } else { 2 }, 1, 0]);
         w.uint(k, 2);
         w.uint(cases as u64, 4);
-        w.fixed(&file_label, 81);
+        w.fixed(&file_label, layout.data_label());
         w.fixed(stamp.as_bytes(), 18);
     }
     // each dictionary part, with its tag and its place in the map
@@ -998,8 +1153,13 @@ pub(crate) fn write_dta(data: &Dataset, o: &DtaOptions) -> Result<(Vec<u8>, Vec<
             w.tag(&format!("</{tag}>"));
         }
     };
+    let letters = format < 111;
     part(&mut w, 2, "variable_types", &|w| {
         for c in &columns {
+            let table = match letters {
+                true => &LETTERS,
+                false => &CODES,
+            };
             let code = match (layout.tagged, c.t) {
                 (true, Type::Str(n)) => n as u64,
                 (true, Type::StrL) => 32768,
@@ -1007,11 +1167,13 @@ pub(crate) fn write_dta(data: &Dataset, o: &DtaOptions) -> Result<(Vec<u8>, Vec<
                 (true, Type::Long) => 65528,
                 (true, Type::Int) => 65529,
                 (true, _) => 65530,
+                (false, Type::Str(n)) if letters => n as u64 + 127,
                 (false, Type::Str(n)) => n as u64,
-                (false, Type::Double) => 255,
-                (false, Type::Long) => 253,
-                (false, Type::Int) => 252,
-                (false, _) => 251,
+                // numbers: byte, int, long, float, double (a strL never comes here)
+                (false, t) => table
+                    .iter()
+                    .find(|(_, of)| *of == t)
+                    .map_or(255, |(code, _)| u64::from(*code)),
             };
             w.uint(code, if layout.tagged { 2 } else { 1 });
         }
@@ -1046,7 +1208,8 @@ pub(crate) fn write_dta(data: &Dataset, o: &DtaOptions) -> Result<(Vec<u8>, Vec<
     });
     part(&mut w, 8, "characteristics", &|w| {
         if !layout.tagged {
-            w.out.extend([0; 5]);
+            // no expansion fields: a zero type and a zero length
+            w.out.extend(vec![0; 1 + layout.expansion_length()]);
         }
     });
     let v_bytes = layout.v_bytes();
@@ -1068,13 +1231,28 @@ pub(crate) fn write_dta(data: &Dataset, o: &DtaOptions) -> Result<(Vec<u8>, Vec<
                     }
                     t => {
                         let x = c.numbers[case];
+                        // `.`: past the largest number; before format 113 the largest value
+                        let old = format < 113;
                         match t {
-                            Type::Byte => w.uint(x.map_or(101, |x| x as i8 as u8 as u64), 1),
-                            Type::Int => w.uint(x.map_or(32_741, |x| x as i16 as u16 as u64), 2),
-                            Type::Long => {
-                                w.uint(x.map_or(2_147_483_621, |x| x as i32 as u32 as u64), 4)
+                            Type::Byte => {
+                                let missing = if old { 127 } else { 101 };
+                                w.uint(x.map_or(missing, |x| x as i8 as u8 as u64), 1)
                             }
-                            _ => w.uint(x.map_or(0x7fe0_0000_0000_0000, f64::to_bits), 8),
+                            Type::Int => {
+                                let missing = if old { 32_767 } else { 32_741 };
+                                w.uint(x.map_or(missing, |x| x as i16 as u16 as u64), 2)
+                            }
+                            Type::Long => {
+                                let missing = if old { 2_147_483_647 } else { 2_147_483_621 };
+                                w.uint(x.map_or(missing, |x| x as i32 as u32 as u64), 4)
+                            }
+                            _ => {
+                                let missing = match format {
+                                    ..=105 => OLD_DOUBLE_MISSING.to_bits(),
+                                    _ => 0x7fe0_0000_0000_0000,
+                                };
+                                w.uint(x.map_or(missing, f64::to_bits), 8)
+                            }
                         }
                     }
                 }
@@ -1101,6 +1279,20 @@ pub(crate) fn write_dta(data: &Dataset, o: &DtaOptions) -> Result<(Vec<u8>, Vec<
     }
     part(&mut w, 11, "value_labels", &|w| {
         for c in columns.iter().filter(|c| !c.value_labels.is_empty()) {
+            if old_labels {
+                // n, the name, a padding byte, the 2-byte values and the 8-byte texts
+                w.uint(c.value_labels.len() as u64, 2);
+                w.fixed(c.name.as_bytes(), layout.name);
+                w.out.push(0);
+                for (value, _) in &c.value_labels {
+                    w.uint(*value as i16 as u16 as u64, 2);
+                }
+                for (_, text) in &c.value_labels {
+                    w.out
+                        .extend(text.iter().copied().chain(std::iter::repeat(0)).take(8));
+                }
+                continue;
+            }
             if layout.tagged {
                 w.tag("<lbl>");
             }
@@ -1187,7 +1379,7 @@ mod tests {
             "pikkuse_mõõt",
         ];
         assert_eq!(
-            stata_names(names, true),
+            stata_names(names, true, 32),
             [
                 "income_net",
                 "_weight",
@@ -1197,12 +1389,17 @@ mod tests {
                 "pikkuse_mõõt"
             ]
         );
-        assert_eq!(stata_names(names, false)[5], "v6");
+        assert_eq!(stata_names(names, false, 32)[5], "v6");
         let long = "a".repeat(40);
         let longer = format!("{long}b");
         assert_eq!(
-            stata_names([long.as_str(), longer.as_str()], true),
+            stata_names([long.as_str(), longer.as_str()], true, 32),
             ["a".repeat(32), format!("{}_2", "a".repeat(30))]
+        );
+        // before Stata 7 a name holds 8 bytes
+        assert_eq!(
+            stata_names(["satisfaction1", "satisfaction2", "id"], false, 8),
+            ["satisfac", "satisf_2", "id"]
         );
     }
 
@@ -1235,22 +1432,56 @@ mod tests {
 
     #[test]
     fn missing_codes_of_every_type() {
-        assert_eq!(number(Type::Byte, &[100], false), Some(100.0));
-        assert_eq!(number(Type::Byte, &[101], false), None);
-        assert_eq!(number(Type::Byte, &[0x81], false), Some(-127.0));
-        assert_eq!(number(Type::Int, &[0x7f, 0xe4], true), Some(32_740.0));
-        assert_eq!(number(Type::Int, &[0xe6, 0x7f], false), None);
-        assert_eq!(number(Type::Long, &[0x7f, 0xff, 0xff, 0xe5], true), None);
-        assert_eq!(number(Type::Float, &[0x7f, 0x00, 0x08, 0x00], true), None);
+        assert_eq!(number(Type::Byte, &[100], false, 118), Some(100.0));
+        assert_eq!(number(Type::Byte, &[101], false, 118), None);
+        assert_eq!(number(Type::Byte, &[0x81], false, 118), Some(-127.0));
+        assert_eq!(number(Type::Int, &[0x7f, 0xe4], true, 118), Some(32_740.0));
+        assert_eq!(number(Type::Int, &[0xe6, 0x7f], false, 118), None);
         assert_eq!(
-            number(Type::Float, &[0x40, 0x49, 0x0f, 0xdb], true),
+            number(Type::Long, &[0x7f, 0xff, 0xff, 0xe5], true, 118),
+            None
+        );
+        assert_eq!(
+            number(Type::Float, &[0x7f, 0x00, 0x08, 0x00], true, 118),
+            None
+        );
+        assert_eq!(
+            number(Type::Float, &[0x40, 0x49, 0x0f, 0xdb], true, 118),
             Some(f64::from(std::f32::consts::PI))
         );
         let dot_b = 0x7fe0_0200_0000_0000u64.to_le_bytes();
-        assert_eq!(number(Type::Double, &dot_b, false), None);
+        assert_eq!(number(Type::Double, &dot_b, false, 118), None);
         assert_eq!(
-            number(Type::Double, &(-2.5f64).to_bits().to_be_bytes(), true),
+            number(Type::Double, &(-2.5f64).to_bits().to_be_bytes(), true, 118),
             Some(-2.5)
+        );
+        // before format 113 only the largest value of each type is missing
+        assert_eq!(number(Type::Byte, &[101], false, 110), Some(101.0));
+        assert_eq!(number(Type::Byte, &[0x7e], false, 110), Some(126.0));
+        assert_eq!(number(Type::Byte, &[0x7f], false, 110), None);
+        assert_eq!(number(Type::Int, &[0x7f, 0xfe], true, 108), Some(32_766.0));
+        assert_eq!(number(Type::Int, &[0xff, 0x7f], false, 108), None);
+        assert_eq!(
+            number(Type::Long, &[0x7f, 0xff, 0xff, 0xe5], true, 111),
+            Some(2_147_483_621.0)
+        );
+        assert_eq!(
+            number(Type::Long, &[0x7f, 0xff, 0xff, 0xff], true, 111),
+            None
+        );
+        // the double missing value: 2^1023, and 2^333 up to format 105
+        let dot = 0x7fe0_0000_0000_0000u64.to_be_bytes();
+        assert_eq!(number(Type::Double, &dot, true, 108), None);
+        let old_dot = 2f64.powi(333).to_bits().to_be_bytes();
+        assert_eq!(number(Type::Double, &old_dot, true, 105), None);
+        assert_eq!(
+            number(Type::Double, &old_dot, true, 108),
+            Some(2f64.powi(333))
+        );
+        let below = (2f64.powi(333) * 0.75).to_bits().to_be_bytes();
+        assert_eq!(
+            number(Type::Double, &below, true, 104),
+            Some(2f64.powi(333) * 0.75)
         );
     }
 
@@ -1296,12 +1527,37 @@ mod tests {
     #[test]
     fn every_version_and_byte_order_round_trips() {
         let data = sample();
-        for version in [8, 10, 12, 13, 14] {
+        for (version, se) in [
+            (4, false),
+            (5, false),
+            (6, false),
+            (7, false),
+            (7, true),
+            (8, true),
+            (10, true),
+            (12, true),
+            (13, true),
+            (14, true),
+        ] {
             for big in [false, true] {
                 let o = DtaOptions {
                     big,
+                    se,
                     ..options(version)
                 };
+                let (bytes, _) = write_dta(&data, &o).unwrap();
+                let format = [
+                    (4, 105),
+                    (5, 105),
+                    (6, 108),
+                    (7, if se { 111 } else { 110 }),
+                ]
+                .iter()
+                .find(|(v, _)| *v == version)
+                .map(|(_, f)| *f);
+                if let Some(format) = format {
+                    assert_eq!(bytes[0], format, "version {version}");
+                }
                 let back = round_trip(&data, &o);
                 let numbers = |d: &Dataset, name: &str| -> Vec<Option<f64>> {
                     d.variable(name)
@@ -1585,6 +1841,125 @@ mod tests {
         assert_eq!(grade.value_labels(), [(Value::Number(4.0), "good".into())]);
         assert_eq!(grade.label(), Some("Hinne"));
         assert_eq!(grade.format(), "F8.0");
+    }
+
+    /// Stata 4 and 5 files: names of 8 bytes, labels of 31 bytes, value labels of 8 bytes for
+    /// values from -32767 to 32766, each cut with a warning; the double missing value is 2^333,
+    /// and larger numbers are written as missing.
+    #[test]
+    fn stata_5_files_keep_what_their_fields_hold() {
+        let mut d = Dataset::new(3);
+        d.set_numeric_values("satisfaction", vec![Some(1.0), Some(40_000.0), None])
+            .unwrap();
+        d.set_variable_label("satisfaction", Some("Satisfaction with the evening course"))
+            .unwrap();
+        d.set_value_labels(
+            "satisfaction",
+            vec![
+                (Value::Number(1.0), "very satisfied".into()),
+                (Value::Number(40_000.0), "out of range".into()),
+            ],
+        )
+        .unwrap();
+        d.set_numeric_values("x", vec![Some(0.5), None, Some(1e200)])
+            .unwrap();
+        d.set_file_label(Some("Evening course feedback, autumn wave 2026"));
+        let (bytes, warnings) = write_dta(&d, &options(5)).unwrap();
+        assert_eq!(bytes[0], 105);
+        let joined = warnings.join("\n");
+        for part in [
+            "satisfaction as satisfac",
+            "whole numbers from -32767 to 32766",
+            "variable labels of 31 bytes: cut for satisfaction",
+            "value labels of 8 bytes: cut for satisfaction",
+            "file label of 31 bytes",
+            "x: values above 1.74980072236366E100",
+        ] {
+            assert!(joined.contains(part), "{part}: {joined}");
+        }
+        // the last double of the data, before the one value label, is the missing value 2^333
+        let labels = 2 + 9 + 1 + 2 + 8;
+        let last = &bytes[bytes.len() - labels - 8..][..8];
+        assert_eq!(last, 2f64.powi(333).to_le_bytes());
+        let (back, _) = read_dta(&bytes, None).unwrap();
+        let s = back.variable("satisfac").unwrap();
+        assert_eq!(s.label(), Some("Satisfaction with the evening c"));
+        assert_eq!(s.value_labels(), [(Value::Number(1.0), "very sat".into())]);
+        let x: Vec<Option<f64>> = back
+            .variable("x")
+            .unwrap()
+            .numeric()
+            .unwrap()
+            .iter()
+            .collect();
+        assert_eq!(x, [Some(0.5), None, None]);
+        assert_eq!(back.file_label(), Some("Evening course feedback, autumn"));
+    }
+
+    /// A format 104 file as Stata 4 lays it out: a 32-byte data label and no time stamp, type
+    /// letters, 9-byte names, 7-byte formats, 32-byte labels, no expansion fields, and value
+    /// labels of 8 bytes for 2-byte values. Most significant byte first.
+    #[test]
+    fn hand_built_104_file_reads() {
+        let mut f: Vec<u8> = vec![104, 1, 1, 0, 0, 2, 0, 0, 0, 3];
+        let fixed = |f: &mut Vec<u8>, text: &str, size: usize| {
+            f.extend(text.as_bytes());
+            f.extend(std::iter::repeat_n(0, size - text.len()));
+        };
+        fixed(&mut f, "Garden plots", 32);
+        f.extend([b'i', 127 + 4]);
+        fixed(&mut f, "plot", 9);
+        fixed(&mut f, "crop", 9);
+        f.extend([0; 6]);
+        fixed(&mut f, "%8.0g", 7);
+        fixed(&mut f, "%4s", 7);
+        fixed(&mut f, "plotlbl", 9);
+        fixed(&mut f, "", 9);
+        fixed(&mut f, "Plot number", 32);
+        fixed(&mut f, "Main crop", 32);
+        for (plot, crop) in [
+            ([0, 1], *b"bean"),
+            ([0x7f, 0xff], *b"kale"),
+            ([0xff, 0xfe], *b"pea\0"),
+        ] {
+            f.extend(plot);
+            f.extend(crop);
+        }
+        f.extend([0, 2]);
+        fixed(&mut f, "plotlbl", 9);
+        f.push(0);
+        f.extend([0xff, 0xfe, 0, 1]);
+        fixed(&mut f, "shed", 8);
+        fixed(&mut f, "north", 8);
+        let (d, warnings) = read_dta(&f, None).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(d.file_label(), Some("Garden plots"));
+        let plot = d.variable("plot").unwrap();
+        let values: Vec<Option<f64>> = plot.numeric().unwrap().iter().collect();
+        assert_eq!(values, [Some(1.0), None, Some(-2.0)]);
+        assert_eq!(plot.label(), Some("Plot number"));
+        assert_eq!(
+            plot.value_labels(),
+            [
+                (Value::Number(-2.0), "shed".into()),
+                (Value::Number(1.0), "north".into())
+            ]
+        );
+        let crop: Vec<&str> = d
+            .variable("crop")
+            .unwrap()
+            .string()
+            .unwrap()
+            .iter()
+            .collect();
+        assert_eq!(crop, ["bean", "kale", "pea"]);
+        // Stata 3 and older are named in the error
+        f[0] = 103;
+        assert!(
+            read_dta(&f, None)
+                .unwrap_err()
+                .contains("Stata 3 and older")
+        );
     }
 
     #[test]

@@ -7438,7 +7438,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  \x20   [/TEXTOPTIONS [DELIMITER='c'] [QUALIFIER='c'] [DECIMAL=DOT | COMMA] [FORMAT=PLAIN | VARIABLE]]\n\
                  \x20   [/EXCELOPTIONS SHEET='name'] [/ENCODING='name' [BOM=YES | NO]] [/UNSELECTED=RETAIN | DELETE]\n\
                  \x20   [/KEEP=varlist] [/DROP=varlist] [/RENAME=(old = new) ...] [/MAP]\n\
-                 \x20   [/VERSION=8 to 14] [/EDITION=INTERCOOLED | SE].\n\
+                 \x20   [/VERSION=4 to 14] [/EDITION=INTERCOOLED | SE].\n\
                  TYPE may be left out for a .csv, .xlsx or .dta file; TYPE=XLSX is short for XLS /VERSION=12. An\n\
                  existing file is overwritten only with REPLACE. FIELDNAMES writes a first row of names\n\
                  (VALUE=LABELS: the variable labels, else the names). CELLS=LABELS writes the value label where\n\
@@ -7455,14 +7455,18 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  Workbook: numbers keep their display format and dates and times are Excel dates;\n\
                  system-missing is #NULL!. EXCELOPTIONS names the sheet (default Sheet1); more cases than a\n\
                  sheet holds continue on further sheets.\n\
-                 Stata: VERSION is the Stata release that reads the file (default 14; 8 and 9 give format\n\
-                 113, 10 and 11 format 114, 12 format 115, 13 format 117, 14 and later format 118).\n\
+                 Stata: VERSION is the Stata release that reads the file (default 14; 4 and 5 give format\n\
+                 105, 6 format 108, 7 format 110 (111 with SE), 8 and 9 format 113, 10 and 11 format 114, 12\n\
+                 format 115, 13 format 117, 14 and later format 118).\n\
                  INTERCOOLED (the default) keeps up to 2047 variables and 80 bytes of each string; SE keeps\n\
                  32767 variables and 244 bytes before Stata 13, whole strings from 13 on (over 2045 bytes as\n\
-                 strL). Names keep their case: characters other than letters, digits and _ become _, and\n\
-                 names are cut to 32 bytes and made unique; before Stata 14 a name that is not ASCII becomes\n\
-                 v and its position. Variable labels and the file label keep 80 bytes. Value labels go with\n\
-                 numeric variables, for whole values up to 2147483620 (80 bytes each for Stata 8). Dates\n\
+                 strL). Stata 4 to 6 have one edition, with the limits of INTERCOOLED. Names keep their case:\n\
+                 characters other than letters, digits and _ become _, and names are cut to 32 bytes (8\n\
+                 before Stata 7) and made unique; before Stata 14 a name that is not ASCII becomes v and its\n\
+                 position. Variable labels and the file label keep 80 bytes (31 for Stata 4 and 5, with a\n\
+                 warning). Value labels go with numeric variables, for whole values up to 2147483620 (80\n\
+                 bytes each for Stata 6 to 8; for Stata 4 and 5 values from -32767 to 32766 and 8 bytes\n\
+                 each, with a warning). Dates\n\
                  become %td days since 1960, dates with a time %tc milliseconds; times and other numbers\n\
                  are plain. User-missing values stay valid values unless MISSING=RECODE. Text is UTF-8 from\n\
                  Stata 14 on, else in ENCODING (default: the system's code page).\n\
@@ -7568,7 +7572,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         name: "GET STATA",
         summary: "Read a Stata data file (.dta) and make it the active dataset.",
         syntax: "GET STATA FILE='path' | handle [/ENCODING='name'].\n\
-                 Reads formats 113 to 119 (Stata 8 to 19), in either byte order. ENCODING names the code\n\
+                 Reads formats 104 to 119 (Stata 4 to 19), in either byte order. ENCODING names the code\n\
                  page of text in files older than Stata 14 (LOCALE and SYSTEM: the system's); without it\n\
                  such text is UTF-8 when it reads as UTF-8, else in the system's code page. Newer files\n\
                  are always UTF-8.\n\
