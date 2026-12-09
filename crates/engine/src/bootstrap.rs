@@ -606,8 +606,12 @@ impl Engine {
         // a supported procedure whose chosen output holds no resampled table would use
         // BOOTSTRAP up without a word
         if spots.is_empty() && !tables.is_empty() && data.case_count() > 0 {
-            let mut titles: Vec<&str> = wanted.iter().map(|t| t.title).collect();
-            titles.dedup();
+            let mut titles: Vec<&str> = Vec::new();
+            for t in &wanted {
+                if !titles.contains(&t.title) {
+                    titles.push(t.title);
+                }
+            }
             self.warn(format!(
                 "BOOTSTRAP found no table to resample: {} made none of {}; it ran on the data \
                  as usual",
