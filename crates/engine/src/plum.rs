@@ -27,6 +27,7 @@
 use crate::crosstabs::{Key, categories, distinct_keys};
 use crate::descriptives::{case_weights, number};
 use crate::dist::{chi_square_p, ln_gamma, normal_cdf, normal_quantile};
+use crate::genlin::{root_mean_squares, separation};
 use crate::glm::{
     Data, Effect, design, effects_of, find_effect, ginverse, ginverse_scaled, key_value_text,
     parameter_name,
@@ -42,6 +43,10 @@ use std::f64::consts::PI;
 
 /// The most thresholds a model is fitted with: its information matrix is dense.
 const MOST_THRESHOLDS: usize = 5000;
+
+pub(crate) const COMPLETE_SEPARATION: &str = "Complete separation: every case is in a category that the model gives a probability above 0.99, so no maximum likelihood estimates exist; the estimates of the last iteration are shown without standard errors";
+
+pub(crate) const QUASI_SEPARATION: &str = "Quasi-complete separation: some cases are in a category that the model gives a probability above 0.99 (or a category has a probability below 0.001) and the information matrix is nearly singular, so some maximum likelihood estimates do not exist; the estimates of the last iteration are shown without standard errors";
 
 /// The inverse link F, its density f and the derivative of the density.
 pub(crate) fn cdf(link: PlumLink, x: f64) -> f64 {
@@ -302,6 +307,43 @@ impl Model<'_> {
             information,
         })
     }
+
+    /// Separation of the data at `b`, by the rule the manual gives for this ordinal model in
+    /// its generalized linear models chapter: Some(true) complete (every case gets its own
+    /// category with a probability above 0.99), Some(false) quasi-complete (some case does, or
+    /// a category probability is below 0.001, and the information matrix is nearly singular),
+    /// None neither. `information` is the expected information at `b` with the counts as
+    /// frequencies; each column is judged in units of its root mean square.
+    pub(crate) fn separation(&self, b: &[f64], information: &Matrix) -> Option<bool> {
+        let mut own = Vec::new();
+        let mut smallest = f64::INFINITY;
+        for (i, counts) in self.counts.iter().enumerate() {
+            if counts.iter().sum::<f64>() <= 0.0 {
+                continue;
+            }
+            let p = cell_probabilities(&self.cumulative(b, i));
+            smallest = p.iter().fold(smallest, |m, v| m.min(*v));
+            own.extend(
+                counts
+                    .iter()
+                    .zip(&p)
+                    .filter(|(n, _)| **n > 0.0)
+                    .map(|(_, p)| Some(*p)),
+            );
+        }
+        let weights: Vec<f64> = self.counts.iter().map(|r| r.iter().sum()).collect();
+        let x_rms = root_mean_squares(self.x, &weights);
+        // the thresholds are intercepts; the location columns come once, or once per threshold
+        let blocks = if self.parallel { 1 } else { self.k() };
+        let mut rms = vec![1.0; self.k()];
+        for _ in 0..blocks {
+            rms.extend_from_slice(&x_rms);
+        }
+        if self.pz() > 0 {
+            rms.extend(root_mean_squares(self.z, &weights));
+        }
+        separation(&own, smallest, information, &rms)
+    }
 }
 
 /// One row of the iteration history: step-halvings, kernel log-likelihood, parameters.
@@ -316,6 +358,8 @@ struct Estimate {
     eval: Eval,
     history: Vec<Iteration>,
     converged: bool,
+    /// The iterations stopped because neither information matrix gave a direction of ascent.
+    stalled: bool,
 }
 
 /// Puts out-of-order thresholds back in order: a pair out of order both take their mean.
@@ -358,9 +402,12 @@ fn maximize(
         b: b.clone(),
     }];
     let mut converged = c.mxiter == 0;
+    let mut stalled = false;
     for _ in 0..c.mxiter {
-        // Newton-Raphson; the expected information where the observed one gives no ascent
-        let direction = solve(&negated(&eval.hessian), &eval.gradient)
+        // Newton-Raphson; the expected information where the observed one gives no ascent.
+        // When both are singular (an estimate running off to infinity, as with separated data)
+        // the iterations stop at the estimates they have.
+        let Some(direction) = solve(&negated(&eval.hessian), &eval.gradient)
             .filter(|d| {
                 d.iter()
                     .zip(&eval.gradient)
@@ -368,7 +415,11 @@ fn maximize(
                     .sum::<f64>()
                     > 0.0
             })
-            .or_else(|| solve(&eval.information, &eval.gradient))?;
+            .or_else(|| solve(&eval.information, &eval.gradient))
+        else {
+            stalled = true;
+            break;
+        };
         let mut step = 1.0;
         let mut accepted = None;
         for halvings in 0..c.mxstep {
@@ -416,6 +467,7 @@ fn maximize(
         eval,
         history,
         converged,
+        stalled,
     })
 }
 
@@ -993,11 +1045,21 @@ impl Engine {
             Some(f) => (&full_model, f),
             None => (&location_model, located),
         };
-        if !fit.converged {
-            warnings.push(format!(
+        // separation, checked after the last iteration: its warning explains how the
+        // iterations ended, and estimates that do not exist get no standard errors
+        let separated = model.separation(&fit.b, &fit.eval.information);
+        match separated {
+            Some(true) => warnings.push(COMPLETE_SEPARATION.into()),
+            Some(false) => warnings.push(QUASI_SEPARATION.into()),
+            None if fit.stalled => warnings.push(format!(
+                "The information matrix became singular after {} iterations, so the iterations stopped; the results may not be final",
+                fit.history.len() - 1
+            )),
+            None if !fit.converged => warnings.push(format!(
                 "The estimates did not converge within {} iterations (MXITER) or the log-likelihood could not be increased by step-halving (MXSTEP); the results may not be final",
                 criteria.mxiter
-            ));
+            )),
+            None => {}
         }
         let size = model.size();
         let (covariance, rank) = {
@@ -1009,14 +1071,18 @@ impl Engine {
                 ginverse_scaled(&fit.eval.information, criteria.singular)
             }
         };
-        if rank < size {
+        if rank < size && separated.is_none() {
             warnings.push(
                 "The information matrix is singular; the standard errors of some parameters are not shown".into(),
             );
         }
         // back to the columns as given: the estimates, their covariance and the history
         let t = rescale.matrix(model);
-        let covariance = multiply(&multiply(&t, &covariance), &transpose(&t));
+        let covariance = if separated.is_some() {
+            vec![vec![f64::NAN; size]; size]
+        } else {
+            multiply(&multiply(&t, &covariance), &transpose(&t))
+        };
         let apply_t = |b: &[f64]| -> Vec<f64> {
             t.iter()
                 .map(|row| row.iter().zip(b).map(|(a, v)| a * v).sum())
@@ -1314,7 +1380,18 @@ impl Engine {
                 }));
             }
         }
-        for (n, t) in command.tests.iter().enumerate() {
+        if separated.is_some() && !command.tests.is_empty() {
+            warnings.push(
+                "TEST is left out: with separated data the estimates have no standard errors"
+                    .into(),
+            );
+        }
+        let tests = if separated.is_some() {
+            &[][..]
+        } else {
+            &command.tests[..]
+        };
+        for (n, t) in tests.iter().enumerate() {
             // every parameter in order: thresholds, location, scale, with redundant ones
             let blocks: [(usize, &[Effect]); 2] = [
                 (k, &location),

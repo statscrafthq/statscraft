@@ -4424,7 +4424,12 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  every cell. The fit is Newton-Raphson from thresholds at the cumulative shares of the categories and\n\
                  the other parameters 0 (the location part first when SCALE is given), each step halved up to MXSTEP\n\
                  times while the log likelihood would fall; it stops when no parameter moves PCONVERGE or more, the\n\
-                 log likelihood changes less than LCONVERGE (absolute or relative), or after MXITER iterations.\n\
+                 log likelihood changes less than LCONVERGE (absolute or relative), or after MXITER iterations;\n\
+                 it also stops when no information matrix gives a direction. The data are separated when the\n\
+                 fitted model gives every case its own category with a probability above 0.99 (complete), or when\n\
+                 some case gets that (or some category a probability below 0.001) while the information matrix is\n\
+                 nearly singular (quasi-complete). Then no maximum likelihood estimates exist: a warning says so,\n\
+                 the estimates of the last iteration have no standard errors, and TEST is left out.\n\
                  Tables: Case Processing Summary and Model Fitting Information (-2 log likelihood of the thresholds\n\
                  alone and of the final model, their difference as a chi-square) always; Goodness-of-Fit (FIT:\n\
                  Pearson and deviance over the pooled cells), Pseudo R-Square (SUMMARY: Cox and Snell, Nagelkerke,\n\

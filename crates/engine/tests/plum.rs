@@ -695,3 +695,91 @@ fn a_scale_model_with_many_categories_gives_the_cumulative_logits() {
         assert_close(est, 0.0, 1e-5, row);
     }
 }
+
+/// Invented data with quasi-complete separation: the five cases with g = 1 are all in category
+/// 1, the ten with g = 2 are spread over 1, 2 and 3 (2, 4 and 4 cases).
+const QUASI: &str = "DATA LIST FREE /y g.
+BEGIN DATA.
+1 1 1 1 1 1 1 1 1 1
+2 2 1 2 3 2 2 2 3 2 2 2 1 2 3 2 2 2 3 2
+END DATA.
+";
+
+/// Invented data with complete separation: x below 3.5 is always category 1, x between 3.5 and
+/// 6.5 category 2, x above 6.5 category 3.
+const COMPLETE: &str = "DATA LIST FREE /y x.
+BEGIN DATA.
+1 1 1 2 1 3 2 4 2 5 2 6 3 7 3 8 3 9 1 1.5 2 5.5 3 8.5
+END DATA.
+";
+
+fn assert_no_standard_errors(tables: &[Table], rows: &[&str]) {
+    for row in rows {
+        for column in ["Std. Error", "Wald", "Sig."] {
+            assert!(
+                matches!(cell(tables, "Parameter Estimates", row, column), Cell::Empty),
+                "{row} / {column}: {:?}",
+                cell(tables, "Parameter Estimates", row, column)
+            );
+        }
+    }
+}
+
+/// Quasi-complete separation: the g = 1 effect has no finite estimate (the likelihood rises
+/// without end as it goes to minus infinity), while the thresholds settle where the g = 2 cases
+/// alone put them, log(2/8) and log(6/4) (lab/oracles/w4d-separation: an independent cumulative
+/// logit fit gives the same thresholds and calls its Hessian singular). The fit ends with the
+/// estimates it has, a warning names the separation, and no standard error is shown; it used to
+/// stop with an error about a cell without probability, for every link.
+#[test]
+fn quasi_complete_separation_keeps_the_thresholds_without_standard_errors() {
+    for link in ["LOGIT", "PROBIT"] {
+        let mut engine = Engine::default();
+        let t = run(
+            &mut engine,
+            &format!("{QUASI}PLUM y BY g /LINK = {link} /PRINT = PARAMETER."),
+        );
+        let warnings = engine.warnings();
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.starts_with("Quasi-complete separation")),
+            "{link}: {warnings:?}"
+        );
+        assert!(
+            !warnings.iter().any(|w| w.contains("did not converge")),
+            "{link}: {warnings:?}"
+        );
+        assert_no_standard_errors(
+            &t,
+            &["Threshold / [y=1]", "Threshold / [y=2]", "Location / [g=1]"],
+        );
+        if link == "LOGIT" {
+            let pe = "Parameter Estimates";
+            let y1 = number(cell(&t, pe, "Threshold / [y=1]", "Estimate"));
+            let y2 = number(cell(&t, pe, "Threshold / [y=2]", "Estimate"));
+            assert_close(y1, (2.0_f64 / 8.0).ln(), 1e-6, "[y=1]");
+            assert_close(y2, (6.0_f64 / 4.0).ln(), 1e-6, "[y=2]");
+            assert!(number(cell(&t, pe, "Location / [g=1]", "Estimate")) < -10.0);
+        }
+    }
+}
+
+/// Complete separation: every case gets its own category with a probability near 1 as the
+/// estimates grow, so none of them exists (lab/oracles/w4d-separation). The warning says so,
+/// instead of only that the fit did not converge, and no standard error is shown.
+#[test]
+fn complete_separation_is_named_and_has_no_standard_errors() {
+    let mut engine = Engine::default();
+    let t = run(&mut engine, &format!("{COMPLETE}PLUM y WITH x /PRINT = PARAMETER."));
+    let warnings = engine.warnings();
+    assert!(
+        warnings.iter().any(|w| w.starts_with("Complete separation")),
+        "{warnings:?}"
+    );
+    assert!(
+        !warnings.iter().any(|w| w.contains("did not converge")),
+        "{warnings:?}"
+    );
+    assert_no_standard_errors(&t, &["Threshold / [y=1]", "Threshold / [y=2]", "Location / x"]);
+}
