@@ -1488,3 +1488,22 @@ fn unit_effective_base_weights_give_the_unweighted_chi_square_and_means_tests() 
         assert!((x - y).abs() < 1e-12 * x.abs().max(1.0), "{a:?} {b:?}");
     }
 }
+
+#[test]
+fn the_caption_of_means_by_a_set_pools_only_the_pair() {
+    // a set's columns always pool the variance of the two compared, whatever MEANSVARIANCE says,
+    // and the caption no longer says that the variance is pooled from all tested categories too
+    for options in ["", " MEANSVARIANCE=TESTEDCATS"] {
+        let tables = run(
+            "survey_basic.sav",
+            &format!("{SETS}CTABLES /TABLE age [MEAN] BY $q5 /COMPARETEST TYPE=MEAN{options}."),
+        )
+        .unwrap();
+        let caption = tables
+            .iter()
+            .find_map(|t| t.caption.clone().filter(|c| c.contains("column means")))
+            .expect("a caption of the test");
+        assert!(!caption.contains("pooled from all tested categories,"), "{caption}");
+        assert!(caption.contains("pooled from the two categories compared"), "{caption}");
+    }
+}

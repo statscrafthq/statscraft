@@ -51,6 +51,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - The Excel export shows values in a DOT format with thousands grouped, as COMMA values are.
 - [CTABLES](docs/commands/ctables.md) shows a period, the default of FORMAT MISSING, in a cell with cases whose statistic cannot be computed (a standard deviation of one case, say); such cells were empty, like cells without cases.
 - [CTABLES](docs/commands/ctables.md) TOTALS [VALIDN] and [TOTALN] work on a multiple response set as on a categorical variable; they were refused.
+- [CTABLES](docs/commands/ctables.md) COMPARETEST TYPE=MEAN with a multiple response set no longer says in its caption that the variance is pooled from all tested categories; a set pools the two categories compared.
 
 ## 0.62.0 (2026-12-08)
 

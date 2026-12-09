@@ -1480,10 +1480,11 @@ fn comparison_caption(
     };
     let means = spec.kind == CompareKind::Means;
     let (what, smaller) = if means {
-        let pooled = if spec.pool_all {
-            "pooled from all tested categories"
-        } else {
-            "pooled from the two categories compared"
+        // a set always pools the two categories compared, as its own sentence below says
+        let pooled = match (spec.pool_all, with_sets) {
+            (true, false) => "pooled from all tested categories",
+            (true, true) => "pooled from all tested categories of a categorical variable",
+            (false, _) => "pooled from the two categories compared",
         };
         (
             format!("Two-sided t-tests of the equality of column means, variance {pooled}{base}"),
