@@ -368,7 +368,7 @@ impl Problem<'_> {
         let zero_fitted = m.iter().filter(|&&v| v <= 0.0).count();
         let df = n.len() as f64 - parameters as f64;
         // the Algorithms chapter's count: cells minus parameters minus cells fitted as 0, the
-        // rule LOGLINEAR and GENLOG follow too; it never goes below 0
+        // rule LOGLINEAR and GENLOG follow too; shown as 0 below 0, which the table's note says
         let adjusted_df = (df - zero_fitted as f64).max(0.0);
         Fit {
             zero_fitted,
@@ -842,12 +842,22 @@ impl Context<'_> {
         }
         let adjusted = fit.adjusted_df();
         let sig = |chi: f64| number((adjusted > 0.0).then(|| chi_square_p(chi, adjusted)));
-        let note = (fit.zero_fitted > 0).then(|| {
-            format!(
+        let mut notes = Vec::new();
+        if fit.zero_fitted > 0 {
+            notes.push(format!(
                 "{} cell(s) are fitted as 0; df is adjusted for them (unadjusted df {}).",
                 fit.zero_fitted, fit.df
-            )
-        });
+            ));
+        }
+        if fit.df < fit.zero_fitted as f64 {
+            notes.push(
+                "The cells fitted as 0 outnumber the unadjusted df, so the df is shown as 0 and Sig. is empty."
+                    .into(),
+            );
+        } else if adjusted <= 0.0 {
+            notes.push("Sig. is empty: the model has no degrees of freedom.".into());
+        }
+        let note = (!notes.is_empty()).then(|| notes.join(" "));
         tables.push(table(
             "Goodness-of-Fit Tests",
             1,
