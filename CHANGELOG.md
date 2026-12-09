@@ -49,6 +49,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - [ONEWAY](docs/commands/oneway.md) /POLYNOMIAL shows the unweighted trend rows only for equally spaced groups also when the group codes are very small numbers (below about 1E-9 apart).
 - A cut point that a test computes from the data (the mean in [NPAR TESTS](docs/commands/npar-tests.md) /RUNS(MEAN) and NPTESTS RUNS, the midpoint in [NPTESTS](docs/commands/nptests.md) BINOMIAL) now treats values equal to it as equal: decimal data such as 0.1, 0.4 and 0.7 no longer put the cases at 0.4 on the wrong side through a rounding error, and the same data in another unit give the same test.
 - The Wilcoxon signed-rank tests of [NPAR TESTS](docs/commands/npar-tests.md) and [NPTESTS](docs/commands/nptests.md) count differences that are equal in the decimal data (such as 0.3 - 0.1 and 0.5 - 0.3) as ties, so the result no longer changes with the unit of the data.
+- The MIDPOINT rule of [PROPORTIONS](docs/commands/proportions.md) (/ONESAMPLE SUCCESS=MIDPOINT and /INDEPENDENTSAMPLES SELECT=MIDPOINT) now counts the cases whose value equals the middle of the range as at or above it: for data at 0.1, 0.15 and 0.2 the cases at 0.15 were put below the midpoint by a rounding error, and the group label showed 0.15000000000000002.
 
 ## 0.62.0 (2026-12-08)
 
