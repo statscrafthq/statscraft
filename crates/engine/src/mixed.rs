@@ -1476,7 +1476,6 @@ fn solve_pd(a: &Matrix, b: &[f64]) -> Option<Vec<f64>> {
     cholesky_inverse(a).map(|(inv, _)| mat_vec(&inv, b))
 }
 
-/// Indices of the distinct value combinations of `columns` over `rows`, in ascending order.
 /// Leaves out of a random effects fit the columns that `used` rejects, and any effect left
 /// without a column; returns the new place of every old column. Only the effects and the column
 /// count of such a fit are read afterwards.
@@ -1500,6 +1499,7 @@ fn keep_columns(fit: &mut Fit, used: &dyn Fn(usize) -> bool) -> Vec<Option<usize
     at
 }
 
+/// Indices of the distinct value combinations of `columns` over `rows`, in ascending order.
 fn index_by(rows: &[usize], columns: &[&Vec<Option<Key>>]) -> (Vec<usize>, Vec<Vec<usize>>) {
     let key = |k: usize| -> Vec<&Key> {
         columns
