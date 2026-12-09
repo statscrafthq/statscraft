@@ -277,7 +277,8 @@ fn a_power_of_ten_scales_a_wide_range_of_values() {
         &[&[2.841e-10, 5.937, 4.12e9]],
         "exact",
     );
-    assert_eq!(tables[1].formats[0][1], "E13");
+    // an E format without decimals fills its width with them
+    assert_eq!(tables[1].formats[0][1], "E13.5");
 }
 
 #[test]
@@ -1423,8 +1424,8 @@ PRINT RANK({1, 1/z; 2, 3}).
 PRINT GRADE({3, n, 1, 2}).
 PRINT RNKORDER({3, -n, 1, n}).
 PRINT GRADE({3, 1/z, 1, 2}).
-COMPUTE t = NOT {n, 1, 0, -1}.
-PRINT t.
+COMPUTE nt = NOT {n, 1, 0, -1}.
+PRINT nt.
 PRINT ({n, 1} AND 1).",
     );
     let got: Vec<String> = tables.iter().map(shown).collect();
