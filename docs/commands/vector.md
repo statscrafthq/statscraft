@@ -11,7 +11,7 @@ VECTOR name = first TO last [/ ...].
 VECTOR prefix [, prefix ...] (n [format]) [/ ...].
 ```
 
-The first form refers to existing variables, all numeric or all strings of one width; the second creates prefix1 to prefixn (in the SET FORMAT format, or the format given). v(i) reads an element in expressions and is a target of COMPUTE and IF. A vector lasts until the next procedure.
+The first form refers to existing variables, all numeric or all strings of one width; the second creates prefix1 to prefixn (in the SET FORMAT format, or the format given). v(i) reads an element in expressions and is a target of COMPUTE and IF. An index that is missing or outside 1 to n reads system-missing, and as a target changes nothing; either way a warning says so. A vector lasts until the next procedure.
 
 ## Example
 

@@ -131,8 +131,14 @@ fn vectors_read_and_assign_elements() {
     assert_eq!(show(data, "n3"), "30 60 .");
     assert_eq!(data.variable("n1").unwrap().format(), "F4.1");
     assert_eq!(show(data, "last"), "3 6 .");
-    // an index outside the vector reads missing and assigns nothing
+    // an index outside the vector reads missing and assigns nothing, with a warning either way
     assert_eq!(show(data, "bad"), "1 . .");
+    let read = "an index of v is missing or outside 1 to 3; those cases read system-missing";
+    assert!(
+        result.commands.iter().any(|c| c.warnings == [read]),
+        "{:?}",
+        result.commands.iter().map(|c| &c.warnings).collect::<Vec<_>>()
+    );
     assert_eq!(
         result.commands.last().unwrap().warnings,
         ["an index of n is missing or outside 1 to 3; those cases are not assigned"]

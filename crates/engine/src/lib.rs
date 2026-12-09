@@ -951,6 +951,9 @@ pub struct Engine {
     loop_depth: usize,
     /// How many DO REPEAT structures run inside one another.
     repeat_depth: usize,
+    /// Warnings an expression gives while it runs on the shared engine (an index outside its
+    /// vector); `execute` moves them to the warnings of the command.
+    pub(crate) notes: std::cell::RefCell<Vec<String>>,
     /// TIME PROGRAM: the transformations that define time-dependent covariates for COXREG.
     time_program: Option<coxreg::TimeProgram>,
     /// MODEL PROGRAM: the parameters, the model program and the derivatives program for NLR.
@@ -1189,7 +1192,13 @@ fn is_transformation(command: &Command) -> bool {
 
 impl Engine {
     pub fn execute(&mut self, command: &Command) -> Result<Vec<Table>, Error> {
-        let mut tables = self.execute_inner(command)?;
+        let result = self.execute_inner(command);
+        for note in self.notes.take() {
+            if !self.warnings.contains(&note) {
+                self.warnings.push(note);
+            }
+        }
+        let mut tables = result?;
         for table in &mut tables {
             table.title = title_line(&table.title);
         }

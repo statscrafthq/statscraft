@@ -1028,6 +1028,19 @@ impl Evaluator<'_> {
             let Column::Number(indexes) = self.eval(index)? else {
                 return Err(Error(format!("the index of {name} must be a number")));
             };
+            // as for a target: a case whose index names no element is said, not left silent
+            let size = variables.len() as f64;
+            let outside = indexes.iter().enumerate().any(|(case, index)| {
+                self.active.is_none_or(|active| active[case])
+                    && !index.is_some_and(|i| i.fract() == 0.0 && i >= 1.0 && i <= size)
+            });
+            if outside {
+                self.engine.notes.borrow_mut().push(format!(
+                    "an index of {name} is missing or outside 1 to {}; those cases read \
+                     system-missing",
+                    variables.len()
+                ));
+            }
             return crate::loops::element_values(self.data, variables, &indexes);
         }
         if upper == "LAG" {

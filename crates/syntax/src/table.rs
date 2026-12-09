@@ -1130,7 +1130,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  VECTOR prefix [, prefix ...] (n [format]) [/ ...].\n\
                  The first form refers to existing variables, all numeric or all strings of one width;\n\
                  the second creates prefix1 to prefixn (in the SET FORMAT format, or the format given). v(i) reads an element\n\
-                 in expressions and is a target of COMPUTE and IF. A vector lasts until the next procedure.",
+                 in expressions and is a target of COMPUTE and IF. An index that is missing or outside 1 to n\n\
+                 reads system-missing, and as a target changes nothing; either way a warning says so. A vector\n\
+                 lasts until the next procedure.",
         example: "VECTOR q = q1 TO q10 / new (5, F2).",
         parse: loops::vector,
     },
