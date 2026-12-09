@@ -1233,3 +1233,156 @@ END DATA.
     );
     assert!(tables.iter().any(|t| t.title == "Eigenvalues"));
 }
+
+/// Two groups of five and one case in group 3, invented.
+const SMALL: &str = "DATA LIST FREE / g x y.
+BEGIN DATA
+1 2.0 3.1
+1 3.0 2.2
+1 4.0 4.5
+1 5.0 3.9
+1 3.5 5.0
+2 6.0 6.2
+2 7.0 5.1
+2 8.0 7.4
+2 6.5 8.0
+2 7.5 6.9
+";
+
+fn numbers_from(row: &[Cell], at: &[usize]) -> Vec<f64> {
+    at.iter()
+        .map(|&i| match &row[i] {
+            Cell::Number(n) => *n,
+            _ => f64::NAN,
+        })
+        .collect()
+}
+
+#[test]
+fn cross_validation_leaves_out_a_group_that_the_left_out_case_empties() {
+    let mut engine = Engine::default();
+    let tables = run_on(
+        &mut engine,
+        &format!(
+            "{SMALL}3 4.0 9.0\nEND DATA.\nDISCRIMINANT GROUPS=g(1,3) /VARIABLES=x y \
+             /STATISTICS=TABLE CROSSVALID /PLOT=CASES."
+        ),
+    );
+    // R (lab/oracles/fix-discrim-audit/precise.R): without case 11 only groups 1 and 2 are
+    // left; its squared distances under their pooled rule are 23.54 and 20.61, so it goes to 2
+    let t = find(&tables, "Casewise Statistics");
+    let row = &t.rows[21];
+    assert_eq!(label(&row[0]), "");
+    assert_eq!(label(&row[3]), "2**");
+    assert_eq!(label(&row[8]), "1");
+    assert_near(
+        &numbers_from(row, &[1, 6, 7, 9, 10]),
+        &[
+            11.0,
+            0.812540975776788,
+            20.6094545454545,
+            0.187459024223212,
+            23.5426666666667,
+        ],
+        1e-9,
+        "case 11 cross-validated",
+    );
+    let caption = find(&tables, "Classification Results")
+        .caption
+        .clone()
+        .unwrap();
+    assert!(
+        caption.contains("90.9% of cross-validated grouped cases correctly classified"),
+        "{caption}"
+    );
+    assert!(engine.warnings().is_empty(), "{:?}", engine.warnings());
+
+    // with two groups, leaving out the lone case of group 3 leaves one group: no rule, so the
+    // case is left out of the cross-validated results with a warning
+    let tables = run_on(
+        &mut engine,
+        &format!(
+            "{}3 4.0 9.0\nEND DATA.\nDISCRIMINANT GROUPS=g(2,3) /VARIABLES=x y \
+             /STATISTICS=TABLE CROSSVALID.",
+            SMALL.replace("\n1 ", "\n0 ")
+        ),
+    );
+    assert!(
+        engine
+            .warnings()
+            .iter()
+            .any(|w| w.contains("case 11 cannot be cross-validated")),
+        "{:?}",
+        engine.warnings()
+    );
+    // the five cases of group 2 are the whole cross-validated count
+    let t = find(&tables, "Classification Results");
+    let total: f64 = t
+        .rows
+        .iter()
+        .skip_while(|r| label(&r[0]) != "Cross-validated")
+        .take(2)
+        .map(|r| *numbers_from(r, &[r.len() - 1]).first().unwrap())
+        .sum();
+    assert_eq!(total, 5.0, "{:?}", t.rows);
+}
+
+#[test]
+fn include_keeps_a_missing_group_code_out_of_the_analysis() {
+    let tables = run_on(
+        &mut Engine::default(),
+        &format!(
+            "{SMALL}3 4.0 9.0\n3 5.0 8.0\n3 3.0 7.5\nEND DATA.\nMISSING VALUES g (3).\n\
+             DISCRIMINANT GROUPS=g(1,3) /VARIABLES=x y /MISSING=INCLUDE."
+        ),
+    );
+    // R (lab/oracles/w2a-discriminant-audit/include_group.R): groups 1 and 2 alone give one
+    // function with eigenvalue 4.792538
+    let t = find(&tables, "Eigenvalues");
+    assert_eq!(t.rows.len(), 1);
+    assert!(
+        (row(t, "1")[0] - 4.792538).abs() < 1e-6,
+        "{:?}",
+        row(t, "1")
+    );
+}
+
+#[test]
+fn separate_covariances_use_the_functions_a_singular_group_keeps() {
+    let mut engine = Engine::default();
+    let tables = run_on(
+        &mut engine,
+        &format!(
+            "{SMALL}3 4.0 9.0\n3 5.0 8.0\nEND DATA.\nDISCRIMINANT GROUPS=g(1,3) /VARIABLES=x y \
+             /CLASSIFY=SEPARATE /PLOT=CASES."
+        ),
+    );
+    // R (lab/oracles/fix-discrim-audit/precise.R): the two cases of group 3 give a rank 1
+    // covariance of the functions, so that group uses function 1 alone
+    assert!(
+        engine
+            .warnings()
+            .iter()
+            .any(|w| w.contains("singular in group 3, so function 2 is left out")),
+        "{:?}",
+        engine.warnings()
+    );
+    let t = find(&tables, "Casewise Statistics");
+    let want = [
+        (5, "2", 0.759656275887300, "3", 0.192193228246914),
+        (6, "3**", 0.708329450671523, "2", 0.286888587349303),
+    ];
+    for (r, top, p1, second, p2) in want {
+        let row = &t.rows[r];
+        assert_eq!(label(&row[2]), top);
+        assert_eq!(label(&row[7]), second);
+        assert_near(&numbers_from(row, &[5, 8]), &[p1, p2], 1e-9, "posteriors");
+    }
+    // case 11 belongs to group 3: one degree of freedom there, squared distance 0.5
+    assert_near(
+        &numbers_from(&t.rows[10], &[4, 5, 6]),
+        &[1.0, 0.999997804566248, 0.5],
+        1e-9,
+        "case 11",
+    );
+}

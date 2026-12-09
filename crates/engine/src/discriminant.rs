@@ -987,7 +987,8 @@ impl Engine {
         let group_of: Vec<Option<f64>> = (0..cases)
             .map(|c| {
                 numeric(&group_var, c).filter(|v| {
-                    is_valid(&group_var, c, command.include)
+                    // MISSING=INCLUDE is for the predictors: a missing group code always leaves
+                    is_valid(&group_var, c, false)
                         && v.fract() == 0.0
                         && *v >= command.min
                         && *v <= command.max
@@ -1616,7 +1617,9 @@ impl Engine {
                 }
             };
             // group covariance matrices of the functions, for SEPARATE
-            let separate: Option<Vec<(Matrix, f64)>> = match command.separate {
+            // (inverse spread over all functions, determinant, functions kept) per group; a
+            // singular group matrix keeps only the functions that do not depend on earlier ones
+            let separate: Option<Vec<(Matrix, f64, usize)>> = match command.separate {
                 false => None,
                 true => {
                     let mut out = Vec::new();
@@ -1638,13 +1641,41 @@ impl Engine {
                                     .collect()
                             })
                             .collect();
-                        let Some((inv, det)) = inverse_scaled(&dj).filter(|(_, d)| *d > 0.0) else {
+                        let mut keep: Vec<usize> = Vec::new();
+                        for k in (0..kf).filter(|_| s.nj[j] > 1.0) {
+                            keep.push(k);
+                            if cholesky(&sub(&dj, &keep)).is_none() {
+                                keep.pop();
+                            }
+                        }
+                        let found = (!keep.is_empty())
+                            .then(|| inverse_scaled(&sub(&dj, &keep)))
+                            .flatten()
+                            .filter(|(_, d)| *d > 0.0);
+                        let Some((small, det)) = found else {
                             return Err(Error(format!(
-                                "DISCRIMINANT /CLASSIFY=SEPARATE: the functions have a singular covariance matrix in group {}",
+                                "DISCRIMINANT /CLASSIFY=SEPARATE: the functions have no covariance matrix in group {} (no variance, or a total weight of 1 or less)",
                                 group_labels[j]
                             )));
                         };
-                        out.push((inv, det));
+                        if keep.len() < kf {
+                            let left: Vec<String> = (0..kf)
+                                .filter(|k| !keep.contains(k))
+                                .map(|k| (k + 1).to_string())
+                                .collect();
+                            warnings.push(format!(
+                                "DISCRIMINANT /CLASSIFY=SEPARATE: the covariance matrix of the functions is singular in group {}, so function {} is left out of that group's classification",
+                                group_labels[j],
+                                left.join(", ")
+                            ));
+                        }
+                        let mut inv = vec![vec![0.0; kf]; kf];
+                        for (a, &x) in keep.iter().enumerate() {
+                            for (b, &y) in keep.iter().enumerate() {
+                                inv[x][y] = small[a][b];
+                            }
+                        }
+                        out.push((inv, det, keep.len()));
                     }
                     Some(out)
                 }
@@ -1657,7 +1688,7 @@ impl Engine {
                         let (chi, logdet) = match &separate {
                             None => (d.iter().map(|v| v * v).sum::<f64>(), 0.0),
                             Some(groups) => {
-                                let (inv, det) = &groups[j];
+                                let (inv, det, _) = &groups[j];
                                 let chi = (0..kf)
                                     .map(|a_| {
                                         (0..kf).map(|b_| d[a_] * inv[a_][b_] * d[b_]).sum::<f64>()
@@ -1826,6 +1857,20 @@ impl Engine {
                 .statistics
                 .crossvalid
                 .then(|| cross_validate(&sample, &s, &set, &priors));
+            if let Some(cross) = &cross {
+                let skipped: Vec<String> = used
+                    .iter()
+                    .zip(cross)
+                    .filter(|(_, k)| k.is_none())
+                    .map(|(&c, _)| (case_numbers.as_ref().map_or(c, |n| n[c]) + 1).to_string())
+                    .collect();
+                if !skipped.is_empty() {
+                    warnings.push(format!(
+                        "DISCRIMINANT: case {} cannot be cross-validated (without it fewer than two groups remain or the pooled covariance matrix is singular), so it is left out of the cross-validated results",
+                        skipped.join(", ")
+                    ));
+                }
+            }
             if !matrix_is_data && (command.statistics.table || command.statistics.crossvalid) {
                 let parts: Vec<(Option<bool>, String)> = match command.select {
                     Some(_) => vec![
@@ -1851,7 +1896,10 @@ impl Engine {
                         let rows = used
                             .iter()
                             .zip(cross)
-                            .map(|(&c, k)| (group_of[c].map(index_of), k.predicted, weight(c)))
+                            .filter_map(|(&c, k)| {
+                                k.as_ref()
+                                    .map(|k| (group_of[c].map(index_of), k.predicted, weight(c)))
+                            })
                             .collect();
                         blocks.push(("Cross-validated", rows));
                     }
@@ -1936,10 +1984,15 @@ impl Engine {
                 |c: usize| group_of[c].and_then(|v| group_values.iter().position(|x| *x == v));
             if let Some(limit) = command.plot.cases {
                 let number = |c: usize| case_numbers.as_ref().map_or(c, |n| n[c]) + 1;
+                // the degrees of freedom of each group's distance
+                let df: Vec<usize> = match &separate {
+                    Some(groups) => groups.iter().map(|x| x.2).collect(),
+                    None => vec![kf; g],
+                };
                 tables.push(casewise(
                     &classified,
                     limit,
-                    kf,
+                    (kf, &df),
                     &group_labels,
                     &number,
                     &actual,
@@ -2373,11 +2426,12 @@ impl Engine {
 fn casewise(
     classified: &[(usize, Classified)],
     limit: Option<usize>,
-    kf: usize,
+    // the number of functions, and the degrees of freedom of each group's distance
+    (kf, df): (usize, &[usize]),
     group_labels: &[String],
     case_number: &dyn Fn(usize) -> usize,
     actual: &dyn Fn(usize) -> Option<usize>,
-    cross: Option<(&[usize], &[Classified])>,
+    cross: Option<(&[usize], &[Option<Classified>])>,
 ) -> Table {
     let mut rows = Vec::new();
     let mut misclassified = false;
@@ -2395,8 +2449,8 @@ fn casewise(
             Cell::Number(case_number(*c) as f64),
             text(actual(*c).map_or("Ungrouped".to_string(), |a| group_labels[a].clone())),
             text(format!("{}{mark}", group_labels[first])),
-            number(Some(chi_square_p(k.distance[first], kf as f64))),
-            Cell::Number(kf as f64),
+            number(Some(chi_square_p(k.distance[first], df[first] as f64))),
+            Cell::Number(df[first] as f64),
             number(Some(k.posterior[first])),
             number(Some(k.distance[first])),
             text(group_labels[second].clone()),
@@ -2416,7 +2470,9 @@ fn casewise(
             let Ok(at) = used.binary_search(c) else {
                 continue;
             };
-            let k = &validated[at];
+            let Some(k) = &validated[at] else {
+                continue;
+            };
             let top = k.predicted;
             let second = (0..group_labels.len())
                 .filter(|&j| j != top)
@@ -2819,9 +2875,15 @@ fn box_m(s: &Sums, names: &[String], groups: &[String]) -> Vec<Table> {
 
 /// How each analysis case is classified when it is left out of the means and the pooled
 /// covariance matrix (the linear discriminant rule over the entered variables): the group, the
-/// posteriors and the squared distances to the group means. There are no scores, and a case
-/// whose reduced covariance matrix is singular keeps its own group with no numbers.
-fn cross_validate(sample: &Sample, s: &Sums, set: &[usize], priors: &[f64]) -> Vec<Classified> {
+/// posteriors and the squared distances to the group means. There are no scores. A group left
+/// with no weight without the case is no candidate; None when fewer than two groups remain or
+/// the reduced covariance matrix is singular, so the case cannot be classified.
+fn cross_validate(
+    sample: &Sample,
+    s: &Sums,
+    set: &[usize],
+    priors: &[f64],
+) -> Vec<Option<Classified>> {
     let q = set.len();
     let g = s.g;
     sample
@@ -2848,44 +2910,58 @@ fn cross_validate(sample: &Sample, s: &Sums, set: &[usize], priors: &[f64]) -> V
                 .enumerate()
                 .map(|(a, &i)| xs[a] - s.mean[own][i])
                 .collect();
-            let shrink = f * nj / (nj - f);
+            // the case's own group is gone when it held all of that group's weight
+            let gone = nj - f <= 0.0;
+            let left = g - usize::from(gone);
+            if left < 2 {
+                return None;
+            }
+            let shrink = if gone { 0.0 } else { f * nj / (nj - f) };
             let cov: Matrix = (0..q)
                 .map(|a| {
                     (0..q)
                         .map(|b| {
-                            (s.w[set[a]][set[b]] - shrink * d[a] * d[b]) / (s.n - f - g as f64)
+                            (s.w[set[a]][set[b]] - shrink * d[a] * d[b]) / (s.n - f - left as f64)
                         })
                         .collect()
                 })
                 .collect();
-            let Some((inv, _)) = inverse_scaled(&cov) else {
-                return Classified {
-                    scores: Vec::new(),
-                    posterior: vec![f64::NAN; g],
-                    predicted: own,
-                    distance: vec![f64::NAN; g],
-                };
-            };
+            let (inv, _) = inverse_scaled(&cov).filter(|(_, det)| *det > 0.0)?;
+            let candidate = |j: usize| !(gone && j == own);
             let distance: Vec<f64> = (0..g)
                 .map(|j| {
+                    if !candidate(j) {
+                        return f64::NAN;
+                    }
                     let e: Vec<f64> = (0..q).map(|a| xs[a] - means[j][a]).collect();
                     (0..q)
                         .map(|a| (0..q).map(|b| e[a] * inv[a][b] * e[b]).sum::<f64>())
                         .sum()
                 })
                 .collect();
-            let logs: Vec<f64> = (0..g).map(|j| priors[j].ln() - distance[j] / 2.0).collect();
+            let logs: Vec<f64> = (0..g)
+                .map(|j| match candidate(j) {
+                    true => priors[j].ln() - distance[j] / 2.0,
+                    false => f64::NEG_INFINITY,
+                })
+                .collect();
             let top = logs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
             let e: Vec<f64> = logs.iter().map(|l| (l - top).exp()).collect();
             let sum: f64 = e.iter().sum();
             let posterior: Vec<f64> = e.iter().map(|v| v / sum).collect();
-            let predicted = (0..g).fold(0, |best, j| if logs[j] > logs[best] { j } else { best });
-            Classified {
+            let predicted = (0..g).filter(|&j| candidate(j)).fold(
+                None,
+                |best: Option<usize>, j| match best {
+                    Some(b) if logs[b] >= logs[j] => Some(b),
+                    _ => Some(j),
+                },
+            )?;
+            Some(Classified {
                 scores: Vec::new(),
                 posterior,
                 predicted,
                 distance,
-            }
+            })
         })
         .collect()
 }

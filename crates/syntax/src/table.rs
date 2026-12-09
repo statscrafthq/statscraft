@@ -3300,7 +3300,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  Lambda, Standardized Canonical Discriminant Function Coefficients, Structure Matrix, Canonical\n\
                  Discriminant Function Coefficients (RAW), Functions at Group Centroids, Classification Processing\n\
                  Summary, Prior Probabilities for Groups, Classification Function Coefficients (COEFF) and\n\
-                 Classification Results (TABLE, CROSSVALID leaving each case out). SAVE adds the predicted group, the\n\
+                 Classification Results (TABLE, CROSSVALID leaving each case out: a group that loses its only case is no candidate for it, and a case whose rule cannot be refitted without it is left out with a warning). A group whose covariance matrix of the functions is singular classifies under CLASSIFY=SEPARATE with the functions that do not depend on earlier ones, with a warning. A missing group code leaves a case out of the analysis even with MISSING=INCLUDE, which applies to the predictors. SAVE adds the predicted group, the\n\
                  function scores and the posterior probabilities, named DSC_m and DSCn_m unless given. Weighted when a\n\
                  weight variable is set. PLOT alone means COMBINED and CASES. COMBINED plots the classified cases on\n\
                  the first two functions by group, with the group centroids; SEPARATE makes one such plot per group;\n\
