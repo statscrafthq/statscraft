@@ -40,8 +40,9 @@ use crate::examine::lilliefors;
 use crate::means::is_valid;
 use crate::npar_groups::{Grouped, moses_p, run_bounds};
 use crate::npar_tests::{
-    SignedRanks, accurate_mean, cochran, decimal_ties, pair_scale, friedman, ks_cdf, ks_extremes, ks_problem, marginal_statistic, middle,
-    runs_exact, runs_sd, runs_z, sign_exact, smirnov_p_pi, snap_cut, tally, text,
+    SignedRanks, accurate_mean, cochran, decimal_ties, friedman, ks_cdf, ks_extremes, ks_problem,
+    marginal_statistic, middle, pair_scale, runs_exact, runs_sd, runs_z, sign_exact, smirnov_p_pi,
+    snap_cut, tally, text,
 };
 use crate::random::{Random, time_seed};
 use crate::shown::Shown;

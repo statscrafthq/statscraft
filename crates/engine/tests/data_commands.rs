@@ -814,7 +814,9 @@ DOCUMENT A note on the file.
     };
     assert_eq!(documents("AGGREGATE OUTFILE=* /BREAK=a /m = MEAN(y)."), 0);
     assert!(documents("AGGREGATE OUTFILE=* /DOCUMENT /BREAK=a /m = MEAN(y).") > 0);
-    assert!(documents("AGGREGATE OUTFILE=* MODE=ADDVARIABLES /DOCUMENT /BREAK=a /m = MEAN(y).") > 0);
+    assert!(
+        documents("AGGREGATE OUTFILE=* MODE=ADDVARIABLES /DOCUMENT /BREAK=a /m = MEAN(y).") > 0
+    );
 }
 
 #[test]

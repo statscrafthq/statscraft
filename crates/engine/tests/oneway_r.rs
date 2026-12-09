@@ -204,11 +204,18 @@ fn polynomial_spacing_does_not_depend_on_the_unit_of_the_codes() {
     };
     let even = labels("ONEWAY y BY g /POLYNOMIAL=2.");
     let even_small = labels("COMPUTE h = g*1E-10.\nONEWAY y BY h /POLYNOMIAL=2.");
-    assert!(even.iter().any(|l| l == "Linear Term: Unweighted"), "{even:?}");
+    assert!(
+        even.iter().any(|l| l == "Linear Term: Unweighted"),
+        "{even:?}"
+    );
     assert_eq!(even_small, even);
     let uneven = labels("RECODE g (4=6).\nONEWAY y BY g /POLYNOMIAL=2.");
-    let uneven_small = labels("RECODE g (4=6).\nCOMPUTE h = g*1E-10.\nONEWAY y BY h /POLYNOMIAL=2.");
-    assert!(!uneven.iter().any(|l| l.contains("Unweighted")), "{uneven:?}");
+    let uneven_small =
+        labels("RECODE g (4=6).\nCOMPUTE h = g*1E-10.\nONEWAY y BY h /POLYNOMIAL=2.");
+    assert!(
+        !uneven.iter().any(|l| l.contains("Unweighted")),
+        "{uneven:?}"
+    );
     assert_eq!(uneven_small, uneven);
 }
 

@@ -18,9 +18,7 @@ OUTFILE='path' writes the aggregated dataset to a file and leaves the active dat
 
 Without OUTFILE the targets are added to every case, as with OUTFILE=\* MODE=ADDVARIABLES.
 
-A target may not have the name of an existing variable, unless OVERWRITE=YES (OUTFILE=\* only): then it replaces that variable, values and dictionary, in its place.
-
-An aggregated dataset leaves the document lines of the file behind; DOCUMENT keeps them. MODE=ADDVARIABLES keeps them anyway.
+A target may not have the name of an existing variable, unless OVERWRITE=YES (OUTFILE=\* only): then it replaces that variable, values and dictionary, in its place. An aggregated dataset leaves the document lines of the file behind; DOCUMENT keeps them. MODE=ADDVARIABLES keeps them anyway.
 
 functions: SUM MEAN SD MEDIAN MIN MAX FIRST LAST N NU NMISS NUMISS; N and NU also without (varlist).
 
