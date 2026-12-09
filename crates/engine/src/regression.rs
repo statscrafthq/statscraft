@@ -23,7 +23,7 @@
 
 use crate::descriptives::{case_weights, number};
 use crate::dist::{f_p, t_p, t_quantile};
-use crate::matrix::{Matrix, inverse, sweep, symmetric_eigen};
+use crate::matrix::{Matrix, sweep, symmetric_eigen};
 use crate::matrix_file::{Materials, MatrixRows};
 use crate::means::is_valid;
 use crate::npar_tests::text;
@@ -2136,17 +2136,26 @@ fn case_values(
     let origin = eq.origin;
     let level = command.criteria.cin;
     let t = t_quantile((1.0 - level / 100.0) / 2.0, fit.df_res);
-    // (X'WX)^-1 of the constant and the variables, for DFBETA and SDBETA
-    let terms: Vec<Option<usize>> = (!origin)
-        .then_some(None)
-        .into_iter()
-        .chain(vars.iter().map(|&j| Some(j)))
-        .collect();
-    let xtwx: Matrix = terms
+    // (X'WX)^-1 for DFBETA and SDBETA, in blocks of C^-1, the inverse of the centered cross
+    // products that the model swept (as the leverage below uses it), with u the means:
+    // [1/W + u'C^-1 u, -u'C^-1; -C^-1 u, C^-1]. The uncentered X'WX itself is singular to
+    // working precision once a variable is shifted by 1E6, and every case lost its values.
+    let c_inv: Matrix = vars
         .iter()
-        .map(|&a| terms.iter().map(|&b| eq.cross(a, b)).collect())
+        .map(|&ja| {
+            vars.iter()
+                .map(|&jb| m[ja][jb] / ((eq.c - 1.0) * (eq.var[ja] * eq.var[jb]).sqrt()))
+                .collect()
+        })
         .collect();
-    let xtwx_inv = inverse(&xtwx).map(|(inv, _)| inv);
+    let means: Vec<f64> = vars.iter().map(|&j| eq.mean[j]).collect();
+    let constant_diag = 1.0 / eq.w
+        + c_inv
+            .iter()
+            .zip(&means)
+            .map(|(row, ma)| ma * row.iter().zip(&means).map(|(i, mb)| i * mb).sum::<f64>())
+            .sum::<f64>();
+    let coefficients = usize::from(!origin) + vars.len();
     let cases = c.len();
     let predictors = |k: usize| -> Option<Vec<f64>> {
         let values: Vec<f64> = vars.iter().map(|&j| x(j, k)).collect();
@@ -2173,7 +2182,7 @@ fn case_values(
             }
             let values = predictors(k)?;
             let gk = g[k];
-            let mut out = CaseValues::empty(terms.len());
+            let mut out = CaseValues::empty(coefficients);
             let pred = predict(&values);
             let d: Vec<f64> = vars
                 .iter()
@@ -2245,16 +2254,26 @@ fn case_values(
                     out.dffit = ht * e / (1.0 - ht);
                     out.sdfit = out.dffit / (s_i * (ht / gk).sqrt());
                     out.covratio = (s_i / s).powf(2.0 * k_coef) / (1.0 - ht);
-                    if let Some(inv) = &xtwx_inv {
-                        let xt: Vec<f64> = std::iter::repeat_n(1.0, usize::from(!origin))
-                            .chain(values.iter().copied())
-                            .collect();
-                        for (a, row) in inv.iter().enumerate() {
-                            let dot: f64 = row.iter().zip(&xt).map(|(i, x)| i * x).sum();
-                            let dfb = gk * e * dot / (1.0 - ht);
-                            out.dfbeta[a] = dfb;
-                            out.sdbeta[a] = dfb / (s_i * row[a].sqrt());
-                        }
+                    // each row of (X'WX)^-1 times the case's terms (1, x): C^-1 d for a
+                    // variable and 1/W - u'C^-1 d for the constant, d the centered values
+                    let cd: Vec<f64> = c_inv
+                        .iter()
+                        .map(|row| row.iter().zip(&d).map(|(i, v)| i * v).sum::<f64>())
+                        .collect();
+                    let constant = (!origin).then(|| {
+                        let shift: f64 = means.iter().zip(&cd).map(|(ma, v)| ma * v).sum();
+                        (1.0 / eq.w - shift, constant_diag)
+                    });
+                    let rows = constant.into_iter().chain(
+                        cd.iter()
+                            .zip(&c_inv)
+                            .enumerate()
+                            .map(|(a, (dot, row))| (*dot, row[a])),
+                    );
+                    for (a, (dot, diag)) in rows.enumerate() {
+                        let dfb = gk * e * dot / (1.0 - ht);
+                        out.dfbeta[a] = dfb;
+                        out.sdbeta[a] = dfb / (s_i * diag.sqrt());
                     }
                 }
             } else {

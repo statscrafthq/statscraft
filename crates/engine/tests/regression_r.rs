@@ -710,6 +710,53 @@ END DATA.
 }
 
 #[test]
+fn dfbeta_and_sdbeta_stay_defined_for_a_shifted_predictor() {
+    // PAT-13. x + 1E6 and x + 1E8 left DFBETA and SDBETA empty for every case: the uncentered
+    // X'WX was singular to working precision. The slope's values do not move with the shift,
+    // the constant's do. R (lab/oracles/pat-13/dfbeta_shift.R): leave-one-out refits written
+    // out, DFBETA = b - b(i) and SDBETA = DFBETA / (s(i) sqrt of the diagonal of (X'X)^-1),
+    // with lm's dfbeta and dfbetas as a second route; cases 1 and 10.
+    let data = "DATA LIST FREE /y x.
+BEGIN DATA
+3.1 1  4.2 2  4.9 3  6.3 4  6.8 5  8.4 6  8.9 7  10.2 8  10.8 9  12.5 10
+END DATA.
+COMPUTE x6 = x + 1E6.
+COMPUTE x8 = x + 1E8.
+";
+    let (engine, _) = run_on(
+        data,
+        "REGRESSION /DEPENDENT=y /METHOD=ENTER x6 /SAVE=DFBETA(da) SDBETA(sa).\n\
+         REGRESSION /DEPENDENT=y /METHOD=ENTER x8 /SAVE=DFBETA(db) SDBETA(sb).\n\
+         REGRESSION /ORIGIN /DEPENDENT=y /METHOD=ENTER x /SAVE=DFBETA(dc) SDBETA(sc).",
+    );
+    // at 1E8 the predicted values b0 + b1 x keep about 8 digits of the residual (x itself
+    // holds 1E8 + i in a double), so those are compared to 1E-6
+    let expected: [(&str, [f64; 2], f64); 10] = [
+        ("da0", [3030.32525252, -28636.46863636], 1e-8),
+        ("da1", [-0.00303030303030, 0.02863636363636], 1e-8),
+        ("sa0", [0.0974673795321, -1.1165971867323], 1e-8),
+        ("sa1", [-0.0974672008437, 1.1165992338242], 1e-8),
+        ("db0", [303030.325252, -2863636.468636], 1e-6),
+        ("db1", [-0.00303030303030, 0.02863636363636], 1e-6),
+        ("sb0", [0.0974672026306, -1.1165992133532], 1e-6),
+        ("sb1", [-0.0974672008437, 1.1165992338242], 1e-6),
+        // through the origin, lm(y ~ 0 + x): the branch without a constant
+        ("dc1", [0.00467803030303, -0.01881977671451], 1e-8),
+        ("sc1", [0.1029494563880, -0.3442292086658], 1e-8),
+    ];
+    for (name, want, tolerance) in expected {
+        let got = saved(&engine, name);
+        for (case, want) in [(0, want[0]), (9, want[1])] {
+            assert!(
+                (got[case] - want).abs() <= tolerance * want.abs(),
+                "{name}[{case}]: {} vs {want}",
+                got[case]
+            );
+        }
+    }
+}
+
+#[test]
 fn mean_substitution_pairwise_deletion_and_the_origin_agree_with_r() {
     // lm on the data with each variable's missing values replaced by its mean of the valid ones
     let (_, tables) = run_on(
