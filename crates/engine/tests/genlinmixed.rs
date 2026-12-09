@@ -2183,3 +2183,77 @@ fn a_grouping_combination_covers_only_its_own_levels() {
         }
     }
 }
+
+/// A normal target with people crossed with items: no SUBJECT keeps them apart, so all 2400
+/// invented cases are one linked set, more than the 2000 formed in full; V is taken in the
+/// Woodbury form instead of the model being refused. NORMAL with IDENTITY is the linear mixed
+/// model, so the numbers are those of lmer (lab/oracles/mixed-nosubject/crossed_fast.R, the data
+/// from crate::mixed::crossed).
+#[test]
+fn crossed_random_effects_linking_2400_cases_agree_with_lmer() {
+    let t = run(&format!(
+        "{}GENLINMIXED /DATA_STRUCTURE SUBJECTS=person*item /FIELDS TARGET=y /FIXED EFFECTS=x\n\
+         /RANDOM USE_INTERCEPT=TRUE SUBJECTS=person /RANDOM USE_INTERCEPT=TRUE SUBJECTS=item.",
+        crate::mixed::crossed(2400)
+    ));
+    let cov = "Estimates of Covariance Parameters";
+    let fixed = "Estimates of Fixed Effects";
+    let criteria = "Information Criteria";
+    let near = |got: f64, want: f64, what: &str| {
+        assert!(
+            (got - want).abs() <= 1e-5 * want.abs(),
+            "{what}: {got} vs {want}"
+        );
+    };
+    close(
+        value(&t, criteria, "-2 Restricted Log Pseudo Likelihood", "Value"),
+        6979.41252164,
+        "-2 restricted log pseudo likelihood",
+    );
+    close(
+        value(&t, cov, "Residual", "Estimate"),
+        0.819650166831,
+        "residual",
+    );
+    near(
+        value(&t, cov, "Residual", "Std. Error"),
+        0.0249399493553,
+        "residual SE",
+    );
+    close(
+        value(&t, cov, "Intercept [subject = person]", "Estimate"),
+        0.792210891556,
+        "person",
+    );
+    near(
+        value(&t, cov, "Intercept [subject = person]", "Std. Error"),
+        0.0864491045685,
+        "person SE",
+    );
+    close(
+        value(&t, cov, "Intercept [subject = item]", "Estimate"),
+        0.391367842267,
+        "item",
+    );
+    near(
+        value(&t, cov, "Intercept [subject = item]", "Std. Error"),
+        0.0923756454312,
+        "item SE",
+    );
+    close(
+        value(&t, fixed, "Intercept", "Estimate"),
+        4.97439787911,
+        "intercept",
+    );
+    near(
+        value(&t, fixed, "Intercept", "Std. Error"),
+        0.12290533782,
+        "intercept SE",
+    );
+    close(value(&t, fixed, "x", "Estimate"), 0.400803772628, "x");
+    near(
+        value(&t, fixed, "x", "Std. Error"),
+        0.00638537192441,
+        "x SE",
+    );
+}

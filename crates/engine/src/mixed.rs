@@ -32,6 +32,10 @@
 //!   (n - p) log 2 pi, p the rank of X. The covariance parameters minimize it by Newton steps
 //!   (the expected Hessian for the first SCORING iterations), halving a step that leaves the
 //!   parameter space or does not improve, up to MXSTEP times.
+//! - V is block diagonal over the sets of cases that no covariance links. A set of more than
+//!   2000 cases (a RANDOM without SUBJECT, or crossed ones, can link all) is taken exactly in the
+//!   Woodbury form of low_rank.rs; only a REPEATED subject of more than 2000 cases with a
+//!   structure other than ID or DIAG is refused, as its residual block must be formed in full.
 //! - Starting values: the residual variance s^2 of the fixed model fitted by least squares;
 //!   every variance starts at s^2 / (K + 1) for K RANDOM subcommands, covariances and
 //!   correlations at 0.
@@ -101,6 +105,7 @@ use statscraft_syntax::{
 };
 
 mod genlinmixed;
+mod low_rank;
 
 /// The most cases the frequency weights may add up to: each case is held once per unit of weight.
 const MOST_CASES: f64 = 5_000_000.0;
@@ -916,13 +921,37 @@ struct Eval {
     /// X'V^-1 (dV/dθ_s) V^-1 X for each parameter.
     b: Vec<Matrix>,
     /// V^-1 of every group.
-    vi: Vec<Matrix>,
+    vi: Vec<Inverse>,
     /// X'V^-1 V_s V^-1 V_t V^-1 X for s <= t (Hessian depth), and X'V^-1 V_st V^-1 X (the
     /// observed Hessian only; zero at expected depth).
     q: Vec<Vec<Matrix>>,
     r2: Vec<Vec<Matrix>>,
     /// The expected Hessian, kept beside the one asked for (Hessian depth only).
     hess_expected: Matrix,
+}
+
+/// V^-1 of one group: dense, or in the Woodbury form for a group too large to form V.
+enum Inverse {
+    Dense(Matrix),
+    LowRank(low_rank::LowRank),
+}
+
+impl Inverse {
+    /// V^-1 v.
+    fn solve(&self, v: &[f64]) -> Vec<f64> {
+        match self {
+            Inverse::Dense(vi) => mat_vec(vi, v),
+            Inverse::LowRank(lr) => lr.solve(v),
+        }
+    }
+
+    /// V^-1 m for m with a row per case of the group.
+    fn solve_columns(&self, m: &Matrix) -> Matrix {
+        match self {
+            Inverse::Dense(vi) => product(vi, m),
+            Inverse::LowRank(lr) => lr.solve_columns(m),
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -1157,6 +1186,30 @@ impl Model {
         Some((vi, ld))
     }
 
+    /// R q over the cases of one group, q at the same places. R links only the cases of one
+    /// REPEATED subject (or the rows of one case of a multinomial target), so the sum runs over
+    /// those alone, not over the whole group.
+    fn residual_times(&self, th: &[f64], cases: &[usize], q: &[f64]) -> Vec<f64> {
+        let key = |i: usize| match (&self.case_blocks, &self.repeated) {
+            (Some(b), _) => b.case[i],
+            (None, Some((subject, _))) => subject[i],
+            (None, None) => i,
+        };
+        let mut linked: HashMap<usize, Vec<usize>> = HashMap::new();
+        for (a, &i) in cases.iter().enumerate() {
+            linked.entry(key(i)).or_default().push(a);
+        }
+        cases
+            .iter()
+            .map(|&i| {
+                linked[&key(i)]
+                    .iter()
+                    .map(|&b| self.residual_entry(th, i, cases[b], What::Value) * q[b])
+                    .sum::<f64>()
+            })
+            .collect()
+    }
+
     /// Entry (a, c) of R, or of its derivative.
     fn residual_entry(&self, th: &[f64], a: usize, c: usize, what: What) -> f64 {
         if let Some(b) = &self.case_blocks {
@@ -1194,10 +1247,18 @@ impl Model {
 
     /// Entry (a, c) of V = Z G Z' + R, or of its derivative.
     fn entry(&self, th: &[f64], a: usize, c: usize, what: What) -> f64 {
+        self.base_entry(th, a, c, what, &[])
+    }
+
+    /// Entry (a, c) of V, or of its derivative, without the RANDOM subcommands in `low`.
+    fn base_entry(&self, th: &[f64], a: usize, c: usize, what: What, low: &[bool]) -> f64 {
         let mut v = self.residual_entry(th, a, c, what);
         let scale = self.root(a) * self.root(c);
         for (k, block) in self.blocks[self.residuals..].iter().enumerate() {
-            if !block.touches(what) || self.subject[k][a] != self.subject[k][c] {
+            if low.get(k).copied().unwrap_or(false)
+                || !block.touches(what)
+                || self.subject[k][a] != self.subject[k][c]
+            {
                 continue;
             }
             for &(u, za) in &self.nz[k][a] {
@@ -1289,9 +1350,16 @@ impl Model {
         let mut vis = Vec::with_capacity(self.groups.len());
         let mut us = Vec::with_capacity(self.groups.len());
         for cases in &self.groups {
-            let (vi, ld) = match self.woodbury(th, cases) {
-                Some(done) => done,
-                None => cholesky_inverse(&self.matrix(cases, th, What::Value))?,
+            let (vi, ld) = if cases.len() > LARGEST_GROUP {
+                let lr = self.low_rank(th, cases)?;
+                let ld = lr.logdet;
+                (Inverse::LowRank(lr), ld)
+            } else {
+                let (vi, ld) = match self.woodbury(th, cases) {
+                    Some(done) => done,
+                    None => cholesky_inverse(&self.matrix(cases, th, What::Value))?,
+                };
+                (Inverse::Dense(vi), ld)
             };
             logdet += ld + self.contrasts(th, cases, What::Value, None);
             let xb: Matrix = cases
@@ -1302,7 +1370,7 @@ impl Model {
                 .iter()
                 .map(|&i| (self.y[i] - self.y_shift) * self.root(i))
                 .collect();
-            let u = product(&vi, &xb);
+            let u = vi.solve_columns(&xb);
             add_to(&mut a, &cross(&xb, &u));
             for (j, cj) in c.iter_mut().enumerate() {
                 *cj += u.iter().zip(&yb).map(|(row, y)| row[j] * y).sum::<f64>();
@@ -1324,7 +1392,7 @@ impl Model {
                 .iter()
                 .map(|&i| (self.y[i] - self.y_shift - dot(&self.x[i], &beta)) * self.root(i))
                 .collect();
-            rvr += dot(&r, &mat_vec(vi, &r));
+            rvr += dot(&r, &vi.solve(&r));
         }
         if self.y_shift != 0.0 && !beta.is_empty() {
             beta[0] += self.y_shift;
@@ -1370,26 +1438,46 @@ impl Model {
                 .iter()
                 .map(|&i| (self.y[i] - dot(&self.x[i], &out.beta)) * self.root(i))
                 .collect();
-            let q = mat_vec(vi, &r);
+            let q = vi.solve(&r);
+            // V^-1 V_s of a dense group; V_s itself in the Woodbury form
             let mut ws = Vec::new();
+            let mut lows = Vec::new();
             let mut ds = Vec::new();
             let mut es = Vec::new();
             let mut avs = Vec::new();
             let mut vias = Vec::new();
             for s in 0..k {
-                let dv = self.matrix(cases, th, What::D1(s));
-                tr[s] += trace_product(vi, &dv) + self.contrasts(th, cases, What::D1(s), None);
-                let a_s = mat_vec(&dv, &q);
+                let (trace, a_s, d_s) = match vi {
+                    Inverse::Dense(vi) => {
+                        let dv = self.matrix(cases, th, What::D1(s));
+                        let trace = trace_product(vi, &dv);
+                        let a_s = mat_vec(&dv, &q);
+                        let d_s = product(&dv, u);
+                        if hessian {
+                            ws.push(product(vi, &dv));
+                        }
+                        (trace, a_s, d_s)
+                    }
+                    Inverse::LowRank(lr) => {
+                        let dv = self.derivative(lr, th, cases, What::D1(s));
+                        let trace = lr.trace(&dv);
+                        let a_s = lr.apply(&dv, &q);
+                        let d_s = lr.apply_columns(&dv, u);
+                        if hessian {
+                            lows.push(dv);
+                        }
+                        (trace, a_s, d_s)
+                    }
+                };
+                tr[s] += trace + self.contrasts(th, cases, What::D1(s), None);
                 qvq[s] += dot(&q, &a_s);
-                let d_s = product(&dv, u);
                 add_to(&mut b[s], &cross(u, &d_s));
                 for (j, hj) in h[s].iter_mut().enumerate() {
                     *hj += u.iter().zip(&a_s).map(|(row, x)| row[j] * x).sum::<f64>();
                 }
                 if hessian {
-                    ws.push(product(vi, &dv));
-                    es.push(product(vi, &d_s));
-                    vias.push(mat_vec(vi, &a_s));
+                    es.push(vi.solve_columns(&d_s));
+                    vias.push(vi.solve(&a_s));
                     ds.push(d_s);
                     avs.push(a_s);
                 }
@@ -1399,19 +1487,39 @@ impl Model {
             }
             for s in 0..k {
                 for t in s..k {
-                    t1[s][t] += trace_product(&ws[s], &ws[t])
-                        + self.contrasts(th, cases, What::D1(s), Some(What::D1(t)));
+                    let pair = match vi {
+                        Inverse::Dense(_) => trace_product(&ws[s], &ws[t]),
+                        Inverse::LowRank(lr) => lr.trace2(&lows[s], &lows[t]),
+                    };
+                    t1[s][t] += pair + self.contrasts(th, cases, What::D1(s), Some(What::D1(t)));
                     add_to(&mut t2[s][t], &cross(&ds[s], &es[t]));
                     avia[s][t] += dot(&avs[s], &vias[t]);
                     // the expected Hessian has no second derivatives of V
                     if depth == (Depth::Hessian { expected: false })
                         && self.blocks[self.block_of(s)].touches(What::D2(s, t))
                     {
-                        let dv2 = self.matrix(cases, th, What::D2(s, t));
-                        tr2[s][t] += trace_product(vi, &dv2)
-                            + self.contrasts(th, cases, What::D2(s, t), None);
-                        qv2q[s][t] += dot(&q, &mat_vec(&dv2, &q));
-                        add_to(&mut uv2u[s][t], &cross(u, &product(&dv2, u)));
+                        let what = What::D2(s, t);
+                        let (trace, qv, uvu) = match vi {
+                            Inverse::Dense(vi) => {
+                                let dv2 = self.matrix(cases, th, what);
+                                (
+                                    trace_product(vi, &dv2),
+                                    dot(&q, &mat_vec(&dv2, &q)),
+                                    cross(u, &product(&dv2, u)),
+                                )
+                            }
+                            Inverse::LowRank(lr) => {
+                                let dv2 = self.derivative(lr, th, cases, what);
+                                (
+                                    lr.trace(&dv2),
+                                    dot(&q, &lr.apply(&dv2, &q)),
+                                    cross(u, &lr.apply_columns(&dv2, u)),
+                                )
+                            }
+                        };
+                        tr2[s][t] += trace + self.contrasts(th, cases, what, None);
+                        qv2q[s][t] += qv;
+                        add_to(&mut uv2u[s][t], &uvu);
                     }
                 }
             }
@@ -1925,7 +2033,7 @@ impl Model {
                 .iter()
                 .map(|i| w.get(i).copied().unwrap_or(0.0))
                 .collect();
-            let v = mat_vec(&e.vi[g], &wg);
+            let v = e.vi[g].solve(&wg);
             for (a, &i) in cases.iter().enumerate() {
                 vw.insert(i, v[a]);
                 let root = self.root(i);
@@ -2717,10 +2825,9 @@ pub(crate) fn matrix_table(
     table(title, 1, columns, rows, Some(caption))
 }
 
-/// The largest block of cases the dense likelihood takes.
-// shortcut: V is formed densely per independent set of cases; a random effect without SUBJECT
-// that links every case makes one set of all cases. Upgrade to the sparse mixed model
-// equations when larger files need it.
+/// The largest set of linked cases whose V is formed in full. A larger one (a random effect
+/// without SUBJECT, or crossed ones, can link every case) is taken in the Woodbury form of
+/// low_rank.rs, over blocks of at most this many cases.
 const LARGEST_GROUP: usize = 2000;
 
 struct Fitted {
@@ -3866,13 +3973,6 @@ impl Engine {
         }
         let mut groups: Vec<Vec<usize>> = by_root.into_values().collect();
         groups.sort();
-        if let Some(big) = groups.iter().map(Vec::len).max()
-            && big > LARGEST_GROUP
-        {
-            return Err(Error(format!(
-                "MIXED: random effects that link {big} cases into one covariance block are not supported (at most {LARGEST_GROUP}); give RANDOM a SUBJECT"
-            )));
-        }
         let mut group_of = vec![0; n];
         for (g, cases) in groups.iter().enumerate() {
             for &i in cases {
@@ -3926,6 +4026,18 @@ impl Engine {
             case_blocks: None,
             cases: total,
         };
+        // a large set is split into blocks with the random effects taken out; only a subject of
+        // REPEATED can still leave a block too large to form
+        for cases in model.groups.iter().filter(|c| c.len() > LARGEST_GROUP) {
+            let (_, blocks) = model.split(cases);
+            if let Some(big) = blocks.iter().map(Vec::len).max()
+                && big > LARGEST_GROUP
+            {
+                return Err(Error(format!(
+                    "MIXED: a subject of REPEATED has {big} cases, and its residual covariance block is formed in full, which takes at most {LARGEST_GROUP} cases"
+                )));
+            }
+        }
         // a multinomial target: a row per category but the last, with its own fixed columns
         let multi = glmm.and_then(|g| g.multi.as_ref());
         if let Some(m) = multi {
@@ -5097,21 +5209,14 @@ impl Engine {
                     .iter()
                     .map(|&i| (model.y[i] - dot(&model.x[i], &e.beta)) * model.root(i))
                     .collect();
-                let q = mat_vec(&e.vi[gi], &r);
+                let q = e.vi[gi].solve(&r);
                 // y - PRED = R V^-1 r, since Z G Z' = V - R; r and q are in the scale of the
                 // row's mean (sqrt of its copies), which the division below takes off
-                let resid: Vec<f64> = cases
+                let resid: Vec<f64> = model
+                    .residual_times(&fitted.th, cases, &q)
                     .iter()
-                    .map(|&i| {
-                        cases
-                            .iter()
-                            .zip(&q)
-                            .map(|(&j, qj)| {
-                                model.residual_entry(&fitted.th, i, j, What::Value) * qj
-                            })
-                            .sum::<f64>()
-                            / model.root(i)
-                    })
+                    .zip(cases)
+                    .map(|(v, &i)| v / model.root(i))
                     .collect();
                 for (a, &i) in cases.iter().enumerate() {
                     let fixpred = dot(&model.x[i], &e.beta);

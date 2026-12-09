@@ -517,8 +517,9 @@ impl Glmm<'_> {
             // the new means from X b + Z u, where Z u = v - X b - R V^-1 (v - X b)
             for (gi, cases) in model.groups.iter().enumerate() {
                 let q = v_inv_residual(model, &fitted.eval, gi);
-                for &i in cases {
-                    let eta = model.y[i] - residual_part(model, &fitted.th, cases, &q, i);
+                let rq = model.residual_times(&fitted.th, cases, &q);
+                for (&i, rv) in cases.iter().zip(&rq) {
+                    let eta = model.y[i] - rv;
                     mu[i] = link_inverse(self.link, eta + off[i], 0.0);
                     if !mu_valid(self.family, mu[i]) {
                         return Err(Error(
@@ -589,10 +590,10 @@ impl Glmm<'_> {
             }
             for (gi, rows) in model.groups.iter().enumerate() {
                 let q = v_inv_residual(model, &fitted.eval, gi);
-                for &a in rows {
+                let rq = model.residual_times(&fitted.th, rows, &q);
+                for (&a, rv) in rows.iter().zip(&rq) {
                     let at = a / r;
-                    eta[at][a % r] =
-                        model.y[a] - residual_part(model, &fitted.th, rows, &q, a) + off[at];
+                    eta[at][a % r] = model.y[a] - rv + off[at];
                 }
             }
             for (p, e) in pi.iter_mut().zip(&eta) {
@@ -611,7 +612,7 @@ fn v_inv_residual(model: &Model, e: &Eval, gi: usize) -> Vec<f64> {
         .iter()
         .map(|&i| model.y[i] - dot(&model.x[i], &e.beta))
         .collect();
-    mat_vec(&e.vi[gi], &r)
+    e.vi[gi].solve(&r)
 }
 
 /// One fit of the working model, from the covariance parameters of the last one, and whether
@@ -667,16 +668,6 @@ fn inner_fit(
     Ok((fitted, warnings, false))
 }
 
-/// (R V^-1 r)_i over the cases of one group, `q` = V^-1 r: the working target less it is
-/// x b + z u, since Z G Z' = V - R.
-fn residual_part(model: &Model, th: &[f64], cases: &[usize], q: &[f64], i: usize) -> f64 {
-    cases
-        .iter()
-        .zip(q)
-        .map(|(&j, qj)| model.residual_entry(th, i, j, What::Value) * qj)
-        .sum()
-}
-
 /// The robust covariance of the fixed effects, None (with a warning) where it is not used.
 /// `subject`: the DATA_STRUCTURE subject of each row of the model (empty without SUBJECTS).
 /// Subjects are independent of each other but not within, so the sandwich sums over them,
@@ -722,7 +713,7 @@ pub(super) fn robust(
             .iter()
             .map(|&i| model.y[i] - dot(&model.x[i], &e.beta))
             .collect();
-        let q = mat_vec(&e.vi[gi], &r);
+        let q = e.vi[gi].solve(&r);
         let s: Vec<f64> = (0..p)
             .map(|j| {
                 cases
@@ -1264,13 +1255,15 @@ impl Glmm<'_> {
                 .iter()
                 .map(|&i| model.y[i] - dot(&model.x[i], &e.beta))
                 .collect();
-            let q = mat_vec(&e.vi[gi], &r);
-            for &i in group {
+            let q = e.vi[gi].solve(&r);
+            // (R V^-1 r)_i: the working target less it is x b + z u, since Z G Z' = V - R
+            let rq = model.residual_times(th, group, &q);
+            for (&i, rv) in group.iter().zip(&rq) {
                 let c = case[i];
                 if at[c].is_some() {
                     continue;
                 }
-                let eta = model.y[i] - residual_part(model, th, group, &q, i) + self.offset[c];
+                let eta = model.y[i] - rv + self.offset[c];
                 let (se, df) = match predict {
                     Some(pr) if s.intervals.is_some() => {
                         let (_, se, df) =
@@ -1449,15 +1442,17 @@ impl Glmm<'_> {
         let mut at: Vec<Option<CasePrediction>> = vec![None; cases];
         for (gi, rows) in model.groups.iter().enumerate() {
             let q = v_inv_residual(model, part.inf.e, gi);
+            let rq = model.residual_times(th, rows, &q);
             // the rows of a case are together in its group
-            for own in rows.chunks(r) {
+            for (own, rvs) in rows.chunks(r).zip(rq.chunks(r)) {
                 let c = part.d.case[own[0] / r];
                 if at[c].is_some() {
                     continue;
                 }
                 let eta: Vec<f64> = own
                     .iter()
-                    .map(|&a| model.y[a] - residual_part(model, th, rows, &q, a) + self.offset[c])
+                    .zip(rvs)
+                    .map(|(&a, rv)| model.y[a] - rv + self.offset[c])
                     .collect();
                 let Some(pi) = m.probabilities(self.link, &eta) else {
                     continue;

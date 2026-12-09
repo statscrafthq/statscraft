@@ -5337,8 +5337,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  Each RANDOM adds one covariance block per subject, the same for all; subjects and RANDOM subcommands\n\
                  are independent, and INTERCEPT is never implied there. Without SUBJECT the whole file is one\n\
                  subject. REPEATED orders the levels of its variables and gives each SUBJECT (required) a residual\n\
-                 block; without it the residuals share one variance. A RANDOM subject variable must also be a\n\
-                 REPEATED subject variable. COVTYPE is VC on RANDOM (one variance per effect) and DIAG on REPEATED\n\
+                 block; without it the residuals share one variance. Unless its COVTYPE is ID or DIAG, that block\n\
+                 is formed in full, so a REPEATED subject may have at most 2000 cases. A RANDOM subject variable\n\
+                 must also be a REPEATED subject variable. COVTYPE is VC on RANDOM (one variance per effect) and DIAG on REPEATED\n\
                  (one variance per level; VC there means DIAG). Other types: ID (one variance), UN (unstructured), CS\n\
                  (a common covariance plus a diagonal offset), CSR (one variance, one correlation), AR1 (first-order\n\
                  autoregressive), ARMA11, TP (Toeplitz), AD1 (antedependence), UNR (a correlation per pair), HF\n\
@@ -5495,7 +5496,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  function, by restricted likelihood as MIXED does, then updates the means with the predicted\n\
                  random effects, until no covariance parameter changes by more than PCONVERGE relative to its\n\
                  size. REPEATED_MEASURES orders the cases of each subject by these fields and lets their residuals\n\
-                 be correlated as COVARIANCE_TYPE says; a model with neither is a generalized linear model of the fixed effects. The scale is 1\n\
+                 be correlated as COVARIANCE_TYPE says; a model with neither is a generalized linear model of the fixed effects. Unless\n\
+                 COVARIANCE_TYPE is IDENTITY or DIAGONAL, a subject may have at most 2000 repeated measures, as its\n\
+                 residual block is formed in full. The scale is 1\n\
                  for BINOMIAL, POISSON and NEGATIVE_BINOMIAL without repeated measures and estimated otherwise;\n\
                  NORMAL with IDENTITY is MIXED itself. NEGATIVE_BINOMIAL takes its k from the model without\n\
                  random effects and keeps it. Each RANDOM must name subjects from DATA_STRUCTURE. MAX_ITERATIONS\n\

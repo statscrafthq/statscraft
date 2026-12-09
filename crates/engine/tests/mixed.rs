@@ -3113,3 +3113,188 @@ fn kronecker_may_share_a_variable_with_repeated() {
         "{error}"
     );
 }
+
+/// Invented crossed data made by an input program: `cases` cases, 12 per person, each person
+/// seeing 12 of 40 items, a covariate x, y from a formula, a case number id and a constant one.
+/// lab/oracles/mixed-nosubject/crossed.R builds the same numbers in R.
+pub(crate) fn crossed(cases: usize) -> String {
+    format!(
+        "INPUT PROGRAM.\nLOOP #i = 0 TO {}.\n\
+         COMPUTE person = TRUNC(#i / 12) + 1.\n\
+         COMPUTE item = MOD(person * 7 + MOD(#i, 12) * 3, 40) + 1.\n\
+         COMPUTE id = #i + 1.\n\
+         COMPUTE one = 1.\n\
+         COMPUTE x = MOD(#i * 37, 101) / 10.\n\
+         COMPUTE y = 5 + 0.4 * x + 1.3 * SIN(1.7 * person) + 0.9 * COS(2.3 * item)\n\
+         \x20 + 3 * (MOD(#i * 7919 + 13, 1009) / 1009 - 0.5).\n\
+         END CASE.\nEND LOOP.\nEND FILE.\nEND INPUT PROGRAM.\n",
+        cases - 1
+    )
+}
+
+/// Each expectation within 1e-6 (estimates and the likelihood, relative to the larger of 1 and
+/// the value) or 1e-5 relative (standard errors and df, from R's numerical derivatives).
+fn agree(tables: &[Table], what: &str, expected: &[(&str, &str, &str, f64)]) {
+    for (title, row, column, want) in expected {
+        let got = cell(tables, title, row, column)
+            .unwrap_or_else(|| panic!("{what}: no {title} / {row} / {column}"));
+        let tolerance = if matches!(*column, "Estimate" | "Value") {
+            1e-6 * want.abs().max(1.0)
+        } else {
+            1e-5 * want.abs()
+        };
+        assert!(
+            (got - want).abs() <= tolerance,
+            "{what}: {title} / {row} / {column}: {got} vs {want}"
+        );
+    }
+}
+
+const CROSSED: &str = "MIXED y BY item WITH x /FIXED=x /RANDOM=INTERCEPT | SUBJECT(person)
+ /RANDOM=item /PRINT=SOLUTION TESTCOV.";
+
+/// People crossed with items, both random, item without SUBJECT: every case is linked to every
+/// other. On 240 cases that is one block formed in full, as before. The numbers are lme4's lmer
+/// (REML) polished by Newton steps on the -2 restricted log likelihood written out densely in R
+/// with its gradient and observed Hessian, the standard errors 2 H^-1, the Satterthwaite df from
+/// the derivatives of each fixed variance (lab/oracles/mixed-nosubject/crossed_fast.R and .out;
+/// crossed.R takes the derivatives numerically and agrees to 1e-9 on these 240 cases).
+#[test]
+fn crossed_random_effects_in_one_block_of_240_cases_agree_with_r() {
+    let (_, t) = run(&format!("{}{CROSSED}", crossed(240)));
+    let cov = "Estimates of Covariance Parameters";
+    let fixed = "Estimates of Fixed Effects";
+    agree(
+        &t,
+        "240 cases",
+        &[
+            (
+                "Information Criteria",
+                "-2 Restricted Log Likelihood",
+                "Value",
+                737.668813416,
+            ),
+            (cov, "Residual", "Estimate", 0.824769299768),
+            (cov, "Residual", "Std. Error", 0.0862743847199),
+            (
+                cov,
+                "Intercept [subject = person] / Variance",
+                "Estimate",
+                0.690735187092,
+            ),
+            (
+                cov,
+                "Intercept [subject = person] / Variance",
+                "Std. Error",
+                0.277630292358,
+            ),
+            (cov, "item / Variance", "Estimate", 0.378689523513),
+            (cov, "item / Variance", "Std. Error", 0.128844788774),
+            (fixed, "Intercept", "Estimate", 4.97586193955),
+            (fixed, "Intercept", "Std. Error", 0.242555439479),
+            (fixed, "Intercept", "df", 36.9355738497),
+            (fixed, "x", "Estimate", 0.414902313865),
+            (fixed, "x", "Std. Error", 0.0213549605528),
+            (fixed, "x", "df", 197.676767077),
+        ],
+    );
+}
+
+/// The same design on 2400 cases: more than the 2000 linked cases formed in full, so V is taken
+/// in the Woodbury form (items low rank, the people's blocks of 12 cases in full). It used to
+/// be refused with a request for a SUBJECT. Same R program as above.
+#[test]
+fn crossed_random_effects_linking_2400_cases_agree_with_r() {
+    let (_, t) = run(&format!("{}{CROSSED}", crossed(2400)));
+    let cov = "Estimates of Covariance Parameters";
+    let fixed = "Estimates of Fixed Effects";
+    agree(
+        &t,
+        "2400 cases",
+        &[
+            (
+                "Information Criteria",
+                "-2 Restricted Log Likelihood",
+                "Value",
+                6979.41252164,
+            ),
+            (cov, "Residual", "Estimate", 0.819650166831),
+            (cov, "Residual", "Std. Error", 0.0249399493553),
+            (
+                cov,
+                "Intercept [subject = person] / Variance",
+                "Estimate",
+                0.792210891556,
+            ),
+            (
+                cov,
+                "Intercept [subject = person] / Variance",
+                "Std. Error",
+                0.0864491045685,
+            ),
+            (cov, "item / Variance", "Estimate", 0.391367842267),
+            (cov, "item / Variance", "Std. Error", 0.0923756454312),
+            (fixed, "Intercept", "Estimate", 4.97439787911),
+            (fixed, "Intercept", "Std. Error", 0.12290533782),
+            (fixed, "Intercept", "df", 82.7256615129),
+            (fixed, "x", "Estimate", 0.400803772628),
+            (fixed, "x", "Std. Error", 0.00638537192441),
+            (fixed, "x", "df", 2165.47633146),
+        ],
+    );
+}
+
+/// A REPEATED subject of 2400 cases: with ID its residual block is diagonal and links nothing,
+/// so the fit runs (the items' blocks of 60 cases in full, nothing low rank); the model is then
+/// lmer(y ~ x + (1 | item)) (lab/oracles/mixed-nosubject/item_only.R). With CS the block of
+/// 2400 cases would have to be formed in full, which is refused with a message that says so.
+#[test]
+fn a_repeated_subject_over_2000_cases_needs_a_diagonal_structure() {
+    let (_, t) = run(&format!(
+        "{}MIXED y BY item WITH x /FIXED=x /RANDOM=item /REPEATED=id | SUBJECT(one) COVTYPE(ID)\n\
+         /PRINT=SOLUTION.",
+        crossed(2400)
+    ));
+    let cov = "Estimates of Covariance Parameters";
+    let fixed = "Estimates of Fixed Effects";
+    agree(
+        &t,
+        "REPEATED ID",
+        &[
+            (
+                "Information Criteria",
+                "-2 Restricted Log Likelihood",
+                "Value",
+                8078.17115035,
+            ),
+            (
+                cov,
+                "Repeated Measures / Variance",
+                "Estimate",
+                1.61416951662,
+            ),
+            (cov, "item / Variance", "Estimate", 0.391506957563),
+            (fixed, "Intercept", "Estimate", 4.97477206423),
+            (fixed, "Intercept", "Std. Error", 0.111536012742),
+            (fixed, "x", "Estimate", 0.400728921882),
+            (fixed, "x", "Std. Error", 0.00890115448892),
+        ],
+    );
+    let source = format!(
+        "{}MIXED y WITH x /FIXED=x /REPEATED=id | SUBJECT(one) COVTYPE(CS).",
+        crossed(2400)
+    );
+    let (commands, errors) = parse(&source);
+    assert!(errors.is_empty(), "{errors:?}");
+    let mut engine = Engine::default();
+    let error = commands
+        .iter()
+        .find_map(|c| engine.execute(&c.command).err())
+        .expect("refused");
+    assert!(
+        error
+            .to_string()
+            .contains("a subject of REPEATED has 2400 cases"),
+        "{error}"
+    );
+}
