@@ -3645,7 +3645,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  parameter of it (redundant ones included, one for INTERCEPT), or ALL and a value per parameter;\n\
                  the two forms do not mix in one TEST. Semicolons separate rows. Constants default to 0, and a\n\
                  value may be a fraction. It gives a Wald chi-square per logit (df the rank of the rows) and one\n\
-                 for all logits. TEST may be repeated.",
+                 for all logits. TEST may be repeated; with a stepwise method it is ignored, with a warning.",
         example: "NOMREG commute (BASE=FIRST) BY district WITH distance /PRINT=PARAMETER LRT FIT SUMMARY CLASSTABLE /SAVE=ESTPROB PREDCAT.",
         parse: nomreg::nomreg,
     },

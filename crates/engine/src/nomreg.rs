@@ -1774,8 +1774,20 @@ impl Engine {
             }
             tables.push(table("Parameter Estimates", 2, columns, out, Some(caption)));
         }
-        // TEST: linear combinations of the parameters, tested for each logit and for all together
-        for (n, test) in command.tests.iter().enumerate() {
+        // TEST: linear combinations of the parameters, tested for each logit and for all together.
+        // The manual has TEST ignored with a stepwise method (the two exclude each other): the
+        // effects it names may not be in the model the method ends with.
+        let tests = if command.stepwise.is_some() {
+            if !command.tests.is_empty() {
+                warnings.push(
+                    "NOMREG: TEST is ignored, as it is with a stepwise method on MODEL".into(),
+                );
+            }
+            &[][..]
+        } else {
+            &command.tests[..]
+        };
+        for (n, test) in tests.iter().enumerate() {
             let title = test
                 .label
                 .clone()
