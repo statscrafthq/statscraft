@@ -62,7 +62,9 @@ pub(crate) struct Input {
 }
 
 /// One full square matrix from raw cells: the triangle the shape names, BOTH the weighted
-/// mean of the two; with `fallback` a pair missing there comes from the other triangle.
+/// mean of the two with the mean of their weights (so a symmetric matrix gives what one of its
+/// triangles gives, and a pair found in one triangle only weighs as much as one found in both);
+/// with `fallback` a pair missing there comes from the other triangle.
 fn symmetric(raw: &Matrix, wraw: &Matrix, shape: ProxShape, fallback: bool) -> (Matrix, Matrix) {
     let n = raw.len();
     let mut d = vec![vec![f64::NAN; n]; n];
@@ -88,7 +90,7 @@ fn symmetric(raw: &Matrix, wraw: &Matrix, shape: ProxShape, fallback: bool) -> (
                 ProxShape::Both => match (ok(lower), ok(upper)) {
                     (true, true) => Some((
                         (lower.0 * lower.1 + upper.0 * upper.1) / (lower.1 + upper.1),
-                        lower.1 + upper.1,
+                        (lower.1 + upper.1) / 2.0,
                     )),
                     (true, false) => Some(lower),
                     (false, true) => Some(upper),
@@ -136,11 +138,6 @@ impl Engine {
                 .collect();
             let raw = items.prox.clone();
             let (delta, w) = symmetric(&raw, &w, ProxShape::Both, false);
-            // both triangles counted: back to one weight per pair
-            let w = w
-                .into_iter()
-                .map(|r| r.into_iter().map(|v| v / 2.0).collect())
-                .collect();
             return Ok(Input {
                 // ALSCAL has no case labels: the items keep their names
                 objects: match command.matrix_items {
