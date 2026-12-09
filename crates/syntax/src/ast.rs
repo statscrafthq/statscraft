@@ -1088,8 +1088,10 @@ pub struct Crosstabs {
     /// `/HIDESMALLCOUNTS [COUNT=n]` (general mode): counts below n show as "<n" and their
     /// percentages are hidden. None without it or with COUNT=0.
     pub hide_small_counts: Option<u32>,
-    /// Parts of a request that are not shown, each with the warning that says so.
-    pub ignored: Vec<String>,
+    /// `/CELLS=PROP` or `BPROP` (general mode): pairwise z tests of the column proportions in
+    /// every row, unadjusted (PROP) or Bonferroni-adjusted (BPROP, which wins over PROP and
+    /// which ALL includes). None without them.
+    pub prop: Option<crate::ctables::Adjust>,
 }
 
 /// CROSSTABS /WRITE.

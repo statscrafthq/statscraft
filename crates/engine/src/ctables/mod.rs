@@ -22,7 +22,7 @@
 mod interval;
 mod mrsets;
 mod pcompute;
-mod sigtest;
+pub(crate) mod sigtest;
 
 use crate::format::{Stat, format_value, statistic_format};
 use crate::shown::{Show, Shown};

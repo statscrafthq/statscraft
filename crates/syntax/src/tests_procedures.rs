@@ -115,7 +115,7 @@ fn crosstabs() {
             write: None,
             layout_words: Vec::new(),
             hide_small_counts: None,
-            ignored: Vec::new(),
+            prop: None,
         })
     );
     assert_eq!(
@@ -142,7 +142,7 @@ fn crosstabs() {
             write: None,
             layout_words: Vec::new(),
             hide_small_counts: None,
-            ignored: Vec::new(),
+            prop: None,
         })
     );
     // integer mode: a range after a list covers the whole list; fractions are cut off
@@ -238,15 +238,37 @@ fn crosstabs() {
     assert_eq!(c.measures.len(), 14);
     let e = err("CROSSTABS a BY b /STATISTICS=CHISQ SOMETHING.");
     assert_eq!(e.expected[0], "CHISQ");
-    // PROP and BPROP, SHOWDIM: the error says what the command does and where the tests are
-    for text in [
-        "CROSSTABS a BY b /CELLS=BPROP.",
-        "CROSSTABS a BY b /CELLS=COUNT PROP.",
-    ] {
-        let e = err(text);
-        assert!(e.message.contains("COMPARETEST TYPE=PROP"), "{}", e.message);
-        assert!(!e.message.contains("not supported"));
-    }
+    // PROP and BPROP: BPROP wins whatever the order, ALL includes it; without COUNT or COLUMN
+    // the counts are shown, which integer mode (where the tests are not done) does not add
+    let cells = |text: &str| {
+        let Command::Crosstabs(c) = one(text) else {
+            panic!()
+        };
+        (c.cells, c.prop)
+    };
+    use crate::ctables::Adjust;
+    use CrosstabsCell as Cc;
+    assert_eq!(
+        cells("CROSSTABS a BY b /CELLS=PROP."),
+        (vec![Cc::Count], Some(Adjust::None))
+    );
+    assert_eq!(
+        cells("CROSSTABS a BY b /CELLS=BPROP ROW."),
+        (vec![Cc::Count, Cc::Row], Some(Adjust::Bonferroni))
+    );
+    assert_eq!(
+        cells("CROSSTABS a BY b /CELLS=COLUMN BPROP PROP."),
+        (vec![Cc::Column], Some(Adjust::Bonferroni))
+    );
+    assert_eq!(
+        cells("CROSSTABS a BY b /CELLS=ALL.").1,
+        Some(Adjust::Bonferroni)
+    );
+    assert_eq!(cells("CROSSTABS a BY b /CELLS=COUNT.").1, None);
+    assert_eq!(
+        cells("CROSSTABS VARIABLES=a b (1,3) /TABLES=a BY b /CELLS=PROP."),
+        (Vec::new(), Some(Adjust::None))
+    );
     assert!(
         err("CROSSTABS a BY b /CELLS=BOGUS.")
             .message
@@ -279,17 +301,11 @@ fn crosstabs() {
         e.message
     );
     assert!(!e.message.contains("not supported"));
-    // RESIDUALS is RESID spelled out; ALL says that its column comparisons are not shown
+    // RESIDUALS is RESID spelled out
     let Command::Crosstabs(c) = one("CROSSTABS a BY b /CELLS=EXPECTED RESIDUALS.") else {
         panic!()
     };
     assert_eq!(c.cells, [C::Expected, C::Resid]);
-    assert!(c.ignored.is_empty());
-    let Command::Crosstabs(c) = one("CROSSTABS a BY b /CELLS=COUNT ALL.") else {
-        panic!()
-    };
-    assert_eq!(c.ignored.len(), 1);
-    assert!(c.ignored[0].contains("BPROP"));
     let write = |text: &str| {
         let Command::Crosstabs(c) = one(text) else {
             panic!()

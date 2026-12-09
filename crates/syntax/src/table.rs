@@ -1343,7 +1343,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         summary: "Contingency tables with percentages, residuals and chi-square tests.",
         syntax: "CROSSTABS [/][TABLES=]rowvars BY colvars [BY layervars ...] [/TABLES=...]\n\
                  \x20\x20\x20\x20\x20\x20\x20\x20\x20\x20[/VARIABLES=varlist (min, max) [varlist (min, max) ...]  (before TABLES)]\n\
-                 \x20\x20\x20\x20\x20\x20\x20\x20\x20\x20[/CELLS=COUNT ROW COLUMN TOTAL EXPECTED RESID SRESID ASRESID ALL NONE]\n\
+                 \x20\x20\x20\x20\x20\x20\x20\x20\x20\x20[/CELLS=COUNT ROW COLUMN TOTAL EXPECTED RESID SRESID ASRESID PROP BPROP ALL NONE]\n\
                  \x20\x20\x20\x20\x20\x20\x20\x20\x20\x20[/STATISTICS=CHISQ PHI CC LAMBDA UC BTAU CTAU GAMMA D ETA CORR KAPPA RISK MCNEMAR CMH[(1)] ALL NONE] [/MISSING=TABLE | INCLUDE | REPORT]\n\
                  \x20\x20\x20\x20\x20\x20\x20\x20\x20\x20[/FORMAT=AVALUE | DVALUE TABLES | NOTABLES]\n\
                  \x20\x20\x20\x20\x20\x20\x20\x20\x20\x20[/COUNT=[ASIS | CASE | CELL] [ROUND | TRUNCATE]] [/BARCHART]\n\
@@ -1353,9 +1353,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  The command makes one contingency table per pair of row and column variable; layer variables split\n\
                  it into blocks. The first TABLES= keyword may be left out. A Case Processing Summary comes first:\n\
                  the valid, missing and total cases of each table (weighted). CELLS defaults to COUNT; CELLS alone is\n\
-                 COUNT ROW COLUMN TOTAL. RESIDUALS is another spelling of RESID. ALL is the eight cell kinds\n\
-                 listed; it says that the pairwise comparisons of column proportions are not shown. Percentages\n\
-                 run from 0 to 100. FORMAT=DVALUE orders the rows from the\n\
+                 COUNT ROW COLUMN TOTAL. RESIDUALS is another spelling of RESID. Percentages run from 0 to 100.\n\
+                 FORMAT=DVALUE orders the rows from the\n\
                  highest value; columns stay ascending. NOTABLES, like CELLS=NONE, drops the tables and keeps the\n\
                  statistics. MISSING=TABLE (default) leaves out a case missing on any variable of the table; INCLUDE\n\
                  keeps user-missing values as categories.\n\
@@ -1395,6 +1394,14 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  cells and the totals, and leaves its row, column and total percentages and its residuals (which\n\
                  would give the count back) empty; COUNT is 0 (no\n\
                  cutoff) or a whole number of 2 or more. It works in general mode only, not with VARIABLES.\n\
+                 PROP compares the column proportions of every row: each pair of columns gets a z test of its two\n\
+                 proportions, pooled over the two columns with their totals rounded to whole numbers. A Column Test\n\
+                 line under each row's cells gives the columns letters, and two columns share a letter exactly when\n\
+                 they do not differ at the 0.05 level. BPROP multiplies each p-value by the number of pairs in the\n\
+                 row (Bonferroni) and wins over PROP; ALL includes BPROP. A column whose proportion is 0 or 1 or\n\
+                 whose total is below 2 takes no part and shows a period, as does every column of a row with fewer\n\
+                 than two taking part. Without COUNT or COLUMN the counts are shown. The tests need general mode:\n\
+                 with VARIABLES they are not done, with a warning.\n\
                  WRITE writes one record per cell to the file of the PROCEDURE OUTPUT before the command, after an\n\
                  Output File Summary table. Columns 1-16 hold the split-file group (from 1), table number and count\n\
                  as whole numbers; then come the row, column and control values in 8-column fields (whole numbers in\n\

@@ -9,7 +9,7 @@ Contingency tables with percentages, residuals and chi-square tests.
 ```text
 CROSSTABS [/][TABLES=]rowvars BY colvars [BY layervars ...] [/TABLES=...]
           [/VARIABLES=varlist (min, max) [varlist (min, max) ...]  (before TABLES)]
-          [/CELLS=COUNT ROW COLUMN TOTAL EXPECTED RESID SRESID ASRESID ALL NONE]
+          [/CELLS=COUNT ROW COLUMN TOTAL EXPECTED RESID SRESID ASRESID PROP BPROP ALL NONE]
           [/STATISTICS=CHISQ PHI CC LAMBDA UC BTAU CTAU GAMMA D ETA CORR KAPPA RISK MCNEMAR CMH[(1)] ALL NONE] [/MISSING=TABLE | INCLUDE | REPORT]
           [/FORMAT=AVALUE | DVALUE TABLES | NOTABLES]
           [/COUNT=[ASIS | CASE | CELL] [ROUND | TRUNCATE]] [/BARCHART]
@@ -31,6 +31,8 @@ VARIABLES switches to integer mode: a range follows each list and covers all of 
 BARCHART adds a clustered bar chart per table: a cluster per row category, a bar per column category, counts summed over the layers; with MISSING=REPORT the user-missing values that occur take part too, marked (missing). FORMAT also accepts BOX, NOBOX, INDEX, NOINDEX, PIVOT and NOPIVOT, which change nothing, with one warning.
 
 HIDESMALLCOUNTS shows a count below COUNT (5 when left out) as "\<n", n being that number, in the cells and the totals, and leaves its row, column and total percentages empty; COUNT is 0 (no cutoff) or a whole number of 2 or more. It works in general mode only, not with VARIABLES.
+
+PROP compares the column proportions of every row: each pair of columns gets a z test of its two proportions, pooled over the two columns with their totals rounded to whole numbers. A Column Test line under each row's cells gives the columns letters, and two columns share a letter exactly when they do not differ at the 0.05 level. BPROP multiplies each p-value by the number of pairs in the row (Bonferroni) and wins over PROP; ALL includes BPROP. A column whose proportion is 0 or 1 or whose total is below 2 takes no part and shows a period, as does every column of a row with fewer than two taking part. Without COUNT or COLUMN the counts are shown. The tests need general mode: with VARIABLES they are not done, with a warning.
 
 WRITE writes one record per cell to the file of the PROCEDURE OUTPUT before the command, after an Output File Summary table. Columns 1-16 hold the split-file group (from 1), table number and count as whole numbers; then come the row, column and control values in 8-column fields (whole numbers in integer mode, else as the variable prints, text to the left). Records go a table column at a time, the last control variable changing slowest. CELLS (also bare WRITE) writes the non-empty cells without a missing value, or with them under MISSING=INCLUDE or REPORT; ALL (integer mode only) every cell of the ranges. A long string variable or more than eight dimensions is an error.
 

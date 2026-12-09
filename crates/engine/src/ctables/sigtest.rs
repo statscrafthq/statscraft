@@ -1065,7 +1065,7 @@ fn comparison_table(
 /// group holding both into one without either; a group inside another is dropped. The groups,
 /// ordered by their first column, get the letters a, b, c and so on; a column shows the letters
 /// of its groups.
-fn apa_letters(members: &[usize], pairs: &[(usize, usize)]) -> HashMap<usize, String> {
+pub(crate) fn apa_letters(members: &[usize], pairs: &[(usize, usize)]) -> HashMap<usize, String> {
     let mut groups: Vec<Vec<usize>> = vec![members.to_vec()];
     for &(a, b) in pairs {
         let mut next: Vec<Vec<usize>> = Vec::new();

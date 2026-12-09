@@ -6,6 +6,7 @@ use crate::chart::{
 };
 use crate::crosstabs_exact::{Found, Input, Outcome, Stat, significances};
 use crate::crosstabs_measures::{Counts, cmh, mcnemar as mcnemar_test, risk};
+use crate::ctables::sigtest;
 use crate::descriptives::{case_weights, number};
 use crate::dist::chi_square_p;
 use crate::random::Random;
@@ -13,8 +14,8 @@ use crate::shown::Shown;
 use crate::{Cell, Engine, Error, Table};
 use statscraft_data::{Dataset, Values, Variable};
 use statscraft_syntax::{
-    Crosstabs, CrosstabsCell as C, CrosstabsMeasure, CrosstabsMethod, CrosstabsWrite, VarItem,
-    WeightCount,
+    Adjust, Crosstabs, CrosstabsCell as C, CrosstabsMeasure, CrosstabsMethod, CrosstabsWrite,
+    VarItem, WeightCount,
 };
 use std::cmp::Ordering;
 
@@ -429,6 +430,33 @@ fn kept<T>(items: Vec<T>, flags: &[bool]) -> Vec<T> {
         .collect()
 }
 
+/// The name of the row of a crosstabulation that holds the letters of PROP and BPROP.
+const COLUMN_TEST: &str = "Column Test";
+
+/// The letters of row i of a block for PROP and BPROP (Algorithms, the column proportions test
+/// of CROSSTABS): each pair of columns is compared with a z test of their proportions in the
+/// row, pooled over the two columns with their totals rounded; BPROP multiplies each p by the
+/// number of pairs. Columns whose proportions do not differ at the 0.05 level share a letter.
+/// A column whose proportion is 0 or 1 or whose total is below 2 takes no part and shows "."; so
+/// does every column of a row with fewer than two taking part.
+fn column_letters(block: &Block, i: usize, adjust: Adjust) -> Vec<String> {
+    let none = |_: usize, _: usize| 0.0;
+    let (pairs, tested) = sigtest::proportions(&block.counts[i], &block.column_totals, &none);
+    let members: Vec<usize> = (0..tested.len()).filter(|&j| tested[j]).collect();
+    if members.len() < 2 {
+        return vec![".".into(); tested.len()];
+    }
+    let p: Vec<f64> = pairs.iter().map(|pair| pair.p).collect();
+    let differ: Vec<(usize, usize)> = (pairs.iter().zip(sigtest::adjust(&p, adjust)))
+        .filter(|(_, p)| *p < 0.05)
+        .map(|(pair, _)| (pair.larger, pair.smaller))
+        .collect();
+    let letters = sigtest::apa_letters(&members, &differ);
+    (0..tested.len())
+        .map(|j| letters.get(&j).cloned().unwrap_or_else(|| ".".into()))
+        .collect()
+}
+
 pub(crate) fn cell_name(statistic: C) -> &'static str {
     match statistic {
         C::Count => "Count",
@@ -686,6 +714,14 @@ fn tables(
     let title: Vec<String> = variables.iter().map(|v| outline.variable(v)).collect();
     let title = title.join(" by ");
     let mut out = Vec::new();
+    // PROP and BPROP work in general mode only, as the manual says
+    let column_test = command.prop.filter(|_| ranges.is_empty());
+    if command.prop.is_some() && !ranges.is_empty() {
+        let warning = "CROSSTABS: PROP and BPROP compare column proportions in general mode only; with VARIABLES the tests are not done";
+        if !warnings.iter().any(|w| w == warning) {
+            warnings.push(warning.into());
+        }
+    }
     let sigs: Vec<Found> = match command.method {
         Some(method) => (blocks.iter())
             .map(|b| {
@@ -756,6 +792,19 @@ fn tables(
                     row.push(shown(None));
                     rows.push(row);
                 }
+                // the letters of the column proportions tests close the cells of a row
+                if let (Some(i), Some(adjust)) = (i, column_test) {
+                    let letters = column_letters(block, i, adjust);
+                    let mut row = layer_cells(block);
+                    row.push(Cell::Text(label(0, &block.rows[i])));
+                    row.push(Cell::Text(COLUMN_TEST.into()));
+                    row.extend(own.iter().map(|j| match j {
+                        Some(j) => Cell::Text(letters[*j].clone()),
+                        None => Cell::Empty,
+                    }));
+                    row.push(Cell::Empty);
+                    rows.push(row);
+                }
             }
         }
         let marked = shown_blocks
@@ -767,9 +816,22 @@ fn tables(
             columns,
             column_groups,
             rows,
-            caption: marked.then(|| {
-                "Values marked (missing) are user-missing: their cells show counts only and stay out of totals, percentages and statistics.".into()
-            }),
+            caption: {
+                let mut notes: Vec<String> = Vec::new();
+                if marked {
+                    notes.push("Values marked (missing) are user-missing: their cells show counts only and stay out of totals, percentages and statistics.".into());
+                }
+                if let Some(adjust) = column_test {
+                    let how = match adjust {
+                        Adjust::Bonferroni => ", Bonferroni-adjusted",
+                        _ => "",
+                    };
+                    notes.push(format!(
+                        "{COLUMN_TEST}: in each row, columns that share a letter do not differ in their column proportions at the 0.05 level (pairwise z tests{how}); \".\" marks a column left out, as its proportion is 0 or 1 or its total is below 2."
+                    ));
+                }
+                (!notes.is_empty()).then(|| notes.join(" "))
+            },
             ..Table::default()
         });
     }
@@ -1723,9 +1785,6 @@ impl Engine {
         }
         self.charts.extend(charts);
         self.warnings.extend(warnings);
-        for message in &command.ignored {
-            self.warn(message.clone());
-        }
         if command.measures.contains(&CrosstabsMeasure::Gamma)
             && command.tables.iter().any(|t| t.len() > 2)
         {

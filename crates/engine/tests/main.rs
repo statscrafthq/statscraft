@@ -46,6 +46,7 @@ mod correspondence;
 mod coxreg;
 mod crosstabs_cells_r;
 mod crosstabs_exact;
+mod crosstabs_prop_r;
 mod crosstabs_r;
 mod crosstabs_rounding_r;
 mod crosstabs_write;

@@ -17,7 +17,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - `\n` in a variable or value label is a line break where the label shows in a table's headers and row labels: in the window, in Excel (a wrapped cell), as `<br>` in Markdown and HTML, as a new line in the text export, and in chart axis titles, category labels and legends. Table and chart titles stay one line, the break a space. The label, body cells and JSON keep the text as written.
 - `\n` in a variable or value label is a line break where the label shows in a table's headers and row labels: in the window, in Excel (a wrapped cell), in Word and PowerPoint tables, as `<br>` in Markdown and HTML, as a new line in the text export, and in chart axis titles, category labels and legends. Table and chart titles stay one line, the break a space. The label, body cells and JSON keep the text as written.
 - [CURVEFIT](docs/commands/curvefit.md) forecasts the PREDICT period: fits and prediction limits after the USE range up to the PREDICT end, with new cases past the end of the file for a fit on the case sequence. Before, PREDICT was ignored.
-- [CROSSTABS](docs/commands/crosstabs.md) takes CELLS=RESIDUALS for RESID, and warns that CELLS=ALL leaves out the column proportion comparisons.
+- [CROSSTABS](docs/commands/crosstabs.md) takes CELLS=RESIDUALS for RESID.
 - [NPTESTS](docs/commands/nptests.md) warns when it rounds fractional case weights to whole numbers, which leaves out cases whose weight rounds to 0.
 - [NPAR TESTS](docs/commands/npar-tests.md) says when a Mann-Whitney, two-sample Kolmogorov-Smirnov, Wald-Wolfowitz, Moses or Jonckheere-Terpstra test is not done because a group has no cases, and Moses gives no significance without an experimental case.
 - [ONEWAY](docs/commands/oneway.md) warns when a contrast is not tested because a group it weights has no valid values of the dependent, and leaves that row empty, df included.
@@ -59,6 +59,9 @@ no test or verification notes, no comparisons with other software, no internal h
 - [BAYES REPEATED](docs/commands/bayes-repeated.md) with ESTBF=ROUDER and case weights says in the table note that the sums of squares, F and Sig. use the case weights and the Bayes factor does not.
 - CROSSTABS /CELLS=PROP or BPROP and /SHOWDIM now give errors that say what CROSSTABS shows and point to CTABLES, which tests column proportions and places variables in layers.
 - [CROSSTABS](docs/commands/crosstabs.md) takes /HIDESMALLCOUNTS [COUNT=n]: a count below n shows as "<n" and its percentages and residuals are left empty.
+- [CROSSTABS](docs/commands/crosstabs.md) /CELLS=PROP and BPROP compare the column proportions in each row with pairwise z tests (BPROP with the Bonferroni adjustment) and mark columns that do not differ with a shared letter; CELLS=ALL includes BPROP.
+- CROSSTABS /SHOWDIM now gives an error that says what CROSSTABS shows and points to CTABLES, which places variables in layers.
+- [CROSSTABS](docs/commands/crosstabs.md) takes /HIDESMALLCOUNTS [COUNT=n]: a count below n shows as "<n" and its percentages are left empty.
 - [BREAKDOWN](docs/commands/breakdown.md) runs MEANS, as another name for it.
 - [REPORT](docs/commands/report.md) with ONEBREAKCOLUMN ON shows every break level's value on a line of its own, inner levels and their summary titles indented, instead of letting the inner level overwrite the outer one.
 - [CTABLES](docs/commands/ctables.md) warns when FORMAT gives MINCOLWIDTH, MAXCOLWIDTH or UNITS, which do not change the output.

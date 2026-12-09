@@ -4,6 +4,7 @@ use crate::ast::{
     Command, Crosstabs, CrosstabsCell, CrosstabsMethod, CrosstabsWrite, DescriptiveSort,
     DescriptiveStatistic as Stat, Descriptives, VarItem, WeightCount,
 };
+use crate::ctables::Adjust;
 use crate::error::SyntaxError;
 use crate::lexer::{Punct, TokenKind};
 use crate::parser::{PResult, Parser};
@@ -44,28 +45,39 @@ const STATISTICS: [(&str, &[Stat]); 14] = [
 
 const CROSSTABS_SUBCOMMANDS: [&str; 1] = ["EXACT"];
 
-const CELLS: [(&str, &[CrosstabsCell]); 11] = [
-    ("COUNT", &[CrosstabsCell::Count]),
-    ("ROW", &[CrosstabsCell::Row]),
-    ("COLUMN", &[CrosstabsCell::Column]),
-    ("TOTAL", &[CrosstabsCell::Total]),
-    ("EXPECTED", &[CrosstabsCell::Expected]),
-    ("RESID", &[CrosstabsCell::Resid]),
+/// A word of CROSSTABS /CELLS: a statistic of the cells, or a test of the column proportions.
+#[derive(Debug, Clone, Copy)]
+enum CellWord {
+    Cell(CrosstabsCell),
+    Prop,
+    Bprop,
+}
+
+const CELLS: [(&str, &[CellWord]); 13] = [
+    ("COUNT", &[CellWord::Cell(CrosstabsCell::Count)]),
+    ("ROW", &[CellWord::Cell(CrosstabsCell::Row)]),
+    ("COLUMN", &[CellWord::Cell(CrosstabsCell::Column)]),
+    ("TOTAL", &[CellWord::Cell(CrosstabsCell::Total)]),
+    ("EXPECTED", &[CellWord::Cell(CrosstabsCell::Expected)]),
+    ("RESID", &[CellWord::Cell(CrosstabsCell::Resid)]),
     // the manual's own examples spell RESID out
-    ("RESIDUALS", &[CrosstabsCell::Resid]),
-    ("SRESID", &[CrosstabsCell::Sresid]),
-    ("ASRESID", &[CrosstabsCell::Asresid]),
+    ("RESIDUALS", &[CellWord::Cell(CrosstabsCell::Resid)]),
+    ("SRESID", &[CellWord::Cell(CrosstabsCell::Sresid)]),
+    ("ASRESID", &[CellWord::Cell(CrosstabsCell::Asresid)]),
+    ("PROP", &[CellWord::Prop]),
+    ("BPROP", &[CellWord::Bprop]),
     (
         "ALL",
         &[
-            CrosstabsCell::Count,
-            CrosstabsCell::Row,
-            CrosstabsCell::Column,
-            CrosstabsCell::Total,
-            CrosstabsCell::Expected,
-            CrosstabsCell::Resid,
-            CrosstabsCell::Sresid,
-            CrosstabsCell::Asresid,
+            CellWord::Cell(CrosstabsCell::Count),
+            CellWord::Cell(CrosstabsCell::Row),
+            CellWord::Cell(CrosstabsCell::Column),
+            CellWord::Cell(CrosstabsCell::Total),
+            CellWord::Cell(CrosstabsCell::Expected),
+            CellWord::Cell(CrosstabsCell::Resid),
+            CellWord::Cell(CrosstabsCell::Sresid),
+            CellWord::Cell(CrosstabsCell::Asresid),
+            CellWord::Bprop,
         ],
     ),
     ("NONE", &[]),
@@ -387,7 +399,7 @@ pub(crate) fn crosstabs(p: &mut Parser) -> PResult<Command> {
         write: None,
         layout_words: Vec::new(),
         hide_small_counts: None,
-        ignored: Vec::new(),
+        prop: None,
     };
     let mut cells: Option<Vec<CrosstabsCell>> = None;
     let mut no_tables = false;
@@ -458,34 +470,23 @@ pub(crate) fn crosstabs(p: &mut Parser) -> PResult<Command> {
                     CrosstabsCell::Total,
                 ]
             } else {
-                let start = p.pos;
-                let chosen = keywords(p, &CELLS, |p| {
-                    if let Some(TokenKind::Word(w)) = p.peek()
-                        && ["PROP", "BPROP"].iter().any(|k| matches_keyword(w, k))
-                    {
-                        let mut error = SyntaxError::new(
-                            p.span(),
-                            "CROSSTABS /CELLS shows counts, percentages, expected counts and \
-                             residuals; CTABLES /COMPARETEST TYPE=PROP tests column proportions",
-                        );
-                        error.expected = names(&CELLS).iter().map(|s| s.to_string()).collect();
-                        return error;
-                    }
+                keywords(p, &CELLS, |p| {
                     keyword_error(p, "CROSSTABS /CELLS", &UNSUPPORTED_CELLS, &names(&CELLS))
-                })?;
-                // ALL also asks for BPROP, which is not built
-                let end = p.pos;
-                let all = (start..end).any(|at| {
-                    p.pos = at;
-                    p.at_keyword("ALL")
-                });
-                p.pos = end;
-                if all {
-                    let message = "CROSSTABS /CELLS=ALL: the pairwise comparisons of column \
-                                   proportions (BPROP) are not shown";
-                    command.ignored.push(message.into());
-                }
-                chosen
+                })?
+                .into_iter()
+                .filter_map(|word| match word {
+                    CellWord::Cell(cell) => Some(cell),
+                    // BPROP wins over PROP, whichever comes first
+                    CellWord::Prop => {
+                        command.prop.get_or_insert(Adjust::None);
+                        None
+                    }
+                    CellWord::Bprop => {
+                        command.prop = Some(Adjust::Bonferroni);
+                        None
+                    }
+                })
+                .collect()
             };
             cells.get_or_insert_default().extend(chosen);
         } else if p.eat_keyword("STATISTICS") {
@@ -701,6 +702,16 @@ pub(crate) fn crosstabs(p: &mut Parser) -> PResult<Command> {
         true => Vec::new(),
         false => cells.unwrap_or_else(|| vec![CrosstabsCell::Count]),
     };
+    // the tests mark counts or column percentages: without either the counts are shown; in
+    // integer mode, where the tests are not done, nothing is added
+    let marked = [CrosstabsCell::Count, CrosstabsCell::Column];
+    if command.prop.is_some()
+        && command.ranges.is_empty()
+        && !no_tables
+        && !cells.iter().any(|c| marked.contains(c))
+    {
+        cells.push(CrosstabsCell::Count);
+    }
     cells.sort();
     cells.dedup();
     command.cells = cells;
