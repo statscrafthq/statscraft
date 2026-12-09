@@ -2,7 +2,7 @@
 //! 7 subjects, 3 treatments). Changing the units of x by c leaves every other component as it is
 //! and divides the slope variance by c squared, for every method but MINQUE(1) (whose prior
 //! weight of 1 depends on the units). The numbers at c = 1 are from R, written out from the
-//! definitions and lme4: lab/oracles/varcomp-1, with its output.
+//! definitions and lme4: lab/oracles/varcomp-1 and lab/oracles/w3b-review, with their output.
 
 use crate::common::{find, label, num, run_on};
 use statscraft_engine::Table;
@@ -77,11 +77,11 @@ fn close(actual: f64, expected: f64, tolerance: f64) {
 
 #[test]
 fn a_random_slope_in_other_units_keeps_every_component() {
-    // R at c = 1; the Type III numbers are the engine's own at c = 1
+    // R at c = 1 (Type III: lab/oracles/w3b-review/varcomp_type3.R, the hypothesis of s at x = 0)
     for (method, base) in [
         ("MINQUE(0)", Some([9.917405756, -0.1436865763, 1.946068543])),
         ("SSTYPE(1)", Some([1.074168299, 0.1334949243, 1.07548549])),
-        ("SSTYPE(3)", None),
+        ("SSTYPE(3)", Some([4.392236663, 0.1334949243, 1.07548549])),
         ("REML", Some([3.447607157, 0.1012997415, 1.110312958])),
     ] {
         let at_one = estimates(&run("1", method));
@@ -96,6 +96,40 @@ fn a_random_slope_in_other_units_keeps_every_component() {
             close(got[1] * c * c, at_one[1], 1e-6);
             close(got[2], at_one[2], 1e-6);
         }
+    }
+}
+
+#[test]
+fn a_covariate_far_from_zero_leaves_the_components_as_they_are() {
+    // without a random slope, where 0 is on x changes no variance: x + 1E6 gives the
+    // components of x (R for the ANOVA estimates: lab/oracles/varcomp-1/vc_oracle2.out)
+    let components = |shift: &str, method: &str| -> [f64; 2] {
+        let tables = run_on(
+            DATA,
+            &format!(
+                "COMPUTE xx = x + {shift}.\nVARCOMP y BY trt s WITH xx /RANDOM=s /METHOD={method} \
+                 /DESIGN=trt xx s.\n"
+            ),
+        );
+        let t = find(&tables, "Variance Estimates");
+        let get = |name: &str| {
+            num(&t
+                .rows
+                .iter()
+                .find(|r| label(&r[0]) == name)
+                .unwrap_or_else(|| panic!("no {name}"))[1])
+        };
+        [get("Var(s)"), get("Var(Error)")]
+    };
+    for method in ["SSTYPE(1)", "SSTYPE(3)", "MINQUE(0)", "ML", "REML"] {
+        let at_zero = components("0", method);
+        if method.starts_with("SSTYPE") {
+            close(at_zero[0], 5.068958011, 1e-6);
+            close(at_zero[1], 1.733257165, 1e-6);
+        }
+        let shifted = components("1E6", method);
+        close(shifted[0], at_zero[0], 1e-6);
+        close(shifted[1], at_zero[1], 1e-6);
     }
 }
 

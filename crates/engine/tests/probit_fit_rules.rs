@@ -101,6 +101,25 @@ fn as_many_dose_groups_as_parameters_is_a_saturated_fit() {
     close(num(&fit[1]), 0.0, 1e-9);
     assert_eq!(num(&fit[2]), 0.0);
     assert_eq!(fit[3], Cell::Empty);
+    // with its reason under the table
+    let caption = find(&tables, "Chi-Square Tests").caption.clone().unwrap();
+    assert!(
+        caption.contains("(df 0), so the goodness-of-fit Sig. is empty"),
+        "{caption}"
+    );
+    // a heterogeneity factor asked for in every case cannot be formed: a warning, not silence
+    let (engine, _) = crate::common::engine_run_on(
+        data,
+        "PROBIT r OF n WITH dose /LOG=NONE /CRITERIA=P(1) /PRINT=CI.\n",
+    );
+    assert!(
+        engine
+            .warnings()
+            .iter()
+            .any(|w| w.contains("CRITERIA P(1)")),
+        "{:?}",
+        engine.warnings()
+    );
     let t = find(&tables, "Confidence Limits");
     let median = t
         .rows
