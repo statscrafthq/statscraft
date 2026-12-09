@@ -549,7 +549,8 @@ COMPUTE n1 = LENGTH(s).
 COMPUTE n2 = LENGTH(NTRIM(s)).
 COMPUTE i1 = CHAR.INDEX(s, ' ').
 COMPUTE i2 = CHAR.RINDEX(s, 'k ').
-COMPUTE same = s = 'ok'.",
+COMPUTE same = s = 'ok'.
+EXECUTE.",
     )
     .unwrap();
     let texts = |name: &str| (1..=3).map(|c| text(&engine, name, c)).collect::<Vec<_>>();

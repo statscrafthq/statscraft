@@ -218,41 +218,47 @@ pub(crate) fn symmetric_eigen(a: &Matrix) -> Vec<(f64, Vec<f64>)> {
     let mut v: Matrix = (0..n)
         .map(|i| (0..n).map(|j| f64::from(u8::from(i == j))).collect())
         .collect();
+    // cyclic Jacobi; an element counts as zero against its own two diagonal elements, not the
+    // whole matrix, so a variable in a unit 1E8 times larger leaves the small eigenvalues exact
     for _ in 0..100 {
-        let off: f64 = (0..n)
-            .flat_map(|i| (0..n).filter(move |&j| j != i).map(move |j| (i, j)))
-            .map(|(i, j)| m[i][j] * m[i][j])
-            .sum();
-        let size: f64 = m.iter().flatten().map(|x| x * x).sum();
-        if off <= 1e-30 * size.max(f64::MIN_POSITIVE) {
-            break;
-        }
+        let mut rotated = false;
         for p in 0..n {
             for q in p + 1..n {
-                if m[p][q] == 0.0 {
+                let apq = m[p][q];
+                if apq == 0.0 {
                     continue;
                 }
-                let theta = (m[q][q] - m[p][p]) / (2.0 * m[p][q]);
+                if apq.abs() <= f64::EPSILON * (m[p][p] * m[q][q]).abs().sqrt() {
+                    m[p][q] = 0.0;
+                    m[q][p] = 0.0;
+                    continue;
+                }
+                rotated = true;
+                let theta = (m[q][q] - m[p][p]) / (2.0 * apq);
                 let t = theta.signum() / (theta.abs() + (theta * theta + 1.0).sqrt());
                 let t = if theta == 0.0 { 1.0 } else { t };
                 let c = 1.0 / (t * t + 1.0).sqrt();
                 let s = t * c;
-                for row in m.iter_mut() {
-                    let (mkp, mkq) = (row[p], row[q]);
-                    row[p] = c * mkp - s * mkq;
-                    row[q] = s * mkp + c * mkq;
+                for k in (0..n).filter(|&k| k != p && k != q) {
+                    let (mkp, mkq) = (m[k][p], m[k][q]);
+                    m[k][p] = c * mkp - s * mkq;
+                    m[k][q] = s * mkp + c * mkq;
+                    m[p][k] = m[k][p];
+                    m[q][k] = m[k][q];
                 }
-                let (row_p, row_q) = (m[p].clone(), m[q].clone());
-                for k in 0..n {
-                    m[p][k] = c * row_p[k] - s * row_q[k];
-                    m[q][k] = s * row_p[k] + c * row_q[k];
-                }
+                m[p][p] -= t * apq;
+                m[q][q] += t * apq;
+                m[p][q] = 0.0;
+                m[q][p] = 0.0;
                 for row in v.iter_mut() {
                     let (vp, vq) = (row[p], row[q]);
                     row[p] = c * vp - s * vq;
                     row[q] = s * vp + c * vq;
                 }
             }
+        }
+        if !rotated {
+            break;
         }
     }
     let mut pairs: Vec<(f64, Vec<f64>)> = (0..n)

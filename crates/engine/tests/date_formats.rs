@@ -359,12 +359,12 @@ fn blanks_separate_the_parts_of_a_time() {
 fn number_and_data_list_read_durations_weekdays_and_months() {
     let tables = run("COMPUTE a = NUMBER('1 12:00', DTIME8).\n\
          COMPUTE b = NUMBER('-2 06:30:15', DTIME11).\n\
-         COMPUTE c = NUMBER('monday', WKDAY9).\n\
+         COMPUTE k = NUMBER('monday', WKDAY9).\n\
          COMPUTE e = NUMBER('SA', WKDAY2).\n\
          COMPUTE f = NUMBER('Mar', MONTH5).\n\
          COMPUTE g = NUMBER('12', MONTH5).\n\
          COMPUTE h = NMISS(NUMBER('M', WKDAY2), NUMBER('13', MONTH5), NUMBER('MA', MONTH5)).\n\
-         FORMATS a b (F10) c TO h (F2).\n\
+         FORMATS a b (F10) k TO h (F2).\n\
          LIST a TO h.");
     assert_eq!(
         row(tables.last().unwrap(), 0),
