@@ -1552,12 +1552,18 @@ fn the_dependents_category_limits_are_those_of_each_method() {
         &mut engine,
         "TREE y [n] BY x [s] g [n] /METHOD TYPE=QUEST /PRINT NONE /TREE DISPLAY=NONE.",
     );
-    assert!(message.contains("at most 127 categories; y has 130"), "{message}");
+    assert!(
+        message.contains("at most 127 categories; y has 130"),
+        "{message}"
+    );
     let message = error(
         &mut engine,
         "TREE y [n] BY g [n] /PRINT NONE /TREE DISPLAY=NONE.",
     );
-    assert!(message.contains("y has more than 126 categories"), "{message}");
+    assert!(
+        message.contains("y has more than 126 categories"),
+        "{message}"
+    );
 }
 
 #[test]
@@ -1587,7 +1593,11 @@ TREE y [n] BY g [n] /METHOD TYPE=CRT
     close(number(&tree.rows[0][gain]), 0.020281603917967, 1e-9);
     for (row, want) in [(1, [109.0, 107.0, 99.0]), (2, [0.0, 2.0, 13.0])] {
         for (j, n) in want.iter().enumerate() {
-            assert_eq!(number(&tree.rows[row][3 + 2 * j]), *n, "node {row}, class {j}");
+            assert_eq!(
+                number(&tree.rows[row][3 + 2 * j]),
+                *n,
+                "node {row}, class {j}"
+            );
         }
     }
     // the manual allows a nominal CRT predictor at most 32 categories
@@ -1596,5 +1606,8 @@ TREE y [n] BY g [n] /METHOD TYPE=CRT
         "COMPUTE h = MOD($CASENUM, 33).
 TREE y [n] BY h [n] /METHOD TYPE=CRT /TREE DISPLAY=NONE.",
     );
-    assert!(message.contains("at most 32 categories; h has 33"), "{message}");
+    assert!(
+        message.contains("at most 32 categories; h has 33"),
+        "{message}"
+    );
 }

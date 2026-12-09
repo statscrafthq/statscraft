@@ -323,8 +323,7 @@ fn data_list_reads_dates_with_times_and_durations() {
 /// `lab/oracles/og2-f1/oracle.R` (hours * 3600 + minutes * 60 + seconds; DATETIME from 14 Oct 1582).
 #[test]
 fn blanks_separate_the_parts_of_a_time() {
-    let tables = run(
-        "DATA LIST FIXED /t 1-12 (TIME).\n\
+    let tables = run("DATA LIST FIXED /t 1-12 (TIME).\n\
          BEGIN DATA\n\
          07 45\n\
          7 5 9\n\
@@ -332,8 +331,7 @@ fn blanks_separate_the_parts_of_a_time() {
          11 : 20\n\
          END DATA.\n\
          FORMATS t (F10.1).\n\
-         LIST.",
-    );
+         LIST.");
     let times = column(tables.last().unwrap(), 0);
     assert_eq!(
         times.iter().map(|s| s.trim()).collect::<Vec<_>>(),
@@ -359,8 +357,7 @@ fn blanks_separate_the_parts_of_a_time() {
 /// of its name. A text that is none of these is system-missing.
 #[test]
 fn number_and_data_list_read_durations_weekdays_and_months() {
-    let tables = run(
-        "COMPUTE a = NUMBER('1 12:00', DTIME8).\n\
+    let tables = run("COMPUTE a = NUMBER('1 12:00', DTIME8).\n\
          COMPUTE b = NUMBER('-2 06:30:15', DTIME11).\n\
          COMPUTE c = NUMBER('monday', WKDAY9).\n\
          COMPUTE e = NUMBER('SA', WKDAY2).\n\
@@ -368,21 +365,18 @@ fn number_and_data_list_read_durations_weekdays_and_months() {
          COMPUTE g = NUMBER('12', MONTH5).\n\
          COMPUTE h = NMISS(NUMBER('M', WKDAY2), NUMBER('13', MONTH5), NUMBER('MA', MONTH5)).\n\
          FORMATS a b (F10) c TO h (F2).\n\
-         LIST a TO h.",
-    );
+         LIST a TO h.");
     assert_eq!(
         row(tables.last().unwrap(), 0),
         ["129600", "-196215", "2", "7", "3", "12", "3"]
     );
-    let tables = run(
-        "DATA LIST FIXED /day 1-9 (WKDAY) mon 11-19 (MONTH).\n\
+    let tables = run("DATA LIST FIXED /day 1-9 (WKDAY) mon 11-19 (MONTH).\n\
          BEGIN DATA\n\
          TU        october\n\
          Thursday  2\n\
          END DATA.\n\
          FORMATS day mon (F2).\n\
-         LIST.",
-    );
+         LIST.");
     let list = tables.last().unwrap();
     assert_eq!(row(list, 0), ["3", "10"]);
     assert_eq!(row(list, 1), ["5", "2"]);

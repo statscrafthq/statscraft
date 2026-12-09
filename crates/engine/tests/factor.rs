@@ -1447,10 +1447,18 @@ fn covariance_det_inverse_and_scores_do_not_depend_on_the_unit() {
          FACTOR VARIABLES=x1 TO x5 /METHOD=COVARIANCE /PRINT=DET INV /CRITERIA=FACTORS(1).",
     );
     let d = find(&tables, "Covariance Matrix");
-    relative(number(&d.rows[0][0]), 5.476915555185e-10, "small determinant");
+    relative(
+        number(&d.rows[0][0]),
+        5.476915555185e-10,
+        "small determinant",
+    );
     assert_eq!(d.formats, vec![vec!["E11.3".to_string()]]);
     let inv = find(&tables, "Inverse of Covariance Matrix");
-    relative(row(inv, "x1")[0], 1.67062464807522e14, "inverse x1, small unit");
+    relative(
+        row(inv, "x1")[0],
+        1.67062464807522e14,
+        "inverse x1, small unit",
+    );
 }
 
 /// Eight items that load on one strong component, x = sin(1.3 i) + 0.3 sin(0.7 i j + j^2) for
@@ -1512,7 +1520,11 @@ fn rotated_component_scores_need_no_determinant_cut() {
             .sum::<f64>()
     };
     let r: Vec<Vec<f64>> = (0..8)
-        .map(|a| (0..8).map(|b| cov(a, b) / (cov(a, a) * cov(b, b)).sqrt()).collect())
+        .map(|a| {
+            (0..8)
+                .map(|b| cov(a, b) / (cov(a, a) * cov(b, b)).sqrt())
+                .collect()
+        })
         .collect();
     for f in 0..8 {
         for g in 0..8 {

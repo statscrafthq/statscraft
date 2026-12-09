@@ -2068,12 +2068,42 @@ fn an_item_in_a_large_unit_keeps_the_statistics_that_need_the_inverse() {
         ),
     );
     let expected = [
-        ("Item-Total Statistics", "a1", "Squared Multiple Correlation", 0.848424583987242),
-        ("Item-Total Statistics", "a2", "Squared Multiple Correlation", 0.775255070798044),
-        ("Item-Total Statistics", "a3", "Squared Multiple Correlation", 0.552841413902853),
-        ("Item-Total Statistics", "a4", "Squared Multiple Correlation", 0.521315659575493),
-        ("Reliability Statistics", "Lambda / 6", "Value", 0.848424646377612),
-        ("Test for Goodness of Fit", "Chi-Square / Value", "Value", 877.086978771043),
+        (
+            "Item-Total Statistics",
+            "a1",
+            "Squared Multiple Correlation",
+            0.848424583987242,
+        ),
+        (
+            "Item-Total Statistics",
+            "a2",
+            "Squared Multiple Correlation",
+            0.775255070798044,
+        ),
+        (
+            "Item-Total Statistics",
+            "a3",
+            "Squared Multiple Correlation",
+            0.552841413902853,
+        ),
+        (
+            "Item-Total Statistics",
+            "a4",
+            "Squared Multiple Correlation",
+            0.521315659575493,
+        ),
+        (
+            "Reliability Statistics",
+            "Lambda / 6",
+            "Value",
+            0.848424646377612,
+        ),
+        (
+            "Test for Goodness of Fit",
+            "Chi-Square / Value",
+            "Value",
+            877.086978771043,
+        ),
         ("Test for Goodness of Fit", "Chi-Square / df", "Value", 8.0),
         (
             "Test for Goodness of Fit",
@@ -2090,7 +2120,10 @@ fn an_item_in_a_large_unit_keeps_the_statistics_that_need_the_inverse() {
     ];
     for (title, row, column, want) in expected {
         let actual = number(cell(&tables, title, row, column));
-        assert!(close(actual, want), "{title} / {row}: {actual} is not {want}");
+        assert!(
+            close(actual, want),
+            "{title} / {row}: {actual} is not {want}"
+        );
     }
 }
 
@@ -2117,7 +2150,12 @@ fn many_items_in_a_large_or_small_unit_keep_the_parallel_models_test() {
     // (unit, log |V|, log C of the parallel and of the strictly parallel model)
     let cases = [
         ("1E7", 779.268365926165, 781.736815548490, 781.760866283175),
-        ("1E-7", -832.541199169667, -830.072749547342, -830.048698812657),
+        (
+            "1E-7",
+            -832.541199169667,
+            -830.072749547342,
+            -830.048698812657,
+        ),
     ];
     for (unit, log_uc, log_c, log_c_strict) in &cases {
         let tables = run(
