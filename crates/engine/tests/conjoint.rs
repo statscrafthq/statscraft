@@ -280,6 +280,35 @@ fn scores_without_subject_are_one_group_of_discrete_factors() {
     close(number(&r.rows[2][1]), 0.333333333333333);
 }
 
+/// IDEAL is fitted on the value less its mean, as the manual's design matrix has it. Levels a
+/// million from 0 give the quadratic coefficient, importances and correlations of the R fit in
+/// the first test, and the linear coefficient g1 - 2 M g2 (g1 s + g2 s^2 with s = v - M).
+#[test]
+fn ideal_levels_far_from_zero_keep_their_digits() {
+    let model = MODEL.replace("sweet (IDEAL)", "sweet (IDEAL 1000001 1000002 1000003)");
+    let source = format!(
+        "{PLAN}{}{model} /RANK=r1 TO r12 /PRINT=ANALYSIS SUMMARYONLY.\n",
+        rank_data()
+    );
+    let tables = run_on(&mut Engine::default(), &source);
+    let b = column(table(&tables, "Coefficients"), 2);
+    close(b[0], -0.3125);
+    close(b[2], 0.75);
+    let linear = -2.41666666666667 - 2.0 * 1e6 * 0.75;
+    assert!((b[1] / linear - 1.0).abs() < 1e-12, "{}", b[1]);
+    let importance = column(table(&tables, "Importance Values"), 1);
+    let want = [
+        13.9431030628214,
+        34.7202660406886,
+        17.3108093002459,
+        34.0258215962441,
+    ];
+    importance.iter().zip(want).for_each(|(g, w)| close(*g, w));
+    let r = table(&tables, "Correlations");
+    close(number(&r.rows[0][1]), 0.895547325679290);
+    close(number(&r.rows[1][1]), 0.760638829255665);
+}
+
 /// The manual is silent on weights of the data file, so they are not used, with a warning.
 #[test]
 fn weights_are_not_used_and_say_so() {

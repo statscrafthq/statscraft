@@ -153,12 +153,23 @@ struct Estimate {
 
 fn fit(plan: &Plan, responses: &[Vec<f64>]) -> Option<Estimate> {
     let exp = plan.of(0.0);
+    // the quadratic models are fitted on the value less its mean over the experimental
+    // profiles, as the manual's design matrix has it; far from 0 the square of the value
+    // would repeat the value but for a few digits
+    let centres: Vec<f64> = plan
+        .factors
+        .iter()
+        .map(|f| match f.rank() {
+            2 => exp.iter().map(|&i| f.values[i]).sum::<f64>() / exp.len() as f64,
+            _ => 0.0,
+        })
+        .collect();
     let (mut x, mut y) = (Vec::new(), Vec::new());
     for case in responses {
         for &i in &exp {
             let mut row = Vec::new();
-            for f in &plan.factors {
-                f.design(f.values[i], &mut row);
+            for (f, m) in plan.factors.iter().zip(&centres) {
+                f.design(f.values[i] - m, &mut row);
             }
             x.push(row);
             y.push(case[i]);
@@ -169,9 +180,12 @@ fn fit(plan: &Plan, responses: &[Vec<f64>]) -> Option<Estimate> {
     let mse = ls.mse();
     let cov = |a: usize, b: usize| mse * ls.slope_cov(a, b);
     let mut at = 0;
-    let (mut utilities, mut coefficients) = (Vec::new(), Vec::new());
-    for f in &plan.factors {
+    let (mut utilities, mut coefficients, mut starts) = (Vec::new(), Vec::new(), Vec::new());
+    // the predictors at which the fit gives the constant of the uncentred values
+    let mut origin = vec![0.0; ls.slopes.len()];
+    for (f, &m) in plan.factors.iter().zip(&centres) {
         let cols: Vec<usize> = (at..at + f.columns()).collect();
+        starts.push(at);
         at += f.columns();
         let b: Vec<f64> = cols.iter().map(|&a| ls.slopes[a]).collect();
         let u: Vec<(f64, f64)> = match f.rank() {
@@ -190,27 +204,42 @@ fn fit(plan: &Plan, responses: &[Vec<f64>]) -> Option<Estimate> {
                 .iter()
                 .map(|&v| (b[0] * v, v.abs() * cov(cols[0], cols[0]).sqrt()))
                 .collect(),
-            _ => f
-                .levels
-                .iter()
-                .map(|&v| {
-                    let (a, c) = (cols[0], cols[1]);
-                    let var =
-                        v * v * cov(a, a) + 2.0 * v.powi(3) * cov(a, c) + v.powi(4) * cov(c, c);
-                    (b[0] * v + b[1] * v * v, var.sqrt())
-                })
-                .collect(),
+            _ => {
+                // c + b1 (v - m) + b2 (v - m)^2 is c - m b1 + m^2 b2 + g1 v + g2 v^2 with
+                // g1 = b1 - 2 m b2 and g2 = b2: the utility g1 v + g2 v^2 weighs b1 by v and
+                // b2 by v^2 - 2 m v
+                let (a, c) = (cols[0], cols[1]);
+                origin[a] = -m;
+                origin[c] = m * m;
+                f.levels
+                    .iter()
+                    .map(|&v| {
+                        let (p, q) = (v, v * v - 2.0 * m * v);
+                        let var = p * p * cov(a, a) + 2.0 * p * q * cov(a, c) + q * q * cov(c, c);
+                        (b[0] * p + b[1] * q, var.sqrt())
+                    })
+                    .collect()
+            }
         };
-        coefficients.push(if f.rank() == 0 { Vec::new() } else { b });
+        coefficients.push(match f.rank() {
+            0 => Vec::new(),
+            1 => b,
+            _ => vec![b[0] - 2.0 * m * b[1], b[1]],
+        });
         utilities.push(u);
     }
+    // the utilities of the quadratic models less a constant per factor, which the predictions
+    // and the ranges do not need and which would carry the rounding of the uncentred values
     let value_utility = |f: usize, v: f64| -> f64 {
         let factor = &plan.factors[f];
-        let b = &coefficients[f];
+        let b = &ls.slopes[starts[f]..];
         match factor.rank() {
             0 => utilities[f][factor.level(v).expect("levels checked")].0,
             1 => b[0] * v,
-            _ => b[0] * v + b[1] * v * v,
+            _ => {
+                let d = v - centres[f];
+                b[0] * d + b[1] * d * d
+            }
         }
     };
     let predicted: Vec<f64> = (0..plan.status.len())
@@ -223,11 +252,15 @@ fn fit(plan: &Plan, responses: &[Vec<f64>]) -> Option<Estimate> {
     let observed: Vec<f64> = (0..plan.rated)
         .map(|i| responses.iter().map(|r| r[i]).sum::<f64>() / responses.len() as f64)
         .collect();
-    let ranges: Vec<f64> = utilities
-        .iter()
-        .map(|u| {
-            let max = u.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
-            let min = u.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
+    let ranges: Vec<f64> = (0..plan.factors.len())
+        .map(|f| {
+            let u: Vec<f64> = plan.factors[f]
+                .levels
+                .iter()
+                .map(|&v| value_utility(f, v))
+                .collect();
+            let max = u.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            let min = u.iter().copied().fold(f64::INFINITY, f64::min);
             max - min
         })
         .collect();
@@ -249,8 +282,9 @@ fn fit(plan: &Plan, responses: &[Vec<f64>]) -> Option<Estimate> {
             _ => false,
         })
         .collect();
+    let (constant, leverage) = ls.predict(&origin);
     Some(Estimate {
-        constant: (ls.intercept, ls.intercept_se()),
+        constant: (constant, (mse * leverage).sqrt()),
         importance: ranges.iter().map(|r| 100.0 * r / total).collect(),
         utilities,
         coefficients,
