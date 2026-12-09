@@ -1395,7 +1395,7 @@ pub(crate) fn space_chart(title: String, objects: &[String], z: &Matrix, p: usiz
 pub(crate) fn labelled_space(
     title: String,
     axis: &str,
-    groups: Vec<(String, Vec<(String, Vec<f64>)>)>,
+    groups: crate::optimal_scaling::GroupList,
     p: usize,
 ) -> Chart {
     let axis = |d: usize| Axis::titled(format!("{axis} {d}"));
