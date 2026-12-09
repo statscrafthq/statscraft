@@ -18,15 +18,17 @@ impl Chart {
         let mut spec = Map::new();
         spec.insert("$schema".into(), SCHEMA.into());
         spec.insert("description".into(), self.kind_text().into());
-        let mut title = json!({ "text": self.title });
-        let lines: Vec<&str> = [&self.subtitle, &self.footnote]
+        // titles stay one line where a label in them breaks, as in tables and pictures
+        let mut title = json!({ "text": crate::title_line(&self.title) });
+        let lines: Vec<String> = [&self.subtitle, &self.footnote]
             .into_iter()
             .flatten()
             .map(String::as_str)
+            .map(crate::title_line)
             .collect();
-        match lines[..] {
+        match &lines[..] {
             [] => {}
-            [one] => title["subtitle"] = one.into(),
+            [one] => title["subtitle"] = one.clone().into(),
             _ => title["subtitle"] = lines.into(),
         }
         spec.insert("title".into(), title);
@@ -44,6 +46,7 @@ impl Chart {
             _ => self.categorical(),
         };
         spec.extend(body);
+        break_labels(&mut spec);
         Value::Object(spec)
     }
 
@@ -431,6 +434,52 @@ fn axis_format(format: &str) -> Option<Value> {
             "labelExpr": format!("format(datum.value, '.{decimals}f') + '%'")
         })),
         _ => None,
+    }
+}
+
+/// How axes and legends draw a label with a newline: in lines.
+const SPLIT: &str = "split(datum.label, '\\n')";
+
+/// "\n" (the two characters) in a label breaks it, as in tables and pictures: an axis or legend
+/// title becomes a list of lines, and a label in the data gets a newline that axes and legends
+/// split on. The chart's own title is left to the caller.
+fn break_labels(spec: &mut Map<String, Value>) {
+    fn walk(value: &mut Value, broke: &mut bool) {
+        match value {
+            Value::String(s) if s.contains("\\n") => {
+                *s = crate::label_lines(s);
+                *broke = true;
+            }
+            Value::Array(items) => items.iter_mut().for_each(|v| walk(v, broke)),
+            Value::Object(fields) => {
+                for (key, v) in fields.iter_mut() {
+                    walk(v, broke);
+                    let lines = match (key.as_str(), &*v) {
+                        ("title", Value::String(s)) if s.contains('\n') => {
+                            Some(s.split('\n').map(Value::from).collect::<Vec<Value>>())
+                        }
+                        _ => None,
+                    };
+                    if let Some(lines) = lines {
+                        *v = Value::Array(lines);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut broke = false;
+    for (key, value) in spec.iter_mut() {
+        if key != "title" {
+            walk(value, &mut broke);
+        }
+    }
+    if broke {
+        let split = json!({ "labelExpr": SPLIT });
+        spec.insert(
+            "config".into(),
+            json!({ "axis": split.clone(), "legend": split }),
+        );
     }
 }
 

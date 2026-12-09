@@ -2,7 +2,9 @@
 //! lines, merges (dendrogram and icicle), node trees and the regions of a territorial map. A
 //! stem-and-leaf display stays text.
 
-use super::{Along, Anchor, Axis, Draw, Frame, LINE, PAD, SMALL, Unit, fit};
+use super::{
+    Along, Anchor, Axis, Draw, Frame, GAP, LINE, PAD, SMALL, Unit, fit, label_lines, more_lines,
+};
 use crate::Cell;
 use crate::chart::{Chart, ChartKind, Orientation};
 use crate::picture::{Shape, text_width};
@@ -92,7 +94,8 @@ fn territories(d: &mut Draw, chart: &Chart, regions: &[Region], top: f32) -> Opt
             radius: 3.5,
             fill: ink,
         });
-        let name = region.name.clone();
+        // a label beside a point stays one line, its break a space
+        let name = crate::title_line(&region.name);
         d.text(center[0] + 6.0, center[1], name, SMALL, ink, Anchor::Start);
     }
     Some(bottom)
@@ -256,7 +259,12 @@ fn points(
                     radius: 3.0,
                     fill: color.alpha(220),
                 });
-                if let Some(label) = first.label.clone().filter(|_| labelled) {
+                if let Some(label) = first
+                    .label
+                    .as_deref()
+                    .map(crate::title_line)
+                    .filter(|_| labelled)
+                {
                     let muted = d.pal.muted;
                     d.text(
                         center[0] + 6.0,
@@ -292,7 +300,12 @@ fn points(
                 radius: 3.0,
                 fill: color.alpha(220),
             });
-            if let Some(label) = p.label.clone().filter(|_| labelled) {
+            if let Some(label) = p
+                .label
+                .as_deref()
+                .map(crate::title_line)
+                .filter(|_| labelled)
+            {
                 let muted = d.pal.muted;
                 d.text(
                     center[0] + 6.0,
@@ -357,15 +370,14 @@ fn matrix(
             let corners = vec![[cx0, y0], [cx1, y0], [cx1, y1], [cx0, y1], [cx0, y0]];
             d.line(corners, 1.0, rule);
             if r == c {
-                let title = fit(&variables[r].title, SMALL, side - 8.0);
-                d.text(
-                    (cx0 + cx1) / 2.0,
-                    (y0 + y1) / 2.0,
-                    title,
-                    SMALL,
-                    ink,
-                    Anchor::Middle,
-                );
+                // the variable's label in its lines, centred in its cell
+                let parts = label_lines(&variables[r].title);
+                let first = (y0 + y1) / 2.0 - (parts.len() - 1) as f32 * GAP / 2.0;
+                for (i, part) in parts.iter().enumerate() {
+                    let part = fit(part, SMALL, side - 8.0);
+                    let y = first + i as f32 * GAP;
+                    d.text((cx0 + cx1) / 2.0, y, part, SMALL, ink, Anchor::Middle);
+                }
                 continue;
             }
             for (group, &color) in groups.iter().zip(&colors) {
@@ -382,7 +394,12 @@ fn matrix(
                         radius: 2.5,
                         fill: color.alpha(220),
                     });
-                    if let Some(label) = case.label.clone().filter(|_| labelled) {
+                    if let Some(label) = case
+                        .label
+                        .as_deref()
+                        .map(crate::title_line)
+                        .filter(|_| labelled)
+                    {
                         d.text(
                             center[0] + 5.0,
                             center[1],
@@ -424,7 +441,8 @@ fn matrix(
 fn item_labels(d: &mut Draw, labels: &[&str], y: &dyn Fn(usize) -> f32) -> f32 {
     let widest = labels
         .iter()
-        .map(|l| text_width(l, SMALL))
+        // each label on its one line of the row, a break a space
+        .map(|l| text_width(&crate::title_line(l), SMALL))
         .fold(0.0f32, f32::max)
         .min(d.width * 0.35);
     let right = PAD + widest;
@@ -485,10 +503,16 @@ fn dendrogram(
         );
         place[m.left] = ((a.0 + b.0) / 2.0, h);
     }
-    let title = fit(&chart.category_axis.title, SMALL, x1 - x0);
+    let title = &chart.category_axis.title;
     let below = y1 + 10.0 + LINE;
-    d.text((x0 + x1) / 2.0, below, title, SMALL, muted, Anchor::Middle);
-    Some(below + LINE / 2.0)
+    d.label(
+        [(x0 + x1) / 2.0, below],
+        title,
+        x1 - x0,
+        Anchor::Middle,
+        false,
+    );
+    Some(below + LINE / 2.0 + more_lines(title))
 }
 
 /// For every number of clusters the plot shows, from one up, the cluster of each item in the
@@ -550,18 +574,12 @@ fn icicle(
     };
     // the title of the numbers of clusters: above them when they run down the left, below
     // them when they run along the bottom
-    let title = fit(&chart.category_axis.title, SMALL, d.width - 2.0 * PAD);
+    let title = &chart.category_axis.title;
+    let room = d.width - 2.0 * PAD;
     let y0 = match vertical {
         true => {
-            d.text(
-                PAD,
-                top + LINE / 2.0,
-                title.clone(),
-                SMALL,
-                muted,
-                Anchor::Start,
-            );
-            top + LINE + 4.0
+            d.label([PAD, top + LINE / 2.0], title, room, Anchor::Start, false);
+            top + LINE + 4.0 + more_lines(title)
         }
         false => top + 4.0,
     };
@@ -592,12 +610,19 @@ fn icicle(
         }
         let y1 = y0 + h * levels.len() as f32;
         let k = (28.0 / slot).ceil().max(1.0) as usize;
+        let mut taller = 0.0f32;
         for (p, label) in labels.iter().enumerate().step_by(k) {
-            let label = fit(label, SMALL, slot * k as f32 - 4.0);
             let x = x0 + slot * (p as f32 + 0.5);
-            d.text(x, y1 + 10.0, label, SMALL, muted, Anchor::Middle);
+            d.label(
+                [x, y1 + 10.0],
+                label,
+                slot * k as f32 - 4.0,
+                Anchor::Middle,
+                false,
+            );
+            taller = taller.max(more_lines(label));
         }
-        return Some(y1 + LINE + 4.0);
+        return Some(y1 + LINE + 4.0 + taller);
     }
     let row = item_row(n);
     let y = |p: usize| y0 + row * (p as f32 + 0.5);
@@ -618,8 +643,8 @@ fn icicle(
         }
     }
     let below = y1 + 10.0 + LINE;
-    d.text((x0 + x1) / 2.0, below, title, SMALL, muted, Anchor::Middle);
-    Some(below + LINE / 2.0)
+    d.label([(x0 + x1) / 2.0, below], title, room, Anchor::Middle, false);
+    Some(below + LINE / 2.0 + more_lines(title))
 }
 
 fn cell_text(name: &str, value: &Cell) -> String {
@@ -1059,6 +1084,28 @@ mod tests {
         for name in ["Speed", "Load", "Heat"] {
             assert!(texts.contains(&name), "{texts:?}");
         }
+    }
+
+    #[test]
+    fn matrix_labels_break_in_their_cell_and_point_labels_stay_one_line() {
+        let axis = |title: &str| ChartAxis::titled(title);
+        let case = |values: [f64; 2], label: &str| crate::plot::CaseValues {
+            values: values.to_vec(),
+            label: Some(label.into()),
+        };
+        let plot = Plot::Matrix {
+            variables: vec![axis("Top \\n speed"), axis("Load")],
+            groups: vec![CaseGroup {
+                name: String::new(),
+                cases: vec![case([1.0, 4.0], "Unit \\n one"), case([2.0, 6.0], "Two")],
+            }],
+        };
+        let s = scene(&plot_chart(ChartKind::Scatter, plot), 600.0, Paper::Light).unwrap();
+        let texts = texts(&s);
+        for line in ["Top", "speed", "Unit one"] {
+            assert!(texts.contains(&line), "{line}: {texts:?}");
+        }
+        assert!(texts.iter().all(|t| !t.contains('\\')), "{texts:?}");
     }
 
     #[test]

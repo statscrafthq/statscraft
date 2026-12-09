@@ -525,7 +525,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  empty label ('') clears it. A label may be joined from quoted pieces with +. Naming a scratch\n\
                  variable (a name that starts with #) is an error.\n\
                  The two characters \\n in a label break it into lines where a table shows it, in its headers\n\
-                 and row labels; the label itself keeps them.",
+                 and row labels, and in chart axes and legends; titles show a space there. The label itself\n\
+                 keeps them.",
         example: "VARIABLE LABELS spend 'Monthly bill in euros' / age_group 'Age band'.",
         parse: commands::variable_labels,
     },
@@ -536,7 +537,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  Values are numbers or quoted strings; a label may be joined from quoted pieces with +. A varlist\n\
                  with no labels removes its labels.\n\
                  The two characters \\n in a label break it into lines where a table shows it, in its headers\n\
-                 and row labels; the label itself keeps them.",
+                 and row labels, and in chart axes and legends; titles show a space there. The label itself\n\
+                 keeps them.",
         example: "VALUE LABELS gender 1 'Male' 2 'Female' / plan 'b' 'Basic' 'p' 'Premium'.",
         parse: commands::value_labels,
     },
@@ -7193,7 +7195,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         syntax: "ADD VALUE LABELS varlist value 'label' [value 'label' ...] [/ varlist ...].\n\
                  Values are numbers or quoted strings; a label may be joined from pieces with +.\n\
                  The two characters \\n in a label break it into lines where a table shows it, in its headers\n\
-                 and row labels; the label itself keeps them.",
+                 and row labels, and in chart axes and legends; titles show a space there. The label itself\n\
+                 keeps them.",
         example: "ADD VALUE LABELS q1 TO q5 9 'No answer' / plan 'x' 'Unknown'.",
         parse: dictionary::add_value_labels,
     },

@@ -2,6 +2,7 @@
 //! label cells) in Markdown, HTML and the text export; the tables and JSON keep the label as
 //! written, and body cells (data values) keep it too. Invented data.
 
+use statscraft_engine::Engine;
 use statscraft_engine::session::Session;
 use statscraft_engine::{Cell, Table, cell_text, header_rows, label_lines, table_html, title_line};
 
@@ -91,4 +92,36 @@ fn body_cells_keep_a_backslash_n() {
     assert_eq!(cell_text(&table, 0, 0), "Row\nlabel");
     assert_eq!(cell_text(&table, 0, 1), "C:\\new");
     assert_eq!(header_rows(&table)[0][0].label, "Label\nhere");
+}
+
+/// In Vega-Lite a broken category label carries a newline that the axes and legends split on,
+/// the axis title becomes a list of lines, and the chart's title stays one line.
+#[test]
+fn vega_lite_splits_broken_labels() {
+    let source = "DATA LIST FREE / g.
+BEGIN DATA
+1 1 2 3
+END DATA.
+XGRAPH CHART=([COUNT] [BAR]) BY g [c].
+";
+    let (commands, errors) = statscraft_syntax::parse(source);
+    assert!(errors.is_empty(), "{errors:?}");
+    let mut engine = Engine::default();
+    for command in &commands {
+        engine.execute(&command.command).expect("runs");
+    }
+    let mut chart = engine.take_charts().remove(0);
+    // the labels set here, so the test is of the specification, not of where they come from
+    chart.title = "Count by \\n group".into();
+    chart.category_axis.title = "Group of \\n the case".into();
+    chart.categories[0].label = "First \\n group".into();
+    let spec = chart.vega_lite();
+    let split = serde_json::json!("split(datum.label, '\\n')");
+    assert_eq!(spec["config"]["axis"]["labelExpr"], split);
+    assert_eq!(spec["config"]["legend"]["labelExpr"], split);
+    let text = spec.to_string();
+    assert!(text.contains("\"First\\ngroup\""), "{text}");
+    assert!(text.contains("[\"Group of\",\"the case\"]"), "{text}");
+    let title = spec["title"]["text"].as_str().unwrap();
+    assert!(!title.contains('\\') && !title.contains('\n'), "{title}");
 }

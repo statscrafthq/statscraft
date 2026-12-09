@@ -403,12 +403,14 @@ fn put_padded(
         let sized = note.clone().set_height(16 * lines + 12);
         sheet.insert_note(at, column, &sized).map(|_| ())
     };
+    // the last sheet column of the table, for a block label in lines merged over its row
+    let right = left + own.len().saturating_sub(1) as u16;
     for &r in &starts {
         // the base without wrap, so the label runs on over the empty cells to its right
         let decoration = table.decoration(r, 0);
         let label = formats.get(NUMBER, String::new(), decoration);
         let at = body_rows[r] - 1;
-        sheet.write_string_with_format(at, left, cell_text(table, r, 0), label)?;
+        block_label(sheet, (at, left, right), &cell_text(table, r, 0), label)?;
         comment(sheet, at, left, decoration)?;
     }
     for (r, cells) in table.rows.iter().enumerate() {
@@ -461,7 +463,13 @@ fn put_padded(
     for r in table.inline_starts() {
         let decoration = table.decoration(r, 0);
         let label = formats.get(NUMBER, String::new(), decoration);
-        sheet.write_string_with_format(body_rows[r], left, cell_text(table, r, 0), label)?;
+        // the row holds data too, so a label in lines wraps in its own cell
+        block_label(
+            sheet,
+            (body_rows[r], left, left),
+            &cell_text(table, r, 0),
+            label,
+        )?;
         comment(sheet, body_rows[r], left, decoration)?;
     }
     // a merged label longer than its columns widens each of them by an equal share
@@ -496,6 +504,36 @@ fn put_padded(
     Ok(row)
 }
 
+/// The format of a label: one with line breaks wraps, so it shows in lines, even where stacked
+/// labels otherwise run on over the empty cells beside them.
+fn in_lines(format: &Format, text: &str) -> Format {
+    match text.contains('\n') {
+        true => format.clone().set_text_wrap(),
+        false => format.clone(),
+    }
+}
+
+/// A stacked block label: on one line it runs on over the empty cells to its right; with line
+/// breaks it wraps, merged over the columns up to `right` and in a row as tall as its lines
+/// when the row is its own (Excel does not size a merged row itself).
+fn block_label(
+    sheet: &mut Worksheet,
+    (at, left, right): (u32, u16, u16),
+    text: &str,
+    format: &Format,
+) -> Result<(), XlsxError> {
+    if !text.contains('\n') {
+        sheet.write_string_with_format(at, left, text, format)?;
+    } else if right > left {
+        let format = in_lines(format, text).set_align(FormatAlign::Top);
+        sheet.merge_range(at, left, at, right, text, &format)?;
+        sheet.set_row_height(at, 15.0 * text.lines().count() as f64)?;
+    } else {
+        sheet.write_string_with_format(at, left, text, &in_lines(format, text))?;
+    }
+    Ok(())
+}
+
 /// Writes the row label columns, merging a label down over the rows that repeat it under the
 /// same outer labels, so a nested variable's label appears once beside its categories. Body
 /// row `r` goes to the sheet row `rows[r]` and table column `c` to `column_of(c)`; with
@@ -528,6 +566,7 @@ fn put_row_labels<'a>(
             // over it
             if last > first && !labels[first][c].trim().is_empty() {
                 let format = formats.get(ROW_LABEL, String::new(), table.decoration(first, c));
+                let format = &in_lines(format, &labels[first][c]);
                 sheet.merge_range(from, column, to, column, &labels[first][c], format)?;
                 // each row keeps its own borders under the merged cell
                 for (r, &at) in rows.iter().enumerate().take(last + 1).skip(first + 1) {
@@ -542,6 +581,7 @@ fn put_row_labels<'a>(
                     match row[c].trim().is_empty() {
                         true => sheet.write_blank(rows[r], column, format)?,
                         false => {
+                            let format = &in_lines(format, &row[c]);
                             sheet.write_string_with_format(rows[r], column, &row[c], format)?
                         }
                     };

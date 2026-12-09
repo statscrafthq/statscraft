@@ -474,6 +474,37 @@ fn stacked_plain_tables_have_the_house_layout() {
     }
 }
 
+/// "\n" in a stacked question label and a category label: the block label row wraps, merged
+/// over the table's width and as tall as its two lines; the category label wraps in its cell.
+#[test]
+fn stacked_labels_with_line_breaks_wrap() {
+    let mut table = two_questions();
+    for row in &mut table.rows {
+        for cell in row.iter_mut() {
+            if let Cell::Text(t) = cell {
+                match t.as_str() {
+                    "How often do you ride a bike to the shop" => {
+                        *t = "How often \\n by bike".into()
+                    }
+                    "Often" => *t = "Often \\n enough".into(),
+                    _ => {}
+                }
+            }
+        }
+    }
+    let parts = written("stacked-lines", &house_style(table));
+    assert_eq!(value(&parts, "A4").as_deref(), Some("How often\nby bike"));
+    assert_eq!(value(&parts, "A5").as_deref(), Some("Often\nenough"));
+    let sheet = &parts["xl/worksheets/sheet1.xml"];
+    assert!(sheet.contains("<mergeCell ref=\"A4:D4\"/>"), "{sheet}");
+    assert!(sheet.contains("ht=\"30\""), "{sheet}");
+    for place in ["A4", "A5"] {
+        assert!(xf(&parts, place).contains("wrapText"), "{place}");
+    }
+    // a label on one line still runs on
+    assert!(!xf(&parts, "A7").contains("wrapText"));
+}
+
 #[test]
 fn stacked_tables_on_a_web_page() {
     let table = house_style(two_questions());

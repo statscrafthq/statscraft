@@ -12,7 +12,7 @@ ADD VALUE LABELS varlist value 'label' [value 'label' ...] [/ varlist ...].
 
 Values are numbers or quoted strings; a label may be joined from pieces with +.
 
-The two characters \\n in a label break it into lines where a table shows it, in its headers and row labels; the label itself keeps them.
+The two characters \\n in a label break it into lines where a table shows it, in its headers and row labels, and in chart axes and legends; titles show a space there. The label itself keeps them.
 
 ## Example
 
