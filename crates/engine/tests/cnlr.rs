@@ -360,3 +360,38 @@ fn constraints_met_at_the_estimates_are_held_fixed_in_the_statistics() {
     near(statistics(&t, "b")[1], 0.28369896547377, "free standard error of b");
     assert_eq!(df(&t, "Residual"), 10.0);
 }
+
+/// The loss and the estimates of the last row of the iteration history of a LOSS fit.
+fn loss_fit(tables: &[Table]) -> Vec<f64> {
+    let h = tables
+        .iter()
+        .find(|t| t.title == "Iteration History")
+        .expect("history");
+    h.rows
+        .last()
+        .expect("rows")
+        .iter()
+        .filter_map(|c| match c {
+            Cell::Number(n) => Some(*n),
+            _ => None,
+        })
+        .collect()
+}
+
+/// LOSS with a weight the model program recomputes: the sum of W L is minimized, so its
+/// gradient has the term L dW as well as W dL. R (lab/oracles/cnlr-1/weighted_loss.R): the
+/// minimum of sum (y - f)^2 / f is a = 9.82499463854944, b = 2.52034145159067, 0.339054710464221.
+#[test]
+fn a_loss_with_a_weight_the_program_changes_is_minimized() {
+    let program = "COMPUTE w = 1.\nWEIGHT BY w.\nMODEL PROGRAM a=8 b=1.\n\
+        COMPUTE pred = a * x / (b + x).\nCOMPUTE w = 1 / pred.\nCOMPUTE sq = (y - pred)**2.\n";
+    let derivatives = "DERIVATIVES.\nCOMPUTE D.a = -2 * (y - pred) * x / (b + x).\n\
+        COMPUTE D.b = 2 * (y - pred) * a * x / (b + x)**2.\n";
+    for given in ["", derivatives] {
+        let t = run(&format!("{program}{given}CNLR y /LOSS=sq {TIGHT}."));
+        let fit = loss_fit(&t);
+        near(fit[1], 0.339054710464221, "loss");
+        near(fit[2], 9.82499463854944, "a");
+        near(fit[3], 2.52034145159067, "b");
+    }
+}
