@@ -1,0 +1,1 @@
+- [GENLIN](docs/commands/genlin.md) OUTFILE MODEL and PARAMETER write the final model as a JSON file: the distribution, link, thresholds, parameters, scale and negative binomial k, and for MODEL the covariance matrix of the estimates. Before, both keywords were an error.

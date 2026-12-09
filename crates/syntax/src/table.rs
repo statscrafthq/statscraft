@@ -5078,7 +5078,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  \x20\x20\x20[/SAVE [XBPRED] [XBSTDERROR] [MEANPRED] [CIMEANPREDL] [CIMEANPREDU] [PREDVAL] [LEVERAGE] [RESID]\n\
                  \x20\x20\x20\x20\x20\x20\x20\x20\x20\x20[PEARSONRESID] [DEVIANCERESID] [STDPEARSONRESID] [STDDEVIANCERESID] [LIKELIHOODRESID] [COOK]\n\
                  \x20\x20\x20\x20\x20\x20\x20\x20\x20\x20(each [(name)]; the first five [(root[:n])])]\n\
-                 \x20\x20\x20[/OUTFILE COVB='file' | dataset | CORB='file' | dataset].\n\
+                 \x20\x20\x20[/OUTFILE [COVB='file' | dataset | CORB='file' | dataset] [MODEL='file' | PARAMETER='file']].\n\
                  The command fits a generalized linear model with factors after BY and covariates after WITH. The\n\
                  response is one dependent variable or events OF trials, where trials is a variable or a whole number\n\
                  of 1 or more. Covariates, the offset and the scale weight are numeric; factors and a categorical\n\
@@ -5162,7 +5162,13 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  parameter in table order (a redundant one blank), the scale parameter and, for NEGBIN, k. COVB gives\n\
                  a COV record per estimated parameter with its covariances, CORB a CORR record with its correlations;\n\
                  then come the records EST (the estimates, the redundant ones 0), SE, SIG (the Wald significances)\n\
-                 and DF (1 for each estimated parameter). MODEL and PARAMETER (XML files) are not written. CITYPE=PROFILE replaces the Wald intervals of the parameters, Exp(B) and an estimated scale\n\
+                 and DF (1 for each estimated parameter). MODEL writes the final model as a JSON file of our own:\n\
+                 the dependent, distribution, link, factors, covariates, offset and whether there is an intercept;\n\
+                 the thresholds of the ordinal model and the other parameters in table order with their names (a\n\
+                 redundant one 0); the scale parameter, k for NEGBIN and the reference value of a binary dependent;\n\
+                 then the covariance matrix of the estimated parameters, the thresholds first. PARAMETER writes the\n\
+                 same file without the matrix. Under SPLIT FILE neither is written and a warning says so.\n\
+                 CITYPE=PROFILE replaces the Wald intervals of the parameters, Exp(B) and an estimated scale\n\
                  or k with profile likelihood intervals, refitting the other parameters (a DEVIANCE or PEARSON scale\n\
                  is held); its tolerance sets how closely the limits are solved, and a limit never reached is left\n\
                  empty. The ordinal model and REPEATED keep Wald intervals with a warning.",

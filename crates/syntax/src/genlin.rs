@@ -34,6 +34,8 @@
 //!   ADJUSTCORR=YES|NO, COVB=ROBUST|MODEL, HCONVERGE (default 0), MAXITERATIONS (default 100),
 //!   PCONVERGE (default 1E-6 absolute), UPDATECORR (default 1, 0 keeps the first matrix, at most
 //!   MAXITERATIONS). HCONVERGE and PCONVERGE are not both 0.
+//! - OUTFILE: at least one keyword; COVB or CORB (a file or dataset) and MODEL or PARAMETER (a
+//!   file), each pair mutually exclusive.
 
 use crate::ast::{Command, Value};
 use crate::error::SyntaxError;
@@ -370,6 +372,10 @@ pub struct Genlin {
     /// included, then the scale parameter and `NEGBIN(k)`.
     pub initial: Option<GenlinInitial>,
     pub outfile: Option<GenlinOutfile>,
+    /// `/OUTFILE MODEL=file`: the JSON model file with the covariance matrix of the estimates.
+    pub model_file: Option<String>,
+    /// `/OUTFILE PARAMETER=file`: the JSON model file with the estimates only.
+    pub parameter_file: Option<String>,
     pub repeated: Option<GenlinRepeated>,
     pub emmeans: Vec<GenlinEmmeans>,
     /// `/MISSING CLASSMISSING=INCLUDE`
@@ -1382,6 +1388,8 @@ pub(crate) fn genlin(p: &mut Parser) -> PResult<Command> {
     let mut criteria_spec = GenlinCriteria::default();
     let mut initial: Option<GenlinInitial> = None;
     let mut outfile: Option<GenlinOutfile> = None;
+    let mut model_file: Option<String> = None;
+    let mut parameter_file: Option<String> = None;
     let mut emmeans_list = Vec::new();
     let mut include = false;
     let mut print_spec = None;
@@ -1408,24 +1416,37 @@ pub(crate) fn genlin(p: &mut Parser) -> PResult<Command> {
             "CRITERIA" => criteria(p, &mut criteria_spec, &mut initial)?,
             "REPEATED" => repeated_spec = Some(repeated(p)?),
             "OUTFILE" => {
+                if at_end(p) {
+                    return Err(p.unexpected(&["COVB", "CORB", "MODEL", "PARAMETER"]));
+                }
                 while !at_end(p) {
                     let at = p.pos;
-                    let kind = choice(
+                    // (a JSON model file; then CORB, or MODEL with the covariance matrix)
+                    let (json, flag) = choice(
                         p,
                         &[
-                            ("COVB", Some(false)),
-                            ("CORB", Some(true)),
-                            ("MODEL", None),
-                            ("PARAMETER", None),
+                            ("COVB", (false, false)),
+                            ("CORB", (false, true)),
+                            ("MODEL", (true, true)),
+                            ("PARAMETER", (true, false)),
                         ],
                     )?;
-                    let Some(correlations) = kind else {
-                        return Err(SyntaxError::new(
-                            p.span_from(at),
-                            "MODEL and PARAMETER (XML files) of OUTFILE are not supported; COVB and CORB are",
-                        ));
-                    };
                     p.eat(Punct::Eq);
+                    if json {
+                        let file = p.file("a file")?;
+                        if model_file.is_some() || parameter_file.is_some() {
+                            return Err(SyntaxError::new(
+                                p.span_from(at),
+                                "MODEL and PARAMETER of OUTFILE are mutually exclusive",
+                            ));
+                        }
+                        if flag {
+                            model_file = Some(file);
+                        } else {
+                            parameter_file = Some(file);
+                        }
+                        continue;
+                    }
                     let target = crate::files::dataset_or_file(p)?;
                     if outfile.is_some() {
                         return Err(SyntaxError::new(
@@ -1434,7 +1455,7 @@ pub(crate) fn genlin(p: &mut Parser) -> PResult<Command> {
                         ));
                     }
                     outfile = Some(GenlinOutfile {
-                        correlations,
+                        correlations: flag,
                         target,
                     });
                 }
@@ -1507,6 +1528,8 @@ pub(crate) fn genlin(p: &mut Parser) -> PResult<Command> {
         criteria: criteria_spec,
         initial,
         outfile,
+        model_file,
+        parameter_file,
         repeated: repeated_spec,
         emmeans: emmeans_list,
         include,

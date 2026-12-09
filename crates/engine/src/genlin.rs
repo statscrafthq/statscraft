@@ -46,6 +46,7 @@ use crate::npar_tests::text;
 use crate::regression::{plain, table};
 use crate::shown::{Show, Shown};
 use crate::{Cell, Engine, Error, Table};
+use serde_json::json;
 use statscraft_data::{Dataset, Measure, Values, Variable};
 use statscraft_syntax::{
     Contrast, Genlin, GenlinAdjust, GenlinContrast, GenlinCorrelation, GenlinCriteria,
@@ -4291,6 +4292,68 @@ impl Engine {
             file.push("DF", "", freedom);
             outfile_part = Some(self.matrix_part("GENLIN", &file)?);
         }
+        // OUTFILE MODEL and PARAMETER: our own JSON model file with the estimates in table order
+        // (a redundant one 0), the thresholds apart, the scale and k; MODEL adds the covariance
+        // matrix of the estimated parameters, the thresholds first, as in the covariance table
+        let mut model_file: Option<(String, serde_json::Value)> = None;
+        let requested = match (&command.model_file, &command.parameter_file) {
+            (Some(file), _) => Some((file, true)),
+            (None, Some(file)) => Some((file, false)),
+            (None, None) => None,
+        };
+        if let Some((target, with_covariance)) = requested {
+            if self.split_group.is_some() {
+                warnings.push("GENLIN: OUTFILE MODEL and PARAMETER are not written under SPLIT FILE".into());
+            } else {
+                let entries = |list: &[Parameter]| -> Vec<serde_json::Value> {
+                    list.iter()
+                        .map(|p| {
+                            json!({
+                                "name": p.name,
+                                "estimate": p.at.map_or(0.0, |i| result.b[i]),
+                                "redundant": p.at.is_none(),
+                            })
+                        })
+                        .collect()
+                };
+                let mut model = json!({
+                    "format": "statscraft-genlin-model",
+                    "version": 1,
+                    "dependent": dependent.name(),
+                    "distribution": distribution_name(distribution, fixed_k),
+                    "link": link_name(command.link),
+                    "factors": factor_names,
+                    "covariates": covariate_names,
+                    "intercept": has_intercept,
+                    "parameters": entries(&parameters[offset_b..]),
+                    "scale": phi,
+                });
+                if multinomial {
+                    model["thresholds"] = json!(entries(&parameters[..offset_b]));
+                }
+                if binary {
+                    model["reference"] = json!(key_value_text(&dependent, &categories_of[1]));
+                }
+                if let GenlinResponse::Events { trials, .. } = &command.response {
+                    model["trials"] = match trials {
+                        GenlinTrials::Variable(name) => json!(name),
+                        GenlinTrials::Number(n) => json!(n),
+                    };
+                }
+                match &command.offset {
+                    Some(GenlinOffset::Variable(name)) => model["offset"] = json!(name),
+                    Some(GenlinOffset::Value(v)) => model["offset"] = json!(v),
+                    None => {}
+                }
+                if family == Family::NegBin && !multinomial {
+                    model["negative_binomial"] = json!(result.k);
+                }
+                if with_covariance {
+                    model["covariance"] = json!(result.cov);
+                }
+                model_file = Some((target.clone(), model));
+            }
+        }
         let position_names = |s: &gee::Subjects| -> Vec<String> {
             (0..s.dim)
                 .map(|u| match s.positions.get(u) {
@@ -4480,6 +4543,9 @@ impl Engine {
         }
         if let Some(part) = outfile_part {
             self.matrix_parts.1.push(part);
+        }
+        if let Some((target, model)) = &model_file {
+            self.write_json("GENLIN", target, "model", model)?;
         }
         if !saved.is_empty() {
             self.all_or_nothing(|engine| {

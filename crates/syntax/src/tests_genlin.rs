@@ -1,7 +1,7 @@
 //! Parser tests of GENLIN.
 
 use super::*;
-use crate::test_util::err;
+use crate::test_util::{err, syntax_error};
 
 fn genlin(source: &str) -> Genlin {
     let (mut parsed, errors) = parse(source);
@@ -296,7 +296,24 @@ fn genlin_print_save_missing_and_unsupported_parts() {
         })
     );
     assert!(err("GENLIN y /OUTFILE COVB='a.sav' CORB='b.sav'.").contains("mutually exclusive"));
-    assert!(err("GENLIN y /OUTFILE MODEL='m.xml'.").contains("XML"));
+    // MODEL or PARAMETER: a JSON model file, next to COVB or CORB
+    let g = genlin("GENLIN y /OUTFILE MODEL='m.json' CORB=b.");
+    assert_eq!(g.model_file.as_deref(), Some("m.json"));
+    assert_eq!(g.parameter_file, None);
+    assert!(g.outfile.is_some_and(|o| o.correlations && o.target == "b"));
+    let g = genlin("GENLIN y /OUTFILE PARAMETER='e.json'.");
+    assert_eq!(
+        (g.model_file, g.parameter_file.as_deref(), g.outfile),
+        (None, Some("e.json"), None)
+    );
+    assert!(
+        err("GENLIN y /OUTFILE MODEL='a.json' PARAMETER='b.json'.").contains("mutually exclusive")
+    );
+    assert!(
+        syntax_error("GENLIN y /OUTFILE.")
+            .expected
+            .contains(&"PARAMETER".to_string())
+    );
 }
 
 #[test]

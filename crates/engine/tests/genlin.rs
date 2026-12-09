@@ -3310,6 +3310,227 @@ fn outfile_writes_the_parameter_statistics_and_initial_reads_them_back() {
     }
 }
 
+// OUTFILE MODEL and PARAMETER write our JSON model file: the estimates in table order (a
+// redundant one 0, None below), the thresholds of the ordinal model apart, the scale, k of
+// NEGBIN, and for MODEL the covariance matrix of the estimated parameters, the thresholds first.
+// Expected values: lab/oracles/genlin-outfile/outfile.R (lm, glm, a joint fit of b and k with
+// the observed information of both, ordinal::clm). Under SPLIT FILE no file is written, with a
+// warning.
+#[test]
+fn outfile_model_and_parameter_write_the_json_model_files() {
+    let dir = std::env::temp_dir().join(format!("statscraft-genlin-model-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let cd = format!("CD '{}'.\n", dir.display());
+    let read = |name: &str| -> serde_json::Value {
+        serde_json::from_str(&std::fs::read_to_string(dir.join(name)).unwrap()).unwrap()
+    };
+    let num = |v: &serde_json::Value, what: &str| -> f64 {
+        v.as_f64().unwrap_or_else(|| panic!("{what}: {v}"))
+    };
+    let estimates = |model: &serde_json::Value, key: &str, want: &[(&str, Option<f64>)]| {
+        let list = model[key].as_array().unwrap_or_else(|| panic!("{key}: {model}"));
+        assert_eq!(list.len(), want.len(), "{key}");
+        for (entry, &(name, b)) in list.iter().zip(want) {
+            assert_eq!(entry["name"], name);
+            assert_eq!(entry["redundant"], b.is_none(), "{name}");
+            close(num(&entry["estimate"], name), b.unwrap_or(0.0), 1e-5, name);
+        }
+    };
+    let covariance = |model: &serde_json::Value, want: &[f64]| {
+        let rows = model["covariance"].as_array().unwrap();
+        assert_eq!(rows.len() * rows.len(), want.len());
+        for (i, row) in rows.iter().enumerate() {
+            for (j, &v) in want[i * rows.len()..(i + 1) * rows.len()].iter().enumerate() {
+                close(num(&row[j], "covariance"), v, 1e-4, &format!("covariance {i} {j}"));
+            }
+        }
+    };
+    // normal: the scale by maximum likelihood, RSS / n
+    tables_of(&format!(
+        "{COSTS}{cd}GENLIN cost BY crew WITH size /MODEL crew size /OUTFILE MODEL='normal.json'."
+    ));
+    let m = read("normal.json");
+    assert_eq!(m["format"], "statscraft-genlin-model");
+    assert_eq!(m["dependent"], "cost");
+    assert_eq!(m["distribution"], "Normal");
+    assert_eq!(m["link"], "Identity");
+    assert_eq!(m["factors"], serde_json::json!(["crew"]));
+    assert_eq!(m["covariates"], serde_json::json!(["size"]));
+    assert_eq!(m["intercept"], true);
+    estimates(
+        &m,
+        "parameters",
+        &[
+            ("(Intercept)", Some(4.076533119597)),
+            ("[crew=1]", Some(18.97974501378)),
+            ("[crew=2]", None),
+            ("size", Some(6.420053092918)),
+        ],
+    );
+    close(num(&m["scale"], "scale"), 436.3418341934, 1e-8, "scale");
+    covariance(
+        &m,
+        &[
+            123.0981468623,
+            -33.20389435458,
+            -18.70199428039,
+            -33.20389435458,
+            58.35898613093,
+            0.8185222960915,
+            -18.70199428039,
+            0.8185222960915,
+            3.720555891325,
+        ],
+    );
+    assert!(m.get("thresholds").is_none() && m.get("negative_binomial").is_none());
+    // binary: PARAMETER has no covariance matrix; COVB writes its own file next to it
+    tables_of(&format!(
+        "{SEEDS}{cd}GENLIN sprout BY soil WITH moist /MODEL soil moist DISTRIBUTION=BINOMIAL \
+         /OUTFILE COVB='binary.sav' PARAMETER='binary.json'."
+    ));
+    let m = read("binary.json");
+    assert!(dir.join("binary.sav").exists());
+    assert_eq!(m["reference"], "1");
+    estimates(
+        &m,
+        "parameters",
+        &[
+            ("(Intercept)", Some(2.519208059186)),
+            ("[soil=clay]", Some(-2.065757097307)),
+            ("[soil=loam]", Some(-2.065757097307)),
+            ("[soil=sand]", None),
+            ("moist", Some(-0.4417206898691)),
+        ],
+    );
+    assert_eq!(num(&m["scale"], "scale"), 1.0);
+    assert!(m.get("covariance").is_none());
+    // negative binomial with k by maximum likelihood and an offset
+    tables_of(&format!(
+        "{COUNTS}{cd}GENLIN repairs BY shop WITH temp \
+         /MODEL shop temp DISTRIBUTION=NEGBIN(MLE) OFFSET=lnh /OUTFILE MODEL='negbin.json'."
+    ));
+    let m = read("negbin.json");
+    assert_eq!(m["offset"], "lnh");
+    estimates(
+        &m,
+        "parameters",
+        &[
+            ("(Intercept)", Some(-1.937813241144)),
+            ("[shop=1]", Some(0.384782692899)),
+            ("[shop=2]", Some(-0.510582998622)),
+            ("[shop=3]", None),
+            ("temp", Some(0.04184645186863)),
+        ],
+    );
+    close(num(&m["negative_binomial"], "k"), 0.2312033878845, 1e-6, "k");
+    covariance(
+        &m,
+        &[
+            9.314648625928e-02,
+            -2.674176821561e-02,
+            -1.498826402262e-02,
+            -4.345155350442e-03,
+            -2.674176821561e-02,
+            4.931429277000e-02,
+            2.622851633210e-02,
+            2.924612227126e-05,
+            -1.498826402262e-02,
+            2.622851633210e-02,
+            5.584280433418e-02,
+            -7.341150022266e-04,
+            -4.345155350442e-03,
+            2.924612227126e-05,
+            -7.341150022266e-04,
+            2.823641462671e-04,
+        ],
+    );
+    // ordinal: thresholds apart, no intercept, the covariance with the thresholds first
+    tables_of(&format!(
+        "{TASTES}{cd}GENLIN taste BY recipe WITH sugar /MODEL recipe sugar \
+         DISTRIBUTION=MULTINOMIAL /OUTFILE MODEL='ordinal.json'."
+    ));
+    let m = read("ordinal.json");
+    assert_eq!(m["intercept"], false);
+    estimates(
+        &m,
+        "thresholds",
+        &[
+            ("[taste = 1]", Some(0.2560192889865)),
+            ("[taste = 2]", Some(1.542832567656)),
+            ("[taste = 3]", Some(2.259749194225)),
+        ],
+    );
+    estimates(
+        &m,
+        "parameters",
+        &[
+            ("[recipe=1]", Some(0.892150290741)),
+            ("[recipe=2]", Some(-0.1853427718116)),
+            ("[recipe=3]", None),
+            ("sugar", Some(0.3013772076239)),
+        ],
+    );
+    covariance(
+        &m,
+        &[
+            4.844135171025e-01,
+            4.575921820160e-01,
+            4.601612167875e-01,
+            2.470368378322e-01,
+            2.117530399016e-01,
+            1.061109193731e-01,
+            4.575921820160e-01,
+            5.343381799398e-01,
+            5.292592667762e-01,
+            2.717647146505e-01,
+            1.977114085105e-01,
+            1.153647772979e-01,
+            4.601612167875e-01,
+            5.292592667762e-01,
+            6.011726015387e-01,
+            2.888584175713e-01,
+            1.908618878984e-01,
+            1.203503000947e-01,
+            2.470368378322e-01,
+            2.717647146505e-01,
+            2.888584175713e-01,
+            4.551916002873e-01,
+            2.169277444302e-01,
+            1.612423741203e-02,
+            2.117530399016e-01,
+            1.977114085105e-01,
+            1.908618878984e-01,
+            2.169277444302e-01,
+            4.532721549901e-01,
+            -8.640271523878e-03,
+            1.061109193731e-01,
+            1.153647772979e-01,
+            1.203503000947e-01,
+            1.612423741203e-02,
+            -8.640271523878e-03,
+            4.767394304033e-02,
+        ],
+    );
+    // SPLIT FILE: no file, a warning
+    let mut engine = Engine::default();
+    run(
+        &mut engine,
+        &format!(
+            "{COSTS}{cd}SORT CASES BY crew.\nSPLIT FILE BY crew.\n\
+             GENLIN cost WITH size /MODEL size /OUTFILE PARAMETER='split.json'."
+        ),
+    );
+    assert!(!dir.join("split.json").exists());
+    assert!(
+        engine
+            .warnings()
+            .iter()
+            .any(|w| w.contains("not written under SPLIT FILE")),
+        "{:?}",
+        engine.warnings()
+    );
+}
+
 #[test]
 fn initial_from_a_file_needs_an_est_record_and_a_value_for_every_parameter() {
     let model = "GENLIN cnt BY g WITH x /MODEL g x DISTRIBUTION=POISSON LINK=LOG \
