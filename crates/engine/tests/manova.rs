@@ -2097,7 +2097,10 @@ fn the_plots_of_the_cells_and_the_scores() {
     for command in &commands {
         engine.execute(&command.command).expect("runs");
     }
-    let warned = engine.warnings().iter().any(|w| w.contains("every plot but ZCORR"));
+    let warned = engine
+        .warnings()
+        .iter()
+        .any(|w| w.contains("every plot but ZCORR"));
     let one = engine.take_charts();
     assert!(one.iter().any(|c| c.title.contains("boxplots")));
     assert!(!one.iter().any(|c| c.title.contains("half-normal")));
@@ -2292,4 +2295,24 @@ MANOVA y BY a(1,2) b(1,2) /DESIGN=a b.",
         "{:?}",
         engine.warnings()
     );
+}
+
+/// DESIGN(ALL) and PARAMETERS(ALL) give the parts the command has and name the others in a note.
+#[test]
+fn design_all_and_parameters_all_name_what_they_leave_out() {
+    let (commands, errors) = parse(&format!(
+        "{DATA}\nMANOVA y1 y2 BY a(1,3) /PRINT=DESIGN(ALL) PARAMETERS(ALL) /DESIGN."
+    ));
+    assert!(errors.is_empty(), "{errors:?}");
+    let mut engine = Engine::default();
+    for command in &commands {
+        engine.execute(&command.command).expect("runs");
+    }
+    let notes = engine.warnings();
+    assert!(
+        notes
+            .iter()
+            .any(|w| w.contains("without BIAS, SOLUTION and REDUNDANCY"))
+    );
+    assert!(notes.iter().any(|w| w.contains("(OPTIMAL)")), "{notes:?}");
 }

@@ -51,7 +51,10 @@ fn waller_in_unianova_uses_the_models_error() {
     let found = columns(&t);
     assert_eq!(found.len(), 4, "{found:?}");
     // R: d (group 1), c (3), b (2), a (4): four subsets of one mean each
-    let order: Vec<f64> = found.iter().map(|(g, _)| g.parse().expect("a value")).collect();
+    let order: Vec<f64> = found
+        .iter()
+        .map(|(g, _)| g.parse().expect("a value"))
+        .collect();
     assert_eq!(order, [1.0, 3.0, 2.0, 4.0]);
     let subset: Vec<usize> = found.iter().map(|(_, s)| *s).collect();
     assert_eq!(subset, [0, 1, 2, 3]);

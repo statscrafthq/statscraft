@@ -587,6 +587,19 @@ impl Engine {
                 "MANOVA: the command does not end with DESIGN, so a full factorial design is added",
             );
         }
+        // ALL gives every part the command has; name the ones of the syntax chart it has not
+        if c.designs.iter().any(|d| d.print.design_all) {
+            self.warn(
+                "MANOVA: PRINT=DESIGN(ALL) shows OVERALL, ONEWAY, DECOMP and COLLINEARITY, without \
+                 BIAS, SOLUTION and REDUNDANCY",
+            );
+        }
+        if c.designs.iter().any(|d| d.print.parameters_all) {
+            self.warn(
+                "MANOVA: PRINT=PARAMETERS(ALL) gives ESTIM, NEGSUM, ORTHO, COR and EFSIZE, without \
+                 the optimal Scheffe contrast coefficients (OPTIMAL)",
+            );
+        }
         for (i, d) in c.designs.iter().enumerate() {
             let caption = if c.designs.len() > 1 {
                 format!("Design {}", i + 1)

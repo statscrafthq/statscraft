@@ -58,7 +58,9 @@ fn mmatrix_shows_the_average_and_every_within_contrast() {
 fn heteroskedasticity_tests_are_refused_with_wsfactor() {
     let (tables, warnings) = run("GLM y1 y2 y3 y4 BY g /WSFACTOR=time 4 /PRINT=MBP WHITE.\n");
     assert!(
-        warnings.iter().any(|w| w.contains("not available with WSFACTOR")),
+        warnings
+            .iter()
+            .any(|w| w.contains("not available with WSFACTOR")),
         "{warnings:?}"
     );
     assert!(

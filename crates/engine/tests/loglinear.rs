@@ -293,8 +293,17 @@ fn hiloglinear_cell_weights_above_1_act_as_1_with_a_warning() {
                 "HILOGLINEAR before after (1,3) /CWEIGHT=({weights}) {TIGHT} /DESIGN=before after."
             ),
         );
-        let warned = r.warnings.iter().any(|w| w.contains("above 1 start the fit at 1"));
-        (row(find(&r.tables, "Goodness-of-Fit Tests"), &["Likelihood Ratio"])[0], warned)
+        let warned = r
+            .warnings
+            .iter()
+            .any(|w| w.contains("above 1 start the fit at 1"));
+        (
+            row(
+                find(&r.tables, "Goodness-of-Fit Tests"),
+                &["Likelihood Ratio"],
+            )[0],
+            warned,
+        )
     };
     let (two, warned) = lr("2 1 0 3*1 0 2*1");
     let (one, plain) = lr("2*1 0 3*1 0 2*1");

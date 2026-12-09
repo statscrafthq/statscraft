@@ -115,6 +115,9 @@ pub struct ManovaPrint {
     /// PARAMETERS(ORTHO) and PARAMETERS(COR).
     pub ortho: bool,
     pub param_cor: bool,
+    /// DESIGN(ALL) and PARAMETERS(ALL), so the output can name what ALL leaves out.
+    pub design_all: bool,
+    pub parameters_all: bool,
 }
 
 /// TRANSFORM: the variable lists (empty for all continuous variables) and how the matrix is made.
@@ -588,11 +591,13 @@ fn print(p: &mut Parser, on: bool, d: &mut ManovaDesign, m: &mut Manova) -> PRes
             if o.contains(&"OPTIMAL") {
                 return Err(SyntaxError::new(
                     p.span_from(start),
-                    "PARAMETERS(OPTIMAL) of MANOVA is not supported",
+                    "PRINT=PARAMETERS of MANOVA gives ESTIM, NEGSUM, ORTHO, COR and EFSIZE; the \
+                     optimal Scheffe contrast coefficients (OPTIMAL) are not among them",
                 ));
             }
             let has = |k: &str| o.contains(&k) || o.contains(&"ALL");
             let pr = &mut d.print;
+            pr.parameters_all = on && o.contains(&"ALL");
             if o.is_empty() || has("ESTIM") || has("NEGSUM") || has("EFSIZE") {
                 pr.parameters = on;
             }
@@ -679,26 +684,28 @@ fn print(p: &mut Parser, on: bool, d: &mut ManovaDesign, m: &mut Manova) -> PRes
                     "ALL",
                 ],
             )?;
-            let given = ["OVERALL", "ONEWAY", "DECOMP", "COLLINEARITY"];
+            let given = ["OVERALL", "ONEWAY", "DECOMP", "COLLINEARITY", "ALL"];
             if let Some(k) = o.iter().find(|k| !given.contains(k)) {
                 return Err(SyntaxError::new(
                     p.span_from(start),
                     format!(
-                        "PRINT DESIGN({k}) of MANOVA is not supported; OVERALL, ONEWAY, DECOMP \
-                         and COLLINEARITY are"
+                        "PRINT=DESIGN of MANOVA shows OVERALL, ONEWAY, DECOMP and COLLINEARITY; {k} \
+                         is not among them"
                     ),
                 ));
             }
-            if o.is_empty() || o.contains(&"OVERALL") {
+            let has = |k: &str| o.contains(&k) || o.contains(&"ALL");
+            d.print.design_all = on && o.contains(&"ALL");
+            if o.is_empty() || has("OVERALL") {
                 d.print.overall = on;
             }
-            if o.contains(&"ONEWAY") {
+            if has("ONEWAY") {
                 d.print.oneway = on;
             }
-            if o.contains(&"DECOMP") {
+            if has("DECOMP") {
                 d.print.decomp = on;
             }
-            if o.contains(&"COLLINEARITY") {
+            if has("COLLINEARITY") {
                 d.print.collinearity = on;
             }
         } else {
@@ -1401,8 +1408,20 @@ mod tests {
     fn partitions_and_unsupported_parts() {
         let m = manova("MANOVA y BY t(1,12) /PARTITION(t)=(3*2,4) /DESIGN t(2).");
         assert_eq!(m.designs[0].partitions[0].1, vec![2, 2, 2, 4]);
-        assert!(err("MANOVA y BY t(1,3) /PRINT=PARAMETERS(OPTIMAL).").contains("not supported"));
-        assert!(err("MANOVA y BY t(1,3) /PRINT=DESIGN(BIAS).").contains("not supported"));
+        // what the command does not give: the message names what it does, without "yet"
+        let optimal = err("MANOVA y BY t(1,3) /PRINT=PARAMETERS(OPTIMAL).");
+        assert!(
+            optimal.contains("ESTIM, NEGSUM") && !optimal.contains("yet"),
+            "{optimal}"
+        );
+        for k in ["BIAS", "SOLUTION", "REDUNDANCY"] {
+            let e = err(&format!("MANOVA y BY t(1,3) /PRINT=DESIGN({k})."));
+            assert!(e.contains("OVERALL, ONEWAY") && !e.contains("yet"), "{e}");
+        }
+        let all = manova("MANOVA y BY t(1,3) /PRINT=DESIGN(ALL) PARAMETERS(ALL) /DESIGN.");
+        let pr = all.designs[0].print;
+        assert!(pr.overall && pr.oneway && pr.decomp && pr.collinearity && pr.design_all);
+        assert!(pr.ortho && pr.param_cor && pr.parameters_all);
         assert!(err("MANOVA y1 y2 /DESIGN /WSFACTORS=w(2).").contains("first subcommand"));
         assert!(err("MANOVA y1 y2 /WSFACTORS=w(2) /WSDESIGN=CONSTANT.").contains("WSDESIGN"));
         assert!(err("MANOVA y BY t(3,1).").contains("minimum first"));
