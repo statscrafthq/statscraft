@@ -937,6 +937,24 @@ fn a_constant_dependent_has_no_fit_whatever_the_weights() {
         r.warnings
     );
     assert!(!r.tables.iter().any(|t| t.title == "Coefficients"));
+    // MEANSUBSTITUTION fills a missing 0.1 with the mean, which may miss 0.1 by a rounding; that
+    // spread is far below 1E-12 of the mean, so the dependent is still constant
+    let data = format!(
+        "{SHOPS}COMPUTE j = 0.1.\nIF ($CASENUM = 2) j = $SYSMIS.\nCOMPUTE inv = 1 / staff.\n"
+    );
+    for weights in ["", " /REGWGT=inv"] {
+        let r = run(
+            &data,
+            &format!(
+                "REGRESSION /MISSING=MEANSUBSTITUTION /DEPENDENT=j /METHOD=ENTER area staff{weights}."
+            ),
+        );
+        assert!(
+            r.warnings.iter().any(|w| w.contains("j has no variance")),
+            "{weights}: {:?}",
+            r.warnings
+        );
+    }
 }
 
 /// Two runs' tables agree: the same titles and shapes, the words equal, the numbers to 1e-9.

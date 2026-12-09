@@ -1199,7 +1199,10 @@ impl Engine {
                 ));
                 continue;
             }
-            if eq.var[eq.y()].is_nan() || eq.var[eq.y()] <= 0.0 {
+            // a spread of 1E-12 of the mean's size or less is rounding (a substituted mean of
+            // 0.1, weights that do not sum exactly), not variance
+            let (var_y, mean_y) = (eq.var[eq.y()], eq.mean[eq.y()]);
+            if var_y.is_nan() || var_y <= 0.0 || var_y.sqrt() <= 1e-12 * mean_y.abs() {
                 warnings.push(format!(
                     "{dependent} has no variance in the cases of the analysis; it gets no equation"
                 ));
