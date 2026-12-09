@@ -1392,7 +1392,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  take part too, marked (missing). FORMAT also accepts BOX, NOBOX, INDEX, NOINDEX, PIVOT and NOPIVOT,\n\
                  which change nothing, with one warning.\n\
                  HIDESMALLCOUNTS shows a count below COUNT (5 when left out) as \"<n\", n being that number, in the\n\
-                 cells and the totals, and leaves its row, column and total percentages empty; COUNT is 0 (no\n\
+                 cells and the totals, and leaves its row, column and total percentages and its residuals (which\n\
+                 would give the count back) empty; COUNT is 0 (no\n\
                  cutoff) or a whole number of 2 or more. It works in general mode only, not with VARIABLES.\n\
                  WRITE writes one record per cell to the file of the PROCEDURE OUTPUT before the command, after an\n\
                  Output File Summary table. Columns 1-16 hold the split-file group (from 1), table number and count\n\

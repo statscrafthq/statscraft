@@ -239,7 +239,10 @@ fn crosstabs() {
     let e = err("CROSSTABS a BY b /STATISTICS=CHISQ SOMETHING.");
     assert_eq!(e.expected[0], "CHISQ");
     // PROP and BPROP, SHOWDIM: the error says what the command does and where the tests are
-    for text in ["CROSSTABS a BY b /CELLS=BPROP.", "CROSSTABS a BY b /CELLS=COUNT PROP."] {
+    for text in [
+        "CROSSTABS a BY b /CELLS=BPROP.",
+        "CROSSTABS a BY b /CELLS=COUNT PROP.",
+    ] {
         let e = err(text);
         assert!(e.message.contains("COMPARETEST TYPE=PROP"), "{}", e.message);
         assert!(!e.message.contains("not supported"));
@@ -270,7 +273,11 @@ fn crosstabs() {
             .contains("general mode")
     );
     let e = err("CROSSTABS a BY b /SHOWDIM=1.");
-    assert!(e.message.contains("blocks by the layer variables"), "{}", e.message);
+    assert!(
+        e.message.contains("blocks by the layer variables"),
+        "{}",
+        e.message
+    );
     assert!(!e.message.contains("not supported"));
     // RESIDUALS is RESID spelled out; ALL says that its column comparisons are not shown
     let Command::Crosstabs(c) = one("CROSSTABS a BY b /CELLS=EXPECTED RESIDUALS.") else {

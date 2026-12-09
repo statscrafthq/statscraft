@@ -172,7 +172,7 @@ fn near(got: f64, want: f64, tolerance: f64, what: &str) {
 
 #[test]
 fn hidesmallcounts_hides_counts_below_the_cutoff_and_their_percentages() {
-    let t = run("CROSSTABS r BY c /CELLS=COUNT ROW /HIDESMALLCOUNTS COUNT=7.");
+    let t = run("CROSSTABS r BY c /CELLS=COUNT ROW RESID /HIDESMALLCOUNTS COUNT=7.");
     let table = t.iter().find(|t| t.title == "r by c").expect("the table");
     let of = |name: &str| -> Vec<&Vec<Cell>> {
         table.rows.iter().filter(|r| text(&r[1]) == name).collect()
@@ -190,4 +190,8 @@ fn hidesmallcounts_hides_counts_below_the_cutoff_and_their_percentages() {
     assert_eq!(percents[0][4], Cell::Empty);
     assert_eq!(percents[2][2], Cell::Empty);
     assert!((number(&percents[0][3]) - 700.0 / 22.0).abs() < 1e-9);
+    // a residual would give a hidden count back from the expected count: hidden as well
+    let residuals = of("Residual");
+    assert_eq!(residuals[0][4], Cell::Empty);
+    assert!(matches!(residuals[0][3], Cell::Number(_)));
 }
