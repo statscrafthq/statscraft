@@ -123,7 +123,11 @@ fn nth(tables: &[Table], title: &str, index: usize, column: &str) -> f64 {
 }
 
 fn close(got: f64, want: f64, what: &str) {
-    let tolerance = 1e-6 * want.abs().max(1.0);
+    close_to(got, want, 1e-6, what);
+}
+
+fn close_to(got: f64, want: f64, relative: f64, what: &str) {
+    let tolerance = relative * want.abs().max(1.0);
     assert!((got - want).abs() < tolerance, "{what}: {got} vs {want}");
 }
 
@@ -1604,8 +1608,8 @@ fn saved_intervals_say_why_they_are_empty() {
     // A nominal target whose only covariance parameter, the random intercept's variance, ends
     // at the bound 0, with Satterthwaite's df: the df of the predictions are not defined, so the
     // saved intervals are empty, and a warning now names the reason for SAVE. At variance 0 the
-    // probabilities are those of the plain multinomial logit model (R, nnet::multinom with the
-    // last value as reference).
+    // probabilities are those of the plain multinomial logit model with the last value as
+    // reference, at its exact maximum (lab/oracles/og4-genlinmixed-bound: gradient 2E-16).
     let (engine, _) = run_engine(
         "DATA LIST FREE /c x s.
 BEGIN DATA
@@ -1619,11 +1623,16 @@ GENLINMIXED /DATA_STRUCTURE SUBJECTS=s /FIELDS TARGET=c
   /SAVE PREDICTED_PROBABILITY(p) CONFIDENCE_INTERVALS(ci).",
     );
     for (case, p) in [
-        (0, [0.233265798678, 0.473991908833, 0.292742292489]),
-        (3, [0.424342583045, 0.249779765874, 0.325877651081]),
+        (0, [0.233265813636953, 0.473991891743836, 0.292742294619211]),
+        (3, [0.424342568938143, 0.249779780125442, 0.325877650936414]),
     ] {
         for (j, want) in p.iter().enumerate() {
-            close(saved(&engine, &format!("p_{}", j + 1), case), *want, "p");
+            close_to(
+                saved(&engine, &format!("p_{}", j + 1), case),
+                *want,
+                1e-9,
+                "p",
+            );
             let data = engine.dataset().unwrap();
             for side in ["Lower", "Upper"] {
                 let name = format!("ci_{side}_{}", j + 1);
@@ -1651,7 +1660,9 @@ fn a_variance_held_at_its_bound_leaves_the_df_empty_with_a_note() {
     // Satterthwaite's df have no estimated covariance parameter to come from. The df of the
     // fixed effects are empty, the tables say why in a note, and the bound warning says the
     // same instead of claiming df. At variance 0 the estimates and standard errors are those of
-    // the plain multinomial logit model (R, nnet::multinom, standard errors from its Hessian).
+    // the plain multinomial logit model at its exact maximum, standard errors from the inverse
+    // of its Hessian (lab/oracles/og4-genlinmixed-bound). The standard errors get 1E-7: the
+    // engine's are within about 1.5E-8 of that inverse.
     let (engine, tables) = run_engine(
         "DATA LIST FREE /c x s.
 BEGIN DATA
@@ -1663,15 +1674,16 @@ GENLINMIXED /DATA_STRUCTURE SUBJECTS=s /FIELDS TARGET=c
   /FIXED EFFECTS=x /RANDOM USE_INTERCEPT=TRUE SUBJECTS=s
   /BUILD_OPTIONS DF_METHOD=SATTERTHWAITE.",
     );
-    estimates(
-        &tables,
-        &[
-            ("c = 1: Intercept", -0.319201579731, 1.43918269093),
-            ("c = 1: x", 0.306958252692, 1.24253751933),
-            ("c = 2: Intercept", 0.622117575872, 1.30293510438),
-            ("c = 2: x", -0.467399994871, 1.21882862830),
-        ],
-    );
+    let fixed = "Estimates of Fixed Effects";
+    for (name, b, se) in [
+        ("c = 1: Intercept", -0.319201506071055, 1.43918267478881),
+        ("c = 1: x", 0.306958196659437, 1.24253751383599),
+        ("c = 2: Intercept", 0.622117513632999, 1.30293510692505),
+        ("c = 2: x", -0.467399931851511, 1.21882862400347),
+    ] {
+        close_to(value(&tables, fixed, name, "Estimate"), b, 1e-9, name);
+        close_to(value(&tables, fixed, name, "Std. Error"), se, 1e-7, name);
+    }
     let note = "every covariance parameter is held at its bound 0, which leaves none estimated";
     for title in [
         "Estimates of Fixed Effects",
