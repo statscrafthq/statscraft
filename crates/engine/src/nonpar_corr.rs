@@ -15,6 +15,8 @@
 //!   every variable of the list, each list on its own, and shows N once in a caption.
 //! - ONETAIL halves the two-tailed significance; NOSIG marks coefficients significant at 0.05
 //!   with * and at 0.01 with ** and shows them as text with three decimals.
+//! - PRINT=NOMATRIX with /CI leaves the matrix out: each different pair is listed once per
+//!   coefficient in a Confidence Intervals table. Without /CI it is FULL.
 //! - /CI gives both coefficients an interval by Fisher's transformation: rho with the standard
 //!   error that METHOD names, tau-b with sqrt(0.437 / (W - 4)) when W is above 4.
 
@@ -213,6 +215,15 @@ impl Engine {
             }
             None => (String::new(), String::new()),
         };
+        let mut stat_names: Vec<&str> = vec!["Correlation Coefficient", tail];
+        if !command.listwise {
+            stat_names.push("N");
+        }
+        if command.ci.is_some() {
+            stat_names.push(ci_lower.as_str());
+            stat_names.push(ci_upper.as_str());
+        }
+        let nomatrix = command.layout == CorrelationsLayout::NoMatrix && command.ci.is_some();
         let mut methods = Vec::new();
         if command.kendall {
             methods.push((true, "Kendall's tau_b"));
@@ -290,26 +301,24 @@ impl Engine {
                 .collect();
             let listwise_n: f64 = complete.iter().map(|&c| weight(c)).sum();
             let mut table_rows = Vec::new();
+            // NOMATRIX with /CI: one row per coefficient and different pair
+            let mut pair_rows: Vec<Vec<Cell>> = Vec::new();
             let mut flagged = false;
             let mut done: std::collections::HashMap<(String, String, bool), [f64; 3]> =
                 std::collections::HashMap::new();
             for &(kendall, method) in &methods {
+                let first_pair = pair_rows.len();
                 for (i, x) in row_vars.iter().enumerate() {
                     let mut statistics: Vec<(&str, Vec<Cell>)> =
-                        vec![("Correlation Coefficient", Vec::new()), (tail, Vec::new())];
-                    if !command.listwise {
-                        statistics.push(("N", Vec::new()));
-                    }
-                    if command.ci.is_some() {
-                        statistics.push((ci_lower.as_str(), Vec::new()));
-                        statistics.push((ci_upper.as_str(), Vec::new()));
-                    }
+                        stat_names.iter().map(|&name| (name, Vec::new())).collect();
                     for (j, y) in column_vars.iter().enumerate() {
                         let hidden = *square
                             && match command.layout {
-                                CorrelationsLayout::Full | CorrelationsLayout::NoMatrix => false,
+                                CorrelationsLayout::Full => false,
                                 CorrelationsLayout::Lower => j > i,
                                 CorrelationsLayout::LowerNoDiagonal => j >= i,
+                                // a square list names each pair twice: the pair above the diagonal
+                                CorrelationsLayout::NoMatrix => nomatrix && j <= i,
                             };
                         // a cell the layout hides is not computed, and a pair is computed once
                         // for both of its orders (a million cases take half a second a pair)
@@ -362,6 +371,22 @@ impl Engine {
                             values.push(number(interval.map(|i| i.0)));
                             values.push(number(interval.map(|i| i.1)));
                         }
+                        if nomatrix {
+                            if !hidden && !same {
+                                let mut row = vec![
+                                    if pair_rows.len() == first_pair {
+                                        Cell::Text(method.to_string())
+                                    } else {
+                                        Cell::Empty
+                                    },
+                                    Cell::Text(shown.variable(x)),
+                                    Cell::Text(shown.variable(y)),
+                                ];
+                                row.extend(values);
+                                pair_rows.push(row);
+                            }
+                            continue;
+                        }
                         for ((_, cells), value) in statistics.iter_mut().zip(values) {
                             cells.push(if hidden { Cell::Empty } else { value });
                         }
@@ -399,13 +424,19 @@ impl Engine {
                 captions.push(format!("Listwise N = {listwise_n}."));
             }
             let mut header = vec![String::new(); 3];
-            header.extend(column_vars.iter().map(|v| shown.variable(v)));
+            let (title, body) = if nomatrix {
+                header.extend(stat_names.iter().map(|name| name.to_string()));
+                ("Confidence Intervals", pair_rows)
+            } else {
+                header.extend(column_vars.iter().map(|v| shown.variable(v)));
+                ("Correlations", table_rows)
+            };
             out.push(Table {
-                title: "Correlations".into(),
+                title: title.into(),
                 row_headers: 3,
                 column_groups: vec![Vec::new(); header.len()],
                 columns: header,
-                rows: table_rows,
+                rows: body,
                 caption: (!captions.is_empty()).then(|| captions.join(" ")),
                 ..Table::default()
             });
