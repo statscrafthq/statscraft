@@ -357,9 +357,23 @@ impl Engine {
             let (n, covariate_means, extra_means, [valid, out_of_range, missing, weighted]) =
                 tally(include);
             if weighted <= 0.0 {
-                return Err(Error(
-                    "LOGLINEAR: no case has valid values within the ranges".into(),
+                if !mixed {
+                    return Err(Error(
+                        "LOGLINEAR: no case has valid values within the ranges".into(),
+                    ));
+                }
+                // another MISSING setting may still have cases: its designs keep their output
+                let what = if include { "included" } else { "excluded" };
+                let designs = if run == 1 {
+                    format!("design {} is", d + 1)
+                } else {
+                    format!("designs {} to {} are", d + 1, d + run)
+                };
+                warnings.push(format!(
+                    "LOGLINEAR: with user-missing values {what}, no case has valid values within the ranges, so {designs} not fitted"
                 ));
+                d += run;
+                continue;
             }
             let mut extras = extra_means.into_iter();
             let cweight_variable = cweight_name.as_ref().and_then(|_| extras.next());

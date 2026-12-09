@@ -77,3 +77,32 @@ fn missing_holds_for_the_designs_after_it() {
             .contains("Design 2: user-missing values are excluded")
     );
 }
+
+#[test]
+fn a_missing_setting_without_cases_leaves_the_other_designs() {
+    // every b is user-missing: the INCLUDE design is fitted, the EXCLUDE one has no case and is
+    // left out with a warning, and the first design keeps its output
+    let mut engine = statscraft_engine::Engine::default();
+    let tables = crate::common::run(
+        &mut engine,
+        &format!(
+            "{DATA}MISSING VALUES b (1, 2).\nLOGLINEAR a(1,2) b(1,2) /MISSING=INCLUDE /DESIGN=a b \
+             /MISSING=EXCLUDE /DESIGN=a.\n"
+        ),
+    );
+    assert_eq!(
+        tables
+            .iter()
+            .filter(|t| t.title == "Goodness-of-Fit Tests")
+            .count(),
+        1
+    );
+    assert!(
+        engine
+            .warnings()
+            .iter()
+            .any(|w| w.contains("so design 2 is not fitted")),
+        "{:?}",
+        engine.warnings()
+    );
+}
