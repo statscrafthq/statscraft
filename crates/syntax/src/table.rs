@@ -691,8 +691,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  The command makes each case count as many times as its value of var, a numeric variable: a case with\n\
                  weight 2.5 counts as two and a half cases. Weighting stays on until WEIGHT OFF, until the variable\n\
                  is deleted, or until another data file is read, and SAVE stores it with the data. Fractional weights\n\
-                 are used as they are in counts, percentages and statistics; most significance tests, confidence\n\
-                 intervals and standard errors round them. A case whose weight is zero, negative or missing is left\n\
+                 are used as they are in counts, percentages, statistics, tests, intervals and standard errors,\n\
+                 except in the commands that round them, such as GLM, the kappas, RATIO STATISTICS and the tests of CTABLES\n\
+                 do. A case whose weight is zero, negative or missing is left\n\
                  out. SHOW WEIGHT tells which variable weights the data.",
         example: "GET FILE='survey.sav'.\n\
                  WEIGHT BY weight.\n\
@@ -826,9 +827,11 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         name: "TEMPORARY",
         summary: "Make the changes that follow last only until the next procedure.",
         syntax: "TEMPORARY.\n\
-                 Transformations, labels, formats, SELECT IF, SAMPLE, N OF CASES, WEIGHT, FILTER and\n\
-                 SPLIT FILE after it are undone once the following data pass (a procedure, EXECUTE or\n\
-                 SAVE) is over, or at the end of the run. Variables that procedure adds stay.",
+                 Transformations, labels, missing values, formats, SELECT IF, SAMPLE, N OF CASES, WEIGHT, FILTER\n\
+                 and SPLIT FILE after it are undone once the following data pass (a procedure, EXECUTE or\n\
+                 SAVE) is over, or at the end of the run. Variables that procedure adds stay. Until that pass,\n\
+                 SORT CASES, ADD FILES, MATCH FILES, UPDATE with FILE=*, CASESTOVARS, VARSTOCASES and STAR JOIN\n\
+                 are errors, and scratch variables made before TEMPORARY are gone.",
         example: "TEMPORARY.",
         parse: selection::temporary,
     },
@@ -1022,8 +1025,11 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         name: "DO IF",
         summary: "Start a block of transformations that run only where a condition holds.",
         syntax: "DO IF (condition).\n\
-                 Followed by COMPUTE, IF, RECODE or nested DO IF commands, then optional\n\
-                 ELSE IF (condition). and ELSE. branches, then END IF.\n\
+                 Followed by the commands of the branch, then optional ELSE IF (condition). and ELSE. branches,\n\
+                 then END IF. A branch may hold COMPUTE, IF, RECODE, COUNT, SAMPLE, VECTOR, DO REPEAT,\n\
+                 BREAK, PRINT, PRINT SPACE, WRITE, XSAVE and nested DO IF and LOOP blocks, and in an input program\n\
+                 also DATA LIST, KEYED DATA LIST, END CASE, END FILE, REREAD and REPEATING DATA; any other command\n\
+                 there is an error.\n\
                  For each case the first branch whose condition is true runs. After a missing\n\
                  condition no later branch runs for that case.",
         example: "DO IF (age < 18).",
@@ -1077,7 +1083,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  The index runs from first to last by step (1 by default); the expressions may differ\n\
                  per case, a missing one skips the loop. IF on LOOP is checked before each iteration,\n\
                  IF on END LOOP after it. A loop without an index stops after SET MXLOOPS iterations\n\
-                 (default 40). BREAK leaves the innermost loop.",
+                 (default 40). BREAK leaves the innermost loop. A loop may hold the commands a DO IF branch may\n\
+                 hold (see DO IF); any other command there is an error.",
         example: "LOOP #i = 1 TO 5.\nCOMPUTE total = total + #i.\nEND LOOP.",
         parse: loops::loop_command,
     },
@@ -7094,7 +7101,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  system-missing. A type change drops value labels and missing values.\n\
                  input = (A=, F=, A10=) limits the change to variables of that type and width.\n\
                  AMIN gives a string variable the width of its longest value, plus n bytes or n percent of\n\
-                 that width (rounded).\n\
+                 that width (rounded); AHEXMIN does the same.\n\
                  /PRINT=ALTEREDTYPES (the default) lists the variables whose format changed, with the old and the new\n\
                  format; ALTEREDVALUES lists the values that changed with the type or the width (every value when the\n\
                  type changed, the cut ones when only the width did), the first 25 of each variable, by case number;\n\

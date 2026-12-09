@@ -10,7 +10,7 @@ Make the changes that follow last only until the next procedure.
 TEMPORARY.
 ```
 
-Transformations, labels, formats, SELECT IF, SAMPLE, N OF CASES, WEIGHT, FILTER and SPLIT FILE after it are undone once the following data pass (a procedure, EXECUTE or SAVE) is over, or at the end of the run. Variables that procedure adds stay.
+Transformations, labels, missing values, formats, SELECT IF, SAMPLE, N OF CASES, WEIGHT, FILTER and SPLIT FILE after it are undone once the following data pass (a procedure, EXECUTE or SAVE) is over, or at the end of the run. Variables that procedure adds stay. Until that pass, SORT CASES, ADD FILES, MATCH FILES, UPDATE with FILE=\*, CASESTOVARS, VARSTOCASES and STAR JOIN are errors, and scratch variables made before TEMPORARY are gone.
 
 ## Example
 
