@@ -5417,7 +5417,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  \x20\x20\x20\x20\x20[/PLOT GAIN RESPONSE INDEX MEAN PROFIT ROI IMPORTANCE INCREMENT=10]\n\
                  \x20\x20\x20\x20\x20[/RULES NODES=TERMINAL | ALL | TOPN(n) | TOPPCT(p) | MININDEX(v) | NONE  SYNTAX=INTERNAL | SQL | GENERIC\n\
                  \x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20TYPE=SCORING | SELECTION  SURROGATES=INCLUDE | EXCLUDE  LABELS=YES | NO  OUTFILE='file']\n\
-                 \x20\x20\x20\x20\x20[/SAVE NODEID[(name)] PREDVAL[(name)] PREDPROB[(root)]].\n\
+                 \x20\x20\x20\x20\x20[/SAVE NODEID[(name)] PREDVAL[(name)] PREDPROB[(root)] ASSIGNMENT[(name)]].\n\
                  The command splits the cases, again and again, by the predictor that best separates the values of\n\
                  the dependent, then shows the tree, its risk and how well it classifies. METHOD TYPE picks the\n\
                  method: CHAID (the default) and EXHAUSTIVECHAID may split a node into more than two children, CRT\n\
@@ -5500,7 +5500,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  nodes with the highest index. OUTFILE writes the rules to a text file.\n\
                  SAVE adds the terminal node, the predicted value and one probability per category (default names\n\
                  NodeID, PredictedValue and PredictedProbability_1, ...), for test cases too. A scale dependent saves\n\
-                 the node mean as PREDVAL. DMTREE is another name for the command.",
+                 the node mean as PREDVAL. ASSIGNMENT (default name SampleAssignment) saves 1 for a training case\n\
+                 and 0 for a test case; without split-sample validation it is ignored with a warning. DMTREE is\n\
+                 another name for the command.",
         example: "GET FILE='survey.sav'.\n\
                  TREE recommend [n] BY satisfaction [o] region [n] age_group [o] contacted [n]\n\
                  \x20\x20/GROWTHLIMIT MAXDEPTH=2 MINPARENTSIZE=40 MINCHILDSIZE=20 /SAVE NODEID PREDVAL.\n\
