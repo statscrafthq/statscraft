@@ -47,6 +47,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - [CTABLES](docs/commands/ctables.md) HIDESMALLCOUNTS also hides small counts in computed categories (PCOMPUTE), so a hidden count can no longer be read from a category such as `[1]`.
 - A saved .sav file names a string variable wider than 8 bytes by its full name where its missing values are stored, so programs that match that name can open the file.
 - SAVE TRANSLATE /TYPE=STATA writes a number above 8.98846567431158E307, the largest a Stata file holds, as missing with a warning; before, it was written as it is and read in Stata as one of its extended missing values.
+- Significance values (the Sig. columns and rows of every table) show three decimals in the output and in the Excel export, so a p of .046 no longer shows as 0.05 next to a mark of significance at the 0.05 level.
 
 ## 0.62.0 (2026-12-08)
 

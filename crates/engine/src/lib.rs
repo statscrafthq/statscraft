@@ -764,6 +764,53 @@ pub(crate) fn written_text(table: &Table, row: usize, column: usize) -> String {
     }
 }
 
+/// Significance values show three decimals where the table gives them no format of its own, in
+/// the text and in the Excel export alike, so 0.048 never shows as 0.05 beside a mark of
+/// significance at the 0.05 level (the manuals leave the decimals of output tables open). A
+/// significance is a number in a column whose header, or a label above it, holds "Sig.", or in
+/// a row whose label does (the Sig. rows of a correlation matrix).
+fn significance_formats(table: &mut Table) {
+    let sig = |text: &str| text.contains("Sig.");
+    let h = table.row_headers;
+    let columns: Vec<bool> = (0..table.columns.len())
+        .map(|c| {
+            c >= h
+                && (sig(&table.columns[c])
+                    || table
+                        .column_groups
+                        .get(c)
+                        .is_some_and(|labels| labels.iter().any(|l| sig(l))))
+        })
+        .collect();
+    let mut cells: Vec<(usize, usize)> = Vec::new();
+    for (r, row) in table.rows.iter().enumerate() {
+        let sig_row = row[..h.min(row.len())]
+            .iter()
+            .any(|cell| matches!(cell, Cell::Text(t) if sig(t)));
+        for (c, cell) in row.iter().enumerate().skip(h) {
+            let wanted = sig_row || columns.get(c).copied().unwrap_or(false);
+            if wanted && matches!(cell, Cell::Number(_)) {
+                cells.push((r, c));
+            }
+        }
+    }
+    if cells.is_empty() {
+        return;
+    }
+    // the formats take the shape of the rows once one is set
+    table.formats.resize(table.rows.len().max(table.formats.len()), Vec::new());
+    for (formats, row) in table.formats.iter_mut().zip(&table.rows) {
+        if formats.len() < row.len() {
+            formats.resize(row.len(), String::new());
+        }
+    }
+    for (r, c) in cells {
+        if table.formats[r][c].is_empty() {
+            table.formats[r][c] = "F5.3".to_string();
+        }
+    }
+}
+
 /// A result cell as text, in its display format. The same rules as the command line output.
 /// A row label (a cell of the first `row_headers` columns) shows its line breaks.
 pub fn cell_text(table: &Table, row: usize, column: usize) -> String {
@@ -1149,6 +1196,7 @@ impl Engine {
                 *n = 0.0;
             }
         }
+        tables.iter_mut().for_each(significance_formats);
         Ok(tables)
     }
 
