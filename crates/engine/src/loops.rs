@@ -64,6 +64,10 @@ impl Engine {
             }
             return None;
         }
+        // a command that takes effect at once runs where it stands, outside the loop
+        if crate::transform::unconditional_in_block(command) {
+            return None;
+        }
         // a command a loop cannot hold fails here, at its own line, not at END LOOP
         if !Self::allowed_in_block(command, self.input.is_some()) {
             self.collecting = None;

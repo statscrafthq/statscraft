@@ -1030,8 +1030,12 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  Followed by the commands of the branch, then optional ELSE IF (condition). and ELSE. branches,\n\
                  then END IF. A branch may hold COMPUTE, IF, RECODE, COUNT, SAMPLE, VECTOR, DO REPEAT,\n\
                  BREAK, PRINT, PRINT SPACE, WRITE, XSAVE and nested DO IF and LOOP blocks, and in an input program\n\
-                 also DATA LIST, KEYED DATA LIST, END CASE, END FILE, REREAD and REPEATING DATA; any other command\n\
-                 there is an error.\n\
+                 also DATA LIST, KEYED DATA LIST, END CASE, END FILE, REREAD and REPEATING DATA. Commands that only\n\
+                 change the dictionary (labels, missing values, formats, measurement levels, roles, widths,\n\
+                 alignment, attributes, documents, MRSETS, NUMERIC, STRING, WEIGHT) or need no data (SET, SHOW,\n\
+                 PRESERVE, RESTORE, TITLE, SUBTITLE, ECHO, DISPLAY, TSET, TSHOW, FILE HANDLE, CD, SYSFILE INFO and\n\
+                 the OMS commands) take effect at once and for every case where they stand, whatever the\n\
+                 condition, with a warning. Any other command there is an error.\n\
                  For each case the first branch whose condition is true runs. After a missing\n\
                  condition no later branch runs for that case.",
         example: "DO IF (age < 18).",
@@ -1086,7 +1090,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  per case, a missing one skips the loop. IF on LOOP is checked before each iteration,\n\
                  IF on END LOOP after it. A loop without an index stops after SET MXLOOPS iterations\n\
                  (default 40). BREAK leaves the innermost loop. A loop may hold the commands a DO IF branch may\n\
-                 hold (see DO IF); any other command there is an error.",
+                 hold (see DO IF), and the commands that take effect at once run where they stand, once, with a\n\
+                 warning; any other command there is an error.",
         example: "LOOP #i = 1 TO 5.\nCOMPUTE total = total + #i.\nEND LOOP.",
         parse: loops::loop_command,
     },

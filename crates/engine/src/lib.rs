@@ -1213,6 +1213,14 @@ impl Engine {
             self.time_program = None;
         }
         self.track_clean(command);
+        // the condition of a block does not apply to a command that takes effect at once
+        let unconditional = transform::unconditional_in_block(command);
+        if unconditional && (self.block_open() || self.collecting.is_some()) {
+            self.warn(
+                "inside DO IF or LOOP this command takes effect at once and for every case, \
+                 whatever the condition",
+            );
+        }
         if let Some(result) = self.collect_loop(command) {
             let tables = result?;
             let mut out = std::mem::take(&mut self.flushed);
@@ -1255,14 +1263,17 @@ impl Engine {
                         .push(command.clone());
                     return Ok(Vec::new());
                 }
-                if self.pending_depth > 0 {
+                if self.pending_depth > 0 && !unconditional {
                     return Err(Error(
                         "this command cannot follow, inside DO IF, a transformation that runs case \
                          by case (LAG, or a scratch variable carried from case to case)"
                             .into(),
                     ));
                 }
-                self.flush()?;
+                // one that takes effect at once leaves the open DO IF waiting
+                if self.pending_depth == 0 {
+                    self.flush()?;
+                }
             }
         }
         if runs_program {

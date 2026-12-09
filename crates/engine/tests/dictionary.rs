@@ -337,3 +337,41 @@ fn aggregate_accepts_presorted() {
     run(&mut s, "AGGREGATE /OUTFILE=* /PRESORTED /BREAK=id /n = N.");
     assert_eq!(s.dataset().unwrap().case_count(), 3);
 }
+
+#[test]
+fn dictionary_commands_inside_do_if_and_loop_take_effect_at_once() {
+    let mut s = session();
+    let result = run(
+        &mut s,
+        "DO IF (id = 1).\n\
+         VALUE LABELS score 10.5 'mid'.\n\
+         WEIGHT BY id.\n\
+         COMPUTE flag = 1.\n\
+         END IF.\n\
+         LOOP #i = 1 TO 2.\n\
+         VARIABLE LABELS score 'Score'.\n\
+         END LOOP.\n\
+         EXECUTE.",
+    );
+    let data = s.dataset().unwrap();
+    // whatever the condition: for every case, once
+    assert_eq!(data.weight_variable(), Some("id"));
+    let score = data.variable("score").unwrap();
+    assert_eq!(score.label(), Some("Score"));
+    assert_eq!(score.value_labels().len(), 1);
+    // the branch's own transformation still follows the condition
+    let flag = data.variable("flag").unwrap().numeric().unwrap();
+    assert_eq!([flag.get(0), flag.get(1), flag.get(2)], [Some(1.0), None, None]);
+    let warned: Vec<&str> = result
+        .commands
+        .iter()
+        .filter(|c| c.warnings.iter().any(|w| w.contains("takes effect at once")))
+        .map(|c| c.name.as_str())
+        .collect();
+    assert_eq!(warned, ["VALUE LABELS", "WEIGHT", "VARIABLE LABELS"]);
+    // a command that reads the data is still refused there
+    let errors = s
+        .run("DO IF (id = 1).\nFREQUENCIES score.\nEND IF.", None)
+        .unwrap_err();
+    assert_eq!(errors[0].line, Some(2), "{errors:?}");
+}

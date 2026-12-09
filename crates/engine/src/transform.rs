@@ -191,13 +191,21 @@ impl Engine {
         ) || (input && matches!(command, Command::DataList(_) | Command::KeyedDataList(_)))
     }
 
-    /// Inside DO IF only the commands that honour `active_cases` may run.
-    pub(crate) fn check_block(&self, command: &Command) -> Result<(), Error> {
-        let open = match self.pending {
+    /// Whether a DO IF is open (one a LOOP body runs in counts).
+    pub(crate) fn block_open(&self) -> bool {
+        match self.pending {
             Some(_) => self.pending_depth > 0,
             None => !self.blocks.is_empty(),
-        };
-        if !open || Self::allowed_in_block(command, self.input.is_some()) {
+        }
+    }
+
+    /// Inside DO IF only the commands that honour `active_cases` may run, and those that take
+    /// effect at once for every case (`unconditional_in_block`).
+    pub(crate) fn check_block(&self, command: &Command) -> Result<(), Error> {
+        if !self.block_open()
+            || Self::allowed_in_block(command, self.input.is_some())
+            || unconditional_in_block(command)
+        {
             return Ok(());
         }
         Err(block_error())
@@ -524,5 +532,51 @@ pub(crate) fn block_error() -> Error {
          and LOOP, and in an input program DATA LIST, KEYED DATA LIST, END CASE, END FILE, REREAD and \
          REPEATING DATA can"
             .into(),
+    )
+}
+
+/// The commands that take effect at once and for every case, also inside DO IF or LOOP, where
+/// the condition does not apply to them: those that only change the dictionary (labels, missing
+/// values, formats, levels, roles, widths, alignment, attributes, documents, multiple response
+/// sets, new variables, WEIGHT) and those that need no data (settings, titles, displays, file
+/// handles, output requests). A block does not hold them: they run where they stand.
+pub(crate) fn unconditional_in_block(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::VariableLabels(_)
+            | Command::ValueLabels(_)
+            | Command::AddValueLabels(_)
+            | Command::MissingValues(_)
+            | Command::VariableLevel(_)
+            | Command::VariableWidth(_)
+            | Command::VariableRole(_)
+            | Command::VariableAlignment(_)
+            | Command::Attribute(_)
+            | Command::Formats(_)
+            | Command::PrintFormats(_)
+            | Command::WriteFormats(_)
+            | Command::FileLabel(..)
+            | Command::AddDocument(_)
+            | Command::DropDocuments
+            | Command::Mrsets(_)
+            | Command::Numeric(_)
+            | Command::String(_)
+            | Command::Weight(_)
+            | Command::Set(_)
+            | Command::Show(_)
+            | Command::Preserve(_)
+            | Command::Restore(_)
+            | Command::Title { .. }
+            | Command::Echo(_)
+            | Command::Display(_)
+            | Command::Tset(_)
+            | Command::Tshow
+            | Command::FileHandle { .. }
+            | Command::Cd(_)
+            | Command::SysfileInfo(_)
+            | Command::Oms(_)
+            | Command::Omsend(_)
+            | Command::Omsinfo
+            | Command::Omslog(_)
     )
 }
