@@ -1276,6 +1276,21 @@ fn run(
                     failure[0].line = Some(line);
                     failure[0].column = Some(column);
                 }
+                // and its tables before the error show, as those of the commands before it
+                let tables = engine.failed_tables();
+                if !tables.is_empty() {
+                    outputs.push(CommandResult {
+                        name: raw.name.clone(),
+                        first_line: raw.first_line,
+                        last_line: raw.last_line,
+                        tables,
+                        charts: Vec::new(),
+                        warnings: engine.warnings().to_vec(),
+                        document: None,
+                        opened: None,
+                        modified: Vec::new(),
+                    });
+                }
                 return Err(halt(failure, outputs, written));
             }
         };

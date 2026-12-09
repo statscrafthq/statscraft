@@ -1001,6 +1001,8 @@ pub struct Engine {
     place: Option<(String, u32)>,
     /// See `error_command`.
     error_command: Option<(String, u32)>,
+    /// See `failed_tables`.
+    partial: Vec<Table>,
     /// The file named by PROCEDURE OUTPUT, for the procedures that write their results.
     procedure_output: Option<std::path::PathBuf>,
     /// While a procedure runs on a split group: its number from 1, else 0.
@@ -1130,6 +1132,12 @@ impl Engine {
     /// command than the one executed: a command inside a LOOP, which runs at its END LOOP.
     pub fn error_command(&mut self) -> Option<(String, u32)> {
         self.error_command.take()
+    }
+
+    /// The tables a failed `execute` made before its error, when its command shows them: the
+    /// PRINT and DISPLAY tables of a MATRIX program.
+    pub fn failed_tables(&mut self) -> Vec<Table> {
+        std::mem::take(&mut self.partial)
     }
 }
 
@@ -1308,6 +1316,7 @@ impl Engine {
         self.charts.clear();
         self.error_at = None;
         self.error_command = None;
+        self.partial.clear();
         match self.gpl_step(command)? {
             ggraph::GplStep::Pass => {}
             ggraph::GplStep::Wait => return Ok(Vec::new()),
