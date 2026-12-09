@@ -560,6 +560,23 @@ fn piecewise(z: f64, pieces: &[(f64, f64, f64, f64, bool)]) -> f64 {
     0.0
 }
 
+/// The upper-tail p-value of an Anderson-Darling statistic against a fully given
+/// distribution: one minus Marsaglia's (2004) approximation of its distribution function.
+fn uniform_ad_p(ad: f64) -> f64 {
+    let cdf = if ad < 2.0 {
+        let g = 2.00012
+            + (0.247105 - (0.0649821 - (0.0347962 - (0.0116720 - 0.00168691 * ad) * ad) * ad) * ad)
+                * ad;
+        (-1.2337141 / ad).exp() / ad.sqrt() * g
+    } else {
+        (-(1.0776
+            - (2.30695 - (0.43424 - (0.082433 - (0.008056 - 0.0003146 * ad) * ad) * ad) * ad) * ad)
+            .exp())
+        .exp()
+    };
+    1.0 - cdf
+}
+
 /// Anderson-Darling (or Kolmogorov-Smirnov) of continuous values against `d`, with the
 /// p-value where the algorithms give one.
 fn continuous_fit(family: &str, d: &Dist, x: &[f64], w: &[f64], ks: bool) -> (f64, Option<f64>) {
@@ -581,20 +598,7 @@ fn continuous_fit(family: &str, d: &Dist, x: &[f64], w: &[f64], ks: bool) -> (f6
     }
     let root = total.sqrt();
     let p = match (ks, family) {
-        (false, "UNIFORM") if ad < 2.0 => {
-            let g = 2.00012
-                + (0.247105
-                    - (0.0649821 - (0.0347962 - (0.0116720 - 0.00168691 * ad) * ad) * ad) * ad)
-                    * ad;
-            Some(1.0 - (-1.2337141 / ad).exp() / ad.sqrt() * g)
-        }
-        (false, "UNIFORM") => Some(
-            (-(1.0776
-                - (2.30695 - (0.43424 - (0.082433 - (0.008056 - 0.0003146 * ad) * ad) * ad) * ad)
-                    * ad)
-                .exp())
-            .exp(),
-        ),
+        (false, "UNIFORM") => Some(uniform_ad_p(ad)),
         (false, "NORMAL" | "LNORMAL") => Some(piecewise(
             ad * (1.0 + 0.75 / total + 2.25 / (total * total)),
             &[
@@ -733,6 +737,16 @@ pub(crate) fn autofit(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_uniform_anderson_darling_p_falls_as_the_statistic_grows() {
+        // 1 - adinf(A) of Marsaglia and Marsaglia (2004), lab/oracles/w4e-E-audit/ad_uniform_p.out;
+        // a simulation of the statistic gives 0.0914, 0.0500 and 0.0004
+        for (a, p) in [(1.999, 0.0920), (2.0, 0.0918), (2.5, 0.0495), (6.42, 0.0006)] {
+            let got = super::uniform_ad_p(a);
+            assert!((got - p).abs() < 5e-5, "A = {a}: {got}");
+        }
+    }
+
     use super::*;
 
     #[test]
