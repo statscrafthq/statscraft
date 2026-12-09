@@ -1063,6 +1063,20 @@ fn an_e_format_without_decimals_fills_its_width_with_digits() {
 }
 
 #[test]
+fn write_cuts_a_string_longer_than_its_a_format() {
+    let dir = folder("cut");
+    run(&format!(
+        "CD '{}'.\nMATRIX.\nWRITE {{'morning', 'ok'}} /OUTFILE='a.txt' /FIELD=1 TO 8 BY 4 /FORMAT=A4.\nEND MATRIX.",
+        dir.display()
+    ));
+    assert_eq!(
+        std::fs::read_to_string(dir.join("a.txt")).unwrap(),
+        "mornok  \n"
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn display_and_release() {
     let (_, tables, warnings) = run(
         "MATRIX.\nCOMPUTE A = {1, 2}.\nCOMPUTE b = IDENT(3).\nDISPLAY.\nRELEASE A, C.\nDISPLAY DICTIONARY.\nEND MATRIX.",
