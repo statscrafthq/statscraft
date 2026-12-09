@@ -3647,7 +3647,6 @@ fn rm_profile_plots(
     ws: &[statscraft_syntax::WsFactor],
     label_of: &dyn Fn(usize, usize) -> String,
     measure: &str,
-    warnings: &mut Vec<String>,
 ) -> Result<Vec<Chart>, Error> {
     let mut charts = Vec::new();
     let h = fit.h();
@@ -6595,7 +6594,7 @@ impl Engine {
         }
         let measure =
             (command.measures.first().cloned()).unwrap_or_else(|| "MEASURE_1".to_string());
-        let charts = rm_profile_plots(command, d, &fit, ws, label_of, &measure, warnings)?;
+        let charts = rm_profile_plots(command, d, &fit, ws, label_of, &measure)?;
         self.charts.extend(charts);
         // SPREADLEVEL and RESIDUALS: each dependent variable over the between-subjects model,
         // as in the multivariate model

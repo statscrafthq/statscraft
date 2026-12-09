@@ -637,7 +637,8 @@ mod tests {
 
     #[test]
     fn outputset_takes_labels_or_subtypes_and_a_folder() {
-        let d = oms("OMS /DESTINATION FORMAT=SAV OUTPUTSET=SUBTYPES FOLDER='out/tables'.").destination;
+        let d =
+            oms("OMS /DESTINATION FORMAT=SAV OUTPUTSET=SUBTYPES FOLDER='out/tables'.").destination;
         assert_eq!(d.output_set, Some("SUBTYPES"));
         assert_eq!(d.folder.as_deref(), Some("out/tables"));
         assert!(d.outfile.is_none() && d.other_target.is_none() && d.ignored.is_empty());

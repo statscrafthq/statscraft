@@ -391,11 +391,16 @@ fn outputset_writes_a_file_per_object() {
             "Statistics.txt"
         ]
     );
-    assert_eq!(std::fs::read(subtypes.join("Statistics.sav")).unwrap(), b"kept");
+    assert_eq!(
+        std::fs::read(subtypes.join("Statistics.sav")).unwrap(),
+        b"kept"
+    );
     // each data file holds its own table, numbered in the order the request wrote them
     let first = cases(&subtypes.join("Statistics_1.sav"));
     assert!(
-        first[0].starts_with("Command_=FREQUENCIES Subtype_=Statistics Label_=Statistics TableNumber_=1 "),
+        first[0].starts_with(
+            "Command_=FREQUENCIES Subtype_=Statistics Label_=Statistics TableNumber_=1 "
+        ),
         "{first:?}"
     );
     let third = cases(&subtypes.join("Descriptive Statistics.sav"));

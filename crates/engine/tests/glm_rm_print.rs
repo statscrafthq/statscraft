@@ -83,11 +83,17 @@ fn charts(syntax: &str) -> (Vec<statscraft_engine::Chart>, Vec<String>) {
 
 #[test]
 fn spread_level_and_residual_plots_come_for_each_dependent_variable() {
-    let (rm, warnings) = charts("GLM y1 y2 y3 y4 BY g /WSFACTOR=time 4 /PLOT=SPREADLEVEL RESIDUALS.\n");
+    let (rm, warnings) =
+        charts("GLM y1 y2 y3 y4 BY g /WSFACTOR=time 4 /PLOT=SPREADLEVEL RESIDUALS.\n");
     assert!(!warnings.iter().any(|w| w.contains("PLOT")), "{warnings:?}");
     // per dependent: spread against level by standard deviation and by variance, then the
     // residual plot
-    assert_eq!(rm.len(), 12, "{:?}", rm.iter().map(|c| &c.title).collect::<Vec<_>>());
+    assert_eq!(
+        rm.len(),
+        12,
+        "{:?}",
+        rm.iter().map(|c| &c.title).collect::<Vec<_>>()
+    );
     // each equals the plots of that variable's own univariate model
     for (j, y) in ["y1", "y2", "y3", "y4"].iter().enumerate() {
         let (own, _) = charts(&format!("GLM {y} BY g /PLOT=SPREADLEVEL RESIDUALS.\n"));

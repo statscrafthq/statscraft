@@ -691,7 +691,10 @@ impl Engine {
                 }
                 if !self.dry_run {
                     std::fs::create_dir(&folder).map_err(|e| {
-                        Error(format!("OMS: cannot make the folder {}: {e}", folder.display()))
+                        Error(format!(
+                            "OMS: cannot make the folder {}: {e}",
+                            folder.display()
+                        ))
                     })?;
                 }
             }
@@ -815,10 +818,9 @@ impl Engine {
                 Cell::Text(d.format.unwrap_or_default().to_string()),
                 Cell::Text(match (&d.outfile, d.output_set) {
                     (Some(file), _) => file.clone(),
-                    (None, Some(set)) => format!(
-                        "OUTPUTSET={set} in {}",
-                        d.folder.as_deref().unwrap_or(".")
-                    ),
+                    (None, Some(set)) => {
+                        format!("OUTPUTSET={set} in {}", d.folder.as_deref().unwrap_or("."))
+                    }
                     (None, None) => String::new(),
                 }),
                 Cell::Text(if d.viewer { "Yes" } else { "No" }.into()),
@@ -1055,7 +1057,7 @@ impl Engine {
         }
         for (mut one, name) in singles {
             one.outfile = free_file(&one.outfile, &name, one.format);
-            self.write_out(&one)?;
+            self.write_destination(&one)?;
             if let Some(x) = self.oms.destinations.iter_mut().find(|x| x.key == one.key) {
                 x.written = true;
             }
@@ -1113,13 +1115,13 @@ impl Engine {
         if x.format == "SAV" && x.tables.is_empty() {
             return Ok(());
         }
-        self.write_out(&x)?;
+        self.write_destination(&x)?;
         self.oms.destinations[at.expect("checked")].written = true;
         Ok(())
     }
 
     /// Writes the file of `x`: its tables as data, or its items as OUTPUT EXPORT does.
-    fn write_out(&mut self, x: &Destination) -> Result<(), Error> {
+    fn write_destination(&mut self, x: &Destination) -> Result<(), Error> {
         let result = if x.format == "SAV" {
             let data = x.dataset()?;
             self.write_data_file(&x.outfile, data)

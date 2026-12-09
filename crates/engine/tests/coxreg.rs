@@ -979,9 +979,17 @@ COMPUTE c_t = MOD($CASENUM, 3) * LN(T_ + 1).
 COXREG months WITH spend c_t /STATUS=ended(1)";
     let t = tables(&format!("{program} {TIGHT}"));
     let eq = "Variables in the Equation";
-    near(value(&t, eq, "Step 1 / spend", "B"), 0.0155050365619272, 1e-6);
+    near(
+        value(&t, eq, "Step 1 / spend", "B"),
+        0.0155050365619272,
+        1e-6,
+    );
     near(value(&t, eq, "Step 1 / c_t", "B"), 0.0481069590542198, 1e-6);
-    near(value(&t, eq, "Step 1 / c_t", "SE"), 0.0949884762809340, 1e-6);
+    near(
+        value(&t, eq, "Step 1 / c_t", "SE"),
+        0.0949884762809340,
+        1e-6,
+    );
     let omnibus = "Omnibus Tests of Model Coefficients";
     near(
         value(&t, omnibus, "Step 1", "-2 Log Likelihood"),
@@ -992,8 +1000,16 @@ COXREG months WITH spend c_t /STATUS=ended(1)";
     let t = tables(&format!(
         "COMPUTE keep = site = 2 AND $CASENUM <= 64.\nFILTER BY keep.\n{program} {TIGHT}"
     ));
-    near(value(&t, eq, "Step 1 / spend", "B"), 0.0204277681823699, 1e-6);
-    near(value(&t, eq, "Step 1 / c_t", "B"), -0.0983017802523449, 1e-6);
+    near(
+        value(&t, eq, "Step 1 / spend", "B"),
+        0.0204277681823699,
+        1e-6,
+    );
+    near(
+        value(&t, eq, "Step 1 / c_t", "B"),
+        -0.0983017802523449,
+        1e-6,
+    );
     near(value(&t, eq, "Step 1 / c_t", "SE"), 0.138756545687995, 1e-6);
     near(
         value(&t, omnibus, "Step 1", "-2 Log Likelihood"),
