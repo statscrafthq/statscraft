@@ -1406,6 +1406,7 @@ impl Engine {
                 pr,
                 d.power,
                 &cap(&tested),
+                within.is_some(),
             ));
             if let Some(dc) = &d.discrim {
                 // the estimates of each effect's parameters (the covariates' coefficients for
@@ -2148,11 +2149,22 @@ fn averaged_tables(
     let mut out = Vec::new();
     if let Some((e, dfe)) = error {
         let hf_undefined = (0..nm).any(|a| epsilons(e, *dfe, a).1.is_nan());
+        let mut note = String::new();
+        if hf_undefined {
+            note = format!(".{}", crate::glm::HF_UNDEFINED.trim_end_matches('.'));
+        }
+        if *dfe < kf {
+            note += &few_note(*dfe, kf);
+        }
         let rows = (0..nm)
             .map(|a| {
                 let b = block(e, a);
                 let reference: Vec<f64> = (0..k).map(|i| b[i][i]).collect();
-                let (wv, chi, df, sig) = crate::glm::mauchly(&b, *dfe, &reference);
+                let (wv, chi, df, sig) = if *dfe < kf {
+                    (f64::NAN, f64::NAN, kf * (kf + 1.0) / 2.0 - 1.0, f64::NAN)
+                } else {
+                    crate::glm::mauchly(&b, *dfe, &reference)
+                };
                 let (gg, hf) = epsilons(e, *dfe, a);
                 let mut row = vec![text(label(a))];
                 row.extend(
@@ -2178,11 +2190,7 @@ fn averaged_tables(
             rows,
             Some(format!(
                 "{caption}. From the error matrix of the orthonormal transformed variables{}",
-                if hf_undefined {
-                    format!(".{}", crate::glm::HF_UNDEFINED.trim_end_matches('.'))
-                } else {
-                    String::new()
-                }
+                note
             )),
         ));
     }
@@ -2304,12 +2312,19 @@ fn averaged_tables(
             efsize: pr.efsize,
             ..ManovaPrint::default()
         };
-        for mut t in multivariate_tables(&groups, &w.measures, &only, power, caption) {
+        for mut t in multivariate_tables(&groups, &w.measures, &only, power, caption, true) {
             t.title = format!("Averaged {}", t.title);
             out.push(t);
         }
     }
     out
+}
+
+/// The note for an error with fewer degrees of freedom than transformed variables.
+fn few_note(dfe: f64, p: f64) -> String {
+    format!(
+        ". The error has {dfe} degrees of freedom, fewer than the {p} transformed variables, so its SSCP matrix is singular and the multivariate tests and Mauchly's test are left empty"
+    )
 }
 
 fn multivariate_tables(
@@ -2318,9 +2333,22 @@ fn multivariate_tables(
     pr: &ManovaPrint,
     power: Option<ManovaPower>,
     caption: &str,
+    within: bool,
 ) -> Vec<Table> {
     let mut out = Vec::new();
     let p = names.len() as f64;
+    // within subjects, an error df below the number of transformed variables makes the error
+    // SSCP singular: the multivariate tests are undefined and left empty
+    let few = |t: &Test| within && t.dfe < p;
+    let note = groups.iter().find(|(_, t)| few(t)).map_or(String::new(), |(_, t)| {
+        few_note(t.dfe, p)
+    });
+    let caption = &format!("{caption}{note}");
+    let blank = |row: &mut Vec<Cell>, from: usize| {
+        for c in row.iter_mut().skip(from) {
+            *c = Cell::Empty;
+        }
+    };
     if pr.brief {
         let rows = groups
             .iter()
@@ -2329,14 +2357,18 @@ fn multivariate_tables(
                 let wilks: f64 = l.iter().map(|x| 1.0 / (1.0 + x)).product();
                 let (f, d1, d2) = rao(wilks, p, t.dfh, t.dfe);
                 let ok = t.ok();
-                vec![
+                let mut row = vec![
                     text(label.clone()),
                     number(Some(wilks)),
                     number(ok.then_some(f)),
                     number(Some(d1)),
                     number(Some(d2)),
                     number(ok.then(|| f_p(f, d1, d2))),
-                ]
+                ];
+                if few(t) {
+                    blank(&mut row, 1);
+                }
+                row
             })
             .collect();
         out.push(table(
@@ -2409,6 +2441,9 @@ fn multivariate_tables(
                 };
                 row.push(number(lp.map(|x| x.0)));
                 row.push(number(lp.map(|x| x.1)));
+            }
+            if few(t) {
+                blank(&mut row, 2);
             }
             mv.push(row);
         }

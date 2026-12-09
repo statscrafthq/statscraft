@@ -97,3 +97,47 @@ fn manova_uses_the_same_epsilon() {
     assert_eq!(t.rows[0][6], Cell::Empty);
     assert!(t.caption.as_deref().unwrap().contains("Huynh-Feldt epsilon that is empty"));
 }
+
+#[test]
+fn an_error_df_below_the_transformed_variables_leaves_the_multivariate_tests_empty() {
+    // 3 cases in 2 groups: 1 error df for 3 transformed variables, a singular error SSCP
+    let (commands, errors) =
+        statscraft_syntax::parse(&format!("{TWO_GROUPS}GLM y1 y2 y3 y4 BY g /WSFACTOR=time 4.\n"));
+    assert!(errors.is_empty(), "{errors:?}");
+    let mut engine = statscraft_engine::Engine::default();
+    let mut tables = Vec::new();
+    for command in &commands {
+        tables = engine.execute(&command.command).unwrap();
+    }
+    let mv = find(&tables, "Multivariate Tests");
+    for r in &mv.rows {
+        assert!(r[2..].iter().all(|c| *c == Cell::Empty), "{r:?}");
+    }
+    let m = &find(&tables, "Mauchly's Test of Sphericity").rows[0];
+    assert_eq!(m[1], Cell::Empty);
+    assert_eq!(m[2], Cell::Empty);
+    assert!(
+        engine
+            .warnings()
+            .iter()
+            .any(|w| w.contains("1 degrees of freedom, fewer than the 3 transformed variables")),
+        "{:?}",
+        engine.warnings()
+    );
+    // the univariate tests stay
+    let t = find(&tables, "Tests of Within-Subjects Effects");
+    assert!(value(&corrected(t, "time", "Sphericity Assumed")[6]).is_some());
+
+    let tables = run_on(
+        TWO_GROUPS,
+        "MANOVA y1 y2 y3 y4 BY g(1,2) /WSFACTORS=time(4) /PRINT=SIGNIF(AVERF HF GG).\n",
+    );
+    let mv = find(&tables, "Multivariate Tests of Significance");
+    for r in &mv.rows {
+        assert!(r[2..].iter().all(|c| *c == Cell::Empty), "{r:?}");
+    }
+    assert!(mv.caption.as_deref().unwrap().contains("fewer than the 3 transformed variables"));
+    let m = find(&tables, "Mauchly Sphericity Test");
+    assert_eq!(m.rows[0][1], Cell::Empty);
+    assert!(m.caption.as_deref().unwrap().contains("fewer than the 3 transformed variables"));
+}

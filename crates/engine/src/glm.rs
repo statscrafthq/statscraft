@@ -6218,7 +6218,17 @@ impl Engine {
             let hf = huynh_feldt(gg, n, dd, dfe);
             hf_undefined |= hf.is_nan();
             let lb = 1.0 / dd;
-            let (w, chi, df, sig) = if dd >= 2.0 {
+            // an error df below the number of transformed variables makes the error SSCP
+            // singular: Mauchly's test and the multivariate tests are undefined
+            let few = dfe < dd;
+            if few {
+                warnings.push(format!(
+                    "GLM: the error has {dfe} degrees of freedom, fewer than the {dd} transformed variables of {name}, so its SSCP matrix is singular; the multivariate tests and Mauchly's test of {name} are left empty (the univariate tests stay)"
+                ));
+            }
+            let (w, chi, df, sig) = if few {
+                (f64::NAN, f64::NAN, dd * (dd + 1.0) / 2.0 - 1.0, f64::NAN)
+            } else if dd >= 2.0 {
                 mauchly(&se_avg, dfe, &transformed_scale(&m_avg, &raw))
             } else {
                 (1.0, 0.0, 0.0, f64::NAN)
@@ -6252,6 +6262,11 @@ impl Engine {
                     } else {
                         Cell::Empty
                     };
+                    if few {
+                        for c in row.iter_mut().skip(1) {
+                            *c = Cell::Empty;
+                        }
+                    }
                     row.insert(0, first);
                     mv_rows.push(row);
                 }
