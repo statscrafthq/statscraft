@@ -11,7 +11,9 @@
 //!   mean of the two; the diagonal is ignored. With TABLE a pair given only in the other
 //!   triangle is used as well.
 //! - WEIGHTS names one weight variable per proximity variable; a negative weight is an error,
-//!   a missing one counts as 0. The weight variable of the data is not used.
+//!   a missing one counts as 0. The weight variable of the data multiplies the weights of the
+//!   proximities of its case with TABLE row BY column (one proximity per case); otherwise it is
+//!   not used, with a warning.
 //! - RATIO needs dissimilarities that are not negative; otherwise INTERVAL is used with a
 //!   warning. One source runs the identity model. At least three objects, and at most one
 //!   dimension fewer than the objects.
@@ -19,7 +21,7 @@
 //!   label of PROX) is scaled as similarities.
 
 use crate::chart::{Axis, Category, ChartKind, Series, Statistic};
-use crate::descriptives::number;
+use crate::descriptives::{case_weights, number};
 use crate::matrix::{Matrix, multiply};
 use crate::mds::{
     self, Criteria, Model, Problem, Restriction, Solution, Transform, distances, zeros,
@@ -179,7 +181,14 @@ impl Engine {
                 variables.len()
             )));
         }
-        if data.weight_variable().is_some() {
+        let table = command.table;
+        let by_case = table.is_some_and(|t| t.row.is_some() && t.column.is_some());
+        // the data weights count with one proximity per case only, as the syntax says
+        let case_weight = match by_case {
+            true => case_weights(data)?,
+            false => None,
+        };
+        if data.weight_variable().is_some() && !by_case {
             warnings.push(format!("{who} does not use the weight variable"));
         }
         let value = |v: &Variable, case: usize| match (is_valid(v, case, false), v.values()) {
@@ -201,7 +210,6 @@ impl Engine {
             }
         };
         let cases = data.case_count();
-        let table = command.table;
         if let Some(t) = table
             && let (Some(row), Some(column)) = (&t.row, &t.column)
         {
@@ -264,7 +272,8 @@ impl Engine {
                 for (j, v) in variables.iter().enumerate() {
                     let k = k.unwrap_or(j);
                     raw[k][r][c] = value(v, case).unwrap_or(f64::NAN);
-                    wraw[k][r][c] = weight(j, case)?;
+                    wraw[k][r][c] =
+                        weight(j, case)? * case_weight.as_ref().map_or(1.0, |w| w[case]);
                 }
             }
             let (delta, w): (Vec<Matrix>, Vec<Matrix>) = raw
