@@ -689,7 +689,11 @@ KM t BY g /STATUS=st(1) /TEST=LOGRANK BRESLOW TARONE.");
     for row in &overall.rows {
         assert!(row[1..].iter().all(|c| matches!(c, Cell::Empty)), "{row:?}");
     }
-    for name in ["Log Rank (Mantel-Cox)", "Breslow (Generalized Wilcoxon)", "Tarone-Ware"] {
+    for name in [
+        "Log Rank (Mantel-Cox)",
+        "Breslow (Generalized Wilcoxon)",
+        "Tarone-Ware",
+    ] {
         assert!(
             warnings.iter().any(|w| w.contains(&format!(
                 "no {name} test: every time with an event has cases of total weight 1 or less at risk"
@@ -725,7 +729,11 @@ COMPUTE w = 0.5.
 WEIGHT BY w.
 KM t BY g /STATUS=st(1) /TEST=LOGRANK.");
     let overall = table(&tables, "Overall Comparisons");
-    assert!(matches!(overall.rows[0][1], Cell::Number(_)), "{:?}", overall.rows[0]);
+    assert!(
+        matches!(overall.rows[0][1], Cell::Number(_)),
+        "{:?}",
+        overall.rows[0]
+    );
     assert!(
         warnings.iter().any(|w| w.contains(
             "the Log Rank (Mantel-Cox) test leaves out 1 event time where the cases at risk have a total weight of 1 or less"

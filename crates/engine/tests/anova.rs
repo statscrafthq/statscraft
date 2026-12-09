@@ -562,11 +562,17 @@ ANOVA y BY g(1,2) WITH x.",
     assert!((residual[0] - 0.127180555556).abs() < 1e-9, "{residual:?}");
     assert!(residual[1..4].iter().all(|v| v.is_nan()), "{residual:?}");
     let model = source(y, "Model", "");
-    assert!((model[0] - 21.0650694444).abs() < 1e-8 && model[1] == 2.0, "{model:?}");
+    assert!(
+        (model[0] - 21.0650694444).abs() < 1e-8 && model[1] == 2.0,
+        "{model:?}"
+    );
     assert!(model[3].is_nan() && model[4].is_nan(), "{model:?}");
     for (group, name) in [("Covariates", "x"), ("Main Effects", "g")] {
         let row = source(y, group, name);
-        assert!(row[3].is_nan() && row[4].is_nan(), "{group} {name}: {row:?}");
+        assert!(
+            row[3].is_nan() && row[4].is_nan(),
+            "{group} {name}: {row:?}"
+        );
     }
     let total = source(y, "Total", "");
     assert!((total[0] - 21.19225).abs() < 1e-8 && (total[1] - 1.5).abs() < 1e-12);

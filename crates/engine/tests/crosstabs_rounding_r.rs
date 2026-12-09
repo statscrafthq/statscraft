@@ -427,7 +427,11 @@ WEIGHT BY w.
         .iter()
         .find(|t| t.title == "Tests of Conditional Independence: a by b by g")
         .expect("the independence tests");
-    assert!(matches!(table.rows[0][1], Cell::Number(_)), "{:?}", table.rows[0]);
+    assert!(
+        matches!(table.rows[0][1], Cell::Number(_)),
+        "{:?}",
+        table.rows[0]
+    );
     assert!(
         table.rows[1][1..].iter().all(|c| matches!(c, Cell::Empty)),
         "{:?}",
@@ -439,7 +443,10 @@ WEIGHT BY w.
         )),
         "{warnings:?}"
     );
-    assert!(!warnings.iter().any(|w| w.contains("no Cochran's")), "{warnings:?}");
+    assert!(
+        !warnings.iter().any(|w| w.contains("no Cochran's")),
+        "{warnings:?}"
+    );
 }
 
 /// A stratum of four cases of weight 0.2 (0.8 in all) next to one of weight 7: Mantel-Haenszel's
@@ -457,7 +464,11 @@ WEIGHT BY w.
         .iter()
         .find(|t| t.title == "Tests of Conditional Independence: a by b by g")
         .expect("the independence tests");
-    assert!(matches!(table.rows[1][1], Cell::Number(_)), "{:?}", table.rows[1]);
+    assert!(
+        matches!(table.rows[1][1], Cell::Number(_)),
+        "{:?}",
+        table.rows[1]
+    );
     assert!(
         warnings.iter().any(|w| w.contains(
             "the Mantel-Haenszel chi-square for a by b by g leaves out 1 stratum with a total weight of 1 or less"
@@ -492,9 +503,11 @@ WEIGHT BY w.
     );
     let (t, _) = run(data, "CROSSTABS a BY b BY g /STATISTICS=CMH(1).");
     assert!(
-        caption(&t, "Mantel-Haenszel Common Odds Ratio Estimate: a by b by g").contains(
-            "The estimate is empty: no stratum has both cells of its main diagonal filled"
-        ),
+        caption(
+            &t,
+            "Mantel-Haenszel Common Odds Ratio Estimate: a by b by g"
+        )
+        .contains("The estimate is empty: no stratum has both cells of its main diagonal filled"),
         "{t:?}"
     );
     assert!(
