@@ -3759,7 +3759,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  by their sum; ORBF keeps them and adds a bias. The output weights are least squares, with identity\n\
                  outputs and the sum of squares error for every dependent. Without NUMUNITS the number of units is\n\
                  searched between MINUNITS and MAXUNITS (AUTO: from the two-step cluster count K and the R output\n\
-                 units, min(K, R), at least 2 for NRBF, to max(10, 2K, R)): the lowest error of the testing cases\n\
+                 units, min(K, R), at least 2 for NRBF, to max(10, 2K, R); an AUTO bound gives way to a given one):\n\
+                 the lowest error of the testing cases\n\
                  wins, or without them the lowest BIC of the training cases. The weight variable is not used.",
         example: "SET SEED=4417.\n\
                   RBF spend BY plan WITH tenure visits /ARCHITECTURE HIDDENFUNCTION=ORBF\n\

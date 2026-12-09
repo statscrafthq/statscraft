@@ -163,6 +163,25 @@ fn rbf_one_normalized_unit_predicts_the_training_mean() {
     assert!((cell(summary, 1, 2) - 1.0).abs() < 1e-12);
 }
 
+/// MAXUNITS given with MINUNITS=AUTO: the automatic minimum gives way to the given maximum, so
+/// one normalized unit predicts the mean, as NUMUNITS=1 does.
+#[test]
+fn rbf_keeps_a_given_maximum_above_an_automatic_minimum() {
+    let mut e = Engine::default();
+    run(
+        &mut e,
+        &format!(
+            "{DATA}RBF z (MLEVEL=S) WITH x y /PARTITION TRAINING=1 TESTING=0
+  /ARCHITECTURE MINUNITS=AUTO MAXUNITS=1 /PRINT SUMMARY /PLOT NONE /SAVE PREDVAL."
+        ),
+    );
+    let z: Vec<f64> = numbers(&e, "z").into_iter().map(Option::unwrap).collect();
+    let mean = z.iter().sum::<f64>() / z.len() as f64;
+    for p in numbers(&e, "RBF_PredictedValue") {
+        assert!((p.unwrap() - mean).abs() < 1e-12, "{p:?} {mean}");
+    }
+}
+
 #[test]
 fn rbf_two_units_on_two_points_give_the_group_means() {
     let mut e = Engine::default();

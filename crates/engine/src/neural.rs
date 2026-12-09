@@ -769,10 +769,14 @@ impl Engine {
                     (n, n)
                 }
                 None => {
-                    let low = a.min_units.unwrap_or(match a.orbf {
-                        true => found.min(units),
-                        false => found.min(units).max(2),
-                    });
+                    // an AUTO bound gives way to the one the user gave, never the other way
+                    let low = a.min_units.unwrap_or(
+                        match a.orbf {
+                            true => found.min(units),
+                            false => found.min(units).max(2),
+                        }
+                        .min(a.max_units.unwrap_or(usize::MAX)),
+                    );
                     (
                         low,
                         a.max_units.unwrap_or(10.max(2 * found).max(units)).max(low),

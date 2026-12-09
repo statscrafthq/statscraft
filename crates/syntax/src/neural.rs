@@ -386,7 +386,7 @@ fn rbf_architecture(p: &mut Parser, a: &mut NeuralArchitecture) -> PResult<()> {
         ));
     }
     if range == 1 {
-        return Err(error(p, start, "MINUNITS and MAXUNITS are given together"));
+        return Err(error(p, start, "MINUNITS and MAXUNITS must be given together"));
     }
     if let (Some(lo), Some(hi)) = (a.min_units, a.max_units)
         && lo >= hi
