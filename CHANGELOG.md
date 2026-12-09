@@ -42,18 +42,6 @@ no test or verification notes, no comparisons with other software, no internal h
 - Inside [DO IF](docs/commands/do-if.md) and [LOOP](docs/commands/loop.md), commands that only change the dictionary (labels, missing values, formats, WEIGHT and the like) or need no data (SET, TITLE, DISPLAY and the like) are no longer refused: they take effect at once and for every case, with a warning that the condition does not apply to them.
 - [CD](docs/commands/cd.md) reads environment variables in the folder ($NAME, ${NAME}, %NAME%), and warns when it leaves out a last part that is neither a folder nor a file.
 - A string variable can take the AHEX format with [FORMATS](docs/commands/formats.md), PRINT FORMATS and WRITE FORMATS (twice its width), which LIST, PRINT and WRITE show as hex digits and data files keep; [ALTER TYPE](docs/commands/alter-type.md) AHEXMIN gives the AHEX format, and an AHEX target sets half its width in bytes. Data files with AHEX strings read with the right width.
-- VARCOMP with MINQUE, ML or REML shows the variance of a random effect that lies within the fixed effects (such as a factor with one level) empty with a warning, and fits the other components without it.
-- VARCOMP shows the variance of a random effect that cannot be estimated (such as a factor with one level) empty with a warning, and computes the other components without it, for every method.
-- [VARCOMP](docs/commands/varcomp.md) gives the same components for a random slope on a covariate in any units: MINQUE no longer drops the slope, the ANOVA method no longer refuses the design, and ML and REML keep their covariance matrix.
-- GLM and MANOVA repeated measures leave the multivariate tests and Mauchly's test empty, with a note, when the error has fewer degrees of freedom than transformed variables; the univariate tests stay.
-- [GLM](docs/commands/glm.md) and [MANOVA](docs/commands/manova.md) repeated measures no longer show a negative Huynh-Feldt epsilon or degrees of freedom when the error has few degrees of freedom: the epsilon is 1 where its denominator vanishes and empty, with a note, where it is undefined.
-- SURVIVAL interpolates a median that falls in the open last interval with the width of the interval before it, instead of showing the interval's start with a plus sign.
-- SURVIVAL refuses WRITE together with CALCULATE=COMPARE, which computes no survival tables to write.
-- [SURVIVAL](docs/commands/survival.md) leaves a Wilcoxon (Gehan) comparison empty, with a note, where its cases weigh 1 or less in all, instead of a negative statistic.
-- LOGLINEAR accepts MISSING more than once, like its other subcommands; the last one holds.
-- [LOGLINEAR](docs/commands/loglinear.md) counts a fraction outside a factor's range (such as 2.5 for the range 1 to 2) as out of range, and truncates only fractions inside it.
-- HILOGLINEAR warns when its default convergence criterion is large against small weighted cells, and names CRITERIA=CONVERGE as the remedy.
-- [HILOGLINEAR](docs/commands/hiloglinear.md) adjusts the degrees of freedom for cells fitted as 0 by the count the algorithm gives (cells minus parameters minus those cells), the same as LOGLINEAR and GENLOG.
 
 ## 0.62.0 (2026-12-08)
 
