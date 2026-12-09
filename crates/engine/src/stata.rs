@@ -476,13 +476,15 @@ pub(crate) fn read_dta(
     } else {
         // expansion fields: a type byte and a length until both are zero; none in format 104
         let size = layout.expansion_length();
-        while size > 0 {
-            let kind = r.uint(1)?;
-            let length = r.uint(size)?;
-            if kind == 0 && length == 0 {
-                break;
+        if size > 0 {
+            loop {
+                let kind = r.uint(1)?;
+                let length = r.uint(size)?;
+                if kind == 0 && length == 0 {
+                    break;
+                }
+                r.take(length as usize)?;
             }
-            r.take(length as usize)?;
         }
     }
     let declared: Vec<Declared> = (0..k)
@@ -1957,8 +1959,8 @@ mod tests {
         f[0] = 103;
         assert!(
             read_dta(&f, None)
-                .unwrap_err()
-                .contains("Stata 3 and older")
+                .err()
+                .is_some_and(|e| e.contains("Stata 3 and older"))
         );
     }
 
