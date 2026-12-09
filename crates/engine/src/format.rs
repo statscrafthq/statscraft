@@ -506,11 +506,38 @@ pub(crate) fn statistic_format(format: &str, stat: Stat) -> String {
 
 /// The format the procedures other than CTABLES give a statistic of a variable: as
 /// `statistic_format` for dates, times and custom currencies, whose numbers say little
-/// without it; other variables keep plain numbers with the decimals the procedure chooses.
+/// without it; other variables keep plain numbers with the decimals the procedure chooses,
+/// except that a point on the scale of a variable with more than two decimals (a minimum,
+/// maximum, mean) shows them, as its data values do.
 pub(crate) fn procedure_format(format: &str, stat: Stat) -> String {
+    let decimals = format.split_once('.').and_then(|(_, d)| d.parse::<usize>().ok());
     match scale(format) {
+        Scale::Plain if stat == Stat::Value && decimals.is_some_and(|d| d > 2) => {
+            format.to_string()
+        }
         Scale::Plain => String::new(),
         _ => statistic_format(format, stat),
+    }
+}
+
+/// The decimals a number without a format shows: none for a whole number, else two, or for a
+/// number so near 0 that two would show 0, enough for two significant digits. None: nearer 0
+/// than 1E-10, shown in E notation.
+pub(crate) fn plain_decimals(n: f64) -> Option<usize> {
+    let size = n.abs();
+    if n.fract() == 0.0 || !n.is_finite() || size >= 0.005 {
+        return Some(usize::from(n.fract() != 0.0) * 2);
+    }
+    // a value just below a power of 10 can round up to it, which still shows two digits
+    let decimals = (-size.log10()).ceil() as usize + 1;
+    (decimals <= 11).then_some(decimals)
+}
+
+/// A number without a format, as `plain_decimals` says.
+pub(crate) fn plain_text(n: f64) -> String {
+    match plain_decimals(n) {
+        Some(decimals) => format!("{n:.decimals$}"),
+        None => format!("{n:.1E}"),
     }
 }
 
