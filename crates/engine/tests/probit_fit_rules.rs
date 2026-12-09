@@ -83,3 +83,31 @@ fn fiducial_limits_move_with_a_shifted_dose() {
         }
     }
 }
+
+#[test]
+fn as_many_dose_groups_as_parameters_is_a_saturated_fit() {
+    let data = "DATA LIST FREE / dose n r.\nBEGIN DATA\n2 40 10\n8 40 30\nEND DATA.\n";
+    let tables = run_on(data, "PROBIT r OF n WITH dose /LOG=NONE /PRINT=CI.\n");
+    let t = find(&tables, "Parameter Estimates");
+    close(num(&row(t, &["dose"])[1]), 0.2248299167, 1e-7);
+    close(num(&row(t, &["dose"])[2]), 0.0507823169, 1e-7);
+    close(num(&row(t, &["Intercept"])[1]), -1.1241495837, 1e-7);
+    close(num(&row(t, &["Intercept"])[2]), 0.2961092468, 1e-7);
+    // the curve passes through both rates: chi-square 0 on 0 df, no significance
+    let fit = row(
+        find(&tables, "Chi-Square Tests"),
+        &["Pearson Goodness-of-Fit Test"],
+    );
+    close(num(&fit[1]), 0.0, 1e-9);
+    assert_eq!(num(&fit[2]), 0.0);
+    assert_eq!(fit[3], Cell::Empty);
+    let t = find(&tables, "Confidence Limits");
+    let median = t
+        .rows
+        .iter()
+        .find(|r| (num(&r[0]) - 0.5).abs() < 1e-9)
+        .unwrap();
+    close(num(&median[1]), 5.0, 1e-7);
+    close(num(&median[2]), 3.5188316978, 1e-6);
+    close(num(&median[3]), 6.4811683022, 1e-6);
+}

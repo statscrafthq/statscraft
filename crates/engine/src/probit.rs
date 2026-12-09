@@ -478,9 +478,10 @@ impl Engine {
         let q = levels.len().max(1);
         let estimate_c = matches!(command.natres, NaturalResponse::Estimate);
         let s_count = p + q + usize::from(estimate_c);
-        if units.len() <= s_count {
+        // as many cases as parameters is a saturated model: chi-square 0 on 0 df
+        if units.len() < s_count {
             return Err(Error(format!(
-                "PROBIT needs more valid cases than its {s_count} parameters, but has {}",
+                "PROBIT needs at least as many valid cases as its {s_count} parameters, but has {}",
                 units.len()
             )));
         }
@@ -706,14 +707,17 @@ impl Engine {
             let chi = fit.pearson(&units);
             let df = (units.len() - s_count) as f64;
             let sig = chi_square_p(chi, df);
+            // a saturated model (df 0) has no test of fit
+            let sig = (df > 0.0).then_some(sig);
             let heterogeneity = df > 0.0
                 && (command.heterogeneity >= 1.0
-                    || (command.heterogeneity > 0.0 && sig < command.heterogeneity));
+                    || (command.heterogeneity > 0.0
+                        && sig.is_some_and(|sig| sig < command.heterogeneity)));
             let mut rows = vec![vec![
                 text("Pearson Goodness-of-Fit Test"),
                 number(Some(chi)),
                 Cell::Number(df),
-                number(Some(sig)),
+                number(sig),
             ]];
             if command.parall && factor.is_some() && q > 1 {
                 if single {
