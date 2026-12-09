@@ -113,11 +113,8 @@ pub const SETTINGS: &[(&str, &str, SettingEffect)] = &[
     ("MDISPLAY", "TEXT", Appearance),
     ("MESSAGES", "NONE", Silent),
     ("MEXPAND", "ON", Used),
-    (
-        "MIOUTPUT",
-        "[OBSERVED IMPUTED POOLED DIAGNOSTICS]",
-        Appearance,
-    ),
+    // the procedures on imputed data follow it
+    ("MIOUTPUT", "[OBSERVED IMPUTED POOLED DIAGNOSTICS]", Used),
     ("MITERATE", "1000", Used),
     ("MNEST", "50", Used),
     ("MPRINT", "OFF", Used),
