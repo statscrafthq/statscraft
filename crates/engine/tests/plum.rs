@@ -783,3 +783,52 @@ fn complete_separation_is_named_and_has_no_standard_errors() {
     );
     assert_no_standard_errors(&t, &["Threshold / [y=1]", "Threshold / [y=2]", "Location / x"]);
 }
+
+/// LCONVERGE ends the iterations of separated data early: the complete example stopped at
+/// x = 23.0 with a standard error of 319 and the quasi-complete one at g = 1 near -10.6 with
+/// 44.7, and nothing was said, though neither estimate exists (lab/oracles/w4d-separation).
+/// The complete one is found where LCONVERGE stops; for the quasi-complete one the iterations
+/// go on without LCONVERGE to look. A fit that LCONVERGE ends at a true maximum keeps its
+/// standard errors.
+#[test]
+fn separation_is_found_when_lconverge_ends_the_fit() {
+    for (data, model, rows, kind) in [
+        (
+            COMPLETE,
+            "y WITH x",
+            ["Threshold / [y=1]", "Threshold / [y=2]", "Location / x"],
+            "Complete separation",
+        ),
+        (
+            QUASI,
+            "y BY g",
+            ["Threshold / [y=1]", "Threshold / [y=2]", "Location / [g=1]"],
+            "Quasi-complete separation",
+        ),
+    ] {
+        let mut engine = Engine::default();
+        let t = run(
+            &mut engine,
+            &format!("{data}PLUM {model} /CRITERIA = LCONVERGE(0.0001) /PRINT = PARAMETER."),
+        );
+        assert!(
+            engine.warnings().iter().any(|w| w.starts_with(kind)),
+            "{model}: {:?}",
+            engine.warnings()
+        );
+        assert_no_standard_errors(&t, &rows);
+    }
+    let mut engine = Engine::default();
+    let t = run(
+        &mut engine,
+        &format!(
+            "{DATA}PLUM delay BY region plan WITH dist /CRITERIA = LCONVERGE(0.0001) /PRINT = PARAMETER."
+        ),
+    );
+    assert!(
+        !engine.warnings().iter().any(|w| w.contains("separation")),
+        "{:?}",
+        engine.warnings()
+    );
+    assert!(number(cell(&t, "Parameter Estimates", "Location / dist", "Std. Error")) > 0.0);
+}
