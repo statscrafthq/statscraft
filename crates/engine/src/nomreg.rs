@@ -80,8 +80,10 @@ struct Fit {
     b: Vec<f64>,
     info: Matrix,
     /// The inverse of the information matrix, found on centred and scaled columns and mapped
-    /// back (None when it is singular).
+    /// back (None when it is singular, or when the data are separated).
     cov: Option<Matrix>,
+    /// Complete or quasi-complete separation was found: the estimates do not exist.
+    separated: bool,
     /// The kernel of the log likelihood.
     ll: f64,
     converged: bool,
@@ -398,6 +400,7 @@ impl Model {
                 b: Vec::new(),
                 info: Vec::new(),
                 cov: Some(Vec::new()),
+                separated: false,
                 converged: true,
                 iterations: 0,
                 history: Vec::new(),
@@ -427,6 +430,7 @@ impl Model {
         let gradient_tolerance =
             (c.lconverge > 0.0 && c.pconverge > 0.0).then(|| c.lconverge.min(c.pconverge));
         let mut converged = false;
+        let mut separated = false;
         let mut iterations = 0;
         loop {
             let (info, g) = model.information(&cols, &b);
@@ -442,8 +446,9 @@ impl Model {
             }
             let Some((inv, _)) = inverse(&info) else {
                 let (perfect, _) = model.perfect(&cols, &b);
-                warnings.push(if perfect > 0 {
-                    "NOMREG: quasi-complete separation: some subpopulations are predicted perfectly and the information matrix is singular; the estimates of the last iteration are shown".to_string()
+                separated = perfect > 0;
+                warnings.push(if separated {
+                    QUASI_SEPARATION.to_string()
                 } else {
                     "NOMREG: the information matrix became singular; the estimates of the last iteration are shown".to_string()
                 });
@@ -491,38 +496,65 @@ impl Model {
             if iterations >= c.chksep as usize {
                 let (perfect, used) = model.perfect(&cols, &b);
                 if used > 0 && perfect == used {
-                    warnings.push(format!(
-                        "NOMREG: complete separation at iteration {iterations}: every subpopulation is predicted perfectly, so the estimates are not reliable"
-                    ));
+                    warnings.push(complete_separation(iterations));
+                    separated = true;
                     break;
                 }
             }
         }
-        // the iterations that end before CHKSEP never looked for separation, and a fit that
-        // predicts every subpopulation perfectly has converged only because its likelihood
-        // changes less than the criterion, while the estimates grow
-        if converged && iterations < c.chksep as usize {
+        // the iterations that end on a convergence criterion did not look for separation at
+        // their last step (and before CHKSEP not at all): a fit that predicts every
+        // subpopulation perfectly has converged only because its likelihood changes less than
+        // the criterion, while the estimates grow
+        if converged {
             let (perfect, used) = model.perfect(&cols, &b);
             if used > 0 && perfect == used {
-                warnings.push(format!(
-                    "NOMREG: complete separation at iteration {iterations}: every subpopulation is predicted perfectly, so the estimates are not reliable"
-                ));
+                warnings.push(complete_separation(iterations));
+                separated = true;
+            } else if perfect > 0 && c.lconverge > 0.0 {
+                // LCONVERGE can end the iterations while an estimate still runs off to
+                // infinity, long before the information matrix turns singular: the iterations
+                // without it tell
+                let without = NomregCriteria {
+                    lconverge: 0.0,
+                    ..*c
+                };
+                if self.fit(cols.clone(), intercept, &without, &mut Vec::new()).separated {
+                    warnings.push(LCONVERGE_SEPARATION.into());
+                    separated = true;
+                }
             }
         }
-        let (info_scaled, _) = model.information(&cols, &b);
-        let cov = inverse(&info_scaled).map(|(inv, _)| rescale.covariance(&inv));
+        // estimates that do not exist get no standard errors
+        let cov = if separated {
+            None
+        } else {
+            let (info_scaled, _) = model.information(&cols, &b);
+            inverse(&info_scaled).map(|(inv, _)| rescale.covariance(&inv))
+        };
         let (info, _) = self.information(&cols, &rescale.to_raw(&b));
         Fit {
             cols,
             b: rescale.to_raw(&b),
             info,
             cov,
+            separated,
             ll,
             converged,
             iterations,
             history,
         }
     }
+}
+
+const QUASI_SEPARATION: &str = "NOMREG: quasi-complete separation: some subpopulations are predicted perfectly and the information matrix is singular, so some estimates do not exist; the estimates of the last iteration are shown without standard errors";
+
+const LCONVERGE_SEPARATION: &str = "NOMREG: separation: some subpopulations are predicted perfectly, and when the iterations go on past LCONVERGE their estimates grow without end, so they do not exist; the estimates where LCONVERGE stopped are shown without standard errors";
+
+fn complete_separation(iteration: usize) -> String {
+    format!(
+        "NOMREG: complete separation at iteration {iteration}: every subpopulation is predicted perfectly, so the estimates do not exist; those of the last iteration are shown without standard errors"
+    )
 }
 
 /// One step of a stepwise method: the effect entered or removed, the kernel log likelihood
@@ -1374,7 +1406,7 @@ impl Engine {
                 .map(|r| r.iter().map(|v| v * kappa).collect())
                 .collect()
         });
-        if cov.is_none() {
+        if cov.is_none() && !fit.separated {
             warnings.push(
                 "NOMREG: the information matrix is singular, so the standard errors are not shown"
                     .into(),
@@ -1748,9 +1780,15 @@ impl Engine {
                 .clone()
                 .unwrap_or_else(|| format!("Custom Hypothesis Test {}", n + 1));
             let Some(cov) = &cov else {
-                warnings.push(format!(
-                    "NOMREG: TEST {title} needs the covariance matrix, which is singular, and is not run"
-                ));
+                warnings.push(if fit.separated {
+                    format!(
+                        "NOMREG: TEST {title} is not run: the data are separated, so the estimates have no covariance matrix"
+                    )
+                } else {
+                    format!(
+                        "NOMREG: TEST {title} needs the covariance matrix, which is singular, and is not run"
+                    )
+                });
                 continue;
             };
             // each row over every column of the model, redundant ones included

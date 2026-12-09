@@ -3590,7 +3590,11 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  (0 to below 1) is added to a subpopulation's empty cells and BIAS (same range) to every cell. The\n\
                  fit is Newton-Raphson from the intercept-only fit, with up to MXSTEP step halvings. It stops when\n\
                  the log likelihood changes by less than LCONVERGE, no parameter changes by PCONVERGE or more, or\n\
-                 after MXITER iterations.\n\
+                 after MXITER iterations. From iteration CHKSEP on, and when a criterion ends the fit, every\n\
+                 subpopulation predicted perfectly (all its cases in its most probable category) is complete\n\
+                 separation; some predicted perfectly while the information matrix is singular is quasi-complete\n\
+                 separation, looked for also by going on without LCONVERGE when LCONVERGE ended the fit. Either\n\
+                 gives a warning, and the estimates, which do not exist, have no standard errors.\n\
                  Without PRINT the output is CPS, MFI and STEP; a PRINT list replaces them, and NONE turns all\n\
                  off. MFI tests against the intercept-only model (without the intercept, the model of equal\n\
                  probabilities); IC adds AIC and BIC. SUMMARY gives the Cox and Snell, Nagelkerke and McFadden\n\
