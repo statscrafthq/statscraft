@@ -31,3 +31,18 @@ fn a_fraction_outside_the_range_is_out_of_range_and_one_inside_is_truncated() {
     let observed: Vec<f64> = cells.rows.iter().map(|r| num(&r[2])).collect();
     assert_eq!(observed, [2.0, 2.0, 1.0, 2.0]);
 }
+
+#[test]
+fn missing_may_be_given_again_and_the_last_holds() {
+    let tables = run_on(
+        DATA,
+        "LOGLINEAR a(1,2) b(1,2) /MISSING=INCLUDE /DESIGN=a b /MISSING=EXCLUDE /DESIGN=a.\n",
+    );
+    assert_eq!(
+        tables
+            .iter()
+            .filter(|t| t.title == "Goodness-of-Fit Tests")
+            .count(),
+        2
+    );
+}

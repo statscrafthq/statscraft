@@ -316,7 +316,6 @@ pub(crate) fn loglinear(p: &mut Parser) -> PResult<Command> {
         include: false,
     };
     let mut last_was_design = false;
-    let mut missing_given = false;
     let mut cweight_variable = false;
     let mut designs = 0;
     while p.eat(Punct::Slash) {
@@ -388,13 +387,8 @@ pub(crate) fn loglinear(p: &mut Parser) -> PResult<Command> {
         } else if p.eat_keyword("PLOT") {
             plot(p, &mut current.plot_resid, &mut current.plot_normal)?;
         } else if p.eat_keyword("MISSING") {
-            if missing_given {
-                return Err(SyntaxError::new(
-                    p.span_from(start),
-                    "MISSING is given only once",
-                ));
-            }
-            missing_given = true;
+            // every subcommand may be repeated; the case selection is one for the command, so
+            // the last MISSING holds
             command.include = missing(p)?;
         } else {
             return Err(p.subcommand_error("LOGLINEAR", &[]));

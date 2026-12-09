@@ -50,6 +50,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - SURVIVAL interpolates a median that falls in the open last interval with the width of the interval before it, instead of showing the interval's start with a plus sign.
 - SURVIVAL refuses WRITE together with CALCULATE=COMPARE, which computes no survival tables to write.
 - [SURVIVAL](docs/commands/survival.md) leaves a Wilcoxon (Gehan) comparison empty, with a note, where its cases weigh 1 or less in all, instead of a negative statistic.
+- LOGLINEAR accepts MISSING more than once, like its other subcommands; the last one holds.
 - [LOGLINEAR](docs/commands/loglinear.md) counts a fraction outside a factor's range (such as 2.5 for the range 1 to 2) as out of range, and truncates only fractions inside it.
 
 ## 0.62.0 (2026-12-08)
