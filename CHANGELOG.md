@@ -7,6 +7,7 @@ no test or verification notes, no comparisons with other software, no internal h
 ## Unreleased
 
 - [SHOW](docs/commands/show.md) takes its own names (DIRECTORY, VERSION, ENVIRONMENT and the others) shortened to three or more letters, as it already took the SET names.
+- [ANOVA](docs/commands/anova.md) and [VARCOMP](docs/commands/varcomp.md) fit models with many parameters over many cases (for example a factor of 300 levels over a million cases), which they refused before; the message of a model too large to fit now names its size and the limit.
 
 ## 0.62.0 (2026-12-08)
 

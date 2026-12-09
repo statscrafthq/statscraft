@@ -209,3 +209,85 @@ fn a_design_long_in_cases_is_fitted_when_its_cross_products_fit() {
         assert_eq!(at(source, 2), df, "{source} df");
     }
 }
+
+/// The cases of the test above as columns: group g = 1 + i mod 300 holds g / 10 plus 0 and 1
+/// in turn.
+fn long_in_cases() -> Dataset {
+    let cases = 1_000_200;
+    let column = |f: &dyn Fn(usize) -> f64| (0..cases).map(|i| Some(f(i))).collect::<Vec<_>>();
+    let mut data = Dataset::new(cases);
+    data.set_numeric_values("g", column(&|i| (1 + i % 300) as f64))
+        .unwrap();
+    data.set_numeric_values(
+        "y",
+        column(&|i| (1 + i % 300) as f64 / 10.0 + ((i / 300) % 2) as f64),
+    )
+    .unwrap();
+    data
+}
+
+/// The number in `column` of the first row of `title` whose cells hold the text `label`.
+fn number_at(tables: &[statscraft_engine::Table], title: &str, label: &str, column: usize) -> f64 {
+    let table = tables
+        .iter()
+        .find(|t| t.title == title)
+        .unwrap_or_else(|| panic!("no table {title}"));
+    let row = table
+        .rows
+        .iter()
+        .find(|r| r.iter().any(|c| matches!(c, Cell::Text(s) if s == label)))
+        .unwrap_or_else(|| panic!("{title}: no row {label}"));
+    match &row[column] {
+        Cell::Number(n) => *n,
+        other => panic!("{title} {label}: {other:?}"),
+    }
+}
+
+fn run(data: Dataset, source: &str) -> Vec<statscraft_engine::Table> {
+    let (commands, errors) = parse(source);
+    assert!(errors.is_empty(), "{errors:?}");
+    let mut engine = Engine::with_dataset(Some(data));
+    let mut tables = Vec::new();
+    for command in &commands {
+        tables.extend(engine.execute(&command.command).expect("fits"));
+    }
+    tables
+}
+
+/// ANOVA and VARCOMP fit from the cross-products as GLM does, so the design of 301 parameters
+/// over 1,000,200 cases (a row of 301 numbers for each case, which they refused) fits. The sums
+/// of squares are those written out above; the variance of g by the ANOVA method is
+/// (MS g - MS error) / 3334 with 3334 cases in each group.
+#[test]
+#[ignore = "a million cases take minutes in a debug build; run with --ignored"]
+fn anova_and_varcomp_fit_a_design_long_in_cases() {
+    let (ss_g, ss_e, df_e) = (75_014_166.5, 250_050.0, 999_900.0);
+    let close = |got: f64, want: f64, what: &str| {
+        assert!((got - want).abs() <= 1e-6 * want, "{what}: {got}");
+    };
+    let tables = run(long_in_cases(), "ANOVA y BY g(1,300).\n");
+    close(number_at(&tables, "ANOVA", "g", 2), ss_g, "ANOVA g");
+    close(
+        number_at(&tables, "ANOVA", "Residual", 2),
+        ss_e,
+        "ANOVA error",
+    );
+    assert_eq!(number_at(&tables, "ANOVA", "Residual", 3), df_e);
+
+    let tables = run(
+        long_in_cases(),
+        "VARCOMP y BY g /RANDOM=g /METHOD=SSTYPE(3).\n",
+    );
+    let ms_e = ss_e / df_e;
+    let estimates = "Variance Estimates";
+    close(
+        number_at(&tables, estimates, "Var(Error)", 1),
+        ms_e,
+        "Var(Error)",
+    );
+    close(
+        number_at(&tables, estimates, "Var(g)", 1),
+        (ss_g / 299.0 - ms_e) / 3334.0,
+        "Var(g)",
+    );
+}

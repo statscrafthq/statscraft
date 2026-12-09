@@ -218,9 +218,10 @@ pub(crate) fn check_columns(name: &str, data: &Data, effects: &[Effect]) -> Resu
     let doubles = columns.saturating_mul(columns.max(data.rows()));
     if doubles > MOST_NUMBERS {
         return Err(Error(format!(
-            "{name}: the model has {columns} parameters for {} cases, more than fit in memory (the design needs {} GB); use fewer levels or fewer effects",
+            "{name}: the model has {columns} parameters for {} cases, more than fit in memory (the design needs {} million numbers, the limit is {} million); use fewer levels or fewer effects",
             data.rows(),
-            doubles / 125_000_000
+            doubles.div_ceil(1_000_000),
+            MOST_NUMBERS / 1_000_000
         )));
     }
     Ok(())
@@ -235,15 +236,17 @@ fn check_dense(what: &str, rows: usize, columns: usize) -> Result<(), Error> {
     let doubles = columns.saturating_mul(columns.max(rows));
     if doubles > MOST_NUMBERS {
         return Err(Error(format!(
-            "{what}: {columns} columns for {rows} cases are more than fit in memory (about {} GB); use fewer levels or fewer effects",
-            doubles / 125_000_000
+            "{what}: {columns} columns for {rows} cases are more than fit in memory ({} million numbers, the limit is {} million); use fewer levels or fewer effects",
+            doubles.div_ceil(1_000_000),
+            MOST_NUMBERS / 1_000_000
         )));
     }
     Ok(())
 }
 
-/// An error when the cross-products of a model that is fitted case by case (GLM, UNIANOVA)
-/// would not fit in memory: they are as wide as they are long, whatever the number of cases.
+/// An error when the cross-products of a model that is fitted case by case (GLM, UNIANOVA,
+/// ANOVA, VARCOMP) would not fit in memory: they are as wide as they are long, whatever the
+/// number of cases.
 pub(crate) fn check_cross_products(
     name: &str,
     data: &Data,
@@ -253,8 +256,9 @@ pub(crate) fn check_cross_products(
     let doubles = columns.saturating_mul(columns);
     if doubles > MOST_NUMBERS {
         return Err(Error(format!(
-            "{name}: the model has {columns} parameters, more than fit in memory (their cross-products need {} GB); use fewer levels or fewer effects",
-            doubles / 125_000_000
+            "{name}: the model has {columns} parameters, more than fit in memory (their cross-products need {} million numbers, the limit is {} million); use fewer levels or fewer effects",
+            doubles.div_ceil(1_000_000),
+            MOST_NUMBERS / 1_000_000
         )));
     }
     Ok(())

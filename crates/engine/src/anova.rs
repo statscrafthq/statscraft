@@ -304,7 +304,7 @@ impl Engine {
                     .map(|t| effect(t, &factor_names, &covariate_names)),
             );
             let y = d.y.clone();
-            crate::glm::check_columns("ANOVA", &d, &effects)?;
+            crate::glm::check_cross_products("ANOVA", &d, &effects)?;
             Ok(Model {
                 fit: Fit::new(&d, effects, &y, EPS),
                 terms: terms.to_vec(),
