@@ -1,8 +1,10 @@
-//! GLM and UNIANOVA with a covariate far from 0. The redundancy of a covariate column is judged on
-//! its cross-products about its mean, with lm's limit (1E-7 of the column's norm): x + 1E6 stays
-//! in the model, x * 10 + 1.3E10 is left out, as R's lm decides. A covariate left out must not
-//! take the test of a factor with it. Invented data (14 subjects, two groups, four times); the
-//! expected numbers are from R: lab/oracles/glmrm-1/glmrm1.R and its output.
+//! GLM and UNIANOVA with a covariate far from 0. The model is fitted on covariate columns centred
+//! about their means (within each group for a covariate within a factor) and mapped back to the
+//! raw columns, so a shift changes only what depends on where 0 is. Redundancy is judged with
+//! lm's limit (1E-7 of the column's norm): x + 1E6 and x * 100 + 1E8 stay in the model,
+//! x * 10 + 1.3E10 is left out, as R's lm decides. A covariate left out must not take the test of
+//! a factor with it. Invented data (14 subjects, two groups, four times); the expected numbers are
+//! from R: lab/oracles/glmrm-1/glmrm1.R and lab/oracles/glm-centred (centred.R, exact.R).
 
 use crate::common::row_keys;
 use statscraft_engine::{Cell, Table};
@@ -25,6 +27,7 @@ BEGIN DATA
 2 1.8 10.8 11.5 11.47 8.31
 END DATA.
 COMPUTE xm = x + 1E6.
+COMPUTE xh = x * 100 + 1E8.
 COMPUTE xs = x * 10 + 1.3E10.
 ";
 
@@ -60,9 +63,8 @@ const BETWEEN: &str = "Tests of Between-Subjects Effects";
 #[test]
 fn a_covariate_at_a_million_stays_in_the_model() {
     // lm(y1 ~ xc + g) keeps xc = x + 1E6: the F of g is 0.39711 (SS 0.3401489836), that of xc
-    // 3.46455. The cross-products of a covariate at 1E6 keep about five digits of what the
-    // intercept leaves of it (lab/oracles/glmrm-1/sweep_digits.out), hence 1e-3. Before the fix
-    // xc was left out and the intercept was tested under the name of g (F 0.13212, 0 df for g).
+    // 3.46455, as R prints them. Before the fix xc was left out and the intercept was tested
+    // under the name of g (F 0.13212, 0 df for g). Full digits: the tests below.
     let tables = crate::common::run_on(DATA, "UNIANOVA y1 BY g WITH xm.");
     close(value(&tables, BETWEEN, "g", "F"), 0.39711, 1e-3, "F of g");
     close(
@@ -114,5 +116,169 @@ fn a_covariate_left_out_does_not_take_the_test_of_a_factor() {
             key,
         );
         close(value(&tables, "Multivariate Tests", key, "F"), f, 1e-6, key);
+    }
+}
+
+const ESTIMATES: &str = "Parameter Estimates";
+
+/// `actual` equals `expected` to 1e-9 of its size: what a fit on centred columns keeps.
+fn same(actual: f64, expected: f64, what: &str) {
+    close(actual, expected, 1e-9, what);
+}
+
+#[test]
+fn a_shifted_covariate_gives_the_unshifted_fit() {
+    // x + 1E6 and x * 100 + 1E8: every test and every estimate that does not depend on where 0
+    // is equals the fit on x to 1e-9 (the raw cross-products kept about 5 digits at 1E6 and none
+    // at 1E8); the intercept is b0 - 1E6 b1 of the fit on x (lab/oracles/glm-centred/exact.out)
+    let base = crate::common::run_on(DATA, "UNIANOVA y1 BY g WITH x /PRINT=PARAMETER.");
+    for (cov, scale) in [("xm", 1.0), ("xh", 100.0)] {
+        let tables = crate::common::run_on(
+            DATA,
+            &format!("UNIANOVA y1 BY g WITH {cov} /PRINT=PARAMETER."),
+        );
+        for (row, base_row) in [("g", "g"), (cov, "x"), ("Error", "Error")] {
+            for column in ["Type III Sum of Squares", "df"] {
+                let what = format!("{cov}: {row} {column}");
+                same(
+                    value(&tables, BETWEEN, row, column),
+                    value(&base, BETWEEN, base_row, column),
+                    &what,
+                );
+            }
+        }
+        for row in ["g", cov] {
+            let base_row = if row == "g" { "g" } else { "x" };
+            for column in ["F", "Sig."] {
+                let what = format!("{cov}: {row} {column}");
+                same(
+                    value(&tables, BETWEEN, row, column),
+                    value(&base, BETWEEN, base_row, column),
+                    &what,
+                );
+            }
+        }
+        for column in ["B", "Std. Error"] {
+            let what = format!("{cov}: slope {column}");
+            same(
+                value(&tables, ESTIMATES, cov, column),
+                value(&base, ESTIMATES, "x", column) / scale,
+                &what,
+            );
+            let what = format!("{cov}: [g=1] {column}");
+            same(
+                value(&tables, ESTIMATES, "[g=1]", column),
+                value(&base, ESTIMATES, "[g=1]", column),
+                &what,
+            );
+        }
+        same(
+            value(&tables, ESTIMATES, cov, "t"),
+            value(&base, ESTIMATES, "x", "t"),
+            "t of the slope",
+        );
+        same(
+            value(&tables, ESTIMATES, "Intercept", "B"),
+            -182860.174555631,
+            "intercept",
+        );
+        same(
+            value(&tables, ESTIMATES, "Intercept", "Std. Error"),
+            98248.0711018096,
+            "its error",
+        );
+    }
+}
+
+#[test]
+fn a_shifted_covariate_within_groups_gives_the_unshifted_slopes() {
+    // separate slopes: [g=2] is redundant and its slope column is centred on it, so the mapping
+    // goes through the intercept and [g=1]. The slopes and the test of g * x equal the fit on x;
+    // g tests equal intercepts at xm = 0, F 0.121626090910556 from the fit on x
+    // (lab/oracles/glm-centred/exact.out; lm on the shifted columns gives 0.1216260909)
+    let base = crate::common::run_on(
+        DATA,
+        "UNIANOVA y1 BY g WITH x /DESIGN=g g*x /PRINT=PARAMETER.",
+    );
+    for (cov, scale) in [("xm", 1.0), ("xh", 100.0)] {
+        let tables = crate::common::run_on(
+            DATA,
+            &format!("UNIANOVA y1 BY g WITH {cov} /DESIGN=g g*{cov} /PRINT=PARAMETER."),
+        );
+        let term = format!("g * {cov}");
+        for column in ["Type III Sum of Squares", "df", "F"] {
+            let what = format!("{term} {column}");
+            same(
+                value(&tables, BETWEEN, &term, column),
+                value(&base, BETWEEN, "g * x", column),
+                &what,
+            );
+        }
+        same(
+            value(&tables, BETWEEN, "Error", "Type III Sum of Squares"),
+            value(&base, BETWEEN, "Error", "Type III Sum of Squares"),
+            "error",
+        );
+        same(
+            value(&tables, BETWEEN, "g", "F"),
+            0.121626090910556,
+            "F of g at 0",
+        );
+        same(
+            value(&tables, BETWEEN, "g", "Type III Sum of Squares"),
+            0.113222468776878,
+            "SS of g at 0",
+        );
+        for level in ["[g=1]", "[g=2]"] {
+            for column in ["B", "Std. Error"] {
+                let what = format!("{level} * {cov} {column}");
+                same(
+                    value(&tables, ESTIMATES, &format!("{level} * {cov}"), column),
+                    value(&base, ESTIMATES, &format!("{level} * x"), column) / scale,
+                    &what,
+                );
+            }
+        }
+        same(
+            value(&tables, ESTIMATES, "[g=1]", "B"),
+            -72952.6390044041,
+            "[g=1] at 0",
+        );
+        same(
+            value(&tables, ESTIMATES, "[g=1]", "Std. Error"),
+            209183.599817865,
+            "its error",
+        );
+        same(
+            value(&tables, ESTIMATES, "Intercept", "B"),
+            -153774.339484008,
+            "intercept",
+        );
+        same(
+            value(&tables, ESTIMATES, "Intercept", "Std. Error"),
+            132083.025593001,
+            "its error",
+        );
+    }
+}
+
+#[test]
+fn repeated_measures_with_a_shifted_covariate_equal_the_unshifted_ones() {
+    let base = crate::common::run_on(DATA, "GLM y1 y2 y3 y4 BY g WITH x /WSFACTOR=time 4.");
+    for cov in ["xm", "xh"] {
+        let tables = crate::common::run_on(
+            DATA,
+            &format!("GLM y1 y2 y3 y4 BY g WITH {cov} /WSFACTOR=time 4."),
+        );
+        for key in ["time * g / Pillai's Trace", "time * g / Wilks' Lambda"] {
+            for column in ["Value", "F"] {
+                let what = format!("{cov}: {key} {column}");
+                same(
+                    value(&tables, "Multivariate Tests", key, column),
+                    value(&base, "Multivariate Tests", key, column),
+                    &what,
+                );
+            }
+        }
     }
 }

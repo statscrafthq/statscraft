@@ -743,7 +743,9 @@ fn model_of(fit: &Fit, random: &[bool]) -> Result<Model, Error> {
         .filter(|(_, r)| !**r)
         .flat_map(|(e, _)| e.range())
         .collect();
-    let (_, swept) = fit.sweep(&fit.zwz, &fixed);
+    let (_, swept) = fit.sweep(&fixed);
+    // a fixed covariate centred on a fixed parent keeps its digits; the likelihood is the same
+    let zwz = fit.cross_products(&fixed);
     let mut idx: Vec<usize> = fixed.into_iter().filter(|&j| swept[j]).collect();
     let r = idx.len();
     let mut blocks = Vec::new();
@@ -755,7 +757,7 @@ fn model_of(fit: &Fit, random: &[bool]) -> Result<Model, Error> {
     idx.push(fit.p);
     let t: Matrix = idx
         .iter()
-        .map(|&i| idx.iter().map(|&j| fit.zwz[i][j]).collect())
+        .map(|&i| idx.iter().map(|&j| zwz[i][j]).collect())
         .collect();
     let xx: Matrix = t[..r].iter().map(|row| row[..r].to_vec()).collect();
     let log_xx = if r == 0 {
