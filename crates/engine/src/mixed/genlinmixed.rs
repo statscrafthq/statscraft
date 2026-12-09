@@ -746,7 +746,8 @@ fn adjust(p: &[f64], df: &[f64], alpha: f64, method: GenlinAdjust) -> (Vec<f64>,
     }
     let sidak = method == GenlinAdjust::SeqSidak;
     let r = p.len() as f64;
-    let mut order: Vec<usize> = (0..p.len()).collect();
+    // a missing significance (NaN) takes no step and stays missing
+    let mut order: Vec<usize> = (0..p.len()).filter(|&i| !p[i].is_nan()).collect();
     order.sort_by(|a, b| p[*a].total_cmp(&p[*b]));
     let mut adjusted = vec![f64::NAN; p.len()];
     let mut critical = vec![f64::NAN; p.len()];
@@ -2163,6 +2164,23 @@ impl Engine {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_missing_significance_takes_no_step() {
+        // PAT-15: the step-down over 0.01 and 0.03 in a family of three (3 p, then 2 p); the
+        // missing one stays missing instead of taking the value of the step before it
+        let (adjusted, critical) = super::adjust(
+            &[0.01, f64::NAN, 0.03],
+            &[10.0; 3],
+            0.05,
+            super::GenlinAdjust::SeqBonferroni,
+        );
+        assert!(adjusted[1].is_nan() && critical[1].is_nan(), "{adjusted:?}");
+        assert!(
+            (adjusted[0] - 0.03).abs() < 1e-12 && (adjusted[2] - 0.06).abs() < 1e-12,
+            "{adjusted:?}"
+        );
+    }
+
     #[test]
     fn renamed_once() {
         assert_eq!(

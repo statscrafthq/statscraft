@@ -3300,3 +3300,37 @@ fn outfile_effect_writes_the_between_subjects_table() {
     assert!(values(&engine, "F")[at("a")].is_some());
     assert_eq!(values(&engine, "MS")[at("Total")], None);
 }
+
+/// PAT-15. One case per group leaves the error no degrees of freedom, so a pairwise comparison
+/// has no significance. A Bonferroni adjustment kept it as min(m p, 1) and so printed 1 (the
+/// minimum of a missing value and 1 is 1) while LSD and Sidak left it empty; all three leave it
+/// empty now, next to the empty standard error.
+#[test]
+fn emmeans_comparisons_without_error_df_have_no_adjusted_significance() {
+    for adjustment in ["LSD", "BONFERRONI", "SIDAK"] {
+        let mut engine = Engine::default();
+        let t = run(
+            &mut engine,
+            &format!(
+                "DATA LIST FREE /y g.
+BEGIN DATA
+2.7 1  5.3 2  6.1 3
+END DATA.
+UNIANOVA y BY g /EMMEANS=TABLES(g) COMPARE ADJ({adjustment})."
+            ),
+        );
+        let table = t
+            .iter()
+            .find(|t| t.title == "Pairwise Comparisons")
+            .expect("a pairwise table");
+        let sig = table
+            .column_titles()
+            .iter()
+            .position(|c| c == "Sig.")
+            .expect("a Sig. column");
+        assert_eq!(table.rows.len(), 6, "{adjustment}");
+        for row in &table.rows {
+            assert!(matches!(row[sig], Cell::Empty), "{adjustment}: {row:?}");
+        }
+    }
+}

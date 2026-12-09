@@ -251,7 +251,11 @@ fn padjust(method: CsPadjust, ps: &[Option<f64>], rows: &[(Vec<f64>, f64)]) -> V
                     .all(|(x, y)| (x - c * y).abs() <= 1e-10 * x.abs().max(1.0))
         })
     };
-    // rows without a test do not count
+    // rows without a test do not count; a significance that cannot be computed (NaN, as when
+    // no degrees of freedom are left) counts as no test, so it stays empty instead of
+    // becoming 1 through f64::min
+    let ps: Vec<Option<f64>> = ps.iter().map(|p| p.filter(|v| !v.is_nan())).collect();
+    let ps = &ps[..];
     let tested: Vec<usize> = (0..rows.len()).filter(|&i| ps[i].is_some()).collect();
     let r = (0..tested.len())
         .filter(|&a| !(0..a).any(|b| multiple(&rows[tested[a]], &rows[tested[b]])))
@@ -2847,6 +2851,27 @@ impl Engine {
 mod tests {
     use super::*;
     use crate::glm::ginverse;
+
+    #[test]
+    fn a_significance_that_cannot_be_computed_stays_empty_after_adjustment() {
+        // PAT-15: two tests and one with no significance (NaN, as with no degrees of freedom);
+        // Bonferroni over the two that exist (2 p) and the third empty instead of
+        // min(NaN, 1) = 1; the step-down gives 2 p, then max(that, 1 p)
+        let rows = [
+            (vec![1.0, 0.0, 0.0], 0.0),
+            (vec![0.0, 1.0, 0.0], 0.0),
+            (vec![0.0, 0.0, 1.0], 0.0),
+        ];
+        let ps = [Some(0.01), Some(f64::NAN), Some(0.02)];
+        assert_eq!(
+            padjust(CsPadjust::Bonferroni, &ps, &rows),
+            vec![Some(0.02), None, Some(0.04)]
+        );
+        assert_eq!(
+            padjust(CsPadjust::SeqBonferroni, &ps, &rows),
+            vec![Some(0.02), None, Some(0.02)]
+        );
+    }
 
     #[test]
     fn the_estimable_functions_of_a_factor_a_covariate_and_their_interaction() {

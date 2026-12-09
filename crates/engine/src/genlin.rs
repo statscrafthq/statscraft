@@ -37,8 +37,8 @@ use crate::crosstabs::{Key, categories, distinct_keys};
 use crate::descriptives::{case_weights, number};
 use crate::dist::{chi_square_p, f_p, ln_gamma, normal_cdf, normal_quantile};
 use crate::glm::{
-    Data, Fit, combinations, effects_of, emmeans_l, gef_basis, ginverse_scaled, intercept_term,
-    key_value_text, l_prime_table, parameter_name, percent_title,
+    Data, Fit, at_most_one, combinations, effects_of, emmeans_l, gef_basis, ginverse_scaled,
+    intercept_term, key_value_text, l_prime_table, parameter_name, percent_title,
 };
 use crate::matrix::{Matrix, symmetric_eigen};
 use crate::matrix_file::MatrixRows;
@@ -1766,21 +1766,22 @@ fn adjust(p: &[f64], alpha: f64, method: GenlinAdjust) -> (Vec<f64>, Vec<f64>) {
     match method {
         GenlinAdjust::Lsd => (p.to_vec(), vec![z(alpha); p.len()]),
         GenlinAdjust::Bonferroni => (
-            p.iter().map(|v| (v * r).min(1.0)).collect(),
+            p.iter().map(|v| at_most_one(v * r)).collect(),
             vec![z(alpha / r); p.len()],
         ),
         GenlinAdjust::Sidak => (
             p.iter()
-                .map(|v| (1.0 - (1.0 - v).powf(r)).min(1.0))
+                .map(|v| at_most_one(1.0 - (1.0 - v).powf(r)))
                 .collect(),
             vec![z(1.0 - (1.0 - alpha).powf(1.0 / r)); p.len()],
         ),
         GenlinAdjust::SeqBonferroni | GenlinAdjust::SeqSidak => {
             let sidak = method == GenlinAdjust::SeqSidak;
-            let mut order: Vec<usize> = (0..p.len()).collect();
+            // a missing significance (NaN) takes no step and stays missing
+            let mut order: Vec<usize> = (0..p.len()).filter(|&i| !p[i].is_nan()).collect();
             order.sort_by(|a, b| p[*a].total_cmp(&p[*b]));
-            let mut adjusted = vec![0.0; p.len()];
-            let mut critical = vec![0.0; p.len()];
+            let mut adjusted = vec![f64::NAN; p.len()];
+            let mut critical = vec![f64::NAN; p.len()];
             let mut previous = 0.0_f64;
             let mut previous_z = 0.0;
             for (rank, &i) in order.iter().enumerate() {
@@ -5636,6 +5637,35 @@ fn category_column(name: Option<String>, predicted: &[Option<usize>], categories
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_missing_significance_stays_missing_after_every_adjustment() {
+        // PAT-15: f64::min(NaN, 1) is 1, which reads as a test that found no difference. A
+        // family of three; the two real values by hand: Bonferroni 3 p, Sidak 1 - (1 - p)^3,
+        // and the step-down methods with 3 and then 2 comparisons left.
+        let p = [0.01, f64::NAN, 0.03];
+        let cases: [(GenlinAdjust, [f64; 2]); 4] = [
+            (GenlinAdjust::Bonferroni, [0.03, 0.09]),
+            (
+                GenlinAdjust::Sidak,
+                [1.0 - 0.99_f64.powi(3), 1.0 - 0.97_f64.powi(3)],
+            ),
+            (GenlinAdjust::SeqBonferroni, [0.03, 0.06]),
+            (
+                GenlinAdjust::SeqSidak,
+                [1.0 - 0.99_f64.powi(3), 1.0 - 0.97_f64.powi(2)],
+            ),
+        ];
+        for (method, want) in cases {
+            let (adjusted, critical) = adjust(&p, 0.05, method);
+            assert!(adjusted[1].is_nan(), "{adjusted:?}");
+            assert!(
+                (adjusted[0] - want[0]).abs() < 1e-12 && (adjusted[2] - want[1]).abs() < 1e-12,
+                "{adjusted:?}"
+            );
+            assert!(critical[0].is_finite() && critical[2].is_finite());
+        }
+    }
 
     #[test]
     fn negative_binomial_series_match_exact_sums_at_large_r() {

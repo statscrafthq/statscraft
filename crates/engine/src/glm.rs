@@ -897,10 +897,16 @@ fn f_table(
     }
 }
 
+/// min(p, 1) for an adjusted significance that keeps a missing one (NaN) missing: `f64::min`
+/// returns 1 for NaN, which reads as "no difference" where there was no test at all.
+pub(crate) fn at_most_one(p: f64) -> f64 {
+    if p > 1.0 { 1.0 } else { p }
+}
+
 pub(crate) fn adjusted(p: f64, m: f64, adjustment: Adjustment) -> f64 {
     match adjustment {
         Adjustment::Lsd => p,
-        Adjustment::Bonferroni => (p * m).min(1.0),
+        Adjustment::Bonferroni => at_most_one(p * m),
         Adjustment::Sidak => 1.0 - (1.0 - p).powf(m),
     }
 }
