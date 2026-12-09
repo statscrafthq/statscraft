@@ -615,6 +615,17 @@ impl Engine {
                 names.push(name);
             }
         }
+        // the bin settings change the counts, not only the look: they get their own warning
+        let (binning, names): (Vec<String>, Vec<String>) = names
+            .into_iter()
+            .partition(|n| n == "X1INTERVAL" || n == "X1START");
+        if !binning.is_empty() {
+            self.warn(format!(
+                "IGRAPH: {} {} ignored: the histogram's bins are chosen as for FREQUENCIES",
+                binning.join(", "),
+                if binning.len() == 1 { "is" } else { "are" }
+            ));
+        }
         if !names.is_empty() {
             self.warn(format!(
                 "IGRAPH: {} only change the look of the chart and are ignored",
