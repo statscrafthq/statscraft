@@ -842,7 +842,10 @@ impl Search<'_> {
                 continuous(2.0).map(|n| (n.ceil(), 0.0))
             }
             PowerKind::MeansIndependent => {
-                continuous(2.0).map(|n| (n.ceil(), (n * r).ceil().max(2.0)))
+                // Welch's degrees of freedom need a second group of more than one case: the
+                // search starts where n2 is 2 (at n2 = 1 the power is not defined)
+                let start = if m.equal { 2.0 } else { 2.0_f64.max(2.0 / r) };
+                continuous(start).map(|n| (n.ceil(), (n * r).ceil().max(2.0)))
             }
             PowerKind::ProportionsOneSample if m.binomial => {
                 let f = |n: f64| self.gap(n, target);

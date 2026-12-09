@@ -427,3 +427,17 @@ fn linear_regression_fixed_and_random_predictors() {
     let r = run(&format!("{full} MODEL=RANDOM."));
     close(at(&r.table, 0, "Power"), 0.7525770242, 1e-8);
 }
+
+#[test]
+fn separate_variances_find_a_size_for_a_small_ratio() {
+    // the second group half or less the size of the first: the search starts where n2 is 2,
+    // since Welch's degrees of freedom are not defined at n2 = 1. The smallest n1 by the
+    // oracle (lab/oracles/w4e-G-audit/power_independent_welch.R) is 175 with n2 = 88, power 0.801.
+    let r = run("POWER MEANS INDEPENDENT /PARAMETERS POWER=0.8 NRATIO=0.5 SD=2 3 MEAN=1.");
+    assert_eq!((at(&r.table, 0, "N1"), at(&r.table, 0, "N2")), (175.0, 88.0));
+    assert!(at(&r.table, 0, "Actual Power") >= 0.8);
+    assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+    let r = run("POWER MEANS INDEPENDENT /PARAMETERS POWER=0.8 NRATIO=0.3 SD=2 3 MEAN=1.");
+    assert!(at(&r.table, 0, "Actual Power") >= 0.8);
+    assert!(at(&r.table, 0, "N2") >= 2.0);
+}
