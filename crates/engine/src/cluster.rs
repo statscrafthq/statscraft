@@ -597,6 +597,11 @@ impl Engine {
                 })
         };
         let (rowtype, varname) = (find("ROWTYPE_")?, find("VARNAME_")?);
+        self.same_split(
+            who,
+            data,
+            data.variable_index(rowtype.name()).expect("found"),
+        )?;
         let all: Vec<Variable> = data
             .variables()
             .skip_while(|v| v.name() != varname.name())

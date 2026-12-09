@@ -458,7 +458,8 @@ impl Engine {
                 ));
             }
         };
-        for k in 0..data.case_count() {
+        let at = data.variable_index(rowtype.name()).expect("found");
+        for k in self.split_rows("FACTOR", data, at, source.is_some())? {
             let row = || names.iter().map(|name| number(name, k)).collect::<Vec<_>>();
             match text(&rowtype, k).as_str() {
                 "N" => n = Some(row()),

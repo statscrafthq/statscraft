@@ -1078,3 +1078,60 @@ fn nonpar_corr_ci_uses_the_three_standard_errors_of_spearmans_rho() {
     );
     assert!(engine.warnings().len() > before);
 }
+
+/// A file in the scratch folder of this test process.
+fn scratch_file(name: &str) -> String {
+    let dir = std::env::temp_dir().join(format!("sc-splitmat-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.join(name).to_str().unwrap().replace('\\', "/")
+}
+
+/// A matrix file written under SPLIT FILE holds a set of records per group, with the split
+/// variable before ROWTYPE_. Read without that split, the first group's set stood for the
+/// whole file; it is an error now, in every reader of matrix files.
+#[test]
+fn a_split_matrix_file_read_without_the_split_is_an_error() {
+    let path = scratch_file("split-reg.sav");
+    let write = format!(
+        "{PAY}SORT CASES BY g.\nSPLIT FILE BY g.\nCORRELATIONS y x1 x2 /MATRIX=OUT('{path}').\nSPLIT FILE OFF.\n"
+    );
+    for reader in [
+        format!("REGRESSION MATRIX=IN('{path}') /DEPENDENT=y /METHOD=ENTER x1 x2."),
+        format!("FACTOR MATRIX=IN(COR='{path}')."),
+        format!("RELIABILITY /VARIABLES=y x1 x2 /MATRIX=IN('{path}')."),
+    ] {
+        let message = run_error(&format!("{write}{reader}\n"));
+        assert!(
+            message.contains("written by split-file groups of g"),
+            "{reader}: {message}"
+        );
+    }
+}
+
+/// FACTOR read every record of a split matrix file in each group, so every group got the
+/// last group's correlations. Under the same split each group now reads its own set and
+/// gives what the data of the group give.
+#[test]
+fn factor_reads_the_set_of_its_own_split_group() {
+    let path = scratch_file("split-factor.sav");
+    let split = "SORT CASES BY g.\nSPLIT FILE BY g.\n";
+    let mut engine = Engine::default();
+    let direct = run(
+        &mut engine,
+        &format!("{PAY}{split}FACTOR VARIABLES=y x1 x2 /PRINT=EXTRACTION /CRITERIA=FACTORS(1)."),
+    );
+    let again = run(
+        &mut engine,
+        &format!(
+            "CORRELATIONS y x1 x2 /MATRIX=OUT('{path}').\nFACTOR MATRIX=IN(COR='{path}') /PRINT=EXTRACTION /CRITERIA=FACTORS(1)."
+        ),
+    );
+    for title in ["Communalities", "Component Matrix"] {
+        same(&direct, &again, title);
+    }
+}
+
+/// The manual: a REGRESSION whose matrix replaces the active dataset (MATRIX=OUT(*)) has no
+/// residuals processing, and with SAVE, CASEWISE, RESIDUALS, SCATTERPLOT or PARTIALPLOT it is
+/// not run. Before, it ran and the saved variables were dropped without a word.
+#[test]

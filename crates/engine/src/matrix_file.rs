@@ -291,6 +291,72 @@ impl Engine {
         }
     }
 
+    /// An error unless the split file in effect covers the split variables a matrix file was
+    /// written with: the variables before ROWTYPE_ (at `rowtype`). The manual asks for the
+    /// same split file when the file is read; without it one group would pass for all.
+    pub(crate) fn same_split(
+        &self,
+        who: &str,
+        data: &Dataset,
+        rowtype: usize,
+    ) -> Result<(), Error> {
+        let split_now = |name: &str| {
+            self.split_group
+                .as_ref()
+                .is_some_and(|s| s.iter().any(|(n, _)| n.eq_ignore_ascii_case(name)))
+        };
+        match data
+            .variables()
+            .take(rowtype)
+            .map(|v| v.name())
+            .find(|n| !split_now(n))
+        {
+            Some(name) => Err(Error(format!(
+                "{who}: the matrix file was written by split-file groups of {name}; read it with SPLIT FILE by the same variables"
+            ))),
+            None => Ok(()),
+        }
+    }
+
+    /// The rows of a matrix file that belong to the split group that runs, after checking the
+    /// file's split variables with `same_split`. `from_file` is false for `*`, whose cases are
+    /// the group's already.
+    pub(crate) fn split_rows(
+        &self,
+        who: &str,
+        data: &Dataset,
+        rowtype: usize,
+        from_file: bool,
+    ) -> Result<Vec<usize>, Error> {
+        self.same_split(who, data, rowtype)?;
+        // a file of several split groups: the rows of the group that runs; only the variables
+        // before ROWTYPE_ are split variables of the file
+        let group: Vec<(String, Option<Key>)> = match (from_file, &self.split_group) {
+            (true, Some(split)) => split
+                .iter()
+                .filter(|(name, _)| data.variable_index(name).is_some_and(|i| i < rowtype))
+                .cloned()
+                .collect(),
+            _ => Vec::new(),
+        };
+        let in_group = |case: usize| {
+            group.iter().all(|(name, key)| {
+                let Ok(v) = data.variable(name) else {
+                    return false;
+                };
+                match (v.values(), key) {
+                    (Values::Numeric(values), Some(Key::Number(x))) => values.get(case) == Some(*x),
+                    (Values::Numeric(values), None) => values.get(case).is_none(),
+                    (Values::String(values), Some(Key::Text(x))) => {
+                        values.get(case).trim_end() == x.trim_end()
+                    }
+                    _ => false,
+                }
+            })
+        };
+        Ok((0..data.case_count()).filter(|&c| in_group(c)).collect())
+    }
+
     /// The matrix materials MATRIX=IN names: the active dataset for `*`, else the file or
     /// dataset. `who` names the command in messages.
     pub(crate) fn matrix_materials(
@@ -320,32 +386,7 @@ impl Engine {
             .filter(|v| !v.is_string())
             .map(|v| v.name().to_string())
             .collect();
-        // a file of several split groups: the rows of the group that runs; only the variables
-        // before ROWTYPE_ are split variables of the file
-        let group: Vec<(String, Option<Key>)> = match (source, &self.split_group) {
-            (Some(_), Some(split)) => split
-                .iter()
-                .filter(|(name, _)| data.variable_index(name).is_some_and(|i| i < at(&rowtype)))
-                .cloned()
-                .collect(),
-            _ => Vec::new(),
-        };
-        let in_group = |case: usize| {
-            group.iter().all(|(name, key)| {
-                let Ok(v) = data.variable(name) else {
-                    return false;
-                };
-                match (v.values(), key) {
-                    (Values::Numeric(values), Some(Key::Number(x))) => values.get(case) == Some(*x),
-                    (Values::Numeric(values), None) => values.get(case).is_none(),
-                    (Values::String(values), Some(Key::Text(x))) => {
-                        values.get(case).trim_end() == x.trim_end()
-                    }
-                    _ => false,
-                }
-            })
-        };
-        let rows: Vec<usize> = (0..data.case_count()).filter(|&c| in_group(c)).collect();
+        let rows = self.split_rows(who, &data, at(&rowtype), source.is_some())?;
         Ok(Materials {
             data,
             rows,
