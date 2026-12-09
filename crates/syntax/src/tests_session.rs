@@ -252,6 +252,15 @@ fn file_label_ends_at_the_closing_quote_and_holds_64_bytes() {
         one("FILE LAB 'it''s quoted' trailing words."),
         Command::FileLabel("it's quoted".into(), true)
     );
+    // an apostrophe closes the quoted label, and what follows is dropped without being read
+    assert_eq!(
+        one("FILE LABEL 'Wave's first round.'."),
+        Command::FileLabel("Wave".into(), true)
+    );
+    assert_eq!(
+        one("FILE LABEL \"Wave's first round\"."),
+        Command::FileLabel("Wave's first round".into(), false)
+    );
     let fits = format!("FILE LABEL {}.", "z".repeat(64));
     assert_eq!(one(&fits), Command::FileLabel("z".repeat(64), false));
     let long = format!("FILE LABEL {}.", "z".repeat(65));
