@@ -35,7 +35,10 @@
 //!   the units of a column do not count; RANK and GINV ignore singular values at or below
 //!   max(r, c) * largest * 2.2e-16 (the decomposition runs on the matrix scaled by a power of 2
 //!   to a largest element near 1). GINV of a matrix with a missing or infinite element, or with
-//!   a singular value too large for a number, is missing throughout.
+//!   a singular value too large for a number, is missing throughout, and RANK of it is missing.
+//! - A missing element gives a missing result where it counts: MMAX and MMIN, and the CMAX,
+//!   CMIN, RMAX and RMIN of its column or row, as the sums; GRADE and RNKORDER are missing
+//!   throughout; DESIGN stops with an error.
 //! - A distribution or random function whose parameters are out of range is an error.
 
 use crate::matrix_lang::{Mat, fits};
@@ -212,16 +215,16 @@ pub(crate) fn call(
             "between 0 and 1",
             crate::dist::normal_quantile,
         ),
-        "CMAX" => one(by_columns(a, f64::NEG_INFINITY, f64::max)),
-        "CMIN" => one(by_columns(a, f64::INFINITY, f64::min)),
+        "CMAX" => one(by_columns(a, f64::NEG_INFINITY, larger)),
+        "CMIN" => one(by_columns(a, f64::INFINITY, smaller)),
         "CSUM" => one(by_columns(a, 0.0, |s, v| s + v)),
         "CSSQ" => one(by_columns(a, 0.0, |s, v| s + v * v)),
-        "RMAX" => one(by_columns(&a.transpose(), f64::NEG_INFINITY, f64::max).transpose()),
-        "RMIN" => one(by_columns(&a.transpose(), f64::INFINITY, f64::min).transpose()),
+        "RMAX" => one(by_columns(&a.transpose(), f64::NEG_INFINITY, larger).transpose()),
+        "RMIN" => one(by_columns(&a.transpose(), f64::INFINITY, smaller).transpose()),
         "RSUM" => one(by_columns(&a.transpose(), 0.0, |s, v| s + v).transpose()),
         "RSSQ" => one(by_columns(&a.transpose(), 0.0, |s, v| s + v * v).transpose()),
-        "MMAX" => s(a.data.iter().copied().fold(f64::NEG_INFINITY, f64::max)),
-        "MMIN" => s(a.data.iter().copied().fold(f64::INFINITY, f64::min)),
+        "MMAX" => s(a.data.iter().copied().fold(f64::NEG_INFINITY, larger)),
+        "MMIN" => s(a.data.iter().copied().fold(f64::INFINITY, smaller)),
         "MSUM" => s(a.data.iter().sum()),
         "MSSQ" => s(a.data.iter().map(|v| v * v).sum()),
         "NROW" => s(a.rows as f64),
@@ -361,8 +364,16 @@ pub(crate) fn call(
             one(Mat::new(n, 1, (0..n).map(|i| q.at(i, i)).collect()))
         }
         "RANK" => {
+            // as GINV: a missing or infinite element, or sums of squares that overflow, leave
+            // no singular value to count
+            if a.data.iter().any(|x| !x.is_finite()) {
+                return s(f64::NAN);
+            }
             let (_, q, _) = thin_svd(a);
             let n = a.rows.min(a.cols);
+            if (0..n).any(|k| !q.at(k, k).is_finite()) {
+                return s(f64::NAN);
+            }
             let tolerance = svd_tolerance(a, if n > 0 { q.at(0, 0) } else { 0.0 });
             s((0..n).filter(|&i| q.at(i, i) > tolerance).count() as f64)
         }
@@ -414,6 +425,16 @@ pub(crate) fn call(
 }
 
 /// One value per column, folded from `start`.
+/// The larger of two values, missing when either is (f64::max would drop a missing one).
+fn larger(x: f64, y: f64) -> f64 {
+    if x.is_nan() || y.is_nan() { f64::NAN } else { x.max(y) }
+}
+
+/// The smaller of two values, missing when either is.
+fn smaller(x: f64, y: f64) -> f64 {
+    if x.is_nan() || y.is_nan() { f64::NAN } else { x.min(y) }
+}
+
 fn by_columns(m: &Mat, start: f64, f: impl Fn(f64, f64) -> f64) -> Mat {
     let data = (0..m.cols)
         .map(|j| (0..m.rows).fold(start, |acc, i| f(acc, m.at(i, j))))
@@ -807,6 +828,14 @@ fn design(a: &Mat, warnings: &mut Vec<String>) -> Result<Mat> {
     let mut columns: Vec<Vec<f64>> = Vec::new();
     for j in 0..a.cols {
         let mut values: Vec<f64> = (0..a.rows).map(|i| a.at(i, j)).collect();
+        // a missing value is no category, and the columns a category gives cannot be missing
+        if let Some(i) = values.iter().position(|v| v.is_nan()) {
+            return Err(format!(
+                "DESIGN needs a value in every element, but element ({}, {}) is missing",
+                i + 1,
+                j + 1
+            ));
+        }
         values.sort_by(f64::total_cmp);
         values.dedup();
         if values.len() < 2 {
@@ -836,8 +865,12 @@ fn design(a: &Mat, warnings: &mut Vec<String>) -> Result<Mat> {
     Ok(out)
 }
 
-/// Ranks of the elements, in order by rows for ties, or the mean rank of ties.
+/// Ranks of the elements, in order by rows for ties, or the mean rank of ties. A missing
+/// element makes every rank missing: each rank depends on all the elements.
 fn ranks(a: &Mat, mean_of_ties: bool) -> Mat {
+    if a.data.iter().any(|v| v.is_nan()) {
+        return Mat::filled(a.rows, a.cols, f64::NAN);
+    }
     let mut order: Vec<usize> = (0..a.data.len()).collect();
     order.sort_by(|&x, &y| a.data[x].total_cmp(&a.data[y]).then(x.cmp(&y)));
     let mut out = vec![0.0; a.data.len()];
