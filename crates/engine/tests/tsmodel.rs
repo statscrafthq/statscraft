@@ -456,7 +456,7 @@ fn tsmodel_errors_and_unsupported_parts() {
     for (syntax, wanted) in [
         (
             "TSMODEL /MODEL DEPENDENT=y OUTPMML='m.xml'.",
-            "not supported",
+            "OUTFILE saves the models",
         ),
         (
             "TSMODEL /MODEL DEPENDENT=y /ARIMA AR=0 MA=0 CONSTANT=NO.",

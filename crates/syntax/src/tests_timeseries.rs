@@ -459,6 +459,15 @@ fn tsmodel_blocks_and_globals() {
         ),
         ("TSMODEL /MODEL DEPENDENT=a /ARIMA AR=1.", "MA="),
         ("TSAPPLY /AUXILIARY REESTIMATE=YES.", "MODEL"),
+        // no PMML file: the message names OUTFILE, which saves the models
+        (
+            "TSMODEL /MODEL DEPENDENT=a OUTPMML='m.xml'.",
+            "OUTFILE saves the models",
+        ),
+        (
+            "TSAPPLY /MODEL FILE='m.json' OUTPMML='m.xml'.",
+            "OUTFILE saves the models",
+        ),
         (
             "TSMODEL /AUXILIARY REESTIMATE=YES /MODEL DEPENDENT=a.",
             "REESTIMATE",

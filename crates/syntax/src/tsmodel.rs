@@ -19,7 +19,8 @@
 //!   delay and a transformation. AUTOOUTLIER (once per block) turns on the outlier search for
 //!   the types listed, additive and level shift by default; OUTLIER (repeatable) names one
 //!   outlier by its case or date and type.
-//! - OUTPMML is not supported.
+//! - OUTPMML (a PMML file for other applications) is refused; the error points at OUTFILE,
+//!   which saves the models as our own JSON model file.
 
 use crate::ast::{CasePoint, Command, VarItem};
 use crate::error::SyntaxError;
@@ -600,8 +601,13 @@ fn quoted_ids(p: &mut Parser) -> PResult<Vec<String>> {
     bracketed(p, |p| p.string("a quoted model identifier"))
 }
 
-fn not_supported(p: &Parser, start: usize, what: &str) -> SyntaxError {
-    error(p, start, format!("{what} is not supported"))
+/// OUTPMML: no PMML file is written; OUTFILE saves the models.
+fn outpmml(p: &Parser, start: usize) -> SyntaxError {
+    error(
+        p,
+        start,
+        "OUTPMML (a PMML file for other applications) is not written; OUTFILE saves the models as a JSON model file that TSAPPLY reads",
+    )
 }
 
 pub(crate) fn tsmodel(p: &mut Parser) -> PResult<Command> {
@@ -643,7 +649,7 @@ pub(crate) fn tsmodel(p: &mut Parser) -> PResult<Command> {
                     "DEPENDENT" => block.dependent = variables(p)?,
                     "INDEPENDENT" => block.independent = variables(p)?,
                     "OUTFILE" => block.outfile = Some(p.file("a model file")?),
-                    "OUTPMML" => return Err(not_supported(p, at, "OUTPMML")),
+                    "OUTPMML" => return Err(outpmml(p, at)),
                     _ => block.prefix = p.string("a quoted prefix")?,
                 }
             }
@@ -868,7 +874,7 @@ pub(crate) fn tsapply(p: &mut Parser) -> PResult<Command> {
                 "DROP" => file.drop = quoted_ids(p)?,
                 "KEEP" => file.keep = Some(quoted_ids(p)?),
                 "OUTFILE" => file.outfile = Some(p.file("a model file")?),
-                _ => return Err(not_supported(p, at, "OUTPMML")),
+                _ => return Err(outpmml(p, at)),
             }
         }
         if !seen.contains(&"FILE") {
