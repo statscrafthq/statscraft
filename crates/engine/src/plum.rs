@@ -962,7 +962,8 @@ impl Engine {
                 d.cov[*a]
                     .iter()
                     .zip(&d.cov[*b])
-                    .map(|(x, y)| x.total_cmp(y))
+                    // -0 and 0 are one covariate value
+                    .map(|(x, y)| (x + 0.0).total_cmp(&(y + 0.0)))
                     .find(|o| o.is_ne())
                     .unwrap_or(std::cmp::Ordering::Equal)
             })
