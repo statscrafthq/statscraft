@@ -42,25 +42,6 @@ no test or verification notes, no comparisons with other software, no internal h
 - Inside [DO IF](docs/commands/do-if.md) and [LOOP](docs/commands/loop.md), commands that only change the dictionary (labels, missing values, formats, WEIGHT and the like) or need no data (SET, TITLE, DISPLAY and the like) are no longer refused: they take effect at once and for every case, with a warning that the condition does not apply to them.
 - [CD](docs/commands/cd.md) reads environment variables in the folder ($NAME, ${NAME}, %NAME%), and warns when it leaves out a last part that is neither a folder nor a file.
 - A string variable can take the AHEX format with [FORMATS](docs/commands/formats.md), PRINT FORMATS and WRITE FORMATS (twice its width), which LIST, PRINT and WRITE show as hex digits and data files keep; [ALTER TYPE](docs/commands/alter-type.md) AHEXMIN gives the AHEX format, and an AHEX target sets half its width in bytes. Data files with AHEX strings read with the right width.
-- [PLUM](docs/commands/plum.md) no longer stops with an error when a factor level has all its cases in one category: it names complete and quasi-complete separation in a warning and shows the estimates without standard errors, since they do not exist.
-- PLUM also finds separation when LCONVERGE ends the fit early: it no longer shows the estimates of separated data with standard errors and no warning.
-- [NOMREG](docs/commands/nomreg.md) finds quasi-complete separation when LCONVERGE ends the fit early, and shows the estimates of separated data without standard errors.
-- [CSORDINAL](docs/commands/csordinal.md) finds quasi-complete separation as PLUM does, also when LCONVERGE ends the fit, instead of showing a coefficient of -102 with a standard error of 0.9.
-- [NOMREG](docs/commands/nomreg.md) PRINT=IC alone shows the Model Fitting Information table with AIC and BIC, instead of nothing.
-- NOMREG ignores TEST with a stepwise method on MODEL, with a warning, as the manual says; it used to stop with an error when the method left the tested effect out.
-- [PLUM](docs/commands/plum.md) TEST accepts an effect that is in both LOCATION and SCALE, named once with its location values and then its scale values.
-- NLR and CNLR: a warning says when cases left out because the model could not be computed at the starting values can be computed at the estimates, since the result then depends on the starting values.
-- CNLR: a parameter fixed by an equality, or by a bound the estimates rest on, gets no standard error or confidence interval, and the standard errors and degrees of freedom of the others are those of the free parameters.
-- CNLR: with LOSS and a weight that the model program recomputes, the fit now reaches the minimum of the weighted loss; before, the change of the weight was left out of the search direction.
-- CNLR: with LOSS, SAVE DERIVATIVES writes derivatives of the loss for every parameter, also for those the derivatives program leaves out; before, these were derivatives of the predicted value.
-- CNLR: LFTOLERANCE (or FTOLERANCE) now decides how far the bounds and linear constraints may be missed; bounds that can only be met within it no longer stop the run.
-- CNLR: CRITERIA accepts MITER for MINORITERATION.
-- [2SLS](docs/commands/2sls.md) leaves out, with a warning, an instrument that is a linear combination of the instruments before it, instead of stopping: the estimates are the same without it.
-- [CONJOINT](docs/commands/conjoint.md) warns that it does not use case weights; every case counts once.
-- CONJOINT simulations: two profiles whose predicted scores are equal share the maximum-utility probability even when the fit leaves them a rounding error apart.
-- CONJOINT fits IDEAL and ANTIIDEAL factors on their centred values: levels far from 0 (such as 1000001 to 1000003) no longer lose digits or stop the analysis.
-- CONJOINT on a plan with no more profiles than the model has terms warns that the fit reproduces the preferences, and leaves the significance of Pearson's R and Kendall's tau empty instead of showing 0.
-- BAYES REGRESSION and BAYES ANOVA give the same sums of squares, Bayes factors and posteriors when the dependent variable or a covariate is moved by a large constant (a year, a code in the millions); only the intercept or the group means move with it.
 
 ## 0.62.0 (2026-12-08)
 
