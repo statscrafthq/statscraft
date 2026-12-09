@@ -276,7 +276,7 @@ fn a_failing_run_saves_nothing() {
 }
 
 /// A run that stops at an error shows the output of the commands before it and writes it to the
-/// workbook, with a note of where it stopped; a file written before the error stays and is named.
+/// workbook, with a note of where it stopped; a data file saved before the error stays and is named.
 #[test]
 fn a_run_that_stops_shows_and_exports_the_output_before_the_error() {
     let dir = Workdir::new("stopped");
@@ -289,7 +289,7 @@ fn a_run_that_stops_shows_and_exports_the_output_before_the_error() {
     assert!(!out.status.success());
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains("### "), "the tables before the error: {text}");
-    assert!(text.contains("written before the error: kept.sav"), "{text}");
+    assert!(text.contains("data file saved before the error: kept.sav"), "{text}");
     assert!(text.contains("stopped after 3 command(s)"), "{text}");
     let errors = String::from_utf8_lossy(&out.stderr);
     assert!(errors.contains("error: line 4"), "{errors}");
@@ -313,7 +313,7 @@ fn a_run_that_stops_shows_and_exports_the_output_before_the_error() {
         .map(|c| c["name"].as_str().unwrap())
         .collect();
     assert_eq!(names, ["GET", "FREQUENCIES", "SAVE"]);
-    assert_eq!(report["written"], serde_json::json!(["kept.sav"]));
+    assert_eq!(report["saved_data_files"], serde_json::json!(["kept.sav"]));
     assert!(out.stderr.is_empty(), "the JSON alone tells it");
 
     // an error before any command ran is reported as before, with no commands

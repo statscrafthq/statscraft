@@ -83,8 +83,8 @@ statistics command syntax (COMPUTE, RECODE, FREQUENCIES, CTABLES and so on). Use
   settings, macros and named datasets between runs; `statscraft describe -s work --json` shows them.
 - Read the JSON. If "ok" is false, fix the line and column given in "errors" (use "expected" and
   "hint") and run the same lines again; a failed run leaves the data as it was, but files that
-  commands before the error wrote or erased stay changed ("written" lists those SAVE and its
-  kin wrote), and "commands" holds the tables of the commands before it. Read "warnings" of every
+  commands before the error wrote or erased stay changed ("saved_data_files" lists the data files
+  SAVE and its kin wrote, not the other files), and "commands" holds the tables of the commands before it. Read "warnings" of every
   command and "changes" to confirm what happened to the data.
 - If I have the Statscraft window open, use `-s gui` instead of `-s work`, so I see every result.
   Each run that works is added to the syntax window Agent there; with `-s work` it goes to

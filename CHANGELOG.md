@@ -45,7 +45,7 @@ no test or verification notes, no comparisons with other software, no internal h
 
 ## Unreleased
 
-- A run that stops at an error keeps the output of the commands before it: their tables show and go to the workbook, and the files they wrote are listed, while the run's changes to the data are dropped as before.
+- A run that stops at an error keeps the output of the commands before it: their tables show and go to the workbook, and the data files SAVE and its kin wrote are listed, while the run's changes to the data are dropped as before.
 - MATRIX: the tables PRINT and DISPLAY made before an error in the program still show, and an error writing a file of SAVE, MSAVE or WRITE at END MATRIX points to the statement that named the file.
 
 ## 0.62.0 (2026-12-08)

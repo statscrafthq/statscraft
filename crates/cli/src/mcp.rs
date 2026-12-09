@@ -37,8 +37,8 @@ CTABLES and so on) on the user's data files. Work in this loop:
 5. Read ok, errors (with line, column, expected and hint) and the warnings of each command. Fix the \
 line an error points to and run the same syntax again; a failed run leaves the session's data as \
 it was, but files that commands before the failing one wrote or erased stay changed. A run \
-that stopped after some commands still gives their tables in commands, and in written the \
-files they wrote.
+that stopped after some commands still gives their tables in commands, and in \
+saved_data_files the data files SAVE and its kin wrote (other files they wrote are not listed).
 6. Report numbers exactly as the result tables give them. Never compute statistics yourself.
 Nothing is written to disk unless the syntax or the xlsx argument says so; many commands write \
 files (SAVE, XSAVE, WRITE, OUTPUT SAVE, OUTPUT EXPORT, OMS, the OUTFILE of procedures) and ERASE \

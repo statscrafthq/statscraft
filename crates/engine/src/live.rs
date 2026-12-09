@@ -373,14 +373,34 @@ pub fn endpoint_file() -> PathBuf {
     base.join("statscraft").join("gui.json")
 }
 
-/// The reply to a run or a check: exactly what `statscraft run --session gui` prints.
+/// The reply to a run or a check: exactly what `statscraft run --session gui` prints. A run
+/// that stopped after some commands is a failure, so that every command line fails on it; its
+/// result goes with the first error as `stopped_run`, for one that shows it (`stopped_reply`).
 pub fn reply(result: &mut Result<RunResult, Vec<Failure>>, request: &Request) -> Response {
     match result {
+        Ok(result) if !result.ok => {
+            result.session = Some(SESSION.into());
+            let mut errors = result.errors.clone();
+            let json = result.output(true, request.action == Action::Check);
+            if let Some(first) = errors.first_mut() {
+                first.stopped_run = Some(json);
+            }
+            Err(errors)
+        }
         Ok(result) => {
             result.session = Some(SESSION.into());
             Ok(result.output(request.json, request.action == Action::Check))
         }
         Err(errors) => Err(errors.clone()),
+    }
+}
+
+/// The JSON result of a run that stopped after some commands, from the window's failure
+/// reply (see `reply`); the errors as they are for any other failure.
+pub fn stopped_reply(errors: Vec<Failure>) -> Result<String, Vec<Failure>> {
+    match errors.first().and_then(|e| e.stopped_run.clone()) {
+        Some(json) => Ok(json),
+        None => Err(errors),
     }
 }
 
@@ -1267,6 +1287,30 @@ mod tests {
             !Path::new("mine.sav").exists(),
             "nothing in the process's folder"
         );
+    }
+
+    /// A run that stopped after some commands replies as a failure, so a command line that
+    /// does not know `stopped_run` still fails; one that does reads the output before the error.
+    #[test]
+    fn a_stopped_run_replies_as_a_failure_that_holds_its_output() {
+        let dir = folder("stopped");
+        let source = "DATA LIST FREE /x.\nBEGIN DATA\n1 2\nEND DATA.\nLIST.\n\
+                      SAVE OUTFILE='kept.sav'.\nLIST nothing.";
+        let mut session = Session::default();
+        let errors = answer(&mut session, &run_in(&dir, source)).unwrap_err();
+        assert_eq!(errors[0].line, Some(7));
+        assert!(errors[0].stopped_run.is_some());
+        let result: RunResult = serde_json::from_str(&stopped_reply(errors).unwrap()).unwrap();
+        assert!(!result.ok);
+        assert_eq!(result.errors[0].line, Some(7));
+        assert!(result.errors[0].stopped_run.is_none(), "not nested");
+        assert_eq!(result.commands.last().unwrap().name, "SAVE");
+        assert_eq!(result.saved_data_files, ["kept.sav"]);
+        // an error before any command ran replies as always
+        let errors = answer(&mut session, &run_in(&dir, "LIST nothing.")).unwrap_err();
+        assert!(errors[0].stopped_run.is_none());
+        assert!(stopped_reply(errors).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

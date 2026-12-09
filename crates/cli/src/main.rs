@@ -1012,7 +1012,8 @@ fn read_output(
 /// Sends a run or check to the window and writes the workbook from its reply.
 fn run_in_window(request: Request, xlsx: &XlsxArgs) -> Result<RunResult, Vec<Failure>> {
     let check_only = request.action == Action::Check;
-    let reply = live::send(&live::endpoint_file(), request)?;
+    // a run that stopped after some commands comes as a failure that holds their output
+    let reply = live::send(&live::endpoint_file(), request).or_else(live::stopped_reply)?;
     let mut result: RunResult = serde_json::from_str(&reply).map_err(|e| {
         vec![Failure::plain(
             "session",

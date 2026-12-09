@@ -35,7 +35,7 @@ LIST.",
     let list = stopped.commands.iter().find(|c| c.name == "LIST").unwrap();
     assert_eq!(list.tables.len(), 1);
     assert_eq!(list.tables[0].rows.len(), 2);
-    assert_eq!(stopped.written, ["before.sav"]);
+    assert_eq!(stopped.saved_data_files, ["before.sav"]);
     assert!(dir.join("before.sav").exists());
     // the data changes of the run are dropped, and taking the record empties it
     assert!(s.dataset().is_none());

@@ -28,6 +28,11 @@ pub struct Failure {
     pub expected: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hint: Option<String>,
+    /// Only on the first error of the window's reply to a run that stopped after some
+    /// commands: the run's result as JSON, with their output. A command line that does not
+    /// know this field reads the errors alone and fails, as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped_run: Option<String>,
 }
 
 impl Failure {
@@ -40,6 +45,7 @@ impl Failure {
             column: None,
             expected: vec![],
             hint: None,
+            stopped_run: None,
         }
     }
 
@@ -135,10 +141,11 @@ fn own_name<'a>(command: &str, message: &'a str) -> Option<(&'a str, &'a str)> {
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Stopped {
     pub commands: Vec<CommandResult>,
-    /// The files SAVE, SAVE TRANSLATE, SAVE CODEPAGE and EXPORT wrote, as the commands named
-    /// them; they stay written.
+    /// The data files SAVE, SAVE TRANSLATE, SAVE CODEPAGE and EXPORT wrote, as the commands
+    /// named them; they stay written. Other files the commands wrote stay too, but are not
+    /// listed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub written: Vec<String>,
+    pub saved_data_files: Vec<String>,
 }
 
 /// A run's failures, with what it did before them.
@@ -242,9 +249,10 @@ pub struct RunResult {
     /// commands before it, and nothing of the session changed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub errors: Vec<Failure>,
-    /// A run that stopped: the files its commands wrote before the error, which stay.
+    /// A run that stopped: the data files SAVE and its kin wrote before the error, which stay
+    /// (see `Stopped::saved_data_files`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub written: Vec<String>,
+    pub saved_data_files: Vec<String>,
 }
 
 impl RunResult {
@@ -259,7 +267,7 @@ impl RunResult {
             dataset: None,
             saved: false,
             errors,
-            written: stopped.written,
+            saved_data_files: stopped.saved_data_files,
         }
     }
 
@@ -296,8 +304,8 @@ impl RunResult {
         commands_markdown(&mut out, &self.commands, vega_lite);
         if !self.ok {
             // the errors go to standard error, after this
-            for file in &self.written {
-                let _ = writeln!(out, "written before the error: {file}");
+            for file in &self.saved_data_files {
+                let _ = writeln!(out, "data file saved before the error: {file}");
             }
             let count = self.commands.len();
             let end = "nothing of the session changed";
@@ -1233,7 +1241,7 @@ fn run(
     let kept = |engine: &Engine| (engine.settings_syntax(), engine.random_state());
     let kept_before = kept(&engine);
     let mut outputs = Vec::new();
-    let mut written = Vec::new();
+    let mut saved = Vec::new();
     let lines_of = SourceLines::new(source);
     for (raw, command) in &commands {
         let fail = |e: crate::Error| {
@@ -1253,12 +1261,12 @@ fn run(
         };
         engine.set_command_place(&raw.name, raw.first_line);
         // the output of the commands before an error stays with the failure
-        let halt = |failures: Vec<Failure>, outputs: Vec<CommandResult>, written: Vec<String>| {
+        let halt = |failures: Vec<Failure>, outputs: Vec<CommandResult>, saved: Vec<String>| {
             Halt {
                 failures,
                 stopped: Stopped {
                     commands: outputs,
-                    written,
+                    saved_data_files: saved,
                 },
             }
         };
@@ -1291,14 +1299,14 @@ fn run(
                         modified: Vec::new(),
                     });
                 }
-                return Err(halt(failure, outputs, written));
+                return Err(halt(failure, outputs, saved));
             }
         };
-        if let Some(file) = written_file(command).filter(|_| !engine.dry_run) {
-            written.push(file);
+        if let Some(file) = saved_data_file(command).filter(|_| !engine.dry_run) {
+            saved.push(file);
         }
         if let Err(e) = engine.format_new_variables(command, &names) {
-            return Err(halt(fail(e), outputs, written));
+            return Err(halt(fail(e), outputs, saved));
         }
         // under SET DECIMAL=COMMA the tables show the comma where the setting's mark goes
         // and so do the numbers in the texts a procedure writes, but not those of the user's data
@@ -1369,7 +1377,7 @@ fn run(
         }
         let stopped = Stopped {
             commands: outputs,
-            written,
+            saved_data_files: saved,
         };
         return Err(Halt {
             failures: vec![failure],
@@ -1413,14 +1421,14 @@ fn run(
                 || kept_before != kept(&engine)),
         commands: outputs,
         errors: Vec::new(),
-        written: Vec::new(),
+        saved_data_files: Vec::new(),
     };
     Ok((engine, result, summary))
 }
 
 /// The file a command that ran wrote at once, as it names it: SAVE, SAVE TRANSLATE to a file,
 /// SAVE CODEPAGE and EXPORT. (PRINT, WRITE and XSAVE write at the next data pass.)
-fn written_file(command: &Command) -> Option<String> {
+fn saved_data_file(command: &Command) -> Option<String> {
     let file = match command {
         Command::Save { outfile, .. } => outfile,
         Command::SaveTranslate(save) => &save.outfile,

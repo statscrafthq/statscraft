@@ -89,7 +89,7 @@ statscraft run -s demo -e "FREQUENCIES VARIABLES=gender."
 echo "DESCRIPTIVES VARIABLES=age spend." | statscraft run -s demo -
 ```
 
-For the session a run is all or nothing: when any command fails, the session stays as it was. The output does not: the run stops at the failing command, prints the tables of the commands before it, writes them to the `--xlsx` workbook followed by a "Run stopped" sheet with the error, and exits with an error. With `--json` the result has `"ok": false`, the `errors`, the `commands` before the error and, under `written`, the files `SAVE`, `SAVE TRANSLATE`, `SAVE CODEPAGE` and `EXPORT` wrote before it. Files that earlier commands wrote or deleted (`SAVE`, `WRITE`, `ERASE` and the like) stay written or deleted.
+For the session a run is all or nothing: when any command fails, the session stays as it was. The output does not: the run stops at the failing command, prints the tables of the commands before it, writes them to the `--xlsx` workbook followed by a "Run stopped" sheet with the error, and exits with an error. With `--json` the result has `"ok": false`, the `errors`, the `commands` before the error and, under `saved_data_files`, the data files `SAVE`, `SAVE TRANSLATE`, `SAVE CODEPAGE` and `EXPORT` wrote before it; other files the commands wrote (`WRITE`, `XSAVE`, a procedure's `OUTFILE`, `OUTPUT SAVE`, `OMS` and the like) are not listed there. Files that earlier commands wrote or deleted (`SAVE`, `WRITE`, `ERASE` and the like) stay written or deleted.
 
 ## check
 
