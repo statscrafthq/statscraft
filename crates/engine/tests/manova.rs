@@ -1321,6 +1321,89 @@ fn predicted_means_tables_and_casewise_residuals() {
     assert_eq!(pm.rows.len(), 6);
 }
 
+/// With a continuous variable in DESIGN the fit varies inside a cell, so a cell's predicted mean
+/// is the case-weighted mean of its cases' fitted values (the manual does not cover this case).
+/// R (lab oracle manova-continuous-pmeans): lm of each dependent on factor(a) + factor(b) + x,
+/// fitted values averaged by cell; residuals over the root of the WITHIN+RESIDUAL mean square.
+/// With an analysis covariate the adjusted mean leaves the covariate's part out and the estimated
+/// mean comes from the fit without it; with weights everything is weighted, the error df being
+/// the sum of the weights less the rank; under SPLIT FILE each group is its own fit.
+#[test]
+fn predicted_means_with_a_continuous_variable_in_the_design() {
+    let pm = "Observed and Predicted Means";
+    let ca = "Combined Adjusted Means";
+    let (charts, t) = charts_of(&format!(
+        "{DATA}\nMANOVA y1 y2 BY a(1,3) b(1,2) WITH x /ANALYSIS=y1 y2 /PMEANS=TABLES(a) PLOT \
+         /DESIGN a b x."
+    ));
+    check(
+        &t,
+        &[
+            (pm, "y1 / 1 / 1", "Obs. Mean", 17.14),
+            (pm, "y1 / 1 / 1", "Adj. Mean", 17.0262460711874),
+            (pm, "y1 / 1 / 1", "Est. Mean", 17.0262460711874),
+            (pm, "y1 / 1 / 1", "Raw Resid.", 0.113753928812617),
+            (pm, "y1 / 1 / 1", "Std. Resid.", 0.0590333710540886),
+            (pm, "y1 / 3 / 2", "Adj. Mean", 24.1954689990971),
+            (pm, "y1 / 3 / 2", "Std. Resid.", 0.0974934674042441),
+            (pm, "y2 / 1 / 1", "Adj. Mean", 37.962172645715),
+            (pm, "y2 / 1 / 1", "Std. Resid.", -0.351744515078766),
+            (ca, "y1 / 1", "Weighted Mean", 17.5),
+            (ca, "y1 / 1", "Unweighted Mean", 17.4605205059323),
+            (ca, "y2 / 1", "Weighted Mean", 38.7454545454545),
+            (ca, "y2 / 1", "Unweighted Mean", 38.6801810538096),
+        ],
+    );
+    // the plot shows the same adjusted means, y1's cells then y2's
+    let means = points(chart(&charts, "MANOVA: predicted means of the cells"));
+    assert_eq!(means.len(), 12);
+    assert!((means[0].1 - 17.0262460711874).abs() < 1e-9, "{means:?}");
+    assert!((means[6].1 - 37.962172645715).abs() < 1e-9, "{means:?}");
+    // a covariate of the analysis beside the continuous design variable
+    let t = run(&format!(
+        "{DATA}\nMANOVA y1 BY a(1,3) b(1,2) WITH x y3 /ANALYSIS=y1 WITH y3 /PMEANS /DESIGN a b x."
+    ));
+    check(
+        &t,
+        &[
+            (pm, "y1 / 1 / 1", "Adj. Mean", 15.8653322552325),
+            (pm, "y1 / 1 / 1", "Est. Mean", 17.0262460711874),
+            (pm, "y1 / 1 / 1", "Std. Resid.", 0.0580756812555818),
+        ],
+    );
+    // case weights
+    let t = run(&format!(
+        "{DATA}\nCOMPUTE w = 1 + (y3 > 12).\nWEIGHT BY w.\nMANOVA y1 y2 BY a(1,3) b(1,2) WITH x \
+         /ANALYSIS=y1 y2 /PMEANS=TABLES(a) /DESIGN a b x."
+    ));
+    check(
+        &t,
+        &[
+            (pm, "y1 / 1 / 2", "Obs. Mean", 18.6714285714286),
+            (pm, "y1 / 1 / 2", "Adj. Mean", 18.553882787795),
+            (pm, "y1 / 1 / 2", "Std. Resid.", 0.0617742740216496),
+            (pm, "y2 / 2 / 2", "Est. Mean", 40.9224061255101),
+            (pm, "y2 / 2 / 2", "Std. Resid.", -0.0464746298505537),
+            (ca, "y1 / 1", "Weighted Mean", 17.7705882352941),
+            (ca, "y1 / 1", "Unweighted Mean", 17.8880824181692),
+        ],
+    );
+    // split groups
+    let t = run(&format!(
+        "{DATA}\nCOMPUTE g = (y3 > 12).\nSORT CASES BY g.\nSPLIT FILE BY g.\n\
+         MANOVA y1 BY a(1,3) b(1,2) WITH x /ANALYSIS=y1 /PMEANS /DESIGN a b x."
+    ));
+    check(
+        &t,
+        &[
+            (pm, "1 / y1 / 1 / 2", "Obs. Mean", 23.9),
+            (pm, "1 / y1 / 1 / 2", "Adj. Mean", 21.7144012824317),
+            (pm, "1 / y1 / 1 / 2", "Std. Resid.", 1.0319955346642),
+            (pm, "1 / y1 / 2 / 2", "Est. Mean", 20.9942617831815),
+        ],
+    );
+}
+
 #[test]
 fn covariates_that_vary_over_the_times() {
     // R: lm of the transformed scores on the groups and the same transformation of v4 to v6

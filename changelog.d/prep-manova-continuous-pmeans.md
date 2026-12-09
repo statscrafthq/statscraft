@@ -1,0 +1,1 @@
+- [MANOVA](docs/commands/manova.md) PMEANS works when DESIGN names a continuous variable: a cell's adjusted and estimated means are the means of its cases' fitted values, and the residuals, TABLES and PLOT follow from them.
