@@ -1433,6 +1433,9 @@ impl Engine {
                 continue;
             }
             let mut warnings = Vec::new();
+            // the identifier of a new highest-level record goes in only after DUPLICATE=CASE has
+            // built the case of the record before it, which keeps its own identifier
+            let mut new_id = None;
             if let Some(case) = &file_type.case {
                 let field = id_field(case, walk.sections[s].spec.case);
                 let value = read_id(&field, &record, reading, &mut warnings);
@@ -1441,7 +1444,7 @@ impl Engine {
                         Read::Number(n) => Read::Number(*n),
                         Read::Text(t) => Read::Text(t.clone()),
                     });
-                    self.set_id(case, value)?;
+                    new_id = Some((case, value));
                 } else if let Some(top) = &top
                     && !same(top, &value)
                 {
@@ -1489,6 +1492,9 @@ impl Engine {
                 }
                 let names = blank(self, level);
                 self.reset(&names)?;
+            }
+            if let Some((case, value)) = new_id {
+                self.set_id(case, value)?;
             }
             self.state().warnings.extend(warnings);
             self.set_id(&file_type.record, id)?;

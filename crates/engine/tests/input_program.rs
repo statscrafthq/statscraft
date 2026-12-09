@@ -1086,6 +1086,21 @@ fn spread_no_gives_the_field_to_its_first_plot_only() {
 }
 
 #[test]
+fn a_case_built_for_a_record_without_records_below_keeps_its_own_identifier() {
+    // households 12 and 14 have no person record; 12 is followed by another household record,
+    // so DUPLICATE=CASE builds its case, with its own identifier and income; 14 ends the file
+    // and so is no duplicate
+    let (s, _) = ran("FILE TYPE NESTED RECORD=#kind 1 CASE=house 3-4 DUPLICATE=CASE.\n\
+         RECORD TYPE 1.\nDATA LIST / income 6-8.\nRECORD TYPE 2.\nDATA LIST / years 6-7.\n\
+         END FILE TYPE.\nBEGIN DATA\n1 11 410\n2 11 34\n1 12 275\n1 13 520\n2 13 61\n\
+         1 14 330\nEND DATA.");
+    let data = s.dataset().unwrap();
+    assert_eq!(whole(data, "house"), [11.0, 12.0, 13.0]);
+    assert_eq!(whole(data, "income"), [410.0, 275.0, 520.0]);
+    assert_eq!(numbers(data, "years"), [Some(34.0), None, Some(61.0)]);
+}
+
+#[test]
 fn duplicate_and_missing_records_of_a_nested_file() {
     // a field record with no plot below it, just before the record of field 2
     let duplicated = FARMS.replace(

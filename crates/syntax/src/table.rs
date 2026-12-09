@@ -389,7 +389,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  commands go from the highest level to the lowest; each lowest-level record is a case\n\
                  with the values of the records above it. Defaults: WILD=NOWARN (WARN for grouped),\n\
                  DUPLICATE and MISSING WARN for grouped and NOWARN for nested, ORDERED=YES (grouped\n\
-                 only); DUPLICATE=CASE (nested) makes a case of a record that has no records below it.",
+                 only); DUPLICATE=CASE (nested) makes a case of a record that another record of its\n\
+                 type follows before any record below it, so not of such a record at the end of the file.",
         example: "FILE TYPE GROUPED RECORD=#kind 6 CASE=runner 1-4.\nRECORD TYPE 1.\nDATA LIST /club 8-9 (A).\nRECORD TYPE 2.\nDATA LIST /sprint 8-10.\nEND FILE TYPE.",
         parse: input_program::file_type,
     },
