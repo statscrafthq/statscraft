@@ -591,6 +591,37 @@ fn eigenvalues_of_a_small_block_and_of_very_large_or_small_matrices() {
 }
 
 #[test]
+fn singular_values_rank_and_ginv_of_very_large_or_small_matrices() {
+    // {2, 1; 1, 2} times s has the singular values 3 s and s and the inverse
+    // {2, -1; -1, 2} / (3 s); {1, 1; 1, 1} times s has rank 1 and the Moore-Penrose inverse
+    // {1, 1; 1, 1} / (4 s) (R's svd, qr and MASS::ginv, lab oracle matrix-f6/f6_svd.R)
+    let tables = matrix(
+        "PRINT (SVAL({2, 1; 1, 2} * 1E80)) /FORMAT=E20.12.\n\
+         PRINT (RANK({1, 1; 1, 1} * 1E80)).\n\
+         PRINT (GINV({1, 1; 1, 1} * 1E80)) /FORMAT=E20.12.\n\
+         PRINT (SVAL({2, 1; 1, 2} * 1E-165)) /FORMAT=E20.12.\n\
+         PRINT (RANK({1, 1; 1, 1} * 1E-165)).\n\
+         PRINT (GINV({2, 1; 1, 2} * 1E-165)) /FORMAT=E20.12.\n\
+         CALL SVD({2, 1; 1, 2} * 1E80, U, Q, V).\n\
+         PRINT Q /FORMAT=E20.12.",
+    );
+    relatively_close(&numbers(&tables[0]), &[&[3e80], &[1e80]], 1e-12, "SVAL large");
+    assert_eq!(numbers(&tables[1]), [[1.0]], "RANK large");
+    relatively_close(
+        &numbers(&tables[2]),
+        &[&[2.5e-81, 2.5e-81], &[2.5e-81, 2.5e-81]],
+        1e-12,
+        "GINV large",
+    );
+    relatively_close(&numbers(&tables[3]), &[&[3e-165], &[1e-165]], 1e-12, "SVAL small");
+    assert_eq!(numbers(&tables[4]), [[1.0]], "RANK small");
+    let (a, b) = (2.0 / 3.0 * 1e165, -1.0 / 3.0 * 1e165);
+    relatively_close(&numbers(&tables[5]), &[&[a, b], &[b, a]], 1e-12, "GINV small");
+    let q = numbers(&tables[6]);
+    relatively_close(&[vec![q[0][0]], vec![q[1][1]]], &[&[3e80], &[1e80]], 1e-12, "CALL SVD");
+}
+
+#[test]
 fn random_matrices_follow_set_seed() {
     let (session, tables, _) = run(
         "SET SEED=12345.\nMATRIX.\nPRINT UNIFORM(1, 3).\nEND MATRIX.\n\
