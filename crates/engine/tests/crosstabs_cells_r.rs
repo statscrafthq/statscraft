@@ -169,3 +169,25 @@ fn near(got: f64, want: f64, tolerance: f64, what: &str) {
         "{what}: {got} vs {want}"
     );
 }
+
+#[test]
+fn hidesmallcounts_hides_counts_below_the_cutoff_and_their_percentages() {
+    let t = run("CROSSTABS r BY c /CELLS=COUNT ROW /HIDESMALLCOUNTS COUNT=7.");
+    let table = t.iter().find(|t| t.title == "r by c").expect("the table");
+    let of = |name: &str| -> Vec<&Vec<Cell>> {
+        table.rows.iter().filter(|r| text(&r[1]) == name).collect()
+    };
+    // counts 3, 6 and 4 are below 7 and show as "<7"; 7 itself stays
+    let counts = of("Count");
+    assert_eq!(number(&counts[0][2]), 12.0);
+    assert_eq!(number(&counts[0][3]), 7.0);
+    assert_eq!(text(&counts[0][4]), "<7");
+    assert_eq!(text(&counts[1][4]), "<7");
+    assert_eq!(text(&counts[2][2]), "<7");
+    assert_eq!(number(&counts[2][5]), 33.0);
+    // their row percentages are hidden too; the others keep their values
+    let percents = of("Row %");
+    assert_eq!(percents[0][4], Cell::Empty);
+    assert_eq!(percents[2][2], Cell::Empty);
+    assert!((number(&percents[0][3]) - 700.0 / 22.0).abs() < 1e-9);
+}

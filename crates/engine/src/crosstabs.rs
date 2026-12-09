@@ -738,11 +738,20 @@ fn tables(
                         None => "Total".into(),
                     }));
                     row.push(Cell::Text(cell_name(statistic).into()));
+                    // HIDESMALLCOUNTS: a count below n shows as "<n", its percentages empty
+                    let shown = |j: Option<usize>| match command.hide_small_counts {
+                        Some(n) if block.count(i, j) < f64::from(n) => match statistic {
+                            C::Count => Cell::Text(format!("<{n}")),
+                            C::Row | C::Column | C::Total => Cell::Empty,
+                            _ => block.cell(statistic, i, j),
+                        },
+                        _ => block.cell(statistic, i, j),
+                    };
                     row.extend(own.iter().map(|j| match j {
-                        Some(j) => block.cell(statistic, i, Some(*j)),
+                        Some(j) => shown(Some(*j)),
                         None => Cell::Empty,
                     }));
-                    row.push(block.cell(statistic, i, None));
+                    row.push(shown(None));
                     rows.push(row);
                 }
             }

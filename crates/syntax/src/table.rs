@@ -1348,7 +1348,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  \x20\x20\x20\x20\x20\x20\x20\x20\x20\x20[/FORMAT=AVALUE | DVALUE TABLES | NOTABLES]\n\
                  \x20\x20\x20\x20\x20\x20\x20\x20\x20\x20[/COUNT=[ASIS | CASE | CELL] [ROUND | TRUNCATE]] [/BARCHART]\n\
                  \x20\x20\x20\x20\x20\x20\x20\x20\x20\x20[/WRITE[=NONE | CELLS | ALL]]\n\
-                 \x20\x20\x20\x20\x20\x20\x20\x20\x20\x20[/METHOD=MC [CIN(99)] [SAMPLES(10000)] | EXACT [TIMER(5)]].\n\
+                 \x20\x20\x20\x20\x20\x20\x20\x20\x20\x20[/METHOD=MC [CIN(99)] [SAMPLES(10000)] | EXACT [TIMER(5)]]\n\
+                 \x20\x20\x20\x20\x20\x20\x20\x20\x20\x20[/HIDESMALLCOUNTS [COUNT=5]].\n\
                  The command makes one contingency table per pair of row and column variable; layer variables split\n\
                  it into blocks. The first TABLES= keyword may be left out. A Case Processing Summary comes first:\n\
                  the valid, missing and total cases of each table (weighted). CELLS defaults to COUNT; CELLS alone is\n\
@@ -1388,6 +1389,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  category, counts summed over the layers; with MISSING=REPORT the user-missing values that occur\n\
                  take part too, marked (missing). FORMAT also accepts BOX, NOBOX, INDEX, NOINDEX, PIVOT and NOPIVOT,\n\
                  which change nothing, with one warning.\n\
+                 HIDESMALLCOUNTS shows a count below COUNT (5 when left out) as \"<n\", n being that number, in the\n\
+                 cells and the totals, and leaves its row, column and total percentages empty; COUNT is 0 (no\n\
+                 cutoff) or a whole number of 2 or more. It works in general mode only, not with VARIABLES.\n\
                  WRITE writes one record per cell to the file of the PROCEDURE OUTPUT before the command, after an\n\
                  Output File Summary table. Columns 1-16 hold the split-file group (from 1), table number and count\n\
                  as whole numbers; then come the row, column and control values in 8-column fields (whole numbers in\n\

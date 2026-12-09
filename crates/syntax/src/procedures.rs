@@ -42,7 +42,7 @@ const STATISTICS: [(&str, &[Stat]); 14] = [
     ),
 ];
 
-const CROSSTABS_SUBCOMMANDS: [&str; 1] = ["EXACT"];
+const CROSSTABS_SUBCOMMANDS: [&str; 2] = ["EXACT", "SHOWDIM"];
 
 const CELLS: [(&str, &[CrosstabsCell]); 10] = [
     ("COUNT", &[CrosstabsCell::Count]),
@@ -384,10 +384,12 @@ pub(crate) fn crosstabs(p: &mut Parser) -> PResult<Command> {
         method: None,
         write: None,
         layout_words: Vec::new(),
+        hide_small_counts: None,
     };
     let mut cells: Option<Vec<CrosstabsCell>> = None;
     let mut no_tables = false;
-    const NAMED: [&str; 10] = [
+    let mut hide_at = None;
+    const NAMED: [&str; 12] = [
         "TABLES",
         "VARIABLES",
         "CELLS",
@@ -398,6 +400,8 @@ pub(crate) fn crosstabs(p: &mut Parser) -> PResult<Command> {
         "BARCHART",
         "WRITE",
         "METHOD",
+        "HIDESMALLCOUNTS",
+        "SHOWDIM",
     ];
     let mut more = true;
     if bare_list_first(p, &NAMED) {
@@ -617,10 +621,35 @@ pub(crate) fn crosstabs(p: &mut Parser) -> PResult<Command> {
         } else if p.eat_keyword("METHOD") {
             p.eat(Punct::Eq);
             command.method = Some(crosstabs_method(p)?);
+        } else if p.eat_keyword("HIDESMALLCOUNTS") {
+            // COUNT=n, 5 when left out; 0 means no cutoff
+            hide_at = Some(p.span_from(p.pos - 1));
+            command.hide_small_counts = Some(5);
+            if p.eat_keyword("COUNT") {
+                p.expect(Punct::Eq)?;
+                let start = p.pos;
+                command.hide_small_counts = match p.number() {
+                    Some(n) if n == 0.0 => None,
+                    Some(n) if n >= 2.0 && n.fract() == 0.0 && n <= f64::from(u32::MAX) => {
+                        Some(n as u32)
+                    }
+                    Some(_) => {
+                        return Err(SyntaxError::new(
+                            p.span_from(start),
+                            "HIDESMALLCOUNTS COUNT must be 0 or a whole number of 2 or more",
+                        ));
+                    }
+                    None => return Err(p.unexpected(&["a whole number of 2 or more, or 0"])),
+                };
+            }
         } else {
             return Err(p.subcommand_error("CROSSTABS", &CROSSTABS_SUBCOMMANDS));
         }
         more = p.eat(Punct::Slash);
+    }
+    if let Some(at) = hide_at.filter(|_| !command.ranges.is_empty()) {
+        let message = "HIDESMALLCOUNTS works in general mode only, not with VARIABLES";
+        return Err(SyntaxError::new(at, message));
     }
     p.finish(&["'/'"])?;
     if command.tables.is_empty() {

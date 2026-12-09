@@ -1085,6 +1085,9 @@ pub struct Crosstabs {
     /// The words of `/FORMAT` that only shaped the text listing (BOX, NOBOX, INDEX, NOINDEX,
     /// PIVOT, NOPIVOT), kept so the engine can say they change nothing.
     pub layout_words: Vec<String>,
+    /// `/HIDESMALLCOUNTS [COUNT=n]` (general mode): counts below n show as "<n" and their
+    /// percentages are hidden. None without it or with COUNT=0.
+    pub hide_small_counts: Option<u32>,
 }
 
 /// CROSSTABS /WRITE.

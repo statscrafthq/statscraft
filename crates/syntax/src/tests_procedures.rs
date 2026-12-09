@@ -114,6 +114,7 @@ fn crosstabs() {
             method: None,
             write: None,
             layout_words: Vec::new(),
+            hide_small_counts: None,
         })
     );
     assert_eq!(
@@ -139,6 +140,7 @@ fn crosstabs() {
             method: None,
             write: None,
             layout_words: Vec::new(),
+            hide_small_counts: None,
         })
     );
     // integer mode: a range after a list covers the whole list; fractions are cut off
@@ -243,6 +245,31 @@ fn crosstabs() {
         err("CROSSTABS a BY b /CELLS=BOGUS.")
             .message
             .contains("unexpected word BOGUS")
+    );
+    // HIDESMALLCOUNTS: 5 by default, COUNT=0 turns it off, 1 and fractions are refused
+    let hide = |text: &str| {
+        let Command::Crosstabs(c) = one(text) else {
+            panic!()
+        };
+        c.hide_small_counts
+    };
+    assert_eq!(hide("CROSSTABS a BY b /HIDESMALLCOUNTS."), Some(5));
+    assert_eq!(hide("CROSSTABS a BY b /HIDESMALLCOUNTS COUNT=3."), Some(3));
+    assert_eq!(hide("CROSSTABS a BY b /HIDESMALLCOUNTS COUNT=0."), None);
+    assert!(
+        err("CROSSTABS a BY b /HIDESMALLCOUNTS COUNT=1.")
+            .message
+            .contains("2 or more")
+    );
+    assert!(
+        err("CROSSTABS VARIABLES=a b (1,3) /TABLES=a BY b /HIDESMALLCOUNTS.")
+            .message
+            .contains("general mode")
+    );
+    assert!(
+        err("CROSSTABS a BY b /SHOWDIM=1.")
+            .message
+            .contains("not supported yet")
     );
     let write = |text: &str| {
         let Command::Crosstabs(c) = one(text) else {

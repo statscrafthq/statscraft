@@ -14,7 +14,8 @@ CROSSTABS [/][TABLES=]rowvars BY colvars [BY layervars ...] [/TABLES=...]
           [/FORMAT=AVALUE | DVALUE TABLES | NOTABLES]
           [/COUNT=[ASIS | CASE | CELL] [ROUND | TRUNCATE]] [/BARCHART]
           [/WRITE[=NONE | CELLS | ALL]]
-          [/METHOD=MC [CIN(99)] [SAMPLES(10000)] | EXACT [TIMER(5)]].
+          [/METHOD=MC [CIN(99)] [SAMPLES(10000)] | EXACT [TIMER(5)]]
+          [/HIDESMALLCOUNTS [COUNT=5]].
 ```
 
 The command makes one contingency table per pair of row and column variable; layer variables split it into blocks. The first TABLES= keyword may be left out. A Case Processing Summary comes first: the valid, missing and total cases of each table (weighted). CELLS defaults to COUNT; CELLS alone is COUNT ROW COLUMN TOTAL. Percentages run from 0 to 100. FORMAT=DVALUE orders the rows from the highest value; columns stay ascending. NOTABLES, like CELLS=NONE, drops the tables and keeps the statistics. MISSING=TABLE (default) leaves out a case missing on any variable of the table; INCLUDE keeps user-missing values as categories.
@@ -28,6 +29,8 @@ COUNT makes weighted counts whole before anything is computed: CASE each case's 
 VARIABLES switches to integer mode: a range follows each list and covers all of it, and values are cut to whole numbers. Rows and columns are every value of the range, with or without cases (a range of more than 1000 values lists the values that occur, with a warning); a value outside it makes the case missing. Statistics use the values that occur. TABLES then names only variables of VARIABLES, and TO and ALL follow their order there. MISSING=REPORT (integer mode only) shows user-missing row and column values, marked (missing): their cells hold counts only, stay out of totals, percentages and statistics, and the cases count as missing.
 
 BARCHART adds a clustered bar chart per table: a cluster per row category, a bar per column category, counts summed over the layers; with MISSING=REPORT the user-missing values that occur take part too, marked (missing). FORMAT also accepts BOX, NOBOX, INDEX, NOINDEX, PIVOT and NOPIVOT, which change nothing, with one warning.
+
+HIDESMALLCOUNTS shows a count below COUNT (5 when left out) as "\<n", n being that number, in the cells and the totals, and leaves its row, column and total percentages empty; COUNT is 0 (no cutoff) or a whole number of 2 or more. It works in general mode only, not with VARIABLES.
 
 WRITE writes one record per cell to the file of the PROCEDURE OUTPUT before the command, after an Output File Summary table. Columns 1-16 hold the split-file group (from 1), table number and count as whole numbers; then come the row, column and control values in 8-column fields (whole numbers in integer mode, else as the variable prints, text to the left). Records go a table column at a time, the last control variable changing slowest. CELLS (also bare WRITE) writes the non-empty cells without a missing value, or with them under MISSING=INCLUDE or REPORT; ALL (integer mode only) every cell of the ranges. A long string variable or more than eight dimensions is an error.
 
