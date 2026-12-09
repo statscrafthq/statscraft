@@ -729,13 +729,22 @@ fn curvefit_forecasts_the_predict_period() {
     close(fit[10].unwrap(), 18.3214285714286, 1e-10);
     close(fit[11].unwrap(), 20.1511904761905, 1e-10);
     // with an independent: forecasts where it has values, and no new cases
-    let r = run(SERIES, "USE 1 THRU 8.\nPREDICT 9 THRU 14.\nCURVEFIT y WITH x.");
+    let r = run(
+        SERIES,
+        "USE 1 THRU 8.\nPREDICT 9 THRU 14.\nCURVEFIT y WITH x.",
+    );
     let (fit, high) = (values(&r, "FIT_1"), values(&r, "UCL_1"));
     assert_eq!(fit.len(), 12);
     close(fit[8].unwrap(), 13.3926702041550, 1e-10);
     close(fit[11].unwrap(), 18.0342386905297, 1e-10);
     close(high[11].unwrap(), 21.1136912113766, 1e-10);
-    assert!(r.warnings.iter().any(|w| w.contains("the file is not extended")), "{:?}", r.warnings);
+    assert!(
+        r.warnings
+            .iter()
+            .any(|w| w.contains("the file is not extended")),
+        "{:?}",
+        r.warnings
+    );
 }
 
 fn run_label(run: &Run, name: &str) -> String {

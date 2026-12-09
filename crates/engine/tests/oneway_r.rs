@@ -981,7 +981,10 @@ fn a_contrast_on_a_group_without_values_is_not_tested_and_says_so() {
                 && w.ends_with("has no valid values of z")),
         "{warnings:?}"
     );
-    assert_eq!(warnings.iter().filter(|w| w.contains("not tested")).count(), 1);
+    assert_eq!(
+        warnings.iter().filter(|w| w.contains("not tested")).count(),
+        1
+    );
     let contrasts = tables.iter().find(|t| t.title == "Contrast Tests").unwrap();
     let empty = |r: &Vec<Cell>| r[r.len() - 5..].iter().all(|c| *c == Cell::Empty);
     // y: four tested rows; z: contrast 1 empty in both variance rows, contrast 2 tested

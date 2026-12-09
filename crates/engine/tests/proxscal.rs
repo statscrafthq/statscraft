@@ -648,7 +648,10 @@ SAVE OUTFILE='{}' /KEEP=reg.
     };
     let (q, stress_minus) = quantified(&minus);
     let (q_plus, stress_plus) = quantified(&plus);
-    assert!((q[1] - q[3]).abs() < 1e-12 && (q[1] - q[7]).abs() < 1e-12, "{q:?}");
+    assert!(
+        (q[1] - q[3]).abs() < 1e-12 && (q[1] - q[7]).abs() < 1e-12,
+        "{q:?}"
+    );
     for (a, b) in q.iter().zip(&q_plus) {
         assert!((a - b).abs() < 1e-9, "{q:?} {q_plus:?}");
     }

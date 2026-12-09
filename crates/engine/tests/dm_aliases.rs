@@ -122,5 +122,8 @@ fn dmtables_is_ctables() {
 fn breakdown_is_means() {
     let tail = "score BY region BY agegrp /CELLS=MEAN COUNT STDDEV /STATISTICS=ANOVA.";
     same(&format!("MEANS {tail}"), &format!("BREAKDOWN {tail}"));
-    same(&format!("MEANS {tail}"), &format!("BREAKDOWN TABLES={tail}"));
+    same(
+        &format!("MEANS {tail}"),
+        &format!("BREAKDOWN TABLES={tail}"),
+    );
 }

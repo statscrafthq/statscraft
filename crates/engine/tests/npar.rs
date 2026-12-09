@@ -1018,10 +1018,17 @@ fn ks_sim_monte_carlo_significance() {
 /// gives no significance without an experimental case (each span would be certain).
 #[test]
 fn tests_with_an_empty_group_say_they_are_not_done() {
-    let (tables, warnings) = run("DATA LIST FREE / x g.\nBEGIN DATA\n1 1 4 1 2 1 8 1 5 1\nEND DATA.\n\
+    let (tables, warnings) = run(
+        "DATA LIST FREE / x g.\nBEGIN DATA\n1 1 4 1 2 1 8 1 5 1\nEND DATA.\n\
          NPAR TESTS /M-W=x BY g(1,2) /K-S=x BY g(1,2) /W-W=x BY g(1,2) /MOSES=x BY g(1,2) \
-         /J-T=x BY g(1,3).\n");
-    for test in ["Mann-Whitney", "two-sample Kolmogorov-Smirnov", "Wald-Wolfowitz", "Moses"] {
+         /J-T=x BY g(1,3).\n",
+    );
+    for test in [
+        "Mann-Whitney",
+        "two-sample Kolmogorov-Smirnov",
+        "Wald-Wolfowitz",
+        "Moses",
+    ] {
         assert!(
             warnings
                 .iter()

@@ -321,13 +321,18 @@ fn rounded_weights_are_reported() {
          WEIGHT BY w.
          NPTESTS /INDEPENDENT TEST(brew) GROUP(panel) KRUSKAL_WALLIS(COMPARE=NONE).");
     assert!(
-        warnings.iter().any(|w| w.contains("rounds each case weight")),
+        warnings
+            .iter()
+            .any(|w| w.contains("rounds each case weight")),
         "{warnings:?}"
     );
     let (_, warnings) = run("COMPUTE w = 2.
          WEIGHT BY w.
          NPTESTS /INDEPENDENT TEST(brew) GROUP(panel) KRUSKAL_WALLIS(COMPARE=NONE).");
-    assert!(!warnings.iter().any(|w| w.contains("rounds")), "{warnings:?}");
+    assert!(
+        !warnings.iter().any(|w| w.contains("rounds")),
+        "{warnings:?}"
+    );
 }
 
 #[test]

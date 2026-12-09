@@ -45,7 +45,10 @@ fn same_fit(tables: &[Table], title: &str, df: f64) {
         for (x, y) in ra.iter().zip(rb) {
             match (x, y) {
                 (Some(x), Some(y)) => {
-                    assert!((x - y).abs() <= 1e-10 * y.abs().max(1.0), "{title}: {a:?} {b:?}")
+                    assert!(
+                        (x - y).abs() <= 1e-10 * y.abs().max(1.0),
+                        "{title}: {a:?} {b:?}"
+                    )
                 }
                 _ => assert_eq!(x, y, "{title}"),
             }
@@ -83,7 +86,10 @@ fn unianova_lack_of_fit() {
     // Lack of Fit: SS, df, mean square, F, Sig.; Pure Error: SS, df
     let near = |got: Option<f64>, want: f64| {
         let got = got.expect("a number");
-        assert!((got - want).abs() <= 1e-9 * want.abs().max(1.0), "{got} vs {want}");
+        assert!(
+            (got - want).abs() <= 1e-9 * want.abs().max(1.0),
+            "{got} vs {want}"
+        );
     };
     near(rows[0][1], 0.0606060606060632);
     near(rows[0][2], 1.0);

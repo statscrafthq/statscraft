@@ -254,11 +254,16 @@ fn a_predict_period_that_misses_a_split_group_leaves_it_in() {
         .iter()
         .filter(|t| t.title == "Fit Statistics")
         .flat_map(|t| &t.rows)
-        .filter(|r| r.iter().any(|c| matches!(c, Cell::Text(s) if s == "Sum of Squared Errors")))
-        .filter_map(|r| r.iter().find_map(|c| match c {
-            Cell::Number(n) => Some(*n),
-            _ => None,
-        }))
+        .filter(|r| {
+            r.iter()
+                .any(|c| matches!(c, Cell::Text(s) if s == "Sum of Squared Errors"))
+        })
+        .filter_map(|r| {
+            r.iter().find_map(|c| match c {
+                Cell::Number(n) => Some(*n),
+                _ => None,
+            })
+        })
         .collect();
     assert!(sse.iter().any(|s| (s - 14.0).abs() < 1e-12), "{sse:?}");
 }

@@ -566,12 +566,7 @@ fn rouder_with_case_weights_says_which_numbers_use_them() {
     // caption says so; without case weights, or with the BIC factor, it does not need to
     let rouder = "BAYES REPEATED t1 t2 t3 /INF ANA=BAYESF /ESTBF COMP=ROUDER \
                   /CRITERIA SEED=7 MCSAMPLES=2000.";
-    let caption = |source: &str| {
-        run(source).tables[0]
-            .caption
-            .clone()
-            .unwrap_or_default()
-    };
+    let caption = |source: &str| run(source).tables[0].caption.clone().unwrap_or_default();
     let says = "F and Sig. use the case weights";
     assert!(caption(&format!("COMPUTE cw = 2.\nWEIGHT BY cw.\n{rouder}")).contains(says));
     assert!(!caption(rouder).contains(says));

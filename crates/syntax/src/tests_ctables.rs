@@ -695,5 +695,9 @@ fn column_widths_are_read_and_listed_as_ignored() {
         "CTABLES /FORMAT MINCOLWIDTH=40 MAXCOLWIDTH=DEFAULT UNITS=CM MINCOLWIDTH=DEFAULT /TABLE a.",
     );
     assert_eq!(c.ignored, ["MINCOLWIDTH", "MAXCOLWIDTH", "UNITS"]);
-    assert!(one("CTABLES /FORMAT EMPTY=BLANK /TABLE a.").ignored.is_empty());
+    assert!(
+        one("CTABLES /FORMAT EMPTY=BLANK /TABLE a.")
+            .ignored
+            .is_empty()
+    );
 }
