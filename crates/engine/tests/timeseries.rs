@@ -546,3 +546,15 @@ fn tshow_lists_the_settings() {
     assert_eq!(get("Period of the DATE variables"), Cell::Number(4.0));
     assert_eq!(get("Period in use"), Cell::Number(4.0));
 }
+
+// Under SPLIT FILE, SEASON ignores USE: a group outside the USE range (cases 9 to 20 here)
+// is still analysed with all its cases, and every group gives what it gives without USE.
+#[test]
+fn season_ignores_use_under_split_file() {
+    let split = "COMPUTE g = ($CASENUM > 8).\nSPLIT FILE BY g.\n";
+    let with_use = run(&format!("{split}USE 1 THRU 8.\nSEASON visitors /PERIOD=4."));
+    let without = run(&format!("{split}SEASON visitors /PERIOD=4."));
+    let saf = values(&with_use, "SAF_1");
+    assert!(saf[8..].iter().all(Option::is_some), "{saf:?}");
+    same(&saf, &values(&without, "SAF_1"));
+}

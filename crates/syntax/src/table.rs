@@ -4175,6 +4175,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  SAS over (or less) STC. Tables: the model, the cases with every component (left out under\n\
                  TSET PRINT=BRIEF) and the seasonal factors. TSET NEWVAR saves ERR_n, SAS_n, SAF_n and STC_n\n\
                  per series; saved multiplicative factors are ratios, so SAS = series / SAF.\n\
+                 USE limits the cases, except under SPLIT FILE, where each group uses all its cases.\n\
                  APPLY repeats the previous SEASON, or the model named in quotes (MOD_1, MOD_2, ... in the order the session made them).",
         example: "SEASON VARIABLES=heating_kwh /MODEL=ADDITIVE /PERIOD=12.",
         parse: timeseries::season,

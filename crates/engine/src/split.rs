@@ -341,6 +341,9 @@ impl Engine {
                 | Command::Fit(_)
                 | Command::Verify(_)
         );
+        // under SPLIT FILE, SEASON ignores USE (the manual): each group uses all its cases
+        let split = use_split && self.active()?.split_file().is_some();
+        let use_range = use_range && !(split && matches!(command, Command::Season(_)));
         let Some(groups) = self.groups(use_split, use_range)? else {
             return self.run_procedure(command);
         };

@@ -45,6 +45,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - [RANK](docs/commands/rank.md) BY puts the values -0 and 0 in one group (a -0 comes from RND or TRUNC of a small negative number); before, they were ranked as two groups.
 - A value of -0 and a value of 0 are now one value wherever cases are grouped by value: the DISCRETIZATION of CATREG, CATPCA and the other optimal scaling commands no longer drops the cases at 0, and the strata and clusters of the complex samples commands, the subpopulations of PLUM and NOMREG, the lack-of-fit test of UNIANOVA and GLM, PROXSCAL nominal restrictions, CASESTOVARS IDs, REPORT break groups and MATRIX MGET cells no longer split them in two.
 - Under SPLIT FILE, a PREDICT period that does not reach a split group no longer drops that group from EXSMOOTH, ARIMA, AREG and FIT: the group is estimated with no forecasts.
+- [SEASON](docs/commands/season.md) ignores USE under SPLIT FILE, as the manual says: each group uses all its cases. Before, a group outside the USE range was left out without a word.
 
 ## 0.62.0 (2026-12-08)
 
