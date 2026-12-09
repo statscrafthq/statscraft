@@ -4661,7 +4661,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  Kaiser normalization unless NOKAISER.\n\
                  RESAMPLE=BOOTSTRAP shows how stable the solution is: it analyses that many samples of the cases\n\
                  drawn with replacement (BALANCED gives every case exactly as many appearances as there are samples;\n\
-                 UNBALANCED draws each case freely, from the generator SET SEED seeds), turns each sample's component\n\
+                 UNBALANCED draws each case freely, from the generator SET SEED seeds; under WEIGHT the units of\n\
+                 weight are drawn, each case in proportion to its weight, and BALANCED needs whole weights), turns\n\
+                 each sample's component\n\
                  loadings to those of the data (PROCRU by the closest rotation, REFLEC by reflecting dimensions) and\n\
                  gives, for the eigenvalues, the loadings and the category values of the variables that have a single\n\
                  value, the value of the data, the mean and standard deviation of the samples and the percentile\n\

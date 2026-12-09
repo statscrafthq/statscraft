@@ -29,6 +29,7 @@
 //!   for numeric and spline levels and extrapolated for numeric ones, else they get none.
 
 use crate::catpca::{Kind, Quant, restrict, standardized};
+use crate::catpca_bootstrap::weighted_sample;
 use crate::chart::{Axis, Category, ChartKind, Series, Statistic};
 use crate::dist::f_p;
 use crate::matrix::{Matrix, inverse};
@@ -663,11 +664,22 @@ fn names(list: &[&str]) -> Vec<String> {
 }
 
 impl Engine {
-    /// Draws n case indices with replacement: the count of each.
-    fn draw_counts(&self, n: usize) -> Vec<f64> {
+    /// The case weights of one bootstrap sample of the active cases with weights `w`: without
+    /// WEIGHT (all 1) n cases drawn with replacement, each weighing the times it is drawn. Under
+    /// WEIGHT the weights are frequencies: the total weight, rounded, is drawn in units of weight
+    /// 1, each case in proportion to its weight, and a case weighs the units drawn of it.
+    fn draw_counts(&self, w: &[f64]) -> Vec<f64> {
+        let n = w.len();
         let mut counts = vec![0.0; n];
-        for _ in 0..n {
-            let k = ((self.random.borrow_mut().uniform() * n as f64) as usize).min(n - 1);
+        if w.iter().all(|&v| v == 1.0) {
+            for _ in 0..n {
+                let k = ((self.random.borrow_mut().uniform() * n as f64) as usize).min(n - 1);
+                counts[k] += 1.0;
+            }
+            return counts;
+        }
+        let draws = w.iter().map(|v| v.max(0.0)).sum::<f64>().round() as usize;
+        for k in weighted_sample(w, draws, || self.random.borrow_mut().uniform()) {
             counts[k] += 1.0;
         }
         counts
@@ -714,9 +726,8 @@ impl Engine {
             CatregResample::Bootstrap(b) => {
                 let (mut sum, mut count) = (vec![0.0; n], vec![0usize; n]);
                 for _ in 0..b {
-                    let counts = self.draw_counts(n);
-                    let wb: Vec<f64> = w.iter().zip(&counts).map(|(a, c)| a * c).collect();
-                    let out: Vec<usize> = (0..n).filter(|&i| counts[i] == 0.0).collect();
+                    let wb = self.draw_counts(w);
+                    let out: Vec<usize> = (0..n).filter(|&i| wb[i] == 0.0).collect();
                     let run = fit(m, &wb, start);
                     for (i, e) in held_out(m.vars, &run.state, &wb, &out) {
                         sum[i] += e;
@@ -748,8 +759,7 @@ impl Engine {
         let p = m.vars.len();
         let (mut sum, mut sq) = (vec![0.0; p], vec![0.0; p]);
         for _ in 0..SE_SAMPLES {
-            let counts = self.draw_counts(w.len());
-            let wb: Vec<f64> = w.iter().zip(&counts).map(|(a, c)| a * c).collect();
+            let wb = self.draw_counts(w);
             let mut sb = s.clone();
             cycle(m, &mut sb, &wb, Phase::Levels, None);
             for j in 1..p {

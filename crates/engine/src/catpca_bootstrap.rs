@@ -7,6 +7,12 @@
 //!   with replacement; the balanced draw gives every case exactly `samples` appearances over all
 //!   samples (the cases, each `samples` times, are shuffled and cut into samples), the
 //!   unbalanced draw takes each case independently.
+//! - Under WEIGHT the weights are frequencies, so a sample draws the cases' total weight,
+//!   rounded, in units of weight 1, each case with a chance in proportion to its weight, and
+//!   every drawn unit enters the sample's analysis with weight 1. With whole weights this is the
+//!   draw from the file with each case repeated as often as its weight, the balanced one too;
+//!   a balanced draw needs whole weights, so with others the samples are drawn unbalanced, with
+//!   a warning.
 //! - Every sample is analysed like the data (same variables, levels, weights, dimensions and
 //!   settings); categories a sample lacks are not in its solution. A sample that cannot be
 //!   analysed (a variable without variation, too few cases for the dimensions) is left out and
@@ -69,6 +75,43 @@ pub(crate) fn unbalanced_sample(n: usize, mut uniform: impl FnMut() -> f64) -> V
         .collect();
     s.sort_unstable();
     s
+}
+
+/// One sample of `draws` cases drawn with replacement in proportion to the frequency `weights`:
+/// each draw takes the case whose stretch of the running total of the weights holds a uniform
+/// number times the total, so with whole weights it draws one unit of weight among all of them.
+/// The cases come back in case order.
+pub(crate) fn weighted_sample(
+    weights: &[f64],
+    draws: usize,
+    mut uniform: impl FnMut() -> f64,
+) -> Vec<usize> {
+    let running = running_weights(weights);
+    let total = running.last().copied().unwrap_or(0.0);
+    let mut s: Vec<usize> = (0..draws)
+        .map(|_| case_of_unit(&running, uniform() * total))
+        .collect();
+    s.sort_unstable();
+    s
+}
+
+/// The running totals of the weights (a weight below 0 counts as 0).
+fn running_weights(weights: &[f64]) -> Vec<f64> {
+    weights
+        .iter()
+        .scan(0.0, |sum, &w| {
+            *sum += w.max(0.0);
+            Some(*sum)
+        })
+        .collect()
+}
+
+/// The case whose stretch of the running totals holds `at` (rounding at the very top falls on
+/// the last case with a weight).
+fn case_of_unit(running: &[f64], at: f64) -> usize {
+    let total = running.last().copied().unwrap_or(0.0);
+    let last = running.partition_point(|&r| r < total);
+    running.partition_point(|&r| r <= at).min(last)
 }
 
 /// The matrix that turns `sample` loadings (variables by dimensions) towards `target`: the polar
@@ -167,11 +210,16 @@ impl Engine {
             prep,
             singles,
             p,
+            weighted,
         } = *run;
         let data = self.active()?;
         let mut sample: Dataset = data.clone();
         let picked: Vec<Option<usize>> = cases.iter().map(|&c| Some(c)).collect();
         sample.take_cases(&picked)?;
+        // a weighted draw is of units of weight 1: each drawn case counts once
+        if weighted {
+            sample.set_weight_variable(None)?;
+        }
         let held = self.dataset.replace(sample);
         let lists: Vec<(&[VarItem], f64)> = command
             .analysis
@@ -275,12 +323,27 @@ impl Engine {
                 "CATPCA RESAMPLE needs at least one active variable that is not multiple nominal: the samples are aligned by the loadings of those".into(),
             ));
         }
-        let n = prep.n_tot;
+        // under WEIGHT the weights are frequencies: a sample draws their total in units (weights
+        // that are all 1 are the plain draw)
+        let weights = crate::descriptives::case_weights(self.active()?)?
+            .filter(|w| w.iter().any(|&v| v != 1.0));
+        let n = match &weights {
+            Some(w) => w.iter().map(|v| v.max(0.0)).sum::<f64>().round() as usize,
+            None => prep.n_tot,
+        };
         if n.saturating_mul(spec.samples) > 100_000_000 {
             return Err(Error(format!(
                 "CATPCA RESAMPLE: {} samples of {n} cases are too many to draw; lower the number of samples",
                 spec.samples
             )));
+        }
+        let whole = weights
+            .as_ref()
+            .is_none_or(|w| w.iter().all(|v| v.fract() == 0.0));
+        if spec.balanced && !whole {
+            warnings.push(
+                "CATPCA RESAMPLE: a balanced draw needs whole case weights; the samples are drawn unbalanced, each case in proportion to its weight".into(),
+            );
         }
         let run = Run {
             command,
@@ -289,21 +352,30 @@ impl Engine {
             prep,
             singles: &singles,
             p,
+            weighted: weights.is_some(),
         };
         // the points of a two-dimensional solution, for the ellipses
         let wanted = !command.plot.charts.is_empty()
             || command.save_areas != Default::default()
             || command.outfile_ellcoord.is_some();
         let mut clouds = (p == 2 && wanted).then(|| Clouds::new(prep, original, spec.samples));
-        let pool = spec
-            .balanced
-            .then(|| balanced_pool(n, spec.samples, || self.random()));
+        let pool = (spec.balanced && whole).then(|| balanced_pool(n, spec.samples, || self.random()));
+        let running = weights.as_deref().map(running_weights);
         let mut kept: Vec<Aligned> = Vec::new();
         let mut first_reason: Option<String> = None;
         for b in 0..spec.samples {
-            let cases = match &pool {
-                Some(pool) => balanced_sample(pool, n, b),
-                None => unbalanced_sample(n, || self.random()),
+            let cases = match (&pool, &weights) {
+                (Some(pool), None) => balanced_sample(pool, n, b),
+                (None, None) => unbalanced_sample(n, || self.random()),
+                // units of weight, each the case it belongs to (whole weights)
+                (Some(pool), Some(_)) => {
+                    let running = running.as_deref().unwrap_or_default();
+                    balanced_sample(pool, n, b)
+                        .into_iter()
+                        .map(|unit| case_of_unit(running, unit as f64))
+                        .collect()
+                }
+                (None, Some(w)) => weighted_sample(w, n, || self.random()),
             };
             match self.bootstrap_sample(&run, &cases, &mut clouds)? {
                 Ok(a) => kept.push(a),
@@ -490,6 +562,8 @@ pub(crate) struct Run<'a> {
     prep: &'a Prepared,
     singles: &'a [usize],
     p: usize,
+    /// The samples are drawn in units of the case weights.
+    weighted: bool,
 }
 
 impl Clone for Run<'_> {
@@ -1093,6 +1167,22 @@ mod tests {
         let stride = object_stride(cases, samples);
         assert_eq!(stride, 250);
         assert!(cases.div_ceil(stride) * samples <= MAX_OBJECT_POINTS);
+    }
+
+    #[test]
+    fn whole_weights_draw_like_repeated_cases() {
+        // weights 2, 0, 1, 3: units 0 and 1 are case 0, unit 2 is case 2, units 3 to 5 case 3
+        let owner = [0, 0, 2, 3, 3, 3];
+        let mut want: Vec<usize> = unbalanced_sample(6, lcg(4))
+            .into_iter()
+            .map(|u| owner[u])
+            .collect();
+        want.sort_unstable();
+        assert_eq!(weighted_sample(&[2.0, 0.0, 1.0, 3.0], 6, lcg(4)), want);
+        // the top of the range falls on the last case with a weight, never on one without
+        let running = running_weights(&[1.0, 2.0, 0.0]);
+        assert_eq!(case_of_unit(&running, 3.0), 1);
+        assert_eq!(case_of_unit(&running, 0.5), 0);
     }
 
     fn lcg(seed: u64) -> impl FnMut() -> f64 {

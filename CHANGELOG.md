@@ -12,6 +12,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - [MLP](docs/commands/mlp.md) and [RBF](docs/commands/rbf.md) with both scale and categorical dependents count the output units of the categorical dependents in the overall Relative Error of the model summary, as the formula of the overall error asks; before, it was the error of the scale dependents alone.
 - [KNN](docs/commands/knn.md) feature importance (and the distance weights of WEIGHTFEATURES=YES) is the error without a predictor relative to the error of the full model, so it no longer changes with the unit of a scale target.
 - [CATREG](docs/commands/catreg.md) leaves out the coefficient, F and importance of a predictor whose tolerance is below 1E-12 (a copy of the others), with a note; leaves F and its significance empty, with a note, when the predictors fit the response exactly (no more negative residual sums of squares or negative F); and leaves the adjusted R square and the coefficient F tests empty when the weights add up to too little for any residual degrees of freedom.
+- [CATPCA](docs/commands/catpca.md) RESAMPLE=BOOTSTRAP and the [CATREG](docs/commands/catreg.md) bootstrap (standard errors of the coefficients and the .632 prediction error) treat case weights as frequencies: a sample draws the total weight in units, so a weight of 2 gives the same samples as the case written twice. Before, the samples drew the rows, and the intervals and standard errors of weighted data were too wide or too narrow.
 
 ## 0.62.0 (2026-12-08)
 

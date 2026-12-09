@@ -756,3 +756,44 @@ CATREG VARIABLES=mood sleep diet /ANALYSIS=mood(LEVEL=NUME) WITH sleep(LEVEL=NUM
         assert_eq!(cell(&t, "Coefficients", name, "Sig."), Cell::Empty);
     }
 }
+
+#[test]
+fn a_weighted_bootstrap_draws_units_of_weight() {
+    // the case weights are frequencies: the bootstrap samples of the weighted days are, one for
+    // one, those of the file with each day repeated as often as its weight (the copies next to
+    // each other), so the standard errors of the coefficients agree; before, the samples drew
+    // the 30 days and not the 45 units of weight
+    let body = DATA
+        .split("BEGIN DATA")
+        .nth(1)
+        .and_then(|rest| rest.split("END DATA").next())
+        .expect("the data");
+    let values: Vec<&str> = body.split_whitespace().collect();
+    let mut repeated = String::from("DATA LIST FREE / mood sleep diet walk wt.\nBEGIN DATA\n");
+    for day in values.chunks(5) {
+        let times: usize = day[4].parse().expect("a whole weight");
+        for _ in 0..times {
+            repeated.push_str(&format!("{} {} {} {} 1\n", day[0], day[1], day[2], day[3]));
+        }
+    }
+    repeated.push_str("END DATA.\n");
+    let command = format!("SET SEED=9.\n{NUMERIC} /PRINT=R COEFF /RESAMPLE=BOOTSTRAP(40).");
+    let weighted = run(
+        &mut Engine::default(),
+        &format!("{DATA}WEIGHT BY wt.\n{command}"),
+    );
+    let copies = run(&mut Engine::default(), &format!("{repeated}{command}"));
+    let column = "Std. Error (Bootstrap, 1000)";
+    for name in ["sleep", "diet", "walk"] {
+        let (a, b) = (
+            value(&weighted, "Coefficients", name, column),
+            value(&copies, "Coefficients", name, column),
+        );
+        assert!((a - b).abs() < 1e-7 * b.abs().max(1.0), "{name}: {a} {b}");
+    }
+    // the .632 error draws units too; a day that is out of a sample has no copy left in it, so
+    // it is not the repeated file's error, only one in the same range
+    let row = ".632 bootstrap, 40 samples";
+    let error = value(&weighted, "Prediction Error", row, "Prediction Error");
+    assert!(error > 0.0 && error < 2.0, "{error}");
+}

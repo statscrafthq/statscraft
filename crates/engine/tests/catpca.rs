@@ -1029,3 +1029,59 @@ fn ellipse_coordinates_go_to_a_dataset_and_the_keywords_need_a_bootstrap() {
             .any(|w| w.contains("PLOT LDELLAREA needs RESAMPLE=BOOTSTRAP"))
     );
 }
+
+/// The numbers of every row of a table, after its `labels` label columns.
+fn all_numbers(tables: &[Table], title: &str, labels: usize) -> Vec<Vec<Option<f64>>> {
+    (0..table(tables, title).rows.len())
+        .map(|r| numbers_of(tables, title, r, labels))
+        .collect()
+}
+
+#[test]
+fn a_weighted_bootstrap_draws_units_of_weight() {
+    // whole case weights are frequencies: the samples of the weighted visits are, one for one,
+    // those of the file with each visit repeated as often as its weight (the copies of a visit
+    // next to each other), balanced and unbalanced, so the bootstrap tables agree
+    let rows: Vec<&str> = DATA.lines().skip(2).take(20).collect();
+    let weight = |i: usize| 1 + i % 3;
+    let mut weighted =
+        String::from("DATA LIST FREE / taste price service noise area wt.\nBEGIN DATA\n");
+    let mut repeated =
+        String::from("DATA LIST FREE / taste price service noise area.\nBEGIN DATA\n");
+    for (i, row) in rows.iter().enumerate() {
+        weighted.push_str(&format!("{row} {}\n", weight(i)));
+        for _ in 0..weight(i) {
+            repeated.push_str(&format!("{row}\n"));
+        }
+    }
+    weighted.push_str("END DATA.\nWEIGHT BY wt.\n");
+    repeated.push_str("END DATA.\n");
+    for draw in ["BALANCED", "UNBALANCED"] {
+        let command = format!("SET SEED=3.\n{BOOT_COMMAND} /RESAMPLE=BOOTSTRAP(25, 95, {draw}).");
+        let a = run(&mut Engine::default(), &format!("{weighted}{command}"));
+        let b = run(&mut Engine::default(), &format!("{repeated}{command}"));
+        for (title, labels) in [
+            ("Bootstrap Eigenvalues", 1),
+            ("Bootstrap Component Loadings", 2),
+        ] {
+            let (x, y) = (all_numbers(&a, title, labels), all_numbers(&b, title, labels));
+            assert_eq!(x.len(), y.len(), "{draw} {title}");
+            for (u, v) in x.iter().flatten().zip(y.iter().flatten()) {
+                match (u, v) {
+                    (Some(u), Some(v)) => assert!((u - v).abs() < 1e-7, "{draw} {title}: {u} {v}"),
+                    _ => assert_eq!(u, v, "{draw} {title}"),
+                }
+            }
+        }
+    }
+    // a balanced draw needs whole weights: with others it is unbalanced, with a warning
+    let mut engine = Engine::default();
+    run(
+        &mut engine,
+        &format!(
+            "{}COMPUTE wt = wt / 2.\nSET SEED=3.\n{BOOT_COMMAND} /RESAMPLE=BOOTSTRAP(10).",
+            weighted
+        ),
+    );
+    assert!(engine.warnings().iter().any(|w| w.contains("whole case weights")));
+}
