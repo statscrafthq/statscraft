@@ -2768,3 +2768,91 @@ fn weights_below_the_coefficient_count_leave_the_residual_statistics_empty() {
 /// 1.170 with a probability of 0.293 (R's anova of the two nested lm fits).
 const CYCLE: &str = "DATA LIST FREE /id y x1 x2 x3 f g.
 BEGIN DATA
+1 12.7 16.9 7.5 5.2 2.67 3.24
+2 4.4 6.4 5.4 2.9 2.25 2.95
+3 4.1 7.9 6.5 2.1 0.65 2.28
+4 5.4 8.8 6.2 2.6 1.59 1.3
+5 6 7.1 3 2.5 1.33 1.47
+6 6.2 7.2 4.4 3.9 2.76 2.68
+7 11.4 12.2 3.3 4.4 1.6 2.77
+8 9.9 9.6 6.4 3.4 1.46 2.99
+9 8.6 10.5 5.2 1.6 2.25 3.01
+10 14.5 16.6 4.8 5.3 2.68 1.12
+11 9.9 11.1 4.2 3.5 2.3 2.97
+12 15.6 18.2 3.9 4.6 1.61 1.18
+13 12.7 16.8 7 5.1 1.67 0.91
+14 10.1 11 2.8 3.5 2.67 3.64
+15 13.5 15.7 4.7 5.3 0.8 3.77
+16 9.2 11.4 5.6 4.1 0.54 3.88
+17 3.1 7.3 7.4 2.5 2.05 0.61
+18 9.2 9.1 3.6 3.8 1.63 1.67
+19 10.6 10 4.4 3.8 0.64 3.49
+20 12.1 13 2.4 5.1 1.49 1.7
+21 12 12.5 4.2 5 2.6 3.38
+22 11.1 12.1 4.2 4.3 1.79 0.4
+23 11.5 13.9 7.7 4.6 2.62 2.55
+24 3.2 5.8 6.2 0.8 1.35 2.21
+END DATA.
+COMPUTE z = id / 7 + f.
+";
+
+/// The manual: when entry is less strict than removal STEPWISE adjusts the removal criterion
+/// and warns, so that no variable enters and leaves in turn. FIN(1) with the default POUT(0.10)
+/// mixes an F and a probability: z (F 1.17 > 1, probability 0.293 > 0.10) entered and left
+/// in turn until MAXSTEPS, and the last model depended on whether the count of steps was even.
+/// Now z, which still meets the entry criterion, stays, with a warning, whatever MAXSTEPS is.
+#[test]
+fn stepwise_with_fin_and_the_default_pout_does_not_cycle() {
+    let mut last = Vec::new();
+    for steps in [7, 8, 20] {
+        let mut engine = data_engine(CYCLE);
+        let tables = run(
+            &mut engine,
+            &format!(
+                "REGRESSION /CRITERIA=FIN(1) MAXSTEPS({steps}) /DEPENDENT=y \
+                 /METHOD=STEPWISE x1 x2 x3 z /STATISTICS=R COEFF."
+            ),
+        );
+        let entered = tables
+            .iter()
+            .find(|t| t.title == "Variables Entered/Removed")
+            .expect("the steps");
+        let removed: Vec<&Cell> = entered.rows.iter().map(|r| &r[2]).collect();
+        assert!(
+            removed
+                .iter()
+                .all(|c| !matches!(c, Cell::Text(t) if t.contains('z'))),
+            "MAXSTEPS({steps}): {removed:?}"
+        );
+        assert!(
+            engine
+                .warnings()
+                .iter()
+                .any(|w| w.contains("less strict than the removal criterion")),
+            "{:?}",
+            engine.warnings()
+        );
+        let coefficients = tables
+            .iter()
+            .rev()
+            .find(|t| t.title == "Coefficients")
+            .unwrap();
+        let keys = row_keys(coefficients);
+        let last_model = keys
+            .last()
+            .unwrap()
+            .split(" / ")
+            .next()
+            .unwrap()
+            .to_string();
+        let final_terms: Vec<String> = keys
+            .iter()
+            .filter_map(|k| k.strip_prefix(&format!("{last_model} / ")))
+            .map(str::to_string)
+            .collect();
+        if !last.is_empty() {
+            assert_eq!(final_terms, last, "MAXSTEPS({steps})");
+        }
+        last = final_terms;
+    }
+}

@@ -308,6 +308,7 @@ fn select(
     let count = |set: &[bool]| set.iter().filter(|s| **s).count();
     // MAXSTEPS bounds the steps of all the stepping methods of the equation together
     let mut steps_taken = 0;
+    let mut mixed_warned = false;
     for (kind, block, subsets) in blocks {
         let block: Vec<usize> = block.iter().copied().filter(|&k| k < n).collect();
         match kind {
@@ -448,9 +449,27 @@ fn select(
                         .iter()
                         .map(|&k| (k, eq.f_to_remove(&m, p, k)))
                         .min_by(|a, b| a.1.0.total_cmp(&b.1.0));
+                    // stepwise keeps a variable that still meets the entry criterion, so that
+                    // it cannot leave and enter in turn: the manual's adjustment of POUT or
+                    // FOUT, here also when one criterion is an F and the other a probability
+                    // (both tests of a variable have the same df, so they compare directly)
+                    let mut kept = |test| {
+                        let keep =
+                            *kind == MethodKind::Stepwise && passes(criteria.entry, test, true);
+                        if keep && !mixed_warned {
+                            mixed_warned = true;
+                            warnings.push(format!(
+                                "the entry criterion ({}) is less strict than the removal criterion ({}) at a step, so a variable that meets both stays in the equation",
+                                criterion_text(criteria.entry, true),
+                                criterion_text(criteria.removal, false)
+                            ));
+                        }
+                        keep
+                    };
                     if remove
                         && let Some((k, test)) = weakest
                         && passes(criteria.removal, test, false)
+                        && !kept(test)
                     {
                         set[k] = false;
                         models.push(Model {
