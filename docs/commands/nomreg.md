@@ -19,7 +19,8 @@ NOMREG dependent [(BASE=FIRST | LAST | value  ORDER=ASCENDING | DATA | DESCENDIN
           [STEP] [HISTORY[(n)]] [ASSOCIATION] [CELLPROB] [NONE]]
    [/SAVE=[ESTPROB[(root[:n])]] [PREDCAT[(name)]] [PCPROB[(name)]] [ACPROB[(name)]]]
    [/SCALE=1 | n | DEVIANCE | PEARSON] [/SUBPOP=varlist] [/MISSING=EXCLUDE | INCLUDE]
-   [/TEST[(constants)]=['label'] effect values ... | ALL values [; ...]] [/TEST ...].
+   [/TEST[(constants)]=['label'] effect values ... | ALL values [; ...]] [/TEST ...]
+   [/OUTFILE=[MODEL('file')] [PARAMETER('file')]].
 ```
 
 The command fits a multinomial logistic regression: one logit for each category of a nominal dependent against a reference category. The dependent and the factors may be numeric or string; covariates are numeric. ORDER sorts the categories (ASCENDING by default; DATA keeps the order of first occurrence). BASE names the reference category (LAST by default), which has no parameters.
@@ -31,6 +32,8 @@ A case missing on any variable, or with a weight of 0 or less, is left out; weig
 Without PRINT the output is CPS, MFI and STEP; a PRINT list replaces them, and NONE turns all off. MFI tests against the intercept-only model (without the intercept, the model of equal probabilities); IC adds AIC and BIC, and shows MFI if not named. SUMMARY gives the Cox and Snell, Nagelkerke and McFadden pseudo R-squares, FIT the Pearson and deviance chi-squares, LRT a likelihood ratio test of each effect, PARAMETER the estimates with Wald tests and the CIN interval of Exp(B), CLASSTABLE the classification table. The -2 log likelihoods include the multinomial constant; KERNEL leaves it out. SCALE multiplies the covariance matrix by the value, or by the Pearson or deviance chi-square over its df.
 
 SAVE writes, for every case with valid factors and covariates, the probability of each category (ESTPROB: EST1\_1, EST2\_1 and so on, or root1, root2 and so on; the first n, 25 by default), the predicted category (PREDCAT: PRE\_1), its probability (PCPROB: PCP\_1) and the probability of the observed category (ACPROB: ACP\_1).
+
+OUTFILE writes the final model as a JSON file of our own: the dependent, factors and covariates, the reference category, and for each other category its parameters in the order of the estimates table with their names (a redundant one 0). MODEL adds the covariance matrix of the estimated parameters, one logit after the other; PARAMETER leaves it out. Under SPLIT FILE no file is written and a warning says so. Of several OUTFILE subcommands the last applies.
 
 Stepwise: the intercept and the effects before \| always stay in; the method chooses among those after it. FORWARD adds, BACKWARD starts with all and drops, FSTEP adds one and then drops while it can, BSTEP starts with all, drops while it can, then adds one. The effect with the smallest p below PIN enters (likelihood ratio, or score with ENTRYMETHOD(SCORE)); the one with the largest p above POUT leaves (likelihood ratio, or Wald with REMOVALMETHOD(WALD)). A tie goes to the effect listed first. Stepping stops when nothing qualifies or a model would repeat. MAXEFFECT caps adding under FORWARD and FSTEP, MINEFFECT dropping under BACKWARD and BSTEP, not counting the intercept.
 

@@ -18,7 +18,8 @@ GENLINMIXED [/DATA_STRUCTURE SUBJECTS=field[*field...] [REPEATED_MEASURES=field[
    [/FIXED [EFFECTS=effects] [USE_INTERCEPT=TRUE | FALSE]]
    [/RANDOM [EFFECTS=effects] [USE_INTERCEPT=FALSE | TRUE] [SUBJECTS=field[*field...]]
            [COVARIANCE_TYPE=type] [SOLUTION=FALSE | TRUE]] ...
-   [/BUILD_OPTIONS [TARGET_CATEGORY_ORDER=ASCENDING | DESCENDING | DATA] [MAX_ITERATIONS=100]
+   [/BUILD_OPTIONS [TARGET_CATEGORY_ORDER=ASCENDING | DESCENDING | DATA]
+          [INPUTS_CATEGORY_ORDER=ASCENDING | DESCENDING | DATA] [MAX_ITERATIONS=100]
           [CONFIDENCE_LEVEL=95] [DF_METHOD=RESIDUAL | SATTERTHWAITE | KENWARD_ROGER]
           [COVB=MODEL | ROBUST] [PCONVERGE=1E-6[(ABSOLUTE | RELATIVE)]] [LCONVERGE=0[(...)]]
           [HCONVERGE=0[(...)]] [SCORING=0] [SINGULAR=1E-12]]
@@ -33,6 +34,8 @@ GENLINMIXED [/DATA_STRUCTURE SUBJECTS=field[*field...] [REPEATED_MEASURES=field[
 ```
 
 effects: a field, a\*b or a BY b, a(b); a field of scale level is a covariate, any other a factor.
+
+INPUTS\_CATEGORY\_ORDER sorts the levels of every factor up (the default) or down, or keeps the order in which the cases show them (DATA); the last level is the reference, with its parameter set to 0.
 
 type: VARIANCE\_COMPONENTS (the default on RANDOM: one variance per effect; on DATA\_STRUCTURE the same as DIAGONAL), IDENTITY, DIAGONAL, UNSTRUCTURED, COMPOUND\_SYMMETRY, AR1, ARH1, ARMA11, CSH or TOEPLITZ, as the types of MIXED.
 
