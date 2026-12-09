@@ -26,6 +26,19 @@ fn fails(syntax: &str) -> String {
     fails_on(DATA, syntax)
 }
 
+/// The warnings of a run that succeeds.
+fn warnings(syntax: &str) -> Vec<String> {
+    let (commands, errors) = parse(&format!("{DATA}{syntax}"));
+    assert!(errors.is_empty(), "{errors:?}");
+    let mut engine = Engine::default();
+    let mut all = Vec::new();
+    for command in &commands {
+        engine.execute(&command.command).expect("runs");
+        all.extend(engine.warnings().iter().cloned());
+    }
+    all
+}
+
 fn near(got: f64, want: f64, what: &str) {
     assert!(
         (got - want).abs() <= 1e-6 * want.abs().max(1e-3),
@@ -409,4 +422,29 @@ fn a_weight_computed_from_the_parameters_agrees_with_r() {
     let b = row(&t, "Parameter Estimates", "b");
     near(a[0], 9.82499463854944, "a");
     near(b[0], 2.52034145159067, "b");
+}
+
+/// a LN(x + b) has no value at x = 0.5 while b <= -0.5. From b = -0.7 the first case is left
+/// out at the start, but the estimates of the other eleven cases put b near 1.4, where it has a
+/// value: the run says the fit depends on the starting values (the residual df show 11 cases,
+/// where the twelve-case fit from b = -0.45 has 12). Nothing is said when every case is used.
+#[test]
+fn a_case_the_starting_values_leave_out_is_named_when_the_estimates_reach_it() {
+    for command in ["NLR", "CNLR"] {
+        let model = |b: f64| format!("MODEL PROGRAM a=3 b={b}.\nCOMPUTE pred = a * LN(x + b).\n");
+        let said = warnings(&format!("{}{command} y.", model(-0.7)));
+        assert!(
+            said.iter().any(|w| w.contains(&format!(
+                "{command} left out 1 case(s) whose predicted value could not be computed at the starting values; at the estimates it can be for 1 of them"
+            ))),
+            "{command}: {said:?}"
+        );
+        let t = run(&format!("{}{command} y.", model(-0.7)));
+        assert_eq!(row(&t, "Analysis of Variance", "Residual")[0], 9.0);
+        let said = warnings(&format!("{}{command} y.", model(-0.45)));
+        assert!(
+            !said.iter().any(|w| w.contains("left out")),
+            "{command}: {said:?}"
+        );
+    }
 }

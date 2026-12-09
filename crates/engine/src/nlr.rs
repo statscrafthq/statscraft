@@ -27,7 +27,9 @@
 //!   where CHKDER scores per function; here the parameters are perturbed one at a time.
 //! - Where the manual is silent: the iteration history numbers the accepted iterations from 0
 //!   (the starting values); a case is used when its dependent variable, its weight and its predicted
-//!   value at the starting values are all valid; a model program stays until an NLR takes it up.
+//!   value at the starting values are all valid, and a warning names the cases left out that way
+//!   whose predicted value the estimates can compute (the fit then depends on where it started); a
+//!   model program stays until an NLR takes it up.
 
 use crate::descriptives::case_weights;
 use crate::matrix::{Matrix, inverse_scaled};
@@ -369,6 +371,9 @@ pub(super) struct Prepared {
     pub start: Eval,
     pub weights_vary: bool,
     pub n: usize,
+    /// The cases with a valid dependent variable and weight that the model could not compute at
+    /// the starting values.
+    pub left_out: Vec<usize>,
 }
 
 /// What `statistics_tables` reports.
@@ -603,6 +608,15 @@ impl Engine {
                 "{who} leaves out {skipped_weights} case(s) with a zero or negative weight"
             ));
         }
+        let left_out: Vec<usize> = (0..cases)
+            .filter(|&i| {
+                y[i].is_finite()
+                    && start.weight[i].is_finite()
+                    && start.weight[i] > 0.0
+                    && !(start.pred[i].is_finite()
+                        && start.loss.as_ref().is_none_or(|l| l[i].is_finite()))
+            })
+            .collect();
         let n = used.len();
         if n <= p {
             return Err(Error(format!(
@@ -652,7 +666,25 @@ impl Engine {
             start,
             weights_vary,
             n,
+            left_out,
         })
+    }
+
+    /// Cases the starting values left out that the estimates can compute: the fit would have
+    /// used them from other starting values, so the run says so.
+    pub(super) fn check_left_out(&mut self, who: &str, left_out: &[usize], at: &Eval) {
+        let back = left_out
+            .iter()
+            .filter(|&&i| {
+                at.pred[i].is_finite() && at.loss.as_ref().is_none_or(|l| l[i].is_finite())
+            })
+            .count();
+        if back > 0 {
+            self.warn(format!(
+                "{who} left out {} case(s) whose predicted value could not be computed at the starting values; at the estimates it can be for {back} of them, which the fit did not use, so the estimates depend on the starting values: start where the model can be computed for every case",
+                left_out.len()
+            ));
+        }
     }
 
     pub(crate) fn nlr(&mut self, command: &Nlr) -> Result<Vec<Table>, Error> {
@@ -684,6 +716,7 @@ impl Engine {
             start,
             weights_vary,
             n,
+            left_out,
         } = self.prepare("NLR", &setup)?;
         let p = theta.len();
         let criteria = &command.criteria;
@@ -770,6 +803,7 @@ impl Engine {
                 stop_text(stop)
             ));
         }
+        self.check_left_out("NLR", &left_out, &current);
 
         let tables = self.statistics_tables(&Fit {
             who: "NLR",
