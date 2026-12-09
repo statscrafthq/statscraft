@@ -14,6 +14,7 @@ statscraft plan       lower syntax to an OpenStatSpec transformation plan
 statscraft db         store datasets in an OpenStatSpec database and read them back
 statscraft update     check for a newer release, or update this installation to it
 statscraft mcp        serve these tools to an AI agent over MCP
+statscraft code       run a JavaScript function that calls these tools, as the MCP tool run_code
 statscraft connect    add the Statscraft MCP server to the AI agents on this computer
 ```
 
@@ -80,12 +81,12 @@ statscraft run [FILE | - | -e TEXT] [-s SESSION] [--lines FIRST-LAST] [--json] [
 | `--charts DIR` | also write every chart of the run as a picture into this folder (see [Chart pictures](#chart-pictures)) |
 | `--chart-format svg\|png` | with `--charts`, the picture format; default `svg` |
 
-Without `--json`, every table is printed as a Markdown table under a `###` title, every chart as a table of its numbers whose caption names the kind of chart, warnings as `warning: line N: COMMAND: message` (the command named once: a message that names it itself, also with a subcommand as in `FACTOR /SAVE:`, keeps that name, and the name of a split group comes after it), then a summary: the dataset loaded, variables added, changed and removed, the case count when it changed, and `ran N command(s)`, with `, session saved` when the session was written.
+Without `--json`, every table is printed as a Markdown table under a `###` title, every chart as a table of its numbers whose caption names the kind of chart, warnings as `warning: line N: COMMAND: message` (the command named once: a message that names it itself, also with a subcommand as in `FACTOR /SAVE:`, keeps that name, and the name of a split group comes after it), then a summary: the dataset loaded, variables added, changed and removed, the case count when it changed, and `ran N command(s)`, with `, session saved` when the run changed the session's data or the state it keeps and wrote them (see `saved` under [Run result](#run-result)).
 
 ```
 statscraft run job.sps
 statscraft run -s demo -e "FREQUENCIES VARIABLES=gender."
-echo "DESCRIPTIVES VARIABLES=age monthly_spend." | statscraft run -s demo -
+echo "DESCRIPTIVES VARIABLES=age spend." | statscraft run -s demo -
 ```
 
 A run is all or nothing. When any command fails, nothing is saved: not the session, not the workbook. Files that earlier commands wrote or deleted (`SAVE`, `WRITE`, `ERASE` and the like) stay written or deleted.
@@ -318,7 +319,7 @@ output document Document1: 1 commands, 1 tables, 0 charts, 0 hidden, 1 selected;
 
 ## FREQUENCIES
 
-### Region of residence (selected)
+### Region (selected)
 ...
 ```
 
@@ -382,12 +383,13 @@ statscraft code count.js
 
 ### Run result
 
-`statscraft run -s demo --json -e "COMPUTE spend_year = monthly_spend * 12.` followed by a second line `FREQUENCIES VARIABLES=gender."` prints (the table rows are shortened here):
+`statscraft run -s demo --json -e "COMPUTE spend_year = spend * 12.` followed by a second line `FREQUENCIES VARIABLES=gender."`, in a session that opened the sample file, prints (the trail and the table rows are shortened here):
 
 ```json
 {
   "ok": true,
   "session": "demo",
+  "trail": "/home/anna/.statscraft/sessions/demo/syntax.sps",
   "commands": [
     {
       "name": "COMPUTE",
@@ -407,22 +409,23 @@ statscraft code count.js
           "columns": ["Category", "Value", "Label", "Frequency", "Percent", "Valid Percent", "Cumulative Percent"],
           "column_groups": [[], [], [], [], [], [], []],
           "rows": [
-            ["valid", 1.0, "Male", 106.0, 53.0, 53.0, 53.0],
-            ["total", null, null, 200.0, 100.0, null, null]
+            ["valid", 1.0, "Woman", 148.0, 49.333333333333336, 49.333333333333336, 49.333333333333336],
+            ["total", null, null, 300.0, 100.0, null, null]
           ]
         }
       ],
-      "warnings": []
+      "warnings": [],
+      "document": "Document1"
     }
   ],
   "changes": {
-    "cases_before": 200,
-    "cases_after": 200,
+    "cases_before": 300,
+    "cases_after": 300,
     "variables_added": ["spend_year"],
     "variables_removed": [],
     "variables_changed": []
   },
-  "dataset": [200, 21],
+  "dataset": [300, 19],
   "saved": true
 }
 ```
@@ -435,10 +438,11 @@ statscraft code count.js
 | `commands` | one entry per command that ran, in order, with its first and last line in the source |
 | `commands[].tables` | the tables of that command |
 | `commands[].charts` | the charts of that command (see [Charts](#charts)); absent when it made none |
+| `commands[].document` | the output document that got the command's tables and charts; absent when it made none |
 | `commands[].warnings` | what the command did differently from what was asked, without failing, for example `"no statistics for string variables: plan"` |
 | `changes` | the case count before and after (`null` when there was no dataset), and the names of variables added, removed and changed. A variable counts as changed when its dictionary entry or any value differs |
 | `dataset` | `[cases, variables]` of the active dataset after the run; absent when there is none |
-| `saved` | true when the session file was written (for `gui`: when the run changed the window's session). Always false without a session and for `check` |
+| `saved` | true when the run changed the session's data or the state it keeps (settings, macros, datasets) and wrote them (for `gui`: when the run changed the window's session). A run that only adds tables keeps it false, though the session's output and `syntax.sps` are still updated. Always false without a session and for `check` |
 
 A table:
 
@@ -459,15 +463,15 @@ A custom table with two header levels, from `CTABLES /TABLE region [COUNT, COLPC
   "title": "Custom Tables",
   "row_headers": 2,
   "columns": ["", "", "Count", "Column %", "Count", "Column %", "Count", "Column %"],
-  "column_groups": [["", ""], ["", ""], ["Gender", "Male"], ["Gender", "Male"], ["Gender", "Female"], ...],
-  "rows": [["Region of residence", "North", 23.0, 21.69811320754717, 11.0, 12.5, 0.0, 0.0], ...],
+  "column_groups": [["", ""], ["", ""], ["Gender", "Woman"], ["Gender", "Woman"], ["Gender", "Man"], ...],
+  "rows": [["Region", "North", 43.0, 29.054054054054053, 31.0, 20.945945945945947, 1.0, 25.0], ...],
   "formats": [["", "", "F40.0", "PCT5.1", "F40.0", "PCT5.1", "F40.0", "PCT5.1"], ...]
 }
 ```
 
 ### Charts
 
-GRAPH, FREQUENCIES (BARCHART, PIECHART, HISTOGRAM), CROSSTABS (BARCHART), EXAMINE (PLOT), ONEWAY (PLOT MEANS), REGRESSION (RESIDUALS, SCATTERPLOT, PARTIALPLOT), LOGISTIC REGRESSION (CLASSPLOT), UNIANOVA and GLM (PLOT), DISCRIMINANT (PLOT), FACTOR (PLOT), CLUSTER (PLOT) and TREE (the tree diagram, PLOT) make charts. A chart is data: its kind, its labels and its numbers, with nothing about colors or layout. Labels follow SET TVARS, TNUMBERS and OVARS as tables do. `statscraft run --json -e "..."` with `CROSSTABS /TABLES=region BY gender /BARCHART.` gives (shortened):
+Commands that make charts include GRAPH, FREQUENCIES (BARCHART, PIECHART, HISTOGRAM), CROSSTABS (BARCHART), EXAMINE (PLOT), ONEWAY (PLOT MEANS), REGRESSION (RESIDUALS, SCATTERPLOT, PARTIALPLOT), LOGISTIC REGRESSION (CLASSPLOT), UNIANOVA and GLM (PLOT), DISCRIMINANT (PLOT), FACTOR (PLOT), CLUSTER (PLOT), TREE (the tree diagram, PLOT), PPLOT, NPPLOT, ROC, KM, ACF, PACF, CCF, CURVEFIT, TSPLOT, CASEPLOT, SPCHART and XGRAPH. A chart is data: its kind, its labels and its numbers, with nothing about colors or layout. Labels follow SET TVARS, TNUMBERS and OVARS as tables do. `statscraft run --json -e "..."` with `CROSSTABS /TABLES=region BY gender /BARCHART.` gives (shortened):
 
 ```json
 {
@@ -475,8 +479,8 @@ GRAPH, FREQUENCIES (BARCHART, PIECHART, HISTOGRAM), CROSSTABS (BARCHART), EXAMIN
   "tier": "presentation",
   "orientation": "vertical",
   "grouping": "clustered",
-  "title": "Region of residence by Gender",
-  "category_axis": { "title": "Region of residence", "format": "F1.0", "variable": "region" },
+  "title": "Region by Gender",
+  "category_axis": { "title": "Region", "format": "F1.0", "variable": "region" },
   "value_axis": { "title": "Count", "format": "F8.0" },
   "legend": "Gender",
   "categories": [
@@ -484,8 +488,8 @@ GRAPH, FREQUENCIES (BARCHART, PIECHART, HISTOGRAM), CROSSTABS (BARCHART), EXAMIN
     { "label": "South", "value": 2.0 }
   ],
   "series": [
-    { "name": "Male", "statistic": "count", "variable": "gender", "value": 1.0, "values": [23.0, 23.0] },
-    { "name": "Female", "statistic": "count", "variable": "gender", "value": 2.0, "values": [11.0, 23.0] }
+    { "name": "Woman", "statistic": "count", "variable": "gender", "value": 1.0, "values": [43.0, 25.0] },
+    { "name": "Man", "statistic": "count", "variable": "gender", "value": 2.0, "values": [31.0, 37.0] }
   ]
 }
 ```
@@ -587,7 +591,7 @@ warning: line 1: DESCRIPTIVES: no statistics for string variables: plan
 
 ### Dictionary
 
-For a weighted survey file with two multiple response sets, `statscraft describe FILE --json` prints (shortened):
+For a weighted survey file with two multiple response sets (another file than the sample), `statscraft describe FILE --json` prints (shortened):
 
 ```json
 {
@@ -640,10 +644,10 @@ For a weighted survey file with two multiple response sets, `statscraft describe
 | `encoding`, `compression` | of the file (`none`, `bytecode` or `zlib`) |
 | `file_label` | absent when the file has none |
 | `weight_variable` | the weight variable, or `null` |
-| `multiple_response_sets` | absent when there are none |
+| `multiple_response_sets` | an empty list when there are none |
 | `variables[].type` | `numeric` or `string`; strings also have `width` in bytes |
 | `variables[].measure` | `nominal`, `ordinal`, `scale` or `unknown` |
 | `variables[].value_labels` | value (as text) to label |
-| `variables[].missing_values`, `missing_range` | the user-missing values: up to three values, or a `[low, high]` range |
+| `variables[].missing_values`, `missing_range` | the user-missing values: up to three values, or a `[low, high]` range with at most one more value in `missing_values` |
 | `variables[].numbers_as_text` | on a text variable whose values are all plain numbers: the format that `ALTER TYPE name (format).` gives it, for example `F7.2`. Absent otherwise; a value with a leading zero (a code such as `01234`), a currency sign or an exponent is not a plain number, so one such value ends the offer. Blank values would become system-missing. The session's `SET DECIMAL` decides the decimal mark |
 | `n_valid`, `n_system_missing`, `n_user_missing` | counts over all cases |
