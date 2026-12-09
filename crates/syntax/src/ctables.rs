@@ -13,8 +13,8 @@ pub struct Ctables {
     pub vlabels: Vec<(Vec<VarItem>, VlabelsDisplay)>,
     /// `/FORMAT EMPTY=`: what a cell without cases shows.
     pub empty: EmptyCells,
-    /// `/FORMAT MISSING=`: the text of a statistic that cannot be computed in a cell with
-    /// cases, a period by default. None leaves the cell empty.
+    /// `/FORMAT MISSING=`: the text of a statistic that cannot be computed (such as the mean of
+    /// a cell without cases), a period by default. None leaves the cell empty.
     pub missing: Option<String>,
     /// `/MRSETS COUNTDUPLICATES=YES`: a category set counts a value as often as a case gives
     /// it in RESPONSES and the percentages based on responses.

@@ -542,7 +542,10 @@ fn displayed(value: Option<f64>, summary: &Summary, command: &Ctables) -> Cell {
                 | Statistic::Etotaln
         );
     match (value, &command.missing, command.hide_small_counts) {
-        (Some(v), _, Some(n)) if count_format && v < f64::from(n) => Cell::Text(format!("<{n}")),
+        // by size: a computed difference of -40 is no small count
+        (Some(v), _, Some(n)) if count_format && v.abs() < f64::from(n) => {
+            Cell::Text(format!("<{n}"))
+        }
         (Some(v), ..) => Cell::Number(v),
         (None, Some(text), _) => Cell::Text(text.clone()),
         (None, None, _) => Cell::Empty,
