@@ -29,7 +29,7 @@
 //!   for numeric and spline levels and extrapolated for numeric ones, else they get none.
 
 use crate::catpca::{Kind, Quant, restrict, standardized};
-use crate::catpca_bootstrap::weighted_sample;
+use crate::catpca_bootstrap::{multinomial_counts, weighted_sample};
 use crate::chart::{Axis, Category, ChartKind, Series, Statistic};
 use crate::dist::f_p;
 use crate::matrix::{Matrix, inverse};
@@ -680,26 +680,8 @@ impl Engine {
         let total: f64 = w.iter().map(|v| v.max(0.0)).sum();
         let draws = total.round();
         if draws > 100_000.0 {
-            // the same multinomial law drawn as one binomial per case (each of the units left,
-            // given the weight left), so a total like a population count costs one draw per case
-            // the weight from each case on, summed from the end so that subtracting large
-            // weights never wipes out small ones
-            let mut rest = vec![0.0; n + 1];
-            for k in (0..n).rev() {
-                rest[k] = rest[k + 1] + w[k].max(0.0);
-            }
-            let mut random = self.random.borrow_mut();
-            let last = w.iter().rposition(|&v| v > 0.0);
-            let mut left = draws;
-            for (k, &v) in w.iter().enumerate() {
-                if Some(k) == last {
-                    counts[k] = left;
-                    break;
-                }
-                counts[k] = random.binomial(left, v.max(0.0) / rest[k]);
-                left -= counts[k];
-            }
-            return counts;
+            // one binomial per case: the same law, without a draw per unit
+            return multinomial_counts(w, draws, |n, p| self.random.borrow_mut().binomial(n, p));
         }
         for k in weighted_sample(w, draws as usize, || self.random.borrow_mut().uniform()) {
             counts[k] += 1.0;

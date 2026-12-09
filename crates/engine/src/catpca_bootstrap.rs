@@ -95,6 +95,41 @@ pub(crate) fn weighted_sample(
     s
 }
 
+/// Above this many units of weight a sample is drawn as counts per case (`multinomial_counts`);
+/// up to it unit by unit (`weighted_sample`), which for whole weights is the draw from the file
+/// with each case repeated as often as its weight.
+pub(crate) const UNIT_DRAWS: f64 = 100_000.0;
+
+/// How often each case is drawn when `draws` units are drawn with replacement in proportion to
+/// the frequency `weights`: the multinomial law of `weighted_sample`, drawn as one binomial per
+/// case of the units left given the weight left (`binomial(n, p)`), so a total such as a
+/// population count costs one draw per case and no memory per unit.
+pub(crate) fn multinomial_counts(
+    weights: &[f64],
+    draws: f64,
+    mut binomial: impl FnMut(f64, f64) -> f64,
+) -> Vec<f64> {
+    let n = weights.len();
+    // the weight from each case on, summed from the end so that subtracting large weights never
+    // wipes out small ones
+    let mut rest = vec![0.0; n + 1];
+    for k in (0..n).rev() {
+        rest[k] = rest[k + 1] + weights[k].max(0.0);
+    }
+    let last = weights.iter().rposition(|&v| v > 0.0);
+    let mut counts = vec![0.0; n];
+    let mut left = draws;
+    for (k, &v) in weights.iter().enumerate() {
+        if Some(k) == last {
+            counts[k] = left;
+            break;
+        }
+        counts[k] = binomial(left, v.max(0.0) / rest[k]);
+        left -= counts[k];
+    }
+    counts
+}
+
 /// The running totals of the weights (a weight below 0 counts as 0).
 fn running_weights(weights: &[f64]) -> Vec<f64> {
     weights
@@ -201,6 +236,7 @@ impl Engine {
         &mut self,
         run: &Run,
         cases: &[usize],
+        counts: Option<&[f64]>,
         clouds: &mut Option<Clouds>,
     ) -> Result<Result<Aligned, String>, Error> {
         let Run {
@@ -216,9 +252,14 @@ impl Engine {
         let mut sample: Dataset = data.clone();
         let picked: Vec<Option<usize>> = cases.iter().map(|&c| Some(c)).collect();
         sample.take_cases(&picked)?;
-        // a weighted draw is of units of weight 1: each drawn case counts once
-        if weighted {
-            sample.set_weight_variable(None)?;
+        // a weighted draw is of units of weight 1: each drawn case counts once, or, drawn as
+        // counts, as often as it was drawn
+        match (counts, sample.weight_variable().map(str::to_string)) {
+            (Some(counts), Some(name)) => {
+                sample.set_numeric_values(&name, counts.iter().map(|&c| Some(c)).collect())?
+            }
+            _ if weighted => sample.set_weight_variable(None)?,
+            _ => {}
         }
         let held = self.dataset.replace(sample);
         let lists: Vec<(&[VarItem], f64)> = command
@@ -327,23 +368,27 @@ impl Engine {
         // that are all 1 are the plain draw)
         let weights = crate::descriptives::case_weights(self.active()?)?
             .filter(|w| w.iter().any(|&v| v != 1.0));
-        let n = match &weights {
-            Some(w) => w.iter().map(|v| v.max(0.0)).sum::<f64>().round() as usize,
-            None => prep.n_tot,
+        let total = match &weights {
+            Some(w) => w.iter().map(|v| v.max(0.0)).sum::<f64>().round(),
+            None => prep.n_tot as f64,
         };
-        if n.saturating_mul(spec.samples) > 100_000_000 {
-            return Err(Error(format!(
-                "CATPCA RESAMPLE: {} samples of {n} cases are too many to draw; lower the number of samples",
-                spec.samples
-            )));
-        }
+        // past UNIT_DRAWS units the weighted samples are drawn as counts per case
+        let counted = weights.is_some() && total > UNIT_DRAWS;
+        let n = if counted { 0 } else { total as usize };
         let whole = weights
             .as_ref()
             .is_none_or(|w| w.iter().all(|v| v.fract() == 0.0));
+        // the pool of a balanced draw holds every unit once per sample
+        let pooled = !counted && n.saturating_mul(spec.samples) <= 100_000_000;
         if spec.balanced && !whole {
             warnings.push(
                 "CATPCA RESAMPLE: a balanced draw needs whole case weights; the samples are drawn unbalanced, each case in proportion to its weight".into(),
             );
+        } else if spec.balanced && !pooled {
+            warnings.push(format!(
+                "CATPCA RESAMPLE: a balanced draw of {} samples of {total} units is too large to hold; the samples are drawn unbalanced",
+                spec.samples
+            ));
         }
         let run = Run {
             command,
@@ -359,26 +404,36 @@ impl Engine {
             || command.save_areas != Default::default()
             || command.outfile_ellcoord.is_some();
         let mut clouds = (p == 2 && wanted).then(|| Clouds::new(prep, original, spec.samples));
-        let pool =
-            (spec.balanced && whole).then(|| balanced_pool(n, spec.samples, || self.random()));
+        let pool = (spec.balanced && whole && pooled)
+            .then(|| balanced_pool(n, spec.samples, || self.random()));
         let running = weights.as_deref().map(running_weights);
         let mut kept: Vec<Aligned> = Vec::new();
         let mut first_reason: Option<String> = None;
         for b in 0..spec.samples {
-            let cases = match (&pool, &weights) {
-                (Some(pool), None) => balanced_sample(pool, n, b),
-                (None, None) => unbalanced_sample(n, || self.random()),
-                // units of weight, each the case it belongs to (whole weights)
-                (Some(pool), Some(_)) => {
-                    let running = running.as_deref().unwrap_or_default();
-                    balanced_sample(pool, n, b)
-                        .into_iter()
-                        .map(|unit| case_of_unit(running, unit as f64))
-                        .collect()
-                }
-                (None, Some(w)) => weighted_sample(w, n, || self.random()),
+            let (cases, drawn) = if counted {
+                let w = weights.as_deref().unwrap_or_default();
+                let counts =
+                    multinomial_counts(w, total, |n, p| self.random.get_mut().binomial(n, p));
+                let cases: Vec<usize> = (0..counts.len()).filter(|&i| counts[i] > 0.0).collect();
+                let drawn: Vec<f64> = cases.iter().map(|&i| counts[i]).collect();
+                (cases, Some(drawn))
+            } else {
+                let cases = match (&pool, &weights) {
+                    (Some(pool), None) => balanced_sample(pool, n, b),
+                    (None, None) => unbalanced_sample(n, || self.random()),
+                    // units of weight, each the case it belongs to (whole weights)
+                    (Some(pool), Some(_)) => {
+                        let running = running.as_deref().unwrap_or_default();
+                        balanced_sample(pool, n, b)
+                            .into_iter()
+                            .map(|unit| case_of_unit(running, unit as f64))
+                            .collect()
+                    }
+                    (None, Some(w)) => weighted_sample(w, n, || self.random()),
+                };
+                (cases, None)
             };
-            match self.bootstrap_sample(&run, &cases, &mut clouds)? {
+            match self.bootstrap_sample(&run, &cases, drawn.as_deref(), &mut clouds)? {
                 Ok(a) => kept.push(a),
                 Err(reason) => {
                     first_reason.get_or_insert(reason);

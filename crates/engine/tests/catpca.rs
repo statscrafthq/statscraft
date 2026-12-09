@@ -1093,3 +1093,35 @@ fn a_weighted_bootstrap_draws_units_of_weight() {
             .any(|w| w.contains("whole case weights"))
     );
 }
+
+#[test]
+fn a_weighted_bootstrap_of_millions_of_units_draws_counts() {
+    // weights of a million and more: each sample draws some 4E7 units as counts per visit, so
+    // every sample is the data up to a relative error near 1E-4 and the bootstrap eigenvalues
+    // sit on those of the data; a balanced draw of that many units falls back to unbalanced
+    let rows: Vec<&str> = DATA.lines().skip(2).take(20).collect();
+    let mut weighted =
+        String::from("DATA LIST FREE / taste price service noise area wt.\nBEGIN DATA\n");
+    for (i, row) in rows.iter().enumerate() {
+        weighted.push_str(&format!("{row} {}\n", (1 + i % 3) * 1_000_000));
+    }
+    weighted.push_str("END DATA.\nWEIGHT BY wt.\n");
+    let mut engine = Engine::default();
+    let tables = run(
+        &mut engine,
+        &format!("{weighted}SET SEED=3.\n{BOOT_COMMAND} /RESAMPLE=BOOTSTRAP(10, 95, BALANCED)."),
+    );
+    assert!(
+        engine
+            .warnings()
+            .iter()
+            .any(|w| w.contains("too large to hold")),
+        "{:?}",
+        engine.warnings()
+    );
+    for row in all_numbers(&tables, "Bootstrap Eigenvalues", 1) {
+        let (value, mean, sd) = (row[0].unwrap(), row[1].unwrap(), row[2].unwrap());
+        assert!((mean - value).abs() < 1e-2 * value, "{row:?}");
+        assert!(sd < 1e-2 * value, "{row:?}");
+    }
+}
