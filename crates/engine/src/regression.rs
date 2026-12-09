@@ -945,6 +945,24 @@ impl Engine {
                 None => 1.0,
             })
             .collect();
+        // a case whose regression weight is 0, negative or missing is left out of the fit; like
+        // an unselected case it keeps its predicted value and residual, so its case weight is kept
+        let case_weight = c.clone();
+        if let Some(name) = &command.regwgt {
+            let left_out = (0..cases)
+                .filter(|&k| case_weight[k] > 0.0 && g[k] <= 0.0)
+                .count();
+            if left_out > 0 {
+                let (n, verb) = match left_out {
+                    1 => ("1 case".to_string(), "was"),
+                    n => (format!("{n} cases"), "were"),
+                };
+                warnings.push(format!(
+                    "{n} {verb} left out of the fit because the regression weight {name} is 0, \
+                     negative or missing; the predicted values and residuals are saved for them"
+                ));
+            }
+        }
         for k in 0..cases {
             if g[k] <= 0.0 {
                 c[k] = 0.0;
@@ -963,7 +981,13 @@ impl Engine {
             .iter()
             .map(|v| {
                 (0..cases)
-                    .map(|k| if c[k] > 0.0 { value(v, k) } else { f64::NAN })
+                    .map(|k| {
+                        if case_weight[k] > 0.0 {
+                            value(v, k)
+                        } else {
+                            f64::NAN
+                        }
+                    })
                     .collect()
             })
             .collect();
@@ -1053,7 +1077,7 @@ impl Engine {
                     let mean = sum / w;
                     (0..cases)
                         .map(|k| {
-                            if c[k] > 0.0 && col[k].is_nan() {
+                            if case_weight[k] > 0.0 && col[k].is_nan() {
                                 mean
                             } else {
                                 col[k]
@@ -1225,7 +1249,7 @@ impl Engine {
                 .collect();
             let rows = wants_cases.then(|| {
                 let x = |j: usize, k: usize| source[order[j]][k];
-                case_values(&eq, last, &x, &c, &g, command, &in_fit)
+                case_values(&eq, last, &x, &case_weight, &g, command, &in_fit)
             });
             let dw = rows
                 .as_ref()
@@ -2199,6 +2223,12 @@ fn case_values(
             let gk = g[k];
             let mut out = CaseValues::empty(coefficients);
             let pred = predict(&values);
+            if gk <= 0.0 {
+                // left out of the fit for its regression weight: what needs the weight is empty
+                out.pred = pred;
+                out.resid = x(y, k) - pred;
+                return Some(out);
+            }
             let d: Vec<f64> = vars
                 .iter()
                 .zip(&values)

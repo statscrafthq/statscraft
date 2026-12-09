@@ -2860,3 +2860,57 @@ fn stepwise_with_fin_and_the_default_pout_does_not_cycle() {
         last = final_terms;
     }
 }
+
+#[test]
+fn a_case_without_a_positive_regression_weight_keeps_its_prediction_and_residual() {
+    // Cases 2, 4 and 6 have a regression weight of 0, -1 and missing: they are left out of the
+    // fit (5 cases, total df 4) with a warning, and like an unselected case they keep the
+    // predicted value of the fitted equation and their residual; what needs the weight is empty
+    let mut engine = data_engine(
+        "DATA LIST FREE /y x.
+BEGIN DATA
+1 1  3 2  2 3  5 4  4 5  6 6  8 7  7 8
+END DATA.
+COMPUTE g = 1 + MOD($CASENUM, 3) / 2.
+IF ($CASENUM = 2) g = 0.
+IF ($CASENUM = 4) g = -1.
+IF ($CASENUM = 6) g = $SYSMIS.
+",
+    );
+    let tables = run(
+        &mut engine,
+        "REGRESSION /REGWGT=g /DEPENDENT=y /METHOD=ENTER x /SAVE PRED RESID SEPRED.",
+    );
+    let value = |row: &str, column: &str| match cell(&tables, "Coefficients", row, column) {
+        Cell::Number(n) => *n,
+        other => panic!("{row}: {other:?}"),
+    };
+    let b0 = value("1 / (Constant)", "Unstandardized Coefficients / B");
+    let b1 = value("1 / x", "Unstandardized Coefficients / B");
+    assert_eq!(
+        cell(&tables, "ANOVA", "1 / Total", "df"),
+        &Cell::Number(4.0)
+    );
+    assert!(
+        engine
+            .warnings()
+            .iter()
+            .any(|w| w.contains("3 cases were left out of the fit because the regression weight g")),
+        "{:?}",
+        engine.warnings()
+    );
+    let data = engine.dataset().unwrap();
+    let saved = |name: &str| match data.variable(name).unwrap().values() {
+        Values::Numeric(v) => (0..data.case_count()).map(|k| v.get(k)).collect::<Vec<_>>(),
+        Values::String(_) => panic!("{name}"),
+    };
+    let (pre, res, sep) = (saved("PRE_1"), saved("RES_1"), saved("SEP_1"));
+    let y = [1.0, 3.0, 2.0, 5.0, 4.0, 6.0, 8.0, 7.0];
+    for k in 0..8 {
+        let x = (k + 1) as f64;
+        let p = pre[k].unwrap_or_else(|| panic!("no PRE_1 for case {}", k + 1));
+        assert!(close(p, b0 + b1 * x), "case {}: {p}", k + 1);
+        assert!(close(res[k].unwrap(), y[k] - p), "case {}", k + 1);
+        assert_eq!(sep[k].is_none(), [1, 3, 5].contains(&k), "case {}", k + 1);
+    }
+}
