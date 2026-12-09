@@ -98,8 +98,7 @@ fn close(actual: f64, expected: f64, relative: f64, what: &str) {
 fn check(ar: &[f64], ma: &[f64], x: &[f64], constant: &[f64]) {
     close(ar[0], 0.5914945, 1e-3, "AR1");
     close(ar[1], 0.1433416, 1e-2, "SE of AR1");
-    // ARIMA stops by SSQPCT a little before the optimum (MA1 -0.22071 with x near 0)
-    close(ma[0], -0.2211506, 5e-3, "MA1");
+    close(ma[0], -0.2211506, 1e-3, "MA1");
     close(ma[1], 0.1645758, 1e-2, "SE of MA1");
     close(x[0], 1.5159302, 1e-4, "coefficient of xm");
     close(x[1], 0.0419279, 1e-3, "SE of xm");
@@ -110,7 +109,12 @@ fn check(ar: &[f64], ma: &[f64], x: &[f64], constant: &[f64]) {
 
 #[test]
 fn arima_regressor_moved_by_a_million() {
-    let tables = run_on(DATA, "TSET PRINT=BRIEF.\nARIMA y WITH xm /MODEL=(1,0,1).\n");
+    // criteria tighter than the defaults (PAREPS 0.001 stops MA1 at -0.22072), as R's are
+    let tables = run_on(
+        DATA,
+        "TSET PRINT=BRIEF.\n\
+         ARIMA y WITH xm /MODEL=(1,0,1) /MXITER=50 /SSQPCT=1E-9 /PAREPS=1E-7.\n",
+    );
     let t = find(&tables, "Parameter Estimates");
     check(
         &row(t, "AR1"),
