@@ -22,6 +22,7 @@ fn defaults_with_only_the_target() {
     assert_eq!((g.max_iterations, g.confidence, g.scoring), (100, 95.0, 0));
     assert_eq!((g.pconverge.value, g.singular), (1e-6, 1e-12));
     assert_eq!(g.target_order, GenlinOrder::Ascending);
+    assert_eq!(g.inputs_order, GenlinOrder::Ascending);
 }
 
 #[test]
@@ -35,7 +36,7 @@ fn every_supported_keyword() {
          /RANDOM USE_INTERCEPT=TRUE SUBJECTS=ward*bed\n\
          /BUILD_OPTIONS TARGET_CATEGORY_ORDER=DESCENDING MAX_ITERATIONS=40 CONFIDENCE_LEVEL=90\n\
          DF_METHOD=SATTERTHWAITE PCONVERGE=1E-8(RELATIVE) LCONVERGE=0.001 SCORING=2 SINGULAR=1E-10\n\
-         COVB=MODEL INPUTS_CATEGORY_ORDER=ASCENDING\n\
+         COVB=MODEL INPUTS_CATEGORY_ORDER=DATA\n\
          /EMMEANS_OPTIONS SCALE=ORIGINAL PADJUST=LSD CONTROL=age(40).",
     );
     assert_eq!(g.subjects, ["ward", "bed"]);
@@ -56,6 +57,7 @@ fn every_supported_keyword() {
     assert_eq!(g.random[1].subjects, ["ward", "bed"]);
     assert_eq!(g.random[1].covtype, CovType::Vc);
     assert_eq!(g.target_order, GenlinOrder::Descending);
+    assert_eq!(g.inputs_order, GenlinOrder::Data);
     assert_eq!((g.max_iterations, g.confidence, g.scoring), (40, 90.0, 2));
     assert_eq!(g.df_method, DfMethod::Satterthwaite);
     assert!(g.pconverge.relative && g.pconverge.value == 1e-8);
@@ -139,10 +141,6 @@ fn errors_name_what_is_wrong_or_not_supported_yet() {
         (
             "GENLINMIXED /FIELDS TARGET=y /RANDOM EFFECTS=a COVARIANCE_TYPE=UN_AR1.",
             "repeated measures",
-        ),
-        (
-            "GENLINMIXED /FIELDS TARGET=y /BUILD_OPTIONS INPUTS_CATEGORY_ORDER=DATA.",
-            "takes ASCENDING",
         ),
         (
             "GENLINMIXED /FIELDS TARGET=y /BUILD_OPTIONS CONFIDENCE_LEVEL=100.",

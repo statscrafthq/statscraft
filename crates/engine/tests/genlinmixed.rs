@@ -1267,6 +1267,36 @@ fn a_model_with_fixed_effects_only_is_a_generalized_linear_model() {
     );
 }
 
+// INPUTS_CATEGORY_ORDER sorts the levels of a factor, the last one the reference: DESCENDING
+// makes arm 1 the reference. R (lab/oracles/doc-genlinmixed-1/inputs_order.R): glm(I(cured ==
+// 0) ~ dose + relevel(factor(arm), "1"), binomial). DATA keeps the order met, which in this file
+// is 1 then 2, so arm 2 stays the reference as with ASCENDING (the test above).
+#[test]
+fn inputs_category_order_picks_the_reference_level_of_a_factor() {
+    let fit = |order: &str| {
+        run(&format!(
+            "{BINARY}GENLINMIXED /FIELDS TARGET=cured\n/FIXED EFFECTS=dose arm\n\
+             /BUILD_OPTIONS PCONVERGE=1E-10 INPUTS_CATEGORY_ORDER={order}."
+        ))
+    };
+    let fixed = "Estimates of Fixed Effects";
+    let tables = fit("DESCENDING");
+    for (row, b, se) in [
+        ("Intercept", 0.8464282575637, 0.6621090148633),
+        ("dose", -0.3076394568578, 0.1971136474261),
+        ("[arm=2]", -0.8714343766572, 0.4387943266989),
+    ] {
+        close(value(&tables, fixed, row, "Estimate"), b, row);
+        close(value(&tables, fixed, row, "Std. Error"), se, row);
+    }
+    let tables = fit("DATA");
+    close(
+        value(&tables, fixed, "[arm=1]", "Estimate"),
+        0.8714343766572,
+        "data order",
+    );
+}
+
 #[test]
 fn a_nominal_target_with_fixed_effects_only_is_the_multinomial_logit() {
     // R: nnet::multinom, the last category (c) as the reference; its optimizer is good to
