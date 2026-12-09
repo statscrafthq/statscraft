@@ -938,7 +938,7 @@ fn a_constant_dependent_has_no_fit_whatever_the_weights() {
     );
     assert!(!r.tables.iter().any(|t| t.title == "Coefficients"));
     // MEANSUBSTITUTION fills a missing 0.1 with the mean, which may miss 0.1 by a rounding; that
-    // spread is far below 1E-12 of the mean, so the dependent is still constant
+    // spread is within 64 roundings of the mean, so the dependent is still constant
     let data = format!(
         "{SHOPS}COMPUTE j = 0.1.\nIF ($CASENUM = 2) j = $SYSMIS.\nCOMPUTE inv = 1 / staff.\n"
     );
@@ -955,6 +955,21 @@ fn a_constant_dependent_has_no_fit_whatever_the_weights() {
             r.warnings
         );
     }
+}
+
+#[test]
+fn a_dependent_far_from_zero_with_a_spread_of_one_is_fitted() {
+    // 1E12 and 1E12 + 1 are exact doubles: the spread is real, not rounding of the mean
+    let r = run(
+        &format!("{SHOPS}COMPUTE big = 1E12 + MOD($CASENUM, 2).\n"),
+        "REGRESSION /DEPENDENT=big /METHOD=ENTER area staff.",
+    );
+    assert!(
+        !r.warnings.iter().any(|w| w.contains("no variance")),
+        "{:?}",
+        r.warnings
+    );
+    assert!(r.tables.iter().any(|t| t.title == "Coefficients"));
 }
 
 /// Two runs' tables agree: the same titles and shapes, the words equal, the numbers to 1e-9.
