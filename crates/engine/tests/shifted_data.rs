@@ -55,8 +55,8 @@ fn eta_and_pearson_of_a_crosstabulation_do_not_depend_on_where_the_values_are() 
     assert!(has_row(&t, "Pearson's R", &[r], 1e-6), "{}", shown(&t));
 }
 
-// Seconds near 1.38E10: 0, 0.2, 0.4, 0.6 further on. R: W 0.9929120, p 0.9718771 (the values
-// are held to about 2E-6 at that size, which moves W by 1E-5).
+// Seconds near 1.38E10: 0, 0.2, 0.4, 0.6 further on. W and p are those of the four values without
+// the offset (R shapiro.test on 0, 0.2, 0.4, 0.6); R on the raw clock readings is off by 3E-7.
 #[test]
 fn shapiro_wilk_of_clock_readings_is_not_left_out() {
     let t = run(
@@ -64,13 +64,14 @@ fn shapiro_wilk_of_clock_readings_is_not_left_out() {
          EXAMINE x /PLOT=NPPLOT.",
     );
     assert!(
-        has_row(&t, "x", &[0.9929120068, 0.9718770576], 1e-3),
+        has_row(&t, "x", &[0.9929123268, 0.9718785791], 1e-8),
         "{}",
         shown(&t)
     );
 }
 
-// The score statistic of x = 1E9 + 1..12 in the constant-only model; R's anova(test = "Rao").
+// The score statistic of x = 1E9 + 1..12 in the constant-only model, from its closed form on the
+// centred x with p = 7/12 (R's anova(test = "Rao") agrees to 3E-9).
 #[test]
 fn the_logistic_score_test_does_not_depend_on_where_the_covariate_is() {
     let rows: String = [0, 0, 1, 0, 0, 1, 1, 0, 1, 1, 1, 1]
@@ -82,7 +83,7 @@ fn the_logistic_score_test_does_not_depend_on_where_the_covariate_is() {
         "DATA LIST FREE /y x.\nBEGIN DATA\n{rows}END DATA.\nLOGISTIC REGRESSION y WITH x."
     ));
     assert!(
-        has_row(&t, "x", &[4.4955045081, 0.0339840844], 1e-6),
+        has_row(&t, "x", &[4.4955044955, 0.0339840847], 1e-8),
         "{}",
         shown(&t)
     );
