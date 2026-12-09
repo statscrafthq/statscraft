@@ -7,6 +7,8 @@ pub enum Command {
         file: String,
         /// `/KEEP`, `/DROP` and `/RENAME` in the order written.
         options: Vec<FileOption>,
+        /// LOCK and PASSWORD as given: they change nothing on a plain file, with a warning.
+        ignored: Vec<String>,
     },
     Save {
         outfile: String,
@@ -32,7 +34,8 @@ pub enum Command {
     Execute,
     Count(Vec<Count>),
     /// The keys, and /OUTFILE: a data file the sorted cases are saved to.
-    SortCases(Vec<SortKey>, Option<String>),
+    /// The keys, OUTFILE, and the OUTFILE settings given that change nothing (INDEX, SIZE).
+    SortCases(Vec<SortKey>, Option<String>, Vec<String>),
     /// (old names, new names) groups. All groups rename at the same moment, so names may swap.
     RenameVariables(Vec<(Vec<VarItem>, Vec<VarItem>)>),
     DeleteVariables(Vec<VarItem>),

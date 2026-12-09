@@ -39,16 +39,19 @@ pub(crate) fn file_option(p: &mut Parser) -> PResult<Option<FileOption>> {
 pub(crate) fn get(p: &mut Parser) -> PResult<Command> {
     let file = file_path(p, "FILE")?;
     // LOCK is about files kept in a repository and PASSWORD about an encrypted file, which
-    // cannot be read; on a plain file both change nothing, so they are read and dropped
+    // cannot be read; on a plain file both change nothing, so they are read and noted
+    let mut ignored = Vec::new();
     loop {
         if p.eat_word("LOCK") {
             p.eat(Punct::Eq);
             if !p.eat_word("YES") && !p.eat_word("NO") {
                 return Err(p.unexpected(&["YES", "NO"]));
             }
+            ignored.push("LOCK".to_string());
         } else if p.eat_word("PASSWORD") {
             p.eat(Punct::Eq);
             p.string("a quoted password")?;
+            ignored.push("PASSWORD".to_string());
         } else {
             break;
         }
@@ -61,7 +64,11 @@ pub(crate) fn get(p: &mut Parser) -> PResult<Command> {
         }
     }
     p.finish(&["'/'"])?;
-    Ok(Command::Get { file, options })
+    Ok(Command::Get {
+        file,
+        options,
+        ignored,
+    })
 }
 
 pub(crate) fn save(p: &mut Parser) -> PResult<Command> {

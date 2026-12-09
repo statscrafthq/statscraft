@@ -71,7 +71,8 @@ fn sort_cases() {
                 key(vec![var("age"), var("income")], false),
                 key(vec![var("id")], false),
             ],
-            None
+            None,
+            vec![]
         )
     );
     assert_eq!(
@@ -81,7 +82,8 @@ fn sort_cases() {
                 key(vec![range("q1", "q5")], true),
                 key(vec![var("age")], false),
             ],
-            None
+            None,
+            vec![]
         )
     );
     let error = err("SORT CASES BY age (X).");
@@ -92,7 +94,11 @@ fn sort_cases() {
         one(
             "SORT CASES BY id /OUTFILE='sorted.sav' INDEX=NO SIZE=DEFAULT /PASSPROTECT PASSWORD=NONE."
         ),
-        Command::SortCases(vec![key(vec![var("id")], false)], Some("sorted.sav".into()))
+        Command::SortCases(
+            vec![key(vec![var("id")], false)],
+            Some("sorted.sav".into()),
+            vec!["INDEX".into(), "SIZE".into()]
+        )
     );
     assert!(
         err("SORT CASES BY id /PASSPROTECT PASSWORD='x'.")

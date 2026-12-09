@@ -502,7 +502,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  KEEP, DROP and RENAME work in the order written, as in ADD FILES. MAP lists the variables as the\n\
                  options before it leave them, each with its name in the file; it may come as often as you like.\n\
                  ALL at the end of KEEP keeps the other variables after the ones named. LOCK and PASSWORD\n\
-                 are read and change nothing: encrypted data files cannot be read.",
+                 change nothing, with a warning: encrypted data files cannot be read.",
         example: "GET FILE='survey.sav'.\n\
                  GET FILE='survey.sav' /KEEP=id region satisfaction spend.\n\
                  GET FILE='survey.sav' /DROP=ch_web TO ch_email /RENAME=(spend = monthly_bill) /MAP.",
@@ -667,8 +667,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  A is ascending (the default), D descending; a direction covers the variables before it.\n\
                  System-missing sorts lowest. Strings sort by character code: capitals before small letters,\n\
                  accented letters after z. Cases with equal keys keep their order. OUTFILE saves the\n\
-                 sorted cases to a data file as SAVE would; INDEX and SIZE change nothing, since the file\n\
-                 has no index. Files are never encrypted, so a password is refused.",
+                 sorted cases to a data file as SAVE would; INDEX and SIZE change nothing, with a warning,\n\
+                 since the file has no index. Files are never encrypted, so a password is refused.",
         example: "GET FILE='survey.sav'.\n\
                  SORT CASES BY spend (D).\n\
                  LIST id region spend /CASES=FROM 1 TO 5.\n\
@@ -7611,9 +7611,10 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "SYSFILE INFO",
         summary: "Show the dictionary of a data file without opening it as the active dataset.",
-        syntax: "SYSFILE INFO [FILE=] 'path'.\n\
+        syntax: "SYSFILE INFO [FILE=] 'path' [PASSWORD='text'].\n\
                  A table of the file (label, cases, variables, documents) and the tables of\n\
-                 DISPLAY DICTIONARY.",
+                 DISPLAY DICTIONARY. PASSWORD changes nothing, with a warning: encrypted data files\n\
+                 cannot be read.",
         example: "SYSFILE INFO FILE='survey.sav'.",
         parse: output::sysfile_info,
     },

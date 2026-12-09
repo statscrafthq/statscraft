@@ -1502,7 +1502,17 @@ impl Engine {
             ));
         }
         match command {
-            Command::Get { file, options } => {
+            Command::Get {
+                file,
+                options,
+                ignored,
+            } => {
+                for keyword in ignored {
+                    self.warn(match keyword.as_str() {
+                        "LOCK" => "GET: the file is not in a repository, so LOCK is not used",
+                        _ => "GET: the file is not encrypted, so PASSWORD is not used",
+                    });
+                }
                 let path = self.path(file);
                 let read = Dataset::read_sav(&path)?;
                 // /MAP: the names in the file next to those the options leave
@@ -2023,8 +2033,15 @@ impl Engine {
                 self.warn_reversed(inputs);
                 self.all_or_nothing(|engine| engine.count(counts))?
             }
-            Command::SortCases(keys, outfile) => {
+            Command::SortCases(keys, outfile, ignored) => {
                 self.not_temporary("SORT CASES")?;
+                if !ignored.is_empty() {
+                    let verb = if ignored.len() > 1 { "are" } else { "is" };
+                    self.warn(format!(
+                        "SORT CASES: {} {verb} not used: the file is written without an index",
+                        ignored.join(" and ")
+                    ));
+                }
                 self.begin_pass()?;
                 self.sort_cases(keys)?;
                 self.ts_use = None;

@@ -1432,6 +1432,7 @@ fn saved_data_file(command: &Command) -> Option<String> {
         Command::SaveTranslate(save) => &save.outfile,
         Command::SaveCodepage(save) => &save.outfile,
         Command::Export(export) => &export.outfile,
+        Command::SortCases(_, Some(outfile), _) => outfile,
         _ => return None,
     };
     (!file.is_empty()).then(|| file.clone())

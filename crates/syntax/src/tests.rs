@@ -529,6 +529,7 @@ fn get_file() {
     let expected = |file: &str| Command::Get {
         file: file.to_string(),
         options: vec![],
+        ignored: vec![],
     };
     assert_eq!(
         one("GET FILE='data/survey.sav'."),
@@ -557,6 +558,7 @@ fn get_file() {
                 )]),
                 FileOption::Map,
             ],
+            ignored: vec![],
         }
     );
     let error = err("GET FILE='a.sav' /FAST.");
@@ -631,9 +633,12 @@ fn save_outfile() {
         let message = err(source).message;
         assert!(message.contains(says), "{source}: {message}");
     }
-    // a password and LOCK after a file to read are read and dropped
+    // LOCK and a password after a file to read are read and noted, for a warning
+    match one("GET FILE='a.sav' LOCK=NO PASSWORD='p' /KEEP=x.") {
+        Command::Get { ignored, .. } => assert_eq!(ignored, ["LOCK", "PASSWORD"]),
+        other => panic!("{other:?}"),
+    }
     for source in [
-        "GET FILE='a.sav' LOCK=NO PASSWORD='p' /KEEP=x.",
         "MATCH FILES /FILE='a.sav' PASSWORD='p' /FILE=* /BY k.",
         "ADD FILES /FILE='a.sav' PASSWORD='p' /FILE=*.",
         "UPDATE FILE=* /FILE='b.sav' PASSWORD='p' /BY k.",

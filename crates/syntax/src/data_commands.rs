@@ -127,6 +127,7 @@ pub(crate) fn sort_cases(p: &mut Parser) -> PResult<Command> {
     p.eat_word("BY");
     let keys = sort_keys(p)?;
     let mut outfile = None;
+    let mut ignored = Vec::new();
     while p.eat(Punct::Slash) {
         let start = p.pos;
         if p.eat_keyword("OUTFILE") {
@@ -139,11 +140,13 @@ pub(crate) fn sort_cases(p: &mut Parser) -> PResult<Command> {
                     if !p.eat_keyword("NO") && !p.eat_keyword("YES") {
                         return Err(p.unexpected(&["NO", "YES"]));
                     }
+                    ignored.push("INDEX".to_string());
                 } else if p.eat_keyword("SIZE") {
                     p.eat(Punct::Eq);
                     if !p.eat_keyword("DEFAULT") && p.number().is_none() {
                         return Err(p.unexpected(&["DEFAULT", "a number"]));
                     }
+                    ignored.push("SIZE".to_string());
                 } else {
                     break;
                 }
@@ -155,7 +158,7 @@ pub(crate) fn sort_cases(p: &mut Parser) -> PResult<Command> {
         }
     }
     p.finish(&["a variable name", "'('", "'/'"])?;
-    Ok(Command::SortCases(keys, outfile))
+    Ok(Command::SortCases(keys, outfile, ignored))
 }
 
 pub(crate) fn rename_variables(p: &mut Parser) -> PResult<Command> {

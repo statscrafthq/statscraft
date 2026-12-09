@@ -20,13 +20,14 @@ BEGIN DATA
 END DATA.
 LIST.
 SAVE OUTFILE='before.sav'.
+SORT CASES BY x (D) /OUTFILE='sorted.sav'.
 COMPUTE y = x * 2.
 DESCRIPTIVES nothing.
 LIST.",
         dir.display()
     );
     let errors = s.run(&source, None).unwrap_err();
-    assert_eq!(errors[0].line, Some(10));
+    assert_eq!(errors[0].line, Some(11));
     let stopped = s.take_stopped();
     let names: Vec<&str> = stopped.commands.iter().map(|c| c.name.as_str()).collect();
     // the commands before the error, in order, and none after it
@@ -35,8 +36,9 @@ LIST.",
     let list = stopped.commands.iter().find(|c| c.name == "LIST").unwrap();
     assert_eq!(list.tables.len(), 1);
     assert_eq!(list.tables[0].rows.len(), 2);
-    assert_eq!(stopped.saved_data_files, ["before.sav"]);
+    assert_eq!(stopped.saved_data_files, ["before.sav", "sorted.sav"]);
     assert!(dir.join("before.sav").exists());
+    assert!(dir.join("sorted.sav").exists());
     // the data changes of the run are dropped, and taking the record empties it
     assert!(s.dataset().is_none());
     assert!(s.take_stopped().commands.is_empty());
