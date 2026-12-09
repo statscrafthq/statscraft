@@ -555,7 +555,7 @@ impl Engine {
             .collect::<Result<_, Error>>()?;
         let start = self.charts.len();
         self.graph(&plan.graph)
-            .map_err(|e| Error(e.0.replacen("GRAPH:", "IGRAPH:", 1)))?;
+            .map_err(|e| crate::graph::errorbar_error(e, "IGRAPH"))?;
         let legend_title = [&command.color, &command.style]
             .into_iter()
             .flatten()
