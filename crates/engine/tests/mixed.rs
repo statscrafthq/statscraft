@@ -3044,3 +3044,72 @@ fn sp_linearlog_refuses_measurements_1_apart() {
         "{error}"
     );
 }
+
+/// KRONECKER may share a variable with REPEATED: the second factor is then indexed by the
+/// repeated variables outside KRONECKER, so REPEATED=kind*time with KRONECKER(kind) is the
+/// model of REPEATED=time, whose numbers the written-out likelihood checks above. Every
+/// repeated variable inside KRONECKER leaves the second factor nothing and is an error.
+#[test]
+fn kronecker_may_share_a_variable_with_repeated() {
+    let k = kronecker();
+    for covtype in ["UN_UN", "UN_AR1"] {
+        let fit = |repeated: &str| {
+            run(&format!(
+                "{k}MIXED y BY kind arm WITH dose /FIXED=kind arm dose /REPEATED={repeated} | \
+                 SUBJECT(person) KRONECKER(kind) COVTYPE({covtype}) /CRITERIA=PCONVERGE(1E-10) \
+                 /PRINT=SOLUTION TESTCOV R."
+            ))
+            .1
+        };
+        let (alone, shared) = (fit("time"), fit("kind*time"));
+        let numbers = |t: &[Table], title: &str| -> Vec<f64> {
+            let table = t.iter().find(|x| x.title == title).expect(title);
+            table
+                .rows
+                .iter()
+                .flat_map(|r| r.iter())
+                .filter_map(|c| match c {
+                    Cell::Number(v) => Some(*v),
+                    _ => None,
+                })
+                .collect()
+        };
+        for title in [
+            "Information Criteria",
+            "Estimates of Covariance Parameters",
+            "Estimates of Fixed Effects",
+            "Residual Covariance (R) Matrix",
+        ] {
+            let (a, b) = (numbers(&alone, title), numbers(&shared, title));
+            assert_eq!(a.len(), b.len(), "{covtype} {title}");
+            for (x, y) in a.iter().zip(&b) {
+                assert!(
+                    (x - y).abs() <= 1e-9 * x.abs().max(1.0),
+                    "{covtype} {title}: {x} vs {y}"
+                );
+            }
+        }
+        let md = "Model Dimension";
+        let row = "Repeated Effects / kind by time";
+        assert_eq!(cell(&shared, md, row, "Number of Levels"), Some(8.0));
+        assert!(
+            cell(
+                &shared,
+                "Residual Covariance (R) Matrix",
+                "[kind = 2] * [time = 4]",
+                "[kind = 1] * [time = 1]"
+            )
+            .is_some(),
+            "{covtype}: rows over kind by time"
+        );
+    }
+    let error = crate::common::fails_on(
+        &k,
+        "MIXED y BY kind /FIXED=kind /REPEATED=time | SUBJECT(person) KRONECKER(kind*time) \
+         COVTYPE(UN_UN).",
+    );
+    assert!(
+        error.contains("KRONECKER needs a list other than the repeated variables"),
+        "{error}"
+    );
+}

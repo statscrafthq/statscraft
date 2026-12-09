@@ -5339,11 +5339,12 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  coordinates.\n\
                  REPEATED also takes the Kronecker types UN_AR1, UN_CS and UN_UN (or UN@AR1, UN@CS, UN@UN) for\n\
                  measurements crossed by two factors, which need KRONECKER: its variables index an unstructured\n\
-                 first factor U, the repeated variables a second factor B, and two measurements of a subject\n\
-                 covary by U(k, k') B(t, t'). B is AR1 (rho^|t - t'|), CS (1 on the diagonal, rho off it) or\n\
-                 unstructured with its first entry fixed at 1, so that the scale lives in U. The two lists may\n\
-                 share variables but not be the same list; KRONECKER beside another type is an error. PRINT R has\n\
-                 a row for every pair of a KRONECKER level and a repeated level.\n\
+                 first factor U, the repeated variables that are not in KRONECKER a second factor B, and two\n\
+                 measurements of a subject covary by U(k, k') B(t, t'). B is AR1 (rho^|t - t'|), CS (1 on the\n\
+                 diagonal, rho off it) or unstructured with its first entry fixed at 1, so that the scale lives\n\
+                 in U. The two lists may share variables, but at least one repeated variable must stay out of\n\
+                 KRONECKER; KRONECKER beside another type is an error. PRINT R has a row for every pair of a\n\
+                 KRONECKER level and a level of the second factor.\n\
                  METHOD=REML (the default) maximizes the restricted likelihood, ML the full one. The fit takes up to\n\
                  MXITER Newton steps (the first SCORING with the expected Hessian), halving a step up to MXSTEP\n\
                  times. It stops when every parameter changes less than PCONVERGE, or by LCONVERGE or HCONVERGE when\n\
@@ -5456,8 +5457,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  SP_EXPONENTIAL, SP_GAUSSIAN, SP_LINEAR, SP_LINEARLOG and SP_SPHERICAL, with SPCOORDS naming the\n\
                  fields that place each measurement (other types ignore it), and the Kronecker types UN_AR1, UN_CS\n\
                  and UN_UN of MIXED, with KRONECKER_MEASURES giving the fields of the unstructured first factor and\n\
-                 REPEATED_MEASURES those of the second (both required with these types, KRONECKER_MEASURES only\n\
-                 with them).\n\
+                 REPEATED_MEASURES, less any field KRONECKER_MEASURES also names, those of the second (both\n\
+                 required with these types, KRONECKER_MEASURES only with them).\n\
                  GROUPING, on DATA_STRUCTURE (where it needs REPEATED_MEASURES) or on a RANDOM, splits the cases\n\
                  by the value combinations of its fields: every combination fits its own parameters of the same\n\
                  type, and blocks of different combinations are independent, so a subject whose cases fall in two\n\

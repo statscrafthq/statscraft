@@ -3538,8 +3538,6 @@ impl Engine {
             Some(rep) => {
                 let subject_cols: Vec<&Vec<Option<Key>>> =
                     rep.subject.iter().map(group_column).collect();
-                let level_cols: Vec<&Vec<Option<Key>>> =
-                    rep.variables.iter().map(group_column).collect();
                 let grouping_cols: Vec<&Vec<Option<Key>>> =
                     rep.grouping.iter().map(group_column).collect();
                 // each GROUPING level has its own residual block; a subject's cases of two
@@ -3549,21 +3547,37 @@ impl Engine {
                 let both: Vec<&Vec<Option<Key>>> =
                     subject_cols.iter().chain(&grouping_cols).copied().collect();
                 let (subj, subjects) = index_by(&rows, &both);
-                let (mut level, distinct) = index_by(&rows, &level_cols);
                 // a Kronecker structure: the KRONECKER levels index its first factor and the
-                // repeated levels its second, level l1 * (repeated levels) + l2
+                // repeated variables not in that list its second, level l1 * (second levels) + l2
                 let kronecker = rep.covtype.is_kronecker();
-                let kron_distinct = if kronecker {
-                    let kron_cols: Vec<&Vec<Option<Key>>> =
-                        rep.kronecker.iter().map(group_column).collect();
-                    let (first, kron_distinct) = index_by(&rows, &kron_cols);
-                    for (l, f) in level.iter_mut().zip(&first) {
-                        *l += f * distinct.len();
-                    }
-                    kron_distinct
-                } else {
-                    Vec::new()
+                let second_vars: Vec<String> = rep
+                    .variables
+                    .iter()
+                    .filter(|v| {
+                        !(kronecker && rep.kronecker.iter().any(|k| k.eq_ignore_ascii_case(v)))
+                    })
+                    .cloned()
+                    .collect();
+                if second_vars.is_empty() {
+                    return Err(Error(
+                        "MIXED: KRONECKER needs a list other than the repeated variables; the two lists may share some variables"
+                            .into(),
+                    ));
+                }
+                let second_cols: Vec<&Vec<Option<Key>>> =
+                    second_vars.iter().map(group_column).collect();
+                let (second_of, distinct) = index_by(&rows, &second_cols);
+                let kron_cols: Vec<&Vec<Option<Key>>> = match kronecker {
+                    true => rep.kronecker.iter().map(group_column).collect(),
+                    false => Vec::new(),
                 };
+                // without KRONECKER one first level
+                let (first_of, kron_distinct) = index_by(&rows, &kron_cols);
+                let level: Vec<usize> = first_of
+                    .iter()
+                    .zip(&second_of)
+                    .map(|(f, l)| f * distinct.len() + l)
+                    .collect();
                 for members in &own_subjects {
                     let mut seen: Vec<usize> = members.iter().map(|&i| level[i]).collect();
                     seen.sort_unstable();
@@ -3654,7 +3668,7 @@ impl Engine {
                     subj,
                     level,
                     level_subjects,
-                    distinct,
+                    (distinct, second_vars),
                     kron_distinct,
                     res_group,
                     res_levels,
@@ -4236,13 +4250,13 @@ impl Engine {
             }
         }
         match (&command.repeated, &repeated) {
-            (Some(rep), Some((_, _, level_subjects, ..))) => {
+            (Some(rep), Some((_, _, level_subjects, (_, second_vars), ..))) => {
                 let effect = if rep.covtype.is_kronecker() {
                     // the first factor by the second, as the structure's name says
                     format!(
                         "{} by {}",
                         rep.kronecker.join(" * "),
-                        rep.variables.join(" * ")
+                        second_vars.join(" * ")
                     )
                 } else {
                     rep.variables.join(" * ")
@@ -4929,7 +4943,7 @@ impl Engine {
             }
         }
         match (&command.repeated, &repeated) {
-            (Some(rep), Some((_, _, _, distinct, kron_distinct, res_group, _)))
+            (Some(rep), Some((_, _, _, (distinct, second_vars), kron_distinct, res_group, _)))
                 if command.print.r =>
             {
                 let level_names = |levels: &[Vec<usize>], vars: &[String]| -> Vec<String> {
@@ -4951,7 +4965,7 @@ impl Engine {
                         })
                         .collect()
                 };
-                let mut names = level_names(distinct, &rep.variables);
+                let mut names = level_names(distinct, second_vars);
                 if rep.covtype.is_kronecker() {
                     // every pair of a first factor level and a second factor level, also a
                     // pair that no case has
