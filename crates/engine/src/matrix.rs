@@ -211,10 +211,7 @@ pub(crate) fn inverse_scaled(a: &Matrix) -> Option<(Matrix, f64)> {
 }
 
 /// The eigenvalues of a symmetric matrix in descending order, each with its unit eigenvector,
-/// by Jacobi rotations. A pair is rotated while its off-diagonal element is not negligible
-/// next to its own two diagonal elements, so a block far smaller than the rest of the matrix is
-/// still worked out, and no sum of squares can overflow or underflow; sweeps stop when none is
-/// left to rotate.
+/// by Jacobi rotations.
 pub(crate) fn symmetric_eigen(a: &Matrix) -> Vec<(f64, Vec<f64>)> {
     let n = a.len();
     let mut m = a.clone();
@@ -222,15 +219,20 @@ pub(crate) fn symmetric_eigen(a: &Matrix) -> Vec<(f64, Vec<f64>)> {
         .map(|i| (0..n).map(|j| f64::from(u8::from(i == j))).collect())
         .collect();
     for _ in 0..100 {
-        let mut rotated = false;
+        let off: f64 = (0..n)
+            .flat_map(|i| (0..n).filter(move |&j| j != i).map(move |j| (i, j)))
+            .map(|(i, j)| m[i][j] * m[i][j])
+            .sum();
+        let size: f64 = m.iter().flatten().map(|x| x * x).sum();
+        if off <= 1e-30 * size.max(f64::MIN_POSITIVE) {
+            break;
+        }
         for p in 0..n {
             for q in p + 1..n {
-                let apq = m[p][q];
-                if apq == 0.0 || apq.abs() <= 1e-15 * m[p][p].abs().sqrt() * m[q][q].abs().sqrt() {
+                if m[p][q] == 0.0 {
                     continue;
                 }
-                rotated = true;
-                let theta = (m[q][q] - m[p][p]) / (2.0 * apq);
+                let theta = (m[q][q] - m[p][p]) / (2.0 * m[p][q]);
                 let t = theta.signum() / (theta.abs() + (theta * theta + 1.0).sqrt());
                 let t = if theta == 0.0 { 1.0 } else { t };
                 let c = 1.0 / (t * t + 1.0).sqrt();
@@ -245,19 +247,12 @@ pub(crate) fn symmetric_eigen(a: &Matrix) -> Vec<(f64, Vec<f64>)> {
                     m[p][k] = c * row_p[k] - s * row_q[k];
                     m[q][k] = s * row_p[k] + c * row_q[k];
                 }
-                // the rotation is chosen to zero this pair; set it so, or rounding left in it
-                // next to a much larger diagonal element would be rotated again and again
-                m[p][q] = 0.0;
-                m[q][p] = 0.0;
                 for row in v.iter_mut() {
                     let (vp, vq) = (row[p], row[q]);
                     row[p] = c * vp - s * vq;
                     row[q] = s * vp + c * vq;
                 }
             }
-        }
-        if !rotated {
-            break;
         }
     }
     let mut pairs: Vec<(f64, Vec<f64>)> = (0..n)
