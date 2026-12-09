@@ -121,3 +121,38 @@ fn the_reml_covariance_of_a_random_slope_follows_its_units() {
         }
     }
 }
+
+#[test]
+fn a_random_factor_with_one_level_is_left_out_and_shown_empty() {
+    // its variance is confounded with the intercept: lme4 refuses it, and the model without it
+    // gives the other components (lab/oracles/varcomp-2)
+    for (method, s, error) in [
+        ("REML", 9.303696698, 6.707089478),
+        ("ML", 7.901067775, 6.186968679),
+    ] {
+        let source = format!(
+            "{DATA}COMPUTE one = 1.\nVARCOMP y BY trt one s /RANDOM=one s /METHOD={method} \
+             /DESIGN=trt one s.\n"
+        );
+        let (commands, errors) = statscraft_syntax::parse(&source);
+        assert!(errors.is_empty(), "{errors:?}");
+        let mut engine = statscraft_engine::Engine::default();
+        let mut tables = Vec::new();
+        for command in &commands {
+            tables = engine.execute(&command.command).unwrap();
+        }
+        let t = find(&tables, "Variance Estimates");
+        let get = |name: &str| t.rows.iter().find(|r| label(&r[0]) == name).unwrap()[1].clone();
+        assert_eq!(get("Var(one)"), statscraft_engine::Cell::Empty);
+        close(num(&get("Var(s)")), s, 1e-6);
+        close(num(&get("Var(Error)")), error, 1e-6);
+        assert!(
+            engine
+                .warnings()
+                .iter()
+                .any(|w| w.contains("variance of one cannot be estimated")),
+            "{:?}",
+            engine.warnings()
+        );
+    }
+}

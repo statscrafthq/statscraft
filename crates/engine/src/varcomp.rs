@@ -647,6 +647,8 @@ impl Engine {
         factor_table.title = "Factor Level Information".into();
         let mut tables = vec![factor_table];
         let mut cov = None;
+        // the components left out of the fit, empty on purpose
+        let mut blank = vec![false; labels.len()];
         let estimates = if let Some(t) = sstype {
             let sources = anova_sources(&fit, &random, t);
             if c.print.ss {
@@ -657,8 +659,28 @@ impl Engine {
             }
             anova_estimates(&sources, &random, fit.s[0][0] / dfe)?
         } else {
-            let model = model_of(&fit, &random)?;
-            if let VarcompMethod::Minque(prior) = c.method {
+            // a random effect inside the space of the fixed effects (a factor with one level, say)
+            // carries no information on its variance: it is left out of the fit and shown empty
+            let left_out = confounded(&fit, &random);
+            for (e, _) in fit.effects.iter().zip(&left_out).filter(|(_, l)| **l) {
+                warnings.push(format!(
+                    "VARCOMP: the variance of {} cannot be estimated, because its random effect lies within the fixed effects (as a factor with one level does); it is shown empty and the other components are fitted without it",
+                    e.label
+                ));
+            }
+            // positions of the fitted components among the labels, the error last
+            let kept: Vec<usize> = random
+                .iter()
+                .zip(&left_out)
+                .filter(|(r, _)| **r)
+                .enumerate()
+                .filter(|(_, (_, l))| !**l)
+                .map(|(i, _)| i)
+                .chain([labels.len() - 1])
+                .collect();
+            let kept_labels: Vec<String> = kept.iter().map(|&i| labels[i].clone()).collect();
+            let model = model_of(&fit, &random, &left_out)?;
+            let fitted_values = if let VarcompMethod::Minque(prior) = c.method {
                 model
                     .minque(f64::from(prior))
                     .ok_or_else(|| Error("VARCOMP: the MINQUE equations cannot be formed".into()))?
@@ -667,13 +689,33 @@ impl Engine {
                 let start = start_values(&model, &fit, c.eps);
                 let fitted = maximize(&model, start, reml, c, &mut warnings)?;
                 if let Some(every) = c.print.history {
-                    tables.push(history_table(&fitted.history, &labels, every));
+                    tables.push(history_table(&fitted.history, &kept_labels, every));
                 }
-                cov = fitted.cov;
+                cov = fitted.cov.map(|v| {
+                    let mut full = vec![vec![f64::NAN; labels.len()]; labels.len()];
+                    for (a, &i) in kept.iter().enumerate() {
+                        for (b, &j) in kept.iter().enumerate() {
+                            full[i][j] = v[a][b];
+                        }
+                    }
+                    full
+                });
                 variances(&fitted.th)
+            };
+            let mut full = vec![f64::NAN; labels.len()];
+            for (&i, v) in kept.iter().zip(fitted_values) {
+                full[i] = v;
             }
+            for (i, b) in blank.iter_mut().enumerate() {
+                *b = !kept.contains(&i);
+            }
+            full
         };
-        if estimates.iter().any(|v| !v.is_finite()) {
+        if estimates
+            .iter()
+            .zip(&blank)
+            .any(|(v, b)| !v.is_finite() && !b)
+        {
             warnings.push(
                 "VARCOMP: a variance estimate is beyond the range of numbers (the values of the dependent variable are too large or too small for their squares); it is shown empty"
                     .into(),
@@ -740,8 +782,32 @@ impl Engine {
     }
 }
 
-/// The model for MINQUE, ML and REML: X0 without its redundant columns, every Z_i whole.
-fn model_of(fit: &Fit, random: &[bool]) -> Result<Model, Error> {
+/// The random effects whose columns add nothing to the span of the fixed effects.
+fn confounded(fit: &Fit, random: &[bool]) -> Vec<bool> {
+    let fixed: Vec<usize> = fit
+        .effects
+        .iter()
+        .zip(random)
+        .filter(|(_, r)| !**r)
+        .flat_map(|(e, _)| e.range())
+        .collect();
+    fit.effects
+        .iter()
+        .zip(random)
+        .map(|(e, r)| {
+            if !*r {
+                return false;
+            }
+            let order: Vec<usize> = fixed.iter().copied().chain(e.range()).collect();
+            let (_, swept) = sweep_in_order(&fit.zwz, &order, fit.eps);
+            !e.range().any(|j| swept[j])
+        })
+        .collect()
+}
+
+/// The model for MINQUE, ML and REML: X0 without its redundant columns, every Z_i whole but those
+/// `left_out`.
+fn model_of(fit: &Fit, random: &[bool], left_out: &[bool]) -> Result<Model, Error> {
     let fixed: Vec<usize> = fit
         .effects
         .iter()
@@ -755,7 +821,13 @@ fn model_of(fit: &Fit, random: &[bool]) -> Result<Model, Error> {
     let mut idx: Vec<usize> = fixed.into_iter().filter(|&j| swept[j]).collect();
     let r = idx.len();
     let mut blocks = Vec::new();
-    for (e, _) in fit.effects.iter().zip(random).filter(|(_, r)| **r) {
+    for ((e, _), _) in fit
+        .effects
+        .iter()
+        .zip(random)
+        .zip(left_out)
+        .filter(|((_, r), l)| **r && !**l)
+    {
         let start = idx.len();
         idx.extend(e.range());
         blocks.push(start..idx.len());
