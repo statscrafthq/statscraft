@@ -29,8 +29,10 @@
 //! - Eigenvectors (EIGEN) and singular vectors (SVD) are scaled to length 1 with their largest
 //!   element (the last of equal ones) positive. CALL SVD gives U square (rows of M), Q with the
 //!   dimensions of M and V square (columns of M), as the manual says.
-//! - Symmetry (CHOL, EVAL, EIGEN) and singularity (INV, SOLVE, GSCH) are judged relative to the
-//!   largest element; RANK and GINV ignore singular values at or below
+//! - Symmetry (CHOL, EVAL, EIGEN) and singularity (GSCH) are judged relative to the largest
+//!   element; singularity of INV, SOLVE and a negative power relative to the largest element after
+//!   each row and then each column is scaled by a power of 2 to a largest element near 1, so that
+//!   the units of a column do not count; RANK and GINV ignore singular values at or below
 //!   max(r, c) * largest * 2.2e-16. GINV of a matrix with a missing or infinite element, or
 //!   with elements so large that their sums of squares overflow, is missing throughout.
 //! - A distribution or random function whose parameters are out of range is an error.
@@ -324,8 +326,8 @@ pub(crate) fn call(
         }
         "INV" => {
             square(a, name)?;
-            match crate::matrix::inverse(&a.to_rows()) {
-                Some((inverse, _)) => one(Mat::from_rows(&inverse, a.cols)),
+            match invert(a) {
+                Some(inverse) => one(inverse),
                 None => Err("INV needs a nonsingular matrix, but this one is singular".into()),
             }
         }
@@ -451,12 +453,75 @@ fn subtract_row(m: &mut [Vec<f64>], target: usize, source: usize, f: f64, from: 
     }
 }
 
-/// X with A X = B, by elimination with partial pivoting; None when A is singular.
+/// The power of 2 nearest to 1 / `size`, so that multiplying by it is exact and brings `size`
+/// near 1; 1 for 0 and for a size that is not finite.
+fn unit_scale(size: f64) -> f64 {
+    if size == 0.0 || !size.is_finite() {
+        return 1.0;
+    }
+    2f64.powi(-(size.log2().round().clamp(-1022.0, 1022.0) as i32))
+}
+
+/// R A C with R and C diagonal powers of 2 that bring the largest element of each row, and then
+/// of each column, near 1, with the diagonals of R and C. The rows and columns of a system of
+/// equations can be in any units; elimination on this form judges singularity by the system, not
+/// by its units, and the scaling itself loses nothing.
+fn equilibrate(a: &Mat) -> (Mat, Vec<f64>, Vec<f64>) {
+    let row_scales: Vec<f64> = (0..a.rows)
+        .map(|i| unit_scale((0..a.cols).fold(0.0_f64, |s, j| s.max(a.at(i, j).abs()))))
+        .collect();
+    let by_rows = Mat::new(
+        a.rows,
+        a.cols,
+        a.data
+            .iter()
+            .enumerate()
+            .map(|(k, v)| v * row_scales[k / a.cols])
+            .collect(),
+    );
+    let column_scales: Vec<f64> = (0..a.cols)
+        .map(|j| unit_scale((0..a.rows).fold(0.0_f64, |s, i| s.max(by_rows.at(i, j).abs()))))
+        .collect();
+    let scaled = Mat::new(
+        a.rows,
+        a.cols,
+        by_rows
+            .data
+            .iter()
+            .enumerate()
+            .map(|(k, v)| v * column_scales[k % a.cols])
+            .collect(),
+    );
+    (scaled, row_scales, column_scales)
+}
+
+/// The inverse of a square matrix (INV and a negative power), found on its equilibrated form R A C
+/// so that columns in different units do not make it singular; None when singular.
+pub(crate) fn invert(a: &Mat) -> Option<Mat> {
+    let (scaled, row_scales, column_scales) = equilibrate(a);
+    let (inverse, _) = crate::matrix::inverse(&scaled.to_rows())?;
+    // A = R^-1 (R A C) C^-1, so A^-1 = C (R A C)^-1 R
+    let data = inverse
+        .iter()
+        .zip(&column_scales)
+        .flat_map(|(row, c)| row.iter().zip(&row_scales).map(move |(v, r)| c * v * r))
+        .collect();
+    Some(Mat::new(a.rows, a.cols, data))
+}
+
+/// X with A X = B, by elimination with partial pivoting on the equilibrated form R A C (R A C Y = R B,
+/// X = C Y); None when A is singular.
 fn solve(a: &Mat, b: &Mat) -> Option<Mat> {
-    let n = a.rows;
-    let mut m = a.to_rows();
-    let mut x = b.to_rows();
-    let scale = largest(a).max(f64::MIN_POSITIVE);
+    let (scaled, row_scales, column_scales) = equilibrate(a);
+    let n = scaled.rows;
+    let mut m = scaled.to_rows();
+    let mut x: Vec<Vec<f64>> = b
+        .to_rows()
+        .into_iter()
+        .zip(&row_scales)
+        .map(|(row, r)| row.into_iter().map(|v| v * r).collect())
+        .collect();
+    let scale = largest(&scaled).max(f64::MIN_POSITIVE);
     for col in 0..n {
         let pivot = (col..n).max_by(|&p, &q| m[p][col].abs().total_cmp(&m[q][col].abs()))?;
         if m[pivot][col].abs() <= 1e-13 * scale {
@@ -473,9 +538,9 @@ fn solve(a: &Mat, b: &Mat) -> Option<Mat> {
             subtract_row(&mut x, i, col, f, 0);
         }
     }
-    for (i, row) in x.iter_mut().enumerate() {
+    for ((i, row), c) in x.iter_mut().enumerate().zip(&column_scales) {
         for v in row.iter_mut() {
-            *v /= m[i][i];
+            *v = *v / m[i][i] * c;
         }
     }
     Some(Mat::from_rows(&x, b.cols))

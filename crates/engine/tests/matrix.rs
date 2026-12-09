@@ -469,6 +469,61 @@ fn the_function_library() {
     ]);
 }
 
+/// Each element within `tolerance` of the expected one, relative to its own size.
+fn relatively_close(actual: &[Vec<f64>], expected: &[&[f64]], tolerance: f64, what: &str) {
+    assert_eq!(actual.len(), expected.len(), "{what}: rows of {actual:?}");
+    for (a, e) in actual.iter().zip(expected) {
+        assert_eq!(a.len(), e.len(), "{what}: columns of {actual:?}");
+        for (x, y) in a.iter().zip(e.iter()) {
+            assert!(
+                (x - y).abs() <= tolerance * y.abs(),
+                "{what}: {actual:?} != {expected:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn inverses_do_not_depend_on_the_units_of_the_columns() {
+    // invented data: a constant, a revenue in euros and a share; the coefficients of the least
+    // squares fit are those of R's lm (lab oracle matrix-f1/f1_units.R)
+    let tables = matrix(
+        "COMPUTE x = {1, 2812000, 0.31; 1, 7230500, 0.47; 1, 4977250, 0.38; 1, 6104800, 0.52; 1, 3659300, 0.24; 1, 8391700, 0.58; 1, 5026400, 0.44; 1, 2888150, 0.29}.\n\
+         COMPUTE y = {12.4; 15.1; 13.2; 15.9; 11.0; 17.3; 14.6; 12.1}.\n\
+         PRINT (INV(SSCP(x)) * T(x) * y) /FORMAT=E20.12.\n\
+         PRINT (SOLVE(SSCP(x), T(x) * y)) /FORMAT=E20.12.\n\
+         PRINT ((SSCP(x) ** -1) * T(x) * y) /FORMAT=E20.12.\n\
+         PRINT (INV({1E7, 0; 0, 1E-7})) /FORMAT=E20.12.\n\
+         PRINT (SOLVE({1E7, 0; 0, 1E-7}, {1; 1})) /FORMAT=E20.12.",
+    );
+    let coefficients: &[&[f64]] = &[
+        &[6.71742576892101],
+        &[-2.49164365509199e-08],
+        &[18.2304683337935],
+    ];
+    for (table, what) in tables.iter().zip(["INV", "SOLVE", "** -1"]) {
+        relatively_close(&numbers(table), coefficients, 1e-9, what);
+    }
+    // the inverse of a diagonal matrix is the reciprocals of its diagonal
+    relatively_close(
+        &numbers(&tables[3]),
+        &[&[1e-7, 0.0], &[0.0, 1e7]],
+        1e-15,
+        "INV diagonal",
+    );
+    relatively_close(&numbers(&tables[4]), &[&[1e-7], &[1e7]], 1e-15, "SOLVE diagonal");
+    // a singular matrix in mixed units is still singular: its second row is 1E-7 times its first
+    for (expression, message) in [
+        ("INV({1, 1E7; 1E-7, 1})", "INV needs a nonsingular matrix"),
+        ("SOLVE({1, 1E7; 1E-7, 1}, {1; 1})", "SOLVE needs a nonsingular first argument"),
+        ("{1, 1E7; 1E-7, 1} ** -1", "** with a negative power needs a nonsingular matrix"),
+        ("INV({2E-9, 4E-9; 1E6, 2E6})", "INV needs a nonsingular matrix"),
+    ] {
+        let error = fails(&format!("MATRIX.\nPRINT ({expression}).\nEND MATRIX."));
+        assert!(error.contains(message), "{expression}: {error}");
+    }
+}
+
 #[test]
 fn call_eigen_and_svd() {
     let tables = matrix(
