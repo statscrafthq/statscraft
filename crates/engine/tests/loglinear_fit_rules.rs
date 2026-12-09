@@ -89,3 +89,86 @@ LOGLINEAR a(1,3) b(1,3) WITH x /PRINT=ESTIM /DESIGN=a b x."
         close(fit[0], lr, 1e-5, "LOGLINEAR likelihood ratio");
     }
 }
+
+/// A 3 x 3 table with a cell covariate x of ordinary spread; xm is x + 1E6 and xs is
+/// x * 10 + 1.3E10.
+const SHIFTED: &str = "DATA LIST FREE / a b cnt x.
+BEGIN DATA
+1 1 20 0.3
+1 2 14 1.1
+1 3 9 2.0
+2 1 6 0.7
+2 2 15 1.6
+2 3 21 2.2
+3 1 4 1.0
+3 2 11 2.9
+3 3 30 3.1
+END DATA.
+COMPUTE xm = x + 1E6.
+COMPUTE xs = x * 10 + 1.3E10.
+WEIGHT BY cnt.
+";
+
+#[test]
+fn a_covariate_far_from_zero_is_kept_with_its_slope() {
+    // R glm(cnt ~ factor(a) + factor(b) + x, poisson): slope 0.09431807988, SE 0.4600568015,
+    // LR 26.7876576758 on 3 df; glm keeps the covariate at shifts of 1E6, 1E8 and 1.3E10
+    // (lab/oracles/genlog-3/shift_keep_drop.R). Before the fix xm was declared redundant: LR
+    // 26.8297 on 4 df, the model without the covariate. xs carries a tenth of the slope.
+    for (name, slope, se, tolerance) in [
+        ("xm", 0.09431807988, 0.4600568015, 1e-6),
+        ("xs", 0.009431807988, 0.04600568015, 1e-5),
+    ] {
+        let tables = run_on(
+            SHIFTED,
+            &format!("GENLOG a b WITH {name} /PRINT=ESTIM /DESIGN=a b {name}."),
+        );
+        let estimate = row(find(&tables, "Parameter Estimates"), name);
+        close(estimate[0], slope, tolerance, "GENLOG slope");
+        close(estimate[1], se, tolerance, "GENLOG SE");
+        let fit = row(find(&tables, "Goodness-of-Fit Tests"), "Likelihood Ratio");
+        close(fit[0], 26.7876576758, tolerance, "GENLOG likelihood ratio");
+        assert_eq!(fit[1], 3.0, "GENLOG df");
+
+        let tables = run_on(
+            SHIFTED,
+            &format!("LOGLINEAR a(1,3) b(1,3) WITH {name} /PRINT=ESTIM /DESIGN=a b {name}."),
+        );
+        let estimate = parameter(find(&tables, "Parameter Estimates"), 5.0);
+        close(estimate[0], slope, tolerance, "LOGLINEAR slope");
+        close(estimate[1], se, tolerance, "LOGLINEAR SE");
+        let fit = row(find(&tables, "Goodness-of-Fit Tests"), "Likelihood Ratio");
+        close(fit[0], 26.7876576758, tolerance, "LOGLINEAR likelihood ratio");
+        assert_eq!(fit[1], 3.0, "LOGLINEAR df");
+    }
+}
+
+#[test]
+fn a_covariate_that_repeats_the_constant_is_still_redundant() {
+    // c = 5 in every cell is the constant again; c = x + 1E6 beside x repeats x and the constant
+    let tables = run_on(
+        SHIFTED,
+        "COMPUTE c = 5.
+GENLOG a b WITH x c /PRINT=ESTIM /DESIGN=a b c.",
+    );
+    let t = find(&tables, "Parameter Estimates");
+    let c = t
+        .rows
+        .iter()
+        .find(|r| label(&r[0]) == "c")
+        .expect("row c");
+    assert!(matches!(c[2], statscraft_engine::Cell::Empty), "c has no SE");
+    let tables = run_on(
+        SHIFTED,
+        "GENLOG a b WITH x xm /PRINT=ESTIM /DESIGN=a b x xm.",
+    );
+    let t = find(&tables, "Parameter Estimates");
+    let xm = t
+        .rows
+        .iter()
+        .find(|r| label(&r[0]) == "xm")
+        .expect("row xm");
+    assert!(matches!(xm[2], statscraft_engine::Cell::Empty), "xm has no SE");
+    let fit = row(find(&tables, "Goodness-of-Fit Tests"), "Likelihood Ratio");
+    close(fit[0], 26.7876576758, 1e-6, "likelihood ratio with x");
+}

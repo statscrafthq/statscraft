@@ -40,9 +40,9 @@
 
 use crate::descriptives::{case_weights, number};
 use crate::dist::{chi_square_p, normal_p, normal_quantile};
-use crate::glm::{ginverse, sweep_in_order};
+use crate::glm::ginverse;
 use crate::hiloglinear::{MAX_CELLS, cell_levels, hat_values, normal_plots, residual_by_counts};
-use crate::matrix::{Matrix, inverse};
+use crate::matrix::{Matrix, inverse, sweep};
 use crate::npar_tests::text;
 use crate::regression::{plain, table};
 use crate::{Cell, Engine, Error, Table};
@@ -75,6 +75,9 @@ pub(crate) struct Fitted {
     pub(crate) cov: Matrix,
     pub(crate) steps: Vec<Step>,
     pub(crate) converged: bool,
+    /// The design as fitted: the columns after the group indicators centred within the groups.
+    /// It spans the same space as the given one, so leverages are the same, with more digits.
+    pub(crate) design: Vec<Vec<f64>>,
 }
 
 /// A saved variable: its root, the name given, its label and the value of every case.
@@ -454,20 +457,9 @@ impl Engine {
                 "GENLOG: the design has {ncol} columns, more than the 3000 this procedure handles"
             )));
         }
-        // redundancy over the cells in use
-        let mut gram = vec![vec![0.0; ncol]; ncol];
-        for a in 0..ncol {
-            for b in a..ncol {
-                let s: f64 = (0..cells)
-                    .filter(|&i| in_use[i])
-                    .map(|i| design_columns[a].values[i] * design_columns[b].values[i])
-                    .sum();
-                gram[a][b] = s;
-                gram[b][a] = s;
-            }
-        }
-        let order: Vec<usize> = (0..ncol).collect();
-        let (_, swept) = sweep_in_order(&gram, &order, c.eps);
+        // redundancy over the cells in use; the constant is the first column
+        let values: Vec<Vec<f64>> = design_columns.iter().map(|c| c.values.clone()).collect();
+        let swept = kept_columns(&values, 1, &in_use, c.eps);
         let kept: Vec<usize> = (0..ncol).filter(|&j| swept[j]).collect();
         let x: Vec<Vec<f64>> = (0..cells)
             .map(|i| kept.iter().map(|&j| design_columns[j].values[i]).collect())
@@ -497,6 +489,7 @@ impl Engine {
             c.converge,
             c.iterate as usize,
             &scored,
+            usize::from(swept[0]),
         );
         let m = &fitted.m;
         let mut warnings = Vec::new();
@@ -535,7 +528,7 @@ impl Engine {
             }
         }
         // cell statistics
-        let hat = hat_values(&x, m, &in_use);
+        let hat = hat_values(&fitted.design, m, &in_use);
         let resid: Vec<Option<f64>> = (0..cells)
             .map(|i| in_use[i].then(|| n_fit[i] - m[i]))
             .collect();
@@ -1220,9 +1213,47 @@ pub(crate) fn newton(
     converge: f64,
     iterate: usize,
     scored: &[usize],
+    base: usize,
 ) -> Fitted {
     let cells = n.len();
     let p = x.first().map_or(0, Vec::len);
+    // The first `base` columns are 0/1 indicators of disjoint groups of cells (the constant, or
+    // the rows of a logit table). The other columns that are not 0/1 are fitted centred within
+    // those groups, an exact change of parameters undone at the end: a covariate far from 0
+    // (x + 1E6) would otherwise nearly repeat the constant and lose its digits in the
+    // information matrix. 0/1 columns have no shift to remove, and their zeros keep the
+    // information matrix quick to build.
+    let indicator: Vec<bool> = (0..p)
+        .map(|a| {
+            (0..cells)
+                .filter(|&i| in_use[i])
+                .all(|i| x[i][a] == 0.0 || x[i][a] == 1.0)
+        })
+        .collect();
+    let shift: Vec<Vec<f64>> = (0..base)
+        .map(|b| {
+            let group: Vec<usize> = (0..cells)
+                .filter(|&i| in_use[i] && x[i][b] != 0.0)
+                .collect();
+            (0..p)
+                .map(|a| {
+                    if a < base || indicator[a] || group.is_empty() {
+                        0.0
+                    } else {
+                        group.iter().map(|&i| x[i][a]).sum::<f64>() / group.len() as f64
+                    }
+                })
+                .collect()
+        })
+        .collect();
+    let x: Vec<Vec<f64>> = x
+        .iter()
+        .map(|row| {
+            (0..p)
+                .map(|a| row[a] - (0..base).map(|b| row[b] * shift[b][a]).sum::<f64>())
+                .collect()
+        })
+        .collect();
     let mut m: Vec<f64> = (0..cells)
         .map(|i| if in_use[i] { n[i] + delta } else { 0.0 })
         .collect();
@@ -1335,12 +1366,109 @@ pub(crate) fn newton(
             break;
         }
     }
-    let cov = invert(&information(&m));
+    let mut cov = invert(&information(&m));
+    // back to the given columns: beta_b = beta'_b - sum_a shift_ba beta'_a for an indicator b,
+    // and cov = T cov' T' with T the identity but T[b][a] = -shift_ba
+    let back = |values: &[f64]| -> Vec<f64> {
+        shift
+            .iter()
+            .map(|sb| (base..p).map(|a| sb[a] * values[a]).sum())
+            .collect()
+    };
+    let correction = back(&beta);
+    for (value, c) in beta.iter_mut().zip(correction) {
+        *value -= c;
+    }
+    let rows: Vec<Vec<f64>> = shift
+        .iter()
+        .enumerate()
+        .map(|(b, sb)| {
+            (0..p)
+                .map(|c| cov[b][c] - (base..p).map(|a| sb[a] * cov[a][c]).sum::<f64>())
+                .collect()
+        })
+        .collect();
+    for (b, row) in rows.into_iter().enumerate() {
+        cov[b] = row;
+    }
+    for row in &mut cov {
+        let correction = back(row);
+        for (value, c) in row.iter_mut().zip(correction) {
+            *value -= c;
+        }
+    }
     Fitted {
         m,
         beta,
         cov,
         steps,
         converged,
+        design: x,
     }
+}
+
+/// Which columns of a design are kept: they are swept in order and a column is redundant when
+/// what is left of it falls to `eps` of its size, as before, but judged on the columns centred
+/// within the groups of the first `base` ones (0/1 indicators of disjoint groups of cells, the
+/// constant or the rows of a logit table; other 0/1 columns are left as they are), so a
+/// covariate far from 0 (x + 1E6) is not taken for a copy of the constant. A column is also
+/// redundant when what is left of it falls below 1E-22 of its raw sum of squares: R's glm drops
+/// a column at 1E-11 of its norm (a covariate at 1.3E10 with a spread of 10 is far above that
+/// and is kept, as glm keeps it). `columns` holds each column's value in every cell.
+pub(crate) fn kept_columns(
+    columns: &[Vec<f64>],
+    base: usize,
+    in_use: &[bool],
+    eps: f64,
+) -> Vec<bool> {
+    let cells = in_use.len();
+    let used: Vec<usize> = (0..cells).filter(|&i| in_use[i]).collect();
+    let centred: Vec<Vec<f64>> = columns
+        .iter()
+        .enumerate()
+        .map(|(j, col)| {
+            if j < base || used.iter().all(|&i| col[i] == 0.0 || col[i] == 1.0) {
+                return col.clone();
+            }
+            let mut values = col.clone();
+            for indicator in &columns[..base] {
+                let group: Vec<usize> = used
+                    .iter()
+                    .copied()
+                    .filter(|&i| indicator[i] != 0.0)
+                    .collect();
+                if group.is_empty() {
+                    continue;
+                }
+                let mean = group.iter().map(|&i| col[i]).sum::<f64>() / group.len() as f64;
+                for &i in &group {
+                    values[i] -= mean;
+                }
+            }
+            values
+        })
+        .collect();
+    let k = columns.len();
+    let mut gram = vec![vec![0.0; k]; k];
+    for a in 0..k {
+        for b in a..k {
+            let s: f64 = used.iter().map(|&i| centred[a][i] * centred[b][i]).sum();
+            gram[a][b] = s;
+            gram[b][a] = s;
+        }
+    }
+    let raw: Vec<f64> = columns
+        .iter()
+        .map(|col| used.iter().map(|&i| col[i] * col[i]).sum())
+        .collect();
+    let mut m = gram.clone();
+    let mut kept = vec![false; k];
+    for (j, keep) in kept.iter_mut().enumerate() {
+        let pivot = m[j][j];
+        if gram[j][j] > 0.0 && pivot > eps * gram[j][j] && pivot > 1e-22 * raw[j] {
+            sweep(&mut m, j);
+            *keep = true;
+        }
+    }
+    kept
 }

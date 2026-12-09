@@ -45,8 +45,7 @@
 
 use crate::descriptives::{case_weights, number};
 use crate::dist::{chi_square_p, normal_quantile};
-use crate::genlog::newton;
-use crate::glm::sweep_in_order;
+use crate::genlog::{kept_columns, newton};
 use crate::hiloglinear::{MAX_CELLS, cell_levels, hat_values, normal_plots, residual_by_counts};
 use crate::matrix::{Matrix, inverse};
 use crate::npar_tests::text;
@@ -630,20 +629,10 @@ impl Setup {
                 columns[j - rows_count].values[i]
             }
         };
-        let gram: Matrix = (0..total_cols)
-            .map(|a| {
-                (0..total_cols)
-                    .map(|b| {
-                        (0..cells)
-                            .filter(|&i| in_use[i])
-                            .map(|i| value_of(a, i) * value_of(b, i))
-                            .sum()
-                    })
-                    .collect()
-            })
+        let values: Vec<Vec<f64>> = (0..total_cols)
+            .map(|j| (0..cells).map(|i| value_of(j, i)).collect())
             .collect();
-        let order: Vec<usize> = (0..total_cols).collect();
-        let (_, swept) = sweep_in_order(&gram, &order, 1e-8);
+        let swept = kept_columns(&values, rows_count, &in_use, 1e-8);
         let kept: Vec<usize> = (0..total_cols).filter(|&j| swept[j]).collect();
         let kept_rows = kept.iter().filter(|&&j| j < rows_count).count();
         let model_columns: Vec<usize> = kept
@@ -682,6 +671,7 @@ impl Setup {
             c.converge,
             c.iterate as usize,
             &scored,
+            kept_rows,
         );
         let m = &fitted.m;
         if !fitted.converged {
@@ -708,7 +698,7 @@ impl Setup {
             }
         }
         // cell statistics
-        let hat = hat_values(&x, m, &in_use);
+        let hat = hat_values(&fitted.design, m, &in_use);
         let total_fit: f64 = (0..cells).filter(|&i| in_use[i]).map(|i| n_fit[i]).sum();
         let total_expected: f64 = (0..cells).filter(|&i| in_use[i]).map(|i| m[i]).sum();
         let residual = |i: usize| n_fit[i] - m[i];
