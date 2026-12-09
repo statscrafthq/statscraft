@@ -1029,6 +1029,29 @@ fn write_with_a_format_type_and_no_width_keeps_every_digit() {
 }
 
 #[test]
+fn an_e_format_without_decimals_fills_its_width_with_digits() {
+    let dir = folder("ewidth");
+    let (_, tables, _) = run(&format!(
+        "CD '{}'.\nMATRIX.\nPRINT {{1.5, 2.25}} /FORMAT=\"E13\".\n\
+         WRITE {{1.5, -3}} /OUTFILE='e.txt' /FIELD=1 TO 30 /FORMAT=E15.\n\
+         WRITE {{1.5}} /FIELD=1 TO 15 /FORMAT=E15.0.\nEND MATRIX.",
+        dir.display()
+    ));
+    // 13 places: a sign, the first digit, the point, 5 decimals and E+000
+    assert_eq!(tables[0].formats[0][1], "E13.5");
+    assert_eq!(
+        statscraft_engine::format_value(1.5, &tables[0].formats[0][1], false),
+        "1.50000E+000"
+    );
+    // 15 places leave 7 decimals; E15.0 gives none, as written
+    assert_eq!(
+        std::fs::read_to_string(dir.join("e.txt")).unwrap(),
+        " 1.5000000E+000-3.0000000E+000\n         2E+000\n"
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn display_and_release() {
     let (_, tables, warnings) = run(
         "MATRIX.\nCOMPUTE A = {1, 2}.\nCOMPUTE b = IDENT(3).\nDISPLAY.\nRELEASE A, C.\nDISPLAY DICTIONARY.\nEND MATRIX.",
