@@ -1435,7 +1435,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  category of var, which must be a control of every table list (all cases on its Total rows).\n\
                  One Report table per dependent and combination of controls: every group of the first control,\n\
                  the next nested inside, each level with a Total. A Case Processing Summary per table list.\n\
-                 A string dependent gets COUNT, FIRST and LAST only. ANOVA gives the analysis of variance by the\n\
+                 A string dependent gets COUNT, FIRST, LAST and NPCT only. ANOVA gives the analysis of variance by the\n\
                  first control with eta; LINEARITY adds the linear term and r (three or more numeric groups).\n\
                  Without /MISSING each dependent with its controls leaves out its own missing cases; any /MISSING\n\
                  leaves out cases missing on any variable of the list (INCLUDE: user-missing values count;\n\
@@ -1578,7 +1578,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  replaces the active dataset. When every list has WITH, nothing is written and a warning says so.\n\
                  A list alone gives a square matrix, WITH a rectangular one (left variables in rows). NOSIG marks\n\
                  coefficients significant at 0.05 with * and at 0.01 with **. XPROD adds cross-products and\n\
-                 covariances; DESCRIPTIVES a table of means, standard deviations and counts. PAIRWISE (default)\n\
+                 covariances; DESCRIPTIVES a table of means, standard deviations and counts, each variable over\n\
+                 all its valid cases, also under LISTWISE. PAIRWISE (default)\n\
                  uses the cases valid on both variables of a pair; LISTWISE the cases valid on every variable\n\
                  of every list. Weighted when a weight variable is set.",
         example: "GET FILE='survey.sav'.\n\
@@ -2515,7 +2516,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  cannot go with MATRIX=IN), while scores are saved for all cases. CRITERIA applies to the\n\
                  EXTRACTION and ROTATION that follow it. The number of factors is FACTORS(n), else the count of\n\
                  eigenvalues above MINEIGEN; FACTORS wins within one CRITERIA, and a MINEIGEN on a later CRITERIA\n\
-                 replaces an earlier FACTORS. Without EXTRACTION the extraction is PC with VARIMAX; with EXTRACTION but no\n\
+                 replaces an earlier FACTORS. PA1 is another name for PC and PA2 for PAF; DEFAULT gives PC on\n\
+                 EXTRACTION, VARIMAX on ROTATION, REG on SAVE and LISTWISE on MISSING. Without EXTRACTION the extraction is PC with VARIMAX; with EXTRACTION but no\n\
                  ROTATION the factors are not rotated. A later ANALYSIS cancels the PRINT, DIAGONAL, EXTRACTION,\n\
                  ROTATION and SAVE before it, with a warning. Tables: Descriptive Statistics (UNIVARIATE),\n\
                  Correlation Matrix (CORRELATION, SIG, DET), Inverse of Correlation Matrix (INV), Covariance Matrix,\n\
@@ -2934,8 +2936,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  default) or the variables. A case missing on any variable is dropped either way; the weight variable\n\
                  is not used. STANDARDIZE works within each variable (default) or each case before the measure: Z (the\n\
                  method when none is named) gives mean 0 and standard deviation 1, SD standard deviation 1, RANGE\n\
-                 range 1, MAX largest value 1, MEAN mean 1, RESCALE values from 0 to 1; a constant set of values stays\n\
-                 as it is, except under Z (all 0), RESCALE (all 0.5) and MEAN (plus 1). It cannot go with a binary\n\
+                 range 1, MAX largest value 1, MEAN mean 1, RESCALE values from 0 to 1. When the divisor is 0, Z\n\
+                 gives all 0, RESCALE all 0.5, SD and RANGE leave the values, MEAN adds 1, and MAX divides by the\n\
+                 size of the smallest value and adds 1 (all zeros stay). It cannot go with a binary\n\
                  measure. The default measure is EUCLID. ABSOLUTE drops the sign of every proximity, REVERSE changes\n\
                  it (a similarity becomes a dissimilarity and back) and RESCALE maps the smallest proximity to 0 and\n\
                  the largest to 1; they run in this order whatever the order written, on the whole matrix with its\n\
@@ -4817,7 +4820,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  steps, MNOM a free point per category and dimension. The fit is that of CATPCA with these\n\
                  levels and variable principal normalization; messages name PRINCALS. Tables: Case Processing\n\
                  Summary, Iteration History and Model Summary always (the eigenvalue there is the sum over the\n\
-                 variables; divided by their number it is the mean that older output showed); FREQ the\n\
+                 variables); FREQ the\n\
                  frequencies; LOADINGS the component loadings; QUANT the quantifications with centroid and\n\
                  vector coordinates; CORRELATION the correlations of the quantified variables; OBJECT the\n\
                  object scores; HISTORY every iteration. Without PRINT: FREQ EIGEN LOADINGS; DEFAULT adds QUANT;\n\
