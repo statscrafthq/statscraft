@@ -198,9 +198,11 @@ fn subsets(test: Posthoc, sorted: &[Group], within: f64, df: f64, alpha: f64) ->
             Posthoc::Fregw => {
                 let part = &sorted[i..=j];
                 let w: f64 = part.iter().map(|g| g.w).sum();
-                let sum: f64 = part.iter().map(|g| g.w * g.mean).sum();
-                let squares: f64 = part.iter().map(|g| g.w * g.mean * g.mean).sum();
-                let f = (squares - sum * sum / w) / ((r - 1.0) * within);
+                // deviations about the range's own mean: sum n m^2 - (sum n m)^2 / w cancels
+                // to noise when the means are far from zero
+                let centre = part.iter().map(|g| g.w * g.mean).sum::<f64>() / w;
+                let between: f64 = part.iter().map(|g| g.w * (g.mean - centre).powi(2)).sum();
+                let f = between / ((r - 1.0) * within);
                 regw(f_p(f, r - 1.0, df))
             }
             Posthoc::TukeyB => {
