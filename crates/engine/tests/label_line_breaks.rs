@@ -3,7 +3,7 @@
 //! written, and body cells (data values) keep it too. Invented data.
 
 use statscraft_engine::session::Session;
-use statscraft_engine::{Cell, Table, cell_text, header_rows, label_lines, table_html};
+use statscraft_engine::{Cell, Table, cell_text, header_rows, label_lines, table_html, title_line};
 
 const SOURCE: &str = "DATA LIST FREE / g r.
 BEGIN DATA
@@ -34,11 +34,17 @@ fn a_label_breaks_where_it_says_and_the_spaces_around_go() {
     assert_eq!(label_lines("a\\nb \\n  c"), "a\nb\nc");
     assert_eq!(label_lines("no break"), "no break");
     assert_eq!(label_lines("ends \\n"), "ends\n");
+    // a title stays one line
+    assert_eq!(
+        title_line("Group of \\n the case by r"),
+        "Group of the case by r"
+    );
 }
 
 #[test]
 fn headers_and_row_labels_show_the_breaks_and_the_table_keeps_the_text() {
     let (table, markdown) = crosstab();
+    assert_eq!(table.title, "Group of the case by r");
     // the header of the row variable and the row label of value 1
     let labels: Vec<String> = header_rows(&table)
         .into_iter()

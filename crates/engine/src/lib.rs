@@ -726,8 +726,19 @@ pub fn header_rows(table: &Table) -> Vec<Vec<HeaderCell>> {
 
 /// A label as shown in a header or row label cell: the manual lets a variable or value label
 /// hold "\n" (the two characters) where it breaks in tables, so each one becomes a line break
-/// and the spaces around it go. Body cells, titles, the data and JSON keep the text as written.
+/// and the spaces around it go. Body cells, the data and JSON keep the text as written; a table
+/// title shows the break as a space (`title_line`).
 pub fn label_lines(text: &str) -> String {
+    broken(text, "\n")
+}
+
+/// A table title built from labels: titles stay one line, so each "\n" of a label is a space.
+pub fn title_line(text: &str) -> String {
+    broken(text, " ")
+}
+
+/// `text` with each "\n" (the two characters) and the spaces around it replaced by `with`.
+fn broken(text: &str, with: &str) -> String {
     if !text.contains("\\n") {
         return text.to_string();
     }
@@ -741,7 +752,7 @@ pub fn label_lines(text: &str) -> String {
             (false, false) => *part,
         })
         .collect();
-    lines.join("\n")
+    lines.join(with)
 }
 
 /// A cell as text with its labels as written (no line breaks): for what edits tables and
@@ -1124,6 +1135,9 @@ fn is_transformation(command: &Command) -> bool {
 impl Engine {
     pub fn execute(&mut self, command: &Command) -> Result<Vec<Table>, Error> {
         let mut tables = self.execute_inner(command)?;
+        for table in &mut tables {
+            table.title = title_line(&table.title);
+        }
         if !tables.is_empty() {
             self.warn_extreme_values(command);
         }

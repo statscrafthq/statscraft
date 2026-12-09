@@ -13,6 +13,28 @@ const TITLE: f32 = 15.0;
 const SMALL: f32 = 11.0;
 /// The height of a line of labels.
 const LINE: f32 = 18.0;
+/// The distance between the lines of one label broken by "\n".
+const GAP: f32 = 13.0;
+
+/// The lines of a label: "\n" in a variable or value label breaks it, as in tables.
+fn label_lines(text: &str) -> Vec<String> {
+    crate::label_lines(text)
+        .split('\n')
+        .map(str::to_string)
+        .collect()
+}
+
+/// The room the lines after the first of a label take.
+fn more_lines(text: &str) -> f32 {
+    (label_lines(text).len() - 1) as f32 * GAP
+}
+
+/// The width of a label's longest line.
+fn label_width(text: &str, size: f32) -> f32 {
+    (label_lines(text).iter())
+        .map(|line| text_width(line, size))
+        .fold(0.0, f32::max)
+}
 const MIN_WIDTH: f32 = 280.0;
 
 /// The chart laid out `width` pixels wide, as tall as its kind needs; None for a kind that has
@@ -84,6 +106,20 @@ impl Draw {
         }
     }
 
+    /// A label in its lines, each cut to `max`: the first at `y`, or the lines centred on `y`.
+    fn label(&mut self, at: [f32; 2], text: &str, max: f32, anchor: Anchor, centred: bool) {
+        let lines = label_lines(text);
+        let first = match centred {
+            true => at[1] - (lines.len() - 1) as f32 * GAP / 2.0,
+            false => at[1],
+        };
+        for (i, line) in lines.iter().enumerate() {
+            let line = fit(line, SMALL, max);
+            let y = first + i as f32 * GAP;
+            self.text(at[0], y, line, SMALL, self.pal.muted, anchor);
+        }
+    }
+
     /// A rectangle between two corners in any order.
     fn rect(&mut self, [x0, y0]: [f32; 2], [x1, y1]: [f32; 2], fill: Color) {
         let (w, h) = ((x1 - x0).abs(), (y1 - y0).abs());
@@ -111,7 +147,8 @@ impl Draw {
     /// The title, wrapped; returns the y below it.
     fn title(&mut self, title: &str) -> f32 {
         let mut y = PAD;
-        for line in wrap(title, TITLE, self.width - 2.0 * PAD) {
+        // a title stays one line where a label in it breaks, as table titles do
+        for line in wrap(&crate::title_line(title), TITLE, self.width - 2.0 * PAD) {
             self.text(PAD, y + 10.0, line, TITLE, self.pal.ink, Anchor::Start);
             y += 20.0;
         }
@@ -131,38 +168,40 @@ impl Draw {
         }
         let right = self.width - PAD;
         let (mut x, mut y) = (PAD, top);
+        // every row as tall as the label with the most lines
+        let tallest = (names.iter().copied().chain(title))
+            .map(more_lines)
+            .fold(0.0, f32::max);
+        let row = LINE + tallest;
         if let Some(title) = title {
-            let title = fit(title, SMALL, right - PAD);
-            let w = text_width(&title, SMALL);
-            self.text(
-                x,
-                y + LINE / 2.0,
-                title,
-                SMALL,
-                self.pal.muted,
-                Anchor::Start,
-            );
+            let w = label_width(title, SMALL).min(right - PAD);
+            self.label([x, y + row / 2.0], title, right - PAD, Anchor::Start, true);
             x += w + 12.0;
         }
         for (name, &color) in names.iter().zip(colors) {
-            let name = fit(name, SMALL, right - PAD - 15.0);
-            let w = 15.0 + text_width(&name, SMALL);
+            let w = 15.0 + label_width(name, SMALL).min(right - PAD - 15.0);
             if x + w > right && x > PAD {
-                (x, y) = (PAD, y + LINE);
+                (x, y) = (PAD, y + row);
             }
-            let mid = y + LINE / 2.0;
+            let mid = y + row / 2.0;
             self.rect([x, mid - 5.0], [x + 10.0, mid + 5.0], color);
-            self.text(x + 15.0, mid, name, SMALL, self.pal.muted, Anchor::Start);
+            self.label(
+                [x + 15.0, mid],
+                name,
+                right - PAD - 15.0,
+                Anchor::Start,
+                true,
+            );
             x += w + 14.0;
         }
-        y + LINE + 4.0
+        y + row + 4.0
     }
 
     fn footnote(&mut self, footnote: Option<&str>, top: f32) -> f32 {
         let mut y = top;
         if let Some(footnote) = footnote {
             y += 4.0;
-            for line in wrap(footnote, SMALL, self.width - 2.0 * PAD) {
+            for line in wrap(&crate::title_line(footnote), SMALL, self.width - 2.0 * PAD) {
                 self.text(PAD, y + 7.5, line, SMALL, self.pal.muted, Anchor::Start);
                 y += 15.0;
             }
@@ -172,7 +211,9 @@ impl Draw {
 }
 
 /// The text cut short with an ellipsis to fit `max` pixels.
+/// A label broken by "\n" stays on one line here, the break a space.
 fn fit(text: &str, size: f32, max: f32) -> String {
+    let text = &crate::title_line(text);
     if text_width(text, size) <= max {
         return text.to_string();
     }
@@ -348,9 +389,11 @@ impl Frame {
         let widest = |labels: &[String]| {
             labels
                 .iter()
-                .map(|l| text_width(l, SMALL))
+                .map(|l| label_width(l, SMALL))
                 .fold(0.0f32, f32::max)
         };
+        // the room the extra lines of the tallest category label take
+        let taller = |labels: &[String]| labels.iter().map(|l| more_lines(l)).fold(0.0, f32::max);
         let right = d.width - PAD;
         let (bands, labels, along) = match along {
             Along::Bands(labels) => (labels.len(), labels, None),
@@ -361,13 +404,21 @@ impl Frame {
             let category_width = widest(&labels).min(d.width * 0.35);
             let x0 = PAD + category_width + 8.0;
             let x1 = right - widest(&value_labels[value_labels.len() - 1..]) / 2.0;
-            let title = fit(&chart.category_axis.title, SMALL, right - PAD);
-            d.text(PAD, top + LINE / 2.0, title, SMALL, muted, Anchor::Start);
-            let y0 = top + LINE + 4.0;
+            let title = &chart.category_axis.title;
+            d.label(
+                [PAD, top + LINE / 2.0],
+                title,
+                right - PAD,
+                Anchor::Start,
+                false,
+            );
+            let y0 = top + LINE + 4.0 + more_lines(title);
             let band = match chart.grouping {
                 Some(Grouping::Stacked | Grouping::Percent) => 24.0,
                 _ => (chart.series.len() as f32 * 12.0 + 10.0).clamp(20.0, 56.0),
             };
+            // a band holds every line of its label
+            let band = band.max(taller(&labels) + LINE);
             let y1 = y0 + band * bands as f32;
             let frame = Frame {
                 x0,
@@ -386,13 +437,19 @@ impl Frame {
             }
             for (i, label) in labels.iter().enumerate() {
                 let (b0, b1) = frame.band(i);
-                let label = fit(label, SMALL, category_width);
-                d.text(x0 - 8.0, (b0 + b1) / 2.0, label, SMALL, muted, Anchor::End);
+                let at = [x0 - 8.0, (b0 + b1) / 2.0];
+                d.label(at, label, category_width, Anchor::End, true);
             }
-            let title = fit(&chart.value_axis.title, SMALL, x1 - x0);
+            let title = &chart.value_axis.title;
             let below = y1 + 10.0 + LINE;
-            d.text((x0 + x1) / 2.0, below, title, SMALL, muted, Anchor::Middle);
-            return (frame, below + LINE / 2.0);
+            d.label(
+                [(x0 + x1) / 2.0, below],
+                title,
+                x1 - x0,
+                Anchor::Middle,
+                false,
+            );
+            return (frame, below + LINE / 2.0 + more_lines(title));
         }
         let x0 = PAD + widest(&value_labels) + 8.0;
         let x1 = match &along {
@@ -401,13 +458,22 @@ impl Frame {
             None if chart.second_axis.is_some() => right - widest(&["100.0%".into()]) - 8.0,
             None => right,
         };
-        let title = fit(&chart.value_axis.title, SMALL, (right - PAD) / 2.0);
-        d.text(PAD, top + LINE / 2.0, title, SMALL, muted, Anchor::Start);
+        let title = &chart.value_axis.title;
+        let half = (right - PAD) / 2.0;
+        d.label([PAD, top + LINE / 2.0], title, half, Anchor::Start, false);
+        let mut extra = more_lines(title);
         if let Some(second) = &chart.second_axis {
-            let title = fit(&second.title, SMALL, (right - PAD) / 2.0);
-            d.text(right, top + LINE / 2.0, title, SMALL, muted, Anchor::End);
+            d.label(
+                [right, top + LINE / 2.0],
+                &second.title,
+                half,
+                Anchor::End,
+                false,
+            );
+            extra = extra.max(more_lines(&second.title));
         }
-        let y0 = top + LINE + 10.0;
+        let y0 = top + LINE + 10.0 + extra;
+        let below_labels = taller(&labels);
         let y1 = y0 + (d.width * 0.42).clamp(140.0, 340.0);
         let frame = Frame {
             x0,
@@ -438,22 +504,22 @@ impl Frame {
                 let k = (28.0 / slot).ceil().max(1.0) as usize;
                 for (i, label) in labels.iter().enumerate().step_by(k) {
                     let (b0, b1) = frame.band(i);
-                    let label = fit(label, SMALL, slot * k as f32 - 4.0);
-                    d.text(
-                        (b0 + b1) / 2.0,
-                        y1 + 10.0,
-                        label,
-                        SMALL,
-                        muted,
-                        Anchor::Middle,
-                    );
+                    let at = [(b0 + b1) / 2.0, y1 + 10.0];
+                    d.label(at, label, slot * k as f32 - 4.0, Anchor::Middle, false);
                 }
             }
         }
-        let title = fit(&chart.category_axis.title, SMALL, x1 - x0);
-        let below = y1 + 12.0 + LINE;
-        d.text((x0 + x1) / 2.0, below, title, SMALL, muted, Anchor::Middle);
-        (frame, below + LINE / 2.0)
+        // the category axis title below the lines of the tallest category label
+        let title = &chart.category_axis.title;
+        let below = y1 + 12.0 + LINE + below_labels;
+        d.label(
+            [(x0 + x1) / 2.0, below],
+            title,
+            x1 - x0,
+            Anchor::Middle,
+            false,
+        );
+        (frame, below + LINE / 2.0 + more_lines(title))
     }
 
     /// Band `i` along the category axis, from its start to its end in pixels.
@@ -1065,20 +1131,33 @@ fn pie(d: &mut Draw, chart: &Chart, top: f32) -> Option<f32> {
         false => (PAD + 2.0 * radius + 28.0, top + 8.0),
     };
     let right = d.width - PAD;
-    let title = fit(&chart.category_axis.title, SMALL, right - x);
+    let title = &chart.category_axis.title;
     if !title.is_empty() {
-        d.text(x, y + LINE / 2.0, title, SMALL, d.pal.muted, Anchor::Start);
-        y += LINE;
+        d.label([x, y + LINE / 2.0], title, right - x, Anchor::Start, false);
+        y += LINE + more_lines(title);
     }
     for ((category, v), &color) in chart.categories.iter().zip(&values).zip(&colors) {
-        let mid = y + LINE / 2.0;
+        // a label broken by "\n" makes its row taller
+        let row = LINE + more_lines(&category.label);
+        let mid = y + row / 2.0;
         let share = format!("{:.1}%", 100.0 * v / total);
         let room = right - x - 15.0 - text_width("100.0%", SMALL) - 10.0;
         d.rect([x, mid - 5.0], [x + 10.0, mid + 5.0], color);
-        let label = fit(&category.label, SMALL, room);
-        d.text(x + 15.0, mid, label, SMALL, d.pal.ink, Anchor::Start);
+        let parts = label_lines(&category.label);
+        let first = mid - (parts.len() - 1) as f32 * GAP / 2.0;
+        for (i, line) in parts.iter().enumerate() {
+            let line = fit(line, SMALL, room);
+            d.text(
+                x + 15.0,
+                first + i as f32 * GAP,
+                line,
+                SMALL,
+                d.pal.ink,
+                Anchor::Start,
+            );
+        }
         d.text(right, mid, share, SMALL, d.pal.muted, Anchor::End);
-        y += LINE;
+        y += row;
     }
     Some(y.max(center[1] + radius) + 8.0)
 }
@@ -1592,5 +1671,62 @@ mod tests {
         assert!(lines.len() > 2);
         assert!(lines.iter().all(|l| text_width(l, SMALL) <= 120.0));
         assert_eq!(lines.join(" "), long);
+    }
+
+    #[test]
+    fn labels_break_where_they_say_and_titles_stay_one_line() {
+        // "\n" in a category label, a series name, the axis titles and the chart title
+        let breaking = |kind: ChartKind, horizontal: bool| {
+            let mut c = chart(kind, None, &[&[3.0, 5.0], &[4.0, 2.0]]);
+            if horizontal {
+                c.orientation = Some(Orientation::Horizontal);
+            }
+            c.title = "Fruit \\n eaten".into();
+            c.categories[0].label = "Kind \\n one".into();
+            c.series[0].name = "Group \\n one".into();
+            c.category_axis.title = "Fruit \\n kind".into();
+            c.value_axis.title = "Count \\n of cases".into();
+            c
+        };
+        let cases = [
+            (ChartKind::Bar, false),
+            (ChartKind::Bar, true),
+            (ChartKind::Line, false),
+            (ChartKind::Pie, false),
+        ];
+        for (kind, horizontal) in cases {
+            let c = breaking(kind, horizontal);
+            let s = scene(&c, 600.0, Paper::Light).unwrap();
+            let t = texts(&s);
+            assert!(t.iter().all(|t| !t.contains('\\')), "{kind:?}: {t:?}");
+            assert!(t.contains(&"Fruit eaten"), "{kind:?}: {t:?}");
+            for line in ["Kind", "one", "kind"] {
+                assert!(t.contains(&line), "{kind:?} {line}: {t:?}");
+            }
+            if kind != ChartKind::Pie {
+                for line in ["Group", "of cases"] {
+                    assert!(t.contains(&line), "{kind:?} {line}: {t:?}");
+                }
+            }
+            // the broken labels take room: the scene is taller than with plain labels (a pie's
+            // legend beside it is shorter than the pie)
+            if kind == ChartKind::Pie {
+                continue;
+            }
+            let plain = scene(
+                &chart(kind, None, &[&[3.0, 5.0], &[4.0, 2.0]]),
+                600.0,
+                Paper::Light,
+            );
+            let plain = match horizontal {
+                false => plain.unwrap(),
+                true => {
+                    let mut c = chart(kind, None, &[&[3.0, 5.0], &[4.0, 2.0]]);
+                    c.orientation = Some(Orientation::Horizontal);
+                    scene(&c, 600.0, Paper::Light).unwrap()
+                }
+            };
+            assert!(s.height > plain.height, "{kind:?}");
+        }
     }
 }
