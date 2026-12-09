@@ -210,7 +210,11 @@ fn save_assignment_holds_the_sample_of_each_case() {
     for i in 0..120 {
         let g = i % 3 + 1;
         let y = if (g == 1) == (i % 7 != 0) { 1 } else { 2 };
-        source.push_str(&format!("{y} {g} {} {}\n", (i * 7) % 23, i32::from(i % 4 != 0)));
+        source.push_str(&format!(
+            "{y} {g} {} {}\n",
+            (i * 7) % 23,
+            i32::from(i % 4 != 0)
+        ));
     }
     source.push_str("END DATA.\n");
     let mut engine = Engine::default();
@@ -228,7 +232,10 @@ fn save_assignment_holds_the_sample_of_each_case() {
     );
     assert!(engine.dataset().unwrap().variable("none").is_err());
     assert!(
-        engine.warnings().iter().any(|w| w.contains("SAVE ASSIGNMENT needs split-sample validation")),
+        engine
+            .warnings()
+            .iter()
+            .any(|w| w.contains("SAVE ASSIGNMENT needs split-sample validation")),
         "{:?}",
         engine.warnings()
     );

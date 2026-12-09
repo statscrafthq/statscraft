@@ -356,7 +356,12 @@ fn scale_data(data: &Data, e: &[Matrix]) -> Vec<Vec<f64>> {
                     .max(f64::MIN_POSITIVE);
                 let rows: Matrix = all
                     .iter()
-                    .map(|c| powers.iter().map(|&q| (o(c) * o(c) / top).powi(q)).collect())
+                    .map(|c| {
+                        powers
+                            .iter()
+                            .map(|&q| (o(c) * o(c) / top).powi(q))
+                            .collect()
+                    })
                     .collect();
                 let y: Vec<f64> = all.iter().map(target).collect();
                 let q = powers.len();

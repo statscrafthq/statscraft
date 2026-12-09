@@ -325,9 +325,18 @@ fn polynomial_levels_do_not_depend_on_the_unit() {
     // a polynomial of the squared data spans the same functions in every unit, so the data in
     // metres or kilometres give the same S-stress; before, from about 1000 on, the fit failed and
     // the disparities became the distances: S-stress 0 and RSQ 1
-    for level in ["INTERVAL(1)", "INTERVAL(2)", "RATIO(2)", "INTERVAL(4)", "RATIO(4)"] {
+    for level in [
+        "INTERVAL(1)",
+        "INTERVAL(2)",
+        "RATIO(2)",
+        "INTERVAL(4)",
+        "RATIO(4)",
+    ] {
         let base = sstress(
-            &run(SIX, &format!("ALSCAL VARIABLES=a TO f /LEVEL={level} /CRITERIA={TIGHT}.")),
+            &run(
+                SIX,
+                &format!("ALSCAL VARIABLES=a TO f /LEVEL={level} /CRITERIA={TIGHT}."),
+            ),
             "Iteration History",
         );
         assert!(base > 1e-8, "{level}: {base}");
@@ -364,15 +373,24 @@ BEGIN DATA
 END DATA.
 ";
     let interval = sstress(
-        &run(data, &format!("ALSCAL VARIABLES=a TO e /LEVEL=INTERVAL /CRITERIA={TIGHT}.")),
+        &run(
+            data,
+            &format!("ALSCAL VARIABLES=a TO e /LEVEL=INTERVAL /CRITERIA={TIGHT}."),
+        ),
         "Iteration History",
     );
     let ordinal = sstress(
-        &run(data, &format!("ALSCAL VARIABLES=a TO e /LEVEL=ORDINAL /CRITERIA={TIGHT}.")),
+        &run(
+            data,
+            &format!("ALSCAL VARIABLES=a TO e /LEVEL=ORDINAL /CRITERIA={TIGHT}."),
+        ),
         "Iteration History",
     );
     assert!(ordinal > 0.1, "{ordinal}");
-    assert!((interval - ordinal).abs() < 1e-6, "{interval} against {ordinal}");
+    assert!(
+        (interval - ordinal).abs() < 1e-6,
+        "{interval} against {ordinal}"
+    );
 }
 
 #[test]
@@ -390,7 +408,9 @@ fn noulb_and_constrain_change_nothing_and_say_so() {
     let warnings = engine.warnings();
     for keyword in ["NOULB", "CONSTRAIN"] {
         assert!(
-            warnings.iter().any(|w| w.starts_with(&format!("ALSCAL: {keyword} changes nothing"))),
+            warnings
+                .iter()
+                .any(|w| w.starts_with(&format!("ALSCAL: {keyword} changes nothing"))),
             "{warnings:?}"
         );
     }

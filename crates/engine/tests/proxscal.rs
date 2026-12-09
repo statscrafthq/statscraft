@@ -1078,7 +1078,10 @@ END DATA.
     assert!((weighted - 0.001274861).abs() < 1e-8, "{weighted}");
     assert!(engine.warnings().is_empty(), "{:?}", engine.warnings());
     // the same as the weights given to PROXSCAL itself
-    let given = run(data, &format!("PROXSCAL prox /TABLE=r BY c /WEIGHTS=w {TIGHT}."));
+    let given = run(
+        data,
+        &format!("PROXSCAL prox /TABLE=r BY c /WEIGHTS=w {TIGHT}."),
+    );
     assert!((stress(&given, "Stress and Fit Measures") - weighted).abs() < 1e-12);
 }
 
@@ -1104,10 +1107,16 @@ END DATA.
             &format!("{data}PROXSCAL a TO d /TRANSFORMATION={transformation} {TIGHT}."),
         );
         let got = stress(&tables, "Stress and Fit Measures");
-        assert!((got - want).abs() < 1e-8, "{transformation}: {got} against {want}");
+        assert!(
+            (got - want).abs() < 1e-8,
+            "{transformation}: {got} against {want}"
+        );
         if transformation == "INTERVAL" {
             assert!(
-                engine.warnings().iter().any(|w| w.contains("are all equal")),
+                engine
+                    .warnings()
+                    .iter()
+                    .any(|w| w.contains("are all equal")),
                 "{:?}",
                 engine.warnings()
             );
@@ -1126,7 +1135,10 @@ fn both_triangles_average_the_weights_of_a_pair() {
         coordinates(&both, "Final Coordinates"),
     );
     for (p, q) in a.iter().zip(&b) {
-        assert!((p[0] - q[0]).abs() < 1e-9 && (p[1] - q[1]).abs() < 1e-9, "{a:?} against {b:?}");
+        assert!(
+            (p[0] - q[0]).abs() < 1e-9 && (p[1] - q[1]).abs() < 1e-9,
+            "{a:?} against {b:?}"
+        );
     }
     // the pair (4, 1) is given only above the diagonal: it weighs as much as the pairs given in
     // both triangles, so the fit is that of the full symmetric matrix, normalized raw stress
