@@ -2339,7 +2339,7 @@ fn averaged_tables(
 /// The note for an error with fewer degrees of freedom than transformed variables.
 fn few_note(dfe: f64, p: f64) -> String {
     format!(
-        ". The error has {dfe} degrees of freedom, fewer than the {p} transformed variables, so its SSCP matrix is singular and the multivariate tests and Mauchly's test are left empty"
+        ". The error has {dfe} degrees of freedom, fewer than the {p} transformed variables, so its SSCP matrix is singular and the multivariate tests, their eigenvalues and dimension reduction, and Mauchly's test are left empty"
     )
 }
 
@@ -2468,19 +2468,24 @@ fn multivariate_tables(
         let mut cum = 0.0;
         for (i, x) in l.iter().enumerate() {
             cum += x;
-            eig.push(vec![
+            let mut row = vec![
                 text(if i == 0 { label.clone() } else { String::new() }),
                 text(format!("{}", i + 1)),
                 number(Some(*x)),
                 number(Some(100.0 * x / total)),
                 number(Some(100.0 * cum / total)),
                 number(Some((x / (1.0 + x)).sqrt())),
-            ]);
+            ];
+            // the roots of a singular error matrix are as undefined as the tests built on them
+            if few(t) {
+                blank(&mut row, 2);
+            }
+            eig.push(row);
         }
         for k in 0..l.len() {
             let wilks: f64 = l[k..].iter().map(|x| 1.0 / (1.0 + x)).product();
             let (f, d1, d2) = rao(wilks, re as f64 - k as f64, t.dfh - k as f64, t.dfe);
-            dimr.push(vec![
+            let mut row = vec![
                 text(if k == 0 { label.clone() } else { String::new() }),
                 text(format!("{} TO {}", k + 1, l.len())),
                 number(Some(wilks)),
@@ -2488,7 +2493,11 @@ fn multivariate_tables(
                 number(Some(d1)),
                 number(Some(d2)),
                 number(Some(f_p(f, d1, d2))),
-            ]);
+            ];
+            if few(t) {
+                blank(&mut row, 2);
+            }
+            dimr.push(row);
         }
         for (j, nm) in names.iter().enumerate() {
             let (f, sig) = t.univariate(j);

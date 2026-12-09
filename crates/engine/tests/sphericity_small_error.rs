@@ -210,3 +210,30 @@ fn an_error_df_below_the_transformed_variables_leaves_the_multivariate_tests_emp
             .contains("fewer than the 3 transformed variables")
     );
 }
+
+#[test]
+fn manova_leaves_the_roots_of_a_singular_error_empty_too() {
+    // the eigenvalues and the dimension reduction come from the same singular error SSCP as the
+    // multivariate tests, so they are empty with them, under the same note
+    let tables = run_on(
+        TWO_GROUPS,
+        "MANOVA y1 y2 y3 y4 BY g(1,2) /WSFACTORS=time(4) /PRINT=SIGNIF(MULTIV EIGEN DIMENR).\n",
+    );
+    for title in [
+        "Eigenvalues and Canonical Correlations",
+        "Dimension Reduction Analysis",
+    ] {
+        let t = find(&tables, title);
+        assert!(!t.rows.is_empty(), "{title} has its roots");
+        for r in &t.rows {
+            assert!(r[2..].iter().all(|c| *c == Cell::Empty), "{title}: {r:?}");
+        }
+        assert!(
+            t.caption
+                .as_deref()
+                .unwrap()
+                .contains("fewer than the 3 transformed variables"),
+            "{title}"
+        );
+    }
+}
