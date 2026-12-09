@@ -48,6 +48,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - A run that stops at an error keeps the output of the commands before it: their tables show and go to the workbook, and the data files SAVE and its kin wrote are listed, while the run's changes to the data are dropped as before.
 - MATRIX: the tables PRINT and DISPLAY made before an error in the program still show, and an error writing a file of SAVE, MSAVE or WRITE at END MATRIX points to the statement that named the file.
 - RENAME VARIABLES and the RENAME subcommand of GET, SAVE and the file-combining commands refuse a new name that starts with #: such a name makes a scratch variable, so the variable and its values were dropped at the next data pass.
+- SAVE splits a document line longer than 80 bytes into lines of at most 80 bytes between characters; the end of such a line was lost, and a letter at the edge could be cut in two.
 
 ## 0.62.0 (2026-12-08)
 

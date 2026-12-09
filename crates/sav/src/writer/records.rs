@@ -350,21 +350,36 @@ pub(super) fn write_document_record<W: Write>(
         return Ok(());
     }
 
-    // Split notes into 80-byte lines
-    let mut lines: Vec<String> = Vec::new();
+    let mut lines: Vec<Vec<u8>> = Vec::new();
     for note in &meta.notes {
-        // Each note can be one line
-        lines.push(note.clone());
+        lines.extend(document_lines(note, layout.encoding)?);
     }
 
     w.write_i32_le(RECORD_TYPE_DOCUMENT)?;
     w.write_i32_le(lines.len() as i32)?;
 
     for line in &lines {
-        w.write_fixed_bytes(&encode(line, layout.encoding)?, 80)?;
+        w.write_fixed_bytes(line, 80)?;
     }
 
     Ok(())
+}
+
+/// A document line in `encoding`, split into lines of at most 80 bytes between characters: the
+/// record holds 80 bytes a line, and a longer line would lose its end.
+fn document_lines(note: &str, encoding: &'static encoding_rs::Encoding) -> Result<Vec<Vec<u8>>> {
+    let mut lines = vec![Vec::new()];
+    let mut buffer = [0u8; 4];
+    for c in note.chars() {
+        let bytes = encode(c.encode_utf8(&mut buffer), encoding)?;
+        let line = lines.last_mut().expect("starts with one line");
+        if line.len() + bytes.len() > 80 {
+            lines.push(bytes.into_owned());
+        } else {
+            line.extend_from_slice(&bytes);
+        }
+    }
+    Ok(lines)
 }
 
 fn write_info_record_header<W: Write>(

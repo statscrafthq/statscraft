@@ -466,4 +466,29 @@ fn ahex_shows_a_string_in_hex_at_twice_its_width() {
     let name = data.variable("name").unwrap();
     assert_eq!((name.format(), name.string_width()), ("AHEX8", Some(4)));
     assert_eq!(strings(data, "name")[0], "Anna");
+/// A file holds document lines of 80 bytes, so SAVE splits a longer line into lines of at most
+/// 80 bytes between characters: 90 letters become 80 and 10, and 79 letters followed by õõ
+/// (2 bytes each in UTF-8) become 79 letters and õõ, with no letter cut in two.
+#[test]
+fn long_document_lines_are_split_between_characters() {
+    let mut s = session();
+    let long = "x".repeat(90);
+    let edge = format!("{}õõ", "y".repeat(79));
+    run(
+        &mut s,
+        &format!("DOCUMENT {long}.\nADD DOCUMENT '{edge}'."),
+    );
+    let file = format!("statscraft-documents-{}.sav", std::process::id());
+    let path = std::env::temp_dir().join(file);
+    s.dataset().unwrap().write_sav(&path).unwrap();
+    let read = Dataset::read_sav(&path).unwrap();
+    let _ = std::fs::remove_file(&path);
+    let documents: Vec<&str> = read
+        .documents()
+        .iter()
+        .map(String::as_str)
+        .filter(|line| !line.starts_with("(Entered"))
+        .collect();
+    let (x80, x10, y79) = ("x".repeat(80), "x".repeat(10), "y".repeat(79));
+    assert_eq!(documents, [&x80[..], &x10[..], &y79[..], "õõ"]);
 }
