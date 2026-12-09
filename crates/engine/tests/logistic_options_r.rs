@@ -7,8 +7,9 @@
 //! has probability 1/2); case weights (frequencies); and SELECT, which fits the selected cases
 //! and classifies the unselected ones by the fitted model. Scripts in lab/oracles/logistic-r2.
 
-use statscraft_engine::{Cell, Engine, Table};
-use statscraft_syntax::parse;
+use crate::common::row_keys_text as row_keys;
+use crate::common::run_on;
+use statscraft_engine::{Cell, Table};
 
 const DATA: &str = "DATA LIST FREE /y age inc region sex w sel (7F8.2).
 BEGIN DATA.
@@ -166,44 +167,7 @@ END DATA.
 ";
 
 fn run(syntax: &str) -> Vec<Table> {
-    let mut engine = Engine::default();
-    let (commands, errors) = parse(&format!("{DATA}{syntax}"));
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    tables
-}
-
-/// The row headers joined with " / ", an empty header taking the one above it.
-fn row_keys(table: &Table) -> Vec<String> {
-    let mut carried = vec![String::new(); table.row_headers];
-    table
-        .rows
-        .iter()
-        .map(|row| {
-            for (level, cell) in row.iter().take(table.row_headers).enumerate() {
-                if let Cell::Text(t) = cell
-                    && !t.is_empty()
-                {
-                    carried[level] = t.clone();
-                    for deeper in carried.iter_mut().skip(level + 1) {
-                        deeper.clear();
-                    }
-                }
-            }
-            carried
-                .iter()
-                .filter(|s| !s.is_empty())
-                .cloned()
-                .collect::<Vec<_>>()
-                .join(" / ")
-        })
-        .collect()
+    run_on(DATA, syntax)
 }
 
 /// Each expectation: the table title, which table of that title counting from the last (the

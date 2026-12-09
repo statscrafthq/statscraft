@@ -25,6 +25,7 @@
 //! package to equal (glmer's Laplace fit is another approximation of the same model), so they are
 //! held to glmer's numbers within 15 percent, which finds a wrong sign or scale, not a small error.
 
+use crate::common::engine_run as run_engine;
 use crate::common::table;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
@@ -377,20 +378,6 @@ fn saved(engine: &Engine, name: &str, case: usize) -> f64 {
         statscraft_data::Values::Numeric(v) => v.get(case).expect("a value"),
         _ => panic!("{name} is a string"),
     }
-}
-
-fn run_engine(source: &str) -> (Engine, Vec<Table>) {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut engine = Engine::default();
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    (engine, tables)
 }
 
 fn estimates(tables: &[Table], want: &[(&str, f64, f64)]) {

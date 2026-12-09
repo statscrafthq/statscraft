@@ -5,8 +5,9 @@
 //! Tukey's comparisons, CORRELATIONS, NONPAR CORR, REGRESSION and the CROSSTABS chi-square tests.
 
 use crate::common::carry_headers;
-use statscraft_engine::{Cell, Engine, Table};
-use statscraft_syntax::parse;
+use crate::common::near_8 as near;
+use crate::common::run_on_expect;
+use statscraft_engine::{Cell, Table};
 
 const DATA: &str = "DATA LIST FREE /g w x y z a.
 BEGIN DATA
@@ -43,21 +44,7 @@ WEIGHT BY w.
 ";
 
 fn run(syntax: &str) -> Vec<Table> {
-    let (commands, errors) = parse(&format!("{DATA}{syntax}"));
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut engine = Engine::default();
-    let mut tables = Vec::new();
-    for command in &commands {
-        tables.extend(engine.execute(&command.command).expect("runs"));
-    }
-    tables
-}
-
-fn near(got: f64, want: f64, what: &str) {
-    assert!(
-        (got - want).abs() <= 1e-8 * want.abs().max(1e-3),
-        "{what}: {got} vs {want}"
-    );
+    run_on_expect(DATA, syntax)
 }
 
 /// The number in `column` of the row of table `title` whose leading cells, with the empty ones

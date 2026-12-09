@@ -6,9 +6,9 @@
 //! plots. The stepwise paths are written out in R with the F-to-enter and F-to-remove of the
 //! manual (the partial F of each candidate). Scripts in lab/oracles/regression-r3.
 
+use crate::common::engine_run_on;
 use crate::common::{near, values};
 use statscraft_engine::{Cell, Engine, Table};
-use statscraft_syntax::parse;
 
 const DATA: &str = "DATA LIST FREE /y x1 x2 x3 x4 sel.
 BEGIN DATA.
@@ -76,17 +76,7 @@ END DATA.
 ";
 
 fn engine_run(syntax: &str) -> (Engine, Vec<Table>) {
-    let mut engine = Engine::default();
-    let (commands, errors) = parse(&format!("{DATA}{syntax}"));
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    (engine, tables)
+    engine_run_on(DATA, syntax)
 }
 
 fn run(syntax: &str) -> Vec<Table> {

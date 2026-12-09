@@ -2,6 +2,7 @@
 //! Expected kappas and z values were checked against a general statistics package run as a
 //! black box; the ratio statistics were worked out by hand from the formulas.
 
+use crate::common::number_of as value;
 use crate::common::titled;
 use statscraft_engine::session::Session;
 use statscraft_engine::{Cell, Table};
@@ -76,13 +77,6 @@ fn fails(source: &str) -> String {
         .map(|e| e.text())
         .collect::<Vec<_>>()
         .join(" | ")
-}
-
-fn value(cell: &Cell) -> f64 {
-    match cell {
-        Cell::Number(n) => *n,
-        other => panic!("{other:?} is no number"),
-    }
 }
 
 fn close(cell: &Cell, expected: f64) {

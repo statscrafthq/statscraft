@@ -4,8 +4,8 @@
 //! by their definition (lists, sorting, a ranking of ties by position, a saved variable per
 //! case) are not in the list.
 
-use statscraft_engine::{Cell, Engine, Table};
-use statscraft_syntax::parse;
+use crate::common::run_showing_errors as run;
+use crate::common::same_cell as same;
 
 const IN_ORDER: &str = "\
 DATA LIST FREE /g h x z y b o s w.
@@ -205,31 +205,6 @@ const COMMANDS: &[&str] = &[
     "VARCOMP y BY g h /RANDOM=g.",
     "WEIGHTED KAPPA g h.",
 ];
-
-fn run(source: &str) -> Vec<Table> {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?} in {source}");
-    let mut engine = Engine::default();
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    tables
-}
-
-fn same(a: &Cell, b: &Cell) -> bool {
-    match (a, b) {
-        (Cell::Number(x), Cell::Number(y)) => {
-            (x - y).abs() <= 1e-7 * x.abs().max(y.abs()).max(1e-3)
-        }
-        (Cell::Text(x), Cell::Text(y)) => x == y,
-        (Cell::Empty, Cell::Empty) => true,
-        _ => false,
-    }
-}
 
 #[test]
 fn the_order_of_the_cases_does_not_change_a_result() {

@@ -7,16 +7,10 @@
 //! agree to 1e-8 with the R package `pls` (plsr, orthogonal scores method), run on the same data:
 //! lab/oracles/pls/pls.R.
 
+use crate::common::find_table as find;
 use crate::common::{run, run_error};
 use statscraft_data::{Dataset, Values};
 use statscraft_engine::{Cell, Engine, Table};
-
-fn find<'t>(tables: &'t [Table], title: &str) -> &'t Table {
-    tables
-        .iter()
-        .find(|t| t.title == title)
-        .unwrap_or_else(|| panic!("no table {title}"))
-}
 
 fn cell(table: &Table, row: &str, column: &str) -> f64 {
     let r = table

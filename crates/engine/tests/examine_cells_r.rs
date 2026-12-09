@@ -17,9 +17,9 @@
 //! three decimals of the table the manual prints for NPTESTS (0.200), which would move the
 //! significance of the 12-case group by 0.0012.
 
+use crate::common::engine_run_on;
 use crate::common::near;
 use statscraft_engine::{Cell, Engine, Table};
-use statscraft_syntax::parse;
 
 const DATA: &str = "DATA LIST FREE /g h y.
 BEGIN DATA.
@@ -65,17 +65,7 @@ END DATA.
 ";
 
 fn engine_run(syntax: &str) -> (Engine, Vec<Table>) {
-    let mut engine = Engine::default();
-    let (commands, errors) = parse(&format!("{DATA}{syntax}"));
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    (engine, tables)
+    engine_run_on(DATA, syntax)
 }
 
 fn run(syntax: &str) -> Vec<Table> {

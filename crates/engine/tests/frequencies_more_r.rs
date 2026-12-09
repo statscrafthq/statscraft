@@ -11,10 +11,11 @@
 //! Where the manual is silent, a value on a group boundary belongs to the group above it, except
 //! the last boundary, which closes the last group (the engine's rule, written the same way in R).
 
+use crate::common::engine_run_on;
+use crate::common::value;
 use crate::common::{near, row_keys};
 use statscraft_data::Values;
 use statscraft_engine::{Cell, Engine, Table};
-use statscraft_syntax::parse;
 
 const DATA: &str = "DATA LIST FREE /x y z w (4F8.2) s (A5).
 BEGIN DATA.
@@ -83,41 +84,11 @@ MISSING VALUES x z (99).
 ";
 
 fn engine_run(syntax: &str) -> (Engine, Vec<Table>) {
-    let mut engine = Engine::default();
-    let (commands, errors) = parse(&format!("{DATA}{syntax}"));
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    (engine, tables)
+    engine_run_on(DATA, syntax)
 }
 
 fn run(syntax: &str) -> Vec<Table> {
     engine_run(syntax).1
-}
-
-fn value(tables: &[Table], title: &str, row: &str, column: &str) -> f64 {
-    let table = tables
-        .iter()
-        .find(|t| t.title == title)
-        .unwrap_or_else(|| panic!("no table {title}"));
-    let r = row_keys(table)
-        .iter()
-        .position(|k| k == row)
-        .unwrap_or_else(|| panic!("{title}: no row {row} in {:?}", row_keys(table)));
-    let c = table
-        .column_titles()
-        .iter()
-        .position(|t| t == column)
-        .unwrap_or_else(|| panic!("{title}: no column {column} in {:?}", table.column_titles()));
-    match &table.rows[r][c] {
-        Cell::Number(n) => *n,
-        other => panic!("{title} / {row} / {column}: {other:?}"),
-    }
 }
 
 const STATS: [&str; 15] = [

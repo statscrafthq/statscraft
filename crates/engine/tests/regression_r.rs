@@ -14,6 +14,7 @@
 //! the pairwise correlations with each variable's own mean and deviation) and regression
 //! through the origin (lm without an intercept).
 
+use crate::common::near_8 as near;
 use statscraft_data::Values;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
@@ -79,13 +80,6 @@ fn run() -> (Engine, Vec<Table>) {
         tables.extend(engine.execute(&command.command).expect("runs"));
     }
     (engine, tables)
-}
-
-fn near(got: f64, want: f64, what: &str) {
-    assert!(
-        (got - want).abs() <= 1e-8 * want.abs().max(1e-3),
-        "{what}: {got} vs {want}"
-    );
 }
 
 fn saved(engine: &Engine, name: &str) -> Vec<f64> {

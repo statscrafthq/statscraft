@@ -9,9 +9,10 @@
 //! pairwise zero-order ones, degrees of freedom from the smallest pair count less 2 less the
 //! order). Scripts in lab/oracles/correlations-r2.
 
-use crate::common::{near, row_keys};
-use statscraft_engine::{Cell, Engine, Table};
-use statscraft_syntax::parse;
+use crate::common::near;
+use crate::common::run_on;
+use crate::common::value_nth as value;
+use statscraft_engine::Table;
 
 const DATA: &str = "DATA LIST FREE /a b c d (4F8.2).
 BEGIN DATA.
@@ -64,38 +65,7 @@ MISSING VALUES b (999).
 ";
 
 fn run(syntax: &str) -> Vec<Table> {
-    let mut engine = Engine::default();
-    let (commands, errors) = parse(&format!("{DATA}{syntax}"));
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    tables
-}
-
-fn value(tables: &[Table], title: &str, nth: usize, row: &str, column: &str) -> f64 {
-    let table = tables
-        .iter()
-        .filter(|t| t.title == title)
-        .nth(nth)
-        .unwrap_or_else(|| panic!("no table {title} number {nth}"));
-    let r = row_keys(table)
-        .iter()
-        .position(|k| k == row)
-        .unwrap_or_else(|| panic!("{title}: no row {row} in {:?}", row_keys(table)));
-    let c = table
-        .column_titles()
-        .iter()
-        .position(|t| t == column)
-        .unwrap_or_else(|| panic!("{title}: no column {column} in {:?}", table.column_titles()));
-    match &table.rows[r][c] {
-        Cell::Number(n) => *n,
-        other => panic!("{title} / {row} / {column}: {other:?}"),
-    }
+    run_on(DATA, syntax)
 }
 
 const VARS: [&str; 4] = ["a", "b", "c", "d"];

@@ -12,7 +12,7 @@
 //! zero weights has N 0 and sum 0 (its values are there, each weighing nothing) and no mean.
 
 use crate::common::execute_all;
-use statscraft_data::Values;
+use crate::common::show_trimmed as show;
 use statscraft_engine::Engine;
 
 struct Case {
@@ -338,22 +338,6 @@ const ROW_SUM: &str = r####"5249.7 5227.2 5228.4 5254.4 5226.5 5242.8 5244 5211.
 const ROW_VALID: &str = r####"1091 1091 1091 1091 1091 1091 1091 1091 1090 1091 1091 1091 1091 1091 1091 1091 1091 1091 1091 1090 1091 1091 1091 1091"####;
 const RECODED_TOTAL: &str = r####"1622 1618 1618 1624 1617 1620 1621 1614 1623 1618 1619 1624 1615 1622 1620 1617 1625 1617 1619 1621 1613 1623 1618 1618"####;
 const SORT_ORDER: &str = r####"9 20 13 21 8 16 3 24 11 19 6 14 1 22 17 4 12 7 15 2 23 10 18 5"####;
-
-fn show(engine: &Engine, name: &str) -> Option<String> {
-    let data = engine.dataset()?;
-    Some(match data.variable(name).ok()?.values() {
-        Values::Numeric(values) => values
-            .iter()
-            .map(|v| v.map_or(".".into(), |v| v.to_string()))
-            .collect::<Vec<_>>()
-            .join(" "),
-        Values::String(values) => values
-            .iter()
-            .map(str::trim_end)
-            .collect::<Vec<_>>()
-            .join("|"),
-    })
-}
 
 /// The same values: numbers to 12 significant digits (R shows 15), anything else exactly.
 fn same(got: &str, want: &str) -> bool {

@@ -6,8 +6,8 @@
 //! says so (EXAMINE's INCLUDE is for dependent variables), so commands whose two runs differ
 //! by design are not in the lists. Invented data.
 
-use statscraft_engine::{Cell, Engine, Table};
-use statscraft_syntax::parse;
+use crate::common::run_showing_errors as run;
+use crate::common::same_cell as same;
 
 /// The sixty cases every list of data below has, written once.
 macro_rules! cases {
@@ -216,31 +216,6 @@ const INCLUDING: &[&str] = &[
     "SUMMARIZE /TABLES=x y BY g /MISSING=INCLUDE /CELLS=COUNT MEAN.",
     "AGGREGATE /OUTFILE=* /BREAK=g /m=MEAN(y) /n=N /MISSING=COLUMNWISE.",
 ];
-
-fn run(source: &str) -> Vec<Table> {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?} in {source}");
-    let mut engine = Engine::default();
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    tables
-}
-
-fn same(a: &Cell, b: &Cell) -> bool {
-    match (a, b) {
-        (Cell::Number(x), Cell::Number(y)) => {
-            (x - y).abs() <= 1e-7 * x.abs().max(y.abs()).max(1e-3)
-        }
-        (Cell::Text(x), Cell::Text(y)) => x == y,
-        (Cell::Empty, Cell::Empty) => true,
-        _ => false,
-    }
-}
 
 fn agree(first: &str, second: &str, commands: &[&str], what: &str) {
     for command in commands {

@@ -8,7 +8,7 @@
 //! case; variables only in a transaction file are added, missing for the other cases; the result
 //! is in the order of the keys; IN is 1 where the file holds the key.
 
-use statscraft_data::Values;
+use crate::common::show_untrimmed as show;
 use statscraft_engine::Engine;
 use statscraft_syntax::parse;
 
@@ -323,19 +323,6 @@ const CASES: &[Case] = &[
         ],
     },
 ];
-
-fn show(engine: &Engine, name: &str) -> Option<String> {
-    let data = engine.dataset()?;
-    Some(match data.variable(name).ok()?.values() {
-        Values::Numeric(values) => {
-            let text = values
-                .iter()
-                .map(|v| v.map_or(".".into(), |v| v.to_string()));
-            text.collect::<Vec<_>>().join(" ")
-        }
-        Values::String(values) => values.iter().collect::<Vec<_>>().join("|"),
-    })
-}
 
 fn run(case: &Case) -> Result<Engine, String> {
     let source = format!("{}{}", case.setup, case.command);

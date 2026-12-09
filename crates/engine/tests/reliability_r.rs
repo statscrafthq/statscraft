@@ -10,8 +10,10 @@
 //! (friedman.test) with Kendall's W on 24 people's ranks of four items, and Cochran's Q by its
 //! formula on 30 people's four pass or fail tasks.
 
-use statscraft_engine::{Cell, Engine, Table};
-use statscraft_syntax::parse;
+use crate::common::near_8 as near;
+use crate::common::run_on_expect;
+use crate::common::run_on_expect as run_on;
+use statscraft_engine::{Cell, Table};
 
 const DATA: &str = "DATA LIST FREE /i1 i2 i3 i4 i5.
 BEGIN DATA
@@ -59,21 +61,7 @@ END DATA.
 ";
 
 fn run(syntax: &str) -> Vec<Table> {
-    let (commands, errors) = parse(&format!("{DATA}{syntax}"));
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut engine = Engine::default();
-    let mut tables = Vec::new();
-    for command in &commands {
-        tables.extend(engine.execute(&command.command).expect("runs"));
-    }
-    tables
-}
-
-fn near(got: f64, want: f64, what: &str) {
-    assert!(
-        (got - want).abs() <= 1e-8 * want.abs().max(1e-3),
-        "{what}: {got} vs {want}"
-    );
+    run_on_expect(DATA, syntax)
 }
 
 fn table<'a>(tables: &'a [Table], title: &str) -> &'a Table {
@@ -400,17 +388,6 @@ BEGIN DATA
 1 1 0 0
 END DATA.
 ";
-
-fn run_on(data: &str, syntax: &str) -> Vec<Table> {
-    let (commands, errors) = parse(&format!("{data}{syntax}"));
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut engine = Engine::default();
-    let mut tables = Vec::new();
-    for command in &commands {
-        tables.extend(engine.execute(&command.command).expect("runs"));
-    }
-    tables
-}
 
 #[test]
 fn item_summaries_strict_parallel_and_one_way_icc_agree_with_r() {

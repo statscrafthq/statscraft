@@ -2,6 +2,7 @@
 //! are worked out by hand; the unweighted and weighted statistics and percentiles agree with
 //! the reference program (`reference_procedures.rs`), which has no grouped percentiles.
 
+use crate::common::label as text;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
 
@@ -37,14 +38,6 @@ fn number(cell: &Cell) -> Option<f64> {
         Cell::Number(n) => Some(*n),
         Cell::Empty => None,
         other => panic!("not a number: {other:?}"),
-    }
-}
-
-fn text(cell: &Cell) -> String {
-    match cell {
-        Cell::Text(t) => t.clone(),
-        Cell::Number(n) => n.to_string(),
-        Cell::Empty => String::new(),
     }
 }
 

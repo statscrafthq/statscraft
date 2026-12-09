@@ -14,6 +14,7 @@
 //! those of the steps: the scores, the removal statistics and the final fit.
 
 use super::logistic_r::DATA;
+use crate::common::near_within as near;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
 
@@ -28,13 +29,6 @@ fn run(syntax: &str) -> Vec<Table> {
         tables.extend(engine.execute(&command.command).expect("runs"));
     }
     tables
-}
-
-fn near(got: f64, want: f64, tolerance: f64, what: &str) {
-    assert!(
-        (got - want).abs() <= tolerance * want.abs().max(1e-3),
-        "{what}: {got} vs {want}"
-    );
 }
 
 /// The rows of every table of that title in block 1 (or only the table of the last step),

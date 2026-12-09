@@ -13,6 +13,8 @@
 //! optimizer stops at about 1e-7, which is the tolerance of the test that says so below):
 //! lab/oracles/varcomp/varcomp.R.
 
+use crate::common::engine_run as run;
+use crate::common::find_table as find;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
 
@@ -41,27 +43,6 @@ fn data(unbalanced: bool) -> String {
         "DATA LIST LIST /a b c y w.\nBEGIN DATA\n{}\nEND DATA.\n",
         lines.join("\n")
     )
-}
-
-fn run(source: &str) -> (Engine, Vec<Table>) {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut engine = Engine::default();
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    (engine, tables)
-}
-
-fn find<'t>(tables: &'t [Table], title: &str) -> &'t Table {
-    tables
-        .iter()
-        .find(|t| t.title == title)
-        .unwrap_or_else(|| panic!("no table {title}"))
 }
 
 fn number(table: &Table, row: &str, column: &str) -> f64 {

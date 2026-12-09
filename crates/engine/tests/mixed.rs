@@ -7,6 +7,7 @@
 //! numerically for the standard errors (2 H^-1) and the Satterthwaite degrees of freedom. A
 //! balanced block design checks the degrees of freedom exactly against sums of squares by hand.
 
+use crate::common::engine_run as run;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
 
@@ -30,20 +31,6 @@ fn pupils() -> String {
 
 fn waves() -> String {
     inline(WAVES, "person arm wave dose level")
-}
-
-fn run(source: &str) -> (Engine, Vec<Table>) {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut engine = Engine::default();
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    (engine, tables)
 }
 
 /// The row headers of every row joined with " / ", an empty header taking the one above it.

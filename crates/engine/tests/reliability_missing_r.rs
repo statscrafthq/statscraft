@@ -11,8 +11,8 @@
 //! lab/oracles/reliability-r2.
 
 use crate::common::near;
-use statscraft_engine::{Cell, Engine, Table};
-use statscraft_syntax::parse;
+use crate::common::run_on;
+use statscraft_engine::{Cell, Table};
 
 const DATA: &str = "DATA LIST FREE /i1 i2 i3 i4 i5 w (6F8.2).
 BEGIN DATA.
@@ -61,17 +61,7 @@ MISSING VALUES i1 i2 i3 i4 i5 (-9).
 ";
 
 fn run(syntax: &str) -> Vec<Table> {
-    let mut engine = Engine::default();
-    let (commands, errors) = parse(&format!("{DATA}{syntax}"));
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    tables
+    run_on(DATA, syntax)
 }
 
 fn number(t: &[Table], title: &str, row: &str, column: &str) -> f64 {

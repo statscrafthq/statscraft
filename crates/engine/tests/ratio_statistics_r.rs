@@ -12,8 +12,8 @@
 //! is the manual's sum f^2 / F^2 only for unit weights), so with weights R uses that variance and
 //! without weights the manual's own.
 
-use statscraft_engine::{Cell, Engine, Table};
-use statscraft_syntax::parse;
+use crate::common::run_on;
+use statscraft_engine::{Cell, Table};
 
 const DATA: &str = "DATA LIST FREE /appraise price town w (4F8.2).
 BEGIN DATA.
@@ -86,17 +86,7 @@ MISSING VALUES appraise (999).
 ";
 
 fn run(syntax: &str) -> Vec<Table> {
-    let mut engine = Engine::default();
-    let (commands, errors) = parse(&format!("{DATA}{syntax}"));
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    tables
+    run_on(DATA, syntax)
 }
 
 /// The row headers joined with " / ", numbers as they print.

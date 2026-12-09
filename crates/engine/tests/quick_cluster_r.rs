@@ -14,10 +14,11 @@
 //! assigning all cases and averaging); the two readings do not agree and the engine follows the
 //! syntax pages.
 
+use crate::common::engine_run_on;
+use crate::common::num_plain as number;
 use crate::common::{near, table};
 use statscraft_data::Values;
-use statscraft_engine::{Cell, Engine, Table};
-use statscraft_syntax::parse;
+use statscraft_engine::{Engine, Table};
 
 const DATA: &str = "DATA LIST FREE /a b c.
 BEGIN DATA.
@@ -70,24 +71,7 @@ END DATA.
 ";
 
 fn run(syntax: &str) -> (Engine, Vec<Table>) {
-    let mut engine = Engine::default();
-    let (commands, errors) = parse(&format!("{DATA}{syntax}"));
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    (engine, tables)
-}
-
-fn number(cell: &Cell) -> f64 {
-    match cell {
-        Cell::Number(n) => *n,
-        other => panic!("{other:?}"),
-    }
+    engine_run_on(DATA, syntax)
 }
 
 /// The centers of a table with one row per variable and one column per cluster, against R's

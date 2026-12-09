@@ -25,30 +25,18 @@
 //! and are matched before they are compared.
 
 use crate::common::DATA_3 as DATA;
+use crate::common::number_of as number;
+use crate::common::run_on_expect;
 use crate::common::table;
-use statscraft_engine::{Cell, Engine, Table};
+use statscraft_engine::{Engine, Table};
 use statscraft_syntax::parse;
 
 fn run(syntax: &str) -> Vec<Table> {
-    let (commands, errors) = parse(&format!("{DATA}{syntax}"));
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut engine = Engine::default();
-    let mut tables = Vec::new();
-    for command in &commands {
-        tables.extend(engine.execute(&command.command).expect("runs"));
-    }
-    tables
+    run_on_expect(DATA, syntax)
 }
 
 fn near(got: f64, want: f64, tolerance: f64, what: &str) {
     assert!((got - want).abs() <= tolerance, "{what}: {got} vs {want}");
-}
-
-fn number(cell: &Cell) -> f64 {
-    match cell {
-        Cell::Number(n) => *n,
-        other => panic!("{other:?} is no number"),
-    }
 }
 
 /// The numbers of the six variables' rows, from the column `first` on.

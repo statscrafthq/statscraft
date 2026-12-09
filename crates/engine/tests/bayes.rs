@@ -3,6 +3,7 @@
 //! beta and gamma distributions, numerical integration of the formulas, and an independent
 //! implementation of the JZS Bayes factors of the t-test and of regression.
 
+use crate::common::at;
 use statscraft_engine::session::Session;
 use statscraft_engine::{Cell, Table};
 
@@ -53,19 +54,6 @@ fn find<'t>(tables: &'t [Table], title: &str) -> &'t Table {
             tables.iter().map(|t| &t.title).collect::<Vec<_>>()
         )
     })
-}
-
-/// The number in `row` under the column whose full title is `column`.
-fn at(table: &Table, row: usize, column: &str) -> f64 {
-    let i = table
-        .column_titles()
-        .iter()
-        .position(|c| c == column)
-        .unwrap_or_else(|| panic!("no column {column} in {:?}", table.column_titles()));
-    match &table.rows[row][i] {
-        Cell::Number(n) => *n,
-        other => panic!("{other:?} is no number"),
-    }
 }
 
 fn close(got: f64, expected: f64, tolerance: f64) {

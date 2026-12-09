@@ -2,6 +2,7 @@
 //! HOST, DATE, PRINT, PRINT EJECT, PRINT SPACE, WRITE, PRINT FORMATS, WRITE FORMATS and XSAVE,
 //! on made-up data.
 
+use crate::common::label as text;
 use crate::common::{numbers, strings, tables};
 use statscraft_data::{Dataset, Values};
 use statscraft_engine::Cell;
@@ -33,14 +34,6 @@ fn fails(session: &mut Session, source: &str) -> String {
     match session.run(source, None) {
         Ok(_) => panic!("{source} ran"),
         Err(errors) => errors[0].message.clone(),
-    }
-}
-
-fn text(cell: &Cell) -> String {
-    match cell {
-        Cell::Text(t) => t.clone(),
-        Cell::Number(n) => n.to_string(),
-        Cell::Empty => String::new(),
     }
 }
 

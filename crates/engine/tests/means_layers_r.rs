@@ -9,9 +9,9 @@
 //! weights (every cell statistic, the ANOVA and eta from the cases written out as often as their
 //! weight), and the test of linearity on the unweighted cases. Scripts in lab/oracles/means-r2.
 
+use crate::common::run_on;
 use crate::common::{near, row_keys};
-use statscraft_engine::{Cell, Engine, Table};
-use statscraft_syntax::parse;
+use statscraft_engine::{Cell, Table};
 
 const DATA: &str = "DATA LIST FREE /a b w y1 y2 (5F8.2).
 BEGIN DATA.
@@ -74,17 +74,7 @@ MISSING VALUES y1 (999) b (9).
 ";
 
 fn run(syntax: &str) -> Vec<Table> {
-    let mut engine = Engine::default();
-    let (commands, errors) = parse(&format!("{DATA}{syntax}"));
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    tables
+    run_on(DATA, syntax)
 }
 
 fn cell<'t>(tables: &'t [Table], title: &str, nth: usize, row: &str, column: &str) -> &'t Cell {

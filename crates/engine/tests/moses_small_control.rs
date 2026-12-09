@@ -2,26 +2,9 @@
 //! the control ranks is always 1 and the exact formula has no meaning. The significance is left
 //! empty there, not written as 0.000 (which would reject the null hypothesis).
 
-use statscraft_engine::{Cell, Engine, Table};
-use statscraft_syntax::parse;
-
-fn run(syntax: &str) -> Vec<Table> {
-    let (commands, errors) = parse(syntax);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut engine = Engine::default();
-    let mut tables = Vec::new();
-    for command in &commands {
-        tables.extend(engine.execute(&command.command).expect("runs"));
-    }
-    tables
-}
-
-fn table<'t>(tables: &'t [Table], title: &str) -> &'t Table {
-    tables
-        .iter()
-        .find(|t| t.title == title)
-        .unwrap_or_else(|| panic!("no table {title}"))
-}
+use crate::common::find_table as table;
+use crate::common::run_expect as run;
+use statscraft_engine::Cell;
 
 // Control cases 1, 2, 3 and experimental 4, 5, 6 (ranks are the values). The observed span is
 // 3. With 6 positions the three controls can sit in C(6, 3) = 20 ways, 4 of them adjacent, so

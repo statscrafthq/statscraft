@@ -7,7 +7,8 @@
 //! The reading for a constant control, which the manual does not give, is the engine's: no
 //! partial correlations. Scripts in lab/oracles/edge-pc.
 
-use crate::common::{carry_headers, run_on};
+use crate::common::row_keys_three as row_keys;
+use crate::common::run_on;
 use statscraft_engine::{Cell, Table};
 
 const DATA: &str = "DATA LIST FREE /x y z u c m w (7F14.2).
@@ -40,24 +41,6 @@ END DATA.
 
 fn run(syntax: &str) -> Vec<Table> {
     run_on(DATA, syntax)
-}
-
-/// The row headers (the coefficient, the variable and the statistic) joined with " / ", the
-/// first two carried from the row above.
-fn row_keys(table: &Table) -> Vec<String> {
-    let mut carried = [String::new(), String::new()];
-    table
-        .rows
-        .iter()
-        .map(|row| {
-            carry_headers(&mut carried, row);
-            let last = match &row[2] {
-                Cell::Text(t) => t.clone(),
-                _ => String::new(),
-            };
-            format!("{} / {} / {}", carried[0], carried[1], last)
-        })
-        .collect()
 }
 
 /// Each expectation: the table title, the row, the column and the value (NaN: an empty cell).

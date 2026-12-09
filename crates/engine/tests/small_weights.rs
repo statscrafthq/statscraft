@@ -2,19 +2,8 @@
 //! W - k, W - 2 or W - 1 degrees of freedom have none and are left empty. Before, the degrees of
 //! freedom came out negative, the statistics negative, and the significance 1.000.
 
-use statscraft_engine::{Cell, Engine, Table};
-use statscraft_syntax::parse;
-
-fn run(syntax: &str) -> Vec<Table> {
-    let (commands, errors) = parse(syntax);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut engine = Engine::default();
-    let mut tables = Vec::new();
-    for command in &commands {
-        tables.extend(engine.execute(&command.command).expect("runs"));
-    }
-    tables
-}
+use crate::common::run_expect as run;
+use statscraft_engine::{Cell, Table};
 
 fn table<'t>(tables: &'t [Table], title: &str) -> &'t Table {
     tables

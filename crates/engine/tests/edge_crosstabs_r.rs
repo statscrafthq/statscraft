@@ -9,8 +9,8 @@
 //! interval of a risk ratio of 0 is empty. Scripts in lab/oracles/edge-r4.
 
 use crate::common::carry_headers;
-use statscraft_engine::{Cell, Engine, Table};
-use statscraft_syntax::parse;
+use crate::common::run_on;
+use statscraft_engine::{Cell, Table};
 
 const DATA: &str = "DATA LIST FREE /a b c w r s (6F8.2).
 BEGIN DATA.
@@ -28,17 +28,7 @@ END DATA.
 ";
 
 fn run(syntax: &str) -> Vec<Table> {
-    let mut engine = Engine::default();
-    let (commands, errors) = parse(&format!("{DATA}{syntax}"));
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    tables
+    run_on(DATA, syntax)
 }
 
 /// The number of leading cells that name a row: two in the table of counts and in the symmetric

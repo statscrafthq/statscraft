@@ -7,6 +7,7 @@
 //! McGraw and Wong (1996). The parallel models are checked against the manual's formulas with
 //! the determinant of the covariance matrix. PSPP comparisons are in reference_procedures.rs.
 
+use crate::common::find_or_list as find;
 use crate::common::{number, run};
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
@@ -38,15 +39,6 @@ fn row_keys(table: &Table) -> Vec<String> {
             parts.join(" / ")
         })
         .collect()
-}
-
-fn find<'t>(tables: &'t [Table], title: &str) -> &'t Table {
-    tables.iter().find(|t| t.title == title).unwrap_or_else(|| {
-        panic!(
-            "no table {title} in {:?}",
-            tables.iter().map(|t| &t.title).collect::<Vec<_>>()
-        )
-    })
 }
 
 fn cell<'t>(tables: &'t [Table], title: &str, row: &str, column: &str) -> &'t Cell {

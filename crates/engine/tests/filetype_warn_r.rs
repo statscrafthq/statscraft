@@ -8,7 +8,7 @@
 //! (MISSING=WARN) and every second record of a higher type read again before any record under the first
 //! (DUPLICATE=WARN) is one, both off by default. The cases are the same with the warnings on or off.
 
-use statscraft_data::Values;
+use crate::common::show_trimmed as show;
 use statscraft_engine::Engine;
 use statscraft_syntax::parse;
 
@@ -384,22 +384,6 @@ END DATA.
         ],
     },
 ];
-
-fn show(engine: &Engine, name: &str) -> Option<String> {
-    let data = engine.dataset()?;
-    Some(match data.variable(name).ok()?.values() {
-        Values::Numeric(values) => values
-            .iter()
-            .map(|v| v.map_or(".".into(), |v| v.to_string()))
-            .collect::<Vec<_>>()
-            .join(" "),
-        Values::String(values) => values
-            .iter()
-            .map(str::trim_end)
-            .collect::<Vec<_>>()
-            .join("|"),
-    })
-}
 
 #[test]
 fn file_type_warnings_agree_with_r() {

@@ -2,14 +2,8 @@
 //! options before each /MAP leave them.
 
 use crate::common::run;
-use statscraft_engine::{Cell, Engine, Table};
-
-fn text(cell: &Cell) -> &str {
-    match cell {
-        Cell::Text(t) => t,
-        other => panic!("{other:?}"),
-    }
-}
+use crate::common::text_or_panic as text;
+use statscraft_engine::{Engine, Table};
 
 fn pairs(table: &Table) -> Vec<(&str, &str)> {
     table

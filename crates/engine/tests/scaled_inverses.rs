@@ -3,19 +3,8 @@
 //! with a variance of 0.02 in a determinant. Expected values come from R scripts in
 //! lab/oracles/glm-scale (bp.R, lmatrix.R, hotelling.R), written out here to 8 digits.
 
-use statscraft_engine::{Cell, Engine, Table};
-use statscraft_syntax::parse;
-
-fn run(syntax: &str) -> Vec<Table> {
-    let (commands, errors) = parse(syntax);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut engine = Engine::default();
-    let mut tables = Vec::new();
-    for command in &commands {
-        tables.extend(engine.execute(&command.command).expect("runs"));
-    }
-    tables
-}
+use crate::common::run_expect as run;
+use statscraft_engine::{Cell, Table};
 
 /// Whether some row has `label` in a text cell (any row when `label` is empty) and, for every
 /// value of `wants`, a number within 1e-6 (relative) of it.

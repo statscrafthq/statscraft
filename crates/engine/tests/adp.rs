@@ -3,6 +3,7 @@
 //! it makes those values.
 
 use crate::common::fails;
+use crate::common::saved as numbers;
 use statscraft_data::{Measure, Values};
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
@@ -48,14 +49,6 @@ fn prepare(data: &str, options: &str) -> (Table, String, Engine) {
     let (prepared, _) = run(&format!("{data}{syntax}"));
     assert_eq!(tables.len(), 1);
     (tables.into_iter().next().unwrap(), syntax, prepared)
-}
-
-fn numbers(engine: &Engine, name: &str) -> Vec<Option<f64>> {
-    let data = engine.dataset().unwrap();
-    let Values::Numeric(values) = data.variable(name).unwrap().values() else {
-        panic!("{name} is not numeric")
-    };
-    (0..data.case_count()).map(|c| values.get(c)).collect()
 }
 
 fn texts(engine: &Engine, name: &str) -> Vec<String> {

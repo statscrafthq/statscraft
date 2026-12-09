@@ -4,7 +4,8 @@
 //! default series after ARIMA.
 
 use crate::common::error;
-use statscraft_engine::{Cell, Engine, Table};
+use crate::common::run_on_expect as run_on;
+use statscraft_engine::{Cell, Table};
 use statscraft_syntax::parse;
 
 /// Fourteen residuals (two missing) and observed values (one 0), and a second residual series.
@@ -26,17 +27,6 @@ BEGIN DATA
 0.6 26 1.0
 END DATA.
 ";
-
-fn run_on(data: &str, syntax: &str) -> Vec<Table> {
-    let (commands, errors) = parse(&format!("{data}{syntax}"));
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut engine = Engine::default();
-    let mut tables = Vec::new();
-    for command in &commands {
-        tables.extend(engine.execute(&command.command).expect("runs"));
-    }
-    tables
-}
 
 fn fit_table(tables: &[Table]) -> &Table {
     tables

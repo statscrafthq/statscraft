@@ -6,6 +6,7 @@
 //! scaling. Exact cases: distances of points in a plane are recovered with S-stress 0.
 
 use crate::common::JUDGES;
+use crate::common::run as run_on;
 use crate::common::{number, table};
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
@@ -25,19 +26,6 @@ END DATA.
 ";
 
 const TIGHT: &str = "CONVERGE(0) ITER(5000) STRESSMIN(0)";
-
-fn run_on(engine: &mut Engine, source: &str) -> Vec<Table> {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    tables
-}
 
 fn run(data: &str, syntax: &str) -> Vec<Table> {
     run_on(&mut Engine::default(), &format!("{data}{syntax}"))

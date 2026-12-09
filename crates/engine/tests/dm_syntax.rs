@@ -4,6 +4,7 @@
 //! Each must end in a result or a clear error within the time limit, never in a panic, and after
 //! an error the active dataset is the one the run started with.
 
+use crate::common::tokens;
 use statscraft_data::Dataset;
 use statscraft_engine::session::Session;
 use std::sync::mpsc;
@@ -143,25 +144,6 @@ const WORDS: &[&str] = &[
     "OR",
     "NOT",
 ];
-
-fn tokens(text: &str) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    let mut word = String::new();
-    for c in text.chars() {
-        if c.is_alphanumeric() || matches!(c, '_' | '#' | '$' | '@') {
-            word.push(c);
-        } else {
-            if !word.is_empty() {
-                out.push(std::mem::take(&mut word));
-            }
-            out.push(c.to_string());
-        }
-    }
-    if !word.is_empty() {
-        out.push(word);
-    }
-    out
-}
 
 /// One mutant of `seed`: how it was made, and the text.
 fn mutate(seed: &str, rng: &mut Rng) -> (String, String) {

@@ -1,19 +1,8 @@
 //! POSTHOC under REGWGT works on the weighted means: a group's mean is sum(w y) / sum(w) and
 //! its size is sum(w), with w the product of the frequency and the regression weight.
 
-use statscraft_engine::{Cell, Engine, Table};
-use statscraft_syntax::parse;
-
-fn run(syntax: &str) -> Vec<Table> {
-    let (commands, errors) = parse(syntax);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut engine = Engine::default();
-    let mut tables = Vec::new();
-    for command in &commands {
-        tables.extend(engine.execute(&command.command).expect("runs"));
-    }
-    tables
-}
+use crate::common::run_expect as run;
+use statscraft_engine::Cell;
 
 // Group 1: (y 0, w 1) and (y 10, w 9): mean (0 + 90) / 10 = 9, size 10.
 // Group 2: (y 20, w 2) and (y 26, w 3): mean (40 + 78) / 5 = 23.6, size 5.

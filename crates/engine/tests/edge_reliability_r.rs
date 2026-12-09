@@ -8,6 +8,7 @@
 //! lab/oracles/edge-rl. The same cases with 1000000000 added to every item must give the same
 //! alpha and item-total statistics, the means shifted.
 
+use crate::common::first_column_keys as row_keys;
 use crate::common::run_on;
 use statscraft_engine::{Cell, Table};
 
@@ -41,18 +42,6 @@ END DATA.
 
 fn run(syntax: &str) -> Vec<Table> {
     run_on(DATA, syntax)
-}
-
-/// The first cell of each row (the source).
-fn row_keys(table: &Table) -> Vec<String> {
-    table
-        .rows
-        .iter()
-        .map(|row| match &row[0] {
-            Cell::Text(t) => t.clone(),
-            _ => String::new(),
-        })
-        .collect()
 }
 
 /// Each expectation: the table title, the row, the column and the value (NaN: an empty cell).

@@ -4,34 +4,11 @@
 //! DATA command with invented numbers gives what a textbook computation from the covariance
 //! matrix gives (done in R).
 
+pub(crate) use crate::common::run;
+pub(crate) use crate::common::run_error;
 use statscraft_data::Values;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
-
-pub fn run(engine: &mut Engine, source: &str) -> Vec<Table> {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    tables
-}
-
-pub fn run_error(source: &str) -> String {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut engine = Engine::default();
-    for command in &commands {
-        if let Err(error) = engine.execute(&command.command) {
-            return error.0;
-        }
-    }
-    panic!("no error");
-}
 
 /// The tables of `title` hold the same numbers (and the same text) in both runs.
 pub fn same(a: &[Table], b: &[Table], title: &str) {

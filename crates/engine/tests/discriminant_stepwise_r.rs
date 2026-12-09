@@ -7,8 +7,9 @@
 //! manual's formulas written out in base R, as in discriminant_options_r.rs. Scripts in
 //! lab/oracles/discriminant-r3.
 
-use statscraft_engine::{Cell, Engine, Table};
-use statscraft_syntax::parse;
+use crate::common::row_keys;
+use crate::common::run_on_expect as run_on;
+use statscraft_engine::{Cell, Table};
 
 const DATA: &str = "DATA LIST FREE /g x1 x2 x3 x4 x5 w sel.
 BEGIN DATA.
@@ -199,47 +200,6 @@ BEGIN DATA.
 3 0.9 1.44 -0.03 0.64 -0.43 2 1
 END DATA.
 ";
-
-fn run_on(data: &str, syntax: &str) -> Vec<Table> {
-    let (commands, errors) = parse(&format!("{data}{syntax}"));
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut engine = Engine::default();
-    let mut tables = Vec::new();
-    for command in &commands {
-        tables.extend(engine.execute(&command.command).expect("runs"));
-    }
-    tables
-}
-
-/// The row headers joined with " / ", numbers as they print, an empty header taking the one above.
-fn row_keys(table: &Table) -> Vec<String> {
-    let mut carried = vec![String::new(); table.row_headers];
-    table
-        .rows
-        .iter()
-        .map(|row| {
-            for (level, cell) in row.iter().take(table.row_headers).enumerate() {
-                let shown = match cell {
-                    Cell::Text(t) if !t.is_empty() => Some(t.clone()),
-                    Cell::Number(n) => Some(format!("{n}")),
-                    _ => None,
-                };
-                if let Some(t) = shown {
-                    carried[level] = t;
-                    for deeper in carried.iter_mut().skip(level + 1) {
-                        deeper.clear();
-                    }
-                }
-            }
-            carried
-                .iter()
-                .filter(|s| !s.is_empty())
-                .cloned()
-                .collect::<Vec<_>>()
-                .join(" / ")
-        })
-        .collect()
-}
 
 fn cell_text(cell: &Cell) -> String {
     match cell {

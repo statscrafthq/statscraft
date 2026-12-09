@@ -9,8 +9,8 @@
 //! nothing in FREQUENCIES: that difference is left as it is, so the sum is not asserted. Scripts
 //! in lab/oracles/edge-r1.
 
-use statscraft_engine::{Cell, Engine, Table};
-use statscraft_syntax::parse;
+use crate::common::run_on;
+use statscraft_engine::{Cell, Table};
 
 const DATA: &str = "DATA LIST FREE /x c m g w y (6F8.2).
 BEGIN DATA.
@@ -27,17 +27,7 @@ END DATA.
 ";
 
 fn run(syntax: &str) -> Vec<Table> {
-    let mut engine = Engine::default();
-    let (commands, errors) = parse(&format!("{DATA}{syntax}"));
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    tables
+    run_on(DATA, syntax)
 }
 
 /// The row headers joined with " / ", an empty first header carried from the row above.

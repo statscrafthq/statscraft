@@ -7,8 +7,9 @@
 //! median, scale the median absolute deviation, stop at a relative change of 0.005 or after 30
 //! steps). The same values given as counts with frequency weights must give the same results.
 
-use statscraft_engine::{Cell, Engine, Table};
-use statscraft_syntax::parse;
+use crate::common::near_8 as near;
+use crate::common::run_on_expect as run;
+use statscraft_engine::{Cell, Table};
 
 const VALUES: &str = "DATA LIST FREE /x.
 BEGIN DATA
@@ -25,24 +26,6 @@ BEGIN DATA
 END DATA.
 WEIGHT BY w.
 ";
-
-fn run(data: &str, syntax: &str) -> Vec<Table> {
-    let (commands, errors) = parse(&format!("{data}{syntax}"));
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut engine = Engine::default();
-    let mut tables = Vec::new();
-    for command in &commands {
-        tables.extend(engine.execute(&command.command).expect("runs"));
-    }
-    tables
-}
-
-fn near(got: f64, want: f64, what: &str) {
-    assert!(
-        (got - want).abs() <= 1e-8 * want.abs().max(1e-3),
-        "{what}: {got} vs {want}"
-    );
-}
 
 /// The numbers of the row of the table `title` that has `label` among its text cells.
 fn numbers(tables: &[Table], title: &str, label: &str) -> Vec<f64> {

@@ -4,8 +4,8 @@
 //! (A portable file writes by its own character table, so letters it has no code for are not
 //! tested there.) Invented data.
 
-use statscraft_engine::{Cell, Engine, Table};
-use statscraft_syntax::parse;
+use crate::common::run_showing_errors as run;
+use statscraft_engine::Cell;
 
 const DATA: &str = "\
 DATA LIST LIST(',') /ID X Y G (F8.2) S1 (A1000) S2 (A40) F (F2).
@@ -40,20 +40,6 @@ VALUE LABELS G 1 'Very long value label xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 VALUE LABELS S2 'plain' 'Very long value label xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'.
 FORMATS G(F1).
 ";
-
-fn run(source: &str) -> Vec<Table> {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?} in {source}");
-    let mut engine = Engine::default();
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    tables
-}
 
 fn same(a: &Cell, b: &Cell) -> bool {
     match (a, b) {

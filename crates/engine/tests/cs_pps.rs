@@ -6,6 +6,7 @@
 //! survey, a pps design with the same joint probabilities and variance="YG", run as a black
 //! box) and against a hand-computed two-stage formula.
 
+use crate::common::run as run_on;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
 
@@ -54,19 +55,6 @@ fn data(name: &str) -> String {
         rows.join("\n"),
         folder(name).display()
     )
-}
-
-fn run_on(engine: &mut Engine, source: &str) -> Vec<Table> {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    tables
 }
 
 fn run(source: &str) -> (Engine, Vec<Table>) {

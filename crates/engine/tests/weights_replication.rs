@@ -5,8 +5,8 @@
 //! the number of cases unweighted (case processing summaries) are left out of the comparison;
 //! commands that list the cases or pick among cases by position are not in the list.
 
-use statscraft_engine::{Cell, Engine, Table};
-use statscraft_syntax::parse;
+use crate::common::run_showing_errors as run;
+use crate::common::same_cell as same;
 
 const ZERO_WEIGHTED: &str = "\
 DATA LIST FREE /g h x z y b o w.
@@ -399,31 +399,6 @@ const COMMANDS: &[&str] = &[
     "WLS y WITH x /SOURCE=z /POWER=1.",
     "WLS y WITH x z /SOURCE=x /POWER=-2 TO 2 BY 1.",
 ];
-
-fn run(source: &str) -> Vec<Table> {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?} in {source}");
-    let mut engine = Engine::default();
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    tables
-}
-
-fn same(a: &Cell, b: &Cell) -> bool {
-    match (a, b) {
-        (Cell::Number(x), Cell::Number(y)) => {
-            (x - y).abs() <= 1e-7 * x.abs().max(y.abs()).max(1e-3)
-        }
-        (Cell::Text(x), Cell::Text(y)) => x == y,
-        (Cell::Empty, Cell::Empty) => true,
-        _ => false,
-    }
-}
 
 fn agree(weighted: &str, written_out: &str, what: &str) {
     for command in COMMANDS {

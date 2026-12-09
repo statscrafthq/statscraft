@@ -2,6 +2,7 @@
 //! data (rank tests, exact binomial and sign tests, Clopper-Pearson, Jeffreys and
 //! likelihood-ratio limits, Hodges-Lehmann estimates) or from the formulas worked by hand.
 
+use crate::common::find_table as table;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
 
@@ -57,13 +58,6 @@ fn error(syntax: &str) -> String {
         }
     }
     panic!("no error");
-}
-
-fn table<'t>(tables: &'t [Table], title: &str) -> &'t Table {
-    tables
-        .iter()
-        .find(|t| t.title == title)
-        .unwrap_or_else(|| panic!("no table {title}"))
 }
 
 /// The number in the row labeled `row`, column `column` (1 is the first value column).

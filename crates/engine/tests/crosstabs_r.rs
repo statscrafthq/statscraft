@@ -9,8 +9,9 @@
 //! from the delta method in the symmetric Somers' d, Spearman's r and Goodman and Kruskal's
 //! tau, and are followed.
 
-use statscraft_engine::{Cell, Engine, Table};
-use statscraft_syntax::parse;
+use crate::common::near_8 as near;
+use crate::common::run_on_expect as run;
+use statscraft_engine::{Cell, Table};
 
 /// A 4 x 3 table of counts, row by row: 14 8 3 / 9 12 6 / 4 11 13 / 2 6 12.
 const ORDINAL: &str = "DATA LIST FREE /r c w.
@@ -46,17 +47,6 @@ BEGIN DATA
 END DATA.
 WEIGHT BY w.
 ";
-
-fn run(data: &str, syntax: &str) -> Vec<Table> {
-    let (commands, errors) = parse(&format!("{data}{syntax}"));
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut engine = Engine::default();
-    let mut tables = Vec::new();
-    for command in &commands {
-        tables.extend(engine.execute(&command.command).expect("runs"));
-    }
-    tables
-}
 
 /// The number in `column` of the row of the table whose title starts with `title` and whose
 /// cells include every one of `labels`.
@@ -99,13 +89,6 @@ fn get(tables: &[Table], title: &str, labels: &[&str], column: &str) -> f64 {
         }
     }
     panic!("no row {labels:?} with a number in {column} of {title}");
-}
-
-fn near(got: f64, want: f64, what: &str) {
-    assert!(
-        (got - want).abs() <= 1e-8 * want.abs().max(1e-3),
-        "{what}: {got} vs {want}"
-    );
 }
 
 #[test]

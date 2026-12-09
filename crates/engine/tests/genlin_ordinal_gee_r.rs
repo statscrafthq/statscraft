@@ -14,6 +14,7 @@
 //! to 0.01, and the AR(1) block of two positions is the power of the estimated matrix by their
 //! distance (a matrix power).
 
+use crate::common::run_on;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
 
@@ -281,17 +282,7 @@ END DATA.
 ";
 
 fn run(syntax: &str) -> Vec<Table> {
-    let mut engine = Engine::default();
-    let (commands, errors) = parse(&format!("{DATA}{syntax}"));
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    tables
+    run_on(DATA, syntax)
 }
 
 fn cell(tables: &[Table], title: &str, row: &str, column: &str) -> f64 {

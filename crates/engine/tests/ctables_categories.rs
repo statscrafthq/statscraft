@@ -2,13 +2,10 @@
 //! The expected numbers are counted here from the raw values of the fixtures, or come from a
 //! second table that must agree by construction.
 
+use crate::common::fixture;
 use statscraft_data::Dataset;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
-
-fn fixture(name: &str) -> String {
-    format!("{}/../../tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"))
-}
 
 fn try_run(file: &str, source: &str) -> Result<Vec<Table>, String> {
     let mut engine = Engine::default();

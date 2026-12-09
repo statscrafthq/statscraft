@@ -5,8 +5,9 @@
 //! correction (pooled proportion, written out in R: row 1 and row 3 each have a significant
 //! pair, row 2 none).
 
-use statscraft_engine::{Cell, Engine, Table};
-use statscraft_syntax::parse;
+use crate::common::number_of as number;
+use crate::common::run_on_expect;
+use statscraft_engine::{Cell, Table};
 
 const DATA: &str = "DATA LIST FREE /r c w.
 BEGIN DATA
@@ -24,21 +25,7 @@ WEIGHT BY w.
 ";
 
 fn run(syntax: &str) -> Vec<Table> {
-    let (commands, errors) = parse(&format!("{DATA}{syntax}"));
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut engine = Engine::default();
-    let mut tables = Vec::new();
-    for command in &commands {
-        tables.extend(engine.execute(&command.command).expect("runs"));
-    }
-    tables
-}
-
-fn number(cell: &Cell) -> f64 {
-    match cell {
-        Cell::Number(n) => *n,
-        other => panic!("{other:?} is no number"),
-    }
+    run_on_expect(DATA, syntax)
 }
 
 fn text(cell: &Cell) -> &str {

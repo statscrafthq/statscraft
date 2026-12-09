@@ -11,9 +11,10 @@
 //! F test of the absolute deviations from the group means, `pt` with a noncentrality parameter
 //! inverted for the effect size limits). Scripts in lab/oracles/ttest-r2.
 
+use crate::common::near;
 use crate::common::row_keys;
-use statscraft_engine::{Cell, Engine, Table};
-use statscraft_syntax::parse;
+use crate::common::run_on;
+use statscraft_engine::{Cell, Table};
 
 const DATA: &str = "DATA LIST FREE /g3 g x1 x2 x3 (5F8.2).
 BEGIN DATA.
@@ -64,17 +65,7 @@ MISSING VALUES x2 (999).
 ";
 
 fn run(syntax: &str) -> Vec<Table> {
-    let mut engine = Engine::default();
-    let (commands, errors) = parse(&format!("{DATA}{syntax}"));
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    tables
+    run_on(DATA, syntax)
 }
 
 /// A number of the row `row` (headers joined) in the table whose title starts with `title`; the
@@ -97,14 +88,6 @@ fn at(tables: &[Table], title: &str, row: &str, column: &str) -> f64 {
         Cell::Number(n) => *n,
         other => panic!("{title} / {row} / {column}: {other:?}"),
     }
-}
-
-fn near(actual: f64, expected: f64, what: &str) {
-    // the effect size limits come from inverting a noncentral t, good to about 1e-8
-    assert!(
-        (actual - expected).abs() <= 1e-8 + 1e-7 * expected.abs(),
-        "{what}: {actual} is not {expected}"
-    );
 }
 
 /// The numbers of `ind` in R: groups 1 and 2 (N, mean, sd, se), Levene F and p, the pooled and the

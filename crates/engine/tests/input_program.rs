@@ -3,9 +3,9 @@
 //! a sports club, a running club and farm visits), inline or in files. The expected values are
 //! read off the records by hand.
 
+use crate::common::label as text;
 use crate::common::{numbers, tables};
 use statscraft_data::{Dataset, Values};
-use statscraft_engine::Cell;
 use statscraft_engine::session::{RunResult, Session};
 use std::path::PathBuf;
 
@@ -34,14 +34,6 @@ fn warnings(result: &RunResult) -> Vec<String> {
         .iter()
         .flat_map(|c| c.warnings.clone())
         .collect()
-}
-
-fn text(cell: &Cell) -> String {
-    match cell {
-        Cell::Text(t) => t.clone(),
-        Cell::Number(n) => n.to_string(),
-        Cell::Empty => String::new(),
-    }
 }
 
 /// The lines of text output, trailing blanks cut.

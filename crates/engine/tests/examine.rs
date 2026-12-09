@@ -7,13 +7,10 @@
 //! Shapiro-Wilk follows Royston's algorithm (AS R94); its values here are those of R's
 //! `shapiro.test` (lab/oracles/examine-r2/sw.R), which uses the same algorithm, to 11 digits.
 
+use crate::common::fixture;
 use crate::common::run;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
-
-fn fixture(name: &str) -> String {
-    format!("{}/../../tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"))
-}
 
 fn loaded(name: &str) -> Engine {
     let mut engine = Engine::default();

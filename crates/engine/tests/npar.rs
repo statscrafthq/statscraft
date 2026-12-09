@@ -4,12 +4,9 @@
 //! statistics library, the cases written out as often as their weight, and exact tests by
 //! enumerating every arrangement of the small synthetic dataset below.
 
+use crate::common::fixture;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
-
-fn fixture(name: &str) -> String {
-    format!("{}/../../tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"))
-}
 
 /// Runs the syntax on a new engine and returns the tables and the warnings.
 fn run(source: &str) -> (Vec<Table>, Vec<String>) {

@@ -11,49 +11,13 @@
 //! else Rao's approximation). Scripts in lab/oracles/discriminant-r2.
 
 use crate::common::DATA_7 as DATA;
-use statscraft_engine::{Cell, Engine, Table};
-use statscraft_syntax::parse;
+use crate::common::row_keys;
+use crate::common::run_on_expect;
+use statscraft_engine::{Cell, Table};
 
 fn run(syntax: &str) -> Vec<Table> {
-    let (commands, errors) = parse(&format!("{DATA}{syntax}"));
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut engine = Engine::default();
-    let mut tables = Vec::new();
-    for command in &commands {
-        tables.extend(engine.execute(&command.command).expect("runs"));
-    }
-    tables
+    run_on_expect(DATA, syntax)
 }
-/// The row headers joined with " / ", numbers as they print, an empty header taking the one above.
-fn row_keys(table: &Table) -> Vec<String> {
-    let mut carried = vec![String::new(); table.row_headers];
-    table
-        .rows
-        .iter()
-        .map(|row| {
-            for (level, cell) in row.iter().take(table.row_headers).enumerate() {
-                let shown = match cell {
-                    Cell::Text(t) if !t.is_empty() => Some(t.clone()),
-                    Cell::Number(n) => Some(format!("{n}")),
-                    _ => None,
-                };
-                if let Some(t) = shown {
-                    carried[level] = t;
-                    for deeper in carried.iter_mut().skip(level + 1) {
-                        deeper.clear();
-                    }
-                }
-            }
-            carried
-                .iter()
-                .filter(|s| !s.is_empty())
-                .cloned()
-                .collect::<Vec<_>>()
-                .join(" / ")
-        })
-        .collect()
-}
-
 fn cell_text(cell: &Cell) -> String {
     match cell {
         Cell::Text(t) => t.clone(),

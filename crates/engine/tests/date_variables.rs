@@ -6,8 +6,8 @@
 //! (the manual), and Stata and workbook files have no European date format, so those come back
 //! in another format with the same value. Invented data.
 
-use statscraft_engine::{Cell, Engine, Table};
-use statscraft_syntax::parse;
+use crate::common::run_showing_source as run;
+use statscraft_engine::{Cell, Table};
 
 const DATA: &str = "\
 DATA LIST FIXED /g 1 d 3-12 (EDATE) dt 14-33 (DATETIME) t 35-42 (TIME) x 44-47 (2) y 49-53 (2) b 55.
@@ -88,20 +88,6 @@ COMPUTE dtn = dt.
 COMPUTE tn = t.
 FORMATS dn dtn tn (F20.0).
 ";
-
-fn run(source: &str) -> Vec<Table> {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?} in {source}");
-    let mut engine = Engine::default();
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error} in {source}", command.first_line),
-        }
-    }
-    tables
-}
 
 /// The command with each of d, dt and t as its plain copy dn, dtn and tn.
 fn on_the_copies(command: &str) -> String {

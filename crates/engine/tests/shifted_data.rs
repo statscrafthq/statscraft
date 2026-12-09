@@ -3,19 +3,8 @@
 //! Expected values come from lab/oracles/centred-sums/centred.R and the hand formulas written in
 //! it: F = (4 / 1) / (1 / 2) = 8, eta = sqrt(4 / 5) and r = 2 / sqrt(5) (both 0.894427191).
 
-use statscraft_engine::{Cell, Engine, Table};
-use statscraft_syntax::parse;
-
-fn run(syntax: &str) -> Vec<Table> {
-    let (commands, errors) = parse(syntax);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut engine = Engine::default();
-    let mut tables = Vec::new();
-    for command in &commands {
-        tables.extend(engine.execute(&command.command).expect("runs"));
-    }
-    tables
-}
+use crate::common::run_expect as run;
+use statscraft_engine::{Cell, Table};
 
 /// Whether some row has `label` in a text cell and, for every value of `wants`, a number within
 /// `tolerance` (relative) of it.

@@ -8,9 +8,9 @@
 //! Where the manual defines a number differently, the expected value was computed from that
 //! package's variances with the manual's formula; each such case says so in a comment.
 
+use crate::common::engine_run as run;
 use crate::common::run_error;
-use statscraft_engine::{Cell, Engine, Table};
-use statscraft_syntax::parse;
+use statscraft_engine::{Cell, Table};
 
 const CSV: &str = include_str!("../../../tests/fixtures/cs_households.csv");
 
@@ -29,20 +29,6 @@ fn data(folder: &str) -> String {
 
 const WR: &str = "CSPLAN ANALYSIS /PLAN FILE='wr.json' /PLANVARS ANALYSISWEIGHT=w
   /DESIGN STRATA=district CLUSTER=village /ESTIMATOR TYPE=WR.\n";
-
-fn run(source: &str) -> (Engine, Vec<Table>) {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut engine = Engine::default();
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    (engine, tables)
-}
 
 /// The row headers of every row joined with " / ", an empty header taking the one above it.
 fn row_keys(table: &Table) -> Vec<String> {

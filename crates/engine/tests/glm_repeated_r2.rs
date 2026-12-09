@@ -15,8 +15,9 @@
 //! variables of both measures. Scripts in lab/oracles/glm-rm-r2.
 
 use crate::common::DATA_9 as DATA;
-use crate::common::{near, row_keys, run_on};
-use statscraft_engine::{Cell, Table};
+use crate::common::value;
+use crate::common::{near, run_on};
+use statscraft_engine::Table;
 
 const DATA2: &str = "DATA LIST FREE /g cov y1 y2 y3 y4 y5 y6.
 BEGIN DATA.
@@ -49,26 +50,6 @@ END DATA.
 
 fn run(syntax: &str) -> Vec<Table> {
     run_on(DATA, syntax)
-}
-
-fn value(tables: &[Table], title: &str, row: &str, column: &str) -> f64 {
-    let table = tables
-        .iter()
-        .find(|t| t.title == title)
-        .unwrap_or_else(|| panic!("no table {title}"));
-    let r = row_keys(table)
-        .iter()
-        .position(|k| k == row)
-        .unwrap_or_else(|| panic!("{title}: no row {row} in {:?}", row_keys(table)));
-    let c = table
-        .column_titles()
-        .iter()
-        .position(|t| t == column)
-        .unwrap_or_else(|| panic!("{title}: no column {column} in {:?}", table.column_titles()));
-    match &table.rows[r][c] {
-        Cell::Number(n) => *n,
-        other => panic!("{title} / {row} / {column}: {other:?}"),
-    }
 }
 
 fn expect(t: &[Table], title: &str, columns: &[&str], rows: &[(&str, &[f64])]) {

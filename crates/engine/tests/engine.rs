@@ -1,10 +1,7 @@
+use crate::common::fixture;
 use crate::common::number;
 use statscraft_engine::{Cell, Changes, Engine, Table};
 use statscraft_syntax::parse;
-
-fn fixture(name: &str) -> String {
-    format!("{}/../../tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"))
-}
 
 fn run(engine: &mut Engine, source: &str) -> Vec<Table> {
     let (commands, errors) = parse(source);

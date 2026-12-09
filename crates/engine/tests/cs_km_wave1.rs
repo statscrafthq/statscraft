@@ -8,6 +8,7 @@
 //! Yates-Grundy variance of -0.395062; OLS 10 and 3.666667 with negative score and parameter
 //! variances), on the same invented data.
 
+use crate::common::find_table as table;
 use crate::common::near;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
@@ -32,13 +33,6 @@ fn folder(name: &str) -> String {
     let dir = std::env::temp_dir().join(format!("statscraft-cskm-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     format!("CD '{}'.\n", dir.display())
-}
-
-fn table<'t>(tables: &'t [Table], title: &str) -> &'t Table {
-    tables
-        .iter()
-        .find(|t| t.title == title)
-        .unwrap_or_else(|| panic!("no table {title}"))
 }
 
 fn number(cell: &Cell) -> Option<f64> {

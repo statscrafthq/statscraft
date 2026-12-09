@@ -6,8 +6,9 @@
 //! none below three cases or without spread) and the Lilliefors distance written out in R. Scripts
 //! in lab/oracles/edge-ex.
 
-use statscraft_engine::{Cell, Engine, Table};
-use statscraft_syntax::parse;
+use crate::common::row_keys_by_titles as row_keys;
+use crate::common::run_on;
+use statscraft_engine::{Cell, Table};
 
 const DATA: &str = "DATA LIST FREE /x c g w (4F8.2).
 BEGIN DATA.
@@ -24,43 +25,7 @@ END DATA.
 ";
 
 fn run(syntax: &str) -> Vec<Table> {
-    let mut engine = Engine::default();
-    let (commands, errors) = parse(&format!("{DATA}{syntax}"));
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    tables
-}
-
-/// The row headers (the columns before the first one titled Statistic, Case Number or with a
-/// slash) joined with " / ", the empty ones left out.
-fn row_keys(table: &Table) -> Vec<String> {
-    let titles = table.column_titles();
-    let count = titles
-        .iter()
-        .position(|t| t.contains(" / ") || t == "Statistic" || t == "Case Number")
-        .unwrap_or(1);
-    table
-        .rows
-        .iter()
-        .map(|row| {
-            row[..count]
-                .iter()
-                .map(|c| match c {
-                    Cell::Text(t) => t.clone(),
-                    Cell::Number(n) => format!("{n}"),
-                    Cell::Empty => String::new(),
-                })
-                .filter(|t| !t.is_empty())
-                .collect::<Vec<_>>()
-                .join(" / ")
-        })
-        .collect()
+    run_on(DATA, syntax)
 }
 
 /// Each expectation: the table title, the row, the column and the value (NaN: an empty cell).

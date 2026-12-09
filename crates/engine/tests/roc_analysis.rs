@@ -4,6 +4,7 @@
 //! variances and covariances from double sums over the pairs, and the normal tests and
 //! intervals from them.
 
+use crate::common::num_plain as num;
 use statscraft_engine::chart::ChartKind;
 use statscraft_engine::plot::Plot;
 use statscraft_engine::{Cell, Chart, Engine, Table};
@@ -47,13 +48,6 @@ fn run(source: &str) -> Result<Output, String> {
 
 fn ok(source: &str) -> Output {
     run(source).unwrap_or_else(|e| panic!("{source}: {e}"))
-}
-
-fn num(cell: &Cell) -> f64 {
-    match cell {
-        Cell::Number(n) => *n,
-        other => panic!("{other:?}"),
-    }
 }
 
 /// The numbers of a row from column `from` on, against `want` at 1e-9 relative.

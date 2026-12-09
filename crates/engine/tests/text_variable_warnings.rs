@@ -3,6 +3,7 @@
 //! red, blue, green (red 3, blue 3, green 2; the highest value in sort order is red) and x
 //! sums to 46.5 (mean 5.8125). Every number below was counted by hand.
 
+use crate::common::number;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
 
@@ -48,13 +49,6 @@ fn row<'a>(table: &'a Table, label: &str) -> &'a [Cell] {
         .find(|r| r.iter().take(table.row_headers).any(|c| text(c) == label))
         .unwrap_or_else(|| panic!("no row {label} in {}", table.title));
     &found[table.row_headers..]
-}
-
-fn number(cell: &Cell) -> f64 {
-    match cell {
-        Cell::Number(n) => *n,
-        other => panic!("not a number: {other:?}"),
-    }
 }
 
 /// The warnings that name `tag` and say it is a string variable.

@@ -5,8 +5,9 @@
 //! gradient by Newton steps from numDeriv. Derivatives are given, so the solver's gradient is
 //! exact; the criteria are set tight so the stop does not decide the comparison.
 
-use statscraft_engine::{Cell, Engine, Table};
-use statscraft_syntax::parse;
+use crate::common::fails_on;
+use crate::common::run_on_expect;
+use statscraft_engine::{Cell, Table};
 
 const DATA: &str = "DATA LIST FREE /x y.
 BEGIN DATA
@@ -21,26 +22,11 @@ const MODEL: &str = "MODEL PROGRAM a=8 b=1.\nCOMPUTE pred = a * x / (b + x).\n\
 const TIGHT: &str = "/CRITERIA=OPTOLERANCE(1E-24) FPRECISION(1E-26) ITER(300) MINORITERATION(300)";
 
 fn run(syntax: &str) -> Vec<Table> {
-    let (commands, errors) = parse(&format!("{DATA}{syntax}"));
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut engine = Engine::default();
-    let mut tables = Vec::new();
-    for command in &commands {
-        tables.extend(engine.execute(&command.command).expect("runs"));
-    }
-    tables
+    run_on_expect(DATA, syntax)
 }
 
 fn fails(syntax: &str) -> String {
-    let (commands, errors) = parse(&format!("{DATA}{syntax}"));
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut engine = Engine::default();
-    for command in &commands {
-        if let Err(e) = engine.execute(&command.command) {
-            return e.0;
-        }
-    }
-    panic!("no error");
+    fails_on(DATA, syntax)
 }
 
 fn near(got: f64, want: f64, what: &str) {

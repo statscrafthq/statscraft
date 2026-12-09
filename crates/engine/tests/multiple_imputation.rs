@@ -7,6 +7,7 @@
 //! pooled results against a published implementation of Rubin's rules.
 
 use crate::common::find;
+use crate::common::text_or_panic as words;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
 
@@ -93,13 +94,6 @@ fn num(cell: &Cell) -> f64 {
     match cell {
         Cell::Number(n) => *n,
         Cell::Empty => f64::NAN,
-        other => panic!("{other:?}"),
-    }
-}
-
-fn words(cell: &Cell) -> &str {
-    match cell {
-        Cell::Text(t) => t,
         other => panic!("{other:?}"),
     }
 }

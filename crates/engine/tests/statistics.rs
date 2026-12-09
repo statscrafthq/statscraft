@@ -5,13 +5,10 @@
 //! does not do (medians, the analysis of variance of MEANS, the Welch and Brown-Forsythe tests,
 //! Tamhane's T2, effect sizes).
 
+use crate::common::fixture;
 use crate::common::{number, run, text};
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
-
-fn fixture(name: &str) -> String {
-    format!("{}/../../tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"))
-}
 
 fn loaded(name: &str) -> Engine {
     let mut engine = Engine::default();

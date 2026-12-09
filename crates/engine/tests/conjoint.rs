@@ -6,6 +6,7 @@
 //! IDEAL, one row per profile and response; `vcov` for the standard errors; `cor` (Pearson and
 //! Kendall) between the predictions and the observed preferences; ranks turned into 13 - rank.
 
+use crate::common::run as run_on;
 use crate::common::{number, table};
 use statscraft_data::Dataset;
 use statscraft_engine::{Cell, Engine, Table};
@@ -64,19 +65,6 @@ fn sequence_data() -> String {
     }
     s.push_str("END DATA.\n");
     s
-}
-
-fn run_on(engine: &mut Engine, source: &str) -> Vec<Table> {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    tables
 }
 
 fn close(got: f64, want: f64) {

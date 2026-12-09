@@ -6,6 +6,7 @@
 //! distances with the one R finds (BFGS with the analytic gradient from 60 random starts per
 //! dimension).
 
+use crate::common::final_sstress;
 use crate::common::{number, table};
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
@@ -110,13 +111,6 @@ const TABLES: [&str; 2] = [
     "Stimulus Coordinates",
     "Stress and Squared Correlation (RSQ) in Distances",
 ];
-
-/// The last S-stress of the iteration history; how many iterations run before the roundoff
-/// stops them is not part of the fit.
-fn final_sstress(tables: &[Table]) -> f64 {
-    let rows = &table(tables, "Iteration History").rows;
-    number(&rows[rows.len() - 1][1])
-}
 
 #[test]
 fn a_symmetric_matrix_in_both_triangles_gives_the_symmetric_fit() {

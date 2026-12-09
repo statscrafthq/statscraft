@@ -4,8 +4,9 @@
 //! them and a split into groups of 10 and 20. Titles and captions carry the split label, so
 //! the rows are compared.
 
-use statscraft_engine::{Cell, Engine, Table};
-use statscraft_syntax::parse;
+use crate::common::run_showing_source as run;
+use crate::common::same_cell as same;
+use statscraft_engine::Table;
 
 const DATA: &str = "\
 DATA LIST LIST(',') /id x y g (F8.2) s (A8) f (F2).
@@ -78,31 +79,6 @@ const COMMANDS: &[&str] = &[
     "FREQUENCIES s /BARCHART.",
     "DESCRIPTIVES x /SAVE.\nLIST zx.",
 ];
-
-fn run(source: &str) -> Vec<Table> {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?} in {source}");
-    let mut engine = Engine::default();
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error} in {source}", command.first_line),
-        }
-    }
-    tables
-}
-
-fn same(a: &Cell, b: &Cell) -> bool {
-    match (a, b) {
-        (Cell::Number(x), Cell::Number(y)) => {
-            (x - y).abs() <= 1e-7 * x.abs().max(y.abs()).max(1e-3)
-        }
-        (Cell::Text(x), Cell::Text(y)) => x == y,
-        (Cell::Empty, Cell::Empty) => true,
-        _ => false,
-    }
-}
 
 fn rows_agree(a: &[Table], b: &[Table], what: &str) {
     assert_eq!(a.len(), b.len(), "{what}: number of tables");

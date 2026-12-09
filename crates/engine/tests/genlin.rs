@@ -6,6 +6,7 @@
 //! the package (the scale, the subpopulation deviance of a binary response, the multinomial
 //! constant), the test converts as its comment says.
 
+use crate::common::find_or_list as find;
 use crate::common::{number, run};
 use statscraft_data::Values;
 use statscraft_engine::{Cell, Engine, Table};
@@ -52,15 +53,6 @@ fn row_keys(table: &Table) -> Vec<String> {
                 .join(" / ")
         })
         .collect()
-}
-
-fn find<'t>(tables: &'t [Table], title: &str) -> &'t Table {
-    tables.iter().find(|t| t.title == title).unwrap_or_else(|| {
-        panic!(
-            "no table {title} in {:?}",
-            tables.iter().map(|t| &t.title).collect::<Vec<_>>()
-        )
-    })
 }
 
 fn cell<'t>(tables: &'t [Table], title: &str, row: &str, column: &str) -> &'t Cell {

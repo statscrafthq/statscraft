@@ -2,13 +2,10 @@
 //! The expected values agree with the reference program on the same fixtures; the tests in
 //! `reference_data.rs` repeat the comparison on whole files when that program is at hand.
 
+use crate::common::fixture;
 use statscraft_data::{Dataset, Measure, MissingValues, Values};
 use statscraft_engine::Engine;
 use statscraft_syntax::parse;
-
-fn fixture(name: &str) -> String {
-    format!("{}/../../tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"))
-}
 
 fn run(engine: &mut Engine, source: &str) {
     let (commands, errors) = parse(source);

@@ -6,8 +6,9 @@
 //! groups, 2W - 2 for pairs) and Glass's delta from the second group, with intervals found by
 //! inverting R's `pt` with a noncentrality parameter.
 
-use statscraft_engine::{Cell, Engine, Table};
-use statscraft_syntax::parse;
+use crate::common::near_within as near;
+use crate::common::run_on_expect;
+use statscraft_engine::{Cell, Table};
 
 const DATA: &str = "DATA LIST FREE /a b g.
 BEGIN DATA
@@ -45,21 +46,7 @@ END DATA.
 ";
 
 fn run(syntax: &str) -> Vec<Table> {
-    let (commands, errors) = parse(&format!("{DATA}{syntax}"));
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut engine = Engine::default();
-    let mut tables = Vec::new();
-    for command in &commands {
-        tables.extend(engine.execute(&command.command).expect("runs"));
-    }
-    tables
-}
-
-fn near(got: f64, want: f64, tolerance: f64, what: &str) {
-    assert!(
-        (got - want).abs() <= tolerance * want.abs().max(1e-3),
-        "{what}: {got} vs {want}"
-    );
+    run_on_expect(DATA, syntax)
 }
 
 /// The number in `column` of the row of table `title` that has `label` in its first two cells.

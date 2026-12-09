@@ -28,13 +28,10 @@
 //! Every expected number is checked against a hand count of the fixture or computed again here
 //! from the raw values, without the engine.
 
+use crate::common::fixture;
 use statscraft_data::{Dataset, Values};
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
-
-fn fixture(name: &str) -> String {
-    format!("{}/../../tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"))
-}
 
 fn run_on(engine: &mut Engine, source: &str) -> Result<Vec<Table>, String> {
     let (commands, errors) = parse(source);

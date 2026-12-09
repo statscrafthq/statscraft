@@ -1,19 +1,8 @@
 //! Hedges' correction J(k) is defined for k > 1 degrees of freedom. A sample with k = 1 has a
 //! Cohen's d but no corrected value: the Hedges row is left empty, not written as 0, 0, 0.
 
-use statscraft_engine::{Cell, Engine, Table};
-use statscraft_syntax::parse;
-
-fn run(syntax: &str) -> Vec<Table> {
-    let (commands, errors) = parse(syntax);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut engine = Engine::default();
-    let mut tables = Vec::new();
-    for command in &commands {
-        tables.extend(engine.execute(&command.command).expect("runs"));
-    }
-    tables
-}
+use crate::common::run_expect as run;
+use statscraft_engine::{Cell, Table};
 
 fn row<'t>(tables: &'t [Table], title: &str, label: &str) -> &'t [Cell] {
     let table = tables.iter().find(|t| t.title == title).expect("table");

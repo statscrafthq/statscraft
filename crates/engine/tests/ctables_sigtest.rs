@@ -16,14 +16,11 @@
 //! - Bonferroni multiplies by the number of comparisons in a row of a subtable, Benjamini-Hochberg
 //!   is the step-up rule; uppercase letters below the smaller level, lowercase below the larger.
 
+use crate::common::fixture;
 use crate::common::number;
 use statscraft_data::Dataset;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
-
-fn fixture(name: &str) -> String {
-    format!("{}/../../tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"))
-}
 
 fn run(file: &str, source: &str) -> Result<Vec<Table>, String> {
     let mut engine = Engine::default();

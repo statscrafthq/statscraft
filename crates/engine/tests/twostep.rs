@@ -3,6 +3,8 @@
 //! distance, brute-force joining, BIC and AIC with the two-stage count, noise critical values,
 //! anomaly index); the small example is also worked through by hand, formula by formula.
 
+use crate::common::find_or_list as find;
+use crate::common::run as run_on;
 use crate::common::{label, number, saved};
 use statscraft_data::Values;
 use statscraft_engine::{Engine, Table};
@@ -45,19 +47,6 @@ BEGIN DATA.
 END DATA.
 ";
 
-fn run_on(engine: &mut Engine, source: &str) -> Vec<Table> {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    tables
-}
-
 fn run(engine: &mut Engine, syntax: &str) -> Vec<Table> {
     run_on(engine, &format!("{DATA}{syntax}"))
 }
@@ -72,15 +61,6 @@ fn fails(syntax: &str) -> String {
         }
     }
     panic!("{syntax} ran without an error");
-}
-
-fn find<'t>(tables: &'t [Table], title: &str) -> &'t Table {
-    tables.iter().find(|t| t.title == title).unwrap_or_else(|| {
-        panic!(
-            "no table {title} in {:?}",
-            tables.iter().map(|t| &t.title).collect::<Vec<_>>()
-        )
-    })
 }
 
 fn close(a: f64, b: f64) -> bool {

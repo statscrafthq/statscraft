@@ -11,49 +11,13 @@
 //! covariate at its mean. Scripts in lab/oracles/uniano-r.
 
 use crate::common::DATA_6 as DATA;
+use crate::common::engine_run_on;
+use crate::common::row_keys_text as row_keys;
 use crate::common::values;
 use statscraft_engine::{Cell, Engine, Table};
-use statscraft_syntax::parse;
 
 fn run(syntax: &str) -> (Engine, Vec<Table>) {
-    let mut engine = Engine::default();
-    let (commands, errors) = parse(&format!("{DATA}{syntax}"));
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    (engine, tables)
-}
-
-/// The row headers joined with " / ", an empty header taking the one above it.
-fn row_keys(table: &Table) -> Vec<String> {
-    let mut carried = vec![String::new(); table.row_headers];
-    table
-        .rows
-        .iter()
-        .map(|row| {
-            for (level, cell) in row.iter().take(table.row_headers).enumerate() {
-                if let Cell::Text(t) = cell
-                    && !t.is_empty()
-                {
-                    carried[level] = t.clone();
-                    for deeper in carried.iter_mut().skip(level + 1) {
-                        deeper.clear();
-                    }
-                }
-            }
-            carried
-                .iter()
-                .filter(|s| !s.is_empty())
-                .cloned()
-                .collect::<Vec<_>>()
-                .join(" / ")
-        })
-        .collect()
+    engine_run_on(DATA, syntax)
 }
 
 /// Each expectation: the table title, the row, the column and the value.

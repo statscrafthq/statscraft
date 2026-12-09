@@ -3,8 +3,8 @@
 //! files (in UTF-8, UTF-16 and Windows-1257) keep the names and the values, which the tables
 //! show as before; those formats have no variable or value labels to keep. Invented data.
 
-use statscraft_engine::{Cell, Engine, Table};
-use statscraft_syntax::parse;
+use crate::common::run_showing_source as run;
+use statscraft_engine::{Cell, Table};
 
 const CASES: &str = "DATA LIST LIST(',') /id (F3) õhtu (F4.1) ülesanne (A30) grupp (F1).
 BEGIN DATA
@@ -25,20 +25,6 @@ const REPORTS: &str = "FREQUENCIES grupp ülesanne /FORMAT=NOTABLE.
 MEANS õhtu BY grupp.
 CROSSTABS ülesanne BY grupp.
 ";
-
-fn run(source: &str) -> Vec<Table> {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?} in {source}");
-    let mut engine = Engine::default();
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error} in {source}", command.first_line),
-        }
-    }
-    tables
-}
 
 fn agree(a: &[Table], b: &[Table], what: &str) {
     assert_eq!(a.len(), b.len(), "{what}: number of tables");

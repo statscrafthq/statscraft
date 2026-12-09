@@ -4,6 +4,7 @@
 //! and F tests between refitted equations for the stepwise paths; not the sweep of the
 //! Algorithms manual that the engine uses. PSPP comparisons are in reference_procedures.rs.
 
+use crate::common::values;
 use crate::common::{number, run, run_error, titles};
 use statscraft_data::Values;
 use statscraft_engine::{Cell, Engine, Table};
@@ -2474,15 +2475,6 @@ fn method_test_enters_the_sets_and_tests_each_by_the_change_in_r_square() {
     // the residual of the full equation: sum of squares and df
     near(value(2, 3), 28.353_914_377_671_8);
     near(value(2, 4), 25.0);
-}
-
-/// A saved numeric column of the active dataset.
-fn values(engine: &Engine, name: &str) -> Vec<Option<f64>> {
-    let data = engine.dataset().unwrap();
-    match data.variable(name).unwrap().values() {
-        Values::Numeric(v) => (0..data.case_count()).map(|k| v.get(k)).collect(),
-        Values::String(_) => panic!("{name} is a string"),
-    }
 }
 
 // Twenty-four cases, those with g = 1 (16) make the equation. The expected values are those of lm()

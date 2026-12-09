@@ -13,8 +13,8 @@
 //! What readxl does that the engine does not copy: it guesses a column's type from the cells
 //! and trims text (switched off here), and the engine's names follow its own rules.
 
+use crate::common::show as show_text;
 use crate::common::{execute_all, same};
-use statscraft_data::Values;
 use statscraft_engine::Engine;
 
 struct WriteCase {
@@ -194,23 +194,6 @@ const WRITE_CASES: &[WriteCase] = &[
         ],
     },
 ];
-
-fn show_text(engine: &Engine, name: &str) -> Option<String> {
-    let data = engine.dataset()?;
-    Some(match data.variable(name).ok()?.values() {
-        Values::Numeric(values) => {
-            let text = values
-                .iter()
-                .map(|v| v.map_or(".".into(), |v| v.to_string()));
-            text.collect::<Vec<_>>().join(" ")
-        }
-        Values::String(values) => values
-            .iter()
-            .map(str::trim_end)
-            .collect::<Vec<_>>()
-            .join("|"),
-    })
-}
 
 fn fixtures() -> String {
     format!("{}/tests/fixtures/xlsx", env!("CARGO_MANIFEST_DIR"))

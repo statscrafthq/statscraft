@@ -3,6 +3,7 @@
 //! recovery of the model is the check: matrices that turn the axes are fitted by GEMSCAL and
 //! not by INDSCAL, and data of fewer directions need DIRECTIONS.
 
+use crate::common::final_sstress;
 use crate::common::{number, table};
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
@@ -74,11 +75,6 @@ fn run(data: &str, syntax: &str) -> Vec<Table> {
         }
     }
     tables
-}
-
-fn final_sstress(tables: &[Table]) -> f64 {
-    let rows = &table(tables, "Iteration History").rows;
-    number(&rows[rows.len() - 1][1])
 }
 
 const TIGHT: &str = "CONVERGE(0) ITER(3000) STRESSMIN(0)";

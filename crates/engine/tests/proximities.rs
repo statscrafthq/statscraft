@@ -3,6 +3,7 @@
 //! column scaling and its correlation matrix, on the same values.
 
 use crate::common::number;
+use crate::common::run as run_on;
 use statscraft_data::{Value, Values};
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
@@ -20,19 +21,6 @@ lake  0.5 2.5 3.0 1 0 0 1
 coast 3.5 3.0 0.4 0 1 0 1
 END DATA.
 ";
-
-fn run_on(engine: &mut Engine, source: &str) -> Vec<Table> {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    tables
-}
 
 /// Runs the commands of the source on the engine; every one before the last must succeed, and the
 /// last one must fail: its message.

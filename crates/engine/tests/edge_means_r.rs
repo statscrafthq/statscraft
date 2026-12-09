@@ -8,8 +8,9 @@
 //! freedom N1 + N2 - 2 and a mean difference; with a group of no cases nothing but the counts is
 //! printed. Scripts in lab/oracles/edge-r2.
 
-use statscraft_engine::{Cell, Engine, Table};
-use statscraft_syntax::parse;
+use crate::common::row_keys_one_sample as row_keys;
+use crate::common::run_on;
+use statscraft_engine::{Cell, Table};
 
 const DATA: &str = "DATA LIST FREE /y g z p q w h (7F8.2).
 BEGIN DATA.
@@ -27,45 +28,7 @@ END DATA.
 ";
 
 fn run(syntax: &str) -> Vec<Table> {
-    let mut engine = Engine::default();
-    let (commands, errors) = parse(&format!("{DATA}{syntax}"));
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    tables
-}
-
-/// The row headers joined with " / ", an empty first header carried from the row above.
-fn row_keys(table: &Table) -> Vec<String> {
-    let one = (table.title.starts_with("One-Sample") && !table.title.contains("Effect"))
-        || table.title.starts_with("Report");
-    let mut carried = String::new();
-    table
-        .rows
-        .iter()
-        .map(|row| {
-            let text = |c: &Cell| match c {
-                Cell::Text(t) => t.clone(),
-                Cell::Number(n) => format!("{n}"),
-                Cell::Empty => String::new(),
-            };
-            let first = text(&row[0]);
-            if !first.is_empty() {
-                carried = first;
-            }
-            let second = if one { String::new() } else { text(&row[1]) };
-            if second.is_empty() {
-                carried.clone()
-            } else {
-                format!("{carried} / {second}")
-            }
-        })
-        .collect()
+    run_on(DATA, syntax)
 }
 
 /// Each expectation: the table title, the row, the column and the value (NaN: an empty cell).

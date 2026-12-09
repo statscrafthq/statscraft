@@ -5,6 +5,9 @@
 //! hat values, adjusted residuals, generalized residuals and the dispersion measures are
 //! computed from the final fitted values by the formulas of the Algorithms manual.
 
+use crate::common::fails_on as fails;
+use crate::common::run_on_expect as run;
+use crate::common::titled as find;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
 
@@ -18,29 +21,6 @@ WEIGHT BY n.
 ";
 
 const TIGHT: &str = "/CRITERIA=CONVERGE(1E-12) ITERATE(100)";
-
-fn run(data: &str, syntax: &str) -> Vec<Table> {
-    let (commands, errors) = parse(&format!("{data}{syntax}"));
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut engine = Engine::default();
-    let mut tables = Vec::new();
-    for command in &commands {
-        tables.extend(engine.execute(&command.command).expect("runs"));
-    }
-    tables
-}
-
-fn fails(data: &str, syntax: &str) -> String {
-    let (commands, errors) = parse(&format!("{data}{syntax}"));
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut engine = Engine::default();
-    for command in &commands {
-        if let Err(e) = engine.execute(&command.command) {
-            return e.0;
-        }
-    }
-    panic!("no error");
-}
 
 fn near(got: f64, want: f64, what: &str) {
     assert!(
@@ -56,13 +36,6 @@ fn nums(row: &[Cell]) -> Vec<f64> {
             _ => None,
         })
         .collect()
-}
-
-fn find<'a>(tables: &'a [Table], title: &str) -> &'a Table {
-    tables
-        .iter()
-        .find(|t| t.title == title)
-        .unwrap_or_else(|| panic!("no table {title}"))
 }
 
 fn all<'a>(tables: &'a [Table], title: &str) -> Vec<&'a Table> {

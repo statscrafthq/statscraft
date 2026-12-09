@@ -294,6 +294,429 @@ fn carry_headers_clears_the_inner_levels() {
     assert_eq!(carried, ["y", ""]);
 }
 
+pub fn run_on_expect(data: &str, syntax: &str) -> Vec<Table> {
+    let (commands, errors) = parse(&format!("{data}{syntax}"));
+    assert!(errors.is_empty(), "{errors:?}");
+    let mut engine = Engine::default();
+    let mut tables = Vec::new();
+    for command in &commands {
+        tables.extend(engine.execute(&command.command).expect("runs"));
+    }
+    tables
+}
+
+/// The row headers joined with " / ", an empty header taking the one above it.
+pub fn row_keys_text(table: &Table) -> Vec<String> {
+    let mut carried = vec![String::new(); table.row_headers];
+    table
+        .rows
+        .iter()
+        .map(|row| {
+            for (level, cell) in row.iter().take(table.row_headers).enumerate() {
+                if let Cell::Text(t) = cell
+                    && !t.is_empty()
+                {
+                    carried[level] = t.clone();
+                    for deeper in carried.iter_mut().skip(level + 1) {
+                        deeper.clear();
+                    }
+                }
+            }
+            carried
+                .iter()
+                .filter(|s| !s.is_empty())
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(" / ")
+        })
+        .collect()
+}
+
+pub fn run_expect(syntax: &str) -> Vec<Table> {
+    let (commands, errors) = parse(syntax);
+    assert!(errors.is_empty(), "{errors:?}");
+    let mut engine = Engine::default();
+    let mut tables = Vec::new();
+    for command in &commands {
+        tables.extend(engine.execute(&command.command).expect("runs"));
+    }
+    tables
+}
+
+pub fn engine_run_on(data: &str, syntax: &str) -> (Engine, Vec<Table>) {
+    let mut engine = Engine::default();
+    let (commands, errors) = parse(&format!("{data}{syntax}"));
+    assert!(errors.is_empty(), "{errors:?}");
+    let mut tables = Vec::new();
+    for command in &commands {
+        match engine.execute(&command.command) {
+            Ok(more) => tables.extend(more),
+            Err(error) => panic!("line {}: {error}", command.first_line),
+        }
+    }
+    (engine, tables)
+}
+
+pub fn engine_run(source: &str) -> (Engine, Vec<Table>) {
+    let (commands, errors) = parse(source);
+    assert!(errors.is_empty(), "{errors:?}");
+    let mut engine = Engine::default();
+    let mut tables = Vec::new();
+    for command in &commands {
+        match engine.execute(&command.command) {
+            Ok(more) => tables.extend(more),
+            Err(error) => panic!("line {}: {error}", command.first_line),
+        }
+    }
+    (engine, tables)
+}
+
+pub fn value(tables: &[Table], title: &str, row: &str, column: &str) -> f64 {
+    let table = tables
+        .iter()
+        .find(|t| t.title == title)
+        .unwrap_or_else(|| panic!("no table {title}"));
+    let r = row_keys(table)
+        .iter()
+        .position(|k| k == row)
+        .unwrap_or_else(|| panic!("{title}: no row {row} in {:?}", row_keys(table)));
+    let c = table
+        .column_titles()
+        .iter()
+        .position(|t| t == column)
+        .unwrap_or_else(|| panic!("{title}: no column {column} in {:?}", table.column_titles()));
+    match &table.rows[r][c] {
+        Cell::Number(n) => *n,
+        other => panic!("{title} / {row} / {column}: {other:?}"),
+    }
+}
+
+pub fn find_table<'t>(tables: &'t [Table], title: &str) -> &'t Table {
+    tables
+        .iter()
+        .find(|t| t.title == title)
+        .unwrap_or_else(|| panic!("no table {title}"))
+}
+
+pub fn find_or_list<'t>(tables: &'t [Table], title: &str) -> &'t Table {
+    tables.iter().find(|t| t.title == title).unwrap_or_else(|| {
+        panic!(
+            "no table {title} in {:?}",
+            tables.iter().map(|t| &t.title).collect::<Vec<_>>()
+        )
+    })
+}
+
+/// The row headers (the response category and the parameter, or the model) joined with " / ",
+/// the first carried from the row above.
+pub fn row_keys_two(table: &Table) -> Vec<String> {
+    let mut carried = String::new();
+    table
+        .rows
+        .iter()
+        .map(|row| {
+            let text = |c: &Cell| match c {
+                Cell::Text(t) => t.clone(),
+                Cell::Number(n) => format!("{n}"),
+                Cell::Empty => String::new(),
+            };
+            let first = text(&row[0]);
+            if !first.is_empty() {
+                carried = first;
+            }
+            match row.get(1) {
+                Some(Cell::Text(second)) if !second.is_empty() => format!("{carried} / {second}"),
+                _ => carried.clone(),
+            }
+        })
+        .collect()
+}
+
+pub fn near_9(got: f64, want: f64, what: &str) {
+    assert!(
+        (got - want).abs() <= 1e-9 * want.abs().max(1e-3),
+        "{what}: {got} vs {want}"
+    );
+}
+
+pub fn same_cell(a: &Cell, b: &Cell) -> bool {
+    match (a, b) {
+        (Cell::Number(x), Cell::Number(y)) => {
+            (x - y).abs() <= 1e-7 * x.abs().max(y.abs()).max(1e-3)
+        }
+        (Cell::Text(x), Cell::Text(y)) => x == y,
+        (Cell::Empty, Cell::Empty) => true,
+        _ => false,
+    }
+}
+
+pub fn run_showing_errors(source: &str) -> Vec<Table> {
+    let (commands, errors) = parse(source);
+    assert!(errors.is_empty(), "{errors:?} in {source}");
+    let mut engine = Engine::default();
+    let mut tables = Vec::new();
+    for command in &commands {
+        match engine.execute(&command.command) {
+            Ok(more) => tables.extend(more),
+            Err(error) => panic!("line {}: {error}", command.first_line),
+        }
+    }
+    tables
+}
+
+pub fn number_of(cell: &Cell) -> f64 {
+    match cell {
+        Cell::Number(n) => *n,
+        other => panic!("{other:?} is no number"),
+    }
+}
+
+pub fn fixture(name: &str) -> String {
+    format!("{}/../../tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"))
+}
+
+pub fn near_8(got: f64, want: f64, what: &str) {
+    assert!(
+        (got - want).abs() <= 1e-8 * want.abs().max(1e-3),
+        "{what}: {got} vs {want}"
+    );
+}
+
+pub fn show_trimmed(engine: &Engine, name: &str) -> Option<String> {
+    let data = engine.dataset()?;
+    Some(match data.variable(name).ok()?.values() {
+        Values::Numeric(values) => values
+            .iter()
+            .map(|v| v.map_or(".".into(), |v| v.to_string()))
+            .collect::<Vec<_>>()
+            .join(" "),
+        Values::String(values) => values
+            .iter()
+            .map(str::trim_end)
+            .collect::<Vec<_>>()
+            .join("|"),
+    })
+}
+
+/// The first cell of each row.
+pub fn first_column_keys(table: &Table) -> Vec<String> {
+    table
+        .rows
+        .iter()
+        .map(|row| match &row[0] {
+            Cell::Text(t) => t.clone(),
+            _ => String::new(),
+        })
+        .collect()
+}
+
+pub fn num_plain(cell: &Cell) -> f64 {
+    match cell {
+        Cell::Number(n) => *n,
+        other => panic!("{other:?}"),
+    }
+}
+
+pub fn run_showing_source(source: &str) -> Vec<Table> {
+    let (commands, errors) = parse(source);
+    assert!(errors.is_empty(), "{errors:?} in {source}");
+    let mut engine = Engine::default();
+    let mut tables = Vec::new();
+    for command in &commands {
+        match engine.execute(&command.command) {
+            Ok(more) => tables.extend(more),
+            Err(error) => panic!("line {}: {error} in {source}", command.first_line),
+        }
+    }
+    tables
+}
+
+/// The row headers joined with " / ", an empty first header carried from the row above.
+pub fn row_keys_one_sample(table: &Table) -> Vec<String> {
+    let one = (table.title.starts_with("One-Sample") && !table.title.contains("Effect"))
+        || table.title.starts_with("Report");
+    let mut carried = String::new();
+    table
+        .rows
+        .iter()
+        .map(|row| {
+            let text = |c: &Cell| match c {
+                Cell::Text(t) => t.clone(),
+                Cell::Number(n) => format!("{n}"),
+                Cell::Empty => String::new(),
+            };
+            let first = text(&row[0]);
+            if !first.is_empty() {
+                carried = first;
+            }
+            let second = if one { String::new() } else { text(&row[1]) };
+            if second.is_empty() {
+                carried.clone()
+            } else {
+                format!("{carried} / {second}")
+            }
+        })
+        .collect()
+}
+
+/// The tables and charts of the last command, and the warnings.
+pub fn run_charts(data: &str, source: &str) -> (Vec<Table>, Vec<Chart>, Vec<String>) {
+    let (commands, errors) = parse(&format!("{data}{source}"));
+    assert!(errors.is_empty(), "{errors:?}");
+    let mut engine = Engine::default();
+    let (mut tables, mut charts) = (Vec::new(), Vec::new());
+    for command in &commands {
+        tables = engine
+            .execute(&command.command)
+            .unwrap_or_else(|e| panic!("line {}: {e}", command.first_line));
+        charts = engine.take_charts();
+    }
+    (tables, charts, engine.warnings().to_vec())
+}
+
+pub fn near_within(got: f64, want: f64, tolerance: f64, what: &str) {
+    assert!(
+        (got - want).abs() <= tolerance * want.abs().max(1e-3),
+        "{what}: {got} vs {want}"
+    );
+}
+
+pub fn show_untrimmed(engine: &Engine, name: &str) -> Option<String> {
+    let data = engine.dataset()?;
+    Some(match data.variable(name).ok()?.values() {
+        Values::Numeric(values) => {
+            let text = values
+                .iter()
+                .map(|v| v.map_or(".".into(), |v| v.to_string()));
+            text.collect::<Vec<_>>().join(" ")
+        }
+        Values::String(values) => values.iter().collect::<Vec<_>>().join("|"),
+    })
+}
+
+/// The row headers (the columns before the first one titled Statistic, Case Number or with a
+/// slash) joined with " / ", the empty ones left out.
+pub fn row_keys_by_titles(table: &Table) -> Vec<String> {
+    let titles = table.column_titles();
+    let count = titles
+        .iter()
+        .position(|t| t.contains(" / ") || t == "Statistic" || t == "Case Number")
+        .unwrap_or(1);
+    table
+        .rows
+        .iter()
+        .map(|row| {
+            row[..count]
+                .iter()
+                .map(|c| match c {
+                    Cell::Text(t) => t.clone(),
+                    Cell::Number(n) => format!("{n}"),
+                    Cell::Empty => String::new(),
+                })
+                .filter(|t| !t.is_empty())
+                .collect::<Vec<_>>()
+                .join(" / ")
+        })
+        .collect()
+}
+
+/// The number in `row` under the column whose full title is `column`.
+pub fn at(table: &Table, row: usize, column: &str) -> f64 {
+    let i = table
+        .column_titles()
+        .iter()
+        .position(|c| c == column)
+        .unwrap_or_else(|| panic!("no column {column} in {:?}", table.column_titles()));
+    match &table.rows[row][i] {
+        Cell::Number(n) => *n,
+        other => panic!("{other:?} is no number"),
+    }
+}
+
+pub fn fails_on(data: &str, syntax: &str) -> String {
+    let (commands, errors) = parse(&format!("{data}{syntax}"));
+    assert!(errors.is_empty(), "{errors:?}");
+    let mut engine = Engine::default();
+    for command in &commands {
+        if let Err(e) = engine.execute(&command.command) {
+            return e.0;
+        }
+    }
+    panic!("no error");
+}
+
+pub fn value_nth(tables: &[Table], title: &str, nth: usize, row: &str, column: &str) -> f64 {
+    let table = tables
+        .iter()
+        .filter(|t| t.title == title)
+        .nth(nth)
+        .unwrap_or_else(|| panic!("no table {title} number {nth}"));
+    let r = row_keys(table)
+        .iter()
+        .position(|k| k == row)
+        .unwrap_or_else(|| panic!("{title}: no row {row} in {:?}", row_keys(table)));
+    let c = table
+        .column_titles()
+        .iter()
+        .position(|t| t == column)
+        .unwrap_or_else(|| panic!("{title}: no column {column} in {:?}", table.column_titles()));
+    match &table.rows[r][c] {
+        Cell::Number(n) => *n,
+        other => panic!("{title} / {row} / {column}: {other:?}"),
+    }
+}
+
+pub fn tokens(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut word = String::new();
+    for c in text.chars() {
+        if c.is_alphanumeric() || matches!(c, '_' | '#' | '$' | '@') {
+            word.push(c);
+        } else {
+            if !word.is_empty() {
+                out.push(std::mem::take(&mut word));
+            }
+            out.push(c.to_string());
+        }
+    }
+    if !word.is_empty() {
+        out.push(word);
+    }
+    out
+}
+
+pub fn text_or_panic(cell: &Cell) -> &str {
+    match cell {
+        Cell::Text(t) => t,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The last S-stress of the iteration history; how many iterations run before the roundoff
+/// stops them is not part of the fit.
+pub fn final_sstress(tables: &[Table]) -> f64 {
+    let rows = &table(tables, "Iteration History").rows;
+    number(&rows[rows.len() - 1][1])
+}
+
+/// The row headers (the coefficient, the variable and the statistic) joined with " / ", the
+/// first two carried from the row above.
+pub fn row_keys_three(table: &Table) -> Vec<String> {
+    let mut carried = [String::new(), String::new()];
+    table
+        .rows
+        .iter()
+        .map(|row| {
+            carry_headers(&mut carried, row);
+            let last = match &row[2] {
+                Cell::Text(t) => t.clone(),
+                _ => String::new(),
+            };
+            format!("{} / {} / {}", carried[0], carried[1], last)
+        })
+        .collect()
+}
+
 pub const DATA: &str = "DATA LIST FREE / y y3 x1 x2 o g xm z r b v zv g4 gm.
 BEGIN DATA
 1 1 29.4 8 1 2 29.4 6 22.01 1 29.9 4.1 2 2

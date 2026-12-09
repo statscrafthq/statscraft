@@ -11,8 +11,9 @@
 //! tolerance and minimum tolerance), and a list of two dependent variables. Scripts in
 //! lab/oracles/regression-r4.
 
-use statscraft_engine::{Cell, Engine, Table};
-use statscraft_syntax::parse;
+use crate::common::row_keys;
+use crate::common::run_on;
+use statscraft_engine::{Cell, Table};
 
 const DATA: &str = "DATA LIST FREE /y z x1 x2 x3 x4.
 BEGIN DATA.
@@ -80,47 +81,7 @@ END DATA.
 ";
 
 fn run(syntax: &str) -> Vec<Table> {
-    let mut engine = Engine::default();
-    let (commands, errors) = parse(&format!("{DATA}{syntax}"));
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    tables
-}
-
-/// The row headers joined with " / ", numbers as they print, an empty header taking the one above.
-fn row_keys(table: &Table) -> Vec<String> {
-    let mut carried = vec![String::new(); table.row_headers];
-    table
-        .rows
-        .iter()
-        .map(|row| {
-            for (level, cell) in row.iter().take(table.row_headers).enumerate() {
-                let shown = match cell {
-                    Cell::Text(t) if !t.is_empty() => Some(t.clone()),
-                    Cell::Number(n) => Some(format!("{n}")),
-                    _ => None,
-                };
-                if let Some(t) = shown {
-                    carried[level] = t;
-                    for deeper in carried.iter_mut().skip(level + 1) {
-                        deeper.clear();
-                    }
-                }
-            }
-            carried
-                .iter()
-                .filter(|s| !s.is_empty())
-                .cloned()
-                .collect::<Vec<_>>()
-                .join(" / ")
-        })
-        .collect()
+    run_on(DATA, syntax)
 }
 
 /// Each expectation: the table title, which table of that title (counting from the first; one

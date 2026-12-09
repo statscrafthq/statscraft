@@ -7,6 +7,7 @@
 //! back. The iteration stops by the parameter criterion, so the estimates agree to about 1e-6.
 //! Scripts in lab/oracles/edge-gl.
 
+use crate::common::first_column_keys as row_keys;
 use crate::common::run_on;
 use statscraft_engine::{Cell, Table};
 
@@ -42,18 +43,6 @@ END DATA.
 
 fn run(syntax: &str) -> Vec<Table> {
     run_on(DATA, syntax)
-}
-
-/// The first cell of each row.
-fn row_keys(table: &Table) -> Vec<String> {
-    table
-        .rows
-        .iter()
-        .map(|row| match &row[0] {
-            Cell::Text(t) => t.clone(),
-            _ => String::new(),
-        })
-        .collect()
 }
 
 /// Each expectation: the table title, the row, the column and the value (NaN: an empty cell).

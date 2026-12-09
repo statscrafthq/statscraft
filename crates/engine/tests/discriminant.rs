@@ -7,6 +7,8 @@
 //! second statistics system's linear discriminant analysis agrees on the coefficients (up to
 //! sign), the posteriors and the cross-validated table.
 
+use crate::common::find_or_list as find;
+use crate::common::values as cells_number;
 use crate::common::{label, number};
 use statscraft_data::Values;
 use statscraft_engine::{Cell, Engine, Table};
@@ -72,15 +74,6 @@ fn run_on(engine: &mut Engine, source: &str) -> Vec<Table> {
 
 fn run(syntax: &str) -> Vec<Table> {
     run_on(&mut Engine::default(), &format!("{DATA}{syntax}"))
-}
-
-fn find<'t>(tables: &'t [Table], title: &str) -> &'t Table {
-    tables.iter().find(|t| t.title == title).unwrap_or_else(|| {
-        panic!(
-            "no table {title} in {:?}",
-            tables.iter().map(|t| &t.title).collect::<Vec<_>>()
-        )
-    })
 }
 
 /// The numbers after the row headers of the first row whose headers include `name`, from the
@@ -869,14 +862,6 @@ fn cells_text(engine: &Engine, name: &str) -> Vec<String> {
             .map(|k| v.get(k).trim().to_string())
             .collect(),
         Values::Numeric(_) => panic!("{name} is numeric"),
-    }
-}
-
-fn cells_number(engine: &Engine, name: &str) -> Vec<Option<f64>> {
-    let data = engine.dataset().unwrap();
-    match data.variable(name).unwrap().values() {
-        Values::Numeric(v) => (0..data.case_count()).map(|k| v.get(k)).collect(),
-        Values::String(_) => panic!("{name} is a string"),
     }
 }
 

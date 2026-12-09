@@ -5,6 +5,7 @@
 //! and cor.test, with the likelihood ratio chi-square, Cramer's V and lambda worked out from
 //! the same table.
 
+use crate::common::find_table as find;
 use crate::common::{label, number};
 use statscraft_engine::chart::ChartKind;
 use statscraft_engine::{Cell, Engine, Table};
@@ -88,13 +89,6 @@ fn fails(data: &str, syntax: &str) -> String {
         }
     }
     panic!("{syntax} ran without an error");
-}
-
-fn find<'t>(tables: &'t [Table], title: &str) -> &'t Table {
-    tables
-        .iter()
-        .find(|t| t.title == title)
-        .unwrap_or_else(|| panic!("no table {title}"))
 }
 
 fn close(a: f64, b: f64) -> bool {

@@ -13,7 +13,7 @@
 //! others, system-missing kept, BLANK, GROUP (the user-missing values of the first variable that
 //! has them) and a saved template applied to another variable (new values after the template's).
 
-use statscraft_data::Values;
+use crate::common::show_untrimmed as show;
 use statscraft_engine::Engine;
 use statscraft_syntax::parse;
 
@@ -297,19 +297,6 @@ AUTORECODE x2 /INTO y2 /APPLY TEMPLATE='{TMP}/flowers.sat'."#,
         columns: &[(r#"y2"#, r#"1 4 2 5 3"#)],
     },
 ];
-
-fn show(engine: &Engine, name: &str) -> Option<String> {
-    let data = engine.dataset()?;
-    Some(match data.variable(name).ok()?.values() {
-        Values::Numeric(values) => {
-            let text = values
-                .iter()
-                .map(|v| v.map_or(".".into(), |v| v.to_string()));
-            text.collect::<Vec<_>>().join(" ")
-        }
-        Values::String(values) => values.iter().collect::<Vec<_>>().join("|"),
-    })
-}
 
 fn run(case: &Case, folder: &str) -> Result<Engine, String> {
     let source = format!("{}{}", case.setup, case.command.replace("{TMP}", folder));

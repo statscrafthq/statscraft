@@ -2,12 +2,9 @@
 //! the first twelve cases of `survey_basic.sav` (listed in `survey_basic_phpwriter.input.json`)
 //! and agree with the reference program; the counts over all 200 cases come from it.
 
+use crate::common::fixture;
 use statscraft_engine::Engine;
 use statscraft_syntax::parse;
-
-fn fixture(name: &str) -> String {
-    format!("{}/../../tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"))
-}
 
 fn try_run(engine: &mut Engine, source: &str) -> Result<(), String> {
     let (commands, errors) = parse(source);

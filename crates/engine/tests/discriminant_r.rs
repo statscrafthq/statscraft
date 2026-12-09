@@ -15,8 +15,10 @@
 //! with SEPARATE the cross-validated table is that of the pooled rule, as `lda` gives it.
 
 use crate::common::DATA_7 as DATA;
+use crate::common::near_9 as near;
+use crate::common::number_of as number;
 use crate::common::table;
-use statscraft_engine::{Cell, Engine, Table};
+use statscraft_engine::{Engine, Table};
 use statscraft_syntax::parse;
 
 fn run() -> Vec<Table> {
@@ -30,20 +32,6 @@ fn run() -> Vec<Table> {
         tables.extend(engine.execute(&command.command).expect("runs"));
     }
     tables
-}
-
-fn near(got: f64, want: f64, what: &str) {
-    assert!(
-        (got - want).abs() <= 1e-9 * want.abs().max(1e-3),
-        "{what}: {got} vs {want}"
-    );
-}
-
-fn number(cell: &Cell) -> f64 {
-    match cell {
-        Cell::Number(n) => *n,
-        other => panic!("{other:?} is no number"),
-    }
 }
 
 /// The numbers of the table's rows from the column `first` on, in the order of the rows.

@@ -7,8 +7,8 @@
 //! the Type III mean square of b as the error term, and with the covariate in the model. The
 //! scripts are in lab/oracles/glm-posthoc-r.
 
-use statscraft_engine::{Cell, Engine, Table};
-use statscraft_syntax::parse;
+use crate::common::run_on_expect;
+use statscraft_engine::{Cell, Table};
 
 const DATA: &str = "DATA LIST FREE /y a b x.
 BEGIN DATA.
@@ -50,14 +50,7 @@ END DATA.
 ";
 
 fn run(syntax: &str) -> Vec<Table> {
-    let (commands, errors) = parse(&format!("{DATA}{syntax}"));
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut engine = Engine::default();
-    let mut tables = Vec::new();
-    for command in &commands {
-        tables.extend(engine.execute(&command.command).expect("runs"));
-    }
-    tables
+    run_on_expect(DATA, syntax)
 }
 
 fn near(got: f64, want: f64, what: &str) {

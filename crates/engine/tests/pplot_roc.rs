@@ -4,9 +4,11 @@
 //! pair and triple of cases, and the unweighted and weighted results agree with another
 //! open-source implementation.
 
+use crate::common::num_plain as num;
+use crate::common::run_charts as run;
 use statscraft_engine::chart::ChartKind;
 use statscraft_engine::plot::{Plot, Point, ReferenceLine};
-use statscraft_engine::{Cell, Chart, Engine, Table};
+use statscraft_engine::{Cell, Chart, Engine};
 use statscraft_syntax::parse;
 
 /// Hours each of ten pumps ran before its first repair; three ran 4.4 hours.
@@ -43,30 +45,8 @@ BEGIN DATA
 END DATA.
 ";
 
-/// The tables and charts of the last command, and the warnings.
-fn run(data: &str, source: &str) -> (Vec<Table>, Vec<Chart>, Vec<String>) {
-    let (commands, errors) = parse(&format!("{data}{source}"));
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut engine = Engine::default();
-    let (mut tables, mut charts) = (Vec::new(), Vec::new());
-    for command in &commands {
-        tables = engine
-            .execute(&command.command)
-            .unwrap_or_else(|e| panic!("line {}: {e}", command.first_line));
-        charts = engine.take_charts();
-    }
-    (tables, charts, engine.warnings().to_vec())
-}
-
 fn close(got: f64, want: f64, tolerance: f64) {
     assert!((got - want).abs() < tolerance, "{got} against {want}");
-}
-
-fn num(cell: &Cell) -> f64 {
-    match cell {
-        Cell::Number(n) => *n,
-        other => panic!("{other:?}"),
-    }
 }
 
 fn plot(chart: &Chart) -> (&[Point], &[ReferenceLine]) {

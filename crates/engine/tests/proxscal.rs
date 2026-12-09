@@ -5,6 +5,7 @@
 //! dimension weights per source, are recovered with stress 0.
 
 use crate::common::JUDGES;
+use crate::common::run as run_on;
 use crate::common::{number, table};
 use statscraft_data::Values;
 use statscraft_engine::{Cell, Engine, Table};
@@ -26,19 +27,6 @@ END DATA.
 
 /// Run to convergence from the classical scaling start, as the oracle was.
 const TIGHT: &str = "/INITIAL=TORGERSON /CRITERIA=MAXITER(100000) DIFFSTRESS(0) MINSTRESS(0)";
-
-fn run_on(engine: &mut Engine, source: &str) -> Vec<Table> {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    tables
-}
 
 /// Runs the commands of the source on the engine; every one before the last must succeed, and the
 /// last one must fail: its message.

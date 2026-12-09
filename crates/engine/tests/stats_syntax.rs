@@ -8,6 +8,7 @@
 //! with (the allocations of each run are watched per thread by the allocator of damaged_files.rs).
 //! STATS_SYNTAX_MUTANTS=n gives each seed n mutants (20 by default).
 
+use crate::common::tokens;
 use crate::damaged_files::watch_own;
 use statscraft_data::Dataset;
 use statscraft_engine::session::Session;
@@ -110,25 +111,6 @@ const WORDS: &[&str] = &[
     "OR",
     "NOT",
 ];
-
-fn tokens(text: &str) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    let mut word = String::new();
-    for c in text.chars() {
-        if c.is_alphanumeric() || matches!(c, '_' | '#' | '$' | '@') {
-            word.push(c);
-        } else {
-            if !word.is_empty() {
-                out.push(std::mem::take(&mut word));
-            }
-            out.push(c.to_string());
-        }
-    }
-    if !word.is_empty() {
-        out.push(word);
-    }
-    out
-}
 
 /// One mutant of `seed`: how it was made, and the text.
 fn mutate(seed: &str, rng: &mut Rng) -> (String, String) {

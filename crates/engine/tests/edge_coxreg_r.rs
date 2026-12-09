@@ -6,6 +6,7 @@
 //! unshifted data. The iteration stops by the parameter criterion, so the estimates agree to
 //! about 1e-5. Scripts in lab/oracles/edge-cx.
 
+use crate::common::row_keys_two as row_keys;
 use crate::common::run_on;
 use statscraft_engine::{Cell, Table};
 
@@ -62,31 +63,6 @@ END DATA.
 
 fn run(syntax: &str) -> Vec<Table> {
     run_on(DATA, syntax)
-}
-
-/// The row headers (the response category and the parameter, or the model) joined with " / ",
-/// the first carried from the row above.
-fn row_keys(table: &Table) -> Vec<String> {
-    let mut carried = String::new();
-    table
-        .rows
-        .iter()
-        .map(|row| {
-            let text = |c: &Cell| match c {
-                Cell::Text(t) => t.clone(),
-                Cell::Number(n) => format!("{n}"),
-                Cell::Empty => String::new(),
-            };
-            let first = text(&row[0]);
-            if !first.is_empty() {
-                carried = first;
-            }
-            match row.get(1) {
-                Some(Cell::Text(second)) if !second.is_empty() => format!("{carried} / {second}"),
-                _ => carried.clone(),
-            }
-        })
-        .collect()
 }
 
 /// Each expectation: the table title, the row, the column and the value (NaN: an empty cell).

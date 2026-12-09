@@ -3,7 +3,10 @@
 //! Anderson-Darling and Kolmogorov-Smirnov statistics with their textbook formulas evaluated in
 //! R; the simulated moments with the exact moments of targets whose distribution is known.
 
-use statscraft_engine::{Cell, Engine, Table};
+use crate::common::num_plain as number;
+use crate::common::run as run_on;
+use crate::common::text_or_panic as text;
+use statscraft_engine::{Engine, Table};
 use statscraft_syntax::parse;
 
 /// Twenty invented positive values x, the same over 7 as y (inside 0 to 1), and twenty
@@ -17,19 +20,6 @@ BEGIN DATA.
 1.9 0.271428571428571 0 3.4 0.485714285714286 4 2.6 0.371428571428571 2 5.1 0.728571428571429 11
 END DATA.
 ";
-
-fn run_on(engine: &mut Engine, source: &str) -> Vec<Table> {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    tables
-}
 
 fn fails(engine: &mut Engine, source: &str) -> String {
     let (commands, errors) = parse(source);
@@ -49,20 +39,6 @@ fn find<'t>(tables: &'t [Table], title: &str) -> &'t Table {
             tables.iter().map(|t| &t.title).collect::<Vec<_>>()
         )
     })
-}
-
-fn number(cell: &Cell) -> f64 {
-    match cell {
-        Cell::Number(n) => *n,
-        other => panic!("{other:?}"),
-    }
-}
-
-fn text(cell: &Cell) -> &str {
-    match cell {
-        Cell::Text(t) => t,
-        other => panic!("{other:?}"),
-    }
 }
 
 /// A folder of its own for the files a test writes.

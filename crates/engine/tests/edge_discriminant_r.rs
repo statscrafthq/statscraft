@@ -12,7 +12,7 @@
 //! predictor in millionths was left out as redundant and one in millions left the others out;
 //! both are now judged by their correlations.
 
-use crate::common::row_keys;
+use crate::common::value;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
 
@@ -103,26 +103,6 @@ fn run_with(extra_case: &str, syntax: &str) -> Vec<Table> {
         tables.extend(engine.execute(&command.command).expect("runs"));
     }
     tables
-}
-
-fn value(tables: &[Table], title: &str, row: &str, column: &str) -> f64 {
-    let table = tables
-        .iter()
-        .find(|t| t.title == title)
-        .unwrap_or_else(|| panic!("no table {title}"));
-    let r = row_keys(table)
-        .iter()
-        .position(|k| k == row)
-        .unwrap_or_else(|| panic!("{title}: no row {row} in {:?}", row_keys(table)));
-    let c = table
-        .column_titles()
-        .iter()
-        .position(|t| t == column)
-        .unwrap_or_else(|| panic!("{title}: no column {column} in {:?}", table.column_titles()));
-    match &table.rows[r][c] {
-        Cell::Number(n) => *n,
-        other => panic!("{title} / {row} / {column}: {other:?}"),
-    }
 }
 
 fn check(tables: &[Table], what: &str, expected: &[(&str, &str, &str, f64)]) {

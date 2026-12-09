@@ -13,8 +13,8 @@
 //! crosstabulation of two groups counts every pair of a row and a column response of a case.
 
 use crate::common::row_keys;
-use statscraft_engine::{Cell, Engine, Table};
-use statscraft_syntax::parse;
+use crate::common::run_on;
+use statscraft_engine::{Cell, Table};
 
 const DATA: &str = "DATA LIST FREE /md1 md2 md3 md4 mc1 mc2 mc3 pa1 pa2 pa3 gender edu w (13F8.2).
 BEGIN DATA.
@@ -123,17 +123,7 @@ MISSING VALUES md1 md2 md3 md4 mc1 mc2 mc3 gender (9).
 ";
 
 fn run(syntax: &str) -> Vec<Table> {
-    let mut engine = Engine::default();
-    let (commands, errors) = parse(&format!("{DATA}{syntax}"));
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    tables
+    run_on(DATA, syntax)
 }
 
 /// Each expectation: the table title, the row, the column and the value.

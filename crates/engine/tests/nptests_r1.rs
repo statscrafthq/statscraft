@@ -6,6 +6,7 @@
 //! pairwise comparisons) are the formulas of the manual's Nonparametric Tests chapter written out in
 //! base R.
 
+use crate::common::find_table as table;
 use crate::common::near;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
@@ -63,13 +64,6 @@ fn run(syntax: &str) -> Vec<Table> {
         }
     }
     tables
-}
-
-fn table<'t>(tables: &'t [Table], title: &str) -> &'t Table {
-    tables
-        .iter()
-        .find(|t| t.title == title)
-        .unwrap_or_else(|| panic!("no table {title}"))
 }
 
 fn cell<'t>(t: &'t Table, label: &str) -> &'t [Cell] {

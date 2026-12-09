@@ -3,6 +3,8 @@
 //! fold errors, forward selection and importance); the random partition follows the
 //! documented congruential generator, stepped by hand from SET SEED.
 
+use crate::common::find_or_list as find;
+use crate::common::label as text;
 use crate::common::{number, saved};
 use statscraft_data::Values;
 use statscraft_engine::{Cell, Engine, Table};
@@ -51,23 +53,6 @@ fn fails(syntax: &str) -> String {
         }
     }
     panic!("{syntax} ran without an error");
-}
-
-fn find<'t>(tables: &'t [Table], title: &str) -> &'t Table {
-    tables.iter().find(|t| t.title == title).unwrap_or_else(|| {
-        panic!(
-            "no table {title} in {:?}",
-            tables.iter().map(|t| &t.title).collect::<Vec<_>>()
-        )
-    })
-}
-
-fn text(cell: &Cell) -> String {
-    match cell {
-        Cell::Text(t) => t.clone(),
-        Cell::Number(n) => n.to_string(),
-        Cell::Empty => String::new(),
-    }
 }
 
 fn close(a: f64, b: f64) -> bool {

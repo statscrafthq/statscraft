@@ -1,10 +1,10 @@
 //! Statistical plots as data: their exact numbers on small made-up data sets, checked against
 //! hand computations and an independent computation (scipy) where a formula is given.
 
+use crate::common::run_charts as run;
 use statscraft_engine::chart::{ChartKind, Tier};
 use statscraft_engine::plot::{BoxSummary, Plot, Point};
-use statscraft_engine::{Cell, Chart, Engine, Table};
-use statscraft_syntax::parse;
+use statscraft_engine::{Cell, Chart};
 
 /// Minutes a courier waited at 15 stops, by depot; stop 3 and stop 8 waited long.
 const STOPS: &str = "DATA LIST LIST /wait depot (F2) stop (A1).
@@ -27,21 +27,6 @@ BEGIN DATA
 END DATA.
 VALUE LABELS depot 1 'Harbour' 2 'Airport'.
 ";
-
-/// The tables and charts of the last command, and the warnings.
-fn run(data: &str, source: &str) -> (Vec<Table>, Vec<Chart>, Vec<String>) {
-    let (commands, errors) = parse(&format!("{data}{source}"));
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut engine = Engine::default();
-    let (mut tables, mut charts) = (Vec::new(), Vec::new());
-    for command in &commands {
-        tables = engine
-            .execute(&command.command)
-            .unwrap_or_else(|e| panic!("line {}: {e}", command.first_line));
-        charts = engine.take_charts();
-    }
-    (tables, charts, engine.warnings().to_vec())
-}
 
 fn close(got: f64, want: f64) {
     assert!((got - want).abs() < 1e-9, "{got} against {want}");

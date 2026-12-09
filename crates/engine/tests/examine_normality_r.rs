@@ -5,6 +5,7 @@
 //! distribution with the sample's mean and standard deviation against `ks.test`. The
 //! Lilliefors significance comes from a table in the engine and is not compared here.
 
+use crate::common::number_of as number;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
 
@@ -312,13 +313,6 @@ BEGIN DATA
 . . . . . . . . . . 0.29
 END DATA.
 ";
-
-fn number(cell: &Cell) -> f64 {
-    match cell {
-        Cell::Number(n) => *n,
-        other => panic!("{other:?} is no number"),
-    }
-}
 
 #[test]
 fn shapiro_wilk_and_the_kolmogorov_smirnov_statistic_agree_with_r() {

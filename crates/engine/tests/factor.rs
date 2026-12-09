@@ -7,6 +7,8 @@
 //! rotations; oblimin by gradient projection (Bernaards and Jennrich); promax from the
 //! varimax solution; k-means by Lloyd's algorithm. PSPP comparisons are in reference_factor.rs.
 
+use crate::common::find_or_list as find;
+use crate::common::run as run_on;
 use crate::common::{label, number};
 use statscraft_data::Values;
 use statscraft_engine::{Cell, Engine, Table};
@@ -58,30 +60,8 @@ BEGIN DATA.
 END DATA.
 ";
 
-fn run_on(engine: &mut Engine, source: &str) -> Vec<Table> {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    tables
-}
-
 fn run(syntax: &str) -> Vec<Table> {
     run_on(&mut Engine::default(), &format!("{DATA}{syntax}"))
-}
-
-fn find<'t>(tables: &'t [Table], title: &str) -> &'t Table {
-    tables.iter().find(|t| t.title == title).unwrap_or_else(|| {
-        panic!(
-            "no table {title} in {:?}",
-            tables.iter().map(|t| &t.title).collect::<Vec<_>>()
-        )
-    })
 }
 
 /// The numbers of the row whose last row header is `row` (the first such row).

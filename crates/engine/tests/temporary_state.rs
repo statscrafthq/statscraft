@@ -3,7 +3,8 @@
 //! were: the two commands together give the tables of the command with the change as a plain
 //! statement, and then those of the command on the untouched data. Invented data.
 
-use statscraft_engine::{Cell, Engine, Table};
+use crate::common::same_cell as same;
+use statscraft_engine::{Engine, Table};
 use statscraft_syntax::parse;
 
 const DATA: &str = "\
@@ -98,17 +99,6 @@ fn run(source: &str) -> Result<Vec<Table>, String> {
         }
     }
     Ok(tables)
-}
-
-fn same(a: &Cell, b: &Cell) -> bool {
-    match (a, b) {
-        (Cell::Number(x), Cell::Number(y)) => {
-            (x - y).abs() <= 1e-7 * x.abs().max(y.abs()).max(1e-3)
-        }
-        (Cell::Text(x), Cell::Text(y)) => x == y,
-        (Cell::Empty, Cell::Empty) => true,
-        _ => false,
-    }
 }
 
 fn agree(a: &[Table], b: &[Table], what: &str) {

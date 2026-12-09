@@ -15,8 +15,9 @@
 //! column takes the cases of the row category whose b is user-missing as well.
 
 use crate::common::near;
-use statscraft_engine::{Cell, Engine, Table};
-use statscraft_syntax::parse;
+use crate::common::row_keys_text as row_keys;
+use crate::common::run_on;
+use statscraft_engine::{Cell, Table};
 
 const DATA: &str = "DATA LIST FREE /a b c x y w (6F8.2).
 BEGIN DATA.
@@ -117,44 +118,7 @@ VALUE LABELS a 1 'A1' 2 'A2' 3 'A3' /b 1 'B1' 2 'B2' 9 'B9' /c 1 'C1' 2 'C2'.
 ";
 
 fn run(syntax: &str) -> Vec<Table> {
-    let mut engine = Engine::default();
-    let (commands, errors) = parse(&format!("{DATA}{syntax}"));
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    tables
-}
-
-/// The row headers joined with " / ", an empty header taking the one above it.
-fn row_keys(table: &Table) -> Vec<String> {
-    let mut carried = vec![String::new(); table.row_headers];
-    table
-        .rows
-        .iter()
-        .map(|row| {
-            for (level, cell) in row.iter().take(table.row_headers).enumerate() {
-                if let Cell::Text(t) = cell
-                    && !t.is_empty()
-                {
-                    carried[level] = t.clone();
-                    for deeper in carried.iter_mut().skip(level + 1) {
-                        deeper.clear();
-                    }
-                }
-            }
-            carried
-                .iter()
-                .filter(|s| !s.is_empty())
-                .cloned()
-                .collect::<Vec<_>>()
-                .join(" / ")
-        })
-        .collect()
+    run_on(DATA, syntax)
 }
 
 fn value(t: &Table, row: &str, column: &str) -> f64 {

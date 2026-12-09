@@ -5,7 +5,9 @@
 //! test, and our own code there of the Breslow, Tarone-Ware, trend, life table and Gehan
 //! formulas, the log rank part of which agrees with the package's own test.
 
+use crate::common::num_plain as num;
 use crate::common::table;
+use crate::common::text_or_panic as text;
 use statscraft_engine::chart::ChartKind;
 use statscraft_engine::plot::Plot;
 use statscraft_engine::{Cell, Chart, Engine, Table};
@@ -70,20 +72,6 @@ fn run(source: &str) -> (Vec<Table>, Vec<Chart>, Vec<String>, Engine) {
 
 fn close(got: f64, want: f64) {
     assert!((got - want).abs() < 1e-9, "{got} against {want}");
-}
-
-fn num(cell: &Cell) -> f64 {
-    match cell {
-        Cell::Number(n) => *n,
-        other => panic!("{other:?}"),
-    }
-}
-
-fn text(cell: &Cell) -> &str {
-    match cell {
-        Cell::Text(t) => t,
-        other => panic!("{other:?}"),
-    }
 }
 
 #[test]

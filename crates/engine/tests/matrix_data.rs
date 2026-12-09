@@ -5,6 +5,7 @@
 //! 1 + 2r = 2 and 1 - r = .5 (twice).
 
 use crate::common::number;
+use crate::common::titled as find;
 use statscraft_data::{Dataset, Values};
 use statscraft_engine::Table;
 use statscraft_engine::session::Session;
@@ -49,13 +50,6 @@ fn names(data: &Dataset) -> Vec<String> {
     data.variables()
         .map(|v| format!("{} {}", v.name(), v.format()))
         .collect()
-}
-
-fn find<'a>(tables: &'a [Table], title: &str) -> &'a Table {
-    tables
-        .iter()
-        .find(|t| t.title == title)
-        .unwrap_or_else(|| panic!("no table {title}"))
 }
 
 /// The materials most tests read: means 12 7 30, standard deviations 2 1.5 4, 40 cases and the

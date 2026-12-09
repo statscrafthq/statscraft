@@ -3,6 +3,7 @@
 //! (smoothing 1/N, equal-width bins with empty ones merged, mean log-likelihood, forward
 //! steps, pseudo-BIC and the test criterion).
 
+use crate::common::find_or_list as find;
 use crate::common::{fails, label, number, run, saved};
 use statscraft_data::Values;
 use statscraft_engine::{Engine, Table};
@@ -62,15 +63,6 @@ BEGIN DATA.
 END DATA.
 VARIABLE LEVEL x (SCALE).
 ";
-
-fn find<'t>(tables: &'t [Table], title: &str) -> &'t Table {
-    tables.iter().find(|t| t.title == title).unwrap_or_else(|| {
-        panic!(
-            "no table {title} in {:?}",
-            tables.iter().map(|t| &t.title).collect::<Vec<_>>()
-        )
-    })
-}
 
 fn close(a: f64, b: f64) -> bool {
     (a - b).abs() <= 1e-12 * b.abs().max(1.0)

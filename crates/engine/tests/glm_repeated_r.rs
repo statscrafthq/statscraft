@@ -16,22 +16,12 @@
 //! significance do not change.
 
 use crate::common::DATA_9 as DATA;
+use crate::common::run_on;
 use crate::common::{near, row_keys};
-use statscraft_engine::{Cell, Engine, Table};
-use statscraft_syntax::parse;
+use statscraft_engine::{Cell, Table};
 
 fn run(syntax: &str) -> Vec<Table> {
-    let mut engine = Engine::default();
-    let (commands, errors) = parse(&format!("{DATA}{syntax}"));
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    tables
+    run_on(DATA, syntax)
 }
 
 fn cell<'a>(tables: &'a [Table], title: &str, row: &str, column: &str) -> &'a Cell {

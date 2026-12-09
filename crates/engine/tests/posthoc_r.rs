@@ -4,8 +4,10 @@
 //! Games-Howell from `ptukey` and `qtukey` with Welch's degrees of freedom: mean difference,
 //! standard error, significance and the interval of every pair.
 
-use statscraft_engine::{Cell, Engine, Table};
-use statscraft_syntax::parse;
+use crate::common::near_within as near;
+use crate::common::number_of as number;
+use crate::common::run_on_expect;
+use statscraft_engine::{Cell, Table};
 
 const DATA: &str = "DATA LIST FREE /y g.
 BEGIN DATA
@@ -43,28 +45,7 @@ END DATA.
 ";
 
 fn run(syntax: &str) -> Vec<Table> {
-    let (commands, errors) = parse(&format!("{DATA}{syntax}"));
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut engine = Engine::default();
-    let mut tables = Vec::new();
-    for command in &commands {
-        tables.extend(engine.execute(&command.command).expect("runs"));
-    }
-    tables
-}
-
-fn near(got: f64, want: f64, tolerance: f64, what: &str) {
-    assert!(
-        (got - want).abs() <= tolerance * want.abs().max(1e-3),
-        "{what}: {got} vs {want}"
-    );
-}
-
-fn number(cell: &Cell) -> f64 {
-    match cell {
-        Cell::Number(n) => *n,
-        other => panic!("{other:?} is no number"),
-    }
+    run_on_expect(DATA, syntax)
 }
 
 fn text(cell: &Cell) -> String {

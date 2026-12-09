@@ -16,9 +16,10 @@
 //! distribution of the tied ranks. A Moses span that is not a whole number (tied ranks give halves)
 //! is rounded up from a half, where R's `round` goes to the even number.
 
-use crate::common::{near, row_keys};
-use statscraft_engine::{Cell, Engine, Table};
-use statscraft_syntax::parse;
+use crate::common::near;
+use crate::common::run_on;
+use crate::common::value_nth as value;
+use statscraft_engine::Table;
 
 const DATA: &str = "DATA LIST FREE /g y u e k x cat4 b pre post m1 m2.
 BEGIN DATA.
@@ -56,39 +57,7 @@ END DATA.
 ";
 
 fn run(syntax: &str) -> Vec<Table> {
-    let mut engine = Engine::default();
-    let (commands, errors) = parse(&format!("{DATA}{syntax}"));
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    tables
-}
-
-/// A number of the `nth` table with this title.
-fn value(tables: &[Table], title: &str, nth: usize, row: &str, column: &str) -> f64 {
-    let table = tables
-        .iter()
-        .filter(|t| t.title == title)
-        .nth(nth)
-        .unwrap_or_else(|| panic!("no table {title} number {nth}"));
-    let r = row_keys(table)
-        .iter()
-        .position(|k| k == row)
-        .unwrap_or_else(|| panic!("{title}: no row {row} in {:?}", row_keys(table)));
-    let c = table
-        .column_titles()
-        .iter()
-        .position(|t| t == column)
-        .unwrap_or_else(|| panic!("{title}: no column {column} in {:?}", table.column_titles()));
-    match &table.rows[r][c] {
-        Cell::Number(n) => *n,
-        other => panic!("{title} / {row} / {column}: {other:?}"),
-    }
+    run_on(DATA, syntax)
 }
 
 #[test]

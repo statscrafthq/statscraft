@@ -3,6 +3,7 @@
 //! shared among threads) against R's TukeyHSD: the mean difference, the significance and the
 //! interval of eight pairs. Script in lab/oracles/edge-cl (tukey40.R).
 
+use crate::common::num_plain as number;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
 
@@ -140,13 +141,6 @@ fn tables(command: &str) -> Vec<Table> {
         out.extend(engine.execute(&command.command).expect("runs"));
     }
     out
-}
-
-fn number(cell: &Cell) -> f64 {
-    match cell {
-        Cell::Number(n) => *n,
-        other => panic!("{other:?}"),
-    }
 }
 
 #[test]

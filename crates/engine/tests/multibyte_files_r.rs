@@ -15,7 +15,7 @@
 //! readxl (a portable file has no code for these letters: they are `?`, with a warning).
 
 use crate::common::execute_all;
-use statscraft_data::Values;
+use crate::common::show_trimmed as show;
 use statscraft_engine::Engine;
 use statscraft_syntax::parse;
 
@@ -121,22 +121,6 @@ const READ_CASES: &[ReadCase] = &[
 
 fn fixtures() -> String {
     format!("{}/tests/fixtures/multibyte", env!("CARGO_MANIFEST_DIR"))
-}
-
-fn show(engine: &Engine, name: &str) -> Option<String> {
-    let data = engine.dataset()?;
-    Some(match data.variable(name).ok()?.values() {
-        Values::Numeric(values) => values
-            .iter()
-            .map(|v| v.map_or(".".into(), |v| v.to_string()))
-            .collect::<Vec<_>>()
-            .join(" "),
-        Values::String(values) => values
-            .iter()
-            .map(str::trim_end)
-            .collect::<Vec<_>>()
-            .join("|"),
-    })
 }
 
 #[test]

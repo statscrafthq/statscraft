@@ -2,14 +2,11 @@
 //! were printed by the reference program with ten decimals; `reference_procedures.rs` repeats
 //! the comparison on many more cases when that program is at hand.
 
+use crate::common::fixture;
 use crate::common::{number, run};
 use statscraft_data::Dataset;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
-
-fn fixture(name: &str) -> String {
-    format!("{}/../../tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"))
-}
 
 /// The tables of a CROSSTABS run after its Case Processing Summary, which comes first.
 fn crosstabs(engine: &mut Engine, source: &str) -> Vec<Table> {

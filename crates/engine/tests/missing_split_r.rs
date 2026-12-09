@@ -7,8 +7,9 @@
 //! CORRELATIONS, REGRESSION and DESCRIPTIVES against R run on each group.
 
 use crate::common::carry_headers;
-use statscraft_engine::{Cell, Engine, Table};
-use statscraft_syntax::parse;
+use crate::common::near_9 as near;
+use crate::common::run_on_expect;
+use statscraft_engine::{Cell, Table};
 
 const DATA: &str = "DATA LIST FREE /s x y z.
 BEGIN DATA
@@ -52,21 +53,7 @@ END DATA.
 ";
 
 fn run(syntax: &str) -> Vec<Table> {
-    let (commands, errors) = parse(&format!("{DATA}{syntax}"));
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut engine = Engine::default();
-    let mut tables = Vec::new();
-    for command in &commands {
-        tables.extend(engine.execute(&command.command).expect("runs"));
-    }
-    tables
-}
-
-fn near(got: f64, want: f64, what: &str) {
-    assert!(
-        (got - want).abs() <= 1e-9 * want.abs().max(1e-3),
-        "{what}: {got} vs {want}"
-    );
+    run_on_expect(DATA, syntax)
 }
 
 /// The number in `column` of the `nth` table called `title`, in the row whose leading cells

@@ -14,6 +14,9 @@
 //! S = (1 - n/N) N/(n - 1) sum w U U' over the 84 records, and the Wald F tests use the manual's
 //! (df - r + 1)/(r df) X2 on r and df - r + 1 with df = 12 clinics - 4 strata.
 
+use crate::common::engine_run as run;
+use crate::common::find_table as find;
+use crate::common::row_keys_text as row_keys;
 use crate::common::run_error;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
@@ -60,54 +63,6 @@ fn program(folder: &str, commands: &str) -> String {
         records.join("\n"),
         dir.display()
     )
-}
-
-fn run(source: &str) -> (Engine, Vec<Table>) {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut engine = Engine::default();
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    (engine, tables)
-}
-
-fn find<'t>(tables: &'t [Table], title: &str) -> &'t Table {
-    tables
-        .iter()
-        .find(|t| t.title == title)
-        .unwrap_or_else(|| panic!("no table {title}"))
-}
-
-/// The first text cells of each row joined with " / ", an empty one taking the one above.
-fn row_keys(table: &Table) -> Vec<String> {
-    let mut carried = vec![String::new(); table.row_headers];
-    table
-        .rows
-        .iter()
-        .map(|row| {
-            for (level, cell) in row.iter().take(table.row_headers).enumerate() {
-                if let Cell::Text(t) = cell
-                    && !t.is_empty()
-                {
-                    carried[level] = t.clone();
-                    for deeper in carried.iter_mut().skip(level + 1) {
-                        deeper.clear();
-                    }
-                }
-            }
-            carried
-                .iter()
-                .filter(|s| !s.is_empty())
-                .cloned()
-                .collect::<Vec<_>>()
-                .join(" / ")
-        })
-        .collect()
 }
 
 fn value(table: &Table, row: &str, column: &str) -> f64 {

@@ -4,9 +4,10 @@
 //! inclusion probabilities n/N and weights N/n are exact; the unbiasedness check averages the
 //! estimated total over many seeds.
 
+use crate::common::find_table as find;
+use crate::common::run as run_on;
 use crate::common::{number, run_error};
 use statscraft_engine::{Cell, Engine, Table};
-use statscraft_syntax::parse;
 
 /// (valley, orchard, tree, yield) of every tree; orchards are numbered 1 to 15 across valleys.
 fn frame() -> Vec<(u32, u32, u32, f64)> {
@@ -41,19 +42,6 @@ fn data(folder: &str) -> String {
     )
 }
 
-fn run_on(engine: &mut Engine, source: &str) -> Vec<Table> {
-    let (commands, errors) = parse(source);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    tables
-}
-
 fn run(source: &str) -> (Engine, Vec<Table>) {
     let mut engine = Engine::default();
     let tables = run_on(&mut engine, source);
@@ -64,13 +52,6 @@ fn column(engine: &Engine, name: &str) -> Vec<Option<f64>> {
     let data = engine.dataset().expect("a dataset");
     let variable = data.variable(name).unwrap_or_else(|_| panic!("no {name}"));
     variable.numeric().unwrap().iter().collect()
-}
-
-fn find<'t>(tables: &'t [Table], title: &str) -> &'t Table {
-    tables
-        .iter()
-        .find(|t| t.title == title)
-        .unwrap_or_else(|| panic!("no table {title}"))
 }
 
 fn close(a: f64, b: f64) -> bool {

@@ -5,19 +5,8 @@
 //! from a sum that stopped with a third of the mass. A perfect correlation has t = infinity and
 //! a significance of 0.
 
-use statscraft_engine::{Cell, Engine, Table};
-use statscraft_syntax::parse;
-
-fn run(syntax: &str) -> Vec<Table> {
-    let (commands, errors) = parse(syntax);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut engine = Engine::default();
-    let mut tables = Vec::new();
-    for command in &commands {
-        tables.extend(engine.execute(&command.command).expect("runs"));
-    }
-    tables
-}
+use crate::common::run_expect as run;
+use statscraft_engine::Cell;
 
 fn numbers(cells: &[Cell]) -> Vec<f64> {
     cells

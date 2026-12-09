@@ -4,6 +4,7 @@
 //! accept when gain > (log2(N - 1) + delta) / N with
 //! delta = log2(3^k - 2) - (k Ent(S) - k1 Ent(S1) - k2 Ent(S2)).
 
+use crate::common::find_table as find;
 use crate::common::{fails, saved};
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
@@ -57,13 +58,6 @@ fn run(source: &str) -> (Engine, Vec<Table>) {
         }
     }
     (engine, tables)
-}
-
-fn find<'t>(tables: &'t [Table], title: &str) -> &'t Table {
-    tables
-        .iter()
-        .find(|t| t.title == title)
-        .unwrap_or_else(|| panic!("no table {title}"))
 }
 
 fn cell(cell: &Cell) -> Option<f64> {

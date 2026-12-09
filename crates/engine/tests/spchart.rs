@@ -2,6 +2,7 @@
 //! formulas of the Algorithms manual in a separate script, with d2, d3 and c4 taken from R's
 //! integrate() and lgamma() over their definitions.
 
+use crate::common::run_charts as run;
 use statscraft_engine::{Cell, Chart, Engine, Table};
 use statscraft_syntax::parse;
 
@@ -40,21 +41,6 @@ BEGIN DATA
 4.9
 END DATA.
 ";
-
-/// The tables and charts of the last command, and the warnings.
-fn run(data: &str, source: &str) -> (Vec<Table>, Vec<Chart>, Vec<String>) {
-    let (commands, errors) = parse(&format!("{data}{source}"));
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut engine = Engine::default();
-    let (mut tables, mut charts) = (Vec::new(), Vec::new());
-    for command in &commands {
-        tables = engine
-            .execute(&command.command)
-            .unwrap_or_else(|e| panic!("line {}: {e}", command.first_line));
-        charts = engine.take_charts();
-    }
-    (tables, charts, engine.warnings().to_vec())
-}
 
 fn fails(data: &str, source: &str) -> String {
     let (commands, errors) = parse(&format!("{data}{source}"));

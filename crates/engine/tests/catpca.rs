@@ -6,6 +6,7 @@
 //! loss for the spline levels, passive missing values, case weights and variable weights.
 //! Loadings follow our reflection rule.
 
+use crate::common::saved as active_column;
 use crate::common::{run, run_error, titles};
 use statscraft_data::Values;
 use statscraft_engine::{Cell, Engine, Table};
@@ -921,15 +922,6 @@ fn ellipses_need_a_two_dimensional_solution() {
     let titles = chart_titles(&mut engine);
     assert!(titles.iter().any(|t| t == "Bootstrap Eigenvalues"));
     assert!(!titles.iter().any(|t| t.starts_with("Confidence Ellipse")));
-}
-
-/// The values of variable `name` of the active dataset.
-fn active_column(engine: &Engine, name: &str) -> Vec<Option<f64>> {
-    let data = engine.dataset().unwrap();
-    let Values::Numeric(values) = data.variable(name).unwrap().values() else {
-        panic!("{name} is not numeric")
-    };
-    (0..data.case_count()).map(|c| values.get(c)).collect()
 }
 
 /// The area of the polygon through the contour points (the first point is the data's point).

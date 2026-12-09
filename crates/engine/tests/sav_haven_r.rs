@@ -15,9 +15,10 @@
 //! facts is what haven 2.5.5 gave for each of the six files. Set `UPDATE_FIXTURES=1` to write the
 //! `statscraft_made*` files again, and have haven read the new files before keeping them.
 
+use crate::common::execute_all as run;
+use crate::common::fixture;
 use statscraft_data::{MissingValues, Value, Values};
 use statscraft_engine::Engine;
-use statscraft_syntax::parse;
 
 struct Var {
     name: &'static str,
@@ -202,23 +203,6 @@ VALUE LABELS score 0 'Low' 5 'Mid' 10 'High'
  /txtna 'n/a' 'Not available' 'fine' 'Fine'.
 MISSING VALUES score (98, 99) /band (90 THRU 99, 7) /txtna ('n/a', '-').
 "####;
-
-fn fixture(name: &str) -> String {
-    format!("{}/../../tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"))
-}
-
-fn run(engine: &mut Engine, source: &str) -> Result<(), String> {
-    let (commands, errors) = parse(source);
-    if !errors.is_empty() {
-        return Err(format!("{errors:?}"));
-    }
-    for command in &commands {
-        engine
-            .execute(&command.command)
-            .map_err(|e| format!("line {}: {e}", command.first_line))?;
-    }
-    Ok(())
-}
 
 /// What the engine holds, in the words of the table of facts.
 fn differences(engine: &Engine, what: &str) -> Vec<String> {

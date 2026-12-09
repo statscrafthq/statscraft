@@ -11,9 +11,9 @@
 //! transformations and the methods that need squared Euclidean distances (centroid, median,
 //! Ward) were already against R in cluster_r.rs.
 
+use crate::common::engine_run_on as run;
 use statscraft_data::Values;
-use statscraft_engine::{Cell, Engine, Table};
-use statscraft_syntax::parse;
+use statscraft_engine::{Cell, Engine};
 
 const DATA: &str = "DATA LIST FREE /id (A3) x1 x2 x3 x4.
 BEGIN DATA.
@@ -57,20 +57,6 @@ BEGIN DATA.
 1 0 0 0 0 0 0 1 0 0 0 0 1 1 0 0 0 0 1 1 1 0 0 0 0 0 1 0 1 0 1 1 1 0 1 0 1 0 1 1
 END DATA.
 ";
-
-fn run(data: &str, syntax: &str) -> (Engine, Vec<Table>) {
-    let mut engine = Engine::default();
-    let (commands, errors) = parse(&format!("{data}{syntax}"));
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut tables = Vec::new();
-    for command in &commands {
-        match engine.execute(&command.command) {
-            Ok(more) => tables.extend(more),
-            Err(error) => panic!("line {}: {error}", command.first_line),
-        }
-    }
-    (engine, tables)
-}
 
 /// The partition of the cases as the first-met label of each case, e.g. "11222".
 fn partition(engine: &Engine, name: &str) -> String {

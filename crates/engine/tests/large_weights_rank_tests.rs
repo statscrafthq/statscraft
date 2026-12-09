@@ -3,19 +3,9 @@
 //! spread divided into anything is 0), and an interval from it has no limits, not the extremes
 //! of the data. The runs variance is taken in factors, so it holds up to weights of 1E150.
 
+use crate::common::run_expect as run;
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
-
-fn run(syntax: &str) -> Vec<Table> {
-    let (commands, errors) = parse(syntax);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut engine = Engine::default();
-    let mut tables = Vec::new();
-    for command in &commands {
-        tables.extend(engine.execute(&command.command).expect("runs"));
-    }
-    tables
-}
 
 fn row<'t>(tables: &'t [Table], title: &str, label: &str) -> &'t [Cell] {
     let table = tables
