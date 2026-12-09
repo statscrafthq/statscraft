@@ -71,6 +71,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - APPLY DICTIONARY with one SOURCE variable, TARGET and NEWVARS makes the TARGET variables the data lacks from the SOURCE variable, with its dictionary entry and no values.
 - [VALUE LABELS](docs/commands/value-labels.md) and ADD VALUE LABELS cut a string value longer than its variable, with a warning, instead of refusing it. [FILE LABEL](docs/commands/file-label.md) warns when it leaves out text after the closing quote. An [ADD DOCUMENT](docs/commands/add-document.md) line over 80 bytes is an error.
 - SAVE TRANSLATE /TYPE=SAS warns when a number nearer 0 than 5.4E-79, which a SAS transport file cannot hold, is written as 0.
+- A string read from a .sav file in a code page widens to its longest value when its text takes more bytes in UTF-8 than the declared width, so no letter is cut when the data is saved again.
 
 ## 0.62.0 (2026-12-08)
 

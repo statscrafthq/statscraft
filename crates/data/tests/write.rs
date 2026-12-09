@@ -3,7 +3,9 @@
 use crate::common;
 
 use common::{assert_survives_write, file_name, fixture, fixture_files, scratch};
-use statscraft_data::{Dataset, Error, Measure, MissingValues, Value, VariableSet};
+use statscraft_data::{
+    Dataset, Error, Measure, MissingValues, SavCompression, Value, VariableSet,
+};
 
 #[test]
 fn every_fixture_survives_a_write_read_cycle() {
@@ -317,4 +319,40 @@ fn a_file_is_written_in_the_chosen_encoding() {
     assert!(!path.exists());
     assert!(data.set_encoding("UTF-16").is_err());
     assert!(data.set_encoding("no such encoding").is_err());
+}
+
+/// A string of a code-page file can take more bytes in UTF-8 than its declared width (three
+/// Estonian letters are 3 bytes in Windows-1257 and 6 in UTF-8). Reading widens the variable to
+/// its longest value, so a later save in UTF-8 keeps every letter.
+#[test]
+fn a_code_page_string_longer_in_utf8_widens_its_variable() {
+    let path = scratch("code-page-width.sav");
+    let mut data = Dataset::new(2);
+    data.set_string_values("word", 3, vec!["qzq".into(), "ab".into()])
+        .unwrap();
+    data.set_string_values("other", 4, vec!["xy".into(), "z".into()])
+        .unwrap();
+    data.set_encoding("windows-1257").unwrap();
+    data.write_sav_as(&path, Some(SavCompression::None)).unwrap();
+    // Õžš in Windows-1257 in place of the placeholder
+    let mut bytes = std::fs::read(&path).unwrap();
+    let at = bytes.windows(3).position(|w| w == b"qzq").unwrap();
+    bytes[at..at + 3].copy_from_slice(&[0xD5, 0xFE, 0xF0]);
+    std::fs::write(&path, &bytes).unwrap();
+
+    let read = Dataset::read_sav(&path).unwrap();
+    let word = read.variable("word").unwrap();
+    assert_eq!(word.string().unwrap().get(0), "Õžš");
+    assert_eq!(word.string_width(), Some(6));
+    assert_eq!(word.format(), "A6");
+    // a variable whose values fit keeps its width
+    let other = read.variable("other").unwrap();
+    assert_eq!((other.string_width(), other.format()), (Some(4), "A4"));
+    // and the widened data saves in UTF-8 with nothing cut
+    let mut copy = read.clone();
+    copy.set_encoding("UTF-8").unwrap();
+    let utf8 = scratch("code-page-width-utf8.sav");
+    copy.write_sav(&utf8).unwrap();
+    let back = Dataset::read_sav(&utf8).unwrap();
+    assert_eq!(back.variable("word").unwrap().string().unwrap().get(0), "Õžš");
 }
