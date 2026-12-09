@@ -323,7 +323,8 @@ pub enum Command {
     /// `ERASE FILE='path'`
     Erase(String),
     /// `SYSFILE INFO FILE='path'`
-    SysfileInfo(String),
+    /// The file, and whether PASSWORD was given (unused: only unencrypted files are read).
+    SysfileInfo(String, bool),
     Permissions {
         file: String,
         read_only: bool,

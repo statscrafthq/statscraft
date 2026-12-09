@@ -214,13 +214,14 @@ pub(crate) fn sysfile_info(p: &mut Parser) -> PResult<Command> {
         p.eat(Punct::Eq);
     }
     let file = p.file("a quoted file path")?;
-    // read and dropped: an unencrypted file ignores it, and an encrypted one cannot be read
-    if p.eat_keyword("PASSWORD") {
+    // an unencrypted file ignores it, and an encrypted one cannot be read
+    let password = p.eat_keyword("PASSWORD");
+    if password {
         p.eat(Punct::Eq);
         p.string("a quoted password")?;
     }
     p.finish(&["PASSWORD"])?;
-    Ok(Command::SysfileInfo(file))
+    Ok(Command::SysfileInfo(file, password))
 }
 
 /// `PERMISSIONS FILE='file' /PERMISSIONS READONLY | WRITEABLE`

@@ -162,7 +162,7 @@ pub(crate) fn stage(command: &Command) -> Stage {
         Command::Title { .. }
         | Command::Echo(_)
         | Command::Erase(_)
-        | Command::SysfileInfo(_)
+        | Command::SysfileInfo(..)
         | Command::Permissions { .. }
         | Command::Host(_)
         | Command::Set(_)
@@ -497,7 +497,13 @@ impl Engine {
                         .into(),
                 ));
             }
-            Command::SysfileInfo(file) => return self.sysfile_info(file),
+            Command::SysfileInfo(file, password) => {
+                let tables = self.sysfile_info(file)?;
+                if *password {
+                    self.warn("SYSFILE INFO: the file is not encrypted, so PASSWORD is not used");
+                }
+                return Ok(tables);
+            }
             Command::PrintFormats(groups) | Command::WriteFormats(groups) => {
                 let print = matches!(command, Command::PrintFormats(_));
                 for (vars, format) in groups {

@@ -363,6 +363,16 @@ fn sysfile_info_shows_a_file_dictionary_without_opening_it() {
     assert!(info.contains(&("Cases".into(), "3".into())));
     assert!(info.contains(&("Variables".into(), "3".into())));
     assert_eq!(tables[1].rows.len(), 3);
+    assert!(result.commands[0].warnings.is_empty());
+    // the file is not encrypted, so a password is not used, and the warning says so
+    let result = run(
+        &mut s,
+        &format!("SYSFILE INFO '{}' PASSWORD='secret'.", file.display()),
+    );
+    assert_eq!(
+        result.commands[0].warnings,
+        ["SYSFILE INFO: the file is not encrypted, so PASSWORD is not used"]
+    );
     std::fs::remove_dir_all(dir).unwrap();
 }
 

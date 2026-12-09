@@ -63,16 +63,16 @@ fn file_commands_need_their_keywords() {
     assert!(err("ERASE 'a.txt'.").contains("expected: FILE"));
     assert_eq!(
         one("SYSFILE INFO 'x.sav'."),
-        Command::SysfileInfo("x.sav".into())
+        Command::SysfileInfo("x.sav".into(), false)
     );
     assert_eq!(
         one("SYSFILE INFO FILE='x.sav'."),
-        Command::SysfileInfo("x.sav".into())
+        Command::SysfileInfo("x.sav".into(), false)
     );
-    // a password is read and dropped: an unencrypted file ignores it
+    // a password is read and noted: an unencrypted file ignores it, with a warning
     assert_eq!(
         one("SYSFILE INFO FILE='x.sav' PASSWORD='p'."),
-        Command::SysfileInfo("x.sav".into())
+        Command::SysfileInfo("x.sav".into(), true)
     );
     assert_eq!(
         one("PERMISSIONS FILE='x.sav' /PERMISSIONS READONLY."),
