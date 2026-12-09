@@ -701,7 +701,11 @@ CATREG VARIABLES=mood sleep /ANALYSIS=mood(LEVEL=NUME) WITH sleep(LEVEL=NUME) /P
     assert!((fits[0] - fits[1]).abs() < 1e-4, "{fits:?}");
     for name in ["sleep", "sleep2"] {
         for column in ["Beta", "F", "Sig."] {
-            assert_eq!(cell(&t, "Coefficients", name, column), Cell::Empty, "{name} {column}");
+            assert_eq!(
+                cell(&t, "Coefficients", name, column),
+                Cell::Empty,
+                "{name} {column}"
+            );
         }
         assert_eq!(
             cell(&t, "Correlations and Tolerance", name, "Importance"),

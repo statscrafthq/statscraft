@@ -359,7 +359,8 @@ impl Engine {
             || command.save_areas != Default::default()
             || command.outfile_ellcoord.is_some();
         let mut clouds = (p == 2 && wanted).then(|| Clouds::new(prep, original, spec.samples));
-        let pool = (spec.balanced && whole).then(|| balanced_pool(n, spec.samples, || self.random()));
+        let pool =
+            (spec.balanced && whole).then(|| balanced_pool(n, spec.samples, || self.random()));
         let running = weights.as_deref().map(running_weights);
         let mut kept: Vec<Aligned> = Vec::new();
         let mut first_reason: Option<String> = None;

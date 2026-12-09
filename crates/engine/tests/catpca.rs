@@ -1064,7 +1064,10 @@ fn a_weighted_bootstrap_draws_units_of_weight() {
             ("Bootstrap Eigenvalues", 1),
             ("Bootstrap Component Loadings", 2),
         ] {
-            let (x, y) = (all_numbers(&a, title, labels), all_numbers(&b, title, labels));
+            let (x, y) = (
+                all_numbers(&a, title, labels),
+                all_numbers(&b, title, labels),
+            );
             assert_eq!(x.len(), y.len(), "{draw} {title}");
             for (u, v) in x.iter().flatten().zip(y.iter().flatten()) {
                 match (u, v) {
@@ -1083,5 +1086,10 @@ fn a_weighted_bootstrap_draws_units_of_weight() {
             weighted
         ),
     );
-    assert!(engine.warnings().iter().any(|w| w.contains("whole case weights")));
+    assert!(
+        engine
+            .warnings()
+            .iter()
+            .any(|w| w.contains("whole case weights"))
+    );
 }

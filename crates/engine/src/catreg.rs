@@ -47,8 +47,7 @@ const WHO: &str = "CATREG";
 /// Bootstrap samples for the standard errors of the coefficients.
 const SE_SAMPLES: usize = 1000;
 /// The note on an ANOVA or Coefficients table of a model that fits the response exactly.
-const EXACT_NOTE: &str =
-    "The predictors fit the response exactly (no residual): F and its significance are not computed.";
+const EXACT_NOTE: &str = "The predictors fit the response exactly (no residual): F and its significance are not computed.";
 
 /// An analysis variable as the fit sees it; the response comes first.
 struct Var {
@@ -1333,7 +1332,10 @@ impl Engine {
                     ]
                 })
                 .collect();
-            let mut caption = format!("Response: {}. F is the squared ratio of beta to its standard error, with the predictor's and the residual optimal scaling degrees of freedom.", titles[0]);
+            let mut caption = format!(
+                "Response: {}. F is the squared ratio of beta to its standard error, with the predictor's and the residual optimal scaling degrees of freedom.",
+                titles[0]
+            );
             let dropped: Vec<String> = (0..p)
                 .filter(|&k| singular[k])
                 .map(|k| pred_names[k].clone())
@@ -1350,7 +1352,14 @@ impl Engine {
             }
             tables.push(plain_table(
                 "Coefficients",
-                names(&["", "Beta", &format!("Std. Error (Bootstrap, {SE_SAMPLES})"), "df", "F", "Sig."]),
+                names(&[
+                    "",
+                    "Beta",
+                    &format!("Std. Error (Bootstrap, {SE_SAMPLES})"),
+                    "df",
+                    "F",
+                    "Sig.",
+                ]),
                 rows,
                 Some(caption),
             ));

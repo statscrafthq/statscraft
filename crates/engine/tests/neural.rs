@@ -375,7 +375,11 @@ fn the_overall_relative_error_counts_every_output_unit() {
         cell(summary, row, 2)
     };
     let overall = value("Relative Error");
-    assert!((overall - res / tot).abs() < 1e-9, "{overall} {}", res / tot);
+    assert!(
+        (overall - res / tot).abs() < 1e-9,
+        "{overall} {}",
+        res / tot
+    );
     // the categorical units count: the value is not that of z alone
     assert!((overall - value("Relative Error for z")).abs() > 1e-3);
 }

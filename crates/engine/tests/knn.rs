@@ -653,7 +653,10 @@ KNN c (MLEVEL=N) WITH x {second} /PARTITION VARIABLE=part /RESCALE COVARIATE=NON
             ),
         );
         let importance = find(&tables, "Feature Importance");
-        assert!(close(number(&row(importance, &["x"])[1]), x_share), "{second}");
+        assert!(
+            close(number(&row(importance, &["x"])[1]), x_share),
+            "{second}"
+        );
         assert!(
             close(number(&row(importance, &[second])[1]), 1.0 - x_share),
             "{second}"

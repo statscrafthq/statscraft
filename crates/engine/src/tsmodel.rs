@@ -662,8 +662,7 @@ fn standard_errors(f: &dyn Fn(&[f64]) -> Option<f64>, at: &[f64], n: usize) -> V
     };
     let point: Vec<f64> = free.iter().map(|&i| at[i]).collect();
     // smoothing weights lie between 0 and 1: a step of 0.1 floors the relative step
-    if let Some((inv, _)) = hessian(&g, &point, &vec![1e-1; free.len()]).and_then(|h| inverse(&h))
-    {
+    if let Some((inv, _)) = hessian(&g, &point, &vec![1e-1; free.len()]).and_then(|h| inverse(&h)) {
         for (j, &i) in free.iter().enumerate() {
             se[i] = (inv[j][j] > 0.0).then(|| inv[j][j].sqrt());
         }
