@@ -663,7 +663,7 @@ pub(crate) fn crosstabs(p: &mut Parser) -> PResult<Command> {
                 p.expect(Punct::Eq)?;
                 let start = p.pos;
                 command.hide_small_counts = match p.number() {
-                    Some(n) if n == 0.0 => None,
+                    Some(0.0) => None,
                     Some(n) if n >= 2.0 && n.fract() == 0.0 && n <= f64::from(u32::MAX) => {
                         Some(n as u32)
                     }

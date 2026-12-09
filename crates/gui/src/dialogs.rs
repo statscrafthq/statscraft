@@ -1697,7 +1697,7 @@ mod tests {
             "/STATISTICS=CHISQ CORR PHI CC LAMBDA UC GAMMA D BTAU CTAU ETA KAPPA RISK MCNEMAR CMH(2.5)."
         ));
         assert!(runs(&syntax) >= 2);
-        d.cells = [false; 8];
+        d.cells = [false; 10];
         assert!(d.syntax().unwrap().contains("/CELLS=NONE"));
     }
 
