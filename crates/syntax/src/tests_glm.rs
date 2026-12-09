@@ -324,10 +324,6 @@ fn glm_errors() {
             "unexpected end of command",
         ),
         (
-            "UNIANOVA y BY a /POSTHOC=a(WALLER).",
-            "WALLER in POSTHOC is not supported",
-        ),
-        (
             "UNIANOVA y BY a /LMATRIX=a 1/-2.",
             "a fraction needs a positive denominator, as in 1/3 or -1/3",
         ),

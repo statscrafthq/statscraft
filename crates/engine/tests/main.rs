@@ -129,6 +129,7 @@ mod glm;
 mod glm_multivariate;
 mod glm_posthoc_r;
 mod glm_shifted_covariate;
+mod glm_waller_r;
 mod graph;
 mod hedges_small_samples;
 mod igraph;

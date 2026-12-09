@@ -5135,7 +5135,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  their means or the WITH values; COMPARE adds pairwise comparisons and univariate tests, adjusted\n\
                  by ADJ. POSTHOC runs the post hoc tests of ONEWAY on the observed means with the model's error:\n\
                  LSD BONFERRONI SIDAK TUKEY SCHEFFE GH T2 SNK BTUKEY DUNCAN GT2 GABRIEL FREGW QREGW T3 C DUNNETT\n\
-                 DUNNETTL DUNNETTR. T2, T3, GH and C need a model with one factor. VS names another effect of the\n\
+                 DUNNETTL DUNNETTR WALLER[(100)]; WALLER's F is that of the observed means over that error. T2,\n\
+                 T3, GH and C need a model with one factor. VS names another effect of the\n\
                  design (not the intercept, nor a main effect on the same POSTHOC) as the error term of the\n\
                  pairwise and subset tests.\n\
                  CONTRAST(factor) tests the factor's levels by a contrast type (DEVIATION by default);\n\
