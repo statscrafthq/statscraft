@@ -7,7 +7,8 @@ Custom tables: counts, percentages and statistics by categories.
 ## Syntax
 
 ```text
-CTABLES [/FORMAT EMPTY=ZERO|BLANK|'text' MISSING='text']
+CTABLES [/FORMAT EMPTY=ZERO|BLANK|'text' MISSING='text' MINCOLWIDTH=DEFAULT|n MAXCOLWIDTH=DEFAULT|n
+         UNITS=POINTS|INCHES|CM]
         [/VLABELS VARIABLES=varlist DISPLAY=DEFAULT|NAME|LABEL|BOTH|NONE]
         [/MRSETS COUNTDUPLICATES=NO|YES]
         [/HIDESMALLCOUNTS [COUNT=5]] [/WEIGHT VARIABLE=varname] [/SMISSING VARIABLE|LISTWISE]
@@ -36,7 +37,7 @@ The default summary is COUNT, or MEAN for a scale variable. A summary list follo
 
 Formats: F, PCT, COMMA, DOT (period and comma swapped), DOLLAR, N (leading zeros), E, CCA to CCE, date and time formats, and NEGPAREN (negatives in parentheses), NEQUAL (N= before), PAREN and PCTPAREN, which show F in the width with their marks outside it. A scale summary has the variable's format, but for dates STDDEV, SEMEAN and RANGE show DTIME, and SUM and VARIANCE (also of times) plain numbers.
 
-CATEGORIES VARIABLES=varlist sorts by ORDER=A (default) or D and KEY=VALUE (default), LABEL or a summary of each category over all its cases (COUNT, MEAN(age), PTILE(age, 75)); ties keep value order. TOTAL=YES adds a total named by LABEL, placed by POSITION=AFTER (default) or BEFORE; its percentage base takes in every category totaled. EMPTY=EXCLUDE hides categories without cases. User-missing categories show only with MISSING=INCLUDE, system-missing ones never. An empty count shows 0, or blank or text with FORMAT EMPTY; FORMAT MISSING='text' fills cells that cannot be computed (else blank).
+CATEGORIES VARIABLES=varlist sorts by ORDER=A (default) or D and KEY=VALUE (default), LABEL or a summary of each category over all its cases (COUNT, MEAN(age), PTILE(age, 75)); ties keep value order. TOTAL=YES adds a total named by LABEL, placed by POSITION=AFTER (default) or BEFORE; its percentage base takes in every category totaled. EMPTY=EXCLUDE hides categories without cases. User-missing categories show only with MISSING=INCLUDE, system-missing ones never. An empty count shows 0, or blank or text with FORMAT EMPTY; FORMAT MISSING='text' fills cells that cannot be computed (else blank). MINCOLWIDTH, MAXCOLWIDTH and UNITS are accepted and change nothing: the output sets the column widths itself.
 
 An explicit list fixes the categories and their order: VARIABLES=q1 \[3, 1, 4 THRU 6, OTHERNM, MISSING\]. OTHERNM is every valid value not named, ascending; MISSING every user-missing value; a value named twice takes its last place; KEY does not apply. A case whose valid value is not listed is not in the table. SUBTOTAL='label' sums the categories before it back to the previous subtotal (with POSITION=BEFORE, those after it up to the next); HSUBTOTAL also hides them. A subtotal counts a case once and has every summary a total has.
 

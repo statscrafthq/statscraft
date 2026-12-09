@@ -8,9 +8,9 @@ A Statscraft extension: a chart given as JSON goes to the output like a procedur
 
 ```text
 BEGIN CHART
+  JSON lines
+ END CHART.
 ```
-
-JSON lines END CHART.
 
 Not a command of the language: Statscraft adds it so that an agent or a script can put a chart that no procedure makes into the designated output document, where it is drawn, saved by OUTPUT SAVE and written by OUTPUT EXPORT like any other. BEGIN CHART and END CHART each stand alone on their line; every line between is JSON, read as it is.
 

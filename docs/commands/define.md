@@ -8,11 +8,11 @@ Define a macro: a name that stands for syntax, with arguments.
 
 ```text
 DEFINE name ([argument [/ argument ...]])
+  body
+ !ENDDEFINE.
 ```
 
-body !ENDDEFINE.
-
-argument: !POSITIONAL or keyword =, then one of !TOKENS(n), !CHAREND('c'), !ENCLOSE('a', 'b'), !CMDEND, optionally with !DEFAULT(value) and !NOEXPAND (the value is not scanned for macro calls when the expansion is).
+argument: !POSITIONAL (or !POS) or keyword =, then one of !TOKENS(n), !CHAREND('c'), !ENCLOSE('a', 'b'), !CMDEND, optionally with !DEFAULT(value) and !NOEXPAND (the value is not scanned for macro calls when the expansion is).
 
 DEFINE and !ENDDEFINE are written in full; the name may start with !.
 
@@ -22,7 +22,7 @@ In the body !1, !2 ... are the positional arguments, !\* all of them, !name a ke
 
 Outside quotes the body is read in upper case.
 
-Statements: !LET !var = expression; !IF (expression) !THEN ... \[!ELSE ...\] !IFEND; !DO !var = from !TO to \[!BY step\] ... !DOEND; !DO !var !IN (list) ... !DOEND; !BREAK; !OFFEXPAND and !ONEXPAND to stop and resume expanding macro calls.
+Statements: !LET !var = expression; !IF (expression) !THEN ... \[!ELSE ...\] !IFEND; !DO !var = from !TO to \[!BY step\] ... !DOEND; !DO !var !IN (expression) ... !DOEND, where the expression, such as !1 or 'a b c', gives the list; !BREAK; !OFFEXPAND and !ONEXPAND to stop and resume expanding macro calls.
 
 Functions: !LENGTH(s) !CONCAT(s, ...) !SUBSTR(s, from\[, length\]) !INDEX(s, part) !HEAD(s) !TAIL(s) !QUOTE(s) !UNQUOTE(s) !UPCASE(s) !BLANKS(n) !NULL !EVAL(s).
 

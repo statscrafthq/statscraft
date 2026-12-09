@@ -8,11 +8,12 @@ The chart program of the GGRAPH command right before it, up to END GPL.
 
 ```text
 BEGIN GPL
+  chart program
+ END GPL.
+BEGIN GPL and END GPL each stand alone on their line. The block belongs to the GGRAPH before it
 ```
 
-chart program END GPL.
-
-BEGIN GPL and END GPL each stand alone on their line. The block belongs to the GGRAPH before it (one block for each GRAPHSPEC with SOURCE=INLINE); see GGRAPH for the statements it reads.
+(one block for each GRAPHSPEC with SOURCE=INLINE); see GGRAPH for the statements it reads.
 
 ## Example
 

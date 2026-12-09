@@ -1105,7 +1105,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "CTABLES",
         summary: "Custom tables: counts, percentages and statistics by categories.",
-        syntax: "CTABLES [/FORMAT EMPTY=ZERO|BLANK|'text' MISSING='text']\n\
+        syntax: "CTABLES [/FORMAT EMPTY=ZERO|BLANK|'text' MISSING='text' MINCOLWIDTH=DEFAULT|n MAXCOLWIDTH=DEFAULT|n\n\
+                 \x20\x20\x20\x20\x20\x20\x20\x20\x20UNITS=POINTS|INCHES|CM]\n\
                  \x20\x20\x20\x20\x20\x20\x20\x20[/VLABELS VARIABLES=varlist DISPLAY=DEFAULT|NAME|LABEL|BOTH|NONE]\n\
                  \x20\x20\x20\x20\x20\x20\x20\x20[/MRSETS COUNTDUPLICATES=NO|YES]\n\
                  \x20\x20\x20\x20\x20\x20\x20\x20[/HIDESMALLCOUNTS [COUNT=5]] [/WEIGHT VARIABLE=varname] [/SMISSING VARIABLE|LISTWISE]\n\
@@ -1154,7 +1155,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  BEFORE; its percentage base takes in every category totaled. EMPTY=EXCLUDE hides categories\n\
                  without cases. User-missing categories show only with MISSING=INCLUDE, system-missing ones\n\
                  never. An empty count shows 0, or blank or text with FORMAT EMPTY; FORMAT MISSING='text' fills\n\
-                 cells that cannot be computed (else blank).\n\
+                 cells that cannot be computed (else blank). MINCOLWIDTH, MAXCOLWIDTH and UNITS are accepted and\n\
+                 change nothing: the output sets the column widths itself.\n\
                  An explicit list fixes the categories and their order: VARIABLES=q1 [3, 1, 4 THRU 6, OTHERNM,\n\
                  MISSING]. OTHERNM is every valid value not named, ascending; MISSING every user-missing value; a\n\
                  value named twice takes its last place; KEY does not apply. A case whose valid value is not listed\n\
@@ -5560,8 +5562,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         name: "BEGIN GPL",
         summary: "The chart program of the GGRAPH command right before it, up to END GPL.",
         syntax: "BEGIN GPL\n\
-                 chart program\n\
-                 END GPL.\n\
+                 \x20 chart program\n\
+                 \x20END GPL.\n\
                  BEGIN GPL and END GPL each stand alone on their line. The block belongs to the GGRAPH before it\n\
                  (one block for each GRAPHSPEC with SOURCE=INLINE); see GGRAPH for the statements it reads.",
         example: "BEGIN GPL\n\
@@ -6396,9 +6398,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         name: "DEFINE",
         summary: "Define a macro: a name that stands for syntax, with arguments.",
         syntax: "DEFINE name ([argument [/ argument ...]])\n\
-                 body\n\
-                 !ENDDEFINE.\n\
-                 argument: !POSITIONAL or keyword =, then one of !TOKENS(n), !CHAREND('c'),\n\
+                 \x20 body\n\
+                 \x20!ENDDEFINE.\n\
+                 argument: !POSITIONAL (or !POS) or keyword =, then one of !TOKENS(n), !CHAREND('c'),\n\
                  !ENCLOSE('a', 'b'), !CMDEND, optionally with !DEFAULT(value) and !NOEXPAND (the value is\n\
                  not scanned for macro calls when the expansion is).\n\
                  DEFINE and !ENDDEFINE are written in full; the name may start with !.\n\
@@ -6410,7 +6412,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  In the body !1, !2 ... are the positional arguments, !* all of them, !name a keyword one.\n\
                  Outside quotes the body is read in upper case.\n\
                  Statements: !LET !var = expression; !IF (expression) !THEN ... [!ELSE ...] !IFEND;\n\
-                 !DO !var = from !TO to [!BY step] ... !DOEND; !DO !var !IN (list) ... !DOEND; !BREAK;\n\
+                 !DO !var = from !TO to [!BY step] ... !DOEND; !DO !var !IN (expression) ... !DOEND, where\n\
+                 the expression, such as !1 or 'a b c', gives the list; !BREAK;\n\
                  !OFFEXPAND and !ONEXPAND to stop and resume expanding macro calls.\n\
                  Functions: !LENGTH(s) !CONCAT(s, ...) !SUBSTR(s, from[, length]) !INDEX(s, part) !HEAD(s)\n\
                  !TAIL(s) !QUOTE(s) !UNQUOTE(s) !UPCASE(s) !BLANKS(n) !NULL !EVAL(s).\n\
@@ -6454,8 +6457,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         name: "BEGIN PROGRAM",
         summary: "A block of code in another programming language; it is skipped with a warning.",
         syntax: "BEGIN PROGRAM [language].\n\
-                 code\n\
-                 END PROGRAM.\n\
+                 \x20 code\n\
+                 \x20END PROGRAM.\n\
                  Statscraft runs no Python or R code. The block is read up to END PROGRAM and not run;\n\
                  the run goes on with one warning per block. Files, variables or commands the block would\n\
                  make are missing, so later commands that need them fail.",
@@ -6871,8 +6874,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         name: "BEGIN CHART",
         summary: "A Statscraft extension: a chart given as JSON goes to the output like a procedure's chart.",
         syntax: "BEGIN CHART\n\
-                 JSON lines\n\
-                 END CHART.\n\
+                 \x20 JSON lines\n\
+                 \x20END CHART.\n\
                  Not a command of the language: Statscraft adds it so that an agent or a script can put a\n\
                  chart that no procedure makes into the designated output document, where it is drawn,\n\
                  saved by OUTPUT SAVE and written by OUTPUT EXPORT like any other. BEGIN CHART and\n\
@@ -7120,7 +7123,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         syntax: "GET DATA /TYPE=TXT /FILE='path' [/ENCODING='name'] [/ARRANGEMENT=DELIMITED | FIXED]\n\
                  \x20        [/FIRSTCASE=n] [/DELCASE=LINE | VARIABLES n] [/FIXCASE=n] [/DELIMITERS=\"chars\"]\n\
                  \x20        [/QUALIFIER=\"c\"] [/IMPORTCASE=ALL | FIRST n] [/MULTIPLESPACES IGNORE=NO | YES]\n\
-                 \x20        [/LEADINGSPACES IGNORE=NO | YES]\n\
+                 \x20        [/LEADINGSPACES IGNORE=NO | YES] [/DATATYPEMIN PERCENTAGE=n]\n\
                  \x20        /VARIABLES=name format [name format ...] [/MAP].\n\
                  GET DATA /TYPE=XLSX | XLSM | XLS /FILE='path' [/SHEET=INDEX n | NAME 'name']\n\
                  \x20        [/CELLRANGE=FULL | RANGE 'A1:K14'] [/READNAMES=ON | OFF] [/ASSUMEDSTRWIDTH=n]\n\
@@ -7128,7 +7131,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  \x20        [/TRAILINGSPACES IGNORE=NO | YES] [/DATATYPEMIN PERCENTAGE=n].\n\
                  GET DATA /TYPE=OPENSTATSPEC /DATABASE=SQLITE | POSTGRES | MYSQL | DOLT 'file or URL'\n\
                  \x20        /DATASET=name [/ALLOWLOSS=NO | YES].\n\
-                 Text files. FIXED: /VARIABLES=[/record] name first-last format ..., columns counted from 0.\n\
+                 Text files are read as DELIMITED from line 1 unless ARRANGEMENT and FIRSTCASE say otherwise.\n\
+                 FIXED: /VARIABLES=[/record] name first-last format ..., columns counted from 0.\n\
                  format: F, A, DATE, ADATE, SDATE, DATETIME, DOLLAR, COMMA and the other input formats, with\n\
                  or without a width; AUTO reads a number when DATATYPEMIN PERCENTAGE (95 unless given) of the\n\
                  non-blank values are numbers, the others becoming system-missing, else a string as wide as the\n\
@@ -7138,7 +7142,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  qualifiers may hold delimiters and line breaks; a doubled qualifier is one. SET DECIMAL=COMMA\n\
                  reads a comma as the decimal mark: F, E and PCT take that mark only (a period there makes the\n\
                  value system-missing), COMMA and DOLLAR a period, DOT a comma. ENCODING as for INSERT; a byte order mark wins. MAP, the\n\
-                 only subcommand allowed after VARIABLES, is accepted and shows nothing.\n\
+                 only subcommand allowed after VARIABLES, is accepted and shows nothing; DISPLAY DICTIONARY shows\n\
+                 the names and formats read, and every value cut or made system-missing on reading gives a warning.\n\
                  Workbooks (XLSX and XLSM from Excel 2007 on, XLS from Excel 95 to 2003). The first sheet by\n\
                  default; FULL reads from the first to the last cell with a value. READNAMES=ON (default)\n\
                  takes the first row as names, made valid: other characters become _, a name that does not\n\
