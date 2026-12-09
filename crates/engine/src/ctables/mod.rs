@@ -1869,6 +1869,8 @@ impl Engine {
                     .collect();
                 let (tests, merged) =
                     sigtest::tables(table, &layout, &lists, &in_layer, &layer.combo)?;
+                // the category of each column, kept up to date as letter columns come in
+                let mut owners: Vec<usize> = (0..column_entries.len()).collect();
                 for (spec, found) in &merged {
                     sigtest::merge(
                         &mut main,
@@ -1876,6 +1878,7 @@ impl Engine {
                         found,
                         &row_entries,
                         &column_entries,
+                        &mut owners,
                         &slots,
                     );
                 }

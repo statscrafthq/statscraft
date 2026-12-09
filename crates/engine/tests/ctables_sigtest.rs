@@ -1058,6 +1058,60 @@ fn merged_letters_stand_in_the_row_of_the_compared_summary() {
     assert!(letters.iter().flatten().any(|c| !c.is_empty()));
 }
 
+/// Two merged tests in one table (proportions, then means): every category keeps its Count and
+/// Mean, followed by the letters of the first test and then of the second, each under the
+/// category's header. Counts and means by hand; the letters from the Bonferroni-adjusted pairwise
+/// tests in `lab/oracles/excel-1/oracle.R` (proportions: only North and South differ, p 0.008;
+/// means: every pair differs, p below 1e-4).
+#[test]
+fn two_merged_tests_keep_every_column_under_its_header() {
+    let source = "DATA LIST FREE / g a v.
+BEGIN DATA
+1 1 12  1 1 14  1 1 11  1 1 13  1 2 9  1 1 15  1 1 10  1 1 12
+2 2 3  2 2 5  2 2 4  2 1 6  2 2 2  2 2 4  2 2 5  2 2 3
+3 1 8  3 2 7  3 1 9  3 2 8  3 1 7  3 2 9  3 1 8  3 2 8
+END DATA.
+VARIABLE LEVEL v (SCALE).
+VALUE LABELS g 1 'North' 2 'South' 3 'West' /a 1 'Yes' 2 'No'.
+CTABLES /TABLE a [COUNT] + v [MEAN] BY g
+ /COMPARETEST TYPE=PROP MERGE=YES /COMPARETEST TYPE=MEAN MERGE=YES.
+";
+    let mut engine = Engine::default();
+    let (commands, errors) = parse(source);
+    assert!(errors.is_empty(), "{errors:?}");
+    let mut tables = Vec::new();
+    for c in &commands {
+        tables.extend(engine.execute(&c.command).unwrap());
+    }
+    let main = &tables[0];
+    let h = main.row_headers;
+    let headers: Vec<&str> = main.columns[h..].iter().map(String::as_str).collect();
+    assert_eq!(headers, ["Count", "Mean", "Group", "Group"].repeat(3));
+    let categories: Vec<&str> = main.column_groups[h..]
+        .iter()
+        .map(|path| path.last().map_or("", String::as_str))
+        .collect();
+    let expected = ["North", "South", "West"].map(|g| [g; 4]).concat();
+    assert_eq!(categories, expected);
+    let row = |r: usize| -> Vec<String> {
+        (h..main.columns.len())
+            .map(|c| statscraft_engine::cell_text(main, r, c).trim().to_string())
+            .collect()
+    };
+    assert_eq!(
+        row(0),
+        ["7", "", "a", "", "1", "", "b", "", "4", "", "ab", ""]
+    );
+    assert_eq!(
+        row(1),
+        ["1", "", "a", "", "7", "", "b", "", "4", "", "ab", ""]
+    );
+    assert_eq!(
+        row(2),
+        ["", "12.00", "", "a", "", "4.00", "", "b", "", "8.00", "", "c"]
+    );
+}
+
 #[test]
 fn a_table_without_the_needed_variables_is_an_error() {
     let fails = |syntax: &str| run("survey_basic.sav", syntax).unwrap_err();

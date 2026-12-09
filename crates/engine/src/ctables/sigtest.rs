@@ -1143,13 +1143,17 @@ fn merged_letters(spec: &Comparetest, found: &Comparisons, row: &Row) -> Vec<Str
 
 /// Puts the letters of a COMPARETEST with MERGE=YES into the main table: after the columns of
 /// every compared category comes a column with its letters, headed by the category's key in
-/// SIMPLE style. The letters stand in the rows of the compared summary.
+/// SIMPLE style. The letters stand in the rows of the compared summary. `owners` holds, for each
+/// column of `main` after the row headers, the index in `column_entries` of the category it
+/// belongs to; letter columns belong to the category they follow, so a second merged test puts
+/// its letters after those of the first and keeps every column.
 pub(super) fn merge(
     main: &mut Table,
     spec: &Comparetest,
     found: &Comparisons,
     row_entries: &[Entry],
     column_entries: &[Entry],
+    owners: &mut Vec<usize>,
     slots: &[Slot],
 ) {
     let h = main.row_headers;
@@ -1161,15 +1165,21 @@ pub(super) fn merge(
         .collect();
     // the new columns: an old one, or the letters of a compared category
     let mut order: Vec<Result<usize, usize>> = (0..h).map(Ok).collect();
-    for (e, entry) in column_entries.iter().enumerate() {
-        order.push(Ok(h + e));
-        let last = column_entries
-            .get(e + 1)
-            .is_none_or(|next| next.term != entry.term || next.combo != entry.combo);
+    let mut new_owners = Vec::with_capacity(owners.len());
+    for (p, &e) in owners.iter().enumerate() {
+        let entry = &column_entries[e];
+        order.push(Ok(h + p));
+        new_owners.push(e);
+        let last = owners.get(p + 1).is_none_or(|&n| {
+            let next = &column_entries[n];
+            next.term != entry.term || next.combo != entry.combo
+        });
         if let (true, Some(&k)) = (last, positions.get(&(entry.term, &entry.combo[..]))) {
             order.push(Err(k));
+            new_owners.push(e);
         }
     }
+    *owners = new_owners;
     // the cell statistics follow their columns
     if let Some(stats) = main.cell_stats.as_mut() {
         let mut new_place: HashMap<usize, usize> = HashMap::new();
