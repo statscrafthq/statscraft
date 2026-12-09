@@ -2187,7 +2187,13 @@ impl Engine {
                     CovType::Vc => CovType::Diag,
                     t => t,
                 },
-                coords: command.spcoords.clone(),
+                // only a spatial structure uses the coordinates (GENLINMIXED ignores them
+                // silently otherwise, as its help says)
+                coords: if command.residual_covtype.is_spatial() {
+                    command.spcoords.clone()
+                } else {
+                    Vec::new()
+                },
             }),
             regwgt: command.analysis_weight.clone(),
             save: Vec::new(),
