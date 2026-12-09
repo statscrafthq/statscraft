@@ -58,6 +58,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - DISPLAY NAMES, INDEX, VARIABLES, LABELS and DICTIONARY leave out the scratch variables of pending transformations, which the data never holds, and number the other variables as the data will hold them; DISPLAY SCRATCH lists them.
 - PRINT and WRITE show system variables such as $CASENUM and $DATE, in the formats the manual gives them.
 - WRITE BOM=YES gives a file in the default encoding, UTF-8, a byte order mark; before, only a named UTF encoding got one. PRINT, PRINT EJECT and PRINT SPACE take BOM=YES or NO as WRITE does.
+- APPLY DICTIONARY with one SOURCE variable, TARGET and NEWVARS makes the TARGET variables the data lacks from the SOURCE variable, with its dictionary entry and no values.
 
 ## 0.62.0 (2026-12-08)
 

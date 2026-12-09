@@ -12,6 +12,7 @@ use crate::{Cell, Engine, Error, Table, format_value};
 use statscraft_data::{Dataset, MissingValues, NewValues, Values, cut_to};
 use statscraft_syntax::{
     AlterTarget, AlterType, ApplyDictionary, AttributeChange, Command, FileOption, FormatType,
+    VarItem,
 };
 
 /// Today as YYYY-MM-DD, from the system clock (UTC).
@@ -462,6 +463,24 @@ impl Engine {
             for name in &source_names {
                 if data.variable_index(name).is_none() {
                     data.copy_variable(&source, name, &blank)?;
+                }
+            }
+        }
+        // with SOURCE and TARGET, a TARGET name the active dataset lacks is made from the one
+        // SOURCE variable, with its dictionary entry and no values
+        if let (true, true, Some(items), [from]) = (
+            apply.newvars,
+            one_to_many,
+            &apply.target,
+            source_names.as_slice(),
+        ) {
+            let data = self.dataset.get_or_insert_with(|| Dataset::new(0));
+            let blank = vec![None; data.case_count()];
+            for item in items {
+                if let VarItem::Name(name) = item
+                    && data.variable_index(name).is_none()
+                {
+                    data.copy_variable_as(&source, from, name, &blank)?;
                 }
             }
         }

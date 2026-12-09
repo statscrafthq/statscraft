@@ -280,6 +280,15 @@ fn save_and_get_keep_drop_and_rename_and_apply_dictionary() {
     );
     let id = s.dataset().unwrap().variable("id").unwrap();
     assert_eq!(id.value_labels(), [(Value::Number(1.0), "one".to_string())]);
+    // with NEWVARS a target the data lacks is made from the source, with no values
+    run(
+        &mut s,
+        "APPLY DICTIONARY FROM * /SOURCE VARIABLES=points /TARGET VARIABLES=id fresh /NEWVARS.",
+    );
+    let data = s.dataset().unwrap();
+    let fresh = data.variable("fresh").unwrap();
+    assert_eq!(fresh.value_labels(), [(Value::Number(1.0), "one".to_string())]);
+    assert!(numbers(data, "fresh").iter().all(Option::is_none));
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
