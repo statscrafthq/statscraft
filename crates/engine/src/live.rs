@@ -307,15 +307,18 @@ impl Request {
     }
 
     /// Hands a run's folder to the session for this run and later ones, or checks in it alone;
-    /// INSERT and INCLUDE start from the syntax file's folder when the caller runs one.
+    /// INSERT and INCLUDE start from the syntax file's folder when the caller runs one. A run
+    /// that stopped after some commands is a result with `ok` false that holds their output.
     pub fn run_or_check(&self, session: &mut Session) -> Result<RunResult, Vec<Failure>> {
         let dir = self.folder()?;
         session.set_base_dir(self.syntax_folder()?.map(Path::to_path_buf));
-        if self.action == Action::Check {
-            return session.check_in(dir, &self.source, self.lines);
-        }
-        session.set_work_dir(dir.to_path_buf())?;
-        session.run(&self.source, self.lines)
+        let ran = if self.action == Action::Check {
+            session.check_in(dir, &self.source, self.lines)
+        } else {
+            session.set_work_dir(dir.to_path_buf())?;
+            session.run(&self.source, self.lines)
+        };
+        ran.or_else(|errors| session.stopped_result(errors))
     }
 
     /// The file of an Export: `path` as given when absolute, else in the caller's folder.
@@ -881,7 +884,9 @@ impl Desk {
         match request.action {
             Action::Run => {
                 let mut result = request.run_or_check(&mut self.session);
-                if let Ok(result) = &mut result {
+                if let Ok(result) = &mut result
+                    && result.ok
+                {
                     let syntax = last_syntax(&self.session);
                     result.trail = Some(keep_trail(self, &syntax));
                 }
@@ -897,8 +902,11 @@ impl Desk {
                 if let (None, Some(dir)) = (own, caller) {
                     self.session.set_work_dir(dir.to_path_buf())?;
                 }
-                let mut result = self.session.run(&text, request.lines);
-                if let Ok(result) = &mut result {
+                let ran = self.session.run(&text, request.lines);
+                let mut result = ran.or_else(|errors| self.session.stopped_result(errors));
+                if let Ok(result) = &mut result
+                    && result.ok
+                {
                     // the window's own text is the trail of this run
                     result.trail = Some(format!("syntax window {}", window.name));
                 }

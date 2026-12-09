@@ -1224,7 +1224,9 @@ impl App {
         self.windows_closed(root, &closed);
     }
 
-    fn finish(&mut self, after: After, mut result: Result<RunResult, Vec<Failure>>) {
+    fn finish(&mut self, after: After, result: Result<RunResult, Vec<Failure>>) {
+        // a run that stopped at an error shows the output of the commands before it
+        let mut result = result.or_else(|errors| self.session.stopped_result(errors));
         self.view.data_changed();
         for view in self.windows.data_views() {
             view.data_resize = None;
@@ -1251,6 +1253,7 @@ impl App {
                 // changed nothing
                 if request.action == Action::Run
                     && let Ok(r) = &mut result
+                    && r.ok
                 {
                     let syntax = live::last_syntax(&self.session);
                     r.trail = Some(live::keep_trail(&mut self.windows, &syntax));
@@ -1258,6 +1261,7 @@ impl App {
                 let _ = reply.send(live::reply(&mut result, &request));
                 if request.action == Action::Check {
                     self.status = match &result {
+                        Ok(r) if !r.ok => Err(error_text(&r.errors)),
                         Ok(r) => Ok(t_args(
                             "core-checked-commands",
                             &[("count", r.commands.len().into())],
@@ -1294,7 +1298,9 @@ impl App {
                 self.show(result, "syntax editor", Some(id));
             }
             After::Window((request, reply), id) => {
-                if let Ok(r) = &mut result {
+                if let Ok(r) = &mut result
+                    && r.ok
+                {
                     let name = self
                         .windows
                         .syntax(id)
@@ -1397,10 +1403,23 @@ impl App {
         editor: Option<WindowId>,
     ) -> bool {
         let from_editor = editor.is_some();
+        let errors = match &result {
+            Ok(r) => r.errors.clone(),
+            Err(errors) => errors.clone(),
+        };
         if let Some(w) = editor.and_then(|id| self.windows.syntax_mut(id)) {
-            w.errors = result.as_ref().err().cloned().unwrap_or_default();
+            w.errors = errors.clone();
         }
-        match result.map(|r| r.commands) {
+        let result = result.map(|r| {
+            let note = r.stop_note();
+            let mut outputs = r.commands;
+            // a run that stopped: the note goes after the output of its last command
+            if let (Some(note), Some(last)) = (note, outputs.last_mut()) {
+                last.tables.push(note);
+            }
+            outputs
+        });
+        match result {
             Ok(outputs) => {
                 let mut shown = None;
                 let mut added = Vec::new();
@@ -1421,6 +1440,10 @@ impl App {
                 }
                 if let Some(id) = shown {
                     self.front(id);
+                }
+                if !errors.is_empty() {
+                    self.status = Err(error_text(&errors));
+                    return false;
                 }
                 let last = self.session.log.last();
                 let summary = last.and_then(|e| e.result.as_ref().ok());

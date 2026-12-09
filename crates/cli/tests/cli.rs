@@ -267,9 +267,60 @@ fn a_failing_run_saves_nothing() {
     assert_eq!(report["ok"], false);
     assert_eq!(report["errors"][0]["line"], 4);
     assert_eq!(report["errors"][0]["command"], "FREQUENCIES");
+    // the commands before the error are reported, but nothing of theirs is kept
+    assert_eq!(report["commands"].as_array().unwrap().len(), 3, "{report}");
+    assert_eq!(report["saved"], false);
     let description = dir.json(&["describe", "-s", "t1", "--json"]);
     assert_ne!(label_of(&description, "age"), "Changed");
     assert_eq!(std::fs::read(&session).unwrap(), bytes);
+}
+
+/// A run that stops at an error shows the output of the commands before it and writes it to the
+/// workbook, with a note of where it stopped; a file written before the error stays and is named.
+#[test]
+fn a_run_that_stops_shows_and_exports_the_output_before_the_error() {
+    let dir = Workdir::new("stopped");
+    let syntax = format!(
+        "{}\nFREQUENCIES gender.\nSAVE OUTFILE='kept.sav'.\nFREQUENCIES no_such_variable.\n\
+         FREQUENCIES region.",
+        get_fixture("survey_basic.sav")
+    );
+    let out = dir.run(&["run", "--xlsx", "stopped.xlsx", "-e", &syntax]);
+    assert!(!out.status.success());
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("### "), "the tables before the error: {text}");
+    assert!(text.contains("written before the error: kept.sav"), "{text}");
+    assert!(text.contains("stopped after 3 command(s)"), "{text}");
+    let errors = String::from_utf8_lossy(&out.stderr);
+    assert!(errors.contains("error: line 4"), "{errors}");
+    assert!(dir.0.join("kept.sav").exists());
+    let cells: String = workbook_parts(&dir.0.join("stopped.xlsx"))
+        .into_iter()
+        .map(|(_, text)| text)
+        .collect();
+    assert!(cells.contains("Run stopped"), "the note of where it stopped");
+    assert!(cells.contains("no_such_variable"), "the error in the note");
+
+    let out = dir.run(&["run", "--json", "-e", &syntax]);
+    assert!(!out.status.success());
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["ok"], false);
+    assert_eq!(report["errors"][0]["line"], 4);
+    let names: Vec<&str> = report["commands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["GET", "FREQUENCIES", "SAVE"]);
+    assert_eq!(report["written"], serde_json::json!(["kept.sav"]));
+    assert!(out.stderr.is_empty(), "the JSON alone tells it");
+
+    // an error before any command ran is reported as before, with no commands
+    let out = dir.run(&["run", "--json", "-e", "FREQUENCIS gender."]);
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["ok"], false);
+    assert!(report.get("commands").is_none(), "{report}");
 }
 
 #[test]

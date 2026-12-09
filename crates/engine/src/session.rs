@@ -1,6 +1,7 @@
 //! Syntax text run against a dataset that is kept between runs: the one path shared by
 //! `statscraft run`, the window's Run button and the window's live session. Splits, selects,
-//! parses and executes; a run is all or nothing.
+//! parses and executes; for the session a run is all or nothing, while the output of the
+//! commands before an error stays (`Session::take_stopped`).
 
 use crate::{Cell, Changes, Engine, Table, cell_text, header_text};
 use serde::{Deserialize, Serialize};
@@ -237,9 +238,48 @@ pub struct RunResult {
     /// Set by `Session` when the run changed the dataset it keeps; the command line sets it
     /// when it wrote the session file.
     pub saved: bool,
+    /// A run that stopped at an error (`ok` false): the error. `commands` then holds the
+    /// commands before it, and nothing of the session changed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub errors: Vec<Failure>,
+    /// A run that stopped: the files its commands wrote before the error, which stay.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub written: Vec<String>,
 }
 
 impl RunResult {
+    /// A run that stopped at `errors` after the commands of `stopped`, as `ok` false.
+    pub fn stopped(errors: Vec<Failure>, stopped: Stopped) -> Self {
+        Self {
+            ok: false,
+            session: None,
+            trail: None,
+            commands: stopped.commands,
+            changes: Changes::default(),
+            dataset: None,
+            saved: false,
+            errors,
+            written: stopped.written,
+        }
+    }
+
+    /// A run that stopped: a table that says where and why, to follow the tables of the
+    /// commands before the error in a workbook or an output window. None for a run that did not.
+    pub fn stop_note(&self) -> Option<Table> {
+        if self.ok {
+            return None;
+        }
+        let errors = self.errors.iter().map(|f| vec![Cell::Text(f.text())]);
+        let end = "The run stopped at this error. The tables before this note come from the \
+                   commands that ran before it; the run's changes to the data were not kept.";
+        Some(Table {
+            title: "Run stopped".into(),
+            columns: vec!["Note".into()],
+            rows: errors.chain([vec![Cell::Text(end.into())]]).collect(),
+            ..Table::default()
+        })
+    }
+
     /// What `statscraft run` prints: pretty JSON, or Markdown tables and a summary.
     pub fn output(&self, json: bool, check_only: bool) -> String {
         self.output_with(json, check_only, false)
@@ -253,41 +293,16 @@ impl RunResult {
             return serde_json::to_string_pretty(&value).expect("plain data") + "\n";
         }
         let mut out = String::new();
-        for command in &self.commands {
-            for table in &command.tables {
-                markdown(&mut out, table);
+        commands_markdown(&mut out, &self.commands, vega_lite);
+        if !self.ok {
+            // the errors go to standard error, after this
+            for file in &self.written {
+                let _ = writeln!(out, "written before the error: {file}");
             }
-            for chart in &command.charts {
-                markdown(&mut out, &chart.data_table());
-                if vega_lite {
-                    let spec = serde_json::to_string_pretty(&chart.vega_lite());
-                    let _ = writeln!(out, "```json\n{}\n```\n", spec.expect("plain data"));
-                }
-            }
-            // OUTPUT MODIFY: the items as they are now, by their place in the document
-            for document in &command.modified {
-                for item in &document.items {
-                    let place = format!("{}, item {}", document.document, item.position + 1);
-                    match item.table.as_ref().filter(|_| !item.deleted) {
-                        Some(table) => {
-                            let hidden = if table.hidden { " (hidden)" } else { "" };
-                            let _ = writeln!(out, "changed in {place}{hidden}:\n");
-                            markdown(&mut out, table);
-                        }
-                        None => {
-                            let _ = writeln!(out, "deleted from {place}\n");
-                        }
-                    }
-                }
-            }
-            for warning in &command.warnings {
-                let _ = writeln!(
-                    out,
-                    "warning: line {}: {}",
-                    command.first_line,
-                    with_command(&command.name, warning)
-                );
-            }
+            let count = self.commands.len();
+            let end = "nothing of the session changed";
+            let _ = writeln!(out, "stopped after {count} command(s); {end}");
+            return out;
         }
         let c = &self.changes;
         let list = |out: &mut String, title: &str, names: &[String]| {
@@ -335,6 +350,46 @@ impl RunResult {
             }
         }
         value
+    }
+}
+
+/// The tables, charts, changed output items and warnings of `commands`, in Markdown.
+fn commands_markdown(out: &mut String, commands: &[CommandResult], vega_lite: bool) {
+    for command in commands {
+        for table in &command.tables {
+            markdown(out, table);
+        }
+        for chart in &command.charts {
+            markdown(out, &chart.data_table());
+            if vega_lite {
+                let spec = serde_json::to_string_pretty(&chart.vega_lite());
+                let _ = writeln!(out, "```json\n{}\n```\n", spec.expect("plain data"));
+            }
+        }
+        // OUTPUT MODIFY: the items as they are now, by their place in the document
+        for document in &command.modified {
+            for item in &document.items {
+                let place = format!("{}, item {}", document.document, item.position + 1);
+                match item.table.as_ref().filter(|_| !item.deleted) {
+                    Some(table) => {
+                        let hidden = if table.hidden { " (hidden)" } else { "" };
+                        let _ = writeln!(out, "changed in {place}{hidden}:\n");
+                        markdown(out, table);
+                    }
+                    None => {
+                        let _ = writeln!(out, "deleted from {place}\n");
+                    }
+                }
+            }
+        }
+        for warning in &command.warnings {
+            let _ = writeln!(
+                out,
+                "warning: line {}: {}",
+                command.first_line,
+                with_command(&command.name, warning)
+            );
+        }
     }
 }
 
@@ -521,6 +576,8 @@ impl Session {
         source: &str,
         lines: Option<(u32, u32)>,
     ) -> Result<RunResult, Vec<Failure>> {
+        // a refused folder runs nothing: no earlier run's output may pass for this one's
+        self.stopped = Stopped::default();
         absolute(dir)?;
         let mut job = self.job(source, lines, true);
         job.engine.work_dir = Some(dir.to_path_buf());
@@ -812,6 +869,17 @@ impl Session {
     /// that failed before any command ran; taking it empties it.
     pub fn take_stopped(&mut self) -> Stopped {
         std::mem::take(&mut self.stopped)
+    }
+
+    /// `errors` of the last run, as a result that holds what the run did before them when it
+    /// stopped after some commands (see `RunResult::stopped`); else the errors as they are.
+    pub fn stopped_result(&mut self, errors: Vec<Failure>) -> Result<RunResult, Vec<Failure>> {
+        let stopped = self.take_stopped();
+        match stopped.commands.is_empty() {
+            true => Err(errors),
+            // no command ran before the error: the errors alone tell what happened
+            false => Ok(RunResult::stopped(errors, stopped)),
+        }
     }
 
     /// The syntax of the run that `undo` would take back.
@@ -1329,6 +1397,8 @@ fn run(
                 || macros_changed
                 || kept_before != kept(&engine)),
         commands: outputs,
+        errors: Vec::new(),
+        written: Vec::new(),
     };
     Ok((engine, result, summary))
 }

@@ -307,6 +307,17 @@ fn describe_help_check_and_runs_that_build_on_each_other() {
     assert_eq!(result["errors"][0]["line"], 1);
     assert_eq!(result["errors"][0]["column"], 1);
     assert!(text(&error).contains("line 1, column 1"));
+    // a run that stops after some commands reports their output with the error
+    let stopped = client.call(
+        "run_syntax",
+        json!({ "syntax": "FREQUENCIES young.\nFREQUENCIES nothing.", "session": "t1" }),
+    );
+    assert_eq!(stopped["isError"], false);
+    let result = &stopped["structuredContent"];
+    assert_eq!(result["ok"], false);
+    assert_eq!(result["errors"][0]["line"], 2);
+    assert_eq!(result["commands"][0]["name"], "FREQUENCIES");
+    assert!(text(&stopped).contains("error: line 2"), "{stopped}");
     let kept = std::fs::read_to_string(&trail).unwrap();
     assert!(
         kept.starts_with("* Agent 20") && kept.contains(&syntax),
