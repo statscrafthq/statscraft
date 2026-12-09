@@ -676,7 +676,7 @@ pub(crate) fn choose_units(
             return (k0, w0);
         }
         let (mut k, mut w, mut e) = (k0, w0.clone(), e0);
-        let mut go_on = down || k0 < max;
+        let mut go_on = (down || k0 < max) && !past(deadline);
         while go_on {
             let (k1, start) = match down {
                 true => {
