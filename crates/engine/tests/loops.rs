@@ -137,7 +137,11 @@ fn vectors_read_and_assign_elements() {
     assert!(
         result.commands.iter().any(|c| c.warnings == [read]),
         "{:?}",
-        result.commands.iter().map(|c| &c.warnings).collect::<Vec<_>>()
+        result
+            .commands
+            .iter()
+            .map(|c| &c.warnings)
+            .collect::<Vec<_>>()
     );
     assert_eq!(
         result.commands.last().unwrap().warnings,

@@ -1184,12 +1184,14 @@ mod tests {
                 title: "Fruit".into(),
                 format: String::new(),
                 maximum: None,
+                minimum: None,
                 variable: None,
             },
             value_axis: ChartAxis {
                 title: "Count".into(),
                 format: "F8.0".into(),
                 maximum: None,
+                minimum: None,
                 variable: None,
             },
             legend: (series.len() > 1).then(|| "Household".into()),
@@ -1401,6 +1403,7 @@ mod tests {
             title: "Cumulative Percent".into(),
             format: "PCT8.1".into(),
             maximum: Some(100.0),
+            minimum: None,
             variable: None,
         });
         let s = scene(&c, 600.0, Paper::Light).unwrap();

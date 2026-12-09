@@ -666,7 +666,8 @@ KNN c (MLEVEL=N) WITH x {second} /PARTITION VARIABLE=part /RESCALE COVARIATE=NON
 
 #[test]
 fn too_many_neighbors_are_cut_in_a_search_and_refused_when_fixed() {
-    let six = "DATA LIST FREE / g x.\nBEGIN DATA\n1 1.0\n1 2.0\n1 1.5\n2 5.0\n2 6.0\n2 5.5\nEND DATA.\n";
+    let six =
+        "DATA LIST FREE / g x.\nBEGIN DATA\n1 1.0\n1 2.0\n1 1.5\n2 5.0\n2 6.0\n2 5.5\nEND DATA.\n";
     // three folds of two: a training case has four neighbors outside its fold, so the search
     // runs from 1 to 4, with a warning
     let mut engine = Engine::default();
@@ -697,7 +698,9 @@ fn too_many_neighbors_are_cut_in_a_search_and_refused_when_fixed() {
         .expect("an error")
         .to_string();
     assert!(
-        error.contains("10 neighbors") && error.contains("6 training cases") && error.contains("at most 5"),
+        error.contains("10 neighbors")
+            && error.contains("6 training cases")
+            && error.contains("at most 5"),
         "{error}"
     );
 }

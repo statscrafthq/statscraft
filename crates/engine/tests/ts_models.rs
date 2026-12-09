@@ -538,7 +538,10 @@ fn tsplot_split_uniform_shares_the_axis_and_the_overall_mean() {
     // UNIFORM, the default: one axis from 1 to 30 and the line at 11 in both groups
     let uniform = [(Some(1.0), Some(30.0), 11.0); 2];
     assert_eq!(line("TSPLOT y /FORMAT=REFERENCE.\n"), uniform);
-    assert_eq!(line("TSPLOT y /SPLIT=UNIFORM /FORMAT=REFERENCE.\n"), uniform);
+    assert_eq!(
+        line("TSPLOT y /SPLIT=UNIFORM /FORMAT=REFERENCE.\n"),
+        uniform
+    );
     // SCALE: each group on its own, the line at the group's mean
     assert_eq!(
         line("TSPLOT y /SPLIT=SCALE /FORMAT=REFERENCE.\n"),

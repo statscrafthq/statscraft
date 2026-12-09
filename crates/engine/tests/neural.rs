@@ -412,7 +412,10 @@ fn mlp_warns_when_training_ends_worse_than_the_mean() {
         let x1 = f64::from(i * 7 % 23) / 2.3;
         let x2 = f64::from(i * 5 % 11) / 2.2;
         let noise = (f64::from(i * 13 % 7) - 3.0) / 3.0;
-        rows.push_str(&format!("{x1} {x2} {}\n", (3.0 + 2.0 * x1 - 1.5 * x2 + noise) * 1e-6));
+        rows.push_str(&format!(
+            "{x1} {x2} {}\n",
+            (3.0 + 2.0 * x1 - 1.5 * x2 + noise) * 1e-6
+        ));
     }
     let fit = |rescale: &str| {
         let mut engine = Engine::default();
@@ -434,7 +437,9 @@ fn mlp_warns_when_training_ends_worse_than_the_mean() {
     // the default rescaling fits well: no warning
     let rescaled = fit("");
     assert!(
-        rescaled.iter().all(|w| !w.contains("relative error in training")),
+        rescaled
+            .iter()
+            .all(|w| !w.contains("relative error in training")),
         "{rescaled:?}"
     );
 }
