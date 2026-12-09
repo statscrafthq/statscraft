@@ -7,10 +7,13 @@ Read a data file and make it the active dataset.
 ## Syntax
 
 ```text
-GET FILE='path' | handle [/KEEP=varlist] [/DROP=varlist] [/RENAME=(old = new) ...] [/MAP].
+GET FILE='path' | handle [LOCK=YES | NO] [PASSWORD='text'] [/KEEP=varlist [ALL]] [/DROP=varlist]
+    [/RENAME=(old = new) ...] [/MAP].
 ```
 
 KEEP, DROP and RENAME work in the order written, as in ADD FILES. MAP lists the variables as the options before it leave them, each with its name in the file; it may come as often as you like.
+
+ALL at the end of KEEP keeps the other variables after the ones named. LOCK and PASSWORD are read and change nothing: encrypted data files cannot be read.
 
 ## Example
 

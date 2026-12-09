@@ -7,8 +7,8 @@ Combine the variables of several data files case by case or by key.
 ## Syntax
 
 ```text
-MATCH FILES /FILE=* | 'path' | dataset [/RENAME=(old = new) ...] [/IN=var]
-            [/TABLE='path' | dataset | * [/RENAME=...] [/IN=var] ...]
+MATCH FILES /FILE=* | 'path' [PASSWORD='text'] | dataset [/RENAME=(old = new) ...] [/IN=var]
+            [/TABLE='path' [PASSWORD='text'] | dataset | * [/RENAME=...] [/IN=var] ...]
             /FILE=... [/BY varlist] [/FIRST=var] [/LAST=var]
             [/MAP] [/KEEP=varlist [ALL]] [/DROP=varlist].
 ```
@@ -19,7 +19,7 @@ With BY, cases with equal keys are joined; every file must be sorted by the keys
 
 RENAME and IN follow their FILE or TABLE; BY, FIRST, LAST, MAP, KEEP and DROP follow every FILE and TABLE. IN (with BY) adds a variable that is 1 for the cases that file or table has, else 0. FIRST and LAST (with BY) add one that is 1 for the first or the last case of each key. These are F1.0 and go at the end, IN first; KEEP and DROP cannot name them. MAP lists the variables of the result at that point with their names in each file.
 
-The result has the documents of every file and keeps the weight when every weighted file uses the same variable and KEEP or DROP leave it; otherwise a warning says so. ALL at the end of KEEP keeps the other variables after the ones named.
+The result has the documents of every file and keeps the weight when every weighted file uses the same variable and KEEP or DROP leave it; otherwise a warning says so. ALL at the end of KEEP keeps the other variables after the ones named. PASSWORD after a FILE or TABLE is read and changes nothing: encrypted data files cannot be read.
 
 ## Example
 

@@ -301,7 +301,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         summary: "Start an input program: commands that build the cases of a new active dataset.",
         syntax: "INPUT PROGRAM.\n\
                  \x20 DATA LIST, REREAD, REPEATING DATA, END CASE, END FILE and transformations\n\
-                 END INPUT PROGRAM.\n\
+                 \x20 END INPUT PROGRAM.\n\
                  The commands run again and again, each time from the top, until a DATA LIST runs out\n\
                  of data or END FILE runs. Each run builds a case at its end, or at each END CASE when\n\
                  the program has one. Before each case the variables are blank or system-missing again,\n\
@@ -497,11 +497,12 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "GET",
         summary: "Read a data file and make it the active dataset.",
-        syntax: "GET FILE='path' | handle [LOCK=YES | NO] [PASSWORD='text'] [/KEEP=varlist] [/DROP=varlist]\n\
+        syntax: "GET FILE='path' | handle [LOCK=YES | NO] [PASSWORD='text'] [/KEEP=varlist [ALL]] [/DROP=varlist]\n\
                  \x20   [/RENAME=(old = new) ...] [/MAP].\n\
                  KEEP, DROP and RENAME work in the order written, as in ADD FILES. MAP lists the variables as the\n\
                  options before it leave them, each with its name in the file; it may come as often as you like.\n\
-                 LOCK and PASSWORD are read and change nothing: encrypted data files cannot be read.",
+                 ALL at the end of KEEP keeps the other variables after the ones named. LOCK and PASSWORD\n\
+                 are read and change nothing: encrypted data files cannot be read.",
         example: "GET FILE='survey.sav'.\n\
                  GET FILE='survey.sav' /KEEP=id region satisfaction spend.\n\
                  GET FILE='survey.sav' /DROP=ch_web TO ch_email /RENAME=(spend = monthly_bill) /MAP.",
@@ -664,7 +665,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         syntax: "SORT CASES [BY] varlist [(A | D)] [varlist [(A | D)] ...]\n\
                  \x20   [/OUTFILE='path' [INDEX=NO | YES] [SIZE=n]] [/PASSPROTECT PASSWORD=NONE].\n\
                  A is ascending (the default), D descending; a direction covers the variables before it.\n\
-                 System-missing sorts lowest. Cases with equal keys keep their order. OUTFILE saves the\n\
+                 System-missing sorts lowest. Strings sort by character code: capitals before small letters,\n\
+                 accented letters after z. Cases with equal keys keep their order. OUTFILE saves the\n\
                  sorted cases to a data file as SAVE would; INDEX and SIZE change nothing, since the file\n\
                  has no index. Files are never encrypted, so a password is refused.",
         example: "GET FILE='survey.sav'.\n\
@@ -2755,7 +2757,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  \x20   [/REORDERNOMINAL [INPUT=NO | YES] [TARGET=NO | YES]]\n\
                  \x20   [/RESCALE [INPUT=ZSCORE[(MEAN=0 SD=1)] | MINMAX[(MIN=0 MAX=100)] | NONE] [TARGET=BOXCOX[(MEAN=0 SD=1)] | NONE]]\n\
                  \x20   [/TRANSFORM [MERGESUPERVISED=YES[(PVALUE=0.05)] | NO] [MERGEUNSUPERVISED=NO | YES[([ORDINAL] [NOMINAL] [MINPCT=10])]]\n\
-                 \x20               [BINNING=SUPERVISED[(PVALUE=0.05)] | NONE] [SELECTION=YES[(PVALUE=0.05)] | NO] [CONSTRUCTION=YES[(ROOT=feature)] | NO]]\n\
+                 \x20               [BINNING=SUPERVISED[(PVALUE=0.05)] | NONE] [SELECTION=YES[(PVALUE=0.05)] | NO] [CONSTRUCTION=NO | YES[(ROOT=feature)]]]\n\
                  \x20   [/CRITERIA SUFFIX([TARGET='_transformed'] [INPUT='_transformed'])]\n\
                  \x20   /OUTFILE PREPXML='file'.\n\
                  Every word is written in full and each subcommand given once. ADP looks at the data and\n\
@@ -6462,7 +6464,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "ADD FILES",
         summary: "Append the cases of several data files, matching variables by name.",
-        syntax: "ADD FILES /FILE=* | 'path' | dataset [/RENAME=(old = new) ...] [/IN=var]\n\
+        syntax: "ADD FILES /FILE=* | 'path' [PASSWORD='text'] | dataset [/RENAME=(old = new) ...] [/IN=var]\n\
                  \x20         /FILE=... [/RENAME=...] [/IN=var] [/BY varlist] [/FIRST=var] [/LAST=var]\n\
                  \x20         [/MAP] [/KEEP=varlist [ALL]] [/DROP=varlist].\n\
                  FILE=* is the active dataset; a dataset name (DATASET NAME), quoted or not, is that open\n\
@@ -6478,15 +6480,16 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  result at that point with their names in each file.\n\
                  The result has the documents of every file. It stays weighted only when every file is\n\
                  weighted by the same variable; otherwise a warning says so. ALL at the end of KEEP keeps the other variables after\n\
-                 the ones named.",
+                 the ones named. PASSWORD after a FILE is read and changes nothing: encrypted data files\n\
+                 cannot be read.",
         example: "ADD FILES /FILE=* /FILE='wave2.sav' /RENAME=(q1_new = q1) /DROP=tmp.",
         parse: files::add_files,
     },
     CommandSpec {
         name: "MATCH FILES",
         summary: "Combine the variables of several data files case by case or by key.",
-        syntax: "MATCH FILES /FILE=* | 'path' | dataset [/RENAME=(old = new) ...] [/IN=var]\n\
-                 \x20           [/TABLE='path' | dataset | * [/RENAME=...] [/IN=var] ...]\n\
+        syntax: "MATCH FILES /FILE=* | 'path' [PASSWORD='text'] | dataset [/RENAME=(old = new) ...] [/IN=var]\n\
+                 \x20           [/TABLE='path' [PASSWORD='text'] | dataset | * [/RENAME=...] [/IN=var] ...]\n\
                  \x20           /FILE=... [/BY varlist] [/FIRST=var] [/LAST=var]\n\
                  \x20           [/MAP] [/KEEP=varlist [ALL]] [/DROP=varlist].\n\
                  A dataset name (DATASET NAME), quoted or not, is that open dataset and comes before a file\n\
@@ -6502,7 +6505,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  them. MAP lists the variables of the result at that point with their names in each file.\n\
                  The result has the documents of every file and keeps the weight when every weighted file\n\
                  uses the same variable and KEEP or DROP leave it; otherwise a warning says so. ALL at the end of KEEP keeps the other variables after\n\
-                 the ones named.",
+                 the ones named. PASSWORD after a FILE or TABLE is read and changes nothing: encrypted data\n\
+                 files cannot be read.",
         example: "MATCH FILES /FILE=* /TABLE='regions.sav' /BY region.",
         parse: files::match_files,
     },
@@ -6541,7 +6545,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "UPDATE",
         summary: "Replace values of a primary file with the values of transaction files, by key.",
-        syntax: "UPDATE FILE=* | 'path' | dataset [/RENAME=(old = new) ...] [/IN=var]\n\
+        syntax: "UPDATE FILE=* | 'path' [PASSWORD='text'] | dataset [/RENAME=(old = new) ...] [/IN=var]\n\
                  \x20      /FILE=... [/RENAME=...] [/IN=var] [/FILE=...] /BY varlist\n\
                  \x20      [/MAP] [/KEEP=varlist [ALL]] [/DROP=varlist].\n\
                  The first FILE is the primary file, which may hold each key once; the others are\n\
@@ -6553,7 +6557,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  DROP cannot name it. MAP lists the variables at that point with their names in each file.\n\
                  There is no FIRST or LAST, since every key gives one case. The weight and the documents\n\
                  follow MATCH FILES. FILE=* cannot follow TEMPORARY. ALL at the end of KEEP keeps the other variables after\n\
-                 the ones named.",
+                 the ones named. PASSWORD after a FILE is read and changes nothing: encrypted data files\n\
+                 cannot be read.",
         example: "UPDATE FILE='customers.sav' /FILE='changes.sav' /IN=changed /BY id.",
         parse: files::update,
     },
@@ -7414,8 +7419,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  names are cut to 32 bytes and made unique; before Stata 14 a name that is not ASCII becomes\n\
                  v and its position. Variable labels and the file label keep 80 bytes. Value labels go with\n\
                  numeric variables, for whole values up to 2147483620 (80 bytes each for Stata 8). Dates\n\
-                 become %td days since 1960, dates with a time %tc milliseconds; times and other numbers\n\
-                 are plain. User-missing values stay valid values unless MISSING=RECODE. Text is UTF-8 from\n\
+                 become %td days since 1960, dates with a time %tc milliseconds (VERSION 8 and 9: %td days\n\
+                 with the time as a fraction of the day); times and other numbers are plain. User-missing values stay valid values unless MISSING=RECODE. Text is UTF-8 from\n\
                  Stata 14 on, else in ENCODING (default: the system's code page).\n\
                  SAS: TYPE=SAS /VERSION=X writes a transport file (the layout of version 5, which SAS and\n\
                  other software read); the other SAS versions are not written. Names are cut to 8 bytes,\n\

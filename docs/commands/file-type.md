@@ -15,7 +15,7 @@ FILE TYPE MIXED | GROUPED | NESTED [FILE='path' | handle] [ENCODING='name']
 
 RECORD TYPE value ... / DATA LIST ... pairs follow, then END FILE TYPE.
 
-MIXED: each record of a listed type is a case; others are skipped. GROUPED: the records with one CASE value make one case (CASE required). NESTED: the RECORD TYPE commands go from the highest level to the lowest; each lowest-level record is a case with the values of the records above it. Defaults: WILD=NOWARN (WARN for grouped), DUPLICATE and MISSING WARN for grouped and NOWARN for nested, ORDERED=YES (grouped only); DUPLICATE=CASE (nested) makes a case of a record that has no records below it.
+MIXED: each record of a listed type is a case; others are skipped. GROUPED: the records with one CASE value make one case (CASE required). NESTED: the RECORD TYPE commands go from the highest level to the lowest; each lowest-level record is a case with the values of the records above it. Defaults: WILD=NOWARN (WARN for grouped), DUPLICATE and MISSING WARN for grouped and NOWARN for nested, ORDERED=YES (grouped only); DUPLICATE=CASE (nested) makes a case of a record that another record of its type follows before any record below it, so not of such a record at the end of the file.
 
 ## Example
 
