@@ -53,6 +53,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - CNLR: a parameter fixed by an equality, or by a bound the estimates rest on, gets no standard error or confidence interval, and the standard errors and degrees of freedom of the others are those of the free parameters.
 - CNLR: with LOSS and a weight that the model program recomputes, the fit now reaches the minimum of the weighted loss; before, the change of the weight was left out of the search direction.
 - CNLR: with LOSS, SAVE DERIVATIVES writes derivatives of the loss for every parameter, also for those the derivatives program leaves out; before, these were derivatives of the predicted value.
+- CNLR: LFTOLERANCE (or FTOLERANCE) now decides how far the bounds and linear constraints may be missed; bounds that can only be met within it no longer stop the run.
 
 ## 0.62.0 (2026-12-08)
 

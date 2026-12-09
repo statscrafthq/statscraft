@@ -35,8 +35,11 @@
 //!   the iterations of one inner minimization; CRSHTOL moves a starting value that lies within
 //!   that relative distance of a bound onto it; STEPLIMIT bounds the length of a step to that
 //!   factor of the length of the parameters (at least 1); FTOLERANCE, LFTOLERANCE and NFTOLERANCE
-//!   the violation of constraints that counts as met; LSTOLERANCE the accuracy of the line
-//!   search (a curvature condition with that constant, which extends the step); OPTOLERANCE and
+//!   the violation of constraints that counts as met (a start that misses a bound or linear
+//!   constraint by at most LFTOLERANCE is taken, the constraint moved to pass through it, and two
+//!   bounds of one parameter that cross by at most twice LFTOLERANCE meet at their middle);
+//!   LSTOLERANCE the accuracy of the line search (a curvature condition with that constant,
+//!   which extends the step); OPTOLERANCE and
 //!   FPRECISION: the iterations end when the gradient on the free parameters is at most the
 //!   square root of the larger of the two times one plus the objective; ISTEP: a step longer than
 //!   that stops the run as unbounded.
@@ -89,6 +92,7 @@ fn resolve_bounds(
     bounds: &[ParameterBound],
     parameters: &[String],
     functions: &[String],
+    lftol: f64,
 ) -> Result<Bounds, Error> {
     let p = parameters.len();
     let mut out = Bounds {
@@ -164,10 +168,16 @@ fn resolve_bounds(
         }
     }
     for (j, name) in parameters.iter().enumerate() {
-        if out.lo[j] > out.hi[j] {
+        if out.lo[j] > out.hi[j] + 2.0 * lftol {
             return Err(Error(format!(
                 "CNLR /BOUNDS: the bounds of {name} exclude every value"
             )));
+        }
+        if out.lo[j] > out.hi[j] {
+            // bounds that cross by at most twice LFTOLERANCE are both met within it at their middle
+            let middle = 0.5 * (out.lo[j] + out.hi[j]);
+            out.lo[j] = middle;
+            out.hi[j] = middle;
         }
     }
     Ok(out)
@@ -247,8 +257,9 @@ fn inequalities(bounds: &Bounds, p: usize) -> Vec<Inequality> {
 }
 
 /// The point nearest `x` that meets every constraint (alternating projections, Dykstra's
-/// correction); None when none is found.
-fn feasible_start(x: &[f64], constraints: &[Inequality]) -> Option<Vec<f64>> {
+/// correction), or when they cannot all hold a point that misses none by more than `tol`
+/// (LFTOLERANCE); None when none is found.
+fn feasible_start(x: &[f64], constraints: &[Inequality], tol: f64) -> Option<Vec<f64>> {
     let violation = |x: &[f64]| {
         constraints
             .iter()
@@ -286,7 +297,7 @@ fn feasible_start(x: &[f64], constraints: &[Inequality]) -> Option<Vec<f64>> {
             return Some(x);
         }
     }
-    (violation(&x) <= 1e-9).then_some(x)
+    (violation(&x) <= tol).then_some(x)
 }
 
 /// An orthonormal basis of the null space of the rows `a` (as vectors of length `p`).
@@ -862,13 +873,21 @@ fn solve(
             }
         }
     }
-    let constraints = inequalities(bounds, p);
-    let x0 = feasible_start(&x0, &constraints).ok_or_else(|| {
+    let mut constraints = inequalities(bounds, p);
+    let x0 = feasible_start(&x0, &constraints, settings.lftol).ok_or_else(|| {
         Error(format!(
             "CNLR: no point meets the bounds and the linear constraints (LFTOLERANCE {})",
             settings.lftol
         ))
     })?;
+    // a constraint the start misses (by at most LFTOLERANCE) counts as met: it is moved to pass
+    // through the start, so every later point stays within the tolerance as well
+    for c in constraints.iter_mut() {
+        let g = dot(&c.a, &x0) - c.b;
+        if g < 0.0 || (c.equality && g != 0.0) {
+            c.b += g;
+        }
+    }
     let mut tol = Tolerances {
         iterations: settings.minor,
         gradient: settings.gradient,
@@ -990,7 +1009,13 @@ impl Engine {
         }
         let functions = seen;
         let parameters: Vec<String> = program.parameters.iter().map(|q| q.name.clone()).collect();
-        let bounds = resolve_bounds(&command.bounds, &parameters, &functions)?;
+        let feasibility = f64::EPSILON.sqrt();
+        let lftol = command
+            .criteria
+            .lftolerance
+            .or(command.criteria.ftolerance)
+            .unwrap_or(feasibility);
+        let bounds = resolve_bounds(&command.bounds, &parameters, &functions, lftol)?;
         if !bounds.nonlinear.is_empty() && program.constraints.is_empty() {
             return Err(Error(
                 "CNLR: a bound on a constrained function needs a CONSTRAINED FUNCTIONS program right before CNLR"
@@ -1034,7 +1059,6 @@ impl Engine {
         let linear_count = bounds.rows.len();
         let optolerance = criteria.optolerance.unwrap_or(f64::EPSILON.powf(0.8));
         let fprecision = criteria.fprecision.unwrap_or(f64::EPSILON.powf(0.9));
-        let feasibility = f64::EPSILON.sqrt();
         let settings = Settings {
             iterations: criteria.iterations.map_or(
                 (50).max(3 * (p + linear_count) + 10 * nonlinear_count),
@@ -1048,10 +1072,7 @@ impl Engine {
             crshtol: criteria.crshtol.unwrap_or(0.01),
             steplimit: criteria.steplimit.unwrap_or(2.0),
             ftol: criteria.ftolerance.unwrap_or(feasibility),
-            lftol: criteria
-                .lftolerance
-                .or(criteria.ftolerance)
-                .unwrap_or(feasibility),
+            lftol,
             nftol: criteria
                 .nftolerance
                 .or(criteria.ftolerance)
