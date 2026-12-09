@@ -767,6 +767,21 @@ impl Engine {
                 ));
             }
             left_out.extend(names.iter().map(|n| n.to_string()));
+            // MISSING names analysis variables: a variable left out leaves its list too
+            let mut missing = Vec::new();
+            for (items, how) in &command.common.missing {
+                let names_now = &prep.analysis_names;
+                let kept: Vec<VarItem> =
+                    crate::optimal_scaling::resolve(WHO, items, names_now, names_now)?
+                        .into_iter()
+                        .filter(|n| !names.iter().any(|f| f.eq_ignore_ascii_case(n)))
+                        .map(VarItem::Name)
+                        .collect();
+                if !kept.is_empty() {
+                    missing.push((kept, *how));
+                }
+            }
+            command.common.missing = missing;
             command.analysis = (command.analysis.iter().enumerate())
                 .map(|(list, (_, spec))| {
                     let kept: Vec<VarItem> = (prep.avars.iter().enumerate())

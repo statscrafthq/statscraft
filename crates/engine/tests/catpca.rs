@@ -1162,6 +1162,14 @@ fn a_variable_with_one_category_is_left_out() {
          /PRINT=QUANT(price k) /PLOT=TRANS(k) LOADING(taste TO k) PROJCENTR(k, taste price).",
     );
     assert!(t.iter().any(|t| t.title == "Model Summary"));
+    // a MISSING list that names it, alone or as the end of a TO range, leaves it out too
+    for missing in ["k(PASSIVE MODEIMPU)", "taste TO k(PASSIVE MODEIMPU)"] {
+        let t = tables(&format!(
+            "COMPUTE k = 1.\nCATPCA taste price service k /ANALYSIS=taste price service k \
+             (LEVEL=NUME)\n/MISSING={missing}."
+        ));
+        assert!(t.iter().any(|t| t.title == "Model Summary"), "{missing}");
+    }
     // with one variable left there is nothing to analyse
     let error = run_error(&format!(
         "{DATA}COMPUTE k = 1.\nCATPCA taste k /ANALYSIS=taste k (LEVEL=NUME)."
