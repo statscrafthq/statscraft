@@ -559,3 +559,37 @@ fn season_ignores_use_under_split_file() {
     assert!(saf[8..].iter().all(Option::is_some), "{saf:?}");
     same(&saf, &values(&without, "SAF_1"));
 }
+
+#[test]
+fn curvefit_names_why_a_model_is_not_fitted() {
+    // tours moved far from 0: the squared and cubed terms are the linear one to working
+    // precision, a tolerance of 0, whichever of the two the solver notices
+    let r = run(
+        "COMPUTE far = tours + 1E6.\nCURVEFIT /VARIABLES=visitors WITH far /MODEL=QUADRATIC CUBIC.",
+    );
+    for model in ["Quadratic", "Cubic"] {
+        assert!(
+            r.warnings
+                .iter()
+                .any(|w| w.contains(model) && w.contains("tolerance is below")),
+            "{model}: {:?}",
+            r.warnings
+        );
+    }
+    // a dependent that does not vary
+    let r = run("COMPUTE flat = 3.\nCURVEFIT /VARIABLES=flat WITH tours /MODEL=LINEAR.");
+    assert!(
+        r.warnings.iter().any(|w| w.contains("does not vary")),
+        "{:?}",
+        r.warnings
+    );
+    // three distinct values of the independent cannot carry the four cubic parameters
+    let r = run(
+        "COMPUTE few = MOD($CASENUM, 3).\nCURVEFIT /VARIABLES=visitors WITH few /MODEL=CUBIC.",
+    );
+    assert!(
+        r.warnings.iter().any(|w| w.contains("too few distinct cases")),
+        "{:?}",
+        r.warnings
+    );
+}

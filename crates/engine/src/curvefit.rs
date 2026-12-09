@@ -367,9 +367,18 @@ impl Engine {
                 };
                 let (xs, yl): (Vec<Vec<f64>>, Vec<f64>) = rows.into_iter().unzip();
                 let g = vec![1.0; xs.len()];
-                let ls = least_squares(&xs, &yl, &c, &g, constant).filter(|ls| ls.df_res() > 0.0);
+                let ls = least_squares(&xs, &yl, &c, &g, constant);
+                // why a fit fails: the dependent (in the model's metric) does not vary, fewer
+                // distinct values of the independent than parameters (or no residual degrees of
+                // freedom), or terms that depend on each other (a tolerance of 0)
+                let flat = yl.iter().all(|v| *v == yl[0]);
+                let mut distinct: Vec<f64> = used.iter().map(|&k| x[k]).collect();
+                distinct.sort_by(f64::total_cmp);
+                distinct.dedup();
+                let parameters = xs.first().map_or(0, Vec::len) + usize::from(constant);
+                let few = distinct.len() < parameters;
                 match ls {
-                    Some(ls) if ls.tolerance >= tolerance => {
+                    Some(ls) if ls.df_res() > 0.0 && ls.tolerance >= tolerance => {
                         stored.push(Stored {
                             dependent: d,
                             model,
@@ -377,12 +386,19 @@ impl Engine {
                         });
                         fitted.push(Fitted { model, ls });
                     }
-                    Some(_) => warnings.push(format!(
-                        "the {} model of {dependent} is not fitted: a term's tolerance is below {tolerance}",
+                    _ if flat => warnings.push(format!(
+                        "the {} model of {dependent} cannot be fitted: the dependent does not vary",
                         label(model)
                     )),
-                    None => warnings.push(format!(
-                        "the {} model of {dependent} cannot be fitted: too few distinct cases",
+                    ref ls if few || ls.as_ref().is_some_and(|ls| ls.df_res() <= 0.0) => {
+                        warnings.push(format!(
+                            "the {} model of {dependent} cannot be fitted: too few distinct cases",
+                            label(model)
+                        ))
+                    }
+                    // terms that depend on each other have a tolerance of 0
+                    _ => warnings.push(format!(
+                        "the {} model of {dependent} is not fitted: a term's tolerance is below {tolerance}",
                         label(model)
                     )),
                 }
