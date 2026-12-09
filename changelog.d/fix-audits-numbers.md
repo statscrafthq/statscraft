@@ -10,3 +10,4 @@
 - [RELIABILITY](docs/commands/reliability.md) MODEL=PARALLEL and STRICTPARALLEL give the goodness-of-fit test for scales of many items in very large or very small units, where it used to be empty or called the covariance matrix singular.
 - [TREE](docs/commands/tree.md) grows CRT and QUEST trees for a dependent of more than 126 categories (QUEST up to 127 when a predictor is nominal); SAVE PREDPROB then saves the first 126 probabilities, with a warning.
 - [TREE](docs/commands/tree.md) CRT splits a dependent of three or more classes by a nominal predictor of up to 32 categories, the limit the syntax sets, instead of stopping with an error above 20 categories in a node.
+- [PROXSCAL](docs/commands/proxscal.md) gives the space the size that fits its transformed proximities best when the iterations stop, so the distances no longer depend on the iteration the run stops at.

@@ -966,6 +966,11 @@ pub(crate) fn iterate(
             break;
         }
     }
+    if relaxed {
+        // a relaxed step overshoots the size of the space, so where the iterations stop would
+        // decide it: the result takes the size that fits the transformed proximities best
+        dilate(problem, &dhat, &mut z, &a);
+    }
     if fixed.is_some() {
         // back to the fixed coordinates; the distances and the transformed proximities with them
         z.iter_mut().flatten().for_each(|v| *v /= scale);
