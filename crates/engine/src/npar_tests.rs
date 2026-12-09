@@ -886,20 +886,59 @@ pub(crate) fn accurate_mean(pairs: &[(f64, f64)]) -> Option<f64> {
     (total > 0.0).then(|| (sum + carry) / total)
 }
 
+/// How far apart two numbers computed from data of magnitude up to `scale` can land when they
+/// are equal in decimal: 4 units in the last place of the scale. Data are decimals, so values
+/// equal in decimal behave as equal whatever the unit of the data.
+pub(crate) fn decimal_tolerance(scale: f64) -> f64 {
+    4.0 * f64::EPSILON * scale
+}
+
 /// A cut point computed from the data (a mean or a midpoint) can land a rounding error away
 /// from a value that equals it in decimal: the midpoint of 0.1 and 0.7 is 0.39999999999999997,
-/// not the stored 0.4. A data value within 4 units in the last place of the largest magnitude
-/// of the data is taken for the cut itself, so it falls on the side the test gives to values
-/// equal to the cut whatever the unit of the data.
+/// not the stored 0.4. A data value within the decimal tolerance of the largest magnitude of
+/// the data is taken for the cut itself, so it falls on the side the test gives to values
+/// equal to the cut.
 pub(crate) fn snap_cut(cut: f64, values: &[f64]) -> f64 {
     let scale = values.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
-    let tolerance = 4.0 * f64::EPSILON * scale;
+    let tolerance = decimal_tolerance(scale);
     values
         .iter()
         .copied()
         .filter(|x| (x - cut).abs() <= tolerance)
         .min_by(|a, b| (a - cut).abs().total_cmp(&(b - cut).abs()))
         .unwrap_or(cut)
+}
+
+/// Differences (with their weights) for a signed-rank test, those equal in decimal made equal:
+/// 0.3 - 0.1 is 0.19999999999999998 and 0.5 - 0.3 is 0.2, one tie in the data. A difference
+/// within the decimal tolerance of 0 becomes 0, and an absolute difference within it of the
+/// smallest of its group takes that value, keeping its sign. `scale` is the largest magnitude
+/// of the values the differences are taken from.
+pub(crate) fn decimal_ties(differences: &[(f64, f64)], scale: f64) -> Vec<(f64, f64)> {
+    let tolerance = decimal_tolerance(scale);
+    let mut out: Vec<(f64, f64)> = differences
+        .iter()
+        .map(|&(d, w)| (if d.abs() <= tolerance { 0.0 } else { d }, w))
+        .collect();
+    let mut order: Vec<usize> = (0..out.len()).collect();
+    order.sort_by(|&a, &b| out[a].0.abs().total_cmp(&out[b].0.abs()));
+    // each group is measured from its first member, so a chain of close values cannot grow
+    let mut first: Option<f64> = None;
+    for i in order {
+        let size = out[i].0.abs();
+        match first {
+            Some(start) if size - start <= tolerance => out[i].0 = start.copysign(out[i].0),
+            _ => first = Some(size),
+        }
+    }
+    out
+}
+
+/// The largest magnitude of the values of a pair of variables, for `decimal_ties`.
+pub(crate) fn pair_scale(pairs: &[(f64, f64, f64)]) -> f64 {
+    pairs
+        .iter()
+        .fold(0.0_f64, |m, (a, b, _)| m.max(a.abs()).max(b.abs()))
 }
 
 /// The median of weighted values as the runs and median tests define it: the middle case, or
@@ -1450,6 +1489,7 @@ fn wilcoxon(run: &mut Run, pairs: &[(Variable, Variable)]) -> Vec<Table> {
     for ((x, y), name) in pairs.iter().zip(&names) {
         let cases = paired_values(run, x, y);
         let differences: Vec<(f64, f64)> = cases.iter().map(|(a, b, w)| (a - b, *w)).collect();
+        let differences = decimal_ties(&differences, pair_scale(&cases));
         let signed = SignedRanks::new(&differences);
         let SignedRanks {
             sp,

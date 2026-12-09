@@ -40,7 +40,7 @@ use crate::examine::lilliefors;
 use crate::means::is_valid;
 use crate::npar_groups::{Grouped, moses_p, run_bounds};
 use crate::npar_tests::{
-    SignedRanks, accurate_mean, cochran, friedman, ks_cdf, ks_extremes, ks_problem, marginal_statistic, middle,
+    SignedRanks, accurate_mean, cochran, decimal_ties, pair_scale, friedman, ks_cdf, ks_extremes, ks_problem, marginal_statistic, middle,
     runs_exact, runs_sd, runs_z, sign_exact, smirnov_p_pi, snap_cut, tally, text,
 };
 use crate::random::{Random, time_seed};
@@ -1104,6 +1104,10 @@ impl<'d> Np<'d> {
             .iter()
             .map(|&c| (number_value(v, c) - theta, self.weights[c]))
             .collect();
+        let scale = cases
+            .iter()
+            .fold(theta.abs(), |m, &c| m.max(number_value(v, c).abs()));
+        let differences = decimal_ties(&differences, scale);
         let signed = SignedRanks::new(&differences);
         let n = signed.np + signed.nn;
         let sd = signed.variance().sqrt();
@@ -2076,6 +2080,7 @@ impl<'d> Np<'d> {
         );
         match test {
             Paired::Wilcoxon => {
+                let differences = decimal_ties(&differences, pair_scale(&triples));
                 let signed = SignedRanks::new(&differences);
                 let n = signed.np + signed.nn;
                 let sd = signed.variance().sqrt();
