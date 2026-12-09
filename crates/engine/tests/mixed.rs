@@ -2390,3 +2390,34 @@ MIXED y BY g /FIXED=g /RANDOM=INTERCEPT | SUBJECT(s) SOLUTION
         );
     }
 }
+
+#[test]
+fn saved_fixed_part_df_say_why_they_are_empty() {
+    // The data of the test above: the Hessian of the covariance parameters is not positive
+    // definite, so DFFIXP is empty, now with a warning for SAVE. By hand: FXPRED_1 is the group
+    // mean, and SEFIXP of a g = 1 case is sqrt((UN(1,1) + intercept variance) / 3) from the
+    // printed estimates 2.8605208 and 0.4620833, the variance of one subject's value over
+    // three subjects.
+    let (engine, _) = run("DATA LIST FREE /y g s.
+BEGIN DATA
+2.7 1 1  5.3 2 1  6.1 1 2  4.0 2 2  3.3 1 3  4.8 2 3
+END DATA.
+MIXED y BY g /FIXED=g /RANDOM=INTERCEPT | SUBJECT(s)
+ /REPEATED=g | SUBJECT(s) COVTYPE(UN) /SAVE=FIXPRED SEFIXP DFFIXP.");
+    let data = engine.dataset().unwrap();
+    let value = |name: &str| match data.variable(name).unwrap().values() {
+        statscraft_data::Values::Numeric(v) => v.get(0),
+        _ => panic!("{name} is a string"),
+    };
+    assert!((value("FXPRED_1").unwrap() - 12.1 / 3.0).abs() < 1e-8);
+    let se = ((2.860520833333333_f64 + 0.46208333333333307) / 3.0).sqrt();
+    assert!((value("SEFIXP_1").unwrap() - se).abs() < 1e-6);
+    assert_eq!(value("DFFIXP_1"), None);
+    assert!(
+        engine.warnings().iter().any(|w| w.contains(
+            "MIXED: SAVE for y: the Hessian of the covariance parameters is not positive definite, so the degrees of freedom are not defined; the values of SEFIXP and DFFIXP that need them are empty"
+        )),
+        "{:?}",
+        engine.warnings()
+    );
+}

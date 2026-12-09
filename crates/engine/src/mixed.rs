@@ -4334,6 +4334,7 @@ impl Engine {
             let saved = |t: MixedTemp| command.save.iter().any(|(s, _)| *s == t);
             let want_df = saved(MixedTemp::Dfpred);
             let wanted = want_df || saved(MixedTemp::Sepred);
+            let (fixed_se, fixed_df) = (saved(MixedTemp::Sefixp), saved(MixedTemp::Dffixp));
             let mut values: Vec<[f64; 7]> = vec![[f64::NAN; 7]; n];
             let mut empty = Vec::new();
             for (gi, cases) in model.groups.iter().enumerate() {
@@ -4360,6 +4361,19 @@ impl Engine {
                 for (a, &i) in cases.iter().enumerate() {
                     let fixpred = dot(&model.x[i], &e.beta);
                     let (_, se, df) = part.inf.estimate(&model.x[i]);
+                    // only what is saved counts
+                    if fixed_se || fixed_df {
+                        let se = if fixed_se { se } else { 1.0 };
+                        let df = if fixed_df { df } else { 1.0 };
+                        if let Some(why) = part.inf.empty_reason(se, df) {
+                            warn_empty(
+                                &mut empty,
+                                &format!("SAVE for {dep_text}"),
+                                why,
+                                "values of SEFIXP and DFFIXP",
+                            );
+                        }
+                    }
                     // PRED as x b + z u: the case's own random columns
                     let (sepred, dfpred) = match &predict {
                         Some(pr) if wanted => {
