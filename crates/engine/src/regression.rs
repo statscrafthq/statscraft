@@ -1165,14 +1165,25 @@ impl Engine {
                     .map(|&i| order.iter().map(|&j| m[i][j]).collect())
                     .collect()
             };
-            // with PAIRWISE the smallest count of a pair stands for C, and the smallest sum of
-            // weights of a pair for W, so that the intercept's variance s2 / W and the residual
-            // df C - p* rest on the same cases (equal to C without REGWGT)
+            // with PAIRWISE the smallest count of a pair stands for C and that pair's sum of
+            // weights for W, so that the intercept's variance s2 / W and the residual df C - p*
+            // rest on the same cases (W equals C without REGWGT)
             let pairs = || {
                 order
                     .iter()
                     .flat_map(|&i| order.iter().map(move |&j| (i, j)))
             };
+            // among pairs with equal counts, the smallest W
+            let (pair_c, pair_w) = pairs().map(|(i, j)| (mo.c[i][j], mo.w[i][j])).fold(
+                (f64::INFINITY, f64::INFINITY),
+                |a, b| {
+                    if b.0 < a.0 || (b.0 == a.0 && b.1 < a.1) {
+                        b
+                    } else {
+                        a
+                    }
+                },
+            );
             let eq = Equation {
                 names: order.iter().map(|&i| names[i].clone()).collect(),
                 texts: order
@@ -1183,12 +1194,8 @@ impl Engine {
                 var: order.iter().map(|&i| mo.cov[i][i]).collect(),
                 mean: order.iter().map(|&i| mo.mean[i]).collect(),
                 cov: sub(&mo.cov),
-                c: pairs()
-                    .map(|(i, j)| mo.c[i][j])
-                    .fold(f64::INFINITY, f64::min),
-                w: pairs()
-                    .map(|(i, j)| mo.w[i][j])
-                    .fold(f64::INFINITY, f64::min),
+                c: pair_c,
+                w: pair_w,
                 origin: command.origin,
             };
             // C is a sum of weights: at 1 or less the variances have no degrees of freedom
