@@ -3404,6 +3404,8 @@ fn walk_data() -> statscraft_data::Dataset {
 /// part of the warning). The walk's own data makes them: nothing else may warn.
 const MINIMAL_WARNINGS: &[(&str, &str)] = &[
     ("Binomial Test", "give a cut point or two values to test it"),
+    // three two-level factors in four profiles: the fit reproduces every preference
+    ("Conjoint", "as many terms, with the constant"),
     (
         "Define Multiple Response Sets",
         "label the value 1 differently",
