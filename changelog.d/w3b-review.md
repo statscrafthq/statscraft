@@ -1,0 +1,3 @@
+- [REGRESSION](docs/commands/regression.md) treats a dependent whose spread is negligible next to its mean as constant also after MISSING=MEANSUBSTITUTION or with REGWGT, and with MISSING=PAIRWISE and REGWGT the intercept's variance rests on the same pair of variables as the case count.
+- [GENLOG](docs/commands/genlog.md) and [LOGLINEAR](docs/commands/loglinear.md) mark the same parameters as infinite whether a covariate is near 0 or shifted far from it, such as x + 1000000.
+- [GLM](docs/commands/glm.md) repeated measures with MMATRIX and PRINT=TEST(MMATRIX) also shows the transformation that WSFACTOR builds, after the MMATRIX one.
