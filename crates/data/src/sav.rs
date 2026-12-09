@@ -149,7 +149,8 @@ impl Dataset {
             let width = (column.data_type() == &DataType::Utf8View).then(|| {
                 // the declared width is in the format (A10, AHEX20 for 10 bytes); the reader's
                 // storage width is padded
-                let declared = statscraft_sav::constants::SavFormat::string_width(&format).unwrap_or(0);
+                let declared =
+                    statscraft_sav::constants::SavFormat::string_width(&format).unwrap_or(0);
                 // text of a code-page file can take more bytes in UTF-8 than its width: the
                 // variable widens to its longest value, so nothing is cut
                 let width = declared.max(longest(column.as_ref()));

@@ -478,6 +478,8 @@ fn ahex_shows_a_string_in_hex_at_twice_its_width() {
     let name = data.variable("name").unwrap();
     assert_eq!((name.format(), name.string_width()), ("AHEX8", Some(4)));
     assert_eq!(strings(data, "name")[0], "Anna");
+}
+
 /// A file holds document lines of 80 bytes, so SAVE splits a longer line into lines of at most
 /// 80 bytes between characters: 90 letters become 80 and 10, and 79 letters followed by õõ
 /// (2 bytes each in UTF-8) become 79 letters and õõ, with no letter cut in two.
