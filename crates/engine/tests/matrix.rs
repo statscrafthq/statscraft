@@ -1000,6 +1000,31 @@ fn read_fixed_fields_take_a_short_record_as_blank_to_its_end() {
         [["row1", "7", "8", "NaN"], ["row2", "4", "5", "6"]]
     );
     assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+#[test]
+fn write_with_a_format_type_and_no_width_keeps_every_digit() {
+    let dir = folder("freetype");
+    run(&format!(
+        "CD '{}'.\nMATRIX.\nCOMPUTE M = {{2.5, -0.125; 12345.678, 4E-6}}.\n\
+         WRITE M /OUTFILE='f.txt' /FIELD=1 TO 80 /FORMAT=F.\n\
+         WRITE M /OUTFILE='e.txt' /FIELD=1 TO 80 /FORMAT=E.\n\
+         WRITE {{12345.678, -2.5}} /OUTFILE='c.txt' /FIELD=1 TO 80 /FORMAT=COMMA.\nEND MATRIX.",
+        dir.display()
+    ));
+    // F is the default type, so the file is the one WRITE gives without FORMAT
+    assert_eq!(
+        std::fs::read_to_string(dir.join("f.txt")).unwrap(),
+        "2.5 -0.125\n12345.678 0.000004\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join("e.txt")).unwrap(),
+        "2.5E+000 -1.25E-001\n1.2345678E+004 4E-006\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join("c.txt")).unwrap(),
+        "12,345.678 -2.5\n"
+    );
     std::fs::remove_dir_all(dir).unwrap();
 }
 

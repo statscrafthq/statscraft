@@ -54,6 +54,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - MATRIX GET of the active dataset leaves out the cases that FILTER (and USE) leave out, and stops with an error under SPLIT FILE instead of reading all groups as one.
 - MATRIX READ with fixed fields takes the fields a short record does not reach as blank (missing) instead of filling them from the next record, which shifted the rest of the matrix.
 - MATRIX MSAVE stops with an error when a name comes twice among the split, factor and data variables, or when a COV or CORR matrix is not square, instead of writing a broken matrix file.
+- MATRIX WRITE with a format type but no width (FORMAT=F, E or COMMA) writes each number with all its digits, as WRITE without FORMAT does, instead of rounding it to a whole number.
 
 ## 0.62.0 (2026-12-08)
 
