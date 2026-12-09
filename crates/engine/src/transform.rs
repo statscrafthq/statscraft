@@ -300,6 +300,7 @@ impl Engine {
         if !name.eq_ignore_ascii_case("$CASENUM")
             || !self.blocks.is_empty()
             || self.row.is_some()
+            || self.program_cases.is_some()
             || self.input.is_some()
             || self.loop_depth != 0
             || crate::rows::is_scratch(target)

@@ -3450,7 +3450,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  XSAVE; a COXREG that stops for a fault in the program drops it, one that stops for another\n\
                  error keeps it. Any other command that reads the data drops the program, as do CLEAR TIME\n\
                  PROGRAM and CLEAR TRANSFORMATIONS. A case the program gives a missing value while it is\n\
-                 missing on a variable the program names is left out.",
+                 missing on a variable the program names is left out. $CASENUM is the case's own number at\n\
+                 every event time. LAG and a scratch variable kept from case to case are errors: the row\n\
+                 before is another event time or another case.",
         example: "TIME PROGRAM.\nCOMPUTE spend_t = spend * LN(T_ + 1).",
         parse: coxreg::time_program,
     },
