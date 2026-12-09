@@ -1264,6 +1264,25 @@ fn a_waiting_time_program_stays_for_the_coxreg_of_a_later_run() {
     assert_eq!(next.settings_syntax(), text);
     assert_eq!(equation(&mut next, cox), expected);
 
+    // a vector defined before the program goes into the file with it
+    let mut vector = Session::default();
+    vector.run(DATA, None).unwrap();
+    vector
+        .run(
+            "VECTOR s = spend TO site.\nTIME PROGRAM.\nCOMPUTE spend_t = s(1) * LN(T_ + 1).",
+            None,
+        )
+        .unwrap();
+    let text = vector.settings_syntax();
+    assert_eq!(
+        text,
+        "TIME PROGRAM.\nVECTOR s = spend TO site.\nCOMPUTE spend_t = s ( 1 ) * LN ( T_ + 1 ).\n"
+    );
+    let mut next = Session::with_dataset(vector.dataset().cloned());
+    next.restore_settings(&text).unwrap();
+    assert_eq!(equation(&mut next, cox), expected);
+    assert_eq!(equation(&mut vector, cox), expected);
+
     // the end of the run ends the program's list: a COMPUTE in the next run changes the data
     let mut closed = Session::default();
     closed.run(DATA, None).unwrap();
