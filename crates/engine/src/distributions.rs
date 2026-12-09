@@ -368,7 +368,10 @@ pub(crate) fn evaluate(name: &str, p: &[f64]) -> Option<f64> {
     // stop where the tail underflows and give that point as a fake finite value
     if family == "IDF" {
         let top = matches!(distribution, "BETA" | "UNIFORM");
-        let bottom = !matches!(distribution, "CAUCHY" | "LAPLACE" | "LOGISTIC" | "NORMAL" | "T");
+        let bottom = !matches!(
+            distribution,
+            "CAUCHY" | "LAPLACE" | "LOGISTIC" | "NORMAL" | "T"
+        );
         if (x == 1.0 && !top) || (x == 0.0 && !bottom) {
             return None;
         }

@@ -537,13 +537,27 @@ fn inverses_do_not_depend_on_the_units_of_the_columns() {
         1e-15,
         "INV diagonal",
     );
-    relatively_close(&numbers(&tables[4]), &[&[1e-7], &[1e7]], 1e-15, "SOLVE diagonal");
+    relatively_close(
+        &numbers(&tables[4]),
+        &[&[1e-7], &[1e7]],
+        1e-15,
+        "SOLVE diagonal",
+    );
     // a singular matrix in mixed units is still singular: its second row is 1E-7 times its first
     for (expression, message) in [
         ("INV({1, 1E7; 1E-7, 1})", "INV needs a nonsingular matrix"),
-        ("SOLVE({1, 1E7; 1E-7, 1}, {1; 1})", "SOLVE needs a nonsingular first argument"),
-        ("{1, 1E7; 1E-7, 1} ** -1", "** with a negative power needs a nonsingular matrix"),
-        ("INV({2E-9, 4E-9; 1E6, 2E6})", "INV needs a nonsingular matrix"),
+        (
+            "SOLVE({1, 1E7; 1E-7, 1}, {1; 1})",
+            "SOLVE needs a nonsingular first argument",
+        ),
+        (
+            "{1, 1E7; 1E-7, 1} ** -1",
+            "** with a negative power needs a nonsingular matrix",
+        ),
+        (
+            "INV({2E-9, 4E-9; 1E6, 2E6})",
+            "INV needs a nonsingular matrix",
+        ),
     ] {
         let error = fails(&format!("MATRIX.\nPRINT ({expression}).\nEND MATRIX."));
         assert!(error.contains(message), "{expression}: {error}");
@@ -696,7 +710,12 @@ fn singular_values_rank_and_ginv_of_very_large_or_small_matrices() {
          CALL SVD({2, 1; 1, 2} * 1E80, U, Q, V).\n\
          PRINT Q /FORMAT=E20.12.",
     );
-    relatively_close(&numbers(&tables[0]), &[&[3e80], &[1e80]], 1e-12, "SVAL large");
+    relatively_close(
+        &numbers(&tables[0]),
+        &[&[3e80], &[1e80]],
+        1e-12,
+        "SVAL large",
+    );
     assert_eq!(numbers(&tables[1]), [[1.0]], "RANK large");
     relatively_close(
         &numbers(&tables[2]),
@@ -704,12 +723,27 @@ fn singular_values_rank_and_ginv_of_very_large_or_small_matrices() {
         1e-12,
         "GINV large",
     );
-    relatively_close(&numbers(&tables[3]), &[&[3e-165], &[1e-165]], 1e-12, "SVAL small");
+    relatively_close(
+        &numbers(&tables[3]),
+        &[&[3e-165], &[1e-165]],
+        1e-12,
+        "SVAL small",
+    );
     assert_eq!(numbers(&tables[4]), [[1.0]], "RANK small");
     let (a, b) = (2.0 / 3.0 * 1e165, -1.0 / 3.0 * 1e165);
-    relatively_close(&numbers(&tables[5]), &[&[a, b], &[b, a]], 1e-12, "GINV small");
+    relatively_close(
+        &numbers(&tables[5]),
+        &[&[a, b], &[b, a]],
+        1e-12,
+        "GINV small",
+    );
     let q = numbers(&tables[6]);
-    relatively_close(&[vec![q[0][0]], vec![q[1][1]]], &[&[3e80], &[1e80]], 1e-12, "CALL SVD");
+    relatively_close(
+        &[vec![q[0][0]], vec![q[1][1]]],
+        &[&[3e80], &[1e80]],
+        1e-12,
+        "CALL SVD",
+    );
 }
 
 #[test]
@@ -968,8 +1002,16 @@ fn mget_gives_each_group_of_a_string_split_variable_its_own_matrix() {
         .unwrap();
     assert_eq!(texts(created), [["CRS1", "2", "2"], ["CRS2", "2", "2"]]);
     let table = |name: &str| tables.iter().find(|t| t.title == name).unwrap();
-    close(&numbers(table("CRS1")), &[&[1.0, 0.4], &[0.4, 1.0]], "north");
-    close(&numbers(table("CRS2")), &[&[1.0, -0.3], &[-0.3, 1.0]], "south");
+    close(
+        &numbers(table("CRS1")),
+        &[&[1.0, 0.4], &[0.4, 1.0]],
+        "north",
+    );
+    close(
+        &numbers(table("CRS2")),
+        &[&[1.0, -0.3], &[-0.3, 1.0]],
+        "south",
+    );
 }
 
 #[test]
@@ -1418,13 +1460,18 @@ fn a_range_needs_ends_that_are_exact_whole_numbers() {
 /// The braces are checked the same way before the joined matrix is made.
 #[test]
 fn block_keeps_to_the_limit_on_elements() {
-    let error = fails("MATRIX.\nPRINT NROW(BLOCK(MAKE(10000, 1, 0), MAKE(1, 10000, 0))).\nEND MATRIX.");
+    let error =
+        fails("MATRIX.\nPRINT NROW(BLOCK(MAKE(10000, 1, 0), MAKE(1, 10000, 0))).\nEND MATRIX.");
     assert!(
         error.contains("MATRIX: a 10001x10001 matrix would hold more than 100000000 elements"),
         "{error}"
     );
     let tables = matrix("PRINT BLOCK({1, 2}, 3).");
-    close(&numbers(&tables[0]), &[&[1.0, 2.0, 0.0], &[0.0, 0.0, 3.0]], "BLOCK");
+    close(
+        &numbers(&tables[0]),
+        &[&[1.0, 2.0, 0.0], &[0.0, 0.0, 3.0]],
+        "BLOCK",
+    );
 }
 
 /// R (lab/oracles/matrix-f3/endpoints.out): pf, ppois, pnbinom and the other p functions are 1
