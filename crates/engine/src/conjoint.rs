@@ -38,6 +38,9 @@
 //! - With SUBJECT the summary is the fit to the mean responses of the subjects (equal weight
 //!   per subject), which gives the mean utilities; without it all cases are one subject.
 //! - SCOREn and SIMULn are predicted preferences on the scale of the fit (reversed for ranks).
+//! - A saturated plan (no more experimental profiles than coefficients and constant) gives a
+//!   warning, and Pearson's R and Kendall's tau of the experimental profiles no significance:
+//!   the predictions are the observed mean preferences, so both are 1 by construction.
 //! - Ties for the best simulation profile share its maximum-utility probability.
 //! - Case weights are not used, with a warning: every case counts once. The manual rules them
 //!   out of the plan and is silent on the data.
@@ -134,6 +137,13 @@ impl Plan {
         (0..self.status.len())
             .filter(|&i| self.status[i] == status)
             .collect()
+    }
+
+    /// No more experimental profiles than coefficients with the constant: every fit passes
+    /// through the mean preference of each profile.
+    fn saturated(&self) -> bool {
+        let k: usize = self.factors.iter().map(Factor::columns).sum();
+        self.of(0.0).len() <= k + 1
     }
 }
 
@@ -309,9 +319,11 @@ fn correlations(plan: &Plan, e: &Estimate) -> Vec<(&'static str, f64, f64)> {
     let df = exp.len() as f64 - 2.0;
     let t = r * (df / (1.0 - r * r)).sqrt();
     let tau = coefficient(&exp, true);
+    // a saturated fit reproduces the observed preferences, so R and tau are 1 by construction
+    let tested = |p: f64| if plan.saturated() { f64::NAN } else { p };
     let mut out = vec![
-        ("Pearson's R", r, t_p(t, df) / 2.0),
-        ("Kendall's tau", tau[0], tau[1] / 2.0),
+        ("Pearson's R", r, tested(t_p(t, df) / 2.0)),
+        ("Kendall's tau", tau[0], tested(tau[1] / 2.0)),
     ];
     let hold = plan.of(1.0);
     if hold.len() >= 2 {
@@ -565,6 +577,14 @@ impl Engine {
                     f.levels.len()
                 )));
             }
+        }
+        if plan.saturated() {
+            self.warn(
+                "CONJOINT: the model has as many terms, with the constant, as the plan has \
+                 experimental profiles, so the predictions equal the observed preferences: \
+                 Pearson's R and Kendall's tau get no significance, and a fit to one case no \
+                 standard errors",
+            );
         }
         let (kind, items) = &c.responses;
         let names = expand_in(&data, items)?;

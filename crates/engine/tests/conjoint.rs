@@ -309,6 +309,34 @@ fn ideal_levels_far_from_zero_keep_their_digits() {
     close(number(&r.rows[1][1]), 0.760638829255665);
 }
 
+/// Four profiles of three two-level factors: with the constant the fit has a coefficient per
+/// profile, so the predictions are the observed preferences and R and tau are 1 by
+/// construction; their significance is left empty, with a warning.
+#[test]
+fn a_saturated_plan_gives_no_correlation_significance() {
+    let source = "DATA LIST FREE /a b c.\nBEGIN DATA.\n1 1 1\n1 2 2\n2 1 2\n2 2 1\nEND DATA.\n\
+         DATASET NAME small.\nDATA LIST FREE /id s1 TO s4.\nBEGIN DATA.\n1 7 4 5 2\n2 3 8 6 1\n\
+         END DATA.\nCONJOINT PLAN=small /SUBJECT=id /SCORE=s1 TO s4 /PRINT=ANALYSIS.\n";
+    let mut engine = Engine::default();
+    let tables = run_on(&mut engine, source);
+    for title in [
+        "Correlations: Subject 1",
+        "Correlations: Subject 2",
+        "Correlations",
+    ] {
+        let r = table(&tables, title);
+        close(number(&r.rows[0][1]), 1.0);
+        close(number(&r.rows[1][1]), 1.0);
+        assert_eq!(r.rows[0][2], Cell::Empty, "{title}");
+        assert_eq!(r.rows[1][2], Cell::Empty, "{title}");
+    }
+    assert!(
+        engine.warnings().iter().any(|w| w.contains("as many terms")),
+        "{:?}",
+        engine.warnings()
+    );
+}
+
 /// The manual is silent on weights of the data file, so they are not used, with a warning.
 #[test]
 fn weights_are_not_used_and_say_so() {
