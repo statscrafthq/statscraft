@@ -6474,7 +6474,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  LOCALE='name' (sets DECIMAL to the decimal mark of the locale: et_EE, de_DE give COMMA,\n\
                  en_US, en_GB give DOT; OSLOCALE gives DOT; a later DECIMAL overrides it; files are always\n\
                  Unicode, so a code page in the name changes nothing), UNICODE (Statscraft always works in\n\
-                 Unicode; OFF has no effect), PRINTBACK, CCA to CCE='negative\n\
+                 Unicode; OFF has no effect), CCA to CCE='negative\n\
                  prefix,prefix,suffix,negative suffix' (custom currency formats; three commas, or three periods\n\
                  when the decimal mark is a comma; ' before a period or comma makes it text), RNG=MC | MT\n\
                  (the generator of random numbers), SEED=n | RANDOM (starts the MC generator again; a whole\n\

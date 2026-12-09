@@ -58,6 +58,15 @@ fn show_preserve_restore_cache_and_cd() {
                 .to_vec()
         )
     );
+    // SHOW-only names shorten to three letters like the SET names
+    assert_eq!(
+        one("SHOW DIR VER ENV."),
+        Command::Show(
+            ["DIRECTORY", "VERSION", "ENVIRONMENT"]
+                .map(String::from)
+                .to_vec()
+        )
+    );
     assert_eq!(
         err("SHOW NONSENSE."),
         "line 1, column 6: unknown SHOW keyword NONSENSE"

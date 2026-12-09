@@ -4,6 +4,10 @@
 then at most five one-line bullets of the main visible changes. No option-by-option lists,
 no test or verification notes, no comparisons with other software, no internal history. -->
 
+## Unreleased
+
+- [SHOW](docs/commands/show.md) takes its own names (DIRECTORY, VERSION, ENVIRONMENT and the others) shortened to three or more letters, as it already took the SET names.
+
 ## 0.62.0 (2026-12-08)
 
 Variables can now be reordered directly in the data editor, and cut, copy and paste work across both Variable View and Data View with standard keyboard shortcuts and context menus. This release also adds unit-independent results for multiple imputation and Bayesian regression, plus safer handling of undefined standard errors in KM and complex samples.

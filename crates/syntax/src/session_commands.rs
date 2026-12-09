@@ -131,7 +131,7 @@ pub const SETTINGS: &[(&str, &str, SettingEffect)] = &[
     ("OLANG", "ENGLISH", Appearance),
     ("ONUMBERS", "LABELS", Used),
     ("OVARS", "LABELS", Used),
-    ("PRINTBACK", "NONE", Used),
+    ("PRINTBACK", "NONE", Silent),
     ("REPDEFER", "NO", Silent),
     ("RESULTS", "LISTING", Silent),
     ("RNG", "MC", Used),
@@ -244,10 +244,12 @@ pub(crate) fn show(p: &mut Parser) -> PResult<Command> {
         };
         let name = setting(word)
             .or_else(|| {
-                SHOW_ONLY
-                    .iter()
-                    .copied()
+                let mut names = SHOW_ONLY.iter().copied();
+                // shortened as SET names are, an exact name first
+                names
+                    .clone()
                     .find(|s| s.eq_ignore_ascii_case(word))
+                    .or_else(|| names.find(|s| matches_keyword(word, s)))
             })
             .or_else(|| word.eq_ignore_ascii_case("$VARS").then_some("$VARS"));
         let Some(name) = name else {
