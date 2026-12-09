@@ -33,8 +33,9 @@
 //!   element; singularity of INV, SOLVE and a negative power relative to the largest element after
 //!   each row and then each column is scaled by a power of 2 to a largest element near 1, so that
 //!   the units of a column do not count; RANK and GINV ignore singular values at or below
-//!   max(r, c) * largest * 2.2e-16. GINV of a matrix with a missing or infinite element, or
-//!   with elements so large that their sums of squares overflow, is missing throughout.
+//!   max(r, c) * largest * 2.2e-16 (the decomposition runs on the matrix scaled by a power of 2
+//!   to a largest element near 1). GINV of a matrix with a missing or infinite element, or with
+//!   a singular value too large for a number, is missing throughout.
 //! - A distribution or random function whose parameters are out of range is an error.
 
 use crate::matrix_lang::{Mat, fits};
@@ -613,6 +614,10 @@ fn svd_basis(a: &Mat, full: bool) -> (Mat, Mat, Mat) {
         let (u, q, v) = svd_basis(&a.transpose(), full);
         return (v, q.transpose(), u);
     }
+    // a power of 2 brings the largest element near 1, exactly, so the sums of squares below
+    // neither overflow nor underflow; the singular values are scaled back at the end
+    let factor = unit_scale(largest(a));
+    let a = &a.map(|x| x * factor);
     let (m, n) = (a.rows, a.cols);
     let mut w = a.to_rows();
     let mut v: Vec<Vec<f64>> = (0..n)
@@ -663,7 +668,7 @@ fn svd_basis(a: &Mat, full: bool) -> (Mat, Mat, Mat) {
         for (i, x) in vector.iter().enumerate() {
             vm.set(i, k, *x);
         }
-        q.set(k, k, norms[j]);
+        q.set(k, k, norms[j] / factor);
         if norms[j] > tolerance {
             // the left vector from the oriented right one
             let u: Vec<f64> = (0..m)
@@ -712,8 +717,8 @@ fn svd_tolerance(a: &Mat, top: f64) -> f64 {
 }
 
 fn pseudo_inverse(a: &Mat) -> Mat {
-    // a missing or infinite entry, or one so large that the sums of squares overflow, leaves
-    // no singular value to trust, and the result says so
+    // a missing or infinite entry, or a singular value too large for a number, leaves no
+    // singular value to trust, and the result says so
     let missing = || Mat::filled(a.cols, a.rows, f64::NAN);
     if a.data.iter().any(|x| !x.is_finite()) {
         return missing();
@@ -1026,10 +1031,20 @@ mod tests {
         for bad in [
             Mat::new(2, 1, vec![1.0, f64::NAN]),
             Mat::new(2, 2, vec![f64::INFINITY, 0.0, 0.0, 1.0]),
-            Mat::new(2, 3, vec![1e200, 1e200, 1.0, 1e200, -1e200, 2.0]),
+            Mat::new(2, 1, vec![f64::MAX, f64::MAX]),
         ] {
             let g = call("GINV", &[bad], &random, &mut Vec::new()).unwrap();
             assert!(g.data.iter().all(|x| x.is_nan()), "{g:?}");
+        }
+        // elements whose squares overflow: the rows are orthogonal with squared length 2E400 up
+        // to the small third column, so the inverse is the transpose over 2E400, its third row
+        // below the smallest number
+        let big = Mat::new(2, 3, vec![1e200, 1e200, 1.0, 1e200, -1e200, 2.0]);
+        let g = call("GINV", &[big], &random, &mut Vec::new()).unwrap();
+        let expected = [5e-201, 5e-201, 5e-201, -5e-201, 0.0, 0.0];
+        assert_eq!((g.rows, g.cols), (3, 2));
+        for (x, y) in g.data.iter().zip(expected) {
+            assert!((x - y).abs() <= 1e-12 * 5e-201, "{g:?}");
         }
         // a wide matrix: the generalized inverse of the transpose is the transposed one
         let wide = [a.transpose()];
