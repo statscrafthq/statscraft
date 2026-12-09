@@ -806,7 +806,7 @@ fn confounded(fit: &Fit, random: &[bool]) -> Vec<bool> {
                 return false;
             }
             let order: Vec<usize> = fixed.iter().copied().chain(e.range()).collect();
-            let (_, swept) = sweep_in_order(&fit.zwz, &order, fit.eps);
+            let (_, swept) = fit.sweep(&order);
             !e.range().any(|j| swept[j])
         })
         .collect()
