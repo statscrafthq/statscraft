@@ -547,22 +547,31 @@ fn equal_rows_share_their_scores() {
 
 #[test]
 fn euclidean_measure_with_each_standardization() {
-    // (keyword, singular values, row 1 scores, column 3 scores, row 5 sd, row 5 masses)
-    let cases: [EuclidCase; 4] = [
+    // (keyword, singular values, row 1 scores, column 3 scores, row 5 sd, row 5 masses); the
+    // Euclidean measure weighs every row 1/k1 and every column 1/k2 whatever the centring
+    let cases: [EuclidCase; 5] = [
+        (
+            "RCMEAN",
+            [0.379173757743, 0.178306552997, 0.100161839778],
+            [-0.746560810203, -0.067074645158],
+            [0.718779610678, -0.540284019293],
+            [0.19595810075, 0.330233937017],
+            0.2,
+        ),
         (
             "RMEAN",
-            [0.376860992019, 0.180633590781, 0.134099470925],
-            [0.768254088091, -0.0814059573415],
-            [-0.719409177684, -0.5412085036783],
-            [0.251472231199, 0.674301202121],
-            0.168168168168,
+            [0.383003585308, 0.179171880754, 0.127359826645],
+            [0.835126411558, 0.0834894347548],
+            [-0.716053874979, 0.544167972138],
+            [0.217692136726, 0.564564246941],
+            0.2,
         ),
         (
             "CMEAN",
-            [0.37589970903, 0.189685489507, 0.114826176051],
-            [-0.749407974459, -0.146532292169],
-            [0.758050226086, -0.674549809783],
-            [0.212946314911, 0.337141657239],
+            [0.379516399522, 0.187505070932, 0.110597343603],
+            [-0.757054580942, -0.126507779173],
+            [0.703592031936, -0.670681272752],
+            [0.221943855927, 0.322028887945],
             0.2,
         ),
         (
@@ -622,8 +631,11 @@ fn euclidean_measure_with_each_standardization() {
             1e-7,
         );
     }
-    // the default standardization of the Euclidean measure is the chi-square one
+    // the default standardization is RCMEAN, and with the Euclidean measure it is not the
+    // chi-square analysis
     let t = tables(&format!("{BASE} /MEASURE=EUCLID /PRINT=RPOINTS."));
+    check(&t, "Summary", "1", "Singular Value", 0.379173757743, 1e-10);
+    let t = tables(&format!("{BASE} /MEASURE=CHISQ /PRINT=RPOINTS."));
     check(&t, "Summary", "1", "Singular Value", 0.369471436209, 1e-10);
 }
 
@@ -821,8 +833,8 @@ CORRESPONDENCE TABLE=ALL(2,3) /MEASURE=EUCLID /STANDARDIZE=RMEAN /PRINT=RPOINTS.
 ";
     let mut engine = Engine::default();
     let t = run(&mut engine, source);
-    check(&t, "Summary", "1", "Singular Value", 0.702151074921, 1e-10);
-    check(&t, "Summary", "2", "Singular Value", 0.254919336236, 1e-10);
+    check(&t, "Summary", "1", "Singular Value", 0.718021974285, 1e-10);
+    check(&t, "Summary", "2", "Singular Value", 0.248730108082, 1e-10);
     check(
         &t,
         "Summary",
@@ -831,14 +843,13 @@ CORRESPONDENCE TABLE=ALL(2,3) /MEASURE=EUCLID /STANDARDIZE=RMEAN /PRINT=RPOINTS.
         1.0,
         1e-12,
     );
-    check(&t, "Summary", "Total", "Inertia", 0.558, 1e-12);
-    let x = 1.25522684075 * 0.702151074921_f64.sqrt();
+    check(&t, "Summary", "Total", "Inertia", 0.577422222222, 1e-11);
     check(
         &t,
         "Overview Row Points",
         "2",
         "Score in Dimension / 1",
-        x,
+        1.1126405175,
         1e-9,
     );
     // the default DIMENSION=2 does not warn
@@ -1071,10 +1082,8 @@ CORRESPONDENCE TABLE=r(1,3) BY c(1,3) /PRINT=TABLE /PLOT=NONE.",
     check(&t, "Correspondence Table", "1", "c / 2", 12.0, 0.0);
     check(&t, "Correspondence Table", "2", "c / 3", 12.0, 0.0);
     assert!(
-        engine
-            .warnings()
-            .iter()
-            .any(|w| w.contains("2 cases in the table have a value of r or c that is not a whole number")),
+        engine.warnings().iter().any(|w| w
+            .contains("2 cases in the table have a value of r or c that is not a whole number")),
         "{:?}",
         engine.warnings()
     );

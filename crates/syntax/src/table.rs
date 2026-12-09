@@ -4531,7 +4531,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  found and take no part in it; each EQUAL group is added up into one category whose point all its\n\
                  members share. Empty rows and columns are left out. CHISQ analyzes the standardized residuals of\n\
                  the table; EUCLID uses STANDARDIZE: RMEAN takes out the row means, CMEAN the column means, RCMEAN\n\
-                 both (the same as CHISQ), RSUM and CSUM first bring the row or column totals to one value. The\n\
+                 both, RSUM and CSUM first bring the row or column totals to one value; EUCLID then weighs every\n\
+                 row and every column alike (masses 1/rows and 1/columns), so with RCMEAN it is not CHISQ. The\n\
                  solution has at most one dimension fewer than the smaller of the active rows and columns; the\n\
                  Summary lists every dimension with a singular value above 0.\n\
                  NORMALIZATION q gives the row scores the power (1 + q)/2 of each singular value and the column\n\

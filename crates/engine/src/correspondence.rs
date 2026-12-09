@@ -10,10 +10,12 @@
 //! - Rows (columns) in an EQUAL group are added into the group's first member, which stands
 //!   for all of them. Supplementary rows and columns and empty ones stay out of the analysis;
 //!   the margins and the grand total N are those of the active part.
-//! - Z has the cells (g_ij - a_i b_j / N) / sqrt(a_i b_j): the chi-square measure and RCMEAN take
-//!   g = f, a and b the row and column totals; RMEAN puts b = N/k2, CMEAN a = N/k1, RSUM scales
-//!   every row to N/k1 and CSUM every column to N/k2, with a = N/k1 and b = N/k2. The masses are
-//!   a/N and b/N.
+//! - The chi-square measure has the cells (f_ij - a_i b_j / N) / sqrt(a_i b_j), a and b the row
+//!   and column totals, and the masses a/N and b/N. The Euclidean measure centres g_ij - a_i b_j / N
+//!   by its standardization (RCMEAN: g = f, a and b the totals; RMEAN puts b = N/k2, CMEAN
+//!   a = N/k1; RSUM scales every row to N/k1 and CSUM every column to N/k2, with a = N/k1 and
+//!   b = N/k2) and always divides by sqrt(N/k1 N/k2), so its masses are 1/k1 and 1/k2: an
+//!   unweighted distance, and RCMEAN with it is not the chi-square analysis.
 //! - The singular value decomposition Z = K L' Lambda gives the singular values; at most
 //!   min(k1, k2) - 1 dimensions, and those with a singular value up to sqrt(k1 k2) 1e-7 are
 //!   dropped with a warning. Standard row scores are K over the root of the row mass, column
@@ -109,9 +111,19 @@ impl Div for Dual {
     }
 }
 
-/// One cell of Z with the row and column metrics a and b: `f` the count, `fi` and `fj` the row
-/// and column totals, `n` the grand total of the active table.
-fn z_cell(st: Standardize, f: Dual, fi: Dual, fj: Dual, n: Dual, k: (f64, f64)) -> [Dual; 3] {
+/// One cell of Z with the row and column metrics: `f` the count, `fi` and `fj` the row and
+/// column totals, `n` the grand total of the active table. The chi-square measure (`euclid`
+/// false) centres and weighs with the same margins; the Euclidean one centres with those of the
+/// standardization and always weighs with N/k1 and N/k2, so its masses are 1/k1 and 1/k2.
+fn z_cell(
+    st: Standardize,
+    euclid: bool,
+    f: Dual,
+    fi: Dual,
+    fj: Dual,
+    n: Dual,
+    k: (f64, f64),
+) -> [Dual; 3] {
     let (r, c) = (n / Dual::c(k.0), n / Dual::c(k.1));
     let (g, a, b) = match st {
         Standardize::Rcmean => (f, fi, fj),
@@ -120,7 +132,8 @@ fn z_cell(st: Standardize, f: Dual, fi: Dual, fj: Dual, n: Dual, k: (f64, f64)) 
         Standardize::Rsum => (f * r / fi, r, c),
         Standardize::Csum => (f * c / fj, r, c),
     };
-    [(g - a * b / n) / (a * b).sqrt(), a, b]
+    let (ma, mb) = if euclid { (r, c) } else { (a, b) };
+    [(g - a * b / n) / (ma * mb).sqrt(), ma, mb]
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -168,6 +181,8 @@ struct Setup {
     row_groups: Vec<Vec<usize>>,
     column_groups: Vec<Vec<usize>>,
     standardize: Standardize,
+    /// MEASURE=EUCLID: the metric is N/k1 and N/k2 whatever the standardization.
+    euclid: bool,
     /// DIMENSION when given; 2 otherwise.
     dimension: Option<usize>,
     /// The powers of the singular values on the row and the column scores.
@@ -277,10 +292,19 @@ fn solve(s: &Setup) -> Result<Solution, String> {
     }
     let k = (k1 as f64, k2 as f64);
     let n: f64 = ar.iter().map(|&i| row_total[i]).sum();
-    let st = s.standardize;
+    let (st, euclid) = (s.standardize, s.euclid);
     let c = Dual::c;
     let cell = |i: usize, j: usize| {
-        z_cell(st, c(f[i][j]), c(row_total[i]), c(column_total[j]), c(n), k).map(|d| d.v)
+        z_cell(
+            st,
+            euclid,
+            c(f[i][j]),
+            c(row_total[i]),
+            c(column_total[j]),
+            c(n),
+            k,
+        )
+        .map(|d| d.v)
     };
     let mut z = Mat::filled(k1, k2, 0.0);
     let mut row_mass = vec![0.0; k1];
@@ -469,6 +493,7 @@ fn solve(s: &Setup) -> Result<Solution, String> {
         let total = d(1.0, seed[3]);
         let [z, ra, cb] = z_cell(
             st,
+            euclid,
             d(pi[a][b], seed[0]),
             d(rp[a], seed[1]),
             d(cp[b], seed[2]),
@@ -1207,6 +1232,7 @@ impl Engine {
             } else {
                 command.standardize
             },
+            euclid: !chisq,
             dimension: command.dimension,
             alpha,
             beta,
@@ -1783,6 +1809,7 @@ mod tests {
             row_groups: Vec::new(),
             column_groups: Vec::new(),
             standardize: Standardize::Rcmean,
+            euclid: false,
             dimension: Some(2),
             alpha: 0.5,
             beta: 0.5,
@@ -1807,10 +1834,16 @@ mod tests {
             let m: f64 = pi.iter().zip(g).map(|(p, x)| p * x).sum();
             pi.iter().zip(g).map(|(p, x)| p * x * x).sum::<f64>() / n - m * m / n
         };
-        for standardize in [Standardize::Rcmean, Standardize::Csum, Standardize::Rmean] {
+        for (standardize, euclid) in [
+            (Standardize::Rcmean, false),
+            (Standardize::Rcmean, true),
+            (Standardize::Csum, true),
+            (Standardize::Rmean, true),
+        ] {
             let make = |c: Vec<Vec<f64>>| {
                 let mut s = setup(c);
                 s.standardize = standardize;
+                s.euclid = euclid;
                 solve(&s).unwrap()
             };
             let s = make(counts.clone());
