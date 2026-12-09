@@ -187,6 +187,21 @@ fn clear_transformations_drops_a_write_behind_commands_that_take_effect_at_once(
         ),
     );
     assert_eq!(std::fs::read_to_string(&file).unwrap().lines().count(), 3);
+    // an assignment to a variable the data have makes no new one: the label still waits
+    let lagged = dir.join("lagged.txt");
+    run(
+        &mut s,
+        &format!(
+            "COMPUTE id = LAG(id).\nWRITE OUTFILE='{}' /id.\nVARIABLE LABELS id 'Previous'.\n\
+             CLEAR TRANSFORMATIONS.",
+            lagged.display()
+        ),
+    );
+    assert!(!lagged.exists());
+    assert_eq!(
+        numbers(s.dataset().unwrap(), "id"),
+        [Some(1.0), Some(2.0), Some(3.0)]
+    );
     // a label for a variable that only the waiting commands make runs them first
     let made = dir.join("made.txt");
     run(
@@ -204,6 +219,36 @@ fn clear_transformations_drops_a_write_behind_commands_that_take_effect_at_once(
             .collect::<Vec<_>>(),
         ["1", "2", "3"]
     );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_cd_after_a_waiting_write_does_not_move_its_file() {
+    // the WRITE waits for the data pass inside the DO IF, and CD takes effect at once: the
+    // file still goes to the folder that was current where WRITE stands, in program order
+    let dir = folder("cd-after-write");
+    std::fs::create_dir_all(dir.join("sub")).unwrap();
+    let mut s = session();
+    run(
+        &mut s,
+        &format!(
+            "CD '{}'.\nDO IF id > 1.\nWRITE OUTFILE='kept.txt' /id.\nCD 'sub'.\nEND IF.\nEXECUTE.",
+            dir.display()
+        ),
+    );
+    let lines = std::fs::read_to_string(dir.join("kept.txt")).unwrap();
+    assert_eq!(lines.split_whitespace().collect::<Vec<_>>(), ["2", "3"]);
+    assert!(!dir.join("sub").join("kept.txt").exists());
+    // the same inside a LOOP, whose CD runs while the loop is being read
+    run(
+        &mut s,
+        &format!(
+            "CD '{}'.\nLOOP #i = 1 TO 1.\nWRITE OUTFILE='looped.txt' /id.\nCD 'sub'.\nEND LOOP.\nEXECUTE.",
+            dir.display()
+        ),
+    );
+    assert!(dir.join("looped.txt").exists());
+    assert!(!dir.join("sub").join("looped.txt").exists());
     std::fs::remove_dir_all(dir).unwrap();
 }
 

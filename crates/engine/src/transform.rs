@@ -570,6 +570,29 @@ fn block_error() -> Error {
 /// values, formats, levels, roles, widths, alignment, attributes, documents, multiple response
 /// sets, new variables, WEIGHT) and those that need no data (settings, titles, displays, file
 /// handles, output requests). A block does not hold them: they run where they stand.
+/// The commands of `unconditional_in_block` that name variables of the dataset, which may be
+/// variables that the block makes.
+pub(crate) fn names_variables(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::VariableLabels(_)
+            | Command::ValueLabels(_)
+            | Command::AddValueLabels(_)
+            | Command::MissingValues(_)
+            | Command::VariableLevel(_)
+            | Command::VariableWidth(_)
+            | Command::VariableRole(_)
+            | Command::VariableAlignment(_)
+            | Command::Attribute(_)
+            | Command::Formats(_)
+            | Command::PrintFormats(_)
+            | Command::WriteFormats(_)
+            | Command::Mrsets(_)
+            | Command::Weight(_)
+            | Command::Display(_)
+    )
+}
+
 pub(crate) fn unconditional_in_block(command: &Command) -> bool {
     matches!(
         command,

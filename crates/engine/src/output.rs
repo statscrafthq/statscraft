@@ -412,6 +412,7 @@ impl Engine {
         self.blocks.clear();
         self.scratch_assigned.clear();
         self.pending = Some(Vec::new());
+        self.pending_places.clear();
         self.pending_depth = 0;
         let warnings = std::mem::take(&mut self.warnings);
         for command in &clean.commands {
@@ -424,6 +425,7 @@ impl Engine {
     /// The transformations kept for the case-by-case pass are dropped, unrun.
     pub(crate) fn drop_pending(&mut self) {
         self.pending = None;
+        self.pending_places.clear();
         self.pending_depth = 0;
     }
 

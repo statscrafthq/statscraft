@@ -29,7 +29,7 @@
 
 use crate::dist::{normal_cdf, normal_quantile};
 use crate::random::Random;
-use crate::{Cell, Engine, Error, Table, cell_text};
+use crate::{Cell, Engine, Error, Table, written_text};
 use statscraft_data::{Dataset, Measure, Values};
 use statscraft_syntax::{Bootstrap, Command};
 use std::collections::HashMap;
@@ -189,7 +189,7 @@ fn row_labels(table: &Table) -> Vec<Vec<String>> {
         .map(|r| {
             (0..table.row_headers)
                 .map(|h| {
-                    let text = cell_text(table, r, h);
+                    let text = written_text(table, r, h);
                     if h + 1 == table.row_headers {
                         return text;
                     }

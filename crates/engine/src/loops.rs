@@ -36,6 +36,8 @@ pub(crate) struct Collecting {
     /// when the loop runs.
     header_place: Option<Place>,
     places: Vec<Option<Place>>,
+    /// The name and line of END LOOP, once it is reached: its condition is its own.
+    end_place: Option<Place>,
 }
 
 /// A command's name and first line.
@@ -59,13 +61,23 @@ impl Engine {
                     nested: 0,
                     header_place: self.place.clone(),
                     places: Vec::new(),
+                    end_place: None,
                 });
                 return Some(Ok(Vec::new()));
             }
             return None;
         }
-        // a command that takes effect at once runs where it stands, outside the loop
+        // a command that takes effect at once runs where it stands, outside the loop; the
+        // variables the loop makes exist for it, as they would outside a loop
         if crate::transform::unconditional_in_block(command) {
+            if crate::transform::names_variables(command) {
+                let collecting = self.collecting.as_ref().expect("checked above");
+                let mut made = vec![Command::Loop(collecting.header.clone())];
+                made.extend(collecting.body.iter().cloned());
+                if let Err(e) = self.declare_made(&made) {
+                    return Some(Err(e));
+                }
+            }
             return None;
         }
         // a command a loop cannot hold fails here, at its own line, not at END LOOP
@@ -84,14 +96,18 @@ impl Engine {
             }
             Command::Loop(_) => collecting.nested += 1,
             Command::EndLoop(until) if collecting.nested == 0 => {
-                let done = self.collecting.take().expect("checked above");
+                let mut done = self.collecting.take().expect("checked above");
+                done.end_place = self.place.clone();
                 return Some(self.finish_loop(done, until.as_ref()));
             }
             Command::EndLoop(_) => collecting.nested -= 1,
             _ => {}
         }
-        collecting.body.push(command.clone());
-        collecting.places.push(self.place.clone());
+        let kept = self.pinned(command);
+        let place = self.place.clone();
+        let collecting = self.collecting.as_mut().expect("checked above");
+        collecting.body.push(kept);
+        collecting.places.push(place);
         Some(Ok(Vec::new()))
     }
 
@@ -105,14 +121,24 @@ impl Engine {
             };
             if self.pending.is_none() && self.loop_needs_rows(&done, until)? {
                 self.pending = Some(Vec::new());
+                self.pending_places.clear();
                 self.pending_depth = self.blocks.len();
             }
             if let Some(pending) = self.pending.as_mut() {
                 pending.extend(flat());
+                self.pending_places.push(done.header_place.clone());
+                self.pending_places.extend(done.places.iter().cloned());
+                self.pending_places.push(self.place.clone());
                 return Ok(Vec::new());
             }
         }
-        let outcome = self.run_loop(&done.header, &done.body, &done.places, until);
+        let outcome = self.run_loop(
+            &done.header,
+            &done.body,
+            &done.places,
+            until,
+            done.end_place.as_ref(),
+        );
         // what fails outside the body (the LOOP's own values) belongs to the LOOP command
         if outcome.is_err() && self.error_command.is_none() {
             self.error_command = done.header_place;
@@ -219,6 +245,7 @@ impl Engine {
         body: &[Command],
         places: &[Option<Place>],
         until: Option<&Expr>,
+        end_place: Option<&Place>,
     ) -> Result<Vec<Table>, Error> {
         let cases = self.active()?.case_count();
         let outer: Vec<bool> = match self.active_cases() {
@@ -315,6 +342,8 @@ impl Engine {
                     warnings.append(&mut self.warnings);
                 }
                 if self.blocks.len() != depth + 1 {
+                    // found at END LOOP, which closes the loop before the DO IF
+                    self.error_command = end_place.cloned();
                     return Err(Error(
                         "a DO IF inside LOOP needs its END IF before END LOOP".into(),
                     ));
@@ -327,7 +356,16 @@ impl Engine {
                     *run &= !broken;
                 }
                 if let Some(until) = until {
-                    let truth = self.evaluator(Some(&running))?.condition(until)?;
+                    let truth = match self
+                        .evaluator(Some(&running))
+                        .and_then(|e| e.condition(until))
+                    {
+                        Ok(truth) => truth,
+                        Err(e) => {
+                            self.error_command = end_place.cloned();
+                            return Err(e);
+                        }
+                    };
                     for (run, truth) in running.iter_mut().zip(truth) {
                         // a missing condition ends the loop too
                         *run &= truth == Some(false);

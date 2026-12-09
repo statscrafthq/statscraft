@@ -141,6 +141,38 @@ impl Engine {
         }
     }
 
+    /// A transformation kept to run later with its output file pinned to the folder it was read
+    /// in, so that a CD after it in the program (which takes effect at once) does not move the
+    /// file: a relative OUTFILE of PRINT, WRITE or XSAVE becomes a whole path. A file handle
+    /// with an encoding stays as written, since the encoding goes with the handle.
+    pub(crate) fn pinned(&self, command: &Command) -> Command {
+        let pin = |file: &str| -> Option<String> {
+            if self.session.macros.resolve_file(file).1.is_some() {
+                return None;
+            }
+            let path = self.path(file);
+            let path = std::path::absolute(&path).unwrap_or(path);
+            Some(path.to_string_lossy().into_owned())
+        };
+        let mut command = command.clone();
+        match &mut command {
+            Command::Print(print) => {
+                if let Some(file) = print.outfile.as_mut()
+                    && let Some(whole) = pin(file)
+                {
+                    *file = whole;
+                }
+            }
+            Command::Xsave(xsave) => {
+                if let Some(whole) = pin(&xsave.outfile) {
+                    xsave.outfile = whole;
+                }
+            }
+            _ => {}
+        }
+        command
+    }
+
     /// Where every relative name starts, the first found: the folder of the last CD; for a
     /// syntax file (INSERT, INCLUDE, CD) the folder of the syntax file that runs, which syntax
     /// sent by a caller does not have; the folder of the window's caller; else None, the

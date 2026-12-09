@@ -397,6 +397,32 @@ fn dictionary_commands_inside_do_if_and_loop_take_effect_at_once() {
 }
 
 #[test]
+fn a_label_inside_a_block_can_name_a_variable_the_block_makes() {
+    let mut s = session();
+    // the label takes effect at once, before the loop has run: the variable it names is made
+    // for it, as COMPUTE makes it outside a block
+    run(
+        &mut s,
+        "LOOP #i = 1 TO 2.\nCOMPUTE total = #i.\nVARIABLE LABELS total 'Total'.\nEND LOOP.\nEXECUTE.",
+    );
+    let data = s.dataset().unwrap();
+    assert_eq!(data.variable("total").unwrap().label(), Some("Total"));
+    assert_eq!(numbers(data, "total"), [Some(2.0), Some(2.0), Some(2.0)]);
+    // the same inside a DO IF whose COMPUTE waits for the data pass (LAG runs case by case)
+    run(
+        &mut s,
+        "DO IF (id >= 1).\nCOMPUTE before = LAG(id).\nVARIABLE LABELS before 'Previous id'.\n\
+         END IF.\nEXECUTE.",
+    );
+    let data = s.dataset().unwrap();
+    assert_eq!(
+        data.variable("before").unwrap().label(),
+        Some("Previous id")
+    );
+    assert_eq!(numbers(data, "before"), [None, Some(1.0), Some(2.0)]);
+}
+
+#[test]
 fn ahex_shows_a_string_in_hex_at_twice_its_width() {
     let mut s = session();
     // FORMATS switches a string between A and AHEX, which is exactly twice as wide

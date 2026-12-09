@@ -155,14 +155,17 @@ fn numeric_and_string_declare_scratch_variables_that_keep_their_value() {
 #[test]
 fn an_error_case_by_case_names_the_case() {
     let mut session = data(THREE);
-    let message = error(
-        &mut session,
-        "COMPUTE #a = #a + 1.\nCOMPUTE b = (#a > 1) AND amt.",
-    );
+    let errors = session
+        .run("COMPUTE #a = #a + 1.\nCOMPUTE b = (#a > 1) AND amt.", None)
+        .unwrap_err();
+    let message = &errors[0].message;
     assert!(
-        message.contains("run case by case before this command: case 1: the right operand of AND"),
+        message.contains("run case by case at the data pass, case 1: the right operand of AND"),
         "{message}"
     );
+    // the waiting command that failed is named, with its line
+    assert_eq!(errors[0].command.as_deref(), Some("COMPUTE"), "{errors:?}");
+    assert_eq!(errors[0].line, Some(2), "{errors:?}");
 }
 
 /// The kept cases are joined in pieces as they come; 20,000 cases cross the piece boundary twice

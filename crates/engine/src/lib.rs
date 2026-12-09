@@ -940,6 +940,8 @@ pub struct Engine {
     /// The transformations kept to run case by case at the end of the pass, and how many
     /// DO IF blocks are open after them.
     pending: Option<Vec<Command>>,
+    /// The name and line of each command of `pending`, for its errors.
+    pending_places: Vec<Option<(String, u32)>>,
     pending_depth: usize,
     /// Set in an engine that runs one case of a case-by-case pass.
     row: Option<Box<rows::Row>>,
@@ -1355,6 +1357,7 @@ impl Engine {
             let transformation = is_transformation(command);
             if self.pending.is_none() && transformation && self.needs_rows(command)? {
                 self.pending = Some(Vec::new());
+                self.pending_places.clear();
                 self.pending_depth = self.blocks.len();
             }
             if self.pending.is_some() {
@@ -1367,15 +1370,20 @@ impl Engine {
                         Command::EndIf => self.pending_depth -= 1,
                         _ => {}
                     }
-                    self.pending
-                        .as_mut()
-                        .expect("checked")
-                        .push(command.clone());
+                    let kept = self.pinned(command);
+                    self.pending.as_mut().expect("checked").push(kept);
+                    self.pending_places.push(self.place.clone());
                     return Ok(Vec::new());
                 }
                 // one that takes effect at once leaves the waiting transformations, an open DO IF
                 // among them too, for the data pass, so that CLEAR TRANSFORMATIONS still drops them
                 let keeps = self.keeps_pending(command);
+                // inside a DO IF that waits, the variables the waiting commands make exist for a
+                // command that takes effect at once, as they would outside a block
+                if self.pending_depth > 0 && unconditional && transform::names_variables(command) {
+                    let waiting = self.pending.clone().unwrap_or_default();
+                    self.declare_made(&waiting)?;
+                }
                 if self.pending_depth > 0 && !unconditional && !keeps {
                     return Err(Error(
                         "this command cannot follow, inside DO IF, a transformation that runs case \

@@ -1209,10 +1209,16 @@ fn run(
     }
     // the end of the run has no command of its own: the last command that ran is the place
     engine.finish().map_err(|e| {
-        vec![Failure {
+        let mut failure = Failure {
             line: outputs.last().map(|last| last.last_line),
             ..Failure::plain("run", e.to_string())
-        }]
+        };
+        // a waiting transformation that failed in the pass names itself
+        if let Some((name, line)) = engine.error_command() {
+            failure.command = Some(name);
+            failure.line = Some(line);
+        }
+        vec![failure]
     })?;
     // what the pass at the end of the run printed shows with the last command
     let mut printed = std::mem::take(&mut engine.flushed);

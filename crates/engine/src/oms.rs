@@ -53,7 +53,7 @@
 
 use crate::output_docs::Shown;
 use crate::output_modify::ALIASES;
-use crate::{Cell, Engine, Error, Table, cell_text};
+use crate::{Cell, Engine, Error, Table, cell_text, written_text};
 use statscraft_data::Dataset;
 use statscraft_syntax::{
     ExportTarget, ImageExport, ImageTone, Instance, Oms, OmsColumns, OmsCondition, OmsKind, Omsend,
@@ -260,7 +260,7 @@ fn pivot(table: &Table, columns: &OmsColumns) -> Table {
         for c in h..table.columns.len().min(table.rows[r].len()) {
             let path = column_path(table, c, depth);
             let value = |&(place, n): &(char, usize)| match place {
-                'R' => cell_text(table, r, n - 1),
+                'R' => written_text(table, r, n - 1),
                 _ => path[n - 1].clone(),
             };
             let (rk, ck): (Vec<String>, Vec<String>) = (
@@ -418,7 +418,7 @@ impl Destination {
                 text[1].push(t.subtype.clone());
                 text[2].push(t.label.clone());
                 for i in 0..row_labels {
-                    text[3 + i].push(cell_text(table, r, i));
+                    text[3 + i].push(written_text(table, r, i));
                 }
                 numbers.push(Some(number as f64 + 1.0));
                 for &(c, i) in &at {

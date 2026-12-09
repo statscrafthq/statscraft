@@ -125,3 +125,34 @@ XGRAPH CHART=([COUNT] [BAR]) BY g [c].
     let title = spec["title"]["text"].as_str().unwrap();
     assert!(!title.contains('\\') && !title.contains('\n'), "{title}");
 }
+
+#[test]
+fn an_oms_data_file_keeps_a_row_label_as_written() {
+    // the row label columns of an OMS data file are data: no line break there
+    let dir = std::env::temp_dir().join(format!("statscraft-label-lines-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("freq.sav");
+    let source = format!(
+        "DATA LIST FREE / g.\nBEGIN DATA\n1 1 2\nEND DATA.\nVALUE LABELS g 1 'First \\n group' 2 'Second'.\n\
+         OMS /SELECT TABLES /IF SUBTYPES=['Frequencies'] /DESTINATION FORMAT=SAV OUTFILE='{}'.\n\
+         FREQUENCIES g.\nOMSEND.",
+        file.display().to_string().replace('\'', "''")
+    );
+    Session::default().run(&source, None).unwrap();
+    let data = statscraft_data::Dataset::read_sav(&file).unwrap();
+    let texts: Vec<String> = (data.variables())
+        .filter_map(|v| match v.values() {
+            statscraft_data::Values::String(values) => {
+                Some(values.iter().map(str::to_string).collect::<Vec<_>>())
+            }
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    assert!(
+        texts.iter().any(|t| t.trim_end() == "First \\n group"),
+        "{texts:?}"
+    );
+    assert!(!texts.iter().any(|t| t.contains('\n')), "{texts:?}");
+    std::fs::remove_dir_all(dir).unwrap();
+}

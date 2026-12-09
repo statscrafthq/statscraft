@@ -1906,6 +1906,24 @@ fn an_error_inside_a_loop_names_the_command_and_its_line() {
             "COMPUTE",
             7,
         ),
+        // the condition of END LOOP IF and a DO IF left open are END LOOP's
+        (
+            "LOOP #k = 1 TO 2.\nCOMPUTE a = 1.\nEND LOOP IF nosuch > 1.\n",
+            "END LOOP",
+            7,
+        ),
+        (
+            "LOOP #k = 1 TO 2.\nDO IF y > 0.\nCOMPUTE a = 1.\nEND LOOP.\n",
+            "END LOOP",
+            8,
+        ),
+        // a loop with LAG waits for the data pass and runs case by case; its error still
+        // names the command inside it
+        (
+            "LOOP #k = 1 TO 2.\nCOMPUTE a = LAG(y).\nCOMPUTE b = nosuch + 1.\nEND LOOP.\n",
+            "COMPUTE",
+            7,
+        ),
     ] {
         let source = format!("{data}{body}LIST.");
         let errors = failures(&source);

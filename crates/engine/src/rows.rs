@@ -333,6 +333,82 @@ impl Engine {
         Ok(())
     }
 
+    /// Declares now the new variables that `commands` (a loop being read, or transformations
+    /// waiting for the data pass) will make, all numeric, as an assignment outside a block makes
+    /// its variable at once: a command that takes effect at once may name one of them. Scratch
+    /// variables are left to the commands, which carry them from case to case.
+    pub(crate) fn declare_made(&mut self, commands: &[Command]) -> Result<(), Error> {
+        let mut names: Vec<String> = Vec::new();
+        for command in commands {
+            match command {
+                Command::Compute { target, .. } | Command::If { target, .. } => {
+                    names.push(target.clone())
+                }
+                Command::Count(counts) => names.extend(counts.iter().map(|c| c.target.clone())),
+                Command::Recode(recodes) => {
+                    for item in recodes.iter().flat_map(|r| &r.into) {
+                        if let VarItem::Name(name) = item {
+                            names.push(name.clone());
+                        }
+                    }
+                }
+                Command::Loop(header) => {
+                    names.extend(header.index.as_ref().map(|i| i.variable.clone()))
+                }
+                _ => {}
+            }
+        }
+        let mut seen = std::collections::HashSet::new();
+        names.retain(|name| {
+            !is_scratch(name)
+                && self
+                    .dataset
+                    .as_ref()
+                    .is_none_or(|d| d.variable_index(name).is_none())
+                && seen.insert(name.to_lowercase())
+        });
+        if names.is_empty() {
+            return Ok(());
+        }
+        self.declare(std::iter::once((&names[..], None)))
+    }
+
+    /// Whether a waiting transformation can make a variable the dataset does not have yet: an
+    /// assignment, COUNT or RECODE INTO to a new name, or a LOOP with a new index. DO REPEAT
+    /// (its body is known only when it runs) and the commands not named here count as making one.
+    fn makes_new_variable(&self, command: &Command) -> bool {
+        let new = |name: &str| {
+            self.dataset
+                .as_ref()
+                .is_none_or(|d| d.variable_index(name).is_none())
+        };
+        match command {
+            Command::Print(_)
+            | Command::PrintSpace(_)
+            | Command::Xsave(_)
+            | Command::SelectIf(_)
+            | Command::DoIf(_)
+            | Command::ElseIf(_)
+            | Command::Else
+            | Command::EndIf
+            | Command::EndLoop(_)
+            | Command::Break
+            | Command::Leave(_)
+            | Command::VectorAssign { .. } => false,
+            Command::Compute { target, .. } | Command::If { target, .. } => new(target),
+            Command::Count(counts) => counts.iter().any(|c| new(&c.target)),
+            Command::Loop(header) => header.index.as_ref().is_some_and(|i| new(&i.variable)),
+            Command::Recode(recodes) => recodes.iter().any(|r| {
+                r.into.iter().any(|item| match item {
+                    VarItem::Name(name) => new(name),
+                    VarItem::Range(first, last) => new(first) || new(last),
+                    VarItem::All => false,
+                })
+            }),
+            _ => true,
+        }
+    }
+
     /// True for a command that takes effect at once without reading the data: the
     /// transformations kept for the case-by-case pass (PRINT, WRITE and XSAVE among them) wait
     /// on for the next data pass, so CLEAR TRANSFORMATIONS can still drop them. The list of DO IF
@@ -367,21 +443,10 @@ impl Engine {
                 | Command::FileLabel(..)
                 | Command::AddDocument(_)
                 | Command::DropDocuments
-                | Command::Mrsets(_) => self.pending.as_ref().is_some_and(|commands| {
-                    commands.iter().all(|c| {
-                        matches!(
-                            c,
-                            Command::Print(_)
-                                | Command::PrintSpace(_)
-                                | Command::Xsave(_)
-                                | Command::SelectIf(_)
-                                | Command::DoIf(_)
-                                | Command::ElseIf(_)
-                                | Command::Else
-                                | Command::EndIf
-                        )
-                    })
-                }),
+                | Command::Mrsets(_) => self
+                    .pending
+                    .as_ref()
+                    .is_some_and(|commands| !commands.iter().any(|c| self.makes_new_variable(c))),
                 _ => true,
             };
         }
@@ -404,6 +469,8 @@ impl Engine {
         let Some(commands) = self.pending.take() else {
             return Ok(());
         };
+        let places = std::mem::take(&mut self.pending_places);
+        let place = |i: usize| places.get(i).cloned().flatten();
         let base = self.active()?.clone();
         let blocks = std::mem::take(&mut self.blocks);
         let assigned = std::mem::take(&mut self.scratch_assigned);
@@ -458,15 +525,30 @@ impl Engine {
         // the commands on no case at all give the dictionary of the result
         let mut first = engine(projected.slice(0, 0), None, Vec::new());
         let mut warnings: Vec<String> = Vec::new();
-        let earlier = |e: Error| {
-            Error(format!(
-                "in the transformations that run case by case before this command: {}",
-                e.0
-            ))
+        // the error of a command whose place is known is named by it (the innermost command
+        // of a LOOP first); else by the command that started the data pass
+        let earlier = |e: Error, case: Option<usize>, known: bool| {
+            let case = case.map_or(String::new(), |c| format!("case {}: ", c + 1));
+            if known {
+                Error(format!("run case by case at the data pass, {case}{}", e.0))
+            } else {
+                Error(format!(
+                    "in the transformations that run case by case before this command: {case}{}",
+                    e.0
+                ))
+            }
         };
-        for command in &commands {
-            self.flushed
-                .extend(first.execute(command).map_err(earlier)?);
+        for (i, command) in commands.iter().enumerate() {
+            first.place = place(i);
+            match first.execute(command) {
+                Ok(tables) => self.flushed.extend(tables),
+                Err(e) => {
+                    let named = first.error_command.take().or_else(|| place(i));
+                    let known = named.is_some();
+                    self.error_command = named;
+                    return Err(earlier(e, None, known));
+                }
+            }
             warnings.extend(first.warnings.iter().cloned());
         }
         let mut outputs = std::mem::take(&mut first.case_outputs);
@@ -494,10 +576,14 @@ impl Engine {
             let mut engine = engine(row, Some(case), previous);
             // the random numbers go on from case to case
             engine.random = std::mem::take(&mut random);
-            for command in &commands {
-                engine
-                    .execute(command)
-                    .map_err(|e| earlier(Error(format!("case {}: {}", case + 1, e.0))))?;
+            for (i, command) in commands.iter().enumerate() {
+                engine.place = place(i);
+                if let Err(e) = engine.execute(command) {
+                    let named = engine.error_command.take().or_else(|| place(i));
+                    let known = named.is_some();
+                    self.error_command = named;
+                    return Err(earlier(e, Some(case), known));
+                }
                 warnings.extend(engine.warnings.iter().cloned());
             }
             random = std::mem::take(&mut engine.random);
