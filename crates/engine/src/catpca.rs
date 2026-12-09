@@ -43,7 +43,7 @@ use crate::npar_tests::text;
 use crate::optimal_scaling::{
     AVar, GroupList, Prepared, centroids, coded_index, correlation_table, correlations, cut,
     eigen_sorted, free_set, num, object_groups, orthonormal_transform, orthonormalize, point_chart,
-    resolve, scatter, transform_rows, transformation_chart,
+    scatter, transform_rows, transformation_chart,
 };
 use crate::plot::Point;
 use crate::{Cell, Chart, Engine, Error, Table};
