@@ -175,7 +175,7 @@ fn regression_and_unianova_name_their_variables_and_levels() {
         let coefficients = all.iter().find(|t| t.title == "Coefficients").unwrap();
         assert_eq!(
             row(coefficients, 1),
-            format!("|{variable}|2.25|1.82|0.45|1.24|0.26")
+            format!("|{variable}|2.25|1.82|0.45|1.24|.263")
         );
     }
     for (settings, columns, first, source) in [

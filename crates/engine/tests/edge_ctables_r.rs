@@ -53,6 +53,7 @@ fn row_keys(table: &Table) -> Vec<String> {
         .iter()
         .map(|row| {
             row.iter()
+                .take(table.row_headers)
                 .map_while(|c| match c {
                     Cell::Text(t) => Some(t.clone()),
                     _ => None,

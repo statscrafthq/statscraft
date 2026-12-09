@@ -330,6 +330,7 @@ BEGIN DATA
 2 4
 2 9
 END DATA.
+VARIABLE LEVEL x (SCALE).
 ";
     let shown = |syntax: &str| -> Vec<Vec<Cell>> {
         let tables = run_on(data, syntax);
