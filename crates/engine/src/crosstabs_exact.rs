@@ -652,22 +652,24 @@ impl Whole {
                             (child[k], child[r + k]) = (t, m);
                         }
                     }
-                    let mut node: Option<&mut HashMap<i64, f64>> = None;
-                    let mut grown = 0;
+                    let mut kept = Vec::new();
                     for (&a, &q) in &parts {
                         let v = a + added;
                         if v + lo > observed {
                             upper += q * p;
                         } else if v + hi >= observed {
-                            let node = node.get_or_insert_with(|| {
-                                grown += 96;
-                                next.entry(pack(&child)).or_default()
-                            });
-                            let before = node.len();
-                            *node.entry(v).or_insert(0.0) += q * p;
-                            grown += 48 * (node.len() - before);
+                            kept.push((v, q * p));
                         }
                     }
+                    if kept.is_empty() {
+                        continue;
+                    }
+                    let node = next.entry(pack(&child)).or_default();
+                    let before = node.len();
+                    for (v, q) in kept {
+                        *node.entry(v).or_insert(0.0) += q;
+                    }
+                    let grown = 48 * (node.len() - before) + if before == 0 { 96 } else { 0 };
                     clock.hold(1, grown)?;
                 }
             }
