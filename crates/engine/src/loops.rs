@@ -16,7 +16,7 @@
 
 use crate::expr::Column;
 use crate::rows::{expr_names, has_lag, is_scratch};
-use crate::transform::{Block, block_error};
+use crate::transform::{Block, block_error_for};
 use crate::variables::new_names;
 use crate::{Cell, Engine, Error, Table};
 use statscraft_data::Values;
@@ -71,7 +71,7 @@ impl Engine {
         // a command a loop cannot hold fails here, at its own line, not at END LOOP
         if !Self::allowed_in_block(command, self.input.is_some()) {
             self.collecting = None;
-            return Some(Err(block_error()));
+            return Some(Err(block_error_for(command)));
         }
         let collecting = self.collecting.as_mut().expect("checked above");
         match command {

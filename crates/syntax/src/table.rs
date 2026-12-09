@@ -1035,7 +1035,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  alignment, attributes, documents, MRSETS, NUMERIC, STRING, WEIGHT) or need no data (SET, SHOW,\n\
                  PRESERVE, RESTORE, TITLE, SUBTITLE, ECHO, DISPLAY, TSET, TSHOW, FILE HANDLE, CD, SYSFILE INFO and\n\
                  the OMS commands) take effect at once and for every case where they stand, whatever the\n\
-                 condition, with a warning. Any other command there is an error.\n\
+                 condition, with a warning. Any other command there is an error; GET, DELETE VARIABLES, RENAME\n\
+                 VARIABLES, APPLY DICTIONARY, SPLIT FILE, FILTER, N OF CASES, USE, DATASET, HOST, INSERT,\n\
+                 INCLUDE, ERASE and OUTPUT go before or after the block.\n\
                  For each case the first branch whose condition is true runs. After a missing\n\
                  condition no later branch runs for that case.",
         example: "DO IF (age < 18).",

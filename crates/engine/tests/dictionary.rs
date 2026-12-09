@@ -374,4 +374,11 @@ fn dictionary_commands_inside_do_if_and_loop_take_effect_at_once() {
         .run("DO IF (id = 1).\nFREQUENCIES score.\nEND IF.", None)
         .unwrap_err();
     assert_eq!(errors[0].line, Some(2), "{errors:?}");
+    // one that takes effect at once but changes the cases says where it can go
+    for block in ["DO IF (id = 1).\nSPLIT FILE BY id.\nEND IF.", "LOOP #i = 1 TO 2.\nSPLIT FILE BY id.\nEND LOOP."] {
+        // a fresh session: a failed run may leave its block open
+        let errors = session().run(block, None).unwrap_err();
+        assert_eq!(errors[0].line, Some(2), "{errors:?}");
+        assert!(errors[0].message.contains("before or after the block"), "{errors:?}");
+    }
 }

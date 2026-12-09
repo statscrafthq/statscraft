@@ -208,7 +208,7 @@ impl Engine {
         {
             return Ok(());
         }
-        Err(block_error())
+        Err(block_error_for(command))
     }
 
     pub(crate) fn evaluator<'a>(
@@ -524,8 +524,38 @@ impl Engine {
     }
 }
 
+/// The error of a command that a DO IF or LOOP block cannot hold. A command that otherwise
+/// takes effect at once but changes the cases, the files or the syntax being run says so.
+pub(crate) fn block_error_for(command: &Command) -> Error {
+    let immediate = matches!(
+        command,
+        Command::Get { .. }
+            | Command::DeleteVariables(_)
+            | Command::RenameVariables(_)
+            | Command::ApplyDictionary(_)
+            | Command::SplitFile(_)
+            | Command::Filter { .. }
+            | Command::NOfCases(_)
+            | Command::Use(_)
+            | Command::Dataset(_)
+            | Command::Host(_)
+            | Command::Insert { .. }
+            | Command::Erase(_)
+            | Command::Output(_)
+    );
+    if immediate {
+        return Error(
+            "this command cannot be used inside DO IF or LOOP: it would change the cases, the files \
+             or the syntax being run while the block goes through the cases; put it before or after \
+             the block"
+                .into(),
+        );
+    }
+    block_error()
+}
+
 /// The error of a command that a DO IF or LOOP block cannot hold.
-pub(crate) fn block_error() -> Error {
+fn block_error() -> Error {
     Error(
         "this command cannot be used inside DO IF or LOOP; only COMPUTE, IF, RECODE, COUNT, \
          SAMPLE, VECTOR, DO REPEAT, BREAK, PRINT, PRINT SPACE, WRITE, XSAVE, nested DO IF \
