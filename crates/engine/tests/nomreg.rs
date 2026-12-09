@@ -325,23 +325,25 @@ fn nomreg_outfile_writes_the_estimates_and_their_covariance_matrix() {
     assert_eq!(full["format"], "statscraft-nomreg-model");
     assert_eq!(full["dependent"], "mode");
     assert_eq!(full["reference"], "3");
+    // the parameters in table order, covariates before factors: Intercept, km, then the
+    // district levels, the last of them redundant
     let names = [
         "Intercept",
+        "km",
         "[district=1]",
         "[district=2]",
         "[district=3]",
-        "km",
     ];
-    // the estimated parameters, logit 1 then logit 2: Intercept, [district=1], [district=2], km
+    // the estimated parameters, logit 1 then logit 2: Intercept, km, [district=1], [district=2]
     let b = [
         1.228244427257,
+        -0.240387510198,
         0.613240454817,
         0.227531014199,
-        -0.240387510198,
         -1.490235819417,
+        -0.042889357977,
         0.333223844002,
         2.218031701322,
-        -0.042889357977,
     ];
     let logits = full["logits"].as_array().unwrap();
     assert_eq!(logits.len(), 2);
@@ -351,25 +353,22 @@ fn nomreg_outfile_writes_the_estimates_and_their_covariance_matrix() {
         assert_eq!(parameters.len(), 5);
         for (k, parameter) in parameters.iter().enumerate() {
             assert_eq!(parameter["name"], names[k]);
-            assert_eq!(parameter["redundant"], k == 3);
-            let want = match k {
-                3 => 0.0,
-                4 => b[4 * l + 3],
-                _ => b[4 * l + k],
-            };
+            assert_eq!(parameter["redundant"], k == 4);
+            let want = if k == 4 { 0.0 } else { b[4 * l + k] };
             near(&parameter["estimate"], want, names[k]);
         }
     }
-    // rows 1, 3 and 8 of the covariance matrix of the eight estimated parameters
+    // entries of the covariance matrix of the eight estimated parameters (logit 1: Intercept
+    // 0, km 1, [district=1] 2, [district=2] 3; logit 2 the same from 4)
     let covariance = full["covariance"].as_array().unwrap();
     assert_eq!(covariance.len(), 8);
     for (i, j, want) in [
         (0, 0, 5.821225465471e-01),
         (0, 4, 2.513393958527e-01),
-        (2, 2, 5.562962370326e-01),
-        (2, 6, 2.075674318068e-01),
-        (7, 3, 2.313441780822e-03),
-        (7, 7, 7.320524159038e-03),
+        (3, 3, 5.562962370326e-01),
+        (3, 7, 2.075674318068e-01),
+        (5, 1, 2.313441780822e-03),
+        (5, 5, 7.320524159038e-03),
     ] {
         near(&covariance[i][j], want, &format!("covariance {i} {j}"));
     }
