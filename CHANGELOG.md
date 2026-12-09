@@ -42,13 +42,6 @@ no test or verification notes, no comparisons with other software, no internal h
 - Inside [DO IF](docs/commands/do-if.md) and [LOOP](docs/commands/loop.md), commands that only change the dictionary (labels, missing values, formats, WEIGHT and the like) or need no data (SET, TITLE, DISPLAY and the like) are no longer refused: they take effect at once and for every case, with a warning that the condition does not apply to them.
 - [CD](docs/commands/cd.md) reads environment variables in the folder ($NAME, ${NAME}, %NAME%), and warns when it leaves out a last part that is neither a folder nor a file.
 - A string variable can take the AHEX format with [FORMATS](docs/commands/formats.md), PRINT FORMATS and WRITE FORMATS (twice its width), which LIST, PRINT and WRITE show as hex digits and data files keep; [ALTER TYPE](docs/commands/alter-type.md) AHEXMIN gives the AHEX format, and an AHEX target sets half its width in bytes. Data files with AHEX strings read with the right width.
-- GENLIN `/CRITERIA INITIAL=` takes a start value for the scale parameter after the parameters and a closing `NEGBIN(k)` for the negative binomial's k; numbers after those are not used.
-- NOMREG `/OUTFILE=MODEL('file')` and `PARAMETER('file')` write the fitted model as a JSON file: the estimates of every logit, and with MODEL their covariance matrix.
-- MIXED and GENLINMIXED name the covariance structures they fit when a spatial or Kronecker structure, KRONECKER, SPCOORDS or GROUPING is given; the MODEL PROGRAM and DERIVATIVES help says that PRINT, WRITE and XSAVE cannot stand in the program.
-- [PLS](docs/commands/pls.md) OUTDATASET draws a plot with each dataset: the X scores of the cases, the weights of the variables on the latent factors, and the VIP of every predictor column by factor.
-- [MIXED](docs/commands/mixed.md) REPEATED and [GENLINMIXED](docs/commands/genlinmixed.md) DATA_STRUCTURE fit the spatial covariance structures SP_POWER, SP_EXPONENTIAL, SP_GAUSSIAN, SP_LINEAR, SP_LINEARLOG and SP_SPHERICAL, with SPCOORDS naming the variables that place each measurement.
-- [MIXED](docs/commands/mixed.md) REPEATED with KRONECKER and [GENLINMIXED](docs/commands/genlinmixed.md) DATA_STRUCTURE with KRONECKER_MEASURES fit the Kronecker product structures UN_AR1, UN_CS and UN_UN for measurements crossed by two repeated factors.
-- MIXED and GENLINMIXED name the covariance structures they fit when GROUPING is given; the MODEL PROGRAM and DERIVATIVES help says that PRINT, WRITE and XSAVE cannot stand in the program.
 
 ## 0.62.0 (2026-12-08)
 

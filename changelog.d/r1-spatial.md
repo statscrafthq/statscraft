@@ -1,0 +1,2 @@
+- [MIXED](docs/commands/mixed.md) REPEATED and [GENLINMIXED](docs/commands/genlinmixed.md) DATA_STRUCTURE fit the spatial covariance structures SP_POWER, SP_EXPONENTIAL, SP_GAUSSIAN, SP_LINEAR, SP_LINEARLOG and SP_SPHERICAL, with SPCOORDS naming the variables that place each measurement.
+- [MIXED](docs/commands/mixed.md) REPEATED with KRONECKER and [GENLINMIXED](docs/commands/genlinmixed.md) DATA_STRUCTURE with KRONECKER_MEASURES fit the Kronecker product structures UN_AR1, UN_CS and UN_UN for measurements crossed by two repeated factors.
