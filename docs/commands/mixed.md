@@ -10,7 +10,8 @@ Linear mixed model: fixed effects with random effects of subjects and correlated
 MIXED dependent [BY factors] [WITH covariates]
    [/FIXED=[effects] [| [NOINT] [SSTYPE(3 | 1)]]] [/METHOD=REML | ML] [/MISSING=EXCLUDE | INCLUDE]
    [/RANDOM=effects [| [SUBJECT(var[*var...])] [COVTYPE(type)] [SOLUTION]]] ...
-   [/REPEATED=var[*var...] | SUBJECT(var[*var...]) [COVTYPE(type)] [SPCOORDS(var ...)]]
+   [/REPEATED=var[*var...] | SUBJECT(var[*var...]) [COVTYPE(type)] [SPCOORDS(var ...)]
+            [KRONECKER(var[*var...])]]
    [/REGWGT=var]
    [/CRITERIA=[CIN(95)] [MXITER(100)] [MXSTEP(10)] [SCORING(1)] [SINGULAR(1E-12)]
              [PCONVERGE(1E-6[, ABSOLUTE | RELATIVE])] [LCONVERGE(0[, ...])] [HCONVERGE(0[, ...])]
@@ -28,6 +29,8 @@ The command fits a linear mixed model to one dependent. The fixed part is the in
 Each RANDOM adds one covariance block per subject, the same for all; subjects and RANDOM subcommands are independent, and INTERCEPT is never implied there. Without SUBJECT the whole file is one subject. REPEATED orders the levels of its variables and gives each SUBJECT (required) a residual block; without it the residuals share one variance. A RANDOM subject variable must also be a REPEATED subject variable. COVTYPE is VC on RANDOM (one variance per effect) and DIAG on REPEATED (one variance per level; VC there means DIAG). Other types: ID (one variance), UN (unstructured), CS (a common covariance plus a diagonal offset), CSR (one variance, one correlation), AR1 (first-order autoregressive), ARMA11, TP (Toeplitz), AD1 (antedependence), UNR (a correlation per pair), HF (Huynh-Feldt), FA1 (one factor plus a diagonal offset). CSH, ARH1, TPH and FAH1 are CSR, AR1, TP and FA1 with a variance (FAH1: an offset) per level.
 
 REPEATED also takes spatial types: a variance times a correlation that falls with the Euclidean distance d between two measurements of a subject, placed by the SPCOORDS variables (required with these types, ignored with a warning otherwise; a case needs a value on each). SP\_POWER is rho^d (rho between 0 and 1), SP\_EXPONENTIAL exp(-d/range), SP\_GAUSSIAN exp(-(d/range)^2), SP\_SPHERICAL 1 - 1.5 d/range + 0.5 (d/range)^3 up to the range and 0 beyond, SP\_LINEAR 1 - rho d and SP\_LINEARLOG 1 - rho ln(d), these two 0 where they would fall below 0; SP\_LINEARLOG needs the measurements of a subject at least 1 apart (an error names a subject with closer ones). PRINT R shows the block of the first subject at its own coordinates.
+
+REPEATED also takes the Kronecker types UN\_AR1, UN\_CS and UN\_UN (or UN@AR1, UN@CS, UN@UN) for measurements crossed by two factors, which need KRONECKER: its variables index an unstructured first factor U, the repeated variables a second factor B, and two measurements of a subject covary by U(k, k') B(t, t'). B is AR1 (rho^\|t - t'\|), CS (1 on the diagonal, rho off it) or unstructured with its first entry fixed at 1, so that the scale lives in U. The two lists may share variables but not be the same list; KRONECKER beside another type is an error. PRINT R has a row for every pair of a KRONECKER level and a repeated level.
 
 METHOD=REML (the default) maximizes the restricted likelihood, ML the full one. The fit takes up to MXITER Newton steps (the first SCORING with the expected Hessian), halving a step up to MXSTEP times. It stops when every parameter changes less than PCONVERGE, or by LCONVERGE or HCONVERGE when set (ABSOLUTE by default, or RELATIVE). CIN sets the interval level. DFMETHOD picks the df: Satterthwaite (the default), RESIDUAL (cases less the rank of the fixed design), or KENWARDROGER, which also adjusts the fixed standard errors and F tests.
 

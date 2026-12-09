@@ -8,6 +8,7 @@ Generalized linear mixed model: a target with a normal, binomial, multinomial, g
 
 ```text
 GENLINMIXED [/DATA_STRUCTURE SUBJECTS=field[*field...] [REPEATED_MEASURES=field[*field...]]
+          [KRONECKER_MEASURES=field[*field...]] [GROUPING=field[*field...]]
           [COVARIANCE_TYPE=DIAGONAL | type] [SPCOORDS=field ...]]
    /FIELDS TARGET=field [TRIALS=NONE | VALUE(n) | FIELD(field)] [ANALYSIS_WEIGHT=field]
           [OFFSET=NONE | VALUE(x) | FIELD(field)]
@@ -17,7 +18,7 @@ GENLINMIXED [/DATA_STRUCTURE SUBJECTS=field[*field...] [REPEATED_MEASURES=field[
           POWER | PROBIT] [LINK_PARAMETER=x]]
    [/FIXED [EFFECTS=effects] [USE_INTERCEPT=TRUE | FALSE]]
    [/RANDOM [EFFECTS=effects] [USE_INTERCEPT=FALSE | TRUE] [SUBJECTS=field[*field...]]
-           [COVARIANCE_TYPE=type] [SOLUTION=FALSE | TRUE]] ...
+           [GROUPING=field[*field...]] [COVARIANCE_TYPE=type] [SOLUTION=FALSE | TRUE]] ...
    [/BUILD_OPTIONS [TARGET_CATEGORY_ORDER=ASCENDING | DESCENDING | DATA]
           [INPUTS_CATEGORY_ORDER=ASCENDING | DESCENDING | DATA] [MAX_ITERATIONS=100]
           [CONFIDENCE_LEVEL=95] [DF_METHOD=RESIDUAL | SATTERTHWAITE | KENWARD_ROGER]
@@ -37,7 +38,11 @@ effects: a field, a\*b or a BY b, a(b); a field of scale level is a covariate, a
 
 INPUTS\_CATEGORY\_ORDER sorts the levels of every factor up (the default) or down, or keeps the order in which the cases show them (DATA); the last level is the reference, with its parameter set to 0.
 
-type: VARIANCE\_COMPONENTS (the default on RANDOM: one variance per effect; on DATA\_STRUCTURE the same as DIAGONAL), IDENTITY, DIAGONAL, UNSTRUCTURED, COMPOUND\_SYMMETRY, AR1, ARH1, ARMA11, CSH or TOEPLITZ, as the types of MIXED. DATA\_STRUCTURE also takes the spatial types of MIXED, SP\_POWER, SP\_EXPONENTIAL, SP\_GAUSSIAN, SP\_LINEAR, SP\_LINEARLOG and SP\_SPHERICAL, with SPCOORDS naming the fields that place each measurement (other types ignore it).
+type: VARIANCE\_COMPONENTS (the default on RANDOM: one variance per effect; on DATA\_STRUCTURE the same as DIAGONAL), IDENTITY, DIAGONAL, UNSTRUCTURED, COMPOUND\_SYMMETRY, AR1, ARH1, ARMA11, CSH or TOEPLITZ, as the types of MIXED. DATA\_STRUCTURE also takes the spatial types of MIXED, SP\_POWER, SP\_EXPONENTIAL, SP\_GAUSSIAN, SP\_LINEAR, SP\_LINEARLOG and SP\_SPHERICAL, with SPCOORDS naming the fields that place each measurement (other types ignore it), and the Kronecker types UN\_AR1, UN\_CS and UN\_UN of MIXED, with KRONECKER\_MEASURES giving the fields of the unstructured first factor and REPEATED\_MEASURES those of the second (both required with these types, KRONECKER\_MEASURES only with them).
+
+GROUPING, on DATA\_STRUCTURE (where it needs REPEATED\_MEASURES) or on a RANDOM, splits the cases by the value combinations of its fields: every combination fits its own parameters of the same type, and blocks of different combinations are independent, so a subject whose cases fall in two combinations has a separate block in each. A grouping field may also serve as a subject, repeated or effect field, or be the target when that is categorical; on a RANDOM of a nominal multinomial target, grouping by the target gives the random effects of each category their own parameters.
+
+The tables list the parameters combination by combination, in ascending order, each labelled with its values.
 
 Without DISTRIBUTION a scale target is NORMAL, and one with TRIALS or a categorical one of two values BINOMIAL; the link defaults to IDENTITY, LOGIT, POWER(-1) for GAMMA, POWER(-2) for INVERSE\_GAUSSIAN and LOG for POISSON and NEGATIVE\_BINOMIAL. BINOMIAL takes either events with TRIALS or a target of two values; then the last value in TARGET\_CATEGORY\_ORDER (or REFERENCE) is the reference and the model is for the other one.
 
