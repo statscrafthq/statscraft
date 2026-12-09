@@ -14,8 +14,20 @@ impl From<mysql::Error> for DbError {
     fn from(e: mysql::Error) -> Self {
         match e {
             mysql::Error::MySqlError(e) => DbError::new("database_error", e.message),
-            e => DbError::new("database_error", e.to_string()),
+            e => DbError::new("database_error", plain(&e)),
         }
+    }
+}
+
+/// The text of a client error without the wrapper the client library prints around it
+/// ("DriverError { Could not connect ... }" is "Could not connect ...").
+fn plain(e: &mysql::Error) -> String {
+    let text = e.to_string();
+    match text.split_once(" { ") {
+        Some((kind, rest)) if kind.ends_with("Error") && !kind.contains(' ') => rest
+            .strip_suffix(" }")
+            .map_or_else(|| text.clone(), str::to_string),
+        _ => text,
     }
 }
 
@@ -82,7 +94,7 @@ fn connect(url: &str, password: Option<&str>) -> Result<(MyDb, String, String)> 
     }
     let opts = Opts::from(builder);
     let conn =
-        Conn::new(opts.clone()).map_err(|e| DbError::new("database_unavailable", e.to_string()))?;
+        Conn::new(opts.clone()).map_err(|e| DbError::new("database_unavailable", plain(&e)))?;
     let mut db = MyDb {
         conn,
         opts,
@@ -505,5 +517,18 @@ mod tests {
         ] {
             assert_eq!(dolt_claimed(version), claimed, "{version}");
         }
+    }
+}
+
+#[cfg(test)]
+mod plain_tests {
+    #[test]
+    fn the_client_wrapper_is_left_out() {
+        let e = mysql::Error::from(std::io::Error::other("No such host is known."));
+        let text = super::plain(&e);
+        assert!(
+            !text.contains('{') && text.contains("No such host is known."),
+            "{text}"
+        );
     }
 }
