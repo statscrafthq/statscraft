@@ -885,7 +885,7 @@ fn maximal(out: &Path, files: bool) -> Vec<Dialog> {
             rows: v(&["gender"]),
             columns: v(&["region"]),
             layers: v(&["q5_1"]),
-            cells: [true; 8],
+            cells: [true; 10],
             statistics: [true; 15],
             cmh_odds: s("2"),
             method: CrosstabsMethod::MonteCarlo,

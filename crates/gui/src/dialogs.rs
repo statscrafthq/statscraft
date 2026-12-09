@@ -231,7 +231,7 @@ impl Descriptives {
 }
 
 /// Keyword and label of every cell statistic Crosstabs offers, in the order shown.
-pub const CROSSTABS_CELLS: [(&str, &str); 8] = [
+pub const CROSSTABS_CELLS: [(&str, &str); 10] = [
     ("COUNT", "core-observed-count"),
     ("ROW", "core-row-percentage"),
     ("COLUMN", "core-column-percentage"),
@@ -240,6 +240,8 @@ pub const CROSSTABS_CELLS: [(&str, &str); 8] = [
     ("RESID", "core-residual"),
     ("SRESID", "core-std-residual"),
     ("ASRESID", "core-adj-std-residual"),
+    ("PROP", "core-compare-column-props"),
+    ("BPROP", "core-compare-column-props-bonferroni"),
 ];
 
 pub const CROSSTABS_STATISTICS: [(&str, &str); 15] = [
@@ -269,7 +271,7 @@ pub struct Crosstabs {
     pub columns: Vec<String>,
     pub layers: Vec<String>,
     /// One flag per entry of `CROSSTABS_CELLS`.
-    pub cells: [bool; 8],
+    pub cells: [bool; 10],
     /// One flag per entry of `CROSSTABS_STATISTICS`.
     pub statistics: [bool; 15],
     /// The common odds ratio CMH tests against.
@@ -298,7 +300,9 @@ impl Default for Crosstabs {
             rows: Vec::new(),
             columns: Vec::new(),
             layers: Vec::new(),
-            cells: [true, false, false, false, false, false, false, false],
+            cells: [
+                true, false, false, false, false, false, false, false, false, false,
+            ],
             statistics: [false; 15],
             cmh_odds: "1".into(),
             bootstrap: Default::default(),
@@ -1651,13 +1655,20 @@ mod tests {
             "CROSSTABS /TABLES=region BY gender\n  /CELLS=COUNT."
         );
         d.layers = v(&["plan"]);
-        d.cells = [true, true, true, false, true, false, false, true];
+        d.cells = [
+            true, true, true, false, true, false, false, true, false, false,
+        ];
         d.statistics[0] = true;
         let syntax = d.syntax().unwrap();
         assert_eq!(
             syntax,
             "CROSSTABS /TABLES=region BY gender BY plan\n  /CELLS=COUNT ROW COLUMN EXPECTED ASRESID\n  /STATISTICS=CHISQ."
         );
+        assert!(runs(&syntax) >= 2);
+        // the column proportions tests
+        d.cells[9] = true;
+        let syntax = d.syntax().unwrap();
+        assert!(syntax.contains("/CELLS=COUNT ROW COLUMN EXPECTED ASRESID BPROP\n"));
         assert!(runs(&syntax) >= 2);
         assert_eq!(CROSSTABS_STATISTICS[CROSSTABS_CMH].0, "CMH");
         d.statistics = [true; 15];
