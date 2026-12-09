@@ -534,7 +534,7 @@ fn keys_of(variable: &Variable, include: bool) -> Vec<Option<Key>> {
 /// A key as part of a hash key.
 fn key_part(key: &Key) -> String {
     match key {
-        Key::Number(n) => format!("n{}", n.to_bits()),
+        Key::Number(n) => format!("n{}", crate::number_key(*n)),
         Key::Text(t) => format!("s{t}"),
     }
 }

@@ -106,6 +106,34 @@ fn checks(table: &Table, cells: &[(&str, &str, f64)]) {
     }
 }
 
+// A stratum is one value of the strata variable: -0 (RND of a small negative number) and 0 are
+// one stratum, so eight cases make three strata, not four. R: lab/oracles/w5a-pattern1/cs.R.
+#[test]
+fn minus_zero_and_zero_are_one_stratum() {
+    let dir = std::env::temp_dir().join(format!("statscraft-cs-zero-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (_, t) = run(&format!(
+        "DATA LIST FREE /s y w.
+BEGIN DATA
+-0.3 1 2 0.2 2 2 -0.4 4 2 0.1 3 2 1.2 4 2 1.3 3 2 2.1 5 2 2.2 4 2
+END DATA.
+COMPUTE st = RND(s).
+CD '{}'.
+CSPLAN ANALYSIS /PLAN FILE='zero.json' /PLANVARS ANALYSISWEIGHT=w /DESIGN STRATA=st
+  /ESTIMATOR TYPE=WR.
+CSDESCRIPTIVES /PLAN FILE='zero.json' /SUMMARY VARIABLES=y /MEAN.
+",
+        dir.display()
+    ));
+    checks(
+        find(&t, "Univariate Statistics", 0),
+        &[
+            ("y / Mean", "Estimate", 3.25),
+            ("y / Mean", "Standard Error", 0.367990036096994),
+        ],
+    );
+}
+
 const LOWER: &str = "95% Confidence Interval / Lower";
 const UPPER: &str = "95% Confidence Interval / Upper";
 
