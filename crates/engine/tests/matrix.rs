@@ -1062,3 +1062,55 @@ PRINT (p * {1, 2; 3, 4}).",
         ]
     );
 }
+
+/// A missing element (0/0 here; an empty field of READ gives the same) where the manual says
+/// MATRIX does nothing special about missing data: R's max and min of it are NaN, and qr and
+/// rankMatrix refuse it (lab/oracles/w4d-matrix-fn-audit/f_nan_rank.out). As GINV, a result
+/// that depends on it is missing, never a value computed from the other elements: MMAX and
+/// MMIN, the CMAX, CMIN, RMAX and RMIN of its column or row, RANK (also with an infinite
+/// element), and every rank of GRADE and RNKORDER, whatever the sign bit of the NaN. The
+/// logical operators take it as not positive, as AND and OR do, so NOT gives 1.
+#[test]
+fn a_missing_element_makes_what_depends_on_it_missing() {
+    let tables = matrix(
+        "COMPUTE z = 0.
+COMPUTE n = z/z.
+PRINT MMAX({3, n, 1, 2}).
+PRINT MMIN({3, n, 1, 2}).
+PRINT CMAX({3, 1; n, 2}).
+PRINT CMIN({3, 1; n, 2}).
+PRINT RMAX({3, n; 1, 2}).
+PRINT RMIN({3, n; 1, 2}).
+PRINT RANK({1, n; 2, 3}).
+PRINT RANK({1, 1/z; 2, 3}).
+PRINT GRADE({3, n, 1, 2}).
+PRINT RNKORDER({3, -n, 1, n}).
+PRINT GRADE({3, 1/z, 1, 2}).
+COMPUTE t = NOT {n, 1, 0, -1}.
+PRINT t.
+PRINT ({n, 1} AND 1).",
+    );
+    let got: Vec<String> = tables.iter().map(shown).collect();
+    assert_eq!(
+        got,
+        [
+            "NaN",
+            "NaN",
+            "NaN 2",
+            "NaN 1",
+            "NaN; 2",
+            "NaN; 1",
+            "NaN",
+            "NaN",
+            "NaN NaN NaN NaN",
+            "NaN NaN NaN NaN",
+            "3 4 1 2",
+            "1 0 1 1",
+            "0 1"
+        ]
+    );
+    assert_eq!(
+        fails("MATRIX.\nCOMPUTE z = 0.\nPRINT DESIGN({1; z/z; 2; 1}).\nEND MATRIX."),
+        "line 3, column 7: MATRIX: DESIGN needs a value in every element, but element (2, 1) is missing"
+    );
+}

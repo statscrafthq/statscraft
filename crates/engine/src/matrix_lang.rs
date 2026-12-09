@@ -619,7 +619,9 @@ impl Machine<'_> {
                 Mat::scalar(f64::from(u8::from(at_end)))
             }
             ExprKind::Neg(operand) => self.eval(operand)?.map(|v| -v),
-            ExprKind::Not(operand) => self.eval(operand)?.map(|v| f64::from(u8::from(v <= 0.0))),
+            // the truth rule of AND and OR: only a positive value is true, so NOT of a missing
+            // value is 1
+            ExprKind::Not(operand) => self.eval(operand)?.map(|v| if v > 0.0 { 0.0 } else { 1.0 }),
             ExprKind::Binary { op, left, right } => {
                 let (a, b) = (self.eval(left)?, self.eval(right)?);
                 binary(*op, &a, &b).map_err(|m| fault(span, m))?
