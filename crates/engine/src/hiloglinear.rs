@@ -367,12 +367,9 @@ impl Problem<'_> {
             .sum::<usize>();
         let zero_fitted = m.iter().filter(|&&v| v <= 0.0).count();
         let df = n.len() as f64 - parameters as f64;
-        let adjusted_df = if zero_fitted == 0 {
-            df
-        } else {
-            self.estimable_df(generating, &m)
-                .unwrap_or_else(|| (df - zero_fitted as f64).max(0.0))
-        };
+        // the Algorithms chapter's count: cells minus parameters minus cells fitted as 0, the
+        // rule LOGLINEAR and GENLOG follow too; it never goes below 0
+        let adjusted_df = (df - zero_fitted as f64).max(0.0);
         Fit {
             zero_fitted,
             adjusted_df,
@@ -384,79 +381,6 @@ impl Problem<'_> {
             pearson,
             df,
         }
-    }
-
-    /// The cells fitted above 0 minus the rank of the model's design over those cells: a
-    /// sampling zero takes one df, and a level with no case takes the parameters of its level
-    /// with it (so a table with an empty category does not end below 0). None when the design
-    /// is too large to take the rank of.
-    fn estimable_df(&self, generating: &[Term], m: &[f64]) -> Option<f64> {
-        let rows: Vec<usize> = (0..m.len()).filter(|&i| m[i] > 0.0).collect();
-        // the intercept, then for every term of the model the indicators of its levels but
-        // the last ones, multiplied over the term's factors
-        let mut columns: Vec<Vec<(usize, usize)>> = vec![Vec::new()];
-        for &t in &implied(generating) {
-            let factors: Vec<usize> = (0..self.levels.len())
-                .filter(|f| t & (1 << f) != 0)
-                .collect();
-            let mut combos: Vec<Vec<(usize, usize)>> = vec![Vec::new()];
-            for &f in &factors {
-                combos = combos
-                    .into_iter()
-                    .flat_map(|c| {
-                        (0..self.levels[f] - 1).map(move |l| {
-                            let mut c = c.clone();
-                            c.push((f, l));
-                            c
-                        })
-                    })
-                    .collect();
-            }
-            columns.extend(combos);
-        }
-        if rows.len() * columns.len() * columns.len().min(rows.len()) > 300_000_000 {
-            return None;
-        }
-        let blocks: Vec<usize> = (0..self.levels.len())
-            .map(|f| self.levels[f + 1..].iter().product())
-            .collect();
-        let mut a: Vec<Vec<f64>> = columns
-            .iter()
-            .map(|column| {
-                rows.iter()
-                    .map(|&i| {
-                        let on = column
-                            .iter()
-                            .all(|&(f, l)| i / blocks[f] % self.levels[f] == l);
-                        f64::from(u8::from(on))
-                    })
-                    .collect()
-            })
-            .collect();
-        // the rank by elimination over the columns, which are 0/1 vectors: exact enough at 1e-9
-        let mut rank = 0;
-        let width = rows.len();
-        for c in 0..width {
-            let Some(p) = (rank..a.len()).find(|&r| a[r][c].abs() > 1e-9) else {
-                continue;
-            };
-            a.swap(rank, p);
-            let pivot = a[rank][c];
-            for r in rank + 1..a.len() {
-                let factor = a[r][c] / pivot;
-                if factor != 0.0 {
-                    let (top, bottom) = a.split_at_mut(r);
-                    for (x, y) in bottom[0][c..].iter_mut().zip(&top[rank][c..]) {
-                        *x -= factor * y;
-                    }
-                }
-            }
-            rank += 1;
-            if rank == a.len() {
-                break;
-            }
-        }
-        Some((rows.len() - rank) as f64)
     }
 
     fn term_df(&self, t: Term) -> usize {

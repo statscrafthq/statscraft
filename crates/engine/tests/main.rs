@@ -134,6 +134,7 @@ mod glm_shifted_covariate;
 mod glm_waller_r;
 mod graph;
 mod hedges_small_samples;
+mod hiloglinear_zero_cells;
 mod igraph;
 mod inline_data;
 mod input_program;
