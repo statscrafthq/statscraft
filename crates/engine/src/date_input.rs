@@ -13,7 +13,8 @@
 //!   it is the first day of the quarter. MOYR is month and year; it is the first of the month.
 //!   WKYR is the week, WK, and the year (`43WK90`, `43 1990`, `431990`); week 1 begins on
 //!   January 1, week 2 on January 8, and it is the first day of the week.
-//! - A time is hours and minutes with seconds after a colon, or hhmm and hhmmss with no colon.
+//! - A time is hours and minutes with seconds after a colon or a blank (`7:05`, `07 05 30`), or
+//!   hhmm and hhmmss with no delimiter.
 //!   Hours have no upper limit, minutes are at most 59 and seconds below 60, a fraction of a
 //!   second follows a period. MTIME is minutes and seconds, minutes without an upper limit. A
 //!   sign before the interval makes all of it negative.
@@ -221,7 +222,7 @@ pub(crate) fn date(
 }
 
 /// The seconds of `text` as hours, minutes and seconds (`mtime`: minutes and seconds), with a
-/// colon between them or none, after an optional sign.
+/// colon or blanks between them or nothing, after an optional sign.
 pub(crate) fn clock(text: &str, mtime: bool) -> Result<f64, &'static str> {
     let invalid = if mtime {
         "is not a time in minutes and seconds"
@@ -245,19 +246,27 @@ pub(crate) fn clock(text: &str, mtime: bool) -> Result<f64, &'static str> {
         return Err(invalid);
     }
     let digits_only = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let delimited = whole.contains(|c: char| c == ':' || c.is_whitespace());
     // a bare number of MTIME that is not mmss is minutes, as it always was
-    if mtime && !whole.contains(':') && digits_only(whole) && whole.len() != 4 {
+    if mtime && !delimited && digits_only(whole) && whole.len() != 4 {
         return body
             .parse::<f64>()
             .map(|minutes| sign * minutes * 60.0)
             .map_err(|_| invalid);
     }
-    // hh:mm and hhmm have no seconds to hold a fraction
-    if !mtime && fraction.is_some() && (whole.matches(':').count() == 1 || whole.len() == 4) {
-        return Err(invalid);
-    }
-    let parts: Vec<&str> = if whole.contains(':') {
-        whole.split(':').collect()
+    let parts: Vec<&str> = if delimited {
+        // a colon, one or more blanks, or a colon with blanks around it separate the parts
+        whole
+            .split(':')
+            .flat_map(|p| {
+                let p = p.trim();
+                if p.is_empty() {
+                    vec![p]
+                } else {
+                    p.split_whitespace().collect()
+                }
+            })
+            .collect()
     } else if digits_only(whole) {
         // no colon: hhmm, hhmmss, or for MTIME mmss
         match (mtime, whole.len()) {
@@ -269,6 +278,10 @@ pub(crate) fn clock(text: &str, mtime: bool) -> Result<f64, &'static str> {
     } else {
         return Err(invalid);
     };
+    // hh:mm and hhmm have no seconds to hold a fraction
+    if !mtime && fraction.is_some() && parts.len() == 2 {
+        return Err(invalid);
+    }
     let allowed = if mtime {
         parts.len() == 2
     } else {
@@ -320,12 +333,19 @@ pub(crate) fn datetime(
         return Ok(Some(day + clock(time_part, false)?));
     }
     // the time is the last blank-separated word with a colon; an uppercase T may stand for the
-    // blank before it in YMDHMS
+    // blank before it in YMDHMS; with neither, the time is what follows the three parts of the
+    // date (`20 June, 2001 08 03 46.75`)
     let (date_text, time_text) = match text.rsplit_once(char::is_whitespace) {
         Some((d, t)) if t.contains(':') => (d.trim(), Some(t)),
         _ => match t_separator(text) {
             Some(at) if text[at + 1..].contains(':') => (&text[..at], Some(&text[at + 1..])),
-            _ => (text, None),
+            _ => match after_the_date(text) {
+                Some(at) => (
+                    &text[..at],
+                    Some(text[at..].trim_start_matches([' ', '\t', ','])),
+                ),
+                None => (text, None),
+            },
         },
     };
     let day = if ymdhms {
@@ -339,6 +359,18 @@ pub(crate) fn datetime(
         None => 0.0,
     };
     Ok(Some(day + time))
+}
+
+/// Where the third number or word of `text` ends when more follow it: the end of the day, month
+/// and year of a date whose time has blanks between its parts.
+fn after_the_date(text: &str) -> Option<usize> {
+    let parts = pieces(text)?;
+    if parts.len() <= 3 {
+        return None;
+    }
+    // the pieces are slices of `text`
+    let third = words(&parts[2]);
+    Some(third.as_ptr() as usize - text.as_ptr() as usize + third.len())
 }
 
 /// The place of an uppercase T between the date and the time: one with a digit on each side, so
