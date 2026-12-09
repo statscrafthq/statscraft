@@ -710,3 +710,26 @@ KM t BY g /STATUS=st(1) /TEST=LOGRANK.");
         "{warnings:?}"
     );
 }
+
+#[test]
+fn km_tests_name_the_event_times_they_leave_out() {
+    // Eight cases of weight 0.5: at week 7 the cases still at risk weigh 1.0 and only one of
+    // them fails, so that time is left out of the log rank statistic (its variance term needs
+    // more than one case at risk) while the earlier times count; the test has a value and a
+    // warning says one event time was left out.
+    let (tables, _, warnings, _) = run("DATA LIST FREE /t st g.
+BEGIN DATA
+1 1 1  2 1 2  3 1 1  4 1 2  5 1 1  6 1 2  7 1 1  8 0 2
+END DATA.
+COMPUTE w = 0.5.
+WEIGHT BY w.
+KM t BY g /STATUS=st(1) /TEST=LOGRANK.");
+    let overall = table(&tables, "Overall Comparisons");
+    assert!(matches!(overall.rows[0][1], Cell::Number(_)), "{:?}", overall.rows[0]);
+    assert!(
+        warnings.iter().any(|w| w.contains(
+            "the Log Rank (Mantel-Cox) test leaves out 1 event time where the cases at risk have a total weight of 1 or less"
+        )),
+        "{warnings:?}"
+    );
+}

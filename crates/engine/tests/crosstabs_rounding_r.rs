@@ -441,3 +441,27 @@ WEIGHT BY w.
     );
     assert!(!warnings.iter().any(|w| w.contains("no Cochran's")), "{warnings:?}");
 }
+
+/// A stratum of four cases of weight 0.2 (0.8 in all) next to one of weight 7: Mantel-Haenszel's
+/// chi-square is computed from the larger stratum and a warning says it left one out.
+#[test]
+fn mantel_haenszel_names_the_strata_it_leaves_out() {
+    let data = "DATA LIST FREE /a b g w.
+BEGIN DATA
+1 1 1 2  1 2 1 1  2 1 1 1  2 2 1 3  1 1 2 0.2  1 2 2 0.2  2 1 2 0.2  2 2 2 0.2
+END DATA.
+WEIGHT BY w.
+";
+    let (t, warnings) = run(data, "CROSSTABS a BY b BY g /STATISTICS=CMH(1).");
+    let table = t
+        .iter()
+        .find(|t| t.title == "Tests of Conditional Independence: a by b by g")
+        .expect("the independence tests");
+    assert!(matches!(table.rows[1][1], Cell::Number(_)), "{:?}", table.rows[1]);
+    assert!(
+        warnings.iter().any(|w| w.contains(
+            "the Mantel-Haenszel chi-square for a by b by g leaves out 1 stratum with a total weight of 1 or less"
+        )),
+        "{warnings:?}"
+    );
+}

@@ -1063,6 +1063,16 @@ fn cmh_tables(
     ];
     let (cochran, mantel) = result.independence;
     let (cochran_why, mantel_why) = result.independence_why;
+    if mantel.is_some() && result.mantel_skipped > 0 {
+        let n = result.mantel_skipped;
+        let warning = format!(
+            "CROSSTABS: the Mantel-Haenszel chi-square for {title} leaves out {n} strat{} with a total weight of 1 or less: its variance term divides by the total less 1",
+            if n == 1 { "um" } else { "a" }
+        );
+        if !warnings.contains(&warning) {
+            warnings.push(warning);
+        }
+    }
     for (name, why) in [("Cochran's", cochran_why), ("Mantel-Haenszel", mantel_why)] {
         if let Some(why) = why {
             let warning =

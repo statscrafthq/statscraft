@@ -240,17 +240,19 @@ pub(crate) fn default_trend(g: usize) -> Vec<f64> {
 }
 
 /// The test statistic and its degrees of freedom. `strata` holds, per stratum, each case
-/// with the index of its level among `g`. Err says why there is no statistic.
+/// with the index of its level among `g`; the third number counts the event times left out
+/// that would have moved U (a risk set of weight 1 or less where not every case fails). Err
+/// says why there is no statistic.
 pub(crate) fn test_statistic(
     strata: &[Vec<(usize, Obs)>],
     g: usize,
     test: KmTest,
     trend: Option<&[f64]>,
-) -> Result<(f64, usize), &'static str> {
+) -> Result<(f64, usize, usize), &'static str> {
     let mut u = vec![0.0; g];
     let mut v = vec![vec![0.0; g]; g];
     // event times that add to U and V, and those left out for a risk set of weight 1 or less
-    let (mut used, mut small) = (0usize, 0usize);
+    let (mut used, mut small, mut lost) = (0usize, 0usize, 0usize);
     for stratum in strata {
         let mut cases = stratum.clone();
         cases.sort_by(|a, b| a.1.time.total_cmp(&b.1.time));
@@ -271,6 +273,10 @@ pub(crate) fn test_statistic(
             // one case at risk adds nothing to U or V
             if dt > 0.0 && n <= 1.0 {
                 small += 1;
+                // one whole case that fails adds 0 to U anyway; a part of a case does not
+                if dt < n {
+                    lost += 1;
+                }
             }
             if dt > 0.0 && n > 1.0 {
                 used += 1;
@@ -311,7 +317,7 @@ pub(crate) fn test_statistic(
             .map(|j| (0..g).map(|l| t[j] * v[j][l] * t[l]).sum::<f64>())
             .sum();
         return if tvt > 0.0 {
-            Ok((tu * tu / tvt, 1))
+            Ok((tu * tu / tvt, 1, lost))
         } else {
             Err(no_spread)
         };
@@ -323,7 +329,7 @@ pub(crate) fn test_statistic(
         .map(|j| (0..m).map(|l| u[j] * inverse[j][l] * u[l]).sum::<f64>())
         .sum();
     if rank > 0 {
-        Ok((chi.max(0.0), rank))
+        Ok((chi.max(0.0), rank, lost))
     } else {
         Err(no_spread)
     }
@@ -936,33 +942,44 @@ impl Engine {
                             row.push(Cell::Text(level_text(&level_keys[*a])));
                             row.push(Cell::Text(level_text(&level_keys[*b])));
                         }
-                        match result {
-                            Ok((chi, df)) => row.extend([
-                                Cell::Number(chi),
-                                Cell::Number(df as f64),
-                                Cell::Number(chi_square_p(chi, df as f64)),
-                            ]),
+                        let mut place = String::new();
+                        if let Some(s) = s {
+                            place.push_str(&format!(
+                                " in stratum {}",
+                                stratum_text(&strata_list[*s].key)
+                            ));
+                        }
+                        if let Some((a, b)) = pair {
+                            place.push_str(&format!(
+                                " for {} against {}",
+                                level_text(&level_keys[*a]),
+                                level_text(&level_keys[*b])
+                            ));
+                        }
+                        let w = match result {
+                            Ok((chi, df, lost)) => {
+                                row.extend([
+                                    Cell::Number(chi),
+                                    Cell::Number(df as f64),
+                                    Cell::Number(chi_square_p(chi, df as f64)),
+                                ]);
+                                (lost > 0).then(|| {
+                                    format!(
+                                        "the {} test{place} leaves out {lost} event time{} where the cases at risk have a total weight of 1 or less: the variance term needs more than one case at risk",
+                                        test_name(test),
+                                        if lost == 1 { "" } else { "s" }
+                                    )
+                                })
+                            }
                             Err(why) => {
                                 row.extend([Cell::Empty, Cell::Empty, Cell::Empty]);
-                                let mut place = String::new();
-                                if let Some(s) = s {
-                                    place.push_str(&format!(
-                                        " in stratum {}",
-                                        stratum_text(&strata_list[*s].key)
-                                    ));
-                                }
-                                if let Some((a, b)) = pair {
-                                    place.push_str(&format!(
-                                        " for {} against {}",
-                                        level_text(&level_keys[*a]),
-                                        level_text(&level_keys[*b])
-                                    ));
-                                }
-                                let w = format!("no {} test{place}: {why}", test_name(test));
-                                if !warnings.iter().any(|x| *x == w) {
-                                    warnings.push(w);
-                                }
+                                Some(format!("no {} test{place}: {why}", test_name(test)))
                             }
+                        };
+                        if let Some(w) = w
+                            && !warnings.iter().any(|x| *x == w)
+                        {
+                            warnings.push(w);
                         }
                         rows.push(row);
                     }

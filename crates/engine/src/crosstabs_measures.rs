@@ -692,6 +692,9 @@ pub(crate) struct Cmh {
     pub(crate) independence: (Option<f64>, Option<f64>),
     /// Why Cochran's and Mantel-Haenszel's chi-squares are None, when they are.
     pub(crate) independence_why: (Option<&'static str>, Option<&'static str>),
+    /// Strata with both rows and columns filled that Mantel-Haenszel's chi-square leaves out
+    /// for a total weight of 1 or less.
+    pub(crate) mantel_skipped: usize,
     /// The common odds ratio, the standard error of its log and the significance against the
     /// null value.
     pub(crate) odds: Option<(f64, f64, f64)>,
@@ -711,11 +714,13 @@ pub(crate) fn cmh(strata: &[[f64; 4]], null_odds: f64) -> Cmh {
     let (mut mh_gap, mut mh_var) = (0.0, 0.0);
     let mut cochran_any = false;
     let mut mh_any = false;
-    // a stratum with both rows and columns filled but a total weight of 1 or less
-    let mut small = false;
+    // strata with both rows and columns filled but a total weight of 1 or less
+    let mut mantel_skipped = 0usize;
     for s in &strata {
         let (n, r1, r2, c1, c2) = margins(s);
-        small |= n <= 1.0 && r1 > 0.0 && r2 > 0.0 && c1 > 0.0 && c2 > 0.0;
+        if n <= 1.0 && r1 > 0.0 && r2 > 0.0 && c1 > 0.0 && c2 > 0.0 {
+            mantel_skipped += 1;
+        }
         let p = c1 / n;
         if r1 > 0.0 && r2 > 0.0 {
             gap += s[0] - r1 * c1 / n;
@@ -733,7 +738,7 @@ pub(crate) fn cmh(strata: &[[f64; 4]], null_odds: f64) -> Cmh {
     let unfilled = "no stratum has both rows and both columns filled";
     let independence_why = (
         (!cochran_any).then_some(unfilled),
-        (!mh_any).then_some(if small {
+        (!mh_any).then_some(if mantel_skipped > 0 {
             "every stratum with both rows and both columns filled has a total weight of 1 or less"
         } else {
             unfilled
@@ -807,6 +812,7 @@ pub(crate) fn cmh(strata: &[[f64; 4]], null_odds: f64) -> Cmh {
         homogeneity,
         independence: (cochran, mantel),
         independence_why,
+        mantel_skipped,
         odds,
     }
 }
