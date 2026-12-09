@@ -1760,7 +1760,22 @@ impl Engine {
                         .into(),
                 );
             }
-            let classification_output = !matrix_is_data && classification_wanted;
+            // without SELECT every case is selected, so UNSELECTED has none to classify: the
+            // manual then produces no classification results
+            let nothing_unselected =
+                command.select.is_none() && matches!(command.classify, ClassifyCases::Unselected);
+            if nothing_unselected
+                && classification_wanted
+                && !matrix_is_data
+                && analysis_number == 1
+            {
+                warnings.push(
+                    "DISCRIMINANT: CLASSIFY=UNSELECTED without SELECT leaves no case to classify, so no classification results are shown"
+                        .into(),
+                );
+            }
+            let classification_output =
+                !matrix_is_data && classification_wanted && !nothing_unselected;
             if classification_output {
                 let processed = cases;
                 // the cases CLASSIFY takes; the others are left out on a row of their own
