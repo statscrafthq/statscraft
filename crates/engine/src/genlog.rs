@@ -490,7 +490,7 @@ impl Engine {
         // redundancy over the cells in use; the constant is the first column
         let values: Vec<Vec<f64>> = design_columns.iter().map(|c| c.values.clone()).collect();
         let makeup: Vec<Makeup> = design_columns.iter().map(|c| c.makeup.clone()).collect();
-        let swept = kept_columns(&values, &makeup, &in_use, c.eps);
+        let (swept, shifted_out) = kept_columns(&values, &makeup, &in_use, c.eps);
         let kept: Vec<usize> = (0..ncol).filter(|&j| swept[j]).collect();
         let x: Vec<Vec<f64>> = (0..cells)
             .map(|i| kept.iter().map(|&j| design_columns[j].values[i]).collect())
@@ -524,6 +524,11 @@ impl Engine {
         );
         let m = &fitted.m;
         let mut warnings = Vec::new();
+        if shifted_out > 0 {
+            warnings.push(format!(
+                "GENLOG: {shifted_out} column(s) of the design are left out because a covariate is far from 0 next to its spread, not because they repeat others; subtract a value near its mean from the covariate to keep them"
+            ));
+        }
         if !fitted.converged {
             warnings.push(format!(
                 "GENLOG: the estimates did not converge in {} iterations",
@@ -1289,21 +1294,22 @@ pub(crate) fn newton(
 ) -> Fitted {
     let cells = n.len();
     let p = x.first().map_or(0, Vec::len);
-    // Each covariate column is fitted centred on its own cells (`covariate_shift`), an exact
-    // change of parameters undone at the end: a covariate far from 0 (x + 1E6, alone or in a*x)
-    // would otherwise nearly repeat the factor columns before it and lose its digits in the
+    // Each covariate column is fitted centred on its own cells (`covariate_shift`, on the factor
+    // columns of the fit before or after it: all of them are in the model, so this is an exact
+    // change of parameters, undone at the end): a covariate far from 0 (x + 1E6, alone or in
+    // a*x) would otherwise nearly repeat those factor columns and lose its digits in the
     // information matrix. Factor columns are fitted as they are.
     let columns: Vec<Vec<f64>> = (0..p)
         .map(|a| x.iter().map(|row| row[a]).collect())
         .collect();
-    let shift = covariate_shift(&columns, makeup, in_use);
+    let shift = covariate_shift(&columns, makeup, in_use, &vec![true; p]);
     let x: Vec<Vec<f64>> = x
         .iter()
         .map(|row| {
             (0..p)
                 .map(|a| {
                     if makeup[a].covariate {
-                        row[a] - (0..a).map(|b| row[b] * shift[b][a]).sum::<f64>()
+                        row[a] - (0..p).map(|b| row[b] * shift[b][a]).sum::<f64>()
                     } else {
                         row[a]
                     }
@@ -1505,25 +1511,31 @@ pub(crate) fn newton(
     }
 }
 
-/// For each covariate column, the least-squares coefficients of its projection on the factor
-/// columns before it whose factors are among its own (the constant and the rows of a logit
-/// table name no factor, so they always count; for a*x or b BY x the columns of a or b count
-/// too): `shift[k][j]` is the share of column k in column j, 0 for every other pair. Taking
-/// them away leaves the covariate's spread within its own cells, so x + 1E6 is judged and
-/// fitted with the digits of x, alone or crossed with a factor. The columns taken away come
-/// before it in the design, so the model is the same. A factor column that repeats the ones
-/// before it (an indicator of the last level beside the constant) adds nothing and is passed
-/// over.
-pub(crate) fn covariate_shift(columns: &[Vec<f64>], makeup: &[Makeup], in_use: &[bool]) -> Matrix {
+/// For each covariate column among the `allowed` ones, the least-squares coefficients of its
+/// projection on the allowed factor columns whose factors are among its own, before or after it
+/// (the constant and the rows of a logit table name no factor, so they always count; for a*x or
+/// b BY x the columns of a or b count too): `shift[t][j]` is the share of column t in column j,
+/// 0 for every other pair. Taking them away leaves the covariate's spread within its own cells,
+/// so x + 1E6 is judged and fitted with the digits of x, alone or crossed with a factor. When
+/// every column taken away is in the model with it, the model is the same. A factor column that
+/// repeats the ones before it (an indicator of the last level beside the constant) adds nothing
+/// and is passed over.
+pub(crate) fn covariate_shift(
+    columns: &[Vec<f64>],
+    makeup: &[Makeup],
+    in_use: &[bool],
+    allowed: &[bool],
+) -> Matrix {
     let k = columns.len();
     let used: Vec<usize> = (0..in_use.len()).filter(|&i| in_use[i]).collect();
     let dot =
         |a: usize, b: usize| -> f64 { used.iter().map(|&i| columns[a][i] * columns[b][i]).sum() };
     let mut shift = vec![vec![0.0; k]; k];
-    for j in (0..k).filter(|&j| makeup[j].covariate) {
-        let own: Vec<usize> = (0..j)
+    for j in (0..k).filter(|&j| allowed[j] && makeup[j].covariate) {
+        let own: Vec<usize> = (0..k)
             .filter(|&t| {
-                !makeup[t].covariate
+                allowed[t]
+                    && !makeup[t].covariate
                     && makeup[t]
                         .factors
                         .iter()
@@ -1555,56 +1567,128 @@ pub(crate) fn covariate_shift(columns: &[Vec<f64>], makeup: &[Makeup], in_use: &
     shift
 }
 
-/// Which columns of a design are kept: they are swept in order and a column is redundant when
-/// what is left of it falls to `eps` of its size, as before, but judged with each covariate
-/// column centred on its own cells (`covariate_shift`), so a covariate far from 0 (x + 1E6,
-/// alone or in a*x or b BY x) is not taken for a copy of the constant or of its factor's
-/// columns. A column is also redundant when what is left of it falls below 1E-22 of its raw sum
-/// of squares: R's glm drops a column at 1E-11 of its norm (a covariate at 1.3E10 with a spread
-/// of 10 is far above that and is kept, as glm keeps it). `columns` holds each column's value
-/// in every cell.
+/// Which columns of a design are kept, with the number of columns left out only because a
+/// covariate is far from 0 (0 but in a rare case, which the caller warns about). The columns are
+/// swept in design order and a column is redundant when what is left of it falls to `eps` of its
+/// size, judged with each covariate column centred on its own cells (`covariate_shift`), so a
+/// covariate far from 0 (x + 1E6, alone or in a*x or b BY x) is not taken for a copy of the
+/// constant or of its factor's columns. A column is also redundant when what is left of it falls
+/// below 1E-22 of its raw sum of squares: R's glm drops a column at 1E-11 of its norm (a
+/// covariate at 1.3E10 with a spread of 10 is far above that and is kept, as glm keeps it).
+/// `columns` holds each column's value in every cell.
+///
+/// A covariate column centred on a factor column after it (a*x a b) spans with that column what
+/// the raw one spans, but not alone, so the columns kept could differ from those a sweep of the
+/// raw columns in design order keeps (x constant within a level of a, x before a*x). The
+/// centred decision stands when every such column is kept and every other column is kept or
+/// dropped as among the other columns alone. Else the design is judged in stages, each ending
+/// before a factor column that an earlier covariate column is centred on and centred only on
+/// the columns up to its end: a column is kept when it adds to what the columns before it span,
+/// as in a raw sweep. When that keeps fewer columns than the centred sweep (the shift of a
+/// covariate swamps a column judged before its factor), the centred decision is taken if its
+/// columns, centred among themselves, are all kept: the same model, with another column of the
+/// same span named redundant. Only when that fails too are columns left out, and counted.
 pub(crate) fn kept_columns(
     columns: &[Vec<f64>],
     makeup: &[Makeup],
     in_use: &[bool],
     eps: f64,
-) -> Vec<bool> {
-    let cells = in_use.len();
-    let used: Vec<usize> = (0..cells).filter(|&i| in_use[i]).collect();
-    let shift = covariate_shift(columns, makeup, in_use);
-    let centred: Vec<Vec<f64>> = columns
+) -> (Vec<bool>, usize) {
+    let k = columns.len();
+    let used: Vec<usize> = (0..in_use.len()).filter(|&i| in_use[i]).collect();
+    let raw: Vec<f64> = columns
         .iter()
-        .enumerate()
-        .map(|(j, col)| {
-            let mut values = col.clone();
-            for (t, sj) in shift.iter().enumerate().filter(|(_, sj)| sj[j] != 0.0) {
+        .map(|col| used.iter().map(|&i| col[i] * col[i]).sum())
+        .collect();
+    let every: Vec<usize> = (0..k).collect();
+    let full = covariate_shift(columns, makeup, in_use, &vec![true; k]);
+    let centred = sweep_centred(columns, &full, &used, &raw, eps, &every);
+    let forward: Vec<bool> = (0..k)
+        .map(|j| (j + 1..k).any(|t| full[t][j] != 0.0))
+        .collect();
+    if !forward.contains(&true) {
+        return (centred, 0);
+    }
+    let others: Vec<usize> = (0..k).filter(|&j| !forward[j]).collect();
+    let alone = sweep_centred(columns, &full, &used, &raw, eps, &others);
+    if (0..k).all(|j| centred[j] == (forward[j] || alone[j])) {
+        return (centred, 0);
+    }
+    // in stages: each starts at a factor column an earlier covariate column is centred on
+    let starts: Vec<usize> = (1..k)
+        .filter(|&t| (0..t).any(|j| full[t][j] != 0.0))
+        .collect();
+    let mut staged = vec![false; k];
+    // the number of columns kept so far: the rank of the columns before the stage
+    let mut rank = 0;
+    let mut start = 0;
+    for end in starts.iter().copied().chain([k]) {
+        let allowed: Vec<bool> = (0..k).map(|t| t < end).collect();
+        let shift = covariate_shift(columns, makeup, in_use, &allowed);
+        let swept = sweep_centred(columns, &shift, &used, &raw, eps, &every[..end]);
+        // the first column of a later stage is kept when the columns up to it span more than
+        // the columns before it did; the rest of the stage as its sweep has them
+        let through = swept[..=start].iter().filter(|&&s| s).count();
+        staged[start] = if start == 0 { swept[0] } else { through > rank };
+        staged[start + 1..end].copy_from_slice(&swept[start + 1..end]);
+        rank = swept.iter().filter(|&&s| s).count();
+        start = end;
+    }
+    let count = |kept: &[bool]| kept.iter().filter(|&&s| s).count();
+    let short = count(&centred).saturating_sub(count(&staged));
+    if short == 0 {
+        return (staged, 0);
+    }
+    let chosen: Vec<usize> = (0..k).filter(|&j| centred[j]).collect();
+    let shift = covariate_shift(columns, makeup, in_use, &centred);
+    let check = sweep_centred(columns, &shift, &used, &raw, eps, &chosen);
+    if count(&check) == chosen.len() {
+        (centred, 0)
+    } else {
+        (staged, short)
+    }
+}
+
+/// The columns of `order` (in rising order), each covariate column less its `shift`, swept in
+/// that order: a column is kept when what is left of it is above `eps` of its own size and above
+/// 1E-22 of its raw sum of squares `raw` (see `kept_columns`). Columns not in `order` are not
+/// kept.
+fn sweep_centred(
+    columns: &[Vec<f64>],
+    shift: &Matrix,
+    used: &[usize],
+    raw: &[f64],
+    eps: f64,
+    order: &[usize],
+) -> Vec<bool> {
+    let centred: Vec<Vec<f64>> = order
+        .iter()
+        .map(|&j| {
+            let mut values = columns[j].clone();
+            for (t, st) in shift.iter().enumerate().filter(|(_, st)| st[j] != 0.0) {
                 for (value, c) in values.iter_mut().zip(&columns[t]) {
-                    *value -= sj[j] * c;
+                    *value -= st[j] * c;
                 }
             }
             values
         })
         .collect();
-    let k = columns.len();
-    let mut gram = vec![vec![0.0; k]; k];
-    for a in 0..k {
-        for b in a..k {
+    let n = order.len();
+    let mut gram = vec![vec![0.0; n]; n];
+    for a in 0..n {
+        for b in a..n {
             let s: f64 = used.iter().map(|&i| centred[a][i] * centred[b][i]).sum();
             gram[a][b] = s;
             gram[b][a] = s;
         }
     }
-    let raw: Vec<f64> = columns
-        .iter()
-        .map(|col| used.iter().map(|&i| col[i] * col[i]).sum())
-        .collect();
     let mut m = gram.clone();
-    let mut kept = vec![false; k];
-    for (j, keep) in kept.iter_mut().enumerate() {
-        let pivot = m[j][j];
-        if gram[j][j] > 0.0 && pivot > eps * gram[j][j] && pivot > 1e-22 * raw[j] {
-            sweep(&mut m, j);
-            *keep = true;
+    let mut kept = vec![false; columns.len()];
+    for (a, &j) in order.iter().enumerate() {
+        let pivot = m[a][a];
+        if gram[a][a] > 0.0 && pivot > eps * gram[a][a] && pivot > 1e-22 * raw[j] {
+            sweep(&mut m, a);
+            kept[j] = true;
         }
     }
     kept

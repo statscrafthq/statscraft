@@ -232,6 +232,90 @@ fn a_shifted_covariate_crossed_with_a_factor_keeps_its_slopes() {
 }
 
 #[test]
+fn a_covariate_term_before_its_factor_keeps_every_column() {
+    // The same models with the covariate's columns before its factor's. R glm, same fits at
+    // shifts 0, 1E6 and 1E8 (lab/oracles/prep-849-genlog/interaction_order.R):
+    // a*x a b: as a b a*x, LR 0.8757066891 on 1 df, slopes -1.7414955611, -0.6286066154,
+    // -0.0517015715. x a*x a b: the third slope column repeats x and is left out (glm aliases
+    // it), x -0.0517015715 (SE 0.5603746712), [a = 1] * x -1.6897939895 (SE 0.3846265013),
+    // [a = 2] * x -0.5769050439 (SE 0.4329248611). Logit b BY x b: as b b BY x, LR 4.0249509733
+    // on 2 df. xk, constant within a = 1: a*xk a b has 7 columns, LR 7.5074304877 on 2 df.
+    // Before the fix the columns of a after a*xm were taken for copies of it.
+    let slopes = [
+        (1, -1.7414955611, 0.6994955086),
+        (2, -0.6286066154, 0.7548498867),
+        (3, -0.0517015715, 0.5603746712),
+    ];
+    let data = format!("{SHIFTED}COMPUTE xk = x.\nIF (a = 1) xk = 1.5.\nCOMPUTE xkm = xk + 1E6.\n");
+    for (cov, k) in [("x", "xk"), ("xm", "xkm")] {
+        let tables = run_on(
+            &data,
+            &format!("GENLOG a b WITH {cov} /PRINT=ESTIM /DESIGN=a*{cov} a b."),
+        );
+        let lr = row(find(&tables, "Goodness-of-Fit Tests"), "Likelihood Ratio");
+        close(lr[0], 0.8757066891, 1e-6, "a*x a b likelihood ratio");
+        assert_eq!(lr[1], 1.0, "a*x a b df with {cov}");
+        let t = find(&tables, "Parameter Estimates");
+        for (level, slope, se) in slopes {
+            let estimate = row(t, &format!("[a = {level}] * {cov}"));
+            close(estimate[0], slope, 1e-6, "a*x a b slope");
+            close(estimate[1], se, 1e-6, "a*x a b SE of the slope");
+        }
+
+        let tables = run_on(
+            &data,
+            &format!("GENLOG a b WITH {cov} /PRINT=ESTIM /DESIGN={cov} a*{cov} a b."),
+        );
+        let lr = row(find(&tables, "Goodness-of-Fit Tests"), "Likelihood Ratio");
+        close(lr[0], 0.8757066891, 1e-6, "x a*x a b likelihood ratio");
+        assert_eq!(lr[1], 1.0, "x a*x a b df with {cov}");
+        let t = find(&tables, "Parameter Estimates");
+        for (name, slope, se) in [
+            (cov.to_string(), -0.0517015715, 0.5603746712),
+            (format!("[a = 1] * {cov}"), -1.6897939895, 0.3846265013),
+            (format!("[a = 2] * {cov}"), -0.5769050439, 0.4329248611),
+        ] {
+            let estimate = row(t, &name);
+            close(estimate[0], slope, 1e-6, "x a*x a b slope");
+            close(estimate[1], se, 1e-6, "x a*x a b SE of the slope");
+        }
+        let third = format!("[a = 3] * {cov}");
+        let r = t
+            .rows
+            .iter()
+            .find(|r| label(&r[0]) == third)
+            .unwrap_or_else(|| panic!("no row {third}"));
+        assert!(matches!(r[2], Cell::Empty), "{third} is redundant");
+
+        let tables = run_on(
+            &data,
+            &format!("LOGLINEAR b(1,3) BY a(1,3) WITH {cov} /PRINT=ESTIM /DESIGN=b BY {cov} b."),
+        );
+        let lr = row(find(&tables, "Goodness-of-Fit Tests"), "Likelihood Ratio");
+        close(lr[0], 4.0249509733, 1e-6, "b BY x b likelihood ratio");
+        assert_eq!(lr[1], 2.0, "b BY x b df with {cov}");
+        let t = find(&tables, "Parameter Estimates");
+        close(parameter(t, 1.0)[0], -1.7331636233, 1e-6, "b(1) BY x first");
+        close(parameter(t, 2.0)[0], 0.2666087968, 1e-6, "b(2) BY x first");
+
+        let tables = run_on(
+            &data,
+            &format!("GENLOG a b WITH {k} /PRINT=ESTIM /DESIGN=a*{k} a b."),
+        );
+        let fit = find(&tables, "Goodness-of-Fit Tests");
+        let lr = row(fit, "Likelihood Ratio");
+        close(lr[0], 7.5074304877, 1e-6, "a*xk a b likelihood ratio");
+        assert_eq!(lr[1], 2.0, "a*xk a b df with {k}");
+        close(
+            row(fit, "Pearson Chi-Square")[0],
+            7.2767457659,
+            1e-6,
+            "a*xk a b Pearson",
+        );
+    }
+}
+
+#[test]
 fn a_covariate_that_repeats_the_constant_is_still_redundant() {
     // c = 5 in every cell is the constant again; c = x + 1E6 beside x repeats x and the constant
     let tables = run_on(
