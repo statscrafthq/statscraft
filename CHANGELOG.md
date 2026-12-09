@@ -6,6 +6,7 @@ no test or verification notes, no comparisons with other software, no internal h
 
 ## Unreleased
 
+- [SIMRUN](docs/commands/simrun.md) /TORNADO TYPE=VARIANCE: the total share of variance measures the target from its mean, so a target with a large mean no longer gets shares outside 0 to 1 from rounding of two large, nearly equal numbers; a plan with correlated inputs gets a warning that the shares treat the inputs as independent.
 - The [BEGIN EXPR](docs/commands/begin-expr.md) page says that STRING and string value labels are refused, since the inputs of a model are numeric; the simulation messages for this, for model files of other procedures, SIMPLAN SOURCE='file' and MULTIWAY=YES say what is refused.
 - [SET](docs/commands/set.md) MNEST above 100 warns that macro calls nest at most 100 levels deep, and [SHOW](docs/commands/show.md) MNEST notes it.
 - [RESTORE](docs/commands/restore.md) leaves SET MEXPAND as it is: [PRESERVE](docs/commands/preserve.md) stores every other setting.

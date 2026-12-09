@@ -1296,6 +1296,22 @@ impl Engine {
             .map(|i| i.field.name.clone())
             .chain(plan.fixed.iter().map(|f| f.field.name.clone()))
             .collect();
+        // the second sample of the contribution to variance draws each input apart from the
+        // others, as if they were independent: say so when the plan correlates inputs
+        if c.tornado_variance {
+            let correlated: Vec<&str> = (plan.correlations.iter().enumerate())
+                .filter(|(i, row)| row.iter().enumerate().any(|(j, r)| j != *i && *r != 0.0))
+                .filter_map(|(i, _)| plan.inputs.get(i).map(|input| input.field.name.as_str()))
+                .collect();
+            if !correlated.is_empty() {
+                self.warn(format!(
+                    "SIMRUN: the contribution to variance draws each input again on its own, as \
+                     if the inputs were independent, but the plan correlates {}; their shares \
+                     are not a split of the target's variance and may lie outside 0 to 1",
+                    correlated.join(", ")
+                ));
+            }
+        }
         let mut runs = Vec::new();
         let mut tornado: Vec<(usize, usize, usize, [f64; 4])> = Vec::new();
         for it in 0..iterations {
@@ -1483,7 +1499,10 @@ fn mean_change(before: &[Option<f64>], after: &[Option<f64>], t: &Field) -> f64 
 }
 
 /// Sobol's total share of variance of an input: (D - D₋) / D with D₋ the mean product of the
-/// target and the target with that input drawn again, less the squared mean.
+/// target and the target with that input drawn again, less the squared mean. The target is
+/// measured from its mean f0 (so f0 is 0 in the formula): the share is the same quantity, but
+/// the product no longer takes away two large, nearly equal numbers when the mean is far from
+/// 0, which made the share stray outside 0 to 1.
 fn sobol_total(y: &[Option<f64>], swapped: &[Option<f64>], t: &Field) -> f64 {
     let pairs: Vec<(f64, f64)> = y
         .iter()
@@ -1493,8 +1512,28 @@ fn sobol_total(y: &[Option<f64>], swapped: &[Option<f64>], t: &Field) -> f64 {
     let n = pairs.len() as f64;
     let f0 = pairs.iter().map(|p| p.0).sum::<f64>() / n;
     let d = pairs.iter().map(|p| p.0 * p.0).sum::<f64>() / n - f0 * f0;
-    let rest = pairs.iter().map(|p| p.0 * p.1).sum::<f64>() / n - f0 * f0;
+    let rest = pairs.iter().map(|p| (p.0 - f0) * (p.1 - f0)).sum::<f64>() / n;
     (d - rest) / d
+}
+
+#[cfg(test)]
+mod sobol_tests {
+    use super::*;
+
+    #[test]
+    fn the_total_share_measures_the_target_from_its_mean() {
+        // eight invented values and their values with one input drawn again; R gives
+        // 0.261904761905 for the formula on y - f0 (0.809523809524 on y itself)
+        let some = |v: &[f64]| v.iter().map(|x| Some(*x)).collect::<Vec<_>>();
+        let y = some(&[10.0, 12.0, 9.0, 14.0, 11.0, 13.0, 8.0, 15.0]);
+        let swapped = some(&[11.0, 12.0, 10.0, 13.0, 9.0, 14.0, 8.0, 13.0]);
+        let field = Field {
+            level: "scale".into(),
+            output: true,
+            ..Default::default()
+        };
+        assert!((sobol_total(&y, &swapped, &field) - 0.261904761905).abs() < 1e-11);
+    }
 }
 
 /// The number of cases at which the stopping rule first holds, checked every 100 cases from
