@@ -133,6 +133,57 @@ fn close(actual: f64, expected: f64, tolerance: f64, what: &str) {
     );
 }
 
+// The R-E-G-W F of a range comes from the deviations of its means about the range's weighted
+// mean, so adding 1E9 to the dependent changes nothing; the sum-of-squares form lost the whole
+// statistic there and put all four groups in one subset. ONEWAY and UNIANOVA share the code.
+// R: lab/oracles/w3d-oneway-1 (subsets {1}, {2}, {4, 3}; the {4, 3} range of 2 of 4 means
+// has p 0.977886 and the significance 1 - (1 - p)^2 = 0.999511).
+#[test]
+fn fregw_subsets_do_not_change_when_the_dependent_is_shifted() {
+    const WEIGHTED: &str = "DATA LIST FREE /g y w.
+BEGIN DATA.
+1 3.1 1 1 5.2 2 1 4.4 1 1 9.0 1 1 6.3 1 2 7.5 1 2 8.1 3 2 12.4 1 2 6.6 1 2 10.2 2 2 9.3 1
+3 11.0 1 3 15.2 2 3 13.1 1 3 19.9 1 4 14.0 2 4 16.5 1 4 12.2 1 4 18.8 1 4 15.1 1 4 13.3 1
+END DATA.
+WEIGHT BY w.
+COMPUTE y9 = y + 1E9.
+";
+    let t = run_on(
+        WEIGHTED,
+        "ONEWAY y y9 BY g /POSTHOC=FREGW.\nUNIANOVA y9 BY g /POSTHOC=g(FREGW).",
+    );
+    let tables: Vec<&Table> = t
+        .iter()
+        .filter(|t| t.title.starts_with("Homogeneous Subsets"))
+        .collect();
+    assert_eq!(tables.len(), 3);
+    for table in tables {
+        let what = &table.title;
+        // three subsets: {1}, {2} and {4, 3}, in the order of the means
+        assert_eq!(table.columns.len(), 3 + 3, "{what}");
+        let subset = |row: usize| -> Vec<bool> {
+            table.rows[row][3..]
+                .iter()
+                .map(|c| matches!(c, Cell::Number(_)))
+                .collect()
+        };
+        assert_eq!(subset(0), [true, false, false], "{what}: group 1");
+        assert_eq!(subset(1), [false, true, false], "{what}: group 2");
+        assert_eq!(subset(2), [false, false, true], "{what}: group 4");
+        assert_eq!(subset(3), [false, false, true], "{what}: group 3");
+        let sig = table
+            .rows
+            .iter()
+            .find(|r| matches!(&r[1], Cell::Text(s) if s == "Sig."))
+            .expect("a Sig. row");
+        match sig[5] {
+            // the shift moves the means by about 1E-7 (R shows the same): 1E-7 is enough
+            Cell::Number(p) => assert!((p - 0.999510987975587).abs() < 1e-7, "{what}: {p}"),
+            ref other => panic!("{what}: {other:?}"),
+        }
+    }
+}
+
 fn near(actual: f64, expected: f64, what: &str) {
     close(actual, expected, 1e-7, what);
 }
