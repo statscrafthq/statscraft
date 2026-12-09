@@ -5334,8 +5334,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  rho^d (rho between 0 and 1), SP_EXPONENTIAL exp(-d/range), SP_GAUSSIAN exp(-(d/range)^2),\n\
                  SP_SPHERICAL 1 - 1.5 d/range + 0.5 (d/range)^3 up to the range and 0 beyond, SP_LINEAR 1 - rho d\n\
                  and SP_LINEARLOG 1 - rho ln(d), these two 0 where they would fall below 0; SP_LINEARLOG needs the\n\
-                 measurements of a subject at least 1 apart (an error names a subject with closer ones). PRINT R\n\
-                 shows the block of the first subject at its own coordinates.\n\
+                 measurements of a subject more than 1 apart (at 1 its correlation is 1; an error names a\n\
+                 subject with closer ones). PRINT R shows the block of the first subject at its own\n\
+                 coordinates.\n\
                  REPEATED also takes the Kronecker types UN_AR1, UN_CS and UN_UN (or UN@AR1, UN@CS, UN@UN) for\n\
                  measurements crossed by two factors, which need KRONECKER: its variables index an unstructured\n\
                  first factor U, the repeated variables a second factor B, and two measurements of a subject\n\

@@ -3582,10 +3582,13 @@ impl Engine {
                                     .map(|&c| distance(&coords[a], &coords[c]))
                                     .filter(|d| *d > 0.0)
                                     .collect();
-                                // 1 - rho ln d is above 1 for points closer than 1: no correlation
+                                // 1 - rho ln d is 1 at d = 1 and above 1 closer: distinct points
+                                // need d above 1, and a distance that only rounding moves off 1
+                                // (1.4 - 0.4) counts as 1
                                 if block.covtype == CovType::SpLinl
-                                    && let Some(d) = to.iter().copied().find(|d| *d < 1.0)
+                                    && let Some(d) = to.iter().copied().find(|d| *d <= 1.0 + 1e-12)
                                 {
+                                    let d = (d * 1e12).round() / 1e12;
                                     let label = rep
                                         .subject
                                         .iter()
@@ -3601,7 +3604,7 @@ impl Engine {
                                         .collect::<Vec<_>>()
                                         .join(", ");
                                     return Err(Error(format!(
-                                        "MIXED: SP_LINEARLOG needs the measurements of a subject at least 1 apart, but two of the subject {label} are {d} apart; rescale the coordinates"
+                                        "MIXED: SP_LINEARLOG needs the measurements of a subject more than 1 apart, but two of the subject {label} are {d} apart; rescale the coordinates"
                                     )));
                                 }
                                 near.extend(to.iter().copied().reduce(f64::min));

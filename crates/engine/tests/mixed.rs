@@ -2992,7 +2992,7 @@ fn sp_linearlog_refuses_measurements_closer_than_1() {
          /REPEATED=visit | SUBJECT(person) COVTYPE(SP_LINEARLOG) SPCOORDS(near).",
     );
     assert!(
-        error.contains("SP_LINEARLOG needs the measurements of a subject at least 1 apart")
+        error.contains("SP_LINEARLOG needs the measurements of a subject more than 1 apart")
             && error.contains("person = ")
             && error.contains("rescale the coordinates"),
         "{error}"
@@ -3028,4 +3028,19 @@ fn the_sp_power_interval_stays_between_0_and_1() {
     assert!(0.0 < lo && hi < 1.0, "{lo} {hi}");
     assert!((lo - back(logit - w)).abs() < 1e-9, "{lo}");
     assert!((hi - back(logit + w)).abs() < 1e-9, "{hi}");
+}
+
+/// SP_LINEARLOG's correlation is 1 at a distance of 1, so distinct points need more than 1
+/// between them; a distance that only rounding moves off 1 (1.4 - 0.4) counts as 1.
+#[test]
+fn sp_linearlog_refuses_measurements_1_apart() {
+    let error = crate::common::fails_on(
+        &spatial(),
+        "COMPUTE half = day / 2 + 0.4.\nMIXED mark BY arm WITH dose /FIXED=arm dose \
+         /REPEATED=visit | SUBJECT(person) COVTYPE(SP_LINEARLOG) SPCOORDS(half).",
+    );
+    assert!(
+        error.contains("more than 1 apart") && error.contains(" are 1 apart"),
+        "{error}"
+    );
 }
