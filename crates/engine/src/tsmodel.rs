@@ -2097,11 +2097,8 @@ impl Engine {
             )
         };
         let est_end = a + y.len() - 1;
-        if !out.reestimate && end <= est_end {
-            return Err(format!(
-                "the forecasts of {id} would start after the end of PREDICT"
-            ));
-        }
+        // a forecast period that ends inside the model's cases leaves no forecasts; the model
+        // is still reported, as TSMODEL does
         let horizon = end.saturating_sub(est_end);
         let x: Vec<Values> = columns
             .iter()
@@ -2564,7 +2561,7 @@ impl Engine {
                 }
                 if rows.is_empty() {
                     caption = format!(
-                        "There are no forecasts: PREDICT ends inside the estimation period. {caption}"
+                        "There are no forecasts: the forecast period (PREDICT, else the end of the file) ends inside the estimation period. {caption}"
                     );
                 }
                 tables.push(table(

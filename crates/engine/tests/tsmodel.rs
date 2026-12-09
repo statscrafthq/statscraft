@@ -310,6 +310,40 @@ fn simple_smoothing_starts_from_the_backward_pass() {
     }
 }
 
+// Without PREDICT the forecast period ends where the model's cases end: TSAPPLY reports the
+// model and says there are no forecasts, as TSMODEL does, instead of failing.
+#[test]
+fn tsapply_without_a_forecast_period_reports_the_model() {
+    let dir = std::env::temp_dir().join(format!("statscraft-tsapply-none-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("models.json");
+    let file = file.display();
+    let mut engine = Engine::default();
+    run_in(
+        &mut engine,
+        &format!(
+            "{}TSMODEL /MODEL DEPENDENT=y OUTFILE='{file}' /ARIMA AR=1 MA=0.\n",
+            data("y", AR1)
+        ),
+    );
+    let applied = run_in(
+        &mut engine,
+        &format!("TSAPPLY /MODELDETAILS PRINT=FORECASTS /MODEL FILE='{file}'.\n"),
+    );
+    find(&applied, "Model Statistics");
+    let forecasts = find(&applied, "Forecast");
+    assert!(forecasts.rows.is_empty());
+    assert!(
+        forecasts
+            .caption
+            .as_deref()
+            .is_some_and(|c| c.starts_with("There are no forecasts")),
+        "{:?}",
+        forecasts.caption
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 #[test]
 fn tsapply_repeats_the_saved_forecasts_on_extended_data() {
     let dir = std::env::temp_dir().join(format!("statscraft-tsmodel-{}", std::process::id()));
