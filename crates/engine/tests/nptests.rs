@@ -313,6 +313,23 @@ fn weights_repeat_cases_and_missing_values() {
     assert_eq!(at(mw, "Total N", 1), 14.0);
 }
 
+// fractional weights are rounded to whole cases, and the rounding is reported; whole weights
+// say nothing
+#[test]
+fn rounded_weights_are_reported() {
+    let (_, warnings) = run("COMPUTE w = 1.4.
+         WEIGHT BY w.
+         NPTESTS /INDEPENDENT TEST(brew) GROUP(panel) KRUSKAL_WALLIS(COMPARE=NONE).");
+    assert!(
+        warnings.iter().any(|w| w.contains("rounds each case weight")),
+        "{warnings:?}"
+    );
+    let (_, warnings) = run("COMPUTE w = 2.
+         WEIGHT BY w.
+         NPTESTS /INDEPENDENT TEST(brew) GROUP(panel) KRUSKAL_WALLIS(COMPARE=NONE).");
+    assert!(!warnings.iter().any(|w| w.contains("rounds")), "{warnings:?}");
+}
+
 #[test]
 fn listwise_drops_cases_missing_anywhere() {
     let (tables, _) = run("RECODE t3 (25=SYSMIS).

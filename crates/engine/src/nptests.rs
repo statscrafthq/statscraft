@@ -296,8 +296,17 @@ impl Engine {
             .iter()
             .map(|n| data.variable(n))
             .collect::<Result<_, _>>()?;
+        // frequency weights count whole cases, as in NPAR TESTS; a fraction is rounded, and
+        // the rounding is reported
+        let mut rounded = false;
         let weights: Vec<f64> = match case_weights(data)? {
-            Some(w) => w.iter().map(|w| w.round()).collect(),
+            Some(w) => w
+                .iter()
+                .map(|&w| {
+                    rounded |= w.is_finite() && w != w.round();
+                    w.round()
+                })
+                .collect(),
             None => vec![1.0; data.case_count()],
         };
         let mut np = Np {
@@ -316,6 +325,13 @@ impl Engine {
             comparisons: Vec::new(),
             warnings: Vec::new(),
         };
+        if rounded {
+            np.warnings.push(
+                "NPTESTS rounds each case weight to a whole number; a case whose weight rounds to 0 \
+                 is left out"
+                    .into(),
+            );
+        }
         if command.listwise {
             let complete = (0..data.case_count())
                 .map(|c| variables.iter().all(|v| np.valid(v, c)))
