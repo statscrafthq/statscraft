@@ -915,3 +915,36 @@ fn aggregate_range_functions() {
     let message = error(&mut engine, "AGGREGATE OUTFILE=* /p=PGT(x, 'a').");
     assert!(message.contains("needs numbers"), "{message}");
 }
+
+/// MEDIAN of a string variable: the middle value in sort order, no interpolation; with an even
+/// split of the weights the lower of the two middle values; a weight counts as copies.
+#[test]
+fn aggregate_median_of_a_string_variable() {
+    let mut engine = Engine::default();
+    run(
+        &mut engine,
+        "DATA LIST FREE / g (F1) s (A3) w (F1).
+BEGIN DATA
+1 cat 1 1 ant 1 1 dog 1
+2 cat 1 2 ant 1 2 dog 1 2 bee 1
+3 cat 1 3 ant 3 3 dog 1
+END DATA.
+AGGREGATE /OUTFILE=* /BREAK=g /m = MEDIAN(s).",
+    );
+    // 1: ant cat dog; 2: ant bee | cat dog, the lower middle; 3 (unweighted): ant cat dog
+    assert_eq!(show(&engine, "m", 3), "cat|bee|cat");
+    let data = engine.dataset().unwrap();
+    assert!(data.variable("m").unwrap().is_string());
+    run(
+        &mut engine,
+        "NEW FILE.
+DATA LIST FREE / g (F1) s (A3) w (F1).
+BEGIN DATA
+3 cat 1 3 ant 3 3 dog 1
+END DATA.
+WEIGHT BY w.
+AGGREGATE /OUTFILE=* /BREAK=g /m = MEDIAN(s).",
+    );
+    // ant counts three times: ant ant ant cat dog
+    assert_eq!(show(&engine, "m", 1), "ant");
+}

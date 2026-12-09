@@ -739,7 +739,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  result (N, NU, NMISS and NUMISS still count). PRESORTED keeps the cases in file order and makes a\n\
                  group of each run of adjacent cases with the same break values. With a weight variable SUM,\n\
                  MEAN, SD, MEDIAN, N, NMISS and the percentage, fraction and count functions (PGT to COUT) are\n\
-                 weighted; NU and NUMISS count cases.",
+                 weighted; NU and NUMISS count cases. MEDIAN of a string variable is the middle value in sort\n\
+                 order with no interpolation: the first whose cumulated weight reaches half the total, so the\n\
+                 lower of the two middle values when the weights split evenly.",
         example: "GET FILE='survey.sav'.\n\
                  AGGREGATE /OUTFILE=* MODE=ADDVARIABLES /BREAK=region\n\
                  \x20\x20/region_spend = MEAN(spend) /region_n = N.\n\

@@ -176,7 +176,10 @@ fn aggregated(
     let picking = matches!(function, F::Min | F::Max | F::First | F::Last);
     let ranging = !bounds.is_empty();
     let like = match source {
-        Some(source) if picking => Ok(source.name().to_string()),
+        // a string median is one of the values, like MIN and MAX
+        Some(source) if picking || (source.is_string() && matches!(function, F::Median)) => {
+            Ok(source.name().to_string())
+        }
         _ if matches!(function, F::Pgt | F::Plt | F::Pin | F::Pout) => Err("F5.1"),
         _ if matches!(function, F::Fgt | F::Flt | F::Fin | F::Fout) => Err("F5.3"),
         _ if ranging && weights.is_some() => Err("F8.2"),
@@ -281,6 +284,32 @@ fn aggregated(
                 };
                 let width = source.string_width().unwrap_or(1);
                 Column::String(width, groups.iter().map(picked).collect())
+            } else if matches!(function, F::Median) {
+                // the manual lets MEDIAN take a string: the middle value in sort order, with no
+                // interpolation (the first whose cumulated weight reaches half the total, so
+                // the lower of the two middle values when the weights split evenly)
+                let middle = |group: &Vec<usize>| {
+                    if columnwise && group.iter().any(|&case| valid(case).is_none()) {
+                        return String::new();
+                    }
+                    let mut cells: Vec<(&str, f64)> = group
+                        .iter()
+                        .filter_map(|&case| Some((valid(case)?, weight(case))))
+                        .filter(|(_, w)| *w > 0.0)
+                        .collect();
+                    cells.sort_by(|a, b| a.0.cmp(b.0));
+                    let half = cells.iter().map(|(_, w)| w).sum::<f64>() / 2.0;
+                    let mut below = 0.0;
+                    for (value, w) in cells {
+                        below += w;
+                        if below >= half {
+                            return value.to_string();
+                        }
+                    }
+                    String::new()
+                };
+                let width = source.string_width().unwrap_or(1);
+                Column::String(width, groups.iter().map(middle).collect())
             } else {
                 return Err(Error(format!(
                     "{} needs a numeric variable, {} is a string variable",
