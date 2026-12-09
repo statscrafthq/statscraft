@@ -60,6 +60,25 @@ fn show(engine: &Engine, name: &str) -> String {
     }
 }
 
+// An ID of -0 (RND of a small negative number) and one of 0 are the same ID: their cases make
+// one row, as R's reshape on the same values does.
+#[test]
+fn casestovars_takes_minus_zero_and_zero_for_one_id() {
+    let engine = engine(
+        "DATA LIST FREE /s t v.
+BEGIN DATA
+-0.3 1 10 0.2 2 20 1.2 1 30 1.3 2 40
+END DATA.
+COMPUTE id = RND(s).
+SORT CASES BY id t.
+CASESTOVARS /ID=id /INDEX=t.
+",
+    );
+    assert_eq!(data(&engine).case_count(), 2);
+    assert_eq!(show(&engine, "v.1"), "10 30");
+    assert_eq!(show(&engine, "v.2"), "20 40");
+}
+
 const REPEATED: &str =
     "DATA LIST LIST /caseid (F3) var1 (F5.2) var2 (F5.2) var3 (F5.2) var4 (F5.2).
 BEGIN DATA

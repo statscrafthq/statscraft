@@ -182,7 +182,7 @@ enum Hashed {
 
 fn hashed(key: &Key) -> Hashed {
     match key {
-        Key::Number(n) => Hashed::Number(n.to_bits()),
+        Key::Number(n) => Hashed::Number(crate::number_key(*n)),
         Key::Text(t) => Hashed::Text(t.trim_end_matches(' ').to_string()),
     }
 }
