@@ -601,7 +601,20 @@ impl Engine {
         if matches!(command, Command::Frequencies(_)) {
             self.charts.truncate(charts);
         }
-        let spots = spots(&tables, &targets(command).unwrap_or_default());
+        let wanted = targets(command).unwrap_or_default();
+        let spots = spots(&tables, &wanted);
+        // a supported procedure whose chosen output holds no resampled table would use
+        // BOOTSTRAP up without a word
+        if spots.is_empty() && !tables.is_empty() && data.case_count() > 0 {
+            let mut titles: Vec<&str> = wanted.iter().map(|t| t.title).collect();
+            titles.dedup();
+            self.warn(format!(
+                "BOOTSTRAP found no table to resample: {} made none of {}; it ran on the data \
+                 as usual",
+                name(command),
+                titles.join(", ")
+            ));
+        }
         if spots.is_empty() || data.case_count() == 0 {
             self.dataset = Some(after);
             self.case_numbers = numbers;

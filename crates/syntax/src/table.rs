@@ -897,7 +897,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  with USERMISSING=INCLUDE. DESCRIPTIVES, FREQUENCIES, MEANS, CORRELATIONS, T-TEST,\n\
                  REGRESSION, CROSSTABS, EXAMINE, ONEWAY, NONPAR CORR, PARTIAL CORR, LOGISTIC REGRESSION,\n\
                  NOMREG, PLUM, UNIANOVA and GLM add Bias, Std. Error and the interval (percentile or BCa)\n\
-                 to their main statistics; any other procedure warns and runs without resampling. RESIDUAL and\n\
+                 to their main statistics; any other procedure warns and runs without resampling, and so does one\n\
+                 whose chosen output has none of those tables (ONEWAY without /STATISTICS DESCRIPTIVES). RESIDUAL and\n\
                  WILD keep the cases and rebuild each TARGET variable (one residual or predicted-value variable for\n\
                  each, in order) as its predicted value plus a residual drawn from all cases (RESIDUAL; one case's\n\
                  residuals for all targets) or plus its own residual with a random sign (WILD).",
