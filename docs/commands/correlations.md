@@ -8,12 +8,14 @@ Pearson correlations with significance and case counts.
 
 ```text
 CORRELATIONS [/VARIABLES=]varlist [WITH varlist] [/varlist ...]
-             [/PRINT=TWOTAIL | ONETAIL  SIG | NOSIG  FULL | LOWER | LNODIAG]
+             [/PRINT=TWOTAIL | ONETAIL  SIG | NOSIG  FULL | LOWER | LNODIAG | NOMATRIX]
              [/STATISTICS=DESCRIPTIVES XPROD ALL] [/MISSING=PAIRWISE | LISTWISE [INCLUDE]]
              [/MATRIX=OUT(* | 'file' | dataset)] [/CI [METHOD=FISHER] [BIAS=FALSE | TRUE] [CILEVEL=95]].
 ```
 
 CI adds two rows to each coefficient, its lower and upper limit: Fisher's transformation with the standard error 1 / sqrt(W - 3) (W the sum of the weights of the pair, above 3), BIAS=TRUE subtracting r / (2 (W - 1)) from the transformed value first; with ONETAIL one bound is -1 or 1 (the lower limit for a positive r, the upper for a negative or zero r) and the other is found at the one-tailed level.
+
+NOMATRIX with CI shows, instead of the matrix, a Confidence Intervals table with one row for each different pair of variables and the statistics of the matrix as its columns; without CI it is FULL.
 
 MATRIX writes the last list without WITH as a matrix data file (ROWTYPE\_ MEAN, STDDEV, N and CORR, VARNAME\_; N is one record under LISTWISE, a record per variable under PAIRWISE unless every pair has the same count; one set per SPLIT FILE group); the tables are still shown, and with \* the file replaces the active dataset. When every list has WITH, nothing is written and a warning says so.
 

@@ -828,6 +828,11 @@ fn correlations() {
     );
     assert!(c.one_tailed && c.flag && c.xprod && c.listwise && !c.descriptives);
     assert_eq!(c.layout, CorrelationsLayout::Lower);
+    // NOMATRIX is one of the layouts; the engine honours it only with /CI
+    let Command::Correlations(c) = one("CORRELATIONS a b /PRINT=NOMATRIX /CI.") else {
+        panic!()
+    };
+    assert_eq!(c.layout, CorrelationsLayout::NoMatrix);
     let Command::Correlations(c) = one("CORRELATIONS a b c.") else {
         panic!()
     };

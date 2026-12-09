@@ -840,7 +840,7 @@ pub(crate) fn correlations(p: &mut Parser) -> PResult<Command> {
             }
         } else if p.eat_keyword("PRINT") {
             p.eat(Punct::Eq);
-            const CHOICES: [(&str, &[u8]); 7] = [
+            const CHOICES: [(&str, &[u8]); 8] = [
                 ("TWOTAIL", &[0]),
                 ("ONETAIL", &[1]),
                 ("SIG", &[2]),
@@ -848,11 +848,9 @@ pub(crate) fn correlations(p: &mut Parser) -> PResult<Command> {
                 ("FULL", &[4]),
                 ("LOWER", &[5]),
                 ("LNODIAG", &[6]),
+                ("NOMATRIX", &[7]),
             ];
-            let chosen = keywords(p, &CHOICES, |p| {
-                keyword_error(p, "CORRELATIONS /PRINT", &["NOMATRIX"], &names(&CHOICES))
-            })?;
-            for choice in chosen {
+            for choice in keywords(p, &CHOICES, |p| p.unexpected(&names(&CHOICES)))? {
                 match choice {
                     0 => command.one_tailed = false,
                     1 => command.one_tailed = true,
@@ -860,7 +858,8 @@ pub(crate) fn correlations(p: &mut Parser) -> PResult<Command> {
                     3 => command.flag = true,
                     4 => command.layout = CorrelationsLayout::Full,
                     5 => command.layout = CorrelationsLayout::Lower,
-                    _ => command.layout = CorrelationsLayout::LowerNoDiagonal,
+                    6 => command.layout = CorrelationsLayout::LowerNoDiagonal,
+                    _ => command.layout = CorrelationsLayout::NoMatrix,
                 }
             }
         } else if p.eat_keyword("STATISTICS") {
