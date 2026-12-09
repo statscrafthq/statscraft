@@ -1404,6 +1404,54 @@ fn predicted_means_with_a_continuous_variable_in_the_design() {
     );
 }
 
+/// The manual suppresses predicted means in any design with MUPLUS: that design gets no PMEANS
+/// table, TABLES or plot, with a warning, but keeps its casewise residuals; the next design of
+/// the same command, without MUPLUS, still gets them.
+#[test]
+fn no_predicted_means_in_a_design_with_muplus() {
+    let (commands, errors) = parse(&format!(
+        "{DATA}\nMANOVA y1 BY a(1,3) b(1,2) /PMEANS=TABLES(a) PLOT /RESIDUALS=CASEWISE \
+         /DESIGN MUPLUS a b /DESIGN a b."
+    ));
+    assert!(errors.is_empty(), "{errors:?}");
+    let mut engine = Engine::default();
+    let mut tables = Vec::new();
+    for command in &commands {
+        tables.extend(engine.execute(&command.command).expect("runs"));
+    }
+    let captions = |title: &str| -> Vec<String> {
+        tables
+            .iter()
+            .filter(|t| t.title == title)
+            .map(|t| t.caption.clone().unwrap_or_default())
+            .collect()
+    };
+    for title in ["Observed and Predicted Means", "Combined Adjusted Means"] {
+        let found = captions(title);
+        assert_eq!(found.len(), 1, "{title}: {found:?}");
+        assert!(found[0].ends_with("Design 2"), "{title}: {found:?}");
+    }
+    assert_eq!(
+        captions("Observed and Predicted Values for Each Case").len(),
+        2
+    );
+    assert!(
+        engine
+            .warnings()
+            .iter()
+            .any(|w| w.contains("MUPLUS (Design 1)")),
+        "{:?}",
+        engine.warnings()
+    );
+    let charts = engine.take_charts();
+    let titles: Vec<&str> = charts
+        .iter()
+        .map(|c| c.title.as_str())
+        .filter(|t| t.starts_with("MANOVA: predicted means"))
+        .collect();
+    assert_eq!(titles, ["MANOVA: predicted means of the cells; Design 2"]);
+}
+
 #[test]
 fn covariates_that_vary_over_the_times() {
     // R: lm of the transformed scores on the groups and the same transformation of v4 to v6

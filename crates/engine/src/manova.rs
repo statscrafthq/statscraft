@@ -28,7 +28,8 @@
 //! - PMEANS: a cell's adjusted mean is the weighted mean of its cases' fitted values less the
 //!   covariates' part, its estimated mean the same from the fit on the design alone. A
 //!   continuous variable in DESIGN makes the fit vary inside a cell; the manual is silent then,
-//!   and the same mean over the cell's cases is used.
+//!   and the same mean over the cell's cases is used. A design with MUPLUS gets no predicted
+//!   means (table, TABLES or PLOT), with a warning; RESIDUALS is not affected.
 
 use crate::descriptives::{case_weights, number};
 use crate::dist::{f_p, f_quantile, t_p, t_quantile};
@@ -1557,7 +1558,19 @@ impl Engine {
                         &cap(method),
                     ));
                 }
-                if let Some(pm) = &d.pmeans {
+                // the manual suppresses predicted means in a design with MUPLUS; RESIDUALS stays
+                let muplus = written.iter().any(|t| t.muplus);
+                if d.pmeans.is_some() && muplus {
+                    let which = if caption.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" ({caption})")
+                    };
+                    s.warnings.borrow_mut().push(format!(
+                        "MANOVA: PMEANS shows no predicted means for a design with MUPLUS{which}; MUPLUS joins the constant to the term after it, and PRINT=PARAMETERS gives that term's level means"
+                    ));
+                }
+                if let Some(pm) = d.pmeans.as_ref().filter(|_| !muplus) {
                     let keep: Vec<usize> = match &pm.variables {
                         None => (0..p).collect(),
                         Some(items) => self

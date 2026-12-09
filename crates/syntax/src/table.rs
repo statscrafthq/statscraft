@@ -3991,8 +3991,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  OMEANS gives weighted and unweighted means of the VARIABLES over the factors on TABLES; alone it\n\
                  gives cell means. PMEANS gives observed, adjusted and estimated cell means with residuals, and with\n\
                  TABLES adjusted means over the other factors; a cell's predicted mean is the mean of its cases'\n\
-                 fitted values. RESIDUALS lists each case's predictions and residuals. CINTERVAL sets estimate\n\
-                 intervals: INDIVIDUAL at the level given (0.95 by default), or\n\
+                 fitted values; a design with MUPLUS gets none, with a warning. RESIDUALS lists each case's\n\
+                 predictions and residuals. CINTERVAL sets estimate intervals: INDIVIDUAL at the level given\n\
+                 (0.95 by default), or\n\
                  JOINT over a term's parameters by SCHEFFE or BONFER. MULTIVARIATE widens them to cover all\n\
                  dependents (ignored with one). POWER adds noncentrality and observed power to F tests (alpha\n\
                  F(.05)) and t tests (T(.05)); multivariate tests use APPROXIMATE power, or EXACT power only for\n\
