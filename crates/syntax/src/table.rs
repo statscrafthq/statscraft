@@ -3140,9 +3140,12 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  cases form sources: ROWS(n) cases per source or SOURCES(n) sources (the cases divide evenly; both\n\
                  numbers take the first rows times sources cases); a row variable numbers the rows (a smaller\n\
                  value than the one before starts the next source), a source variable numbers the sources, which\n\
-                 hold consecutive cases. Without INPUT there is one source. A missing proximity or a WEIGHTS value\n\
-                 of 0 leaves the cell out; the weight variable of the data weights whole rows. SPLIT FILE is not\n\
-                 used. Similarities are mirrored within each transformation list (largest and smallest swap).\n\
+                 hold consecutive cases. Without INPUT there is one source. Give all sources their proximities in\n\
+                 one unit (convert a source rated on another scale first): the start and the steps of the fit\n\
+                 treat the sources together, so a source in another unit gives another solution. A missing\n\
+                 proximity or a WEIGHTS value of 0 leaves the cell out; the weight variable of the data weights\n\
+                 whole rows. SPLIT FILE is not used. Similarities are mirrored within each transformation list\n\
+                 (largest and smallest swap).\n\
                  The loss is penalized stress: the mean over transformation lists of the normalized stress,\n\
                  raised to LAMBDA, times the mean over lists of 1 + OMEGA v(p)^2 / v(t)^2, where v is the\n\
                  coefficient of variation and p and t are the proximities and transformed proximities of the\n\
