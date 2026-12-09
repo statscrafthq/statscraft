@@ -1516,26 +1516,6 @@ fn sobol_total(y: &[Option<f64>], swapped: &[Option<f64>], t: &Field) -> f64 {
     (d - rest) / d
 }
 
-#[cfg(test)]
-mod sobol_tests {
-    use super::*;
-
-    #[test]
-    fn the_total_share_measures_the_target_from_its_mean() {
-        // eight invented values and their values with one input drawn again; R gives
-        // 0.261904761905 for the formula on y - f0 (0.809523809524 on y itself)
-        let some = |v: &[f64]| v.iter().map(|x| Some(*x)).collect::<Vec<_>>();
-        let y = some(&[10.0, 12.0, 9.0, 14.0, 11.0, 13.0, 8.0, 15.0]);
-        let swapped = some(&[11.0, 12.0, 10.0, 13.0, 9.0, 14.0, 8.0, 13.0]);
-        let field = Field {
-            level: "scale".into(),
-            output: true,
-            ..Default::default()
-        };
-        assert!((sobol_total(&y, &swapped, &field) - 0.261904761905).abs() < 1e-11);
-    }
-}
-
 /// The number of cases at which the stopping rule first holds, checked every 100 cases from
 /// `from`; None while it does not.
 fn stopped_at(s: &Stop, t: &Field, values: &[Option<f64>], from: usize) -> Option<usize> {
@@ -2166,4 +2146,24 @@ fn simulated_dataset(plan: &Plan, names: &[String], runs: &[Run]) -> Result<Data
         }
     }
     Ok(data)
+}
+
+#[cfg(test)]
+mod sobol_tests {
+    use super::*;
+
+    #[test]
+    fn the_total_share_measures_the_target_from_its_mean() {
+        // eight invented values and their values with one input drawn again; R gives
+        // 0.261904761905 for the formula on y - f0 (0.809523809524 on y itself)
+        let some = |v: &[f64]| v.iter().map(|x| Some(*x)).collect::<Vec<_>>();
+        let y = some(&[10.0, 12.0, 9.0, 14.0, 11.0, 13.0, 8.0, 15.0]);
+        let swapped = some(&[11.0, 12.0, 10.0, 13.0, 9.0, 14.0, 8.0, 13.0]);
+        let field = Field {
+            level: "scale".into(),
+            output: true,
+            ..Default::default()
+        };
+        assert!((sobol_total(&y, &swapped, &field) - 0.261904761905).abs() < 1e-11);
+    }
 }
