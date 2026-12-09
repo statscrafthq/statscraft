@@ -55,6 +55,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - CNLR: with LOSS, SAVE DERIVATIVES writes derivatives of the loss for every parameter, also for those the derivatives program leaves out; before, these were derivatives of the predicted value.
 - CNLR: LFTOLERANCE (or FTOLERANCE) now decides how far the bounds and linear constraints may be missed; bounds that can only be met within it no longer stop the run.
 - CNLR: CRITERIA accepts MITER for MINORITERATION.
+- [2SLS](docs/commands/2sls.md) leaves out, with a warning, an instrument that is a linear combination of the instruments before it, instead of stopping: the estimates are the same without it.
 
 ## 0.62.0 (2026-12-08)
 

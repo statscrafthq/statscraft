@@ -18,6 +18,9 @@
 //! - The ANOVA table puts R square times the total sum of squares in the regression row and
 //!   the residual sum of squares of the observed predictors in the residual row, so the two
 //!   need not add up to the total; F is their ratio of mean squares.
+//! - An instrument that is a linear combination of the instruments before it (tolerance below
+//!   1E-10 on their correlations) is left out, with a warning: the projection on the
+//!   instruments, and so every estimate, is the same without it.
 //! - The covariance of the estimates is the residual mean square times
 //!   (Z'X (X'X)^-1 X'Z)^-1. Tolerance is that of the projected predictors.
 //! - Fitted values come for every case whose predictors are valid; residuals where the
@@ -25,6 +28,7 @@
 
 use crate::descriptives::{case_weights, number};
 use crate::dist::{f_p, t_p};
+use crate::glm::ginverse_scaled;
 use crate::matrix::inverse_scaled;
 use crate::npar_tests::text;
 use crate::regression::{plain, table};
@@ -69,6 +73,8 @@ pub(crate) struct Estimates {
     pub inverse: Matrix,
     /// The predictors projected on the instruments, per column.
     pub projected: Vec<Vec<f64>>,
+    /// The instruments left out as linear combinations of those before them.
+    pub dropped: Vec<usize>,
 }
 
 /// Two-stage least squares of column `y` on the columns `z` with instruments `x`, weights `w`.
@@ -145,7 +151,10 @@ fn estimate_raw(
     w: &[f64],
     used: &[usize],
 ) -> Option<Estimates> {
-    let (xx_inv, _) = inverse_scaled(&cross(x, x, w, used))?;
+    // a generalized inverse leaves out an instrument that the ones before it span; the
+    // projection on the instruments does not change, and its row and column are 0
+    let (xx_inv, _) = ginverse_scaled(&cross(x, x, w, used), 1e-10);
+    let dropped = (0..x.len()).filter(|&i| xx_inv[i][i] == 0.0).collect();
     let zx = cross(z, x, w, used);
     let xy = cross(x, &[y.to_vec()], w, used);
     // the first stage: coefficients of each predictor on the instruments
@@ -166,6 +175,7 @@ fn estimate_raw(
         beta,
         inverse: inv,
         projected,
+        dropped,
     })
 }
 
@@ -366,6 +376,16 @@ impl Engine {
                     index + 1
                 ))
             })?;
+            for &i in &est.dropped {
+                let name = instruments.get(i).map_or("Constant", String::as_str);
+                let note = format!(
+                    "2SLS: the instrument {name} is a linear combination of the instruments \
+                     before it and is left out; the estimates are the same without it"
+                );
+                if !skipped.contains(&note) {
+                    skipped.push(note);
+                }
+            }
             let fit_of = |cols: &[Vec<f64>], k_: usize| -> f64 {
                 cols.iter().zip(&est.beta).map(|(c, b)| c[k_] * b).sum()
             };
