@@ -502,9 +502,10 @@ MISSING VALUES a (3).
             .expect("row");
         nums(row)[0]
     };
-    // 2.7 is cut to 2 and counts; 9 is out of range; the user-missing 3 and the missing b go
-    assert_eq!(n("Valid"), 6.0);
-    assert_eq!(n("Out of range"), 1.0);
+    // the range is checked before a fraction is cut, so 2.7 is out of range like 9; the
+    // user-missing 3 and the missing b go
+    assert_eq!(n("Valid"), 5.0);
+    assert_eq!(n("Out of range"), 2.0);
     assert_eq!(n("Missing"), 2.0);
     // INCLUDE keeps the user-missing 3 only when the range holds it
     let t = run(

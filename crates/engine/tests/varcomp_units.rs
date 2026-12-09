@@ -125,9 +125,10 @@ fn the_reml_covariance_of_a_random_slope_follows_its_units() {
 #[test]
 fn a_random_factor_with_one_level_is_left_out_and_shown_empty() {
     // its variance is confounded with the intercept: lme4 refuses it, and the model without it
-    // gives the other components (lab/oracles/varcomp-2)
+    // gives the other components (lab/oracles/varcomp-2, lme4 with tight tolerances: its default
+    // optimizer stops about 1e-4 short of the REML optimum here)
     for (method, s, error) in [
-        ("REML", 9.303696698, 6.707089478),
+        ("REML", 9.30436423, 6.706989409),
         ("ML", 7.901067775, 6.186968679),
     ] {
         let source = format!(

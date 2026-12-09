@@ -514,9 +514,24 @@ fn defaults_warnings_and_errors() {
     };
     assert!(fails("VARCOMP y BY a b /RANDOM=c.").contains("not a factor"));
     assert!(fails("VARCOMP y BY a b /RANDOM=b /DESIGN=a.").contains("RANDOM"));
+    // a random effect with no df of its own under SSTYPE(1) is left out and shown empty, with
+    // a warning, and the rest is solved without it
+    let (commands, errors) = parse(&format!(
+        "{}VARCOMP y BY a b /RANDOM=b /DESIGN=a*b b /METHOD=SSTYPE(1).",
+        data(false)
+    ));
+    assert!(errors.is_empty(), "{errors:?}");
+    let mut engine = Engine::default();
+    for c in &commands {
+        engine.execute(&c.command).expect("runs");
+    }
     assert!(
-        fails("VARCOMP y BY a b /RANDOM=b /DESIGN=a*b b /METHOD=SSTYPE(1).")
-            .contains("degrees of freedom")
+        engine
+            .warnings()
+            .iter()
+            .any(|w| w.contains("no degrees of freedom of its own")),
+        "{:?}",
+        engine.warnings()
     );
 }
 
