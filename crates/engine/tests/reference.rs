@@ -242,14 +242,16 @@ fn any_and_range() {
 #[test]
 #[ignore = "needs STATSCRAFT_PSPP"]
 fn string_functions() {
+    // a string variable reads without its trailing blanks (Unicode mode); PSPP keeps them, so
+    // where they would show, RTRIM removes them in both
     survey(&[
-        "STRING s (A30) / t (A12).\nCOMPUTE s = CONCAT(plan, '/', plan).\n\
+        "STRING s (A30) / t (A12).\nCOMPUTE s = CONCAT(RTRIM(plan), '/', RTRIM(plan)).\n\
          COMPUTE t = CONCAT(RTRIM(plan), '-', 'x').",
         "STRING s1 s2 s3 s4 s5 (A12).\nCOMPUTE s1 = SUBSTR(plan, 2).\nCOMPUTE s2 = SUBSTR(plan, 2, 3).\n\
          COMPUTE s3 = SUBSTR(plan, 0).\nCOMPUTE s4 = SUBSTR(plan, 11).\nCOMPUTE s5 = SUBSTR(plan, 9, 5).",
         "STRING s1 s2 (A40).\nCOMPUTE s1 = SUBSTR(plan, q5_1 + 1, q6_mention1).\n\
          COMPUTE s2 = SUBSTR(q3_comment, 5, 20).",
-        "COMPUTE r = LENGTH(plan).\nCOMPUTE r2 = LENGTH(RTRIM(plan)).\nCOMPUTE r3 = LENGTH(q3_comment).\n\
+        "COMPUTE r = LENGTH(RTRIM(plan)).\nCOMPUTE r2 = LENGTH(RTRIM(plan)).\nCOMPUTE r3 = LENGTH(RTRIM(q3_comment)).\n\
          COMPUTE r4 = LENGTH(RTRIM(q3_comment)).\nCOMPUTE r5 = LENGTH(CONCAT(RTRIM(plan), 'x')).\n\
          COMPUTE r6 = LENGTH('').",
         "STRING s (A200) / t (A10).\nCOMPUTE s = UPCASE(q3_comment).\nCOMPUTE t = LOWER(plan).",
@@ -257,13 +259,13 @@ fn string_functions() {
          COMPUTE t = LTRIM(SUBSTR(q3_comment, 7)).\nCOMPUTE u = CONCAT(RTRIM(SUBSTR(plan, 1, 3)), '!').",
         "COMPUTE r = INDEX(q3_comment, 'the').\nCOMPUTE r2 = INDEX(plan, 'S').\n\
          COMPUTE r3 = INDEX(plan, plan).\nCOMPUTE r4 = INDEX(q3_comment, RTRIM(LOWER(plan))).\n\
-         COMPUTE r5 = INDEX(q3_comment, plan).\nCOMPUTE r6 = INDEX(plan, '').",
+         COMPUTE r5 = INDEX(q3_comment, RTRIM(plan)).\nCOMPUTE r6 = INDEX(plan, '').",
         "STRING s (A3) / t (A4).\nCOMPUTE s = plan.\nCOMPUTE t = 'abcdefgh'.\nIF (age > 50) s = 'old'.",
     ]);
     check(
         "unicode.sav",
         "STRING s (A60).\nCOMPUTE s = CONCAT(RTRIM(tervitus), '!').\n\
-         COMPUTE r = LENGTH(RTRIM(tervitus)).\nCOMPUTE r2 = LENGTH(tervitus).\n\
+         COMPUTE r = LENGTH(RTRIM(tervitus)).\nCOMPUTE r2 = LENGTH(RTRIM(tervitus)).\n\
          COMPUTE r3 = tervitus = 'Hello'.",
     );
 }
@@ -467,8 +469,8 @@ fn more_string_functions() {
         "COMPUTE r1 = INDEX(q3_comment, 'aeiou', 1).\nCOMPUTE r2 = RINDEX(q3_comment, 'aeiou', 1).\n\
          COMPUTE r3 = RINDEX(q3_comment, 'the').\nCOMPUTE r4 = INDEX(plan, 'ASIC', 2).\n\
          COMPUTE r5 = RINDEX(q3_comment, 'e').\nCOMPUTE r6 = INDEX(plan, 'ABC', 2).\n\
-         COMPUTE r7 = RINDEX(plan, ' ').\nCOMPUTE r8 = INDEX(plan, 'S', q5_1).",
-        "STRING s1 s2 s3 s4 s5 s6 (A20).\nCOMPUTE s1 = LPAD(plan, 14).\nCOMPUTE s2 = RPAD(RTRIM(plan), 15, 'ab').\n\
+         COMPUTE r7 = RINDEX(RTRIM(plan), ' ').\nCOMPUTE r8 = INDEX(plan, 'S', q5_1).",
+        "STRING s1 s2 s3 s4 s5 s6 (A20).\nCOMPUTE s1 = LPAD(RTRIM(plan), 14).\nCOMPUTE s2 = RPAD(RTRIM(plan), 15, 'ab').\n\
          COMPUTE s3 = LPAD(RTRIM(plan), TRUNC(age / 4), '*').\nCOMPUTE s4 = RPAD(RTRIM(plan), 9, '-').\n\
          COMPUTE s5 = LPAD(plan, 3, 'x').\nCOMPUTE s6 = CONCAT(LPAD(RTRIM(plan), region + 5, 'xy'), '|').",
         "STRING s1 s2 s3 s4 (A20).\nCOMPUTE s1 = LTRIM(plan, 'B').\nCOMPUTE s2 = RTRIM(RTRIM(plan), 'S').\n\

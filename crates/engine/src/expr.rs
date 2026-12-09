@@ -9,7 +9,8 @@
 //! logic. Dividing by 0 is missing, also 0 / 0. A string is never missing in an expression,
 //! except to MISSING.
 //!
-//! Strings: a string variable reads with its padding spaces, as wide as it is declared. LENGTH
+//! Strings: a string variable reads without its trailing blanks, as the manual has it for
+//! Unicode mode (the only mode here); NTRIM gives the value padded to the declared width. LENGTH
 //! counts bytes (as widths do); SUBSTR, INDEX and the other positions count characters, and
 //! CHAR.LENGTH leaves out the trailing blanks. `expr_functions` holds the date, time and string
 //! functions of one value with their rules.
@@ -848,11 +849,13 @@ impl Evaluator<'_> {
                 let missing = |v: &f64| user_missing && variable.is_user_missing(*v);
                 Column::Number(values.iter().map(|v| v.filter(|v| !missing(v))).collect())
             }
-            Values::String(values) => {
-                let width = variable.string_width().unwrap_or(0);
-                let padded = |v: &str| format!("{v}{:1$}", "", width.saturating_sub(v.len()));
-                Column::String(values.iter().map(padded).collect())
-            }
+            // trailing blanks are not part of the value (NTRIM pads it again)
+            Values::String(values) => Column::String(
+                values
+                    .iter()
+                    .map(|v| v.trim_end_matches(' ').to_string())
+                    .collect(),
+            ),
         })
     }
 
@@ -995,20 +998,17 @@ impl Evaluator<'_> {
                     })
                     .collect(),
             ),
-            Values::String(_) => {
-                let width = variable.string_width().unwrap_or(0);
-                Column::String(
-                    (0..cases)
-                        .map(|case| {
-                            let text = back(case).and_then(|(data, at)| {
-                                Some(data.variable(name).ok()?.string().ok()?.get(at).to_string())
-                            });
-                            let text = text.unwrap_or_default();
-                            format!("{text}{:1$}", "", width.saturating_sub(text.len()))
-                        })
-                        .collect(),
-                )
-            }
+            // without trailing blanks, as the variable itself reads
+            Values::String(_) => Column::String(
+                (0..cases)
+                    .map(|case| {
+                        let text = back(case).and_then(|(data, at)| {
+                            Some(data.variable(name).ok()?.string().ok()?.get(at).to_string())
+                        });
+                        text.unwrap_or_default().trim_end_matches(' ').to_string()
+                    })
+                    .collect(),
+            ),
         })
     }
 
@@ -1274,7 +1274,19 @@ impl Evaluator<'_> {
                 Column::String(values.iter().zip(&what).map(trimmed).collect())
             }
             ("NTRIM", 1) => match &args[0] {
-                Expr::Variable(name) => self.variable(name, true)?,
+                // the value with the blanks that pad it to the variable's width
+                Expr::Variable(name) => match self.variable(name, true)? {
+                    Column::String(values) => {
+                        let width = self.data.variable(name).ok();
+                        let width = width.and_then(|v| v.string_width()).unwrap_or(0);
+                        let padded = |v: String| {
+                            let pad = width.saturating_sub(v.len());
+                            format!("{v}{:pad$}", "")
+                        };
+                        Column::String(values.into_iter().map(padded).collect())
+                    }
+                    numbers => numbers,
+                },
                 other => {
                     return Err(Error(format!(
                         "the argument of NTRIM must be a variable name, but it is {}",

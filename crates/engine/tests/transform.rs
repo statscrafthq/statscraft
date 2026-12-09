@@ -389,14 +389,15 @@ COMPUTE is_basic = plan = 'BASIC'.
 COMPUTE before = plan < 'PLUS'.",
     );
     // plans: BASIC, PREMIUM, ..., ENTERPRISE in case 6, PLUS in case 7
-    assert_eq!(text(&engine, "joined", 1), "BASIC     /BASIC!");
+    // a string variable reads without its trailing blanks
+    assert_eq!(text(&engine, "joined", 1), "BASIC/BASIC!");
     assert_eq!(text(&engine, "part", 1), "ASI");
     assert_eq!(text(&engine, "rest", 2), "MIUM");
     assert_eq!(text(&engine, "none", 1), "");
     assert_eq!(text(&engine, "lower", 6), "enterprise");
     assert_eq!(text(&engine, "trimmed", 1), "49.00");
     assert_eq!(text(&engine, "short", 1), "PLEASE");
-    assert_eq!(number(&engine, "width", 1), Some(10.0));
+    assert_eq!(number(&engine, "width", 1), Some(5.0));
     assert_eq!(number(&engine, "used", 1), Some(5.0));
     assert_eq!(number(&engine, "used", 6), Some(10.0));
     assert_eq!(number(&engine, "at", 1), Some(3.0));
@@ -418,6 +419,47 @@ COMPUTE before = plan < 'PLUS'.",
     );
 }
 
+/// In string functions a string variable reads without its trailing blanks (the manual's rule
+/// for Unicode mode, the only mode here), also through LAG and a vector; NTRIM keeps the blanks
+/// that pad it to its width (A10, in bytes). Expected values from `lab/oracles/compute-1/oracle.R`.
+#[test]
+fn string_variables_lose_their_trailing_blanks_except_through_ntrim() {
+    let mut engine = Engine::default();
+    try_run(
+        &mut engine,
+        "DATA LIST FREE / s t (A10).
+BEGIN DATA
+'ok' 'a'
+'kõik' 'b'
+'xy z' 'c'
+END DATA.
+VECTOR w = s TO t.
+STRING o1 o2 o3 o4 o5 (A20).
+COMPUTE o1 = CONCAT(s, '|').
+COMPUTE o2 = CONCAT(NTRIM(s), '|').
+COMPUTE o3 = CHAR.LPAD(s, 6, '*').
+COMPUTE o4 = CONCAT(LAG(s), '|').
+COMPUTE o5 = CONCAT(w(1), '|').
+COMPUTE n1 = LENGTH(s).
+COMPUTE n2 = LENGTH(NTRIM(s)).
+COMPUTE i1 = CHAR.INDEX(s, ' ').
+COMPUTE i2 = CHAR.RINDEX(s, 'k ').
+COMPUTE same = s = 'ok'.",
+    )
+    .unwrap();
+    let texts = |name: &str| (1..=3).map(|c| text(&engine, name, c)).collect::<Vec<_>>();
+    assert_eq!(texts("o1"), ["ok|", "kõik|", "xy z|"]);
+    assert_eq!(texts("o2"), ["ok        |", "kõik     |", "xy z      |"]);
+    assert_eq!(texts("o3"), ["****ok", "**kõik", "**xy z"]);
+    assert_eq!(texts("o4")[1..], ["ok|", "kõik|"]);
+    assert_eq!(texts("o5"), texts("o1"));
+    assert_eq!(numbers(&engine, "n1"), [2.0, 5.0, 4.0].map(Some));
+    assert_eq!(numbers(&engine, "n2"), [10.0; 3].map(Some));
+    assert_eq!(numbers(&engine, "i1"), [0.0, 0.0, 3.0].map(Some));
+    assert_eq!(numbers(&engine, "i2"), [0.0; 3].map(Some));
+    assert_eq!(numbers(&engine, "same"), [1.0, 0.0, 0.0].map(Some));
+}
+
 #[test]
 fn strings_count_bytes_for_width_and_characters_for_positions() {
     let mut engine = loaded("unicode.sav");
@@ -434,7 +476,8 @@ COMPUTE comma = INDEX(tervitus, ',').",
     // case 2 is five CJK characters of three bytes each; case 1 is Cyrillic with a comma
     assert_eq!(number(&engine, "bytes", 2), Some(15.0));
     assert_eq!(number(&engine, "characters", 2), Some(5.0));
-    assert_eq!(number(&engine, "width", 2), Some(44.0));
+    // LENGTH leaves out the trailing blanks of a string variable
+    assert_eq!(number(&engine, "width", 2), Some(15.0));
     assert_eq!(text(&engine, "first", 2).chars().count(), 2);
     assert_eq!(text(&engine, "first", 2).len(), 6);
     assert_eq!(number(&engine, "comma", 1), Some(12.0));
@@ -1145,9 +1188,9 @@ fn string_searching_padding_and_trimming() {
     );
     assert_eq!(text(&engine, "s", 1), "[BASIC     ]");
     assert_eq!(text(&engine, "t", 1), "[BASIC]");
-    // CHAR.LENGTH leaves out the trailing blanks, LENGTH counts the width
+    // both lengths leave out the trailing blanks of a string variable
     assert_eq!(number(&engine, "n", 1), Some(5.0));
-    assert_eq!(number(&engine, "w", 1), Some(10.0));
+    assert_eq!(number(&engine, "w", 1), Some(5.0));
 }
 
 #[test]
