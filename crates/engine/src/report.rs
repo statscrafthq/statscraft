@@ -703,7 +703,8 @@ impl Engine {
                 .iter()
                 .flat_map(|l| &l.sources)
                 .map(|s| match ctx.datum(s, case) {
-                    Datum::Number(n) => format!("{n:?}"),
+                    // -0 and 0 are one break value
+                    Datum::Number(n) => format!("{:?}", n + 0.0),
                     Datum::Text(t) => t,
                 })
                 .collect()

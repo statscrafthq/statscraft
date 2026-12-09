@@ -70,6 +70,32 @@ fn expect(table: &Table, expected: &[&[&str]]) {
     assert_eq!(rows(table), expected);
 }
 
+// A break value of -0 (RND of a small negative number) and the next of 0 are the same value,
+// so they make one break group.
+#[test]
+fn minus_zero_and_zero_are_one_break_group() {
+    let table = report(
+        "DATA LIST FREE /s y.
+BEGIN DATA
+-0.3 1 0.2 2 1.2 4
+END DATA.
+COMPUTE g = RND(s).
+REPORT /FORMAT=LIST /VARIABLES=y /BREAK=g /SUMMARY=MEAN.",
+    );
+    expect(
+        &table,
+        &[
+            &[".00", ""],
+            &["", "1.00"],
+            &["", "2.00"],
+            &["Mean", "1.50"],
+            &["1.00", ""],
+            &["", "4.00"],
+            &["Mean", "4.00"],
+        ],
+    );
+}
+
 #[test]
 fn a_listing_with_break_groups() {
     let table = report(
