@@ -766,7 +766,12 @@ fn tables(
     let mcnemar = command.measures.contains(&CrosstabsMeasure::Mcnemar);
     if command.chisq || mcnemar {
         let numeric = !variables[0].is_string() && !variables[1].is_string();
-        let mut note = None;
+        let mut notes: Vec<&str> = Vec::new();
+        let mut note = |text| {
+            if !notes.contains(&text) {
+                notes.push(text);
+            }
+        };
         let tests: Vec<_> = blocks
             .iter()
             .zip(&sigs)
@@ -778,6 +783,9 @@ fn tables(
                         [Some(b.total), None, None, None, None],
                     )],
                 };
+                if rows.iter().any(|(name, v)| *name == "Fisher's Exact Test" && v[3].is_some_and(f64::is_nan)) {
+                    note("Fisher's exact test needs fewer than 2^53 (about 9E15) cases, so it is left empty.");
+                }
                 if mcnemar {
                     // a test of symmetry needs the same values in the rows and the columns
                     let same = b.rows.len() == b.columns.len()
@@ -789,7 +797,7 @@ fn tables(
                             let at = rows.len() - 1;
                             rows.insert(at, (name, [value, df, asymptotic, exact, None]));
                         }
-                        None => note = Some("The McNemar test needs a square table: the same values, at least two, in the rows and the columns."),
+                        None => note("The McNemar test needs a square table: the same values, at least two, in the rows and the columns."),
                     }
                 }
                 (b, with_significance(rows, sigs, b.rows.len() == 2 && b.columns.len() == 2))
@@ -851,7 +859,7 @@ fn tables(
             }
         }
         out.push(Table {
-            caption: note.map(String::from),
+            caption: (!notes.is_empty()).then(|| notes.join(" ")),
             title: format!("Chi-Square Tests: {title}"),
             row_headers: headers,
             column_groups,
@@ -1737,45 +1745,73 @@ impl Engine {
     }
 }
 
-/// The most cases of a 2 x 2 table Fisher's exact test is worked out for.
-const MOST_FISHER: f64 = 5_000_000.0;
+/// Counts past 2^53 are no longer whole numbers in a double, so Fisher's exact test stops there.
+const MOST_FISHER: f64 = 9_007_199_254_740_992.0;
 
 /// Fisher's exact test of the 2 x 2 table [[a, b], [c, d]]: the two-sided significance (the
 /// tables no more likely than the observed one) and the one-sided one (the smaller tail).
+/// NaN when the cases add up to more than `MOST_FISHER`.
 pub(crate) fn fisher(a: u64, b: u64, c: u64, d: u64) -> (f64, f64) {
-    // the table of logarithms and the walk over the tables take about the number of cases: a
-    // weight of 1E20 (the sum overflows an integer, too) has no exact test, not an answer
-    let total = a as f64 + b as f64 + c as f64 + d as f64;
-    if total > MOST_FISHER {
+    let [a, b, c, d] = [a, b, c, d].map(|v| v as f64);
+    if a + b + c + d > MOST_FISHER {
         return (f64::NAN, f64::NAN);
     }
-    let n = (a + b + c + d) as usize;
-    let mut ln_factorial = vec![0.0; n + 1];
-    for k in 1..=n {
-        ln_factorial[k] = ln_factorial[k - 1] + (k as f64).ln();
-    }
-    let f = |k: u64| ln_factorial[k as usize];
-    let (row1, row2, column1, column2) = (a + b, c + d, a + c, b + d);
-    let fixed = f(row1) + f(row2) + f(column1) + f(column2) - f(n as u64);
-    let p = |x: u64| (fixed - f(x) - f(row1 - x) - f(column1 - x) - f(row2 + x - column1)).exp();
-    let low = column1.saturating_sub(row2);
-    let high = row1.min(column1);
-    let observed = p(a);
-    let (mut two, mut left, mut right) = (0.0, 0.0, 0.0);
-    for x in low..=high {
-        let px = p(x);
+    let (row1, row2, column1) = (a + b, c + d, a + c);
+    let (low, high) = ((column1 - row2).max(0.0), row1.min(column1));
+    // ln p(x + 1) - ln p(x) of the hypergeometric distribution
+    let step = |x: f64| ((row1 - x) * (column1 - x)).ln() - ((x + 1.0) * (row2 - column1 + x + 1.0)).ln();
+    // Each table's probability is kept as the ln of its ratio to the observed table's, and the
+    // sums are scaled by the largest term seen; dividing by the sum of all terms makes them
+    // probabilities, so no factorial is needed. The walk goes out from the observed table each
+    // way and stops where the terms fall below exp(-60) of the observed one: the distribution
+    // is log-concave, so the rest of the tail is smaller still.
+    let (mut largest, mut all, mut two, mut left, mut right) = (0.0_f64, 0.0, 0.0, 0.0, 0.0);
+    let mut add = |x: f64, ln: f64| {
+        if ln > largest {
+            let scale = (largest - ln).exp();
+            all *= scale;
+            two *= scale;
+            left *= scale;
+            right *= scale;
+            largest = ln;
+        }
+        let term = (ln - largest).exp();
+        all += term;
         // relative slack: tables as likely as the observed one may differ in the last bits
-        if px <= observed * (1.0 + 1e-7) {
-            two += px;
+        if ln <= 1e-7 {
+            two += term;
         }
         if x <= a {
-            left += px;
+            left += term;
         }
         if x >= a {
-            right += px;
+            right += term;
+        }
+    };
+    const FAR: f64 = -60.0;
+    add(a, 0.0);
+    let (mut x, mut ln) = (a, 0.0);
+    while x < high {
+        ln += step(x);
+        x += 1.0;
+        add(x, ln);
+        if ln < FAR && (x >= high || step(x) <= 0.0) {
+            break;
         }
     }
-    (two.min(1.0), left.min(right).min(1.0))
+    let (mut x, mut ln) = (a, 0.0);
+    while x > low {
+        ln -= step(x - 1.0);
+        x -= 1.0;
+        add(x, ln);
+        if ln < FAR && (x <= low || step(x - 1.0) >= 0.0) {
+            break;
+        }
+    }
+    (
+        (two / all).min(1.0),
+        (left / all).min(right / all).min(1.0),
+    )
 }
 
 #[cfg(test)]
@@ -1875,9 +1911,19 @@ mod tests {
         let (two, one) = fisher(2, 1, 2, 1);
         assert!(close(two, 1.0, 1e-12) && close(one, 0.8, 1e-12));
         assert_eq!(fisher(0, 0, 0, 5), (1.0, 1.0));
-        // a table too large for the exact test, even one that overflows a sum of integers
+        // a table too large for whole numbers in a double, even one that overflows a sum of
+        // integers, has no exact test
         assert!(fisher(u64::MAX, 1, 2, 7).0.is_nan());
-        assert!(fisher(6_000_000, 1, 2, 7).1.is_nan());
-        assert!(fisher(2_000_000, 1, 2, 7).0.is_finite());
+        assert!(fisher(1 << 53, 1, 2, 7).1.is_nan());
+        // millions of cases: R fisher.test (lab/oracles/w3d-crosstabs-2/fisher.R)
+        let (two, one) = fisher(6_000_000, 1, 2, 7);
+        assert!(close(two, 5.185_141_327_277_31e-42, 1e-9), "{two}");
+        assert!(close(one, 5.185_141_327_154_95e-42, 1e-9), "{one}");
+        let (two, one) = fisher(1_500_100, 1_499_900, 1_499_900, 1_500_100);
+        assert!(close(two, 0.870_925_658_198_59, 1e-12), "{two}");
+        assert!(close(one, 0.435_462_829_099_288, 1e-12), "{one}");
+        // all on the diagonal: 2 / C(20, 10) and its half
+        let (two, one) = fisher(10, 0, 0, 10);
+        assert!(close(two, 2.0 / 184_756.0, 1e-12) && close(one, 1.0 / 184_756.0, 1e-12));
     }
 }
