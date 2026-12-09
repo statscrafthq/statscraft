@@ -917,6 +917,9 @@ pub struct Engine {
     dataset: Option<Dataset>,
     /// When set, commands that write files are checked but not carried out.
     pub dry_run: bool,
+    /// The domain errors of the command that runs, by operation or function: the number of
+    /// cases each gave system-missing in. `execute` turns them into one warning.
+    pub(crate) domain_errors: std::cell::RefCell<std::collections::BTreeMap<String, usize>>,
     /// The open DO IF blocks, innermost last. See `Engine::active_cases`.
     blocks: Vec<transform::Block>,
     /// What the last command did differently from what was asked, without failing.
@@ -1207,6 +1210,7 @@ fn is_transformation(command: &Command) -> bool {
 
 impl Engine {
     pub fn execute(&mut self, command: &Command) -> Result<Vec<Table>, Error> {
+        self.domain_errors.get_mut().clear();
         let result = self.execute_inner(command);
         for note in self.notes.take() {
             if !self.warnings.contains(&note) {
@@ -1218,6 +1222,7 @@ impl Engine {
             table.title = title_line(&table.title);
             self.mark_written_values(table);
         }
+        self.warn_domain_errors();
         if !tables.is_empty() {
             self.warn_extreme_values(command);
         }
@@ -1274,6 +1279,24 @@ impl Engine {
                 })
         });
         table.as_written = texts;
+    }
+
+    /// One warning for the domain errors of the command, as the manual asks: which operations
+    /// gave system-missing and in how many cases.
+    fn warn_domain_errors(&mut self) {
+        let found = std::mem::take(self.domain_errors.get_mut());
+        if found.is_empty() {
+            return;
+        }
+        let parts: Vec<String> = found
+            .iter()
+            .map(|(what, n)| format!("{what} in {n} {}", if *n == 1 { "case" } else { "cases" }))
+            .collect();
+        self.warn(format!(
+            "system-missing where a result is undefined or too large or an argument is invalid \
+             (a domain error): {}",
+            parts.join(", ")
+        ));
     }
 
     /// Sums of squares of values beyond about 1e100 overflow, and below about 1e-100 vanish, so

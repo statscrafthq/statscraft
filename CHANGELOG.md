@@ -44,6 +44,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - A string variable can take the AHEX format with [FORMATS](docs/commands/formats.md), PRINT FORMATS and WRITE FORMATS (twice its width), which LIST, PRINT and WRITE show as hex digits and data files keep; [ALTER TYPE](docs/commands/alter-type.md) AHEXMIN gives the AHEX format, and an AHEX target sets half its width in bytes. Data files with AHEX strings read with the right width.
 - DATA LIST and GET DATA read times whose hours, minutes and seconds are separated by blanks (`07 45`, `4 06 15 20` for DTIME, `11 March, 2019 14 25 10` for DATETIME) instead of leaving them system-missing.
 - In [COMPUTE](docs/commands/compute.md) and the other transformations, a string variable used in a string function no longer carries the blanks that pad it to its width: `CONCAT(first, ' ', last)` gives `Mari Tamm`, and LENGTH, CHAR.INDEX and the padding functions see the value itself. NTRIM keeps the blanks when they are wanted.
+- [COMPUTE](docs/commands/compute.md), IF, SELECT IF and the other transformations warn when an operation gives system-missing because its result is undefined or too large (division by 0, the square root or logarithm of a negative number, the other domain errors, and an invalid argument of a date function such as a day of 32), naming the operation and the number of cases.
 
 ## 0.62.0 (2026-12-08)
 

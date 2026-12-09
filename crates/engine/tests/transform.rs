@@ -370,6 +370,71 @@ COMPUTE early = RANGE(plan, 'A', 'F').",
     assert_eq!(constant("ANY(2, 1, $SYSMIS)"), Some(0.0));
 }
 
+/// The warnings of every command of `source`, run from an empty engine.
+fn all_warnings(source: &str) -> Vec<String> {
+    let mut engine = Engine::default();
+    let (commands, errors) = parse(source);
+    assert!(errors.is_empty(), "{errors:?}");
+    let mut warnings = Vec::new();
+    for parsed in &commands {
+        engine.execute(&parsed.command).unwrap();
+        warnings.extend(engine.warnings().iter().cloned());
+    }
+    warnings
+}
+
+/// A domain error (an operation whose operands are numbers but whose result is undefined or too
+/// large) gives system-missing with a warning, as the manual's list of domain errors says; the
+/// warning names each operation and its number of cases. x = -4, 0, 9 and missing: SQRT and
+/// x - 1 to the power 0.5 fail for the negative values, 10 / x and MOD(5, x) for 0, LG10 for -4
+/// and 0, EXP(200 x) for 9 (e^1800), PROBIT for all three numbers, and DATE.DMY for the days
+/// 33 and 42 (the manual allows 0 to 31); a missing x is no domain error, and nor is a case a
+/// DO IF branch leaves out.
+#[test]
+fn domain_errors_give_system_missing_with_a_warning() {
+    let warnings = all_warnings(
+        "DATA LIST FREE / x.
+BEGIN DATA
+-4 0 9 .
+END DATA.
+COMPUTE a = SQRT(x).
+COMPUTE b = 10 / x.
+COMPUTE c = LG10(x).
+COMPUTE d = MOD(5, x).
+COMPUTE e = (x - 1) ** 0.5.
+COMPUTE f = EXP(x * 200).
+COMPUTE g = PROBIT(x).
+COMPUTE h = DATE.DMY(x + 33, 1, 2000).
+EXECUTE.",
+    );
+    let text = warnings.join("\n");
+    for part in [
+        "SQRT in 1 case",
+        "/ in 1 case",
+        "LG10 in 2 cases",
+        "MOD in 1 case",
+        "** in 2 cases",
+        "EXP in 1 case",
+        "PROBIT in 3 cases",
+        "DATE.DMY in 2 cases",
+    ] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+    assert!(text.contains("domain error"), "{text}");
+    let quiet = all_warnings(
+        "DATA LIST FREE / x.
+BEGIN DATA
+-4 0 9 .
+END DATA.
+COMPUTE a = SQRT(x + 4) + 10 / (x + 5).
+DO IF (x > 0).
+COMPUTE k = SQRT(x) + LG10(x).
+END IF.
+EXECUTE.",
+    );
+    assert!(quiet.is_empty(), "{quiet:?}");
+}
+
 #[test]
 fn string_functions() {
     let engine = survey(

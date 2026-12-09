@@ -311,6 +311,24 @@ pub(crate) struct Evaluator<'a> {
 }
 
 impl Evaluator<'_> {
+    /// Counts, for the warning at the end of the command, the cases the result is used for
+    /// where every operand of `what` was a number and the result is none: a domain error (the
+    /// result is undefined or too large for a double), which the manual has give
+    /// system-missing with a warning.
+    fn domain_errors(&self, what: &str, valid: &[bool], result: &Column) {
+        let Column::Number(result) = result else {
+            return;
+        };
+        let count = (0..result.len())
+            .filter(|&case| valid[case] && result[case].is_none())
+            .filter(|&case| self.active.is_none_or(|active| active[case]))
+            .count();
+        if count > 0 {
+            let mut found = self.engine.domain_errors.borrow_mut();
+            *found.entry(what.to_string()).or_default() += count;
+        }
+    }
+
     /// $TIME: whole seconds from 1582-10-14 to the local time of the first use.
     fn now(&self) -> f64 {
         *self.now.get_or_init(|| {
@@ -335,6 +353,14 @@ fn map(values: Numbers, f: impl Fn(f64) -> f64) -> Column {
             .map(|v| v.and_then(|v| finite(f(v))))
             .collect(),
     )
+}
+
+/// For each case, whether both operands are numbers.
+fn both_valid(a: &[Option<f64>], b: &[Option<f64>]) -> Vec<bool> {
+    a.iter()
+        .zip(b)
+        .map(|(a, b)| a.is_some() && b.is_some())
+        .collect()
 }
 
 fn zip(a: Numbers, b: Numbers, f: impl Fn(Option<f64>, Option<f64>) -> Option<f64>) -> Column {
@@ -910,7 +936,10 @@ impl Evaluator<'_> {
             BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Pow => {
                 let a = self.number(left, &side("left"))?;
                 let b = self.number(right, &side("right"))?;
-                Ok(zip(a, b, |a, b| arithmetic(op, a, b)))
+                let valid = both_valid(&a, &b);
+                let result = zip(a, b, |a, b| arithmetic(op, a, b));
+                self.domain_errors(name, &valid, &result);
+                Ok(result)
             }
             _ => match (self.eval(left)?, self.eval(right)?) {
                 (Column::Number(a), Column::Number(b)) => {
@@ -1052,7 +1081,23 @@ impl Evaluator<'_> {
         let number = |i: usize| self.number(&args[i], &argument(i));
         let text = |i: usize| self.text(&args[i], &argument(i));
         let numbers = || (0..args.len()).map(number).collect::<Result<Vec<_>, _>>();
-        let one = |f: fn(f64) -> f64| number(0).map(|values| map(values, f));
+        // a function of one number; a number in and none out is a domain error
+        let one = |f: fn(f64) -> f64| -> Result<Column, Error> {
+            let values = number(0)?;
+            let valid: Vec<bool> = values.iter().map(Option::is_some).collect();
+            let result = map(values, f);
+            self.domain_errors(function, &valid, &result);
+            Ok(result)
+        };
+        // the result of a function whose arguments `columns` are numbers: a case where all are
+        // numbers and the result is none had an invalid argument or a domain error
+        let checked = |columns: &[Numbers], result: Column| -> Column {
+            let valid: Vec<bool> = (0..cases)
+                .map(|case| columns.iter().all(|c| c[case].is_some()))
+                .collect();
+            self.domain_errors(function, &valid, &result);
+            result
+        };
         let constant = |value: f64| vec![Some(value); cases];
         // an argument that was left out, with its default value
         let optional = |i: usize, default: f64| match args.get(i) {
@@ -1091,7 +1136,13 @@ impl Evaluator<'_> {
             ("ARTAN", 1) => one(f64::atan)?,
             ("RND", 1..=3) => rounded(0.5)?,
             ("TRUNC", 1..=3) => rounded(0.0)?,
-            ("MOD", 2) => zip(number(0)?, number(1)?, modulo),
+            ("MOD", 2) => {
+                let (a, b) = (number(0)?, number(1)?);
+                let valid = both_valid(&a, &b);
+                let result = zip(a, b, modulo);
+                self.domain_errors("MOD", &valid, &result);
+                result
+            }
 
             (_, count) if least > 0 && count >= least => {
                 let columns: Vec<Column> = args
@@ -1367,23 +1418,35 @@ impl Evaluator<'_> {
 
             ("DATE.DMY" | "DATE.MDY", 3) => {
                 let dmy = function == "DATE.DMY";
-                each_case(&numbers()?, cases, |p| {
+                let columns = numbers()?;
+                let result = each_case(&columns, cases, |p| {
                     let (day, month) = if dmy { (p[0], p[1]) } else { (p[1], p[0]) };
                     f::date(
                         day,
                         month,
                         crate::data_list::full_year(p[2], self.reading.epoch),
                     )
-                })
+                });
+                checked(&columns, result)
             }
             ("DATE.MOYR" | "DATE.QYR" | "DATE.WKYR" | "DATE.YRDAY", 2) => {
-                each_case(&numbers()?, cases, |p| {
+                let columns = numbers()?;
+                let result = each_case(&columns, cases, |p| {
                     f::date_of(function, p[0], p[1], self.reading.epoch)
-                })
+                });
+                checked(&columns, result)
             }
-            ("YRMODA", 3) => each_case(&numbers()?, cases, |p| f::yrmoda(p[0], p[1], p[2])),
+            ("YRMODA", 3) => {
+                let columns = numbers()?;
+                let result = each_case(&columns, cases, |p| f::yrmoda(p[0], p[1], p[2]));
+                checked(&columns, result)
+            }
             ("TIME.DAYS", 1) => one(|days| days * f::DAY)?,
-            ("TIME.HMS", 1..=3) => each_case(&numbers()?, cases, f::time_hms),
+            ("TIME.HMS", 1..=3) => {
+                let columns = numbers()?;
+                let result = each_case(&columns, cases, f::time_hms);
+                checked(&columns, result)
+            }
             ("CTIME.DAYS", 1) => one(|time| time / f::DAY)?,
             ("CTIME.HOURS", 1) => one(|time| time / 3600.0)?,
             ("CTIME.MINUTES", 1) => one(|time| time / 60.0)?,
@@ -1417,9 +1480,13 @@ impl Evaluator<'_> {
             ("CDFNORM", 1) => each_case(&numbers()?, cases, |p| {
                 distributions::evaluate("CDF.NORMAL", &[p[0], 0.0, 1.0])
             }),
-            ("PROBIT", 1) => each_case(&numbers()?, cases, |p| {
-                distributions::evaluate("IDF.NORMAL", &[p[0], 0.0, 1.0])
-            }),
+            ("PROBIT", 1) => {
+                let columns = numbers()?;
+                let result = each_case(&columns, cases, |p| {
+                    distributions::evaluate("IDF.NORMAL", &[p[0], 0.0, 1.0])
+                });
+                checked(&columns, result)
+            }
             // a parameter or value out of range gives system-missing
             (_, count) if distribution_arity(function) == Some(count) => {
                 each_case(&numbers()?, cases, |p| {
@@ -1439,7 +1506,12 @@ impl Evaluator<'_> {
                     let p: Option<Vec<f64>> = parameters.iter().map(|c| c[case]).collect();
                     crate::random::draw(random, function, &p?).and_then(finite)
                 };
-                Column::Number((0..cases).map(value).collect())
+                let result = Column::Number((0..cases).map(value).collect());
+                // NORMAL with a standard deviation of 0 or less is a domain error
+                if function == "NORMAL" {
+                    return Ok(checked(&parameters, result));
+                }
+                result
             }
 
             (_, count) => {
