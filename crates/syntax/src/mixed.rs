@@ -11,9 +11,11 @@
 //!   COVTYPE(type) (VC by default) and SOLUTION. The types: VC, ID, DIAG, UN, CS, AR1, AD1,
 //!   ARH1, ARMA11, CSH, CSR, FA1, FAH1, HF, TP, TPH, UNR; the spatial and Kronecker types belong
 //!   to REPEATED only. Effects on one RANDOM share one covariance block.
-//! - REPEATED: variables joined by `*`, then `|` with SUBJECT (required) and COVTYPE (DIAG by
-//!   default; VC there means DIAG). The spatial and Kronecker types and KRONECKER and SPCOORDS
-//!   are not fitted: an error names the structures that are.
+//! - REPEATED: variables joined by `*`, then `|` with SUBJECT (required), COVTYPE (DIAG by
+//!   default; VC there means DIAG) and SPCOORDS(names), the variables that place each
+//!   measurement. The spatial types (SP_POWER, SP_EXPONENTIAL, SP_GAUSSIAN, SP_LINEAR,
+//!   SP_LINEARLOG, SP_SPHERICAL) need SPCOORDS; with another type SPCOORDS is ignored. The
+//!   Kronecker types and KRONECKER are not fitted: an error names the structures that are.
 //! - METHOD: REML (default) or ML. MISSING: EXCLUDE (default) or INCLUDE.
 //! - CRITERIA: CIN(95), MXITER(100), MXSTEP(10), SCORING(1), SINGULAR(1E-12), PCONVERGE(1E-6),
 //!   LCONVERGE(0) and HCONVERGE(0), the three with ABSOLUTE (default) or RELATIVE, and
@@ -72,6 +74,18 @@ pub enum CovType {
     Tph,
     /// A variance per level and a free correlation per pair.
     Unr,
+    /// Spatial power: a variance times rho to the power of the distance.
+    SpPow,
+    /// Spatial exponential: a variance times exp(-distance / range).
+    SpExp,
+    /// Spatial Gaussian: a variance times exp(-(distance / range)^2).
+    SpGau,
+    /// Spatial linear: a variance times 1 - rho distance, 0 once that is below 0.
+    SpLin,
+    /// Spatial linear-log: a variance times 1 - rho ln(distance), 0 once that is below 0.
+    SpLinl,
+    /// Spatial spherical: a variance times a cubic in distance / range, 0 beyond the range.
+    SpSph,
 }
 
 /// One RANDOM subcommand.
@@ -91,6 +105,8 @@ pub struct Repeated {
     pub variables: Vec<String>,
     pub subject: Vec<String>,
     pub covtype: CovType,
+    /// SPCOORDS: the variables whose values place each measurement (for the spatial types).
+    pub coords: Vec<String>,
 }
 
 /// The temporary variables of SAVE.
@@ -185,36 +201,43 @@ const COVTYPES: [(&str, CovType); 17] = [
     ("UNR", CovType::Unr),
 ];
 
+/// The structures of REPEATED only: their correlation falls with the distance between the
+/// SPCOORDS values of two measurements.
+const SPATIAL: [(&str, CovType); 6] = [
+    ("SP_POWER", CovType::SpPow),
+    ("SP_EXPONENTIAL", CovType::SpExp),
+    ("SP_GAUSSIAN", CovType::SpGau),
+    ("SP_LINEAR", CovType::SpLin),
+    ("SP_LINEARLOG", CovType::SpLinl),
+    ("SP_SPHERICAL", CovType::SpSph),
+];
+
 impl CovType {
     /// The keyword of the structure.
     pub fn keyword(self) -> &'static str {
         COVTYPES
             .iter()
+            .chain(&SPATIAL)
             .find(|(_, t)| *t == self)
             .map_or("VC", |(n, _)| n)
+    }
+
+    /// Whether the structure is one of the spatial ones, which need coordinates.
+    pub fn is_spatial(self) -> bool {
+        SPATIAL.iter().any(|(_, t)| *t == self)
     }
 }
 
 /// Structures of REPEATED only that are not fitted.
-const COVTYPES_NOT_FITTED: [&str; 9] = [
-    "SP_POWER",
-    "SP_EXPONENTIAL",
-    "SP_GAUSSIAN",
-    "SP_LINEAR",
-    "SP_LINEARLOG",
-    "SP_SPHERICAL",
-    "UN_AR1",
-    "UN_CS",
-    "UN_UN",
-];
+const COVTYPES_NOT_FITTED: [&str; 3] = ["UN_AR1", "UN_CS", "UN_UN"];
 
-/// The error for a part of REPEATED that belongs to the spatial and Kronecker structures.
+/// The error for a part of REPEATED that belongs to the Kronecker structures.
 fn not_fitted(p: &Parser, what: String) -> SyntaxError {
-    let names: Vec<&str> = COVTYPES.iter().map(|(n, _)| *n).collect();
+    let names: Vec<&str> = COVTYPES.iter().chain(&SPATIAL).map(|(n, _)| *n).collect();
     SyntaxError::new(
         p.span(),
         format!(
-            "{what}: the spatial and Kronecker product structures are not fitted; COVTYPE takes {}",
+            "{what}: the Kronecker product structures are not fitted; COVTYPE takes {}",
             names.join(", ")
         ),
     )
@@ -242,6 +265,16 @@ fn covtype(p: &mut Parser, repeated: bool) -> PResult<CovType> {
             p.pos += 1;
             return Ok(*t);
         }
+        if let Some((n, t)) = SPATIAL.iter().find(|(n, _)| w == *n) {
+            if !repeated {
+                return Err(SyntaxError::new(
+                    p.span(),
+                    format!("COVTYPE({n}) belongs on REPEATED, not on RANDOM"),
+                ));
+            }
+            p.pos += 1;
+            return Ok(*t);
+        }
         if let Some(n) = COVTYPES_NOT_FITTED.iter().find(|n| w == **n) {
             if !repeated {
                 return Err(SyntaxError::new(
@@ -262,6 +295,24 @@ fn starred(p: &mut Parser) -> PResult<Vec<String>> {
     while p.eat(Punct::Star) {
         let start = p.pos;
         let name = p.name("a variable name")?;
+        if names.iter().any(|n| n.eq_ignore_ascii_case(&name)) {
+            return Err(SyntaxError::new(
+                p.span_from(start),
+                format!("{name} is named twice"),
+            ));
+        }
+        names.push(name);
+    }
+    Ok(names)
+}
+
+/// `name name ...` inside SPCOORDS( ), each once.
+fn coordinates(p: &mut Parser) -> PResult<Vec<String>> {
+    let mut names = vec![p.name("a coordinate variable")?];
+    while !p.at(Punct::RParen) && !at_end(p) {
+        p.eat(Punct::Comma);
+        let start = p.pos;
+        let name = p.name("a coordinate variable")?;
         if names.iter().any(|n| n.eq_ignore_ascii_case(&name)) {
             return Err(SyntaxError::new(
                 p.span_from(start),
@@ -515,6 +566,7 @@ fn repeated(p: &mut Parser) -> PResult<Option<Repeated>> {
         variables,
         subject: Vec::new(),
         covtype: CovType::Diag,
+        coords: Vec::new(),
     };
     if !p.eat(Punct::Or) && !at_end(p) {
         return Err(p.unexpected(&["'|'"]));
@@ -525,12 +577,23 @@ fn repeated(p: &mut Parser) -> PResult<Option<Repeated>> {
         } else if p.eat_keyword("COVTYPE") {
             // VC stays VC here; the engine runs it as DIAG and says so
             r.covtype = covtype(p, true)?;
-        } else if p.at_keyword("KRONECKER") || p.at_keyword("SPCOORDS") {
+        } else if p.eat_keyword("SPCOORDS") {
+            r.coords = in_parens(p, coordinates)?;
+        } else if p.at_keyword("KRONECKER") {
             let w = word(p).unwrap_or_default();
             return Err(not_fitted(p, format!("{w} on REPEATED")));
         } else {
-            return Err(p.unexpected(&["SUBJECT", "COVTYPE"]));
+            return Err(p.unexpected(&["SUBJECT", "COVTYPE", "SPCOORDS"]));
         }
+    }
+    if r.covtype.is_spatial() && r.coords.is_empty() {
+        return Err(SyntaxError::new(
+            p.span(),
+            format!(
+                "COVTYPE({}) needs SPCOORDS with the variables that place each measurement",
+                r.covtype.keyword()
+            ),
+        ));
     }
     if r.subject.is_empty() {
         return Err(SyntaxError::new(

@@ -6,7 +6,9 @@
 //!   appears once within it. Names and keywords are written in full.
 //! - DATA_STRUCTURE: SUBJECTS=a*b (or a BY b) is required there. REPEATED_MEASURES=a*b gives
 //!   the residual block of each subject, COVARIANCE_TYPE its structure (DIAGONAL by default).
-//!   The spatial and Kronecker structures, KRONECKER_MEASURES, GROUPING and SPCOORDS are not
+//!   SPCOORDS=a b ... names the fields that place each measurement; the spatial structures
+//!   (SP_POWER, SP_EXPONENTIAL, SP_GAUSSIAN, SP_LINEAR, SP_LINEARLOG, SP_SPHERICAL) need it,
+//!   the others ignore it. The Kronecker structures, KRONECKER_MEASURES and GROUPING are not
 //!   fitted, nor GROUPING on RANDOM: an error names what is.
 //! - FIELDS: TARGET=name, TRIALS=NONE | VALUE(n) | FIELD(name), ANALYSIS_WEIGHT=name,
 //!   OFFSET=NONE | VALUE(x) | FIELD(name). We also take a bare name or number for TRIALS and
@@ -89,6 +91,8 @@ pub struct GenLinMixed {
     /// DATA_STRUCTURE REPEATED_MEASURES and the structure of their residual block.
     pub repeated: Vec<String>,
     pub residual_covtype: CovType,
+    /// DATA_STRUCTURE SPCOORDS: the fields that place each measurement.
+    pub spcoords: Vec<String>,
     pub target: String,
     pub trials: Option<GenlinTrials>,
     pub analysis_weight: Option<String>,
@@ -206,6 +210,23 @@ fn crossed(p: &mut Parser) -> PResult<Vec<String>> {
     Ok(names)
 }
 
+/// Fields one after another up to the next keyword, each once.
+fn field_list(p: &mut Parser) -> PResult<Vec<String>> {
+    let mut names = vec![p.name("a field")?];
+    while !at_end(p) && !at_setting(p) && matches!(p.peek(), Some(TokenKind::Word(_))) {
+        let start = p.pos;
+        let name = p.name("a field")?;
+        if names.iter().any(|n| n.eq_ignore_ascii_case(&name)) {
+            return Err(SyntaxError::new(
+                p.span_from(start),
+                format!("{name} is named twice"),
+            ));
+        }
+        names.push(name);
+    }
+    Ok(names)
+}
+
 fn effects(p: &mut Parser) -> PResult<Vec<Term>> {
     let mut out = Vec::new();
     while !at_end(p) && !at_setting(p) {
@@ -259,27 +280,28 @@ fn covariance_type(p: &mut Parser, residual: bool) -> PResult<CovType> {
         ("TOEPLITZ", Some(CovType::Tp)),
         ("UNSTRUCTURED", Some(CovType::Un)),
         ("VARIANCE_COMPONENTS", Some(CovType::Vc)),
-        ("SP_POWER", None),
-        ("SP_EXPONENTIAL", None),
-        ("SP_GAUSSIAN", None),
-        ("SP_LINEAR", None),
-        ("SP_LINEARLOG", None),
-        ("SP_SPHERICAL", None),
+        ("SP_POWER", Some(CovType::SpPow)),
+        ("SP_EXPONENTIAL", Some(CovType::SpExp)),
+        ("SP_GAUSSIAN", Some(CovType::SpGau)),
+        ("SP_LINEAR", Some(CovType::SpLin)),
+        ("SP_LINEARLOG", Some(CovType::SpLinl)),
+        ("SP_SPHERICAL", Some(CovType::SpSph)),
         ("UN_AR1", None),
         ("UN_CS", None),
         ("UN_UN", None),
     ];
     match choice(p, &types)? {
-        Some(t) => Ok(t),
+        Some(t) if residual || !t.is_spatial() => Ok(t),
         None if residual => Err(not_fitted(
             p,
             start,
             "this COVARIANCE_TYPE",
-            "the spatial and Kronecker product structures are not fitted; repeated measures take \
-             DIAGONAL, AR1, ARH1, ARMA11, COMPOUND_SYMMETRY, CSH, IDENTITY, TOEPLITZ, UNSTRUCTURED \
-             or VARIANCE_COMPONENTS",
+            "the Kronecker product structures are not fitted; repeated measures take DIAGONAL, \
+             AR1, ARH1, ARMA11, COMPOUND_SYMMETRY, CSH, IDENTITY, TOEPLITZ, UNSTRUCTURED, \
+             VARIANCE_COMPONENTS, SP_POWER, SP_EXPONENTIAL, SP_GAUSSIAN, SP_LINEAR, SP_LINEARLOG \
+             or SP_SPHERICAL",
         )),
-        None => Err(SyntaxError::new(
+        _ => Err(SyntaxError::new(
             p.span_from(start),
             "this COVARIANCE_TYPE belongs to repeated measures on DATA_STRUCTURE, not to RANDOM",
         )),
@@ -581,6 +603,7 @@ pub(crate) fn genlinmixed(p: &mut Parser) -> PResult<Command> {
         subjects: Vec::new(),
         repeated: Vec::new(),
         residual_covtype: CovType::Diag,
+        spcoords: Vec::new(),
         target: String::new(),
         trials: None,
         analysis_weight: None,
@@ -660,14 +683,15 @@ pub(crate) fn genlinmixed(p: &mut Parser) -> PResult<Command> {
                             "SUBJECTS" => g.subjects = crossed(p)?,
                             "REPEATED_MEASURES" => g.repeated = crossed(p)?,
                             "COVARIANCE_TYPE" => g.residual_covtype = covariance_type(p, true)?,
+                            "SPCOORDS" => g.spcoords = field_list(p)?,
                             other => {
                                 return Err(not_fitted(
                                     p,
                                     start,
                                     other,
-                                    "grouped, Kronecker and spatial residual structures are not \
-                                     fitted; DATA_STRUCTURE takes SUBJECTS, REPEATED_MEASURES and \
-                                     COVARIANCE_TYPE",
+                                    "grouped and Kronecker residual structures are not fitted; \
+                                     DATA_STRUCTURE takes SUBJECTS, REPEATED_MEASURES, \
+                                     COVARIANCE_TYPE and SPCOORDS",
                                 ));
                             }
                         }
@@ -678,6 +702,16 @@ pub(crate) fn genlinmixed(p: &mut Parser) -> PResult<Command> {
                     return Err(SyntaxError::new(
                         p.span_from(start),
                         "DATA_STRUCTURE needs SUBJECTS",
+                    ));
+                }
+                if g.residual_covtype.is_spatial() && g.spcoords.is_empty() {
+                    return Err(SyntaxError::new(
+                        p.span_from(start),
+                        format!(
+                            "COVARIANCE_TYPE={} needs SPCOORDS with the fields that place each \
+                             measurement",
+                            g.residual_covtype.keyword()
+                        ),
                     ));
                 }
             }

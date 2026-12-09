@@ -150,7 +150,7 @@ fn random_with_the_same_effects_and_subjects_keeps_the_last() {
 }
 
 #[test]
-fn spatial_and_kronecker_structures_name_the_ones_that_are_fitted() {
+fn kronecker_structures_name_the_ones_that_are_fitted() {
     for (source, word) in [
         (
             "MIXED gain /REPEATED=week | SUBJECT(farm) COVTYPE(UN_AR1).",
@@ -163,9 +163,66 @@ fn spatial_and_kronecker_structures_name_the_ones_that_are_fitted() {
     ] {
         let message = err(source);
         assert!(
-            message.contains(word) && message.contains("not fitted") && message.contains("ARH1"),
+            message.contains(word)
+                && message.contains("not fitted")
+                && message.contains("ARH1")
+                && message.contains("SP_SPHERICAL"),
             "{source}: {message}"
         );
+    }
+}
+
+#[test]
+fn spatial_structures_take_their_coordinates() {
+    for (name, t) in [
+        ("SP_POWER", CovType::SpPow),
+        ("SP_EXPONENTIAL", CovType::SpExp),
+        ("SP_GAUSSIAN", CovType::SpGau),
+        ("SP_LINEAR", CovType::SpLin),
+        ("SP_LINEARLOG", CovType::SpLinl),
+        ("SP_SPHERICAL", CovType::SpSph),
+    ] {
+        let r = mixed(&format!(
+            "MIXED gain /REPEATED=week | SUBJECT(farm) COVTYPE({name}) SPCOORDS(east north)."
+        ))
+        .repeated
+        .unwrap();
+        assert_eq!(
+            (r.covtype, r.coords),
+            (t, vec!["east".to_string(), "north".to_string()])
+        );
+        assert_eq!(t.keyword(), name);
+        assert!(t.is_spatial());
+    }
+    // abbreviated, and kept with another structure (the engine then ignores it)
+    let r = mixed("MIXED gain /REP=week | SUBJ(farm) COV(AR1) SPC(east, north).")
+        .repeated
+        .unwrap();
+    assert_eq!(
+        (r.covtype, r.coords),
+        (CovType::Ar1, vec!["east".to_string(), "north".to_string()])
+    );
+    assert!(!CovType::Ar1.is_spatial());
+    for (source, says) in [
+        (
+            "MIXED gain /REPEATED=week | SUBJECT(farm) COVTYPE(SP_GAUSSIAN).",
+            "SPCOORDS",
+        ),
+        (
+            "MIXED gain /REPEATED=week | SUBJECT(farm) COVTYPE(SP_LINEAR) SPCOORDS(a a).",
+            "twice",
+        ),
+        (
+            "MIXED gain /REPEATED=week | SUBJECT(farm) COVTYPE(SP_POWER) SPCOORDS().",
+            "unexpected",
+        ),
+        (
+            "MIXED gain /RANDOM=INTERCEPT | SUBJECT(farm) COVTYPE(SP_SPHERICAL).",
+            "REPEATED",
+        ),
+    ] {
+        let message = err(source);
+        assert!(message.contains(says), "{source}: {message}");
     }
 }
 

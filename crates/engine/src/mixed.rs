@@ -20,6 +20,14 @@
 //!   with d_i. Variances that scale correlations stay above 0, other variances and diagonal
 //!   offsets at least 0, and correlations inside (-1, 1); nothing else is constrained. A
 //!   factor's loadings are shown with a positive sum.
+//! - The spatial structures of REPEATED: entry (a, c) of a subject's block is v c(d), d the
+//!   Euclidean distance between the SPCOORDS values of measurements a and c, c(0) = 1 and
+//!   otherwise SP_POWER rho^d (0 < rho < 1), SP_EXPONENTIAL exp(-d / r), SP_GAUSSIAN
+//!   exp(-d^2 / r^2), SP_SPHERICAL 1 - 3/2 d/r + 1/2 (d/r)^3 while d < r (ranges r > 0),
+//!   SP_LINEAR 1 - rho d and SP_LINEARLOG 1 - rho ln d while these are above 0, else 0. A case
+//!   needs valid coordinates. The rate starts where the correlation is 1/2 at the mean distance
+//!   from a measurement to the nearest other one of its subject (the linear ones: at the
+//!   distance farthest from 1 on their scale, so that no pair starts cut off).
 //! - -2 log likelihood: ML log|V| + r'V^-1 r + n log 2 pi; REML adds log|X'V^-1 X| and has
 //!   (n - p) log 2 pi, p the rank of X. The covariance parameters minimize it by Newton steps
 //!   (the expected Hessian for the first SCORING iterations), halving a step that leaves the
@@ -114,6 +122,8 @@ struct Block {
     count: usize,
     /// Which pairs of the block's parameters have a second derivative somewhere.
     d2: Vec<Vec<bool>>,
+    /// The start of the rate parameter of a spatial structure (see `spatial_start`).
+    spatial_start: f64,
 }
 
 #[derive(Clone, Copy)]
@@ -142,12 +152,37 @@ impl Dual {
             ab: 0.0,
         }
     }
+
+    /// g of the number, given g, g' and g'' at its value.
+    fn chain(self, g: f64, g1: f64, g2: f64) -> Dual {
+        Dual {
+            v: g,
+            a: g1 * self.a,
+            b: g1 * self.b,
+            ab: g1 * self.ab + g2 * self.a * self.b,
+        }
+    }
+}
+
+/// The parameters `th` as duals seeded on s and t, without building a vector.
+fn seeded(th: &[f64], s: Option<usize>, t: Option<usize>) -> impl Fn(usize) -> Dual + '_ {
+    move |k: usize| Dual {
+        v: th[k],
+        a: f64::from(u8::from(s == Some(k))),
+        b: f64::from(u8::from(t == Some(k))),
+        ab: 0.0,
+    }
 }
 
 /// The arithmetic the structure formulas need.
 trait Num: Copy + std::ops::Add<Output = Self> + std::ops::Sub<Output = Self> {
     fn mul(self, o: Self) -> Self;
     fn sqrt(self) -> Self;
+    fn exp(self) -> Self;
+    fn ln(self) -> Self;
+    fn recip(self) -> Self;
+    /// The value without its derivative parts.
+    fn val(self) -> f64;
     fn of(v: f64) -> Self;
     fn pow(self, k: usize) -> Self {
         (0..k).fold(Self::of(1.0), |acc, _| acc.mul(self))
@@ -160,6 +195,18 @@ impl Num for f64 {
     }
     fn sqrt(self) -> f64 {
         f64::sqrt(self)
+    }
+    fn exp(self) -> f64 {
+        f64::exp(self)
+    }
+    fn ln(self) -> f64 {
+        f64::ln(self)
+    }
+    fn recip(self) -> f64 {
+        1.0 / self
+    }
+    fn val(self) -> f64 {
+        self
     }
     fn of(v: f64) -> f64 {
         v
@@ -211,6 +258,21 @@ impl Num for Dual {
             ab: d1 * self.ab + d2 * self.a * self.b,
         }
     }
+    fn exp(self) -> Dual {
+        let e = self.v.exp();
+        self.chain(e, e, e)
+    }
+    fn ln(self) -> Dual {
+        let v = self.v;
+        self.chain(v.ln(), 1.0 / v, -1.0 / (v * v))
+    }
+    fn recip(self) -> Dual {
+        let v = self.v;
+        self.chain(1.0 / v, -1.0 / (v * v), 2.0 / (v * v * v))
+    }
+    fn val(self) -> f64 {
+        self.v
+    }
     fn of(v: f64) -> Dual {
         Dual::constant(v)
     }
@@ -241,6 +303,12 @@ impl Block {
             CovType::Tp => t,
             CovType::Tph | CovType::Ad1 => (2 * t).saturating_sub(1),
             CovType::Fah1 => 2 * t,
+            CovType::SpPow
+            | CovType::SpExp
+            | CovType::SpGau
+            | CovType::SpLin
+            | CovType::SpLinl
+            | CovType::SpSph => 2,
         };
         let mut block = Block {
             covtype,
@@ -249,6 +317,7 @@ impl Block {
             start,
             count,
             d2: Vec::new(),
+            spatial_start: 1.0,
         };
         // probe the pairs at an ordinary point inside the parameter space, so that a mixed
         // second derivative that is 0 everywhere costs nothing in the Hessian
@@ -266,7 +335,13 @@ impl Block {
             })
             .collect();
         let mut d2 = vec![vec![false; count]; count];
-        if block.nonlinear() {
+        if covtype.is_spatial() {
+            // the entries depend on distances, not on levels: the variance enters linearly, the
+            // rate of the linear ones too
+            d2[0][1] = true;
+            d2[1][0] = true;
+            d2[1][1] = !matches!(covtype, CovType::SpLin | CovType::SpLinl);
+        } else if block.nonlinear() {
             let at = |s: usize, t: usize, i: usize, j: usize| {
                 let seeded = |k: usize| Dual {
                     v: point[k],
@@ -370,6 +445,13 @@ impl Block {
                     th(0).mul(th(d))
                 }
             }
+            // levels as coordinates; the model passes the real distances to `spatial`
+            CovType::SpPow
+            | CovType::SpExp
+            | CovType::SpGau
+            | CovType::SpLin
+            | CovType::SpLinl
+            | CovType::SpSph => self.spatial(&th, d as f64),
             _ if same && self.covtype != CovType::Fa1 && self.covtype != CovType::Fah1 => th(i),
             CovType::Csh => sd(i).mul(sd(j)).mul(th(t)),
             CovType::Arh1 => sd(i).mul(sd(j)).mul(th(t).pow(d)),
@@ -393,18 +475,68 @@ impl Block {
         }
     }
 
+    /// A spatial structure at distance `d`: the variance th(0) times a correlation that falls
+    /// with d at the rate th(1).
+    fn spatial<T: Num>(&self, th: impl Fn(usize) -> T, d: f64) -> T {
+        if d == 0.0 {
+            return th(0);
+        }
+        let (zero, one) = (T::of(0.0), T::of(1.0));
+        let r = th(1);
+        let corr = match self.covtype {
+            CovType::SpPow => T::of(d).mul(r.ln()).exp(),
+            CovType::SpExp => T::of(-d).mul(r.recip()).exp(),
+            CovType::SpGau => {
+                let u = T::of(d).mul(r.recip());
+                (zero - u.mul(u)).exp()
+            }
+            CovType::SpLin | CovType::SpLinl => {
+                let x = if self.covtype == CovType::SpLin {
+                    d
+                } else {
+                    d.ln()
+                };
+                let fall = r.mul(T::of(x));
+                if fall.val() < 1.0 { one - fall } else { zero }
+            }
+            CovType::SpSph => {
+                let u = T::of(d).mul(r.recip());
+                if u.val() < 1.0 {
+                    one - u.mul(T::of(1.5)) + u.pow(3).mul(T::of(0.5))
+                } else {
+                    zero
+                }
+            }
+            _ => unreachable!("not a spatial structure"),
+        };
+        th(0).mul(corr)
+    }
+
+    /// Entry of a spatial structure at distance `d`, or of its derivative.
+    fn value_at(&self, th: &[f64], d: f64, what: What) -> f64 {
+        let th = &th[self.start..self.start + self.count];
+        match what {
+            What::Value => self.spatial(|k| th[k], d),
+            What::D1(s) => self.spatial(seeded(th, Some(s - self.start), None), d).a,
+            What::D2(s, t) => {
+                self.spatial(seeded(th, Some(s - self.start), Some(t - self.start)), d)
+                    .ab
+            }
+        }
+    }
+
+    /// The rate parameter of SP_POWER is a base above 0 (its correlation kind keeps it below
+    /// 1), the ranges are above 0; the linear ones are bounded by V alone.
+    fn in_range(&self, th: &[f64]) -> bool {
+        !matches!(
+            self.covtype,
+            CovType::SpPow | CovType::SpExp | CovType::SpGau | CovType::SpSph
+        ) || th[self.start + 1] > 0.0
+    }
+
     /// Entry (i, j) of the matrix or of a derivative, `th` the whole parameter vector.
     fn value(&self, th: &[f64], i: usize, j: usize, what: What) -> f64 {
         let th = &th[self.start..self.start + self.count];
-        // the parameters as duals, seeded on s and t, without building a vector
-        let seeded = |s: Option<usize>, t: Option<usize>| {
-            move |k: usize| Dual {
-                v: th[k],
-                a: f64::from(u8::from(s == Some(k))),
-                b: f64::from(u8::from(t == Some(k))),
-                ab: 0.0,
-            }
-        };
         let one = |b: bool| f64::from(u8::from(b));
         match what {
             What::Value => self.formula(|k| th[k], i, j),
@@ -423,9 +555,9 @@ impl Block {
                 }
             }
             What::D2(..) if !self.nonlinear() => 0.0,
-            What::D1(s) => self.formula(seeded(Some(s - self.start), None), i, j).a,
+            What::D1(s) => self.formula(seeded(th, Some(s - self.start), None), i, j).a,
             What::D2(s, t) => {
-                self.formula(seeded(Some(s - self.start), Some(t - self.start)), i, j)
+                self.formula(seeded(th, Some(s - self.start), Some(t - self.start)), i, j)
                     .ab
             }
         }
@@ -460,6 +592,10 @@ impl Block {
             }
             CovType::Hf => rest(Kind::Variance, t, Kind::General),
             CovType::Fa1 | CovType::Fah1 => rest(Kind::General, t, Kind::Variance),
+            CovType::SpPow => vec![Kind::Variance, Kind::Correlation],
+            CovType::SpExp | CovType::SpGau | CovType::SpLin | CovType::SpLinl | CovType::SpSph => {
+                vec![Kind::Variance, Kind::General]
+            }
         }
     }
 
@@ -505,6 +641,14 @@ impl Block {
             CovType::Fah1 => loadings("FAH1")
                 .chain((1..=t).map(|i| format!("FAH1 diagonal offset({i})")))
                 .collect(),
+            CovType::SpPow | CovType::SpLin | CovType::SpLinl => {
+                let k = self.covtype.keyword();
+                vec![format!("{k} variance"), format!("{k} rho")]
+            }
+            CovType::SpExp | CovType::SpGau | CovType::SpSph => {
+                let k = self.covtype.keyword();
+                vec![format!("{k} variance"), format!("{k} range")]
+            }
         }
     }
 
@@ -521,6 +665,7 @@ impl Block {
                 v.resize(self.count, variance / 2.0);
                 v
             }
+            c if c.is_spatial() => vec![variance, self.spatial_start],
             _ => self
                 .kinds()
                 .iter()
@@ -539,6 +684,47 @@ fn too_few_levels(b: &Block, on: &str) -> Result<(), Error> {
         )));
     }
     Ok(())
+}
+
+/// The start of the rate parameter of a spatial structure from the positive distances within
+/// subjects, `near` from each measurement to the nearest other one and `all` between every two:
+/// the correlation is 1/2 at the mean of `near`, and for the linear ones at the distance of
+/// `all` farthest from 1 on their own scale (d, ln d), so that no pair starts cut off. (At the
+/// mean of all distances SP_GAUSSIAN can start with V close to singular.)
+fn spatial_start(t: CovType, near: &[f64], all: &[f64]) -> f64 {
+    if near.is_empty() {
+        // every pair at one place: nothing tells the rate, R is singular and the fit says so
+        return 0.5;
+    }
+    let mean = near.iter().sum::<f64>() / near.len() as f64;
+    let farthest = |f: fn(f64) -> f64| {
+        all.iter()
+            .map(|d| f(*d))
+            .fold(0.0_f64, |m, x| if x.abs() > m.abs() { x } else { m })
+    };
+    let half = 2.0_f64.ln();
+    match t {
+        CovType::SpPow => 0.5_f64.powf(1.0 / mean),
+        CovType::SpExp => mean / half,
+        CovType::SpGau => mean / half.sqrt(),
+        // 1 - 3/2 u + 1/2 u^3 = 1/2 at u = 2 cos(4 pi / 9)
+        CovType::SpSph => mean / (2.0 * (4.0 * std::f64::consts::PI / 9.0).cos()),
+        CovType::SpLin => 0.5 / farthest(|d| d),
+        CovType::SpLinl => {
+            let l = farthest(f64::ln);
+            if l == 0.0 { 0.5 } else { 0.5 / l }
+        }
+        _ => 0.0,
+    }
+}
+
+/// The Euclidean distance between two points.
+fn distance(a: &[f64], b: &[f64]) -> f64 {
+    a.iter()
+        .zip(b)
+        .map(|(x, y)| (x - y).powi(2))
+        .sum::<f64>()
+        .sqrt()
 }
 
 fn one_level(t: CovType, on: &str) -> String {
@@ -567,6 +753,12 @@ fn structure_name(t: CovType) -> &'static str {
         CovType::Tp => "Toeplitz",
         CovType::Tph => "Heterogeneous Toeplitz",
         CovType::Unr => "Unstructured: Correlation Metric",
+        CovType::SpPow => "Spatial Power",
+        CovType::SpExp => "Spatial Exponential",
+        CovType::SpGau => "Spatial Gaussian",
+        CovType::SpLin => "Spatial Linear",
+        CovType::SpLinl => "Spatial Linear-Log",
+        CovType::SpSph => "Spatial Spherical",
     }
 }
 
@@ -588,6 +780,8 @@ struct Model {
     subject: Vec<Vec<usize>>,
     /// REPEATED: the subject and the level of every case.
     repeated: Option<(Vec<usize>, Vec<usize>)>,
+    /// The SPCOORDS values of every case for a spatial residual structure, else empty.
+    coords: Vec<Vec<f64>>,
     /// Regression weights.
     g: Vec<f64>,
     /// How many identical copies of each row the frequency weights stand for; empty when every
@@ -893,7 +1087,12 @@ impl Model {
             None => (a == c).then_some((0, 0)),
         };
         at.map_or(0.0, |(i, j)| {
-            residual.value(th, i, j, what) / (self.g[a] * self.g[c]).sqrt()
+            let v = if residual.covtype.is_spatial() {
+                residual.value_at(th, distance(&self.coords[a], &self.coords[c]), what)
+            } else {
+                residual.value(th, i, j, what)
+            };
+            v / (self.g[a] * self.g[c]).sqrt()
         })
     }
 
@@ -954,6 +1153,7 @@ impl Model {
                     Kind::Correlation => v.abs() < 1.0,
                     Kind::General => v.is_finite(),
                 })
+                && b.in_range(th)
         })
     }
 
@@ -2960,6 +3160,21 @@ impl Engine {
             .iter()
             .map(|n| data.variable(n))
             .collect::<Result<_, _>>()?;
+        // SPCOORDS places the measurements of a spatial structure; any other ignores it
+        let coord_vars: Vec<Variable> = match &command.repeated {
+            Some(rep) if rep.covtype.is_spatial() => rep
+                .coords
+                .iter()
+                .map(|n| data.variable(n))
+                .collect::<Result<_, _>>()?,
+            _ => Vec::new(),
+        };
+        if let Some(v) = coord_vars.iter().find(|v| v.is_string()) {
+            return Err(Error(format!(
+                "MIXED: SPCOORDS needs numeric variables, but {} is a string variable",
+                v.name()
+            )));
+        }
         if let Some(rep) = &command.repeated {
             for r in &command.random {
                 if let Some(v) = r
@@ -3012,7 +3227,8 @@ impl Engine {
                 && target(k).is_some()
                 && cov_vars.iter().all(|v| numeric(v, k).is_some())
                 && factor_keys.iter().all(|col| col[k].is_some())
-                && group_keys.iter().all(|col| col[k].is_some());
+                && group_keys.iter().all(|col| col[k].is_some())
+                && coord_vars.iter().all(|v| numeric(v, k).is_some());
             if valid {
                 if f != 1.0 && command.repeated.is_some() {
                     return Err(Error(
@@ -3128,6 +3344,18 @@ impl Engine {
             case: rows.clone(),
         };
         let n = rows.len();
+        let coords: Vec<Vec<f64>> = if coord_vars.is_empty() {
+            Vec::new()
+        } else {
+            rows.iter()
+                .map(|&k| {
+                    coord_vars
+                        .iter()
+                        .map(|v| numeric(v, k).expect("valid"))
+                        .collect()
+                })
+                .collect()
+        };
         let covariate_texts: Vec<String> = cov_vars.iter().map(|v| shown.variable(v)).collect();
         let relabel = |effects: &mut Vec<Effect>| {
             for e in effects
@@ -3206,9 +3434,30 @@ impl Engine {
                     );
                     covtype = CovType::Diag;
                 }
-                let block = Block::new(covtype, vec![0; distinct.len()], 0);
+                let mut block = Block::new(covtype, vec![0; distinct.len()], 0);
                 if block.covtype != covtype {
                     warnings.push(one_level(covtype, "REPEATED"));
+                }
+                if block.covtype.is_spatial() {
+                    let (mut near, mut all) = (Vec::new(), Vec::new());
+                    for members in &subjects {
+                        for &a in members {
+                            let to: Vec<f64> = members
+                                .iter()
+                                .filter(|&&c| c != a)
+                                .map(|&c| distance(&coords[a], &coords[c]))
+                                .filter(|d| *d > 0.0)
+                                .collect();
+                            near.extend(to.iter().copied().reduce(f64::min));
+                            all.extend(to);
+                        }
+                    }
+                    block.spatial_start = spatial_start(block.covtype, &near, &all);
+                } else if !rep.coords.is_empty() && !covtype.is_spatial() {
+                    warnings.push(
+                        "MIXED: SPCOORDS is ignored, since the residual structure is not a spatial one"
+                            .to_string(),
+                    );
                 }
                 too_few_levels(&block, "REPEATED")?;
                 blocks.push(block);
@@ -3341,6 +3590,7 @@ impl Engine {
             repeated: repeated
                 .as_ref()
                 .map(|(subj, level, ..)| (subj.clone(), level.clone())),
+            coords,
             g: d.g.clone(),
             mult: if copies.iter().any(|&f| f != 1.0) {
                 copies.clone()
@@ -4358,12 +4608,34 @@ impl Engine {
                             .join(" * ")
                     })
                     .collect();
-                tables.push(matrix_table(
-                    "Residual Covariance (R) Matrix",
-                    &names,
-                    &|i, j| Cell::Number(block.value(&fitted.th, i, j, What::Value)),
-                    format!("{}. {caption}", structure_name(block.covtype)),
-                ));
+                if block.covtype.is_spatial() {
+                    // the block of a spatial structure depends on each subject's coordinates:
+                    // the first subject's own measurements
+                    let (subj, level) = model.repeated.as_ref().expect("REPEATED");
+                    let mut first: Vec<usize> = (0..subj.len()).filter(|&i| subj[i] == 0).collect();
+                    first.sort_by_key(|&i| level[i]);
+                    let own: Vec<String> = first.iter().map(|&i| names[level[i]].clone()).collect();
+                    let at = |i: usize, j: usize| {
+                        let d = distance(&model.coords[first[i]], &model.coords[first[j]]);
+                        Cell::Number(block.value_at(&fitted.th, d, What::Value))
+                    };
+                    tables.push(matrix_table(
+                        "Residual Covariance (R) Matrix",
+                        &own,
+                        &at,
+                        format!(
+                            "{}, at the coordinates of the first subject. {caption}",
+                            structure_name(block.covtype)
+                        ),
+                    ));
+                } else {
+                    tables.push(matrix_table(
+                        "Residual Covariance (R) Matrix",
+                        &names,
+                        &|i, j| Cell::Number(block.value(&fitted.th, i, j, What::Value)),
+                        format!("{}. {caption}", structure_name(block.covtype)),
+                    ));
+                }
             }
             _ if command.print.r => {
                 warnings.push("MIXED: PRINT R needs a REPEATED subcommand and is ignored".into());

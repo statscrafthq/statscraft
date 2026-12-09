@@ -13,6 +13,7 @@ use statscraft_syntax::parse;
 
 const PUPILS: &str = include_str!("../../../tests/fixtures/mixed_pupils.csv");
 const WAVES: &str = include_str!("../../../tests/fixtures/mixed_waves.csv");
+const SPATIAL: &str = include_str!("../../../tests/fixtures/mixed_spatial.csv");
 
 fn inline(csv: &str, list: &str) -> String {
     let body: Vec<&str> = csv.lines().skip(1).collect();
@@ -31,6 +32,14 @@ fn pupils() -> String {
 
 fn waves() -> String {
     inline(WAVES, "person arm wave dose level")
+}
+
+/// 24 invented people seen 4 or 5 times, drawn once in R with a fixed seed: a visit number, an
+/// irregular time t, a day on a grid of even numbers and a place (x, y), and three targets with
+/// the same mean whose errors are correlated exponentially in t (level), linearly in t (score)
+/// and linearly in the log of the day distance (mark).
+fn spatial() -> String {
+    inline(SPATIAL, "person arm visit t day x y dose level score mark")
 }
 
 /// The row headers of every row joined with " / ", an empty header taking the one above it.
@@ -1450,6 +1459,24 @@ const CASES: &[Case] = &[
 
 /// Estimates and likelihoods agree to 1e-6; standard errors, degrees of freedom, F, t and Wald Z
 /// to 1e-3, the precision of the numerical second derivatives on the R side.
+fn agrees(case: &Case, data: &str) {
+    let (_, tables) = run(&format!("{data}{}", case.syntax));
+    for (title, row, column, want) in case.expected {
+        let got = cell(&tables, title, row, column)
+            .unwrap_or_else(|| panic!("{}: no {title} / {row} / {column}", case.name));
+        let tolerance = if matches!(*column, "Estimate" | "Value") {
+            1e-6
+        } else {
+            1e-3
+        };
+        assert!(
+            (got - want).abs() <= tolerance * want.abs().max(1.0),
+            "{}: {title} / {row} / {column}: {got} vs {want}",
+            case.name
+        );
+    }
+}
+
 #[test]
 fn numbers_agree_with_the_black_box_fits() {
     for case in CASES {
@@ -1458,22 +1485,274 @@ fn numbers_agree_with_the_black_box_fits() {
         } else {
             pupils()
         };
-        let (_, tables) = run(&format!("{data}{}", case.syntax));
-        for (title, row, column, want) in case.expected {
-            let got = cell(&tables, title, row, column)
-                .unwrap_or_else(|| panic!("{}: no {title} / {row} / {column}", case.name));
-            let tolerance = if matches!(*column, "Estimate" | "Value") {
-                1e-6
-            } else {
-                1e-3
-            };
-            assert!(
-                (got - want).abs() <= tolerance * want.abs().max(1.0),
-                "{}: {title} / {row} / {column}: {got} vs {want}",
-                case.name
-            );
-        }
+        agrees(case, &data);
     }
+}
+
+/// The spatial structures of REPEATED, with d the distance between the SPCOORDS values of two
+/// visits: nlme's gls fits the same models with corExp (SP_EXPONENTIAL, and SP_POWER with
+/// rho = exp(-1 / range)), corGaus, corLin (rho = 1 / range) and corSpher, two coordinates
+/// with the Euclidean distance; SP_LINEARLOG, which no package has, is the likelihood written
+/// out and maximized in R. Each fit is then polished and differentiated by the same dense
+/// check as above (lab/oracles/r1-spatial). A profile of the likelihood shows one maximum over
+/// the rate for each target, and the same iteration run in R from the same start values
+/// reaches it.
+#[rustfmt::skip]
+const SPATIAL_CASES: &[Case] = &[
+    Case {
+        name: "SP_POWER t REML",
+        syntax: "MIXED level BY arm WITH dose /FIXED=arm dose /REPEATED=visit | SUBJECT(person) COVTYPE(SP_POWER) SPCOORDS(t) /PRINT=SOLUTION TESTCOV.",
+        expected: &[
+            ("Information Criteria", "-2 Restricted Log Likelihood", "Value", 453.262032583),
+            ("Estimates of Covariance Parameters", "Repeated Measures / SP_POWER variance", "Estimate", 5.07897921596),
+            ("Estimates of Covariance Parameters", "Repeated Measures / SP_POWER variance", "Std. Error", 0.893073049868),
+            ("Estimates of Covariance Parameters", "Repeated Measures / SP_POWER rho", "Estimate", 0.645765521876),
+            ("Estimates of Covariance Parameters", "Repeated Measures / SP_POWER rho", "Std. Error", 0.0746913441052),
+            ("Estimates of Fixed Effects", "Intercept", "Estimate", 19.7995059648),
+            ("Estimates of Fixed Effects", "Intercept", "Std. Error", 0.535337150468),
+            ("Estimates of Fixed Effects", "Intercept", "df", 69.4518065151),
+            ("Estimates of Fixed Effects", "[arm=1]", "Estimate", 2.09696527075),
+            ("Estimates of Fixed Effects", "[arm=1]", "Std. Error", 0.621429807944),
+            ("Estimates of Fixed Effects", "[arm=1]", "df", 29.1366106662),
+            ("Estimates of Fixed Effects", "dose", "Estimate", 1.0377654772),
+            ("Estimates of Fixed Effects", "dose", "Std. Error", 0.10416834226),
+            ("Estimates of Fixed Effects", "dose", "df", 67.6811739155),
+        ],
+    },
+    Case {
+        name: "SP_EXPONENTIAL t REML",
+        syntax: "MIXED level BY arm WITH dose /FIXED=arm dose /REPEATED=visit | SUBJECT(person) COVTYPE(SP_EXPONENTIAL) SPCOORDS(t) /PRINT=SOLUTION TESTCOV.",
+        expected: &[
+            ("Information Criteria", "-2 Restricted Log Likelihood", "Value", 453.262032583),
+            ("Estimates of Covariance Parameters", "Repeated Measures / SP_EXPONENTIAL variance", "Estimate", 5.07897921612),
+            ("Estimates of Covariance Parameters", "Repeated Measures / SP_EXPONENTIAL variance", "Std. Error", 0.893072985055),
+            ("Estimates of Covariance Parameters", "Repeated Measures / SP_EXPONENTIAL range", "Estimate", 2.28666130152),
+            ("Estimates of Covariance Parameters", "Repeated Measures / SP_EXPONENTIAL range", "Std. Error", 0.604782312157),
+            ("Estimates of Fixed Effects", "Intercept", "Estimate", 19.7995059648),
+            ("Estimates of Fixed Effects", "Intercept", "Std. Error", 0.535337150477),
+            ("Estimates of Fixed Effects", "Intercept", "df", 69.4518165049),
+            ("Estimates of Fixed Effects", "[arm=1]", "Estimate", 2.09696527075),
+            ("Estimates of Fixed Effects", "[arm=1]", "Std. Error", 0.621429807952),
+            ("Estimates of Fixed Effects", "[arm=1]", "df", 29.1366149344),
+            ("Estimates of Fixed Effects", "dose", "Estimate", 1.0377654772),
+            ("Estimates of Fixed Effects", "dose", "Std. Error", 0.104168342262),
+            ("Estimates of Fixed Effects", "dose", "df", 67.6811775312),
+        ],
+    },
+    Case {
+        name: "SP_EXPONENTIAL t x REML",
+        syntax: "MIXED level BY arm WITH dose /FIXED=arm dose /REPEATED=visit | SUBJECT(person) COVTYPE(SP_EXPONENTIAL) SPCOORDS(t x) /PRINT=SOLUTION TESTCOV.",
+        expected: &[
+            ("Information Criteria", "-2 Restricted Log Likelihood", "Value", 460.630520301),
+            ("Estimates of Covariance Parameters", "Repeated Measures / SP_EXPONENTIAL variance", "Estimate", 4.9456996244),
+            ("Estimates of Covariance Parameters", "Repeated Measures / SP_EXPONENTIAL variance", "Std. Error", 0.869198954051),
+            ("Estimates of Covariance Parameters", "Repeated Measures / SP_EXPONENTIAL range", "Estimate", 3.34909554944),
+            ("Estimates of Covariance Parameters", "Repeated Measures / SP_EXPONENTIAL range", "Std. Error", 0.907901999442),
+            ("Estimates of Fixed Effects", "Intercept", "Estimate", 19.7865860468),
+            ("Estimates of Fixed Effects", "Intercept", "Std. Error", 0.576188543273),
+            ("Estimates of Fixed Effects", "Intercept", "df", 71.1741742179),
+            ("Estimates of Fixed Effects", "[arm=1]", "Estimate", 2.17769823682),
+            ("Estimates of Fixed Effects", "[arm=1]", "Std. Error", 0.628045788442),
+            ("Estimates of Fixed Effects", "[arm=1]", "df", 25.6782225266),
+            ("Estimates of Fixed Effects", "dose", "Estimate", 1.02995081291),
+            ("Estimates of Fixed Effects", "dose", "Std. Error", 0.122384957288),
+            ("Estimates of Fixed Effects", "dose", "df", 76.1791886535),
+        ],
+    },
+    Case {
+        name: "SP_GAUSSIAN t REML",
+        syntax: "MIXED level BY arm WITH dose /FIXED=arm dose /REPEATED=visit | SUBJECT(person) COVTYPE(SP_GAUSSIAN) SPCOORDS(t) /PRINT=SOLUTION TESTCOV.",
+        expected: &[
+            ("Information Criteria", "-2 Restricted Log Likelihood", "Value", 476.387114712),
+            ("Estimates of Covariance Parameters", "Repeated Measures / SP_GAUSSIAN variance", "Estimate", 4.88488432991),
+            ("Estimates of Covariance Parameters", "Repeated Measures / SP_GAUSSIAN variance", "Std. Error", 0.700748269603),
+            ("Estimates of Covariance Parameters", "Repeated Measures / SP_GAUSSIAN range", "Estimate", 0.634685480806),
+            ("Estimates of Covariance Parameters", "Repeated Measures / SP_GAUSSIAN range", "Std. Error", 0.0900736044173),
+            ("Estimates of Fixed Effects", "Intercept", "Estimate", 19.7407818057),
+            ("Estimates of Fixed Effects", "Intercept", "Std. Error", 0.466058025484),
+            ("Estimates of Fixed Effects", "Intercept", "df", 92.7523381915),
+            ("Estimates of Fixed Effects", "[arm=1]", "Estimate", 2.13686622804),
+            ("Estimates of Fixed Effects", "[arm=1]", "Std. Error", 0.462137762972),
+            ("Estimates of Fixed Effects", "[arm=1]", "df", 82.1269257232),
+            ("Estimates of Fixed Effects", "dose", "Estimate", 1.07835343914),
+            ("Estimates of Fixed Effects", "dose", "Std. Error", 0.110112878851),
+            ("Estimates of Fixed Effects", "dose", "df", 37.2761499205),
+        ],
+    },
+    Case {
+        name: "SP_LINEAR t score REML",
+        syntax: "MIXED score BY arm WITH dose /FIXED=arm dose /REPEATED=visit | SUBJECT(person) COVTYPE(SP_LINEAR) SPCOORDS(t) /PRINT=SOLUTION TESTCOV.",
+        expected: &[
+            ("Information Criteria", "-2 Restricted Log Likelihood", "Value", 352.900597614),
+            ("Estimates of Covariance Parameters", "Repeated Measures / SP_LINEAR variance", "Estimate", 7.47047941145),
+            ("Estimates of Covariance Parameters", "Repeated Measures / SP_LINEAR variance", "Std. Error", 1.87953067236),
+            ("Estimates of Covariance Parameters", "Repeated Measures / SP_LINEAR rho", "Estimate", 0.0511999282065),
+            ("Estimates of Covariance Parameters", "Repeated Measures / SP_LINEAR rho", "Std. Error", 0.0142888356369),
+            ("Estimates of Fixed Effects", "Intercept", "Estimate", 19.853672751),
+            ("Estimates of Fixed Effects", "Intercept", "Std. Error", 0.726140345722),
+            ("Estimates of Fixed Effects", "Intercept", "df", 22.7672841539),
+            ("Estimates of Fixed Effects", "[arm=1]", "Estimate", 1.16024649677),
+            ("Estimates of Fixed Effects", "[arm=1]", "Std. Error", 1.01931319126),
+            ("Estimates of Fixed Effects", "[arm=1]", "df", 22.0863602644),
+            ("Estimates of Fixed Effects", "dose", "Estimate", 0.987415629925),
+            ("Estimates of Fixed Effects", "dose", "Std. Error", 0.0459022002158),
+            ("Estimates of Fixed Effects", "dose", "df", 90.1880240899),
+        ],
+    },
+    Case {
+        name: "SP_SPHERICAL t REML",
+        syntax: "MIXED level BY arm WITH dose /FIXED=arm dose /REPEATED=visit | SUBJECT(person) COVTYPE(SP_SPHERICAL) SPCOORDS(t) /PRINT=SOLUTION TESTCOV.",
+        expected: &[
+            ("Information Criteria", "-2 Restricted Log Likelihood", "Value", 456.37060461),
+            ("Estimates of Covariance Parameters", "Repeated Measures / SP_SPHERICAL variance", "Estimate", 5.6149331807),
+            ("Estimates of Covariance Parameters", "Repeated Measures / SP_SPHERICAL variance", "Std. Error", 0.953813920873),
+            ("Estimates of Covariance Parameters", "Repeated Measures / SP_SPHERICAL range", "Estimate", 4.73930132463),
+            ("Estimates of Covariance Parameters", "Repeated Measures / SP_SPHERICAL range", "Std. Error", 0.958871638131),
+            ("Estimates of Fixed Effects", "Intercept", "Estimate", 19.7396774604),
+            ("Estimates of Fixed Effects", "Intercept", "Std. Error", 0.525668153019),
+            ("Estimates of Fixed Effects", "Intercept", "df", 71.69473295),
+            ("Estimates of Fixed Effects", "[arm=1]", "Estimate", 2.14048970227),
+            ("Estimates of Fixed Effects", "[arm=1]", "Std. Error", 0.625006224806),
+            ("Estimates of Fixed Effects", "[arm=1]", "df", 35.2899220603),
+            ("Estimates of Fixed Effects", "dose", "Estimate", 1.04745788945),
+            ("Estimates of Fixed Effects", "dose", "Std. Error", 0.0973550900953),
+            ("Estimates of Fixed Effects", "dose", "df", 81.8548501914),
+        ],
+    },
+    Case {
+        name: "SP_LINEARLOG day mark REML",
+        syntax: "MIXED mark BY arm WITH dose /FIXED=arm dose /REPEATED=visit | SUBJECT(person) COVTYPE(SP_LINEARLOG) SPCOORDS(day) /PRINT=SOLUTION TESTCOV.",
+        expected: &[
+            ("Information Criteria", "-2 Restricted Log Likelihood", "Value", 451.582602759),
+            ("Estimates of Covariance Parameters", "Repeated Measures / SP_LINEARLOG variance", "Estimate", 5.76895235188),
+            ("Estimates of Covariance Parameters", "Repeated Measures / SP_LINEARLOG variance", "Std. Error", 1.148712845),
+            ("Estimates of Covariance Parameters", "Repeated Measures / SP_LINEARLOG rho", "Estimate", 0.189978224883),
+            ("Estimates of Covariance Parameters", "Repeated Measures / SP_LINEARLOG rho", "Std. Error", 0.0408797882155),
+            ("Estimates of Fixed Effects", "Intercept", "Estimate", 19.4833020352),
+            ("Estimates of Fixed Effects", "Intercept", "Std. Error", 0.645255798165),
+            ("Estimates of Fixed Effects", "Intercept", "df", 38.4488090433),
+            ("Estimates of Fixed Effects", "[arm=1]", "Estimate", 1.33370173478),
+            ("Estimates of Fixed Effects", "[arm=1]", "Std. Error", 0.775368987451),
+            ("Estimates of Fixed Effects", "[arm=1]", "df", 21.0888958379),
+            ("Estimates of Fixed Effects", "dose", "Estimate", 1.14855705139),
+            ("Estimates of Fixed Effects", "dose", "Std. Error", 0.113810269433),
+            ("Estimates of Fixed Effects", "dose", "df", 93.0623912914),
+        ],
+    },
+    Case {
+        name: "SP_POWER t ML",
+        syntax: "MIXED level BY arm WITH dose /FIXED=arm dose /REPEATED=visit | SUBJECT(person) COVTYPE(SP_POWER) SPCOORDS(t) /METHOD=ML /PRINT=SOLUTION TESTCOV.",
+        expected: &[
+            ("Information Criteria", "-2 Log Likelihood", "Value", 450.893924275),
+            ("Estimates of Covariance Parameters", "Repeated Measures / SP_POWER variance", "Estimate", 4.85644575303),
+            ("Estimates of Covariance Parameters", "Repeated Measures / SP_POWER variance", "Std. Error", 0.822123464414),
+            ("Estimates of Covariance Parameters", "Repeated Measures / SP_POWER rho", "Estimate", 0.633393059761),
+            ("Estimates of Covariance Parameters", "Repeated Measures / SP_POWER rho", "Std. Error", 0.0746526508335),
+            ("Estimates of Fixed Effects", "Intercept", "Estimate", 19.8004741366),
+            ("Estimates of Fixed Effects", "Intercept", "Std. Error", 0.523970468286),
+            ("Estimates of Fixed Effects", "Intercept", "df", 76.6152758458),
+            ("Estimates of Fixed Effects", "[arm=1]", "Estimate", 2.09748766075),
+            ("Estimates of Fixed Effects", "[arm=1]", "Std. Error", 0.602145704994),
+            ("Estimates of Fixed Effects", "[arm=1]", "df", 31.5256261225),
+            ("Estimates of Fixed Effects", "dose", "Estimate", 1.0381559297),
+            ("Estimates of Fixed Effects", "dose", "Std. Error", 0.103708990072),
+            ("Estimates of Fixed Effects", "dose", "df", 68.5709180656),
+        ],
+    },
+    Case {
+        name: "SP_EXPONENTIAL t ML",
+        syntax: "MIXED level BY arm WITH dose /FIXED=arm dose /REPEATED=visit | SUBJECT(person) COVTYPE(SP_EXPONENTIAL) SPCOORDS(t) /METHOD=ML /PRINT=SOLUTION TESTCOV.",
+        expected: &[
+            ("Information Criteria", "-2 Log Likelihood", "Value", 450.893924275),
+            ("Estimates of Covariance Parameters", "Repeated Measures / SP_EXPONENTIAL variance", "Estimate", 4.8564457528),
+            ("Estimates of Covariance Parameters", "Repeated Measures / SP_EXPONENTIAL variance", "Std. Error", 0.822123366134),
+            ("Estimates of Covariance Parameters", "Repeated Measures / SP_EXPONENTIAL range", "Estimate", 2.18979331965),
+            ("Estimates of Covariance Parameters", "Repeated Measures / SP_EXPONENTIAL range", "Std. Error", 0.565168762439),
+            ("Estimates of Fixed Effects", "Intercept", "Estimate", 19.8004741366),
+            ("Estimates of Fixed Effects", "Intercept", "Std. Error", 0.523970468273),
+            ("Estimates of Fixed Effects", "Intercept", "df", 76.6152931407),
+            ("Estimates of Fixed Effects", "[arm=1]", "Estimate", 2.09748766075),
+            ("Estimates of Fixed Effects", "[arm=1]", "Std. Error", 0.602145704981),
+            ("Estimates of Fixed Effects", "[arm=1]", "df", 31.5256345647),
+            ("Estimates of Fixed Effects", "dose", "Estimate", 1.0381559297),
+            ("Estimates of Fixed Effects", "dose", "Std. Error", 0.103708990069),
+            ("Estimates of Fixed Effects", "dose", "df", 68.5709145437),
+        ],
+    },
+];
+
+#[test]
+fn spatial_structures_agree_with_the_black_box_fits() {
+    let data = spatial();
+    for case in SPATIAL_CASES {
+        agrees(case, &data);
+    }
+}
+
+/// PRINT R of a spatial structure shows the first person's own block: the variance times the
+/// correlation at the Euclidean distance of the two visits' coordinates (person 1 has t = 0.1,
+/// 1.5, 1.6, 8.6, 9.9 and x = 3.5, 3.5, 3.6, 0.1, 0.6), from the covariance parameters of the
+/// same run. A case without a coordinate is left out. SPCOORDS beside a structure that is not
+/// spatial is ignored with a warning; a string coordinate is an error.
+#[test]
+fn print_r_and_the_cases_of_a_spatial_structure() {
+    let w = spatial();
+    let (_, t) = run(&format!(
+        "{w}MIXED level BY arm WITH dose /FIXED=arm dose /REPEATED=visit | SUBJECT(person) COVTYPE(SP_EXPONENTIAL) SPCOORDS(t x) /PRINT=R."
+    ));
+    let cov = |row: &str| cell(&t, "Estimates of Covariance Parameters", row, "Estimate").unwrap();
+    let (s2, range) = (
+        cov("Repeated Measures / SP_EXPONENTIAL variance"),
+        cov("Repeated Measures / SP_EXPONENTIAL range"),
+    );
+    let r = "Residual Covariance (R) Matrix";
+    let at = |dt: f64, dx: f64| s2 * (-(dt * dt + dx * dx).sqrt() / range).exp();
+    let got = nth(&t, r, 0, "[visit = 1]", "[visit = 4]");
+    assert!((got - at(8.5, 3.4)).abs() <= 1e-12 * s2, "{got}");
+    let got = nth(&t, r, 0, "[visit = 3]", "[visit = 2]");
+    assert!((got - at(0.1, 0.1)).abs() <= 1e-12 * s2, "{got}");
+    assert_eq!(nth(&t, r, 0, "[visit = 5]", "[visit = 5]"), s2);
+    // a missing coordinate leaves its case out, as a filter does
+    let m2ll = |source: String| {
+        let (_, t) = run(&source);
+        cell(
+            &t,
+            "Information Criteria",
+            "-2 Restricted Log Likelihood",
+            "Value",
+        )
+        .unwrap()
+    };
+    let fit = "MIXED level BY arm WITH dose /FIXED=arm dose /REPEATED=visit | SUBJECT(person) COVTYPE(SP_POWER) SPCOORDS(at).";
+    let missing = m2ll(format!(
+        "{w}COMPUTE at = t.\nIF (person = 3 AND visit = 2) at = $SYSMIS.\n{fit}"
+    ));
+    let filtered = m2ll(format!(
+        "{w}COMPUTE at = t.\nSELECT IF NOT (person = 3 AND visit = 2).\n{fit}"
+    ));
+    assert!((missing - filtered).abs() < 1e-9, "{missing} vs {filtered}");
+    let (engine, _) = run(&format!(
+        "{w}MIXED level BY arm WITH dose /FIXED=arm dose /REPEATED=visit | SUBJECT(person) COVTYPE(AR1) SPCOORDS(t)."
+    ));
+    assert!(
+        engine
+            .warnings()
+            .iter()
+            .any(|m| m.contains("SPCOORDS is ignored")),
+        "{:?}",
+        engine.warnings()
+    );
+    let (commands, errors) = parse(&format!(
+        "{w}STRING place (A4).\nCOMPUTE place = 'east'.\nMIXED level /REPEATED=visit | SUBJECT(person) COVTYPE(SP_GAUSSIAN) SPCOORDS(place)."
+    ));
+    assert!(errors.is_empty(), "{errors:?}");
+    let mut engine = Engine::default();
+    let message = commands
+        .iter()
+        .find_map(|c| engine.execute(&c.command).err())
+        .expect("an error")
+        .0;
+    assert!(message.contains("numeric"), "{message}");
 }
 
 const BLOCKS: &str = "DATA LIST FREE /block treat y.

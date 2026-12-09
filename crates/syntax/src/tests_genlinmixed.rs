@@ -124,11 +124,23 @@ fn errors_name_what_is_wrong_or_not_supported_yet() {
         ),
         (
             "GENLINMIXED /DATA_STRUCTURE SUBJECTS=id KRONECKER_MEASURES=t /FIELDS TARGET=y.",
-            "DATA_STRUCTURE takes SUBJECTS, REPEATED_MEASURES and COVARIANCE_TYPE",
+            "DATA_STRUCTURE takes SUBJECTS, REPEATED_MEASURES, COVARIANCE_TYPE and SPCOORDS",
+        ),
+        (
+            "GENLINMIXED /DATA_STRUCTURE SUBJECTS=id REPEATED_MEASURES=t COVARIANCE_TYPE=UN_CS /FIELDS TARGET=y.",
+            "repeated measures take DIAGONAL",
         ),
         (
             "GENLINMIXED /DATA_STRUCTURE SUBJECTS=id REPEATED_MEASURES=t COVARIANCE_TYPE=SP_POWER /FIELDS TARGET=y.",
-            "repeated measures take DIAGONAL",
+            "needs SPCOORDS",
+        ),
+        (
+            "GENLINMIXED /DATA_STRUCTURE SUBJECTS=id REPEATED_MEASURES=t COVARIANCE_TYPE=SP_LINEAR SPCOORDS=e e /FIELDS TARGET=y.",
+            "twice",
+        ),
+        (
+            "GENLINMIXED /FIELDS TARGET=y /RANDOM EFFECTS=a COVARIANCE_TYPE=SP_GAUSSIAN.",
+            "repeated measures",
         ),
         (
             "GENLINMIXED /DATA_STRUCTURE COVARIANCE_TYPE=AR1 /FIELDS TARGET=y.",
@@ -212,4 +224,33 @@ fn repeated_measures_emmeans_save_and_outfile() {
     assert!(s.probability.is_none() && s.confidence.is_none());
     let g = glmm("GENLINMIXED /DATA_STRUCTURE SUBJECTS=id REPEATED_MEASURES=t /FIELDS TARGET=y.");
     assert_eq!(g.residual_covtype, CovType::Diag);
+    assert!(g.spcoords.is_empty());
+}
+
+#[test]
+fn spatial_structures_take_the_coordinate_fields() {
+    for (word, t) in [
+        ("SP_POWER", CovType::SpPow),
+        ("SP_EXPONENTIAL", CovType::SpExp),
+        ("SP_GAUSSIAN", CovType::SpGau),
+        ("SP_LINEAR", CovType::SpLin),
+        ("SP_LINEARLOG", CovType::SpLinl),
+        ("SP_SPHERICAL", CovType::SpSph),
+    ] {
+        let g = glmm(&format!(
+            "GENLINMIXED /DATA_STRUCTURE SUBJECTS=id REPEATED_MEASURES=visit COVARIANCE_TYPE={word}\n\
+             SPCOORDS=east north, /FIELDS TARGET=y."
+        ));
+        assert_eq!(g.residual_covtype, t, "{word}");
+        assert_eq!(g.spcoords, ["east", "north"]);
+    }
+    // SPCOORDS before the type, and kept with a structure that ignores it
+    let g = glmm(
+        "GENLINMIXED /DATA_STRUCTURE SPCOORDS=day SUBJECTS=id REPEATED_MEASURES=visit\n\
+         COVARIANCE_TYPE=AR1 /FIELDS TARGET=y.",
+    );
+    assert_eq!(
+        (g.residual_covtype, g.spcoords),
+        (CovType::Ar1, vec!["day".to_string()])
+    );
 }

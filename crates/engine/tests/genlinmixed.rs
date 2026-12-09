@@ -471,6 +471,48 @@ fn normal_identity_with_repeated_measures_is_mixed_itself() {
     }
 }
 
+/// The invented visits of the MIXED tests (tests/fixtures/mixed_spatial.csv).
+fn spatial() -> String {
+    let csv = include_str!("../../../tests/fixtures/mixed_spatial.csv");
+    let body: Vec<&str> = csv.lines().skip(1).collect();
+    format!(
+        "DATA LIST LIST(\",\") /person arm visit t day x y dose level score mark.\n\
+         BEGIN DATA\n{}\nEND DATA.\nVARIABLE LEVEL arm (NOMINAL).\nVARIABLE LEVEL dose level (SCALE).\n",
+        body.join("\n")
+    )
+}
+
+/// A spatial residual structure of a normal target with the identity link is that of MIXED:
+/// the same constants as the MIXED test of SP_EXPONENTIAL with SPCOORDS(t x), from nlme's gls
+/// with corExp(form = ~ t + x | person), polished by the separate dense check
+/// (lab/oracles/r1-spatial).
+#[test]
+fn a_spatial_residual_structure_of_a_normal_target_is_that_of_mixed() {
+    let tables = run(&format!(
+        "{}GENLINMIXED /DATA_STRUCTURE SUBJECTS=person REPEATED_MEASURES=visit\n\
+         COVARIANCE_TYPE=SP_EXPONENTIAL SPCOORDS=t x /FIELDS TARGET=level\n\
+         /FIXED EFFECTS=arm dose /BUILD_OPTIONS PCONVERGE=1E-10.",
+        spatial()
+    ));
+    estimates(
+        &tables,
+        &[
+            ("Intercept", 19.7865860468, 0.576188543273),
+            ("[arm=1", 2.17769823682, 0.628045788442),
+            ("dose", 1.02995081291, 0.122384957288),
+        ],
+    );
+    let cov = "Estimates of Covariance Parameters";
+    close(nth(&tables, cov, 0, "Estimate"), 4.9456996244, "variance");
+    close(nth(&tables, cov, 1, "Estimate"), 3.34909554944, "range");
+    let se = |row: usize, want: f64| {
+        let got = nth(&tables, cov, row, "Std. Error");
+        assert!((got - want).abs() <= 1e-3 * want, "{got} vs {want}");
+    };
+    se(0, 0.869198954051);
+    se(1, 0.907901999442);
+}
+
 #[test]
 fn robust_covariance_and_marginal_means_of_a_binary_target() {
     let tables = run(&format!(

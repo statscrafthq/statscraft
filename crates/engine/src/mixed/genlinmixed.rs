@@ -20,7 +20,8 @@
 //!   TARGET_CATEGORY_ORDER unless REFERENCE names one).
 //! - REPEATED_MEASURES gives every subject of DATA_STRUCTURE a residual block over its repeated
 //!   levels, R = A^1/2 R(θ) A^1/2: its parameters are estimated for every distribution, so the
-//!   scale is no longer fixed at 1. NEGATIVE_BINOMIAL has V(mu) = mu + k mu^2, k estimated by
+//!   scale is no longer fixed at 1. A spatial COVARIANCE_TYPE places the measurements by the
+//!   SPCOORDS fields, as on REPEATED of MIXED (a case needs valid coordinates). NEGATIVE_BINOMIAL has V(mu) = mu + k mu^2, k estimated by
 //!   maximum likelihood of the model without random or residual effects and then held fixed.
 //! - COVB=ROBUST: C (sum over the independent subjects of X'V^-1 r r' V^-1 X) C with r = v - X b
 //!   of the final working model; Kenward-Roger keeps the model-based C.
@@ -1774,10 +1775,18 @@ impl Engine {
             .iter()
             .chain(command.random.iter().flat_map(|r| &r.subjects))
             .collect();
+        // SPCOORDS counts only where a spatial structure of repeated measures uses it
+        let coord_fields: Vec<&String> =
+            if command.residual_covtype.is_spatial() && !command.repeated.is_empty() {
+                command.spcoords.iter().collect()
+            } else {
+                Vec::new()
+            };
         for name in effect_fields
             .iter()
             .chain(&subject_fields)
             .chain(&command.repeated.iter().collect::<Vec<_>>())
+            .chain(&coord_fields)
         {
             if fields.iter().any(|f| same(f, name)) {
                 return Err(Error(format!(
@@ -1852,6 +1861,7 @@ impl Engine {
             .iter()
             .chain(&subject_fields)
             .chain(&command.repeated.iter().collect::<Vec<_>>())
+            .chain(&coord_fields)
         {
             used.push(data.variable(name)?);
         }
@@ -2177,6 +2187,7 @@ impl Engine {
                     CovType::Vc => CovType::Diag,
                     t => t,
                 },
+                coords: command.spcoords.clone(),
             }),
             regwgt: command.analysis_weight.clone(),
             save: Vec::new(),
