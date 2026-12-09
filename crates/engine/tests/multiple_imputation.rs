@@ -661,6 +661,9 @@ fn pooled_means_follow_rubins_rules() {
         6
     );
     let (tables, _, _) = run_on(STACKED, "SET MIOUTPUT=[OBSERVED].\nDESCRIPTIVES ph.");
+    // the setting is followed, so SET does not call it an appearance setting
+    let (_, warnings, _) = run_on(STACKED, "SET MIOUTPUT=[POOLED].");
+    assert!(!warnings.iter().any(|w| w.contains("MIOUTPUT")), "{warnings:?}");
     assert!(
         tables
             .iter()
