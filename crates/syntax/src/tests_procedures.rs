@@ -1577,6 +1577,32 @@ fn tree_gain_types() {
 }
 
 #[test]
+fn tree_outfile_names_the_training_and_test_model_files() {
+    let t = tree_of("TREE y BY a /OUTFILE TRAININGMODEL='train.json' TESTMODEL='test.json'.");
+    assert_eq!(t.training_model.as_deref(), Some("train.json"));
+    assert_eq!(t.test_model.as_deref(), Some("test.json"));
+    let t = tree_of("TREE y BY a /OUTFILE TESTMODEL 'test.json'.");
+    assert_eq!(
+        (t.training_model, t.test_model.as_deref()),
+        (None, Some("test.json"))
+    );
+    let t = tree_of("TREE y BY a.");
+    assert_eq!((t.training_model, t.test_model), (None, None));
+    assert!(
+        err("TREE y BY a /OUTFILE.")
+            .expected
+            .iter()
+            .any(|e| e == "TRAININGMODEL")
+    );
+    assert!(
+        err("TREE y BY a /OUTFILE MODEL='m.json'.")
+            .expected
+            .iter()
+            .any(|e| e == "TESTMODEL")
+    );
+}
+
+#[test]
 fn tree_rules() {
     let t = tree_of("TREE y BY x /RULES.");
     let rules = t.rules.expect("rules");

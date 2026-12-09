@@ -1,0 +1,1 @@
+- TREE `/OUTFILE TRAININGMODEL='file' TESTMODEL='file'` writes the tree as a JSON model file: every node with its prediction and the condition that routes a case to it (surrogates included); TESTMODEL holds the test sample's counts of the same tree.

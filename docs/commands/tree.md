@@ -27,7 +27,8 @@ TREE dependent [level] BY predictor [level] ... [FORCE = var [level]]
      [/PLOT GAIN RESPONSE INDEX MEAN PROFIT ROI IMPORTANCE INCREMENT=10]
      [/RULES NODES=TERMINAL | ALL | TOPN(n) | TOPPCT(p) | MININDEX(v) | NONE  SYNTAX=INTERNAL | SQL | GENERIC
              TYPE=SCORING | SELECTION  SURROGATES=INCLUDE | EXCLUDE  LABELS=YES | NO  OUTFILE='file']
-     [/SAVE NODEID[(name)] PREDVAL[(name)] PREDPROB[(root)] ASSIGNMENT[(name)]].
+     [/SAVE NODEID[(name)] PREDVAL[(name)] PREDPROB[(root)] ASSIGNMENT[(name)]]
+     [/OUTFILE TRAININGMODEL='file' TESTMODEL='file'].
 ```
 
 The command splits the cases, again and again, by the predictor that best separates the values of the dependent, then shows the tree, its risk and how well it classifies. METHOD TYPE picks the method: CHAID (the default) and EXHAUSTIVECHAID may split a node into more than two children, CRT and QUEST always split in two. A level after a variable sets how it is read: \[S\] scale, \[O\] ordinal, \[N\] or \[C\] nominal. Without one the dictionary's level holds, and a variable with no level gets one from its values. The default PRINT is MODELSUMMARY CLASSIFICATION RISK CPS.
@@ -56,7 +57,9 @@ TARGETRESPONSE (a nominal or ordinal dependent with TARGET categories on DEPCATE
 
 RULES writes rules for the terminal nodes (NODES=ALL: every node, parents first). SYNTAX=INTERNAL gives DO IF blocks that compute NodeID, PredictedValue and PredictedProbability, SQL gives CASE expressions, GENERIC gives sentences with labels (LABELS=NO: names and values). TYPE=SELECTION gives one rule that selects the cases of the nodes. A missing value follows the surrogates (SURROGATES=INCLUDE), then the larger child. TOPN(n), TOPPCT(p) and MININDEX(v) keep the terminal nodes with the highest index. OUTFILE writes the rules to a text file.
 
-SAVE adds the terminal node, the predicted value and one probability per category (default names NodeID, PredictedValue and PredictedProbability\_1, ...), for test cases too. A scale dependent saves the node mean as PREDVAL. ASSIGNMENT (default name SampleAssignment) saves 1 for a training case and 0 for a test case; without split-sample validation it is ignored with a warning. DMTREE is another name for the command.
+SAVE adds the terminal node, the predicted value and one probability per category (default names NodeID, PredictedValue and PredictedProbability\_1, ...), for test cases too. A scale dependent saves the node mean as PREDVAL. ASSIGNMENT (default name SampleAssignment) saves 1 for a training case and 0 for a test case; without split-sample validation it is ignored with a warning.
+
+OUTFILE writes the tree as a JSON file of our own: the method, the dependent (its categories, or that it is scale) and every node with its parent, whether it is terminal, its weighted count, the predicted category with the probability of each category or the mean, and the condition that sends a case from the parent to it: all, any, in, le, gt, and known or unknown (a value that is not missing and, for a predictor with categories, one the tree has). The conditions route a case as the tree does, surrogates and the larger child included. TRAININGMODEL holds the training sample's nodes, TESTMODEL the same tree counting the test sample's cases; without split-sample validation TESTMODEL is ignored with a warning. DMTREE is another name for the command.
 
 ## Example
 

@@ -525,6 +525,76 @@ impl Rules<'_> {
         }
     }
 
+    // ---- the model file ---------------------------------------------------
+
+    /// OUTFILE: every node of the tree as JSON, with the condition that sends a case from its
+    /// parent to it (as the scoring rules with surrogates route it, from the tree's own nodes)
+    /// and what `sample` holds there: the training nodes, or the test sample's same nodes.
+    pub(super) fn model(&self, sample: &[Node]) -> Vec<serde_json::Value> {
+        (0..self.nodes.len())
+            .map(|id| {
+                let tree_node = &self.nodes[id];
+                let node = &sample[id];
+                let mut out = serde_json::json!({
+                    "id": id,
+                    "parent": tree_node.parent,
+                    "terminal": tree_node.children.is_empty(),
+                    "n": node.n,
+                });
+                if let Some(parent) = tree_node.parent {
+                    let at = self.nodes[parent]
+                        .children
+                        .iter()
+                        .position(|&c| c == id)
+                        .expect("a child");
+                    out["condition"] = self.json(&self.child(parent, at));
+                }
+                if node.scale {
+                    out["mean"] = serde_json::json!(node.level() + node.shift);
+                } else {
+                    out["predicted"] = key_json(&self.classes[node.predicted()]);
+                    out["probabilities"] = (0..self.classes.len())
+                        .map(|j| node.probability(j))
+                        .collect();
+                }
+                out
+            })
+            .collect()
+    }
+
+    /// A condition as JSON: true, false, {"all": [...]}, {"any": [...]}, {"variable", "in"},
+    /// {"variable", "le"}, {"variable", "gt"}, and {"known": ...} or {"unknown": ...} for a value
+    /// that is (not) missing and, for a predictor with categories, (not) one of its "values".
+    fn json(&self, cond: &Cond) -> serde_json::Value {
+        use serde_json::json;
+        let known = |p: usize| {
+            let pr = self.predictor(p);
+            let mut v = json!({ "variable": self.name(p) });
+            if pr.breaks.is_none() {
+                v["values"] = pr.rule.keys.iter().map(key_json).collect();
+            }
+            v
+        };
+        match cond {
+            Cond::True => json!(true),
+            Cond::False => json!(false),
+            Cond::Known(p) => json!({ "known": known(*p) }),
+            Cond::Unknown(p) => json!({ "unknown": known(*p) }),
+            Cond::In(p, keys) => json!({
+                "variable": self.name(*p),
+                "in": keys.iter().map(key_json).collect::<Vec<_>>(),
+            }),
+            Cond::Le(p, v) => json!({ "variable": self.name(*p), "le": v }),
+            Cond::Gt(p, v) => json!({ "variable": self.name(*p), "gt": v }),
+            Cond::And(parts) => {
+                json!({ "all": parts.iter().map(|c| self.json(c)).collect::<Vec<_>>() })
+            }
+            Cond::Or(parts) => {
+                json!({ "any": parts.iter().map(|c| self.json(c)).collect::<Vec<_>>() })
+            }
+        }
+    }
+
     // ---- the tables -------------------------------------------------------
 
     pub(super) fn table(&self) -> Option<Table> {
@@ -718,5 +788,13 @@ impl Rules<'_> {
             ));
         }
         lines
+    }
+}
+
+/// A category value as JSON: a number, or a string without its trailing blanks.
+pub(super) fn key_json(key: &Key) -> serde_json::Value {
+    match key {
+        Key::Number(x) => serde_json::json!(x),
+        Key::Text(t) => serde_json::json!(t.trim_end()),
     }
 }

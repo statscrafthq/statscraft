@@ -1531,6 +1531,10 @@ pub struct Tree {
     pub print_importance: bool,
     pub print_surrogates: bool,
     pub plot_importance: bool,
+    /// `/OUTFILE TRAININGMODEL='file'`: the JSON model file of the tree.
+    pub training_model: Option<String>,
+    /// `/OUTFILE TESTMODEL='file'`: the same tree with the test sample's nodes.
+    pub test_model: Option<String>,
     /// `/TREE DISPLAY`: false for NONE.
     pub display: bool,
     /// `/TREE BRANCHSTATISTICS`

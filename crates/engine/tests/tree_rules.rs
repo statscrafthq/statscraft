@@ -591,3 +591,164 @@ fn outfile_writes_the_rules_as_text() {
     assert!(error.0.contains("cannot write"), "{error}");
     std::fs::remove_dir_all(&folder).ok();
 }
+
+/// Whether a condition of the JSON model file holds for case `i`.
+fn holds(cond: &serde_json::Value, value: &dyn Fn(&str) -> f64) -> bool {
+    if let Some(b) = cond.as_bool() {
+        return b;
+    }
+    let listed = |spec: &serde_json::Value| {
+        let x = value(spec["variable"].as_str().unwrap());
+        !x.is_nan()
+            && spec
+                .get("values")
+                .is_none_or(|v| v.as_array().unwrap().iter().any(|k| k.as_f64() == Some(x)))
+    };
+    if let Some(parts) = cond.get("all") {
+        return parts.as_array().unwrap().iter().all(|c| holds(c, value));
+    }
+    if let Some(parts) = cond.get("any") {
+        return parts.as_array().unwrap().iter().any(|c| holds(c, value));
+    }
+    if let Some(spec) = cond.get("known") {
+        return listed(spec);
+    }
+    if let Some(spec) = cond.get("unknown") {
+        return !listed(spec);
+    }
+    let x = value(cond["variable"].as_str().unwrap());
+    if let Some(keys) = cond.get("in") {
+        return keys
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|k| k.as_f64() == Some(x));
+    }
+    if let Some(v) = cond.get("le") {
+        return !x.is_nan() && x <= v.as_f64().unwrap();
+    }
+    let v = cond["gt"].as_f64().unwrap();
+    !x.is_nan() && x > v
+}
+
+/// The node a case ends in when the model file's conditions route it from the root.
+fn route(model: &serde_json::Value, value: &dyn Fn(&str) -> f64) -> usize {
+    let nodes = model["nodes"].as_array().unwrap();
+    let mut at = 0;
+    loop {
+        let next = nodes
+            .iter()
+            .find(|n| n["parent"].as_u64() == Some(at as u64) && holds(&n["condition"], value));
+        match next {
+            Some(n) => at = n["id"].as_u64().unwrap() as usize,
+            None => return at,
+        }
+    }
+}
+
+/// OUTFILE TRAININGMODEL writes the tree as JSON: routing every case by the file's conditions
+/// alone (surrogates and missing values included) ends where SAVE puts it, with SAVE's prediction,
+/// for each method, a scale dependent and a tree grown on a training sample. TESTMODEL holds the
+/// same nodes counting the test sample's cases.
+#[test]
+fn the_model_file_routes_every_case_to_its_saved_node() {
+    let dir = std::env::temp_dir().join(format!("statscraft-treemodel-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let cases = [
+        ("y3 [n]", "CHAID", ""),
+        ("y3 [n]", "CRT", ""),
+        ("y3 [n]", "CRT MAXSURROGATES=0", ""),
+        ("y3 [n]", "QUEST", "/VALIDATION TYPE=SPLITSAMPLE(tr)"),
+        ("r [s]", "CRT", ""),
+    ];
+    for (dependent, method, validation) in cases {
+        let mut engine = engine();
+        run(&mut engine, "WEIGHT BY w.");
+        let train = dir.join("train.json");
+        let test = dir.join("test.json");
+        run(
+            &mut engine,
+            &format!(
+                "TREE {dependent} BY {PREDICTORS} /METHOD TYPE={method} {SMALL} {validation} \
+                 /SAVE NODEID(saved_node) PREDVAL(saved_value) \
+                 /OUTFILE TRAININGMODEL='{}' TESTMODEL='{}' /PRINT NONE /TREE DISPLAY=NONE.",
+                train.display(),
+                test.display()
+            ),
+        );
+        let read = |path: &std::path::Path| -> serde_json::Value {
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+        };
+        let model = read(&train);
+        assert_eq!(model["format"], "statscraft-tree-model");
+        assert_eq!(model["sample"], "training");
+        let columns: Vec<(&str, Vec<f64>)> = ["xm", "z", "x2", "o", "g"]
+            .into_iter()
+            .map(|name| (name, values(&engine, name)))
+            .collect();
+        let (saved_node, saved_value) = (
+            values(&engine, "saved_node"),
+            values(&engine, "saved_value"),
+        );
+        let nodes = model["nodes"].as_array().unwrap();
+        let mut compared = 0;
+        for i in 0..saved_node.len() {
+            if saved_node[i].is_nan() {
+                continue;
+            }
+            let value = |name: &str| {
+                columns
+                    .iter()
+                    .find(|(n, _)| *n == name)
+                    .unwrap_or_else(|| panic!("{name}"))
+                    .1[i]
+            };
+            let at = route(&model, &value);
+            assert_eq!(at as f64, saved_node[i], "{method}: node of case {i}");
+            let node = &nodes[at];
+            assert_eq!(node["terminal"], true);
+            let predicted = if dependent.starts_with('r') {
+                node["mean"].as_f64().unwrap()
+            } else {
+                node["predicted"].as_f64().unwrap()
+            };
+            assert!(
+                (predicted - saved_value[i]).abs() < 1e-9,
+                "{method}: value of case {i}"
+            );
+            compared += 1;
+        }
+        assert!(compared > 100, "{method}: only {compared} cases");
+        if validation.is_empty() {
+            assert!(!test.exists(), "{method}");
+            assert!(
+                engine
+                    .warnings()
+                    .iter()
+                    .any(|w| w.contains("TESTMODEL is ignored")),
+                "{:?}",
+                engine.warnings()
+            );
+        } else {
+            // the test model: the same tree, each terminal node counting the weights of the test
+            // cases SAVE puts there
+            let tested = read(&test);
+            assert_eq!(tested["sample"], "test");
+            let (tr, w) = (values(&engine, "tr"), values(&engine, "w"));
+            for node in tested["nodes"].as_array().unwrap() {
+                let id = node["id"].as_u64().unwrap() as usize;
+                assert_eq!(node["condition"], nodes[id]["condition"]);
+                if node["terminal"] == true {
+                    let n: f64 = (0..tr.len())
+                        .filter(|&i| tr[i] == 0.0 && saved_node[i] == id as f64)
+                        .map(|i| w[i])
+                        .sum();
+                    let got = node["n"].as_f64().unwrap();
+                    assert!((got - n).abs() < 1e-9, "test node {id}: {got} vs {n}");
+                }
+            }
+        }
+        std::fs::remove_file(&train).ok();
+        std::fs::remove_file(&test).ok();
+    }
+}

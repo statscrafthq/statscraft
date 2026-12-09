@@ -2030,6 +2030,60 @@ impl Engine {
             }
             tables.extend(table);
         }
+        // OUTFILE: the tree as JSON, with the training nodes or the test sample's (TREE ignores
+        // SPLIT FILE, so the file covers every case)
+        let mut model_files: Vec<(String, serde_json::Value)> = Vec::new();
+        if command.training_model.is_some() || command.test_model.is_some() {
+            let class_names: Vec<String> = classes
+                .iter()
+                .map(|k| labels.value(&dependent, k))
+                .collect();
+            // the routing of scoring rules with surrogates, as the tree sends cases
+            let routing = TreeRules {
+                nodes: TreeRuleNodes::All,
+                syntax: TreeRuleSyntax::Internal,
+                selection: false,
+                surrogates: true,
+                labels: false,
+                outfile: None,
+            };
+            let rules = rules::Rules {
+                command,
+                rules: &routing,
+                nodes: &nodes,
+                predictors: &coded,
+                weights: &case_weight,
+                classes: &classes,
+                class_labels: &class_names,
+                dependent: dependent.name(),
+                dependent_label: dependent.label(),
+            };
+            let model = |sample: &[Node], which: &str| {
+                let mut model = serde_json::json!({
+                    "format": "statscraft-tree-model",
+                    "version": 1,
+                    "method": method_name(command),
+                    "sample": which,
+                    "dependent": dependent.name(),
+                    "scale": nodes[0].scale,
+                });
+                if !nodes[0].scale {
+                    model["classes"] = classes.iter().map(rules::key_json).collect();
+                }
+                model["nodes"] = rules.model(sample).into();
+                model
+            };
+            if let Some(file) = &command.training_model {
+                model_files.push((file.clone(), model(&nodes, "training")));
+            }
+            if let Some(file) = &command.test_model {
+                const NO_TEST: &str = "OUTFILE TESTMODEL is ignored: there is a test sample only with VALIDATION TYPE=SPLITSAMPLE";
+                match &tested {
+                    Some(test) => model_files.push((file.clone(), model(test, "test"))),
+                    None => warnings.push(NO_TEST.into()),
+                }
+            }
+        }
         let total_n: f64 = in_use.iter().map(|&c| weight(c)).sum();
         if command.print.case_summary {
             let included = nodes[0].n + tested.as_ref().map_or(0.0, |t| t[0].n);
@@ -2097,6 +2151,9 @@ impl Engine {
         self.charts.extend(charts);
         for warning in warnings {
             self.warn(warning);
+        }
+        for (file, model) in &model_files {
+            self.write_json("TREE", file, "model", model)?;
         }
         if save.is_empty() {
             return Ok(tables);

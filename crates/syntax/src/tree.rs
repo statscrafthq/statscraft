@@ -3,9 +3,8 @@
 //! Rules from the Command Syntax Reference (TREE): the dependent variable, BY and the predictors,
 //! each optionally followed by its level in brackets ([S], [O], [N], [C] for nominal), then
 //! FORCE = var. Subcommands come in any order. Keywords are followed by '='; lists of values are
-//! in brackets. Model files are refused as
-//! not supported; settings that do not apply to the method are ignored with a warning, as the
-//! manual says.
+//! in brackets. OUTFILE TRAININGMODEL and TESTMODEL name JSON model files; settings that do
+//! not apply to the method are ignored with a warning, as the manual says.
 
 use crate::ast::{
     Command, Level, Tree, TreeCategory, TreeImpurity, TreePrint, TreePriors, TreeRuleNodes,
@@ -526,6 +525,25 @@ fn profits(p: &mut Parser, command: &mut Tree) -> PResult<()> {
     Ok(())
 }
 
+/// `/OUTFILE TRAININGMODEL='file' TESTMODEL='file'`, at least one of them.
+fn outfile(p: &mut Parser, command: &mut Tree) -> PResult<()> {
+    if at_end(p) {
+        return Err(p.unexpected(&["TRAININGMODEL", "TESTMODEL"]));
+    }
+    while !at_end(p) {
+        let slot = if p.eat_keyword("TRAININGMODEL") {
+            &mut command.training_model
+        } else if p.eat_keyword("TESTMODEL") {
+            &mut command.test_model
+        } else {
+            return Err(p.unexpected(&["TRAININGMODEL", "TESTMODEL"]));
+        };
+        p.eat(Punct::Eq);
+        *slot = Some(p.string("a file name")?);
+    }
+    Ok(())
+}
+
 /// `/RULES NODES SYNTAX TYPE SURROGATES LABELS OUTFILE`
 fn rules(p: &mut Parser, command: &mut Tree) -> PResult<()> {
     let mut rules = TreeRules {
@@ -871,6 +889,8 @@ pub(crate) fn tree(p: &mut Parser) -> PResult<Command> {
         print_importance: false,
         print_surrogates: false,
         plot_importance: false,
+        training_model: None,
+        test_model: None,
         ignored: Vec::new(),
     };
     model(p, &mut command)?;
@@ -963,6 +983,7 @@ pub(crate) fn tree(p: &mut Parser) -> PResult<Command> {
                 }
                 command.nominal_missing_valid = choice(p, &["MISSING", "VALID"])? == 1;
             }
+            "OUTFILE" => outfile(p, &mut command)?,
             other => {
                 let message = format!("subcommand {other} of TREE is not supported");
                 return Err(SyntaxError::new(p.span_from(start), message));

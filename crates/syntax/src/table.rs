@@ -5570,7 +5570,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  \x20\x20\x20\x20\x20[/PLOT GAIN RESPONSE INDEX MEAN PROFIT ROI IMPORTANCE INCREMENT=10]\n\
                  \x20\x20\x20\x20\x20[/RULES NODES=TERMINAL | ALL | TOPN(n) | TOPPCT(p) | MININDEX(v) | NONE  SYNTAX=INTERNAL | SQL | GENERIC\n\
                  \x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20TYPE=SCORING | SELECTION  SURROGATES=INCLUDE | EXCLUDE  LABELS=YES | NO  OUTFILE='file']\n\
-                 \x20\x20\x20\x20\x20[/SAVE NODEID[(name)] PREDVAL[(name)] PREDPROB[(root)] ASSIGNMENT[(name)]].\n\
+                 \x20\x20\x20\x20\x20[/SAVE NODEID[(name)] PREDVAL[(name)] PREDPROB[(root)] ASSIGNMENT[(name)]]\n\
+                 \x20\x20\x20\x20\x20[/OUTFILE TRAININGMODEL='file' TESTMODEL='file'].\n\
                  The command splits the cases, again and again, by the predictor that best separates the values of\n\
                  the dependent, then shows the tree, its risk and how well it classifies. METHOD TYPE picks the\n\
                  method: CHAID (the default) and EXHAUSTIVECHAID may split a node into more than two children, CRT\n\
@@ -5654,8 +5655,15 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  SAVE adds the terminal node, the predicted value and one probability per category (default names\n\
                  NodeID, PredictedValue and PredictedProbability_1, ...), for test cases too. A scale dependent saves\n\
                  the node mean as PREDVAL. ASSIGNMENT (default name SampleAssignment) saves 1 for a training case\n\
-                 and 0 for a test case; without split-sample validation it is ignored with a warning. DMTREE is\n\
-                 another name for the command.",
+                 and 0 for a test case; without split-sample validation it is ignored with a warning.\n\
+                 OUTFILE writes the tree as a JSON file of our own: the method, the dependent (its categories, or\n\
+                 that it is scale) and every node with its parent, whether it is terminal, its weighted count, the\n\
+                 predicted category with the probability of each category or the mean, and the condition that sends\n\
+                 a case from the parent to it: all, any, in, le, gt, and known or unknown (a value that is not\n\
+                 missing and, for a predictor with categories, one the tree has). The conditions route a case as the\n\
+                 tree does, surrogates and the larger child included. TRAININGMODEL holds the training sample's\n\
+                 nodes, TESTMODEL the same tree counting the test sample's cases; without split-sample validation\n\
+                 TESTMODEL is ignored with a warning. DMTREE is another name for the command.",
         example: "GET FILE='survey.sav'.\n\
                  TREE recommend [n] BY satisfaction [o] region [n] age_group [o] contacted [n]\n\
                  \x20\x20/GROWTHLIMIT MAXDEPTH=2 MINPARENTSIZE=40 MINCHILDSIZE=20 /SAVE NODEID PREDVAL.\n\
