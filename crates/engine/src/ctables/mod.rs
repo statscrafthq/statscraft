@@ -2562,7 +2562,8 @@ impl Section {
         let empty = Tally::default();
         let tally = self.tally(key, summary, &empty)?;
         if summary.function.estimate != Estimate::Value {
-            return self.interval(key, summary, tally);
+            // a value that cannot be computed is no value, never a NaN in a cell
+            return self.interval(key, summary, tally).filter(|v| v.is_finite());
         }
         match summary.function.statistic {
             Statistic::Percent(base, of) => {

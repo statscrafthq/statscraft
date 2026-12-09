@@ -2,7 +2,8 @@
 //! - a blank EMPTY does not hide a TOTALN, or a percentage of it, that is above zero;
 //! - the chi-square test and the column proportion test need two different variables and, with
 //!   weights, weighted counts or weighted simple row or column percentages in the table;
-//! - MEAN.SE and SUM.SE exist when the weight of the cell rounds to 1 (only a limit needs more);
+//! - MEAN.SE and SUM.SE exist when the weight of the cell rounds to 1 (only a limit needs more)
+//!   and is above 1 (the variance divides by W - 1);
 //! - EMPTY=EXCLUDE judges a category by the cases that carry weight;
 //! - KEY=LABEL puts the values without a label after the labelled ones, in both orders.
 //!
@@ -175,6 +176,29 @@ WEIGHT BY w.
     near(row[3].unwrap(), s, "SUM.SE");
     // a limit needs a t quantile with W' - 1 = 0 degrees of freedom, which does not exist
     assert_eq!(row[4], None);
+}
+
+#[test]
+fn a_cell_that_weighs_1_or_less_has_no_standard_error() {
+    // x = 4, 9 with weights 0.35 and 0.35: W = 0.7 rounds to 1, but the variance divides by
+    // W - 1 = -0.3, so there is no standard deviation and no standard error or limit, as for
+    // SEMEAN; the mean is (0.35 * 4 + 0.35 * 9) / 0.7 = 6.5. Before, MEAN.SE and SUM.SE were a
+    // NaN shown as a letter in the table and in the Excel file.
+    let data = "DATA LIST FREE / g x w.
+BEGIN DATA
+1 4 0.35
+1 9 0.35
+END DATA.
+VARIABLE LEVEL x (SCALE).
+WEIGHT BY w.
+";
+    let tables = run_on(
+        data,
+        "CTABLES /TABLE x [MEAN, STDDEV, SEMEAN, MEAN.SE, SUM.SE, MEAN.LCL, SUM.UCL] BY g.",
+    );
+    let row = cells(&tables[0], 0);
+    near(row[0].unwrap(), 6.5, "mean");
+    assert_eq!(row[1..], [None::<f64>; 6]);
 }
 
 #[test]

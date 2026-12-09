@@ -43,6 +43,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - [CD](docs/commands/cd.md) reads environment variables in the folder ($NAME, ${NAME}, %NAME%), and warns when it leaves out a last part that is neither a folder nor a file.
 - A string variable can take the AHEX format with [FORMATS](docs/commands/formats.md), PRINT FORMATS and WRITE FORMATS (twice its width), which LIST, PRINT and WRITE show as hex digits and data files keep; [ALTER TYPE](docs/commands/alter-type.md) AHEXMIN gives the AHEX format, and an AHEX target sets half its width in bytes. Data files with AHEX strings read with the right width.
 - [CTABLES](docs/commands/ctables.md) with two COMPARETEST subcommands that both use MERGE=YES (for example proportions and means) keeps every count and mean under its own category header, with the letters of each test after them; before, the last category's values were lost and the other columns shifted, in the window and in the Excel export.
+- [CTABLES](docs/commands/ctables.md) leaves MEAN.SE, SUM.SE and their confidence limits empty for a cell whose weights sum to 1 or less, as it does for SEMEAN, instead of a stray letter in the table and in the Excel export.
 
 ## 0.62.0 (2026-12-08)
 

@@ -101,7 +101,8 @@ impl Section {
             Statistic::Mean | Statistic::Sum => {
                 let values = &tally.values;
                 let w: f64 = values.iter().map(|v| v.1).sum();
-                if w <= 0.0 {
+                // the variance divides by W - 1, so it needs a weight above 1, as SEMEAN does
+                if w <= 0.0 || !self.effective && w <= 1.0 {
                     return None;
                 }
                 let sum: f64 = values.iter().map(|(x, v)| x * v).sum();
