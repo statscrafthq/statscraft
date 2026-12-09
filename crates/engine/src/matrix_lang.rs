@@ -1462,8 +1462,18 @@ impl Machine<'_> {
                 .map(|&k| number(k, case).map(crate::number_key))
                 .collect()
         };
-        let mut split_groups: Vec<Vec<Option<u64>>> = Vec::new();
-        let mut cells: Vec<Vec<Option<u64>>> = Vec::new();
+        // a string split or factor variable tells its groups apart by its text
+        let words = |ks: &[usize], case: usize| -> Vec<String> {
+            ks.iter()
+                .map(|&k| match all[k].values() {
+                    Values::String(s) => s.get(case).trim_end().to_string(),
+                    Values::Numeric(_) => String::new(),
+                })
+                .collect()
+        };
+        type Group = (Vec<Option<u64>>, Vec<String>);
+        let mut split_groups: Vec<Group> = Vec::new();
+        let mut cells: Vec<Group> = Vec::new();
         // (name, rows)
         let mut found: Vec<(String, Vec<Vec<f64>>)> = Vec::new();
         for case in 0..data.case_count() {
@@ -1480,8 +1490,11 @@ impl Machine<'_> {
                 continue;
             }
             let mut name = prefix.0.to_string();
-            let cell = key(&factors, case);
-            if !factors.is_empty() && cell.iter().any(Option::is_some) {
+            let cell = (key(&factors, case), words(&factors, case));
+            // the pooled records have every factor missing (or blank)
+            let in_cell =
+                cell.0.iter().any(Option::is_some) || cell.1.iter().any(|w| !w.is_empty());
+            if !factors.is_empty() && in_cell {
                 let at = cells.iter().position(|c| *c == cell).unwrap_or_else(|| {
                     cells.push(cell.clone());
                     cells.len() - 1
@@ -1489,7 +1502,7 @@ impl Machine<'_> {
                 name.push_str(&format!("F{}", at + 1));
             }
             if !splits.is_empty() {
-                let group = key(&splits, case);
+                let group = (key(&splits, case), words(&splits, case));
                 let at = split_groups
                     .iter()
                     .position(|g| *g == group)

@@ -886,6 +886,23 @@ fn msave_with_factors_and_mget_names_by_cell_and_split() {
 }
 
 #[test]
+fn mget_gives_each_group_of_a_string_split_variable_its_own_matrix() {
+    let (_, tables, _) = run(
+        "DATA LIST LIST /region (A5) ROWTYPE_ (A8) VARNAME_ (A8) x y.\nBEGIN DATA\n\
+         north CORR x 1 .4\nnorth CORR y .4 1\nsouth CORR x 1 -.3\nsouth CORR y -.3 1\nEND DATA.\n\
+         MATRIX.\nMGET /TYPE=CORR.\nPRINT CRS1.\nPRINT CRS2.\nEND MATRIX.",
+    );
+    let created = tables
+        .iter()
+        .find(|t| t.title == "Matrix variables created by MGET")
+        .unwrap();
+    assert_eq!(texts(created), [["CRS1", "2", "2"], ["CRS2", "2", "2"]]);
+    let table = |name: &str| tables.iter().find(|t| t.title == name).unwrap();
+    close(&numbers(table("CRS1")), &[&[1.0, 0.4], &[0.4, 1.0]], "north");
+    close(&numbers(table("CRS2")), &[&[1.0, -0.3], &[-0.3, 1.0]], "south");
+}
+
+#[test]
 fn read_and_write_text_files() {
     let dir = folder("text");
     let (_, tables, warnings) = run(&format!(
