@@ -1559,3 +1559,42 @@ fn the_dependents_category_limits_are_those_of_each_method() {
     );
     assert!(message.contains("y has more than 126 categories"), "{message}");
 }
+
+#[test]
+fn a_nominal_predictor_of_more_than_twenty_categories_splits_three_classes() {
+    // 22 categories present at the root and three classes: the subsets are listed in Gray code
+    // order. The best split and its improvement come from listing all 2^21 - 1 subsets in R
+    // (lab/oracles/tree-2/tree2.R): category 7 alone goes right, the next best is 0.01629.
+    let mut engine = Engine::default();
+    let tables = run(
+        &mut engine,
+        "INPUT PROGRAM.
+LOOP #i = 1 TO 330.
+COMPUTE g = MOD(#i, 22) + 1.
+COMPUTE y = MOD(g ** 2 + 3 * TRUNC(#i / 22) + TRUNC(g * #i / 50), 3) + 1.
+END CASE.
+END LOOP.
+END FILE.
+END INPUT PROGRAM.
+TREE y [n] BY g [n] /METHOD TYPE=CRT
+ /GROWTHLIMIT MAXDEPTH=1 MINPARENTSIZE=2 MINCHILDSIZE=1
+ /PRINT TREETABLE /TREE DISPLAY=NONE.",
+    );
+    let tree = table(&tables, "Tree Table");
+    assert_eq!(tree.rows.len(), 3);
+    let (variable, gain) = (column(tree, "Variable"), column(tree, "Improvement"));
+    assert_eq!(text(&tree.rows[0][variable]), "g");
+    close(number(&tree.rows[0][gain]), 0.020281603917967, 1e-9);
+    for (row, want) in [(1, [109.0, 107.0, 99.0]), (2, [0.0, 2.0, 13.0])] {
+        for (j, n) in want.iter().enumerate() {
+            assert_eq!(number(&tree.rows[row][3 + 2 * j]), *n, "node {row}, class {j}");
+        }
+    }
+    // the manual allows a nominal CRT predictor at most 32 categories
+    let message = error(
+        &mut engine,
+        "COMPUTE h = MOD($CASENUM, 33).
+TREE y [n] BY h [n] /METHOD TYPE=CRT /TREE DISPLAY=NONE.",
+    );
+    assert!(message.contains("at most 32 categories; h has 33"), "{message}");
+}

@@ -53,6 +53,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - [RELIABILITY](docs/commands/reliability.md) keeps the squared multiple correlations, lambda 6 and the parallel model's goodness-of-fit test when an item is in very large or very small units.
 - [RELIABILITY](docs/commands/reliability.md) MODEL=PARALLEL and STRICTPARALLEL give the goodness-of-fit test for scales of many items in very large or very small units, where it used to be empty or called the covariance matrix singular.
 - [TREE](docs/commands/tree.md) grows CRT and QUEST trees for a dependent of more than 126 categories (QUEST up to 127 when a predictor is nominal); SAVE PREDPROB then saves the first 126 probabilities, with a warning.
+- [TREE](docs/commands/tree.md) CRT splits a dependent of three or more classes by a nominal predictor of up to 32 categories, the limit the syntax sets, instead of stopping with an error above 20 categories in a node.
 
 ## 0.62.0 (2026-12-08)
 

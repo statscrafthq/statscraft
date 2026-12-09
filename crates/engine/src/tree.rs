@@ -1591,6 +1591,21 @@ impl Engine {
                             variable.name()
                         )));
                     }
+                    // only where the subsets are listed: with two classes or a scale dependent
+                    // ordering the categories finds the best subset, so more are kept
+                    if command.crt
+                        && !scale_dep
+                        && classes.len() > 2
+                        && *level == Level::Nominal
+                        && keys.len() > crt::MAX_SUBSET_CATEGORIES
+                    {
+                        return Err(Error(format!(
+                            "METHOD TYPE=CRT allows a nominal predictor at most {} categories; {} has {}",
+                            crt::MAX_SUBSET_CATEGORIES,
+                            variable.name(),
+                            keys.len()
+                        )));
+                    }
                     let codes = values
                         .iter()
                         .map(|v| match v {
