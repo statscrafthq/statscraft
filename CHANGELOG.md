@@ -49,6 +49,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - [PROXSCAL](docs/commands/proxscal.md) with TRANSFORMATION=INTERVAL or SPLINE fits a source whose proximities are all equal with a constant transformation, with a warning, instead of leaving it out of the stress or giving a solution of zeros.
 - [PROXSCAL](docs/commands/proxscal.md) SHAPE=BOTH gives a pair the mean of the weights of its two triangles: a symmetric matrix now gives the same coordinates and transformed proximities as its lower triangle (they were smaller by the root of 2), and a pair given in one triangle only weighs as much as the others.
 - [ALSCAL](docs/commands/alscal.md) LEVEL=INTERVAL(n) and RATIO(n) no longer depend on the unit of the data: data in large or small units, or constant data, no longer report a perfect fit (S-stress 0, RSQ 1).
+- [ALSCAL](docs/commands/alscal.md) warns that CRITERIA NOULB and CONSTRAIN change nothing; they were accepted without a word.
 
 ## 0.62.0 (2026-12-08)
 

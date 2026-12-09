@@ -1066,6 +1066,14 @@ impl Engine {
                 max_dim + 1
             )));
         }
+        // the start fills a missing value with a mean, never with bounds, and the unfolding is
+        // not held to its start, so these two keywords cannot change the result
+        for keyword in &command.no_effect {
+            warnings.push(match keyword.as_str() {
+                "NOULB" => "ALSCAL: NOULB changes nothing, as the start fills a missing value with a mean and never estimates bounds".to_string(),
+                _ => format!("ALSCAL: {keyword} changes nothing, as the unfolding is not held to its start"),
+            });
+        }
         let mut indscal = command.indscal;
         let mut gemscal = command.gemscal;
         if gemscal && m < 2 {

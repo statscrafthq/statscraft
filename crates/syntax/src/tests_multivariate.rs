@@ -687,6 +687,7 @@ fn alscal_defaults_and_keywords() {
     assert_eq!((a.cutoff, a.iterations, a.dimensions), (1.0, 50, (2, 4)));
     assert_eq!(a.plot, Some(true));
     assert_eq!(a.outfile.as_deref(), Some("conf"));
+    assert_eq!(a.no_effect, ["NOULB"]);
     assert_eq!(
         alscal("ALSCAL VARIABLES=a b c d /LEVEL=INTERVAL(2)").level,
         AlscalLevel::Interval(2)

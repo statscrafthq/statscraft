@@ -374,3 +374,24 @@ END DATA.
     assert!(ordinal > 0.1, "{ordinal}");
     assert!((interval - ordinal).abs() < 1e-6, "{interval} against {ordinal}");
 }
+
+#[test]
+fn noulb_and_constrain_change_nothing_and_say_so() {
+    let plain = run(SIX, &format!("ALSCAL VARIABLES=a TO f /CRITERIA={TIGHT}."));
+    let mut engine = Engine::default();
+    let flagged = run_on(
+        &mut engine,
+        &format!("{SIX}ALSCAL VARIABLES=a TO f /CRITERIA=NOULB CONSTRAIN {TIGHT}."),
+    );
+    assert_eq!(
+        sstress(&plain, "Iteration History"),
+        sstress(&flagged, "Iteration History")
+    );
+    let warnings = engine.warnings();
+    for keyword in ["NOULB", "CONSTRAIN"] {
+        assert!(
+            warnings.iter().any(|w| w.starts_with(&format!("ALSCAL: {keyword} changes nothing"))),
+            "{warnings:?}"
+        );
+    }
+}
