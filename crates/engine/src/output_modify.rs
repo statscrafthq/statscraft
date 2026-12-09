@@ -42,7 +42,7 @@
 //! - What changes nothing (fonts, colors, sizes, looks) gives a warning naming the keyword.
 
 use crate::output_file::{self, CommandItem, Item};
-use crate::{Cell, Chart, Engine, Error, Table, cell_text, written_text};
+use crate::{Cell, Chart, Engine, Error, Table, written_text};
 use chrono::{DateTime, Local};
 use serde::{Deserialize, Serialize};
 use statscraft_syntax::{
@@ -1143,6 +1143,7 @@ fn apply(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cell_text;
     use chrono::TimeZone;
 
     fn text(t: &str) -> Cell {

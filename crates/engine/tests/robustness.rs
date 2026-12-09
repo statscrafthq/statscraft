@@ -1891,8 +1891,16 @@ fn an_error_inside_a_loop_names_the_command_and_its_line() {
             "COMPUTE",
             7,
         ),
-        ("LOOP #k = 1 TO nosuch.\nCOMPUTE a = 1.\nEND LOOP.\n", "LOOP", 5),
-        ("LOOP #k = 1 TO 2.\nSELECT IF y > 0.\nEND LOOP.\n", "SELECT IF", 6),
+        (
+            "LOOP #k = 1 TO nosuch.\nCOMPUTE a = 1.\nEND LOOP.\n",
+            "LOOP",
+            5,
+        ),
+        (
+            "LOOP #k = 1 TO 2.\nSELECT IF y > 0.\nEND LOOP.\n",
+            "SELECT IF",
+            6,
+        ),
         (
             "LOOP #k = 1 TO 2.\nLOOP #j = 1 TO 2.\nCOMPUTE b = nosuch.\nEND LOOP.\nEND LOOP.\n",
             "COMPUTE",

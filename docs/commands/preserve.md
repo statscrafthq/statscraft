@@ -10,7 +10,7 @@ Store the current settings and folder, to bring them back with RESTORE.
 PRESERVE.
 ```
 
-Stores every setting of SET (CCA to CCE, DECIMAL, FORMAT, LOCALE, MPRINT, MEXPAND, MNEST, MITERATE and the rest) and the folder of CD. PRESERVE and RESTORE nest up to five levels.
+Stores every setting of SET (CCA to CCE, DECIMAL, FORMAT, LOCALE, MPRINT, MNEST, MITERATE and the rest) but MEXPAND, which RESTORE leaves as it is, and the folder of CD. PRESERVE and RESTORE nest up to five levels.
 
 A SET subcommand name after PRESERVE (PRESERVE LOCALE, as survey tools write it) is accepted, since every setting is stored anyway; other words are ignored with a warning.
 

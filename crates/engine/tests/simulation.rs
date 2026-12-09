@@ -338,7 +338,10 @@ fn errors_name_what_is_missing_or_unsupported() {
         &mut engine,
         &format!("{cd}SIMPLAN CREATE /MODEL FILE='tree.xml' /SIMINPUT INPUT=a /PLAN FILE='p'."),
     );
-    assert!(error.contains("reads no model files of other procedures"), "{error}");
+    assert!(
+        error.contains("reads no model files of other procedures"),
+        "{error}"
+    );
     let error = fails(
         &mut Engine::default(),
         &format!(

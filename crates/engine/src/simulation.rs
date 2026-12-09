@@ -482,8 +482,7 @@ impl Engine {
             .any(|i| i.distribution.as_ref().is_some_and(|d| d.contingency));
         if c.multiway || contingency {
             return Err(Error(
-                "contingency tables of categorical inputs (MULTIWAY=YES) are refused"
-                    .into(),
+                "contingency tables of categorical inputs (MULTIWAY=YES) are refused".into(),
             ));
         }
         let model = c

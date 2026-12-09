@@ -361,11 +361,18 @@ fn dictionary_commands_inside_do_if_and_loop_take_effect_at_once() {
     assert_eq!(score.value_labels().len(), 1);
     // the branch's own transformation still follows the condition
     let flag = data.variable("flag").unwrap().numeric().unwrap();
-    assert_eq!([flag.get(0), flag.get(1), flag.get(2)], [Some(1.0), None, None]);
+    assert_eq!(
+        [flag.get(0), flag.get(1), flag.get(2)],
+        [Some(1.0), None, None]
+    );
     let warned: Vec<&str> = result
         .commands
         .iter()
-        .filter(|c| c.warnings.iter().any(|w| w.contains("takes effect at once")))
+        .filter(|c| {
+            c.warnings
+                .iter()
+                .any(|w| w.contains("takes effect at once"))
+        })
         .map(|c| c.name.as_str())
         .collect();
     assert_eq!(warned, ["VALUE LABELS", "WEIGHT", "VARIABLE LABELS"]);
@@ -375,11 +382,17 @@ fn dictionary_commands_inside_do_if_and_loop_take_effect_at_once() {
         .unwrap_err();
     assert_eq!(errors[0].line, Some(2), "{errors:?}");
     // one that takes effect at once but changes the cases says where it can go
-    for block in ["DO IF (id = 1).\nSPLIT FILE BY id.\nEND IF.", "LOOP #i = 1 TO 2.\nSPLIT FILE BY id.\nEND LOOP."] {
+    for block in [
+        "DO IF (id = 1).\nSPLIT FILE BY id.\nEND IF.",
+        "LOOP #i = 1 TO 2.\nSPLIT FILE BY id.\nEND LOOP.",
+    ] {
         // a fresh session: a failed run may leave its block open
         let errors = session().run(block, None).unwrap_err();
         assert_eq!(errors[0].line, Some(2), "{errors:?}");
-        assert!(errors[0].message.contains("before or after the block"), "{errors:?}");
+        assert!(
+            errors[0].message.contains("before or after the block"),
+            "{errors:?}"
+        );
     }
 }
 

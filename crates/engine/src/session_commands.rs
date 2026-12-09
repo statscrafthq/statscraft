@@ -964,7 +964,8 @@ impl Engine {
                         self.warn(format!(
                             "CD: {} is not a folder, so it is taken as a file name and left out; \
                              the folder is {}",
-                            path.file_name().map_or(String::new(), |n| n.to_string_lossy().into()),
+                            path.file_name()
+                                .map_or(String::new(), |n| n.to_string_lossy().into()),
                             parent.display()
                         ));
                     }

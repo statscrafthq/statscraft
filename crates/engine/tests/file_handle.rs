@@ -138,6 +138,9 @@ fn cd_names_a_last_part_it_leaves_out() {
         .unwrap();
     let warnings: Vec<&String> = result.commands.iter().flat_map(|c| &c.warnings).collect();
     assert_eq!(warnings.len(), 1, "{warnings:?}");
-    assert!(warnings[0].contains("nosuchpart is not a folder"), "{warnings:?}");
+    assert!(
+        warnings[0].contains("nosuchpart is not a folder"),
+        "{warnings:?}"
+    );
     std::fs::remove_dir_all(&dir).unwrap();
 }

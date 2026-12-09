@@ -198,7 +198,10 @@ fn clear_transformations_drops_a_write_behind_commands_that_take_effect_at_once(
         ),
     );
     assert_eq!(
-        std::fs::read_to_string(&made).unwrap().split_whitespace().collect::<Vec<_>>(),
+        std::fs::read_to_string(&made)
+            .unwrap()
+            .split_whitespace()
+            .collect::<Vec<_>>(),
         ["1", "2", "3"]
     );
     std::fs::remove_dir_all(dir).unwrap();
@@ -214,7 +217,10 @@ fn an_insert_inside_an_inserted_file_starts_from_that_files_folder() {
     let mut s = Session::default();
     s.set_base_dir(Some(dir.clone()));
     let result = run(&mut s, "INSERT FILE='q/a.sps'.\nINCLUDE FILE='q/a.sps'.");
-    let texts: Vec<String> = tables(&result).iter().map(|t| text(&t.rows[0][0])).collect();
+    let texts: Vec<String> = tables(&result)
+        .iter()
+        .map(|t| text(&t.rows[0][0]))
+        .collect();
     assert_eq!(texts, ["inner b", "inner b"]);
     // a file the inner INSERT cannot find is named with its whole path
     std::fs::write(q.join("c.sps"), "INSERT FILE='gone.sps'.\n").unwrap();
@@ -235,7 +241,10 @@ fn a_syntax_file_named_without_a_folder_runs_from_the_current_folder() {
         &mut s,
         "SHOW DIRECTORY.\nCD 'no-such-folder-of-statscraft'.\nSHOW DIRECTORY.",
     );
-    let shown: Vec<String> = tables(&result).iter().map(|t| text(&t.rows[0][1])).collect();
+    let shown: Vec<String> = tables(&result)
+        .iter()
+        .map(|t| text(&t.rows[0][1]))
+        .collect();
     assert_eq!(shown, [here.clone(), here]);
 }
 

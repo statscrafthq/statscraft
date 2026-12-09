@@ -394,7 +394,11 @@ pub(crate) fn canonical_format(format: &str, def: &VariableDef) -> Result<String
             Ok(format!("A{width}"))
         }
         // a data file keeps a format's width in one byte: AHEX reaches strings of 127 bytes
-        Some(width) if format.trim().eq_ignore_ascii_case(&format!("AHEX{}", 2 * width)) => {
+        Some(width)
+            if format
+                .trim()
+                .eq_ignore_ascii_case(&format!("AHEX{}", 2 * width)) =>
+        {
             match width <= 127 {
                 true => Ok(format!("AHEX{}", 2 * width)),
                 false => Err(Error::Invalid(format!(
