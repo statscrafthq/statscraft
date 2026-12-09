@@ -741,3 +741,26 @@ KM t BY g /STATUS=st(1) /TEST=LOGRANK.");
         "{warnings:?}"
     );
 }
+
+#[test]
+fn a_comparison_of_cases_weighing_one_or_less_is_left_empty() {
+    // D carries the factor W - 1: with a total weight of 0.35 it would be negative
+    let (tables, ..) = run(
+        "COMPUTE wf = 0.01.\nWEIGHT BY wf.\nSURVIVAL weeks BY plan(1,3) /INTERVAL=THRU 30 BY 5 \
+         /STATUS=outcome(1) /PRINT=NOTABLE /COMPARE /CALCULATE=PAIRWISE.",
+    );
+    for title in ["Overall Comparisons", "Pairwise Comparisons"] {
+        let t = table(&tables, title);
+        for r in &t.rows {
+            let n = r.len();
+            assert!(
+                r[n - 3..].iter().all(|c| *c == Cell::Empty),
+                "{title}: {r:?}"
+            );
+        }
+        assert!(
+            t.caption.as_deref().unwrap().contains("weigh 1 or less"),
+            "{title}"
+        );
+    }
+}

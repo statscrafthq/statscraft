@@ -2340,9 +2340,10 @@ fn multivariate_tables(
     // within subjects, an error df below the number of transformed variables makes the error
     // SSCP singular: the multivariate tests are undefined and left empty
     let few = |t: &Test| within && t.dfe < p;
-    let note = groups.iter().find(|(_, t)| few(t)).map_or(String::new(), |(_, t)| {
-        few_note(t.dfe, p)
-    });
+    let note = groups
+        .iter()
+        .find(|(_, t)| few(t))
+        .map_or(String::new(), |(_, t)| few_note(t.dfe, p));
     let caption = &format!("{caption}{note}");
     let blank = |row: &mut Vec<Cell>, from: usize| {
         for c in row.iter_mut().skip(from) {

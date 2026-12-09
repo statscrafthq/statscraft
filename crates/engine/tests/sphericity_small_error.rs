@@ -60,8 +60,17 @@ fn glm_leaves_an_undefined_epsilon_empty_with_a_note() {
     let tables = run_on(data, "GLM y1 y2 y3 y4 /WSFACTOR=time 4.\n");
     let t = find(&tables, "Mauchly's Test of Sphericity");
     assert_eq!(t.rows[0][6], Cell::Empty);
-    assert!(t.caption.as_deref().unwrap().contains("Huynh-Feldt epsilon that is empty"));
-    let hf = corrected(find(&tables, "Tests of Within-Subjects Effects"), "time", "Huynh-Feldt");
+    assert!(
+        t.caption
+            .as_deref()
+            .unwrap()
+            .contains("Huynh-Feldt epsilon that is empty")
+    );
+    let hf = corrected(
+        find(&tables, "Tests of Within-Subjects Effects"),
+        "time",
+        "Huynh-Feldt",
+    );
     for k in [3, 4, 6] {
         assert_eq!(hf[k], Cell::Empty, "column {k}");
     }
@@ -95,14 +104,20 @@ fn manova_uses_the_same_epsilon() {
     );
     let t = find(&tables, "Mauchly Sphericity Test");
     assert_eq!(t.rows[0][6], Cell::Empty);
-    assert!(t.caption.as_deref().unwrap().contains("Huynh-Feldt epsilon that is empty"));
+    assert!(
+        t.caption
+            .as_deref()
+            .unwrap()
+            .contains("Huynh-Feldt epsilon that is empty")
+    );
 }
 
 #[test]
 fn an_error_df_below_the_transformed_variables_leaves_the_multivariate_tests_empty() {
     // 3 cases in 2 groups: 1 error df for 3 transformed variables, a singular error SSCP
-    let (commands, errors) =
-        statscraft_syntax::parse(&format!("{TWO_GROUPS}GLM y1 y2 y3 y4 BY g /WSFACTOR=time 4.\n"));
+    let (commands, errors) = statscraft_syntax::parse(&format!(
+        "{TWO_GROUPS}GLM y1 y2 y3 y4 BY g /WSFACTOR=time 4.\n"
+    ));
     assert!(errors.is_empty(), "{errors:?}");
     let mut engine = statscraft_engine::Engine::default();
     let mut tables = Vec::new();
@@ -136,8 +151,18 @@ fn an_error_df_below_the_transformed_variables_leaves_the_multivariate_tests_emp
     for r in &mv.rows {
         assert!(r[2..].iter().all(|c| *c == Cell::Empty), "{r:?}");
     }
-    assert!(mv.caption.as_deref().unwrap().contains("fewer than the 3 transformed variables"));
+    assert!(
+        mv.caption
+            .as_deref()
+            .unwrap()
+            .contains("fewer than the 3 transformed variables")
+    );
     let m = find(&tables, "Mauchly Sphericity Test");
     assert_eq!(m.rows[0][1], Cell::Empty);
-    assert!(m.caption.as_deref().unwrap().contains("fewer than the 3 transformed variables"));
+    assert!(
+        m.caption
+            .as_deref()
+            .unwrap()
+            .contains("fewer than the 3 transformed variables")
+    );
 }

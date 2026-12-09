@@ -878,10 +878,7 @@ fn anova_estimates(
         .map(|(s, _)| s)
         .collect();
     // the components solved for, the error last
-    let kept: Vec<usize> = (0..k)
-        .filter(|&i| randoms[i].df > 0)
-        .chain([k])
-        .collect();
+    let kept: Vec<usize> = (0..k).filter(|&i| randoms[i].df > 0).chain([k]).collect();
     let mut e = Vec::new();
     let mut ms = Vec::new();
     for &i in &kept[..kept.len() - 1] {

@@ -186,8 +186,12 @@ pub(crate) fn median(lines: &[Line]) -> Result<f64, f64> {
     Err(open)
 }
 
+/// The note under a comparison table with a test left empty for its small total weight.
+const LIGHT: &str = " A test is left empty where its cases weigh 1 or less in all: the statistic needs a total weight above 1.";
+
 /// Gehan's statistic of (time, event, weight, group) cases: D and its degrees of freedom; None
-/// with fewer than two groups with cases or no spread in the scores.
+/// with fewer than two groups with cases, no spread in the scores, or a total weight of 1 or
+/// less (D carries the factor W - 1, so it would be 0 or negative).
 pub(crate) fn gehan(cases: &[(f64, bool, f64, usize)], groups: usize) -> Option<(f64, usize)> {
     let mut sorted: Vec<f64> = cases.iter().map(|c| c.0).collect();
     sorted.sort_by(f64::total_cmp);
@@ -224,7 +228,7 @@ pub(crate) fn gehan(cases: &[(f64, bool, f64, usize)], groups: usize) -> Option<
     }
     let total: f64 = weights.iter().sum();
     let nonempty = weights.iter().filter(|&&w| w > 0.0).count();
-    if nonempty < 2 || t2 <= 0.0 {
+    if nonempty < 2 || t2 <= 0.0 || total <= 1.0 {
         return None;
     }
     let b: f64 = sums
@@ -522,6 +526,8 @@ impl Engine {
         let mut charts = Vec::new();
         let mut overall_rows = Vec::new();
         let mut pair_rows = Vec::new();
+        // a comparison left empty because its cases weigh 1 or less in all
+        let mut light = false;
         let mut median_rows = Vec::new();
         let has_second = !second_names.is_empty();
         let firsts: Vec<Option<&ControlVar>> = match controls.first() {
@@ -712,6 +718,10 @@ impl Engine {
                                     None => [Cell::Empty, Cell::Empty, Cell::Empty],
                                 }
                             };
+                            let weighs_little = |c: &[(f64, bool, f64, usize)]| {
+                                c.iter().map(|x| x.2).sum::<f64>() <= 1.0
+                            };
+                            light |= weighs_little(&all);
                             let mut row = lead.clone();
                             row.extend(result(gehan(&all, groups.len())));
                             overall_rows.push(row);
@@ -723,6 +733,7 @@ impl Engine {
                                             .filter(|c| c.3 == i || c.3 == j)
                                             .map(|&(t, e, w, g)| (t, e, w, usize::from(g == j)))
                                             .collect();
+                                        light |= weighs_little(&pair);
                                         let mut row = lead.clone();
                                         for k in [i, j] {
                                             let text = groups[k]
@@ -899,7 +910,8 @@ impl Engine {
                 rows: overall_rows,
                 caption: Some(format!(
                     "Tests whether the groups of the control share one survival distribution. \
-                     {method}"
+                     {method}{}",
+                    if light { LIGHT } else { "" }
                 )),
                 ..Table::default()
             });
@@ -921,7 +933,7 @@ impl Engine {
                 row_headers: lead_columns.len() + 2,
                 columns,
                 rows: pair_rows,
-                caption: Some(method.into()),
+                caption: Some(format!("{method}{}", if light { LIGHT } else { "" })),
                 ..Table::default()
             });
         }
