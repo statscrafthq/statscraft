@@ -1167,13 +1167,22 @@ impl Engine {
             }
             None => (0..data.variable_count()).collect(),
         };
-        if what == "SCRATCH" {
-            positions.retain(|&i| data.variable_at(i).name().starts_with('#'));
-        }
+        // scratch variables of pending transformations are not part of the data: only SCRATCH
+        // lists them, and the others number the variables of the data alone
+        let scratch = |i: usize| data.variable_at(i).name().starts_with('#');
+        positions.retain(|&i| scratch(i) == (what == "SCRATCH"));
         if display.sorted {
             positions.sort_by_key(|&i| data.variable_at(i).name().to_lowercase());
         }
-        let vars = positions.iter().map(|&i| (i + 1, data.variable_at(i)));
+        let mut counts = [0usize; 2];
+        let numbers: Vec<usize> = (0..data.variable_count())
+            .map(|i| {
+                let kind = usize::from(scratch(i));
+                counts[kind] += 1;
+                counts[kind]
+            })
+            .collect();
+        let vars = positions.iter().map(|&i| (numbers[i], data.variable_at(i)));
         let mut tables = Vec::new();
         match what {
             "NAMES" | "SCRATCH" => {

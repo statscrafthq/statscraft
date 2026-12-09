@@ -533,3 +533,25 @@ MISSING VALUES d ('31-DEC-2019').",
         "{errors:?}"
     );
 }
+
+/// A scratch variable of pending transformations is no variable of the data: DISPLAY INDEX
+/// and NAMES leave it out and number the others as the data will hold them; DISPLAY SCRATCH
+/// lists it.
+#[test]
+fn display_lists_scratch_variables_only_under_scratch() {
+    let mut s = session();
+    let result = run(
+        &mut s,
+        "COMPUTE #tenfold = id * 10.\nCOMPUTE extra = #tenfold + 1.\n\
+         DISPLAY INDEX.\nDISPLAY SCRATCH.",
+    );
+    let shown = crate::common::tables(&result);
+    let column = |t: usize, c: usize| -> Vec<String> {
+        (0..shown[t].rows.len())
+            .map(|r| statscraft_engine::cell_text(shown[t], r, c))
+            .collect()
+    };
+    assert_eq!(column(0, 0), ["id", "score", "name", "code", "extra"]);
+    assert_eq!(column(0, 1), ["1", "2", "3", "4", "5"]);
+    assert_eq!(column(1, 0), ["#tenfold"]);
+}
