@@ -172,3 +172,72 @@ GENLOG a b WITH x c /PRINT=ESTIM /DESIGN=a b c.",
     let fit = row(find(&tables, "Goodness-of-Fit Tests"), "Likelihood Ratio");
     close(fit[0], 26.7876576758, 1e-6, "likelihood ratio with x");
 }
+
+/// A 3 x 3 table whose third column is empty.
+const EMPTY_COLUMN: &str = "DATA LIST FREE / a b cnt.
+BEGIN DATA
+1 1 12
+1 2 30
+1 3 0
+2 1 25
+2 2 9
+2 3 0
+3 1 7
+3 2 18
+3 3 0
+END DATA.
+WEIGHT BY cnt.
+";
+
+#[test]
+fn cells_whose_fit_heads_for_zero_are_fitted_as_zero() {
+    // Under independence the fit of the empty column is exactly 0 (R loglin, closed form), LR
+    // 19.136818732; the manual's df is cells less parameters less cells fitted as 0, 9 - 5 - 3 = 1.
+    // R glm with a = 1 as reference: a3 -0.518794 (SE 0.252605), so with a = 3 as reference
+    // [a = 1] is 0.518794; the parameters that keep the third column at 0 have no finite estimate
+    // (glm: b3 -34.96 with SE 3.6E6). lab/oracles/w3b-loglinear-audit/zero_fitted.R. Before the fix
+    // df was 4 and [b = 1] showed 11.35, a number that grew with the iterations.
+    let tables = run_on(
+        EMPTY_COLUMN,
+        "GENLOG a b /PRINT=FREQ ESTIM /DESIGN=a b.",
+    );
+    let fit = row(find(&tables, "Goodness-of-Fit Tests"), "Likelihood Ratio");
+    close(fit[0], 19.136818732, 1e-6, "likelihood ratio");
+    assert_eq!(fit[1], 1.0, "df");
+    let t = find(&tables, "Parameter Estimates");
+    let a1 = row(t, "[a = 1]");
+    close(a1[0], 0.518794, 1e-5, "[a = 1]");
+    close(a1[1], 0.252605, 1e-5, "SE of [a = 1]");
+    for name in ["Constant", "[b = 1]", "[b = 2]"] {
+        let r = t
+            .rows
+            .iter()
+            .find(|r| label(&r[0]) == name)
+            .unwrap_or_else(|| panic!("no row {name}"));
+        assert!(
+            r[1..].iter().all(|c| matches!(c, statscraft_engine::Cell::Empty)),
+            "{name} has no finite estimate: {r:?}"
+        );
+    }
+    assert!(t.caption.as_deref().unwrap_or("").contains("infinite"));
+
+    // LOGLINEAR shows no estimates when an expected count is 0; the counts 20 0 6 15 fitted
+    // saturated without DELTA put the second cell at 0. Before the fix a BY b was 3.000 at the
+    // default criterion and 4.750 at CONVERGE(1E-6).
+    let tables = run_on(
+        "DATA LIST FREE / a b cnt.
+BEGIN DATA
+1 1 20
+1 2 0
+2 1 6
+2 2 15
+END DATA.
+WEIGHT BY cnt.
+",
+        "LOGLINEAR a(1,2) b(1,2) /CRITERIA=DELTA(0) /PRINT=ESTIM.",
+    );
+    assert!(
+        !tables.iter().any(|t| t.title == "Parameter Estimates"),
+        "no estimates with a cell fitted as 0"
+    );
+}
