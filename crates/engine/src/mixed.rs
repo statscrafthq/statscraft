@@ -3448,6 +3448,27 @@ impl Engine {
                                 .map(|&c| distance(&coords[a], &coords[c]))
                                 .filter(|d| *d > 0.0)
                                 .collect();
+                            // 1 - rho ln d is above 1 for points closer than 1: no correlation
+                            if block.covtype == CovType::SpLinl
+                                && let Some(d) = to.iter().copied().find(|d| *d < 1.0)
+                            {
+                                let label = rep
+                                    .subject
+                                    .iter()
+                                    .map(|v| {
+                                        let at = group_names
+                                            .iter()
+                                            .position(|g| g.eq_ignore_ascii_case(v))
+                                            .expect("listed");
+                                        let key = group_keys[at][rows[a]].as_ref().expect("valid");
+                                        format!("{v} = {}", shown.value(&group_vars[at], key))
+                                    })
+                                    .collect::<Vec<_>>()
+                                    .join(", ");
+                                return Err(Error(format!(
+                                    "MIXED: SP_LINEARLOG needs the measurements of a subject at least 1 apart, but two of the subject {label} are {d} apart; rescale the coordinates"
+                                )));
+                            }
                             near.extend(to.iter().copied().reduce(f64::min));
                             all.extend(to);
                         }

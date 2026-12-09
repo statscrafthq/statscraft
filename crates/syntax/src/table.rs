@@ -5332,8 +5332,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  with these types, ignored with a warning otherwise; a case needs a value on each). SP_POWER is\n\
                  rho^d (rho between 0 and 1), SP_EXPONENTIAL exp(-d/range), SP_GAUSSIAN exp(-(d/range)^2),\n\
                  SP_SPHERICAL 1 - 1.5 d/range + 0.5 (d/range)^3 up to the range and 0 beyond, SP_LINEAR 1 - rho d\n\
-                 and SP_LINEARLOG 1 - rho ln(d), these two 0 where they would fall below 0. PRINT R shows the block\n\
-                 of the first subject at its own coordinates.\n\
+                 and SP_LINEARLOG 1 - rho ln(d), these two 0 where they would fall below 0; SP_LINEARLOG needs the\n\
+                 measurements of a subject at least 1 apart (an error names a subject with closer ones). PRINT R\n\
+                 shows the block of the first subject at its own coordinates.\n\
                  METHOD=REML (the default) maximizes the restricted likelihood, ML the full one. The fit takes up to\n\
                  MXITER Newton steps (the first SCORING with the expected Hessian), halving a step up to MXSTEP\n\
                  times. It stops when every parameter changes less than PCONVERGE, or by LCONVERGE or HCONVERGE when\n\

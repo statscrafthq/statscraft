@@ -2737,3 +2737,20 @@ MIXED y BY g /FIXED=g /RANDOM=INTERCEPT | SUBJECT(s)
         engine.warnings()
     );
 }
+
+/// SP_LINEARLOG's correlation 1 - rho ln d is above 1 for two measurements closer than 1, so
+/// no model has it: such coordinates are refused with the subject named.
+#[test]
+fn sp_linearlog_refuses_measurements_closer_than_1() {
+    let error = crate::common::fails_on(
+        &spatial(),
+        "COMPUTE near = day / 10.\nMIXED mark BY arm WITH dose /FIXED=arm dose \
+         /REPEATED=visit | SUBJECT(person) COVTYPE(SP_LINEARLOG) SPCOORDS(near).",
+    );
+    assert!(
+        error.contains("SP_LINEARLOG needs the measurements of a subject at least 1 apart")
+            && error.contains("person = ")
+            && error.contains("rescale the coordinates"),
+        "{error}"
+    );
+}
