@@ -1264,11 +1264,14 @@ impl Engine {
             let labelled = variables.iter().any(|v| {
                 v.label() == Some(text.as_str()) || v.value_labels().iter().any(|(_, l)| l == text)
             });
-            let value = variables.iter().any(|v| match v.values() {
-                Values::String(values) => values.iter().any(|s| s.trim_end() == text.trim_end()),
-                Values::Numeric(_) => false,
-            });
-            value && !labelled
+            // a label breaks whatever the data hold: the data are read only for the rest
+            !labelled
+                && variables.iter().any(|v| match v.values() {
+                    Values::String(values) => {
+                        values.iter().any(|s| s.trim_end() == text.trim_end())
+                    }
+                    Values::Numeric(_) => false,
+                })
         });
         table.as_written = texts;
     }
