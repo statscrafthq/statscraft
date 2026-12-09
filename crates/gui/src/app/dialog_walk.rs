@@ -3536,6 +3536,11 @@ const MAXIMAL_WARNINGS: &[(&str, &str)] = &[
         "BOOTSTRAP: in some resamples the procedure gave no value",
     ),
     ("Runs Test", "has several modes"),
+    // the plan fits correlations, and the share of variance draws each input on its own
+    (
+        "Run Simulation",
+        "as if the inputs were independent, but the plan correlates",
+    ),
     (
         "Several Independent Samples Tests",
         // the exact walks stop at their step or state limit on this sample
