@@ -1180,6 +1180,12 @@ CROSSTABS a BY b BY g /CELLS=NONE /STATISTICS=CMH."
         &mut engine,
         &format!("{data}CROSSTABS a BY b BY g /CELLS=NONE /STATISTICS=ALL."),
     );
+    // GAMMA with a control variable says that the partial gammas are not computed
+    assert!(
+        engine.warnings().iter().any(|w| w.contains("partial gammas")),
+        "{:?}",
+        engine.warnings()
+    );
     let titles: Vec<&str> = all
         .iter()
         .map(|t| t.title.split(':').next().unwrap())

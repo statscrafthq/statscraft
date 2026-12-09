@@ -1724,6 +1724,14 @@ impl Engine {
         for message in &command.ignored {
             self.warn(message.clone());
         }
+        if command.measures.contains(&CrosstabsMeasure::Gamma)
+            && command.tables.iter().any(|t| t.len() > 2)
+        {
+            self.warn(
+                "CROSSTABS GAMMA: a table with control variables gets the gamma of each layer; \
+                 the zero-order and partial gammas are not computed",
+            );
+        }
         if !command.layout_words.is_empty() {
             self.warn(format!(
                 "FORMAT {} only shaped the old text listing and changes nothing here",
