@@ -692,8 +692,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  weight 2.5 counts as two and a half cases. Weighting stays on until WEIGHT OFF, until the variable\n\
                  is deleted, or until another data file is read, and SAVE stores it with the data. Fractional weights\n\
                  are used as they are in counts, percentages, statistics, tests, intervals and standard errors,\n\
-                 except in the commands that round them, such as GLM, the kappas, RATIO STATISTICS and the tests of CTABLES\n\
-                 do. A case whose weight is zero, negative or missing is left\n\
+                 except in the commands that round them, such as GLM, the kappas, RATIO STATISTICS and the tests of\n\
+                 CTABLES. A case whose weight is zero, negative or missing is left\n\
                  out. SHOW WEIGHT tells which variable weights the data.",
         example: "GET FILE='survey.sav'.\n\
                  WEIGHT BY weight.\n\
