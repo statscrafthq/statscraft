@@ -425,8 +425,9 @@ fn saved_derivatives_with_a_loss_are_all_of_the_loss() {
         "{program}CNLR y /LOSS=loss /SAVE=DERIVATIVES {TIGHT}.\n\
          FORMATS D.a D.b (F20.12).\nLIST x y D.a D.b."
     ));
-    let fit = loss_fit(&t);
-    let (a, b) = (fit[2], fit[3]);
+    // the R minimum of this loss (as in the pseudo-Huber test above): the saved derivatives
+    // belong to the final estimates
+    let (a, b) = (10.333584722977, 3.00558365806179);
     for case in listed(&t) {
         let (x, y) = (case[0], case[1]);
         let r = y - a * x / (b + x);
