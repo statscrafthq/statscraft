@@ -42,6 +42,7 @@ use crate::descriptives::{case_weights, number};
 use crate::dist::{ln_gamma, solve, t_p};
 use crate::distributions::evaluate;
 use crate::means::is_valid;
+use crate::npar_tests::snap_cut;
 use crate::random::{Random, time_seed};
 use crate::shown::Shown;
 use crate::{Cell, Engine, Error, Table};
@@ -1058,10 +1059,14 @@ impl Engine {
                 let cut = match select {
                     GroupSelect::Cutpoint(cut) => *cut,
                     _ => {
-                        let values = run.cases(&[&group]).into_iter().map(|k| numeric(&group, k));
-                        let low = values.clone().fold(f64::INFINITY, f64::min);
-                        let high = values.fold(f64::NEG_INFINITY, f64::max);
-                        (low + high) / 2.0
+                        let values: Vec<f64> = run
+                            .cases(&[&group])
+                            .into_iter()
+                            .map(|k| numeric(&group, k))
+                            .collect();
+                        let low = values.iter().copied().fold(f64::INFINITY, f64::min);
+                        let high = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                        snap_cut((low + high) / 2.0, &values)
                     }
                 };
                 Box::new(move |case: usize| Some(usize::from(numeric(&group, case) >= cut)))
@@ -1394,7 +1399,10 @@ fn successes(variable: &Variable, cases: &[usize], success: &Success) -> Result<
     Ok(match success {
         Success::Last => values.iter().map(|&v| v == high).collect(),
         Success::First => values.iter().map(|&v| v == low).collect(),
-        Success::Midpoint => values.iter().map(|&v| v >= (low + high) / 2.0).collect(),
+        Success::Midpoint => {
+            let cut = snap_cut((low + high) / 2.0, &values);
+            values.iter().map(|&v| v >= cut).collect()
+        }
         Success::Cutpoint(cut) => values.iter().map(|&v| v >= *cut).collect(),
         Success::Level(levels) => {
             let numbers: Vec<f64> = levels
