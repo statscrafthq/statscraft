@@ -32,6 +32,7 @@ mod gem;
 
 use crate::chart::{Axis, ChartKind};
 use crate::descriptives::number;
+use crate::glm::ginverse_scaled;
 use crate::matrix::{Matrix, inverse, symmetric_eigen};
 use crate::mds::{first_positive, monotone, principal_axes, zeros};
 use crate::means::is_valid;
@@ -341,15 +342,21 @@ fn scale_data(data: &Data, e: &[Matrix]) -> Vec<Vec<f64>> {
                 out
             }
             AlscalLevel::Interval(degree) | AlscalLevel::Ratio(degree) => {
-                // a polynomial of the squared data fitted to the squared distances
+                // a polynomial of the squared data fitted to the squared distances, on the
+                // squared data over their largest value (the same polynomials, in every unit)
                 let intercept = matches!(data.level, AlscalLevel::Interval(_));
                 let powers: Vec<i32> = match intercept {
                     true => (0..=degree as i32).collect(),
                     false => (1..=degree as i32).collect(),
                 };
+                let top = all
+                    .iter()
+                    .map(|c| o(c) * o(c))
+                    .fold(0.0_f64, f64::max)
+                    .max(f64::MIN_POSITIVE);
                 let rows: Matrix = all
                     .iter()
-                    .map(|c| powers.iter().map(|&q| (o(c) * o(c)).powi(q)).collect())
+                    .map(|c| powers.iter().map(|&q| (o(c) * o(c) / top).powi(q)).collect())
                     .collect();
                 let y: Vec<f64> = all.iter().map(target).collect();
                 let q = powers.len();
@@ -363,24 +370,23 @@ fn scale_data(data: &Data, e: &[Matrix]) -> Vec<Vec<f64>> {
                 let xty: Vec<f64> = (0..q)
                     .map(|a| rows.iter().zip(&y).map(|(r, v)| r[a] * v).sum())
                     .collect();
-                match inverse(&xtx) {
-                    Some((inv, _)) => {
-                        let beta: Vec<f64> = inv
-                            .iter()
-                            .map(|r| r.iter().zip(&xty).map(|(a, b)| a * b).sum())
-                            .collect();
-                        rows.iter()
-                            .map(|r| {
-                                r.iter()
-                                    .zip(&beta)
-                                    .map(|(a, b)| a * b)
-                                    .sum::<f64>()
-                                    .max(0.0)
-                            })
-                            .collect()
-                    }
-                    None => all.iter().map(target).collect(),
-                }
+                // least squares by a generalized inverse: with fewer distinct values than
+                // coefficients (constant data, say) the fit is still the projection, not the
+                // distances themselves
+                let (inv, _) = ginverse_scaled(&xtx, 1e-10);
+                let beta: Vec<f64> = inv
+                    .iter()
+                    .map(|r| r.iter().zip(&xty).map(|(a, b)| a * b).sum())
+                    .collect();
+                rows.iter()
+                    .map(|r| {
+                        r.iter()
+                            .zip(&beta)
+                            .map(|(a, b)| a * b)
+                            .sum::<f64>()
+                            .max(0.0)
+                    })
+                    .collect()
             }
         };
         for (&(k, c), v) in all.iter().zip(fitted) {

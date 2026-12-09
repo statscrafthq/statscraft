@@ -307,3 +307,70 @@ fn a_configuration_file_is_checked() {
         .contains("no variable DIM2")
     );
 }
+
+/// Six objects with whole-number dissimilarities, invented.
+const SIX: &str = "DATA LIST FREE / a b c d e f.
+BEGIN DATA
+0 3 4 6 7 8
+3 0 2 5 6 9
+4 2 0 3 4 7
+6 5 3 0 2 4
+7 6 4 2 0 3
+8 9 7 4 3 0
+END DATA.
+";
+
+#[test]
+fn polynomial_levels_do_not_depend_on_the_unit() {
+    // a polynomial of the squared data spans the same functions in every unit, so the data in
+    // metres or kilometres give the same S-stress; before, from about 1000 on, the fit failed and
+    // the disparities became the distances: S-stress 0 and RSQ 1
+    for level in ["INTERVAL(1)", "INTERVAL(2)", "RATIO(2)", "INTERVAL(4)", "RATIO(4)"] {
+        let base = sstress(
+            &run(SIX, &format!("ALSCAL VARIABLES=a TO f /LEVEL={level} /CRITERIA={TIGHT}.")),
+            "Iteration History",
+        );
+        assert!(base > 1e-8, "{level}: {base}");
+        for unit in ["0.01", "1000", "1E7", "1E-7"] {
+            let got = sstress(
+                &run(
+                    SIX,
+                    &format!(
+                        "DO REPEAT v = a TO f.\nCOMPUTE v = v * {unit}.\nEND REPEAT.\n\
+                         ALSCAL VARIABLES=a TO f /LEVEL={level} /CRITERIA={TIGHT}."
+                    ),
+                ),
+                "Iteration History",
+            );
+            assert!(
+                (got - base).abs() < (1e-6 * base).max(1e-10),
+                "{level} times {unit}: {got} against {base}"
+            );
+        }
+    }
+}
+
+#[test]
+fn constant_data_get_constant_disparities_under_interval() {
+    // five objects all one apart: the polynomial fit of a constant is a constant, the same as
+    // the ordinal level with ties kept, not the distances themselves (S-stress 0)
+    let data = "DATA LIST FREE / a b c d e.
+BEGIN DATA
+0 1 1 1 1
+1 0 1 1 1
+1 1 0 1 1
+1 1 1 0 1
+1 1 1 1 0
+END DATA.
+";
+    let interval = sstress(
+        &run(data, &format!("ALSCAL VARIABLES=a TO e /LEVEL=INTERVAL /CRITERIA={TIGHT}.")),
+        "Iteration History",
+    );
+    let ordinal = sstress(
+        &run(data, &format!("ALSCAL VARIABLES=a TO e /LEVEL=ORDINAL /CRITERIA={TIGHT}.")),
+        "Iteration History",
+    );
+    assert!(ordinal > 0.1, "{ordinal}");
+    assert!((interval - ordinal).abs() < 1e-6, "{interval} against {ordinal}");
+}
