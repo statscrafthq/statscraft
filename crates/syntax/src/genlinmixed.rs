@@ -6,7 +6,7 @@
 //!   appears once within it. Names and keywords are written in full.
 //! - DATA_STRUCTURE: SUBJECTS=a*b (or a BY b) is required there. REPEATED_MEASURES=a*b gives
 //!   the residual block of each subject, COVARIANCE_TYPE its structure (DIAGONAL by default;
-//!   the spatial and Kronecker ones are not supported yet, nor KRONECKER_MEASURES, GROUPING and
+//!   the spatial and Kronecker ones are not supported, nor KRONECKER_MEASURES, GROUPING and
 //!   SPCOORDS).
 //! - FIELDS: TARGET=name, TRIALS=NONE | VALUE(n) | FIELD(name), ANALYSIS_WEIGHT=name,
 //!   OFFSET=NONE | VALUE(x) | FIELD(name). We also take a bare name or number for TRIALS and
@@ -133,7 +133,7 @@ fn at_setting(p: &Parser) -> bool {
 fn not_yet(p: &Parser, start: usize, what: &str) -> SyntaxError {
     SyntaxError::new(
         p.span_from(start),
-        format!("{what} of GENLINMIXED is not supported yet"),
+        format!("{what} of GENLINMIXED is not supported"),
     )
 }
 

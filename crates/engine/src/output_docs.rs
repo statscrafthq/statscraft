@@ -697,7 +697,7 @@ impl Engine {
                     self.warn("OUTPUT EXPORT: the output document holds no charts, so no picture files are written");
                 } else if raster && drawn.len() < charts {
                     self.warn(format!(
-                        "OUTPUT EXPORT: {} of {charts} charts are of a kind not drawn yet and \
+                        "OUTPUT EXPORT: {} of {charts} charts are of a kind not drawn and \
                          have no picture file",
                         charts - drawn.len()
                     ));
@@ -851,7 +851,7 @@ impl Engine {
             if shown.iter().any(|(_, chart)| chart.is_some()) {
                 let (extension, _) = picture::file_kind(image.format);
                 self.warn(format!(
-                    "OUTPUT EXPORT: {} pictures are not written yet; charts go out as their \
+                    "OUTPUT EXPORT: {} pictures are not written; charts go out as their \
                      data table, and no {extension} files are written",
                     extension.to_uppercase()
                 ));

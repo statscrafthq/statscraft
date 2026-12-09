@@ -459,7 +459,7 @@ pub fn file_kind(format: ImageFormat) -> (&'static str, &'static str) {
 }
 
 /// The scene as a picture file in a raster format, `scale` pixels per scene pixel, in color,
-/// in shades of gray or in black and white. EMF and EPS are not written yet.
+/// in shades of gray or in black and white. EMF and EPS are not written.
 pub fn raster(
     scene: &Scene,
     scale: f32,
@@ -476,7 +476,7 @@ pub fn raster(
         ImageFormat::Emf | ImageFormat::Eps => {
             let (extension, _) = file_kind(format);
             return Err(format!(
-                "{} pictures are not written yet",
+                "{} pictures are not written",
                 extension.to_uppercase()
             ));
         }

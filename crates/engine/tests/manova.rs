@@ -625,10 +625,7 @@ fn unsupported_parts_say_so() {
             "MANOVA y1 y2 y3 /WSFACTORS=t(3) /TRANSFORM=POLYNOMIAL.",
             "cannot be used with WSFACTORS",
         ),
-        (
-            "MANOVA y1 BY a(1,3) /PRINT=DESIGN(BIAS).",
-            "not supported yet",
-        ),
+        ("MANOVA y1 BY a(1,3) /PRINT=DESIGN(BIAS).", "not supported"),
         ("MANOVA y1 y2 /TRANSFORM=SPECIAL(1 1 1).", "square matrix"),
         ("MANOVA y1 y2 /RENAME=a.", "RENAME gives 1 names"),
     ] {

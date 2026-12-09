@@ -72,7 +72,7 @@ fn encoding(p: &mut Parser) -> PResult<()> {
     }
     Err(SyntaxError::new(
         p.span_from(start),
-        "only UTF-8 text can be read yet",
+        "only UTF-8 text can be read here",
     ))
 }
 

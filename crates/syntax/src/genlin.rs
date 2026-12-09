@@ -952,7 +952,7 @@ fn print(p: &mut Parser) -> PResult<GenlinPrint> {
             _ => {
                 return Err(SyntaxError::new(
                     p.span_from(start),
-                    format!("PRINT {keyword} of GENLIN is not supported yet"),
+                    format!("PRINT {keyword} of GENLIN is not supported"),
                 ));
             }
         }
@@ -1405,7 +1405,7 @@ pub(crate) fn genlin(p: &mut Parser) -> PResult<Command> {
                     let Some(correlations) = kind else {
                         return Err(SyntaxError::new(
                             p.span_from(at),
-                            "MODEL and PARAMETER (XML files) of OUTFILE are not supported yet; COVB and CORB are",
+                            "MODEL and PARAMETER (XML files) of OUTFILE are not supported; COVB and CORB are",
                         ));
                     };
                     p.eat(Punct::Eq);

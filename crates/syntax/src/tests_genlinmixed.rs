@@ -122,11 +122,11 @@ fn errors_name_what_is_wrong_or_not_supported_yet() {
         ),
         (
             "GENLINMIXED /DATA_STRUCTURE SUBJECTS=id KRONECKER_MEASURES=t /FIELDS TARGET=y.",
-            "not supported yet",
+            "not supported",
         ),
         (
             "GENLINMIXED /DATA_STRUCTURE SUBJECTS=id REPEATED_MEASURES=t COVARIANCE_TYPE=SP_POWER /FIELDS TARGET=y.",
-            "not supported yet",
+            "not supported",
         ),
         (
             "GENLINMIXED /DATA_STRUCTURE COVARIANCE_TYPE=AR1 /FIELDS TARGET=y.",
@@ -134,7 +134,7 @@ fn errors_name_what_is_wrong_or_not_supported_yet() {
         ),
         (
             "GENLINMIXED /FIELDS TARGET=y /RANDOM EFFECTS=a GROUPING=g.",
-            "not supported yet",
+            "not supported",
         ),
         (
             "GENLINMIXED /FIELDS TARGET=y /RANDOM EFFECTS=a COVARIANCE_TYPE=UN_AR1.",
@@ -142,7 +142,7 @@ fn errors_name_what_is_wrong_or_not_supported_yet() {
         ),
         (
             "GENLINMIXED /FIELDS TARGET=y /BUILD_OPTIONS INPUTS_CATEGORY_ORDER=DATA.",
-            "not supported yet",
+            "not supported",
         ),
         (
             "GENLINMIXED /FIELDS TARGET=y /BUILD_OPTIONS CONFIDENCE_LEVEL=100.",

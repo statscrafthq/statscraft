@@ -522,7 +522,7 @@ impl Engine {
             Command::Print(_) | Command::PrintSpace(_) | Command::Xsave(_) => {
                 return self.case_output(command);
             }
-            _ => return Err(Error("this command cannot run in the engine yet".into())),
+            _ => return Err(Error("this command cannot run in the engine".into())),
         }
         Ok(Vec::new())
     }

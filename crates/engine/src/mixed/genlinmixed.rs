@@ -1683,7 +1683,7 @@ fn family_of(d: GenlinDistribution) -> Family {
 }
 
 fn not_yet(what: &str) -> Error {
-    Error(format!("GENLINMIXED: {what} is not supported yet"))
+    Error(format!("GENLINMIXED: {what} is not supported"))
 }
 
 impl Engine {

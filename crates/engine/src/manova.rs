@@ -1326,7 +1326,7 @@ impl Engine {
         let wide = (pr.parameters && terms.iter().any(|t| t.cols.len() > 1)) || q > 1;
         if iv.multivariate == Some(ManovaCriterion::Roy) && iv.joint && p > 1 && wide {
             return Err(err(
-                "CINTERVAL JOINT MULTIVARIATE(ROY) for a term of more than one df needs the distribution of the largest root, which is not supported yet; use INDIVIDUAL or another type",
+                "CINTERVAL JOINT MULTIVARIATE(ROY) for a term of more than one df needs the distribution of the largest root, which is not supported; use INDIVIDUAL or another type",
             ));
         }
         let mut out = Vec::new();

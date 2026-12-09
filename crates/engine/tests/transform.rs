@@ -693,7 +693,7 @@ fn errors_name_what_is_wrong() {
         ("COMPUTE r = FOO(age).", "unknown function FOO"),
         (
             "COMPUTE r = APPLYMODEL(m, 'predict').",
-            "function APPLYMODEL is not supported yet",
+            "function APPLYMODEL is not supported",
         ),
         (
             "COMPUTE r = CDF.NORMAL(age, 0).",

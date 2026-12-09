@@ -309,7 +309,7 @@ fn glm_errors() {
         ),
         (
             "UNIANOVA y BY a /MEASURE=m.",
-            "subcommand MEASURE of UNIANOVA is not supported yet",
+            "subcommand MEASURE of UNIANOVA is not supported",
         ),
         (
             "UNIANOVA y BY a b /EMMEANS=TABLES(a*b) COMPARE.",
@@ -325,7 +325,7 @@ fn glm_errors() {
         ),
         (
             "UNIANOVA y BY a /POSTHOC=a(WALLER).",
-            "WALLER in POSTHOC is not supported yet",
+            "WALLER in POSTHOC is not supported",
         ),
         (
             "UNIANOVA y BY a /LMATRIX=a 1/-2.",

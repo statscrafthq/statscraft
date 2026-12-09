@@ -723,7 +723,7 @@ impl Engine {
                 // grouping variables would mix the records of different groups
                 if m.grouping_count() > 1 {
                     return Err(Error(
-                        "ONEWAY /MATRIX=IN: the matrix file has more than one variable between ROWTYPE_ and VARNAME_, which is not supported yet".into(),
+                        "ONEWAY /MATRIX=IN: the matrix file has more than one variable between ROWTYPE_ and VARNAME_, which is not supported".into(),
                     ));
                 }
                 if !m.is_grouping(&command.factor) {

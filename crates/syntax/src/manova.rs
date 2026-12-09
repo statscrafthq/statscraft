@@ -586,7 +586,7 @@ fn print(p: &mut Parser, on: bool, d: &mut ManovaDesign, m: &mut Manova) -> PRes
             if o.contains(&"OPTIMAL") {
                 return Err(SyntaxError::new(
                     p.span_from(start),
-                    "PARAMETERS(OPTIMAL) of MANOVA is not supported yet",
+                    "PARAMETERS(OPTIMAL) of MANOVA is not supported",
                 ));
             }
             let has = |k: &str| o.contains(&k) || o.contains(&"ALL");
@@ -682,7 +682,7 @@ fn print(p: &mut Parser, on: bool, d: &mut ManovaDesign, m: &mut Manova) -> PRes
                 return Err(SyntaxError::new(
                     p.span_from(start),
                     format!(
-                        "PRINT DESIGN({k}) of MANOVA is not supported yet; OVERALL, ONEWAY, DECOMP \
+                        "PRINT DESIGN({k}) of MANOVA is not supported; OVERALL, ONEWAY, DECOMP \
                          and COLLINEARITY are"
                     ),
                 ));
@@ -1388,10 +1388,8 @@ mod tests {
     fn partitions_and_unsupported_parts() {
         let m = manova("MANOVA y BY t(1,12) /PARTITION(t)=(3*2,4) /DESIGN t(2).");
         assert_eq!(m.designs[0].partitions[0].1, vec![2, 2, 2, 4]);
-        assert!(
-            err("MANOVA y BY t(1,3) /PRINT=PARAMETERS(OPTIMAL).").contains("not supported yet")
-        );
-        assert!(err("MANOVA y BY t(1,3) /PRINT=DESIGN(BIAS).").contains("not supported yet"));
+        assert!(err("MANOVA y BY t(1,3) /PRINT=PARAMETERS(OPTIMAL).").contains("not supported"));
+        assert!(err("MANOVA y BY t(1,3) /PRINT=DESIGN(BIAS).").contains("not supported"));
         assert!(err("MANOVA y1 y2 /DESIGN /WSFACTORS=w(2).").contains("first subcommand"));
         assert!(err("MANOVA y1 y2 /WSFACTORS=w(2) /WSDESIGN=CONSTANT.").contains("WSDESIGN"));
         assert!(err("MANOVA y BY t(3,1).").contains("minimum first"));

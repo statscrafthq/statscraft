@@ -217,7 +217,7 @@ fn keyword(p: &mut Parser, name: &str) -> PResult<bool> {
 }
 
 fn not_yet(span: Span, what: &str) -> SyntaxError {
-    SyntaxError::new(span, format!("{what} of GGRAPH is not supported yet"))
+    SyntaxError::new(span, format!("{what} of GGRAPH is not supported"))
 }
 
 /// Skips one value: a word, string or number with any bracketed or parenthesized groups

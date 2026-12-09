@@ -799,7 +799,7 @@ pub(crate) fn correlations(p: &mut Parser) -> PResult<Command> {
                     if p.eat_keyword("EXACT") {
                         return Err(SyntaxError::new(
                             p.span(),
-                            "CI METHOD=EXACT is not supported yet; the manual itself says it is not available in its release. FISHER is",
+                            "CI METHOD=EXACT is not supported; FISHER is",
                         ));
                     }
                     if !p.eat_keyword("FISHER") {

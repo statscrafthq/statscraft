@@ -194,7 +194,7 @@ impl CovType {
     }
 }
 
-/// Structures of REPEATED only, not supported yet.
+/// Structures of REPEATED only, not supported.
 const COVTYPES_LATER: [&str; 9] = [
     "SP_POWER",
     "SP_EXPONENTIAL",
@@ -208,7 +208,7 @@ const COVTYPES_LATER: [&str; 9] = [
 ];
 
 fn not_yet(p: &Parser, what: String) -> SyntaxError {
-    SyntaxError::new(p.span(), format!("{what} is not supported yet"))
+    SyntaxError::new(p.span(), format!("{what} is not supported"))
 }
 
 /// The word at the cursor in capitals, if any.

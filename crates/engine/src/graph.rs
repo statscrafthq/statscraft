@@ -440,7 +440,7 @@ fn check_interval(interval: GraphInterval, function: F) -> Result<(), Error> {
         )),
         (other, _) => Err(Error(format!(
             "GRAPH: INTERVAL draws error bars around means, medians, counts and percentages; {} \
-             is not supported yet",
+             is not supported",
             function_name(other, None)
         ))),
     }

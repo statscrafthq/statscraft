@@ -1164,7 +1164,7 @@ fn command_names_resolve_from_their_words() {
         Some(("VALUE LABELS", 2))
     );
     assert_eq!(command_name(&["T-TEST"]), Some(("T-TEST", 1)));
-    // recognised but not supported yet
+    // recognised but not supported
     assert_eq!(command_name(&["SET", "x"]), Some(("SET", 1)));
     assert_eq!(command_name(&["gender"]), None);
     assert_eq!(command_name(&[]), None);

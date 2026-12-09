@@ -186,7 +186,7 @@ impl Engine {
             None => command.clone(),
             Some((Some(model), _)) => {
                 return Err(Error(format!(
-                    "AREG APPLY of the named model '{model}' is not supported yet; APPLY \
+                    "AREG APPLY of the named model '{model}' is not supported; APPLY \
                      without a name uses the previous AREG"
                 )));
             }

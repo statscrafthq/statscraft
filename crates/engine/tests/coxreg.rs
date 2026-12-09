@@ -876,7 +876,7 @@ fn time_program_edge_cases() {
             "TIME PROGRAM.\nDO IF (spend > 0).\nCOMPUTE before = LAG(spend).\nEND IF.\n\
              COMPUTE spend_t = spend * T_.\nCOXREG months WITH spend_t /STATUS=ended(1)."
         )
-        .contains("not supported yet")
+        .contains("not supported")
     );
     // a case missing on a variable the program reads is dropped, not an error
     let t = tables(

@@ -6,7 +6,7 @@ use crate::error::SyntaxError;
 use crate::lexer::{Punct, TokenKind};
 use crate::parser::{PResult, Parser};
 
-/// Subcommands of the manual that are refused as not supported yet.
+/// Subcommands of the manual that are refused as not supported.
 const NOT_YET: [&str; 12] = [
     "APPEND",
     "CONNECT",
@@ -228,7 +228,7 @@ pub(crate) fn save_translate(p: &mut Parser) -> PResult<Command> {
             return Err(SyntaxError::new(
                 span,
                 format!(
-                    "SAVE TRANSLATE /TYPE={name} is not supported yet; write CSV, TAB, STATA, SAS /VERSION=X, DB3, DB4 or XLS \
+                    "SAVE TRANSLATE /TYPE={name} is not supported; write CSV, TAB, STATA, SAS /VERSION=X, DB3, DB4 or XLS \
                      /VERSION=12"
                 ),
             ));

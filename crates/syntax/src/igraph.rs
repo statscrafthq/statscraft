@@ -207,7 +207,7 @@ fn word<'a>(p: &Parser<'a>) -> Option<&'a str> {
 fn not_drawn(p: &Parser, what: &str) -> SyntaxError {
     SyntaxError::new(
         p.span(),
-        format!("{what} of IGRAPH is not supported: it cannot be drawn yet"),
+        format!("{what} of IGRAPH is not supported: it cannot be drawn"),
     )
 }
 

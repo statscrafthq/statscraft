@@ -7692,7 +7692,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
     },
 ];
 
-/// Commands of the language that have no parser yet. They get "not supported yet" instead of
+/// Commands of the language that have no parser. They get "not supported" instead of
 /// "unknown command", and their bodies are not tokenised.
 static UNSUPPORTED: &[&str] = &[];
 
@@ -7906,7 +7906,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
     COMMANDS
 }
 
-/// The commands of the language that are recognised but not supported yet.
+/// The commands of the language that are recognised but not supported.
 pub fn unsupported_commands() -> &'static [&'static str] {
     UNSUPPORTED
 }
@@ -7943,7 +7943,7 @@ pub fn help(command: Option<&str>) -> Option<String> {
             "END GPL" => "END GPL ends the chart program that BEGIN GPL starts.\n".into(),
             "END REPEAT" => "END REPEAT ends the commands that DO REPEAT repeats.\n".into(),
             "END MATRIX" => "END MATRIX ends the program that MATRIX starts.\n".into(),
-            _ => format!("{name} is a command of the language, but it is not supported yet.\n"),
+            _ => format!("{name} is a command of the language, but it is not supported.\n"),
         }),
         _ => None,
     }

@@ -3140,7 +3140,7 @@ impl Engine {
             && big > LARGEST_GROUP
         {
             return Err(Error(format!(
-                "MIXED: random effects that link {big} cases into one covariance block are not supported yet (at most {LARGEST_GROUP}); give RANDOM a SUBJECT"
+                "MIXED: random effects that link {big} cases into one covariance block are not supported (at most {LARGEST_GROUP}); give RANDOM a SUBJECT"
             )));
         }
         let mut group_of = vec![0; n];

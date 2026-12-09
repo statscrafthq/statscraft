@@ -251,7 +251,7 @@ impl Engine {
             None => Pplot::default(),
             Some(Some(name)) => {
                 return Err(Error(format!(
-                    "PPLOT APPLY of the named model '{name}' is not supported yet; APPLY \
+                    "PPLOT APPLY of the named model '{name}' is not supported; APPLY \
                      without a name uses the previous PPLOT"
                 )));
             }

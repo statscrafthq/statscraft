@@ -104,7 +104,7 @@ fn values_per_case_across_lines_and_other_types_refused() {
         )
         .unwrap_err();
     assert!(
-        error[0].message.contains("TYPE=ODBC is not supported yet"),
+        error[0].message.contains("TYPE=ODBC is not supported"),
         "{error:?}"
     );
     std::fs::remove_dir_all(&dir).unwrap();

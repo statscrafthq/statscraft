@@ -295,7 +295,7 @@ fn export_writes_pictures_of_charts() {
     assert!(!dir.join("e0.emf").exists());
     let emf = warnings
         .iter()
-        .find(|w| w.contains("EMF pictures are not written yet"));
+        .find(|w| w.contains("EMF pictures are not written"));
     assert!(emf.is_some(), "{warnings:?}");
     // with a document, IMAGEROOT is ignored
     assert!(!dir.join("skipped0.png").exists());

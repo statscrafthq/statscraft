@@ -1927,7 +1927,7 @@ impl Engine {
             }
             if command.criteria.lr {
                 return Err(Error(
-                    "GENLIN: REPEATED with DISTRIBUTION=MULTINOMIAL gives the Wald tests of the effects; the generalized score statistic (SUMMARY with LR) is not supported yet".into(),
+                    "GENLIN: REPEATED with DISTRIBUTION=MULTINOMIAL gives the Wald tests of the effects; the generalized score statistic (SUMMARY with LR) is not supported".into(),
                 ));
             }
         }
@@ -3804,7 +3804,7 @@ impl Engine {
         if print.lmatrix || print.gef {
             if multinomial {
                 warnings.push(
-                    "GENLIN: PRINT LMATRIX and GEF are not supported yet for the ordinal multinomial model; they are ignored".into(),
+                    "GENLIN: PRINT LMATRIX and GEF are not supported for the ordinal multinomial model; they are ignored".into(),
                 );
             } else {
                 if print.lmatrix {

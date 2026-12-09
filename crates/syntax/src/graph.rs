@@ -304,7 +304,7 @@ fn word<'a>(p: &Parser<'a>) -> Option<&'a str> {
 }
 
 fn not_yet(p: &Parser, what: &str) -> SyntaxError {
-    SyntaxError::new(p.span(), format!("{what} of GRAPH is not supported yet"))
+    SyntaxError::new(p.span(), format!("{what} of GRAPH is not supported"))
 }
 
 /// `(KEYWORD)` after a chart subcommand: the index of the keyword in `allowed`, None when

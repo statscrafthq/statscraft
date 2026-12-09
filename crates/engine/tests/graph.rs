@@ -663,7 +663,7 @@ fn interval_needs_a_chart_and_a_function_it_fits() {
         (
             "GRAPH /BAR=CUFREQ BY store /INTERVAL CI.",
             "GRAPH: INTERVAL draws error bars around means, medians, counts and percentages; \
-             Cumulative Count is not supported yet",
+             Cumulative Count is not supported",
         ),
         (
             "GRAPH /BAR=MEDIAN(basket) BY store /INTERVAL SE(1).",

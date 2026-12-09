@@ -234,7 +234,7 @@ fn print_reads_subcommands_then_lines_of_items() {
     );
     assert!(err("PRINT a b.").contains("'/' and the variables"));
     assert!(err("PRINT BOM=NO /a.").contains("expected: OUTFILE"));
-    assert!(err("PRINT /a (PIB2).").contains("not supported yet"));
+    assert!(err("PRINT /a (PIB2).").contains("not supported"));
     assert!(err("PRINT /a 5-3.").contains("comes before"));
 }
 

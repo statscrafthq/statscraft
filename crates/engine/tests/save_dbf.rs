@@ -182,7 +182,7 @@ fn recode_user_missing_limits_overwrite_and_refused_options() {
     for (syntax, wanted) in [
         (
             "SAVE TRANSLATE OUTFILE='x.dbf' /TYPE=DB2.",
-            "SAVE TRANSLATE /TYPE=DB2 is not supported yet",
+            "SAVE TRANSLATE /TYPE=DB2 is not supported",
         ),
         (
             "SAVE TRANSLATE OUTFILE='x.dbf'.",

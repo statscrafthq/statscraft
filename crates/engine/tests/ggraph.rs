@@ -334,10 +334,10 @@ fn unsupported_statements_warn_and_the_chart_is_drawn() {
     assert_eq!(
         warnings,
         [
-            "GGRAPH: line 23: PAGE is not supported yet and is skipped",
+            "GGRAPH: line 23: PAGE is not supported and is skipped",
             "GGRAPH: line 24: GUIDE could not be read and is skipped",
-            "GGRAPH: line 25: ELEMENT interval: label is not supported yet and is skipped",
-            "GGRAPH: line 26: ELEMENT edge is not supported yet and is skipped",
+            "GGRAPH: line 25: ELEMENT interval: label is not supported and is skipped",
+            "GGRAPH: line 26: ELEMENT edge is not supported and is skipped",
         ]
     );
 }

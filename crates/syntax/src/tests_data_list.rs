@@ -143,7 +143,7 @@ fn data_list_errors() {
     );
     assert_eq!(
         message("DATA LIST LIST /a (RB8)."),
-        "DATA LIST cannot read format RB yet"
+        "DATA LIST cannot read format RB"
     );
     assert_eq!(
         message("DATA LIST /a 1 a 2."),

@@ -163,7 +163,7 @@ fn what_is_not_supported_yet_says_so() {
     ] {
         let message = err(source);
         assert!(
-            message.contains(word) && message.contains("not supported yet"),
+            message.contains(word) && message.contains("not supported"),
             "{source}: {message}"
         );
     }

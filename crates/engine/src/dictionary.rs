@@ -390,7 +390,7 @@ impl Engine {
                             .collect(),
                         other => {
                             return Err(Error(format!(
-                                "ALTER TYPE from string to {} is not supported yet; use F, COMMA, DOT, E, DOLLAR, PCT, N, DATE, ADATE, EDATE, SDATE, JDATE, QYR, MOYR, WKYR, DATETIME, YMDHMS, TIME or MTIME",
+                                "ALTER TYPE from string to {} is not supported; use F, COMMA, DOT, E, DOLLAR, PCT, N, DATE, ADATE, EDATE, SDATE, JDATE, QYR, MOYR, WKYR, DATETIME, YMDHMS, TIME or MTIME",
                                 other.name()
                             )));
                         }

@@ -199,7 +199,7 @@ pub(crate) fn get_data(p: &mut Parser) -> PResult<Command> {
                 return Err(SyntaxError::new(
                     p.span(),
                     format!(
-                        "GET DATA /TYPE={other} is not supported yet; save the table as text or as a workbook and read that"
+                        "GET DATA /TYPE={other} is not supported; save the table as text or as a workbook and read that"
                     ),
                 ));
             }

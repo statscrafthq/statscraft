@@ -360,7 +360,7 @@ impl Engine {
                     .declared
                     .extend(groups.iter().flat_map(|g| g.0.clone())),
                 Command::String(_) => {
-                    return Err(Error("string inputs are not supported yet".into()));
+                    return Err(Error("string inputs are not supported".into()));
                 }
                 Command::VariableLevel(groups) => {
                     for (items, level) in groups {
@@ -378,9 +378,7 @@ impl Engine {
                                     labels.push((*v, label.clone()))
                                 }
                                 _ => {
-                                    return Err(Error(
-                                        "string values are not supported yet".into(),
-                                    ));
+                                    return Err(Error("string values are not supported".into()));
                                 }
                             }
                         }
@@ -443,7 +441,7 @@ impl Engine {
         let unsupported = || {
             Error(format!(
                 "{file} is no model from BEGIN EXPR or plan from SIMPLAN; model files of other \
-                 procedures (PMML) are not supported yet"
+                 procedures (PMML) are not supported"
             ))
         };
         match value.get("format").and_then(|f| f.as_str()) {
@@ -470,7 +468,7 @@ impl Engine {
         }
         if c.source.is_some() {
             return Err(Error(
-                "SIMPLAN SOURCE='file' is not supported yet; leave it out to fit to the active dataset"
+                "SIMPLAN SOURCE='file' is not supported; leave it out to fit to the active dataset"
                     .into(),
             ));
         }
@@ -480,8 +478,7 @@ impl Engine {
             .any(|i| i.distribution.as_ref().is_some_and(|d| d.contingency));
         if c.multiway || contingency {
             return Err(Error(
-                "contingency tables of categorical inputs (MULTIWAY=YES) are not supported yet"
-                    .into(),
+                "contingency tables of categorical inputs (MULTIWAY=YES) are not supported".into(),
             ));
         }
         let model = c
@@ -557,7 +554,7 @@ impl Engine {
             };
             let values = variable.numeric().map_err(|_| {
                 Error(format!(
-                    "{field} is a string; string inputs are not supported yet"
+                    "{field} is a string; string inputs are not supported"
                 ))
             })?;
             let level = model
@@ -896,7 +893,7 @@ impl Engine {
                 .iter()
                 .map(|(v, l)| match v {
                     statscraft_syntax::Value::Number(v) => Ok((*v, l.clone())),
-                    _ => Err(Error("string values are not supported yet".into())),
+                    _ => Err(Error("string values are not supported".into())),
                 })
                 .collect::<Result<_, _>>()?;
             for v in vars {

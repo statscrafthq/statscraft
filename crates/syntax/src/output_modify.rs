@@ -259,7 +259,7 @@ const LABEL_KEYWORDS: [(&str, &[&str]); 12] = [
     ),
 ];
 
-const NO_STYLES: &str = "Statscraft tables have no fonts, colors or styles yet";
+const NO_STYLES: &str = "Statscraft tables have no fonts, colors or styles";
 const NO_SIZES: &str = "Statscraft sizes tables and charts to their contents and the window";
 const NO_LOOKS: &str =
     "Statscraft tables have one look, one layer and the layout their command gave";
@@ -871,7 +871,7 @@ fn table(p: &mut Parser, block: &mut ModifyBlock) -> PResult<()> {
                     p.string("a text in quotes")?;
                     block.not_applied.push((
                         "/TABLE TABLESUMMARY".into(),
-                        "Statscraft tables have no summary text yet",
+                        "Statscraft tables have no summary text",
                     ));
                 }
                 other => {
@@ -993,7 +993,7 @@ fn table_cells(
                     if yes_no(p)? {
                         not_applied.push((
                             "/TABLECELLS UNGROUP".into(),
-                            "Statscraft cannot take group labels out of a table yet",
+                            "Statscraft cannot take group labels out of a table",
                         ));
                     }
                 }
@@ -1078,7 +1078,7 @@ fn condition(p: &mut Parser) -> PResult<Option<CellCondition>> {
         "ALL" => Ok(None),
         "PARENT" | "CHILD" => Err(SyntaxError::new(
             at,
-            "PARENT and CHILD conditions are not supported yet; pick the cells by label, \
+            "PARENT and CHILD conditions are not supported; pick the cells by label, \
              position or comparison",
         )),
         which => {

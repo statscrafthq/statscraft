@@ -127,7 +127,7 @@ fn nomreg_errors_name_what_is_not_supported() {
     assert!(err("NOMREG pick BY zone /MODEL=| STEP=zone.").contains("unexpected word STEP"));
     assert!(err("NOMREG pick BY zone /STEPWISE=PIN(0).").contains("PIN"));
     assert!(err("NOMREG pick BY zone /STEPWISE=MAXEFFECT(1.5).").contains("whole number"));
-    assert!(err("NOMREG pick BY zone /OUTFILE=MODEL('m.xml').").contains("not supported yet"));
+    assert!(err("NOMREG pick BY zone /OUTFILE=MODEL('m.xml').").contains("not supported"));
     assert!(err("NOMREG pick BY zone /PRINT=HISTORY(0).").contains("positive whole number"));
     assert!(err("NOMREG pick zone.").contains("one dependent"));
     assert!(err("NOMREG pick BY zone /FULLFACTORIAL /MODEL=zone.").contains("FULLFACTORIAL"));

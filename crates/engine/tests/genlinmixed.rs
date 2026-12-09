@@ -363,7 +363,7 @@ fn errors_for_what_is_not_supported_or_wrong() {
                 "{NOMINAL}GENLINMIXED /DATA_STRUCTURE SUBJECTS=store /FIELDS TARGET=choice\n\
                  /RANDOM USE_INTERCEPT=TRUE SUBJECTS=store /SAVE PEARSON_RESIDUALS."
             ),
-            "not supported yet",
+            "not supported",
         ),
     ];
     for (source, part) in cases {

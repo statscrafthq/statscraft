@@ -8,7 +8,7 @@
 //! in a smaller size, down to 70 percent; when that is not enough its columns are split into
 //! parts that stand one below the other, each with the row labels again. Charts are drawn as
 //! vector shapes from the same layout as their pictures, so they stay sharp at any zoom; a
-//! chart of a kind not drawn yet goes out as its data table. The TITLE text heads every page,
+//! chart of a kind not drawn goes out as its data table. The TITLE text heads every page,
 //! and every page has its number at the foot.
 //!
 //! With bookmarks, the outline has one entry per command and one below it per item. With the

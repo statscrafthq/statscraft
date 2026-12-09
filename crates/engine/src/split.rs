@@ -268,7 +268,7 @@ impl Engine {
                 self.bootstrap_run = Some(spec);
             } else {
                 self.warn(format!(
-                    "BOOTSTRAP is not applied to {} yet: it ran on the data as usual",
+                    "BOOTSTRAP is not applied to {}: it ran on the data as usual",
                     crate::bootstrap::name(command)
                 ));
             }

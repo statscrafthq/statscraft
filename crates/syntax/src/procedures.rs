@@ -74,7 +74,7 @@ const UNSUPPORTED_CELLS: [&str; 3] = ["BPROP", "PROP", "SUMMARY"];
 /// The words of /FORMAT that shaped the old text listing; they are read and change nothing.
 const LAYOUT_FORMATS: [&str; 6] = ["PIVOT", "NOPIVOT", "BOX", "NOBOX", "INDEX", "NOINDEX"];
 
-/// Error at a keyword of a subcommand: "not supported yet" for one of `unsupported`, otherwise
+/// Error at a keyword of a subcommand: "not supported" for one of `unsupported`, otherwise
 /// "unexpected" with the supported keywords as the expected ones.
 pub(crate) fn keyword_error(
     p: &Parser,
@@ -89,7 +89,7 @@ pub(crate) fn keyword_error(
     match known {
         Some(name) => {
             let mut error =
-                SyntaxError::new(p.span(), format!("{name} in {place} is not supported yet"));
+                SyntaxError::new(p.span(), format!("{name} in {place} is not supported"));
             error.expected = supported.iter().map(|s| s.to_string()).collect();
             error
         }

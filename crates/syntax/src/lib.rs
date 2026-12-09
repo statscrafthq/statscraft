@@ -694,7 +694,7 @@ fn parse_raw(raw: &RawCommand) -> Result<Command, SyntaxError> {
         .hint("a matrix program starts with MATRIX")),
         Resolution::Unsupported(name, used) => Err(SyntaxError::new(
             name_span(used),
-            format!("{name} is not supported yet; run `statscraft help` for the commands"),
+            format!("{name} is not supported; run `statscraft help` for the commands"),
         )),
         Resolution::Ambiguous(names) => {
             let mut error = SyntaxError::new(

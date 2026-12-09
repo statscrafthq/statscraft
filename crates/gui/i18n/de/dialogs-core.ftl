@@ -589,7 +589,7 @@ core-missing-unchanged = ändern, ergänzen oder entfernen Sie einen fehlenden W
 core-nothing = nichts
 core-listed-and = { $first } und { $last }
 core-listed-many = { $count } Variablen ({ $first }, ...)
-core-type-fixed = der Typ kann noch nicht geändert werden
+core-type-fixed = der Typ kann hier nicht geändert werden
 core-needs-name = eine Variable braucht einen Namen
 core-not-a-format = { $text } ist kein Format wie F8.2 oder A20
 core-pair-form = { $pair } braucht die Form Wert = Beschriftung

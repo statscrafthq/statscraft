@@ -752,7 +752,7 @@ impl Engine {
                     .contains("$CASENUM"));
         if sub.pending.is_some() || casenum {
             return Err(fault(
-                "a case-by-case pass (LAG, $CASENUM, a scratch variable kept from case to case) is not supported yet in it"
+                "a case-by-case pass (LAG, $CASENUM, a scratch variable kept from case to case) is not supported in it"
                     .into(),
             ));
         }

@@ -1194,7 +1194,7 @@ fn print(p: &mut Parser) -> PResult<GlmPrint> {
         {
             return Err(SyntaxError::new(
                 p.span(),
-                format!("{name} in PRINT is not supported yet"),
+                format!("{name} in PRINT is not supported"),
             ));
         } else {
             return Err(p.unexpected(&KEYWORDS));
@@ -1432,7 +1432,7 @@ pub(crate) fn glm_command(p: &mut Parser, name: &'static str) -> PResult<Command
                     // its F is that of the factor in the model, not yet taken from the fit
                     return Err(SyntaxError::new(
                         p.span_from(at),
-                        "WALLER in POSTHOC is not supported yet",
+                        "WALLER in POSTHOC is not supported",
                     ));
                 }
                 if !tests.contains(&test) {

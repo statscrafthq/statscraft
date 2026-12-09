@@ -215,7 +215,7 @@ pub(crate) fn sysfile_info(p: &mut Parser) -> PResult<Command> {
     if p.eat_keyword("PASSWORD") {
         return Err(SyntaxError::new(
             p.span_from(p.pos - 1),
-            "encrypted data files are not supported yet",
+            "encrypted data files are not supported",
         ));
     }
     p.finish(&[])?;
@@ -394,7 +394,7 @@ fn output_format(p: &Parser, text: &str) -> PResult<Format> {
         return Err(SyntaxError::new(
             p.span(),
             format!(
-                "format {} is not supported yet on PRINT and WRITE",
+                "format {} is not supported on PRINT and WRITE",
                 parsed.kind.name()
             ),
         ));

@@ -338,7 +338,7 @@ fn errors_name_what_is_missing_or_unsupported() {
         &mut engine,
         &format!("{cd}SIMPLAN CREATE /MODEL FILE='tree.xml' /SIMINPUT INPUT=a /PLAN FILE='p'."),
     );
-    assert!(error.contains("not supported yet"), "{error}");
+    assert!(error.contains("not supported"), "{error}");
     let error = fails(
         &mut Engine::default(),
         &format!(

@@ -248,7 +248,7 @@ impl Engine {
             };
             if CsMethod::from_keyword(&d.method).is_none() {
                 return Err(Error(format!(
-                    "stage {} of the plan uses the method {}, which is not supported yet",
+                    "stage {} of the plan uses the method {}, which is not supported",
                     s + 1,
                     d.method
                 )));

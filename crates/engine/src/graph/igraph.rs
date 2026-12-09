@@ -128,7 +128,7 @@ fn plan(c: &Igraph, data: &Dataset, ignored: &mut Vec<String>) -> Result<Option<
         return Ok(None);
     };
     if fit.is_some() && c.x2.is_some() {
-        return fail("a fit line over three axes cannot be drawn yet");
+        return fail("a fit line over three axes cannot be drawn");
     }
     // the legend variable: COLOR or STYLE, categorical
     let mut legend: Option<(String, bool)> = None;

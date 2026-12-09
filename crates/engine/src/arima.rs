@@ -1114,7 +1114,7 @@ impl Engine {
             None => command.clone(),
             Some((Some(model), _)) => {
                 return Err(Error(format!(
-                    "ARIMA APPLY of the named model '{model}' is not supported yet; APPLY \
+                    "ARIMA APPLY of the named model '{model}' is not supported; APPLY \
                      without a name uses the previous ARIMA"
                 )));
             }

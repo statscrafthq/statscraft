@@ -1424,7 +1424,7 @@ impl Evaluator<'_> {
                         "wrong number of arguments for {function}: expected {usage}, got {count}"
                     ),
                     None if UNSUPPORTED.contains(&upper.as_str()) => {
-                        format!("function {upper} is not supported yet")
+                        format!("function {upper} is not supported")
                     }
                     None => format!("unknown function {upper}"),
                 }));

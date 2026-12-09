@@ -309,7 +309,7 @@ impl Engine {
             None => command.clone(),
             Some(Some(model)) => {
                 return Err(Error(format!(
-                    "EXSMOOTH APPLY of the named model '{model}' is not supported yet; APPLY \
+                    "EXSMOOTH APPLY of the named model '{model}' is not supported; APPLY \
                      without a name uses the previous EXSMOOTH"
                 )));
             }

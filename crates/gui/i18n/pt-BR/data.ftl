@@ -69,7 +69,7 @@ data-find-none = nenhum nome ou rótulo de variável contém { $text }
 data-rows-copied = { $count } linha(s) copiada(s) com seus cabeçalhos
 data-cell-copied = a célula foi copiada
 data-select-rows-to-delete = selecione variáveis pelos números das linhas para excluí-las
-data-field-not-here = { $field } ainda não pode ser alterado aqui
+data-field-not-here = { $field } não pode ser alterado aqui
 data-new-variable-name-first = digite primeiro o nome da nova variável
 
 data-field-name = Nome

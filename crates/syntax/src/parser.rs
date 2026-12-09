@@ -281,7 +281,7 @@ impl<'a> Parser<'a> {
             return self.unexpected(&["a subcommand name"]);
         };
         let message = match known.iter().find(|k| matches_keyword(word, k)) {
-            Some(name) => format!("subcommand {name} of {command} is not supported yet"),
+            Some(name) => format!("subcommand {name} of {command} is not supported"),
             None => format!("unknown subcommand {} of {command}", word.to_uppercase()),
         };
         SyntaxError::new(self.span(), message)

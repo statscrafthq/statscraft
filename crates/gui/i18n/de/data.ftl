@@ -69,7 +69,7 @@ data-find-none = Kein Variablenname und keine Beschriftung enthält { $text }
 data-rows-copied = { $count } Zeile(n) mit Kopfzeilen kopiert
 data-cell-copied = Zelle kopiert
 data-select-rows-to-delete = wählen Sie Variablen über ihre Zeilennummern aus, um sie zu löschen
-data-field-not-here = { $field } kann hier noch nicht geändert werden
+data-field-not-here = { $field } kann hier nicht geändert werden
 data-new-variable-name-first = geben Sie zuerst den Namen der neuen Variable ein
 
 data-field-name = Name

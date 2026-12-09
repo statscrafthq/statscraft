@@ -278,7 +278,7 @@ fn distribution(p: &mut Parser) -> PResult<SimDistribution> {
                     p.string("a quoted plan file")?;
                     return Err(SyntaxError::new(
                         p.span_from(p.pos - 1),
-                        "EMPIRICAL(SOURCE='file') is not supported yet: the empirical \
+                        "EMPIRICAL(SOURCE='file') is not supported: the empirical \
                          distribution is fitted to the active dataset",
                     ));
                 }
@@ -287,7 +287,7 @@ fn distribution(p: &mut Parser) -> PResult<SimDistribution> {
                 if matches!(p.peek(), Some(TokenKind::Str(_))) {
                     return Err(SyntaxError::new(
                         p.span(),
-                        "string categories are not supported yet; give numbers",
+                        "string categories are not supported; give numbers",
                     ));
                 }
                 let mut sets = vec![numbers(p)];
@@ -403,7 +403,7 @@ fn siminput(p: &mut Parser) -> PResult<SimInput> {
         (None, None) => Err(SyntaxError::new(
             span,
             "TYPE=MANUAL needs DISTRIBUTION= (taking the input from a plan file with SOURCE is \
-             not supported yet)",
+             not supported)",
         )),
         _ => Ok(input),
     }
@@ -489,7 +489,7 @@ fn fixedinput(p: &mut Parser) -> PResult<FixedInput> {
             if matches!(p.peek(), Some(TokenKind::Str(_))) {
                 return Err(SyntaxError::new(
                     p.span(),
-                    "string fixed inputs are not supported yet",
+                    "string fixed inputs are not supported",
                 ));
             }
             f.values = vec![number(p, "VALUE", f64::MIN, f64::MAX)?];

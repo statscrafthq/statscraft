@@ -169,7 +169,7 @@ impl Materials {
         };
         match names.get(r + 1..v) {
             Some([first, ..]) => Err(Error(format!(
-                "{who} /MATRIX=IN: the matrix file has the variable {first} between ROWTYPE_ and VARNAME_ (grouping variables), which is not supported yet"
+                "{who} /MATRIX=IN: the matrix file has the variable {first} between ROWTYPE_ and VARNAME_ (grouping variables), which is not supported"
             ))),
             _ => Ok(()),
         }

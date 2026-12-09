@@ -4,7 +4,7 @@
 //! each optionally followed by its level in brackets ([S], [O], [N], [C] for nominal), then
 //! FORCE = var. Subcommands come in any order. Keywords are followed by '='; lists of values are
 //! in brackets. Model files are refused as
-//! not supported yet; settings that do not apply to the method are ignored with a warning, as the
+//! not supported; settings that do not apply to the method are ignored with a warning, as the
 //! manual says.
 
 use crate::ast::{
@@ -241,7 +241,7 @@ fn print(p: &mut Parser, command: &mut Tree) -> PResult<()> {
         } else if p.eat_keyword("SURROGATES") {
             command.print_surrogates = true;
         } else if p.eat_keyword("CATEGORYSPECS") {
-            let message = "PRINT CATEGORYSPECS is not shown yet; costs are equal and the scores are \
+            let message = "PRINT CATEGORYSPECS is not shown; costs are equal and the scores are \
                            the ones /SCORES gives";
             command.ignored.push(message.into());
         } else if p.eat_keyword("NONE") {
@@ -959,7 +959,7 @@ pub(crate) fn tree(p: &mut Parser) -> PResult<Command> {
                 command.nominal_missing_valid = choice(p, &["MISSING", "VALID"])? == 1;
             }
             other => {
-                let message = format!("subcommand {other} of TREE is not supported yet");
+                let message = format!("subcommand {other} of TREE is not supported");
                 return Err(SyntaxError::new(p.span_from(start), message));
             }
         }

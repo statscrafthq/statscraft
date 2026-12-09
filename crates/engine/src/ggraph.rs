@@ -103,7 +103,7 @@ impl Engine {
         let mut warnings: Vec<String> = command
             .skipped
             .iter()
-            .map(|s| format!("GGRAPH: {s} is not supported yet and is skipped"))
+            .map(|s| format!("GGRAPH: {s} is not supported and is skipped"))
             .collect();
         let charts = {
             let data = self.active()?;
@@ -776,7 +776,7 @@ fn settings(
             warn(line, format!("{kind} could not be read and is skipped"));
             continue;
         };
-        let skip = |what: &str| format!("{kind} {what} is not supported yet and is skipped");
+        let skip = |what: &str| format!("{kind} {what} is not supported and is skipped");
         match (kind, body) {
             ("SOURCE", GplExpr::Assign(name, source)) => {
                 let id = match &**source {
@@ -825,7 +825,7 @@ fn settings(
                         other => warn(
                             line,
                             format!(
-                                "DATA {name}: {} is not supported yet and is skipped",
+                                "DATA {name}: {} is not supported and is skipped",
                                 other.head()
                             ),
                         ),
@@ -979,7 +979,7 @@ fn settings(
             ("SOURCE" | "DATA" | "SCALE" | "GUIDE" | "ELEMENT", _) => {
                 warn(line, skip(body.head()));
             }
-            _ => warn(line, format!("{kind} is not supported yet and is skipped")),
+            _ => warn(line, format!("{kind} is not supported and is skipped")),
         }
     }
     Ok((s, elements))
@@ -1020,16 +1020,16 @@ fn draw(
         if function != "count" {
             warn(
                 e.line,
-                format!("summary.{function} of a histogram is not supported yet; it shows counts"),
+                format!("summary.{function} of a histogram is not supported; it shows counts"),
             );
         }
         if *binned {
-            warn(e.line, "the settings of bin.rect are not supported yet; the bins are chosen as FREQUENCIES chooses them".into());
+            warn(e.line, "the settings of bin.rect are not supported; the bins are chosen as FREQUENCIES chooses them".into());
         }
         if e.color.is_some() {
             warn(
                 e.line,
-                "color in a histogram is not supported yet and is skipped".into(),
+                "color in a histogram is not supported and is skipped".into(),
             );
         }
         let mut normal = false;
@@ -1326,7 +1326,7 @@ fn categorical(
                 None => {
                     warn(
                         e.line,
-                        format!("ELEMENT with summary.{name} is not supported yet and is skipped"),
+                        format!("ELEMENT with summary.{name} is not supported and is skipped"),
                     );
                     continue;
                 }
@@ -1340,8 +1340,8 @@ fn categorical(
             3 if s.cluster => (Some(2), Some(1), Some(0)),
             3 => {
                 return Err(Error(format!(
-                    "GGRAPH: line {}: a third dimension draws panels, which are not supported \
-                     yet; COORD: rect(dim(1,2), cluster(3)) clusters the bars instead",
+                    "GGRAPH: line {}: a third dimension draws panels, which are not supported; \
+                     COORD: rect(dim(1,2), cluster(3)) clusters the bars instead",
                     e.line
                 )));
             }

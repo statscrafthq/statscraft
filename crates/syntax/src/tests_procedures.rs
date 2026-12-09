@@ -237,7 +237,7 @@ fn crosstabs() {
     assert!(
         err("CROSSTABS a BY b /CELLS=BPROP.")
             .message
-            .contains("not supported yet")
+            .contains("not supported")
     );
     assert!(
         err("CROSSTABS a BY b /CELLS=BOGUS.")

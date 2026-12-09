@@ -42,7 +42,7 @@ impl Engine {
             None => command.clone(),
             Some(Some(model)) => {
                 return Err(Error(format!(
-                    "{name} APPLY of the named model '{model}' is not supported yet; APPLY \
+                    "{name} APPLY of the named model '{model}' is not supported; APPLY \
                      without a name uses the previous {name}"
                 )));
             }

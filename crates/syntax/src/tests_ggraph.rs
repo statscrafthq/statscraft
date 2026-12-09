@@ -169,7 +169,7 @@ fn errors_name_what_is_not_supported() {
         |rest: &str| format!("GGRAPH /GRAPHDATASET NAME=\"g\" {rest} /GRAPHSPEC SOURCE=INLINE.");
     assert_eq!(
         err(&base("VARIABLES=a RESPONSES(b)")),
-        "the function RESPONSES of GGRAPH is not supported yet"
+        "the function RESPONSES of GGRAPH is not supported"
     );
     assert_eq!(
         err(&base("VARIABLES=a MEANCI(b, 49)")),
@@ -201,15 +201,15 @@ fn errors_name_what_is_not_supported() {
     );
     assert_eq!(
         err(&base("VARIABLES=a DATAFILTER=a(VALUES=1)")),
-        "DATAFILTER of GGRAPH is not supported yet"
+        "DATAFILTER of GGRAPH is not supported"
     );
     assert_eq!(
         err(&base("VARIABLES=$set COUNT()")),
-        "a multiple response set in VARIABLES of GGRAPH is not supported yet"
+        "a multiple response set in VARIABLES of GGRAPH is not supported"
     );
     assert_eq!(
         err("GGRAPH /GRAPHDATASET NAME=\"g\" VARIABLES=a /GRAPHSPEC SOURCE=GPLFILE(\"x.gpl\")."),
-        "SOURCE=GPLFILE of GGRAPH is not supported yet"
+        "SOURCE=GPLFILE of GGRAPH is not supported"
     );
     assert_eq!(
         err("GGRAPH /GRAPHDATASET VARIABLES=a /GRAPHSPEC SOURCE=INLINE."),

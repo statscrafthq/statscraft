@@ -1128,9 +1128,8 @@ impl Engine {
             ));
         }
         if c.outfile.is_some() {
-            run.warnings.push(
-                "OUTFILE: model files are not written yet; the command ran without it".into(),
-            );
+            run.warnings
+                .push("OUTFILE: model files are not written; the command ran without it".into());
         }
         // PLOT
         let mut charts = Vec::new();

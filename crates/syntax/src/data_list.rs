@@ -118,7 +118,7 @@ fn input_format(p: &Parser, text: &str) -> PResult<Format> {
         return Err(SyntaxError::new(
             p.span(),
             format!(
-                "DATA LIST cannot read format {} yet",
+                "DATA LIST cannot read format {}",
                 parsed.kind.name().to_uppercase()
             ),
         )

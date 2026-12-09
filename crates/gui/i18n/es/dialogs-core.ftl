@@ -589,7 +589,7 @@ core-missing-unchanged = cambie, añada o quite un valor perdido
 core-nothing = nada
 core-listed-and = { $first } y { $last }
 core-listed-many = { $count } variables ({ $first }, ...)
-core-type-fixed = el tipo todavía no se puede cambiar
+core-type-fixed = el tipo no se puede cambiar aquí
 core-needs-name = una variable necesita un nombre
 core-not-a-format = { $text } no es un formato como F8.2 o A20
 core-pair-form = { $pair } necesita la forma valor = etiqueta

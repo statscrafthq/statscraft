@@ -3079,7 +3079,7 @@ mod tests {
                 "\"1 Male\" needs the form value = label",
             ),
             (Field::Missing, "a, b", "\"a\" is not a number"),
-            (Field::Type, "String", "the type cannot be changed yet"),
+            (Field::Type, "String", "the type cannot be changed here"),
             (Field::Name, " ", "a variable needs a name"),
         ] {
             assert_eq!(edit(&session, "age", field, text).unwrap_err(), error);

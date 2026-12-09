@@ -289,7 +289,7 @@ fn types_and_options_that_are_refused() {
     let cases = [
         (
             "SAVE TRANSLATE OUTFILE='a.sav' /TYPE=PC.",
-            "SAVE TRANSLATE /TYPE=PC is not supported yet; write CSV, TAB, STATA, SAS /VERSION=X, DB3, DB4 or XLS /VERSION=12",
+            "SAVE TRANSLATE /TYPE=PC is not supported; write CSV, TAB, STATA, SAS /VERSION=X, DB3, DB4 or XLS /VERSION=12",
         ),
         (
             "SAVE TRANSLATE OUTFILE='a.xls' /TYPE=XLS /VERSION=8.",
@@ -321,7 +321,7 @@ fn types_and_options_that_are_refused() {
         ),
         (
             "SAVE TRANSLATE OUTFILE='a.xlsx' /APPEND.",
-            "subcommand APPEND of SAVE TRANSLATE is not supported yet",
+            "subcommand APPEND of SAVE TRANSLATE is not supported",
         ),
         (
             "SAVE TRANSLATE OUTFILE='a.csv' /TEXTOPTIONS DELIMITER=',' DECIMAL=COMMA.",

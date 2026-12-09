@@ -19,7 +19,7 @@
 //!   delay and a transformation. AUTOOUTLIER (once per block) turns on the outlier search for
 //!   the types listed, additive and level shift by default; OUTLIER (repeatable) names one
 //!   outlier by its case or date and type.
-//! - OUTPMML is not supported yet.
+//! - OUTPMML is not supported.
 
 use crate::ast::{CasePoint, Command, VarItem};
 use crate::error::SyntaxError;
@@ -601,7 +601,7 @@ fn quoted_ids(p: &mut Parser) -> PResult<Vec<String>> {
 }
 
 fn not_supported(p: &Parser, start: usize, what: &str) -> SyntaxError {
-    error(p, start, format!("{what} is not supported yet"))
+    error(p, start, format!("{what} is not supported"))
 }
 
 pub(crate) fn tsmodel(p: &mut Parser) -> PResult<Command> {

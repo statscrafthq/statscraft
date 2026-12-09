@@ -156,7 +156,7 @@ impl Engine {
         };
         if let Some(model) = apply {
             return Err(Error(format!(
-                "CURVEFIT APPLY of the named model '{model}' is not supported yet; APPLY \
+                "CURVEFIT APPLY of the named model '{model}' is not supported; APPLY \
                  without a name uses the previous CURVEFIT"
             )));
         }
