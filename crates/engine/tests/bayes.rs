@@ -415,6 +415,49 @@ fn correlation_factors_and_posteriors() {
     }
 }
 
+/// Ten cases at 0.1, 0.15 and 0.2 and the same in hundredths. The middle of the range is 0.15,
+/// which (0.1 + 0.2) / 2 misses in binary (0.15000000000000002), so the four cases at 0.15
+/// must be counted at it, not below.
+const TENTHS: &str = "DATA LIST FREE /v y.
+BEGIN DATA
+0.1 3.1  0.15 4.2  0.15 4.9  0.2 6.3  0.1 6.8  0.15 8.4  0.2 8.9  0.1 10.2  0.15 10.8  0.2 12.5
+END DATA.
+COMPUTE v100 = v * 100.
+";
+
+// R: lab/oracles/pat-18-21 (midpoint.R): groups of 3 and 7, t.test with equal variances;
+// 7 successes of 10 and the conjugate Beta(1, 1) prior give the posterior Beta(8, 4).
+#[test]
+fn midpoint_takes_the_values_equal_to_it_in_any_unit() {
+    for v in ["v", "v100"] {
+        let (tables, _) = run(&format!(
+            "{TENTHS}BAYES INDEPENDENT /INFERENCE VARIABLES=y GROUP={v} SELECT=MIDPOINT \
+             ANALYSIS=BAYESFACTOR."
+        ));
+        let stats = find(&tables, "Group Statistics");
+        assert_eq!((at(stats, 0, "N"), at(stats, 1, "N")), (3.0, 7.0));
+        let t = find(&tables, "Bayes Factor for Independent Samples");
+        close(at(t, 0, "Mean Difference"), 1.3, 1e-10);
+        close(at(t, 0, "t"), 0.591243665215305, 1e-10);
+        close(at(t, 0, "Sig. (2-tailed)"), 0.570680958490212, 1e-8);
+        let (tables, _) = run(&format!(
+            "{TENTHS}BAYES ONESAMPLE /INFERENCE DISTRIBUTION=BINOMIAL VARIABLES={v} \
+             ANALYSIS=POSTERIOR /DATA VARIABLES={v} SUCCESS=MIDPOINT /PRIOR TYPE=CONJUGATE(1 1)."
+        ));
+        posterior(
+            find(&tables, "Posterior Distribution of the Proportion"),
+            0,
+            [
+                0.7,
+                0.666666666666667,
+                0.0170940170940171,
+                0.390257440427579,
+                0.890736556180902,
+            ],
+        );
+    }
+}
+
 #[test]
 fn errors_and_warnings() {
     assert!(
