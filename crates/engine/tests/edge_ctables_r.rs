@@ -83,7 +83,8 @@ fn check(tables: &[Table], expected: &[(&str, &str, &str, f64)]) {
         if want.is_nan() {
             // no cases: empty; cases but no value: the period of FORMAT MISSING
             assert!(
-                matches!(&t.rows[r][c], Cell::Empty) || matches!(&t.rows[r][c], Cell::Text(x) if x == "."),
+                matches!(&t.rows[r][c], Cell::Empty)
+                    || matches!(&t.rows[r][c], Cell::Text(x) if x == "."),
                 "{title} / {row} / {column}: {:?}",
                 t.rows[r][c]
             );

@@ -340,7 +340,10 @@ END DATA.
             .collect()
     };
     let rows = shown("CTABLES /TABLE g [C] > x [COUNT, MEAN, STDDEV].");
-    assert_eq!(rows[0], [Cell::Number(1.0), Cell::Number(4.0), Cell::Text(".".into())]);
+    assert_eq!(
+        rows[0],
+        [Cell::Number(1.0), Cell::Number(4.0), Cell::Text(".".into())]
+    );
     assert!(matches!(rows[1][2], Cell::Number(_)), "{:?}", rows[1]);
     let rows = shown("CTABLES /FORMAT MISSING='n/a' /TABLE g [C] > x [COUNT, MEAN, STDDEV].");
     assert_eq!(rows[0][2], Cell::Text("n/a".into()));
@@ -403,7 +406,9 @@ END DATA.
             .collect()
     };
     assert_eq!(
-        counts("CTABLES /TABLE d [C][COUNT] /CATEGORIES VARIABLES=d ['01-JAN-2020', '15-OCT-1582']."),
+        counts(
+            "CTABLES /TABLE d [C][COUNT] /CATEGORIES VARIABLES=d ['01-JAN-2020', '15-OCT-1582']."
+        ),
         [2.0, 1.0]
     );
     assert_eq!(
@@ -432,8 +437,14 @@ END DATA.
         ),
         [1.0, 1.0, 1.0, 1.0, 3.0]
     );
-    let e = error(data, "CTABLES /TABLE g [COUNT] /CATEGORIES VARIABLES=g ['1'].");
+    let e = error(
+        data,
+        "CTABLES /TABLE g [COUNT] /CATEGORIES VARIABLES=g ['1'].",
+    );
     assert!(e.contains("g is numeric"), "{e}");
-    let e = error(data, "CTABLES /TABLE d [C][COUNT] /CATEGORIES VARIABLES=d ['2020-13-45'].");
+    let e = error(
+        data,
+        "CTABLES /TABLE d [C][COUNT] /CATEGORIES VARIABLES=d ['2020-13-45'].",
+    );
     assert!(e.contains("not a value in the DATE11 format of d"), "{e}");
 }

@@ -1503,7 +1503,13 @@ fn the_caption_of_means_by_a_set_pools_only_the_pair() {
             .iter()
             .find_map(|t| t.caption.clone().filter(|c| c.contains("column means")))
             .expect("a caption of the test");
-        assert!(!caption.contains("pooled from all tested categories,"), "{caption}");
-        assert!(caption.contains("pooled from the two categories compared"), "{caption}");
+        assert!(
+            !caption.contains("pooled from all tested categories,"),
+            "{caption}"
+        );
+        assert!(
+            caption.contains("pooled from the two categories compared"),
+            "{caption}"
+        );
     }
 }

@@ -709,9 +709,17 @@ fn not_quoted(variable: &Variable, text: &str, what: &str) -> String {
 /// Whether `key` lies from `low` to `high` (None: open), both ends included.
 fn in_quoted_range(key: &Key, low: &Option<Key>, high: &Option<Key>) -> bool {
     use std::cmp::Ordering::{Greater, Less};
-    let same_kind = |b: &Key| matches!((key, b), (Key::Number(_), Key::Number(_)) | (Key::Text(_), Key::Text(_)));
-    low.as_ref().is_none_or(|l| same_kind(l) && key.compare(l) != Less)
-        && high.as_ref().is_none_or(|h| same_kind(h) && key.compare(h) != Greater)
+    let same_kind = |b: &Key| {
+        matches!(
+            (key, b),
+            (Key::Number(_), Key::Number(_)) | (Key::Text(_), Key::Text(_))
+        )
+    };
+    low.as_ref()
+        .is_none_or(|l| same_kind(l) && key.compare(l) != Less)
+        && high
+            .as_ref()
+            .is_none_or(|h| same_kind(h) && key.compare(h) != Greater)
 }
 
 fn in_range(key: &Key, low: &Bound, high: &Bound) -> bool {
@@ -832,12 +840,15 @@ fn categories(
                 .collect::<Result<_, _>>()?;
             // the values the list names, alone or in a range, which OTHERNM leaves out
             let named = |k: &Key| {
-                items.iter().zip(&ranges).any(|(item, range)| match (item, range) {
-                    (CategoryItem::Value(v), _) => key(v).is_ok_and(|v| v == *k),
-                    (CategoryItem::Range(low, high), _) => in_range(k, low, high),
-                    (_, Some((low, high))) => in_quoted_range(k, low, high),
-                    _ => false,
-                })
+                items
+                    .iter()
+                    .zip(&ranges)
+                    .any(|(item, range)| match (item, range) {
+                        (CategoryItem::Value(v), _) => key(v).is_ok_and(|v| v == *k),
+                        (CategoryItem::Range(low, high), _) => in_range(k, low, high),
+                        (_, Some((low, high))) => in_quoted_range(k, low, high),
+                        _ => false,
+                    })
             };
             let ascending = |keep: &dyn Fn(&Key) -> bool| {
                 let mut found: Vec<Key> = seen.iter().filter(|k| keep(k)).cloned().collect();

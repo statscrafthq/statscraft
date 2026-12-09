@@ -411,11 +411,8 @@ pub(super) fn check_functions(
                 s.function.name()
             )));
         }
-        let total_n = totals
-            && matches!(
-                s.function.statistic,
-                Statistic::Validn | Statistic::Totaln
-            );
+        let total_n =
+            totals && matches!(s.function.statistic, Statistic::Validn | Statistic::Totaln);
         if var.set.is_some() && !responses && !total_n && super::scale_only(s.function) {
             return Err(Error(format!(
                 "/TABLE: summary function {} applies only to scale variables, and {name} is a multiple response set",

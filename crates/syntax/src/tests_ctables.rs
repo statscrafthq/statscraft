@@ -667,7 +667,9 @@ fn smissing_variable_or_listwise() {
 
 #[test]
 fn quoted_values_make_ranges_in_lists_and_computed_categories() {
-    let c = one("CTABLES /TABLE s /CATEGORIES VARIABLES=s ['a' THRU 'm', LO THRU 'c', 'x' THRU HI, 'q', 1 THRU 2].");
+    let c = one(
+        "CTABLES /TABLE s /CATEGORIES VARIABLES=s ['a' THRU 'm', LO THRU 'c', 'x' THRU HI, 'q', 1 THRU 2].",
+    );
     assert_eq!(
         c.tables[0].categories[0].values,
         Some(vec![

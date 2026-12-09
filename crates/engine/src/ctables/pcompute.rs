@@ -223,7 +223,9 @@ fn calc(
                     .filter(|&k| {
                         let c = &list.categories[k];
                         c.computed.is_none()
-                            && c.key.as_ref().is_some_and(|key| in_quoted_range(key, &low, &high))
+                            && c.key
+                                .as_ref()
+                                .is_some_and(|key| in_quoted_range(key, &low, &high))
                     })
                     .collect(),
             )
