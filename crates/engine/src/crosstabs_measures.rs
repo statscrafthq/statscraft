@@ -690,6 +690,8 @@ pub(crate) struct Cmh {
     pub(crate) homogeneity: Option<(f64, f64, f64)>,
     /// Cochran's and Mantel-Haenszel's chi-squares (1 degree of freedom).
     pub(crate) independence: (Option<f64>, Option<f64>),
+    /// Why Cochran's and Mantel-Haenszel's chi-squares are None, when they are.
+    pub(crate) independence_why: (Option<&'static str>, Option<&'static str>),
     /// The common odds ratio, the standard error of its log and the significance against the
     /// null value.
     pub(crate) odds: Option<(f64, f64, f64)>,
@@ -709,8 +711,11 @@ pub(crate) fn cmh(strata: &[[f64; 4]], null_odds: f64) -> Cmh {
     let (mut mh_gap, mut mh_var) = (0.0, 0.0);
     let mut cochran_any = false;
     let mut mh_any = false;
+    // a stratum with both rows and columns filled but a total weight of 1 or less
+    let mut small = false;
     for s in &strata {
         let (n, r1, r2, c1, c2) = margins(s);
+        small |= n <= 1.0 && r1 > 0.0 && r2 > 0.0 && c1 > 0.0 && c2 > 0.0;
         let p = c1 / n;
         if r1 > 0.0 && r2 > 0.0 {
             gap += s[0] - r1 * c1 / n;
@@ -725,6 +730,15 @@ pub(crate) fn cmh(strata: &[[f64; 4]], null_odds: f64) -> Cmh {
     }
     let cochran = cochran_any.then(|| gap * gap / cochran_var);
     let mantel = mh_any.then(|| (mh_gap.abs() - 0.5).max(0.0).powi(2) / mh_var);
+    let unfilled = "no stratum has both rows and both columns filled";
+    let independence_why = (
+        (!cochran_any).then_some(unfilled),
+        (!mh_any).then_some(if small {
+            "every stratum with both rows and both columns filled has a total weight of 1 or less"
+        } else {
+            unfilled
+        }),
+    );
 
     // the Mantel-Haenszel common odds ratio and the variance of its log (Robins and others)
     let (mut r, mut s_, mut pr, mut ps_qr, mut qs) = (0.0, 0.0, 0.0, 0.0, 0.0);
@@ -792,6 +806,7 @@ pub(crate) fn cmh(strata: &[[f64; 4]], null_odds: f64) -> Cmh {
     Cmh {
         homogeneity,
         independence: (cochran, mantel),
+        independence_why,
         odds,
     }
 }

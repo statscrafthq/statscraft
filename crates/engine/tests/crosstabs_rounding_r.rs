@@ -409,3 +409,35 @@ CROSSTABS VARIABLES=a(1,9) b(1,2) /TABLES=a BY b /MISSING=REPORT /BARCHART.";
     let counts: Vec<&[f64]> = chart.series.iter().map(|s| &s.values[..]).collect();
     assert_eq!(counts, [&[1.0, 1.0, 1.0][..], &[1.0, 0.0, 2.0][..]]);
 }
+
+/// PAT-17. Two strata of five cases with weight 0.15 (0.75 each): Cochran's chi-square needs
+/// only both rows and columns filled, Mantel-Haenszel's also a stratum of total weight above 1
+/// (its variance divides by n - 1), so its row is empty and a warning says why.
+#[test]
+fn mantel_haenszel_without_a_stratum_above_one_says_why_it_is_empty() {
+    let data = "DATA LIST FREE /a b g.
+BEGIN DATA
+1 1 1  1 2 1  2 1 1  2 2 1  2 2 1  1 1 2  1 2 2  2 1 2  2 2 2  1 1 2
+END DATA.
+COMPUTE w = 0.15.
+WEIGHT BY w.
+";
+    let (t, warnings) = run(data, "CROSSTABS a BY b BY g /STATISTICS=CMH(1).");
+    let table = t
+        .iter()
+        .find(|t| t.title == "Tests of Conditional Independence: a by b by g")
+        .expect("the independence tests");
+    assert!(matches!(table.rows[0][1], Cell::Number(_)), "{:?}", table.rows[0]);
+    assert!(
+        table.rows[1][1..].iter().all(|c| matches!(c, Cell::Empty)),
+        "{:?}",
+        table.rows[1]
+    );
+    assert!(
+        warnings.iter().any(|w| w.contains(
+            "no Mantel-Haenszel chi-square for a by b by g: every stratum with both rows and both columns filled has a total weight of 1 or less"
+        )),
+        "{warnings:?}"
+    );
+    assert!(!warnings.iter().any(|w| w.contains("no Cochran's")), "{warnings:?}");
+}

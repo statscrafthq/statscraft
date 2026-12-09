@@ -671,3 +671,42 @@ fn survival_says_so_when_no_case_is_left_for_a_table() {
          /STATUS=outcome(1).");
     assert!(!tables.is_empty() && warnings.is_empty(), "{warnings:?}");
 }
+
+#[test]
+fn km_tests_without_a_usable_risk_set_say_why_they_are_empty() {
+    // PAT-17. Ten cases of weight 0.08: every risk set weighs 0.8 or less, and a risk set of
+    // total weight 1 or less adds nothing to the log rank family of statistics, so all three
+    // tests are empty; each now comes with a warning that gives the reason.
+    let (tables, _, warnings, _) = run("DATA LIST FREE /t st g.
+BEGIN DATA
+2 1 1  3 1 1  5 0 1  6 1 1  7 1 2  8 0 2  9 1 2  11 1 2  12 0 2  14 1 2
+END DATA.
+COMPUTE w = 0.08.
+WEIGHT BY w.
+KM t BY g /STATUS=st(1) /TEST=LOGRANK BRESLOW TARONE.");
+    let overall = table(&tables, "Overall Comparisons");
+    assert_eq!(overall.rows.len(), 3);
+    for row in &overall.rows {
+        assert!(row[1..].iter().all(|c| matches!(c, Cell::Empty)), "{row:?}");
+    }
+    for name in ["Log Rank (Mantel-Cox)", "Breslow (Generalized Wilcoxon)", "Tarone-Ware"] {
+        assert!(
+            warnings.iter().any(|w| w.contains(&format!(
+                "no {name} test: every time with an event has cases of total weight 1 or less at risk"
+            ))),
+            "{name}: {warnings:?}"
+        );
+    }
+    // without events there is nothing to test, and the warning says that instead
+    let (_, _, warnings, _) = run("DATA LIST FREE /t st g.
+BEGIN DATA
+2 0 1  3 0 1  5 0 2  6 0 2
+END DATA.
+KM t BY g /STATUS=st(1) /TEST=LOGRANK.");
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("no Log Rank (Mantel-Cox) test: there are no events")),
+        "{warnings:?}"
+    );
+}

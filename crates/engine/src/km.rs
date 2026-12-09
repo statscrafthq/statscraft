@@ -240,15 +240,17 @@ pub(crate) fn default_trend(g: usize) -> Vec<f64> {
 }
 
 /// The test statistic and its degrees of freedom. `strata` holds, per stratum, each case
-/// with the index of its level among `g`.
+/// with the index of its level among `g`. Err says why there is no statistic.
 pub(crate) fn test_statistic(
     strata: &[Vec<(usize, Obs)>],
     g: usize,
     test: KmTest,
     trend: Option<&[f64]>,
-) -> Option<(f64, usize)> {
+) -> Result<(f64, usize), &'static str> {
     let mut u = vec![0.0; g];
     let mut v = vec![vec![0.0; g]; g];
+    // event times that add to U and V, and those left out for a risk set of weight 1 or less
+    let (mut used, mut small) = (0usize, 0usize);
     for stratum in strata {
         let mut cases = stratum.clone();
         cases.sort_by(|a, b| a.1.time.total_cmp(&b.1.time));
@@ -267,7 +269,11 @@ pub(crate) fn test_statistic(
             let n: f64 = at_risk.iter().sum();
             let dt: f64 = d.iter().sum();
             // one case at risk adds nothing to U or V
+            if dt > 0.0 && n <= 1.0 {
+                small += 1;
+            }
             if dt > 0.0 && n > 1.0 {
+                used += 1;
                 let w = match test {
                     KmTest::Logrank => 1.0,
                     KmTest::Breslow => n,
@@ -290,20 +296,37 @@ pub(crate) fn test_statistic(
             i += same;
         }
     }
+    if used == 0 {
+        return Err(if small > 0 {
+            "every time with an event has cases of total weight 1 or less at risk"
+        } else {
+            "there are no events"
+        });
+    }
+    // V is 0 when at every event time only one level is at risk or every case at risk fails
+    let no_spread = "the risk sets at the event times leave the statistic no variance";
     if let Some(t) = trend {
         let tu: f64 = t.iter().zip(&u).map(|(a, b)| a * b).sum();
         let tvt: f64 = (0..g)
             .map(|j| (0..g).map(|l| t[j] * v[j][l] * t[l]).sum::<f64>())
             .sum();
-        return (tvt > 0.0).then(|| (tu * tu / tvt, 1));
+        return if tvt > 0.0 {
+            Ok((tu * tu / tvt, 1))
+        } else {
+            Err(no_spread)
+        };
     }
-    let m = g.checked_sub(1)?;
+    let m = g.checked_sub(1).ok_or(no_spread)?;
     let sub: Vec<Vec<f64>> = v[..m].iter().map(|r| r[..m].to_vec()).collect();
     let (inverse, rank) = ginverse(&sub, 1e-10);
     let chi: f64 = (0..m)
         .map(|j| (0..m).map(|l| u[j] * inverse[j][l] * u[l]).sum::<f64>())
         .sum();
-    (rank > 0).then_some((chi.max(0.0), rank))
+    if rank > 0 {
+        Ok((chi.max(0.0), rank))
+    } else {
+        Err(no_spread)
+    }
 }
 
 /// The value matches one of the values or ranges of STATUS (KM, SURVIVAL and COXREG).
@@ -914,12 +937,32 @@ impl Engine {
                             row.push(Cell::Text(level_text(&level_keys[*b])));
                         }
                         match result {
-                            Some((chi, df)) => row.extend([
+                            Ok((chi, df)) => row.extend([
                                 Cell::Number(chi),
                                 Cell::Number(df as f64),
                                 Cell::Number(chi_square_p(chi, df as f64)),
                             ]),
-                            None => row.extend([Cell::Empty, Cell::Empty, Cell::Empty]),
+                            Err(why) => {
+                                row.extend([Cell::Empty, Cell::Empty, Cell::Empty]);
+                                let mut place = String::new();
+                                if let Some(s) = s {
+                                    place.push_str(&format!(
+                                        " in stratum {}",
+                                        stratum_text(&strata_list[*s].key)
+                                    ));
+                                }
+                                if let Some((a, b)) = pair {
+                                    place.push_str(&format!(
+                                        " for {} against {}",
+                                        level_text(&level_keys[*a]),
+                                        level_text(&level_keys[*b])
+                                    ));
+                                }
+                                let w = format!("no {} test{place}: {why}", test_name(test));
+                                if !warnings.iter().any(|x| *x == w) {
+                                    warnings.push(w);
+                                }
+                            }
                         }
                         rows.push(row);
                     }

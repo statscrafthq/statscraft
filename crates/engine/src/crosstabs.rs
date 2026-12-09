@@ -870,7 +870,7 @@ fn tables(
         ));
     }
     if command.measures.contains(&CrosstabsMeasure::Cmh) {
-        out.extend(cmh_tables(&blocks, command.cmh_odds, &title));
+        out.extend(cmh_tables(&blocks, command.cmh_odds, &title, warnings));
     }
     // REPORT: the chart takes the user-missing values that occur as well
     let charted = match (&reported_keys, command.barchart) {
@@ -987,7 +987,12 @@ fn write_records(
 
 /// The CMH tables: the layers are the strata, each a 2 x 2 table over the two values the row
 /// and the column variable take in all of them.
-fn cmh_tables(blocks: &[Block], null_odds: f64, title: &str) -> Vec<Table> {
+fn cmh_tables(
+    blocks: &[Block],
+    null_odds: f64,
+    title: &str,
+    warnings: &mut Vec<String>,
+) -> Vec<Table> {
     let mut rows: Vec<&Key> = blocks.iter().flat_map(|b| &b.rows).collect();
     let mut columns: Vec<&Key> = blocks.iter().flat_map(|b| &b.columns).collect();
     for keys in [&mut rows, &mut columns] {
@@ -1057,6 +1062,16 @@ fn cmh_tables(blocks: &[Block], null_odds: f64, title: &str) -> Vec<Table> {
         chi_row("Tarone's", tarone, df),
     ];
     let (cochran, mantel) = result.independence;
+    let (cochran_why, mantel_why) = result.independence_why;
+    for (name, why) in [("Cochran's", cochran_why), ("Mantel-Haenszel", mantel_why)] {
+        if let Some(why) = why {
+            let warning =
+                format!("CROSSTABS: no {name} chi-square for {title}: {why}, so the row is empty");
+            if !warnings.contains(&warning) {
+                warnings.push(warning);
+            }
+        }
+    }
     let independence = vec![
         chi_row("Cochran's", cochran, 1.0),
         chi_row("Mantel-Haenszel", mantel, 1.0),
