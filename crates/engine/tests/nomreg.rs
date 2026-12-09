@@ -1051,3 +1051,20 @@ fn quasi_complete_separation_is_found_when_lconverge_ends_the_fit() {
     );
     assert!(value(&t, PE, "1 / km", "Std. Error") > 0.0);
 }
+
+/// PRINT=IC alone used to show nothing: the AIC and BIC of the final model live in the Model
+/// Fitting Information table, which a PRINT list without MFI left out. IC now shows it, with
+/// the values of the reference fit (as in the main-effects test).
+#[test]
+fn print_ic_alone_shows_the_information_criteria() {
+    for print in ["IC", "IC LRT"] {
+        let mut engine = Engine::default();
+        let t = run(
+            &mut engine,
+            &format!("{DATA}NOMREG mode BY district WITH km /PRINT={print}."),
+        );
+        check(&t, MFI, "Final", "Model Fitting Criteria / AIC", 158.367209019);
+        check(&t, MFI, "Final", "Model Fitting Criteria / BIC", 177.522802256);
+        check(&t, MFI, "Final", M2LL, 142.367209019);
+    }
+}

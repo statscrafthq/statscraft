@@ -46,6 +46,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - PLUM also finds separation when LCONVERGE ends the fit early: it no longer shows the estimates of separated data with standard errors and no warning.
 - [NOMREG](docs/commands/nomreg.md) finds quasi-complete separation when LCONVERGE ends the fit early, and shows the estimates of separated data without standard errors.
 - [CSORDINAL](docs/commands/csordinal.md) finds quasi-complete separation as PLUM does, also when LCONVERGE ends the fit, instead of showing a coefficient of -102 with a standard error of 0.9.
+- [NOMREG](docs/commands/nomreg.md) PRINT=IC alone shows the Model Fitting Information table with AIC and BIC, instead of nothing.
 
 ## 0.62.0 (2026-12-08)
 
