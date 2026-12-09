@@ -149,6 +149,7 @@ mod logistic;
 mod logistic_audit_r;
 mod logistic_r;
 mod loglinear;
+mod loglinear_fit_rules;
 mod loglinear_general;
 mod long_text_roundtrip;
 mod loops;

@@ -22,7 +22,8 @@
 //!   solves (X'MX) b = X'(m log(m / z) + n - m). It stops when every fitted value changes by
 //!   less than CONVERGE, either absolutely or relative to its value, and the root mean square
 //!   of the score of the parameters other than the constant is below CONVERGE; at most ITERATE
-//!   steps.
+//!   steps. When the mean count is below 1, the absolute change and the score are judged
+//!   against CONVERGE times that mean (they are in count units).
 //! - The covariance of the estimates is (X'MX)^-1. Pearson chi-square; likelihood ratio
 //!   2 sum(n log(n/m) - (n - m)) (Poisson) or 2 sum n log(n/m) (multinomial). df: cells less
 //!   the non-redundant columns less the structural zeros and cells fitted as 0.
@@ -1264,6 +1265,17 @@ pub(crate) fn newton(
             })
             .collect()
     };
+    // The absolute change and the score are in count units, so a table of fractional counts
+    // (weights such as cnt / 1E5) met them before the fit had moved: they are judged against
+    // CONVERGE times the mean count when that is below 1, the manual's rule for counts of 1 and
+    // more.
+    let used = (0..cells).filter(|&i| in_use[i]).count();
+    let mean_count = (0..cells)
+        .filter(|&i| in_use[i])
+        .map(|i| n[i])
+        .sum::<f64>()
+        / used.max(1) as f64;
+    let unit = if mean_count > 0.0 { mean_count.min(1.0) } else { 1.0 };
     let mut beta = vec![0.0; p];
     let mut steps = Vec::new();
     let mut converged = false;
@@ -1318,7 +1330,7 @@ pub(crate) fn newton(
             relative,
             score,
         });
-        if (relative < converge || absolute < converge) && score < converge {
+        if (relative < converge || absolute < converge * unit) && score < converge * unit {
             converged = true;
             break;
         }
