@@ -25,7 +25,9 @@ fn number_format(format: &str, value: f64) -> String {
     };
     match kind.to_ascii_uppercase().as_str() {
         "PCT" => format!("{fixed}\"%\""),
-        "COMMA" => format!("#,##{fixed}"),
+        // DOT groups with periods and COMMA with commas; Excel places both marks by the
+        // reader's locale, so both are grouped thousands
+        "COMMA" | "DOT" => format!("#,##{fixed}"),
         "DOLLAR" => format!("\"$\"#,##{fixed}"),
         "E" => format!("{fixed}E+000"),
         "NEGPAREN" => format!("{fixed};\"(\"{fixed}\")\""),
@@ -165,6 +167,8 @@ mod tests {
             ("PCT40.0", 50.0, "0\"%\""),
             ("COMMA10.0", 1234.0, "#,##0"),
             ("COMMA12.1", 1234567.5, "#,##0.0"),
+            ("DOT12.2", 9350.75, "#,##0.00"),
+            ("DOT10.0", 1234.0, "#,##0"),
             ("DOLLAR10.2", 207.045, "\"$\"#,##0.00"),
             ("DOLLAR9.0", -1234.0, "\"$\"#,##0"),
             ("N8", 7.0, "0"),
