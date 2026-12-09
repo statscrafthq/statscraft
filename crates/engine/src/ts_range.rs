@@ -14,6 +14,8 @@
 //! - A date start is the first case of that date, a date end the last; a date end past the
 //!   file is counted on from the DATE specification.
 //! - PREDICT without an end, starting past the file, forecasts that one case.
+//! - A PREDICT period that ends before a split group's forecasts would start gives that group
+//!   no forecasts; it is estimated as without PREDICT.
 //! - Forecasting procedures run on the whole split group or file and apply USE themselves;
 //!   only an unsplit, unfiltered file is extended, and only when the procedure saves
 //!   variables.
@@ -215,6 +217,16 @@ impl Engine {
                     ))
                 })?,
         };
+        // in a split group a period that ends before the group's own forecasts would start
+        // lies in an earlier group: this group is estimated with no forecasts; a period written
+        // backwards stays an error
+        let backwards = matches!(
+            (&range.first, &range.last),
+            (Some(CasePoint::Case(a)), Some(CasePoint::Case(b))) if a > b
+        );
+        if end < start && numbers.is_some() && !backwards {
+            return Ok(Some((start, start - 1)));
+        }
         if end < start {
             return Err(Error(format!(
                 "PREDICT {} ends before it starts",

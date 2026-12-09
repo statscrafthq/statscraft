@@ -244,6 +244,25 @@ fn split_groups_are_blocks_of_one_table() {
     assert!((sse[1] - 1.5).abs() < 1e-12);
 }
 
+// A PREDICT period inside the second split group does not reach the first: the first group
+// is still fitted, as without PREDICT (sum of squared errors 14), not left out.
+#[test]
+fn a_predict_period_that_misses_a_split_group_leaves_it_in() {
+    let data = "DATA LIST FREE /g e.\nBEGIN DATA\n1 1\n1 -2\n1 3\n2 0.5\n2 0.5\n2 -1\nEND DATA.\nSPLIT FILE BY g.\n";
+    let t = run_on(data, "PREDICT 6 THRU 6.\nFIT e.");
+    let sse: Vec<f64> = t
+        .iter()
+        .filter(|t| t.title == "Fit Statistics")
+        .flat_map(|t| &t.rows)
+        .filter(|r| r.iter().any(|c| matches!(c, Cell::Text(s) if s == "Sum of Squared Errors")))
+        .filter_map(|r| r.iter().find_map(|c| match c {
+            Cell::Number(n) => Some(*n),
+            _ => None,
+        }))
+        .collect();
+    assert!(sse.iter().any(|s| (s - 14.0).abs() < 1e-12), "{sse:?}");
+}
+
 #[test]
 fn fit_is_checked() {
     assert!(error(SERIES, "FIT.").contains("no procedure has saved an ERR_n series"));
