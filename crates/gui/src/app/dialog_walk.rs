@@ -3535,7 +3535,8 @@ const MAXIMAL_WARNINGS: &[(&str, &str)] = &[
     ("Runs Test", "has several modes"),
     (
         "Several Independent Samples Tests",
-        "needs too many steps; the asymptotic one is shown",
+        // the exact walks stop at their step or state limit on this sample
+        "; the asymptotic one is shown",
     ),
     (
         "Several Related Samples Tests",
