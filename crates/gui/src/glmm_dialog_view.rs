@@ -50,6 +50,7 @@ pub fn glmm(ui: &mut Ui, d: &mut GenlinMixed, picked: &mut Vec<String>) {
         if kronecker(GLMM_RESIDUALS[d.residual].0) {
             target_list(ui, t("models-adv-kronecker"), &mut d.kronecker, picked);
         }
+        target_list(ui, t("models-glmm-grouping"), &mut d.grouping, picked);
     }
     ui.add_space(6.0);
     target_one(ui, t("models-glmm-target"), &mut d.target, picked);
@@ -137,6 +138,7 @@ pub fn glmm(ui: &mut Ui, d: &mut GenlinMixed, picked: &mut Vec<String>) {
                         ui.weak(t("models-glmm-no-subjects"));
                     }
                     name_checkboxes(ui, &d.subjects, &mut b.subjects);
+                    target_list(ui, t("models-glmm-grouping"), &mut b.grouping, picked);
                     ui.checkbox(&mut b.solution, t("models-glmm-random-solution"));
                 });
                 ui.separator();

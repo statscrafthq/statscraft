@@ -1112,6 +1112,7 @@ models-adv-coordinates = Koordinaten
 models-adv-spatial-needs-coordinates = ein räumlicher Kovarianztyp braucht die Koordinatenvariablen
 models-adv-kronecker = Kronecker-Variablen
 models-adv-kronecker-needs-variables = ein Kronecker-Kovarianztyp braucht die Variablen seines ersten Faktors
+models-glmm-grouping = Gruppierungsfelder (eigene Parameter je Wert)
 models-adv-tick-subjects = markieren Sie unter den zufälligen Effekten jedes Subjekt, oder fügen Sie wiederholte Variablen hinzu
 models-adv-g-needs-random = Die Kovarianz der zufälligen Effekte braucht zufällige Effekte
 models-adv-r-needs-repeated = Die Kovarianz der Residuen braucht wiederholte Variablen

@@ -133,6 +133,8 @@ pub struct RandomBlock {
     pub subjects: Vec<String>,
     /// Index into `GLMM_COVARIANCES`.
     pub covariance: usize,
+    /// The fields whose value combinations each get their own parameters (GROUPING).
+    pub grouping: Vec<String>,
     /// The predicted random effects of every subject.
     pub solution: bool,
 }
@@ -144,6 +146,7 @@ impl Default for RandomBlock {
             terms: Terms::default(),
             subjects: Vec::new(),
             covariance: 0,
+            grouping: Vec::new(),
             solution: false,
         }
     }
@@ -205,6 +208,8 @@ pub struct GenlinMixed {
     pub coordinates: Vec<String>,
     /// The fields of the first factor of a Kronecker structure.
     pub kronecker: Vec<String>,
+    /// The fields whose value combinations each get their own residual parameters (GROUPING).
+    pub grouping: Vec<String>,
     pub emmeans: Vec<EmmeansBlock>,
     /// Covariates held at a value, as `name=value` separated by spaces; empty: at their mean.
     pub control: String,
@@ -252,6 +257,7 @@ impl Default for GenlinMixed {
             residual: 0,
             coordinates: Vec::new(),
             kronecker: Vec::new(),
+            grouping: Vec::new(),
             emmeans: Vec::new(),
             control: String::new(),
             transformed: false,
@@ -405,6 +411,9 @@ impl GenlinMixed {
                     text.push_str(&format!(" KRONECKER_MEASURES={}", self.kronecker.join("*")));
                 }
             }
+            if !self.grouping.is_empty() {
+                text.push_str(&format!(" GROUPING={}", self.grouping.join("*")));
+            }
         }
         text.push_str(&format!("\n  /FIELDS TARGET={target}"));
         if let Some(t) = trials {
@@ -497,6 +506,9 @@ impl GenlinMixed {
                 line.push_str(" USE_INTERCEPT=TRUE");
             }
             line.push_str(&format!(" SUBJECTS={}", subjects.join("*")));
+            if !b.grouping.is_empty() {
+                line.push_str(&format!(" GROUPING={}", b.grouping.join("*")));
+            }
             if b.covariance > 0 {
                 line.push_str(&format!(
                     " COVARIANCE_TYPE={}",
@@ -743,6 +755,27 @@ mod tests {
              CONFIDENCE_METHOD(PROBABILITYIMPROVEMENT) MAX_CATEGORIES(5)\n  \
              /OUTFILE MODEL='it''s.json'."
         );
+    }
+
+    #[test]
+    fn grouping_fields_go_to_the_residuals_and_the_random_blocks() {
+        let mut d = model();
+        d.repeated = vec!["visit".into()];
+        d.residual = 4;
+        d.grouping = vec!["ward".into(), "shift".into()];
+        d.random[0].grouping = vec!["ward".into()];
+        let text = syntax(&d).unwrap();
+        assert!(
+            text.contains("REPEATED_MEASURES=visit COVARIANCE_TYPE=AR1 GROUPING=ward*shift\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("/RANDOM USE_INTERCEPT=TRUE SUBJECTS=clinic GROUPING=ward."),
+            "{text}"
+        );
+        // without repeated fields the residual grouping has nothing to group
+        d.repeated.clear();
+        assert!(!syntax(&d).unwrap().contains("ward*shift"));
     }
 
     #[test]

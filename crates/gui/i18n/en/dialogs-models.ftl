@@ -1112,6 +1112,7 @@ models-adv-coordinates = Coordinates
 models-adv-spatial-needs-coordinates = a spatial covariance type needs the coordinate variables
 models-adv-kronecker = Kronecker variables
 models-adv-kronecker-needs-variables = a Kronecker covariance type needs the variables of its first factor
+models-glmm-grouping = Grouping fields (own parameters per value)
 models-adv-tick-subjects = tick every subject under the random effects, or add repeated variables
 models-adv-g-needs-random = the covariance of the random effects needs random effects
 models-adv-r-needs-repeated = the covariance of the residuals needs repeated variables

@@ -1112,6 +1112,7 @@ models-adv-coordinates = Coordonnées
 models-adv-spatial-needs-coordinates = un type de covariance spatiale demande les variables de coordonnées
 models-adv-kronecker = Variables de Kronecker
 models-adv-kronecker-needs-variables = un type de covariance de Kronecker demande les variables de son premier facteur
+models-glmm-grouping = Champs de regroupement (paramètres propres à chaque valeur)
 models-adv-tick-subjects = cochez chaque sujet sous les effets aléatoires, ou ajoutez des variables répétées
 models-adv-g-needs-random = la covariance des effets aléatoires exige des effets aléatoires
 models-adv-r-needs-repeated = la covariance des résidus exige des variables répétées

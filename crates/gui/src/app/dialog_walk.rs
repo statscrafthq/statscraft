@@ -2871,6 +2871,7 @@ fn maximal(out: &Path, files: bool) -> Vec<Dialog> {
                 terms: terms(&[&["age"]]),
                 subjects: v(&["region"]),
                 covariance: 3,
+                grouping: Vec::new(),
                 solution: true,
             },
             RandomBlock {
