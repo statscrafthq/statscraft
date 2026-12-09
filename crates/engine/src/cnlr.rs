@@ -962,6 +962,7 @@ impl Engine {
             start,
             weights_vary,
             n,
+            left_out,
         } = self.prepare("CNLR", &setup)?;
         let p = theta.len();
         let cases = y.len();
@@ -1052,6 +1053,7 @@ impl Engine {
         }
         let theta = solution.theta.clone();
         let current = runner.run(&theta, true)?;
+        self.check_left_out("CNLR", &left_out, &current);
         let mut tables = Vec::new();
         let weights_sum_ok = used.iter().all(|&i| current.weight[i].is_finite());
         if squared && weights_sum_ok {

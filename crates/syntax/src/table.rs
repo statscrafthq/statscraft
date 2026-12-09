@@ -3470,7 +3470,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  keyword was written as) and the derivatives D.parameter (the first six letters of the parameter\n\
                  name) to the data, the predicted values with the label and format the model program gave them,\n\
                  the others with that format; a variable whose name is taken is not saved. A case whose dependent variable,\n\
-                 weight or predicted value is missing, or whose weight is zero or negative, is left out.",
+                 weight or predicted value at the starting values is missing, or whose weight is zero or negative, is left out; a\n\
+                 warning says when the estimates could compute a predicted value the starting values could not.",
         example: "MODEL PROGRAM b0=2 b1=0.3.\nCOMPUTE pred = b0 * EXP(b1 * dose).\nNLR response.",
         parse: nlr::nlr,
     },
