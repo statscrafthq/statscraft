@@ -23,8 +23,12 @@
 //! - The plans are built, not taken from a printed library: the runs are all vectors of
 //!   GF(p)^k (p = 2, 3, 5 or 7, at most 81 runs) and a factor of l levels reads a subspace of
 //!   dimension r (p^r >= l) of linear forms; factors with subspaces that meet only in 0 are
-//!   orthogonal. The full factorial is a candidate too, and wins a tie. Sizes can differ from
-//!   other programs' libraries (no 12, 18 or 20 run plans).
+//!   orthogonal. Besides these, two-level plans of 12, 20, 24, 44, 48 and 60 runs (Paley's
+//!   construction from the squares mod 11, 19, 23, 43, 47 and 59), used when every factor has
+//!   two levels, and an 18-run plan from a difference scheme (one six-level column, or a two-
+//!   and a three-level one in its place, and six three-level columns). The full factorial is a
+//!   candidate too, and wins a tie. Sizes can differ from other programs' libraries (no 36-run
+//!   two-level plan).
 //! - Folded symbols are spread as evenly as the counts allow; the runs are in random order.
 //! - Texts without values in FACTORS become levels 1, 2, ... with the texts as labels.
 
@@ -187,6 +191,105 @@ fn full_factorial(levels: &[usize]) -> Vec<Vec<usize>> {
         .collect()
 }
 
+/// The columns of a plan from the library: per column its number of symbols and the symbol of
+/// every run.
+type Columns = Vec<(usize, Vec<usize>)>;
+
+/// A two-level plan of q + 1 runs and q columns (Paley's construction, q a prime with q mod 4
+/// = 3): run x has 1 in column c when c - x is a nonzero square mod q, and a last run has 1 in
+/// every column.
+fn paley(q: usize) -> Columns {
+    let square: Vec<bool> = (0..q)
+        .map(|v| v != 0 && (1..q).any(|x| x * x % q == v))
+        .collect();
+    (0..q)
+        .map(|c| {
+            let mut column: Vec<usize> = (0..q)
+                .map(|x| usize::from(square[(c + q - x) % q]))
+                .collect();
+            column.push(1);
+            (2, column)
+        })
+        .collect()
+}
+
+/// A difference scheme D(6, 6; 3): any two of its columns differ by each element of GF(3) in
+/// two rows. Found by a search (lab notes), checked by the tests.
+const DIFFERENCES: [[usize; 6]; 6] = [
+    [0, 0, 0, 0, 0, 0],
+    [0, 0, 1, 1, 2, 2],
+    [0, 1, 0, 2, 1, 2],
+    [0, 1, 2, 0, 2, 1],
+    [0, 2, 1, 2, 0, 1],
+    [0, 2, 2, 1, 1, 0],
+];
+
+/// The 18-run plan: row i of the difference scheme with t = 0, 1, 2 gives the runs, six
+/// three-level columns d_ij + t and the row number i as a six-level column; `split` gives that
+/// one as a two-level column (i mod 2) and a three-level one (i div 2) instead.
+fn eighteen(split: bool) -> Columns {
+    let runs: Vec<(usize, usize)> = (0..6).flat_map(|i| (0..3).map(move |t| (i, t))).collect();
+    let row =
+        |f: &dyn Fn(usize) -> usize| -> Vec<usize> { runs.iter().map(|&(i, _)| f(i)).collect() };
+    let mut columns: Columns = match split {
+        false => vec![(6, row(&|i| i))],
+        true => vec![(2, row(&|i| i % 2)), (3, row(&|i| i / 2))],
+    };
+    for j in 0..6 {
+        let column = runs.iter().map(|&(i, t)| (DIFFERENCES[i][j] + t) % 3);
+        columns.push((3, column.collect()));
+    }
+    columns
+}
+
+/// The plans GF(p) does not give: two-level plans of 12, 20, 24, 44, 48 and 60 runs and the
+/// 18-run plan in its two forms.
+fn library() -> Vec<Columns> {
+    let mut plans: Vec<Columns> = [11, 19, 23, 43, 47, 59].map(paley).into();
+    plans.extend([eighteen(false), eighteen(true)]);
+    plans
+}
+
+/// The factors on the columns of a library plan: the factors with more levels first, each on a
+/// random free column with at least its levels, its symbols shuffled and folded onto them.
+/// None, before any draw, when the factors do not fit.
+fn library_plan(
+    levels: &[usize],
+    columns: &Columns,
+    draw: &mut dyn FnMut() -> f64,
+) -> Option<Vec<Vec<usize>>> {
+    let mut wanted = levels.to_vec();
+    wanted.sort_unstable_by(|a, b| b.cmp(a));
+    let mut sizes: Vec<usize> = columns.iter().map(|c| c.0).collect();
+    sizes.sort_unstable_by(|a, b| b.cmp(a));
+    if wanted.len() > sizes.len() || wanted.iter().zip(&sizes).any(|(l, s)| l > s) {
+        return None;
+    }
+    // larger factors first: a later factor fits every column an earlier one could take
+    let mut order: Vec<usize> = (0..levels.len()).collect();
+    order.sort_by_key(|&f| std::cmp::Reverse(levels[f]));
+    let mut free = vec![true; columns.len()];
+    let mut chosen = vec![0; levels.len()];
+    for f in order {
+        let fits: Vec<usize> = (0..columns.len())
+            .filter(|&c| free[c] && columns[c].0 >= levels[f])
+            .collect();
+        let c = fits[below(fits.len(), draw)];
+        free[c] = false;
+        chosen[f] = c;
+    }
+    let maps: Vec<Vec<usize>> = (levels.iter().zip(&chosen))
+        .map(|(&l, &c)| {
+            let mut symbols: Vec<usize> = (0..columns[c].0).collect();
+            shuffle(&mut symbols, draw);
+            symbols.into_iter().map(|s| s % l).collect()
+        })
+        .collect();
+    let runs = columns[0].1.len();
+    let run = |r: usize| (0..levels.len()).map(|f| maps[f][columns[chosen[f]].1[r]]);
+    Some((0..runs).map(|r| run(r).collect()).collect())
+}
+
 /// The smallest orthogonal plan with at least `minimum` runs, else the largest there is; the
 /// runs in random order. Also says whether it is smaller than asked.
 pub(crate) fn plan(
@@ -195,8 +298,13 @@ pub(crate) fn plan(
     draw: &mut dyn FnMut() -> f64,
 ) -> Option<(Vec<Vec<usize>>, bool)> {
     let full: f64 = levels.iter().map(|&l| l as f64).product();
-    // (runs, p, k) with p = 0 for the full factorial, which comes first on a tie
+    // (runs, p, k) with p = 0 for the full factorial, which comes first on a tie, and p = 1
+    // for plan k of the library
     let mut candidates: Vec<(usize, usize, usize)> = Vec::new();
+    let library = library();
+    for (k, columns) in library.iter().enumerate() {
+        candidates.push((columns[0].1.len(), 1, k));
+    }
     if full <= MAX_CASES as f64 {
         candidates.push((full as usize, 0, 0));
     }
@@ -208,6 +316,7 @@ pub(crate) fn plan(
     candidates.sort_unstable();
     let mut build = |&(_, p, k): &(usize, usize, usize)| match p {
         0 => Some(full_factorial(levels)),
+        1 => library_plan(levels, &library[k], draw),
         _ => linear_plan(levels, p, k, draw),
     };
     let large = candidates.iter().filter(|c| c.0 >= minimum);
@@ -743,9 +852,26 @@ mod tests {
             (&[4, 2, 2, 2, 2], 1, 8),
             (&[3, 2, 2, 2, 2], 1, 8),
             (&[4, 4, 4, 4, 4], 1, 16),
-            (&[3, 3, 3, 3, 3, 3], 1, 25),
+            (&[3, 3, 3, 3, 3, 3], 1, 18),
             (&[2; 7], 1, 8),
-            (&[2; 8], 1, 16),
+            (&[2; 8], 1, 12),
+            // the two-level plans of 12 to 60 runs and the 18-run plan
+            (&[2; 11], 1, 12),
+            (&[2; 12], 1, 16),
+            (&[2; 17], 1, 20),
+            (&[2; 23], 1, 24),
+            (&[2; 33], 1, 44),
+            (&[2; 45], 1, 48),
+            (&[2, 2, 2], 10, 12),
+            (&[2, 2, 2], 19, 20),
+            (&[3; 7], 1, 18),
+            (&[2, 3, 3, 3, 3, 3, 3, 3], 1, 18),
+            (&[3; 8], 1, 27),
+            (&[6, 3, 3, 3, 3], 1, 18),
+            (&[5, 3, 3, 2, 2, 2, 2], 1, 18),
+            (&[6, 6, 3], 1, 49),
+            // a three-level factor keeps the two-level plans out
+            (&[2, 2, 2, 2, 2, 2, 2, 2, 2, 3], 1, 16),
             (&[5, 5, 5], 1, 25),
             (&[9, 3, 3, 3], 1, 27),
             (&[3, 3, 3], 12, 16),
@@ -768,5 +894,25 @@ mod tests {
         let (runs, _) = plan(&[9; 10], 1, &mut draw_from(5)).unwrap();
         assert!(runs.len() == 81 && orthogonal(&runs, &[9; 10]));
         assert!(plan(&[2; 81], 1, &mut draw_from(5)).is_none());
+    }
+
+    #[test]
+    fn library_plans_are_orthogonal_in_every_column() {
+        for columns in library() {
+            let runs = columns[0].1.len();
+            let table: Vec<Vec<usize>> = (0..runs)
+                .map(|r| columns.iter().map(|(_, c)| c[r]).collect())
+                .collect();
+            let symbols: Vec<usize> = columns.iter().map(|(s, _)| *s).collect();
+            assert!(orthogonal(&table, &symbols), "{runs} runs");
+            // every symbol of every column equally often
+            for (s, column) in &columns {
+                for v in 0..*s {
+                    assert_eq!(column.iter().filter(|&&x| x == v).count() * s, runs);
+                }
+            }
+        }
+        let sizes: Vec<usize> = library().iter().map(|c| c[0].1.len()).collect();
+        assert_eq!(sizes, [12, 20, 24, 44, 48, 60, 18, 18]);
     }
 }
