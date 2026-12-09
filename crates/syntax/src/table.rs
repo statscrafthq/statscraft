@@ -1580,7 +1580,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         name: "CORRELATIONS",
         summary: "Pearson correlations with significance and case counts.",
         syntax: "CORRELATIONS [/VARIABLES=]varlist [WITH varlist] [/varlist ...]\n\
-                 \x20            [/PRINT=TWOTAIL | ONETAIL  SIG | NOSIG  FULL | LOWER | LNODIAG]\n\
+                 \x20            [/PRINT=TWOTAIL | ONETAIL  SIG | NOSIG  FULL | LOWER | LNODIAG | NOMATRIX]\n\
                  \x20            [/STATISTICS=DESCRIPTIVES XPROD ALL] [/MISSING=PAIRWISE | LISTWISE [INCLUDE]]\n\
                  \x20            [/MATRIX=OUT(* | 'file' | dataset)] [/CI [METHOD=FISHER] [BIAS=FALSE | TRUE] [CILEVEL=95]].\n\
                  CI adds two rows to each coefficient, its lower and upper limit: Fisher's transformation with the\n\
@@ -1588,6 +1588,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  subtracting r / (2 (W - 1)) from the transformed value first; with ONETAIL one bound is -1 or 1\n\
                  (the lower limit for a positive r, the upper for a negative or zero r) and the other is found at the\n\
                  one-tailed level.\n\
+                 NOMATRIX with CI shows, instead of the matrix, a Confidence Intervals table with one row for each\n\
+                 different pair of variables and the statistics of the matrix as its columns; without CI it is FULL.\n\
                  MATRIX writes the last list without WITH as a matrix data file (ROWTYPE_ MEAN, STDDEV, N and CORR,\n\
                  VARNAME_; N is one record under LISTWISE, a record per variable under PAIRWISE unless every pair has\n\
                  the same count; one set per SPLIT FILE group); the tables are still shown, and with * the file\n\

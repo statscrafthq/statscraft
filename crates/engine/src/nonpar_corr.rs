@@ -291,7 +291,7 @@ impl Engine {
                     for (j, y) in column_vars.iter().enumerate() {
                         let hidden = *square
                             && match command.layout {
-                                CorrelationsLayout::Full => false,
+                                CorrelationsLayout::Full | CorrelationsLayout::NoMatrix => false,
                                 CorrelationsLayout::Lower => j > i,
                                 CorrelationsLayout::LowerNoDiagonal => j >= i,
                             };

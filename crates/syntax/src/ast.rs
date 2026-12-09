@@ -1731,6 +1731,9 @@ pub enum CorrelationsLayout {
     Lower,
     /// The lower triangle without the diagonal.
     LowerNoDiagonal,
+    /// `NOMATRIX`: with `/CI`, a list of the pairs with their intervals in place of the matrix;
+    /// without `/CI`, the full matrix.
+    NoMatrix,
 }
 
 /// ADD FILES, MATCH FILES and UPDATE.

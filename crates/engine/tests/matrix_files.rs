@@ -1024,6 +1024,117 @@ fn correlations_ci_follows_fishers_transformation() {
     assert!(errors[0].to_string().contains("EXACT"));
 }
 
+/// The numbers of a row of a Confidence Intervals table after its two variable names.
+fn pair_numbers(row: &[Cell], x: &str, y: &str) -> Vec<f64> {
+    assert_eq!(
+        &row[..2],
+        &[Cell::Text(x.to_string()), Cell::Text(y.to_string())][..]
+    );
+    row[2..]
+        .iter()
+        .map(|c| match c {
+            Cell::Number(n) => *n,
+            other => panic!("{x} {y}: {other:?}"),
+        })
+        .collect()
+}
+
+// PRINT=NOMATRIX with /CI leaves the matrix out and lists each different pair once with its
+// coefficient, significance, N and Fisher interval (R in lab/oracles/w3d-corr); without /CI the
+// keyword gives the full matrix.
+#[test]
+fn correlations_nomatrix_lists_each_pair_with_its_interval() {
+    let mut engine = Engine::default();
+    // the command before it runs too: NOMATRIX used to stop the whole file when it was parsed
+    let t = run(
+        &mut engine,
+        &format!("{GAPS}DESCRIPTIVES a.\nCORRELATIONS a b c /PRINT=NOMATRIX /CI."),
+    );
+    assert!(t.iter().any(|t| t.title == "Descriptive Statistics"));
+    assert!(!t.iter().any(|t| t.title == "Correlations"));
+    let table = t.iter().find(|t| t.title == "Confidence Intervals").unwrap();
+    assert_eq!(
+        table.columns,
+        [
+            "",
+            "",
+            "Pearson Correlation",
+            "Sig. (2-tailed)",
+            "N",
+            "95% CI Lower (2-tailed)",
+            "95% CI Upper (2-tailed)"
+        ]
+    );
+    let expected = [
+        (
+            "a",
+            "b",
+            [
+                0.5511196873599,
+                0.00525065901473,
+                24.0,
+                0.1899533903823,
+                0.7809055728114,
+            ],
+        ),
+        (
+            "a",
+            "c",
+            [
+                -0.1927823697386,
+                0.3781546773469,
+                23.0,
+                -0.5604483433556,
+                0.2383612583934,
+            ],
+        ),
+        (
+            "b",
+            "c",
+            [
+                0.3251404029764,
+                0.1398133402378,
+                22.0,
+                -0.1117928206637,
+                0.6567238677986,
+            ],
+        ),
+    ];
+    assert_eq!(table.rows.len(), expected.len());
+    for (row, (x, y, want)) in table.rows.iter().zip(expected) {
+        for (got, want) in pair_numbers(row, x, y).into_iter().zip(want) {
+            near(Some(got), want, &format!("{x} {y}"));
+        }
+    }
+    // a WITH list has no repeated pairs: every pair but a variable with itself
+    let t = run(
+        &mut engine,
+        &format!("{GAPS}CORRELATIONS a b WITH b c /PRINT=NOMATRIX /CI."),
+    );
+    let table = t.iter().find(|t| t.title == "Confidence Intervals").unwrap();
+    let pairs: Vec<_> = table.rows.iter().map(|r| (&r[0], &r[1])).collect();
+    let text = |s: &str| Cell::Text(s.to_string());
+    assert_eq!(
+        pairs,
+        [
+            (&text("a"), &text("b")),
+            (&text("a"), &text("c")),
+            (&text("b"), &text("c"))
+        ]
+    );
+    // without /CI NOMATRIX is FULL
+    let plain = run(
+        &mut engine,
+        &format!("{GAPS}CORRELATIONS a b c /PRINT=NOMATRIX."),
+    );
+    let full = run(&mut engine, &format!("{GAPS}CORRELATIONS a b c /PRINT=FULL."));
+    assert_eq!(plain[0].title, "Correlations");
+    assert_eq!(
+        (&plain[0].columns, &plain[0].rows),
+        (&full[0].columns, &full[0].rows)
+    );
+}
+
 // The three standard errors of NONPAR CORR's interval for rho.
 #[test]
 fn nonpar_corr_ci_uses_the_three_standard_errors_of_spearmans_rho() {

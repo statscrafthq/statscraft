@@ -13,6 +13,8 @@
 //!   it. A coefficient that cannot be computed is empty.
 //! - NOSIG marks coefficients significant at 0.05 with * and at 0.01 with **; a marked
 //!   coefficient is shown as text with three decimals.
+//! - PRINT=NOMATRIX with /CI leaves the matrix out: each different pair is listed once with its
+//!   statistics and interval in a Confidence Intervals table. Without /CI it is FULL.
 
 use crate::descriptives::{case_weights, number};
 use crate::dist::{normal_quantile, t_p};
@@ -194,6 +196,19 @@ impl Engine {
             }
             None => (String::new(), String::new()),
         };
+        let mut stat_names: Vec<&str> = vec!["Pearson Correlation", tail];
+        if command.xprod {
+            stat_names.push("Sum of Squares and Cross-products");
+            stat_names.push("Covariance");
+        }
+        if !command.listwise {
+            stat_names.push("N");
+        }
+        if command.ci.is_some() {
+            stat_names.push(ci_lower.as_str());
+            stat_names.push(ci_upper.as_str());
+        }
+        let nomatrix = command.layout == CorrelationsLayout::NoMatrix && command.ci.is_some();
         let mut pool = Vec::new();
         // pairs are listed only when the results are being pooled over imputations
         let pooling = self.pool_items.is_some();
@@ -203,22 +218,13 @@ impl Engine {
             let square = columns.is_none();
             let columns = columns.as_ref().unwrap_or(rows);
             let mut table_rows = Vec::new();
+            // NOMATRIX with /CI: one row per different pair, its two variables leading
+            let mut pair_rows = Vec::new();
             let mut flagged = false;
             for (i, row_name) in rows.iter().enumerate() {
                 let a = index(row_name);
                 let mut statistics: Vec<(&str, Vec<Cell>)> =
-                    vec![("Pearson Correlation", Vec::new()), (tail, Vec::new())];
-                if command.xprod {
-                    statistics.push(("Sum of Squares and Cross-products", Vec::new()));
-                    statistics.push(("Covariance", Vec::new()));
-                }
-                if !command.listwise {
-                    statistics.push(("N", Vec::new()));
-                }
-                if command.ci.is_some() {
-                    statistics.push((ci_lower.as_str(), Vec::new()));
-                    statistics.push((ci_upper.as_str(), Vec::new()));
-                }
+                    stat_names.iter().map(|&name| (name, Vec::new())).collect();
                 for (j, column_name) in columns.iter().enumerate() {
                     let b = index(column_name);
                     let hidden = square
@@ -226,6 +232,8 @@ impl Engine {
                             CorrelationsLayout::Full => false,
                             CorrelationsLayout::Lower => j > i,
                             CorrelationsLayout::LowerNoDiagonal => j >= i,
+                            // a square list names each pair twice: the pair above the diagonal
+                            CorrelationsLayout::NoMatrix => nomatrix && j <= i,
                         };
                     let p = compute(a, b);
                     let same = a == b;
@@ -298,6 +306,17 @@ impl Engine {
                         values.push(number(interval.map(|i| i.0)));
                         values.push(number(interval.map(|i| i.1)));
                     }
+                    if nomatrix {
+                        if !hidden && !same {
+                            let mut row = vec![
+                                Cell::Text(shown.named(data, row_name)),
+                                Cell::Text(shown.named(data, column_name)),
+                            ];
+                            row.extend(values);
+                            pair_rows.push(row);
+                        }
+                        continue;
+                    }
                     for ((_, cells), value) in statistics.iter_mut().zip(values) {
                         cells.push(if hidden { Cell::Empty } else { value });
                     }
@@ -330,13 +349,19 @@ impl Engine {
                 captions.push(format!("Listwise N = {listwise_n}."));
             }
             let mut header = vec![String::new(), String::new()];
-            header.extend(columns.iter().map(|n| shown.named(data, n)));
+            let (title, body) = if nomatrix {
+                header.extend(stat_names.iter().map(|name| name.to_string()));
+                ("Confidence Intervals", pair_rows)
+            } else {
+                header.extend(columns.iter().map(|n| shown.named(data, n)));
+                ("Correlations", table_rows)
+            };
             out.push(Table {
-                title: "Correlations".into(),
+                title: title.into(),
                 row_headers: 2,
                 column_groups: vec![Vec::new(); header.len()],
                 columns: header,
-                rows: table_rows,
+                rows: body,
                 caption: (!captions.is_empty()).then(|| captions.join(" ")),
                 ..Table::default()
             });
