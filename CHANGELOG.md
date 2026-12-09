@@ -6,6 +6,7 @@ no test or verification notes, no comparisons with other software, no internal h
 
 ## Unreleased
 
+- [OUTPUT MODIFY](docs/commands/output-modify.md) matches SUBTYPES as OMS does (Frequencies for the one-variable tables of FREQUENCIES, a final * for any ending), and warns when a /SELECT block picks no output item.
 - An [INSERT](docs/commands/insert.md) or INCLUDE inside an inserted file finds its file from that file's folder when it runs, as it already did when reading it, instead of stopping with an error. A syntax file run by its bare name gives [SHOW DIRECTORY](docs/commands/show.md) the current folder, and [CD](docs/commands/cd.md) to a missing last part works from there.
 - A PRINT, WRITE or XSAVE that waits for the data no longer runs when a command that takes effect at once (SET, SHOW, TITLE, ECHO, OMS, a label or missing-value command) follows it, so [CLEAR TRANSFORMATIONS](docs/commands/clear-transformations.md) still drops it.
 - [SHOW](docs/commands/show.md) takes its own names (DIRECTORY, VERSION, ENVIRONMENT and the others) shortened to three or more letters, as it already took the SET names.

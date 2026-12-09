@@ -124,7 +124,9 @@ enum What {
     Warnings,
 }
 
-fn matches(pattern: &str, text: &str) -> bool {
+/// A name or subtype against a pattern: any case, a final `*` matching any ending. OUTPUT
+/// MODIFY matches subtypes the same way.
+pub(crate) fn matches(pattern: &str, text: &str) -> bool {
     let (pattern, text) = (pattern.trim().to_lowercase(), text.trim().to_lowercase());
     match pattern.strip_suffix('*') {
         Some(start) => text.starts_with(start),
@@ -175,12 +177,13 @@ fn chosen(spec: &Oms, command: &str, items: &[Item]) -> Vec<usize> {
     met.into_iter().filter(|i| !excepted(i)).collect()
 }
 
-fn subtype(command: &str, table: &Table) -> String {
-    // the one-variable tables of FREQUENCIES are titled by their variable
-    if command == "FREQUENCIES" && table.title != "Statistics" {
+/// The subtype of a table: its title, except the one-variable tables of FREQUENCIES, which
+/// are titled by their variable.
+pub(crate) fn subtype(command: &str, title: &str) -> String {
+    if command == "FREQUENCIES" && title != "Statistics" {
         return "Frequencies".into();
     }
-    table.title.clone()
+    title.to_string()
 }
 
 fn kind_names(kinds: &[OmsKind]) -> String {
@@ -809,7 +812,7 @@ impl Engine {
                     OmsKind::Tables
                 },
                 label: t.outline.clone().unwrap_or_else(|| t.title.clone()),
-                subtype: Some(subtype(command, t)),
+                subtype: Some(subtype(command, &t.title)),
                 what: What::Table(i),
             })
             .collect();

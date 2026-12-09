@@ -6828,8 +6828,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  output of TITLE and SUBTITLE) and UNKNOWN; LOGS, TEXTS, WARNINGS, NOTES, MODELS, TREES and\n\
                  OTHER pick nothing, as Statscraft documents have no such items. /IF keeps the items that meet\n\
                  every condition: COMMANDS names commands as written in the outline, such as 'Means', with (n)\n\
-                 for the nth run or (LAST); LAST alone is the document's last command. SUBTYPES match table\n\
-                 titles, any case. LABELS test the outline text, case counts. INSTANCES pick the nth item\n\
+                 for the nth run or (LAST); LAST alone is the document's last command. SUBTYPES match as on\n\
+                 OMS: the table title, any case (Frequencies for the one-variable tables of FREQUENCIES),\n\
+                 a final * standing for any ending. A /SELECT block that picks nothing says so. LABELS test the outline text, case counts. INSTANCES pick the nth item\n\
                  within each command. DELETE=YES removes the items; a heading goes with its command's items.\n\
                  VISIBLE=NO hides items: the window and OUTPUT EXPORT with /CONTENTS EXPORT=VISIBLE leave them\n\
                  out, the document and its file keep them. On HEADINGS it hides the heading alone and the\n\

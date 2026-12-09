@@ -282,11 +282,14 @@ fn pick(block: &ModifyBlock, all: &[Object], gone: &dyn Fn(&Object) -> bool) -> 
                     || o.command
                         .is_some_and(|seq| command_ok(seq, &o.command_name)))
                 && (block.subtypes.is_empty()
-                    || matches!(o.kind, Kind::Table | Kind::PageTitle)
-                        && block
+                    || matches!(o.kind, Kind::Table | Kind::PageTitle) && {
+                        // as OMS names and matches subtypes
+                        let subtype = crate::oms::subtype(&o.command_name, &o.title);
+                        block
                             .subtypes
                             .iter()
-                            .any(|s| s.trim().eq_ignore_ascii_case(&o.title)))
+                            .any(|s| crate::oms::matches(s, &subtype))
+                    })
                 && (block.labels.is_empty() || label_ok(&o.label))
                 && !(block.visible_only && o.hidden)
         })
@@ -872,7 +875,7 @@ fn modify_items(
     let mut deleted_commands = HashSet::new();
     // per object number: its label for the report and what was done
     let mut done: Vec<(usize, String, String, Vec<&'static str>)> = Vec::new();
-    for block in blocks {
+    for (number, block) in blocks.iter().enumerate() {
         let all = objects(items);
         // the items earlier blocks deleted
         let (leaves_gone, commands_gone) = (deleted_leaves.clone(), deleted_commands.clone());
@@ -881,6 +884,12 @@ fn modify_items(
                 || o.command.is_some_and(|c| commands_gone.contains(&c))
         };
         let picked = pick(block, &all, &gone);
+        if picked.is_empty() {
+            warn(format!(
+                "the /SELECT block {} of OUTPUT MODIFY picks no output item, so it changed nothing",
+                number + 1
+            ));
+        }
         let start = block.indexing.map_or(1, |i| i.start);
         let style = block.indexing.map_or(IndexStyle::Number, |i| i.style);
         let mut changes: HashMap<usize, Change> = HashMap::new();

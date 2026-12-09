@@ -1078,8 +1078,8 @@ fn condition(p: &mut Parser) -> PResult<Option<CellCondition>> {
         "ALL" => Ok(None),
         "PARENT" | "CHILD" => Err(SyntaxError::new(
             at,
-            "PARENT and CHILD conditions are not supported; pick the cells by label, \
-             position or comparison",
+            "PARENT and CHILD conditions are refused; pick the cells by label, position or \
+             comparison",
         )),
         which => {
             p.expect(Punct::LParen)?;

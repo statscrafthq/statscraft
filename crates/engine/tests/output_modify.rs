@@ -212,6 +212,41 @@ fn table_cells_take_formats_replacements_and_hidden_rows() {
 }
 
 #[test]
+fn subtypes_are_named_and_matched_as_on_oms() {
+    let mut s = orchard();
+    // the one-variable tables of FREQUENCIES have the subtype Frequencies: the first and the
+    // last of each FREQUENCIES go
+    run(
+        &mut s,
+        "OUTPUT MODIFY /SELECT TABLES /IF COMMANDS=['Frequencies'] SUBTYPES=['Frequencies']\n\
+         INSTANCES=[1 LAST] /DELETEOBJECT DELETE=YES.",
+    );
+    let left = titles(&s);
+    assert!(
+        !left.iter().any(|t| t == "variety" || t == "yield"),
+        "{left:?}"
+    );
+    // a final * stands for any ending
+    run(
+        &mut s,
+        "OUTPUT MODIFY /SELECT TABLES /IF SUBTYPES=['Report*'] /DELETEOBJECT DELETE=YES.",
+    );
+    let left = titles(&s);
+    assert!(!left.iter().any(|t| t.starts_with("Report")), "{left:?}");
+    // a block that picks nothing says so
+    let result = run(
+        &mut s,
+        "OUTPUT MODIFY /SELECT TABLES /IF SUBTYPES=['No such table'] /DELETEOBJECT DELETE=YES.",
+    );
+    let w = warnings(&result);
+    assert!(
+        w.iter()
+            .any(|w| w.contains("the /SELECT block 1 of OUTPUT MODIFY picks no output item")),
+        "{w:?}"
+    );
+}
+
+#[test]
 fn sort_orders_rows_and_transpose_turns_the_table() {
     let mut s = orchard();
     let report = "Report: yield by variety";
