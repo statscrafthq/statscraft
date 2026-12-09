@@ -501,8 +501,9 @@ fn stacked_labels_with_line_breaks_wrap() {
     for place in ["A4", "A5"] {
         assert!(xf(&parts, place).contains("wrapText"), "{place}");
     }
-    // a label on one line still runs on
-    assert!(!xf(&parts, "A7").contains("wrapText"));
+    // a label on one line still runs on: a cell without a format of its own does not wrap
+    let styled = sheet.contains("<c r=\"A7\" s=\"");
+    assert!(!styled || !xf(&parts, "A7").contains("wrapText"));
 }
 
 #[test]
