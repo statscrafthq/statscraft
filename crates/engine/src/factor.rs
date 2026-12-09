@@ -2940,23 +2940,19 @@ fn score_coefficients(
             Some(multiply(&weighted, &inner_inv))
         }
         ScoreMethod::Regression => match (&extracted.pc_values, rotated) {
-            (Some(values), false) => {
-                if values.iter().any(|v| v.abs() <= 1e-8) {
-                    return None;
-                }
-                Some(
-                    pattern
-                        .iter()
-                        .map(|row| (0..m).map(|j| row[j] / values[j]).collect())
-                        .collect(),
-                )
-            }
+            // the same test with or without rotation: L'L = T' diag(values) T, so it is
+            // singular exactly when a kept eigenvalue is zero (its determinant, the product of
+            // the eigenvalues, is small for many items even when none is)
+            (Some(values), _) if values.iter().any(|v| v.abs() <= 1e-8) => None,
+            (Some(values), false) => Some(
+                pattern
+                    .iter()
+                    .map(|row| (0..m).map(|j| row[j] / values[j]).collect())
+                    .collect(),
+            ),
             (Some(_), true) => {
                 let ltl = multiply(&transpose(pattern), pattern);
-                let (ltl_inv, det) = inverse(&ltl)?;
-                if det < 1e-8 {
-                    return None;
-                }
+                let (ltl_inv, _) = inverse(&ltl)?;
                 Some(multiply(pattern, &ltl_inv))
             }
             (None, _) => Some(multiply(inv?, structure.unwrap_or(pattern))),

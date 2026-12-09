@@ -48,6 +48,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - The NUMBER function reads with the DTIME, WKDAY and MONTH formats, and DATA LIST reads WKDAY and MONTH fields: a day name from two letters on (Sunday is 1), a month as a number from 1 to 12 or its name from three letters on.
 - The SD and CFVAR functions give the right result for values near 1E-200 or 1E300, where they gave 0 or system-missing because the squares of the values do not fit in a number.
 - [FACTOR](docs/commands/factor.md) with METHOD=COVARIANCE no longer calls the covariance matrix singular when a variable is in very large or very small units: the determinant, the inverse and the component scores are shown.
+- [FACTOR](docs/commands/factor.md) shows the score coefficients of rotated principal components when many components are kept; a determinant cut refused them for well-conditioned correlation matrices.
 
 ## 0.62.0 (2026-12-08)
 
