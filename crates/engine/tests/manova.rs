@@ -625,7 +625,6 @@ fn unsupported_parts_say_so() {
             "MANOVA y1 y2 y3 /WSFACTORS=t(3) /TRANSFORM=POLYNOMIAL.",
             "cannot be used with WSFACTORS",
         ),
-        ("MANOVA y1 BY a(1,3) /PRINT=DESIGN(BIAS).", "not supported"),
         ("MANOVA y1 y2 /TRANSFORM=SPECIAL(1 1 1).", "square matrix"),
         ("MANOVA y1 y2 /RENAME=a.", "RENAME gives 1 names"),
     ] {
@@ -2297,22 +2296,210 @@ MANOVA y BY a(1,2) b(1,2) /DESIGN=a b.",
     );
 }
 
-/// DESIGN(ALL) and PARAMETERS(ALL) give the parts the command has and name the others in a note.
-#[test]
-fn design_all_and_parameters_all_name_what_they_leave_out() {
-    let (commands, errors) = parse(&format!(
-        "{DATA}\nMANOVA y1 y2 BY a(1,3) /PRINT=DESIGN(ALL) PARAMETERS(ALL) /DESIGN."
-    ));
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut engine = Engine::default();
-    for command in &commands {
-        engine.execute(&command.command).expect("runs");
+// An unbalanced 2 by 3 design with deviation contrasts. Expected numbers from R
+// (lab oracle manova-design): SOLUTION is n_c (K R^-1) for the cells' design rows K and
+// R'R = X'X; BIAS is R with each term's diagonal block turned into the identity, and agrees
+// with regressing the later design columns on the columns up to the term; OPTIMAL is
+// V^-1 b of the term's estimates b with covariance factors V, scaled to length 1, whose
+// contrast sum of squares is the term's unique sum of squares; REDUNDANCY is R's alias().
+const UNBALANCED: &str = "DATA LIST FREE / a b y1 y2.
+BEGIN DATA
+1 1 4 7  1 1 6 5  1 1 5 9
+1 2 8 6  1 2 7 8
+1 3 3 4  1 3 5 2  1 3 4 6  1 3 2 3
+2 1 9 4  2 1 7 6
+2 2 6 9  2 2 8 7  2 2 5 8  2 2 7 5
+2 3 4 2  2 3 6 3  2 3 5 5
+END DATA.";
+
+fn near_rows(got: &[Vec<Option<f64>>], expected: &[Vec<Option<f64>>], what: &str) {
+    assert_eq!(got.len(), expected.len(), "{what}: {got:?}");
+    for (g, e) in got.iter().zip(expected) {
+        assert_eq!(g.len(), e.len(), "{what}: {g:?}");
+        for (x, y) in g.iter().zip(e) {
+            match (x, y) {
+                (Some(x), Some(y)) => assert!((x - y).abs() < 1e-9, "{what}: {x} vs {y}"),
+                _ => assert_eq!(x, y, "{what}: {g:?}"),
+            }
+        }
     }
-    let notes = engine.warnings();
-    assert!(
-        notes
+}
+
+#[test]
+fn design_solution_bias_and_optimal_contrasts() {
+    let tables = run(&format!(
+        "{UNBALANCED}\nMANOVA y1 y2 BY a(1,2) b(1,3)\n\
+         /PRINT=DESIGN(SOLUTION BIAS) PARAMETERS(OPTIMAL) /DESIGN."
+    ));
+    let find = |title: &str| {
+        tables
             .iter()
-            .any(|w| w.contains("without BIAS, SOLUTION and REDUNDANCY"))
+            .find(|t| t.title == title)
+            .unwrap_or_else(|| panic!("no {title}"))
+    };
+    let s = 0.5f64.sqrt();
+    let (t, f) = (2.0f64.sqrt() / 3.0, 2.0 * 2.0f64.sqrt() / 3.0);
+    let solution: Vec<Vec<Option<f64>>> = [
+        [
+            s,
+            s,
+            0.9712858624,
+            -0.4422863626,
+            0.7965999327,
+            -0.4758309514,
+        ],
+        [t, t, 0.0647523908, 0.7978499089, 0.0955919919, 0.9516619029],
+        [
+            f,
+            f,
+            -1.0360382532,
+            -0.3555635464,
+            -0.8921919246,
+            -0.4758309514,
+        ],
+        [
+            t,
+            -t,
+            0.6475239082,
+            -0.5246730379,
+            -0.7965999327,
+            0.4758309514,
+        ],
+        [
+            f,
+            -f,
+            0.1295047816,
+            1.1360688920,
+            -0.0955919919,
+            -0.9516619029,
+        ],
+        [
+            s,
+            -s,
+            -0.7770286899,
+            -0.6113958541,
+            0.8921919246,
+            0.4758309514,
+        ],
+    ]
+    .iter()
+    .map(|r| r.iter().map(|v| Some(*v)).collect())
+    .collect();
+    // the columns after the cell number and the two factor levels
+    let got: Vec<Vec<Option<f64>>> = grid(find("Cell Mean Coefficients"))
+        .iter()
+        .map(|r| r[2..].to_vec())
+        .collect();
+    near_rows(&got, &solution, "solution");
+    let (n, o) = (None, Some(0.0));
+    let bias = vec![
+        vec![
+            Some(1.0),
+            o,
+            Some(-1.0 / 9.0),
+            Some(-1.0 / 18.0),
+            o,
+            Some(-1.0 / 6.0),
+        ],
+        vec![
+            n,
+            Some(1.0),
+            o,
+            Some(-1.0 / 6.0),
+            Some(-1.0 / 9.0),
+            Some(-1.0 / 18.0),
+        ],
+        vec![n, n, Some(1.0), o, Some(0.2047832586), Some(0.1763826607)],
+        vec![n, n, o, Some(1.0), Some(-0.0597907324), Some(-0.2047832586)],
+        vec![n, n, n, n, Some(1.0), o],
+        vec![n, n, n, n, o, Some(1.0)],
+    ];
+    // the columns after the term and the parameter
+    let got: Vec<Vec<Option<f64>>> = grid(find("Bias Coefficients"))
+        .iter()
+        .map(|r| r[1..].to_vec())
+        .collect();
+    near_rows(&got, &bias, "bias");
+    let optimal = [
+        1.0,
+        -1.0,
+        0.6336389271,
+        0.7736289227,
+        -0.4217307497,
+        0.9067211119,
+        1.0,
+        1.0,
+        0.5790552008,
+        0.8152883382,
+        0.9301737564,
+        -0.3671195757,
+    ];
+    let got: Vec<Option<f64>> = grid(find("Optimal Contrast Coefficients"))
+        .iter()
+        .map(|r| *r.last().unwrap())
+        .collect();
+    let expected: Vec<Option<f64>> = optimal.iter().map(|v| Some(*v)).collect();
+    near_rows(&[got.clone()], &[expected], "optimal");
+    // entered last, A BY B is adjusted for everything in either method, so SEQUENTIAL agrees
+    let sequential = run(&format!(
+        "{UNBALANCED}\nMANOVA y1 y2 BY a(1,2) b(1,3) /METHOD=SEQUENTIAL /PRINT=PARAMETERS(OPTIMAL) /DESIGN."
+    ));
+    let table = sequential
+        .iter()
+        .find(|t| t.title == "Optimal Contrast Coefficients")
+        .unwrap();
+    let last: Vec<Option<f64>> = grid(table).iter().map(|r| *r.last().unwrap()).collect();
+    for i in [4, 5, 10, 11] {
+        near_rows(&[vec![last[i]]], &[vec![got[i]]], "sequential A BY B");
+    }
+}
+
+/// REDUNDANCY with an empty cell: the last interaction column is the sum of the earlier ones
+/// times -1, 1, 1, 1, -1 (R's alias()); without one, or with CHOLESKY, a note says why there
+/// is no table.
+#[test]
+fn redundancy_of_a_design_with_an_empty_cell() {
+    let empty = UNBALANCED.replace("2 3 4 2  2 3 6 3  2 3 5 5\n", "");
+    let tables = run(&format!(
+        "{empty}\nMANOVA y1 BY a(1,2) b(1,3) /PRINT=DESIGN(REDUNDANCY) /DESIGN."
+    ));
+    let table = tables
+        .iter()
+        .find(|t| t.title == "Redundant Parameters")
+        .unwrap();
+    let expected = [-1.0, 1.0, 1.0, 1.0, -1.0].map(Some).to_vec();
+    near_rows(
+        &grid(table),
+        &[[expected, vec![None]].concat()],
+        "redundancy",
     );
-    assert!(notes.iter().any(|w| w.contains("(OPTIMAL)")), "{notes:?}");
+    let notes = |source: &str| {
+        let (commands, errors) = parse(source);
+        assert!(errors.is_empty(), "{errors:?}");
+        let mut engine = Engine::default();
+        let mut titles = Vec::new();
+        for command in &commands {
+            let out = engine.execute(&command.command).expect("runs");
+            titles.extend(out.into_iter().map(|t| t.title));
+        }
+        assert!(
+            !titles.iter().any(|t| t == "Redundant Parameters"),
+            "{titles:?}"
+        );
+        engine.warnings().to_vec()
+    };
+    let full = notes(&format!(
+        "{UNBALANCED}\nMANOVA y1 BY a(1,2) b(1,3) /PRINT=DESIGN(ALL) PARAMETERS(ALL) /DESIGN."
+    ));
+    assert!(
+        full.iter().any(|w| w.contains("no redundant parameters")),
+        "{full:?}"
+    );
+    let cholesky = notes(&format!(
+        "{empty}\nMANOVA y1 BY a(1,2) b(1,3) /METHOD=CHOLESKY /PRINT=DESIGN(REDUNDANCY) /DESIGN."
+    ));
+    assert!(
+        cholesky.iter().any(|w| w.contains("METHOD=QR only")),
+        "{cholesky:?}"
+    );
 }

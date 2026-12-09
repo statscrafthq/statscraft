@@ -107,17 +107,19 @@ pub struct ManovaPrint {
     pub efsize: bool,
     pub singledf: bool,
     pub transform: bool,
-    /// PRINT DESIGN(OVERALL), DESIGN(ONEWAY), DESIGN(DECOMP) and DESIGN(COLLINEARITY).
+    /// PRINT DESIGN(OVERALL), DESIGN(ONEWAY), DESIGN(DECOMP), DESIGN(COLLINEARITY),
+    /// DESIGN(BIAS), DESIGN(SOLUTION) and DESIGN(REDUNDANCY).
     pub overall: bool,
     pub oneway: bool,
     pub decomp: bool,
     pub collinearity: bool,
-    /// PARAMETERS(ORTHO) and PARAMETERS(COR).
+    pub bias: bool,
+    pub solution: bool,
+    pub redundancy: bool,
+    /// PARAMETERS(ORTHO), PARAMETERS(COR) and PARAMETERS(OPTIMAL).
     pub ortho: bool,
     pub param_cor: bool,
-    /// DESIGN(ALL) and PARAMETERS(ALL), so the output can name what ALL leaves out.
-    pub design_all: bool,
-    pub parameters_all: bool,
+    pub optimal: bool,
 }
 
 /// TRANSFORM: the variable lists (empty for all continuous variables) and how the matrix is made.
@@ -273,6 +275,8 @@ pub struct ManovaDesign {
     pub partitions: Vec<(String, Vec<u32>)>,
     pub sequential: bool,
     pub constant: bool,
+    /// METHOD=CHOLESKY instead of QR: the same estimates, but no REDUNDANCY table.
+    pub cholesky: bool,
     pub print: ManovaPrint,
     /// ANALYSIS: the groups of dependents and covariates by name.
     pub analysis: Option<ManovaAnalysis>,
@@ -588,16 +592,8 @@ fn print(p: &mut Parser, on: bool, d: &mut ManovaDesign, m: &mut Manova) -> PRes
                     "ESTIM", "NEGSUM", "ALL", "ORTHO", "COR", "EFSIZE", "OPTIMAL",
                 ],
             )?;
-            if o.contains(&"OPTIMAL") {
-                return Err(SyntaxError::new(
-                    p.span_from(start),
-                    "PRINT=PARAMETERS of MANOVA gives ESTIM, NEGSUM, ORTHO, COR and EFSIZE; the \
-                     optimal Scheffe contrast coefficients (OPTIMAL) are not among them",
-                ));
-            }
             let has = |k: &str| o.contains(&k) || o.contains(&"ALL");
             let pr = &mut d.print;
-            pr.parameters_all = on && o.contains(&"ALL");
             if o.is_empty() || has("ESTIM") || has("NEGSUM") || has("EFSIZE") {
                 pr.parameters = on;
             }
@@ -612,6 +608,9 @@ fn print(p: &mut Parser, on: bool, d: &mut ManovaDesign, m: &mut Manova) -> PRes
             }
             if has("COR") {
                 pr.param_cor = on;
+            }
+            if has("OPTIMAL") {
+                pr.optimal = on;
             }
         } else if p.eat_keyword("SIGNIF") {
             let o = options(
@@ -684,18 +683,7 @@ fn print(p: &mut Parser, on: bool, d: &mut ManovaDesign, m: &mut Manova) -> PRes
                     "ALL",
                 ],
             )?;
-            let given = ["OVERALL", "ONEWAY", "DECOMP", "COLLINEARITY", "ALL"];
-            if let Some(k) = o.iter().find(|k| !given.contains(k)) {
-                return Err(SyntaxError::new(
-                    p.span_from(start),
-                    format!(
-                        "PRINT=DESIGN of MANOVA shows OVERALL, ONEWAY, DECOMP and COLLINEARITY; {k} \
-                         is not among them"
-                    ),
-                ));
-            }
             let has = |k: &str| o.contains(&k) || o.contains(&"ALL");
-            d.print.design_all = on && o.contains(&"ALL");
             if o.is_empty() || has("OVERALL") {
                 d.print.overall = on;
             }
@@ -707,6 +695,15 @@ fn print(p: &mut Parser, on: bool, d: &mut ManovaDesign, m: &mut Manova) -> PRes
             }
             if has("COLLINEARITY") {
                 d.print.collinearity = on;
+            }
+            if has("BIAS") {
+                d.print.bias = on;
+            }
+            if has("SOLUTION") {
+                d.print.solution = on;
+            }
+            if has("REDUNDANCY") {
+                d.print.redundancy = on;
             }
         } else {
             return Err(p.unexpected(&[
@@ -807,6 +804,7 @@ pub(crate) fn manova(p: &mut Parser) -> PResult<Command> {
         partitions: Vec::new(),
         sequential: false,
         constant: true,
+        cholesky: false,
         print: ManovaPrint {
             multiv: true,
             univ: true,
@@ -1165,7 +1163,11 @@ pub(crate) fn manova(p: &mut Parser) -> PResult<Command> {
                     d.constant = true;
                 } else if p.eat_keyword("NOCONSTANT") {
                     d.constant = false;
-                } else if !(p.eat_word("QR") || p.eat_keyword("CHOLESKY")) {
+                } else if p.eat_word("QR") {
+                    d.cholesky = false;
+                } else if p.eat_keyword("CHOLESKY") {
+                    d.cholesky = true;
+                } else {
                     return Err(p.unexpected(&[
                         "UNIQUE",
                         "SEQUENTIAL",
@@ -1408,20 +1410,16 @@ mod tests {
     fn partitions_and_unsupported_parts() {
         let m = manova("MANOVA y BY t(1,12) /PARTITION(t)=(3*2,4) /DESIGN t(2).");
         assert_eq!(m.designs[0].partitions[0].1, vec![2, 2, 2, 4]);
-        // what the command does not give: the message names what it does, without "yet"
-        let optimal = err("MANOVA y BY t(1,3) /PRINT=PARAMETERS(OPTIMAL).");
-        assert!(
-            optimal.contains("ESTIM, NEGSUM") && !optimal.contains("yet"),
-            "{optimal}"
-        );
-        for k in ["BIAS", "SOLUTION", "REDUNDANCY"] {
-            let e = err(&format!("MANOVA y BY t(1,3) /PRINT=DESIGN({k})."));
-            assert!(e.contains("OVERALL, ONEWAY") && !e.contains("yet"), "{e}");
-        }
         let all = manova("MANOVA y BY t(1,3) /PRINT=DESIGN(ALL) PARAMETERS(ALL) /DESIGN.");
         let pr = all.designs[0].print;
-        assert!(pr.overall && pr.oneway && pr.decomp && pr.collinearity && pr.design_all);
-        assert!(pr.ortho && pr.param_cor && pr.parameters_all);
+        assert!(pr.overall && pr.oneway && pr.decomp && pr.collinearity);
+        assert!(pr.bias && pr.solution && pr.redundancy);
+        assert!(pr.ortho && pr.param_cor && pr.optimal);
+        let one = manova("MANOVA y BY t(1,3) /PRINT=DESIGN(BIAS) PARAMETERS(OPTIMAL) /DESIGN.");
+        let pr = one.designs[0].print;
+        assert!(pr.bias && !pr.solution && !pr.overall && pr.optimal && !pr.parameters);
+        let chol = manova("MANOVA y BY t(1,3) /METHOD=CHOLESKY /DESIGN /METHOD=QR /DESIGN.");
+        assert!(chol.designs[0].cholesky && !chol.designs[1].cholesky);
         assert!(err("MANOVA y1 y2 /DESIGN /WSFACTORS=w(2).").contains("first subcommand"));
         assert!(err("MANOVA y1 y2 /WSFACTORS=w(2) /WSDESIGN=CONSTANT.").contains("WSDESIGN"));
         assert!(err("MANOVA y BY t(3,1).").contains("minimum first"));

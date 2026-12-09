@@ -587,19 +587,6 @@ impl Engine {
                 "MANOVA: the command does not end with DESIGN, so a full factorial design is added",
             );
         }
-        // ALL gives every part the command has; name the ones of the syntax chart it has not
-        if c.designs.iter().any(|d| d.print.design_all) {
-            self.warn(
-                "MANOVA: PRINT=DESIGN(ALL) shows OVERALL, ONEWAY, DECOMP and COLLINEARITY, without \
-                 BIAS, SOLUTION and REDUNDANCY",
-            );
-        }
-        if c.designs.iter().any(|d| d.print.parameters_all) {
-            self.warn(
-                "MANOVA: PRINT=PARAMETERS(ALL) gives ESTIM, NEGSUM, ORTHO, COR and EFSIZE, without \
-                 the optimal Scheffe contrast coefficients (OPTIMAL)",
-            );
-        }
         for (i, d) in c.designs.iter().enumerate() {
             let caption = if c.designs.len() > 1 {
                 format!("Design {}", i + 1)
@@ -1485,6 +1472,13 @@ impl Engine {
         if pr.overall || pr.oneway || pr.decomp || pr.collinearity {
             out.extend(design_tables(s, &x, &bases, pr, continuous, &cap(method))?);
         }
+        if pr.bias || pr.solution || pr.redundancy {
+            let (tables, notes) = design_parts(s, &x, &terms, d, continuous, &cap(method))?;
+            out.extend(tables);
+            for note in notes {
+                self.warn(note);
+            }
+        }
         if let Some((ea, dfe)) = &adjusted {
             let dfe = *dfe;
             let what = cap(&error_name(default));
@@ -1647,6 +1641,16 @@ impl Engine {
         }
         if pr.ortho {
             out.push(orthogonal_estimates(&terms, &zwz, nx, &names, &cap(method)));
+        }
+        if pr.optimal {
+            out.push(optimal_contrasts(
+                &terms,
+                &zwz,
+                nx,
+                &names,
+                d.sequential,
+                &cap(method),
+            ));
         }
         if pr.hypoth && p > 1 {
             for row in tests.iter().filter(|r| !r.single) {
@@ -3332,6 +3336,242 @@ fn design_tables(
         }
     }
     Ok(out)
+}
+
+/// The solution z of R[set, set] z = rhs, R upper triangular and `set` ascending.
+fn back_solve(r: &Matrix, set: &[usize], rhs: &[f64]) -> Vec<f64> {
+    let mut z = vec![0.0; set.len()];
+    for a in (0..set.len()).rev() {
+        let t: f64 = (a + 1..set.len()).map(|b| r[set[a]][set[b]] * z[b]).sum();
+        z[a] = (rhs[a] - t) / r[set[a]][set[a]];
+    }
+    z
+}
+
+/// PRINT DESIGN(SOLUTION), DESIGN(BIAS) and DESIGN(REDUNDANCY), all from the upper triangular
+/// factor R of the weighted design (DECOMP), and the notes for a REDUNDANCY without a table.
+fn design_parts(
+    s: &Setup,
+    x: &[Vec<f64>],
+    terms: &[Term],
+    d: &ManovaDesign,
+    continuous: bool,
+    caption: &str,
+) -> Result<(Vec<Table>, Vec<String>), Error> {
+    let pr = &d.print;
+    let k = x.len();
+    let r = upper_factor(&weighted_cross(s, x));
+    // a redundant column has a zero row in R
+    let kept: Vec<usize> = (0..k).filter(|&c| r[c][c] > 0.0).collect();
+    let parameters = |first: &[&str]| -> Vec<(String, String)> {
+        let mut columns = plain(first);
+        columns.extend((1..=k).map(|c| (String::new(), format!("{c}"))));
+        columns
+    };
+    let (mut out, mut notes) = (Vec::new(), Vec::new());
+    if pr.solution {
+        if continuous {
+            return Err(err(
+                "PRINT DESIGN(SOLUTION) needs the cells of the factors; it is not available when \
+                 DESIGN names a continuous variable",
+            ));
+        }
+        // column a of R^-1 over the kept columns; Q = X R^-1 and the orthogonal estimates are
+        // Q'WY, so a cell's mean enters estimate a with its weight times its row of Q
+        let rinv: Vec<Vec<f64>> = (0..kept.len())
+            .map(|a| back_solve(&r, &kept, &unit(kept.len(), a)))
+            .collect();
+        let mut cells: Vec<(usize, f64)> = Vec::new();
+        let mut order: Vec<usize> = (0..s.cases.len()).collect();
+        order.sort_by_key(|&i| s.cases[i].cell);
+        for i in order {
+            match cells.last_mut() {
+                Some((first, n)) if s.cases[*first].cell == s.cases[i].cell => *n += s.cases[i].w,
+                _ => cells.push((i, s.cases[i].w)),
+            }
+        }
+        let mut columns = plain(&["Cell"]);
+        columns.extend(s.factors.iter().map(|f| (String::new(), f.name.clone())));
+        columns.extend((1..=k).map(|c| (String::new(), format!("{c}"))));
+        let rows = cells
+            .iter()
+            .enumerate()
+            .map(|(cell, &(i, n))| {
+                let mut row = vec![text(format!("{}", cell + 1))];
+                row.extend(levels_text(s.factors, &s.cases[i].levels));
+                row.extend((0..k).map(|c| match kept.iter().position(|&kc| kc == c) {
+                    Some(a) => {
+                        let q: f64 = kept.iter().zip(&rinv[a]).map(|(&b, v)| x[b][i] * v).sum();
+                        number(Some(n * q))
+                    }
+                    None => Cell::Empty,
+                }));
+                row
+            })
+            .collect();
+        out.push(table(
+            "Cell Mean Coefficients",
+            1,
+            columns,
+            rows,
+            Some(format!(
+                "{caption}; a parameter's column holds the weights that make its orthogonal \
+                 estimate (PARAMETERS(ORTHO)) from the cell means"
+            )),
+        ));
+    }
+    if pr.bias {
+        let mut rows = Vec::new();
+        for term in terms {
+            let own: Vec<usize> = term.cols.clone().filter(|c| kept.contains(c)).collect();
+            // R_EE^-1 R_El: the estimates of the term adjusted for the terms before it but not
+            // for those after it, as sums of the later parameters
+            let later: Vec<Option<Vec<f64>>> = (0..k)
+                .map(|l| {
+                    (l >= term.cols.end && kept.contains(&l)).then(|| {
+                        let rhs: Vec<f64> = own.iter().map(|&o| r[o][l]).collect();
+                        back_solve(&r, &own, &rhs)
+                    })
+                })
+                .collect();
+            for (a, &c) in own.iter().enumerate() {
+                let mut row = vec![text(term.label.clone()), text(format!("{}", c + 1))];
+                row.extend((0..k).map(|l| match &later[l] {
+                    Some(z) => number(Some(z[a])),
+                    None if term.cols.contains(&l) && kept.contains(&l) => {
+                        number(Some(if l == c { 1.0 } else { 0.0 }))
+                    }
+                    None => Cell::Empty,
+                }));
+                rows.push(row);
+            }
+        }
+        out.push(table(
+            "Bias Coefficients",
+            2,
+            parameters(&["Term", "Parameter"]),
+            rows,
+            Some(format!(
+                "{caption}; a row is the estimate of its parameter adjusted for the terms before \
+                 it and not for those after it: the parameter itself plus these multiples of the \
+                 later ones, 0 where the terms are orthogonal"
+            )),
+        ));
+    }
+    if pr.redundancy {
+        let redundant: Vec<usize> = (0..k).filter(|c| !kept.contains(c)).collect();
+        if d.cholesky {
+            // the manual gives the table with the QR method only
+            notes.push(
+                "MANOVA: DESIGN(REDUNDANCY) is shown with METHOD=QR only, not with CHOLESKY"
+                    .to_string(),
+            );
+        } else if redundant.is_empty() {
+            notes.push(
+                "MANOVA: the design has no redundant parameters, so DESIGN(REDUNDANCY) shows no \
+                 table"
+                    .to_string(),
+            );
+        } else {
+            let rows = redundant
+                .iter()
+                .map(|&c| {
+                    let before: Vec<usize> = kept.iter().copied().filter(|&b| b < c).collect();
+                    let rhs: Vec<f64> = before.iter().map(|&b| r[b][c]).collect();
+                    let z = back_solve(&r, &before, &rhs);
+                    let mut row = vec![text(format!("{}", c + 1))];
+                    row.extend((0..k).map(|l| match before.iter().position(|&b| b == l) {
+                        Some(a) => number(Some(z[a])),
+                        None => Cell::Empty,
+                    }));
+                    row
+                })
+                .collect();
+            out.push(table(
+                "Redundant Parameters",
+                1,
+                parameters(&["Parameter"]),
+                rows,
+                Some(format!(
+                    "{caption}; a row's design column is the sum of the earlier columns times \
+                     these numbers, so its parameter is not estimated"
+                )),
+            ));
+        }
+    }
+    Ok((out, notes))
+}
+
+/// PARAMETERS(OPTIMAL): for each dependent and term, the combination of the term's parameters
+/// with the largest F, V^-1 b (b the estimates, V their covariance factors, adjusted as the
+/// term's test is and for the covariates), scaled to length 1.
+fn optimal_contrasts(
+    terms: &[Term],
+    zwz: &Matrix,
+    nx: usize,
+    names: &[String],
+    sequential: bool,
+    caption: &str,
+) -> Table {
+    let p = names.len();
+    let fits: Vec<(Matrix, Vec<bool>)> = terms
+        .iter()
+        .map(|t| {
+            let design = if sequential { 0..t.cols.end } else { 0..nx };
+            let order: Vec<usize> = design.chain(nx + p..zwz.len()).collect();
+            sweep_in_order(zwz, &order, EPS)
+        })
+        .collect();
+    let mut rows = Vec::new();
+    for (j, name) in names.iter().enumerate() {
+        for (term, (m, swept)) in terms.iter().zip(&fits) {
+            let own: Vec<usize> = term.cols.clone().filter(|&c| swept[c]).collect();
+            let v: Matrix = own
+                .iter()
+                .map(|&a| own.iter().map(|&b| m[a][b]).collect())
+                .collect();
+            let c = inverse(&v).and_then(|(inv, _)| {
+                let c: Vec<f64> = inv
+                    .iter()
+                    .map(|row| {
+                        row.iter()
+                            .zip(&own)
+                            .map(|(w, &b)| w * m[nx + j][b])
+                            .sum::<f64>()
+                    })
+                    .collect();
+                let length = c.iter().map(|v| v * v).sum::<f64>().sqrt();
+                (length > 0.0).then(|| c.iter().map(|v| v / length).collect::<Vec<f64>>())
+            });
+            for col in term.cols.clone() {
+                let mut row = Vec::new();
+                if p > 1 {
+                    row.push(text(name.clone()));
+                }
+                row.push(text(term.label.clone()));
+                row.push(text(format!("{}", col + 1)));
+                let at = own.iter().position(|&o| o == col);
+                row.push(number(c.as_ref().zip(at).map(|(c, a)| c[a])));
+                rows.push(row);
+            }
+        }
+    }
+    let mut columns = if p > 1 {
+        plain(&["Dependent"])
+    } else {
+        Vec::new()
+    };
+    columns.extend(plain(&["Term", "Parameter", "Coefficient"]));
+    table(
+        "Optimal Contrast Coefficients",
+        if p > 1 { 3 } else { 2 },
+        columns,
+        rows,
+        Some(format!(
+            "{caption}; for each term, the combination of its parameters with the largest Scheffe \
+             F, of length 1"
+        )),
+    )
 }
 
 /// X'WX of the design columns over the cases, weighted.
