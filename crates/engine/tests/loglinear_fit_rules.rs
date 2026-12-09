@@ -347,6 +347,12 @@ fn cells_fitted_as_zero_are_named_under_the_tables_that_they_change() {
     let tables = run_on(&full, "GENLOG a b /PRINT=FREQ ZRESID ADJRESID /DESIGN=a b.");
     assert_eq!(caption(&tables, "Goodness-of-Fit Tests"), "");
     assert_eq!(caption(&tables, "Cell Counts and Residuals"), "");
+    // the saturated model has no degrees of freedom, so Sig. is empty and the table says why
+    let tables = run_on(&full, "GENLOG a b /DESIGN=a b a*b.");
+    assert_eq!(
+        caption(&tables, "Goodness-of-Fit Tests"),
+        "Sig. is empty: the model has no degrees of freedom."
+    );
 
     // LOGLINEAR: the same cells
     let tables = run_on(
