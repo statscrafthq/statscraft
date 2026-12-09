@@ -2029,8 +2029,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  adds intervals to MEAN and WGTMEAN (t with N - 1 df, a delta method variance for WGTMEAN) and\n\
                  to MEDIAN (from order statistics, with the actual coverage, at least the level asked). Without\n\
                  PRINT only the case processing summary shows. The groups may include a missing value. OUTFILE\n\
-                 writes the overall record first, the group variable empty, then one record per group; it is\n\
-                 not available under SPLIT FILE. A subcommand without content is ignored.",
+                 writes the overall record first, the group variable empty, then one record per group; under\n\
+                 SPLIT FILE each split group adds its records, the split variables first. A subcommand without\n\
+                 content is ignored.",
         example: "RATIO STATISTICS rent WITH income BY district (DESCENDING)\n\
                   \x20 /PRINT=MEDIAN COD PRD WCOC(10 25) CIN(90).",
         parse: ratio_statistics::ratio_statistics,

@@ -1758,7 +1758,8 @@ impl Engine {
                 let target = c.matrix.output.clone().expect("checked");
                 return self.procedure_with_matrix_out(command, &target);
             }
-            Command::Glm(_) => {
+            // the OUTFILE files of the split groups are joined and written after the last group
+            Command::Glm(_) | Command::RatioStatistics(_) => {
                 let split = self.active()?.split_file().cloned();
                 self.matrix_parts = (split, Vec::new());
                 self.named_parts.clear();
@@ -1798,7 +1799,6 @@ impl Engine {
             | Command::Reliability(_)
             | Command::WeightedKappa(_)
             | Command::FleissKappa(_)
-            | Command::RatioStatistics(_)
             | Command::Proportions(_)
             | Command::Bayes(_)
             | Command::Factor(_)
