@@ -1157,10 +1157,10 @@ fn a_variable_with_one_category_is_left_out() {
     );
     assert!(none.iter().all(|w| !w.contains("single category")));
     // PRINT and PLOT lists that name it skip it, also as the end of a TO range
-    let t = tables(&format!(
+    let t = tables(
         "COMPUTE k = 1.\nCATPCA taste price service k /ANALYSIS=taste price service k (LEVEL=NUME)\n\
-         /PRINT=QUANT(price k) /PLOT=TRANS(k) LOADING(taste TO k) PROJCENTR(k, taste price)."
-    ));
+         /PRINT=QUANT(price k) /PLOT=TRANS(k) LOADING(taste TO k) PROJCENTR(k, taste price).",
+    );
     assert!(t.iter().any(|t| t.title == "Model Summary"));
     // with one variable left there is nothing to analyse
     let error = run_error(&format!(

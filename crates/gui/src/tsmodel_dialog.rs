@@ -266,7 +266,9 @@ fn lags(text: &str, what: &str) -> Result<String, String> {
     for word in text.split([' ', ',']).filter(|w| !w.is_empty()) {
         list.push(whole(word, 0, what)?.unwrap_or(0));
     }
-    if let [order @ 2..] = list[..] {
+    if let [order] = list[..]
+        && order >= 2
+    {
         list = (1..=order).collect();
     }
     let words: Vec<String> = list.iter().map(u32::to_string).collect();
