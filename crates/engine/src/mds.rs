@@ -453,8 +453,8 @@ pub(crate) fn spline_rows(points: &[f64], knots: &[f64], degree: usize) -> Matri
 /// The proximities turned and shifted as the transformation needs: similarities change sign;
 /// INTERVAL and SPLINE (and similarities) start at 0 within each group. A group whose
 /// proximities are all equal would be all 0, a transformation that the iterations cannot leave
-/// and that drops the group from the stress; its interval or spline is a constant, so it is set
-/// to 1 instead. Returns the indices of those groups.
+/// and that drops the group from the stress, so it is set to 1 instead. Returns the indices of
+/// those groups whose transformation is then a constant (all but ORDINAL(UNTIE)).
 pub(crate) fn prepare(problem: &mut Problem, similarities: bool) -> Vec<usize> {
     let mut constant = Vec::new();
     for (g, group) in problem.groups.clone().into_iter().enumerate() {
@@ -478,7 +478,8 @@ pub(crate) fn prepare(problem: &mut Problem, similarities: bool) -> Vec<usize> {
             let max = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
             if min.is_finite() {
                 let equal = max == min;
-                if equal {
+                // ORDINAL(UNTIE) may still spread the tied values, so only the rest is constant
+                if equal && !matches!(problem.transform, Transform::Ordinal { untie: true }) {
                     constant.push(g);
                 }
                 for &k in &group {

@@ -511,7 +511,16 @@ fn files_charts_and_several_dimensionalities() {
         .last()
         .map(|r| number(&r[2]))
         .unwrap();
-    assert!(total > 0.0 && total < 1.0);
+    let stress = table(&tables, "Measures (1 Dimensions)")
+        .rows
+        .iter()
+        .find(|r| matches!(&r[0], Cell::Text(t) if t == "Normalized Stress"))
+        .map(|r| number(&r[1]))
+        .unwrap();
+    assert!(
+        total > 0.0 && (total - stress).abs() < 1e-6,
+        "{total} {stress}"
+    );
     assert!(
         tables
             .iter()
