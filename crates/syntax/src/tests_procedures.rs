@@ -763,11 +763,16 @@ fn oneway() {
         es("ONEWAY a BY g /CONTRAST=1 -1 /ES=OVERALL CONTRAST(GROUP)."),
         (true, Some(S::Group))
     );
-    assert!(err("ONEWAY a BY g /ES.").message.contains("OVERALL"));
+    // the error lists the words that may come there
+    assert!(
+        err("ONEWAY a BY g /ES.")
+            .expected
+            .contains(&"OVERALL".to_string())
+    );
     assert!(
         err("ONEWAY a BY g /ES=CONTRAST(ALL).")
-            .message
-            .contains("GROUP")
+            .expected
+            .contains(&"GROUP".to_string())
     );
     assert_eq!(
         tests("ONEWAY a BY g /POSTHOC=WALLER."),
