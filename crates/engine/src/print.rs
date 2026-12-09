@@ -174,7 +174,7 @@ fn pad(text: &str, width: usize) -> String {
 /// The bytes of `text` in an encoding named on ENCODING.
 fn encode(text: &str, encoding: Option<&str>, bom: Option<bool>) -> Result<Vec<u8>, Error> {
     let Some(name) = encoding else {
-        // UTF-8, with a byte order mark only when BOM=YES asks for one
+        // UTF-8, with a byte order mark when the command asks for one (WRITE does unless BOM=NO)
         let mut bytes = match bom {
             Some(true) => vec![0xEF, 0xBB, 0xBF],
             _ => Vec::new(),
