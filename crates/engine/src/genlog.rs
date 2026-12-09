@@ -726,7 +726,12 @@ impl Engine {
                     sig(pearson),
                 ],
             ],
-            None,
+            (df < 0.0).then(|| {
+                format!(
+                    "The df and Sig. are empty: {zero_fitted} of the {cells} cells are fitted as 0, more than the {} parameters leave, so the model has no degrees of freedom.",
+                    kept.len()
+                )
+            }),
         ));
         let p = command.print;
         let delta_note = (saturated && c.delta > 0.0).then(|| {
