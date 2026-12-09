@@ -984,6 +984,7 @@ impl Engine {
                 let (row_values, column_values) = (values(*row_range), values(*column_range));
                 too_large(row_values.len(), column_values.len())?;
                 let weights = case_weights(data)?;
+                // the category, and whether the value had a fraction that was cut off
                 let index =
                     |var: &statscraft_data::Variable, case: usize, (min, max): (f64, f64)| {
                         if !is_valid(var, case, false) {
@@ -992,21 +993,33 @@ impl Engine {
                         let Values::Numeric(values) = var.values() else {
                             return None;
                         };
-                        let x = values.get(case)?.trunc();
-                        (x >= min && x <= max).then_some((x - min) as usize)
+                        let raw = values.get(case)?;
+                        let x = raw.trunc();
+                        (x >= min && x <= max).then_some(((x - min) as usize, x != raw))
                     };
+                let mut truncated = 0_usize;
                 let mut counts = vec![vec![0.0; column_values.len()]; row_values.len()];
                 for case in 0..data.case_count() {
                     let w = weights.as_ref().map_or(1.0, |w| w[case]);
                     if w <= 0.0 {
                         continue;
                     }
-                    if let (Some(i), Some(j)) = (
+                    if let (Some((i, cut_row)), Some((j, cut_column))) = (
                         index(&rv, case, *row_range),
                         index(&cv, case, *column_range),
                     ) {
                         counts[i][j] += w;
+                        truncated += usize::from(cut_row || cut_column);
                     }
+                }
+                if truncated > 0 {
+                    warnings.push(format!(
+                        "CORRESPONDENCE: {truncated} cases in the table have a value of {} or {} \
+                         that is not a whole number; each is counted in the category of the \
+                         whole part of its value",
+                        rv.name(),
+                        cv.name()
+                    ));
                 }
                 let side = |var: &statscraft_data::Variable, values: &[f64]| Side {
                     title: shown.variable(var),
