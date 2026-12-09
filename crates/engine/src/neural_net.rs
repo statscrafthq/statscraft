@@ -695,7 +695,15 @@ pub(crate) fn choose_units(
                 }
                 false => (k + 1, with_one_more(&shaped(k), &w, interval, u)),
             };
-            let (w1, e1) = anneal(&shaped(k1), rows, sample, interval, Some(start), u, deadline);
+            let (w1, e1) = anneal(
+                &shaped(k1),
+                rows,
+                sample,
+                interval,
+                Some(start),
+                u,
+                deadline,
+            );
             tried.push((k1, w1.clone(), e1));
             let dropped = e1 < e;
             (k, w, e) = (k1, w1, e1);
@@ -912,7 +920,9 @@ mod tests {
         };
         let mut seed = 7u64;
         let mut u = || {
-            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
             (seed >> 11) as f64 / (1u64 << 53) as f64
         };
         let past = Some(Instant::now());

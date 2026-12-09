@@ -1246,7 +1246,10 @@ fn a_waiting_time_program_stays_for_the_coxreg_of_a_later_run() {
     later.run(program, None).unwrap();
     assert!(
         later
-            .run("COXREG months WITH spend_t nonexistent /STATUS=ended(1).", None)
+            .run(
+                "COXREG months WITH spend_t nonexistent /STATUS=ended(1).",
+                None
+            )
             .is_err()
     );
     assert_eq!(equation(&mut later, cox), expected);
@@ -1258,7 +1261,10 @@ fn a_waiting_time_program_stays_for_the_coxreg_of_a_later_run() {
     saved.run(DATA, None).unwrap();
     saved.run(program, None).unwrap();
     let text = saved.settings_syntax();
-    assert_eq!(text, "TIME PROGRAM.\nCOMPUTE spend_t = spend * LN ( T_ + 1 ).\n");
+    assert_eq!(
+        text,
+        "TIME PROGRAM.\nCOMPUTE spend_t = spend * LN ( T_ + 1 ).\n"
+    );
     let mut next = Session::with_dataset(saved.dataset().cloned());
     next.restore_settings(&text).unwrap();
     assert_eq!(next.settings_syntax(), text);

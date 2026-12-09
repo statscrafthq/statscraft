@@ -479,7 +479,10 @@ fn the_median_interval_note_says_when_it_is_empty() {
     let data = "DATA LIST FREE / a p g.\nBEGIN DATA\n\
                 110 100 1\n95 100 1\n120 100 1\n80 100 1\n104 100 1\n99 105 2\n130 120 2\n\
                 END DATA.\n";
-    let tables = run_on(data, "RATIO STATISTICS a WITH p BY g /PRINT=MEDIAN CIN(90).");
+    let tables = run_on(
+        data,
+        "RATIO STATISTICS a WITH p BY g /PRINT=MEDIAN CIN(90).",
+    );
     let caption = tables
         .iter()
         .find_map(|t| t.caption.clone())

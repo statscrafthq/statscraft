@@ -741,7 +741,12 @@ mod tests {
     fn the_uniform_anderson_darling_p_falls_as_the_statistic_grows() {
         // 1 - adinf(A) of Marsaglia and Marsaglia (2004), lab/oracles/w4e-E-audit/ad_uniform_p.out;
         // a simulation of the statistic gives 0.0914, 0.0500 and 0.0004
-        for (a, p) in [(1.999, 0.0920), (2.0, 0.0918), (2.5, 0.0495), (6.42, 0.0006)] {
+        for (a, p) in [
+            (1.999, 0.0920),
+            (2.0, 0.0918),
+            (2.5, 0.0495),
+            (6.42, 0.0006),
+        ] {
             let got = super::uniform_ad_p(a);
             assert!((got - p).abs() < 5e-5, "A = {a}: {got}");
         }
