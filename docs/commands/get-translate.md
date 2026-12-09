@@ -18,7 +18,7 @@ TAB: rows end with a line break and values with a tab. Names are VAR1, VAR2, ...
 
 without FIELDNAMES. The first value of a column decides its type: a number gives F8.2 or wider, any other text a string of at least 8 bytes, as wide as that value; longer values are cut, and text in a numeric column is system-missing.
 
-DBF (dBASE II, III and IV): every record, also those marked deleted, which get \* in an added string D\_R. Character and logical fields are strings, numeric and float fields numbers (F with the field's width and decimals), date fields dates (DATE11); memo fields are left out. FIELDNAMES is ignored.
+DBF (dBASE III and IV; a dBASE II file is an error): every record, also those marked deleted, which get \* in an added string D\_R. Character and logical fields are strings, numeric and float fields numbers (F with the field's width and decimals), date fields dates (DATE11); memo fields are left out. FIELDNAMES is ignored.
 
 XLS (Excel 95 to 2003, read as GET DATA reads it): the first sheet; names are the column letters without FIELDNAMES.
 

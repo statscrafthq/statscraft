@@ -244,7 +244,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         name: "DATA LIST",
         summary: "Define text data, inline or in a file, and read it as the new active dataset.",
         syntax: "DATA LIST [FILE='path'] [ENCODING='name'] [FIXED | FREE [(delimiters)] | LIST [(delimiters)]]\n\
-                 \x20         [RECORDS=n] [SKIP=n] [END=var] /[record] var [TO var] columns [(type[,decimals])] | (formats) [/ ...].\n\
+                 \x20         [RECORDS=n] [SKIP=n] [END=var] [TABLE | NOTABLE] /[record] var [TO var] columns [(type[,decimals])] | (formats) [/ ...].\n\
                  FIXED (the default): columns such as 1-3, or formats such as (F2.0, 1X, A10) with Tn and nX.\n\
                  FREE and LIST: var [(format)], values separated by blanks and commas or by the delimiters\n\
                  given as quoted characters or TAB; LIST reads one case per line. * ends a run of F8.2 variables.\n\
@@ -263,7 +263,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  a code page such as '1257' or 'windows-1252', UTF16LE, UTF16BE (ignored without FILE). Fixed columns and the\n\
                  widths of A formats count bytes in a UTF-8 file (a letter with an accent takes two); columns count\n\
                  letters in a code page or UTF-16 file, but the width of a string is still in bytes of UTF-8.\n\
-                 A value that cannot be read is system-missing, with a warning naming its line.",
+                 A value that cannot be read is system-missing, with a warning naming its line. TABLE and NOTABLE are\n\
+                 accepted and change nothing.",
         example: "DATA LIST LIST /id (F3) name (A12) score.",
         parse: data_list::data_list,
     },
@@ -287,11 +288,11 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "BEGIN DATA",
-        summary: "Inline data for the DATA LIST before it, up to a line that holds END DATA.",
+        summary: "Inline data for the command before it that reads data (DATA LIST, MATRIX DATA, an input program and the like), up to a line that holds END DATA.",
         syntax: "BEGIN DATA\n\
-                 data lines\n\
-                 END DATA.\n\
-                 BEGIN DATA and END DATA each stand alone on their line. Every line between is data.",
+                 \x20 data lines\n\
+                 \x20 END DATA.\n\
+                 The lines BEGIN DATA and END DATA each stand alone on their line. Every line between is data.",
         example: "BEGIN DATA\n1 'Ann' 12.5\nEND DATA.",
         parse: data_list::begin_data,
     },
@@ -371,7 +372,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  values of the other variables spread to it. CONTINUED: groups that do not fit before\n\
                  the end column (default 80, or the longest record) go on in the next records, from\n\
                  the column given (default 1); ID checks that an identifier on those records matches.\n\
-                 OCCURS missing or below 1 gives no case.",
+                 OCCURS missing or below 1 gives no case. TABLE and NOTABLE are accepted and change nothing.",
         example: "DATA LIST /truck 1-3 nload 7-8.\nREPEATING DATA STARTS=10 /OCCURS=nload\n /DATA=cargo 1-6 (A) crates 8-9.",
         parse: input_program::repeating_data,
     },
@@ -725,7 +726,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  With MISSING=COLUMNWISE a group with one missing value gets a missing\n\
                  result (N, NU, NMISS and NUMISS still count). PRESORTED keeps the cases in file order and makes a\n\
                  group of each run of adjacent cases with the same break values. With a weight variable SUM,\n\
-                 MEAN, SD, MEDIAN, N and NMISS are weighted.",
+                 MEAN, SD, MEDIAN, N, NMISS and the percentage, fraction and count functions (PGT to COUT) are\n\
+                 weighted; NU and NUMISS count cases.",
         example: "GET FILE='survey.sav'.\n\
                  AGGREGATE /OUTFILE=* MODE=ADDVARIABLES /BREAK=region\n\
                  \x20\x20/region_spend = MEAN(spend) /region_n = N.\n\
@@ -6294,7 +6296,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         summary: "Append the cases of several data files, matching variables by name.",
         syntax: "ADD FILES /FILE=* | 'path' | dataset [/RENAME=(old = new) ...] [/IN=var]\n\
                  \x20         /FILE=... [/RENAME=...] [/IN=var] [/BY varlist] [/FIRST=var] [/LAST=var]\n\
-                 \x20         [/MAP] [/KEEP=varlist] [/DROP=varlist].\n\
+                 \x20         [/MAP] [/KEEP=varlist [ALL]] [/DROP=varlist].\n\
                  FILE=* is the active dataset; a dataset name (DATASET NAME), quoted or not, is that open\n\
                  dataset and comes before a file of the same name. A variable missing from a file is blank in its cases.\n\
                  The first file that has a variable gives its format and measurement level; a later file\n\
@@ -6307,7 +6309,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  at the end, IN first; KEEP and DROP cannot name them. MAP lists the variables of the\n\
                  result at that point with their names in each file.\n\
                  The result has the documents of every file. It stays weighted only when every file is\n\
-                 weighted by the same variable; otherwise a warning says so.",
+                 weighted by the same variable; otherwise a warning says so. ALL at the end of KEEP keeps the other variables after\n\
+                 the ones named.",
         example: "ADD FILES /FILE=* /FILE='wave2.sav' /RENAME=(q1_new = q1) /DROP=tmp.",
         parse: files::add_files,
     },
@@ -6317,7 +6320,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         syntax: "MATCH FILES /FILE=* | 'path' | dataset [/RENAME=(old = new) ...] [/IN=var]\n\
                  \x20           [/TABLE='path' | dataset | * [/RENAME=...] [/IN=var] ...]\n\
                  \x20           /FILE=... [/BY varlist] [/FIRST=var] [/LAST=var]\n\
-                 \x20           [/MAP] [/KEEP=varlist] [/DROP=varlist].\n\
+                 \x20           [/MAP] [/KEEP=varlist [ALL]] [/DROP=varlist].\n\
                  A dataset name (DATASET NAME), quoted or not, is that open dataset and comes before a file\n\
                  of the same name.\n\
                  With BY, cases with equal keys are joined; every file must be sorted by the keys (use\n\
@@ -6330,7 +6333,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  case of each key. These are F1.0 and go at the end, IN first; KEEP and DROP cannot name\n\
                  them. MAP lists the variables of the result at that point with their names in each file.\n\
                  The result has the documents of every file and keeps the weight when every weighted file\n\
-                 uses the same variable and KEEP or DROP leave it; otherwise a warning says so.",
+                 uses the same variable and KEEP or DROP leave it; otherwise a warning says so. ALL at the end of KEEP keeps the other variables after\n\
+                 the ones named.",
         example: "MATCH FILES /FILE=* /TABLE='regions.sav' /BY region.",
         parse: files::match_files,
     },
@@ -6371,7 +6375,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         summary: "Replace values of a primary file with the values of transaction files, by key.",
         syntax: "UPDATE FILE=* | 'path' | dataset [/RENAME=(old = new) ...] [/IN=var]\n\
                  \x20      /FILE=... [/RENAME=...] [/IN=var] [/FILE=...] /BY varlist\n\
-                 \x20      [/MAP] [/KEEP=varlist] [/DROP=varlist].\n\
+                 \x20      [/MAP] [/KEEP=varlist [ALL]] [/DROP=varlist].\n\
                  The first FILE is the primary file, which may hold each key once; the others are\n\
                  transactions. Every file must be sorted by the keys. A transaction value replaces the value\n\
                  of the case with its key unless it is system-missing, user-missing or blank; transactions\n\
@@ -6380,7 +6384,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  IN adds a variable at the end, 1 for the cases that file holds, else 0 (F1.0); KEEP and\n\
                  DROP cannot name it. MAP lists the variables at that point with their names in each file.\n\
                  There is no FIRST or LAST, since every key gives one case. The weight and the documents\n\
-                 follow MATCH FILES. FILE=* cannot follow TEMPORARY.",
+                 follow MATCH FILES. FILE=* cannot follow TEMPORARY. ALL at the end of KEEP keeps the other variables after\n\
+                 the ones named.",
         example: "UPDATE FILE='customers.sav' /FILE='changes.sav' /IN=changed /BY id.",
         parse: files::update,
     },
@@ -7321,7 +7326,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  without FIELDNAMES. The first value of a column decides its type: a number gives F8.2\n\
                  or wider, any other text a string of at least 8 bytes, as wide as that value; longer\n\
                  values are cut, and text in a numeric column is system-missing.\n\
-                 DBF (dBASE II, III and IV): every record, also those marked deleted, which get * in an\n\
+                 DBF (dBASE III and IV; a dBASE II file is an error): every record, also those marked deleted, which get * in an\n\
                  added string D_R. Character and logical fields are strings, numeric and float fields\n\
                  numbers (F with the field's width and decimals), date fields dates (DATE11); memo fields\n\
                  are left out. FIELDNAMES is ignored.\n\

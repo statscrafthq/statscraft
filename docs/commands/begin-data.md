@@ -2,17 +2,17 @@
 
 # BEGIN DATA
 
-Inline data for the DATA LIST before it, up to a line that holds END DATA.
+Inline data for the command before it that reads data (DATA LIST, MATRIX DATA, an input program and the like), up to a line that holds END DATA.
 
 ## Syntax
 
 ```text
 BEGIN DATA
+  data lines
+  END DATA.
 ```
 
-data lines END DATA.
-
-BEGIN DATA and END DATA each stand alone on their line. Every line between is data.
+The lines BEGIN DATA and END DATA each stand alone on their line. Every line between is data.
 
 ## Example
 

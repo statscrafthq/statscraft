@@ -8,7 +8,7 @@ Define text data, inline or in a file, and read it as the new active dataset.
 
 ```text
 DATA LIST [FILE='path'] [ENCODING='name'] [FIXED | FREE [(delimiters)] | LIST [(delimiters)]]
-          [RECORDS=n] [SKIP=n] [END=var] /[record] var [TO var] columns [(type[,decimals])] | (formats) [/ ...].
+          [RECORDS=n] [SKIP=n] [END=var] [TABLE | NOTABLE] /[record] var [TO var] columns [(type[,decimals])] | (formats) [/ ...].
 ```
 
 FIXED (the default): columns such as 1-3, or formats such as (F2.0, 1X, A10) with Tn and nX.
@@ -21,7 +21,7 @@ Formats: F, N, E, COMMA, DOT, DOLLAR, PCT, Z (zoned decimal: 1234A is 12341, 123
 
 ENCODING is how the text of FILE is encoded: UTF8 (the default, or the encoding a FILE HANDLE gives), a code page such as '1257' or 'windows-1252', UTF16LE, UTF16BE (ignored without FILE). Fixed columns and the widths of A formats count bytes in a UTF-8 file (a letter with an accent takes two); columns count letters in a code page or UTF-16 file, but the width of a string is still in bytes of UTF-8.
 
-A value that cannot be read is system-missing, with a warning naming its line.
+A value that cannot be read is system-missing, with a warning naming its line. TABLE and NOTABLE are accepted and change nothing.
 
 ## Example
 

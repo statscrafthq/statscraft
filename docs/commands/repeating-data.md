@@ -16,7 +16,7 @@ STARTS, OCCURS, LENGTH and the end column on STARTS take a number or a variable.
 
 Reads OCCURS groups from the record the last DATA LIST read, starting in column STARTS; the columns on DATA count from the start of a group. A group is LENGTH columns, by default up to the last variable or skip. Each group gives a case with the values of the other variables spread to it. CONTINUED: groups that do not fit before the end column (default 80, or the longest record) go on in the next records, from the column given (default 1); ID checks that an identifier on those records matches.
 
-OCCURS missing or below 1 gives no case.
+OCCURS missing or below 1 gives no case. TABLE and NOTABLE are accepted and change nothing.
 
 ## Example
 

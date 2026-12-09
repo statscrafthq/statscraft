@@ -1879,7 +1879,7 @@ pub struct GetStata {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TranslateSource {
     Tab,
-    /// dBASE II, III and IV.
+    /// dBASE III and IV (a dBASE II file is an error).
     Dbf,
     /// An Excel workbook that calamine reads (Excel 95 to 2003).
     Xls,
