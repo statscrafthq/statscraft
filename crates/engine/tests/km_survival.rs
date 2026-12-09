@@ -751,6 +751,21 @@ KM t BY g /STATUS=st(1) /TEST=LOGRANK.");
         )),
         "{warnings:?}"
     );
+    // the same weights, but at week 10 only group 1 is still at risk: that time adds nothing to
+    // U or V with any weight, so nothing is left out and there is no warning
+    let (tables, _, warnings, _) = run("DATA LIST FREE /t st g.
+BEGIN DATA
+1 1 1  2 1 2  3 1 1  4 1 2  10 1 1  11 0 1
+END DATA.
+COMPUTE w = 0.5.
+WEIGHT BY w.
+KM t BY g /STATUS=st(1) /TEST=LOGRANK.");
+    let overall = table(&tables, "Overall Comparisons");
+    assert!(matches!(overall.rows[0][1], Cell::Number(_)));
+    assert!(
+        !warnings.iter().any(|w| w.contains("leaves out")),
+        "{warnings:?}"
+    );
 }
 
 #[test]

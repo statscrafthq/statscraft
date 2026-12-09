@@ -241,7 +241,8 @@ pub(crate) fn default_trend(g: usize) -> Vec<f64> {
 
 /// The test statistic and its degrees of freedom. `strata` holds, per stratum, each case
 /// with the index of its level among `g`; the third number counts the event times left out
-/// that would have moved U (a risk set of weight 1 or less where not every case fails). Err
+/// that would have moved U (a risk set of weight 1 or less where not every case fails and two
+/// or more levels are at risk). Err
 /// says why there is no statistic.
 pub(crate) fn test_statistic(
     strata: &[Vec<(usize, Obs)>],
@@ -273,8 +274,10 @@ pub(crate) fn test_statistic(
             // one case at risk adds nothing to U or V
             if dt > 0.0 && n <= 1.0 {
                 small += 1;
-                // one whole case that fails adds 0 to U anyway; a part of a case does not
-                if dt < n {
+                // one whole case that fails adds 0 to U anyway, and so does a time where one
+                // level alone is at risk; a part of a case with another level at risk does not
+                let levels = at_risk.iter().filter(|&&a| a > 0.0).count();
+                if dt < n && levels >= 2 {
                     lost += 1;
                 }
             }
