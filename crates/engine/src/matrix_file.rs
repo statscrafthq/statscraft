@@ -303,7 +303,8 @@ impl Engine {
     }
 
     /// An error unless the split file in effect covers the split variables a matrix file was
-    /// written with: the variables before ROWTYPE_ (at `rowtype`). The manual asks for the
+    /// written with (the variables before ROWTYPE_, at `rowtype`) wherever the file holds more
+    /// than one of their groups. The manual asks for the
     /// same split file when the file is read; without it one group would pass for all.
     pub(crate) fn same_split(
         &self,
@@ -316,11 +317,19 @@ impl Engine {
                 .as_ref()
                 .is_some_and(|s| s.iter().any(|(n, _)| n.eq_ignore_ascii_case(name)))
         };
+        // a file left with one group (say by SELECT IF) is no longer ambiguous
+        let cases = data.case_count();
         match data
             .variables()
             .take(rowtype)
-            .map(|v| v.name())
-            .find(|n| !split_now(n))
+            .find(|v| {
+                !split_now(v.name())
+                    && match v.values() {
+                        Values::Numeric(x) => (1..cases).any(|k| x.get(k) != x.get(0)),
+                        Values::String(x) => (1..cases).any(|k| x.get(k) != x.get(0)),
+                    }
+            })
+            .map(|v| v.name().to_string())
         {
             Some(name) => Err(Error(format!(
                 "{who}: the matrix file was written by split-file groups of {name}; read it with SPLIT FILE by the same variables"
