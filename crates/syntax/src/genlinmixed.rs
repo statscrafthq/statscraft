@@ -8,8 +8,11 @@
 //!   the residual block of each subject, COVARIANCE_TYPE its structure (DIAGONAL by default).
 //!   SPCOORDS=a b ... names the fields that place each measurement; the spatial structures
 //!   (SP_POWER, SP_EXPONENTIAL, SP_GAUSSIAN, SP_LINEAR, SP_LINEARLOG, SP_SPHERICAL) need it,
-//!   the others ignore it. The Kronecker structures, KRONECKER_MEASURES and GROUPING are not
-//!   fitted, nor GROUPING on RANDOM: an error names what is.
+//!   the others ignore it. KRONECKER_MEASURES=a*b gives the fields of the first, unstructured
+//!   factor of the Kronecker structures (UN_AR1, UN_CS, UN_UN), REPEATED_MEASURES those of the
+//!   second; the Kronecker structures need both, KRONECKER_MEASURES belongs to them alone, and
+//!   it may share fields with REPEATED_MEASURES but not be the same list. GROUPING is not
+//!   fitted, on DATA_STRUCTURE or on RANDOM: an error names what is.
 //! - FIELDS: TARGET=name, TRIALS=NONE | VALUE(n) | FIELD(name), ANALYSIS_WEIGHT=name,
 //!   OFFSET=NONE | VALUE(x) | FIELD(name). We also take a bare name or number for TRIALS and
 //!   OFFSET and the spelling ANALYSISWEIGHT.
@@ -93,6 +96,8 @@ pub struct GenLinMixed {
     pub residual_covtype: CovType,
     /// DATA_STRUCTURE SPCOORDS: the fields that place each measurement.
     pub spcoords: Vec<String>,
+    /// DATA_STRUCTURE KRONECKER_MEASURES: the fields of the first factor of a Kronecker type.
+    pub kronecker: Vec<String>,
     pub target: String,
     pub trials: Option<GenlinTrials>,
     pub analysis_weight: Option<String>,
@@ -270,37 +275,28 @@ fn value_or_field(p: &mut Parser) -> PResult<Option<Result<f64, String>>> {
 fn covariance_type(p: &mut Parser, residual: bool) -> PResult<CovType> {
     let start = p.pos;
     let types = [
-        ("DIAGONAL", Some(CovType::Diag)),
-        ("AR1", Some(CovType::Ar1)),
-        ("ARH1", Some(CovType::Arh1)),
-        ("ARMA11", Some(CovType::Arma11)),
-        ("COMPOUND_SYMMETRY", Some(CovType::Cs)),
-        ("CSH", Some(CovType::Csh)),
-        ("IDENTITY", Some(CovType::Id)),
-        ("TOEPLITZ", Some(CovType::Tp)),
-        ("UNSTRUCTURED", Some(CovType::Un)),
-        ("VARIANCE_COMPONENTS", Some(CovType::Vc)),
-        ("SP_POWER", Some(CovType::SpPow)),
-        ("SP_EXPONENTIAL", Some(CovType::SpExp)),
-        ("SP_GAUSSIAN", Some(CovType::SpGau)),
-        ("SP_LINEAR", Some(CovType::SpLin)),
-        ("SP_LINEARLOG", Some(CovType::SpLinl)),
-        ("SP_SPHERICAL", Some(CovType::SpSph)),
-        ("UN_AR1", None),
-        ("UN_CS", None),
-        ("UN_UN", None),
+        ("DIAGONAL", CovType::Diag),
+        ("AR1", CovType::Ar1),
+        ("ARH1", CovType::Arh1),
+        ("ARMA11", CovType::Arma11),
+        ("COMPOUND_SYMMETRY", CovType::Cs),
+        ("CSH", CovType::Csh),
+        ("IDENTITY", CovType::Id),
+        ("TOEPLITZ", CovType::Tp),
+        ("UNSTRUCTURED", CovType::Un),
+        ("VARIANCE_COMPONENTS", CovType::Vc),
+        ("SP_POWER", CovType::SpPow),
+        ("SP_EXPONENTIAL", CovType::SpExp),
+        ("SP_GAUSSIAN", CovType::SpGau),
+        ("SP_LINEAR", CovType::SpLin),
+        ("SP_LINEARLOG", CovType::SpLinl),
+        ("SP_SPHERICAL", CovType::SpSph),
+        ("UN_AR1", CovType::UnAr1),
+        ("UN_CS", CovType::UnCs),
+        ("UN_UN", CovType::UnUn),
     ];
     match choice(p, &types)? {
-        Some(t) if residual || !t.is_spatial() => Ok(t),
-        None if residual => Err(not_fitted(
-            p,
-            start,
-            "this COVARIANCE_TYPE",
-            "the Kronecker product structures are not fitted; repeated measures take DIAGONAL, \
-             AR1, ARH1, ARMA11, COMPOUND_SYMMETRY, CSH, IDENTITY, TOEPLITZ, UNSTRUCTURED, \
-             VARIANCE_COMPONENTS, SP_POWER, SP_EXPONENTIAL, SP_GAUSSIAN, SP_LINEAR, SP_LINEARLOG \
-             or SP_SPHERICAL",
-        )),
+        t if residual || !(t.is_spatial() || t.is_kronecker()) => Ok(t),
         _ => Err(SyntaxError::new(
             p.span_from(start),
             "this COVARIANCE_TYPE belongs to repeated measures on DATA_STRUCTURE, not to RANDOM",
@@ -604,6 +600,7 @@ pub(crate) fn genlinmixed(p: &mut Parser) -> PResult<Command> {
         repeated: Vec::new(),
         residual_covtype: CovType::Diag,
         spcoords: Vec::new(),
+        kronecker: Vec::new(),
         target: String::new(),
         trials: None,
         analysis_weight: None,
@@ -684,13 +681,14 @@ pub(crate) fn genlinmixed(p: &mut Parser) -> PResult<Command> {
                             "REPEATED_MEASURES" => g.repeated = crossed(p)?,
                             "COVARIANCE_TYPE" => g.residual_covtype = covariance_type(p, true)?,
                             "SPCOORDS" => g.spcoords = field_list(p)?,
+                            "KRONECKER_MEASURES" => g.kronecker = crossed(p)?,
                             other => {
                                 return Err(not_fitted(
                                     p,
                                     start,
                                     other,
-                                    "grouped and Kronecker residual structures are not fitted; \
-                                     DATA_STRUCTURE takes SUBJECTS, REPEATED_MEASURES, \
+                                    "grouped residual structures are not fitted; DATA_STRUCTURE \
+                                     takes SUBJECTS, REPEATED_MEASURES, KRONECKER_MEASURES, \
                                      COVARIANCE_TYPE and SPCOORDS",
                                 ));
                             }
@@ -703,6 +701,42 @@ pub(crate) fn genlinmixed(p: &mut Parser) -> PResult<Command> {
                         p.span_from(start),
                         "DATA_STRUCTURE needs SUBJECTS",
                     ));
+                }
+                let same = |a: &String, b: &String| a.eq_ignore_ascii_case(b);
+                let kronecker = g.residual_covtype.is_kronecker();
+                let message = if kronecker && g.kronecker.is_empty() {
+                    Some(format!(
+                        "COVARIANCE_TYPE={} needs KRONECKER_MEASURES with the fields of its first, \
+                         unstructured factor",
+                        g.residual_covtype.keyword()
+                    ))
+                } else if !kronecker && !g.kronecker.is_empty() {
+                    Some(
+                        "KRONECKER_MEASURES belongs to COVARIANCE_TYPE=UN_AR1, UN_CS or UN_UN"
+                            .to_string(),
+                    )
+                } else if kronecker && g.repeated.is_empty() {
+                    Some(format!(
+                        "COVARIANCE_TYPE={} needs REPEATED_MEASURES with the fields of its second \
+                         factor",
+                        g.residual_covtype.keyword()
+                    ))
+                } else if kronecker
+                    && g.kronecker.len() == g.repeated.len()
+                    && g.kronecker
+                        .iter()
+                        .all(|k| g.repeated.iter().any(|r| same(k, r)))
+                {
+                    Some(
+                        "KRONECKER_MEASURES needs a list other than REPEATED_MEASURES; the two \
+                         lists may share some fields"
+                            .to_string(),
+                    )
+                } else {
+                    None
+                };
+                if let Some(message) = message {
+                    return Err(SyntaxError::new(p.span_from(start), message));
                 }
                 if g.residual_covtype.is_spatial() && g.spcoords.is_empty() {
                     return Err(SyntaxError::new(

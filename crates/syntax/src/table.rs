@@ -5300,7 +5300,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         syntax: "MIXED dependent [BY factors] [WITH covariates]\n\
                  \x20\x20\x20[/FIXED=[effects] [| [NOINT] [SSTYPE(3 | 1)]]] [/METHOD=REML | ML] [/MISSING=EXCLUDE | INCLUDE]\n\
                  \x20\x20\x20[/RANDOM=effects [| [SUBJECT(var[*var...])] [COVTYPE(type)] [SOLUTION]]] ...\n\
-                 \x20\x20\x20[/REPEATED=var[*var...] | SUBJECT(var[*var...]) [COVTYPE(type)] [SPCOORDS(var ...)]]\n\
+                 \x20\x20\x20[/REPEATED=var[*var...] | SUBJECT(var[*var...]) [COVTYPE(type)] [SPCOORDS(var ...)]\n\
+                 \x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20[KRONECKER(var[*var...])]]\n\
                  \x20\x20\x20[/REGWGT=var]\n\
                  \x20\x20\x20[/CRITERIA=[CIN(95)] [MXITER(100)] [MXSTEP(10)] [SCORING(1)] [SINGULAR(1E-12)]\n\
                  \x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20[PCONVERGE(1E-6[, ABSOLUTE | RELATIVE])] [LCONVERGE(0[, ...])] [HCONVERGE(0[, ...])]\n\
@@ -5335,6 +5336,13 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  and SP_LINEARLOG 1 - rho ln(d), these two 0 where they would fall below 0; SP_LINEARLOG needs the\n\
                  measurements of a subject at least 1 apart (an error names a subject with closer ones). PRINT R\n\
                  shows the block of the first subject at its own coordinates.\n\
+                 REPEATED also takes the Kronecker types UN_AR1, UN_CS and UN_UN (or UN@AR1, UN@CS, UN@UN) for\n\
+                 measurements crossed by two factors, which need KRONECKER: its variables index an unstructured\n\
+                 first factor U, the repeated variables a second factor B, and two measurements of a subject\n\
+                 covary by U(k, k') B(t, t'). B is AR1 (rho^|t - t'|), CS (1 on the diagonal, rho off it) or\n\
+                 unstructured with its first entry fixed at 1, so that the scale lives in U. The two lists may\n\
+                 share variables but not be the same list; KRONECKER beside another type is an error. PRINT R has\n\
+                 a row for every pair of a KRONECKER level and a repeated level.\n\
                  METHOD=REML (the default) maximizes the restricted likelihood, ML the full one. The fit takes up to\n\
                  MXITER Newton steps (the first SCORING with the expected Hessian), halving a step up to MXSTEP\n\
                  times. It stops when every parameter changes less than PCONVERGE, or by LCONVERGE or HCONVERGE when\n\
@@ -5413,7 +5421,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         name: "GENLINMIXED",
         summary: "Generalized linear mixed model: a target with a normal, binomial, multinomial, gamma, inverse Gaussian, Poisson or negative binomial distribution and a link, fixed effects, random effects of subjects and repeated measures.",
         syntax: "GENLINMIXED [/DATA_STRUCTURE SUBJECTS=field[*field...] [REPEATED_MEASURES=field[*field...]]\n\
-                 \x20         [COVARIANCE_TYPE=DIAGONAL | type] [SPCOORDS=field ...]]\n\
+                 \x20         [KRONECKER_MEASURES=field[*field...]] [COVARIANCE_TYPE=DIAGONAL | type] [SPCOORDS=field ...]]\n\
                  \x20  /FIELDS TARGET=field [TRIALS=NONE | VALUE(n) | FIELD(field)] [ANALYSIS_WEIGHT=field]\n\
                  \x20         [OFFSET=NONE | VALUE(x) | FIELD(field)]\n\
                  \x20  [/TARGET_OPTIONS [REFERENCE=value]\n\
@@ -5444,7 +5452,10 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  same as DIAGONAL), IDENTITY, DIAGONAL, UNSTRUCTURED, COMPOUND_SYMMETRY, AR1, ARH1, ARMA11, CSH or\n\
                  TOEPLITZ, as the types of MIXED. DATA_STRUCTURE also takes the spatial types of MIXED, SP_POWER,\n\
                  SP_EXPONENTIAL, SP_GAUSSIAN, SP_LINEAR, SP_LINEARLOG and SP_SPHERICAL, with SPCOORDS naming the\n\
-                 fields that place each measurement (other types ignore it).\n\
+                 fields that place each measurement (other types ignore it), and the Kronecker types UN_AR1, UN_CS\n\
+                 and UN_UN of MIXED, with KRONECKER_MEASURES giving the fields of the unstructured first factor and\n\
+                 REPEATED_MEASURES those of the second (both required with these types, KRONECKER_MEASURES only\n\
+                 with them).\n\
                  Without DISTRIBUTION a scale target is NORMAL, and one with TRIALS or a categorical one of two\n\
                  values BINOMIAL; the link defaults to IDENTITY, LOGIT, POWER(-1) for GAMMA, POWER(-2) for\n\
                  INVERSE_GAUSSIAN and LOG for POISSON and NEGATIVE_BINOMIAL. BINOMIAL takes either events with\n\

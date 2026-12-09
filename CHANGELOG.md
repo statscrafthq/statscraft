@@ -47,7 +47,8 @@ no test or verification notes, no comparisons with other software, no internal h
 - MIXED and GENLINMIXED name the covariance structures they fit when a spatial or Kronecker structure, KRONECKER, SPCOORDS or GROUPING is given; the MODEL PROGRAM and DERIVATIVES help says that PRINT, WRITE and XSAVE cannot stand in the program.
 - [PLS](docs/commands/pls.md) OUTDATASET draws a plot with each dataset: the X scores of the cases, the weights of the variables on the latent factors, and the VIP of every predictor column by factor.
 - [MIXED](docs/commands/mixed.md) REPEATED and [GENLINMIXED](docs/commands/genlinmixed.md) DATA_STRUCTURE fit the spatial covariance structures SP_POWER, SP_EXPONENTIAL, SP_GAUSSIAN, SP_LINEAR, SP_LINEARLOG and SP_SPHERICAL, with SPCOORDS naming the variables that place each measurement.
-- MIXED and GENLINMIXED name the covariance structures they fit when a Kronecker structure, KRONECKER, KRONECKER_MEASURES or GROUPING is given; the MODEL PROGRAM and DERIVATIVES help says that PRINT, WRITE and XSAVE cannot stand in the program.
+- [MIXED](docs/commands/mixed.md) REPEATED with KRONECKER and [GENLINMIXED](docs/commands/genlinmixed.md) DATA_STRUCTURE with KRONECKER_MEASURES fit the Kronecker product structures UN_AR1, UN_CS and UN_UN for measurements crossed by two repeated factors.
+- MIXED and GENLINMIXED name the covariance structures they fit when GROUPING is given; the MODEL PROGRAM and DERIVATIVES help says that PRINT, WRITE and XSAVE cannot stand in the program.
 
 ## 0.62.0 (2026-12-08)
 

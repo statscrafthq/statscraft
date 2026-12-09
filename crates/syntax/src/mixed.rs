@@ -12,10 +12,13 @@
 //!   ARH1, ARMA11, CSH, CSR, FA1, FAH1, HF, TP, TPH, UNR; the spatial and Kronecker types belong
 //!   to REPEATED only. Effects on one RANDOM share one covariance block.
 //! - REPEATED: variables joined by `*`, then `|` with SUBJECT (required), COVTYPE (DIAG by
-//!   default; VC there means DIAG) and SPCOORDS(names), the variables that place each
-//!   measurement. The spatial types (SP_POWER, SP_EXPONENTIAL, SP_GAUSSIAN, SP_LINEAR,
-//!   SP_LINEARLOG, SP_SPHERICAL) need SPCOORDS; with another type SPCOORDS is ignored. The
-//!   Kronecker types and KRONECKER are not fitted: an error names the structures that are.
+//!   default; VC there means DIAG), SPCOORDS(names), the variables that place each
+//!   measurement, and KRONECKER(a*b...). The spatial types (SP_POWER, SP_EXPONENTIAL,
+//!   SP_GAUSSIAN, SP_LINEAR, SP_LINEARLOG, SP_SPHERICAL) need SPCOORDS; with another type
+//!   SPCOORDS is ignored. The Kronecker types UN_AR1, UN_CS, UN_UN (also written UN@AR1, UN@CS,
+//!   UN@UN) need KRONECKER, whose variables index the unstructured first factor while the
+//!   repeated variables index the second; KRONECKER beside another type is an error, and so is a
+//!   KRONECKER list with exactly the variables of the repeated list (shared ones are allowed).
 //! - METHOD: REML (default) or ML. MISSING: EXCLUDE (default) or INCLUDE.
 //! - CRITERIA: CIN(95), MXITER(100), MXSTEP(10), SCORING(1), SINGULAR(1E-12), PCONVERGE(1E-6),
 //!   LCONVERGE(0) and HCONVERGE(0), the three with ABSOLUTE (default) or RELATIVE, and
@@ -86,6 +89,13 @@ pub enum CovType {
     SpLinl,
     /// Spatial spherical: a variance times a cubic in distance / range, 0 beyond the range.
     SpSph,
+    /// Kronecker product of an unstructured matrix (KRONECKER levels) and an AR1 correlation
+    /// matrix (repeated levels).
+    UnAr1,
+    /// Kronecker product of an unstructured matrix and a compound symmetry correlation matrix.
+    UnCs,
+    /// Kronecker product of two unstructured matrices, the second with its first entry at 1.
+    UnUn,
 }
 
 /// One RANDOM subcommand.
@@ -107,6 +117,8 @@ pub struct Repeated {
     pub covtype: CovType,
     /// SPCOORDS: the variables whose values place each measurement (for the spatial types).
     pub coords: Vec<String>,
+    /// KRONECKER: the variables whose levels index the first factor of a Kronecker type.
+    pub kronecker: Vec<String>,
 }
 
 /// The temporary variables of SAVE.
@@ -212,12 +224,21 @@ const SPATIAL: [(&str, CovType); 6] = [
     ("SP_SPHERICAL", CovType::SpSph),
 ];
 
+/// The structures of REPEATED only that are the Kronecker product of two matrices, over the
+/// KRONECKER levels and the repeated levels.
+const KRONECKER: [(&str, CovType); 3] = [
+    ("UN_AR1", CovType::UnAr1),
+    ("UN_CS", CovType::UnCs),
+    ("UN_UN", CovType::UnUn),
+];
+
 impl CovType {
     /// The keyword of the structure.
     pub fn keyword(self) -> &'static str {
         COVTYPES
             .iter()
             .chain(&SPATIAL)
+            .chain(&KRONECKER)
             .find(|(_, t)| *t == self)
             .map_or("VC", |(n, _)| n)
     }
@@ -226,21 +247,11 @@ impl CovType {
     pub fn is_spatial(self) -> bool {
         SPATIAL.iter().any(|(_, t)| *t == self)
     }
-}
 
-/// Structures of REPEATED only that are not fitted.
-const COVTYPES_NOT_FITTED: [&str; 3] = ["UN_AR1", "UN_CS", "UN_UN"];
-
-/// The error for a part of REPEATED that belongs to the Kronecker structures.
-fn not_fitted(p: &Parser, what: String) -> SyntaxError {
-    let names: Vec<&str> = COVTYPES.iter().chain(&SPATIAL).map(|(n, _)| *n).collect();
-    SyntaxError::new(
-        p.span(),
-        format!(
-            "{what}: the Kronecker product structures are not fitted; COVTYPE takes {}",
-            names.join(", ")
-        ),
-    )
+    /// Whether the structure is a Kronecker product, which needs KRONECKER.
+    pub fn is_kronecker(self) -> bool {
+        KRONECKER.iter().any(|(_, t)| *t == self)
+    }
 }
 
 /// The word at the cursor in capitals, if any.
@@ -265,7 +276,13 @@ fn covtype(p: &mut Parser, repeated: bool) -> PResult<CovType> {
             p.pos += 1;
             return Ok(*t);
         }
-        if let Some((n, t)) = SPATIAL.iter().find(|(n, _)| w == *n) {
+        // the manual also writes the Kronecker types with @ (UN@AR1)
+        let w = if matches!(w.as_str(), "UN@AR1" | "UN@CS" | "UN@UN") {
+            w.replace('@', "_")
+        } else {
+            w
+        };
+        if let Some((n, t)) = SPATIAL.iter().chain(&KRONECKER).find(|(n, _)| w == *n) {
             if !repeated {
                 return Err(SyntaxError::new(
                     p.span(),
@@ -274,15 +291,6 @@ fn covtype(p: &mut Parser, repeated: bool) -> PResult<CovType> {
             }
             p.pos += 1;
             return Ok(*t);
-        }
-        if let Some(n) = COVTYPES_NOT_FITTED.iter().find(|n| w == **n) {
-            if !repeated {
-                return Err(SyntaxError::new(
-                    p.span(),
-                    format!("COVTYPE({n}) belongs on REPEATED, not on RANDOM"),
-                ));
-            }
-            return Err(not_fitted(p, format!("COVTYPE({n})")));
         }
         let names: Vec<&str> = COVTYPES.iter().map(|(n, _)| *n).collect();
         Err(p.unexpected(&names))
@@ -567,6 +575,7 @@ fn repeated(p: &mut Parser) -> PResult<Option<Repeated>> {
         subject: Vec::new(),
         covtype: CovType::Diag,
         coords: Vec::new(),
+        kronecker: Vec::new(),
     };
     if !p.eat(Punct::Or) && !at_end(p) {
         return Err(p.unexpected(&["'|'"]));
@@ -579,12 +588,43 @@ fn repeated(p: &mut Parser) -> PResult<Option<Repeated>> {
             r.covtype = covtype(p, true)?;
         } else if p.eat_keyword("SPCOORDS") {
             r.coords = in_parens(p, coordinates)?;
-        } else if p.at_keyword("KRONECKER") {
-            let w = word(p).unwrap_or_default();
-            return Err(not_fitted(p, format!("{w} on REPEATED")));
+        } else if p.eat_keyword("KRONECKER") {
+            r.kronecker = in_parens(p, starred)?;
         } else {
-            return Err(p.unexpected(&["SUBJECT", "COVTYPE", "SPCOORDS"]));
+            return Err(p.unexpected(&["SUBJECT", "COVTYPE", "SPCOORDS", "KRONECKER"]));
         }
+    }
+    let same = |a: &String, b: &String| a.eq_ignore_ascii_case(b);
+    if r.covtype.is_kronecker() {
+        if r.kronecker.is_empty() {
+            return Err(SyntaxError::new(
+                p.span(),
+                format!(
+                    "COVTYPE({}) needs KRONECKER with the variables of its first, unstructured factor",
+                    r.covtype.keyword()
+                ),
+            ));
+        }
+        if r.kronecker.len() == r.variables.len()
+            && r.kronecker
+                .iter()
+                .all(|k| r.variables.iter().any(|v| same(k, v)))
+        {
+            return Err(SyntaxError::new(
+                p.span(),
+                "KRONECKER needs a list other than the repeated variables; the two lists may share some variables",
+            ));
+        }
+    } else if !r.kronecker.is_empty() {
+        let names: Vec<&str> = KRONECKER.iter().map(|(n, _)| *n).collect();
+        return Err(SyntaxError::new(
+            p.span(),
+            format!(
+                "KRONECKER belongs to the Kronecker structures {}, not to COVTYPE({})",
+                names.join(", "),
+                r.covtype.keyword()
+            ),
+        ));
     }
     if r.covtype.is_spatial() && r.coords.is_empty() {
         return Err(SyntaxError::new(
@@ -604,6 +644,7 @@ fn repeated(p: &mut Parser) -> PResult<Option<Repeated>> {
     if let Some(v) = r
         .variables
         .iter()
+        .chain(&r.kronecker)
         .find(|v| r.subject.iter().any(|s| s.eq_ignore_ascii_case(v)))
     {
         return Err(SyntaxError::new(

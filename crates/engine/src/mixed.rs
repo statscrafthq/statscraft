@@ -126,6 +126,9 @@ struct Block {
     d2: Vec<Vec<bool>>,
     /// The start of the rate parameter of a spatial structure (see `spatial_start`).
     spatial_start: f64,
+    /// The levels of the second factor of a Kronecker structure (1 for any other): level
+    /// l1 * second + l2 pairs level l1 of the first factor with level l2 of the second.
+    second: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -282,8 +285,9 @@ impl Num for Dual {
 
 impl Block {
     /// `effect_of` gives the effect of each column, for VC. A structure over one level is one
-    /// variance (its other parameters would enter nothing).
-    fn new(covtype: CovType, effect_of: Vec<usize>, start: usize) -> Block {
+    /// variance (its other parameters would enter nothing). `second` is the number of levels
+    /// of the second factor of a Kronecker structure, 1 for any other.
+    fn new(covtype: CovType, effect_of: Vec<usize>, start: usize, second: usize) -> Block {
         let dim = effect_of.len();
         let covtype = if dim == 1 && !matches!(covtype, CovType::Vc | CovType::Diag | CovType::Un) {
             CovType::Id
@@ -311,6 +315,16 @@ impl Block {
             | CovType::SpLin
             | CovType::SpLinl
             | CovType::SpSph => 2,
+            // the first factor's UN, then the second's: AR1 or CS one correlation, UN all but
+            // its first entry, which is 1 (the scale is in the first factor)
+            CovType::UnAr1 | CovType::UnCs => {
+                let n1 = t / second;
+                n1 * (n1 + 1) / 2 + 1
+            }
+            CovType::UnUn => {
+                let n1 = t / second;
+                n1 * (n1 + 1) / 2 + second * (second + 1) / 2 - 1
+            }
         };
         let mut block = Block {
             covtype,
@@ -320,6 +334,7 @@ impl Block {
             count,
             d2: Vec::new(),
             spatial_start: 1.0,
+            second,
         };
         // probe the pairs at an ordinary point inside the parameter space, so that a mixed
         // second derivative that is 0 everywhere costs nothing in the Hessian
@@ -454,6 +469,22 @@ impl Block {
             | CovType::SpLin
             | CovType::SpLinl
             | CovType::SpSph => self.spatial(&th, d as f64),
+            CovType::UnAr1 | CovType::UnCs | CovType::UnUn => {
+                // (first factor level, second factor level) of i and j
+                let n2 = self.second;
+                let (i1, i2, j1, j2) = (i / n2, i % n2, j / n2, j % n2);
+                let tri = |a: usize, b: usize| a.max(b) * (a.max(b) + 1) / 2 + a.min(b);
+                let m = (t / n2) * (t / n2 + 1) / 2;
+                let second = match self.covtype {
+                    CovType::UnAr1 => th(m).pow(i2.abs_diff(j2)),
+                    CovType::UnCs if i2 == j2 => T::of(1.0),
+                    CovType::UnCs => th(m),
+                    // the first entry of the second factor is 1
+                    _ if i2 + j2 == 0 => T::of(1.0),
+                    _ => th(m + tri(i2, j2) - 1),
+                };
+                th(tri(i1, j1)).mul(second)
+            }
             _ if same && self.covtype != CovType::Fa1 && self.covtype != CovType::Fah1 => th(i),
             CovType::Csh => sd(i).mul(sd(j)).mul(th(t)),
             CovType::Arh1 => sd(i).mul(sd(j)).mul(th(t).pow(d)),
@@ -567,6 +598,18 @@ impl Block {
 
     fn kinds(&self) -> Vec<Kind> {
         let t = self.dim;
+        // an unstructured matrix over n levels, its lower triangle by rows
+        let un = |n: usize| {
+            (0..n).flat_map(|a| {
+                (0..=a).map(move |b| {
+                    if a == b {
+                        Kind::Variance
+                    } else {
+                        Kind::General
+                    }
+                })
+            })
+        };
         let rest = |first: Kind, n: usize, then: Kind| -> Vec<Kind> {
             let mut out = vec![first; n];
             out.resize(self.count, then);
@@ -574,17 +617,13 @@ impl Block {
         };
         match self.covtype {
             CovType::Vc | CovType::Id | CovType::Diag => vec![Kind::Variance; self.count],
-            CovType::Un => (0..self.dim)
-                .flat_map(|a| {
-                    (0..=a).map(move |b| {
-                        if a == b {
-                            Kind::Variance
-                        } else {
-                            Kind::General
-                        }
-                    })
-                })
-                .collect(),
+            CovType::Un => un(self.dim).collect(),
+            CovType::UnAr1 | CovType::UnCs => {
+                let mut out: Vec<Kind> = un(t / self.second).collect();
+                out.push(Kind::Correlation);
+                out
+            }
+            CovType::UnUn => un(t / self.second).chain(un(self.second).skip(1)).collect(),
             CovType::Cs => vec![Kind::Variance, Kind::General],
             CovType::Ar1 | CovType::Csr | CovType::Arma11 | CovType::Tp => {
                 rest(Kind::Variance, 1, Kind::Correlation)
@@ -653,6 +692,26 @@ impl Block {
                 let k = self.covtype.keyword();
                 vec![format!("{k} variance"), format!("{k} range")]
             }
+            CovType::UnAr1 | CovType::UnCs | CovType::UnUn => {
+                let k = self.covtype.keyword();
+                let n2 = self.second;
+                let mut out = Vec::new();
+                for a in 1..=t / n2 {
+                    for b in 1..=a {
+                        out.push(format!("{k} first ({a},{b})"));
+                    }
+                }
+                if self.covtype == CovType::UnUn {
+                    for a in 2..=n2 {
+                        for b in 1..=a {
+                            out.push(format!("{k} second ({a},{b})"));
+                        }
+                    }
+                } else {
+                    out.push(format!("{k} rho"));
+                }
+                out
+            }
         }
     }
 
@@ -670,6 +729,17 @@ impl Block {
                 v
             }
             c if c.is_spatial() => vec![variance, self.spatial_start],
+            // the first factor carries the variance, the second starts as the identity
+            CovType::UnUn => {
+                let un = |n: usize, diagonal: f64| {
+                    (0..n).flat_map(move |a| {
+                        (0..=a).map(move |b| if a == b { diagonal } else { 0.0 })
+                    })
+                };
+                un(t / self.second, variance)
+                    .chain(un(self.second, 1.0).skip(1))
+                    .collect()
+            }
             _ => self
                 .kinds()
                 .iter()
@@ -679,8 +749,15 @@ impl Block {
     }
 }
 
-/// ARMA11 and FAH1 over two levels have a parameter more than the matrix can tell apart.
+/// ARMA11 and FAH1 over two levels have a parameter more than the matrix can tell apart; the
+/// correlation of UN_AR1 and UN_CS needs two levels of their second factor.
 fn too_few_levels(b: &Block, on: &str) -> Result<(), Error> {
+    if matches!(b.covtype, CovType::UnAr1 | CovType::UnCs) && b.second == 1 {
+        return Err(Error(format!(
+            "MIXED: COVTYPE({}) needs at least 2 levels of the repeated variables, since over 1 the correlation of its second factor enters nothing",
+            b.covtype.keyword()
+        )));
+    }
     if matches!(b.covtype, CovType::Arma11 | CovType::Fah1) && b.dim == 2 {
         return Err(Error(format!(
             "MIXED: COVTYPE({}) on {on} needs at least 3 levels, since over 2 its parameters cannot all be estimated",
@@ -763,6 +840,9 @@ fn structure_name(t: CovType) -> &'static str {
         CovType::SpLin => "Spatial Linear",
         CovType::SpLinl => "Spatial Linear-Log",
         CovType::SpSph => "Spatial Spherical",
+        CovType::UnAr1 => "Kronecker Product: Unstructured by First-Order Autoregressive",
+        CovType::UnCs => "Kronecker Product: Unstructured by Compound Symmetry",
+        CovType::UnUn => "Kronecker Product: Unstructured by Unstructured",
     }
 }
 
@@ -3152,7 +3232,7 @@ impl Engine {
             command
                 .repeated
                 .iter()
-                .flat_map(|r| [&r.subject, &r.variables]),
+                .flat_map(|r| [&r.subject, &r.variables, &r.kronecker]),
         );
         for list in lists {
             for n in list {
@@ -3421,14 +3501,30 @@ impl Engine {
                 let level_cols: Vec<&Vec<Option<Key>>> =
                     rep.variables.iter().map(group_column).collect();
                 let (subj, subjects) = index_by(&rows, &subject_cols);
-                let (level, distinct) = index_by(&rows, &level_cols);
+                let (mut level, distinct) = index_by(&rows, &level_cols);
+                // a Kronecker structure: the KRONECKER levels index its first factor and the
+                // repeated levels its second, level l1 * (repeated levels) + l2
+                let kronecker = rep.covtype.is_kronecker();
+                let kron_distinct = if kronecker {
+                    let kron_cols: Vec<&Vec<Option<Key>>> =
+                        rep.kronecker.iter().map(group_column).collect();
+                    let (first, kron_distinct) = index_by(&rows, &kron_cols);
+                    for (l, f) in level.iter_mut().zip(&first) {
+                        *l += f * distinct.len();
+                    }
+                    kron_distinct
+                } else {
+                    Vec::new()
+                };
                 for members in &subjects {
                     let mut seen: Vec<usize> = members.iter().map(|&i| level[i]).collect();
                     seen.sort_unstable();
                     if seen.windows(2).any(|w| w[0] == w[1]) {
-                        return Err(Error(
-                            "MIXED: a subject of REPEATED has the same repeated level twice".into(),
-                        ));
+                        return Err(Error(if kronecker {
+                            "MIXED: a subject of REPEATED has the same pair of KRONECKER and repeated levels twice".into()
+                        } else {
+                            "MIXED: a subject of REPEATED has the same repeated level twice".into()
+                        }));
                     }
                 }
                 let mut covtype = rep.covtype;
@@ -3439,7 +3535,12 @@ impl Engine {
                     );
                     covtype = CovType::Diag;
                 }
-                let mut block = Block::new(covtype, vec![0; distinct.len()], 0);
+                let (dim, second) = if kronecker {
+                    (kron_distinct.len() * distinct.len(), distinct.len())
+                } else {
+                    (distinct.len(), 1)
+                };
+                let mut block = Block::new(covtype, vec![0; dim], 0, second);
                 if block.covtype != covtype {
                     warnings.push(one_level(covtype, "REPEATED"));
                 }
@@ -3487,10 +3588,10 @@ impl Engine {
                 }
                 too_few_levels(&block, "REPEATED")?;
                 blocks.push(block);
-                Some((subj, level, subjects.len(), distinct))
+                Some((subj, level, subjects.len(), distinct, kron_distinct))
             }
             None => {
-                let mut block = Block::new(CovType::Id, vec![0], 0);
+                let mut block = Block::new(CovType::Id, vec![0], 0, 1);
                 if glmm.is_some_and(|g| g.unit_scale) {
                     block.count = 0;
                 }
@@ -3510,7 +3611,7 @@ impl Engine {
                 .enumerate()
                 .flat_map(|(k, e)| std::iter::repeat_n(k, e.cells.len()))
                 .collect();
-            let block = Block::new(r.covtype, effect_of, start);
+            let block = Block::new(r.covtype, effect_of, start, 1);
             if block.covtype != r.covtype {
                 warnings.push(one_level(r.covtype, "RANDOM"));
             }
@@ -3946,14 +4047,24 @@ impl Engine {
             }
         }
         match (&command.repeated, &repeated) {
-            (Some(rep), Some((_, _, subjects, distinct))) => {
+            (Some(rep), Some((_, _, subjects, ..))) => {
                 let block = &model.blocks[0];
-                total_levels += distinct.len();
+                total_levels += block.dim;
                 total_params += block.count;
+                let effect = if rep.covtype.is_kronecker() {
+                    // the first factor by the second, as the structure's name says
+                    format!(
+                        "{} by {}",
+                        rep.kronecker.join(" * "),
+                        rep.variables.join(" * ")
+                    )
+                } else {
+                    rep.variables.join(" * ")
+                };
                 rows_md.push(vec![
                     text("Repeated Effects"),
-                    text(rep.variables.join(" * ")),
-                    Cell::Number(distinct.len() as f64),
+                    text(effect),
+                    Cell::Number(block.dim as f64),
                     text(structure_name(block.covtype)),
                     Cell::Number(block.count as f64),
                     text(rep.subject.join(" * ")),
@@ -4614,26 +4725,37 @@ impl Engine {
             }
         }
         match (&command.repeated, &repeated) {
-            (Some(rep), Some((_, _, _, distinct))) if command.print.r => {
+            (Some(rep), Some((_, _, _, distinct, kron_distinct))) if command.print.r => {
                 let block = &model.blocks[0];
-                let names: Vec<String> = distinct
-                    .iter()
-                    .map(|members| {
-                        let k = rows[members[0]];
-                        rep.variables
-                            .iter()
-                            .map(|v| {
-                                let at = group_names
-                                    .iter()
-                                    .position(|g| g.eq_ignore_ascii_case(v))
-                                    .expect("listed");
-                                let key = group_keys[at][k].as_ref().expect("valid");
-                                format!("[{v} = {}]", key_value_text(&group_vars[at], key))
-                            })
-                            .collect::<Vec<_>>()
-                            .join(" * ")
-                    })
-                    .collect();
+                let level_names = |levels: &[Vec<usize>], vars: &[String]| -> Vec<String> {
+                    levels
+                        .iter()
+                        .map(|members| {
+                            let k = rows[members[0]];
+                            vars.iter()
+                                .map(|v| {
+                                    let at = group_names
+                                        .iter()
+                                        .position(|g| g.eq_ignore_ascii_case(v))
+                                        .expect("listed");
+                                    let key = group_keys[at][k].as_ref().expect("valid");
+                                    format!("[{v} = {}]", key_value_text(&group_vars[at], key))
+                                })
+                                .collect::<Vec<_>>()
+                                .join(" * ")
+                        })
+                        .collect()
+                };
+                let mut names = level_names(distinct, &rep.variables);
+                if rep.covtype.is_kronecker() {
+                    // every pair of a first factor level and a second factor level, also a
+                    // pair that no case has
+                    let second = names;
+                    names = level_names(kron_distinct, &rep.kronecker)
+                        .iter()
+                        .flat_map(|k| second.iter().map(move |r| format!("{k} * {r}")))
+                        .collect();
+                }
                 if block.covtype.is_spatial() {
                     // the block of a spatial structure depends on each subject's coordinates:
                     // the first subject's own measurements

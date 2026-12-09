@@ -1775,13 +1775,17 @@ impl Engine {
             .iter()
             .chain(command.random.iter().flat_map(|r| &r.subjects))
             .collect();
-        // SPCOORDS counts only where a spatial structure of repeated measures uses it
-        let coord_fields: Vec<&String> =
-            if command.residual_covtype.is_spatial() && !command.repeated.is_empty() {
-                command.spcoords.iter().collect()
-            } else {
-                Vec::new()
-            };
+        // SPCOORDS and KRONECKER_MEASURES count only where a spatial or Kronecker structure of
+        // repeated measures uses them
+        let coord_fields: Vec<&String> = if command.repeated.is_empty() {
+            Vec::new()
+        } else if command.residual_covtype.is_spatial() {
+            command.spcoords.iter().collect()
+        } else if command.residual_covtype.is_kronecker() {
+            command.kronecker.iter().collect()
+        } else {
+            Vec::new()
+        };
         for name in effect_fields
             .iter()
             .chain(&subject_fields)
@@ -1816,6 +1820,7 @@ impl Engine {
         if let Some(r) = command
             .repeated
             .iter()
+            .chain(&command.kronecker)
             .find(|r| subject_fields.iter().any(|s| same(s, r)))
         {
             return Err(Error(format!(
@@ -2194,6 +2199,7 @@ impl Engine {
                 } else {
                     Vec::new()
                 },
+                kronecker: command.kronecker.clone(),
             }),
             regwgt: command.analysis_weight.clone(),
             save: Vec::new(),

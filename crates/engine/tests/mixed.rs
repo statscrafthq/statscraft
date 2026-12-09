@@ -14,6 +14,7 @@ use statscraft_syntax::parse;
 const PUPILS: &str = include_str!("../../../tests/fixtures/mixed_pupils.csv");
 const WAVES: &str = include_str!("../../../tests/fixtures/mixed_waves.csv");
 const SPATIAL: &str = include_str!("../../../tests/fixtures/mixed_spatial.csv");
+const KRONECKER: &str = include_str!("../../../tests/fixtures/mixed_kronecker.csv");
 
 fn inline(csv: &str, list: &str) -> String {
     let body: Vec<&str> = csv.lines().skip(1).collect();
@@ -40,6 +41,13 @@ fn waves() -> String {
 /// and linearly in the log of the day distance (mark).
 fn spatial() -> String {
     inline(SPATIAL, "person arm visit t day x y dose level score mark")
+}
+
+/// 30 invented people measured on two kinds of outcome at four times, a few measurements
+/// dropped, drawn once in R with a fixed seed: the error covariance over the (kind, time) pairs
+/// of a person is a Kronecker product of a matrix between the kinds and one between the times.
+fn kronecker() -> String {
+    inline(KRONECKER, "person arm kind time dose y")
 }
 
 /// The row headers of every row joined with " / ", an empty header taking the one above it.
@@ -1764,6 +1772,231 @@ fn print_r_and_the_cases_of_a_spatial_structure() {
         .expect("an error")
         .0;
     assert!(message.contains("numeric"), "{message}");
+}
+
+/// The Kronecker structures of REPEATED with KRONECKER(kind), REPEATED=time: the residual block
+/// of a person is U (x) B, U unstructured over the kinds and B over the times AR1 (rho^lag),
+/// CS (1 on the diagonal, rho elsewhere) or unstructured with its first entry 1. No package
+/// fits them, so the REML and ML likelihoods were written out in R with kronecker() and
+/// maximized, then polished and differentiated by the same dense check as above
+/// (lab/oracles/r1-kronecker). The written-out likelihood of UN_CS at rho 0 equals nlme's for
+/// the unstructured block over the kinds at each time, to 1e-13.
+#[rustfmt::skip]
+const KRONECKER_CASES: &[Case] = &[
+    Case {
+        name: "UN_AR1 REML",
+        syntax: "MIXED y BY kind arm WITH dose /FIXED=kind arm dose /REPEATED=time | SUBJECT(person) KRONECKER(kind) COVTYPE(UN_AR1) /PRINT=SOLUTION TESTCOV.",
+        expected: &[
+            ("Information Criteria", "-2 Restricted Log Likelihood", "Value", 919.833153065),
+            ("Estimates of Covariance Parameters", "Repeated Measures / UN_AR1 first (1,1)", "Estimate", 4.79348041025),
+            ("Estimates of Covariance Parameters", "Repeated Measures / UN_AR1 first (1,1)", "Std. Error", 0.692654626268),
+            ("Estimates of Covariance Parameters", "Repeated Measures / UN_AR1 first (2,1)", "Estimate", 1.98231893066),
+            ("Estimates of Covariance Parameters", "Repeated Measures / UN_AR1 first (2,1)", "Std. Error", 0.471278122315),
+            ("Estimates of Covariance Parameters", "Repeated Measures / UN_AR1 first (2,2)", "Estimate", 4.03242032721),
+            ("Estimates of Covariance Parameters", "Repeated Measures / UN_AR1 first (2,2)", "Std. Error", 0.557117032162),
+            ("Estimates of Covariance Parameters", "Repeated Measures / UN_AR1 rho", "Estimate", 0.333513011977),
+            ("Estimates of Covariance Parameters", "Repeated Measures / UN_AR1 rho", "Std. Error", 0.0795514340742),
+            ("Estimates of Fixed Effects", "Intercept", "Estimate", 10.5643770579),
+            ("Estimates of Fixed Effects", "Intercept", "Std. Error", 0.64453826495),
+            ("Estimates of Fixed Effects", "Intercept", "df", 56.9753853247),
+            ("Estimates of Fixed Effects", "[kind=1]", "Estimate", 1.93830055537),
+            ("Estimates of Fixed Effects", "[kind=1]", "Std. Error", 0.264125850531),
+            ("Estimates of Fixed Effects", "[kind=1]", "df", 45.2198722469),
+            ("Estimates of Fixed Effects", "[arm=1]", "Estimate", 1.55741292809),
+            ("Estimates of Fixed Effects", "[arm=1]", "Std. Error", 0.424553612898),
+            ("Estimates of Fixed Effects", "[arm=1]", "df", 55.7666298081),
+            ("Estimates of Fixed Effects", "dose", "Estimate", 0.613744402765),
+            ("Estimates of Fixed Effects", "dose", "Std. Error", 0.165906478696),
+            ("Estimates of Fixed Effects", "dose", "df", 54.8799324245),
+        ],
+    },
+    Case {
+        name: "UN_CS REML",
+        syntax: "MIXED y BY kind arm WITH dose /FIXED=kind arm dose /REPEATED=time | SUBJECT(person) KRONECKER(kind) COVTYPE(UN_CS) /PRINT=SOLUTION TESTCOV.",
+        expected: &[
+            ("Information Criteria", "-2 Restricted Log Likelihood", "Value", 929.816658621),
+            ("Estimates of Covariance Parameters", "Repeated Measures / UN_CS first (1,1)", "Estimate", 4.86164123948),
+            ("Estimates of Covariance Parameters", "Repeated Measures / UN_CS first (1,1)", "Std. Error", 0.696797567068),
+            ("Estimates of Covariance Parameters", "Repeated Measures / UN_CS first (2,1)", "Estimate", 1.99692298341),
+            ("Estimates of Covariance Parameters", "Repeated Measures / UN_CS first (2,1)", "Std. Error", 0.466233320416),
+            ("Estimates of Covariance Parameters", "Repeated Measures / UN_CS first (2,2)", "Estimate", 3.90894547265),
+            ("Estimates of Covariance Parameters", "Repeated Measures / UN_CS first (2,2)", "Std. Error", 0.521440619829),
+            ("Estimates of Covariance Parameters", "Repeated Measures / UN_CS rho", "Estimate", 0.152353422789),
+            ("Estimates of Covariance Parameters", "Repeated Measures / UN_CS rho", "Std. Error", 0.0721091767862),
+            ("Estimates of Fixed Effects", "Intercept", "Estimate", 10.5354742948),
+            ("Estimates of Fixed Effects", "Intercept", "Std. Error", 0.611477550962),
+            ("Estimates of Fixed Effects", "Intercept", "df", 49.7678915782),
+            ("Estimates of Fixed Effects", "[kind=1]", "Estimate", 1.96963770147),
+            ("Estimates of Fixed Effects", "[kind=1]", "Std. Error", 0.250228332956),
+            ("Estimates of Fixed Effects", "[kind=1]", "df", 38.1875247981),
+            ("Estimates of Fixed Effects", "[arm=1]", "Estimate", 1.64769344825),
+            ("Estimates of Fixed Effects", "[arm=1]", "Std. Error", 0.403863878853),
+            ("Estimates of Fixed Effects", "[arm=1]", "df", 48.5600026974),
+            ("Estimates of Fixed Effects", "dose", "Estimate", 0.601091762057),
+            ("Estimates of Fixed Effects", "dose", "Std. Error", 0.157697650516),
+            ("Estimates of Fixed Effects", "dose", "df", 47.6213116111),
+        ],
+    },
+    Case {
+        name: "UN_UN REML",
+        syntax: "MIXED y BY kind arm WITH dose /FIXED=kind arm dose /REPEATED=time | SUBJECT(person) KRONECKER(kind) COVTYPE(UN_UN) /CRITERIA=PCONVERGE(1E-10) /PRINT=SOLUTION TESTCOV.",
+        expected: &[
+            ("Information Criteria", "-2 Restricted Log Likelihood", "Value", 891.853241856),
+            ("Estimates of Covariance Parameters", "Repeated Measures / UN_UN first (1,1)", "Estimate", 2.71323970773),
+            ("Estimates of Covariance Parameters", "Repeated Measures / UN_UN first (1,1)", "Std. Error", 0.636062150787),
+            ("Estimates of Covariance Parameters", "Repeated Measures / UN_UN first (2,1)", "Estimate", 1.02063380915),
+            ("Estimates of Covariance Parameters", "Repeated Measures / UN_UN first (2,1)", "Std. Error", 0.352557551352),
+            ("Estimates of Covariance Parameters", "Repeated Measures / UN_UN first (2,2)", "Estimate", 2.43994746301),
+            ("Estimates of Covariance Parameters", "Repeated Measures / UN_UN first (2,2)", "Std. Error", 0.522271060448),
+            ("Estimates of Covariance Parameters", "Repeated Measures / UN_UN second (2,1)", "Estimate", 0.415053183101),
+            ("Estimates of Covariance Parameters", "Repeated Measures / UN_UN second (2,1)", "Std. Error", 0.130872892076),
+            ("Estimates of Covariance Parameters", "Repeated Measures / UN_UN second (2,2)", "Estimate", 1.05146206716),
+            ("Estimates of Covariance Parameters", "Repeated Measures / UN_UN second (2,2)", "Std. Error", 0.269833499726),
+            ("Estimates of Covariance Parameters", "Repeated Measures / UN_UN second (3,1)", "Estimate", 0.222953440288),
+            ("Estimates of Covariance Parameters", "Repeated Measures / UN_UN second (3,1)", "Std. Error", 0.18219573901),
+            ("Estimates of Covariance Parameters", "Repeated Measures / UN_UN second (3,2)", "Estimate", 0.207477180999),
+            ("Estimates of Covariance Parameters", "Repeated Measures / UN_UN second (3,2)", "Std. Error", 0.188844889702),
+            ("Estimates of Covariance Parameters", "Repeated Measures / UN_UN second (3,3)", "Estimate", 1.64940150594),
+            ("Estimates of Covariance Parameters", "Repeated Measures / UN_UN second (3,3)", "Std. Error", 0.444905453358),
+            ("Estimates of Covariance Parameters", "Repeated Measures / UN_UN second (4,1)", "Estimate", 0.0186772601932),
+            ("Estimates of Covariance Parameters", "Repeated Measures / UN_UN second (4,1)", "Std. Error", 0.243426559213),
+            ("Estimates of Covariance Parameters", "Repeated Measures / UN_UN second (4,2)", "Estimate", -0.327200675276),
+            ("Estimates of Covariance Parameters", "Repeated Measures / UN_UN second (4,2)", "Std. Error", 0.269319547001),
+            ("Estimates of Covariance Parameters", "Repeated Measures / UN_UN second (4,3)", "Estimate", 0.898061403702),
+            ("Estimates of Covariance Parameters", "Repeated Measures / UN_UN second (4,3)", "Std. Error", 0.374367277801),
+            ("Estimates of Covariance Parameters", "Repeated Measures / UN_UN second (4,4)", "Estimate", 2.93496354299),
+            ("Estimates of Covariance Parameters", "Repeated Measures / UN_UN second (4,4)", "Std. Error", 0.821266282287),
+            ("Estimates of Fixed Effects", "Intercept", "Estimate", 10.7621715579),
+            ("Estimates of Fixed Effects", "Intercept", "Std. Error", 0.552610923214),
+            ("Estimates of Fixed Effects", "Intercept", "df", 50.7170698308),
+            ("Estimates of Fixed Effects", "[kind=1]", "Estimate", 1.95554421375),
+            ("Estimates of Fixed Effects", "[kind=1]", "Std. Error", 0.238441820383),
+            ("Estimates of Fixed Effects", "[kind=1]", "df", 37.6949553086),
+            ("Estimates of Fixed Effects", "[arm=1]", "Estimate", 1.44975285089),
+            ("Estimates of Fixed Effects", "[arm=1]", "Std. Error", 0.361616311479),
+            ("Estimates of Fixed Effects", "[arm=1]", "df", 49.3141674593),
+            ("Estimates of Fixed Effects", "dose", "Estimate", 0.567676228811),
+            ("Estimates of Fixed Effects", "dose", "Std. Error", 0.140935549398),
+            ("Estimates of Fixed Effects", "dose", "df", 48.1010098151),
+        ],
+    },
+    Case {
+        name: "UN_AR1 ML",
+        syntax: "MIXED y BY kind arm WITH dose /FIXED=kind arm dose /REPEATED=time | SUBJECT(person) KRONECKER(kind) COVTYPE(UN_AR1) /METHOD=ML /PRINT=SOLUTION TESTCOV.",
+        expected: &[
+            ("Information Criteria", "-2 Log Likelihood", "Value", 915.916320735),
+            ("Estimates of Covariance Parameters", "Repeated Measures / UN_AR1 first (1,1)", "Estimate", 4.64222967412),
+            ("Estimates of Covariance Parameters", "Repeated Measures / UN_AR1 first (1,1)", "Std. Error", 0.658379942098),
+            ("Estimates of Covariance Parameters", "Repeated Measures / UN_AR1 first (2,1)", "Estimate", 1.90472851946),
+            ("Estimates of Covariance Parameters", "Repeated Measures / UN_AR1 first (2,1)", "Std. Error", 0.45020233352),
+            ("Estimates of Covariance Parameters", "Repeated Measures / UN_AR1 first (2,2)", "Estimate", 3.90774332258),
+            ("Estimates of Covariance Parameters", "Repeated Measures / UN_AR1 first (2,2)", "Std. Error", 0.529279524649),
+            ("Estimates of Covariance Parameters", "Repeated Measures / UN_AR1 rho", "Estimate", 0.311568931199),
+            ("Estimates of Covariance Parameters", "Repeated Measures / UN_AR1 rho", "Std. Error", 0.0790789581681),
+            ("Estimates of Fixed Effects", "Intercept", "Estimate", 10.5683666519),
+            ("Estimates of Fixed Effects", "Intercept", "Std. Error", 0.624712802741),
+            ("Estimates of Fixed Effects", "Intercept", "df", 60.6329413594),
+            ("Estimates of Fixed Effects", "[kind=1]", "Estimate", 1.93968617262),
+            ("Estimates of Fixed Effects", "[kind=1]", "Std. Error", 0.257253724598),
+            ("Estimates of Fixed Effects", "[kind=1]", "df", 47.7137931693),
+            ("Estimates of Fixed Effects", "[arm=1]", "Estimate", 1.5622421046),
+            ("Estimates of Fixed Effects", "[arm=1]", "Std. Error", 0.411447055161),
+            ("Estimates of Fixed Effects", "[arm=1]", "df", 59.2925238554),
+            ("Estimates of Fixed Effects", "dose", "Estimate", 0.611347944952),
+            ("Estimates of Fixed Effects", "dose", "Std. Error", 0.160744161608),
+            ("Estimates of Fixed Effects", "dose", "df", 58.296154463),
+        ],
+    },
+];
+
+#[test]
+fn kronecker_structures_agree_with_the_written_out_likelihood() {
+    let data = kronecker();
+    for case in KRONECKER_CASES {
+        agrees(case, &data);
+    }
+}
+
+/// PRINT R of a Kronecker structure has a row and a column for every pair of a KRONECKER level
+/// and a repeated level, kind first: entry ((k, t), (k', t')) is U(k, k') rho^|t - t'| for
+/// UN_AR1, from the covariance parameters of the same run. Model Dimension counts the 8 pairs
+/// and the 4 parameters. A pair given twice in one subject and a second factor of one level
+/// are errors.
+#[test]
+fn print_r_and_the_errors_of_a_kronecker_structure() {
+    let k = kronecker();
+    let (_, t) = run(&format!(
+        "{k}MIXED y BY kind arm WITH dose /FIXED=kind arm dose /REPEATED=time | SUBJECT(person) KRONECKER(kind) COVTYPE(UN_AR1) /PRINT=R."
+    ));
+    let cov = |name: &str| {
+        cell(
+            &t,
+            "Estimates of Covariance Parameters",
+            &format!("Repeated Measures / UN_AR1 {name}"),
+            "Estimate",
+        )
+        .unwrap()
+    };
+    let (u11, u21, u22, rho) = (
+        cov("first (1,1)"),
+        cov("first (2,1)"),
+        cov("first (2,2)"),
+        cov("rho"),
+    );
+    let r = "Residual Covariance (R) Matrix";
+    let close = |got: f64, want: f64| assert!((got - want).abs() <= 1e-12 * u11, "{got} vs {want}");
+    close(
+        nth(
+            &t,
+            r,
+            0,
+            "[kind = 1] * [time = 1]",
+            "[kind = 2] * [time = 3]",
+        ),
+        u21 * rho * rho,
+    );
+    close(
+        nth(
+            &t,
+            r,
+            0,
+            "[kind = 1] * [time = 2]",
+            "[kind = 1] * [time = 1]",
+        ),
+        u11 * rho,
+    );
+    close(
+        nth(
+            &t,
+            r,
+            0,
+            "[kind = 2] * [time = 4]",
+            "[kind = 2] * [time = 4]",
+        ),
+        u22,
+    );
+    let md = "Model Dimension";
+    let row = "Repeated Effects / kind by time";
+    assert_eq!(cell(&t, md, row, "Number of Levels"), Some(8.0));
+    assert_eq!(cell(&t, md, row, "Number of Parameters"), Some(4.0));
+    let error = |source: String| {
+        let (commands, errors) = parse(&source);
+        assert!(errors.is_empty(), "{errors:?}");
+        let mut engine = Engine::default();
+        commands
+            .iter()
+            .find_map(|c| engine.execute(&c.command).err())
+            .expect("an error")
+            .0
+    };
+    let message = error(format!(
+        "{k}COMPUTE late = MIN(time, 3).\nMIXED y BY kind /FIXED=kind /REPEATED=late | SUBJECT(person) KRONECKER(kind) COVTYPE(UN_UN)."
+    ));
+    assert!(message.contains("twice"), "{message}");
+    let message = error(format!(
+        "{k}SELECT IF time = 1.\nMIXED y BY kind /FIXED=kind /REPEATED=time | SUBJECT(person) KRONECKER(kind) COVTYPE(UN_CS)."
+    ));
+    assert!(message.contains("at least 2 levels"), "{message}");
 }
 
 const BLOCKS: &str = "DATA LIST FREE /block treat y.

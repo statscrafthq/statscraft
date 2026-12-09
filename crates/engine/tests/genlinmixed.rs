@@ -513,6 +513,56 @@ fn a_spatial_residual_structure_of_a_normal_target_is_that_of_mixed() {
     se(1, 0.907901999442);
 }
 
+/// The invented doubly repeated measurements of the MIXED tests
+/// (tests/fixtures/mixed_kronecker.csv): two kinds of outcome at four times per person.
+fn kronecker() -> String {
+    let csv = include_str!("../../../tests/fixtures/mixed_kronecker.csv");
+    let body: Vec<&str> = csv.lines().skip(1).collect();
+    format!(
+        "DATA LIST LIST(\",\") /person arm kind time dose y.\n\
+         BEGIN DATA\n{}\nEND DATA.\nVARIABLE LEVEL arm kind (NOMINAL).\nVARIABLE LEVEL dose y (SCALE).\n",
+        body.join("\n")
+    )
+}
+
+/// A Kronecker residual structure of a normal target with the identity link is that of MIXED:
+/// UN_CS with KRONECKER_MEASURES=kind and REPEATED_MEASURES=time against the same constants as
+/// the MIXED test of UN_CS, from the REML likelihood written out in R with kronecker()
+/// (lab/oracles/r1-kronecker).
+#[test]
+fn a_kronecker_residual_structure_of_a_normal_target_is_that_of_mixed() {
+    let tables = run(&format!(
+        "{}GENLINMIXED /DATA_STRUCTURE SUBJECTS=person REPEATED_MEASURES=time\n\
+         KRONECKER_MEASURES=kind COVARIANCE_TYPE=UN_CS /FIELDS TARGET=y\n\
+         /FIXED EFFECTS=kind arm dose /BUILD_OPTIONS PCONVERGE=1E-10.",
+        kronecker()
+    ));
+    estimates(
+        &tables,
+        &[
+            ("Intercept", 10.5354742948, 0.611477550962),
+            ("[kind=1", 1.96963770147, 0.250228332956),
+            ("[arm=1", 1.64769344825, 0.403863878853),
+            ("dose", 0.601091762057, 0.157697650516),
+        ],
+    );
+    let cov = "Estimates of Covariance Parameters";
+    for (row, est, se) in [
+        (0, 4.86164123948, 0.696797567068),
+        (1, 1.99692298341, 0.466233320416),
+        (2, 3.90894547265, 0.521440619829),
+        (3, 0.152353422789, 0.0721091767862),
+    ] {
+        close(
+            nth(&tables, cov, row, "Estimate"),
+            est,
+            "covariance parameter",
+        );
+        let got = nth(&tables, cov, row, "Std. Error");
+        assert!((got - se).abs() <= 1e-3 * se, "{row}: {got} vs {se}");
+    }
+}
+
 #[test]
 fn robust_covariance_and_marginal_means_of_a_binary_target() {
     let tables = run(&format!(

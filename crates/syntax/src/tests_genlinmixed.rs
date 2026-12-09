@@ -123,12 +123,24 @@ fn errors_name_what_is_wrong_or_not_supported_yet() {
             "LINK_PARAMETER",
         ),
         (
-            "GENLINMIXED /DATA_STRUCTURE SUBJECTS=id KRONECKER_MEASURES=t /FIELDS TARGET=y.",
-            "DATA_STRUCTURE takes SUBJECTS, REPEATED_MEASURES, COVARIANCE_TYPE and SPCOORDS",
+            "GENLINMIXED /DATA_STRUCTURE SUBJECTS=id GROUPING=g /FIELDS TARGET=y.",
+            "DATA_STRUCTURE takes SUBJECTS, REPEATED_MEASURES, KRONECKER_MEASURES, COVARIANCE_TYPE and SPCOORDS",
         ),
         (
             "GENLINMIXED /DATA_STRUCTURE SUBJECTS=id REPEATED_MEASURES=t COVARIANCE_TYPE=UN_CS /FIELDS TARGET=y.",
-            "repeated measures take DIAGONAL",
+            "needs KRONECKER_MEASURES",
+        ),
+        (
+            "GENLINMIXED /DATA_STRUCTURE SUBJECTS=id REPEATED_MEASURES=t KRONECKER_MEASURES=k /FIELDS TARGET=y.",
+            "belongs to COVARIANCE_TYPE=UN_AR1",
+        ),
+        (
+            "GENLINMIXED /DATA_STRUCTURE SUBJECTS=id KRONECKER_MEASURES=k COVARIANCE_TYPE=UN_AR1 /FIELDS TARGET=y.",
+            "needs REPEATED_MEASURES",
+        ),
+        (
+            "GENLINMIXED /DATA_STRUCTURE SUBJECTS=id REPEATED_MEASURES=t*k KRONECKER_MEASURES=k BY t COVARIANCE_TYPE=UN_UN /FIELDS TARGET=y.",
+            "other than REPEATED_MEASURES",
         ),
         (
             "GENLINMIXED /DATA_STRUCTURE SUBJECTS=id REPEATED_MEASURES=t COVARIANCE_TYPE=SP_POWER /FIELDS TARGET=y.",
@@ -225,6 +237,29 @@ fn repeated_measures_emmeans_save_and_outfile() {
     let g = glmm("GENLINMIXED /DATA_STRUCTURE SUBJECTS=id REPEATED_MEASURES=t /FIELDS TARGET=y.");
     assert_eq!(g.residual_covtype, CovType::Diag);
     assert!(g.spcoords.is_empty());
+}
+
+#[test]
+fn kronecker_structures_take_their_first_factor_fields() {
+    for (word, t) in [
+        ("UN_AR1", CovType::UnAr1),
+        ("UN_CS", CovType::UnCs),
+        ("UN_UN", CovType::UnUn),
+    ] {
+        let g = glmm(&format!(
+            "GENLINMIXED /DATA_STRUCTURE SUBJECTS=id REPEATED_MEASURES=visit\n\
+             KRONECKER_MEASURES=trait BY side COVARIANCE_TYPE={word} /FIELDS TARGET=y."
+        ));
+        assert_eq!(g.residual_covtype, t, "{word}");
+        assert_eq!(g.kronecker, ["trait", "side"]);
+        assert_eq!(g.repeated, ["visit"]);
+    }
+    // shared fields are allowed
+    let g = glmm(
+        "GENLINMIXED /DATA_STRUCTURE KRONECKER_MEASURES=trait*side SUBJECTS=id\n\
+         REPEATED_MEASURES=visit*side COVARIANCE_TYPE=UN_CS /FIELDS TARGET=y.",
+    );
+    assert_eq!(g.kronecker, ["trait", "side"]);
 }
 
 #[test]

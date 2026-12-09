@@ -150,25 +150,72 @@ fn random_with_the_same_effects_and_subjects_keeps_the_last() {
 }
 
 #[test]
-fn kronecker_structures_name_the_ones_that_are_fitted() {
-    for (source, word) in [
+fn kronecker_structures_take_their_first_factor() {
+    for (name, t) in [
+        ("UN_AR1", CovType::UnAr1),
+        ("UN_CS", CovType::UnCs),
+        ("UN_UN", CovType::UnUn),
+    ] {
+        let r = mixed(&format!(
+            "MIXED gain /REPEATED=week | SUBJECT(farm) KRONECKER(trait*side) COVTYPE({name})."
+        ))
+        .repeated
+        .unwrap();
+        assert_eq!(
+            (r.covtype, r.kronecker),
+            (t, vec!["trait".to_string(), "side".to_string()])
+        );
+        assert_eq!(t.keyword(), name);
+        assert!(t.is_kronecker() && !t.is_spatial());
+        // the manual's other spelling, and KRONECKER abbreviated
+        let other = name.replace('_', "@");
+        let r = mixed(&format!(
+            "MIXED gain /REP=week | SUBJ(farm) COV({other}) KRON(trait)."
+        ))
+        .repeated
+        .unwrap();
+        assert_eq!((r.covtype, r.kronecker), (t, vec!["trait".to_string()]));
+    }
+    // the two lists may share variables, but not be the same list in another order
+    let r = mixed(
+        "MIXED gain /REPEATED=week*trait | SUBJECT(farm) KRONECKER(trait*side) COVTYPE(UN_CS).",
+    )
+    .repeated
+    .unwrap();
+    assert_eq!(r.variables, ["week", "trait"]);
+    assert!(!CovType::Ar1.is_kronecker());
+    for (source, says) in [
         (
             "MIXED gain /REPEATED=week | SUBJECT(farm) COVTYPE(UN_AR1).",
-            "UN_AR1",
+            "KRONECKER",
         ),
         (
-            "MIXED gain /REPEATED=week | SUBJECT(farm) KRONECKER(a).",
-            "KRONECKER",
+            "MIXED gain /REPEATED=week | SUBJECT(farm) KRONECKER(trait).",
+            "COVTYPE(DIAG)",
+        ),
+        (
+            "MIXED gain /REPEATED=week | SUBJECT(farm) KRONECKER(trait) COVTYPE(AR1).",
+            "UN_UN",
+        ),
+        (
+            "MIXED gain /REPEATED=week*trait | SUBJECT(farm) KRONECKER(trait*week) COVTYPE(UN_UN).",
+            "other than the repeated",
+        ),
+        (
+            "MIXED gain /REPEATED=week | SUBJECT(farm) KRONECKER(farm) COVTYPE(UN_CS).",
+            "subject",
+        ),
+        (
+            "MIXED gain /REPEATED=week | SUBJECT(farm) KRONECKER(a*a) COVTYPE(UN_CS).",
+            "twice",
+        ),
+        (
+            "MIXED gain /RANDOM=INTERCEPT | SUBJECT(farm) COVTYPE(UN_CS).",
+            "REPEATED",
         ),
     ] {
         let message = err(source);
-        assert!(
-            message.contains(word)
-                && message.contains("not fitted")
-                && message.contains("ARH1")
-                && message.contains("SP_SPHERICAL"),
-            "{source}: {message}"
-        );
+        assert!(message.contains(says), "{source}: {message}");
     }
 }
 
