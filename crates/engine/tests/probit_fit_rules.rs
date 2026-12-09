@@ -112,6 +112,9 @@ fn as_many_dose_groups_as_parameters_is_a_saturated_fit() {
     close(num(&median[3]), 6.4811683022, 1e-6);
 }
 
+/// Each parameter's name, estimate and standard error.
+type Estimates<'a> = &'a [(&'a str, f64, f64)];
+
 #[test]
 fn an_estimated_natural_rate_is_fitted_where_the_start_is_singular() {
     // a control batch at dose 0 (out of the fit under the log) and two levels of f
@@ -133,7 +136,7 @@ BEGIN DATA
 END DATA.
 ";
     // (slope, intercepts, natural rate) and their standard errors
-    let cases: [(&str, &[(&str, f64, f64)], (f64, f64)); 2] = [
+    let cases: [(&str, Estimates, (f64, f64)); 2] = [
         (
             "PROBIT r OF n BY f(1,2) WITH dose /NATRES.\n",
             &[
