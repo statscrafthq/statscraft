@@ -5291,7 +5291,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  named by its label or T1, T2, ... (the identity by default). L comes from LMATRIX (the intercept's\n\
                  test when only MMATRIX or KMATRIX is given) and K from KMATRIX (rows end with ';', zero by\n\
                  default). CONTRAST always uses the identity. Each test gives Contrast Results (K Matrix),\n\
-                 Multivariate Test Results and Univariate Test Results; TEST(MMATRIX) shows M.\n\
+                 Multivariate Test Results and Univariate Test Results; TEST(MMATRIX) shows M; with WSFACTOR\n\
+                 it shows the within-subjects transformation, after the M of MMATRIX when one is given.\n\
                  WSFACTOR makes the dependents the levels of within-subjects factors, for example GLM t1 t2 t3 t4 t5\n\
                  t6 /WSFACTOR=time 3 task 2: the first factor's levels change slowest, and the number of dependents\n\
                  must be the product of the levels (times the number of measures). The factor's contrast (POLYNOMIAL\n\
