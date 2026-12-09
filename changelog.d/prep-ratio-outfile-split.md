@@ -1,0 +1,1 @@
+- [RATIO STATISTICS](docs/commands/ratio-statistics.md) /OUTFILE works under SPLIT FILE: the file holds the records of every split group, the split variables first; before, the command stopped with an error.

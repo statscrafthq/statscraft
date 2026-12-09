@@ -1,6 +1,6 @@
-//! GLM repeated measures: PRINT TEST(MMATRIX) shows the whole transformation, and the tests of
-//! heteroskedasticity, which belong to a univariate model, are refused with a warning. Invented
-//! data.
+//! GLM repeated measures: PRINT TEST(MMATRIX) shows the whole transformation, the tests of
+//! heteroskedasticity, which belong to a univariate model, are refused with a warning, and
+//! PLOT SPREADLEVEL and RESIDUALS come for each dependent variable. Invented data.
 
 use crate::common::find;
 use statscraft_engine::{Cell, Engine, Table};
@@ -68,4 +68,40 @@ fn heteroskedasticity_tests_are_refused_with_wsfactor() {
             .iter()
             .any(|t| t.title.contains("Breusch-Pagan") || t.title.contains("White"))
     );
+}
+
+/// The charts of a run.
+fn charts(syntax: &str) -> (Vec<statscraft_engine::Chart>, Vec<String>) {
+    let (commands, errors) = parse(&format!("{DATA}{syntax}"));
+    assert!(errors.is_empty(), "{errors:?}");
+    let mut engine = Engine::default();
+    for command in &commands {
+        engine.execute(&command.command).unwrap();
+    }
+    (engine.take_charts(), engine.warnings().to_vec())
+}
+
+#[test]
+fn spread_level_and_residual_plots_come_for_each_dependent_variable() {
+    let (rm, warnings) =
+        charts("GLM y1 y2 y3 y4 BY g /WSFACTOR=time 4 /PLOT=SPREADLEVEL RESIDUALS.\n");
+    assert!(!warnings.iter().any(|w| w.contains("PLOT")), "{warnings:?}");
+    // per dependent: spread against level by standard deviation and by variance, then the
+    // residual plot
+    assert_eq!(
+        rm.len(),
+        12,
+        "{:?}",
+        rm.iter().map(|c| &c.title).collect::<Vec<_>>()
+    );
+    // each equals the plots of that variable's own univariate model
+    for (j, y) in ["y1", "y2", "y3", "y4"].iter().enumerate() {
+        let (own, _) = charts(&format!("GLM {y} BY g /PLOT=SPREADLEVEL RESIDUALS.\n"));
+        assert_eq!(own.len(), 3);
+        for (k, chart) in own.iter().enumerate() {
+            let got = &rm[3 * j + k];
+            assert_eq!(got.title, chart.title);
+            assert_eq!(got.plot, chart.plot, "{y}: {}", chart.title);
+        }
+    }
 }

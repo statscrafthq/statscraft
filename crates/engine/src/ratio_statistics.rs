@@ -14,6 +14,8 @@
 //!   free, between the r-th smallest and r-th largest ratios with r the largest number for
 //!   which the binomial (F, 1/2) probability below r is at most alpha / 2; the weighted mean's
 //!   uses the delta method variance of the ratio of the two means.
+//! - OUTFILE: one record for all cases, then one per group category. Under SPLIT FILE each split
+//!   group adds its records, the split variables in front (our rule; the manual is silent).
 
 use crate::crosstabs::{Key, categories};
 use crate::descriptives::{case_weights, number};
@@ -240,12 +242,6 @@ impl Engine {
         &mut self,
         command: &RatioStatistics,
     ) -> Result<Vec<Table>, Error> {
-        if command.outfile.is_some() && self.split_group.is_some() {
-            return Err(Error(
-                "RATIO STATISTICS /OUTFILE is not available with SPLIT FILE; turn SPLIT FILE off"
-                    .into(),
-            ));
-        }
         let data = self.active()?;
         let numerator = data.variable(&command.numerator)?;
         let denominator = data.variable(&command.denominator)?;
@@ -402,7 +398,15 @@ impl Engine {
                 out.set_numeric_values(&item.name, values)?;
                 out.set_variable_label(&item.name, Some(&item.label))?;
             }
-            self.write_data_file(file, out)?;
+            if self.split_group.is_none() {
+                self.write_data_file(file, out)?;
+            } else {
+                // under SPLIT FILE the groups' records go into one file, the split variables
+                // first, written after the last group (as GLM OUTFILE does)
+                let out =
+                    self.with_split_variables("RATIO STATISTICS", "/OUTFILE", "of the file", out)?;
+                self.named_parts.push((file.clone(), out));
+            }
         }
         Ok(tables)
     }

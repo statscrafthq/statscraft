@@ -1,0 +1,1 @@
+- [TIME PROGRAM](docs/commands/time-program.md) may read $CASENUM, which gives each case its own number in the file at every event time, so COXREG can use a time-dependent covariate built from it; LAG and carried scratch variables stay errors, and the message now says why.

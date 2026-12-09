@@ -872,12 +872,14 @@ impl Engine {
             .as_ref()
             .map(|file| self.read_twostep_state(file))
             .transpose()?;
-        let outfile = command.model_file.is_some() || command.state_file.is_some();
-        if outfile && self.split_group.is_some() {
-            return Err(Error(
-                "TWOSTEP CLUSTER /OUTFILE is not available with SPLIT FILE; turn SPLIT FILE off"
-                    .into(),
-            ));
+        let asked = command.model_file.is_some() || command.state_file.is_some();
+        // one model and one tree cannot hold several split groups: nothing is written, as
+        // NOMREG and TSMODEL do with their model files under SPLIT FILE
+        let outfile = asked && self.split_group.is_none();
+        // once per command, not once per split group
+        let message = "TWOSTEP CLUSTER: OUTFILE is not written under SPLIT FILE";
+        if asked && !outfile && !self.warnings.iter().any(|w| w == message) {
+            self.warn(message);
         }
         let data = self.active()?;
         let unique = |mut names: Vec<String>| {
@@ -965,7 +967,7 @@ impl Engine {
             && !command.print_summary
             && !print_ic
             && command.save.is_none()
-            && !outfile
+            && !asked
         {
             return Err(Error(
                 "TWOSTEP CLUSTER has nothing to show or save: give PRINT, SAVE, OUTFILE or VIEWMODEL DISPLAY=YES"

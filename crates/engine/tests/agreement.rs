@@ -382,10 +382,33 @@ fn ratio_statistics_errors() {
         ))
         .contains("numeric")
     );
-    assert!(
-        fails(&format!(
-            "{RENT}SPLIT FILE BY district.\nRATIO STATISTICS rent WITH income /OUTFILE('x.sav')=MEAN."
-        ))
-        .contains("SPLIT FILE")
-    );
+}
+
+#[test]
+fn ratio_statistics_outfile_under_split_file() {
+    // by hand: North ratios 0.3, 0.375, 0.25, 0.4 (mean 1.325 / 4, median (0.3 + 0.375) / 2);
+    // South 0.4, 0.25, 0.5, 0.3 (mean 1.45 / 4, median (0.3 + 0.4) / 2), its last two cases
+    // left out (income missing, rent 0)
+    let dir = std::env::temp_dir().join(format!("statscraft-ratio-split-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("ratios.sav");
+    let (engine, _) = crate::common::engine_run(&format!(
+        "{RENT}SPLIT FILE BY district.
+RATIO STATISTICS rent WITH income /OUTFILE('{}')=MEAN MEDIAN.
+GET FILE='{}'.",
+        file.display(),
+        file.display()
+    ));
+    std::fs::remove_dir_all(&dir).unwrap();
+    let names: Vec<&str> = engine.dataset().unwrap().variable_names().collect();
+    assert_eq!(names, ["district", "Mean", "Median"]);
+    let values = |name: &str| crate::common::values(&engine, name);
+    assert_eq!(values("district"), [Some(1.0), Some(2.0)]);
+    for (name, expected) in [("Mean", [0.33125, 0.3625]), ("Median", [0.3375, 0.35])] {
+        let got = values(name);
+        assert_eq!(got.len(), 2);
+        for (got, e) in got.iter().zip(expected) {
+            assert!((got.unwrap() - e).abs() < 1e-12, "{name}: {got:?} != {e}");
+        }
+    }
 }

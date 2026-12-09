@@ -1,0 +1,1 @@
+- [GGRAPH](docs/commands/ggraph.md) takes multiple response sets in VARIABLES, with the RESPONSES function for their responses, and DATAFILTER to keep only listed values of a variable in the chart.

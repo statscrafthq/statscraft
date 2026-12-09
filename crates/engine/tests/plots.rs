@@ -915,13 +915,20 @@ fn glm_spread_level_and_residual_plots() {
     close(r[0].y, 10.0);
     close(r[0].z.unwrap(), 0.338_818_180_072_648_7);
     close(r[13].z.unwrap(), 0.799_610_904_971_458_1);
-    // with within-subjects factors there are no plots yet
-    let (_, charts, warnings) = run(SHOP, "GLM x y /WSFACTOR=t 2 /PLOT=SPREADLEVEL.");
-    assert!(charts.is_empty());
+    // with within-subjects factors each dependent variable gets the plots of its own GLM
+    let (_, charts, warnings) = run(SHOP, "GLM x y BY a /WSFACTOR=t 2 /PLOT=SPREADLEVEL.");
     assert!(
-        warnings.iter().any(|w| w.contains("WSFACTOR")),
+        !warnings.iter().any(|w| w.contains("WSFACTOR")),
         "{warnings:?}"
     );
+    let mut own = run(SHOP, "GLM x BY a /PLOT=SPREADLEVEL.").1;
+    own.extend(run(SHOP, "GLM y BY a /PLOT=SPREADLEVEL.").1);
+    assert_eq!(charts.len(), 4);
+    assert_eq!(charts.len(), own.len());
+    for (got, want) in charts.iter().zip(&own) {
+        assert_eq!(got.kind, ChartKind::SpreadLevel);
+        assert_eq!(got.plot, want.plot);
+    }
 }
 
 /// Three made-up groups of four plants measured on two traits (u, v), and one plant of no

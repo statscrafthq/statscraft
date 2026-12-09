@@ -25,6 +25,11 @@
 //!   regression against the adjusted error.
 //! - Multivariate tests from the eigenvalues of H E^-1: Pillai, Hotelling, Wilks (Rao's F)
 //!   and Roy's largest root as lambda / (1 + lambda) without an F.
+//! - PMEANS: a cell's adjusted mean is the weighted mean of its cases' fitted values less the
+//!   covariates' part, its estimated mean the same from the fit on the design alone. A
+//!   continuous variable in DESIGN makes the fit vary inside a cell; the manual is silent then,
+//!   and the same mean over the cell's cases is used. A design with MUPLUS gets no predicted
+//!   means (table, TABLES or PLOT), with a warning; RESIDUALS is not affected.
 
 use crate::descriptives::{case_weights, number};
 use crate::dist::{f_p, f_quantile, t_p, t_quantile};
@@ -1553,12 +1558,19 @@ impl Engine {
                         &cap(method),
                     ));
                 }
-                if let Some(pm) = &d.pmeans {
-                    if continuous {
-                        return Err(err(
-                            "PMEANS is not available when DESIGN names a continuous variable",
-                        ));
-                    }
+                // the manual suppresses predicted means in a design with MUPLUS; RESIDUALS stays
+                let muplus = written.iter().any(|t| t.muplus);
+                if d.pmeans.is_some() && muplus {
+                    let which = if caption.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" ({caption})")
+                    };
+                    s.warnings.borrow_mut().push(format!(
+                        "MANOVA: PMEANS shows no predicted means for a design with MUPLUS{which}; MUPLUS joins the constant to the term after it, and PRINT=PARAMETERS gives that term's level means"
+                    ));
+                }
+                if let Some(pm) = d.pmeans.as_ref().filter(|_| !muplus) {
                     let keep: Vec<usize> = match &pm.variables {
                         None => (0..p).collect(),
                         Some(items) => self
@@ -1575,20 +1587,18 @@ impl Engine {
                     };
                     let (design_only, design_swept) = sweep_in_order(&zwz, &all, EPS);
                     if pm.plot {
+                        let fits: Vec<Vec<f64>> = keep
+                            .iter()
+                            .map(|&j| cell_fits(s, &x, (&full, &swept), nx + j))
+                            .collect();
                         let predicted: Vec<(String, Vec<f64>)> = s
                             .groups()
                             .iter()
-                            .map(|g| {
-                                let i = s
-                                    .cases
-                                    .iter()
-                                    .position(|c| std::ptr::eq(c, g[0]))
-                                    .expect("a case of the cell");
+                            .enumerate()
+                            .map(|(k, g)| {
                                 (
                                     plots::cell_label(s.factors, &g[0].levels),
-                                    keep.iter()
-                                        .map(|&j| fit(&x, (&full, &swept), nx + j, i))
-                                        .collect(),
+                                    fits.iter().map(|f| f[k]).collect(),
                                 )
                             })
                             .collect();
@@ -3663,6 +3673,20 @@ fn fit(x: &[Vec<f64>], m: (&Matrix, &[bool]), row: usize, i: usize) -> f64 {
         .sum()
 }
 
+/// The design part of the fit of dependent row `row` in each non-empty cell, in cell order (as
+/// `Setup::groups`): the weighted mean over the cell's cases. Without a continuous variable in
+/// the design every case of a cell has the same value; with one it varies inside the cell, and
+/// the cell's predicted mean is the mean of its cases' fitted values.
+fn cell_fits(s: &Setup, x: &[Vec<f64>], m: (&Matrix, &[bool]), row: usize) -> Vec<f64> {
+    let mut sums: std::collections::BTreeMap<usize, (f64, f64)> = Default::default();
+    for (i, c) in s.cases.iter().enumerate() {
+        let e = sums.entry(c.cell).or_default();
+        e.0 += c.w * fit(x, m, row, i);
+        e.1 += c.w;
+    }
+    sums.into_values().map(|(f, w)| f / w).collect()
+}
+
 /// Observed and predicted cell means of each dependent with the residuals, and with TABLES the
 /// adjusted means collapsed over the other factors.
 #[allow(clippy::too_many_arguments)]
@@ -3685,15 +3709,13 @@ fn predicted_means(
     let mut adjusted: Vec<Vec<(f64, f64)>> = Vec::new();
     for &j in keep {
         let mut cells = Vec::new();
-        for g in &groups {
+        let (adjs, ests) = (
+            cell_fits(s, x, full, nx + j),
+            cell_fits(s, x, design_only, nx + j),
+        );
+        for (g, (&adj, &est)) in groups.iter().zip(adjs.iter().zip(&ests)) {
             let w: f64 = g.iter().map(|c| c.w).sum();
             let obs = g.iter().map(|c| c.w * c.v[dv[j]]).sum::<f64>() / w;
-            let i = s
-                .cases
-                .iter()
-                .position(|c| std::ptr::eq(c, g[0]))
-                .expect("a case of the cell");
-            let (adj, est) = (fit(x, full, nx + j, i), fit(x, design_only, nx + j, i));
             let mut row = vec![text(names[j].clone())];
             row.extend(levels_text(s.factors, &g[0].levels));
             row.extend(

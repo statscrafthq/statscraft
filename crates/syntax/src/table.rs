@@ -255,7 +255,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  Formats: F, N, E, COMMA, DOT, DOLLAR, PCT, Z (zoned decimal: 1234A is 12341, 1234J is -12341),\n\
                  PIBHEX (hexadecimal digits, the whole width), A, DATE, ADATE, EDATE, SDATE, JDATE (yyddd or\n\
                  yyyyddd), QYR (4Q90, Q4 1990), MOYR (Oct-1990), WKYR (43WK90, 43 1990), DATETIME, YMDHMS (year\n\
-                 first), TIME (hours:minutes:seconds), MTIME (minutes:seconds), DTIME (days, then time). A date\n\
+                 first), TIME (hours:minutes:seconds), MTIME (minutes:seconds), DTIME (days, then time), WKDAY (a\n\
+                 day name or its first two letters or more, Sunday is 1), MONTH (a month name or its first three\n\
+                 letters or more, or 1 to 12). A date\n\
                  may be written with blanks, dashes, slashes, periods or commas between its parts, a month as a\n\
                  number, a Roman numeral or a name, or with no delimiter at all (28OCT1990, 10281990); a two-digit\n\
                  year falls in the 100 years from SET EPOCH; a time with no colons is hhmm or hhmmss.\n\
@@ -2027,8 +2029,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  adds intervals to MEAN and WGTMEAN (t with N - 1 df, a delta method variance for WGTMEAN) and\n\
                  to MEDIAN (from order statistics, with the actual coverage, at least the level asked). Without\n\
                  PRINT only the case processing summary shows. The groups may include a missing value. OUTFILE\n\
-                 writes the overall record first, the group variable empty, then one record per group; it is\n\
-                 not available under SPLIT FILE. A subcommand without content is ignored.",
+                 writes the overall record first, the group variable empty, then one record per group; under\n\
+                 SPLIT FILE each split group adds its records, the split variables first. A subcommand without\n\
+                 content is ignored.",
         example: "RATIO STATISTICS rent WITH income BY district (DESCENDING)\n\
                   \x20 /PRINT=MEDIAN COD PRD WCOC(10 25) CIN(90).",
         parse: ratio_statistics::ratio_statistics,
@@ -2676,8 +2679,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  variable are left out; the weight variable is not used. SAVE adds the cluster numbers, named\n\
                  TSC_1, TSC_2 and so on unless given. OUTFILE writes Statscraft's own JSON: MODEL the variables,\n\
                  their standardization and the final clusters, STATE the subclusters and settings of the tree\n\
-                 (not with SPLIT FILE). INFILE updates a model whose STATE file an earlier run wrote: the\n\
-                 saved subclusters go into the tree first and the cases of the active file follow, with the\n\
+                 (under SPLIT FILE neither is written, with a warning). INFILE updates a model whose STATE\n\
+                 file an earlier run wrote: the saved subclusters go into the tree first and the cases of the\n\
+                 active file follow, with the\n\
                  saved distance, threshold, branch and level limits, standardization and categories (the\n\
                  variables are named in the order of the file, a new category is an error, CRITERIA, DISTANCE,\n\
                  HANDLENOISE and MEMALLOCATE are ignored); the file itself is left as it is, the tables describe\n\
@@ -3446,7 +3450,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  XSAVE; a COXREG that stops for a fault in the program drops it, one that stops for another\n\
                  error keeps it. Any other command that reads the data drops the program, as do CLEAR TIME\n\
                  PROGRAM and CLEAR TRANSFORMATIONS. A case the program gives a missing value while it is\n\
-                 missing on a variable the program names is left out.",
+                 missing on a variable the program names is left out. $CASENUM is the case's own number at\n\
+                 every event time. LAG and a scratch variable kept from case to case are errors: the row\n\
+                 before is another event time or another case.",
         example: "TIME PROGRAM.\nCOMPUTE spend_t = spend * LN(T_ + 1).",
         parse: coxreg::time_program,
     },
@@ -3984,8 +3990,10 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  BARTLETT, COCHRAN and BOXM (all by default).\n\
                  OMEANS gives weighted and unweighted means of the VARIABLES over the factors on TABLES; alone it\n\
                  gives cell means. PMEANS gives observed, adjusted and estimated cell means with residuals, and with\n\
-                 TABLES adjusted means over the other factors. RESIDUALS lists each case's predictions and\n\
-                 residuals. CINTERVAL sets estimate intervals: INDIVIDUAL at the level given (0.95 by default), or\n\
+                 TABLES adjusted means over the other factors; a cell's predicted mean is the mean of its cases'\n\
+                 fitted values; a design with MUPLUS gets none, with a warning. RESIDUALS lists each case's\n\
+                 predictions and residuals. CINTERVAL sets estimate intervals: INDIVIDUAL at the level given\n\
+                 (0.95 by default), or\n\
                  JOINT over a term's parameters by SCHEFFE or BONFER. MULTIVARIATE widens them to cover all\n\
                  dependents (ignored with one). POWER adds noncentrality and observed power to F tests (alpha\n\
                  F(.05)) and t tests (T(.05)); multivariate tests use APPROXIMATE power, or EXACT power only for\n\
@@ -5291,8 +5299,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  default their full factorial). The tables are Multivariate Tests, Mauchly's Test of Sphericity,\n\
                  Tests of Within-Subjects Effects (sphericity assumed, Greenhouse-Geisser, Huynh-Feldt and lower\n\
                  bound), Tests of Within-Subjects Contrasts, and Tests of Between-Subjects Effects on the average of\n\
-                 the levels. PROFILE may plot within-subjects factors too; SPREADLEVEL and RESIDUALS are left out\n\
-                 with a warning.\n\
+                 the levels. PROFILE may plot within-subjects factors too; SPREADLEVEL and RESIDUALS plot each\n\
+                 dependent variable over the between-subjects model, as for several dependents without WSFACTOR.\n\
                  MEASURE=names makes a doubly multivariate model: the dependents are the cells of the within-subjects\n\
                  design for the first measure, then for the second, and so on. Each measure gets its own sphericity,\n\
                  within-subjects, contrast and between-subjects tests, and the multivariate tests take the measures\n\
@@ -5722,14 +5730,15 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "GGRAPH",
         summary: "A chart from a graph dataset and a chart program in BEGIN GPL: bars (clustered, stacked), lines, areas, points, a pie or a histogram.",
-        syntax: "GGRAPH /GRAPHDATASET NAME=\"name\" VARIABLES=item ... [TRANSFORM=NO | VARSTOCASES(SUMMARY=\"n\" INDEX=\"n\" [HIGH=\"n\" LOW=\"n\"])]\n\
+        syntax: "GGRAPH /GRAPHDATASET NAME=\"name\" [DATASET=name | *] VARIABLES=item ... [TRANSFORM=NO | VARSTOCASES(SUMMARY=\"n\" INDEX=\"n\" [HIGH=\"n\" LOW=\"n\"])]\n\
                  \x20             [MISSING=LISTWISE | VARIABLEWISE] [REPORTMISSING=NO | YES] [CASELIMIT=n]\n\
-                 \x20      /GRAPHSPEC SOURCE=INLINE [LABEL=\"text\"].\n\
+                 \x20             [DATAFILTER=var(VALUES=value ... | ALL [UNLABELED=INCLUDE | EXCLUDE]) ...]\n\
+                 \x20      /GRAPHSPEC SOURCE=INLINE | GPLFILE(\"file\") [LABEL=\"text\"].\n\
                  BEGIN GPL\n\
                  chart program\n\
                  END GPL.\n\
                  item: a variable (ALL and TO allowed) with an optional [NAME=\"new\" LEVEL=SCALE | NOMINAL | ORDINAL],\n\
-                 or a function with an optional [NAME=\"new\"]: COUNT(), MINIMUM MAXIMUM VALIDN SUM MEAN STDDEV\n\
+                 a multiple response set $name with an optional [NAME=\"new\"], or a function with an optional [NAME=\"new\"]: COUNT(), MINIMUM MAXIMUM VALIDN SUM MEAN STDDEV\n\
                  VARIANCE MEDIAN GMEDIAN MODE (var), PTILE GPTILE PLT PGT NLT NGT NLE PLE NEQ PEQ NGE PGE (var, x), PIN NIN\n\
                  (var, low, high), CASEVALUE(var). The interval functions MEANCI MEDIANCI (var, level), MEANSD MEANSE\n\
                  (var, k) and COUNTCI(level) give a value and the two ends of its interval, as the error bars of\n\
@@ -5747,7 +5756,20 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  the INDEX column with the value in the SUMMARY column, and the ends of an interval function in the\n\
                  HIGH and LOW columns (#HIGH and #LOW unless named; missing for a function without an interval).\n\
                  CASELIMIT keeps the first n rows.\n\
-                 Each GRAPHSPEC takes the next BEGIN GPL block; both stand right after the command. In the chart\n\
+                 A multiple response set (from MRSETS) is a category column named after it, $ included: the\n\
+                 variables of a dichotomy set that hold its counted value, or the values of a category set (labelled\n\
+                 by the first of its variables that labels the value). A case falls in each of its categories, or in\n\
+                 none; COUNT and the other functions take it once in each. RESPONSES() counts the responses of a\n\
+                 dichotomy set; for a category set RESPONSES(DUP) counts a value that two variables of a case give\n\
+                 twice, RESPONSES(NODUP) or RESPONSES() once. A set needs a function other than CASEVALUE.\n\
+                 DATAFILTER keeps the cases whose value of each named variable is listed in VALUES (text as words or\n\
+                 in quotes; the text ALL in quotes). A value not listed stays when it has no value label, unless\n\
+                 UNLABELED=EXCLUDE. VALUES=ALL keeps the values without a label, or with UNLABELED=EXCLUDE those with\n\
+                 one. A system-missing value passes; the missing-value rules decide about it.\n\
+                 DATASET=name takes the cases of another open dataset as they are: FILTER, USE, SPLIT FILE, pending\n\
+                 transformations and dropping cases whose weight is 0 or less apply to the active dataset only (*).\n\
+                 Each GRAPHSPEC with SOURCE=INLINE takes the next BEGIN GPL block; both stand right after the\n\
+                 command. GPLFILE reads the chart program from a file instead. In the chart\n\
                  program: SOURCE: s=userSource(id(\"name\")); DATA: x=col(source(s), name(\"column\")\n\
                  [, unit.category()]); GUIDE: axis(dim(1 | 2), label(\"text\") | null()), legend(aesthetic(...),\n\
                  label(\"text\")), text.title, text.subtitle, text.footnote(label(\"text\")); SCALE: linear(dim(2),\n\
@@ -7042,7 +7064,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         syntax: "OMS [/SELECT kinds | ALL [EXCEPT=[kinds]]]\n\
                  \x20  [/IF [COMMANDS=['name' ...]] [SUBTYPES=['title' ...]] [LABELS=['text' ...]] [INSTANCES=[n ... LAST]]]\n\
                  \x20  [/EXCEPTIF [COMMANDS=[...]] [SUBTYPES=[...]] [LABELS=[...]]]\n\
-                 \x20  /DESTINATION [FORMAT=SAV | HTML | TEXT | TABTEXT | XLSX | DOC | PDF OUTFILE='file' | dataset]\n\
+                 \x20  /DESTINATION [FORMAT=SAV | HTML | TEXT | TABTEXT | XLSX | DOC | PDF\n\
+                 \x20       OUTFILE='file' | dataset | OUTPUTSET=LABELS | SUBTYPES [FOLDER='folder']]\n\
                  \x20       [VIEWER=YES | NO] [NUMBERED[='name']] [IMAGES=YES | NO] [IMAGEFORMAT=PNG | JPG | BMP] [CHARTSIZE=n]\n\
                  \x20  [/COLUMNS DIMNAMES=['name' ...] | SEQUENCE=[R1 R2 ... RALL C1 ... CALL]]\n\
                  \x20  [/TAG='name'] [/NOWARN].\n\
@@ -7063,9 +7086,14 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  TABTEXT, XLSX, DOC and PDF write as OUTPUT EXPORT does. VIEWER=NO keeps the chosen items\n\
                  out of the results; when several requests choose an item, the latest decides. COLUMNS puts\n\
                  the named row labels (DIMNAMES, by the header of their column) or positions (SEQUENCE) in\n\
-                 the columns and the rest in the rows, in the files only. OXML, SPV, XLS, the report formats,\n\
-                 XMLWORKSPACE and OUTPUTSET are not written: a warning, and the request only lists in\n\
-                 OMSINFO. Keywords that change nothing here, such as IMAGEMAP, give a warning unless NOWARN.",
+                 the columns and the rest in the rows, in the files only. OUTPUTSET writes each item to a file\n\
+                 of its own in FOLDER (the current folder without it; a missing last folder is made), named\n\
+                 after its label or its subtype (an item without a subtype, such as a chart, by its label), with\n\
+                 the extension of the format (.docx for DOC); a name some file already has gets _1, _2, ...\n\
+                 before the extension, and a character a file name cannot hold becomes _. NUMBERED then counts\n\
+                 the tables the request wrote. OXML, SPV, XLS, the report formats and XMLWORKSPACE are not\n\
+                 written: a warning, and the request only lists in OMSINFO. Keywords that change nothing here,\n\
+                 such as IMAGEMAP, give a warning unless NOWARN.",
         example: "OMS /SELECT TABLES /IF COMMANDS=['Descriptives'] /DESTINATION FORMAT=SAV OUTFILE='stats.sav'\n\
                  \x20 VIEWER=NO /TAG='desc'.",
         parse: oms::oms,
@@ -7318,10 +7346,12 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         syntax: "ALTER TYPE varlist ([input =] format | AMIN | AHEXMIN [+ n[%]]) [varlist (...) ...] [/PRINT ...].\n\
                  A string variable may get another width (A20); values longer than it are cut. A numeric\n\
                  variable may get another numeric format, or become a string holding its formatted\n\
-                 values; a string may become numeric with an F, COMMA, DOT, E, DOLLAR, PCT or N format, or a\n\
-                 date or time with a DATE, ADATE, EDATE, SDATE, JDATE, QYR, MOYR, WKYR, DATETIME, YMDHMS, TIME or MTIME\n\
-                 format (ALTER TYPE visit (A12 = ADATE12)), read in the width\n\
-                 of the format as DATA LIST reads it; a value that does not fit the format becomes\n\
+                 values; a string may become numeric with an F, COMMA, DOT, E, DOLLAR, PCT, N, Z or PIBHEX format,\n\
+                 or a date or time with a DATE, ADATE, EDATE, SDATE, JDATE, QYR, MOYR, WKYR, DATETIME, YMDHMS, TIME,\n\
+                 MTIME, DTIME, WKDAY or MONTH format (ALTER TYPE visit (A12 = ADATE12)), read in the width\n\
+                 of the format as DATA LIST reads it. A custom currency (CCA to CCE) reads what it writes: its\n\
+                 prefixes, suffixes and separators of thousands around a number, a negative prefix or suffix\n\
+                 making it negative. A value that does not fit the format becomes\n\
                  system-missing. A type change drops value labels and missing values.\n\
                  input = (A=, F=, A10=) limits the change to variables of that type and width.\n\
                  AMIN gives a string variable the width of its longest value, plus n bytes or n percent of\n\

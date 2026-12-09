@@ -100,6 +100,9 @@ fn read_formatted(
         FormatType::Datetime | FormatType::Ymdhms | FormatType::Time | FormatType::Mtime => {
             crate::get_data::number(&field, format, false, epoch)
         }
+        FormatType::Dtime => crate::data_list::dtime(&field, format),
+        FormatType::Wkday | FormatType::Month => crate::data_list::named(&field, format.kind),
+        FormatType::Pibhex => crate::data_list::pibhex(&field, usize::from(format.width)),
         _ => crate::data_list::number(&field, format.kind, format.decimals),
     };
     read.ok().flatten()
@@ -243,6 +246,7 @@ impl Engine {
         self.begin_pass()?;
         let comma = self.setting("DECIMAL").eq_ignore_ascii_case("COMMA");
         let epoch = self.reading().epoch;
+        let currencies = self.currencies();
         for (name, group) in plan {
             let data = self.active_mut()?;
             let v = data.variable(&name)?;
@@ -399,13 +403,31 @@ impl Engine {
                         | FormatType::Datetime
                         | FormatType::Ymdhms
                         | FormatType::Time
-                        | FormatType::Mtime => values
+                        | FormatType::Mtime
+                        | FormatType::Dtime
+                        | FormatType::Wkday
+                        | FormatType::Month
+                        | FormatType::Z
+                        | FormatType::Pibhex => values
                             .iter()
                             .map(|s| read_formatted(s, format, epoch))
                             .collect(),
+                        // a custom currency reads what it writes: its prefixes, suffixes and
+                        // separators of thousands around a number
+                        FormatType::Cca
+                        | FormatType::Ccb
+                        | FormatType::Ccc
+                        | FormatType::Ccd
+                        | FormatType::Cce => {
+                            let resolved = currencies.resolve(&text);
+                            (values.iter())
+                                .map(|s| crate::format::read_currency(s, &resolved).ok().flatten())
+                                .collect()
+                        }
+                        // the binary formats, which Statscraft neither reads nor writes
                         other => {
                             return Err(Error(format!(
-                                "ALTER TYPE from string to {} is not supported; use F, COMMA, DOT, E, DOLLAR, PCT, N, DATE, ADATE, EDATE, SDATE, JDATE, QYR, MOYR, WKYR, DATETIME, YMDHMS, TIME or MTIME",
+                                "ALTER TYPE from string to {} is not supported: Statscraft does not read the binary formats P, PK, IB, PIB, RB and RBHEX",
                                 other.name()
                             )));
                         }

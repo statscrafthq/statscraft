@@ -1,0 +1,1 @@
+- [TWOSTEP CLUSTER](docs/commands/twostep-cluster.md) /OUTFILE under SPLIT FILE no longer stops the command: the clusters of each split group are shown, the model and state files are not written, and a warning says so.

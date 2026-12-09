@@ -1,0 +1,1 @@
+- [MANOVA](docs/commands/manova.md) PMEANS gives no predicted means for a design with MUPLUS, with a warning that says why; the other designs of the command and RESIDUALS are not affected.

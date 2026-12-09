@@ -815,6 +815,17 @@ impl Evaluator<'_> {
             return Ok(Column::Number(vec![None; self.data.case_count()]));
         }
         if name.eq_ignore_ascii_case("$CASENUM") {
+            // a TIME PROGRAM row has its case's number, whatever the event time
+            if let Some(numbers) = self
+                .engine
+                .program_cases
+                .as_ref()
+                .filter(|n| n.len() == self.data.case_count())
+            {
+                return Ok(Column::Number(
+                    numbers.iter().map(|&n| Some(n as f64)).collect(),
+                ));
+            }
             let first = self.first_case + 1;
             let cases = first..first + self.data.case_count();
             return Ok(Column::Number(

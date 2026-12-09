@@ -344,3 +344,47 @@ fn a_format_that_stays_is_not_reported_and_an_empty_print_is_refused() {
     let error = tables_of(&format!("{DATA}ALTER TYPE n2 (F6) /PRINT=.")).unwrap_err();
     assert!(error.contains("ALTEREDTYPES"), "{error}");
 }
+
+#[test]
+fn text_becomes_days_months_durations_and_currency() {
+    let source = "SET CCA='-,$,,'.
+DATA LIST LIST /w (A9) m (A9) t (A12) c (A12) p (A4).
+BEGIN DATA
+'MONDAY' 'January' '1 10:30:00' '$1,234.50' '00FF'
+'tu' 'oct' '0 00:00:05' '-$3.25' '0010'
+'Sat' '12' '-2 01:00' '7' ''
+'S' 'Ma' 'x' 'abc' ''
+'x' '13' '' '' ''
+END DATA.
+ALTER TYPE w (WKDAY9) m (MONTH9) t (DTIME12) c (CCA12.2) p (PIBHEX4).
+";
+    let mut engine = Engine::default();
+    execute_all(&mut engine, source).unwrap();
+    // a day from at least two letters of its name, a month from three or from its number
+    assert_eq!(show(&engine, "w").unwrap(), "2 3 7 . .");
+    assert_eq!(show(&engine, "m").unwrap(), "1 10 12 . .");
+    // days and a time of day, in seconds; the sign goes before the days
+    assert_eq!(show(&engine, "t").unwrap(), "124200 5 -176400 . .");
+    // the currency's prefixes and separators of thousands come off; its negative prefix signs
+    assert_eq!(show(&engine, "c").unwrap(), "1234.5 -3.25 7 . .");
+    assert_eq!(show(&engine, "p").unwrap(), "255 16 . . .");
+    // the binary formats stay out, by the decision on record
+    let refused = execute_all(
+        &mut Engine::default(),
+        "DATA LIST LIST /s (A4).\nBEGIN DATA\n'1'\nEND DATA.\nALTER TYPE s (PIB2).",
+    )
+    .unwrap_err();
+    assert!(
+        refused.contains("does not read the binary formats"),
+        "{refused}"
+    );
+    // DATA LIST reads days and months too
+    let mut engine = Engine::default();
+    execute_all(
+        &mut engine,
+        "DATA LIST FIXED /d 1-9 (WKDAY) m 10-18 (MONTH).\nBEGIN DATA\nThursday march\nFr       11\nEND DATA.",
+    )
+    .unwrap();
+    assert_eq!(show(&engine, "d").unwrap(), "5 6");
+    assert_eq!(show(&engine, "m").unwrap(), "3 11");
+}

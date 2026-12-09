@@ -409,6 +409,42 @@ impl Currency {
         })
     }
 
+    /// A text as this currency writes it, back to its number: without the prefixes and suffixes
+    /// (the negative ones make it negative) and the separators of thousands. A plain number
+    /// reads as well. None for a blank text.
+    fn read(&self, text: &str) -> Result<Option<f64>, &'static str> {
+        let mut rest = text.trim();
+        if rest.is_empty() || rest == "." {
+            return Ok(None);
+        }
+        let mut negative = false;
+        for (mark, front, sign) in [
+            (&self.negative_prefix, true, true),
+            (&self.prefix, true, false),
+            (&self.negative_suffix, false, true),
+            (&self.suffix, false, false),
+        ] {
+            let stripped = match front {
+                true => rest.strip_prefix(mark.as_str()),
+                false => rest.strip_suffix(mark.as_str()),
+            };
+            if let Some(stripped) = stripped.filter(|_| !mark.is_empty()) {
+                rest = stripped.trim();
+                negative |= sign;
+            }
+        }
+        let decimal = match self.grouping {
+            ',' => '.',
+            _ => ',',
+        };
+        let plain: String = (rest.chars())
+            .filter(|&c| c != self.grouping)
+            .map(|c| if c == decimal { '.' } else { c })
+            .collect();
+        let value = crate::data_list::number(&plain, statscraft_syntax::FormatType::F, 0)?;
+        Ok(value.map(|x| if negative { -x.abs() } else { x }))
+    }
+
     /// `value` in a width of `width` with `decimals` places: grouped when it fits, otherwise
     /// without separators and with fewer decimals, otherwise asterisks.
     fn show(&self, value: f64, width: usize, decimals: usize) -> String {
@@ -559,6 +595,16 @@ impl Currencies {
             _ => format.to_string(),
         }
     }
+}
+
+/// A text as the custom currency format writes it (`format` as `Currencies::resolve` gives
+/// it, "CCA8.2 -,$,,"), back to its number.
+pub(crate) fn read_currency(text: &str, format: &str) -> Result<Option<f64>, &'static str> {
+    let spec = format
+        .split_once(' ')
+        .map_or(DEFAULT_CURRENCY, |(_, spec)| spec);
+    let currency = Currency::parse(spec).map_err(|_| "is not a number of this currency")?;
+    currency.read(text)
 }
 
 /// The negative prefix, prefix, suffix and negative suffix of a custom currency format as

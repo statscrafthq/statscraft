@@ -1,0 +1,1 @@
+- [GGRAPH](docs/commands/ggraph.md) reads a chart program from a file with GRAPHSPEC SOURCE=GPLFILE("file"), and GRAPHDATASET DATASET=name draws from another open dataset.
