@@ -1728,12 +1728,13 @@ impl Engine {
             };
             // the cases to classify, with their values (means in place of missing ones with
             // MEANSUB)
+            let wanted = |c: usize| match command.classify {
+                ClassifyCases::NonMissing => true,
+                ClassifyCases::Unselected => !selected[c],
+                ClassifyCases::Unclassified => group_of[c].is_none(),
+            };
             let classified: Vec<(usize, Classified)> = (0..cases)
-                .filter(|&c| match command.classify {
-                    ClassifyCases::NonMissing => true,
-                    ClassifyCases::Unselected => !selected[c],
-                    ClassifyCases::Unclassified => group_of[c].is_none(),
-                })
+                .filter(|&c| wanted(c))
                 .filter_map(|c| {
                     let x: Option<Vec<f64>> = block
                         .iter()
@@ -1762,30 +1763,47 @@ impl Engine {
             let classification_output = !matrix_is_data && classification_wanted;
             if classification_output {
                 let processed = cases;
-                let missing_group = (0..cases).filter(|&c| group_of[c].is_none()).count();
-                let missing_var = cases - classified.len();
+                // the cases CLASSIFY takes; the others are left out on a row of their own
+                let in_scope = (0..cases).filter(|&c| wanted(c)).count();
+                let missing_group = (0..cases)
+                    .filter(|&c| wanted(c) && group_of[c].is_none())
+                    .count();
+                let missing_var = in_scope - classified.len();
+                let mut summary = vec![
+                    vec![text("Processed"), Cell::Empty, Cell::Number(processed as f64)],
+                    vec![
+                        text("Excluded"),
+                        text("Missing or out-of-range group codes"),
+                        Cell::Number(0.0),
+                    ],
+                    vec![
+                        Cell::Empty,
+                        text("At least one missing discriminating variable"),
+                        Cell::Number(missing_var as f64),
+                    ],
+                ];
+                let left_out = match command.classify {
+                    ClassifyCases::NonMissing => None,
+                    ClassifyCases::Unselected => Some("Selected cases (CLASSIFY=UNSELECTED)"),
+                    ClassifyCases::Unclassified => Some("Grouped cases (CLASSIFY=UNCLASSIFIED)"),
+                };
+                if let Some(label) = left_out {
+                    summary.push(vec![
+                        Cell::Empty,
+                        text(label),
+                        Cell::Number((cases - in_scope) as f64),
+                    ]);
+                }
+                summary.push(vec![
+                    text("Used in Output"),
+                    Cell::Empty,
+                    Cell::Number(classified.len() as f64),
+                ]);
                 tables.push(table(
                     "Classification Processing Summary",
                     2,
                     plain(&["", "", "N"]),
-                    vec![
-                        vec![text("Processed"), Cell::Empty, Cell::Number(processed as f64)],
-                        vec![
-                            text("Excluded"),
-                            text("Missing or out-of-range group codes"),
-                            Cell::Number(0.0),
-                        ],
-                        vec![
-                            Cell::Empty,
-                            text("At least one missing discriminating variable"),
-                            Cell::Number(missing_var as f64),
-                        ],
-                        vec![
-                            text("Used in Output"),
-                            Cell::Empty,
-                            Cell::Number(classified.len() as f64),
-                        ],
-                    ],
+                    summary,
                     Some(format!(
                         "Cases with missing or out-of-range group codes are classified: {missing_group} in the file."
                     )),
@@ -1903,6 +1921,12 @@ impl Engine {
                             .collect();
                         blocks.push(("Cross-validated", rows));
                     }
+                    // CLASSIFY=UNSELECTED leaves the selected cases unclassified: a block of no
+                    // cases is left out, and a part with no block gets no table
+                    blocks.retain(|(_, cells)| !cells.is_empty());
+                    if blocks.is_empty() {
+                        continue;
+                    }
                     let mut rows = Vec::new();
                     let mut notes = Vec::new();
                     for (what, cells) in &blocks {
@@ -1935,7 +1959,7 @@ impl Engine {
                                 }
                                 row.push(match pass {
                                     0 => number(Some(total)),
-                                    _ => number(Some(100.0)),
+                                    _ => number((total > 0.0).then_some(100.0)),
                                 });
                                 rows.push(row);
                             }
@@ -1947,11 +1971,14 @@ impl Engine {
                             .map(|c| c.2)
                             .sum();
                         let all: f64 = grouped.iter().map(|c| c.2).sum();
-                        notes.push(format!(
-                            "{:.1}% of {} grouped cases correctly classified.",
-                            100.0 * right / all,
-                            what.to_lowercase()
-                        ));
+                        // CLASSIFY=UNCLASSIFIED classifies ungrouped cases only: no percentage
+                        if all > 0.0 {
+                            notes.push(format!(
+                                "{:.1}% of {} grouped cases correctly classified.",
+                                100.0 * right / all,
+                                what.to_lowercase()
+                            ));
+                        }
                     }
                     if cross.is_some() {
                         notes.push("Cross validation: every case is classified by functions estimated without that case.".into());
