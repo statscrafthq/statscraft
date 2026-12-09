@@ -239,6 +239,8 @@ fn a_cd_after_a_waiting_write_does_not_move_its_file() {
         ),
     );
     let lines = std::fs::read_to_string(dir.join("kept.txt")).unwrap();
+    // WRITE starts the file with a byte order mark
+    let lines = lines.trim_start_matches('\u{feff}');
     assert_eq!(lines.split_whitespace().collect::<Vec<_>>(), ["2", "3"]);
     assert!(!dir.join("sub").join("kept.txt").exists());
     // the same inside a LOOP, whose CD runs while the loop is being read
