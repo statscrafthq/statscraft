@@ -59,6 +59,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - MATRIX LOOP gives its index the first value before the first test, so a loop that runs no trip still creates it, and a loop that runs to its end leaves the index one step past the last value, as the LOOP of transformations does.
 - MATRIX WRITE with an A format cuts a longer string to the width, as PRINT does, instead of writing asterisks.
 - MATRIX READ in free field reads two commas with nothing between them as a missing value, as DATA LIST FREE does, instead of dropping it and shifting the values that follow; a value that is not a number names its record and file in the error.
+- [MATRIX](docs/commands/matrix.md): INV, SOLVE, CHOL, EVAL, SVAL and CALL EIGEN and SVD of a matrix with a missing or infinite element give a missing result throughout instead of a mix of missing cells and numbers (SOLVE only in the columns whose right-hand side has one), and ALL and ANY count a missing element as false.
 
 ## 0.62.0 (2026-12-08)
 
