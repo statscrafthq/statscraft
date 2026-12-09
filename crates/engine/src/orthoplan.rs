@@ -27,7 +27,9 @@
 //!   construction from the squares mod 11, 19, 23, 43, 47 and 59), used when every factor has
 //!   two levels, and an 18-run plan from a difference scheme (one six-level column, or a two-
 //!   and a three-level one in its place, and six three-level columns). The full factorial is a
-//!   candidate too, and wins a tie. Sizes can differ from other programs' libraries (no 36-run
+//!   candidate too, and wins a tie. When every factor has two levels only two-level plans are
+//!   candidates (GF(2), Paley, the full factorial), as the manual's rule for such designs uses
+//!   two-level plans only: a folded column would leave the levels unequally often. Sizes can differ from other programs' libraries (no 36-run
 //!   two-level plan).
 //! - Folded symbols are spread as evenly as the counts allow; the runs are in random order.
 //! - Texts without values in FACTORS become levels 1, 2, ... with the texts as labels.
@@ -304,6 +306,14 @@ pub(crate) fn plan(
     let library = library();
     for (k, columns) in library.iter().enumerate() {
         candidates.push((columns[0].1.len(), 1, k));
+    }
+    // two-level factors get two-level plans only, as the manual's rule for them says: a column
+    // of more symbols folded onto two levels leaves the levels unequally often
+    if levels.iter().all(|&l| l == 2) {
+        candidates.retain(|&(_, p, k)| match p {
+            1 => library[k].iter().all(|c| c.0 == 2),
+            _ => p <= 2,
+        });
     }
     if full <= MAX_CASES as f64 {
         candidates.push((full as usize, 0, 0));
@@ -864,6 +874,10 @@ mod tests {
             (&[2; 45], 1, 48),
             (&[2, 2, 2], 10, 12),
             (&[2, 2, 2], 19, 20),
+            // two-level factors: no folded plans of 18, 25 or 27 runs
+            (&[2, 2, 2], 17, 20),
+            (&[2, 2, 2], 25, 32),
+            (&[2, 2, 2], 26, 32),
             (&[3; 7], 1, 18),
             (&[2, 3, 3, 3, 3, 3, 3, 3], 1, 18),
             (&[3; 8], 1, 27),
@@ -889,7 +903,16 @@ mod tests {
         }
         // more than any plan holds: the largest that fits
         let (runs, short) = plan(&[2, 2, 2, 2, 2, 2, 2], 100, &mut draw_from(3)).unwrap();
-        assert!(short && runs.len() == 81 && orthogonal(&runs, &[2; 7]));
+        assert!(short && runs.len() == 64 && orthogonal(&runs, &[2; 7]));
+        let (runs, short) = plan(&[3, 2], 100, &mut draw_from(3)).unwrap();
+        assert!(short && runs.len() == 81 && orthogonal(&runs, &[3, 2]));
+        // every level of a two-level factor in half the runs
+        for minimum in [1, 10, 17, 25, 33, 50] {
+            let (runs, _) = plan(&[2; 5], minimum, &mut draw_from(9)).unwrap();
+            for f in 0..5 {
+                assert_eq!(runs.iter().filter(|r| r[f] == 0).count() * 2, runs.len());
+            }
+        }
         // nine levels in ten factors: the 81-run plan
         let (runs, _) = plan(&[9; 10], 1, &mut draw_from(5)).unwrap();
         assert!(runs.len() == 81 && orthogonal(&runs, &[9; 10]));
