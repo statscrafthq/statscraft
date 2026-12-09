@@ -1521,9 +1521,14 @@ impl Engine {
                 outfile,
                 compression,
                 options,
+                delete_unselected,
+                read_only,
             } => {
                 self.begin_pass()?;
-                let active = self.active()?.clone();
+                let mut active = self.active()?.clone();
+                if *delete_unselected {
+                    self.drop_unselected(&mut active)?;
+                }
                 // /MAP: the names in the file next to those in the active dataset
                 let names: Vec<String> = active.variable_names().map(str::to_string).collect();
                 let same = |names: Vec<&str>| names.into_iter().map(str::to_string).collect();
@@ -1531,7 +1536,14 @@ impl Engine {
                 let data = self.file_options(active, options, false)?;
                 if !self.dry_run {
                     let path = self.path(outfile);
+                    // WRITEABLE may replace a file an earlier SAVE made read-only
+                    if *read_only == Some(false) && path.exists() {
+                        output::set_permissions(&path, false)?;
+                    }
                     data.write_sav_as(&path, sav_compression(*compression))?;
+                    if let Some(read_only) = read_only {
+                        output::set_permissions(&path, *read_only)?;
+                    }
                     let path = std::path::absolute(&path).unwrap_or(path);
                     self.active_mut()?.set_file(Some(path));
                 }

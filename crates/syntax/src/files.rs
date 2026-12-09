@@ -86,6 +86,12 @@ fn merge(p: &mut Parser, command: &str, kind: Kind) -> PResult<Merge> {
             } else {
                 Some(dataset_or_file(p)?)
             };
+            // a password is read and dropped, as on STAR JOIN: an encrypted file cannot be
+            // read, and a plain one ignores it
+            if p.eat_word("PASSWORD") {
+                p.eat(Punct::Eq);
+                p.string("a quoted password")?;
+            }
             merge.inputs.push(MergeInput {
                 file,
                 table,

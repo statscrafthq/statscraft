@@ -574,6 +574,8 @@ fn save_outfile() {
         outfile: outfile.to_string(),
         compression,
         options: vec![],
+        delete_unselected: false,
+        read_only: None,
     };
     assert_eq!(one("SAVE OUTFILE='out.sav'."), expected("out.sav", None));
     assert_eq!(
@@ -596,6 +598,51 @@ fn save_outfile() {
     assert_eq!(
         err("SAVE OUTFILE='a.sav' /FAST.").message,
         "unknown subcommand FAST of SAVE"
+    );
+    // UNSELECTED, PERMISSIONS, VERSION=3 and PASSPROTECT PASSWORD=NONE are taken
+    let Command::Save {
+        delete_unselected,
+        read_only,
+        ..
+    } = one(
+        "SAVE OUTFILE='a.sav' /UNSELECTED=DELETE /PERMISSIONS=READONLY /VERSION=3 \
+         /PASSPROTECT PASSWORD=NONE ENCRYPTEDPW=NO.",
+    )
+    else {
+        panic!()
+    };
+    assert!(delete_unselected);
+    assert_eq!(read_only, Some(true));
+    let Command::Save {
+        delete_unselected, ..
+    } = one("SAVE OUTFILE='a.sav' /UNSELECTED /VERSION.")
+    else {
+        panic!()
+    };
+    assert!(!delete_unselected);
+    for (source, says) in [
+        ("SAVE OUTFILE='a.sav' /VERSION=2.", "VERSION=2 is refused"),
+        (
+            "SAVE OUTFILE='a.sav' /PASSPROTECT PASSWORD='secret'.",
+            "does not encrypt",
+        ),
+        ("SAVE OUTFILE='a.sav' /NAMES.", "SAVE /NAMES is refused"),
+    ] {
+        let message = err(source).message;
+        assert!(message.contains(says), "{source}: {message}");
+    }
+    // a password and LOCK after a file to read are read and dropped
+    for source in [
+        "GET FILE='a.sav' LOCK=NO PASSWORD='p' /KEEP=x.",
+        "MATCH FILES /FILE='a.sav' PASSWORD='p' /FILE=* /BY k.",
+        "ADD FILES /FILE='a.sav' PASSWORD='p' /FILE=*.",
+        "UPDATE FILE=* /FILE='b.sav' PASSWORD='p' /BY k.",
+    ] {
+        one(source);
+    }
+    assert_eq!(
+        err("GET FILE='a.sav' /UNSELECTED=RETAIN.").message,
+        "unknown subcommand UNSELECTED of GET"
     );
     assert_eq!(err("SAVE 'a.sav'.").expected, ["OUTFILE"]);
 }

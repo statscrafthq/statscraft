@@ -497,9 +497,11 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "GET",
         summary: "Read a data file and make it the active dataset.",
-        syntax: "GET FILE='path' | handle [/KEEP=varlist] [/DROP=varlist] [/RENAME=(old = new) ...] [/MAP].\n\
+        syntax: "GET FILE='path' | handle [LOCK=YES | NO] [PASSWORD='text'] [/KEEP=varlist] [/DROP=varlist]\n\
+                 \x20   [/RENAME=(old = new) ...] [/MAP].\n\
                  KEEP, DROP and RENAME work in the order written, as in ADD FILES. MAP lists the variables as the\n\
-                 options before it leave them, each with its name in the file; it may come as often as you like.",
+                 options before it leave them, each with its name in the file; it may come as often as you like.\n\
+                 LOCK and PASSWORD are read and change nothing: encrypted data files cannot be read.",
         example: "GET FILE='survey.sav'.\n\
                  GET FILE='survey.sav' /KEEP=id region satisfaction spend.\n\
                  GET FILE='survey.sav' /DROP=ch_web TO ch_email /RENAME=(spend = monthly_bill) /MAP.",
@@ -509,7 +511,12 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         name: "SAVE",
         summary: "Write the active dataset to a data file.",
         syntax: "SAVE OUTFILE='path' | handle [/COMPRESSED | /UNCOMPRESSED | /ZCOMPRESSED] [/KEEP=varlist] [/DROP=varlist]\n\
-                 \x20    [/RENAME=(old = new) ...] [/MAP].\n\
+                 \x20    [/RENAME=(old = new) ...] [/MAP] [/UNSELECTED=RETAIN | DELETE]\n\
+                 \x20    [/PERMISSIONS=READONLY | WRITEABLE] [/VERSION=3] [/PASSPROTECT PASSWORD=NONE].\n\
+                 Cases that FILTER or USE leaves out are saved too unless UNSELECTED=DELETE. PERMISSIONS makes\n\
+                 the file read-only, or writeable again (WRITEABLE also replaces a read-only file). The file is\n\
+                 always in the VERSION=3 form and never encrypted, so VERSION=2 and a password are refused;\n\
+                 NAMES is refused too.\n\
                  KEEP, DROP and RENAME shape the saved file only; the active dataset stays as it is. MAP lists the\n\
                  variables of the file as the options before it leave them, each with its name in the active\n\
                  dataset; it may come as often as you like.\n\

@@ -241,7 +241,7 @@ pub(crate) fn permissions(p: &mut Parser) -> PResult<Command> {
     Ok(Command::Permissions { file, read_only })
 }
 
-fn read_only(p: &mut Parser) -> PResult<bool> {
+pub(crate) fn read_only(p: &mut Parser) -> PResult<bool> {
     if p.eat_keyword("READONLY") {
         Ok(true)
     } else if p.eat_keyword("WRITEABLE") {

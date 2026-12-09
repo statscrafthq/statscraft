@@ -771,6 +771,40 @@ fn two_xsave_commands_may_not_write_one_file() {
 }
 
 #[test]
+fn save_unselected_delete_and_permissions() {
+    let dir = folder("save-unselected");
+    let file = dir.join("kept.sav").display().to_string();
+    let mut s = session();
+    // FILTER: case 2 is left out of the file, and the file is made read-only
+    run(
+        &mut s,
+        &format!(
+            "COMPUTE keep = id <> 2.\nFILTER BY keep.\n\
+             SAVE OUTFILE='{file}' /UNSELECTED=DELETE /PERMISSIONS=READONLY."
+        ),
+    );
+    let saved = Dataset::read_sav(&file).unwrap();
+    assert_eq!(numbers(&saved, "id"), [Some(1.0), Some(3.0)]);
+    assert!(std::fs::metadata(&file).unwrap().permissions().readonly());
+    // RETAIN, the default, writes every case; WRITEABLE replaces the read-only file
+    run(
+        &mut s,
+        &format!("SAVE OUTFILE='{file}' /UNSELECTED=RETAIN /PERMISSIONS=WRITEABLE."),
+    );
+    let saved = Dataset::read_sav(&file).unwrap();
+    assert_eq!(numbers(&saved, "id"), [Some(1.0), Some(2.0), Some(3.0)]);
+    assert!(!std::fs::metadata(&file).unwrap().permissions().readonly());
+    // USE: the cases outside the range are left out
+    run(
+        &mut s,
+        &format!("FILTER OFF.\nUSE 2 THRU 3.\nSAVE OUTFILE='{file}' /UNSELECTED=DELETE."),
+    );
+    let saved = Dataset::read_sav(&file).unwrap();
+    assert_eq!(numbers(&saved, "id"), [Some(2.0), Some(3.0)]);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn finish_ends_the_run() {
     let mut s = Session::default();
     // what follows FINISH is not read, so even broken syntax there is no error

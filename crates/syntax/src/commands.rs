@@ -8,15 +8,6 @@ use crate::error::SyntaxError;
 use crate::lexer::{Punct, TokenKind};
 use crate::parser::{PResult, Parser};
 
-const FILE_SUBCOMMANDS: [&str; 6] = [
-    "KEEP",
-    "DROP",
-    "RENAME",
-    "NAMES",
-    "PERMISSIONS",
-    "UNSELECTED",
-];
-
 /// `[/]KEYWORD[=]'path'`
 fn file_path(p: &mut Parser, keyword: &str) -> PResult<String> {
     p.eat(Punct::Slash);
@@ -47,11 +38,26 @@ pub(crate) fn file_option(p: &mut Parser) -> PResult<Option<FileOption>> {
 
 pub(crate) fn get(p: &mut Parser) -> PResult<Command> {
     let file = file_path(p, "FILE")?;
+    // LOCK is about files kept in a repository and PASSWORD about an encrypted file, which
+    // cannot be read; on a plain file both change nothing, so they are read and dropped
+    loop {
+        if p.eat_word("LOCK") {
+            p.eat(Punct::Eq);
+            if !p.eat_word("YES") && !p.eat_word("NO") {
+                return Err(p.unexpected(&["YES", "NO"]));
+            }
+        } else if p.eat_word("PASSWORD") {
+            p.eat(Punct::Eq);
+            p.string("a quoted password")?;
+        } else {
+            break;
+        }
+    }
     let mut options = Vec::new();
     while p.eat(Punct::Slash) {
         match file_option(p)? {
             Some(option) => options.push(option),
-            None => return Err(p.subcommand_error("GET", &FILE_SUBCOMMANDS)),
+            None => return Err(p.subcommand_error("GET", &[])),
         }
     }
     p.finish(&["'/'"])?;
@@ -62,26 +68,76 @@ pub(crate) fn save(p: &mut Parser) -> PResult<Command> {
     let outfile = file_path(p, "OUTFILE")?;
     let mut compression = None;
     let mut options = Vec::new();
+    let mut delete_unselected = false;
+    let mut read_only = None;
     while p.eat(Punct::Slash) {
+        let start = p.pos;
         if let Some(option) = file_option(p)? {
             options.push(option);
-            continue;
-        }
-        compression = Some(if p.eat_keyword("COMPRESSED") {
-            Compression::Compressed
-        } else if p.eat_keyword("UNCOMPRESSED") {
-            Compression::Uncompressed
-        } else if p.eat_keyword("ZCOMPRESSED") {
-            Compression::ZCompressed
+        } else if p.eat_keyword("UNSELECTED") {
+            p.eat(Punct::Eq);
+            delete_unselected = p.eat_keyword("DELETE");
+            if !delete_unselected {
+                p.eat_keyword("RETAIN");
+            }
+        } else if p.eat_keyword("PERMISSIONS") {
+            p.eat(Punct::Eq);
+            read_only = Some(crate::output::read_only(p)?);
+        } else if p.eat_keyword("VERSION") {
+            p.eat(Punct::Eq);
+            // 3, the default, is the only form written
+            if let Some(version) = p.number()
+                && version != 3.0
+            {
+                return Err(SyntaxError::new(
+                    p.span_from(start),
+                    "SAVE writes the file in the form of VERSION=3 only, which keeps long names \
+                     and long strings; VERSION=2 is refused",
+                ));
+            }
+        } else if p.eat_keyword("PASSPROTECT") {
+            if !p.eat_keyword("PASSWORD") {
+                return Err(p.unexpected(&["PASSWORD"]));
+            }
+            p.eat(Punct::Eq);
+            if !p.eat_keyword("NONE") {
+                return Err(SyntaxError::new(
+                    p.span_from(start),
+                    "Statscraft does not encrypt data files: SAVE takes PASSPROTECT \
+                     PASSWORD=NONE only",
+                ));
+            }
+            if p.eat_keyword("ENCRYPTEDPW") {
+                p.eat(Punct::Eq);
+                if !p.eat_keyword("NO") && !p.eat_keyword("YES") {
+                    return Err(p.unexpected(&["NO", "YES"]));
+                }
+            }
+        } else if p.at_keyword("NAMES") {
+            return Err(SyntaxError::new(
+                p.span(),
+                "SAVE /NAMES is refused: the file keeps the long names, and the 8-byte names \
+                 that the writer adds for older readers are not listed",
+            ));
         } else {
-            return Err(p.subcommand_error("SAVE", &FILE_SUBCOMMANDS));
-        });
+            compression = Some(if p.eat_keyword("COMPRESSED") {
+                Compression::Compressed
+            } else if p.eat_keyword("UNCOMPRESSED") {
+                Compression::Uncompressed
+            } else if p.eat_keyword("ZCOMPRESSED") {
+                Compression::ZCompressed
+            } else {
+                return Err(p.subcommand_error("SAVE", &[]));
+            });
+        }
     }
     p.finish(&["'/'"])?;
     Ok(Command::Save {
         outfile,
         compression,
         options,
+        delete_unselected,
+        read_only,
     })
 }
 
