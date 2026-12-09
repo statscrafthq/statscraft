@@ -1417,41 +1417,35 @@ impl Engine {
             for row in &t.rows {
                 let mut l = vec![0.0; full];
                 for (effect, values) in row {
-                    let range = match effect {
-                        None => 0..full,
-                        Some(term) if term.variables.is_empty() => 0..k,
+                    let positions: Vec<usize> = match effect {
+                        None => (0..full).collect(),
+                        Some(term) if term.variables.is_empty() => (0..k).collect(),
                         Some(term) => {
+                            // an effect in both LOCATION and SCALE is named once: its location
+                            // parameters, then its scale ones (the order of the estimates)
                             let mut found = Vec::new();
                             for (offset, effects) in blocks {
                                 if let Some(e) = find_effect(&d, effects, term)? {
-                                    found.push(offset + e.start..offset + e.start + e.cells.len());
+                                    found.extend(offset + e.start..offset + e.start + e.cells.len());
                                 }
                             }
-                            match found.len() {
-                                1 => found.remove(0),
-                                0 => {
-                                    return Err(Error(format!(
-                                        "TEST names {}, which is not a LOCATION or SCALE effect",
-                                        term.label
-                                    )));
-                                }
-                                _ => {
-                                    return Err(Error(format!(
-                                        "TEST names {}, which is both a LOCATION and a SCALE effect; give the coefficients of every row with ALL",
-                                        term.label
-                                    )));
-                                }
+                            if found.is_empty() {
+                                return Err(Error(format!(
+                                    "TEST names {}, which is not a LOCATION or SCALE effect",
+                                    term.label
+                                )));
                             }
+                            found
                         }
                     };
-                    if values.len() != range.len() {
+                    if values.len() != positions.len() {
                         return Err(Error(format!(
                             "TEST gives {} coefficients where {} parameters are expected",
                             values.len(),
-                            range.len()
+                            positions.len()
                         )));
                     }
-                    for (j, v) in range.zip(values) {
+                    for (j, v) in positions.into_iter().zip(values) {
                         l[j] += v;
                     }
                 }
