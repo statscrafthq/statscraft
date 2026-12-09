@@ -16,8 +16,11 @@
 //!   F and beta are Poisson mixtures with mean lambda / 2.
 //!
 //! Choices where the manual is silent: a parameter out of range, or a probability for IDF
-//! outside (0, 1) (0 and 1 are allowed where the quantile is finite), gives None, which the
-//! caller reports as an error.
+//! outside (0, 1), gives None, which the matrix language reports as an error and COMPUTE as
+//! system-missing. IDF at 0 or 1 gives the end of the distribution's range where that end is
+//! finite (IDF.CHISQ(0, df) = 0, IDF.BETA(1, a, b) = 1) and None where it is not (IDF.CHISQ(1,
+//! df), IDF.T(0, df)), the same for every family. CDF, NCDF, SIG, PDF and NPDF at an infinite x
+//! give their limits: 1 or 0, 0 or 1, and 0.
 
 use crate::dist::{
     beta_i, gamma_p, gamma_q, ln_gamma, maximum_modulus_cdf, maximum_modulus_quantile,
@@ -348,6 +351,28 @@ fn noncentral_t_pdf(x: f64, df: f64, delta: f64) -> f64 {
 pub(crate) fn evaluate(name: &str, p: &[f64]) -> Option<f64> {
     let (family, distribution) = name.split_once('.')?;
     let x = p[0];
+    // the formulas give NaN or a wrong end at an infinite x: the limit, once the parameters are
+    // known to be valid (BVNOR has a second quantile and handles both itself)
+    if x.is_infinite() && family != "IDF" && distribution != "BVNOR" {
+        let mut finite = p.to_vec();
+        finite[0] = 0.0;
+        evaluate(name, &finite)?;
+        let below = x < 0.0;
+        return Some(match family {
+            "CDF" | "NCDF" => f64::from(u8::from(!below)),
+            "SIG" => f64::from(u8::from(below)),
+            _ => 0.0,
+        });
+    }
+    // the quantile at an end the distribution does not have is infinite; the searches would
+    // stop where the tail underflows and give that point as a fake finite value
+    if family == "IDF" {
+        let top = matches!(distribution, "BETA" | "UNIFORM");
+        let bottom = !matches!(distribution, "CAUCHY" | "LAPLACE" | "LOGISTIC" | "NORMAL" | "T");
+        if (x == 1.0 && !top) || (x == 0.0 && !bottom) {
+            return None;
+        }
+    }
     let value = match (family, distribution, &p[1..]) {
         (_, "NORMAL", &[mean, sd]) if positive(sd) => {
             let z = (x - mean) / sd;
@@ -529,6 +554,7 @@ pub(crate) fn evaluate(name: &str, p: &[f64]) -> Option<f64> {
                     normal_pdf((x.ln() - a.ln()) / b) / (x * b)
                 }
             }
+            "IDF" if x == 0.0 => 0.0,
             "IDF" => a * (b * idf_normal(x)?).exp(),
             _ => return None,
         },
@@ -545,9 +571,6 @@ pub(crate) fn evaluate(name: &str, p: &[f64]) -> Option<f64> {
                 }
                 "IDF" => {
                     check_p(x)?;
-                    if x == 1.0 {
-                        return None;
-                    }
                     location + scale * quantile_tails(x, half_normal_cdf, half_normal_sf, 0.0)
                 }
                 _ => return None,
@@ -885,5 +908,62 @@ mod tests {
         near("CDF.NEGBIN", &[5.0, 2.0, 0.5], 0.8125);
         near("CDF.BERNOULLI", &[0.0, 0.3], 0.7);
         assert_eq!(evaluate("CDF.NORMAL", &[1.0, 0.0, -1.0]), None);
+    }
+
+    // R (lab/oracles/matrix-f3/endpoints.out): qchisq(1, 3), qt(0, 3) and the other quantiles
+    // at an open end are Inf or -Inf; qchisq(0, 3) = 0, qlnorm(0) = 0, qbeta(1, 2, 3) = 1;
+    // pf, ppois, pnbinom and the other p functions at Inf are 1, at -Inf 0, the d functions 0
+    #[test]
+    fn the_ends_of_the_ranges() {
+        let inf = f64::INFINITY;
+        let out_of_range: &[(&str, &[f64])] = &[
+            ("IDF.CHISQ", &[1.0, 3.0]),
+            ("IDF.CHISQ", &[1.0, 3000.0]),
+            ("IDF.F", &[1.0, 2.0, 3.0]),
+            ("IDF.T", &[1.0, 3.0]),
+            ("IDF.T", &[0.0, 3.0]),
+            ("IDF.GAMMA", &[1.0, 3.0, 1.0]),
+            ("IDF.IGAUSS", &[1.0, 1.0, 2.0]),
+            ("IDF.SRANGE", &[1.0, 3.0, 12.0]),
+            ("IDF.SMOD", &[1.0, 3.0, 12.0]),
+            ("IDF.HALFNRM", &[1.0, 0.0, 1.0]),
+            ("IDF.NORMAL", &[0.0, 0.0, 1.0]),
+            ("IDF.EXP", &[1.0, 2.0]),
+            ("IDF.LNORMAL", &[1.0, 1.0, 1.0]),
+            ("IDF.CAUCHY", &[0.0, 0.0, 1.0]),
+            ("IDF.LOGISTIC", &[1.0, 0.0, 1.0]),
+            // an invalid parameter stays an error at an infinite x
+            ("CDF.F", &[inf, -1.0, 3.0]),
+        ];
+        for &(name, args) in out_of_range {
+            assert_eq!(evaluate(name, args), None, "{name}{args:?}");
+        }
+        let limits: &[(&str, &[f64], f64)] = &[
+            ("IDF.CHISQ", &[0.0, 3.0], 0.0),
+            ("IDF.F", &[0.0, 2.0, 3.0], 0.0),
+            ("IDF.GAMMA", &[0.0, 3.0, 1.0], 0.0),
+            ("IDF.LNORMAL", &[0.0, 1.0, 1.0], 0.0),
+            ("IDF.PARETO", &[0.0, 1.5, 2.0], 1.5),
+            ("IDF.BETA", &[1.0, 2.0, 3.0], 1.0),
+            ("IDF.UNIFORM", &[1.0, 0.0, 2.0], 2.0),
+            ("CDF.CHISQ", &[inf, 3.0], 1.0),
+            ("CDF.F", &[inf, 2.0, 3.0], 1.0),
+            ("SIG.F", &[inf, 2.0, 3.0], 0.0),
+            ("SIG.CHISQ", &[-inf, 3.0], 1.0),
+            ("CDF.T", &[-inf, 3.0], 0.0),
+            ("CDF.IGAUSS", &[inf, 1.0, 2.0], 1.0),
+            ("CDF.POISSON", &[inf, 2.0], 1.0),
+            ("CDF.NEGBIN", &[inf, 2.0, 0.4], 1.0),
+            ("NCDF.F", &[inf, 2.0, 3.0, 1.0], 1.0),
+            ("NCDF.T", &[inf, 3.0, 1.0], 1.0),
+            ("NCDF.T", &[-inf, 3.0, 1.0], 0.0),
+            ("PDF.CHISQ", &[inf, 3.0], 0.0),
+            ("PDF.GAMMA", &[inf, 3.0, 1.0], 0.0),
+            ("PDF.WEIBULL", &[inf, 2.0, 3.0], 0.0),
+            ("NPDF.CHISQ", &[inf, 3.0, 1.0], 0.0),
+        ];
+        for &(name, args, expected) in limits {
+            assert_eq!(evaluate(name, args), Some(expected), "{name}{args:?}");
+        }
     }
 }

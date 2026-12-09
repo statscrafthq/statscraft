@@ -988,6 +988,16 @@ fn distribution_functions() {
     assert_eq!(constant("CDF.GEOM(0, 0.5)"), None);
     assert_eq!(constant("CDF.HYPER(7, 20, 6, 8)"), None);
     near(constant("CDF.HYPER(6, 20, 6, 8)"), 1.0);
+    // IDF at an end of the range: its value where finite (R qchisq(0, 3) = 0, qlnorm(0) = 0),
+    // system-missing where the quantile is infinite (qchisq(1, 3), qt(0, 3)), never the point
+    // where a search stopped (lab/oracles/matrix-f3)
+    assert_eq!(constant("IDF.CHISQ(0, 3)"), Some(0.0));
+    assert_eq!(constant("IDF.LNORMAL(0, 1, 1)"), Some(0.0));
+    assert_eq!(constant("IDF.CHISQ(1, 3)"), None);
+    assert_eq!(constant("IDF.F(1, 2, 3)"), None);
+    assert_eq!(constant("IDF.T(1, 3)"), None);
+    assert_eq!(constant("IDF.T(0, 3)"), None);
+    assert_eq!(constant("IDF.SMOD(1, 3, 12)"), None);
 }
 
 #[test]
