@@ -1,0 +1,4 @@
+- [DISCRIMINANT](docs/commands/discriminant.md) cross-validation classifies the only case of a group among the groups that are left, and leaves out, with a warning, a case that cannot be classified without itself, instead of counting it as correct.
+- DISCRIMINANT MISSING=INCLUDE keeps cases with a user-missing group code out of the analysis, as for any missing group code; they are still classified.
+- DISCRIMINANT CLASSIFY=SEPARATE classifies with the functions a group's covariance matrix supports when that matrix is singular (a group with fewer cases than functions), with a warning, instead of stopping with an error.
+- [CLUSTER](docs/commands/cluster.md) gives the same agglomeration schedule whatever the unit of the variables: very small distances no longer count as ties.

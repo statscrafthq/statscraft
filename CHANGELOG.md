@@ -42,10 +42,6 @@ no test or verification notes, no comparisons with other software, no internal h
 - Inside [DO IF](docs/commands/do-if.md) and [LOOP](docs/commands/loop.md), commands that only change the dictionary (labels, missing values, formats, WEIGHT and the like) or need no data (SET, TITLE, DISPLAY and the like) are no longer refused: they take effect at once and for every case, with a warning that the condition does not apply to them.
 - [CD](docs/commands/cd.md) reads environment variables in the folder ($NAME, ${NAME}, %NAME%), and warns when it leaves out a last part that is neither a folder nor a file.
 - A string variable can take the AHEX format with [FORMATS](docs/commands/formats.md), PRINT FORMATS and WRITE FORMATS (twice its width), which LIST, PRINT and WRITE show as hex digits and data files keep; [ALTER TYPE](docs/commands/alter-type.md) AHEXMIN gives the AHEX format, and an AHEX target sets half its width in bytes. Data files with AHEX strings read with the right width.
-- [DISCRIMINANT](docs/commands/discriminant.md) cross-validation classifies the only case of a group among the groups that are left, and leaves out, with a warning, a case that cannot be classified without itself, instead of counting it as correct.
-- DISCRIMINANT MISSING=INCLUDE keeps cases with a user-missing group code out of the analysis, as for any missing group code; they are still classified.
-- DISCRIMINANT CLASSIFY=SEPARATE classifies with the functions a group's covariance matrix supports when that matrix is singular (a group with fewer cases than functions), with a warning, instead of stopping with an error.
-- [CLUSTER](docs/commands/cluster.md) gives the same agglomeration schedule whatever the unit of the variables: very small distances no longer count as ties.
 
 ## 0.62.0 (2026-12-08)
 
