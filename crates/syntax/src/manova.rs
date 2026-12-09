@@ -686,12 +686,7 @@ fn print(p: &mut Parser, on: bool, d: &mut ManovaDesign, m: &mut Manova) -> PRes
                 ],
             )?;
             let has = |k: &str| o.contains(&k) || o.contains(&"ALL");
-            // SOLUTION named on its own is asked for, so it is no longer only part of ALL
-            if o.contains(&"ALL") {
-                d.print.design_all = on;
-            } else if o.contains(&"SOLUTION") {
-                d.print.design_all = false;
-            }
+            d.print.design_all = on && o.contains(&"ALL");
             if o.is_empty() || has("OVERALL") {
                 d.print.overall = on;
             }
