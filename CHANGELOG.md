@@ -26,6 +26,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - A [MIXED](docs/commands/mixed.md) TEST of several rows with random coefficients no longer drops a combination of the rows whose prediction error variance is below zero: the joint F test keeps every degree of freedom and leaves F, its df and Sig. empty with a warning.
 - When every covariance parameter of a [GENLINMIXED](docs/commands/genlinmixed.md) model with Satterthwaite's degrees of freedom is held at its bound 0, the fixed-effects tables say in a note why their df are empty, and the bound warning says the same instead of claiming degrees of freedom.
 - ADP: a warning counts the cases left out because their frequency weight is under 0.5, and when no case is left the error names the weights instead of reporting the target as having no valid values.
+- MVA: Little's MCAR test keeps its degrees of freedom when the variable list holds a constant or a variable that is a linear combination of others.
 
 ## 0.62.0 (2026-12-08)
 

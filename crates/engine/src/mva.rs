@@ -504,7 +504,11 @@ fn em(
 /// Little's MCAR chi-square and its degrees of freedom.
 fn little(x: &[Vec<f64>], mean: &[f64], cov: &Matrix, tolerance: f64) -> (f64, f64) {
     let v = mean.len();
-    let (mut chi, mut df) = (0.0, -(v as f64));
+    // df is the sum of the pattern ranks less the rank of the whole matrix, both by the same
+    // tolerance check, so a variable that is constant or a combination of others changes neither
+    let all: Vec<usize> = (0..v).collect();
+    let rank = sweep_on(&mut cov.clone(), cov, &all, tolerance).len();
+    let (mut chi, mut df) = (0.0, -(rank as f64));
     for (pattern, cases) in groups(x) {
         let observed: Vec<usize> = (0..v).filter(|&j| !pattern[j]).collect();
         if observed.is_empty() {

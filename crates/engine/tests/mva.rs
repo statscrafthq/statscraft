@@ -589,6 +589,28 @@ fn em_estimates_and_little_test() {
 }
 
 #[test]
+fn little_test_is_unchanged_by_a_variable_that_adds_nothing() {
+    // a linear copy of age and a constant are left out of every pattern by the tolerance
+    // check; the test keeps the chi-square of the four variables above and so must keep its
+    // 12 degrees of freedom (sum of the pattern ranks less the rank of the whole matrix);
+    // the rank form in lab/oracles/mva-1/little_rank.R gives the same three numbers
+    let want = [14.856699668898692, 12.0, 0.249366882175385];
+    for extra in ["agecopy", "seven", "agecopy seven"] {
+        let (tables, _) = run(&format!(
+            "COMPUTE agecopy = 2 * age + 1.\nCOMPUTE seven = 7.\n\
+             MVA VARIABLES=district mode age km minutes rating {extra} /CATEGORICAL=district \
+             /ID=resp /NOUNI /EM."
+        ));
+        let little = find(&tables, "Little's MCAR Test");
+        close(
+            &little.rows[0].iter().map(num).collect::<Vec<_>>(),
+            &want,
+            1e-9,
+        );
+    }
+}
+
+#[test]
 fn em_with_t_and_mixed_normal() {
     let (tables, _) = run(&format!("{VARS} /NOUNI /EM (TDF=4)."));
     close(
