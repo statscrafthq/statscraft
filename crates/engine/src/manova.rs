@@ -614,7 +614,7 @@ impl Engine {
 
     /// A design on the continuous variables after TRANSFORM and RENAME.
     fn transformed_design(
-        &self,
+        &mut self,
         s: &Setup,
         d: &ManovaDesign,
         ndeps: usize,
@@ -734,7 +734,7 @@ impl Engine {
     /// orthonormal within-subjects transformation, then one analysis for each within-subjects
     /// effect of its transformed variables (the constant of that analysis is the effect).
     fn repeated_design(
-        &self,
+        &mut self,
         s: &Setup,
         c: &Manova,
         d: &ManovaDesign,
@@ -788,7 +788,7 @@ impl Engine {
     /// The repeated measures design of the variables `s` holds: the `ndeps` dependents, the
     /// `nvary` varying covariates, then the constant ones.
     fn repeated_on(
-        &self,
+        &mut self,
         s: &Setup,
         c: &Manova,
         d: &ManovaDesign,
@@ -1067,7 +1067,7 @@ impl Engine {
     }
 
     fn manova_design(
-        &self,
+        &mut self,
         s: &Setup,
         d: &ManovaDesign,
         dv: &[usize],

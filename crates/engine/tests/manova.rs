@@ -2439,7 +2439,7 @@ fn design_solution_bias_and_optimal_contrasts() {
         .map(|r| *r.last().unwrap())
         .collect();
     let expected: Vec<Option<f64>> = optimal.iter().map(|v| Some(*v)).collect();
-    near_rows(&[got.clone()], &[expected], "optimal");
+    near_rows(std::slice::from_ref(&got), &[expected], "optimal");
     // entered last, A BY B is adjusted for everything in either method, so SEQUENTIAL agrees
     let sequential = run(&format!(
         "{UNBALANCED}\nMANOVA y1 y2 BY a(1,2) b(1,3) /METHOD=SEQUENTIAL /PRINT=PARAMETERS(OPTIMAL) /DESIGN."
