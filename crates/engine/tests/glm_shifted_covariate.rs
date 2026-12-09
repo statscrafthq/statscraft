@@ -319,20 +319,62 @@ fn type_one_and_two_with_a_shifted_covariate_equal_the_unshifted_ones() {
 }
 
 #[test]
-fn an_interaction_before_its_main_effect_keeps_the_raw_columns() {
-    // Type I with g * x before g sweeps the slope columns without their group: they are put
-    // back raw, which keeps about 5 digits of the cross-products at 1E6 (the known limit of the
-    // centred fit), so the shifted fit equals the fit on x to 1E-3 here, not 1E-9
-    let syntax =
-        |cov: &str| format!("UNIANOVA y1 BY g WITH {cov} /METHOD=SSTYPE(1) /DESIGN=g*{cov} g.");
-    let base = crate::common::run_on(DATA, &syntax("x"));
-    let tables = crate::common::run_on(DATA, &syntax("xm"));
-    for (row, base_row) in [("g * xm", "g * x"), ("g", "g"), ("Error", "Error")] {
-        close(
-            value(&tables, BETWEEN, row, "Type I Sum of Squares"),
-            value(&base, BETWEEN, base_row, "Type I Sum of Squares"),
-            1e-3,
-            row,
+fn an_interaction_before_its_main_effect_keeps_every_column() {
+    // Type I with g * cov before g sweeps the two slope columns with the intercept only. Their
+    // span {1, [g=1] * cov, [g=2] * cov} depends on where 0 is, so g * cov and g change with the
+    // shift and only their sum and the error do not; every column stays in the model at 1E6, as
+    // lm keeps it. The slope columns are put back raw there, which keeps about 4 digits of the
+    // shifted sums of squares (the known limit). With g first nothing depends on the shift.
+    // R: lab/oracles/prep-849-glm/oracle.R (lm on a basis of the same spans).
+    let run = |design: &str, cov: &str| {
+        crate::common::run_on(
+            DATA,
+            &format!(
+                "UNIANOVA y1 BY g WITH {cov} /METHOD=SSTYPE(1) /DESIGN={}.",
+                design.replace("COV", cov)
+            ),
+        )
+    };
+    // each row: sum of squares, df and the relative tolerance of the sum of squares
+    fn check(tables: &[Table], expected: [(&str, f64, f64, f64); 3], what: &str) {
+        for (row, ss, df, relative) in expected {
+            let sum = value(tables, BETWEEN, row, "Type I Sum of Squares");
+            close(sum, ss, relative, &format!("{what}: {row}"));
+            same(
+                value(tables, BETWEEN, row, "df"),
+                df,
+                &format!("{what}: {row} df"),
+            );
+        }
+    }
+    check(
+        &run("g*COV g", "x"),
+        [
+            ("g * x", 3.216751264909, 2.0, 1e-9),
+            ("g", 0.000509259934, 1.0, 1e-6),
+            ("Error", 9.309060903728, 10.0, 1e-9),
+        ],
+        "g * x g",
+    );
+    check(
+        &run("g*COV g", "xm"),
+        [
+            ("g * xm", 3.104038056066, 2.0, 1e-4),
+            ("g", 0.113222468788, 1.0, 1e-3),
+            ("Error", 9.309060903728, 10.0, 1e-9),
+        ],
+        "g * xm g",
+    );
+    for cov in ["x", "xm"] {
+        let label = format!("g * {cov}");
+        check(
+            &run("g g*COV", cov),
+            [
+                ("g", 0.136401428571, 1.0, 1e-9),
+                (label.as_str(), 3.080859096272, 2.0, 1e-9),
+                ("Error", 9.309060903728, 10.0, 1e-9),
+            ],
+            &format!("g g * {cov}"),
         );
     }
 }

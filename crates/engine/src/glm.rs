@@ -372,8 +372,9 @@ impl Fit {
         // the covariate is 1 (x about its mean, x within g about its mean in each group of g), and
         // the estimates are mapped back exactly to the raw columns: the cross-products of x + 1E6
         // keep every digit of what the intercept leaves of x, and nothing printed changes meaning.
-        // When a kept column's parent is redundant in a way the mapping cannot follow, the
-        // intercept is the parent; without an intercept or covariates the columns stay raw.
+        // When a kept column's parent is redundant in a way the mapping cannot follow, or a parent
+        // that comes after its column changes which columns are dropped, the intercept is the
+        // parent; without an intercept or covariates the columns stay raw.
         for natural in [true, false] {
             let centre = centring(data, &effects, has_intercept, natural);
             if centre.iter().all(Option::is_none) {
@@ -427,14 +428,25 @@ impl Fit {
         let centred_column: Vec<bool> = (0..p)
             .map(|a| centre.as_ref().is_some_and(|c| c[a].is_some()))
             .collect();
-        let (m, swept) = sweep_judged(
-            zwz_c.as_ref().unwrap_or(&zwz),
-            &zwz,
-            &centred_column,
-            &all,
-            eps,
-        );
+        let judged = zwz_c.as_ref().unwrap_or(&zwz);
+        let own: Vec<f64> = (0..p).map(|a| judged[a][a]).collect();
+        let (m, swept) = sweep_judged(judged, &own, &zwz, &centred_column, &all, eps);
         let redundant: Vec<bool> = swept.iter().take(p).map(|s| !s).collect();
+        // A column centred on a parent that comes after it (g * x before g) spans with that parent
+        // what the raw column spans with it, but not alone, so the columns dropped could differ
+        // from those the raw order drops (x constant within a cell, x before g * x). The fit
+        // stands when no such column is dropped and every other column is kept or dropped as
+        // among the other columns alone; else the intercept is the parent, as the raw order has.
+        if let Some(centre) = &centre {
+            let forward = |j: usize| centre[j].is_some_and(|(parent, _)| parent > j);
+            if (0..p).any(forward) {
+                let others: Vec<usize> = (0..p).filter(|&j| !forward(j)).collect();
+                let (_, alone) = sweep_judged(judged, &own, &zwz, &centred_column, &others, eps);
+                if (0..p).any(|j| swept[j] != (forward(j) || alone[j])) {
+                    return None;
+                }
+            }
+        }
         let g: Matrix = (0..p)
             .map(|i| {
                 (0..p)
@@ -520,26 +532,26 @@ impl Fit {
         m
     }
 
-    /// The cross-products to sweep `order` on, with what each column is centred by (0 where it
-    /// is raw). A covariate column stays centred where its parent is in `order` and the column
-    /// is in `order` too, or `outside` allows it otherwise: the columns swept then span what the
-    /// raw ones span. Any other centred column is put back raw.
-    fn matrix_for(&self, order: &[usize], outside: bool) -> (Matrix, Vec<f64>) {
+    /// The cross-products to sweep `order` on. A covariate column stays centred where its
+    /// parent is in `order` and the column is in `order` too, or `outside` allows it otherwise:
+    /// the columns swept then span what the raw ones span. Any other centred column is put back
+    /// raw.
+    fn matrix_for(&self, order: &[usize], outside: bool) -> Matrix {
         let Some(c) = &self.centred else {
-            return (self.zwz.clone(), vec![0.0; self.p]);
+            return self.zwz.clone();
         };
         let mut m = c.zwz.clone();
-        let mut kept = vec![0.0; self.p];
         for (j, centre) in c.centre.iter().enumerate() {
             let Some((parent, value)) = *centre else {
                 continue;
             };
             if order.contains(&parent) && (outside || order.contains(&j)) {
-                kept[j] = value;
                 continue;
             }
-            // shortcut: such a column (g * x swept without g, as Type II of g has it) keeps the raw
-            // digits, as before the centring; upgrade if a test of that kind needs more at 1E6
+            // shortcut: such a column (g * x swept without g, as Type I of g * x before g has it)
+            // is put back raw, so what is swept after it keeps about 4 digits at 1E6 (sweep_on
+            // still judges it on its size about its centre); upgrade to a fit on the centred
+            // columns restricted to the raw span if a test of that kind needs more
             // z_j = z_j^c + value z_parent: the column, then the row (a parent is never centred)
             for row in m.iter_mut() {
                 let moved = value * row[parent];
@@ -550,13 +562,20 @@ impl Fit {
                 *v += value * pv;
             }
         }
-        (m, kept)
+        m
     }
 
-    /// `m` from `matrix_for` swept on `order` (see `sweep_judged`).
-    fn sweep_on(&self, m: &Matrix, kept: &[f64], order: &[usize]) -> (Matrix, Vec<bool>) {
-        let centred: Vec<bool> = kept.iter().map(|&c| c != 0.0).collect();
-        sweep_judged(m, &self.zwz, &centred, order, self.eps)
+    /// `m` from `matrix_for` swept on `order` (see `sweep_judged`). A covariate column is judged
+    /// on its size about its centre whether `m` has it centred or raw, so a column put back raw
+    /// is not dropped for the shift it carries (g * x + 1E6 before g lost a slope column so).
+    fn sweep_on(&self, m: &Matrix, order: &[usize]) -> (Matrix, Vec<bool>) {
+        let (own, centred): (Vec<f64>, Vec<bool>) = match &self.centred {
+            Some(c) => (0..self.p)
+                .map(|a| (c.zwz[a][a], c.centre[a].is_some()))
+                .unzip(),
+            None => (0..self.p).map(|a| (m[a][a], false)).unzip(),
+        };
+        sweep_judged(m, &own, &self.zwz, &centred, order, self.eps)
     }
 
     /// The design row of case i of `data`, the data the fit was made on.
@@ -577,20 +596,20 @@ impl Fit {
     /// The design's cross-products swept on the columns of `order` that are not redundant among
     /// them, with the dependents as given when the intercept is not in `order`.
     pub(crate) fn sweep(&self, order: &[usize]) -> (Matrix, Vec<bool>) {
-        let (m, kept) = self.matrix_for(order, false);
+        let m = self.matrix_for(order, false);
         let m = if order.contains(&0) {
             m
         } else {
             self.unshift(&m)
         };
-        self.sweep_on(&m, &kept, order)
+        self.sweep_on(&m, order)
     }
 
     /// The cross-products the fixed columns `order` are swept on, other columns raw: the same
     /// space as the raw columns, so a likelihood on them is unchanged (the centring has
     /// determinant 1).
     pub(crate) fn cross_products(&self, order: &[usize]) -> Matrix {
-        self.matrix_for(order, false).0
+        self.matrix_for(order, false)
     }
 
     /// The error SSCP after sweeping the columns `order`, with the number of columns swept.
@@ -737,8 +756,8 @@ impl Fit {
     /// The rows of X'WX of effect `e` after sweeping the columns `before`, with those columns
     /// set to 0, leaving out the rows of redundant columns.
     fn hypothesis_after(&self, e: usize, before: &[usize]) -> Matrix {
-        let (m, kept) = self.matrix_for(before, true);
-        let (m, _) = self.sweep_on(&m, &kept, before);
+        let m = self.matrix_for(before, true);
+        let (m, _) = self.sweep_on(&m, before);
         // no mapping back to the raw columns is needed: a column stays centred only when its
         // parent is swept, and a swept column is set to 0 here, so the raw entry l_q + c_q
         // l_parent is l_q; the row of a centred column swept on its parent is its raw row too
@@ -955,9 +974,10 @@ fn accumulate(m: &mut Matrix, z: &[f64], w: f64) {
 
 /// For each design column of an effect with a covariate: the column it is centred on and the
 /// value taken per unit of it. That column is the one of the same cell in the effect without the
-/// covariate when `natural`, the effect has one covariate and that effect comes first (the
-/// intercept for x, g for x within g); else the intercept, if there is one. The value is the
-/// weighted mean of the column where its parent is 1. Factor columns stay as they are.
+/// covariate when `natural`, the effect has one covariate and that effect is in the design,
+/// before it or after it (the intercept for x, g for x within g); else the intercept, if there is
+/// one. The value is the weighted mean of the column where its parent is 1. Factor columns stay
+/// as they are.
 fn centring(
     data: &Data,
     effects: &[Effect],
@@ -971,7 +991,6 @@ fn centring(
             natural
                 && e.covariates.len() == 1
                 && o.covariates.is_empty()
-                && o.start < e.start
                 && o.factors.len() == e.factors.len()
                 && e.factors.iter().all(|f| o.factors.contains(f))
         });
@@ -1077,11 +1096,13 @@ fn apply_t(t: &[Vec<(usize, f64)>], a: &Matrix) -> Matrix {
 }
 
 /// Sweeps `m` on the columns of `order` in turn, skipping a column whose pivot falls to `eps` of
-/// its diagonal in `m` or, for a centred column, to 1E-14 of its raw sum of squares in `raw`:
-/// R's lm leaves a column out at 1E-7 of its norm, so x * 10 + 1.3E10 stays out as lm leaves it
-/// out while x + 1E6 stays in. With no column centred this is `sweep_in_order`.
+/// `own` (its diagonal, about its centre for a covariate column) or, for a centred column, to
+/// 1E-14 of its raw sum of squares in `raw`: R's lm leaves a column out at 1E-7 of its norm, so
+/// x * 10 + 1.3E10 stays out as lm leaves it out while x + 1E6 stays in. With no column centred
+/// and `own` the diagonal of `m` this is `sweep_in_order`.
 fn sweep_judged(
     m: &Matrix,
+    own: &[f64],
     raw: &Matrix,
     centred: &[bool],
     order: &[usize],
@@ -1090,8 +1111,11 @@ fn sweep_judged(
     let mut out = m.clone();
     let mut swept = vec![false; m.len()];
     for &k in order {
-        let (own, pivot) = (m[k][k], out[k][k]);
-        if own > 0.0 && pivot > eps * own && (!centred[k] || pivot > 1e-14 * raw[k][k]) {
+        let pivot = out[k][k];
+        // a column put back raw can be 0 about its centre (x constant within a cell) and still
+        // be a column: it is kept when its raw part is not in what is already swept
+        let size = if centred[k] { raw[k][k] } else { own[k] };
+        if size > 0.0 && pivot > eps * own[k] && (!centred[k] || pivot > 1e-14 * raw[k][k]) {
             sweep(&mut out, k);
             swept[k] = true;
         }
