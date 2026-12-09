@@ -111,3 +111,56 @@ fn as_many_dose_groups_as_parameters_is_a_saturated_fit() {
     close(num(&median[2]), 3.5188316978, 1e-6);
     close(num(&median[3]), 6.4811683022, 1e-6);
 }
+
+#[test]
+fn an_estimated_natural_rate_is_fitted_where_the_start_is_singular() {
+    // a control batch at dose 0 (out of the fit under the log) and two levels of f
+    let data = "DATA LIST FREE / f dose n r.
+BEGIN DATA
+1 0 50 6
+1 1.5 40 8
+1 2.5 38 12
+1 4 41 19
+1 6 40 27
+1 9 39 34
+1 14 40 38
+2 1.5 40 6
+2 2.5 40 8
+2 4 39 14
+2 6 40 21
+2 9 40 29
+2 14 38 34
+END DATA.
+";
+    // (slope, intercepts, natural rate) and their standard errors
+    let cases: [(&str, &[(&str, f64, f64)], (f64, f64)); 2] = [
+        (
+            "PROBIT r OF n BY f(1,2) WITH dose /NATRES.\n",
+            &[
+                ("dose", 3.4217711892, 0.5485138592),
+                ("Intercept, f = 1", -2.3185843085, 0.5073610186),
+                ("Intercept, f = 2", -2.7943053434, 0.5580274672),
+            ],
+            (0.1486449673, 0.0556820042),
+        ),
+        (
+            "PROBIT r OF n WITH dose /NATRES.\n",
+            &[
+                ("dose", 3.4032388158, 0.5498553717),
+                ("Intercept", -2.5614418795, 0.5309974693),
+            ],
+            (0.1559650183, 0.0562640855),
+        ),
+    ];
+    for (syntax, params, (c, c_se)) in cases {
+        let tables = run_on(data, syntax);
+        let t = find(&tables, "Parameter Estimates");
+        for (name, est, se) in params {
+            close(num(&row(t, &[name])[1]), *est, 1e-6);
+            close(num(&row(t, &[name])[2]), *se, 1e-6);
+        }
+        let natural = &find(&tables, "Natural Response Rate").rows[0];
+        close(num(&natural[1]), c, 1e-6);
+        close(num(&natural[2]), c_se, 1e-6);
+    }
+}
