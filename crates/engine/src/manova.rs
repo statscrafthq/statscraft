@@ -1333,14 +1333,6 @@ impl Engine {
                 s.n
             ));
         }
-        if let Some((_, dfe)) = &default_error
-            && *dfe <= 0.0
-        {
-            s.warnings.borrow_mut().push(format!(
-                "MANOVA: the {} error term has {dfe:.2} degrees of freedom, so the tests against it are empty",
-                error_name(default)
-            ));
-        }
         let tested = if switched {
             format!("{method}; tested against RESIDUAL (no degrees of freedom within cells)")
         } else {
@@ -1351,6 +1343,20 @@ impl Engine {
             let (ea, qq) = adjust(se, p);
             (ea, dfe - qq as f64)
         });
+        if let (Some((_, dfe)), Some((_, left))) = (&default_error, &adjusted) {
+            if *dfe <= 0.0 {
+                s.warnings.borrow_mut().push(format!(
+                    "MANOVA: the {} error term has {dfe:.2} degrees of freedom, so the tests against it are empty",
+                    error_name(default)
+                ));
+            } else if *left <= 0.0 {
+                // the covariates are taken out of the error, each with a degree of freedom
+                s.warnings.borrow_mut().push(format!(
+                    "MANOVA: the covariates take all {dfe:.2} degrees of freedom of the {} error term, so the tests against it are empty",
+                    error_name(default)
+                ));
+            }
+        }
         let regression = default_error.as_ref().filter(|_| q > 0).map(|(se, dfe)| {
             let (ea, qq) = adjust(se, p);
             Test {

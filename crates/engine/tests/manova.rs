@@ -2503,3 +2503,28 @@ fn redundancy_of_a_design_with_an_empty_cell() {
         "{cholesky:?}"
     );
 }
+
+/// Two cases per cell leave WITHIN CELLS 2 degrees of freedom, and the two covariates, which
+/// vary within the cells independently, take both: the tests are empty and a warning says why.
+#[test]
+fn covariates_that_take_every_error_df_are_named() {
+    let (commands, errors) = parse(
+        "DATA LIST FREE /y x1 x2 a.
+BEGIN DATA
+1 1 1 1  2 2 5 1  3 1 3 2  5 4 4 2
+END DATA.
+MANOVA y BY a(1,2) WITH x1 x2.",
+    );
+    assert!(errors.is_empty(), "{errors:?}");
+    let mut engine = Engine::default();
+    for command in &commands {
+        engine.execute(&command.command).expect("runs");
+    }
+    let warnings = engine.warnings();
+    assert!(
+        warnings.iter().any(|w| w.contains(
+            "the covariates take all 2.00 degrees of freedom of the WITHIN CELLS error term"
+        )),
+        "{warnings:?}"
+    );
+}
