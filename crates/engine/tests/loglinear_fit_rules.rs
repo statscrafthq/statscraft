@@ -247,3 +247,33 @@ WEIGHT BY cnt.
         "no estimates with a cell fitted as 0"
     );
 }
+
+#[test]
+fn the_infinite_parameters_do_not_depend_on_a_shift_of_a_covariate() {
+    // a cell covariate x = a * b beside the empty column: the parameters that head for infinity
+    // with the cells fitted as 0 are the same for x and for x + 1E6 (a converged step of 1E-7 in
+    // the slope of x + 1E6 moves no cell's fit)
+    let data = format!("{EMPTY_COLUMN}COMPUTE x = a * b.\nCOMPUTE xm = x + 1E6.\n");
+    let empty_rows = |name: &str| -> Vec<String> {
+        let tables = run_on(
+            &data,
+            &format!("GENLOG a b WITH {name} /PRINT=ESTIM /DESIGN=a b {name}."),
+        );
+        let t = find(&tables, "Parameter Estimates");
+        t.rows
+            .iter()
+            .filter(|r| {
+                r[1..]
+                    .iter()
+                    .all(|c| matches!(c, statscraft_engine::Cell::Empty))
+            })
+            .map(|r| label(&r[0]).replace(name, "x"))
+            .collect()
+    };
+    let plain = empty_rows("x");
+    assert!(
+        !plain.is_empty(),
+        "the empty column makes parameters infinite"
+    );
+    assert_eq!(empty_rows("xm"), plain);
+}
