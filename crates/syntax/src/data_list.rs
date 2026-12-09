@@ -28,7 +28,7 @@ pub(crate) fn display_format(format: Format) -> Format {
 }
 
 /// The input formats DATA LIST reads.
-const INPUT_FORMATS: [FormatType; 23] = [
+const INPUT_FORMATS: [FormatType; 25] = [
     FormatType::F,
     FormatType::N,
     FormatType::E,
@@ -52,6 +52,8 @@ const INPUT_FORMATS: [FormatType; 23] = [
     FormatType::Time,
     FormatType::Mtime,
     FormatType::Dtime,
+    FormatType::Wkday,
+    FormatType::Month,
 ];
 
 /// Names for new variables: `v1 TO v3` counts the number at the end of the name up, keeping
@@ -124,7 +126,7 @@ fn input_format(p: &Parser, text: &str) -> PResult<Format> {
         )
         .hint(
             "supported: F, N, E, COMMA, DOT, DOLLAR, PCT, Z, PIBHEX, A, DATE, ADATE, EDATE, SDATE, JDATE, QYR, \
-             MOYR, WKYR, DATETIME, YMDHMS, TIME, MTIME, DTIME",
+             MOYR, WKYR, DATETIME, YMDHMS, TIME, MTIME, DTIME, WKDAY, MONTH",
         ));
     }
     if parsed.width == 0 || parsed.width > 32767 {

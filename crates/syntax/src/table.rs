@@ -255,7 +255,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  Formats: F, N, E, COMMA, DOT, DOLLAR, PCT, Z (zoned decimal: 1234A is 12341, 1234J is -12341),\n\
                  PIBHEX (hexadecimal digits, the whole width), A, DATE, ADATE, EDATE, SDATE, JDATE (yyddd or\n\
                  yyyyddd), QYR (4Q90, Q4 1990), MOYR (Oct-1990), WKYR (43WK90, 43 1990), DATETIME, YMDHMS (year\n\
-                 first), TIME (hours:minutes:seconds), MTIME (minutes:seconds), DTIME (days, then time). A date\n\
+                 first), TIME (hours:minutes:seconds), MTIME (minutes:seconds), DTIME (days, then time), WKDAY (a\n\
+                 day name or its first two letters or more, Sunday is 1), MONTH (a month name or its first three\n\
+                 letters or more, or 1 to 12). A date\n\
                  may be written with blanks, dashes, slashes, periods or commas between its parts, a month as a\n\
                  number, a Roman numeral or a name, or with no delimiter at all (28OCT1990, 10281990); a two-digit\n\
                  year falls in the 100 years from SET EPOCH; a time with no colons is hhmm or hhmmss.\n\
@@ -7332,10 +7334,12 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         syntax: "ALTER TYPE varlist ([input =] format | AMIN | AHEXMIN [+ n[%]]) [varlist (...) ...] [/PRINT ...].\n\
                  A string variable may get another width (A20); values longer than it are cut. A numeric\n\
                  variable may get another numeric format, or become a string holding its formatted\n\
-                 values; a string may become numeric with an F, COMMA, DOT, E, DOLLAR, PCT or N format, or a\n\
-                 date or time with a DATE, ADATE, EDATE, SDATE, JDATE, QYR, MOYR, WKYR, DATETIME, YMDHMS, TIME or MTIME\n\
-                 format (ALTER TYPE visit (A12 = ADATE12)), read in the width\n\
-                 of the format as DATA LIST reads it; a value that does not fit the format becomes\n\
+                 values; a string may become numeric with an F, COMMA, DOT, E, DOLLAR, PCT, N, Z or PIBHEX format,\n\
+                 or a date or time with a DATE, ADATE, EDATE, SDATE, JDATE, QYR, MOYR, WKYR, DATETIME, YMDHMS, TIME,\n\
+                 MTIME, DTIME, WKDAY or MONTH format (ALTER TYPE visit (A12 = ADATE12)), read in the width\n\
+                 of the format as DATA LIST reads it. A custom currency (CCA to CCE) reads what it writes: its\n\
+                 prefixes, suffixes and separators of thousands around a number, a negative prefix or suffix\n\
+                 making it negative. A value that does not fit the format becomes\n\
                  system-missing. A type change drops value labels and missing values.\n\
                  input = (A=, F=, A10=) limits the change to variables of that type and width.\n\
                  AMIN gives a string variable the width of its longest value, plus n bytes or n percent of\n\

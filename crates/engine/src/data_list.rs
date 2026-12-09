@@ -401,30 +401,8 @@ pub(crate) fn read(
         FormatType::Datetime | FormatType::Ymdhms | FormatType::Time | FormatType::Mtime => {
             crate::get_data::number(text, format, false, reading.epoch)
         }
-        // days, a blank, then a time of day
-        FormatType::Dtime => {
-            let text = text.trim();
-            let (sign, text) = match text.strip_prefix('-') {
-                Some(rest) => (-1.0, rest.trim()),
-                None => (1.0, text),
-            };
-            let (days, time) = text.split_once(' ').unwrap_or(("0", text));
-            let time_format = Format {
-                kind: FormatType::Time,
-                ..format
-            };
-            // the sign goes before the days only
-            let parts = (!text.contains(['-', '+'])).then(|| {
-                (
-                    days.trim().parse::<f64>(),
-                    crate::get_data::number(time, time_format, false, None),
-                )
-            });
-            match parts {
-                Some((Ok(d), Ok(Some(t)))) => Ok(Some(sign * (d * 86_400.0 + t))),
-                _ => Err("is not a duration in days and hours"),
-            }
-        }
+        FormatType::Dtime => dtime(text, format),
+        FormatType::Wkday | FormatType::Month => named(text, format.kind),
         FormatType::Pibhex => pibhex(text, usize::from(format.width)),
         _ => crate::get_data::number_in(text, format, reading.comma, reading.epoch, fixed),
     };
@@ -438,6 +416,89 @@ pub(crate) fn read(
             ));
             Read::Number(None)
         }
+    }
+}
+
+/// A DTIME value: days, a blank, then a time of day, as seconds.
+pub(crate) fn dtime(text: &str, format: Format) -> Result<Option<f64>, &'static str> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    let (sign, text) = match text.strip_prefix('-') {
+        Some(rest) => (-1.0, rest.trim()),
+        None => (1.0, text),
+    };
+    let (days, time) = text.split_once(' ').unwrap_or(("0", text));
+    let time_format = Format {
+        kind: FormatType::Time,
+        ..format
+    };
+    // the sign goes before the days only
+    let parts = (!text.contains(['-', '+'])).then(|| {
+        (
+            days.trim().parse::<f64>(),
+            crate::get_data::number(time, time_format, false, None),
+        )
+    });
+    match parts {
+        Some((Ok(d), Ok(Some(t)))) => Ok(Some(sign * (d * 86_400.0 + t))),
+        _ => Err("is not a duration in days and hours"),
+    }
+}
+
+const DAYS: [&str; 7] = [
+    "SUNDAY",
+    "MONDAY",
+    "TUESDAY",
+    "WEDNESDAY",
+    "THURSDAY",
+    "FRIDAY",
+    "SATURDAY",
+];
+
+const MONTHS: [&str; 12] = [
+    "JANUARY",
+    "FEBRUARY",
+    "MARCH",
+    "APRIL",
+    "MAY",
+    "JUNE",
+    "JULY",
+    "AUGUST",
+    "SEPTEMBER",
+    "OCTOBER",
+    "NOVEMBER",
+    "DECEMBER",
+];
+
+/// WKDAY: the day of the week from its name, 1 for Sunday to 7 for Saturday. MONTH: the month
+/// from its name or its number, 1 to 12. A name may be cut to its first letters, at least two
+/// for a day and three for a month (the narrowest widths of the formats), in any case.
+pub(crate) fn named(text: &str, kind: FormatType) -> Result<Option<f64>, &'static str> {
+    let text = text.trim();
+    if text.is_empty() || text == "." {
+        return Ok(None);
+    }
+    let (names, shortest, invalid): (&[&str], usize, &'static str) = match kind {
+        FormatType::Wkday => (&DAYS, 2, "is not the name of a day of the week"),
+        _ => (&MONTHS, 3, "is not the name or number of a month"),
+    };
+    if kind == FormatType::Month
+        && let Ok(n) = text.parse::<f64>()
+    {
+        return match n.fract() == 0.0 && (1.0..=12.0).contains(&n) {
+            true => Ok(Some(n)),
+            false => Err(invalid),
+        };
+    }
+    let upper = text.to_uppercase();
+    if upper.len() < shortest {
+        return Err(invalid);
+    }
+    match names.iter().position(|name| name.starts_with(&upper)) {
+        Some(i) => Ok(Some((i + 1) as f64)),
+        None => Err(invalid),
     }
 }
 

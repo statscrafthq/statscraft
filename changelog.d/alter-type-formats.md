@@ -1,0 +1,1 @@
+- [ALTER TYPE](docs/commands/alter-type.md) turns text into numbers with the DTIME, WKDAY, MONTH, Z, PIBHEX and custom currency (CCA to CCE) formats, and [DATA LIST](docs/commands/data-list.md) reads WKDAY and MONTH (day and month names).

@@ -10,7 +10,7 @@ Change the type, string width or format of variables.
 ALTER TYPE varlist ([input =] format | AMIN | AHEXMIN [+ n[%]]) [varlist (...) ...] [/PRINT ...].
 ```
 
-A string variable may get another width (A20); values longer than it are cut. A numeric variable may get another numeric format, or become a string holding its formatted values; a string may become numeric with an F, COMMA, DOT, E, DOLLAR, PCT or N format, or a date or time with a DATE, ADATE, EDATE, SDATE, JDATE, QYR, MOYR, WKYR, DATETIME, YMDHMS, TIME or MTIME format (ALTER TYPE visit (A12 = ADATE12)), read in the width of the format as DATA LIST reads it; a value that does not fit the format becomes system-missing. A type change drops value labels and missing values.
+A string variable may get another width (A20); values longer than it are cut. A numeric variable may get another numeric format, or become a string holding its formatted values; a string may become numeric with an F, COMMA, DOT, E, DOLLAR, PCT, N, Z or PIBHEX format, or a date or time with a DATE, ADATE, EDATE, SDATE, JDATE, QYR, MOYR, WKYR, DATETIME, YMDHMS, TIME, MTIME, DTIME, WKDAY or MONTH format (ALTER TYPE visit (A12 = ADATE12)), read in the width of the format as DATA LIST reads it. A custom currency (CCA to CCE) reads what it writes: its prefixes, suffixes and separators of thousands around a number, a negative prefix or suffix making it negative. A value that does not fit the format becomes system-missing. A type change drops value labels and missing values.
 
 input = (A=, F=, A10=) limits the change to variables of that type and width.
 
