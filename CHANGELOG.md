@@ -43,6 +43,8 @@ no test or verification notes, no comparisons with other software, no internal h
 - [CD](docs/commands/cd.md) reads environment variables in the folder ($NAME, ${NAME}, %NAME%), and warns when it leaves out a last part that is neither a folder nor a file.
 - A string variable can take the AHEX format with [FORMATS](docs/commands/formats.md), PRINT FORMATS and WRITE FORMATS (twice its width), which LIST, PRINT and WRITE show as hex digits and data files keep; [ALTER TYPE](docs/commands/alter-type.md) AHEXMIN gives the AHEX format, and an AHEX target sets half its width in bytes. Data files with AHEX strings read with the right width.
 - [ARIMA](docs/commands/arima.md) and [TSMODEL](docs/commands/tsmodel.md) (ARIMA with predictors) give the same estimates and standard errors for a regressor far from 0, such as values near a million, as for the same regressor near 0; only the constant moves. Before, such a regressor got a far too small standard error.
+- [ARIMA](docs/commands/arima.md) replaces a given AR, MA, SAR or SMA start value that makes the model nonstationary or not invertible by a value computed from the data, with a warning. Before, an MA start of 1.5 gave a meaningless fit and a nonstationary AR start stopped the whole run.
+- [ARIMA](docs/commands/arima.md) estimation no longer stops early when a seasonal MA weight is near 1, so the estimates are the same whatever the unit of the series.
 
 ## 0.62.0 (2026-12-08)
 
