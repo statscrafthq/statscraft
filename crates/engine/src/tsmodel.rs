@@ -2160,6 +2160,15 @@ impl Engine {
         })
     }
 
+    /// The time series procedures analyse the series as observed, one value per period: under
+    /// WEIGHT they say that the weights are not used.
+    pub(crate) fn warn_unweighted(&mut self, who: &str) -> Result<(), Error> {
+        if self.active()?.weight_variable().is_some() {
+            self.warn(format!("{who} does not use case weights"));
+        }
+        Ok(())
+    }
+
     /// The tables, charts and saved variables of the models.
     fn ts_report(
         &mut self,
@@ -2171,9 +2180,7 @@ impl Engine {
         if runs.is_empty() {
             return Err(Error(format!("{who}: no model could be estimated")));
         }
-        if self.active()?.weight_variable().is_some() {
-            self.warn(format!("{who} does not use case weights"));
-        }
+        self.warn_unweighted(who)?;
         let estimated = runs.iter().all(|r| r.estimated);
         if !estimated
             && (out.summary_acf

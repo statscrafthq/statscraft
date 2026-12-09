@@ -258,6 +258,7 @@ impl Engine {
     }
 
     pub(crate) fn spectra(&mut self, spec: &Spectra) -> Result<Vec<Table>, Error> {
+        self.warn_unweighted("SPECTRA")?;
         let data = self.active()?;
         let shown = self.shown();
         let names = self.expand(&spec.variables)?;

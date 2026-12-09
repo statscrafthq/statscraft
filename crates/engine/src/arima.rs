@@ -1299,6 +1299,7 @@ impl Engine {
     }
 
     pub(crate) fn arima(&mut self, spec: &Arima) -> Result<Vec<Table>, Error> {
+        self.warn_unweighted("ARIMA")?;
         let (tables, estimates) = self.arima_model(spec, "ARIMA")?;
         // a model APPLY can reuse, kept only when the run succeeds
         self.ts_models.arima = Some(Previous {

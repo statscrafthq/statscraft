@@ -593,3 +593,24 @@ fn curvefit_names_why_a_model_is_not_fitted() {
         r.warnings
     );
 }
+
+#[test]
+fn time_series_procedures_say_they_do_not_use_case_weights() {
+    // a series is one value per period: the weights are not used, and each command says so
+    for (command, who) in [
+        ("ARIMA visitors /MODEL=(1,0,0).", "ARIMA"),
+        ("EXSMOOTH visitors.", "EXSMOOTH"),
+        ("SEASON visitors /PERIOD=4.", "SEASON"),
+        ("SPECTRA visitors.", "SPECTRA"),
+    ] {
+        let weighted = run(&format!("WEIGHT BY tours.\nTSET NEWVAR=NONE.\n{command}"));
+        let warning = format!("{who} does not use case weights");
+        assert!(
+            weighted.warnings.contains(&warning),
+            "{who}: {:?}",
+            weighted.warnings
+        );
+        let plain = run(&format!("TSET NEWVAR=NONE.\n{command}"));
+        assert!(!plain.warnings.contains(&warning), "{who}");
+    }
+}

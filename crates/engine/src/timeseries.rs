@@ -1479,6 +1479,7 @@ impl Engine {
     }
 
     pub(crate) fn season(&mut self, spec: &Season) -> Result<Vec<Table>, Error> {
+        self.warn_unweighted("SEASON")?;
         let data = self.active()?;
         let shown = self.shown();
         let names = self.expand(&spec.variables)?;
