@@ -552,6 +552,45 @@ fn call_eigen_and_svd() {
 }
 
 #[test]
+fn eigenvalues_of_a_small_block_and_of_very_large_or_small_matrices() {
+    // a variable of variance 1E16 apart from two correlated ones: the block {1, 0.9; 0.9, 1}
+    // keeps its eigenvalues 1.9 and 0.1 with the vectors (1, 1) and (-1, 1) over the root of 2;
+    // {2, 1; 1, 2} times any scale s has the eigenvalues 3 s and s (R's eigen, lab oracle
+    // matrix-f5/f5_eigen.R)
+    let tables = matrix(
+        "COMPUTE A = {1E16, 0, 0; 0, 1, 0.9; 0, 0.9, 1}.\n\
+         PRINT (EVAL(A)) /FORMAT=E20.12.\n\
+         CALL EIGEN(A, V, E).\n\
+         PRINT V /FORMAT=E20.12.\n\
+         PRINT (EVAL({2, 1; 1, 2} * 1E154)) /FORMAT=E20.12.\n\
+         PRINT (EVAL({2, 1; 1, 2} * 1E-170)) /FORMAT=E20.12.",
+    );
+    relatively_close(
+        &numbers(&tables[0]),
+        &[&[1e16], &[1.9], &[0.1]],
+        1e-12,
+        "EVAL block",
+    );
+    close(
+        &numbers(&tables[1]),
+        &[&[1.0, 0.0, 0.0], &[0.0, R2, -R2], &[0.0, R2, R2]],
+        "EIGEN block vectors",
+    );
+    relatively_close(
+        &numbers(&tables[2]),
+        &[&[3e154], &[1e154]],
+        1e-12,
+        "EVAL large",
+    );
+    relatively_close(
+        &numbers(&tables[3]),
+        &[&[3e-170], &[1e-170]],
+        1e-12,
+        "EVAL small",
+    );
+}
+
+#[test]
 fn random_matrices_follow_set_seed() {
     let (session, tables, _) = run(
         "SET SEED=12345.\nMATRIX.\nPRINT UNIFORM(1, 3).\nEND MATRIX.\n\
