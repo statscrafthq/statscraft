@@ -1094,7 +1094,7 @@ fn run(
             .map_err(|e| vec![syntax_failure(e, &source_lines)])?,
         None => &all,
     };
-    let mut commands: Vec<(RawCommand, Command, String)> = Vec::new();
+    let mut commands: Vec<(RawCommand, Command, Option<String>)> = Vec::new();
     let mut errors = Vec::new();
     for (range, parsed) in statscraft_syntax::parse_raws(selected) {
         match parsed {
@@ -1104,12 +1104,18 @@ fn run(
                     last_line: selected[range.end - 1].last_line,
                     ..selected[range.start].clone()
                 };
-                // the syntax as a session file keeps it, a DO REPEAT with its body
-                let text = selected[range]
-                    .iter()
-                    .map(|r| format!("{}.", statscraft_syntax::command_text(r)))
-                    .collect::<Vec<_>>()
-                    .join("\n");
+                // the syntax as a session file keeps it, a DO REPEAT with its body; none for a
+                // string with a line break, which the syntax cannot write
+                let raws = &selected[range];
+                let broken = raws.iter().flat_map(|r| &r.tokens).any(|t| {
+                    matches!(&t.kind, statscraft_syntax::TokenKind::Str(s) if s.contains(['\n', '\r']))
+                });
+                let text = (!broken).then(|| {
+                    raws.iter()
+                        .map(|r| format!("{}.", statscraft_syntax::command_text(r)))
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                });
                 commands.push((raw, command, text));
             }
             Err(e) => errors.push(syntax_failure(e, &source_lines)),
@@ -1152,7 +1158,7 @@ fn run(
             None => Vec::new(),
         };
         engine.set_command_place(&raw.name, raw.first_line);
-        engine.command_text = Some(text.clone());
+        engine.command_text = text.clone();
         let executed = engine.execute(command);
         engine.command_text = None;
         let mut tables = match executed {
@@ -1245,6 +1251,14 @@ fn run(
     // what the pass at the end of the run printed shows with the last command
     let mut printed = std::mem::take(&mut engine.flushed);
     if let Some(last) = outputs.last_mut() {
+        if engine.time_program_unwritable() {
+            last.warnings.push(
+                "TIME PROGRAM: a command of the waiting program holds a string with a line \
+                 break, which a session file cannot write, so a session started with -s does not \
+                 keep the program for its next run"
+                    .into(),
+            );
+        }
         if let Err(e) = engine.route_output(&last.name, &mut printed, false) {
             engine.warn(format!("OMS: {e}"));
         }
