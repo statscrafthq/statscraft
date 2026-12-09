@@ -4124,3 +4124,25 @@ fn the_units_of_a_predictor_do_not_move_the_separation_stop() {
         "B at iteration 15",
     );
 }
+
+// Under SPLIT FILE one INITIAL list serves every group, so the manual wants it to fit each
+// exactly: numbers past the parameters and the scale value are an error there, not ignored.
+#[test]
+fn initial_under_split_file_must_fit_exactly() {
+    let split = format!("{COSTS}COMPUTE part = 1.\nSPLIT FILE BY part.\n");
+    let model = "GENLIN cost BY crew WITH size /MODEL crew size DISTRIBUTION=GAMMA LINK=LOG";
+    let message = run_error(&format!(
+        "{split}{model} /CRITERIA INITIAL=3 0.4 0 0.1 0.01 7 8."
+    ));
+    assert!(
+        message.contains("under SPLIT FILE the INITIAL list must fit every group exactly"),
+        "{message}"
+    );
+    let t = tables_of(&format!("{split}{model} /CRITERIA INITIAL=3 0.4 0 0.1 5."));
+    close(
+        get(&t, PE, "(Scale)", B),
+        0.226346730543,
+        1e-6,
+        "split, with the scale",
+    );
+}

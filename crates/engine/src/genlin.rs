@@ -2360,6 +2360,18 @@ impl Engine {
                         design.p
                     )));
                 }
+                // under SPLIT FILE one list serves every group, so it must fit each exactly:
+                // the parameters and at most the scale value, nothing left over
+                if self.split_group.is_some()
+                    && matches!(command.initial, Some(GenlinInitial::Values(..)))
+                    && values.len() > design.p + 1
+                {
+                    return Err(Error(format!(
+                        "GENLIN: under SPLIT FILE the INITIAL list must fit every group exactly, but it gives {} numbers and this group's model has {} parameters (redundant ones included) and a scale value",
+                        values.len(),
+                        design.p
+                    )));
+                }
                 Some(kept.iter().map(|&j| values[j]).collect())
             }
             None => None,
