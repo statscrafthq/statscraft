@@ -300,7 +300,11 @@ PLS y1 y2 BY g WITH x1 x3 /CRITERIA LATENTFACTORS=3
     assert_eq!(groups[0].cases.len(), 16);
     assert_eq!(groups[0].cases[1].label.as_deref(), Some("2"));
     for i in 0..15 {
-        close(groups[0].cases[i].values[1], C.t[15 + i], "plotted X score 2");
+        close(
+            groups[0].cases[i].values[1],
+            C.t[15 + i],
+            "plotted X score 2",
+        );
     }
     let Some(Plot::Matrix { groups, .. }) = &charts[1].plot else {
         panic!("{:?}", charts[1].plot)

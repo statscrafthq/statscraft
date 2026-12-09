@@ -3115,7 +3115,12 @@ fn initial_takes_the_scale_and_k_starts_and_leaves_numbers_after_them() {
              /CRITERIA INITIAL=3 0.4 0 0.1 1E-200."
         ),
     );
-    close(get(&t, PE, "(Scale)", B), 0.226346730543, 1e-6, "scale from 1E-200");
+    close(
+        get(&t, PE, "(Scale)", B),
+        0.226346730543,
+        1e-6,
+        "scale from 1E-200",
+    );
     assert!(
         engine
             .warnings()
@@ -3151,15 +3156,31 @@ fn initial_takes_the_scale_and_k_starts_and_leaves_numbers_after_them() {
         );
         (t, engine.warnings().to_vec())
     };
-    for list in ["-2 0.4 -0.5 0 0.04 NEGBIN(3)", "-2 0.4 -0.5 0 0.04 1 NEGBIN(0.05)"] {
+    for list in [
+        "-2 0.4 -0.5 0 0.04 NEGBIN(3)",
+        "-2 0.4 -0.5 0 0.04 1 NEGBIN(0.05)",
+    ] {
         let (t, warnings) = negbin("NEGBIN(MLE)", list);
-        close(get(&t, PE, "(Negative binomial)", B), 0.23120338785, 1e-6, list);
+        close(
+            get(&t, PE, "(Negative binomial)", B),
+            0.23120338785,
+            1e-6,
+            list,
+        );
         close(get(&t, PE, "temp", B), 0.0418464518, 1e-6, list);
-        assert!(warnings.iter().all(|w| !w.contains("INITIAL")), "{warnings:?}");
+        assert!(
+            warnings.iter().all(|w| !w.contains("INITIAL")),
+            "{warnings:?}"
+        );
     }
     // 0 cannot start a search on ln k: it starts at 1, with a warning
     let (t, warnings) = negbin("NEGBIN(MLE)", "-2 0.4 -0.5 0 0.04 NEGBIN(0)");
-    close(get(&t, PE, "(Negative binomial)", B), 0.23120338785, 1e-6, "k from 0");
+    close(
+        get(&t, PE, "(Negative binomial)", B),
+        0.23120338785,
+        1e-6,
+        "k from 0",
+    );
     assert!(
         warnings.iter().any(|w| w.contains("starts at 1")),
         "{warnings:?}"

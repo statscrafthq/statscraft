@@ -56,12 +56,12 @@ use crate::matrix::{Matrix, inverse, multiply, transpose};
 use crate::npar_tests::text;
 use crate::regression::{plain, table};
 use crate::{Cell, Engine, Error, Table};
+use serde_json::json;
 use statscraft_data::{Measure, Values, Variable};
 use statscraft_syntax::{
     Nomreg, NomregBase, NomregCriteria, NomregOrder, NomregSave, NomregScale, NomregStepwise,
     StepMethod, StepRule, Term, Value,
 };
-use serde_json::json;
 use std::collections::HashMap;
 
 /// The subpopulations: their design rows (every column, redundant or not) and the counts of
@@ -2132,7 +2132,10 @@ impl Engine {
         // category in table order (a redundant one 0), and for MODEL the covariance matrix of
         // the estimated ones, logit by logit
         let mut model_files: Vec<(String, serde_json::Value)> = Vec::new();
-        let requested = [(&command.model_file, true), (&command.parameter_file, false)];
+        let requested = [
+            (&command.model_file, true),
+            (&command.parameter_file, false),
+        ];
         if requested.iter().any(|(file, _)| file.is_some()) && self.split_group.is_some() {
             warnings.push("NOMREG: OUTFILE is not written under SPLIT FILE".into());
         } else {
