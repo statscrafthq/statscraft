@@ -9,6 +9,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - [SHOW](docs/commands/show.md) takes its own names (DIRECTORY, VERSION, ENVIRONMENT and the others) shortened to three or more letters, as it already took the SET names.
 - [ANOVA](docs/commands/anova.md) and [VARCOMP](docs/commands/varcomp.md) fit models with many parameters over many cases (for example a factor of 300 levels over a million cases), which they refused before; the message of a model too large to fit now names its size and the limit.
 - [TSMODEL](docs/commands/tsmodel.md) gives the same standard errors of smoothing weights for a series far from 0 (such as values near a million) as for the same series near 0, and leaves the standard error, t and significance of a weight at 0 or 1 empty, with a note, instead of a test that does not apply there.
+- [MLP](docs/commands/mlp.md) and [RBF](docs/commands/rbf.md) with both scale and categorical dependents count the output units of the categorical dependents in the overall Relative Error of the model summary, as the formula of the overall error asks; before, it was the error of the scale dependents alone.
 
 ## 0.62.0 (2026-12-08)
 

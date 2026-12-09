@@ -320,3 +320,62 @@ MLP y WITH x1 x2 /RESCALE COVARIATE=STANDARDIZED DEPENDENT=STANDARDIZED
         "the best of six runs, {lowest}, is more than 10 percent above nnet's {best_nnet}"
     );
 }
+
+#[test]
+fn the_overall_relative_error_counts_every_output_unit() {
+    // a scale and a categorical dependent: the overall relative error is the squared error over
+    // all output units (the standardized z and the two one-of-c units of grp) over their squared
+    // deviations from the unit means, recomputed here from the saved outputs
+    let mut e = Engine::default();
+    let tables = run(
+        &mut e,
+        &format!(
+            "{DATA}RBF z (MLEVEL=S) grp (MLEVEL=N) WITH x y /PARTITION TRAINING=1 TESTING=0
+  /ARCHITECTURE NUMUNITS=2 /PRINT SUMMARY /PLOT NONE /SAVE PREDVAL PSEUDOPROB."
+        ),
+    );
+    let z: Vec<f64> = numbers(&e, "z").into_iter().map(Option::unwrap).collect();
+    let zhat: Vec<f64> = numbers(&e, "RBF_PredictedValue_1")
+        .into_iter()
+        .map(Option::unwrap)
+        .collect();
+    let n = z.len() as f64;
+    let mean = z.iter().sum::<f64>() / n;
+    let sd = (z.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / (n - 1.0)).sqrt();
+    // (observed, output) pairs of each output unit
+    let mut units: Vec<Vec<(f64, f64)>> = vec![
+        z.iter()
+            .zip(&zhat)
+            .map(|(y, a)| ((y - mean) / sd, (a - mean) / sd))
+            .collect(),
+    ];
+    let grp = texts(&e, "grp");
+    for (j, code) in ["a", "b"].iter().enumerate() {
+        let p = numbers(&e, &format!("RBF_PseudoProbability_2_{}", j + 1));
+        units.push(
+            grp.iter()
+                .zip(&p)
+                .map(|(g, p)| (f64::from(g == code), p.unwrap()))
+                .collect(),
+        );
+    }
+    let (mut res, mut tot) = (0.0, 0.0);
+    for unit in &units {
+        let m = unit.iter().map(|v| v.0).sum::<f64>() / unit.len() as f64;
+        res += unit.iter().map(|(y, a)| (y - a).powi(2)).sum::<f64>();
+        tot += unit.iter().map(|(y, _)| (y - m).powi(2)).sum::<f64>();
+    }
+    let summary = table(&tables, "Model Summary");
+    let value = |label: &str| {
+        let row = summary
+            .rows
+            .iter()
+            .position(|r| matches!(&r[1], Cell::Text(t) if t == label))
+            .unwrap_or_else(|| panic!("no {label}"));
+        cell(summary, row, 2)
+    };
+    let overall = value("Relative Error");
+    assert!((overall - res / tot).abs() < 1e-9, "{overall} {}", res / tot);
+    // the categorical units count: the value is not that of z alone
+    assert!((overall - value("Relative Error for z")).abs() > 1e-3);
+}

@@ -1137,6 +1137,22 @@ impl Engine {
                         }
                         Target::Categories(found, at) => {
                             let range = *at..*at + found.len();
+                            // the overall relative error sums over every output unit, the
+                            // one-of-c units of a categorical dependent too
+                            for unit in range.clone() {
+                                let ys: Vec<(f64, f64)> = members
+                                    .iter()
+                                    .map(|&k| {
+                                        (
+                                            rows[row_of[k].expect("scored")].y[unit],
+                                            outputs[k].as_ref().expect("scored")[unit],
+                                        )
+                                    })
+                                    .collect();
+                                let mean = ys.iter().map(|v| v.0).sum::<f64>() / ys.len() as f64;
+                                res += ys.iter().map(|(y, a)| (y - a) * (y - a)).sum::<f64>();
+                                tot += ys.iter().map(|(y, _)| (y - mean) * (y - mean)).sum::<f64>();
+                            }
                             let missed = members
                                 .iter()
                                 .filter(|&&k| {
