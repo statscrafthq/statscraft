@@ -1116,6 +1116,12 @@ impl Engine {
 }
 
 /// Variable names of `data` in dictionary order and spelling for a syntax variable list.
+/// The bits of a number for use as a grouping key, with -0 taken for 0: the two compare equal
+/// and print the same, so they must fall in one group.
+pub(crate) fn number_key(x: f64) -> u64 {
+    (x + 0.0).to_bits()
+}
+
 pub(crate) fn expand_in(data: &Dataset, items: &[VarItem]) -> Result<Vec<String>, Error> {
     let index = |name: &str| {
         data.variable_index(name)

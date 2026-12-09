@@ -52,6 +52,38 @@ fn same(got: &[Option<f64>], want: &[Option<f64>], what: &str) {
     }
 }
 
+// A BY value of -0 (RND of a small negative number) is the same group as 0: ranks run over all
+// four cases, as R's ave(x, g, FUN = rank) gives (lab/oracles/w3d-desc-audit/rank_negzero.R).
+#[test]
+fn minus_zero_and_zero_are_one_by_group() {
+    let data = dataset(
+        "DATA LIST FREE /x s.
+BEGIN DATA
+1 -0.3
+2 0.2
+3 -0.4
+4 0.1
+5 1.2
+END DATA.
+COMPUTE g = RND(s).
+RANK x BY g /RANK INTO rg /N INTO ng.
+",
+    );
+    // the data really hold both zeros
+    let g = column(&data, "g");
+    assert!(g[0].unwrap().is_sign_negative() && g[1].unwrap().is_sign_positive());
+    same(
+        &column(&data, "rg"),
+        &[Some(1.0), Some(2.0), Some(3.0), Some(4.0), Some(1.0)],
+        "rank",
+    );
+    same(
+        &column(&data, "ng"),
+        &[Some(4.0), Some(4.0), Some(4.0), Some(4.0), Some(1.0)],
+        "n",
+    );
+}
+
 #[test]
 fn every_function_with_default_names() {
     let data =

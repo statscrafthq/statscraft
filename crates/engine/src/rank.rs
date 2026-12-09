@@ -281,7 +281,9 @@ impl Engine {
             let key: Vec<Key> = by_columns
                 .iter()
                 .map(|v| match v.values() {
-                    Values::Numeric(values) => Key::Number(values.get(case).map(f64::to_bits)),
+                    Values::Numeric(values) => {
+                        Key::Number(values.get(case).map(crate::number_key))
+                    }
                     Values::String(values) => Key::Text(values.get(case).to_string()),
                 })
                 .collect();
