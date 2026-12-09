@@ -637,7 +637,18 @@ impl Machine<'_> {
                             ),
                         ));
                     }
-                    Ok(whole(m.data[0]))
+                    // whole numbers are exact only within 2^53, and a missing end has no place;
+                    // beyond that the count overflowed i64 or a NaN became 0
+                    let v = m.data[0];
+                    if v.is_nan() || v.trunc().abs() > 9_007_199_254_740_992.0 {
+                        return Err(fault(
+                            at,
+                            format!(
+                                "the {what} of a range must be a number from -2**53 to 2**53, but it is {v}"
+                            ),
+                        ));
+                    }
+                    Ok(whole(v))
                 };
                 let a = scalar(self.eval(first)?, "start", first.span)?;
                 let b = scalar(self.eval(last)?, "end", last.span)?;
