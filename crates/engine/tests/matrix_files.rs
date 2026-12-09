@@ -1135,3 +1135,25 @@ fn factor_reads_the_set_of_its_own_split_group() {
 /// residuals processing, and with SAVE, CASEWISE, RESIDUALS, SCATTERPLOT or PARTIALPLOT it is
 /// not run. Before, it ran and the saved variables were dropped without a word.
 #[test]
+fn regression_matrix_out_to_the_active_dataset_refuses_residuals() {
+    for extra in [
+        "/SAVE PRED",
+        "/CASEWISE",
+        "/RESIDUALS",
+        "/SCATTERPLOT=(*ZRESID,*ZPRED)",
+        "/PARTIALPLOT",
+    ] {
+        let message = run_error(&format!(
+            "{PAY}REGRESSION MATRIX=OUT(*) /DEPENDENT=y /METHOD=ENTER x1 x2 {extra}.\n"
+        ));
+        assert!(
+            message.contains("MATRIX=OUT(*) replaces the active dataset"),
+            "{extra}: {message}"
+        );
+    }
+}
+
+/// The manual: a matrix written with REGWGT makes a REGRESSION that reads it weighted. The
+/// intercept's variance and the collinearity cross-products use W, the sum of the regression
+/// weights, which the N record (C) does not give; the file now carries W in N_REGWGT records,
+/// so the round trip gives the weighted fit (the direct run agrees with R's weighted `lm`,

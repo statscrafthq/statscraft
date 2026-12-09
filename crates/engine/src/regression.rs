@@ -757,22 +757,33 @@ pub(crate) fn plain(names: &[&str]) -> Vec<(String, String)> {
 
 impl Engine {
     pub(crate) fn regression(&mut self, command: &Regression) -> Result<Vec<Table>, Error> {
+        let residuals_asked = [
+            (!command.save.is_empty(), "SAVE"),
+            (command.residuals.is_some(), "RESIDUALS"),
+            (command.casewise.is_some(), "CASEWISE"),
+            (
+                !command.histograms.is_empty() || !command.normprobs.is_empty(),
+                "RESIDUALS plots",
+            ),
+            (!command.scatterplots.is_empty(), "SCATTERPLOT"),
+            (command.partial.is_some(), "PARTIALPLOT"),
+        ];
+        // the manual: residuals are not processed when the matrix replaces the active dataset,
+        // and such a command is not run
+        if command.matrix.output == Some(None)
+            && let Some((_, name)) = residuals_asked.iter().find(|(on, _)| *on)
+        {
+            return Err(Error(format!(
+                "REGRESSION /MATRIX=OUT(*) replaces the active dataset with the matrix, so {name} is not available; write the matrix to a file or leave {name} out"
+            )));
+        }
         let from_matrix = match &command.matrix.input {
             Some(source) => {
-                let cases_needed = [
-                    (!command.save.is_empty(), "SAVE"),
-                    (command.residuals.is_some(), "RESIDUALS"),
-                    (command.casewise.is_some(), "CASEWISE"),
-                    (
-                        !command.histograms.is_empty() || !command.normprobs.is_empty(),
-                        "RESIDUALS plots",
-                    ),
-                    (!command.scatterplots.is_empty(), "SCATTERPLOT"),
-                    (command.partial.is_some(), "PARTIALPLOT"),
+                let mut cases_needed = residuals_asked.into_iter().chain([
                     (command.select.is_some(), "SELECT"),
                     (command.regwgt.is_some(), "REGWGT"),
-                ];
-                if let Some((_, name)) = cases_needed.iter().find(|(on, _)| *on) {
+                ]);
+                if let Some((_, name)) = cases_needed.find(|(on, _)| *on) {
                     return Err(Error(format!(
                         "REGRESSION /MATRIX=IN reads a matrix, not cases, so {name} is not available"
                     )));
