@@ -331,7 +331,10 @@ fn a_saturated_plan_gives_no_correlation_significance() {
         assert_eq!(r.rows[1][2], Cell::Empty, "{title}");
     }
     assert!(
-        engine.warnings().iter().any(|w| w.contains("as many terms")),
+        engine
+            .warnings()
+            .iter()
+            .any(|w| w.contains("as many terms")),
         "{:?}",
         engine.warnings()
     );
@@ -340,7 +343,10 @@ fn a_saturated_plan_gives_no_correlation_significance() {
 /// The manual is silent on weights of the data file, so they are not used, with a warning.
 #[test]
 fn weights_are_not_used_and_say_so() {
-    let ranks = rank_data().replace("END DATA.\n", "END DATA.\nCOMPUTE w = id - 100.\nEXECUTE.\n");
+    let ranks = rank_data().replace(
+        "END DATA.\n",
+        "END DATA.\nCOMPUTE w = id - 100.\nEXECUTE.\n",
+    );
     let weighted = format!("{PLAN}{ranks}WEIGHT BY w.\n{MODEL} /RANK=r1 TO r12 /PRINT=ANALYSIS.\n");
     let plain = format!("{PLAN}{ranks}{MODEL} /RANK=r1 TO r12 /PRINT=ANALYSIS.\n");
     let mut engine = Engine::default();

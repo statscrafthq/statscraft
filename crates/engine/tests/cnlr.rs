@@ -342,8 +342,16 @@ fn constraints_met_at_the_estimates_are_held_fixed_in_the_statistics() {
     assert_eq!(df(&t, "Residual"), 11.0);
     // a = 4 b leaves one free direction: neither is fixed, se(a) = 4 se(b), correlation 1
     let t = run(&format!("{MODEL}CNLR y /BOUNDS a = 4 * b {TIGHT}."));
-    near(statistics(&t, "b")[1], 0.0512380313180422, "standard error of b");
-    near(statistics(&t, "a")[1], 0.204952125272169, "standard error of a");
+    near(
+        statistics(&t, "b")[1],
+        0.0512380313180422,
+        "standard error of b",
+    );
+    near(
+        statistics(&t, "a")[1],
+        0.204952125272169,
+        "standard error of a",
+    );
     near(statistics(&t, "a")[2], 9.32288867827894, "lower bound of a");
     assert_eq!(df(&t, "Residual"), 11.0);
     let corr = t
@@ -356,8 +364,16 @@ fn constraints_met_at_the_estimates_are_held_fixed_in_the_statistics() {
     }
     // bounds the estimates do not reach change nothing: the statistics of the free fit
     let t = run(&format!("{MODEL}CNLR y /BOUNDS b <= 9; a >= 0 {TIGHT}."));
-    near(statistics(&t, "a")[1], 0.33869772610108, "free standard error of a");
-    near(statistics(&t, "b")[1], 0.28369896547377, "free standard error of b");
+    near(
+        statistics(&t, "a")[1],
+        0.33869772610108,
+        "free standard error of a",
+    );
+    near(
+        statistics(&t, "b")[1],
+        0.28369896547377,
+        "free standard error of b",
+    );
     assert_eq!(df(&t, "Residual"), 10.0);
 }
 
@@ -427,14 +443,18 @@ fn bounds_met_within_lftolerance_are_accepted() {
     // b >= 2.5 and b <= 2.495 cross by 0.005: within 0.01 both hold at b = 2.4975, where the
     // least squares a is sum(y g) / sum(g^2) with g = x / (2.4975 + x)
     let bounds = "/BOUNDS b >= 2.5; b <= 2.495";
-    let t = run(&format!("{MODEL}CNLR y {bounds} {TIGHT} LFTOLERANCE(0.01)."));
+    let t = run(&format!(
+        "{MODEL}CNLR y {bounds} {TIGHT} LFTOLERANCE(0.01)."
+    ));
     near(estimate(&t, "b"), 2.4975, "b");
     near(estimate(&t, "a"), 9.78747469165863, "a");
     assert!(fails(&format!("{MODEL}CNLR y {bounds}.")).contains("exclude every value"));
     // a + b >= 13 and a + b <= 12.99: the start meets the second and misses the first by 0.01,
     // within 0.05; the fit keeps a + b = 12.99
     let bounds = "/BOUNDS a + b >= 13; a + b <= 12.99";
-    let t = run(&format!("{MODEL}CNLR y {bounds} {TIGHT} LFTOLERANCE(0.05)."));
+    let t = run(&format!(
+        "{MODEL}CNLR y {bounds} {TIGHT} LFTOLERANCE(0.05)."
+    ));
     near(estimate(&t, "b"), 2.83688208351181, "b");
     near(estimate(&t, "a"), 10.1531179164882, "a");
     assert!(fails(&format!("{MODEL}CNLR y {bounds}.")).contains("no point meets"));

@@ -1063,8 +1063,20 @@ fn print_ic_alone_shows_the_information_criteria() {
             &mut engine,
             &format!("{DATA}NOMREG mode BY district WITH km /PRINT={print}."),
         );
-        check(&t, MFI, "Final", "Model Fitting Criteria / AIC", 158.367209019);
-        check(&t, MFI, "Final", "Model Fitting Criteria / BIC", 177.522802256);
+        check(
+            &t,
+            MFI,
+            "Final",
+            "Model Fitting Criteria / AIC",
+            158.367209019,
+        );
+        check(
+            &t,
+            MFI,
+            "Final",
+            "Model Fitting Criteria / BIC",
+            177.522802256,
+        );
         check(&t, MFI, "Final", M2LL, 142.367209019);
     }
 }
@@ -1094,7 +1106,8 @@ fn test_is_ignored_with_a_stepwise_method() {
         );
         assert!(t.iter().any(|t| t.title == "Step Summary"), "{stepwise}");
         assert!(
-            !t.iter().any(|t| t.title.starts_with("Custom Hypothesis Test")),
+            !t.iter()
+                .any(|t| t.title.starts_with("Custom Hypothesis Test")),
             "{stepwise}"
         );
     }
