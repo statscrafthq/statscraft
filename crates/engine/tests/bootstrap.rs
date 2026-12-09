@@ -216,6 +216,23 @@ fn other_procedures_warn_and_run_as_usual() {
 }
 
 #[test]
+fn a_supported_procedure_without_a_resampled_table_says_so() {
+    // ONEWAY resamples its Descriptives, contrasts and comparisons; the ANOVA table alone
+    // has nothing to resample, and BOOTSTRAP is used up
+    let mut engine = Engine::default();
+    let tables = run(&mut engine, &format!("{DATA}BOOTSTRAP.\nONEWAY x BY g."));
+    assert!(!tables.is_empty());
+    assert!(
+        engine.warnings().iter().any(|w| w.contains(
+            "BOOTSTRAP found no table to resample: ONEWAY made none of Descriptives, \
+             Contrast Tests, Multiple Comparisons; it ran on the data as usual"
+        )),
+        "{:?}",
+        engine.warnings()
+    );
+}
+
+#[test]
 fn split_groups_and_weights_are_resampled_too() {
     let mut engine = Engine::default();
     let source = format!(
