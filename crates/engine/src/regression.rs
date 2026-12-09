@@ -522,7 +522,9 @@ fn fit(eq: &Equation, set: &[bool]) -> Fit {
     let unexplained = m[y][y].max(0.0);
     let r2 = 1.0 - unexplained;
     let ss_total = eq.ss_total();
-    let df_res = eq.c - k;
+    // a total weight C below the p* coefficients leaves no residual degrees of freedom: s2
+    // and everything drawn from it has no value (empty cells, never a negative df)
+    let df_res = Some(eq.c - k).filter(|df| *df >= 0.0).unwrap_or(f64::NAN);
     let ss_res = unexplained * ss_total;
     let mse = ss_res / df_res;
     let vars: Vec<usize> = (0..y).filter(|&j| set[j]).collect();
@@ -1164,6 +1166,13 @@ impl Engine {
                 continue;
             }
             let fits: Vec<Fit> = models.iter().map(|m| fit(&eq, &m.set)).collect();
+            if let Some(f) = fits.iter().find(|f| f.df_res.is_nan()) {
+                warnings.push(format!(
+                    "the cases of {dependent} weigh {} in all, less than the {} coefficients of a model: \
+                     it has no residual degrees of freedom, so the statistics that need them are empty",
+                    eq.c, f.k
+                ));
+            }
             let last = fits.last().expect("at least one model");
             let wants_cases = !command.save.is_empty()
                 || command.residuals.is_some()
@@ -1526,9 +1535,9 @@ fn equation_tables(
                     let (fc, df1, df2) = if q_out > 0 && q_in == 0 {
                         let q = q_out as f64;
                         (
-                            change * (eq.c - f.k - q) / (q * (previous - 1.0)),
+                            change * (f.df_res - q) / (q * (previous - 1.0)),
                             q,
-                            eq.c - f.k - q,
+                            f.df_res - q,
                         )
                     } else {
                         let q = if i == 0 { f.p } else { q_in }.max(1) as f64;
@@ -1554,7 +1563,7 @@ fn equation_tables(
                     let ln = (f.ss_res / eq.c).ln();
                     row.extend([
                         number(Some(eq.c * ln + 2.0 * f.k)),
-                        number(Some((1.0 - f.r2) * (eq.c + f.k) / (eq.c - f.k))),
+                        number(Some((1.0 - f.r2) * (eq.c + f.k) / f.df_res)),
                         number(Some(f.ss_res / full_mse + 2.0 * f.k - eq.c)),
                         number(Some(eq.c * ln + f.k * eq.c.ln())),
                     ]);
@@ -1808,7 +1817,7 @@ fn equation_tables(
                 let r_kk = m[k][k];
                 let usable = r_kk > 1e-12;
                 let beta = usable.then(|| m[y][k] / r_kk);
-                let df = eq.c - f.k - 1.0;
+                let df = f.df_res - 1.0;
                 let fv = df * m[y][k] * m[y][k] / (r_kk * f.unexplained - m[y][k] * m[y][k]);
                 let t = fv.sqrt() * m[y][k].signum();
                 let min_tol = (0..y)

@@ -2719,3 +2719,52 @@ fn select_charts_come_apart_or_pooled_and_a_string_variable_selects_by_text() {
     ));
     assert!(error.contains("cannot be on SELECT"), "{error}");
 }
+
+/// Algorithms: the residual sum of squares has C - p* degrees of freedom. When the case
+/// weights add up to less than the coefficients (here 16 cases of weight 0.125 make C = 2
+/// against p* = 4) there is no s2: its df, mean square, adjusted R square, the R square change
+/// test, the standard errors and the saved values drawn from s2 are empty, with a warning.
+/// Before, the df was -2, the mean square negative and the adjusted R square above 1.
+#[test]
+fn weights_below_the_coefficient_count_leave_the_residual_statistics_empty() {
+    let mut engine = data_engine(DATA);
+    let tables = run(
+        &mut engine,
+        "COMPUTE wt = 0.125.\nWEIGHT BY wt.\nREGRESSION /DEPENDENT=y /METHOD=ENTER x1 x2 x3 \
+         /STATISTICS=DEFAULTS CHANGE SELECTION /SAVE PRED COOK SEPRED.",
+    );
+    for (title, row, column) in [
+        ("ANOVA", "1 / Residual", "df"),
+        ("ANOVA", "1 / Residual", "Mean Square"),
+        ("Model Summary", "1", "Adjusted R Square"),
+        ("Model Summary", "1", "df2"),
+        ("Coefficients", "1 / (Constant)", "Std. Error"),
+    ] {
+        assert_eq!(
+            cell(&tables, title, row, column),
+            &Cell::Empty,
+            "{title} {row} {column}"
+        );
+    }
+    assert!(
+        engine
+            .warnings()
+            .iter()
+            .any(|w| w.contains("no residual degrees of freedom")),
+        "{:?}",
+        engine.warnings()
+    );
+    let data = engine.dataset().unwrap();
+    let saved = |name: &str| match data.variable(name).unwrap().values() {
+        Values::Numeric(v) => (0..data.case_count()).map(|k| v.get(k)).collect::<Vec<_>>(),
+        Values::String(_) => panic!("{name}"),
+    };
+    assert!(saved("PRE_1").iter().all(Option::is_some));
+    assert!(saved("COO_1").iter().all(Option::is_none));
+    assert!(saved("SEP_1").iter().all(Option::is_none));
+}
+
+/// 24 invented cases (the w3b audit's, seed 7 in R). Given x1, x2 and x3, z has a partial F of
+/// 1.170 with a probability of 0.293 (R's anova of the two nested lm fits).
+const CYCLE: &str = "DATA LIST FREE /id y x1 x2 x3 f g.
+BEGIN DATA
