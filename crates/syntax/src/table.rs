@@ -2679,8 +2679,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  variable are left out; the weight variable is not used. SAVE adds the cluster numbers, named\n\
                  TSC_1, TSC_2 and so on unless given. OUTFILE writes Statscraft's own JSON: MODEL the variables,\n\
                  their standardization and the final clusters, STATE the subclusters and settings of the tree\n\
-                 (not with SPLIT FILE). INFILE updates a model whose STATE file an earlier run wrote: the\n\
-                 saved subclusters go into the tree first and the cases of the active file follow, with the\n\
+                 (under SPLIT FILE neither is written, with a warning). INFILE updates a model whose STATE\n\
+                 file an earlier run wrote: the saved subclusters go into the tree first and the cases of the\n\
+                 active file follow, with the\n\
                  saved distance, threshold, branch and level limits, standardization and categories (the\n\
                  variables are named in the order of the file, a new category is an error, CRITERIA, DISTANCE,\n\
                  HANDLENOISE and MEMALLOCATE are ignored); the file itself is left as it is, the tables describe\n\

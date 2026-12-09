@@ -282,9 +282,23 @@ fn outfile_writes_model_and_state() {
         ))
         .contains("cannot write the model file")
     );
+    // under SPLIT FILE one model file cannot hold the groups: nothing is written, with a warning
+    let mut engine = Engine::default();
+    run(
+        &mut engine,
+        &format!(
+            "CD '{}'.\nSORT CASES BY plan.\nSPLIT FILE BY plan.\n\
+             TWOSTEP CLUSTER /CONTINUOUS VARIABLES=spend /OUTFILE MODEL='split-m.json' STATE='split-s.json'.",
+            dir.display()
+        ),
+    );
+    assert!(!dir.join("split-m.json").exists() && !dir.join("split-s.json").exists());
+    let warnings = engine.warnings().to_vec();
     assert!(
-        fails("SPLIT FILE BY plan.\nTWOSTEP CLUSTER /CONTINUOUS VARIABLES=spend /OUTFILE STATE='s.json'.")
-            .contains("SPLIT FILE")
+        warnings
+            .iter()
+            .any(|w| w.contains("OUTFILE is not written under SPLIT FILE")),
+        "{warnings:?}"
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }
