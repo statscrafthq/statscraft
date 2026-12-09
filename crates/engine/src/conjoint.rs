@@ -39,7 +39,8 @@
 //!   per subject), which gives the mean utilities; without it all cases are one subject.
 //! - SCOREn and SIMULn are predicted preferences on the scale of the fit (reversed for ranks).
 //! - Ties for the best simulation profile share its maximum-utility probability.
-//! - The weight variable is not used.
+//! - Case weights are not used, with a warning: every case counts once. The manual rules them
+//!   out of the plan and is silent on the data.
 
 use crate::chart::{Axis, Category, ChartKind, Series, Statistic};
 use crate::correlations::pair;
@@ -512,6 +513,9 @@ impl Engine {
             _ => self.active()?.clone(),
         };
         let plan = self.conjoint_plan(c, &plan_data)?;
+        if data.weight_variable().is_some() || plan_data.weight_variable().is_some() {
+            self.warn("CONJOINT does not use case weights: every case counts once");
+        }
         for f in &plan.factors {
             if matches!(f.model, ConjointModel::Ideal | ConjointModel::Antiideal)
                 && f.levels.len() < 3

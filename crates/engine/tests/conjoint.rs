@@ -280,6 +280,29 @@ fn scores_without_subject_are_one_group_of_discrete_factors() {
     close(number(&r.rows[2][1]), 0.333333333333333);
 }
 
+/// The manual is silent on weights of the data file, so they are not used, with a warning.
+#[test]
+fn weights_are_not_used_and_say_so() {
+    let ranks = rank_data().replace("END DATA.\n", "END DATA.\nCOMPUTE w = id - 100.\nEXECUTE.\n");
+    let weighted = format!("{PLAN}{ranks}WEIGHT BY w.\n{MODEL} /RANK=r1 TO r12 /PRINT=ANALYSIS.\n");
+    let plain = format!("{PLAN}{ranks}{MODEL} /RANK=r1 TO r12 /PRINT=ANALYSIS.\n");
+    let mut engine = Engine::default();
+    let a = run_on(&mut engine, &weighted);
+    assert!(
+        engine
+            .warnings()
+            .iter()
+            .any(|w| w.contains("does not use case weights")),
+        "{:?}",
+        engine.warnings()
+    );
+    let mut engine = Engine::default();
+    let b = run_on(&mut engine, &plain);
+    assert!(engine.warnings().iter().all(|w| !w.contains("weights")));
+    let (a, b) = (table(&a, "Utilities"), table(&b, "Utilities"));
+    assert_eq!(column(a, 2), column(b, 2));
+}
+
 #[test]
 fn a_plan_that_is_not_orthogonal_shows_cramers_v() {
     // the first holdout counted as experimental breaks the balance
