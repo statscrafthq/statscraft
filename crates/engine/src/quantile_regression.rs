@@ -759,7 +759,13 @@ impl Engine {
                     resid[order[n - 1]]
                 };
                 let s = (at((big_n * (p + h)).ceil()) - at((big_n * (p - h)).ceil())) / (2.0 * h);
-                if s.is_finite() {
+                // equal residuals at both ranks give a sparsity of 0: the density is not
+                // estimated there, so no standard error rather than an exact-looking 0
+                if s == 0.0 {
+                    warnings.push(format!(
+                        "At quantile {q} the residuals at the two bandwidth ranks are equal, so the sparsity cannot be estimated; the standard errors and intervals are not shown"
+                    ));
+                } else if s.is_finite() {
                     sparsity = Some(s);
                     covariance = Some(
                         xwx_inv

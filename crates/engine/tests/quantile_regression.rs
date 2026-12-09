@@ -654,3 +654,38 @@ QUANTILE REGRESSION y WITH wide z /CRITERIA IID=FALSE /SAVE CIPREDL(l1) CIPREDU(
         }
     }
 }
+
+#[test]
+fn a_sparsity_of_zero_leaves_the_standard_errors_empty() {
+    // at quantile 0.01 of 30 cases the Bofinger bandwidth is 0.0140 and both ranks
+    // ceil(30 (0.01 +- 0.0140)) come to 1 (lab/oracles/w4d-qr-1/qr1.R): the same residual, so
+    // the sparsity is 0, which estimates no density; the fit is not exact
+    let mut engine = Engine::default();
+    let tables = run(
+        &mut engine,
+        &format!(
+            "{SPREAD}QUANTILE REGRESSION y WITH x z /CRITERIA QUANTILE=0.01 0.5 /PRINT PARAMETER /SAVE CIPREDL."
+        ),
+    );
+    for row in ["0.01 / Intercept", "0.01 / x", "0.01 / z"] {
+        for column in ["Std. Error", "t", "Sig.", "95% Confidence Interval / Lower Bound"] {
+            assert_eq!(
+                cell(&tables, "Parameter Estimates", row, column),
+                &Cell::Empty,
+                "{row} {column}"
+            );
+        }
+    }
+    // the median keeps its standard errors
+    assert!(number(cell(&tables, "Parameter Estimates", "0.5 / x", "Std. Error")) > 0.0);
+    assert!(values(&engine, "CIPREDL_01").iter().all(Option::is_none));
+    assert!(values(&engine, "CIPREDL_50").iter().all(Option::is_some));
+    assert!(
+        engine
+            .warnings()
+            .iter()
+            .any(|w| w.contains("quantile 0.01") && w.contains("sparsity cannot be estimated")),
+        "{:?}",
+        engine.warnings()
+    );
+}
