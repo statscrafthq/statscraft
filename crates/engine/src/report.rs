@@ -755,13 +755,28 @@ impl Engine {
                     .iter()
                     .filter(|l| l.column.is_some())
                     .collect();
-                let height = opened.iter().map(|l| l.sources.len()).max().unwrap_or(0);
-                for row in 0..height {
+                // side by side in their own columns; with ONEBREAKCOLUMN all share one column,
+                // so each level's values take lines of their own, the outer level first
+                let head_lines: Vec<Vec<(&Level, &Source)>> = if format.one_break_column {
+                    opened
+                        .iter()
+                        .flat_map(|l| l.sources.iter().map(move |s| vec![(*l, s)]))
+                        .collect()
+                } else {
+                    let height = opened.iter().map(|l| l.sources.len()).max().unwrap_or(0);
+                    (0..height)
+                        .map(|row| {
+                            opened
+                                .iter()
+                                .filter_map(|l| l.sources.get(row).map(|s| (*l, s)))
+                                .collect()
+                        })
+                        .collect()
+                };
+                let height = head_lines.len();
+                for entries in head_lines {
                     let mut cells = vec![None; width];
-                    for level in &opened {
-                        let Some(source) = level.sources.get(row) else {
-                            continue;
-                        };
+                    for (level, source) in entries {
                         let (mut text, number) = ctx.shown(source, case, level.labels);
                         if level.name
                             && let Source::Var(name) = source
@@ -1038,7 +1053,14 @@ impl Engine {
                 }
                 None => String::new(),
             };
-            let title = summary.title.clone().unwrap_or(first_title);
+            // in the level's own column the title is indented as the level's values are
+            // (ONEBREAKCOLUMN); a column of one's own choice keeps it as given
+            let pad = " ".repeat(if summary.title_column.is_none() {
+                levels[level].indent
+            } else {
+                0
+            });
+            let title = format!("{pad}{}", summary.title.clone().unwrap_or(first_title));
             // FREQUENCY and PERCENT: a line per value of the range, then the total
             if let [
                 SummaryItem::Aggregate {
@@ -1058,7 +1080,7 @@ impl Engine {
                     let mut cells = vec![None; width];
                     if break_count > 0 {
                         cells[title_at] = Some((
-                            format_value(value, "F40.0", false).trim().to_string(),
+                            format!("{pad}{}", format_value(value, "F40.0", false).trim()),
                             false,
                         ));
                     }

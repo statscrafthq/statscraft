@@ -353,3 +353,25 @@ fn outfile_writes_the_report_as_text() {
     );
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn one_break_column_keeps_every_level_on_lines_of_its_own() {
+    let table = report(
+        "DATA LIST FREE / reg (F8) shop (F8) v (F8).\nBEGIN DATA\n7 1 10\n7 2 20\n8 1 40\n8 3 50\n\
+         END DATA.\nREPORT FORMAT=LIST ONEBREAKCOLUMN(ON) INDENT(2) /VARIABLES=v \
+         /BREAK=reg /SUMMARY=SUM /BREAK=shop /SUMMARY=SUM.",
+    );
+    let first: Vec<String> = rows(&table).into_iter().map(|r| r[0].clone()).collect();
+    let at = |text: &str| {
+        first
+            .iter()
+            .position(|c| c == text)
+            .unwrap_or_else(|| panic!("no {text:?} in {first:?}"))
+    };
+    // the outer value on its own line, then the inner ones indented under it
+    assert!(at("7") < at("  1") && at("  1") < at("  2") && at("  2") < at("8"));
+    assert!(at("8") < at("  3"));
+    // the inner level's summary title is indented as its values
+    assert!(first.iter().any(|c| c == "  Sum"), "{first:?}");
+    assert!(first.iter().any(|c| c == "Sum"), "{first:?}");
+}

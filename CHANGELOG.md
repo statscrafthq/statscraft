@@ -51,6 +51,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - [POWER PROPORTIONS INDEPENDENT](docs/commands/power-proportions-independent.md) METHOD=FISHER with ESTIMATE=BINOMIAL says in the table note that the sizes reach the power with the exact chi-square test and that the power of Fisher's test shown can be lower; the note said the sizes reach the power asked for.
 - POWER commands draw both surface charts of one pair of quantities when PLOT asks for both (N_XAXIS with ES_YAXIS and N_YAXIS with ES_XAXIS, say); the second was refused as a keyword given twice.
 - [BAYES REPEATED](docs/commands/bayes-repeated.md) with ESTBF=ROUDER and case weights says in the table note that the sums of squares, F and Sig. use the case weights and the Bayes factor does not.
+- [REPORT](docs/commands/report.md) with ONEBREAKCOLUMN ON shows every break level's value on a line of its own, inner levels and their summary titles indented, instead of letting the inner level overwrite the outer one.
 
 ## 0.62.0 (2026-12-08)
 
