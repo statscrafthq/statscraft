@@ -2544,7 +2544,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  Percentiles, Correlations of Inputs (ASSOCIATIONS), and the tornado tables: the correlation with\n\
                  each input, the mean change of the target when an input moves DELTASTDDEV standard deviations\n\
                  down and up, and each input's total share of the target's variance (Sobol, from a second\n\
-                 sample). Charts: the histogram (PDF) and the cumulative distribution (CDF) of each target, the\n\
+                 sample that draws each input again on its own, so a plan with correlated inputs gets a\n\
+                 warning). Charts: the histogram (PDF) and the cumulative distribution (CDF) of each target, the\n\
                  boxplot, scatterplots of each target with each input (the first 5000 cases) and tornado bar\n\
                  charts. SCALE, CATEGORICAL, ROWSIZE, OVERLAYTARGETS and OPTIONS are accepted and change\n\
                  nothing. OUTFILE writes every case: the targets, the inputs and, with a sensitivity analysis,\n\

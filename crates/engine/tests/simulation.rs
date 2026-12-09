@@ -255,6 +255,46 @@ SIMRUN /PLAN FILE='*\\p' /TORNADO TYPE=CORR DELTASTDDEV(1) VARIANCE /PRINT DESCR
     );
 }
 
+/// target = 1000 + a: a carries the whole variance, so its total share is 1. With the target
+/// measured from its mean the estimate over 20000 cases is within 0.01 of 1; on the target
+/// itself the mean of 1000 made it stray by about 10 either way.
+#[test]
+fn the_share_of_variance_does_not_depend_on_the_mean_of_the_target() {
+    let source = "BEGIN EXPR /OUTFILE PREPXML='*\\m'.
+NUMERIC a b.
+COMPUTE t = 1000 + a + 0 * b.
+END EXPR.
+SIMPLAN CREATE /MODEL FILE='*\\m' CUSTOM=YES
+  /SIMINPUT INPUT=a TYPE=MANUAL DISTRIBUTION=NORMAL(MEAN=0 STDDEV=1)
+  /SIMINPUT INPUT=b TYPE=MANUAL DISTRIBUTION=NORMAL(MEAN=0 STDDEV=1)
+  /STOPCRITERIA MAXCASES=20000 /PLAN FILE='*\\p' DISPLAY=NO.
+SIMRUN /PLAN FILE='*\\p' /CRITERIA SEED=11 /TORNADO TYPE=VARIANCE /PRINT DESCRIPTIVES=NO.";
+    let mut engine = Engine::default();
+    let tables = run_on(&mut engine, source);
+    let shares = find(&tables, "Tornado: Contribution to Variance");
+    let share = |name: &str| {
+        let row = shares.rows.iter().find(|r| text(&r[1]) == name).unwrap();
+        number(&row[2])
+    };
+    assert!((share("a") - 1.0).abs() < 0.03, "{}", share("a"));
+    assert!(share("b").abs() < 0.03, "{}", share("b"));
+    assert!(engine.warnings().is_empty(), "{:?}", engine.warnings());
+
+    // correlated inputs: the second sample ignores the correlation, and a warning says so
+    let source = source.replace(
+        "/STOPCRITERIA",
+        "/CORRELATIONS VARORDER=a b CORRMATRIX=1; 0.5, 1\n  /STOPCRITERIA",
+    );
+    run_on(&mut engine, &source);
+    assert!(
+        engine.warnings().iter().any(|w| w.contains(
+            "as if the inputs were independent, but the plan correlates a, b"
+        )),
+        "{:?}",
+        engine.warnings()
+    );
+}
+
 /// FIXEDINPUT ITERATIONS runs one simulation per value; the stopping rule on the mean stops at
 /// a hundred cases where the 95% interval is at most 0.5 wide: for a standard deviation of 2
 /// that needs about (2 * 1.96 * 2 / 0.5)^2 = 246 cases, so 300.
