@@ -1033,3 +1033,33 @@ fn smoothing_standard_errors_ignore_the_level_and_skip_weights_at_an_end() {
         }
     }
 }
+
+#[test]
+fn a_single_lag_value_includes_only_that_lag() {
+    // AR=2 names lag 2, as the list [0 2] does; lags 1 and 2 need the list [1 2]
+    let fit = |ar: &str| {
+        run(&format!(
+            "{}TSMODEL /MODELDETAILS PRINT=PARAMETERS /MODEL DEPENDENT=y /ARIMA AR={ar} MA=0.\n",
+            data("y", ARMA)
+        ))
+        .0
+    };
+    let title = "ARIMA Model Parameters";
+    let lags = |tables: &[Table]| -> Vec<String> {
+        find(tables, title)
+            .rows
+            .iter()
+            .map(|r| texts(&r[1]))
+            .filter(|name| name.starts_with("AR Lag"))
+            .collect()
+    };
+    let single = fit("2");
+    assert_eq!(lags(&single), ["AR Lag 2"]);
+    let listed = fit("[0 2]");
+    assert!(close(
+        parameter(&single, title, "AR Lag 2").0,
+        parameter(&listed, title, "AR Lag 2").0,
+        1e-12
+    ));
+    assert_eq!(lags(&fit("[1 2]")), ["AR Lag 1", "AR Lag 2"]);
+}

@@ -259,15 +259,21 @@ impl TsOutputs {
 }
 
 /// A list of lags as TSMODEL reads it: empty is order 0, one value an order.
+/// One number in a box is an order, several are the lags; the syntax names lags, so an order
+/// of 2 or more is written as the list of its lags.
 fn lags(text: &str, what: &str) -> Result<String, String> {
     let mut list = Vec::new();
     for word in text.split([' ', ',']).filter(|w| !w.is_empty()) {
-        list.push(whole(word, 0, what)?.unwrap_or(0).to_string());
+        list.push(whole(word, 0, what)?.unwrap_or(0));
     }
-    Ok(match list.len() {
+    if let [order @ 2..] = list[..] {
+        list = (1..=order).collect();
+    }
+    let words: Vec<String> = list.iter().map(u32::to_string).collect();
+    Ok(match words.len() {
         0 => "0".into(),
-        1 => list.remove(0),
-        _ => format!("[{}]", list.join(" ")),
+        1 => words[0].clone(),
+        _ => format!("[{}]", words.join(" ")),
     })
 }
 
@@ -643,6 +649,14 @@ mod tests {
              /ARIMA AR=1 MA=[1 3] DIFF=1 CONSTANT=NO TRANSFORM=LN."
         );
         assert!(Tsmodel::default().syntax(&data()).is_err());
+    }
+
+    #[test]
+    fn one_number_is_an_order_written_as_its_lags() {
+        assert_eq!(lags("", "lag").unwrap(), "0");
+        assert_eq!(lags("1", "lag").unwrap(), "1");
+        assert_eq!(lags("3", "lag").unwrap(), "[1 2 3]");
+        assert_eq!(lags("2, 4", "lag").unwrap(), "[2 4]");
     }
 
     #[test]

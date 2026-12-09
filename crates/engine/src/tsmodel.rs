@@ -35,7 +35,9 @@
 //!   model win; it drops insignificant predictors one at a time from the last.
 //!
 //! Choices where the manuals are silent:
-//! - A single lag value is an order (AR=2: lags 1 and 2); two or more values are the lags.
+//! - A lag value names a lag, alone or in a list (AR=2: lag 2 only; AR=[1 2] for both), as the
+//!   syntax reference words it for AR, MA, their seasonal forms and the transfer function
+//!   orders; 0 adds no lag.
 //! - The ARIMA expert takes the transformation from the slope of the log standard deviations
 //!   on the log means of blocks of the series, the differencing orders with the smallest
 //!   variance, the ARMA orders (0 to 2, seasonal 0 to 1) by normalized BIC, then drops terms
@@ -1000,12 +1002,9 @@ fn fit_model(
     })
 }
 
-/// A single lag value is an order; two or more are the lags.
+/// The lags named, alone or in a list (0 names none).
 fn lag_list(v: &[u32]) -> Vec<usize> {
-    let mut lags: Vec<usize> = match v {
-        [one] => (1..=*one as usize).collect(),
-        _ => v.iter().filter(|&&l| l > 0).map(|&l| l as usize).collect(),
-    };
+    let mut lags: Vec<usize> = v.iter().filter(|&&l| l > 0).map(|&l| l as usize).collect();
     lags.sort_unstable();
     lags.dedup();
     lags
@@ -2759,8 +2758,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn single_lag_values_are_orders() {
-        assert_eq!(lag_list(&[2]), vec![1, 2]);
+    fn a_single_lag_value_is_that_lag() {
+        assert_eq!(lag_list(&[2]), vec![2]);
+        assert_eq!(lag_list(&[1]), vec![1]);
         assert_eq!(lag_list(&[0]), Vec::<usize>::new());
         assert_eq!(lag_list(&[3, 1, 3]), vec![1, 3]);
         assert_eq!(lag_list(&[0, 2]), vec![2]);
