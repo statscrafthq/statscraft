@@ -3612,12 +3612,12 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  gives a warning, and the estimates, which do not exist, have no standard errors.\n\
                  Without PRINT the output is CPS, MFI and STEP; a PRINT list replaces them, and NONE turns all\n\
                  off. MFI tests against the intercept-only model (without the intercept, the model of equal\n\
-                 probabilities); IC adds AIC and BIC. SUMMARY gives the Cox and Snell, Nagelkerke and McFadden\n\
-                 pseudo R-squares, FIT the Pearson and deviance chi-squares, LRT a likelihood ratio test of each\n\
-                 effect, PARAMETER the estimates with Wald tests and the CIN interval of Exp(B), CLASSTABLE the\n\
-                 classification table. The -2 log likelihoods include the multinomial constant; KERNEL leaves it\n\
-                 out. SCALE multiplies the covariance matrix by the value, or by the Pearson or deviance\n\
-                 chi-square over its df.\n\
+                 probabilities); IC adds AIC and BIC, and shows MFI if not named. SUMMARY gives the Cox and\n\
+                 Snell, Nagelkerke and McFadden pseudo R-squares, FIT the Pearson and deviance chi-squares, LRT a\n\
+                 likelihood ratio test of each effect, PARAMETER the estimates with Wald tests and the CIN\n\
+                 interval of Exp(B), CLASSTABLE the classification table. The -2 log likelihoods include the\n\
+                 multinomial constant; KERNEL leaves it out. SCALE multiplies the covariance matrix by the value,\n\
+                 or by the Pearson or deviance chi-square over its df.\n\
                  SAVE writes, for every case with valid factors and covariates, the probability of each category\n\
                  (ESTPROB: EST1_1, EST2_1 and so on, or root1, root2 and so on; the first n, 25 by default), the\n\
                  predicted category (PREDCAT: PRE_1), its probability (PCPROB: PCP_1) and the probability of the\n\

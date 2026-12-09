@@ -1591,7 +1591,8 @@ impl Engine {
                 )),
             ));
         }
-        if print.mfi {
+        // IC needs a table for the AIC and BIC of the final model: this one, even without MFI
+        if print.mfi || print.ic {
             let mut columns = plain(&["Model"]);
             columns.extend(ic_columns(false));
             let initial_k = if command.intercept { l_count } else { 0.0 };
