@@ -3878,23 +3878,24 @@ impl Engine {
             // the design with the intercept, so a row per threshold replaces the intercept's row
             // (the design's first column). `thresholds` holds those rows' values for each column
             // of L', none meaning 0.
-            let l_table = |title: &str, caption: String, rows: &[Vec<f64>], thresholds: &[Vec<f64>]| {
-                let columns = (1..=rows.len()).map(|i| format!("L{i}")).collect();
-                let mut out = l_prime_table(&d, &design, title, caption, columns, rows);
-                if multinomial {
-                    out.rows.remove(0);
-                    let threshold_rows = parameters[..offset_b].iter().enumerate().map(|(j, p)| {
-                        let mut row = vec![text(format!("Threshold {}", p.name))];
-                        row.extend(
-                            (0..rows.len())
-                                .map(|c| number(Some(thresholds.get(c).map_or(0.0, |l| l[j])))),
-                        );
-                        row
-                    });
-                    out.rows.splice(0..0, threshold_rows);
-                }
-                out
-            };
+            let l_table =
+                |title: &str, caption: String, rows: &[Vec<f64>], thresholds: &[Vec<f64>]| {
+                    let columns = (1..=rows.len()).map(|i| format!("L{i}")).collect();
+                    let mut out = l_prime_table(&d, &design, title, caption, columns, rows);
+                    if multinomial {
+                        out.rows.remove(0);
+                        let threshold_rows =
+                            parameters[..offset_b].iter().enumerate().map(|(j, p)| {
+                                let mut row = vec![text(format!("Threshold {}", p.name))];
+                                row.extend((0..rows.len()).map(|c| {
+                                    number(Some(thresholds.get(c).map_or(0.0, |l| l[j])))
+                                }));
+                                row
+                            });
+                        out.rows.splice(0..0, threshold_rows);
+                    }
+                    out
+                };
             if print.lmatrix {
                 for &t in &types {
                     let roman = if t == 1 { "I" } else { "III" };
@@ -4328,7 +4329,9 @@ impl Engine {
         };
         if let Some((target, with_covariance)) = requested {
             if self.split_group.is_some() {
-                warnings.push("GENLIN: OUTFILE MODEL and PARAMETER are not written under SPLIT FILE".into());
+                warnings.push(
+                    "GENLIN: OUTFILE MODEL and PARAMETER are not written under SPLIT FILE".into(),
+                );
             } else {
                 let entries = |list: &[Parameter]| -> Vec<serde_json::Value> {
                     list.iter()

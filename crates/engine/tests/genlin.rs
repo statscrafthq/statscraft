@@ -3406,7 +3406,9 @@ fn outfile_model_and_parameter_write_the_json_model_files() {
         v.as_f64().unwrap_or_else(|| panic!("{what}: {v}"))
     };
     let estimates = |model: &serde_json::Value, key: &str, want: &[(&str, Option<f64>)]| {
-        let list = model[key].as_array().unwrap_or_else(|| panic!("{key}: {model}"));
+        let list = model[key]
+            .as_array()
+            .unwrap_or_else(|| panic!("{key}: {model}"));
         assert_eq!(list.len(), want.len(), "{key}");
         for (entry, &(name, b)) in list.iter().zip(want) {
             assert_eq!(entry["name"], name);
@@ -3418,8 +3420,16 @@ fn outfile_model_and_parameter_write_the_json_model_files() {
         let rows = model["covariance"].as_array().unwrap();
         assert_eq!(rows.len() * rows.len(), want.len());
         for (i, row) in rows.iter().enumerate() {
-            for (j, &v) in want[i * rows.len()..(i + 1) * rows.len()].iter().enumerate() {
-                close(num(&row[j], "covariance"), v, 1e-4, &format!("covariance {i} {j}"));
+            for (j, &v) in want[i * rows.len()..(i + 1) * rows.len()]
+                .iter()
+                .enumerate()
+            {
+                close(
+                    num(&row[j], "covariance"),
+                    v,
+                    1e-4,
+                    &format!("covariance {i} {j}"),
+                );
             }
         }
     };
@@ -3500,7 +3510,12 @@ fn outfile_model_and_parameter_write_the_json_model_files() {
             ("temp", Some(0.04184645186863)),
         ],
     );
-    close(num(&m["negative_binomial"], "k"), 0.2312033878845, 1e-6, "k");
+    close(
+        num(&m["negative_binomial"], "k"),
+        0.2312033878845,
+        1e-6,
+        "k",
+    );
     covariance(
         &m,
         &[
