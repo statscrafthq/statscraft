@@ -148,7 +148,7 @@ pub(crate) fn stage(command: &Command) -> Stage {
         | Command::MatchFiles(_)
         | Command::StarJoin(_)
         | Command::Update(_)
-        | Command::SortCases(_)
+        | Command::SortCases(..)
         | Command::Flip(_)
         | Command::VarsToCases(_)
         | Command::CasesToVars(_)

@@ -2023,11 +2023,20 @@ impl Engine {
                 self.warn_reversed(inputs);
                 self.all_or_nothing(|engine| engine.count(counts))?
             }
-            Command::SortCases(keys) => {
+            Command::SortCases(keys, outfile) => {
                 self.not_temporary("SORT CASES")?;
                 self.begin_pass()?;
                 self.sort_cases(keys)?;
                 self.ts_use = None;
+                // /OUTFILE: the sorted cases saved as SAVE would save them
+                if let Some(outfile) = outfile
+                    && !self.dry_run
+                {
+                    let path = self.path(outfile);
+                    self.active()?.write_sav_as(&path, sav_compression(None))?;
+                    let path = std::path::absolute(&path).unwrap_or(path);
+                    self.active_mut()?.set_file(Some(path));
+                }
                 if self.active()?.split_file().is_some() {
                     self.active_mut()?.set_split_file(None)?;
                     self.warn("SORT CASES turns SPLIT FILE off; give SPLIT FILE again to split");

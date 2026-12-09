@@ -96,23 +96,7 @@ pub(crate) fn save(p: &mut Parser) -> PResult<Command> {
                 ));
             }
         } else if p.eat_keyword("PASSPROTECT") {
-            if !p.eat_keyword("PASSWORD") {
-                return Err(p.unexpected(&["PASSWORD"]));
-            }
-            p.eat(Punct::Eq);
-            if !p.eat_keyword("NONE") {
-                return Err(SyntaxError::new(
-                    p.span_from(start),
-                    "Statscraft does not encrypt data files: SAVE takes PASSPROTECT \
-                     PASSWORD=NONE only",
-                ));
-            }
-            if p.eat_keyword("ENCRYPTEDPW") {
-                p.eat(Punct::Eq);
-                if !p.eat_keyword("NO") && !p.eat_keyword("YES") {
-                    return Err(p.unexpected(&["NO", "YES"]));
-                }
-            }
+            passprotect_none(p, start, "SAVE")?;
         } else if p.at_keyword("NAMES") {
             return Err(SyntaxError::new(
                 p.span(),
@@ -139,6 +123,31 @@ pub(crate) fn save(p: &mut Parser) -> PResult<Command> {
         delete_unselected,
         read_only,
     })
+}
+
+/// `PASSPROTECT PASSWORD=NONE [ENCRYPTEDPW=NO|YES]`, after the word PASSPROTECT: a password is
+/// refused, since Statscraft does not encrypt data files.
+pub(crate) fn passprotect_none(p: &mut Parser, start: usize, command: &str) -> PResult<()> {
+    if !p.eat_keyword("PASSWORD") {
+        return Err(p.unexpected(&["PASSWORD"]));
+    }
+    p.eat(Punct::Eq);
+    if !p.eat_keyword("NONE") {
+        return Err(SyntaxError::new(
+            p.span_from(start),
+            format!(
+                "Statscraft does not encrypt data files: {command} takes PASSPROTECT \
+                 PASSWORD=NONE only"
+            ),
+        ));
+    }
+    if p.eat_keyword("ENCRYPTEDPW") {
+        p.eat(Punct::Eq);
+        if !p.eat_keyword("NO") && !p.eat_keyword("YES") {
+            return Err(p.unexpected(&["NO", "YES"]));
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn variable_labels(p: &mut Parser) -> PResult<Command> {

@@ -805,6 +805,25 @@ fn save_unselected_delete_and_permissions() {
 }
 
 #[test]
+fn sort_cases_outfile_saves_the_sorted_cases() {
+    let dir = folder("sort-outfile");
+    let file = dir.join("sorted.sav").display().to_string();
+    let mut s = session();
+    run(
+        &mut s,
+        &format!("SORT CASES BY score /OUTFILE='{file}' INDEX=NO /PASSPROTECT PASSWORD=NONE."),
+    );
+    let saved = Dataset::read_sav(&file).unwrap();
+    // scores 12.5, -3 and system-missing, low to high; system-missing sorts first
+    assert_eq!(numbers(&saved, "id"), [Some(3.0), Some(2.0), Some(1.0)]);
+    assert_eq!(
+        numbers(&saved, "id"),
+        numbers(s.dataset().unwrap(), "id")
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn finish_ends_the_run() {
     let mut s = Session::default();
     // what follows FINISH is not read, so even broken syntax there is no error

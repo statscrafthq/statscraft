@@ -31,7 +31,8 @@ pub enum Command {
     Frequencies(Frequencies),
     Execute,
     Count(Vec<Count>),
-    SortCases(Vec<SortKey>),
+    /// The keys, and /OUTFILE: a data file the sorted cases are saved to.
+    SortCases(Vec<SortKey>, Option<String>),
     /// (old names, new names) groups. All groups rename at the same moment, so names may swap.
     RenameVariables(Vec<(Vec<VarItem>, Vec<VarItem>)>),
     DeleteVariables(Vec<VarItem>),

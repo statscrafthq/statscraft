@@ -661,9 +661,12 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "SORT CASES",
         summary: "Sort the cases by the values of variables.",
-        syntax: "SORT CASES [BY] varlist [(A | D)] [varlist [(A | D)] ...].\n\
+        syntax: "SORT CASES [BY] varlist [(A | D)] [varlist [(A | D)] ...]\n\
+                 \x20   [/OUTFILE='path' [INDEX=NO | YES] [SIZE=n]] [/PASSPROTECT PASSWORD=NONE].\n\
                  A is ascending (the default), D descending; a direction covers the variables before it.\n\
-                 System-missing sorts lowest. Cases with equal keys keep their order.",
+                 System-missing sorts lowest. Cases with equal keys keep their order. OUTFILE saves the\n\
+                 sorted cases to a data file as SAVE would; INDEX and SIZE change nothing, since the file\n\
+                 has no index. Files are never encrypted, so a password is refused.",
         example: "GET FILE='survey.sav'.\n\
                  SORT CASES BY spend (D).\n\
                  LIST id region spend /CASES=FROM 1 TO 5.\n\

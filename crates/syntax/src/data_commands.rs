@@ -126,8 +126,36 @@ fn sort_keys(p: &mut Parser) -> PResult<Vec<SortKey>> {
 pub(crate) fn sort_cases(p: &mut Parser) -> PResult<Command> {
     p.eat_word("BY");
     let keys = sort_keys(p)?;
-    p.finish(&["a variable name", "'('"])?;
-    Ok(Command::SortCases(keys))
+    let mut outfile = None;
+    while p.eat(Punct::Slash) {
+        let start = p.pos;
+        if p.eat_keyword("OUTFILE") {
+            p.eat(Punct::Eq);
+            outfile = Some(p.file("a quoted file path or a file handle")?);
+            // the file is written without an index, which would only speed up STAR JOIN
+            loop {
+                if p.eat_keyword("INDEX") {
+                    p.eat(Punct::Eq);
+                    if !p.eat_keyword("NO") && !p.eat_keyword("YES") {
+                        return Err(p.unexpected(&["NO", "YES"]));
+                    }
+                } else if p.eat_keyword("SIZE") {
+                    p.eat(Punct::Eq);
+                    if !p.eat_keyword("DEFAULT") && p.number().is_none() {
+                        return Err(p.unexpected(&["DEFAULT", "a number"]));
+                    }
+                } else {
+                    break;
+                }
+            }
+        } else if p.eat_keyword("PASSPROTECT") {
+            crate::commands::passprotect_none(p, start, "SORT CASES")?;
+        } else {
+            return Err(p.subcommand_error("SORT CASES", &[]));
+        }
+    }
+    p.finish(&["a variable name", "'('", "'/'"])?;
+    Ok(Command::SortCases(keys, outfile))
 }
 
 pub(crate) fn rename_variables(p: &mut Parser) -> PResult<Command> {
