@@ -645,12 +645,14 @@ fn bar_chart(
         category_axis: Axis {
             title: shown.variable(&variables[0]),
             format: numeric_format(&variables[0]),
+            minimum: None,
             maximum: None,
             variable: Some(variables[0].name().to_string()),
         },
         value_axis: Axis {
             title: "Count".into(),
             format: chart::count_format(counts.iter().flatten().copied()),
+            minimum: None,
             maximum: None,
             variable: None,
         },

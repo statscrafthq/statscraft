@@ -218,6 +218,7 @@ impl Column<'_> {
                 true => String::new(),
                 false => self.format.clone(),
             },
+            minimum: None,
             maximum: None,
             variable: variable.map(|v| v.name().to_string()),
         }
@@ -1635,6 +1636,7 @@ fn categorical(
     let value_axis = Axis {
         title: title_of(2, value_title.clone()),
         format: value_format,
+        minimum: None,
         maximum: None,
         variable: None,
     };

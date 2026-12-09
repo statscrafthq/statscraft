@@ -239,6 +239,7 @@ impl Axis {
         Axis {
             title: title.into(),
             format: String::new(),
+            minimum: None,
             maximum: None,
             variable: None,
         }

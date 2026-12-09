@@ -10,12 +10,16 @@
 //!   the values of each case) or HILO (the highest and lowest value of each case, at most
 //!   three series).
 //! - MARK: a line where a variable changes its value, or at a date.
+//! - Under SPLIT FILE, SPLIT=UNIFORM (the default) scales the value axis by the whole file and
+//!   puts a reference line at the mean at the overall mean; SCALE scales each group by its own
+//!   values and puts the line at the group's mean.
 //!
 //! Choices where the manual is silent:
 //! - The charts are data: a line, area, drop-line or high-low chart; a reference line is one
 //!   more series of a single value, and marks are named in the footnote.
-//! - SPLIT=UNIFORM and SCALE both put the reference line at the mean of the group; the
-//!   common scale of UNIFORM is left to the drawing.
+//! - UNIFORM: the charts of the groups share the lowest and highest value plotted in any of
+//!   them as the bottom and top of the value axis; the overall mean is that of every value
+//!   plotted, after LN and differencing (each group differenced on its own).
 
 use crate::chart::{Axis, Category, ChartKind, Orientation, Series, Statistic};
 use crate::timeseries::{Values, read_series};
@@ -30,6 +34,38 @@ fn difference(x: &[Option<f64>], lag: usize) -> Values {
 }
 
 impl Engine {
+    /// SPLIT=UNIFORM under SPLIT FILE: the charts of the groups, from `from` on, share one value
+    /// axis, and a reference line at the mean moves to the mean of every value plotted.
+    pub(crate) fn uniform_split(&mut self, spec: &SeriesPlot, from: usize) {
+        let start = from.min(self.charts.len());
+        let charts = &mut self.charts[start..];
+        if charts.len() < 2 || spec.split_scale == Some(true) {
+            return;
+        }
+        let reference = |s: &Series| s.name == "Reference line";
+        let (mut lo, mut hi, mut sum, mut n) = (f64::INFINITY, f64::NEG_INFINITY, 0.0, 0.0);
+        let plotted = charts
+            .iter()
+            .flat_map(|c| c.series.iter().filter(|s| !reference(s)))
+            .flat_map(|s| s.values.iter().copied())
+            .filter(|v| v.is_finite());
+        for v in plotted {
+            (lo, hi, sum, n) = (lo.min(v), hi.max(v), sum + v, n + 1.0);
+        }
+        if n == 0.0 {
+            return;
+        }
+        for chart in charts {
+            chart.value_axis.minimum = Some(lo);
+            chart.value_axis.maximum = Some(hi);
+            if spec.reference == Some(PlotReference::Mean) {
+                for series in chart.series.iter_mut().filter(|s| reference(s)) {
+                    series.values.iter_mut().for_each(|v| *v = sum / n);
+                }
+            }
+        }
+    }
+
     /// The command over the previous successful one of its kind for APPLY.
     pub(crate) fn series_plot_spec(&mut self, command: &SeriesPlot) -> Result<SeriesPlot, Error> {
         let name = if command.casewise {

@@ -4390,8 +4390,11 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  the value or at the series mean. With several, JOIN links the values of each case and\n\
                  HILO shows only the highest and lowest of each case (up to three series). MARK names\n\
                  the cases where a variable changes, or a date given with DATE keywords, in the footnote,\n\
-                 which also lists the transformations. Under SPLIT FILE each group gets a chart; the\n\
-                 reference mean is the group's. USE limits the cases. APPLY repeats the previous\n\
+                 which also lists the transformations. Under SPLIT FILE each group gets a chart. With\n\
+                 SPLIT=UNIFORM (the default) the charts share one value axis, from the lowest to the\n\
+                 highest value plotted in any group, and the reference mean is that of every group; with\n\
+                 SCALE each chart has its own axis and the reference mean is the group's. USE limits the\n\
+                 cases. APPLY repeats the previous\n\
                  TSPLOT, or the model named in quotes (MOD_1, MOD_2, ... in the order the session made them), with the subcommands given now replacing its own.",
         example: "TSPLOT VARIABLES=river_level rainfall /FORMAT=JOIN /MARK=dam_open.",
         parse: ts_models::tsplot,

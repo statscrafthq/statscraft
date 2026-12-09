@@ -271,6 +271,9 @@ fn drawn(
         if let Some(maximum) = chart.value_axis.maximum {
             values.set_max(maximum);
         }
+        if let Some(minimum) = chart.value_axis.minimum {
+            values.set_min(minimum);
+        }
         if chart.series.len() == 1 {
             drawn.legend().set_hidden();
         }

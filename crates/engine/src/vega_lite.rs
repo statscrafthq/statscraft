@@ -96,6 +96,9 @@ impl Chart {
         if let Some(maximum) = self.value_axis.maximum {
             channel["scale"] = json!({ "domainMax": maximum });
         }
+        if let Some(minimum) = self.value_axis.minimum {
+            channel["scale"]["domainMin"] = json!(minimum);
+        }
         // marks that float over a span need not stand on zero
         if matches!(
             self.kind,

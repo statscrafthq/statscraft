@@ -491,6 +491,7 @@ fn pareto(chart: &mut Chart, cumulative: bool) {
     chart.second_axis = Some(Axis {
         title,
         format: chart::PERCENT_FORMAT.into(),
+        minimum: None,
         maximum: Some(100.0),
         variable: None,
     });
@@ -560,6 +561,7 @@ impl Context<'_> {
                 true => variable.format().to_string(),
                 false => String::new(),
             },
+            minimum: None,
             maximum: None,
             variable: Some(variable.name().to_string()),
         }
@@ -812,6 +814,7 @@ impl Context<'_> {
         let value_axis = Axis {
             title: value_title,
             format: items[0].format(&all),
+            minimum: None,
             maximum: None,
             variable: None,
         };
@@ -910,6 +913,7 @@ impl Context<'_> {
                 _ => "Value".into(),
             },
             format: procedure_format(vars[0].format(), Stat::Value),
+            minimum: None,
             maximum: None,
             variable: None,
         };

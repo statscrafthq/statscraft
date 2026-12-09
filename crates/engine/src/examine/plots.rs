@@ -109,6 +109,7 @@ impl Tables<'_> {
         Axis {
             title,
             format: procedure_format(&r.format, Stat::Value),
+            minimum: None,
             maximum: None,
             variable: None,
         }

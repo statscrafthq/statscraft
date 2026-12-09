@@ -494,6 +494,7 @@ fn chart(
                 true => analysis.format.clone(),
                 false => String::new(),
             },
+            minimum: None,
             maximum: None,
             variable: Some(analysis.name.clone()),
         },
@@ -501,6 +502,7 @@ fn chart(
             title: name.into(),
             format,
             // a top below the highest bar is too small and left to the drawing
+            minimum: None,
             maximum: spec.scale.filter(|n| !pie && *n >= top),
             variable: None,
         },
@@ -630,12 +632,14 @@ impl Histogram<'_> {
             category_axis: Axis {
                 title: self.heading.to_string(),
                 format: self.format.to_string(),
+                minimum: None,
                 maximum: None,
                 variable: Some(self.name.to_string()),
             },
             value_axis: Axis {
                 title: "Frequency".into(),
                 format: chart::count_format(counts.iter().copied()),
+                minimum: None,
                 maximum: self.scale.filter(|n| *n >= top),
                 variable: None,
             },

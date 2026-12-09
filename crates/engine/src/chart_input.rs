@@ -769,6 +769,7 @@ fn axis(channel: &Channel) -> Axis {
     Axis {
         title: channel.title(),
         format: String::new(),
+        minimum: None,
         maximum: None,
         variable: None,
     }

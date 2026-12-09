@@ -689,6 +689,8 @@ fn labels(chart: &Chart) -> Vec<String> {
 
 fn value_axis(chart: &Chart, values: &[Vec<f64>]) -> Axis {
     let (lo, hi) = value_range(chart, values);
+    // a bottom the command set, shared by the charts of several groups
+    let lo = chart.value_axis.minimum.map_or(lo, |m| lo.min(m));
     let maximum = match chart.grouping {
         Some(Grouping::Percent) => None,
         _ => chart.value_axis.maximum,

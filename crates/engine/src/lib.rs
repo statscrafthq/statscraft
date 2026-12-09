@@ -1583,7 +1583,10 @@ impl Engine {
             Command::Predict(range) => self.ts_predict = Some(range.clone()),
             Command::SeriesPlot(spec) => {
                 let spec = self.series_plot_spec(spec)?;
-                return self.procedure(&Command::SeriesPlot(Box::new(spec)));
+                let from = self.charts.len();
+                let tables = self.procedure(&Command::SeriesPlot(Box::new(spec.clone())))?;
+                self.uniform_split(&spec, from);
+                return Ok(tables);
             }
             Command::Curvefit(spec) => {
                 let resolved = self.curvefit_spec(spec)?;

@@ -164,6 +164,10 @@ pub struct Axis {
     /// that are text.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub format: String,
+    /// The bottom of the axis, when the command set one (a value axis shared by the charts of
+    /// several groups).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub minimum: Option<f64>,
     /// The top of the axis, when the syntax set one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub maximum: Option<f64>,
