@@ -551,9 +551,10 @@ fn tshow_lists_the_settings() {
 // is still analysed with all its cases, and every group gives what it gives without USE.
 #[test]
 fn season_ignores_use_under_split_file() {
+    // the first group has 8 cases: four full periods of 2
     let split = "COMPUTE g = ($CASENUM > 8).\nSPLIT FILE BY g.\n";
-    let with_use = run(&format!("{split}USE 1 THRU 8.\nSEASON visitors /PERIOD=4."));
-    let without = run(&format!("{split}SEASON visitors /PERIOD=4."));
+    let with_use = run(&format!("{split}USE 1 THRU 8.\nSEASON visitors /PERIOD=2."));
+    let without = run(&format!("{split}SEASON visitors /PERIOD=2."));
     let saf = values(&with_use, "SAF_1");
     assert!(saf[8..].iter().all(Option::is_some), "{saf:?}");
     same(&saf, &values(&without, "SAF_1"));
