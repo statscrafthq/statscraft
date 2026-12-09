@@ -279,6 +279,19 @@ fn fit_scaled(s: &Settings, units: &[Unit]) -> Result<Fit, Error> {
     let mut theta = vec![0.0; params];
     let mut c = s.estimate.unwrap_or(s.c);
     let free = s.estimate.is_some();
+    if free {
+        // Start from the fit with the rate held at its starting value. At theta = 0 every unit
+        // has the same linear predictor, so the intercept and the rate move every probability
+        // alike: the expected information is singular there, and the observed one often is too.
+        let held = Settings {
+            estimate: None,
+            c,
+            ..*s
+        };
+        if let Ok(start) = fit_scaled(&held, units) {
+            theta = start.theta;
+        }
+    }
     let mut ll = log_likelihood(s, units, &theta, c);
     let (mut iterations, mut converged) = (0, false);
     let singular =
