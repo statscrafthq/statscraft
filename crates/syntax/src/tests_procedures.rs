@@ -1036,7 +1036,13 @@ fn examine_errors() {
         (None, false)
     );
     assert_eq!(err("EXAMINE a /PLOT=SPREADLEVEL(x).").expected, ["a power"]);
-    assert!(message("EXAMINE a BY f BY g BY h.").contains("more than two crossed factors"));
+    // the manual sets no limit on the factors crossed in one term
+    let Command::Examine(three) = one("EXAMINE a BY f BY g BY h.") else {
+        panic!("not EXAMINE")
+    };
+    assert_eq!(three.factors.len(), 1);
+    assert_eq!(three.factors[0].len(), 3);
+    assert!(message("EXAMINE a BY f BY g TO h.").contains("single variable names"));
     assert!(message("EXAMINE a /PERCENTILES(0, 50).").contains("between 0 and 100"));
     assert!(message("EXAMINE a /MESTIMATORS=HAMPEL(3,2,8).").contains("0 < a <= b <= c"));
     assert!(message("EXAMINE a /MESTIMATORS=HUBER(1,2).").contains("takes 1 constant"));

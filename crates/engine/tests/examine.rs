@@ -373,6 +373,32 @@ fn examine_models_cells_and_labels() {
     assert_eq!(tables[0].row_headers, 2);
 }
 
+// Three factors crossed with BY make a cell of each combination of their values: here six
+// cells of one case each.
+#[test]
+fn examine_three_crossed_factors() {
+    let mut engine = Engine::default();
+    let tables = run(
+        &mut engine,
+        "DATA LIST FREE /y a b c.
+BEGIN DATA
+1 1 1 1 2 1 2 1 3 2 1 2 4 2 2 2 5 1 1 2 6 2 2 1
+END DATA.
+EXAMINE y BY a BY b BY c /NOTOTAL /PLOT=NONE.",
+    );
+    let summary = all(&tables, "Case Processing Summary")[0];
+    assert_eq!(summary.columns[1..4], ["a", "b", "c"]);
+    assert_eq!(summary.rows.len(), 6);
+    let valid = summary
+        .column_titles()
+        .iter()
+        .position(|t| t == "Cases / Valid / N")
+        .unwrap();
+    for row in &summary.rows {
+        close(&row[valid], 1.0);
+    }
+}
+
 #[test]
 fn examine_missing_values() {
     let mut engine = loaded("survey_basic.sav");

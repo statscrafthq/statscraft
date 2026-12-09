@@ -52,6 +52,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - The MIDPOINT rule of [PROPORTIONS](docs/commands/proportions.md) (/ONESAMPLE SUCCESS=MIDPOINT and /INDEPENDENTSAMPLES SELECT=MIDPOINT) now counts the cases whose value equals the middle of the range as at or above it: for data at 0.1, 0.15 and 0.2 the cases at 0.15 were put below the midpoint by a rounding error, and the group label showed 0.15000000000000002.
 - [ROC ANALYSIS](docs/commands/roc-analysis.md) /DESIGN GROUP SELECT=MIDPOINT puts the cases whose group value equals the middle of the range in the upper group, so decimal group values such as 0.1, 0.15 and 0.2 form the same groups as the same data in another unit.
 - [BAYES INDEPENDENT](docs/commands/bayes-independent.md) GROUP SELECT=MIDPOINT and [BAYES ONESAMPLE](docs/commands/bayes-onesample.md) binomial SUCCESS=MIDPOINT count the cases whose value equals the middle of the range as at or above it, so decimal data such as 0.1, 0.15 and 0.2 give the same groups and successes as the same data in another unit.
+- [EXAMINE](docs/commands/examine.md) takes three or more factors crossed with BY (`EXAMINE y BY a BY b BY c`); before, more than two were refused.
 
 ## 0.62.0 (2026-12-08)
 
