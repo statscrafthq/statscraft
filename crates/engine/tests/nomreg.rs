@@ -999,3 +999,55 @@ fn complete_separation_is_reported_even_when_the_fit_ends_before_the_check_start
         engine.warnings()
     );
 }
+
+/// Invented data with quasi-complete separation: the five cases with g = 1 are all in category
+/// 1, the ten with g = 2 are spread over 1, 2 and 3; x adds nothing that separates.
+const QUASI: &str = "DATA LIST FREE /y g x.
+BEGIN DATA.
+1 1 0.3 1 1 1.2 1 1 0.7 1 1 0.5 1 1 1.1
+2 2 0.6 1 2 0.2 3 2 1.3 2 2 0.9 3 2 0.4 2 2 1.0 1 2 0.8 2 2 0.1 3 2 1.4 3 2 0.6
+END DATA.
+";
+
+/// Quasi-complete separation when LCONVERGE ends the fit: the likelihood rises without end as
+/// the g = 1 effect on the first logit grows (lab/oracles/w4d-separation), so that estimate does
+/// not exist. LCONVERGE stopped the iterations near 13.6 with a standard error of 283, long
+/// before the information matrix is singular, and nothing was said. The iterations are now
+/// continued without LCONVERGE to look: a warning names the separation and no standard error
+/// is shown, with or without a covariate. A fit that LCONVERGE ends at a true maximum keeps its
+/// standard errors.
+#[test]
+fn quasi_complete_separation_is_found_when_lconverge_ends_the_fit() {
+    for model in ["y BY g", "y BY g WITH x"] {
+        let mut engine = Engine::default();
+        let t = run(
+            &mut engine,
+            &format!("{QUASI}NOMREG {model} /CRITERIA = LCONVERGE(0.0001) /PRINT = PARAMETER."),
+        );
+        assert!(
+            engine.warnings().iter().any(|w| w.contains("separation")),
+            "{model}: {:?}",
+            engine.warnings()
+        );
+        for row in ["1 / Intercept", "1 / [g=1]", "2 / [g=1]"] {
+            assert!(
+                matches!(cell(&t, PE, row, "Std. Error"), Cell::Empty),
+                "{model} {row}: {:?}",
+                cell(&t, PE, row, "Std. Error")
+            );
+        }
+    }
+    let mut engine = Engine::default();
+    let t = run(
+        &mut engine,
+        &format!(
+            "{DATA}NOMREG mode BY district WITH km /CRITERIA = LCONVERGE(0.0001) /PRINT = PARAMETER."
+        ),
+    );
+    assert!(
+        !engine.warnings().iter().any(|w| w.contains("separation")),
+        "{:?}",
+        engine.warnings()
+    );
+    assert!(value(&t, PE, "1 / km", "Std. Error") > 0.0);
+}
