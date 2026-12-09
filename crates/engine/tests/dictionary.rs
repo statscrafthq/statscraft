@@ -488,7 +488,8 @@ fn long_document_lines_are_split_between_characters() {
     let mut s = session();
     let long = "x".repeat(90);
     let edge = format!("{}õõ", "y".repeat(79));
-    run(&mut s, &format!("DOCUMENT {long}.\nADD DOCUMENT '{edge}'."));
+    // DOCUMENT takes long lines (ADD DOCUMENT refuses a line over 80 bytes, as the manual says)
+    run(&mut s, &format!("DOCUMENT {long}.\nDOCUMENT {edge}."));
     let file = format!("statscraft-documents-{}.sav", std::process::id());
     let path = std::env::temp_dir().join(file);
     s.dataset().unwrap().write_sav(&path).unwrap();

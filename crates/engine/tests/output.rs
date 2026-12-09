@@ -215,6 +215,8 @@ fn clear_transformations_drops_a_write_behind_commands_that_take_effect_at_once(
     assert_eq!(
         std::fs::read_to_string(&made)
             .unwrap()
+            // WRITE starts the file with a byte order mark
+            .trim_start_matches('\u{feff}')
             .split_whitespace()
             .collect::<Vec<_>>(),
         ["1", "2", "3"]
@@ -641,7 +643,12 @@ fn print_table_records_and_errors() {
         result.commands[1].warnings,
         ["RECORDS=1 does not match the 2 lines given; RECORDS is ignored"]
     );
-    assert!(fails(&mut s, "PRINT /id name (F3).\nEXECUTE.").contains("2 variables but 1 formats"));
+    // one format after a list goes to every variable of it, so a string among them needs A
+    assert!(fails(&mut s, "PRINT /id name (F3).\nEXECUTE.").contains("give it an A format"));
+    assert!(
+        fails(&mut s, "PRINT /id name score (F3, A6).\nEXECUTE.")
+            .contains("3 variables but 2 formats")
+    );
     assert!(fails(&mut s, "PRINT /name (F3).\nEXECUTE.").contains("give it an A format"));
     assert!(fails(&mut s, "PRINT /id score 1-5.\nEXECUTE.").contains("shared equally"));
     assert!(fails(&mut s, "PRINT /nothing.\nEXECUTE.").contains("unknown variable"));

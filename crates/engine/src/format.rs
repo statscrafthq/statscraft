@@ -522,26 +522,25 @@ pub(crate) fn procedure_format(format: &str, stat: Stat) -> String {
     }
 }
 
-/// Below this size a number without a format is rounding noise (the mean of symmetric data
-/// less its centre, say), shown as 0 in two decimals.
-pub(crate) const NOISE: f64 = 1e-10;
-
 /// The decimals a number without a format shows: none for a whole number, else two, or for a
-/// number so near 0 that two would show 0, enough for two significant digits (from 1E-10 up).
-pub(crate) fn plain_decimals(n: f64) -> usize {
+/// number so near 0 that two would show 0, enough for two significant digits. None: nearer 0
+/// than 1E-10, shown in E notation.
+pub(crate) fn plain_decimals(n: f64) -> Option<usize> {
     let size = n.abs();
-    if n.fract() == 0.0 || !n.is_finite() || size >= 0.005 || size < NOISE {
-        return usize::from(n.fract() != 0.0) * 2;
+    if n.fract() == 0.0 || !n.is_finite() || size >= 0.005 {
+        return Some(usize::from(n.fract() != 0.0) * 2);
     }
     // a value just below a power of 10 can round up to it, which still shows two digits
-    (-size.log10()).ceil() as usize + 1
+    let decimals = (-size.log10()).ceil() as usize + 1;
+    (decimals <= 11).then_some(decimals)
 }
 
-/// A number without a format, as `plain_decimals` says; noise shows as 0.00, never -0.00.
+/// A number without a format, as `plain_decimals` says.
 pub(crate) fn plain_text(n: f64) -> String {
-    let decimals = plain_decimals(n);
-    let n = if n.abs() < NOISE { 0.0 } else { n };
-    format!("{n:.decimals$}")
+    match plain_decimals(n) {
+        Some(decimals) => format!("{n:.decimals$}"),
+        None => format!("{n:.1E}"),
+    }
 }
 
 /// The formats of a table in the shape of `rows`, `of(row, column)` for each cell; empty when no
