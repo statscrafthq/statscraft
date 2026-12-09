@@ -10,7 +10,7 @@ Make a named dataset the active one.
 DATASET ACTIVATE name [WINDOW=ASIS | FRONT].
 ```
 
-The dataset that was active stays open when it has a name, else it is closed.
+The dataset that was active stays open when it has a name, else it is closed. WINDOW is accepted and has no effect.
 
 ## Example
 

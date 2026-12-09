@@ -11,7 +11,9 @@ LIST [[VARIABLES=]varlist] [/CASES=[FROM n] [TO n] [BY n]] [/FORMAT=[NUMBERED | 
      [WRAP | SINGLE]].
 ```
 
-Values show in their print format; system-missing is a period. NUMBERED adds the case number. Follows FILTER and SPLIT FILE.
+Values show in their print format; system-missing is a period. NUMBERED adds the case number. WRAP and SINGLE are accepted and change nothing: every listed variable is shown.
+
+Follows FILTER and SPLIT FILE.
 
 ## Example
 

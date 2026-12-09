@@ -11,7 +11,7 @@ DISPLAY [SORTED] [NAMES | INDEX | VARIABLES | LABELS | DICTIONARY | ATTRIBUTES |
          | SCRATCH | VECTOR | MACROS | DOCUMENTS | FILE LABEL] [/VARIABLES=varlist].
 ```
 
-NAMES (the default): names. INDEX: names and positions. VARIABLES: also formats and missing values. LABELS: positions and labels. DICTIONARY: everything, value labels included.
+NAMES (the default): names. INDEX: names and positions. VARIABLES: also formats and missing values. LABELS: positions and labels. DICTIONARY: what VARIABLES and LABELS show, with level, role, column width, alignment and value labels; attributes, documents and the file label have their own keywords.
 
 ATTRIBUTES: custom attributes except those starting with @ or \$@; @ATTRIBUTES all of them.
 

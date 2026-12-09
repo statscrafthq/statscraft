@@ -10,7 +10,7 @@ Copy the active dataset, as it is now, into a named dataset.
 DATASET COPY name [WINDOW=MINIMIZED | HIDDEN | FRONT].
 ```
 
-A dataset that had the name is replaced, with a warning. When the active dataset has the name, the copy takes it and the active dataset is left without a name.
+A dataset that had the name is replaced, with a warning. When the active dataset has the name, the copy takes it and the active dataset is left without a name. WINDOW is accepted and has no effect.
 
 ## Example
 

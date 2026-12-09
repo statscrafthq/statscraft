@@ -6596,7 +6596,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         name: "DATASET ACTIVATE",
         summary: "Make a named dataset the active one.",
         syntax: "DATASET ACTIVATE name [WINDOW=ASIS | FRONT].\n\
-                 The dataset that was active stays open when it has a name, else it is closed.",
+                 The dataset that was active stays open when it has a name, else it is closed. WINDOW is accepted\n\
+                 and has no effect.",
         example: "DATASET ACTIVATE survey.",
         parse: session_commands::dataset_activate,
     },
@@ -6605,14 +6606,16 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         summary: "Copy the active dataset, as it is now, into a named dataset.",
         syntax: "DATASET COPY name [WINDOW=MINIMIZED | HIDDEN | FRONT].\n\
                  A dataset that had the name is replaced, with a warning. When the active dataset has the\n\
-                 name, the copy takes it and the active dataset is left without a name.",
+                 name, the copy takes it and the active dataset is left without a name. WINDOW is accepted and has\n\
+                 no effect.",
         example: "DATASET COPY men.",
         parse: session_commands::dataset_copy,
     },
     CommandSpec {
         name: "DATASET DECLARE",
         summary: "Reserve a dataset name for a dataset that a later command creates.",
-        syntax: "DATASET DECLARE name [WINDOW=MINIMIZED | HIDDEN | FRONT].",
+        syntax: "DATASET DECLARE name [WINDOW=MINIMIZED | HIDDEN | FRONT].\n\
+                 WINDOW is accepted and has no effect.",
         example: "DATASET DECLARE results.",
         parse: session_commands::dataset_declare,
     },
@@ -6922,7 +6925,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         syntax: "DISPLAY [SORTED] [NAMES | INDEX | VARIABLES | LABELS | DICTIONARY | ATTRIBUTES | @ATTRIBUTES\n\
                  \x20        | SCRATCH | VECTOR | MACROS | DOCUMENTS | FILE LABEL] [/VARIABLES=varlist].\n\
                  NAMES (the default): names. INDEX: names and positions. VARIABLES: also formats and missing\n\
-                 values. LABELS: positions and labels. DICTIONARY: everything, value labels included.\n\
+                 values. LABELS: positions and labels. DICTIONARY: what VARIABLES and LABELS show, with level, role,\n\
+                 column width, alignment and value labels; attributes, documents and the file label have their own\n\
+                 keywords.\n\
                  ATTRIBUTES: custom attributes except those starting with @ or $@; @ATTRIBUTES all of them.\n\
                  MACROS: the names of the macros defined in this run and the runs of the session before,\n\
                  sorted. SORTED sorts by name; /VARIABLES limits the list.",
@@ -7006,7 +7011,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         syntax: "LIST [[VARIABLES=]varlist] [/CASES=[FROM n] [TO n] [BY n]] [/FORMAT=[NUMBERED | UNNUMBERED]\n\
                  \x20    [WRAP | SINGLE]].\n\
                  Values show in their print format; system-missing is a period. NUMBERED adds the case\n\
-                 number. Follows FILTER and SPLIT FILE.",
+                 number. WRAP and SINGLE are accepted and change nothing: every listed variable is shown.\n\
+                 Follows FILTER and SPLIT FILE.",
         example: "LIST VARIABLES=id age /CASES=FROM 1 TO 10 /FORMAT=NUMBERED.",
         parse: session_commands::list,
     },
@@ -7608,7 +7614,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  format or columns is not. System-missing shows as a period. OUTFILE writes the lines to a\n\
                  file, each starting with a blank (the carriage control), replaced on each data pass.\n\
                  TABLE shows where each variable goes.",
-        example: "PRINT /id name (A10) score (F6.2).",
+        example: "PRINT /id * name (A10) score (F6.2).",
         parse: output::print,
     },
     CommandSpec {

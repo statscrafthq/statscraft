@@ -20,7 +20,7 @@ TABLE shows where each variable goes.
 ## Example
 
 ```text
-PRINT /id name (A10) score (F6.2).
+PRINT /id * name (A10) score (F6.2).
 ```
 
 `statscraft help PRINT` prints the same text in the terminal. [All commands](README.md)

@@ -10,6 +10,8 @@ Reserve a dataset name for a dataset that a later command creates.
 DATASET DECLARE name [WINDOW=MINIMIZED | HIDDEN | FRONT].
 ```
 
+WINDOW is accepted and has no effect.
+
 ## Example
 
 ```text
