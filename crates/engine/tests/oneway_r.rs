@@ -1055,7 +1055,10 @@ WEIGHT BY w.
                 "ONEWAY y BY g /CONTRAST=-1 1 0 0 /CONTRAST=1 0 0 -1 /ES=OVERALL CONTRAST({standardizer})."
             ),
         );
-        let overall = tables.iter().find(|t| t.title == "ANOVA Effect Sizes").unwrap();
+        let overall = tables
+            .iter()
+            .find(|t| t.title == "ANOVA Effect Sizes")
+            .unwrap();
         check(
             &numbers(overall, 2),
             &[
@@ -1072,7 +1075,10 @@ WEIGHT BY w.
             .find(|t| t.title == "Contrast Effect Sizes")
             .unwrap();
         // standardizer, point estimate and lower limit (the upper one is checked below)
-        let rows: Vec<Vec<f64>> = numbers(contrasts, 3).iter().map(|r| r[..3].to_vec()).collect();
+        let rows: Vec<Vec<f64>> = numbers(contrasts, 3)
+            .iter()
+            .map(|r| r[..3].to_vec())
+            .collect();
         check(&rows, &expected, standardizer);
     }
     // the upper limits of the pooled standardizer

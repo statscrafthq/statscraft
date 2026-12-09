@@ -35,8 +35,8 @@ use crate::dist::{
 use crate::examine::Distribution;
 use crate::glm::levene_of;
 use crate::matrix_file::{Materials, MatrixRows};
-use crate::ttest::noncentral_limits;
 use crate::means::is_valid;
+use crate::ttest::noncentral_limits;
 use crate::{Cell, Engine, Error, Table};
 use statscraft_data::{Dataset, Values, Variable};
 use statscraft_syntax::{ContrastStandardizer, DunnettSide, Oneway, PercentileMethod, Posthoc};
@@ -1133,7 +1133,10 @@ impl Engine {
                 let f = ms_between / ms_within;
                 let lambda = |p: f64| noncentral_f_parameter(f, df1, df2, p);
                 let eta_of = |l: f64| l / (l + df1 + df2 + 1.0);
-                let (low, high) = (eta_of(lambda(1.0 - alpha / 2.0)), eta_of(lambda(alpha / 2.0)));
+                let (low, high) = (
+                    eta_of(lambda(1.0 - alpha / 2.0)),
+                    eta_of(lambda(alpha / 2.0)),
+                );
                 let epsilon = |e: f64| e - df1 / df2 * (1.0 - e);
                 let omega_fixed = |e: f64| (df_total * e - df1) / (df2 + 1.0 - e);
                 let omega_random =
@@ -1288,11 +1291,7 @@ impl Engine {
                         // Cohen's d with the limits from the noncentral t, and Hedges'
                         // correction: the pooled sd of all groups or of the groups in the
                         // contrast
-                        let root = groups
-                            .iter()
-                            .map(|(c, g)| c * c / g.w)
-                            .sum::<f64>()
-                            .sqrt();
+                        let root = groups.iter().map(|(c, g)| c * c / g.w).sum::<f64>().sqrt();
                         let (s, df) = match standardizer {
                             ContrastStandardizer::Pooled => (ms_within.sqrt(), df_within),
                             ContrastStandardizer::Group => {
@@ -1314,7 +1313,11 @@ impl Engine {
                         .enumerate()
                         {
                             contrast_effects.push(vec![
-                                if i == 0 && r == 0 { name() } else { Cell::Empty },
+                                if i == 0 && r == 0 {
+                                    name()
+                                } else {
+                                    Cell::Empty
+                                },
                                 if r == 0 {
                                     Cell::Number((i + 1) as f64)
                                 } else {
@@ -1458,7 +1461,15 @@ impl Engine {
             if let Some(standardizer) = command.es_contrast {
                 let mut table = with_ci(simple(
                     "Contrast Effect Sizes".into(),
-                    &["", "", "", "Standardizer", "Point Estimate", "Lower", "Upper"],
+                    &[
+                        "",
+                        "",
+                        "",
+                        "Standardizer",
+                        "Point Estimate",
+                        "Lower",
+                        "Upper",
+                    ],
                     contrast_effects,
                 ));
                 table.caption = Some(match standardizer {

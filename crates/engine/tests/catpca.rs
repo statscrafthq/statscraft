@@ -1134,11 +1134,11 @@ fn a_variable_with_one_category_is_left_out() {
         let mut engine = Engine::default();
         let t = run(
             &mut engine,
-            &format!(
-                "{DATA}COMPUTE k = 1.\nCATPCA {analysis} /ANALYSIS={analysis} (LEVEL=NUME)."
-            ),
+            &format!("{DATA}COMPUTE k = 1.\nCATPCA {analysis} /ANALYSIS={analysis} (LEVEL=NUME)."),
         );
-        let rows = (0..3).map(|r| numbers_of(&t, "Model Summary", r, 1)).collect();
+        let rows = (0..3)
+            .map(|r| numbers_of(&t, "Model Summary", r, 1))
+            .collect();
         (rows, engine.warnings().to_vec())
     };
     let (with_k, warnings) = summary("taste price service k");
@@ -1150,7 +1150,9 @@ fn a_variable_with_one_category_is_left_out() {
         }
     }
     assert!(
-        warnings.iter().any(|w| w.contains("k has a single category")),
+        warnings
+            .iter()
+            .any(|w| w.contains("k has a single category")),
         "{warnings:?}"
     );
     assert!(none.iter().all(|w| !w.contains("single category")));
@@ -1164,5 +1166,8 @@ fn a_variable_with_one_category_is_left_out() {
     let error = run_error(&format!(
         "{DATA}COMPUTE k = 1.\nCATPCA taste k /ANALYSIS=taste k (LEVEL=NUME)."
     ));
-    assert!(error.contains("fewer than two analysis variables"), "{error}");
+    assert!(
+        error.contains("fewer than two analysis variables"),
+        "{error}"
+    );
 }

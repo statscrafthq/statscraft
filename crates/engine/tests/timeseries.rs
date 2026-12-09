@@ -584,11 +584,12 @@ fn curvefit_names_why_a_model_is_not_fitted() {
         r.warnings
     );
     // three distinct values of the independent cannot carry the four cubic parameters
-    let r = run(
-        "COMPUTE few = MOD($CASENUM, 3).\nCURVEFIT /VARIABLES=visitors WITH few /MODEL=CUBIC.",
-    );
+    let r =
+        run("COMPUTE few = MOD($CASENUM, 3).\nCURVEFIT /VARIABLES=visitors WITH few /MODEL=CUBIC.");
     assert!(
-        r.warnings.iter().any(|w| w.contains("too few distinct cases")),
+        r.warnings
+            .iter()
+            .any(|w| w.contains("too few distinct cases")),
         "{:?}",
         r.warnings
     );

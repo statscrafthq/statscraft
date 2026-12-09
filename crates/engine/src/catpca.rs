@@ -750,7 +750,10 @@ impl Engine {
             if flat.is_empty() {
                 break prep;
             }
-            let names: Vec<&str> = flat.iter().map(|&j| prep.analysis_names[j].as_str()).collect();
+            let names: Vec<&str> = flat
+                .iter()
+                .map(|&j| prep.analysis_names[j].as_str())
+                .collect();
             if prep.active_vars.len() - flat.len() < 2 {
                 return Err(Error(format!(
                     "{WHO}: {} {} a single category among the active cases, which leaves fewer than two analysis variables",
@@ -783,7 +786,8 @@ impl Engine {
                        order: &[String],
                        allowed: &[String]|
          -> Result<Vec<String>, Error> {
-            let has = |list: &[String], name: &str| list.iter().any(|v| v.eq_ignore_ascii_case(name));
+            let has =
+                |list: &[String], name: &str| list.iter().any(|v| v.eq_ignore_ascii_case(name));
             let widen = |list: &[String]| -> Vec<String> {
                 match left_out.iter().all(|l| has(list, l)) {
                     true => list.to_vec(),
@@ -792,10 +796,12 @@ impl Engine {
             };
             // a list of analysis variables drops them; one of all VARIABLES (labels) keeps them
             let analysis_only = !left_out.iter().all(|l| has(allowed, l));
-            Ok(crate::optimal_scaling::resolve(who, items, &widen(order), &widen(allowed))?
-                .into_iter()
-                .filter(|name| !(analysis_only && has(&left_out, name)))
-                .collect())
+            Ok(
+                crate::optimal_scaling::resolve(who, items, &widen(order), &widen(allowed))?
+                    .into_iter()
+                    .filter(|name| !(analysis_only && has(&left_out, name)))
+                    .collect(),
+            )
         };
         let mut warnings = prep.warnings.clone();
         let fixed = prep.fixed;

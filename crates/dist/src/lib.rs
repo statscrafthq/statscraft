@@ -949,9 +949,18 @@ mod noncentral_f_parameter_tests {
     #[test]
     fn the_noncentrality_agrees_with_r() {
         let close = |a: f64, b: f64| assert!((a - b).abs() <= 1e-7 * b.max(1.0), "{a} for {b}");
-        close(noncentral_f_parameter(32.2039049567398, 3.0, 18.0, 0.975), 34.765925725947);
-        close(noncentral_f_parameter(32.2039049567398, 3.0, 18.0, 0.025), 180.967382140946);
-        close(noncentral_f_parameter(2.5, 2.0, 30.0, 0.025), 16.7789842372426);
+        close(
+            noncentral_f_parameter(32.2039049567398, 3.0, 18.0, 0.975),
+            34.765925725947,
+        );
+        close(
+            noncentral_f_parameter(32.2039049567398, 3.0, 18.0, 0.025),
+            180.967382140946,
+        );
+        close(
+            noncentral_f_parameter(2.5, 2.0, 30.0, 0.025),
+            16.7789842372426,
+        );
         assert_eq!(noncentral_f_parameter(2.5, 2.0, 30.0, 0.975), 0.0);
         assert_eq!(noncentral_f_parameter(0.4, 2.0, 30.0, 0.975), 0.0);
     }

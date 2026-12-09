@@ -764,7 +764,11 @@ fn oneway() {
         (true, Some(S::Group))
     );
     assert!(err("ONEWAY a BY g /ES.").message.contains("OVERALL"));
-    assert!(err("ONEWAY a BY g /ES=CONTRAST(ALL).").message.contains("GROUP"));
+    assert!(
+        err("ONEWAY a BY g /ES=CONTRAST(ALL).")
+            .message
+            .contains("GROUP")
+    );
     assert_eq!(
         tests("ONEWAY a BY g /POSTHOC=WALLER."),
         [Posthoc::Waller(100)]

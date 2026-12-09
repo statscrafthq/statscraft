@@ -3,9 +3,8 @@
 
 use crate::ast::{
     Command, ContrastStandardizer, Correlations, CorrelationsCi, CorrelationsLayout, DunnettSide,
-    Means, MeansCell as M,
-    MeansMissing, NonparCi, NonparCorr, Oneway, Posthoc, SpearmanSe, Standardizer, TTest,
-    TTestGroups, TTestPairs, VarItem,
+    Means, MeansCell as M, MeansMissing, NonparCi, NonparCorr, Oneway, Posthoc, SpearmanSe,
+    Standardizer, TTest, TTestGroups, TTestPairs, VarItem,
 };
 use crate::error::SyntaxError;
 use crate::lexer::{Punct, TokenKind};
