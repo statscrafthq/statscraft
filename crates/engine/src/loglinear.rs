@@ -26,9 +26,10 @@
 //!   fitted to the counts plus DELTA, which stay in the cells, so its residuals are 0; other
 //!   models drop DELTA after the first step. The row totals of the fit are those of the data.
 //!   The loop of the GENLOG procedure does the Newton-Raphson steps; it stops when no expected
-//!   count moves by CONVERGE (absolutely or relatively) and the score is below CONVERGE, or
-//!   after ITERATE steps (the manual states a test on the change of the linear predictor; the
-//!   fit then differs from the manual's stop only in the last digits).
+//!   count moves by CONVERGE (absolutely or relatively) and the score is below CONVERGE (both
+//!   absolute ones times the mean count when that is below 1), or after ITERATE steps (the
+//!   manual states a test on the change of the linear predictor; the fit then differs from the
+//!   manual's stop only in the last digits).
 //! - Parameter estimates have standard errors from the inverse information, z values and 95%
 //!   intervals; COR is their correlation matrix. Neither is shown when an expected count is 0.
 //! - Pearson and likelihood-ratio chi-square, df = I (J - 1) - p - E with p the parameters
