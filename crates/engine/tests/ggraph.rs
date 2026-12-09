@@ -499,3 +499,138 @@ fn median_and_count_intervals_agree_with_the_error_bars_of_graph() {
     close(&column("field COUNTCI(95)", "COUNTCI_95_HIGH"), &up);
     close(&column("field COUNTCI(95)", "COUNTCI_95_LOW"), &down);
 }
+
+/// Six made-up respondents: the fruits they eat (a dichotomy set, 1 counted), the colours they
+/// pick in two choices (a category set), a group, a score and a weight (the sixth weighs 0).
+const BASKET: &str = "DATA LIST LIST /f1 f2 f3 p1 p2 g x w.
+BEGIN DATA
+1 0 1 1 2 1 10 1
+0 1 0 2 2 1 20 2
+1 1 0 3 . 2 30 1
+0 0 0 . . 2 40 1
+1 0 0 1 3 2 50 1
+0 1 1 2 1 1 60 0
+END DATA.
+VARIABLE LABELS f1 'Apple' f2 'Pear' f3 'Plum'.
+VALUE LABELS p1 1 'Red' 2 'Green' /p2 3 'Blue'.
+MRSETS /MDGROUP NAME=$fruit VARIABLES=f1 f2 f3 VALUE=1 LABEL='Fruit eaten'
+  /MCGROUP NAME=$pick VARIABLES=p1 p2 LABEL='Colours picked'.
+WEIGHT BY w.
+";
+
+/// The chart of a GGRAPH on the basket data: `variables` drawn as bars of `value` by `name`.
+fn basket(variables: &str, name: &str, value: &str) -> Chart {
+    let source = format!(
+        "{BASKET}{}",
+        program(
+            variables,
+            &format!(
+                "DATA: k=col(source(s), name(\"{name}\"), unit.category())\n\
+                 DATA: v=col(source(s), name(\"{value}\"))\n\
+                 ELEMENT: interval(position(k*v))"
+            ),
+        )
+    );
+    let (commands, errors) = parse(&source);
+    assert!(errors.is_empty(), "{errors:?}");
+    let mut engine = Engine::default();
+    for command in &commands {
+        engine.execute(&command.command).unwrap_or_else(|e| panic!("{e}"));
+    }
+    engine.take_charts().remove(0)
+}
+
+#[test]
+fn multiple_response_sets_count_cases_and_responses() {
+    // a dichotomy set: each variable holding 1 is a category, named by its label
+    let fruit = basket("$fruit COUNT()", "$fruit", "COUNT");
+    assert_eq!(labels(&fruit), ["Apple", "Pear", "Plum"]);
+    // Apple: cases 1, 3, 5; Pear: case 2 (weight 2) and 3; Plum: case 1; case 4 has none
+    close(&fruit.series[0].values, &[3.0, 3.0, 1.0]);
+    // in a dichotomy set a response is a category of a case, so RESPONSES equals COUNT
+    let responses = basket("$fruit RESPONSES()", "$fruit", "RESPONSES");
+    close(&responses.series[0].values, &[3.0, 3.0, 1.0]);
+    // a summary function takes every case with the response: Pear is (2 * 20 + 30) / 3
+    let mean = basket("$fruit MEAN(x)", "$fruit", "MEAN_x");
+    close(&mean.series[0].values, &[30.0, 70.0 / 3.0, 10.0]);
+    // a renamed set
+    let renamed = basket("$fruit[NAME=\"fr\"] COUNT()", "fr", "COUNT");
+    close(&renamed.series[0].values, &[3.0, 3.0, 1.0]);
+    // a category set: its values, labelled by the first variable that labels them; case 2
+    // picks Green twice and counts once, or twice with RESPONSES(DUP)
+    let pick = basket("$pick COUNT()", "$pick", "COUNT");
+    assert_eq!(labels(&pick), ["Red", "Green", "Blue"]);
+    close(&pick.series[0].values, &[2.0, 3.0, 2.0]);
+    let nodup = basket("$pick RESPONSES(NODUP)", "$pick", "RESPONSES_NODUP");
+    close(&nodup.series[0].values, &[2.0, 3.0, 2.0]);
+    let dup = basket("$pick RESPONSES(DUP)", "$pick", "RESPONSES_DUP");
+    close(&dup.series[0].values, &[2.0, 5.0, 2.0]);
+}
+
+#[test]
+fn multiple_response_set_errors() {
+    let run = |variables: &str| {
+        let source = format!(
+            "{BASKET}{}",
+            program(variables, "DATA: v=col(source(s), name(\"COUNT\"))")
+        );
+        let (commands, errors) = parse(&source);
+        if let Some(e) = errors.first() {
+            return e.message.clone();
+        }
+        let mut engine = Engine::default();
+        for command in &commands {
+            if let Err(e) = engine.execute(&command.command) {
+                return e.to_string();
+            }
+        }
+        panic!("no error for {variables}");
+    };
+    assert!(run("$fruit RESPONSES(DUP)").contains("for a dichotomy set write RESPONSES()"));
+    assert!(run("$nothing COUNT()").contains("unknown multiple response set $nothing"));
+}
+
+#[test]
+fn datafilter_keeps_the_listed_values() {
+    let bars = |filter: &str| {
+        one(&program(
+            &format!("field COUNT() DATAFILTER={filter}"),
+            &format!(
+                "{FIELD}\nDATA: count=col(source(s), name(\"COUNT\"))\n\
+                 ELEMENT: interval(position(field*count))"
+            ),
+        ))
+    };
+    let two = bars("field(VALUES=1 2)");
+    assert_eq!(labels(&two), ["North", "South"]);
+    close(&two.series[0].values, &[4.0, 2.0]);
+    // a string variable that is not drawn: apples only (North 1 + 2, South 1, East 1)
+    let apples = bars("crop(VALUES=a)");
+    close(&apples.series[0].values, &[3.0, 1.0, 1.0]);
+    // every field value has a label: ALL with EXCLUDE keeps them all
+    let all = bars("field(VALUES=ALL UNLABELED=EXCLUDE)");
+    close(&all.series[0].values, &[4.0, 2.0, 2.0]);
+    // a value without a label stays unless UNLABELED=EXCLUDE
+    let mut labelled = format!("{DATA}VALUE LABELS field 1 'North' 2 'South' 9 'Unknown'.\n");
+    labelled.push_str(&program(
+        "field COUNT() DATAFILTER=field(VALUES=1)",
+        &format!(
+            "{FIELD}\nDATA: count=col(source(s), name(\"COUNT\"))\n\
+             ELEMENT: interval(position(field*count))"
+        ),
+    ));
+    let run = |source: &str| {
+        let (commands, errors) = parse(source);
+        assert!(errors.is_empty(), "{errors:?}");
+        let mut engine = Engine::default();
+        for command in &commands {
+            engine.execute(&command.command).unwrap_or_else(|e| panic!("{e}"));
+        }
+        engine.take_charts().remove(0)
+    };
+    // VALUE LABELS replaces the labels: South is labelled and left out, East (3) has no label
+    // now and stays
+    close(&run(&labelled).series[0].values, &[4.0, 2.0]);
+    let excluded = labelled.replace("(VALUES=1)", "(VALUES=1 UNLABELED=EXCLUDE)");
+    close(&run(&excluded).series[0].values, &[4.0]);
+}

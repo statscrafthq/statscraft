@@ -5724,12 +5724,13 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         summary: "A chart from a graph dataset and a chart program in BEGIN GPL: bars (clustered, stacked), lines, areas, points, a pie or a histogram.",
         syntax: "GGRAPH /GRAPHDATASET NAME=\"name\" VARIABLES=item ... [TRANSFORM=NO | VARSTOCASES(SUMMARY=\"n\" INDEX=\"n\" [HIGH=\"n\" LOW=\"n\"])]\n\
                  \x20             [MISSING=LISTWISE | VARIABLEWISE] [REPORTMISSING=NO | YES] [CASELIMIT=n]\n\
+                 \x20             [DATAFILTER=var(VALUES=value ... | ALL [UNLABELED=INCLUDE | EXCLUDE]) ...]\n\
                  \x20      /GRAPHSPEC SOURCE=INLINE [LABEL=\"text\"].\n\
                  BEGIN GPL\n\
                  chart program\n\
                  END GPL.\n\
                  item: a variable (ALL and TO allowed) with an optional [NAME=\"new\" LEVEL=SCALE | NOMINAL | ORDINAL],\n\
-                 or a function with an optional [NAME=\"new\"]: COUNT(), MINIMUM MAXIMUM VALIDN SUM MEAN STDDEV\n\
+                 a multiple response set $name with an optional [NAME=\"new\"], or a function with an optional [NAME=\"new\"]: COUNT(), MINIMUM MAXIMUM VALIDN SUM MEAN STDDEV\n\
                  VARIANCE MEDIAN GMEDIAN MODE (var), PTILE GPTILE PLT PGT NLT NGT NLE PLE NEQ PEQ NGE PGE (var, x), PIN NIN\n\
                  (var, low, high), CASEVALUE(var). The interval functions MEANCI MEDIANCI (var, level), MEANSD MEANSE\n\
                  (var, k) and COUNTCI(level) give a value and the two ends of its interval, as the error bars of\n\
@@ -5747,6 +5748,16 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  the INDEX column with the value in the SUMMARY column, and the ends of an interval function in the\n\
                  HIGH and LOW columns (#HIGH and #LOW unless named; missing for a function without an interval).\n\
                  CASELIMIT keeps the first n rows.\n\
+                 A multiple response set (from MRSETS) is a category column named after it, $ included: the\n\
+                 variables of a dichotomy set that hold its counted value, or the values of a category set (labelled\n\
+                 by the first of its variables that labels the value). A case falls in each of its categories, or in\n\
+                 none; COUNT and the other functions take it once in each. RESPONSES() counts the responses of a\n\
+                 dichotomy set; for a category set RESPONSES(DUP) counts a value that two variables of a case give\n\
+                 twice, RESPONSES(NODUP) or RESPONSES() once. A set needs a function other than CASEVALUE.\n\
+                 DATAFILTER keeps the cases whose value of each named variable is listed in VALUES (text as words or\n\
+                 in quotes; the text ALL in quotes). A value not listed stays when it has no value label, unless\n\
+                 UNLABELED=EXCLUDE. VALUES=ALL keeps the values without a label, or with UNLABELED=EXCLUDE those with\n\
+                 one. A system-missing value passes; the missing-value rules decide about it.\n\
                  Each GRAPHSPEC takes the next BEGIN GPL block; both stand right after the command. In the chart\n\
                  program: SOURCE: s=userSource(id(\"name\")); DATA: x=col(source(s), name(\"column\")\n\
                  [, unit.category()]); GUIDE: axis(dim(1 | 2), label(\"text\") | null()), legend(aesthetic(...),\n\

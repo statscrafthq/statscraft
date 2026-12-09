@@ -168,8 +168,12 @@ fn errors_name_what_is_not_supported() {
     let base =
         |rest: &str| format!("GGRAPH /GRAPHDATASET NAME=\"g\" {rest} /GRAPHSPEC SOURCE=INLINE.");
     assert_eq!(
-        err(&base("VARIABLES=a RESPONSES(b)")),
-        "the function RESPONSES of GGRAPH is not supported"
+        err(&base("VARIABLES=a RESPONSES()")),
+        "RESPONSES counts the responses of a multiple response set; give one in VARIABLES"
+    );
+    assert_eq!(
+        err(&base("VARIABLES=$s RESPONSES(b)")),
+        "unexpected word b"
     );
     assert_eq!(
         err(&base("VARIABLES=a MEANCI(b, 49)")),
@@ -200,12 +204,20 @@ fn errors_name_what_is_not_supported() {
         "the percentile of PTILE lies above 0 and below 100"
     );
     assert_eq!(
-        err(&base("VARIABLES=a DATAFILTER=a(VALUES=1)")),
-        "DATAFILTER of GGRAPH is not supported"
+        err(&base("VARIABLES=a COUNT() DATAFILTER=a(VALUES=1) a(VALUES=2)")),
+        "DATAFILTER names a twice"
     );
     assert_eq!(
-        err(&base("VARIABLES=$set COUNT()")),
-        "a multiple response set in VARIABLES of GGRAPH is not supported"
+        err(&base("VARIABLES=a COUNT() DATAFILTER=a(UNLABELED=EXCLUDE)")),
+        "DATAFILTER for a needs VALUES"
+    );
+    assert_eq!(
+        err(&base("VARIABLES=$set a")),
+        "a multiple response set in VARIABLES needs a function such as COUNT()"
+    );
+    assert_eq!(
+        err(&base("VARIABLES=$set CASEVALUE(a)")),
+        "a multiple response set in VARIABLES needs a function such as COUNT()"
     );
     assert_eq!(
         err("GGRAPH /GRAPHDATASET NAME=\"g\" VARIABLES=a /GRAPHSPEC SOURCE=GPLFILE(\"x.gpl\")."),
@@ -270,4 +282,48 @@ fn error_interval_functions_name_their_ends() {
         "GGRAPH /GRAPHDATASET NAME=\"g\" VARIABLES=kiln MEAN(glaze)[HIGH=\"x\"] /GRAPHSPEC SOURCE=INLINE.",
     );
     assert_eq!(message, "unexpected word HIGH");
+}
+
+#[test]
+fn reads_sets_responses_and_datafilter() {
+    let g = ggraph(
+        "GGRAPH /GRAPHDATASET NAME=\"g\" VARIABLES=$fruit[NAME=\"fr\"] RESPONSES(DUP) COUNT()\n\
+         DATAFILTER=kiln(VALUES=1 2.5 UNLABELED=EXCLUDE) crop(VALUES=apple 'ALL' \"pear's\")\n\
+         \x20 shed(VALUES=ALL) MISSING=VARIABLEWISE\n\
+         /GRAPHSPEC SOURCE=INLINE.",
+    );
+    let set = &g.datasets[0];
+    assert_eq!(
+        set.items[0],
+        GraphItem::Set {
+            set: "$fruit".into(),
+            name: Some("fr".into())
+        }
+    );
+    let GraphItem::Function { stat, name, .. } = &set.items[1] else {
+        panic!("{:?}", set.items[1]);
+    };
+    assert_eq!((*stat, name.as_str()), (GraphStat::Responses(Some(true)), "RESPONSES_DUP"));
+    assert!(!set.listwise);
+    let text = |t: &str| FilterValue::Text(t.into());
+    assert_eq!(
+        set.filters,
+        [
+            DataFilter {
+                variable: "kiln".into(),
+                values: Some(vec![FilterValue::Number(1.0), FilterValue::Number(2.5)]),
+                unlabeled: false,
+            },
+            DataFilter {
+                variable: "crop".into(),
+                values: Some(vec![text("apple"), text("ALL"), text("pear's")]),
+                unlabeled: true,
+            },
+            DataFilter {
+                variable: "shed".into(),
+                values: None,
+                unlabeled: true,
+            },
+        ]
+    );
 }

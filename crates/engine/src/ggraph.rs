@@ -16,6 +16,15 @@
 //! - TRANSFORM=VARSTOCASES turns the functions into rows: an index column numbers them and a
 //!   summary column holds their values; the other variables stay as they are.
 //! - CASELIMIT keeps the first rows of the graph dataset only.
+//! - A multiple response set among the variables is a categorical column whose categories a
+//!   case can have several of, or none: the variables of a dichotomy set that hold its counted
+//!   value, or the values of the variables of a category set. A case counts once in each of its
+//!   categories, so COUNT and the summary functions take every case that gave the response.
+//!   RESPONSES counts responses: with DUP a value given in two variables of a case counts twice.
+//!   RESPONSES(DUP) and RESPONSES(NODUP) do not take a dichotomy set.
+//! - DATAFILTER keeps the cases whose value of each named variable is listed; a value not
+//!   listed is kept when it has no value label and UNLABELED=INCLUDE. VALUES=ALL keeps the
+//!   values without a label (INCLUDE) or the values with one (EXCLUDE).
 //! - The chart program: SOURCE names a graph dataset (userSource), DATA takes its columns
 //!   (col, with unit.category() for a categorical one), GUIDE titles the axes, the legend and
 //!   the chart, SCALE sets linear and category scales, COORD clusters, transposes or makes a
@@ -31,6 +40,12 @@
 //! - A bar or point that several rows reach without a summary function shows their sum, with
 //!   a warning.
 //! - interval with color and without cluster draws the series side by side, as interval.dodge.
+//! - A set's column is named after the set, "$" included, unless NAME renames it; its title is
+//!   the set's label. A category of a category set takes the value label of the first variable
+//!   of the set that labels the value.
+//! - DATAFILTER judges every value but system-missing, which the missing-value rules decide
+//!   about; it applies to any variable, whatever its level, as the level only says how the
+//!   values are drawn.
 //! - Statements, functions and settings this version does not apply give a warning that names
 //!   them; the chart is drawn without them. A chart without an element it can draw is an
 //!   error.
@@ -50,10 +65,10 @@ use crate::graph::{
 use crate::plot::{Plot, Point, PointGroup};
 use crate::shown::Shown;
 use crate::{Engine, Error, Table};
-use statscraft_data::{Dataset, Measure, Variable};
+use statscraft_data::{Dataset, Measure, Value, Variable};
 use statscraft_syntax::{
-    Bounds, Command, ErrorFn, Ggraph, GplExpr, GplProgram, GraphDataset, GraphFunction as F,
-    GraphInterval, GraphItem, GraphStat,
+    Bounds, Command, DataFilter, ErrorFn, FilterValue, Ggraph, GplExpr, GplProgram, GraphDataset,
+    GraphFunction as F, GraphInterval, GraphItem, GraphStat,
 };
 use std::cmp::Ordering;
 use std::collections::HashMap;
@@ -145,8 +160,11 @@ enum Datum {
 enum Kind<'a> {
     Variable(Variable<'a>),
     Number,
-    /// The index of TRANSFORM=VARSTOCASES: 1, 2 and so on, with these labels.
+    /// The index of TRANSFORM=VARSTOCASES, or the categories of a dichotomy set: 1, 2 and so
+    /// on, with these labels.
     Labels(Vec<String>),
+    /// The values of a category set, labelled by its variables.
+    Set(Vec<Variable<'a>>),
 }
 
 struct Column<'a> {
@@ -192,6 +210,11 @@ impl Column<'_> {
         };
         let label = match &self.kind {
             Kind::Variable(v) => return category(v, class, shown),
+            Kind::Set(vs) => {
+                let labelled = (class.key.as_ref())
+                    .and_then(|key| vs.iter().find(|v| has_label(v, key)));
+                return category(labelled.unwrap_or(&vs[0]), class, shown);
+            }
             Kind::Number => chart::number_text(number, &self.format),
             // an index that SCALE cat names outside the functions shows as its number
             Kind::Labels(labels) => match labels.get((number as usize).wrapping_sub(1)) {
@@ -232,6 +255,85 @@ struct Set<'a> {
     weights: Vec<f64>,
 }
 
+/// True when a labelled value is `key`.
+fn same(value: &Value, key: &Key) -> bool {
+    match (value, key) {
+        (Value::Number(x), Key::Number(n)) => x == n,
+        (Value::String(s), Key::Text(t)) => s.trim_end() == t.trim_end(),
+        _ => false,
+    }
+}
+
+/// True when the variable has a value label for `key`.
+fn has_label(v: &Variable, key: &Key) -> bool {
+    v.value_labels().iter().any(|(value, _)| same(value, key))
+}
+
+/// DATAFILTER: whether the value of a case passes the filter of its variable.
+fn kept(v: &Variable, filter: &DataFilter, case: usize) -> bool {
+    let Some(key) = class_of(v, case, true).key else {
+        return true;
+    };
+    let labelled = has_label(v, &key);
+    let listed = |x: &FilterValue| match (x, &key) {
+        (FilterValue::Number(a), Key::Number(b)) => a == b,
+        (FilterValue::Number(a), Key::Text(t)) => t.trim() == plain(*a),
+        (FilterValue::Text(a), Key::Text(t)) => a.trim_end() == t.trim_end(),
+        (FilterValue::Text(a), Key::Number(b)) => a.trim().parse::<f64>() == Ok(*b),
+    };
+    match &filter.values {
+        // ALL keeps the unlabelled values with INCLUDE and the labelled ones with EXCLUDE
+        None => labelled != filter.unlabeled,
+        Some(values) => values.iter().any(listed) || (!labelled && filter.unlabeled),
+    }
+}
+
+fn plain(x: f64) -> String {
+    format!("{x}")
+}
+
+/// A multiple response set of VARIABLES, resolved against the dictionary.
+struct MrSet<'a> {
+    variables: Vec<Variable<'a>>,
+    /// The counted value of a dichotomy set; None for a category set.
+    counted: Option<Key>,
+    /// REPORTMISSING=YES: a user-missing value of a category set is a category.
+    report: bool,
+}
+
+/// The categories a case has in a set, each once, with how many of the set's variables give
+/// it: the position (from 1) of each variable holding the counted value of a dichotomy set, or
+/// each valid value of a category set.
+fn choices(set: &MrSet, case: usize) -> Vec<(Class, f64)> {
+    let mut out: Vec<(Class, f64)> = Vec::new();
+    for (i, v) in set.variables.iter().enumerate() {
+        let class = match &set.counted {
+            Some(counted) => {
+                let key = class_of(v, case, true).key;
+                if !key.is_some_and(|k| match (&k, counted) {
+                    (Key::Text(a), Key::Text(b)) => a.trim_end() == b.trim_end(),
+                    _ => k.compare(counted).is_eq(),
+                }) {
+                    continue;
+                }
+                Class {
+                    key: Some(Key::Number((i + 1) as f64)),
+                    missing: false,
+                }
+            }
+            None => match datum(v, case, set.report) {
+                Datum::Class(class) => class,
+                _ => continue,
+            },
+        };
+        match out.iter_mut().find(|(c, _)| order(c, &class).is_eq()) {
+            Some((_, n)) => *n += 1.0,
+            None => out.push((class, 1.0)),
+        }
+    }
+    out
+}
+
 /// The value of a variable at a case as a datum: Missing when it is system-missing, or
 /// user-missing without `report`.
 fn datum(v: &Variable, case: usize, report: bool) -> Datum {
@@ -266,6 +368,7 @@ fn proxy(stat: GraphStat) -> F {
         GraphStat::Ple(_) | GraphStat::Peq(_) | GraphStat::Pge(_) => F::Pct,
         GraphStat::CaseValue => F::Mean,
         GraphStat::Error(e) => interval_of(e).0,
+        GraphStat::Responses(_) => F::Count,
     }
 }
 
@@ -310,6 +413,9 @@ fn stat_value(stat: GraphStat, pairs: &[(f64, f64)]) -> f64 {
         GraphStat::Peq(x) => share(count(&|v| v == x)),
         GraphStat::Nge(x) => count(&|v| v >= x),
         GraphStat::Pge(x) => share(count(&|v| v >= x)),
+        // the value of a row of RESPONSES is how often the case gives its categories
+        GraphStat::Responses(Some(true)) => pairs.iter().map(|p| p.0 * p.1).sum(),
+        GraphStat::Responses(_) => n,
         GraphStat::CaseValue | GraphStat::Error(_) => f64::NAN,
     }
 }
@@ -324,6 +430,7 @@ fn stat_title(stat: GraphStat, variable: Option<&str>) -> String {
         GraphStat::Peq(v) => format!("%{of} = {}", x(v)),
         GraphStat::Nge(v) => format!("N{of} >= {}", x(v)),
         GraphStat::Pge(v) => format!("%{of} >= {}", x(v)),
+        GraphStat::Responses(_) => "Responses".into(),
         GraphStat::Error(e) => format!(
             "{} with {}",
             function_name(proxy(stat), variable),
@@ -344,9 +451,14 @@ fn build<'a>(
     numbers: Option<&[usize]>,
 ) -> Result<Set<'a>, Error> {
     let weight = |case: usize| weights.map_or(1.0, |w| w[case]);
+    let filters = (set.filters.iter())
+        .map(|f| Ok((data.variable(&f.variable)?, f)))
+        .collect::<Result<Vec<_>, Error>>()?;
     let cases: Vec<usize> = (0..data.case_count())
-        .filter(|&c| weight(c) > 0.0)
+        .filter(|&c| weight(c) > 0.0 && filters.iter().all(|(v, f)| kept(v, f, c)))
         .collect();
+    // the multiple response sets, each with its column
+    let mut sets: Vec<(MrSet, Column)> = Vec::new();
     // the variables with their names and whether their user-missing values are categories
     let mut vars: Vec<(Variable, String, bool)> = Vec::new();
     let mut functions: Vec<(GraphStat, Option<Variable>, String, Option<Bounds>)> = Vec::new();
@@ -377,7 +489,79 @@ fn build<'a>(
                 }
                 functions.push((*stat, v, name.clone(), bounds.clone()));
             }
+            GraphItem::Set { set: wanted, name } => {
+                let found = (data.multiple_response_sets().iter())
+                    .find(|s| s.name.eq_ignore_ascii_case(wanted))
+                    .ok_or_else(|| {
+                        Error(format!(
+                            "GGRAPH: unknown multiple response set {wanted} (define it with MRSETS)"
+                        ))
+                    })?;
+                let variables = (found.variables.iter())
+                    .map(|n| data.variable(n))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let counted = match &found.counted_value {
+                    None => None,
+                    Some(text) if variables[0].is_string() => {
+                        Some(Key::Text(text.trim_end().into()))
+                    }
+                    Some(text) => Some(Key::Number(text.trim().parse::<f64>().map_err(|_| {
+                        Error(format!(
+                            "GGRAPH: {} counts the value {text}, which is not a number",
+                            found.name
+                        ))
+                    })?)),
+                };
+                let kind = match &counted {
+                    Some(key) => Kind::Labels(
+                        (variables.iter())
+                            .map(|v| {
+                                // CATEGORYLABELS=COUNTEDVALUES: the label of the counted value
+                                let own = (v.value_labels().iter())
+                                    .find(|(value, _)| same(value, key));
+                                match own.filter(|_| found.counted_value_labels) {
+                                    Some((_, label)) => label.clone(),
+                                    None => shown.variable(v),
+                                }
+                            })
+                            .collect(),
+                    ),
+                    None => Kind::Set(variables.clone()),
+                };
+                let format = match (&counted, variables[0].is_string()) {
+                    (None, false) => variables[0].format().to_string(),
+                    _ => String::new(),
+                };
+                let column = Column {
+                    name: name.clone().unwrap_or_else(|| found.name.clone()),
+                    title: match found.label.is_empty() {
+                        true => found.name.clone(),
+                        false => found.label.clone(),
+                    },
+                    format,
+                    statistic: Statistic::Value,
+                    kind,
+                    cells: Vec::new(),
+                };
+                let mr = MrSet {
+                    variables,
+                    counted,
+                    report: set.report_missing,
+                };
+                sets.push((mr, column));
+            }
         }
+    }
+    if sets.iter().any(|(s, _)| s.counted.is_some())
+        && functions
+            .iter()
+            .any(|f| matches!(f.0, GraphStat::Responses(Some(_))))
+    {
+        return Err(Error(
+            "GGRAPH: RESPONSES(DUP) and RESPONSES(NODUP) count a category set; for a \
+             dichotomy set write RESPONSES()"
+                .into(),
+        ));
     }
     let summary = functions.iter().any(|f| f.0 != GraphStat::CaseValue);
     let mut columns = Vec::new();
@@ -440,7 +624,29 @@ fn build<'a>(
         if set.listwise && values.iter().any(Option::is_none) {
             continue;
         }
-        records.push((classes, values, weight(case)));
+        // each set gives the case a row per category it has, and none without a response
+        let mut rows: Vec<(Vec<Class>, f64)> = vec![(classes, 1.0)];
+        for (s, _) in &sets {
+            let options = choices(s, case);
+            rows = (rows.into_iter())
+                .flat_map(|(classes, times)| {
+                    options.iter().map(move |(class, n)| {
+                        let mut classes = classes.clone();
+                        classes.push(class.clone());
+                        (classes, times * n)
+                    })
+                })
+                .collect();
+        }
+        for (classes, times) in rows {
+            let values = (values.iter().zip(&functions))
+                .map(|(value, f)| match f.0 {
+                    GraphStat::Responses(_) => Some(times),
+                    _ => *value,
+                })
+                .collect();
+            records.push((classes, values, weight(case)));
+        }
     }
     let compare = |a: &[Class], b: &[Class]| {
         a.iter()
@@ -483,12 +689,19 @@ fn build<'a>(
         groups.push((classes, values));
     }
     groups.truncate(set.case_limit);
+    let plain_count = vars.len();
     for (i, (v, name, _)) in vars.into_iter().enumerate() {
         let cells = groups
             .iter()
             .map(|g| Datum::Class(g.0[i].clone()))
             .collect();
         columns.push(variable_column(v, name, cells, shown));
+    }
+    for (j, (_, mut column)) in sets.into_iter().enumerate() {
+        column.cells = (groups.iter())
+            .map(|g| Datum::Class(g.0[plain_count + j].clone()))
+            .collect();
+        columns.push(column);
     }
     // each function with its columns: the value, and for an error interval its high and low end
     let stats: Vec<(Column, Option<[Column; 2]>)> = functions
@@ -855,12 +1068,14 @@ fn settings(
                 };
                 let c = &sets[set].columns[index];
                 let text = matches!(&c.kind, Kind::Variable(v) if v.is_string());
+                // a set's categories are categories whatever their values
+                let listed = matches!(c.kind, Kind::Labels(_) | Kind::Set(_));
                 s.vars.insert(
                     name.to_lowercase(),
                     Var {
                         set,
                         column: index,
-                        category: category || text || matches!(c.kind, Kind::Labels(_)),
+                        category: category || text || listed,
                     },
                 );
             }
@@ -1756,12 +1971,16 @@ fn spread_bars(
 /// The category of a value that SCALE cat includes, as the column holds it; None when the
 /// text is not a value of the column.
 fn include(column: &Column, text: &str) -> Option<Class> {
-    let Kind::Variable(v) = &column.kind else {
-        let x: f64 = text.trim().parse().ok()?;
-        return Some(Class {
-            key: Some(Key::Number(x)),
-            missing: false,
-        });
+    let v = match &column.kind {
+        Kind::Variable(v) => v,
+        Kind::Set(vs) => &vs[0],
+        _ => {
+            let x: f64 = text.trim().parse().ok()?;
+            return Some(Class {
+                key: Some(Key::Number(x)),
+                missing: false,
+            });
+        }
     };
     let (key, missing) = match v.is_string() {
         true => (

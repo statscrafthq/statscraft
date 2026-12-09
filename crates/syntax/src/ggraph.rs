@@ -15,6 +15,13 @@
 //! - A function among the variables makes the data a summary by the other variables;
 //!   CASEVALUE keeps one row per case and does not mix with the summary functions.
 //! - GRAPHSPEC SOURCE=INLINE takes its chart program from the BEGIN GPL block that follows.
+//! - A multiple response set ($name, with an optional [NAME="new"]) may stand among the
+//!   variables; it needs a function other than CASEVALUE. RESPONSES() counts the responses of a
+//!   dichotomy set, RESPONSES(DUP) or RESPONSES(NODUP) those of a category set (NODUP when no
+//!   argument is given); RESPONSES needs a set in the list.
+//! - DATAFILTER=var(VALUES=list | ALL [UNLABELED=INCLUDE | EXCLUDE]) ...: one entry per
+//!   variable, a single name each (no ALL or TO). Values are numbers, words or quoted text; a
+//!   value ALL is written in quotes.
 //!
 //! The chart program is read into statements of a kind (SOURCE, DATA, ELEMENT and so on) with
 //! one expression each; what the statements mean is up to the engine. A statement that cannot
@@ -47,6 +54,24 @@ pub struct GraphDataset {
     pub listwise: bool,
     pub report_missing: bool,
     pub case_limit: usize,
+    /// DATAFILTER, one entry per variable.
+    pub filters: Vec<DataFilter>,
+}
+
+/// One variable of DATAFILTER: the values it keeps.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DataFilter {
+    pub variable: String,
+    /// The listed values; None for VALUES=ALL.
+    pub values: Option<Vec<FilterValue>>,
+    /// UNLABELED=INCLUDE (the default) or EXCLUDE.
+    pub unlabeled: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum FilterValue {
+    Number(f64),
+    Text(String),
 }
 
 /// The columns TRANSFORM=VARSTOCASES makes; the bounds hold the ends of an error interval
@@ -68,6 +93,8 @@ pub enum GraphItem {
         name: Option<String>,
         scale: Option<bool>,
     },
+    /// A multiple response set, its name with the "$"; `name` comes from [NAME="new"].
+    Set { set: String, name: Option<String> },
     Function {
         stat: GraphStat,
         variable: Option<String>,
@@ -114,6 +141,9 @@ pub enum GraphStat {
     Nge(f64),
     Pge(f64),
     Error(ErrorFn),
+    /// RESPONSES: the responses of the multiple response sets of the list; Some(true) for DUP,
+    /// Some(false) for NODUP, None without an argument.
+    Responses(Option<bool>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -196,9 +226,6 @@ const FUNCTIONS: [(&str, bool, usize); 31] = [
     ("MEANSD", true, 1),
     ("MEANSE", true, 1),
 ];
-
-/// Functions of the manual this version does not compute.
-const NOT_YET: [&str; 1] = ["RESPONSES"];
 
 fn word<'a>(p: &Parser<'a>) -> Option<&'a str> {
     match p.peek() {
@@ -315,8 +342,13 @@ fn items(p: &mut Parser) -> PResult<Vec<GraphItem>> {
         let start = p.span();
         if p.peek_at(1) != Some(&TokenKind::Punct(Punct::LParen)) {
             if w.starts_with('$') {
-                let what = "a multiple response set in VARIABLES";
-                return Err(not_yet(start, what));
+                p.pos += 1;
+                let Qualifier { name, .. } = qualifier(p, false, false)?;
+                items.push(GraphItem::Set {
+                    set: w.to_string(),
+                    name,
+                });
+                continue;
             }
             let item = match p.eat_word("ALL") {
                 true => VarItem::All,
@@ -337,8 +369,29 @@ fn items(p: &mut Parser) -> PResult<Vec<GraphItem>> {
             continue;
         }
         let upper = w.to_uppercase();
-        if NOT_YET.contains(&upper.as_str()) {
-            return Err(not_yet(start, &format!("the function {upper}")));
+        if upper == "RESPONSES" {
+            p.pos += 2;
+            let dup = match () {
+                _ if p.eat_word("DUP") => Some(true),
+                _ if p.eat_word("NODUP") => Some(false),
+                _ => None,
+            };
+            if !p.eat(Punct::RParen) {
+                return Err(p.unexpected(&["DUP", "NODUP", "')'"]));
+            }
+            let default = match dup {
+                Some(true) => "RESPONSES_DUP",
+                Some(false) => "RESPONSES_NODUP",
+                None => "RESPONSES",
+            };
+            let q = qualifier(p, false, false)?;
+            items.push(GraphItem::Function {
+                stat: GraphStat::Responses(dup),
+                variable: None,
+                name: q.name.unwrap_or_else(|| default.to_string()),
+                bounds: None,
+            });
+            continue;
         }
         let Some(&(function, takes_variable, numbers)) = FUNCTIONS.iter().find(|f| f.0 == upper)
         else {
@@ -454,7 +507,102 @@ fn items(p: &mut Parser) -> PResult<Vec<GraphItem>> {
         let message = "CASEVALUE does not mix with the summary functions in VARIABLES";
         return Err(SyntaxError::new(p.span(), message));
     }
+    // the manual: a set needs an aggregation function, and CASEVALUE takes no set
+    let set = items.iter().any(|i| matches!(i, GraphItem::Set { .. }));
+    if set && !summary {
+        let message = "a multiple response set in VARIABLES needs a function such as COUNT()";
+        return Err(SyntaxError::new(p.span(), message));
+    }
+    let responses = items.iter().any(|i| {
+        matches!(
+            i,
+            GraphItem::Function {
+                stat: GraphStat::Responses(_),
+                ..
+            }
+        )
+    });
+    if responses && !set {
+        let message = "RESPONSES counts the responses of a multiple response set; give one in VARIABLES";
+        return Err(SyntaxError::new(p.span(), message));
+    }
     Ok(items)
+}
+
+/// The entries of DATAFILTER: `var(VALUES=... [UNLABELED=...])`, up to the next keyword.
+fn data_filters(p: &mut Parser) -> PResult<Vec<DataFilter>> {
+    let mut filters: Vec<DataFilter> = Vec::new();
+    while word(p).is_some() && p.peek_at(1) == Some(&TokenKind::Punct(Punct::LParen)) {
+        let start = p.span();
+        let variable = p.name("a variable")?;
+        if ["ALL", "TO"].iter().any(|k| variable.eq_ignore_ascii_case(k)) {
+            let message = "DATAFILTER takes variables one by one, without ALL or TO";
+            return Err(SyntaxError::new(start, message));
+        }
+        if filters.iter().any(|f| f.variable.eq_ignore_ascii_case(&variable)) {
+            let message = format!("DATAFILTER names {variable} twice");
+            return Err(SyntaxError::new(start, message));
+        }
+        p.expect(Punct::LParen)?;
+        let mut filter = DataFilter {
+            variable,
+            values: None,
+            unlabeled: true,
+        };
+        let mut given = false;
+        while !p.eat(Punct::RParen) {
+            if keyword(p, "VALUES")? {
+                given = true;
+                if p.eat_word("ALL") {
+                    filter.values = None;
+                    continue;
+                }
+                let mut values = Vec::new();
+                loop {
+                    // a word followed by = is the next keyword
+                    if p.peek_at(1) == Some(&TokenKind::Punct(Punct::Eq)) {
+                        break;
+                    }
+                    match p.peek() {
+                        Some(TokenKind::Str(text)) => {
+                            values.push(FilterValue::Text(text.clone()));
+                            p.pos += 1;
+                        }
+                        Some(TokenKind::Word(w)) => {
+                            values.push(FilterValue::Text(w.to_string()));
+                            p.pos += 1;
+                        }
+                        _ => match p.number() {
+                            Some(x) => values.push(FilterValue::Number(x)),
+                            None => break,
+                        },
+                    }
+                    p.eat(Punct::Comma);
+                }
+                if values.is_empty() {
+                    return Err(p.unexpected(&["a value", "ALL"]));
+                }
+                filter.values = Some(values);
+            } else if keyword(p, "UNLABELED")? {
+                let options = ["INCLUDE", "EXCLUDE"];
+                let Some(k) = options.iter().position(|o| p.eat_word(o)) else {
+                    return Err(p.unexpected(&options));
+                };
+                filter.unlabeled = k == 0;
+            } else {
+                return Err(p.unexpected(&["VALUES", "UNLABELED", "')'"]));
+            }
+        }
+        if !given {
+            let message = format!("DATAFILTER for {} needs VALUES", filter.variable);
+            return Err(SyntaxError::new(start, message));
+        }
+        filters.push(filter);
+    }
+    if filters.is_empty() {
+        return Err(p.unexpected(&["a variable with (VALUES=...)"]));
+    }
+    Ok(filters)
 }
 
 fn graph_dataset(p: &mut Parser) -> PResult<GraphDataset> {
@@ -465,6 +613,7 @@ fn graph_dataset(p: &mut Parser) -> PResult<GraphDataset> {
         listwise: true,
         report_missing: false,
         case_limit: 1_000_000,
+        filters: Vec::new(),
     };
     let start = p.span();
     while !crate::procedures::at_end(p) {
@@ -476,8 +625,8 @@ fn graph_dataset(p: &mut Parser) -> PResult<GraphDataset> {
             }
         } else if keyword(p, "VARIABLES")? {
             set.items = items(p)?;
-        } else if p.eat_word("DATAFILTER") {
-            return Err(not_yet(p.span(), "DATAFILTER"));
+        } else if keyword(p, "DATAFILTER")? {
+            set.filters = data_filters(p)?;
         } else if keyword(p, "TRANSFORM")? {
             if p.eat_word("NO") {
                 set.to_cases = None;
