@@ -259,7 +259,8 @@ pub enum Command {
     List(List),
     /// Like VALUE LABELS, but the other labels of the variables stay.
     AddValueLabels(Vec<ValueLabels>),
-    FileLabel(String),
+    /// The label, and whether text after its closing quote was left out of it.
+    FileLabel(String, bool),
     /// DOCUMENT or ADD DOCUMENT: the lines to add.
     AddDocument(Vec<String>),
     DropDocuments,

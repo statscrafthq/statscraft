@@ -1567,11 +1567,11 @@ impl Engine {
                 for group in groups {
                     no_scratch(&self.expand(&group.vars)?, "VALUE LABELS")?;
                     for name in self.expand(&group.vars)? {
-                        let labels = group
-                            .labels
-                            .iter()
-                            .map(|(v, l)| Ok((self.dated(&name, value(v))?, l.clone())))
-                            .collect::<Result<_, Error>>()?;
+                        let mut labels = Vec::with_capacity(group.labels.len());
+                        for (v, l) in &group.labels {
+                            let v = self.dated(&name, value(v))?;
+                            labels.push((self.fit_value(&name, v), l.clone()));
+                        }
                         self.active_mut()?.set_value_labels(&name, labels)?;
                     }
                 }
@@ -2422,6 +2422,31 @@ fn no_scratch<'a>(names: impl IntoIterator<Item = &'a String>, command: &str) ->
 }
 
 impl Engine {
+    /// A string value for a label of `name`, cut to the variable's width with a warning when it
+    /// is longer (the label then goes with the cut value); any other value as it is.
+    pub(crate) fn fit_value(&mut self, name: &str, value: Value) -> Value {
+        let width = (self.active().ok())
+            .and_then(|d| d.variable(name).ok())
+            .and_then(|v| v.string_width());
+        let (Value::String(text), Some(width)) = (&value, width) else {
+            return value;
+        };
+        let text = text.trim_end_matches(' ');
+        if text.len() <= width {
+            return value;
+        }
+        let mut end = width;
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        let cut = &text[..end];
+        self.warn(format!(
+            "{name}: the value \"{text}\" is longer than the variable's {width} bytes; the label goes \
+             with \"{cut}\""
+        ));
+        Value::String(cut.to_string())
+    }
+
     /// A quoted value that VALUE LABELS or MISSING VALUES give a numeric variable in a date or
     /// time format, read with that format as its data would be; any other value as it is.
     pub(crate) fn dated(&self, name: &str, value: Value) -> Result<Value, Error> {

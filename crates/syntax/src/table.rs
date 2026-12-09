@@ -537,7 +537,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         summary: "Replace the value labels of variables.",
         syntax: "VALUE LABELS varlist value 'label' [value 'label' ...] [/ varlist ...].\n\
                  Values are numbers or quoted strings; a label may be joined from quoted pieces with +. A varlist\n\
-                 with no labels removes its labels.\n\
+                 with no labels removes its labels. A string value longer than the variable is cut to its width,\n\
+                 with a warning, and the label goes with the cut value.\n\
                  The two characters \\n in a label break it into lines where a table shows it, in its headers\n\
                  and row labels, and in chart axes and legends; titles show a space there. The label itself\n\
                  keeps them.",
@@ -7195,7 +7196,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         name: "ADD VALUE LABELS",
         summary: "Add or change value labels, keeping the other labels of the variables.",
         syntax: "ADD VALUE LABELS varlist value 'label' [value 'label' ...] [/ varlist ...].\n\
-                 Values are numbers or quoted strings; a label may be joined from pieces with +.\n\
+                 Values are numbers or quoted strings; a label may be joined from pieces with +. A string value\n\
+                 longer than the variable is cut to its width, with a warning, and the label goes with the cut value.\n\
                  The two characters \\n in a label break it into lines where a table shows it, in its headers\n\
                  and row labels, and in chart axes and legends; titles show a space there. The label itself\n\
                  keeps them.",
@@ -7206,7 +7208,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         name: "FILE LABEL",
         summary: "Set the label of the data file.",
         syntax: "FILE LABEL text.\n\
-                 The text needs no quotes; a label that starts with a quote is read as a quoted string.",
+                 The text needs no quotes; a label that starts with a quote is read as a quoted string, and\n\
+                 text after its closing quote is left out of the label, with a warning.",
         example: "FILE LABEL Survey wave 2, cleaned.",
         parse: dictionary::file_label,
     },
@@ -7224,8 +7227,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         name: "ADD DOCUMENT",
         summary: "Add quoted lines to the documents of the data file.",
         syntax: "ADD DOCUMENT ['line' ...].\n\
-                 Each string is one line; an empty string gives a blank line. A line with the date, such as\n\
-                 (Entered 2026-03-14), follows them, also when no string is given.",
+                 Each string is one line; an empty string gives a blank line. A line holds at most 80 bytes; a\n\
+                 longer one is an error. A line with the date, such as (Entered 2026-03-14), follows them, also\n\
+                 when no string is given.",
         example: "ADD DOCUMENT 'Cleaned on 10 November.' 'Outliers removed.'",
         parse: dictionary::add_document,
     },

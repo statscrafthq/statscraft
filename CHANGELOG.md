@@ -60,6 +60,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - PRINT and WRITE show system variables such as $CASENUM and $DATE, in the formats the manual gives them.
 - WRITE files start with a byte order mark unless BOM=NO, also in the default encoding, UTF-8, as the manual says; before, only a named UTF encoding got one. PRINT, PRINT EJECT and PRINT SPACE take BOM=YES or NO as WRITE does.
 - APPLY DICTIONARY with one SOURCE variable, TARGET and NEWVARS makes the TARGET variables the data lacks from the SOURCE variable, with its dictionary entry and no values.
+- [VALUE LABELS](docs/commands/value-labels.md) and ADD VALUE LABELS cut a string value longer than its variable, with a warning, instead of refusing it. [FILE LABEL](docs/commands/file-label.md) warns when it leaves out text after the closing quote. An [ADD DOCUMENT](docs/commands/add-document.md) line over 80 bytes is an error.
 
 ## 0.62.0 (2026-12-08)
 

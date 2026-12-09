@@ -587,3 +587,32 @@ fn display_lists_scratch_variables_only_under_scratch() {
     assert_eq!(column(0, 1), ["1", "2", "3", "4", "5"]);
     assert_eq!(column(1, 0), ["#tenfold"]);
 }
+
+#[test]
+fn long_label_values_are_cut_and_left_out_text_is_named() {
+    let mut s = session();
+    // a string value longer than the variable is cut, with a warning, and keeps its label
+    let result = run(
+        &mut s,
+        "VALUE LABELS code 'abcdefgh' 'long'.\nADD VALUE LABELS code 'xyzxyzq' 'other'.\n\
+         FILE LABEL 'Wave 2' cleaned.",
+    );
+    let data = s.dataset().unwrap();
+    assert_eq!(
+        data.variable("code").unwrap().value_labels(),
+        [
+            (Value::String("abcdef".into()), "long".to_string()),
+            (Value::String("xyzxyz".into()), "other".to_string()),
+        ]
+    );
+    assert_eq!(data.file_label(), Some("Wave 2"));
+    let warnings: Vec<&String> = result.commands.iter().flat_map(|c| &c.warnings).collect();
+    assert_eq!(warnings.len(), 3, "{warnings:?}");
+    assert!(warnings[0].contains("\"abcdef\""), "{warnings:?}");
+    assert!(warnings[2].contains("after the closing quote"), "{warnings:?}");
+    // an ADD DOCUMENT line over 80 bytes is an error at the command
+    let errors = s
+        .run(&format!("ADD DOCUMENT 'ok' '{}'.", "x".repeat(81)), None)
+        .unwrap_err();
+    assert_eq!(errors[0].line, Some(1), "{errors:?}");
+}

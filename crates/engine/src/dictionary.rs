@@ -161,6 +161,7 @@ impl Engine {
                         let mut labels = self.active()?.variable(&name)?.value_labels().to_vec();
                         for (value, label) in &group.labels {
                             let value = self.dated(&name, crate::value(value))?;
+                            let value = self.fit_value(&name, value);
                             labels.retain(|(v, _)| *v != value);
                             labels.push((value, label.clone()));
                         }
@@ -168,7 +169,14 @@ impl Engine {
                     }
                 }
             }
-            Command::FileLabel(label) => self.active_mut()?.set_file_label(Some(label)),
+            Command::FileLabel(label, cut) => {
+                self.active_mut()?.set_file_label(Some(label));
+                if *cut {
+                    self.warn(format!(
+                        "FILE LABEL: the text after the closing quote is not part of the label, which is \"{label}\""
+                    ));
+                }
+            }
             Command::AddDocument(lines) => {
                 let data = self.active_mut()?;
                 let mut documents = data.documents().to_vec();

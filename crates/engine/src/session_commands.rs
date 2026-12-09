@@ -620,7 +620,7 @@ impl Engine {
                 None => self.get_data(get)?,
             },
             Command::AddValueLabels(_)
-            | Command::FileLabel(_)
+            | Command::FileLabel(..)
             | Command::AddDocument(_)
             | Command::DropDocuments
             | Command::VariableRole(_)
