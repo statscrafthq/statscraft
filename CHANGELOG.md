@@ -44,6 +44,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - A string variable can take the AHEX format with [FORMATS](docs/commands/formats.md), PRINT FORMATS and WRITE FORMATS (twice its width), which LIST, PRINT and WRITE show as hex digits and data files keep; [ALTER TYPE](docs/commands/alter-type.md) AHEXMIN gives the AHEX format, and an AHEX target sets half its width in bytes. Data files with AHEX strings read with the right width.
 - [CORRESPONDENCE](docs/commands/correspondence.md) warns when values of the TABLE variables are not whole numbers, and says how many cases were counted in the category of the whole part of their value.
 - [CORRESPONDENCE](docs/commands/correspondence.md) with MEASURE=EUCLID weighs every row and column alike (masses 1/rows and 1/columns) for every STANDARDIZE, so EUCLID with the default RCMEAN is no longer the chi-square analysis; RMEAN and CMEAN results change too.
+- [PROXIMITIES](docs/commands/proximities.md) MEASURE=K1 or SS3 with RESCALE spreads the pairs over 0 to 1: the value 9999.999 that marks an undefined measure no longer sets the maximum, and it stays in the matrix as it was.
 
 ## 0.62.0 (2026-12-08)
 

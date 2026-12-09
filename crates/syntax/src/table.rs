@@ -2978,8 +2978,10 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  measure. The default measure is EUCLID. ABSOLUTE drops the sign of every proximity, REVERSE changes\n\
                  it (a similarity becomes a dissimilarity and back) and RESCALE maps the smallest proximity to 0 and\n\
                  the largest to 1; they run in this order whatever the order written, on the whole matrix with its\n\
-                 diagonal. Tables: Case Processing Summary and Proximity Matrix (left out with PRINT=NONE); a pair\n\
-                 for which the measure is undefined is empty. ID labels the cases. MATRIX=OUT writes a matrix file\n\
+                 diagonal. The 9999.999 that K1 and SS3 take where they are undefined stays out of the range of\n\
+                 RESCALE and keeps its value. Tables: Case Processing Summary and Proximity Matrix (left out with\n\
+                 PRINT=NONE); a pair for which the measure is undefined is empty. ID labels the cases. MATRIX=OUT\n\
+                 writes a matrix file\n\
                  that PROXIMITIES, CLUSTER, PROXSCAL and ALSCAL read with MATRIX=IN: ROWTYPE_ (PROX, with the measure\n\
                  and SIMILARITY or DISSIMILARITY as its value label), the ID variable, CASENO_ (the case number),\n\
                  VARNAME_ and one variable per item, VAR1, VAR2, ... for cases and the variables' own names for\n\
