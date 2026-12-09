@@ -6,6 +6,7 @@ no test or verification notes, no comparisons with other software, no internal h
 
 ## Unreleased
 
+- [SET](docs/commands/set.md) MNEST above 100 warns that macro calls nest at most 100 levels deep, and [SHOW](docs/commands/show.md) MNEST notes it.
 - [RESTORE](docs/commands/restore.md) leaves SET MEXPAND as it is: [PRESERVE](docs/commands/preserve.md) stores every other setting.
 - [OUTPUT MODIFY](docs/commands/output-modify.md) matches SUBTYPES as OMS does (Frequencies for the one-variable tables of FREQUENCIES, a final * for any ending), and warns when a /SELECT block picks no output item.
 - An [INSERT](docs/commands/insert.md) or INCLUDE inside an inserted file finds its file from that file's folder when it runs, as it already did when reading it, instead of stopping with an error. A syntax file run by its bare name gives [SHOW DIRECTORY](docs/commands/show.md) the current folder, and [CD](docs/commands/cd.md) to a missing last part works from there.

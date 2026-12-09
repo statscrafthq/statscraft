@@ -347,6 +347,7 @@ pub use loglinear::{
     GenlogSaveKind, HiloCriteria, HiloDesign, HiloPrint, HiloRange, Hiloglinear,
 };
 pub use loops::{RepeatItem, command_text, substitute};
+pub use macros::MAX_NEST as MAX_MACRO_NEST;
 pub use manova::{
     Manova, ManovaAnalysis, ManovaCriterion, ManovaDesign, ManovaDiscrim, ManovaEffect,
     ManovaError, ManovaFactors, ManovaInterval, ManovaItem, ManovaOmeans, ManovaPcomps,

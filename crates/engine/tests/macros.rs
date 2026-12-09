@@ -204,6 +204,24 @@ fn restore_leaves_mexpand_as_it_is() {
     assert!(session.run("DESCRIPTIVES !v.", None).is_err());
 }
 
+#[test]
+fn mnest_above_the_nesting_limit_says_so() {
+    let mut session = Session::default();
+    let result = run(&mut session, "SET MNEST=150.\nSHOW MNEST.");
+    assert_eq!(
+        warnings(&result),
+        ["SET MNEST=150: macro calls nest at most 100 levels deep"]
+    );
+    assert_eq!(
+        row(tables(&result)[0], 0),
+        "MNEST|150|macro calls nest at most 100 levels deep"
+    );
+    // at or below the limit nothing is said
+    let result = run(&mut session, "SET MNEST=100.\nSHOW MNEST.");
+    assert!(warnings(&result).is_empty());
+    assert_eq!(row(tables(&result)[0], 0), "MNEST|100");
+}
+
 fn warnings(result: &RunResult) -> Vec<&String> {
     result.commands.iter().flat_map(|c| &c.warnings).collect()
 }

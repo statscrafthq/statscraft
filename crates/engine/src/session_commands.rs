@@ -17,7 +17,7 @@ use crate::format::{Currencies, Currency};
 use crate::{Cell, Engine, Error, Table, format_value};
 use statscraft_data::{Dataset, MissingValues, Value, Values};
 use statscraft_syntax::{
-    Command, DatasetCommand, Display, List, MacroState, SETTINGS, SettingEffect,
+    Command, DatasetCommand, Display, List, MAX_MACRO_NEST, MacroState, SETTINGS, SettingEffect,
 };
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -799,6 +799,11 @@ impl Engine {
                         "SET {name} takes a whole number from 1, got {value}"
                     )));
                 }
+                "MNEST" if value.parse::<usize>().is_ok_and(|n| n > MAX_MACRO_NEST) => {
+                    self.warn(format!(
+                        "SET MNEST={value}: macro calls nest at most {MAX_MACRO_NEST} levels deep"
+                    ));
+                }
                 _ => {}
             }
             if effect == Some(SettingEffect::Appearance) {
@@ -899,6 +904,15 @@ impl Engine {
                     "EXTENSIONS" | "MXMEMORY" => "no longer in use",
                     "LOCALE" => "files are always Unicode; the locale sets DECIMAL",
                     "UNICODE" => "Statscraft always works in Unicode",
+                    "MNEST"
+                        if self
+                            .setting("MNEST")
+                            .parse::<usize>()
+                            .is_ok_and(|n| n > MAX_MACRO_NEST) =>
+                    {
+                        const _: () = assert!(MAX_MACRO_NEST == 100);
+                        "macro calls nest at most 100 levels deep"
+                    }
                     other => match SETTINGS.iter().find(|s| s.0 == other).map(|s| s.2) {
                         Some(SettingEffect::Silent) => "about speed, memory or messages: no effect",
                         Some(SettingEffect::Appearance) => "output does not follow it",

@@ -467,7 +467,7 @@ pub(crate) fn define(tokens: &[Tok]) -> MResult<Macro> {
 type DoValues = (usize, Box<dyn Iterator<Item = String>>);
 
 /// The deepest macro nesting whatever SET MNEST says: a run's thread has a 2 MiB stack.
-const MAX_NEST: usize = 100;
+pub const MAX_NEST: usize = 100;
 
 /// The longest text a macro expansion may make, and the most calls it may take: a macro that
 /// doubles itself would otherwise fill the memory or run for ever.
