@@ -750,6 +750,27 @@ fn xsave_writes_the_cases_as_they_pass() {
 }
 
 #[test]
+fn two_xsave_commands_may_not_write_one_file() {
+    // one XSAVE per file in a set of transformations, even when the two are written alike;
+    // before, two alike wrote every case twice
+    let dir = folder("xsave-twice");
+    let file = dir.join("x.sav").display().to_string();
+    let mut s = session();
+    let message = fails(
+        &mut s,
+        &format!(
+            "XSAVE OUTFILE='{file}'.\nCOMPUTE z = id * 10.\nXSAVE OUTFILE='{file}'.\nEXECUTE."
+        ),
+    );
+    assert!(
+        message.contains(&format!("two XSAVE commands write {file} in one data pass")),
+        "{message}"
+    );
+    assert!(!std::path::Path::new(&file).exists());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn finish_ends_the_run() {
     let mut s = Session::default();
     // what follows FINISH is not read, so even broken syntax there is no error

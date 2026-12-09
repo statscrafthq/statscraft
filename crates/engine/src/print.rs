@@ -640,6 +640,25 @@ impl Engine {
     }
 
     /// At the end of a case-by-case pass: shows the lines, writes the files.
+    /// Two XSAVE commands of one set of transformations may not name the same file, even when
+    /// they are written alike: each would add every case it reaches to the one file.
+    pub(crate) fn check_xsave_files(&self, commands: &[Command]) -> Result<(), Error> {
+        let mut paths: Vec<PathBuf> = Vec::new();
+        for command in commands {
+            if let Command::Xsave(xsave) = command {
+                let path = self.path(&xsave.outfile);
+                if paths.contains(&path) {
+                    return Err(Error(format!(
+                        "two XSAVE commands write {} in one data pass",
+                        path.display()
+                    )));
+                }
+                paths.push(path);
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn emit_case_output(&mut self, outputs: Vec<CaseOutput>) -> Result<(), Error> {
         let mut tables: Vec<Table> = Vec::new();
         let mut texts: Vec<(PathBuf, Option<String>, bool, String)> = Vec::new();
@@ -691,13 +710,8 @@ impl Engine {
                 }
                 CaseOutput::Case { xsave, data } => {
                     let path = self.path(&xsave.outfile);
+                    // one XSAVE per file (check_xsave_files), so these are its cases in order
                     match saves.iter_mut().find(|s| s.0 == path) {
-                        Some(save) if save.1 != xsave => {
-                            return Err(Error(format!(
-                                "two XSAVE commands write {} in one data pass",
-                                path.display()
-                            )));
-                        }
                         Some(save) => save.2.push(data),
                         None => saves.push((path, xsave, vec![data])),
                     }

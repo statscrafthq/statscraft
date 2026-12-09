@@ -471,6 +471,7 @@ impl Engine {
         };
         let places = std::mem::take(&mut self.pending_places);
         let place = |i: usize| places.get(i).cloned().flatten();
+        self.check_xsave_files(&commands)?;
         let base = self.active()?.clone();
         let blocks = std::mem::take(&mut self.blocks);
         let assigned = std::mem::take(&mut self.scratch_assigned);

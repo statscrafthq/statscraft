@@ -389,6 +389,7 @@ impl Engine {
         program: Program,
         inline: Option<Vec<Record>>,
     ) -> Result<Vec<Table>, Error> {
+        self.check_xsave_files(&program.body)?;
         let mut sources = HashMap::new();
         if let Some(records) = inline {
             sources.insert(String::new(), Source::new(records));
