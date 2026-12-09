@@ -18,6 +18,7 @@ mod alscal_stimulus_weights;
 mod alter_type_r;
 mod altered_files;
 mod anova;
+mod arima_shift;
 mod autorecode;
 mod bayes;
 mod bayes_loglinear;
