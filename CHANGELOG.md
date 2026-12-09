@@ -52,6 +52,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - [ALSCAL](docs/commands/alscal.md) warns that CRITERIA NOULB and CONSTRAIN change nothing; they were accepted without a word.
 - [PREFSCAL](docs/commands/prefscal.md) no longer depends on the unit of the proximities: data in a large unit no longer stop at the start, a source in another unit than the others is fitted like them, and LINEAR(INTERCEPT) with small values keeps its slope instead of a constant transformation with a negative penalized stress. An early stop of the iterations now gives a warning.
 - [TREE](docs/commands/tree.md) SAVE ASSIGNMENT saves each case's sample (1 training, 0 test) under split-sample validation; before, it was always left out, with a warning that wrongly asked for split-sample validation.
+- TREE warns that /TREE DISPLAY=LEFTTORIGHT or RIGHTTOLEFT, NODES=CHART or BOTH and a SCALE value are ignored, instead of accepting them without a word; the PRINT CATEGORYSPECS warning no longer claims the costs are equal.
 
 ## 0.62.0 (2026-12-08)
 
