@@ -441,3 +441,20 @@ fn separate_variances_find_a_size_for_a_small_ratio() {
     assert!(at(&r.table, 0, "Actual Power") >= 0.8);
     assert!(at(&r.table, 0, "N2") >= 2.0);
 }
+
+#[test]
+fn a_fisher_search_does_not_claim_the_power_it_misses() {
+    // the sizes for Fisher's exact test come from the exact chi-square test; at 41 and 41 the
+    // power of Fisher's test is 0.74 for 0.80 asked, and the note says how the sizes were found
+    let r = run(
+        "POWER PROPORTIONS INDEPENDENT /PARAMETERS POWER=0.8 PROPORTIONS=0.3 0.6 \
+         METHOD=FISHER ESTIMATE=BINOMIAL.",
+    );
+    assert!(at(&r.table, 0, "Actual Power") < 0.8);
+    let caption = r.table.caption.clone().unwrap();
+    assert!(caption.contains("with the exact chi-square test"), "{caption}");
+    assert!(!caption.contains("Actual Power is the power they give"), "{caption}");
+    // other methods keep the plain note
+    let r = run("POWER PROPORTIONS INDEPENDENT /PARAMETERS POWER=0.8 PROPORTIONS=0.3 0.6.");
+    assert!(r.table.caption.unwrap().contains("Actual Power is the power they give"));
+}

@@ -2132,7 +2132,18 @@ fn power_table(m: &Model, rows: &[(Sizes, f64, Option<f64>)], c: &Power) -> Tabl
         PowerKind::OnewayAnova => String::new(),
     });
     notes.retain(|n| !n.is_empty());
-    if finding {
+    let fisher_search = m.kind == PowerKind::ProportionsIndependent
+        && m.binomial
+        && m.method == ProportionTest::Fisher;
+    if finding && fisher_search {
+        // the search uses the exact chi-square test, so Fisher's power may stay below the target
+        notes.push(
+            "The sizes are the smallest that reach the power asked for with the exact chi-square \
+             test; Actual Power is the power of Fisher's exact test at those sizes, which can be \
+             lower."
+                .into(),
+        );
+    } else if finding {
         notes.push(
             "The sizes are the smallest that reach the power asked for; Actual Power is the \
              power they give."
