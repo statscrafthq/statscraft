@@ -534,7 +534,13 @@ pub fn resolve_dictionary(raw: RawDictionary) -> Result<ResolvedDictionary> {
     }
 
     // 8. Resolve long string missing values (subtype 22)
-    // Subtype 22 uses SHORT names: map to long names for consistent metadata.
+    // Subtype 22 names the variable by its long name (older files of this program wrote the
+    // short name): a long name is taken as it is, a short name is mapped to its long name.
+    let long_names: HashSet<String> = variables
+        .iter()
+        .filter(|v| !v.is_ghost)
+        .map(|v| v.long_name.clone())
+        .collect();
     let short_to_long_missing: HashMap<RawText, String> = variables
         .iter()
         .filter(|v| !v.is_ghost)
@@ -556,10 +562,15 @@ pub fn resolve_dictionary(raw: RawDictionary) -> Result<ResolvedDictionary> {
             .collect();
 
         if !specs.is_empty() {
-            let long_name = short_to_long_missing
-                .get(&ls_missing.var_name)
-                .cloned()
-                .unwrap_or_else(|| dec(&ls_missing.var_name));
+            let named = dec(&ls_missing.var_name);
+            let long_name = if long_names.contains(&named) {
+                named
+            } else {
+                short_to_long_missing
+                    .get(&ls_missing.var_name)
+                    .cloned()
+                    .unwrap_or(named)
+            };
             meta.variable_missing_values.insert(long_name, specs);
         }
     }

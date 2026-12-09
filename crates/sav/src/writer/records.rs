@@ -558,15 +558,16 @@ pub(super) fn write_info_long_string_missing<W: Write>(
     layout: &CaseLayout,
     meta: &SavMetadata,
 ) -> Result<()> {
-    // Collect long string variables (width > 8) that have missing values.
-    // Per PSPP spec: use SHORT name, value_len = 8, each value is 8 bytes space-padded.
+    // Collect long string variables (width > 8) that have missing values: the variable's long
+    // name, as in the long string value labels record (readers such as ReadStat match the long
+    // name and refuse the file otherwise), value_len = 8, each value 8 bytes space-padded.
     let mut entries: Vec<(&str, &Vec<MissingSpec>)> = Vec::new();
     for var in &layout.write_vars {
         if matches!(&var.var_type, VarType::String(w) if *w > 8)
             && let Some(specs) = meta.variable_missing_values.get(&var.long_name)
             && !specs.is_empty()
         {
-            entries.push((&var.short_name, specs));
+            entries.push((&var.long_name, specs));
         }
     }
     if entries.is_empty() {
@@ -576,9 +577,9 @@ pub(super) fn write_info_long_string_missing<W: Write>(
     // Build payload
     let mut payload = Vec::new();
     for (var_name, specs) in &entries {
-        let name_bytes = var_name.as_bytes();
+        let name_bytes = encode(var_name, layout.encoding)?;
         payload.extend_from_slice(&(name_bytes.len() as i32).to_le_bytes());
-        payload.extend_from_slice(name_bytes);
+        payload.extend_from_slice(&name_bytes);
 
         // Number of missing values
         let n_missing: u8 = specs.len() as u8;

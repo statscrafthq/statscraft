@@ -4,5 +4,6 @@
 mod common;
 
 mod damaged_files;
+mod long_string_missing;
 mod test_encoding;
 mod test_malformed;
