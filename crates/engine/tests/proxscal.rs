@@ -1122,6 +1122,23 @@ END DATA.
             );
         }
     }
+    // similarities are shifted too; ORDINAL keeps the ties, so its transformation is a
+    // constant, but ORDINAL(UNTIE) may spread them, so it gets no such warning
+    for (transformation, warned) in [("ORDINAL", true), ("ORDINAL(UNTIE)", false)] {
+        let mut engine = Engine::default();
+        run_on(
+            &mut engine,
+            &format!(
+                "{data}PROXSCAL a TO d /PROXIMITIES=SIMILARITIES \
+                 /TRANSFORMATION={transformation} {TIGHT}."
+            ),
+        );
+        let said = engine
+            .warnings()
+            .iter()
+            .any(|w| w.contains("are all equal"));
+        assert_eq!(said, warned, "{transformation}: {:?}", engine.warnings());
+    }
 }
 
 #[test]
