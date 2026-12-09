@@ -402,3 +402,39 @@ fn the_overall_relative_error_counts_every_output_unit() {
     // the categorical units count: the value is not that of z alone
     assert!((overall - value("Relative Error for z")).abs() > 1e-3);
 }
+
+#[test]
+fn mlp_warns_when_training_ends_worse_than_the_mean() {
+    // a dependent in millionths, not rescaled: training stops while the network still predicts
+    // the training cases worse than their mean (relative error far above 1), and says so
+    let mut rows = String::new();
+    for i in 0..60 {
+        let x1 = f64::from(i * 7 % 23) / 2.3;
+        let x2 = f64::from(i * 5 % 11) / 2.2;
+        let noise = (f64::from(i * 13 % 7) - 3.0) / 3.0;
+        rows.push_str(&format!("{x1} {x2} {}\n", (3.0 + 2.0 * x1 - 1.5 * x2 + noise) * 1e-6));
+    }
+    let fit = |rescale: &str| {
+        let mut engine = Engine::default();
+        run(
+            &mut engine,
+            &format!(
+                "DATA LIST FREE / x1 x2 y.\nBEGIN DATA\n{rows}END DATA.\nSET SEED=123.\n\
+                 MLP y (MLEVEL=S) WITH x1 x2 /PARTITION TRAINING=100 TESTING=0\n\
+                 /ARCHITECTURE AUTOMATIC=NO HIDDENLAYERS=1 (NUMUNITS=3) {rescale} /PRINT SUMMARY."
+            ),
+        );
+        engine.warnings().to_vec()
+    };
+    let raw = fit("/RESCALE DEPENDENT=NONE");
+    assert!(
+        raw.iter().any(|w| w.contains("relative error in training")),
+        "{raw:?}"
+    );
+    // the default rescaling fits well: no warning
+    let rescaled = fit("");
+    assert!(
+        rescaled.iter().all(|w| !w.contains("relative error in training")),
+        "{rescaled:?}"
+    );
+}

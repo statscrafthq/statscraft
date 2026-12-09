@@ -1175,10 +1175,17 @@ impl Engine {
                     }
                 }
                 if any_scale {
-                    lines.push((
-                        "Relative Error".into(),
-                        number((tot > 0.0).then(|| res / tot)),
-                    ));
+                    let relative = (tot > 0.0).then(|| res / tot);
+                    // a trained network that predicts worse than the mean of the training cases
+                    if s == 0
+                        && !c.rbf
+                        && let Some(e) = relative.filter(|&e| e > 1.0)
+                    {
+                        warnings.push(format!(
+                            "{who}: the relative error in training is {e:.3}, above 1: the network predicts the training cases worse than their mean; another architecture or rescaling of the dependent may fit better"
+                        ));
+                    }
+                    lines.push(("Relative Error".into(), number(relative)));
                 } else {
                     let mean = wrong.iter().sum::<f64>() / wrong.len() as f64;
                     lines.push(("Percent Incorrect Predictions".into(), Cell::Number(mean)));

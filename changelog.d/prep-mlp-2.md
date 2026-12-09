@@ -1,0 +1,1 @@
+- [MLP](docs/commands/mlp.md) warns when the trained network's relative error on the training cases is above 1, that is when it predicts them worse than their mean (for example with a dependent in very small units and RESCALE DEPENDENT=NONE).
