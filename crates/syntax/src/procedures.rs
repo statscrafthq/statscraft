@@ -44,13 +44,15 @@ const STATISTICS: [(&str, &[Stat]); 14] = [
 
 const CROSSTABS_SUBCOMMANDS: [&str; 1] = ["EXACT"];
 
-const CELLS: [(&str, &[CrosstabsCell]); 10] = [
+const CELLS: [(&str, &[CrosstabsCell]); 11] = [
     ("COUNT", &[CrosstabsCell::Count]),
     ("ROW", &[CrosstabsCell::Row]),
     ("COLUMN", &[CrosstabsCell::Column]),
     ("TOTAL", &[CrosstabsCell::Total]),
     ("EXPECTED", &[CrosstabsCell::Expected]),
     ("RESID", &[CrosstabsCell::Resid]),
+    // the manual's own examples spell RESID out
+    ("RESIDUALS", &[CrosstabsCell::Resid]),
     ("SRESID", &[CrosstabsCell::Sresid]),
     ("ASRESID", &[CrosstabsCell::Asresid]),
     (
@@ -385,6 +387,7 @@ pub(crate) fn crosstabs(p: &mut Parser) -> PResult<Command> {
         write: None,
         layout_words: Vec::new(),
         hide_small_counts: None,
+        ignored: Vec::new(),
     };
     let mut cells: Option<Vec<CrosstabsCell>> = None;
     let mut no_tables = false;
@@ -455,7 +458,8 @@ pub(crate) fn crosstabs(p: &mut Parser) -> PResult<Command> {
                     CrosstabsCell::Total,
                 ]
             } else {
-                keywords(p, &CELLS, |p| {
+                let start = p.pos;
+                let chosen = keywords(p, &CELLS, |p| {
                     if let Some(TokenKind::Word(w)) = p.peek()
                         && ["PROP", "BPROP"].iter().any(|k| matches_keyword(w, k))
                     {
@@ -468,7 +472,20 @@ pub(crate) fn crosstabs(p: &mut Parser) -> PResult<Command> {
                         return error;
                     }
                     keyword_error(p, "CROSSTABS /CELLS", &UNSUPPORTED_CELLS, &names(&CELLS))
-                })?
+                })?;
+                // ALL also asks for BPROP, which is not built
+                let end = p.pos;
+                let all = (start..end).any(|at| {
+                    p.pos = at;
+                    p.at_keyword("ALL")
+                });
+                p.pos = end;
+                if all {
+                    let message = "CROSSTABS /CELLS=ALL: the pairwise comparisons of column \
+                                   proportions (BPROP) are not shown";
+                    command.ignored.push(message.into());
+                }
+                chosen
             };
             cells.get_or_insert_default().extend(chosen);
         } else if p.eat_keyword("STATISTICS") {

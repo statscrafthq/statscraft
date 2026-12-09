@@ -1353,7 +1353,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  The command makes one contingency table per pair of row and column variable; layer variables split\n\
                  it into blocks. The first TABLES= keyword may be left out. A Case Processing Summary comes first:\n\
                  the valid, missing and total cases of each table (weighted). CELLS defaults to COUNT; CELLS alone is\n\
-                 COUNT ROW COLUMN TOTAL. Percentages run from 0 to 100. FORMAT=DVALUE orders the rows from the\n\
+                 COUNT ROW COLUMN TOTAL. RESIDUALS is another spelling of RESID. ALL is the eight cell kinds\n\
+                 listed; it says that the pairwise comparisons of column proportions are not shown. Percentages\n\
+                 run from 0 to 100. FORMAT=DVALUE orders the rows from the\n\
                  highest value; columns stay ascending. NOTABLES, like CELLS=NONE, drops the tables and keeps the\n\
                  statistics. MISSING=TABLE (default) leaves out a case missing on any variable of the table; INCLUDE\n\
                  keeps user-missing values as categories.\n\

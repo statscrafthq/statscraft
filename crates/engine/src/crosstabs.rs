@@ -1721,6 +1721,9 @@ impl Engine {
         }
         self.charts.extend(charts);
         self.warnings.extend(warnings);
+        for message in &command.ignored {
+            self.warn(message.clone());
+        }
         if !command.layout_words.is_empty() {
             self.warn(format!(
                 "FORMAT {} only shaped the old text listing and changes nothing here",

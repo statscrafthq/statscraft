@@ -115,6 +115,7 @@ fn crosstabs() {
             write: None,
             layout_words: Vec::new(),
             hide_small_counts: None,
+            ignored: Vec::new(),
         })
     );
     assert_eq!(
@@ -141,6 +142,7 @@ fn crosstabs() {
             write: None,
             layout_words: Vec::new(),
             hide_small_counts: None,
+            ignored: Vec::new(),
         })
     );
     // integer mode: a range after a list covers the whole list; fractions are cut off
@@ -270,6 +272,17 @@ fn crosstabs() {
     let e = err("CROSSTABS a BY b /SHOWDIM=1.");
     assert!(e.message.contains("blocks by the layer variables"), "{}", e.message);
     assert!(!e.message.contains("not supported"));
+    // RESIDUALS is RESID spelled out; ALL says that its column comparisons are not shown
+    let Command::Crosstabs(c) = one("CROSSTABS a BY b /CELLS=EXPECTED RESIDUALS.") else {
+        panic!()
+    };
+    assert_eq!(c.cells, [C::Expected, C::Resid]);
+    assert!(c.ignored.is_empty());
+    let Command::Crosstabs(c) = one("CROSSTABS a BY b /CELLS=COUNT ALL.") else {
+        panic!()
+    };
+    assert_eq!(c.ignored.len(), 1);
+    assert!(c.ignored[0].contains("BPROP"));
     let write = |text: &str| {
         let Command::Crosstabs(c) = one(text) else {
             panic!()
