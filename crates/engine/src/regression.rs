@@ -82,7 +82,12 @@ pub(crate) fn valid_classes<C: AsRef<[f64]>>(columns: &[C]) -> (Vec<usize>, Vec<
 /// its variance is 0 whatever the weights (a sum of x c g over w can miss it by a rounding).
 fn weighted_mean(x: &[f64], (cw, g): (&[f64], &[f64]), cases: &[usize], w: f64) -> f64 {
     let first = cases.first().map_or(0.0, |&k| x[k]);
-    first + cases.iter().map(|&k| (x[k] - first) * cw[k] * g[k]).sum::<f64>() / w
+    first
+        + cases
+            .iter()
+            .map(|&k| (x[k] - first) * cw[k] * g[k])
+            .sum::<f64>()
+            / w
 }
 
 /// The sums of one pair over `cases`, the cases where both values are valid, in case order.
@@ -97,7 +102,12 @@ fn pair_sums(
     let (c, w, mx, my) = known.unwrap_or_else(|| {
         let c: f64 = cases.iter().map(|&k| cw[k]).sum();
         let w: f64 = cases.iter().map(|&k| cw[k] * g[k]).sum();
-        (c, w, weighted_mean(x, (cw, g), cases, w), weighted_mean(y, (cw, g), cases, w))
+        (
+            c,
+            w,
+            weighted_mean(x, (cw, g), cases, w),
+            weighted_mean(y, (cw, g), cases, w),
+        )
     });
     let (ox, oy) = if origin { (0.0, 0.0) } else { (mx, my) };
     let (mut cxx, mut cyy, mut cxy) = (0.0, 0.0, 0.0);

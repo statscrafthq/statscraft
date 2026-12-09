@@ -866,7 +866,10 @@ fn a_constant_dependent_has_no_fit_whatever_the_weights() {
         "WLS j WITH area staff /WEIGHT=inv.",
     ] {
         let message = error(&data, source);
-        assert!(message.contains("a variable is constant"), "{source}: {message}");
+        assert!(
+            message.contains("a variable is constant"),
+            "{source}: {message}"
+        );
     }
     // REGRESSION with the same regression weights leaves the equation out with a warning
     let r = run(
