@@ -24,6 +24,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - [MIXED](docs/commands/mixed.md) predictions that use random effects (the predicted random effects, TEST rows with random coefficients and SAVE SEPRED) leave the standard error empty with a warning when the prediction error variance is negative at the fitted covariance parameters or not defined, instead of showing 0. The confidence intervals saved by [GENLINMIXED](docs/commands/genlinmixed.md) do the same, and an interval that comes out empty says why in a warning.
 - [MIXED](docs/commands/mixed.md) SAVE warns when SEFIXP or DFFIXP come out empty and says why, for example when the degrees of freedom are not defined.
 - A [MIXED](docs/commands/mixed.md) TEST of several rows with random coefficients no longer drops a combination of the rows whose prediction error variance is below zero: the joint F test keeps every degree of freedom and leaves F, its df and Sig. empty with a warning.
+- When every covariance parameter of a [GENLINMIXED](docs/commands/genlinmixed.md) model with Satterthwaite's degrees of freedom is held at its bound 0, the fixed-effects tables say in a note why their df are empty, and the bound warning says the same instead of claiming degrees of freedom.
 
 ## 0.62.0 (2026-12-08)
 

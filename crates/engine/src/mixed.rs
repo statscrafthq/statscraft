@@ -42,7 +42,8 @@
 //! - Each random-effects block must stay positive semidefinite (the manual's step check asks for
 //!   valid covariance matrices). An unstructured block whose maximum lies where it is singular is
 //!   fitted on to it in its Cholesky factor (G = L L'). For 2 H^-1 a variance at its bound 0 is
-//!   left out (no standard error; the df take it as fixed), and a singular unstructured block
+//!   left out (no standard error; the df take it as fixed; with every parameter held so, the
+//!   Satterthwaite df are empty with a note), and a singular unstructured block
 //!   is taken in L without the directions that leave G unchanged, mapped back by the delta
 //!   method.
 //! - Information criteria from -2LL: AIC + 2d, AICC + 2dn / (n - d - 1) (empty unless
@@ -1232,13 +1233,23 @@ fn satterthwaite(var: f64, grad: &[f64], sigma: Option<&Matrix>) -> f64 {
     }
 }
 
-/// Why a standard error or df is empty, None when both are defined; `no_hessian`: there is no
-/// covariance of the covariance parameters for the df.
+/// Whether every covariance parameter is held at its bound 0: 2 H^-1 leaves them all out, so
+/// Satterthwaite's df have no estimated covariance parameter to come from.
+fn all_held(sigma: Option<&Matrix>) -> bool {
+    sigma.is_some_and(|s| !s.is_empty() && s.iter().flatten().all(|v| *v == 0.0))
+}
+
+/// The note of the fixed-effects tables when `all_held` leaves their df empty.
+const HELD_NOTE: &str = " The degrees of freedom are empty: every covariance parameter is held at its bound 0, which leaves none estimated for Satterthwaite's method.";
+
+/// Why a standard error or df is empty, None when both are defined; `sigma`: the covariance of
+/// the covariance parameters for Satterthwaite's df, unless `kr` gives the df.
 fn empty_reason(
     se: f64,
     df: f64,
     residual_df: Option<f64>,
-    no_hessian: bool,
+    sigma: Option<&Matrix>,
+    kr: bool,
 ) -> Option<&'static str> {
     if !se.is_finite() {
         Some("the variance of an estimate is not defined at the fitted covariance parameters")
@@ -1246,7 +1257,11 @@ fn empty_reason(
         None
     } else if residual_df.is_some() {
         Some("the residual has no degrees of freedom")
-    } else if no_hessian {
+    } else if !kr && all_held(sigma) {
+        Some(
+            "every covariance parameter is held at its bound 0, so the degrees of freedom are not defined",
+        )
+    } else if !kr && sigma.is_none() {
         Some(
             "the Hessian of the covariance parameters is not positive definite, so the degrees of freedom are not defined",
         )
@@ -1433,12 +1448,7 @@ impl Infer<'_> {
     /// Why the standard error or the df of an estimate (and with them its interval and test)
     /// is empty; None when both are defined.
     fn empty_reason(&self, se: f64, df: f64) -> Option<&'static str> {
-        empty_reason(
-            se,
-            df,
-            self.residual_df,
-            self.sigma.is_none() && self.kr.is_none(),
-        )
+        empty_reason(se, df, self.residual_df, self.sigma, self.kr.is_some())
     }
 
     /// l b with its standard error and degrees of freedom.
@@ -1755,7 +1765,7 @@ impl<'a> Predict<'a> {
 
     /// Why the standard error or df of a combination is empty, None when both are defined.
     fn empty_reason(&self, se: f64, df: f64) -> Option<&'static str> {
-        empty_reason(se, df, self.residual_df, self.sigma.is_none())
+        empty_reason(se, df, self.residual_df, self.sigma, false)
     }
 
     /// The F test of rows (l_f, l_r) against `a`, as Infer::f_test does for fixed rows.
@@ -3423,6 +3433,8 @@ impl Engine {
             kr,
             robust,
         };
+        // Satterthwaite's df with every covariance parameter held at its bound: none to come from
+        let held = inf.residual_df.is_none() && inf.kr.is_none() && all_held(sigma);
         let mut tables = Vec::new();
         // labels shared by the tables: each RANDOM's subject suffix and the owner of each of
         // its covariance parameters (VC: the effect, otherwise all its effects)
@@ -3839,7 +3851,11 @@ impl Engine {
                 1,
                 plain(&["Source", "Numerator df", "Denominator df", "F", "Sig."]),
                 tests,
-                Some(caption.clone()),
+                Some(if held {
+                    format!("{caption}{HELD_NOTE}")
+                } else {
+                    caption.clone()
+                }),
             ));
         }
 
@@ -3879,6 +3895,9 @@ impl Engine {
             let mut cap = caption.clone();
             if redundant {
                 cap.push_str(" A parameter marked redundant is set to zero.");
+            }
+            if held {
+                cap.push_str(HELD_NOTE);
             }
             tables.push(table(
                 "Estimates of Fixed Effects",
@@ -4232,8 +4251,20 @@ impl Engine {
             } else {
                 ("parameters", "are")
             };
+            let df = if held {
+                format!(
+                    ". {} held there; with no covariance parameter left to estimate, Satterthwaite's degrees of freedom are empty",
+                    if bound_names.len() == 1 {
+                        "It is"
+                    } else {
+                        "They are"
+                    }
+                )
+            } else {
+                ", and the degrees of freedom take it as fixed at 0".to_string()
+            };
             warnings.push(format!(
-                "MIXED: the covariance {one} {} {verb} at the bound 0 (redundant): no standard error, Wald test or confidence interval, and the degrees of freedom take it as fixed at 0",
+                "MIXED: the covariance {one} {} {verb} at the bound 0 (redundant): no standard error, Wald test or confidence interval{df}",
                 bound_names.join(", ")
             ));
         }

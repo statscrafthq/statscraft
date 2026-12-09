@@ -1605,3 +1605,57 @@ GENLINMIXED /DATA_STRUCTURE SUBJECTS=s /FIELDS TARGET=c
         engine.warnings()
     );
 }
+
+#[test]
+fn a_variance_held_at_its_bound_leaves_the_df_empty_with_a_note() {
+    // The data of the test above: the only covariance parameter is held at the bound 0, so
+    // Satterthwaite's df have no estimated covariance parameter to come from. The df of the
+    // fixed effects are empty, the tables say why in a note, and the bound warning says the
+    // same instead of claiming df. At variance 0 the estimates and standard errors are those of
+    // the plain multinomial logit model (R, nnet::multinom, standard errors from its Hessian).
+    let (engine, tables) = run_engine(
+        "DATA LIST FREE /c x s.
+BEGIN DATA
+1 0.3 1  2 1.1 1  3 0.8 1  1 1.9 1  2 0.2 2  3 1.4 2  2 0.7 2  1 1.2 2
+3 0.5 3  1 1.6 3  2 0.9 3  3 1.3 3  1 0.4 4  2 1.8 4  3 1.0 4  2 0.6 4
+END DATA.
+GENLINMIXED /DATA_STRUCTURE SUBJECTS=s /FIELDS TARGET=c
+  /TARGET_OPTIONS DISTRIBUTION=MULTINOMIAL
+  /FIXED EFFECTS=x /RANDOM USE_INTERCEPT=TRUE SUBJECTS=s
+  /BUILD_OPTIONS DF_METHOD=SATTERTHWAITE.",
+    );
+    estimates(
+        &tables,
+        &[
+            ("c = 1: Intercept", -0.319201579731, 1.43918269093),
+            ("c = 1: x", 0.306958252692, 1.24253751933),
+            ("c = 2: Intercept", 0.622117575872, 1.30293510438),
+            ("c = 2: x", -0.467399994871, 1.21882862830),
+        ],
+    );
+    let note = "every covariance parameter is held at its bound 0, which leaves none estimated";
+    for title in [
+        "Estimates of Fixed Effects",
+        "Type III Tests of Fixed Effects",
+    ] {
+        let t = table(&tables, title);
+        let df = t
+            .column_titles()
+            .iter()
+            .position(|h| h == "df" || h == "Denominator df")
+            .expect("a df column");
+        assert!(t.rows.iter().all(|r| r[df] == Cell::Empty), "{title}");
+        assert!(
+            t.caption.as_deref().is_some_and(|c| c.contains(note)),
+            "{title}: {:?}",
+            t.caption
+        );
+    }
+    assert!(
+        engine.warnings().iter().any(|w| w.contains(
+            "is at the bound 0 (redundant): no standard error, Wald test or confidence interval. It is held there; with no covariance parameter left to estimate, Satterthwaite's degrees of freedom are empty"
+        )),
+        "{:?}",
+        engine.warnings()
+    );
+}
