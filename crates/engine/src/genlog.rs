@@ -63,6 +63,16 @@ struct Column {
     constant: bool,
     /// A term of dependent factors alone.
     dependent_only: bool,
+    makeup: Makeup,
+}
+
+/// What a design column is made of, for centring a covariate on its own cells: the factors of
+/// its term and whether the term has a covariate. A column that every term is crossed with (the
+/// constant, the rows of a logit table) names no factor.
+#[derive(Clone, Default)]
+pub(crate) struct Makeup {
+    pub(crate) factors: Vec<usize>,
+    pub(crate) covariate: bool,
 }
 
 /// One Newton-Raphson step's change, for PRINT ITERATION.
@@ -79,7 +89,7 @@ pub(crate) struct Fitted {
     pub(crate) cov: Matrix,
     pub(crate) steps: Vec<Step>,
     pub(crate) converged: bool,
-    /// The design as fitted: the columns after the group indicators centred within the groups.
+    /// The design as fitted: each covariate column centred on its own cells (`covariate_shift`).
     /// It spans the same space as the given one, so leverages are the same, with more digits.
     pub(crate) design: Vec<Vec<f64>>,
     /// The parameters whose maximum likelihood estimate is infinite, because cells are fitted
@@ -294,6 +304,7 @@ impl Engine {
             nuisance: multinomial,
             constant: true,
             dependent_only: false,
+            makeup: Makeup::default(),
         }];
         let cell_lv: Vec<Vec<usize>> = (0..cells).map(|i| cell_levels(i, &levels)).collect();
         if logit {
@@ -310,6 +321,7 @@ impl Engine {
                     nuisance: true,
                     constant: false,
                     dependent_only: false,
+                    makeup: Makeup::default(),
                 });
             }
         }
@@ -447,6 +459,16 @@ impl Engine {
                     })
                     .collect();
             }
+            let makeup = Makeup {
+                factors: parts
+                    .iter()
+                    .filter_map(|p| match p {
+                        Part::Factor(f, _) => Some(*f),
+                        Part::Covariate(_) => None,
+                    })
+                    .collect(),
+                covariate: parts.iter().any(|p| matches!(p, Part::Covariate(_))),
+            };
             for (label, values) in product {
                 design_columns.push(Column {
                     label,
@@ -454,6 +476,7 @@ impl Engine {
                     nuisance: false,
                     constant: false,
                     dependent_only,
+                    makeup: makeup.clone(),
                 });
             }
         }
@@ -466,7 +489,8 @@ impl Engine {
         }
         // redundancy over the cells in use; the constant is the first column
         let values: Vec<Vec<f64>> = design_columns.iter().map(|c| c.values.clone()).collect();
-        let swept = kept_columns(&values, 1, &in_use, c.eps);
+        let makeup: Vec<Makeup> = design_columns.iter().map(|c| c.makeup.clone()).collect();
+        let swept = kept_columns(&values, &makeup, &in_use, c.eps);
         let kept: Vec<usize> = (0..ncol).filter(|&j| swept[j]).collect();
         let x: Vec<Vec<f64>> = (0..cells)
             .map(|i| kept.iter().map(|&j| design_columns[j].values[i]).collect())
@@ -496,7 +520,7 @@ impl Engine {
             c.converge,
             c.iterate as usize,
             &scored,
-            usize::from(swept[0]),
+            &kept.iter().map(|&j| makeup[j].clone()).collect::<Vec<_>>(),
         );
         let m = &fitted.m;
         let mut warnings = Vec::new();
@@ -1261,44 +1285,29 @@ pub(crate) fn newton(
     converge: f64,
     iterate: usize,
     scored: &[usize],
-    base: usize,
+    makeup: &[Makeup],
 ) -> Fitted {
     let cells = n.len();
     let p = x.first().map_or(0, Vec::len);
-    // The first `base` columns are 0/1 indicators of disjoint groups of cells (the constant, or
-    // the rows of a logit table). The other columns that are not 0/1 are fitted centred within
-    // those groups, an exact change of parameters undone at the end: a covariate far from 0
-    // (x + 1E6) would otherwise nearly repeat the constant and lose its digits in the
-    // information matrix. 0/1 columns have no shift to remove, and their zeros keep the
-    // information matrix quick to build.
-    let indicator: Vec<bool> = (0..p)
-        .map(|a| {
-            (0..cells)
-                .filter(|&i| in_use[i])
-                .all(|i| x[i][a] == 0.0 || x[i][a] == 1.0)
-        })
+    // Each covariate column is fitted centred on its own cells (`covariate_shift`), an exact
+    // change of parameters undone at the end: a covariate far from 0 (x + 1E6, alone or in a*x)
+    // would otherwise nearly repeat the factor columns before it and lose its digits in the
+    // information matrix. Factor columns are fitted as they are.
+    let columns: Vec<Vec<f64>> = (0..p)
+        .map(|a| x.iter().map(|row| row[a]).collect())
         .collect();
-    let shift: Vec<Vec<f64>> = (0..base)
-        .map(|b| {
-            let group: Vec<usize> = (0..cells)
-                .filter(|&i| in_use[i] && x[i][b] != 0.0)
-                .collect();
-            (0..p)
-                .map(|a| {
-                    if a < base || indicator[a] || group.is_empty() {
-                        0.0
-                    } else {
-                        group.iter().map(|&i| x[i][a]).sum::<f64>() / group.len() as f64
-                    }
-                })
-                .collect()
-        })
-        .collect();
+    let shift = covariate_shift(&columns, makeup, in_use);
     let x: Vec<Vec<f64>> = x
         .iter()
         .map(|row| {
             (0..p)
-                .map(|a| row[a] - (0..base).map(|b| row[b] * shift[b][a]).sum::<f64>())
+                .map(|a| {
+                    if makeup[a].covariate {
+                        row[a] - (0..a).map(|b| row[b] * shift[b][a]).sum::<f64>()
+                    } else {
+                        row[a]
+                    }
+                })
                 .collect()
         })
         .collect();
@@ -1444,12 +1453,12 @@ pub(crate) fn newton(
         }
     }
     let mut cov = invert(&information(&m));
-    // back to the given columns: beta_b = beta'_b - sum_a shift_ba beta'_a for an indicator b,
+    // back to the given columns: beta_b = beta'_b - sum_a shift_ba beta'_a for a factor column b,
     // and cov = T cov' T' with T the identity but T[b][a] = -shift_ba
     let back = |values: &[f64]| -> Vec<f64> {
         shift
             .iter()
-            .map(|sb| (base..p).map(|a| sb[a] * values[a]).sum())
+            .map(|sb| (0..p).map(|a| sb[a] * values[a]).sum())
             .collect()
     };
     let correction = back(&beta);
@@ -1461,9 +1470,9 @@ pub(crate) fn newton(
     let mut infinite: Vec<bool> = (0..p)
         .map(|a| any_zero && change[a].abs() * column_size[a] >= 0.1)
         .collect();
-    // a constant mapped back from an infinite slope is infinite with it
+    // a constant or factor parameter mapped back from an infinite slope is infinite with it
     for (b, sb) in shift.iter().enumerate() {
-        if (base..p).any(|a| sb[a] != 0.0 && infinite[a]) {
+        if (0..p).any(|a| sb[a] != 0.0 && infinite[a]) {
             infinite[b] = true;
         }
     }
@@ -1472,7 +1481,7 @@ pub(crate) fn newton(
         .enumerate()
         .map(|(b, sb)| {
             (0..p)
-                .map(|c| cov[b][c] - (base..p).map(|a| sb[a] * cov[a][c]).sum::<f64>())
+                .map(|c| cov[b][c] - (0..p).map(|a| sb[a] * cov[a][c]).sum::<f64>())
                 .collect()
         })
         .collect();
@@ -1496,42 +1505,81 @@ pub(crate) fn newton(
     }
 }
 
+/// For each covariate column, the least-squares coefficients of its projection on the factor
+/// columns before it whose factors are among its own (the constant and the rows of a logit
+/// table name no factor, so they always count; for a*x or b BY x the columns of a or b count
+/// too): `shift[k][j]` is the share of column k in column j, 0 for every other pair. Taking
+/// them away leaves the covariate's spread within its own cells, so x + 1E6 is judged and
+/// fitted with the digits of x, alone or crossed with a factor. The columns taken away come
+/// before it in the design, so the model is the same. A factor column that repeats the ones
+/// before it (an indicator of the last level beside the constant) adds nothing and is passed
+/// over.
+pub(crate) fn covariate_shift(columns: &[Vec<f64>], makeup: &[Makeup], in_use: &[bool]) -> Matrix {
+    let k = columns.len();
+    let used: Vec<usize> = (0..in_use.len()).filter(|&i| in_use[i]).collect();
+    let dot =
+        |a: usize, b: usize| -> f64 { used.iter().map(|&i| columns[a][i] * columns[b][i]).sum() };
+    let mut shift = vec![vec![0.0; k]; k];
+    for j in (0..k).filter(|&j| makeup[j].covariate) {
+        let own: Vec<usize> = (0..j)
+            .filter(|&t| {
+                !makeup[t].covariate
+                    && makeup[t]
+                        .factors
+                        .iter()
+                        .all(|f| makeup[j].factors.contains(f))
+            })
+            .collect();
+        // the cross-products of the own columns, column j last; after sweeping the own columns
+        // the last row holds the coefficients of j on them
+        let all: Vec<usize> = own.iter().copied().chain([j]).collect();
+        let mut m: Matrix = all
+            .iter()
+            .map(|&a| all.iter().map(|&b| dot(a, b)).collect())
+            .collect();
+        let last = own.len();
+        let mut swept = vec![false; last];
+        for (s, done) in swept.iter_mut().enumerate() {
+            let size = dot(own[s], own[s]);
+            if size > 0.0 && m[s][s] > 1e-10 * size {
+                sweep(&mut m, s);
+                *done = true;
+            }
+        }
+        for (s, &t) in own.iter().enumerate() {
+            if swept[s] {
+                shift[t][j] = m[last][s];
+            }
+        }
+    }
+    shift
+}
+
 /// Which columns of a design are kept: they are swept in order and a column is redundant when
-/// what is left of it falls to `eps` of its size, as before, but judged on the columns centred
-/// within the groups of the first `base` ones (0/1 indicators of disjoint groups of cells, the
-/// constant or the rows of a logit table; other 0/1 columns are left as they are), so a
-/// covariate far from 0 (x + 1E6) is not taken for a copy of the constant. A column is also
-/// redundant when what is left of it falls below 1E-22 of its raw sum of squares: R's glm drops
-/// a column at 1E-11 of its norm (a covariate at 1.3E10 with a spread of 10 is far above that
-/// and is kept, as glm keeps it). `columns` holds each column's value in every cell.
+/// what is left of it falls to `eps` of its size, as before, but judged with each covariate
+/// column centred on its own cells (`covariate_shift`), so a covariate far from 0 (x + 1E6,
+/// alone or in a*x or b BY x) is not taken for a copy of the constant or of its factor's
+/// columns. A column is also redundant when what is left of it falls below 1E-22 of its raw sum
+/// of squares: R's glm drops a column at 1E-11 of its norm (a covariate at 1.3E10 with a spread
+/// of 10 is far above that and is kept, as glm keeps it). `columns` holds each column's value
+/// in every cell.
 pub(crate) fn kept_columns(
     columns: &[Vec<f64>],
-    base: usize,
+    makeup: &[Makeup],
     in_use: &[bool],
     eps: f64,
 ) -> Vec<bool> {
     let cells = in_use.len();
     let used: Vec<usize> = (0..cells).filter(|&i| in_use[i]).collect();
+    let shift = covariate_shift(columns, makeup, in_use);
     let centred: Vec<Vec<f64>> = columns
         .iter()
         .enumerate()
         .map(|(j, col)| {
-            if j < base || used.iter().all(|&i| col[i] == 0.0 || col[i] == 1.0) {
-                return col.clone();
-            }
             let mut values = col.clone();
-            for indicator in &columns[..base] {
-                let group: Vec<usize> = used
-                    .iter()
-                    .copied()
-                    .filter(|&i| indicator[i] != 0.0)
-                    .collect();
-                if group.is_empty() {
-                    continue;
-                }
-                let mean = group.iter().map(|&i| col[i]).sum::<f64>() / group.len() as f64;
-                for &i in &group {
-                    values[i] -= mean;
+            for (t, sj) in shift.iter().enumerate().filter(|(_, sj)| sj[j] != 0.0) {
+                for (value, c) in values.iter_mut().zip(&columns[t]) {
+                    *value -= sj[j] * c;
                 }
             }
             values

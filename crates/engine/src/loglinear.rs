@@ -45,7 +45,7 @@
 
 use crate::descriptives::{case_weights, number};
 use crate::dist::{chi_square_p, normal_quantile};
-use crate::genlog::{kept_columns, newton};
+use crate::genlog::{Makeup, kept_columns, newton};
 use crate::hiloglinear::{MAX_CELLS, cell_levels, hat_values, normal_plots, residual_by_counts};
 use crate::matrix::{Matrix, inverse};
 use crate::npar_tests::text;
@@ -102,6 +102,7 @@ struct Column {
     values: Vec<f64>,
     /// The effect names factors of the columns of the table only (no factor after BY).
     dependent_only: bool,
+    makeup: Makeup,
 }
 
 enum Part {
@@ -635,11 +636,22 @@ impl Setup {
                     })
                     .collect();
             }
+            let makeup = Makeup {
+                factors: parts
+                    .iter()
+                    .filter_map(|p| match p {
+                        Part::Factor(f, _) => Some(*f),
+                        Part::Covariate(_) => None,
+                    })
+                    .collect(),
+                covariate: parts.iter().any(|p| matches!(p, Part::Covariate(_))),
+            };
             for values in product {
                 columns.push(Column {
                     effect: effect.clone(),
                     values,
                     dependent_only,
+                    makeup: makeup.clone(),
                 });
             }
         }
@@ -668,7 +680,16 @@ impl Setup {
         let values: Vec<Vec<f64>> = (0..total_cols)
             .map(|j| (0..cells).map(|i| value_of(j, i)).collect())
             .collect();
-        let swept = kept_columns(&values, rows_count, &in_use, 1e-8);
+        // the rows name no factor: every effect is crossed with them
+        let makeup_of = |j: usize| -> Makeup {
+            if j < rows_count {
+                Makeup::default()
+            } else {
+                columns[j - rows_count].makeup.clone()
+            }
+        };
+        let makeup: Vec<Makeup> = (0..total_cols).map(makeup_of).collect();
+        let swept = kept_columns(&values, &makeup, &in_use, 1e-8);
         let kept: Vec<usize> = (0..total_cols).filter(|&j| swept[j]).collect();
         let kept_rows = kept.iter().filter(|&&j| j < rows_count).count();
         let model_columns: Vec<usize> = kept
@@ -707,7 +728,7 @@ impl Setup {
             c.converge,
             c.iterate as usize,
             &scored,
-            kept_rows,
+            &kept.iter().map(|&j| makeup[j].clone()).collect::<Vec<_>>(),
         );
         let m = &fitted.m;
         if !fitted.converged {
