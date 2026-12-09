@@ -428,6 +428,16 @@ pub(crate) fn count_bar(interval: GraphInterval, function: F, w: f64, whole: f64
     }
 }
 
+/// A GRAPH error for XGRAPH or IGRAPH, which give error bars by /ERRORBAR: their own name, and
+/// their own keyword where the message names INTERVAL.
+pub(crate) fn errorbar_error(e: Error, command: &str) -> Error {
+    Error(
+        e.0.replacen("GRAPH:", &format!("{command}:"), 1)
+            .replace("give INTERVAL CI", "give /ERRORBAR CI(level)")
+            .replace("INTERVAL draws error bars", "ERRORBAR draws error bars"),
+    )
+}
+
 /// INTERVAL takes means, and medians with a confidence interval: the functions the error bars
 /// have a formula for.
 fn check_interval(interval: GraphInterval, function: F) -> Result<(), Error> {

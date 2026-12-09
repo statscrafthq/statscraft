@@ -246,6 +246,10 @@ fn error_bars_by_hand() {
         assert!((beta(low) - 0.025).abs() < 1e-6 && (beta(high) - 0.975).abs() < 1e-6);
     }
     assert!(error("XGRAPH ([POINT]) BY site /ERRORBAR CI(95).").contains("ERRORBAR"));
+    // the message for a median points to XGRAPH's own keyword, not to GRAPH's INTERVAL
+    let message = error("XGRAPH (spend [MEDIAN] [BAR]) BY zone /ERRORBAR SE(2).");
+    assert!(message.contains("give /ERRORBAR CI(level)"), "{message}");
+    assert!(!message.contains("INTERVAL"), "{message}");
 }
 
 #[test]

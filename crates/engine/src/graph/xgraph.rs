@@ -526,7 +526,7 @@ impl Engine {
         let plan = plan(command, self.active()?, &mut warnings)?;
         let start = self.charts.len();
         self.graph(&plan.graph)
-            .map_err(|e| Error(e.0.replacen("GRAPH:", "XGRAPH:", 1)))?;
+            .map_err(|e| crate::graph::errorbar_error(e, "XGRAPH"))?;
         for chart in &mut self.charts[start..] {
             if plan.transpose && !chart.series.is_empty() {
                 transpose(chart);
