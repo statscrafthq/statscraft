@@ -1,7 +1,7 @@
 //! Parser tests of NOMREG.
 
 use super::*;
-use crate::test_util::err;
+use crate::test_util::{err, syntax_error};
 
 fn nomreg(source: &str) -> Nomreg {
     let (mut parsed, errors) = parse(source);
@@ -138,8 +138,16 @@ fn nomreg_errors_name_what_is_not_supported() {
     assert!(err("NOMREG pick BY zone /STEPWISE=PIN(0).").contains("PIN"));
     assert!(err("NOMREG pick BY zone /STEPWISE=MAXEFFECT(1.5).").contains("whole number"));
     assert!(err("NOMREG pick BY zone /OUTFILE=MODEL('a') MODEL('b').").contains("once each"));
-    assert!(err("NOMREG pick BY zone /OUTFILE=.").contains("MODEL"));
-    assert!(err("NOMREG pick BY zone /OUTFILE=COVB('a').").contains("MODEL"));
+    assert!(
+        syntax_error("NOMREG pick BY zone /OUTFILE=.")
+            .expected
+            .contains(&"MODEL".to_string())
+    );
+    assert!(
+        syntax_error("NOMREG pick BY zone /OUTFILE=COVB('a').")
+            .expected
+            .contains(&"MODEL".to_string())
+    );
     assert!(err("NOMREG pick BY zone /PRINT=HISTORY(0).").contains("positive whole number"));
     assert!(err("NOMREG pick zone.").contains("one dependent"));
     assert!(err("NOMREG pick BY zone /FULLFACTORIAL /MODEL=zone.").contains("FULLFACTORIAL"));
