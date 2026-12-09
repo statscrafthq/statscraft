@@ -1126,7 +1126,7 @@ fn contrast_effect_sizes_of_one_case_groups_are_empty_with_a_warning() {
         engine
             .warnings()
             .iter()
-            .any(|w| w.contains("one case each")),
+            .any(|w| w.contains("no degrees of freedom")),
         "{:?}",
         engine.warnings()
     );

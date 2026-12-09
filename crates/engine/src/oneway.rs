@@ -1129,6 +1129,22 @@ impl Engine {
                 // of the observed F (the Algorithms chapter on effect sizes for ONEWAY)
                 let (df1, df2, df_total) = (k - 1.0, df_within, w - 1.0);
                 let total_ss = between + within;
+                // fewer than two groups, no error df or no spread within the groups leave
+                // nothing to measure: the rows are empty, with a warning
+                let measurable = df1 > 0.0 && df2 > 0.0 && ms_within > 0.0;
+                if !measurable {
+                    warnings.push(format!(
+                        "ES=OVERALL for {}: {}, so the effect sizes are empty",
+                        dependent.name(),
+                        if df1 <= 0.0 {
+                            "there are fewer than two groups"
+                        } else if df2 <= 0.0 {
+                            "the groups leave no degrees of freedom within them"
+                        } else {
+                            "the values do not vary within the groups"
+                        }
+                    ));
+                }
                 let ms_between = between / df1;
                 let f = ms_between / ms_within;
                 let lambda = |p: f64| noncentral_f_parameter(f, df1, df2, p);
@@ -1163,12 +1179,13 @@ impl Engine {
                     ),
                 ];
                 for (i, (measure, point, low, high)) in rows.into_iter().enumerate() {
+                    let shown = |v: f64| number(measurable.then_some(v));
                     overall_effects.push(vec![
                         if i == 0 { name() } else { Cell::Empty },
                         Cell::Text(measure.into()),
-                        number(Some(point)),
-                        number(Some(low)),
-                        number(Some(high)),
+                        shown(point),
+                        shown(low),
+                        shown(high),
                     ]);
                 }
             }
@@ -1301,14 +1318,22 @@ impl Engine {
                                 ((css / df).sqrt(), df)
                             }
                         };
-                        // groups of one case each leave no degrees of freedom: no standardizer
-                        let (low, high) = if df > 0.0 {
+                        // no degrees of freedom or no spread for the standardizer: nothing to
+                        // scale the contrast by
+                        let usable = df > 0.0 && s > 0.0;
+                        let (low, high) = if usable {
                             noncentral_limits(value / (s * root), df, alpha, 1.0 / root)
                         } else {
                             warnings.push(format!(
-                                "ES=CONTRAST: the groups of contrast {} have one case each, so \
-                                 there is no standardizer and its effect sizes are empty",
-                                i + 1
+                                "ES=CONTRAST for {}: the standardizer of contrast {} has {}, so its \
+                                 effect sizes are empty",
+                                dependent.name(),
+                                i + 1,
+                                if df > 0.0 {
+                                    "no spread"
+                                } else {
+                                    "no degrees of freedom"
+                                }
                             ));
                             (f64::NAN, f64::NAN)
                         };
