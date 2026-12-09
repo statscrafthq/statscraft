@@ -809,7 +809,7 @@ impl Engine {
         }
 
         // the number of neighbors and the features
-        let (k_low, k_high) = match neighbors {
+        let (k_low, mut k_high) = match neighbors {
             KnnNeighbors::Fixed(k) => (k, k),
             KnnNeighbors::Auto { min, max } => (min, max),
         };
@@ -822,15 +822,26 @@ impl Engine {
         } else {
             train.len() - 1
         };
-        if k_high > pool_size {
+        let reach = if cross_validate {
+            "outside its fold"
+        } else {
+            "among the other training cases"
+        };
+        let fixed = matches!(neighbors, KnnNeighbors::Fixed(_));
+        // a fixed K must be reachable; a search range is cut to the neighbors there are
+        if k_low > pool_size || (fixed && k_high > pool_size) {
             return Err(Error(format!(
-                "KNN: {k_high} neighbors need more training cases; at most {pool_size} can be neighbors of a training case{}",
-                if cross_validate {
-                    " outside its fold"
-                } else {
-                    ""
-                }
+                "KNN: {} neighbors are asked, but with {} training cases a training case has at most {pool_size} neighbors {reach}",
+                if fixed { k_high } else { k_low },
+                train.len()
             )));
+        }
+        if k_high > pool_size {
+            warnings.push(format!(
+                "KNN: KMAX={k_high} is above the {pool_size} neighbors a training case has {reach} ({} training cases); k is chosen from {k_low} to {pool_size}",
+                train.len()
+            ));
+            k_high = pool_size;
         }
         let mut k = k_low;
         let mut features = all.clone();

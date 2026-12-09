@@ -1,0 +1,1 @@
+- [KNN](docs/commands/knn.md) NEIGHBORS=AUTO cuts a KMAX above the neighbors a training case has to that number, with a warning, instead of stopping; a FIXED K above it stays an error, which now names K, the training cases and the neighbors there are.

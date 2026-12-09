@@ -663,3 +663,41 @@ KNN c (MLEVEL=N) WITH x {second} /PARTITION VARIABLE=part /RESCALE COVARIATE=NON
         );
     }
 }
+
+#[test]
+fn too_many_neighbors_are_cut_in_a_search_and_refused_when_fixed() {
+    let six = "DATA LIST FREE / g x.\nBEGIN DATA\n1 1.0\n1 2.0\n1 1.5\n2 5.0\n2 6.0\n2 5.5\nEND DATA.\n";
+    // three folds of two: a training case has four neighbors outside its fold, so the search
+    // runs from 1 to 4, with a warning
+    let mut engine = Engine::default();
+    run_on(
+        &mut engine,
+        &format!(
+            "{six}SET SEED=4.\nKNN g (MLEVEL=N) WITH x /PARTITION TRAINING=1 HOLDOUT=0\n\
+             /MODEL NEIGHBORS=AUTO(KMIN=1, KMAX=8) /CROSSVALIDATION FOLDS=3."
+        ),
+    );
+    assert!(
+        engine
+            .warnings()
+            .iter()
+            .any(|w| w.contains("KMAX=8") && w.contains("from 1 to 4")),
+        "{:?}",
+        engine.warnings()
+    );
+    // a fixed K that no case can reach stays an error, naming both numbers
+    let mut engine = Engine::default();
+    let (commands, errors) = parse(&format!(
+        "{six}KNN g (MLEVEL=N) WITH x /PARTITION TRAINING=1 HOLDOUT=0 /MODEL NEIGHBORS=FIXED(K=10)."
+    ));
+    assert!(errors.is_empty(), "{errors:?}");
+    let error = commands
+        .iter()
+        .find_map(|c| engine.execute(&c.command).err())
+        .expect("an error")
+        .to_string();
+    assert!(
+        error.contains("10 neighbors") && error.contains("6 training cases") && error.contains("at most 5"),
+        "{error}"
+    );
+}

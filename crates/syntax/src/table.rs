@@ -2820,7 +2820,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  with more training cases, then the lower value) and probabilities (count + 1) / (k + J) over\n\
                  the J training categories; a scale target gets the neighbors' MEAN or MEDIAN. NEIGHBORS=AUTO\n\
                  tries each k from KMIN to KMAX: by FOLDS-fold cross-validation of the training cases, or with\n\
-                 FEATURES=AUTO by the error left after feature selection. FEATURES=AUTO starts from the FORCE\n\
+                 FEATURES=AUTO by the error left after feature selection; a KMAX above the neighbors a training\n\
+                 case has (outside its fold) is cut to that number with a warning, and a K or KMIN above it is an\n\
+                 error. FEATURES=AUTO starts from the FORCE\n\
                  list and adds, one at a time, the predictor whose model errs least, until NUMFEATURES are added\n\
                  (AUTO: up to 20 in all) or, with ERRORRATIO, the relative change of the error is small.\n\
                  Importance: the error without the predictor over the error with all m of them, plus 1/m,\n\
