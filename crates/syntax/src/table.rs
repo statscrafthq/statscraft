@@ -4775,7 +4775,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  cut into 7 groups unless DISCRETIZATION says otherwise. DISCRETIZATION, MISSING, SUPPLEMENTARY,\n\
                  CONFIGURATION, DIMENSION, MAXITER and CRITITER work as there. SPLIT FILE does not apply.\n\
                  An active variable with a single category among the active cases is left out of the\n\
-                 analysis, with a warning, and does not count among the variables.\n\
+                 analysis and the output, with a warning, and does not count among the variables.\n\
                  LEVEL says what the values must respect. NUME keeps equal steps between codes (all numeric gives\n\
                  plain principal components). ORDI keeps the order of the codes and NOMI only the grouping. SPORD\n\
                  (the default) and SPNOM fit a smooth spline of DEGREE pieces joined at INKNOT interior knots, placed\n\

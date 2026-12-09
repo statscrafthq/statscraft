@@ -733,6 +733,7 @@ impl Engine {
         // quantify: it is left out of the analysis, so it does not count among the variables
         // (leaving it out can drop objects and so categories: repeat until none is left)
         let mut command = command.clone();
+        let (mut full_names, mut left_out): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
         let prep = loop {
             let lists: Vec<(&[VarItem], f64)> = command
                 .analysis
@@ -740,6 +741,9 @@ impl Engine {
                 .map(|(items, spec)| (items.as_slice(), spec.weight))
                 .collect();
             let prep = self.prepare_scaling(WHO, &command.common, &lists)?;
+            if full_names.is_empty() {
+                full_names = prep.analysis_names.clone();
+            }
             let flat: Vec<usize> = (prep.active_vars.iter().copied())
                 .filter(|&j| prep.avars[j].cats.len() < 2)
                 .collect();
@@ -756,9 +760,10 @@ impl Engine {
             }
             for name in &names {
                 self.warn(format!(
-                    "{WHO}: {name} has a single category among the active cases; it is left out of the analysis"
+                    "{WHO}: {name} has a single category among the active cases; it is left out of the analysis and of the output"
                 ));
             }
+            left_out.extend(names.iter().map(|n| n.to_string()));
             command.analysis = (command.analysis.iter().enumerate())
                 .map(|(list, (_, spec))| {
                     let kept: Vec<VarItem> = (prep.avars.iter().enumerate())
@@ -771,6 +776,27 @@ impl Engine {
                 .collect();
         };
         let command = &command;
+        // PRINT and PLOT lists may still name a variable left out: it is skipped there (the
+        // warning above says so), and a TO range may still start or end at it
+        let resolve = |who: &str,
+                       items: &[VarItem],
+                       order: &[String],
+                       allowed: &[String]|
+         -> Result<Vec<String>, Error> {
+            let has = |list: &[String], name: &str| list.iter().any(|v| v.eq_ignore_ascii_case(name));
+            let widen = |list: &[String]| -> Vec<String> {
+                match left_out.iter().all(|l| has(list, l)) {
+                    true => list.to_vec(),
+                    false => full_names.clone(),
+                }
+            };
+            // a list of analysis variables drops them; one of all VARIABLES (labels) keeps them
+            let analysis_only = !left_out.iter().all(|l| has(allowed, l));
+            Ok(crate::optimal_scaling::resolve(who, items, &widen(order), &widen(allowed))?
+                .into_iter()
+                .filter(|name| !(analysis_only && has(&left_out, name)))
+                .collect())
+        };
         let mut warnings = prep.warnings.clone();
         let fixed = prep.fixed;
         let (avars, coded) = (&prep.avars, &prep.coded);
@@ -1856,7 +1882,11 @@ impl Engine {
                         analysis_names,
                         analysis_names,
                     )?;
-                    let l = prep.analysis_index(&from[0]);
+                    // a variable left out has no centroids to project
+                    let Some(from) = from.first() else {
+                        continue;
+                    };
+                    let l = prep.analysis_index(from);
                     let mut targets = Vec::new();
                     for name in resolve(WHO, onto, analysis_names, analysis_names)? {
                         let j = prep.analysis_index(&name);
