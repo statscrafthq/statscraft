@@ -1254,15 +1254,49 @@ pub const RANDOM_COVARIANCES: [(&str, &str); 17] = with_more([
     ("AR1", "models-adv-cov-ar1"),
 ]);
 
+/// The spatial structures of repeated measures (keyword and label); each needs the variables
+/// that place the measurements (SPCOORDS). GENLINMIXED takes the same keywords.
+pub const SPATIAL_COVARIANCES: [(&str, &str); 6] = [
+    ("SP_POWER", "models-adv-cov-sp-power"),
+    ("SP_EXPONENTIAL", "models-adv-cov-sp-exponential"),
+    ("SP_GAUSSIAN", "models-adv-cov-sp-gaussian"),
+    ("SP_LINEAR", "models-adv-cov-sp-linear"),
+    ("SP_LINEARLOG", "models-adv-cov-sp-linearlog"),
+    ("SP_SPHERICAL", "models-adv-cov-sp-spherical"),
+];
+
+/// Whether a covariance keyword is one of `SPATIAL_COVARIANCES`.
+pub fn spatial(keyword: &str) -> bool {
+    SPATIAL_COVARIANCES.iter().any(|(k, _)| *k == keyword)
+}
+
+/// `first` followed by `SPATIAL_COVARIANCES`.
+const fn with_spatial<const N: usize, const M: usize>(
+    first: [(&'static str, &'static str); N],
+) -> [(&'static str, &'static str); M] {
+    assert!(M == N + SPATIAL_COVARIANCES.len());
+    let mut out = [("", ""); M];
+    let mut i = 0;
+    while i < M {
+        out[i] = if i < N {
+            first[i]
+        } else {
+            SPATIAL_COVARIANCES[i - N]
+        };
+        i += 1;
+    }
+    out
+}
+
 /// The covariance structures of repeated measures; the first is the default. VC is left out:
 /// on REPEATED it is DIAG.
-pub const REPEATED_COVARIANCES: [(&str, &str); 16] = with_more([
+pub const REPEATED_COVARIANCES: [(&str, &str); 22] = with_spatial::<16, 22>(with_more([
     ("DIAG", "models-adv-cov-diag"),
     ("ID", "models-adv-cov-id"),
     ("CS", "models-adv-cov-cs"),
     ("AR1", "models-adv-cov-ar1"),
     ("UN", "models-adv-cov-un"),
-]);
+]));
 
 /// Keyword and label of every variable MIXED saves.
 pub const MIXED_SAVE: [(&str, &str); 7] = [
@@ -1320,6 +1354,8 @@ pub struct LinearMixed {
     pub repeated: Vec<String>,
     /// Index into `REPEATED_COVARIANCES`.
     pub repeated_covariance: usize,
+    /// The variables that place the repeated measurements, for a spatial structure.
+    pub coordinates: Vec<String>,
     pub dependent: String,
     pub factors: Vec<String>,
     pub covariates: Vec<String>,
@@ -1364,6 +1400,7 @@ impl Default for LinearMixed {
             subjects: Vec::new(),
             repeated: Vec::new(),
             repeated_covariance: 0,
+            coordinates: Vec::new(),
             dependent: String::new(),
             factors: Vec::new(),
             covariates: Vec::new(),
@@ -1512,6 +1549,12 @@ impl LinearMixed {
             if self.repeated_covariance > 0 {
                 let covariance = REPEATED_COVARIANCES[self.repeated_covariance].0;
                 text.push_str(&format!(" COVTYPE({covariance})"));
+                if spatial(covariance) {
+                    if self.coordinates.is_empty() {
+                        return Err(t("models-adv-spatial-needs-coordinates").into());
+                    }
+                    text.push_str(&format!(" SPCOORDS({})", self.coordinates.join(" ")));
+                }
             }
         }
         let used = !self.repeated.is_empty()
@@ -2550,9 +2593,18 @@ mod tests {
         d.repeated = v(&["wave"]);
         for (i, (covariance, _)) in REPEATED_COVARIANCES.iter().enumerate() {
             d.repeated_covariance = i;
+            d.coordinates.clear();
+            if spatial(covariance) {
+                assert_eq!(
+                    d.syntax().unwrap_err(),
+                    "a spatial covariance type needs the coordinate variables"
+                );
+                d.coordinates = v(&["wave", "dose"]);
+            }
             let syntax = d.syntax().unwrap();
             let expected = match i {
                 0 => String::new(),
+                _ if spatial(covariance) => format!(" COVTYPE({covariance}) SPCOORDS(wave dose)"),
                 _ => format!(" COVTYPE({covariance})"),
             };
             assert_eq!(

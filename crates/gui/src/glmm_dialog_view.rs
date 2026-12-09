@@ -1,5 +1,6 @@
 //! Drawing of the Generalized Linear Mixed Models dialog.
 
+use crate::advanced_dialogs::spatial;
 use crate::advanced_dialogs_view::terms_editor;
 use crate::app::{choice, field, target_list, target_one};
 use crate::glmm_dialog::{
@@ -43,6 +44,9 @@ pub fn glmm(ui: &mut Ui, d: &mut GenlinMixed, picked: &mut Vec<String>) {
             &GLMM_RESIDUALS,
             &mut d.residual,
         );
+        if spatial(GLMM_RESIDUALS[d.residual].0) {
+            target_list(ui, t("models-adv-coordinates"), &mut d.coordinates, picked);
+        }
     }
     ui.add_space(6.0);
     target_one(ui, t("models-glmm-target"), &mut d.target, picked);

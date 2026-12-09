@@ -2,7 +2,7 @@
 //! random effects of subjects. Options left as they are add nothing to the syntax. Whether a
 //! field is a factor or a covariate follows its measurement level, so the dialog has one list.
 
-use crate::advanced_dialogs::{Terms, ci_level};
+use crate::advanced_dialogs::{Terms, ci_level, spatial};
 use crate::dialogs::whole;
 use crate::i18n::{t, t_args};
 use crate::stats_dialogs::parse;
@@ -51,7 +51,8 @@ pub const GLMM_COVARIANCES: [(&str, &str); 10] = [
 ];
 
 /// The structures of the residuals of repeated measures; the first, none written, is diagonal.
-pub const GLMM_RESIDUALS: [(&str, &str); 9] = [
+/// The spatial ones need the fields that place the measurements.
+pub const GLMM_RESIDUALS: [(&str, &str); 15] = [
     ("", "models-glmm-cov-diagonal"),
     ("IDENTITY", "models-glmm-cov-scaled-identity"),
     ("UNSTRUCTURED", "models-genlin-unstructured"),
@@ -61,6 +62,12 @@ pub const GLMM_RESIDUALS: [(&str, &str); 9] = [
     ("ARMA11", "ARMA(1,1)"),
     ("CSH", "models-glmm-cov-csh"),
     ("TOEPLITZ", "Toeplitz"),
+    ("SP_POWER", "models-adv-cov-sp-power"),
+    ("SP_EXPONENTIAL", "models-adv-cov-sp-exponential"),
+    ("SP_GAUSSIAN", "models-adv-cov-sp-gaussian"),
+    ("SP_LINEAR", "models-adv-cov-sp-linear"),
+    ("SP_LINEARLOG", "models-adv-cov-sp-linearlog"),
+    ("SP_SPHERICAL", "models-adv-cov-sp-spherical"),
 ];
 
 /// The contrasts of an EMMEANS among the levels of the compared factor; the first is the default.
@@ -190,6 +197,8 @@ pub struct GenlinMixed {
     pub repeated: Vec<String>,
     /// Index into `GLMM_RESIDUALS`.
     pub residual: usize,
+    /// The fields that place the repeated measurements, for a spatial structure.
+    pub coordinates: Vec<String>,
     pub emmeans: Vec<EmmeansBlock>,
     /// Covariates held at a value, as `name=value` separated by spaces; empty: at their mean.
     pub control: String,
@@ -235,6 +244,7 @@ impl Default for GenlinMixed {
             robust: false,
             repeated: Vec::new(),
             residual: 0,
+            coordinates: Vec::new(),
             emmeans: Vec::new(),
             control: String::new(),
             transformed: false,
@@ -373,10 +383,14 @@ impl GenlinMixed {
         if !self.repeated.is_empty() {
             text.push_str(&format!(" REPEATED_MEASURES={}", self.repeated.join("*")));
             if self.residual > 0 {
-                text.push_str(&format!(
-                    " COVARIANCE_TYPE={}",
-                    GLMM_RESIDUALS[self.residual].0
-                ));
+                let covariance = GLMM_RESIDUALS[self.residual].0;
+                text.push_str(&format!(" COVARIANCE_TYPE={covariance}"));
+                if spatial(covariance) {
+                    if self.coordinates.is_empty() {
+                        return Err(t("models-adv-spatial-needs-coordinates").into());
+                    }
+                    text.push_str(&format!(" SPCOORDS={}", self.coordinates.join(" ")));
+                }
             }
         }
         text.push_str(&format!("\n  /FIELDS TARGET={target}"));
@@ -743,6 +757,21 @@ mod tests {
             "GENLINMIXED\n  /DATA_STRUCTURE SUBJECTS=clinic REPEATED_MEASURES=visit\n  \
              /FIELDS TARGET=cured\n  /TARGET_OPTIONS DISTRIBUTION=NEGATIVE_BINOMIAL\n  \
              /FIXED EFFECTS=dose age."
+        );
+        // a spatial structure needs the fields that place the visits
+        d.residual = GLMM_RESIDUALS
+            .iter()
+            .position(|(k, _)| *k == "SP_GAUSSIAN")
+            .unwrap();
+        assert_eq!(
+            syntax(&d).unwrap_err(),
+            "a spatial covariance type needs the coordinate variables"
+        );
+        d.coordinates = vec!["east".into(), "north".into()];
+        assert!(
+            syntax(&d).unwrap().contains(
+                "REPEATED_MEASURES=visit COVARIANCE_TYPE=SP_GAUSSIAN SPCOORDS=east north\n"
+            )
         );
     }
 

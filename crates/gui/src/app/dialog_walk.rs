@@ -1671,6 +1671,7 @@ fn maximal(out: &Path, files: bool) -> Vec<Dialog> {
             subjects: v(&["region"]),
             repeated: v(&["resp_id"]),
             repeated_covariance: 1,
+            coordinates: Vec::new(),
             dependent: s("monthly_spend"),
             factors: v(&["gender"]),
             covariates: v(&["age"]),
