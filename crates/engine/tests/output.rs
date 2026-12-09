@@ -373,6 +373,22 @@ fn sysfile_info_shows_a_file_dictionary_without_opening_it() {
         result.commands[0].warnings,
         ["SYSFILE INFO: the file is not encrypted, so PASSWORD is not used"]
     );
+    // GET LOCK and SORT CASES INDEX change nothing on a plain file, and say so
+    let result = run(
+        &mut s,
+        &format!(
+            "GET FILE='{0}' LOCK=YES.\nSORT CASES BY id /OUTFILE='{0}' INDEX=YES SIZE=DEFAULT.",
+            file.display()
+        ),
+    );
+    assert_eq!(
+        result.commands[0].warnings,
+        ["GET: the file is not in a repository, so LOCK is not used"]
+    );
+    assert_eq!(
+        result.commands[1].warnings,
+        ["SORT CASES: INDEX and SIZE are not used: the file is written without an index"]
+    );
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -653,6 +669,18 @@ fn write_to_files_in_encodings() {
         read("w.txt"),
         "\u{feff}  1Ann     12.50\n  2Bob     -3.00\n  3Cy           \n"
     );
+    // DATA LIST reads that file back: the mark is not part of the first record
+    let mut back = session();
+    run(
+        &mut back,
+        &format!(
+            "DATA LIST FILE='{}' /id 1-3 score 10-15.\nEXECUTE.",
+            file("w.txt")
+        ),
+    );
+    let data = back.dataset().unwrap();
+    assert_eq!(numbers(data, "id"), [Some(1.0), Some(2.0), Some(3.0)]);
+    assert_eq!(numbers(data, "score"), [Some(12.5), Some(-3.0), None]);
     assert_eq!(read("p.txt"), "   1 \n1h\n \n   2 \n1h\n \n   3 \n1h\n \n");
     assert_eq!(read("u8.txt"), "Ann   \nBob   \nCy    \n");
     let bytes = std::fs::read(dir.join("u16.txt")).unwrap();

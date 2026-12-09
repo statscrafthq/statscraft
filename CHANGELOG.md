@@ -73,7 +73,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - [VALUE LABELS](docs/commands/value-labels.md) and ADD VALUE LABELS cut a string value longer than its variable, with a warning, instead of refusing it. [FILE LABEL](docs/commands/file-label.md) warns when it leaves out text after the closing quote. An [ADD DOCUMENT](docs/commands/add-document.md) line over 80 bytes is an error.
 - SAVE TRANSLATE /TYPE=SAS warns when a number nearer 0 than 5.4E-79, which a SAS transport file cannot hold, is written as 0.
 - A string read from a .sav file in a code page widens to its longest value when its text takes more bytes in UTF-8 than the declared width, so no letter is cut when the data is saved again.
-- Statistics of a variable with more than two decimals show its decimals for its minimum, maximum and mean, and a number without a format that two decimals would show as 0.00 shows two significant digits instead (E notation below 1E-10), in the window and in Excel; significance values keep three decimals (.000).
+- Statistics of a variable with more than two decimals show its decimals for its minimum, maximum and mean, and a number without a format that two decimals would show as 0.00 shows two significant digits instead (below 1E-10 it is rounding noise and shows 0.00), in the window and in Excel; significance values keep three decimals (.000). Text data files that start with a byte order mark, as WRITE files do, are read by DATA LIST without it.
 
 ## 0.62.0 (2026-12-08)
 

@@ -16,10 +16,7 @@ fn number_format(format: &str, value: f64) -> String {
     let (kind, size) = format.split_at(letters);
     let decimals = match size.split_once('.') {
         // as the text shows it (`plain_text`)
-        _ if format.is_empty() => match crate::format::plain_decimals(value) {
-            Some(decimals) => decimals,
-            None => return "0.0E+00".to_string(),
-        },
+        _ if format.is_empty() => crate::format::plain_decimals(value),
         Some((_, d)) => d.parse().unwrap_or(0),
         None => 0,
     };
@@ -46,6 +43,11 @@ fn number_format(format: &str, value: f64) -> String {
 /// the cell's text, does. None where no Excel format can show it; the text is written then.
 pub fn excel_number(format: &str, value: f64, shown: &str) -> Option<(f64, String)> {
     if !is_date_time_or_currency(format) {
+        // noise is written as the 0 the text shows (`plain_text`)
+        let value = match format.is_empty() && value.abs() < crate::format::NOISE {
+            true => 0.0,
+            false => value,
+        };
         return Some((value, number_format(format, value)));
     }
     if let Some((parts, _)) = currency_parts(format) {
