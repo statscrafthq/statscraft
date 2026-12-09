@@ -950,6 +950,9 @@ fn tables(
             layer_names(),
         ));
     }
+    if command.measures.contains(&CrosstabsMeasure::Gamma) && variables.len() > 2 {
+        out.extend(partial_gammas(&blocks, &variables, shown, &title));
+    }
     if command.measures.contains(&CrosstabsMeasure::Cmh) {
         out.extend(cmh_tables(&blocks, command.cmh_odds, &title, warnings));
     }
@@ -1064,6 +1067,132 @@ fn write_records(
         }
     }
     records
+}
+
+/// GAMMA of a table with control variables: the zero-order gamma of the table summed over
+/// every layer, with its standard error and test, and for every set of control variables the
+/// partial gamma: the concordant less the discordant pairs over their sum, the pairs counted
+/// within each combination of the values of those variables and added up. The sets come by
+/// size, then in the order of the variables. The rows and columns are taken in ascending order,
+/// as for the other ordinal measures.
+fn partial_gammas(
+    blocks: &[Block],
+    variables: &[Variable],
+    shown: &Shown,
+    title: &str,
+) -> Option<Table> {
+    let controls = variables.len() - 2;
+    if blocks.is_empty() || controls == 0 {
+        return None;
+    }
+    let union = |mut keys: Vec<&Key>| {
+        keys.sort_by(|a, b| a.compare(b));
+        keys.dedup_by(|a, b| a.compare(b).is_eq());
+        keys.into_iter().cloned().collect::<Vec<Key>>()
+    };
+    let rows = union(blocks.iter().flat_map(|b| &b.rows).collect());
+    let columns = union(blocks.iter().flat_map(|b| &b.columns).collect());
+    let at = |keys: &[Key], key: &Key| {
+        keys.binary_search_by(|k| k.compare(key))
+            .expect("the union holds every category")
+    };
+    // the counts of some blocks added into one table over all the rows and columns
+    let collapse = |chosen: &[&Block]| {
+        let mut f = vec![vec![0.0; columns.len()]; rows.len()];
+        for block in chosen {
+            for (i, row) in block.rows.iter().enumerate() {
+                let r = at(&rows, row);
+                for (j, column) in block.columns.iter().enumerate() {
+                    f[r][at(&columns, column)] += block.counts[i][j];
+                }
+            }
+        }
+        f
+    };
+    let number = |v: Option<f64>| match v {
+        Some(v) if v.is_finite() => Cell::Number(v),
+        _ => Cell::Empty,
+    };
+    let all: Vec<&Block> = blocks.iter().collect();
+    let whole = collapse(all.as_slice());
+    let zero = (rows.len() >= 2 && columns.len() >= 2)
+        .then(|| {
+            Counts {
+                f: &whole,
+                values: None,
+            }
+            .symmetric(&[CrosstabsMeasure::Gamma])
+            .into_iter()
+            .next()
+        })
+        .flatten();
+    let mut out = vec![vec![
+        Cell::Text("Zero-Order".into()),
+        Cell::Empty,
+        number(zero.as_ref().map(|l| l.value)),
+        number(zero.as_ref().and_then(|l| l.ase)),
+        number(zero.as_ref().and_then(|l| l.t)),
+        number(zero.as_ref().and_then(|l| l.sig)),
+    ]];
+    let mut sets: Vec<Vec<usize>> = (1..1_usize << controls)
+        .map(|mask| (0..controls).filter(|v| (mask >> v) & 1 == 1).collect())
+        .collect();
+    sets.sort_by(|a: &Vec<usize>, b: &Vec<usize>| a.len().cmp(&b.len()).then(a.cmp(b)));
+    for (n, set) in sets.iter().enumerate() {
+        // the blocks of each combination of the values of the variables in the set, sorted so
+        // that each combination is one run
+        let by_set = |a: &&Block, b: &&Block| {
+            (set.iter())
+                .map(|&v| a.layer[v].compare(&b.layer[v]))
+                .find(|o| o.is_ne())
+                .unwrap_or(Ordering::Equal)
+        };
+        let mut sorted = all.clone();
+        sorted.sort_by(by_set);
+        let (mut p, mut q) = (0.0, 0.0);
+        for members in sorted.chunk_by(|a, b| by_set(a, b).is_eq()) {
+            let (gp, gq) = Counts {
+                f: &collapse(members),
+                values: None,
+            }
+            .pair_counts();
+            p += gp;
+            q += gq;
+        }
+        let names: Vec<String> = set.iter().map(|&v| shown.variable(&variables[v + 2])).collect();
+        out.push(vec![
+            Cell::Text(if n == 0 { "Partial".into() } else { String::new() }),
+            Cell::Text(names.join(", ")),
+            number(Some((p - q) / (p + q))),
+            Cell::Empty,
+            Cell::Empty,
+            Cell::Empty,
+        ]);
+    }
+    let columns: Vec<String> = [
+        "",
+        "Controlling for",
+        "Value",
+        "Asymptotic Standard Error",
+        "Approximate T",
+        "Approximate Significance",
+    ]
+    .map(String::from)
+    .to_vec();
+    Some(Table {
+        title: format!("Zero-Order and Partial Gammas: {title}"),
+        row_headers: 2,
+        column_groups: vec![Vec::new(); columns.len()],
+        columns,
+        rows: out,
+        caption: Some(
+            "Zero-order: the gamma of the table summed over the control variables. Partial: \
+             the concordant and discordant pairs counted within each combination of the values \
+             of the variables controlled for and added up; no standard error is given for it."
+                .into(),
+        ),
+        ..Table::default()
+    })
 }
 
 /// The CMH tables: the layers are the strata, each a 2 x 2 table over the two values the row
@@ -1785,14 +1914,6 @@ impl Engine {
         }
         self.charts.extend(charts);
         self.warnings.extend(warnings);
-        if command.measures.contains(&CrosstabsMeasure::Gamma)
-            && command.tables.iter().any(|t| t.len() > 2)
-        {
-            self.warn(
-                "CROSSTABS GAMMA: a table with control variables gets the gamma of each layer; \
-                 the zero-order and partial gammas are not computed",
-            );
-        }
         if !command.layout_words.is_empty() {
             self.warn(format!(
                 "FORMAT {} only shaped the old text listing and changes nothing here",

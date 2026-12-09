@@ -513,6 +513,14 @@ impl Counts<'_> {
         (tau, ase, x, ((r - 1) * (c - 1)) as f64)
     }
 
+    /// The concordant and the discordant pairs of the table, both doubled.
+    pub(crate) fn pair_counts(&self) -> (f64, f64) {
+        let rows = self.row_totals();
+        let w = rows.iter().sum();
+        let pairs = self.pairs(&rows, &self.column_totals(), w);
+        (pairs.p, pairs.q)
+    }
+
     /// The concordance of every cell with the others.
     fn pairs(&self, rows: &[f64], columns: &[f64], w: f64) -> Pairs {
         let (r, c) = self.dims();

@@ -1180,15 +1180,6 @@ CROSSTABS a BY b BY g /CELLS=NONE /STATISTICS=CMH."
         &mut engine,
         &format!("{data}CROSSTABS a BY b BY g /CELLS=NONE /STATISTICS=ALL."),
     );
-    // GAMMA with a control variable says that the partial gammas are not computed
-    assert!(
-        engine
-            .warnings()
-            .iter()
-            .any(|w| w.contains("partial gammas")),
-        "{:?}",
-        engine.warnings()
-    );
     let titles: Vec<&str> = all
         .iter()
         .map(|t| t.title.split(':').next().unwrap())
@@ -1200,6 +1191,8 @@ CROSSTABS a BY b BY g /CELLS=NONE /STATISTICS=CMH."
             "Symmetric Measures",
             "Directional Measures",
             "Risk Estimate",
+            // GAMMA with a control variable (checked against R in crosstabs_r.rs)
+            "Zero-Order and Partial Gammas",
             "Tests of Homogeneity of the Odds Ratio",
             "Tests of Conditional Independence",
             "Mantel-Haenszel Common Odds Ratio Estimate"

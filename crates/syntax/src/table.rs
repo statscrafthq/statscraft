@@ -1367,6 +1367,11 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  (Kendall's tau-b, tau-c), GAMMA and CORR (Spearman, Pearson; numeric only). Directional Measures\n\
                  holds LAMBDA (lambda, Goodman and Kruskal's tau), UC (uncertainty coefficient), D (Somers' d) and\n\
                  ETA (numeric).\n\
+                 GAMMA on a table with control variables adds Zero-Order and Partial Gammas: the gamma of the\n\
+                 table summed over the layers, with its standard error and test, and for each set of control\n\
+                 variables the partial gamma, the concordant less the discordant pairs over their sum with the\n\
+                 pairs counted within each combination of that set's values; the partial gammas have no\n\
+                 standard error.\n\
                  KAPPA uses the square table over the values of both variables (same type), unseen pairs counted\n\
                  0. MCNEMAR adds the exact McNemar test (2 x 2) or McNemar-Bowker (larger) to the chi-square\n\
                  table, for rows and columns with the same values. RISK gives a Risk Estimate table for 2 x 2\n\
