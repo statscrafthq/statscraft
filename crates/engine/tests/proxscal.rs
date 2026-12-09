@@ -1044,3 +1044,40 @@ fn the_plots_of_the_independent_variables() {
     assert_eq!(titles, ["Common Space", "Correlations"]);
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn the_case_weight_weighs_a_proximity_read_from_a_table() {
+    // one proximity per case: the weight variable of the data weighs each proximity, here 4 for
+    // the pairs (4, 1) and (6, 2). The oracle's weighted scaling (lab/oracles/w3a-proxscal-audit/
+    // weight_table.R) gives normalized raw stress 0.001274861, against 0.001968966 unweighted.
+    let data = "DATA LIST FREE / r c prox w.
+BEGIN DATA
+2 1 3 1
+3 1 4 1
+3 2 2 1
+4 1 6 4
+4 2 5 1
+4 3 3 1
+5 1 7 1
+5 2 6 1
+5 3 4 1
+5 4 2 1
+6 1 8 1
+6 2 9 4
+6 3 7 1
+6 4 4 1
+6 5 3 1
+END DATA.
+";
+    let mut engine = Engine::default();
+    let tables = run_on(
+        &mut engine,
+        &format!("{data}WEIGHT BY w.\nPROXSCAL prox /TABLE=r BY c {TIGHT}."),
+    );
+    let weighted = stress(&tables, "Stress and Fit Measures");
+    assert!((weighted - 0.001274861).abs() < 1e-8, "{weighted}");
+    assert!(engine.warnings().is_empty(), "{:?}", engine.warnings());
+    // the same as the weights given to PROXSCAL itself
+    let given = run(data, &format!("PROXSCAL prox /TABLE=r BY c /WEIGHTS=w {TIGHT}."));
+    assert!((stress(&given, "Stress and Fit Measures") - weighted).abs() < 1e-12);
+}

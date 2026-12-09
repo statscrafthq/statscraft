@@ -3001,7 +3001,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  PROXIMITIES or CLUSTER as one source.\n\
                  SHAPE=LOWER (the default) or UPPER picks a triangle; BOTH takes the weighted mean of the two. The\n\
                  diagonal is not used. WEIGHTS gives each proximity variable a weight variable; a missing proximity\n\
-                 or weight counts as weight 0.\n\
+                 or weight counts as weight 0. With TABLE row BY column the weight variable of the data multiplies\n\
+                 the weight of each case's proximity; without TABLE it is not used.\n\
                  TRANSFORMATION=RATIO (the default) keeps the proximities as they are; INTERVAL is used instead, with\n\
                  a warning, for similarities or negative values. INTERVAL adds an intercept, ORDINAL keeps only the\n\
                  order (UNTIE lets ties part), and SPLINE fits a smooth rising curve of DEGREE (1 to 3) with INKNOT\n\

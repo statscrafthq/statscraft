@@ -45,6 +45,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - [CORRESPONDENCE](docs/commands/correspondence.md) warns when values of the TABLE variables are not whole numbers, and says how many cases were counted in the category of the whole part of their value.
 - [CORRESPONDENCE](docs/commands/correspondence.md) with MEASURE=EUCLID weighs every row and column alike (masses 1/rows and 1/columns) for every STANDARDIZE, so EUCLID with the default RCMEAN is no longer the chi-square analysis; RMEAN and CMEAN results change too.
 - [PROXIMITIES](docs/commands/proximities.md) MEASURE=K1 or SS3 with RESCALE spreads the pairs over 0 to 1: the value 9999.999 that marks an undefined measure no longer sets the maximum, and it stays in the matrix as it was.
+- [PROXSCAL](docs/commands/proxscal.md) with TABLE row BY column uses the weight variable of the data as the weight of each case's proximity, as the syntax says; without TABLE it is still not used, with a warning.
 
 ## 0.62.0 (2026-12-08)
 
