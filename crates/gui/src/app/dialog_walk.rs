@@ -3449,6 +3449,12 @@ const MAXIMAL_WARNINGS: &[(&str, &str)] = &[
         "Complex Samples Ordinal Regression",
         "the general model needs at least three categories",
     ),
+    // in region 1 the two ENTERPRISE respondents who selected q5_2 both left q5_3 out, so
+    // the plan*q5_2 parameter of that cell runs off to infinity
+    (
+        "Complex Samples Ordinal Regression",
+        "Quasi-complete separation",
+    ),
     ("Cox Regression", "no covariate entered or left the model"),
     // METHOD=EXACT: gamma and the symmetric lambda have no exact test, only a Monte Carlo one
     ("Crosstabs", "significance for gamma; only its asymptotic"),
