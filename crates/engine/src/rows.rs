@@ -428,7 +428,7 @@ impl Engine {
                 | Command::Weight(_)
                 | Command::Display(_)
                 | Command::Cd(_)
-                | Command::SysfileInfo(_) => false,
+                | Command::SysfileInfo(..) => false,
                 // a dictionary command waits only while the kept commands create no variable
                 // it could name, because such a variable exists only once they have run
                 Command::VariableLabels(_)
