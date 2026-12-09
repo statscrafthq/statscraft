@@ -367,7 +367,7 @@ pub struct Genlin {
     pub link: GenlinLink,
     pub criteria: GenlinCriteria,
     /// `CRITERIA INITIAL=numbers`: the starting values of all parameters, redundant ones
-    /// included.
+    /// included, then the scale parameter and `NEGBIN(k)`.
     pub initial: Option<GenlinInitial>,
     pub outfile: Option<GenlinOutfile>,
     pub repeated: Option<GenlinRepeated>,
@@ -381,7 +381,9 @@ pub struct Genlin {
 /// The start values of CRITERIA INITIAL: numbers, or a dataset or file written by OUTFILE.
 #[derive(Debug, Clone, PartialEq)]
 pub enum GenlinInitial {
-    Values(Vec<f64>),
+    /// The numbers (parameters, then the scale parameter, then any unused ones) and the
+    /// start of k from a closing `NEGBIN(k)`.
+    Values(Vec<f64>, Option<f64>),
     Source(String),
 }
 
@@ -667,7 +669,22 @@ fn criteria(
                         None => break,
                     }
                 }
-                *initial = Some(GenlinInitial::Values(values));
+                // the list may close with the start of the negative binomial's k
+                let mut negbin = None;
+                if word_is(p, "NEGBIN") && p.peek_at(1) == Some(&TokenKind::Punct(Punct::LParen)) {
+                    let at = p.pos;
+                    p.pos += 2;
+                    let k = number(p, "a number")?;
+                    p.expect(Punct::RParen)?;
+                    if k < 0.0 {
+                        return Err(SyntaxError::new(
+                            p.span_from(at),
+                            "the start value in NEGBIN(k) of INITIAL is 0 or more".to_string(),
+                        ));
+                    }
+                    negbin = Some(k);
+                }
+                *initial = Some(GenlinInitial::Values(values, negbin));
             }
             "LIKELIHOOD" => c.kernel = choice(p, &[("FULL", false), ("KERNEL", true)])?,
             "MAXITERATIONS" => c.maxiterations = whole(p, "MAXITERATIONS", 0.0)?,

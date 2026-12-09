@@ -189,8 +189,14 @@ fn genlin_criteria() {
     assert!(err("GENLIN y /CRITERIA CITYPE=PROFILE(0).").contains("above 0"));
     assert_eq!(
         genlin("GENLIN y /CRITERIA INITIAL=1 -2.5, 3 MAXITERATIONS=7.").initial,
-        Some(GenlinInitial::Values(vec![1.0, -2.5, 3.0]))
+        Some(GenlinInitial::Values(vec![1.0, -2.5, 3.0], None))
     );
+    // the list may close with NEGBIN(k), the start of the negative binomial's k
+    assert_eq!(
+        genlin("GENLIN y /CRITERIA INITIAL=1 2, 0.5 NEGBIN(1.5) MAXITERATIONS=7.").initial,
+        Some(GenlinInitial::Values(vec![1.0, 2.0, 0.5], Some(1.5)))
+    );
+    assert!(err("GENLIN y /CRITERIA INITIAL=1 2 NEGBIN(-1).").contains("0 or more"));
     assert_eq!(
         genlin("GENLIN y /CRITERIA INITIAL='est.sav' MAXITERATIONS=0.").initial,
         Some(GenlinInitial::Source("est.sav".into()))
