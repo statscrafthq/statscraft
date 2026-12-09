@@ -1,0 +1,1 @@
+- [GLM](docs/commands/glm.md) with WSFACTOR draws PLOT SPREADLEVEL and RESIDUALS for each dependent variable; before, they were left out with a warning.

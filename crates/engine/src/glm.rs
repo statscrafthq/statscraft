@@ -3652,11 +3652,8 @@ fn rm_profile_plots(
     let mut charts = Vec::new();
     let h = fit.h();
     for plot in &command.plots {
+        // SPREADLEVEL and RESIDUALS come per dependent variable in `repeated_measures`
         let GlmPlot::Profile(profile) = plot else {
-            warnings.push(
-                "PLOT SPREADLEVEL and RESIDUALS are not available with WSFACTOR; they are left out"
-                    .into(),
-            );
             continue;
         };
         if profile.factors.len() > 3 {
@@ -6600,6 +6597,23 @@ impl Engine {
             (command.measures.first().cloned()).unwrap_or_else(|| "MEASURE_1".to_string());
         let charts = rm_profile_plots(command, d, &fit, ws, label_of, &measure, warnings)?;
         self.charts.extend(charts);
+        // SPREADLEVEL and RESIDUALS: each dependent variable over the between-subjects model,
+        // as in the multivariate model
+        if (command.plots.iter()).any(|p| !matches!(p, GlmPlot::Profile(_))) {
+            for (j, dependent) in dependents.iter().enumerate() {
+                let dj = d.only(j);
+                let fj = Fit::new_centered(&dj, fit.effects.clone(), &dj.y, command.eps);
+                for plot in &command.plots {
+                    match plot {
+                        GlmPlot::SpreadLevel => {
+                            self.charts.extend(spread_level(&dj, dependent, label_of));
+                        }
+                        GlmPlot::Residuals => self.charts.push(residual_plot(&dj, &fj, dependent)),
+                        GlmPlot::Profile(_) => {}
+                    }
+                }
+            }
+        }
         Ok(out)
     }
 }
