@@ -752,6 +752,14 @@ impl Context<'_> {
             None => vec![1.0; cells],
             Some(w) => w.iter().map(|&w| w.clamp(0.0, 1.0)).collect(),
         };
+        // the algorithm starts a cell at its weight, cut to the range 0 to 1
+        if cweights.iter().flatten().any(|&w| w > 1.0) {
+            warnings.push(
+                "HILOGLINEAR: cell weights above 1 start the fit at 1, as the algorithm sets them, \
+                 so they act as a weight of 1"
+                    .to_string(),
+            );
+        }
         let n: Vec<f64> = self
             .n
             .iter()

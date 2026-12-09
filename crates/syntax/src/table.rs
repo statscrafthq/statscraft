@@ -3786,7 +3786,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  moves by CONVERGE (by default the larger of 0.25 and a thousandth of the largest weighted\n\
                  count) or ITERATE cycles have run. CWEIGHT gives a weight per cell, from a variable (its mean\n\
                  in the cell, 1 for an empty cell) or as a list in cell order with the last variable changing\n\
-                 fastest; a weight of 0 makes a structural zero and weights are cut to the range 0 to 1.\n\
+                 fastest; a weight of 0 makes a structural zero and weights are cut to the range 0 to 1, with a\n\
+                 warning for a weight above 1.\n\
                  Tables: Data Information, Convergence Information, Cell Counts and Residuals (FREQ: observed\n\
                  and expected counts; RESID: raw and standardized residuals) and the likelihood-ratio and\n\
                  Pearson Goodness-of-Fit Tests, whose df leaves out the cells fitted as 0. A saturated model\n\

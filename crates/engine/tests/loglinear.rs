@@ -284,6 +284,26 @@ fn hiloglinear_structural_zeros_adjust_the_df() {
 }
 
 #[test]
+fn hiloglinear_cell_weights_above_1_act_as_1_with_a_warning() {
+    // the algorithm starts each cell at its weight cut to 0..1: 2 and 1 give the same fit
+    let lr = |weights: &str| {
+        let r = run(
+            RATINGS,
+            &format!(
+                "HILOGLINEAR before after (1,3) /CWEIGHT=({weights}) {TIGHT} /DESIGN=before after."
+            ),
+        );
+        let warned = r.warnings.iter().any(|w| w.contains("above 1 start the fit at 1"));
+        (row(find(&r.tables, "Goodness-of-Fit Tests"), &["Likelihood Ratio"])[0], warned)
+    };
+    let (two, warned) = lr("2 1 0 3*1 0 2*1");
+    let (one, plain) = lr("2*1 0 3*1 0 2*1");
+    close(two, 38.0385447823, 1e-8);
+    close(one, two, 1e-12);
+    assert!(warned && !plain);
+}
+
+#[test]
 fn hiloglinear_cases_outside_the_range_are_counted_apart() {
     let r = run(
         LIBRARY,
