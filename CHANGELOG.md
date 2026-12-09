@@ -46,6 +46,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - [NONPAR CORR](docs/commands/nonpar-corr.md) /CI now gives Kendall's tau-b its confidence interval too, instead of leaving it out.
 - [NONPAR CORR](docs/commands/nonpar-corr.md) /PRINT=NOMATRIX with /CI lists each pair of variables once per coefficient with its interval instead of the matrix; before, the keyword was accepted and did nothing.
 - The R-E-G-W F post hoc test ([ONEWAY](docs/commands/oneway.md) and [UNIANOVA](docs/commands/unianova.md) /POSTHOC=FREGW) no longer depends on how far the dependent is from zero: a dependent around 1E9 put every group in one subset, and around 1E6 the significance was already off.
+- [ONEWAY](docs/commands/oneway.md) /POLYNOMIAL shows the unweighted trend rows only for equally spaced groups also when the group codes are very small numbers (below about 1E-9 apart).
 
 ## 0.62.0 (2026-12-08)
 

@@ -184,6 +184,34 @@ COMPUTE y9 = y + 1E9.
     }
 }
 
+// The unweighted polynomial rows need equally spaced groups (and unequal sizes). Whether the
+// steps are equal does not depend on the unit of the codes: codes 1, 2, 3, 6 times 1E-10 are
+// still unequally spaced (the old check took differences below 1E-9 as equal), and 1, 2, 3, 4
+// times 1E-10 still equally spaced.
+#[test]
+fn polynomial_spacing_does_not_depend_on_the_unit_of_the_codes() {
+    let labels = |syntax: &str| -> Vec<String> {
+        let t = run_on(DATA5, syntax);
+        let table = t.iter().find(|t| t.title == "ANOVA").expect("ANOVA");
+        table
+            .rows
+            .iter()
+            .filter_map(|r| match &r[1] {
+                Cell::Text(s) => Some(s.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    let even = labels("ONEWAY y BY g /POLYNOMIAL=2.");
+    let even_small = labels("COMPUTE h = g*1E-10.\nONEWAY y BY h /POLYNOMIAL=2.");
+    assert!(even.iter().any(|l| l == "Linear Term: Unweighted"), "{even:?}");
+    assert_eq!(even_small, even);
+    let uneven = labels("RECODE g (4=6).\nONEWAY y BY g /POLYNOMIAL=2.");
+    let uneven_small = labels("RECODE g (4=6).\nCOMPUTE h = g*1E-10.\nONEWAY y BY h /POLYNOMIAL=2.");
+    assert!(!uneven.iter().any(|l| l.contains("Unweighted")), "{uneven:?}");
+    assert_eq!(uneven_small, uneven);
+}
+
 fn near(actual: f64, expected: f64, what: &str) {
     close(actual, expected, 1e-7, what);
 }
