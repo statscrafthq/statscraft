@@ -1190,12 +1190,36 @@ impl Engine {
                         continue;
                     }
                     let mut groups = Vec::new();
+                    // groups with a coefficient but no valid value of this dependent
+                    let mut empty = Vec::new();
                     for (&level, &c) in levels.iter().zip(coefficients) {
                         match present.iter().find(|(l, _)| *l == level) {
                             Some((_, g)) => groups.push((c, *g)),
                             None if c == 0.0 => {}
-                            None => groups.push((c, group(&[]))),
+                            None => empty.push(label(&factor, level)),
                         }
+                    }
+                    if !empty.is_empty() {
+                        if equal {
+                            warnings.push(format!(
+                                "contrast {} of {} is not tested: group {} has no valid values of {}",
+                                i + 1,
+                                dependent.name(),
+                                empty.join(", "),
+                                dependent.name()
+                            ));
+                        }
+                        contrast_rows.push(vec![
+                            if equal && i == 0 { name() } else { Cell::Empty },
+                            Cell::Text(if i == 0 { title.into() } else { String::new() }),
+                            Cell::Number((i + 1) as f64),
+                            Cell::Empty,
+                            Cell::Empty,
+                            Cell::Empty,
+                            Cell::Empty,
+                            Cell::Empty,
+                        ]);
+                        continue;
                     }
                     let value: f64 = groups.iter().map(|(c, g)| c * g.mean).sum();
                     let (se, df) = if equal {

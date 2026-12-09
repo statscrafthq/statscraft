@@ -958,3 +958,33 @@ MEANS y BY g /STATISTICS=ANOVA.");
         }
     }
 }
+
+/// A contrast with a coefficient on a group that has no valid value of the dependent is not
+/// tested: a warning names the group and its rows are empty, df included; the other contrast
+/// and the other dependent are tested.
+#[test]
+fn a_contrast_on_a_group_without_values_is_not_tested_and_says_so() {
+    let mut engine = statscraft_engine::Engine::default();
+    let source = "DATA LIST LIST /g y z.\nBEGIN DATA\n1 5 1\n1 6 2\n2 7 3\n2 9 5\n3 12 .\n3 11 .\nEND DATA.\n\
+                  ONEWAY y z BY g /CONTRAST=-1 0 1 /CONTRAST=1 -1 0.\n";
+    let (commands, errors) = statscraft_syntax::parse(source);
+    assert!(errors.is_empty(), "{errors:?}");
+    let mut tables = Vec::new();
+    for command in &commands {
+        tables = engine.execute(&command.command).unwrap();
+    }
+    let warnings = engine.warnings();
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.starts_with("contrast 1 of z is not tested: group 3")
+                && w.ends_with("has no valid values of z")),
+        "{warnings:?}"
+    );
+    assert_eq!(warnings.iter().filter(|w| w.contains("not tested")).count(), 1);
+    let contrasts = tables.iter().find(|t| t.title == "Contrast Tests").unwrap();
+    let empty = |r: &Vec<Cell>| r[r.len() - 5..].iter().all(|c| *c == Cell::Empty);
+    // y: four tested rows; z: contrast 1 empty in both variance rows, contrast 2 tested
+    assert_eq!(contrasts.rows.iter().filter(|r| empty(r)).count(), 2);
+    assert_eq!(contrasts.rows.len(), 8);
+}
