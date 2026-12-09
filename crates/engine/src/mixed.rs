@@ -4995,9 +4995,8 @@ impl Engine {
                         firsts
                             .iter()
                             .flat_map(|&f| {
-                                second
-                                    .iter()
-                                    .map(move |r| format!("{} * {r}", all_first[f]))
+                                let name = &all_first[f];
+                                second.iter().map(move |r| format!("{name} * {r}"))
                             })
                             .collect()
                     } else {
