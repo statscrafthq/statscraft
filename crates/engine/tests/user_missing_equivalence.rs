@@ -204,7 +204,8 @@ const INCLUDING: &[&str] = &[
     "UNIANOVA y BY g WITH x /MISSING=INCLUDE.",
     "MANOVA y x BY g(0,3) /MISSING=INCLUDE.",
     "LOGISTIC REGRESSION b WITH x z /MISSING=INCLUDE.",
-    "DISCRIMINANT /GROUPS=g(0,3) /VARIABLES=x z y /MISSING=INCLUDE.",
+    // INCLUDE is for the predictors; a missing group code (g 0) stays out, so the range is 1 to 3
+    "DISCRIMINANT /GROUPS=g(1,3) /VARIABLES=x z y /MISSING=INCLUDE.",
     "NOMREG o BY g WITH x /MISSING=INCLUDE.",
     "PLUM o BY g WITH x /MISSING=INCLUDE.",
     "COXREG y /STATUS=b(1) /METHOD=ENTER x /MISSING=INCLUDE.",
