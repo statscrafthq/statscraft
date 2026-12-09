@@ -847,10 +847,10 @@ impl Engine {
             let interval = (cr.interval_center, cr.interval_offset);
             // MAXTIME counts from the start of the command: the search for the architecture
             // and the starting weights count too
-            let deadline = c
-                .stopping
-                .max_time
-                .map(|m| started + std::time::Duration::from_secs_f64(60.0 * m));
+            // a MAXTIME too large for a clock is no limit
+            let deadline = (c.stopping.max_time)
+                .and_then(|m| std::time::Duration::try_from_secs_f64(60.0 * m).ok())
+                .and_then(|d| started.checked_add(d));
             let sample = Sample::draw(&sets[0], &sets[1], cr.memsize.min(1000), &mut draw);
             let w0 = if a.automatic {
                 let (min, max) = (a.min_units.unwrap_or(1), a.max_units.unwrap_or(50));

@@ -888,6 +888,43 @@ mod tests {
     }
 
     #[test]
+    fn past_the_deadline_the_search_tries_no_other_number_of_units() {
+        // from prep-w2b's prep-mlp-maxtime (3f1c00c5), on this branch's signature
+        let net = Net {
+            sizes: vec![1, 1, 1],
+            hidden: Activation::Tanh,
+            output: Activation::Identity,
+            groups: Vec::new(),
+        };
+        // a wave one hidden unit cannot follow, so the search would go on to more units
+        let rows: Vec<Row> = (0..20)
+            .map(|i| {
+                let x = -2.0 + 0.2 * f64::from(i);
+                Row {
+                    x: vec![x],
+                    y: vec![(3.0 * x).sin()],
+                }
+            })
+            .collect();
+        let sample = Sample {
+            train: (0..20).collect(),
+            test: Vec::new(),
+        };
+        let mut seed = 7u64;
+        let mut u = || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 11) as f64 / (1u64 << 53) as f64
+        };
+        let past = Some(Instant::now());
+        let (k, w) = choose_units(&net, &rows, &sample, (1, 1, 5), (0.0, 0.5), &mut u, past);
+        assert_eq!(k, 1);
+        assert_eq!(w.len(), net.weights());
+        // the annealing that gives the starting weights stops too: one repeat, one step each
+        let (w, _) = anneal(&net, &rows, &sample, (0.0, 0.5), None, &mut u, past);
+        assert_eq!(w.len(), net.weights());
+    }
+
+    #[test]
     fn removing_and_adding_hidden_units_keeps_the_other_weights() {
         let net = Net {
             sizes: vec![1, 2, 1],
