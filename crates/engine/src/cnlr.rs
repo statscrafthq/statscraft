@@ -5,7 +5,9 @@
 //! Rules from the Command Syntax Reference and the Algorithms manual (CNLR):
 //! - The objective is the sum over cases of W (y - f)^2, or with LOSS the sum of W times the loss
 //!   variable of the case (weights are not case replicates). Derivatives the program gives are
-//!   those of the loss (of PRED without LOSS); the others are estimated numerically.
+//!   those of the loss (of PRED without LOSS); the others are estimated numerically. Where the
+//!   model program recomputes the weight, the gradient also has the loss times the derivative of
+//!   the weight, a central difference.
 //! - BOUNDS holds simple bounds, linear constraints and nonlinear bounds, apart by semicolons.
 //!   Simple and linear bounds hold at every trial point; a constrained function (computed by the
 //!   CONSTRAINED FUNCTIONS program from the parameters) is bounded by a constant and meets its
@@ -656,29 +658,42 @@ impl Problem<'_> {
                 })
                 .collect());
         }
+        // the gradient of the sum of W L: W dL, and L dW where the program changes the weight
+        let loss = e.loss.as_ref().expect("loss column");
         let mut g = vec![0.0; p];
         for (k, gk) in g.iter_mut().enumerate() {
-            let column: Vec<f64> = match &e.derivatives[k] {
-                Some(d) => d.clone(),
-                None => {
-                    let h = crate::nlr::step_of(x[k]);
-                    let (mut up, mut down) = (x.to_vec(), x.to_vec());
-                    up[k] += h;
-                    down[k] -= h;
-                    let (u, d) = (self.runner.run(&up, false)?, self.runner.run(&down, false)?);
-                    let (lu, ld) = (
-                        u.loss.as_ref().expect("loss column"),
-                        d.loss.as_ref().expect("loss column"),
-                    );
-                    (0..lu.len()).map(|i| (lu[i] - ld[i]) / (2.0 * h)).collect()
-                }
-            };
-            *gk = self
-                .used
-                .iter()
-                .enumerate()
-                .map(|(row, &i)| self.multiplicity[row] * e.weight[i].max(0.0) * column[i])
-                .sum();
+            let given = e.derivatives[k].as_ref();
+            let h = crate::nlr::step_of(x[k]);
+            let mut around: Option<(Eval, Eval)> = None;
+            if given.is_none() || self.weights_vary {
+                let (mut up, mut down) = (x.to_vec(), x.to_vec());
+                up[k] += h;
+                down[k] -= h;
+                around = Some((self.runner.run(&up, false)?, self.runner.run(&down, false)?));
+            }
+            let mut sum = 0.0;
+            for (row, &i) in self.used.iter().enumerate() {
+                let dl = match (given, &around) {
+                    (Some(d), _) => d[i],
+                    (None, Some((u, d))) => {
+                        let (lu, ld) = (
+                            u.loss.as_ref().expect("loss column"),
+                            d.loss.as_ref().expect("loss column"),
+                        );
+                        (lu[i] - ld[i]) / (2.0 * h)
+                    }
+                    (None, None) => unreachable!("one of the two is there"),
+                };
+                let w = e.weight[i];
+                let dw = match &around {
+                    Some((u, d)) if self.weights_vary && w > 0.0 => {
+                        (u.weight[i] - d.weight[i]) / (2.0 * h)
+                    }
+                    _ => 0.0,
+                };
+                sum += self.multiplicity[row] * (w.max(0.0) * dl + loss[i] * dw);
+            }
+            *gk = sum;
         }
         Ok(g)
     }
