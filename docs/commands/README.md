@@ -252,7 +252,7 @@ One page per supported command, generated from the same table that the parser an
 | [PACF](pacf.md) | Partial autocorrelations of time series, with standard errors and charts. |
 | [CCF](ccf.md) | Cross-correlations of pairs of time series, with standard errors and charts. |
 | [SEASON](season.md) | Seasonal decomposition by ratios (or differences) to a moving average. |
-| [PREDICT](predict.md) | Set the forecast period of EXSMOOTH and ARIMA. |
+| [PREDICT](predict.md) | Set the forecast period of EXSMOOTH, ARIMA, AREG, TSMODEL and TSAPPLY. |
 | [EXSMOOTH](exsmooth.md) | Exponential smoothing with or without trend and season, with fitted values and forecasts. |
 | [ARIMA](arima.md) | Seasonal ARIMA models with regressors by exact maximum likelihood, with forecasts. |
 | [AREG](areg.md) | Regression whose errors follow a first-order autoregressive process. |

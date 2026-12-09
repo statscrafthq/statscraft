@@ -4108,7 +4108,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "PREDICT",
-        summary: "Set the forecast period of EXSMOOTH and ARIMA.",
+        summary: "Set the forecast period of EXSMOOTH, ARIMA, AREG, TSMODEL and TSAPPLY.",
         syntax: "PREDICT [start] [THRU [end]].\n\
                  Start and end are case numbers, or dates written with DATE keywords and values; END\n\
                  means the last case. Without a start the period begins right after the USE range (or the\n\
@@ -4118,7 +4118,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  start and forecasts from there on, adding cases when the period runs past the end of the\n\
                  file (at most TSET MXPREDICT, default 60). Added cases are missing on every variable\n\
                  except the new ones and the DATE variables. Residuals are missing in the forecast\n\
-                 period. DATE turns PREDICT off; it stays in force until the next PREDICT.",
+                 period. AREG, TSMODEL and TSAPPLY forecast over the period too, and FIT reports it in columns\n\
+                 of its own. DATE turns PREDICT off; it stays in force until the next PREDICT.",
         example: "PREDICT THRU YEAR 2026 MONTH 12.",
         parse: ts_models::predict,
     },
@@ -4133,8 +4134,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  the second the season (N none, A additive, M multiplicative); SINGLE means NN, HOLT LN\n\
                  and WINTERS LM. ALPHA smooths the level, GAMMA the trend (not in NN, NA, NM, DA, DM),\n\
                  DELTA the season and PHI damps the trend; each defaults to 0.1, a parameter the model\n\
-                 does not use is ignored. ALPHA, GAMMA and DELTA lie from 0 to 1, PHI above 0 and below\n\
-                 1. GRID tries every value from start to end by step (defaults 0 to 1 by 0.1 for ALPHA,\n\
+                 does not use is ignored. ALPHA, GAMMA and DELTA lie from 0 to 1 (ALPHA above 0 in EM,\n\
+                 where a GRID leaves 0 out), PHI above 0 and below 1. GRID tries every value from start to end by step (defaults 0 to 1 by 0.1 for ALPHA,\n\
                  by 0.2 for GAMMA and DELTA, 0.1 to 0.9 by 0.2 for PHI); every combination is fitted and\n\
                  the one with the smallest sum of squared one-step errors is kept. The output lists the\n\
                  ten smallest (all of them under TSET PRINT=DETAILED). Start values come from the\n\
@@ -7470,12 +7471,15 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  MXCROSS, ACFSE, PERIOD and MISSING; SEASON takes PERIOD, PRINT, NEWVAR, MXNEWVARS and\n\
                  MISSING; PPLOT takes PERIOD and MISSING; CREATE takes PERIOD (for SDIFF) and MISSING;\n\
                  CURVEFIT takes NEWVAR, MXNEWVARS, CIN, TOLER, CONSTANT, ID and MISSING; WLS takes NEWVAR,\n\
-                 MXNEWVARS, PRINT and CONSTANT. NEWVAR: CURRENT saves the new variables of a procedure\n\
+                 MXNEWVARS, PRINT and CONSTANT; ARIMA and AREG take PRINT, CIN, CNVERGE, CONSTANT, NEWVAR,\n\
+                 MXNEWVARS and MISSING, and ARIMA also PERIOD; EXSMOOTH takes PRINT, PERIOD, NEWVAR, MXNEWVARS\n\
+                 and MISSING; SPECTRA takes MXNEWVARS and MISSING; TSPLOT and CASEPLOT take PERIOD, ID and\n\
+                 MISSING; FIT takes MISSING; EXSMOOTH, ARIMA, TSMODEL and TSAPPLY take MXPREDICT when the\n\
+                 PREDICT period runs past the file. NEWVAR: CURRENT saves the new variables of a procedure\n\
                  under names numbered from 1, replacing variables of those names; ALL saves them under the\n\
                  next free numbers; NONE saves nothing unless the procedure's SAVE asks. A procedure that\n\
                  would make more than MXNEWVARS variables saves none, with a warning. PERIOD wins over the\n\
-                 period that DATE variables give. MXPREDICT and CNVERGE are kept and shown by TSHOW; no\n\
-                 procedure reads them. NEWVARS is taken as NEWVAR.",
+                 period that DATE variables give. NEWVARS is taken as NEWVAR.",
         example: "TSET PERIOD=4 MXAUTO=12 NEWVAR=ALL.",
         parse: timeseries::tset,
     },
@@ -7484,7 +7488,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         summary: "List the time series settings.",
         syntax: "TSHOW.\n\
                  A table with every TSET setting, the period the DATE variables of the active dataset give\n\
-                 (if any), and the period the procedures use when they are not told one.",
+                 (if any), the USE and PREDICT ranges, and the period the procedures use when they are not told one.",
         example: "TSHOW.",
         parse: timeseries::tshow,
     },
@@ -7591,13 +7595,13 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  squared errors, the mean square error (the sum over the error degrees of freedom), its square\n\
                  root and the Durbin-Watson statistic. With OBS (one observed series per residual series, in\n\
                  order, repeated where several residual series come from one) also the mean percent error and\n\
-                 the mean absolute percent error, 100 times the mean of e/x. Without any names it takes the\n\
+                 the mean absolute percent error, 100 times the means of e/x and of |e/x|. Without any names it takes the\n\
                  last ERR_n series a procedure saved, with the series it was made from. DFE gives the error\n\
                  degrees of freedom of each residual series and DFH the model's parameters, which are taken\n\
                  from the cases; with neither the cases count. A PREDICT period that starts inside the series\n\
                  gets its own columns next to the USE period's. A case with a missing residual is left out; the\n\
                  percent statistics also leave out a case whose observed value is missing or 0. With SPLIT\n\
-                 FILE each group is a block of rows in the one table.",
+                 FILE each group is a block of rows in the one table. VARIABLES is another name for ERRORS.",
         example: "FIT ERRORS=ERR_1 ERR_2 /OBS=sales sales /DFH=2 3.",
         parse: fit::fit,
     },

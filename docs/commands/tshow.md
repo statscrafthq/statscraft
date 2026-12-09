@@ -10,7 +10,7 @@ List the time series settings.
 TSHOW.
 ```
 
-A table with every TSET setting, the period the DATE variables of the active dataset give (if any), and the period the procedures use when they are not told one.
+A table with every TSET setting, the period the DATE variables of the active dataset give (if any), the USE and PREDICT ranges, and the period the procedures use when they are not told one.
 
 ## Example
 
