@@ -690,6 +690,33 @@ fn classify_unselected_and_unclassified_leave_out_what_they_do_not_classify() {
     assert_eq!(row(summary, "Used in Output")[0], 2.0);
 }
 
+// Without SELECT every case is selected, so CLASSIFY=UNSELECTED classifies none: no
+// classification tables, and a warning says why.
+#[test]
+fn classify_unselected_without_select_shows_no_classification() {
+    let mut engine = Engine::default();
+    let tables = run_on(
+        &mut engine,
+        &format!(
+            "{DATA}DISCRIMINANT GROUPS=g(1,3) /VARIABLES=x1 TO x4 /CLASSIFY=UNSELECTED /STATISTICS=TABLE."
+        ),
+    );
+    assert!(
+        tables.iter().all(|t| t.title != "Classification Results"
+            && t.title != "Classification Processing Summary"),
+        "{:?}",
+        tables.iter().map(|t| &t.title).collect::<Vec<_>>()
+    );
+    assert!(
+        engine
+            .warnings()
+            .iter()
+            .any(|w| w.contains("CLASSIFY=UNSELECTED without SELECT leaves no case to classify")),
+        "{:?}",
+        engine.warnings()
+    );
+}
+
 #[test]
 fn errors() {
     let mut engine = Engine::default();
