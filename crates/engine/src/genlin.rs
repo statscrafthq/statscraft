@@ -449,6 +449,10 @@ struct Spec<'a> {
     scale: ScaleMode,
     criteria: &'a GenlinCriteria,
     full: bool,
+    /// Where the search for the scale (SCALE=MLE of the gamma and Tweedie distributions) and
+    /// for k (NEGBIN(MLE)) starts: INITIAL, or None for the computed start.
+    scale_start: Option<f64>,
+    k_start: Option<f64>,
 }
 
 struct GlmFit {
@@ -1027,8 +1031,8 @@ fn fit_glm(c: &Cases, x: &[Vec<f64>], spec: &Spec, start: Option<&[f64]>) -> Opt
     let (bf, k, log_variance_k) = match (spec.family, spec.k) {
         (Family::NegBin, None) => {
             // the profile likelihood in tau = ln k, by Newton steps on its derivative
-            let mut tau: f64 = 0.0;
-            let mut bf = fit_at(1.0, start)?;
+            let mut tau: f64 = spec.k_start.map_or(0.0, f64::ln);
+            let mut bf = fit_at(tau.exp(), start)?;
             let h = 1e-4;
             let mut second = -1.0;
             let mut k_converged = spec.criteria.maxiterations == 0;
@@ -1102,18 +1106,27 @@ fn fit_glm(c: &Cases, x: &[Vec<f64>], spec: &Spec, start: Option<&[f64]>) -> Opt
         phi = scale_estimate(c, spec.family, &bf.mu);
         // a perfect fit has scale 0 and nothing to iterate on
         if matches!(spec.family, Family::Gamma | Family::Tweedie(_)) && phi > 0.0 {
-            let mut tau = phi.ln();
-            for _ in 0..100 {
-                let (s, h) = scale_score(c, spec.family, &bf.mu, tau.exp());
-                if h >= 0.0 {
-                    break;
+            // Newton steps on ln phi; true when they reached a stationary point
+            let search = |mut tau: f64| -> (f64, bool) {
+                for _ in 0..100 {
+                    let (s, h) = scale_score(c, spec.family, &bf.mu, tau.exp());
+                    if h >= 0.0 {
+                        return (tau, false);
+                    }
+                    let step = (-s / h).clamp(-3.0, 3.0);
+                    tau += step;
+                    if step.abs() < 1e-12 {
+                        return (tau, true);
+                    }
                 }
-                let step = (-s / h).clamp(-3.0, 3.0);
-                tau += step;
-                if step.abs() < 1e-12 {
-                    break;
-                }
-            }
+                (tau, false)
+            };
+            // a start from INITIAL where the curvature does not lead to the maximum gives way
+            // to the computed one
+            let tau = match spec.scale_start.map(|v| search(v.ln())) {
+                Some((tau, true)) => tau,
+                _ => search(phi.ln()).0,
+            };
             phi = tau.exp();
         }
         let (_, h) = scale_score(c, spec.family, &bf.mu, phi);
@@ -1330,6 +1343,8 @@ pub(crate) fn negbin_k(
         scale: ScaleMode::Fixed(1.0),
         criteria: &criteria,
         full: true,
+        scale_start: None,
+        k_start: None,
     };
     fit_glm(&c, x, &spec, None).map(|f| f.k)
 }
@@ -2304,7 +2319,7 @@ impl Engine {
         // of the kept columns
         let initial: Option<Vec<f64>> = match &command.initial {
             None => None,
-            Some(GenlinInitial::Values(values)) => Some(values.clone()),
+            Some(GenlinInitial::Values(values, _)) => Some(values.clone()),
             // the start values are dropped with a warning below, so the file is not read
             Some(GenlinInitial::Source(_))
                 if multinomial
@@ -2314,7 +2329,6 @@ impl Engine {
             }
             Some(GenlinInitial::Source(name)) => Some(self.initial_from_file(name)?),
         };
-        let from_file = matches!(command.initial, Some(GenlinInitial::Source(_)));
         let start_values: Option<Vec<f64>> = match &initial {
             Some(_) if multinomial => {
                 warnings.push(
@@ -2328,12 +2342,8 @@ impl Engine {
                 );
                 None
             }
-            // numbers beyond the parameters (a file also gives the scale parameter) are not used
-            Some(values) if values.len() >= design.p && from_file => {
-                Some(kept.iter().map(|&j| values[j]).collect())
-            }
             Some(values) => {
-                if values.len() != design.p {
+                if values.len() < design.p {
                     return Err(Error(format!(
                         "GENLIN: INITIAL gives {} values and the model has {} parameters (redundant ones included)",
                         values.len(),
@@ -2343,6 +2353,36 @@ impl Engine {
                 Some(kept.iter().map(|&j| values[j]).collect())
             }
             None => None,
+        };
+        // after the parameters come the start of the scale parameter, used when SCALE=MLE
+        // estimates it, and in a file that of k; a list gives k as NEGBIN(k). Numbers beyond
+        // those are not used.
+        let rest: &[f64] = match (&initial, &start_values) {
+            (Some(values), Some(_)) => &values[design.p..],
+            _ => &[][..],
+        };
+        let scale_start = rest.first().copied().filter(|_| scale == ScaleMode::Mle);
+        if let Some(v) = scale_start
+            && (v.is_nan() || v <= 0.0)
+        {
+            return Err(Error(format!(
+                "GENLIN: INITIAL gives the scale parameter the start value {v}; a scale starts above 0"
+            )));
+        }
+        let k_given = match &command.initial {
+            Some(GenlinInitial::Values(_, k)) => *k,
+            _ => rest.get(1).copied(),
+        };
+        let k_start = k_given
+            .filter(|_| family == Family::NegBin && fixed_k.is_none() && start_values.is_some());
+        let k_start = match k_start {
+            Some(k) if k <= 0.0 => {
+                warnings.push(format!(
+                    "GENLIN: INITIAL gives k the start value {k}; the search for k runs on ln k, so it starts at 1"
+                ));
+                None
+            }
+            other => other,
         };
         // the subjects of the estimating equations; the keys of each row of the fit
         let row_keys = |keys: &[Vec<Option<Key>>]| -> Vec<Vec<Key>> {
@@ -2437,6 +2477,8 @@ impl Engine {
             scale,
             criteria: crit,
             full: !crit.kernel,
+            scale_start,
+            k_start,
         };
         // subpopulations: the cases with the same factor levels, covariates and offset
         let mut order: Vec<usize> = (0..n_rows).collect();

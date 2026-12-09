@@ -3083,6 +3083,58 @@ fn initial_values_start_the_fit_and_every_parameter_needs_one() {
     assert!(message.contains("INITIAL gives 2 values"), "{message}");
 }
 
+// After the parameters INITIAL may give the scale parameter, which starts the search for the
+// scale of SCALE=MLE, and end with NEGBIN(k), which starts the search for k of NEGBIN(MLE);
+// numbers after those are not used. From any start the fit ends at the maximum likelihood
+// estimates: lab/oracles/doc-genlin-1/initial.R (gamma scale 1 / shape 0.226346730543, size
+// 0.122267849099; k 1 / theta 0.23120338785, temp 0.0418464518).
+#[test]
+fn initial_takes_the_scale_and_k_starts_and_leaves_numbers_after_them() {
+    // parameters: intercept, [crew=1], [crew=2] (redundant), size
+    for list in ["3 0.4 0 0.1", "3 0.4 0 0.1 5", "3 0.4 0 0.1 0.01 7 8"] {
+        let t = tables_of(&format!(
+            "{COSTS}GENLIN cost BY crew WITH size /MODEL crew size DISTRIBUTION=GAMMA LINK=LOG \
+             /CRITERIA INITIAL={list}."
+        ));
+        close(get(&t, PE, "(Scale)", B), 0.226346730543, 1e-6, list);
+        close(get(&t, PE, "size", B), 0.122267849099, 1e-6, list);
+    }
+    let message = run_error(&format!(
+        "{COSTS}GENLIN cost BY crew WITH size /MODEL crew size DISTRIBUTION=GAMMA LINK=LOG \
+         /CRITERIA INITIAL=3 0.4 0 0.1 0."
+    ));
+    assert!(message.contains("a scale starts above 0"), "{message}");
+    // parameters: intercept, [shop=1], [shop=2], [shop=3] (redundant), temp; then the scale
+    // value, which the fixed scale of NEGBIN does not use
+    let negbin = |distribution: &str, list: &str| {
+        let mut engine = Engine::default();
+        let t = run(
+            &mut engine,
+            &format!(
+                "{COUNTS}GENLIN repairs BY shop WITH temp /MODEL shop temp DISTRIBUTION={distribution} \
+                 OFFSET=lnh /CRITERIA INITIAL={list}."
+            ),
+        );
+        (t, engine.warnings().to_vec())
+    };
+    for list in ["-2 0.4 -0.5 0 0.04 NEGBIN(3)", "-2 0.4 -0.5 0 0.04 1 NEGBIN(0.05)"] {
+        let (t, warnings) = negbin("NEGBIN(MLE)", list);
+        close(get(&t, PE, "(Negative binomial)", B), 0.23120338785, 1e-6, list);
+        close(get(&t, PE, "temp", B), 0.0418464518, 1e-6, list);
+        assert!(warnings.iter().all(|w| !w.contains("INITIAL")), "{warnings:?}");
+    }
+    // 0 cannot start a search on ln k: it starts at 1, with a warning
+    let (t, warnings) = negbin("NEGBIN(MLE)", "-2 0.4 -0.5 0 0.04 NEGBIN(0)");
+    close(get(&t, PE, "(Negative binomial)", B), 0.23120338785, 1e-6, "k from 0");
+    assert!(
+        warnings.iter().any(|w| w.contains("starts at 1")),
+        "{warnings:?}"
+    );
+    // a fixed k does not use NEGBIN(k)
+    let (t, _) = negbin("NEGBIN(0.5)", "-2 0.4 -0.5 0 0.04 NEGBIN(3)");
+    close(get(&t, PE, "(Negative binomial)", B), 0.5, 1e-12, "fixed k");
+}
+
 // OUTFILE COVB and CORB write RowType_, VarName_ and a column for every parameter (the
 // redundant one too) and the scale parameter: a COV or CORR record per estimated parameter,
 // then EST, SE, SIG and DF. The numbers are those of the Parameter Estimates and the

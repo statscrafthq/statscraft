@@ -4941,7 +4941,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  \x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20[DISTRIBUTION=NORMAL | BINOMIAL | GAMMA | IGAUSS | POISSON | NEGBIN[(k | MLE)] | TWEEDIE(q) | MULTINOMIAL]\n\
                  \x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20[LINK=IDENTITY | LOG | LOGIT | PROBIT | CLOGLOG | NLOGLOG | LOGC | NEGBIN | POWER(a) |\n\
                  \x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20ODDSPOWER(a) | CUMLOGIT | CUMPROBIT | CUMCLOGLOG | CUMNLOGLOG | CUMCAUCHIT]]\n\
-                 \x20\x20\x20[/CRITERIA [ANALYSISTYPE=3 | 1 | ALL [(WALD | LR)]] [CHECKSEP=20] [CILEVEL=95] [CITYPE=WALD | PROFILE[(1E-4)]] [INITIAL=numbers | 'file' | dataset]\n\
+                 \x20\x20\x20[/CRITERIA [ANALYSISTYPE=3 | 1 | ALL [(WALD | LR)]] [CHECKSEP=20] [CILEVEL=95] [CITYPE=WALD | PROFILE[(1E-4)]] [INITIAL=numbers [NEGBIN(k)] | 'file' | dataset]\n\
                  \x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20[COVB=MODEL | ROBUST] [HCONVERGE=0] [LCONVERGE=0] [PCONVERGE=1E-6] (each [(ABSOLUTE | RELATIVE)])\n\
                  \x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20[LIKELIHOOD=FULL | KERNEL] [MAXITERATIONS=100] [MAXSTEPHALVING=5]\n\
                  \x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20[METHOD=FISHER[(n)] | NEWTON] [SCALE=MLE | DEVIANCE | PEARSON | value] [SINGULAR=1E-12]]\n\
@@ -5029,10 +5029,14 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  gives the z of the dispersion regression. HISTORY(n) lists every n-th iteration and the last, then\n\
                  the final gradient and Hessian. GEF shows the general estimable function and LMATRIX the L' matrix\n\
                  of each test and marginal mean, neither for the ordinal model.\n\
-                 INITIAL gives numbers for all parameters in table order, redundant ones included; another count is\n\
-                 an error. A file or dataset gives them in its first record with RowType_ EST (the variables after\n\
-                 VarName_, in order, the scale parameter and the negative binomial parameter after the others and\n\
-                 not used; a file of several SPLIT FILE groups is read group by group). INITIAL is ignored with a\n\
+                 INITIAL gives numbers for all parameters in table order, redundant ones included (fewer is an\n\
+                 error), then may give the scale parameter and end with NEGBIN(k); numbers after those are not used.\n\
+                 The scale value starts the search for the scale when SCALE=MLE estimates it for GAMMA or TWEEDIE;\n\
+                 other distributions compute their scale directly and another SCALE does not use it. NEGBIN(k)\n\
+                 starts the search for k of NEGBIN(MLE) (k is 0 or more; that search runs on ln k, so 0 starts at 1\n\
+                 with a warning) and is not used with a fixed k. A file or dataset gives them in its first record\n\
+                 with RowType_ EST (the variables after VarName_ in order: the parameters, the scale parameter and,\n\
+                 for NEGBIN, k; a file of several SPLIT FILE groups is read group by group). INITIAL is ignored with a\n\
                  warning for NORMAL with IDENTITY and for the ordinal model. OUTFILE writes such a file, a .sav file\n\
                  or a dataset made with DATASET DECLARE: RowType_, VarName_ and a column P1, P2, ... for every\n\
                  parameter in table order (a redundant one blank), the scale parameter and, for NEGBIN, k. COVB gives\n\
