@@ -61,6 +61,7 @@ use statscraft_syntax::{
     Nomreg, NomregBase, NomregCriteria, NomregOrder, NomregSave, NomregScale, NomregStepwise,
     StepMethod, StepRule, Term, Value,
 };
+use serde_json::json;
 use std::collections::HashMap;
 
 /// The subpopulations: their design rows (every column, redundant or not) and the counts of
@@ -2181,6 +2182,53 @@ impl Engine {
             cases,
             dep_text: &dep_text,
         };
+        // OUTFILE: our own JSON model file, the estimates of each logit against the reference
+        // category in table order (a redundant one 0), and for MODEL the covariance matrix of
+        // the estimated ones, logit by logit
+        let mut model_files: Vec<(String, serde_json::Value)> = Vec::new();
+        let requested = [(&command.model_file, true), (&command.parameter_file, false)];
+        if requested.iter().any(|(file, _)| file.is_some()) && self.split_group.is_some() {
+            warnings.push("NOMREG: OUTFILE is not written under SPLIT FILE".into());
+        } else {
+            for (file, with_covariance) in requested {
+                let Some(file) = file else { continue };
+                let q = fit.cols.len();
+                let logits: Vec<serde_json::Value> = others
+                    .iter()
+                    .enumerate()
+                    .map(|(l, &j)| {
+                        let parameters: Vec<serde_json::Value> = (0..p)
+                            .map(|col| {
+                                let at = fit.cols.iter().position(|&cc| cc == col);
+                                json!({
+                                    "name": col_name(col),
+                                    "estimate": at.map_or(0.0, |s| fit.b[l * q + s]),
+                                    "redundant": at.is_none(),
+                                })
+                            })
+                            .collect();
+                        json!({
+                            "category": key_text(&dependent, &cats[j]),
+                            "parameters": parameters,
+                        })
+                    })
+                    .collect();
+                let mut model = json!({
+                    "format": "statscraft-nomreg-model",
+                    "version": 1,
+                    "dependent": dependent.name(),
+                    "factors": factor_names,
+                    "covariates": covariate_names,
+                    "intercept": command.intercept,
+                    "reference": key_text(&dependent, &cats[base]),
+                    "logits": logits,
+                });
+                if with_covariance {
+                    model["covariance"] = json!(cov);
+                }
+                model_files.push((file.clone(), model));
+            }
+        }
         let save = if command.save.is_empty() {
             None
         } else {
@@ -2188,6 +2236,9 @@ impl Engine {
         };
         for w in warnings {
             self.warn(w);
+        }
+        for (file, model) in &model_files {
+            self.write_json("NOMREG", file, "model", model)?;
         }
         if let Some(items) = self.pool_items.as_mut() {
             items.extend(pool);

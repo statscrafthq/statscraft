@@ -43,6 +43,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - [CD](docs/commands/cd.md) reads environment variables in the folder ($NAME, ${NAME}, %NAME%), and warns when it leaves out a last part that is neither a folder nor a file.
 - A string variable can take the AHEX format with [FORMATS](docs/commands/formats.md), PRINT FORMATS and WRITE FORMATS (twice its width), which LIST, PRINT and WRITE show as hex digits and data files keep; [ALTER TYPE](docs/commands/alter-type.md) AHEXMIN gives the AHEX format, and an AHEX target sets half its width in bytes. Data files with AHEX strings read with the right width.
 - GENLIN `/CRITERIA INITIAL=` takes a start value for the scale parameter after the parameters and a closing `NEGBIN(k)` for the negative binomial's k; numbers after those are not used.
+- NOMREG `/OUTFILE=MODEL('file')` and `PARAMETER('file')` write the fitted model as a JSON file: the estimates of every logit, and with MODEL their covariance matrix.
 
 ## 0.62.0 (2026-12-08)
 
