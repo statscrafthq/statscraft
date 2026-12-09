@@ -51,6 +51,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - SAVE splits a document line longer than 80 bytes into lines of at most 80 bytes between characters; the end of such a line was lost, and a letter at the edge could be cut in two.
 - PRINT, PRINT EJECT, WRITE, DATA LIST and REPEATING DATA read a column skip such as 1X at any place in a format list; among the first words after the command name it was an invalid number.
 - VALUE LABELS and ADD VALUE LABELS take an equals sign after the command name, as in VALUE LABELS=town 'n' 'North'.
+- FILE LABEL refuses a label over 64 bytes at the command itself, not only when the data is saved, and a quoted label ends at its closing quote: text after it is not part of the label.
 
 ## 0.62.0 (2026-12-08)
 

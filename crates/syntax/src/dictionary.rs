@@ -20,8 +20,21 @@ pub(crate) fn add_value_labels(p: &mut Parser) -> PResult<Command> {
 
 /// FILE LABEL arrives as one string: the free text, or the quoted label.
 pub(crate) fn file_label(p: &mut Parser) -> PResult<Command> {
+    let span = p.span();
     let label = p.string("the label")?;
-    p.finish(&[])?;
+    // the manual: a quoted label ends at its closing quote and the rest is not part of it
+    while p.peek().is_some() {
+        p.pos += 1;
+    }
+    if label.len() > 64 {
+        return Err(SyntaxError::new(
+            span,
+            format!(
+                "the file label takes {} bytes in UTF-8; a file label holds at most 64",
+                label.len()
+            ),
+        ));
+    }
     Ok(Command::FileLabel(label))
 }
 
