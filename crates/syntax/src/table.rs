@@ -2199,7 +2199,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  SD. Two different SDs give the separate-variances test with Welch's df, and the table shows\n\
                  the mean difference instead of an effect size. Two MEAN values are the group means, one is\n\
                  their difference. With POWER the table gives n1 (the smallest that reaches the power) and\n\
-                 n2 = NRATIO * n1 rounded up (at least 2), with the power they actually have. NRATIO takes\n\
+                 n2 = NRATIO times the unrounded n1, rounded up (at least 2), with the power they actually\n\
+                 have. NRATIO takes\n\
                  0.01 to 100. PLOT: NRATIO over n2 / n1 with n1 + n2 kept (default 0.2 to 5), ES over the\n\
                  effect size, or the mean difference with two SDs (default 0 to twice the table's value). The\n\
                  other rules are those of POWER MEANS ONESAMPLE.",
@@ -2264,8 +2265,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  groups, else the power is missing). With ESTIMATE=BINOMIAL and at most 500 trials in all,\n\
                  the power sums the binomial probabilities of every pair of outcomes the test rejects (for\n\
                  FISHER, the exact conditional test); with POWER and FISHER the size search uses the chi-square\n\
-                 test instead, with a warning. With POWER the table gives n1 and n2 = NRATIO * n1 rounded up\n\
-                 (at least 1); the directional chi-square sizes come from a closed formula. A one-sided test\n\
+                 test instead, with a warning. With POWER the table gives n1 and n2: NRATIO times the unrounded\n\
+                 n1, rounded up, or with ESTIMATE=BINOMIAL NRATIO times the whole n1, rounded (at least 1 either\n\
+                 way); the directional chi-square sizes come from a closed formula. A one-sided test\n\
                  looks in the direction of p1 - p2. PLOT: NRATIO with n1 + n2 kept (default 0.2 to 5),\n\
                  RISK_DIFF, RISK_RATIO and ODDS_RATIO by moving p1 with p2 kept, and surfaces over the two\n\
                  group sizes (default 1 to twice each size) or the two proportions.",
@@ -3164,7 +3166,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  coordinates (of the rows of a rectangular matrix), COLCONF(FIXED) those of its columns,\n\
                  SUBJWGHT(FIXED) the subject weights (INDSCAL and AINDS) and STIMWGHT(FIXED) the stimulus weights, and\n\
                  the rest is solved for them. With anything fixed the coordinates and weights are shown as the file\n\
-                 gives them, with no centering, turning, scaling or ordering. The words may be cut to three letters.",
+                 gives them, with no centering, turning, scaling or ordering. The words may be cut to three letters.\n\
+                 METHOD is another name for MODEL. CRITERIA also takes NOULB and TIESTORE(n), which change nothing.",
         example: "ALSCAL VARIABLES=s1 TO s9 /LEVEL=ORDINAL /CRITERIA=DIMENS(2,3) /PLOT.",
         parse: alscal::alscal,
     },
@@ -6115,6 +6118,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  \x20  [/DOMAIN VARIABLE=var(value)] [/MISSING CLASSMISSING=EXCLUDE | INCLUDE]\n\
                  \x20  [/PRINT [SAMPLEINFO] [VARIABLEINFO] [SUMMARY] [GEF] [LMATRIX] [COVB] [CORB] [NONE]]\n\
                  \x20  [/SAVE [PRED[(name)]] [RESID[(name)]]]\n\
+                 \x20  [/JOINTPROB FILE='file' | dataset]\n\
                  \x20  [/OUTFILE [COVB='file' | CORB='file'] [MODEL='file' | PARAMETER='file']].\n\
                  The plan written by CSPLAN gives the weight and the design; WEIGHT and SPLIT FILE do not\n\
                  apply. The coefficients solve the weighted normal equations, with one parameter per level of\n\
@@ -6164,6 +6168,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  \x20  [/PRINT [SAMPLEINFO] [VARIABLEINFO] [SUMMARY] [HISTORY[(n)]] [GEF] [LMATRIX] [COVB]\n\
                  \x20          [CORB] [CLASSTABLE] [NONE]]\n\
                  \x20  [/SAVE [PREDPROB[(root[:25])]] [PREDVAL[(name)]]]\n\
+                 \x20  [/JOINTPROB FILE='file' | dataset]\n\
                  \x20  [/OUTFILE [COVB='file' | CORB='file'] [MODEL='file' | PARAMETER='file']].\n\
                  Each category of the dependent variable but the reference one (the highest unless the\n\
                  parentheses say otherwise) gets a logit against the reference with its own set of\n\
@@ -6207,6 +6212,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  \x20  [/NONPARALLEL [TEST] [PARAMETER] [COVB]]\n\
                  \x20  [/SAVE [CUMPROB[(root[:n])]] [PREDPROB[(root[:n])]] [PREDVAL[(name)]]\n\
                  \x20         [PREDVALPROB[(name)]] [OBSVALPROB[(name)]]]\n\
+                 \x20  [/JOINTPROB FILE='file' | dataset]\n\
                  \x20  [/OUTFILE [COVB='file' | CORB='file'] [MODEL='file' | PARAMETER='file']].\n\
                  The categories of the dependent variable, sorted up (or down with DESCENDING), are ordered\n\
                  1 to K. For each k below K the model says link(P(Y <= k)) = threshold_k - x'b: one\n\

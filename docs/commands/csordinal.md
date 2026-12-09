@@ -25,6 +25,7 @@ CSORDINAL dependent [(ASCENDING | DESCENDING)] [BY factors] [WITH covariates] /P
    [/NONPARALLEL [TEST] [PARAMETER] [COVB]]
    [/SAVE [CUMPROB[(root[:n])]] [PREDPROB[(root[:n])]] [PREDVAL[(name)]]
           [PREDVALPROB[(name)]] [OBSVALPROB[(name)]]]
+   [/JOINTPROB FILE='file' | dataset]
    [/OUTFILE [COVB='file' | CORB='file'] [MODEL='file' | PARAMETER='file']].
 ```
 

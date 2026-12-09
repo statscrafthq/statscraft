@@ -20,6 +20,7 @@ CSGLM dependent [BY factors] [WITH covariates] /PLAN FILE='file'
    [/DOMAIN VARIABLE=var(value)] [/MISSING CLASSMISSING=EXCLUDE | INCLUDE]
    [/PRINT [SAMPLEINFO] [VARIABLEINFO] [SUMMARY] [GEF] [LMATRIX] [COVB] [CORB] [NONE]]
    [/SAVE [PRED[(name)]] [RESID[(name)]]]
+   [/JOINTPROB FILE='file' | dataset]
    [/OUTFILE [COVB='file' | CORB='file'] [MODEL='file' | PARAMETER='file']].
 ```
 

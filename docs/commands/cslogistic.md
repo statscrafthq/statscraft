@@ -21,6 +21,7 @@ CSLOGISTIC dependent [(LOW | HIGH | value)] [BY factors] [WITH covariates] /PLAN
    [/PRINT [SAMPLEINFO] [VARIABLEINFO] [SUMMARY] [HISTORY[(n)]] [GEF] [LMATRIX] [COVB]
            [CORB] [CLASSTABLE] [NONE]]
    [/SAVE [PREDPROB[(root[:25])]] [PREDVAL[(name)]]]
+   [/JOINTPROB FILE='file' | dataset]
    [/OUTFILE [COVB='file' | CORB='file'] [MODEL='file' | PARAMETER='file']].
 ```
 
