@@ -1357,6 +1357,19 @@ pub struct Oneway {
     /// `/MATRIX`: IN reads the group means, standard deviations and counts from a matrix data
     /// file, OUT writes them (never both).
     pub matrix: crate::MatrixIo,
+    /// `/ES=OVERALL`: the effect sizes of the overall F test.
+    pub es_overall: bool,
+    /// `/ES=CONTRAST`: the effect sizes of every contrast, with their standardizer.
+    pub es_contrast: Option<ContrastStandardizer>,
+}
+
+/// The standardizer of a contrast's effect size in ONEWAY.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContrastStandardizer {
+    /// The pooled standard deviation of all groups.
+    Pooled,
+    /// The pooled standard deviation of the groups with a coefficient other than 0.
+    Group,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

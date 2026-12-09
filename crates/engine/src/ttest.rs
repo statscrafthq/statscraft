@@ -74,7 +74,7 @@ type Effect = (&'static str, f64, f64, f64, f64);
 
 /// The limits of d from the noncentral t: the noncentrality bounds for |t| with `df` degrees
 /// of freedom, divided by `root`, mirrored for a negative t.
-fn noncentral_limits(t: f64, df: f64, alpha: f64, root: f64) -> (f64, f64) {
+pub(crate) fn noncentral_limits(t: f64, df: f64, alpha: f64, root: f64) -> (f64, f64) {
     if !t.is_finite() || df <= 0.0 {
         return (f64::NAN, f64::NAN);
     }

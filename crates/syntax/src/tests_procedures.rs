@@ -748,6 +748,23 @@ fn oneway() {
         };
         o.posthoc
     };
+    // ES: OVERALL and CONTRAST, POOLED by default
+    let es = |text: &str| {
+        let Command::Oneway(o) = one(text) else {
+            panic!()
+        };
+        (o.es_overall, o.es_contrast)
+    };
+    use crate::ContrastStandardizer as S;
+    assert_eq!(es("ONEWAY a BY g."), (false, None));
+    assert_eq!(es("ONEWAY a BY g /ES=OVERALL."), (true, None));
+    assert_eq!(es("ONEWAY a BY g /ES=CONTRAST."), (false, Some(S::Pooled)));
+    assert_eq!(
+        es("ONEWAY a BY g /CONTRAST=1 -1 /ES=OVERALL CONTRAST(GROUP)."),
+        (true, Some(S::Group))
+    );
+    assert!(err("ONEWAY a BY g /ES.").message.contains("OVERALL"));
+    assert!(err("ONEWAY a BY g /ES=CONTRAST(ALL).").message.contains("GROUP"));
     assert_eq!(
         tests("ONEWAY a BY g /POSTHOC=WALLER."),
         [Posthoc::Waller(100)]

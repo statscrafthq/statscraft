@@ -11,7 +11,7 @@ ONEWAY deps BY factor [/STATISTICS=DESCRIPTIVES EFFECTS HOMOGENEITY WELCH BROWNF
        [/CONTRAST=coefficients] [/POLYNOMIAL=degree] [/POSTHOC=test ... [ALPHA(0.05)]]
        [/RANGES=LSD | DUNCAN | SNK | TUKEYB | TUKEY | MODLSD | SCHEFFE [(alpha)]] ...
        [/MISSING=ANALYSIS | LISTWISE [INCLUDE | EXCLUDE]] [/CRITERIA=CILEVEL(0.95)] [/PLOT MEANS]
-       [/TEMPLATE='file']
+       [/TEMPLATE='file'] [/ES=[OVERALL] [CONTRAST[(POOLED | GROUP)]]]
        [/MATRIX=IN(file | dataset | *) | OUT(file | dataset | *) | NONE].
 ```
 
@@ -26,6 +26,10 @@ RANGES names one of these post hoc tests (MODLSD, also LSDMOD, is Bonferroni), a
 EFFECTS adds the rows Fixed Effects (pooled standard deviation, and the error and interval of the overall mean from the within mean square) and Random Effects (error and interval from the between-groups component, which has its own column) to the Descriptives table; without DESCRIPTIVES it holds only those two rows. A negative component counts as 0 in the error, with a warning.
 
 MATRIX=OUT writes, per split group and value of the factor, the records MEAN, STDDEV and N of every dependent; IN reads such records (and the pooled MSE and DFE records, which then give the within variance) and runs everything that needs no cases: HOMOGENEITY is an error, and the minimum and maximum of the descriptives are empty. TEMPLATE is ignored; charts come as data.
+
+ES=OVERALL adds ANOVA Effect Sizes: eta squared, epsilon squared and omega squared for fixed and for random effects, each with limits at the CILEVEL from the noncentral F of the observed F.
+
+ES=CONTRAST adds Contrast Effect Sizes for every contrast: Cohen's d (the contrast value over a standard deviation) and Hedges' correction, with limits from the noncentral t. POOLED (the default) divides by the pooled standard deviation of all groups, GROUP by that of the groups with a coefficient other than 0; without a contrast it is ignored with a warning.
 
 ## Example
 

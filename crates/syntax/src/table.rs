@@ -1582,7 +1582,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  \x20      [/CONTRAST=coefficients] [/POLYNOMIAL=degree] [/POSTHOC=test ... [ALPHA(0.05)]]\n\
                  \x20      [/RANGES=LSD | DUNCAN | SNK | TUKEYB | TUKEY | MODLSD | SCHEFFE [(alpha)]] ...\n\
                  \x20      [/MISSING=ANALYSIS | LISTWISE [INCLUDE | EXCLUDE]] [/CRITERIA=CILEVEL(0.95)] [/PLOT MEANS]\n\
-                 \x20      [/TEMPLATE='file']\n\
+                 \x20      [/TEMPLATE='file'] [/ES=[OVERALL] [CONTRAST[(POOLED | GROUP)]]]\n\
                  \x20      [/MATRIX=IN(file | dataset | *) | OUT(file | dataset | *) | NONE].\n\
                  test: LSD BONFERRONI SIDAK TUKEY SCHEFFE GT2 GABRIEL GH T2 T3 C (pairwise comparisons),\n\
                  DUNNETT DUNNETTL DUNNETTR [(refcat)] (each group against the reference group, by default the last;\n\
@@ -1612,7 +1612,13 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  MATRIX=OUT writes, per split group and value of the factor, the records MEAN, STDDEV and N of every\n\
                  dependent; IN reads such records (and the pooled MSE and DFE records, which then give the within\n\
                  variance) and runs everything that needs no cases: HOMOGENEITY is an error, and the minimum and\n\
-                 maximum of the descriptives are empty. TEMPLATE is ignored; charts come as data.",
+                 maximum of the descriptives are empty. TEMPLATE is ignored; charts come as data.\n\
+                 ES=OVERALL adds ANOVA Effect Sizes: eta squared, epsilon squared and omega squared for fixed\n\
+                 and for random effects, each with limits at the CILEVEL from the noncentral F of the observed F.\n\
+                 ES=CONTRAST adds Contrast Effect Sizes for every contrast: Cohen's d (the contrast value over a\n\
+                 standard deviation) and Hedges' correction, with limits from the noncentral t. POOLED (the\n\
+                 default) divides by the pooled standard deviation of all groups, GROUP by that of the groups\n\
+                 with a coefficient other than 0; without a contrast it is ignored with a warning.",
         example: "GET FILE='survey.sav'.\n\
                  ONEWAY satisfaction BY region.\n\
                  ONEWAY spend BY age_group /STATISTICS=DESCRIPTIVES HOMOGENEITY.\n\

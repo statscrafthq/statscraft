@@ -2,7 +2,8 @@
 //! CORRELATIONS and NONPAR CORR.
 
 use crate::ast::{
-    Command, Correlations, CorrelationsCi, CorrelationsLayout, DunnettSide, Means, MeansCell as M,
+    Command, ContrastStandardizer, Correlations, CorrelationsCi, CorrelationsLayout, DunnettSide,
+    Means, MeansCell as M,
     MeansMissing, NonparCi, NonparCorr, Oneway, Posthoc, SpearmanSe, Standardizer, TTest,
     TTestGroups, TTestPairs, VarItem,
 };
@@ -409,8 +410,6 @@ pub(crate) fn t_test(p: &mut Parser) -> PResult<Command> {
     Ok(Command::TTest(command))
 }
 
-const ONEWAY_UNSUPPORTED: [&str; 1] = ["ES"];
-
 const POSTHOCS: [(&str, &[Posthoc]); 20] = [
     ("LSD", &[Posthoc::Lsd]),
     ("BONFERRONI", &[Posthoc::Bonferroni]),
@@ -530,6 +529,8 @@ pub(crate) fn oneway(p: &mut Parser) -> PResult<Command> {
         template: false,
         polynomial: None,
         matrix: crate::MatrixIo::default(),
+        es_overall: false,
+        es_contrast: None,
     };
     // the tests of /RANGES add up, and stay when a later /POSTHOC replaces the post hoc tests
     let mut ranges: Vec<Posthoc> = Vec::new();
@@ -674,6 +675,30 @@ pub(crate) fn oneway(p: &mut Parser) -> PResult<Command> {
                 return Err(p.unexpected(&["CILEVEL(value)"]));
             }
             command.ci = level(p, "CILEVEL")?;
+        } else if p.eat_keyword("ES") {
+            p.eat(Punct::Eq);
+            if at_end(p) {
+                return Err(p.unexpected(&["OVERALL", "CONTRAST"]));
+            }
+            while !at_end(p) {
+                if p.eat_keyword("OVERALL") {
+                    command.es_overall = true;
+                } else if p.eat_keyword("CONTRAST") {
+                    let mut standardizer = ContrastStandardizer::Pooled;
+                    if p.eat(Punct::LParen) {
+                        if p.eat_keyword("GROUP") {
+                            standardizer = ContrastStandardizer::Group;
+                        } else if !p.eat_keyword("POOLED") {
+                            return Err(p.unexpected(&["POOLED", "GROUP"]));
+                        }
+                        p.expect(Punct::RParen)?;
+                    }
+                    command.es_contrast = Some(standardizer);
+                } else {
+                    return Err(p.unexpected(&["OVERALL", "CONTRAST"]));
+                }
+                p.eat(Punct::Comma);
+            }
         } else if p.eat_keyword("PLOT") {
             p.eat(Punct::Eq);
             if !p.eat_keyword("MEANS") {
@@ -695,7 +720,7 @@ pub(crate) fn oneway(p: &mut Parser) -> PResult<Command> {
                 ));
             }
         } else {
-            return Err(p.subcommand_error("ONEWAY", &ONEWAY_UNSUPPORTED));
+            return Err(p.subcommand_error("ONEWAY", &[]));
         }
     }
     p.finish(&["'/'"])?;

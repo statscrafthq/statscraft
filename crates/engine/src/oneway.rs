@@ -28,16 +28,18 @@
 
 use crate::descriptives::{case_weights, number};
 use crate::dist::{
-    dunnett_cdf, dunnett_quantile, f_p, f_quantile, maximum_modulus_cdf, maximum_modulus_quantile,
-    studentized_range_cdf, studentized_range_quantile, t_p, t_quantile,
+    dunnett_cdf, dunnett_quantile, f_p, f_quantile, hedges_j, maximum_modulus_cdf,
+    maximum_modulus_quantile, noncentral_f_parameter, studentized_range_cdf,
+    studentized_range_quantile, t_p, t_quantile,
 };
 use crate::examine::Distribution;
 use crate::glm::levene_of;
 use crate::matrix_file::{Materials, MatrixRows};
+use crate::ttest::noncentral_limits;
 use crate::means::is_valid;
 use crate::{Cell, Engine, Error, Table};
 use statscraft_data::{Dataset, Values, Variable};
-use statscraft_syntax::{DunnettSide, Oneway, PercentileMethod, Posthoc};
+use statscraft_syntax::{ContrastStandardizer, DunnettSide, Oneway, PercentileMethod, Posthoc};
 use std::f64::consts::SQRT_2;
 
 /// The statistics of one group.
@@ -820,6 +822,8 @@ impl Engine {
         let (mut descriptives, mut levene, mut anova, mut robust, mut contrast_rows) =
             (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
         let (mut comparisons, mut subset_tables) = (Vec::new(), Vec::new());
+        // the rows of /ES: the overall test and the contrasts
+        let (mut overall_effects, mut contrast_effects) = (Vec::new(), Vec::new());
         let mut seen: Vec<Vec<(f64, Group)>> = Vec::new();
         for dependent in &dependents {
             let cases: Vec<usize> = usable
@@ -1120,6 +1124,51 @@ impl Engine {
                     number((tested && df_within > 0.0).then(|| f_p(f, df, df_within))),
                 ]);
             }
+            if command.es_overall {
+                // eta, epsilon and omega squared, their limits from the noncentrality limits
+                // of the observed F (the Algorithms chapter on effect sizes for ONEWAY)
+                let (df1, df2, df_total) = (k - 1.0, df_within, w - 1.0);
+                let total_ss = between + within;
+                let ms_between = between / df1;
+                let f = ms_between / ms_within;
+                let lambda = |p: f64| noncentral_f_parameter(f, df1, df2, p);
+                let eta_of = |l: f64| l / (l + df1 + df2 + 1.0);
+                let (low, high) = (eta_of(lambda(1.0 - alpha / 2.0)), eta_of(lambda(alpha / 2.0)));
+                let epsilon = |e: f64| e - df1 / df2 * (1.0 - e);
+                let omega_fixed = |e: f64| (df_total * e - df1) / (df2 + 1.0 - e);
+                let omega_random =
+                    |e: f64| (df_total * e - df1) / ((df2 - df_total * df1) * e + df_total * df1);
+                let rows = [
+                    ("Eta-squared", between / total_ss, low, high),
+                    (
+                        "Epsilon-squared",
+                        (between - df1 * ms_within) / total_ss,
+                        epsilon(low),
+                        epsilon(high),
+                    ),
+                    (
+                        "Omega-squared Fixed-effect",
+                        (between - df1 * ms_within) / (total_ss + ms_within),
+                        omega_fixed(low),
+                        omega_fixed(high),
+                    ),
+                    (
+                        "Omega-squared Random-effect",
+                        (ms_between - ms_within) / (ms_between + df_total * ms_within),
+                        omega_random(low),
+                        omega_random(high),
+                    ),
+                ];
+                for (i, (measure, point, low, high)) in rows.into_iter().enumerate() {
+                    overall_effects.push(vec![
+                        if i == 0 { name() } else { Cell::Empty },
+                        Cell::Text(measure.into()),
+                        number(Some(point)),
+                        number(Some(low)),
+                        number(Some(high)),
+                    ]);
+                }
+            }
             if command.welch || command.brown_forsythe {
                 let mut first = true;
                 let mut push = |test: &str, statistic: f64, df1: f64, df2: f64| {
@@ -1235,6 +1284,50 @@ impl Engine {
                         (sum.sqrt(), sum * sum / bottom)
                     };
                     let t = value / se;
+                    if let (true, Some(standardizer)) = (equal, command.es_contrast) {
+                        // Cohen's d with the limits from the noncentral t, and Hedges'
+                        // correction: the pooled sd of all groups or of the groups in the
+                        // contrast
+                        let root = groups
+                            .iter()
+                            .map(|(c, g)| c * c / g.w)
+                            .sum::<f64>()
+                            .sqrt();
+                        let (s, df) = match standardizer {
+                            ContrastStandardizer::Pooled => (ms_within.sqrt(), df_within),
+                            ContrastStandardizer::Group => {
+                                let used = groups.iter().filter(|(c, _)| *c != 0.0);
+                                let df: f64 = used.clone().map(|(_, g)| g.w - 1.0).sum();
+                                let css: f64 = used.map(|(_, g)| g.css).sum();
+                                ((css / df).sqrt(), df)
+                            }
+                        };
+                        let (low, high) =
+                            noncentral_limits(value / (s * root), df, alpha, 1.0 / root);
+                        let j = hedges_j(df);
+                        let d = value / s;
+                        for (r, (measure, s, d, low, high)) in [
+                            ("Cohen's d", s, d, low, high),
+                            ("Hedges' correction", s / j, d * j, low * j, high * j),
+                        ]
+                        .into_iter()
+                        .enumerate()
+                        {
+                            contrast_effects.push(vec![
+                                if i == 0 && r == 0 { name() } else { Cell::Empty },
+                                if r == 0 {
+                                    Cell::Number((i + 1) as f64)
+                                } else {
+                                    Cell::Empty
+                                },
+                                Cell::Text(measure.into()),
+                                number(Some(s)),
+                                number(Some(d)),
+                                number(Some(low)),
+                                number(Some(high)),
+                            ]);
+                        }
+                    }
                     contrast_rows.push(vec![
                         if equal && i == 0 { name() } else { Cell::Empty },
                         Cell::Text(if i == 0 { title.into() } else { String::new() }),
@@ -1299,6 +1392,20 @@ impl Engine {
             &["", "", "Sum of Squares", "df", "Mean Square", "F", "Sig."],
             anova,
         ));
+        // the limits stand under the confidence level
+        let with_ci = |mut table: Table| {
+            let n = table.columns.len();
+            table.column_groups[n - 2] = vec![ci.clone()];
+            table.column_groups[n - 1] = vec![ci.clone()];
+            table
+        };
+        if command.es_overall {
+            out.push(with_ci(simple(
+                "ANOVA Effect Sizes".into(),
+                &["", "", "Point Estimate", "Lower", "Upper"],
+                overall_effects,
+            )));
+        }
         if command.welch || command.brown_forsythe {
             out.push(simple(
                 "Robust Tests of Equality of Means".into(),
@@ -1348,6 +1455,24 @@ impl Engine {
                 contrast_rows,
             ));
             out.last_mut().expect("pushed").row_headers = 3;
+            if let Some(standardizer) = command.es_contrast {
+                let mut table = with_ci(simple(
+                    "Contrast Effect Sizes".into(),
+                    &["", "", "", "Standardizer", "Point Estimate", "Lower", "Upper"],
+                    contrast_effects,
+                ));
+                table.caption = Some(match standardizer {
+                    ContrastStandardizer::Pooled => {
+                        "The standardizer of Cohen's d is the pooled standard deviation of all groups.".into()
+                    }
+                    ContrastStandardizer::Group => {
+                        "The standardizer of Cohen's d is the pooled standard deviation of the groups in the contrast.".into()
+                    }
+                });
+                out.push(table);
+            }
+        } else if command.es_contrast.is_some() {
+            warnings.push("ES=CONTRAST: there is no contrast to measure; it is ignored".into());
         }
         out.extend(comparisons);
         out.extend(subset_tables);

@@ -868,6 +868,27 @@ pub fn noncentral_t_parameter(t: f64, df: f64, p: f64) -> f64 {
     solve(f, t - width, t + width)
 }
 
+/// The noncentrality at which the noncentral F with `d1` and `d2` degrees of freedom has
+/// P(F < f) = p. The probability falls as the noncentrality grows, so when even the central F
+/// gives less than p the answer is 0.
+pub fn noncentral_f_parameter(f: f64, d1: f64, d2: f64, p: f64) -> f64 {
+    if !(f.is_finite() && d1 > 0.0 && d2 > 0.0) {
+        return f64::NAN;
+    }
+    let g = |lambda: f64| noncentral_f_cdf(f, d1, d2, lambda) - p;
+    if g(0.0) <= 0.0 {
+        return 0.0;
+    }
+    let mut high = (f * d1).max(1.0);
+    while g(high) > 0.0 {
+        high *= 2.0;
+        if !high.is_finite() {
+            return f64::NAN;
+        }
+    }
+    solve(g, 0.0, high)
+}
+
 /// The distribution function of the noncentral F with `d1` and `d2` degrees of freedom and
 /// noncentrality `lambda`: P(F < f), a Poisson-weighted sum of incomplete beta functions taken
 /// from the largest term outwards.
@@ -916,6 +937,24 @@ pub fn hedges_j(k: f64) -> f64 {
         return f64::NAN;
     }
     (ln_gamma(k / 2.0) - 0.5 * (k / 2.0).ln() - ln_gamma((k - 1.0) / 2.0)).exp()
+}
+
+#[cfg(test)]
+// the reference values keep the digits R printed
+#[allow(clippy::excessive_precision)]
+mod noncentral_f_parameter_tests {
+    use super::*;
+
+    /// Against R: uniroot on pf(f, d1, d2, ncp) - p; 0 when the central F already gives less.
+    #[test]
+    fn the_noncentrality_agrees_with_r() {
+        let close = |a: f64, b: f64| assert!((a - b).abs() <= 1e-7 * b.max(1.0), "{a} for {b}");
+        close(noncentral_f_parameter(32.2039049567398, 3.0, 18.0, 0.975), 34.765925725947);
+        close(noncentral_f_parameter(32.2039049567398, 3.0, 18.0, 0.025), 180.967382140946);
+        close(noncentral_f_parameter(2.5, 2.0, 30.0, 0.025), 16.7789842372426);
+        assert_eq!(noncentral_f_parameter(2.5, 2.0, 30.0, 0.975), 0.0);
+        assert_eq!(noncentral_f_parameter(0.4, 2.0, 30.0, 0.975), 0.0);
+    }
 }
 
 #[cfg(test)]

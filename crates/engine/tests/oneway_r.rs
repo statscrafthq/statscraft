@@ -991,3 +991,107 @@ fn a_contrast_on_a_group_without_values_is_not_tested_and_says_so() {
     assert_eq!(contrasts.rows.iter().filter(|r| empty(r)).count(), 2);
     assert_eq!(contrasts.rows.len(), 8);
 }
+
+/// ES: the effect sizes of the overall test and of two contrasts, both standardizers, with
+/// frequency weights. Expected values by hand in R from the Algorithms chapter (es.R): the
+/// limits come from the noncentral F and t found with uniroot.
+#[test]
+fn effect_sizes_agree_with_r() {
+    let data = "DATA LIST FREE /g y w.
+BEGIN DATA.
+1 4.1 2 1 5.3 1 1 6.0 1 1 5.5 3 1 4.8 1
+2 6.9 1 2 7.4 1 2 6.2 1 2 8.1 1 2 7.7 1 2 6.8 1
+3 5.0 1 3 6.1 1 3 5.9 1 3 6.6 1
+4 8.8 1 4 9.4 1 4 7.9 1 4 9.9 1 4 8.5 1
+END DATA.
+WEIGHT BY w.
+";
+    let numbers = |table: &Table, from: usize| -> Vec<Vec<f64>> {
+        table
+            .rows
+            .iter()
+            .map(|r| {
+                r[from..]
+                    .iter()
+                    .map(|c| match c {
+                        Cell::Number(n) => *n,
+                        other => panic!("{}: {other:?}", table.title),
+                    })
+                    .collect()
+            })
+            .collect()
+    };
+    let check = |actual: &[Vec<f64>], expected: &[[f64; 3]], what: &str| {
+        assert_eq!(actual.len(), expected.len(), "{what}");
+        for (a, e) in actual.iter().zip(expected) {
+            for (x, y) in a.iter().zip(e) {
+                close(*x, *y, 1e-6, what);
+            }
+        }
+    };
+    for (standardizer, expected) in [
+        (
+            "POOLED",
+            [
+                [0.708160453619217, 2.94189448547427, 1.51172250976579],
+                [0.737736030726088, 2.82395497381752, 1.45111808787282],
+                [0.708160453619217, -5.36601554150507, -7.37232609405464],
+                [0.737736030726088, -5.15089387224316, -7.07677214281667],
+            ],
+        ),
+        (
+            "GROUP",
+            [
+                [0.693321313998383, 3.00485978329262, 1.38655493455159],
+                [0.740773942386015, 2.81237394315325, 1.29773475300418],
+                [0.728635087618687, -5.21523059288717, -7.61298270842149],
+                [0.783512448390285, -4.84995485114122, -7.07976795287254],
+            ],
+        ),
+    ] {
+        let tables = run_on(
+            data,
+            &format!(
+                "ONEWAY y BY g /CONTRAST=-1 1 0 0 /CONTRAST=1 0 0 -1 /ES=OVERALL CONTRAST({standardizer})."
+            ),
+        );
+        let overall = tables.iter().find(|t| t.title == "ANOVA Effect Sizes").unwrap();
+        check(
+            &numbers(overall, 2),
+            &[
+                [0.835656792900887, 0.607738655309293, 0.886176601699636],
+                [0.809707865464185, 0.545802653516024, 0.868204486178526],
+                [0.80276424177796, 0.534762307111938, 0.863034302119734],
+                [0.575676327778297, 0.277010684027418, 0.677457440009558],
+            ],
+            "ANOVA Effect Sizes",
+        );
+        assert_eq!(overall.column_groups[3], ["95% Confidence Interval"]);
+        let contrasts = tables
+            .iter()
+            .find(|t| t.title == "Contrast Effect Sizes")
+            .unwrap();
+        // standardizer, point estimate and lower limit (the upper one is checked below)
+        let rows: Vec<Vec<f64>> = numbers(contrasts, 3).iter().map(|r| r[..3].to_vec()).collect();
+        check(&rows, &expected, standardizer);
+    }
+    // the upper limits of the pooled standardizer
+    let tables = run_on(
+        data,
+        "ONEWAY y BY g /CONTRAST=-1 1 0 0 /CONTRAST=1 0 0 -1 /ES=CONTRAST.",
+    );
+    let contrasts = tables
+        .iter()
+        .find(|t| t.title == "Contrast Effect Sizes")
+        .unwrap();
+    let upper: Vec<f64> = numbers(contrasts, 3).iter().map(|r| r[3]).collect();
+    for (u, e) in upper.iter().zip([
+        4.32802757383467,
+        4.15451847586553,
+        -3.31559362161462,
+        -3.1826726434775,
+    ]) {
+        close(*u, e, 1e-6, "upper limit");
+    }
+    assert!(tables.iter().all(|t| t.title != "ANOVA Effect Sizes"));
+}
