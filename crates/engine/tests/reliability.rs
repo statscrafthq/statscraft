@@ -2093,3 +2093,66 @@ fn an_item_in_a_large_unit_keeps_the_statistics_that_need_the_inverse() {
         assert!(close(actual, want), "{title} / {row}: {actual} is not {want}");
     }
 }
+
+#[test]
+fn many_items_in_a_large_or_small_unit_keep_the_parallel_models_test() {
+    // 25 generated items, y = sin(0.9 i) + 0.8 sin(1.7 i j + j) for case i = 1..60 and item
+    // j = 1..25, all in units 1E7 times larger or smaller: the determinant of V and the
+    // constrained determinant as products leave the range of numbers ((1E14)^25), but their
+    // logs do not, and the test statistic is a ratio, the same in every unit.
+    // R: lab/oracles/reliability-1/reliability1.R.
+    let lines: String = (1..=60)
+        .map(|i| {
+            let i = f64::from(i);
+            let values: Vec<String> = (1..=25)
+                .map(|j| {
+                    let j = f64::from(j);
+                    format!("{:?}", (0.9 * i).sin() + 0.8 * (1.7 * i * j + j).sin())
+                })
+                .collect();
+            values.join(" ") + "\n"
+        })
+        .collect();
+    let data = format!("DATA LIST FREE /y1 TO y25.\nBEGIN DATA.\n{lines}END DATA.");
+    // (unit, log |V|, log C of the parallel and of the strictly parallel model)
+    let cases = [
+        ("1E7", 779.268365926165, 781.736815548490, 781.760866283175),
+        ("1E-7", -832.541199169667, -830.072749547342, -830.048698812657),
+    ];
+    for (unit, log_uc, log_c, log_c_strict) in &cases {
+        let tables = run(
+            &mut Engine::default(),
+            &format!(
+                "{data}\nDO REPEAT v = y1 TO y25.\nCOMPUTE v = v * {unit}.\nEND REPEAT.\n\
+                 RELIABILITY /VARIABLES=y1 TO y25 /MODEL=PARALLEL.\n\
+                 RELIABILITY /VARIABLES=y1 TO y25 /MODEL=STRICTPARALLEL."
+            ),
+        );
+        let fits: Vec<&Table> = tables
+            .iter()
+            .filter(|t| t.title == "Test for Goodness of Fit")
+            .collect();
+        assert_eq!(fits.len(), 2, "unit {unit}: both models have the test");
+        let value = |t: &Table, row: &str| -> f64 {
+            number(cell(std::slice::from_ref(t), &t.title, row, "Value"))
+        };
+        for (fit, chi, df, constrained) in [
+            (fits[0], 124.561283833782, 323.0, *log_c),
+            (fits[1], 127.246911938052, 347.0, *log_c_strict),
+        ] {
+            let got = [
+                value(fit, "Chi-Square / Value"),
+                value(fit, "Chi-Square / df"),
+                value(fit, "Log of Determinant of / Unconstrained Matrix"),
+                value(fit, "Log of Determinant of / Constrained Matrix"),
+            ];
+            let want = [chi, df, *log_uc, constrained];
+            for (g, w) in got.iter().zip(&want) {
+                assert!(
+                    (g - w).abs() <= 1e-8 * w.abs().max(1.0),
+                    "unit {unit}: {got:?} is not {want:?}"
+                );
+            }
+        }
+    }
+}

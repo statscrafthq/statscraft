@@ -51,6 +51,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - [FACTOR](docs/commands/factor.md) shows the score coefficients of rotated principal components when many components are kept; a determinant cut refused them for well-conditioned correlation matrices.
 - [FACTOR](docs/commands/factor.md) PRINT=DET on its own shows a small determinant in E notation, such as 2.113E-010, instead of 0.00.
 - [RELIABILITY](docs/commands/reliability.md) keeps the squared multiple correlations, lambda 6 and the parallel model's goodness-of-fit test when an item is in very large or very small units.
+- [RELIABILITY](docs/commands/reliability.md) MODEL=PARALLEL and STRICTPARALLEL give the goodness-of-fit test for scales of many items in very large or very small units, where it used to be empty or called the covariance matrix singular.
 
 ## 0.62.0 (2026-12-08)
 
