@@ -333,6 +333,72 @@ impl Engine {
         Ok(())
     }
 
+    /// True for a command that takes effect at once without reading the data: the
+    /// transformations kept for the case-by-case pass (PRINT, WRITE and XSAVE among them) wait
+    /// on for the next data pass, so CLEAR TRANSFORMATIONS can still drop them. The list of DO IF
+    /// and LOOP (`unconditional_in_block`) decides, with the differences named below.
+    pub(crate) fn keeps_pending(&self, command: &Command) -> bool {
+        if crate::transform::unconditional_in_block(command) {
+            return match command {
+                // these change or read what the waiting commands use: the formats WRITE writes
+                // with, the variables they make, the weight, the folder of a relative WRITE
+                // file, the dictionary DISPLAY shows, a file a waiting XSAVE may write; the
+                // waiting commands run first
+                Command::Formats(_)
+                | Command::PrintFormats(_)
+                | Command::WriteFormats(_)
+                | Command::Numeric(_)
+                | Command::String(_)
+                | Command::Weight(_)
+                | Command::Display(_)
+                | Command::Cd(_)
+                | Command::SysfileInfo(_) => false,
+                // a dictionary command waits only while the kept commands create no variable
+                // it could name, because such a variable exists only once they have run
+                Command::VariableLabels(_)
+                | Command::ValueLabels(_)
+                | Command::AddValueLabels(_)
+                | Command::MissingValues(_)
+                | Command::VariableLevel(_)
+                | Command::VariableWidth(_)
+                | Command::VariableRole(_)
+                | Command::VariableAlignment(_)
+                | Command::Attribute(_)
+                | Command::FileLabel(..)
+                | Command::AddDocument(_)
+                | Command::DropDocuments
+                | Command::Mrsets(_) => self.pending.as_ref().is_some_and(|commands| {
+                    commands.iter().all(|c| {
+                        matches!(
+                            c,
+                            Command::Print(_)
+                                | Command::PrintSpace(_)
+                                | Command::Xsave(_)
+                                | Command::SelectIf(_)
+                                | Command::DoIf(_)
+                                | Command::ElseIf(_)
+                                | Command::Else
+                                | Command::EndIf
+                        )
+                    })
+                }),
+                _ => true,
+            };
+        }
+        // immediate commands the DO IF and LOOP list does not name; whether a block should
+        // let them through as well is that list's question
+        matches!(
+            command,
+            Command::Erase(_)
+                | Command::Permissions { .. }
+                | Command::Output(_)
+                | Command::ClearTimeProgram
+                | Command::ProcedureOutput(_)
+                | Command::Define(_)
+                | Command::Cache
+        )
+    }
+
     /// Runs the transformations kept for the case-by-case pass, if any.
     pub(crate) fn flush(&mut self) -> Result<(), Error> {
         let Some(commands) = self.pending.take() else {

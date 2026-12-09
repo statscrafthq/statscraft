@@ -7416,8 +7416,11 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         summary: "Undo the transformations and dictionary changes since the last data pass.",
         syntax: "CLEAR TRANSFORMATIONS.\n\
                  The dataset goes back to how it was after the last command that read the data\n\
-                 (a procedure, EXECUTE, SAVE, GET and the like) or the start of the run. Pending\n\
-                 PRINT, WRITE and XSAVE never run. Settings, titles and files stay as they are.",
+                 (a procedure, EXECUTE, SAVE, GET and the like) or the start of the run. PRINT,\n\
+                 WRITE and XSAVE still waiting for the data never run. SET, SHOW, TITLE, ECHO,\n\
+                 PRESERVE, OUTPUT and OMS commands leave them waiting, and so do the label,\n\
+                 missing-value and document commands unless a waiting transformation makes a new\n\
+                 variable; other commands run them first. Settings, titles and files stay as they are.",
         example: "CLEAR TRANSFORMATIONS.",
         parse: output::clear_transformations,
     },

@@ -1263,15 +1263,17 @@ impl Engine {
                         .push(command.clone());
                     return Ok(Vec::new());
                 }
-                if self.pending_depth > 0 && !unconditional {
+                // one that takes effect at once leaves the waiting transformations, an open DO IF
+                // among them too, for the data pass, so that CLEAR TRANSFORMATIONS still drops them
+                let keeps = self.keeps_pending(command);
+                if self.pending_depth > 0 && !unconditional && !keeps {
                     return Err(Error(
                         "this command cannot follow, inside DO IF, a transformation that runs case \
                          by case (LAG, or a scratch variable carried from case to case)"
                             .into(),
                     ));
                 }
-                // one that takes effect at once leaves the open DO IF waiting
-                if self.pending_depth == 0 {
+                if self.pending_depth == 0 && !keeps {
                     self.flush()?;
                 }
             }

@@ -159,6 +159,52 @@ fn clear_transformations_goes_back_to_the_last_data_pass() {
 }
 
 #[test]
+fn clear_transformations_drops_a_write_behind_commands_that_take_effect_at_once() {
+    // the manual's list of commands that run without reading the data: they leave a waiting
+    // WRITE waiting, so CLEAR TRANSFORMATIONS still drops it and no file is made
+    let dir = folder("cleared-write");
+    let file = dir.join("never.txt");
+    let mut s = session();
+    run(
+        &mut s,
+        &format!(
+            "RECODE id (1 = 5).\nWRITE OUTFILE='{}' /id.\nECHO 'between'.\nSET FORMAT=F4.1.\n\
+             SHOW N.\nTITLE 'between'.\nPRESERVE.\nRESTORE.\nVARIABLE LABELS id 'Number'.\n\
+             MISSING VALUES id (9).\nCLEAR TRANSFORMATIONS.",
+            file.display()
+        ),
+    );
+    assert!(!file.exists());
+    let data = s.dataset().unwrap();
+    assert_eq!(numbers(data, "id"), [Some(1.0), Some(2.0), Some(3.0)]);
+    assert_eq!(data.variable("id").unwrap().label(), None);
+    // with nothing to clear it, the WRITE runs at the next data pass, one line per case
+    run(
+        &mut s,
+        &format!(
+            "WRITE OUTFILE='{}' /id.\nECHO 'between'.\nVARIABLE LABELS id 'Number'.\nEXECUTE.",
+            file.display()
+        ),
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap().lines().count(), 3);
+    // a label for a variable that only the waiting commands make runs them first
+    let made = dir.join("made.txt");
+    run(
+        &mut s,
+        &format!(
+            "COMPUTE #n = #n + 1.\nCOMPUTE seq = #n.\nWRITE OUTFILE='{}' /seq (F1).\n\
+             VARIABLE LABELS seq 'Order'.\nCLEAR TRANSFORMATIONS.",
+            made.display()
+        ),
+    );
+    assert_eq!(
+        std::fs::read_to_string(&made).unwrap().split_whitespace().collect::<Vec<_>>(),
+        ["1", "2", "3"]
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn erase_and_permissions_work_on_files() {
     let dir = folder("files");
     let file = dir.join("old.txt");
