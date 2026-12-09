@@ -201,6 +201,39 @@ fn a_category_only_the_test_cases_have_follows_the_surrogate_or_the_larger_side(
     }
 }
 
+// SAVE ASSIGNMENT under split-sample validation saves each case's sample, 1 training and 0
+// test, so it equals the SPLITSAMPLE variable here; without validation it is ignored, with a
+// warning (the manual).
+#[test]
+fn save_assignment_holds_the_sample_of_each_case() {
+    let mut source = String::from("DATA LIST FREE / y g x tr.\nBEGIN DATA\n");
+    for i in 0..120 {
+        let g = i % 3 + 1;
+        let y = if (g == 1) == (i % 7 != 0) { 1 } else { 2 };
+        source.push_str(&format!("{y} {g} {} {}\n", (i * 7) % 23, i32::from(i % 4 != 0)));
+    }
+    source.push_str("END DATA.\n");
+    let mut engine = Engine::default();
+    run(&mut engine, &source);
+    run(
+        &mut engine,
+        "TREE y [n] BY g [n] x [s] /VALIDATION TYPE=SPLITSAMPLE(tr) /SAVE ASSIGNMENT(smp) \
+         /PRINT NONE /TREE DISPLAY=NONE.",
+    );
+    assert_eq!(values(&engine, "smp"), values(&engine, "tr"));
+    assert!(engine.warnings().is_empty(), "{:?}", engine.warnings());
+    run(
+        &mut engine,
+        "TREE y [n] BY g [n] x [s] /SAVE ASSIGNMENT(none) /PRINT NONE /TREE DISPLAY=NONE.",
+    );
+    assert!(engine.dataset().unwrap().variable("none").is_err());
+    assert!(
+        engine.warnings().iter().any(|w| w.contains("SAVE ASSIGNMENT needs split-sample validation")),
+        "{:?}",
+        engine.warnings()
+    );
+}
+
 #[test]
 fn selection_rules_pick_the_cases_of_the_nodes() {
     let mut engine = engine();

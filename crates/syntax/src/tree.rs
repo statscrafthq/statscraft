@@ -379,11 +379,7 @@ fn save(p: &mut Parser, command: &mut Tree) -> PResult<()> {
         } else if p.eat_keyword("PREDPROB") {
             TreeSave::PredictedProbability
         } else if p.eat_keyword("ASSIGNMENT") {
-            name_in_parentheses(p)?;
-            let message = "SAVE ASSIGNMENT needs split-sample validation; ignored";
-            command.ignored.push(message.into());
-            any = true;
-            continue;
+            TreeSave::Assignment
         } else {
             return Err(p.unexpected(&["NODEID", "PREDVAL", "PREDPROB", "ASSIGNMENT"]));
         };

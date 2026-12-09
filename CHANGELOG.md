@@ -50,6 +50,8 @@ no test or verification notes, no comparisons with other software, no internal h
 - [PROXSCAL](docs/commands/proxscal.md) SHAPE=BOTH gives a pair the mean of the weights of its two triangles: a symmetric matrix now gives the same coordinates and transformed proximities as its lower triangle (they were smaller by the root of 2), and a pair given in one triangle only weighs as much as the others.
 - [ALSCAL](docs/commands/alscal.md) LEVEL=INTERVAL(n) and RATIO(n) no longer depend on the unit of the data: data in large or small units, or constant data, no longer report a perfect fit (S-stress 0, RSQ 1).
 - [ALSCAL](docs/commands/alscal.md) warns that CRITERIA NOULB and CONSTRAIN change nothing; they were accepted without a word.
+- [PREFSCAL](docs/commands/prefscal.md) no longer depends on the unit of the proximities: data in a large unit no longer stop at the start, a source in another unit than the others is fitted like them, and LINEAR(INTERCEPT) with small values keeps its slope instead of a constant transformation with a negative penalized stress. An early stop of the iterations now gives a warning.
+- [TREE](docs/commands/tree.md) SAVE ASSIGNMENT saves each case's sample (1 training, 0 test) under split-sample validation; before, it was always left out, with a warning that wrongly asked for split-sample validation.
 
 ## 0.62.0 (2026-12-08)
 

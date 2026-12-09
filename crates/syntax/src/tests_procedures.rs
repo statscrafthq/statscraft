@@ -1306,6 +1306,7 @@ fn tree_subcommands() {
             (TreeSave::NodeId, Some("node".into())),
             (TreeSave::PredictedValue, None),
             (TreeSave::PredictedProbability, Some("prob".into())),
+            (TreeSave::Assignment, None),
         ]
     );
     assert_eq!(
@@ -1327,10 +1328,11 @@ fn tree_subcommands() {
         Some(vec![(Value::Number(1.0), 1.0), (Value::Number(2.0), 2.5)])
     );
     assert!(t.plot_gain && t.plot_index && !t.plot_response && t.plot_increment == 5);
-    // PLOT ROI is kept (it needs PROFITS, which the engine checks); ASSIGNMENT and PRIORS are
-    // accepted and said to be ignored (MAXSURROGATES=AUTO is the default and says nothing)
+    // PLOT ROI is kept (it needs PROFITS, which the engine checks); PRIORS is accepted and said
+    // to be ignored (MAXSURROGATES=AUTO is the default and says nothing); ASSIGNMENT is saved,
+    // and the engine says it is ignored without split-sample validation
     assert!(t.plot_roi);
-    assert_eq!(t.ignored.len(), 2);
+    assert_eq!(t.ignored.len(), 1);
 }
 
 #[test]

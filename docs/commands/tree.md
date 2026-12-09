@@ -27,7 +27,7 @@ TREE dependent [level] BY predictor [level] ... [FORCE = var [level]]
      [/PLOT GAIN RESPONSE INDEX MEAN PROFIT ROI IMPORTANCE INCREMENT=10]
      [/RULES NODES=TERMINAL | ALL | TOPN(n) | TOPPCT(p) | MININDEX(v) | NONE  SYNTAX=INTERNAL | SQL | GENERIC
              TYPE=SCORING | SELECTION  SURROGATES=INCLUDE | EXCLUDE  LABELS=YES | NO  OUTFILE='file']
-     [/SAVE NODEID[(name)] PREDVAL[(name)] PREDPROB[(root)]].
+     [/SAVE NODEID[(name)] PREDVAL[(name)] PREDPROB[(root)] ASSIGNMENT[(name)]].
 ```
 
 The command splits the cases, again and again, by the predictor that best separates the values of the dependent, then shows the tree, its risk and how well it classifies. METHOD TYPE picks the method: CHAID (the default) and EXHAUSTIVECHAID may split a node into more than two children, CRT and QUEST always split in two. A level after a variable sets how it is read: \[S\] scale, \[O\] ordinal, \[N\] or \[C\] nominal. Without one the dictionary's level holds, and a variable with no level gets one from its values. The default PRINT is MODELSUMMARY CLASSIFICATION RISK CPS.
@@ -56,7 +56,7 @@ TARGETRESPONSE (a nominal or ordinal dependent with TARGET categories on DEPCATE
 
 RULES writes rules for the terminal nodes (NODES=ALL: every node, parents first). SYNTAX=INTERNAL gives DO IF blocks that compute NodeID, PredictedValue and PredictedProbability, SQL gives CASE expressions, GENERIC gives sentences with labels (LABELS=NO: names and values). TYPE=SELECTION gives one rule that selects the cases of the nodes. A missing value follows the surrogates (SURROGATES=INCLUDE), then the larger child. TOPN(n), TOPPCT(p) and MININDEX(v) keep the terminal nodes with the highest index. OUTFILE writes the rules to a text file.
 
-SAVE adds the terminal node, the predicted value and one probability per category (default names NodeID, PredictedValue and PredictedProbability\_1, ...), for test cases too. A scale dependent saves the node mean as PREDVAL. DMTREE is another name for the command.
+SAVE adds the terminal node, the predicted value and one probability per category (default names NodeID, PredictedValue and PredictedProbability\_1, ...), for test cases too. A scale dependent saves the node mean as PREDVAL. ASSIGNMENT (default name SampleAssignment) saves 1 for a training case and 0 for a test case; without split-sample validation it is ignored with a warning. DMTREE is another name for the command.
 
 ## Example
 

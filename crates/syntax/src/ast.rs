@@ -1658,6 +1658,8 @@ pub enum TreeSave {
     NodeId,
     PredictedValue,
     PredictedProbability,
+    /// The sample of each case under split-sample validation: 1 training, 0 test.
+    Assignment,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

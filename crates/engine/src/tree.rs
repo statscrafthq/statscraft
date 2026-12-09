@@ -2067,7 +2067,12 @@ impl Engine {
                 },
             );
         }
-        let save: Vec<(TreeSave, Option<String>)> = command.save.clone();
+        let mut save: Vec<(TreeSave, Option<String>)> = command.save.clone();
+        // the manual: ASSIGNMENT is ignored without split-sample validation
+        if !validated && save.iter().any(|(what, _)| *what == TreeSave::Assignment) {
+            save.retain(|(what, _)| *what != TreeSave::Assignment);
+            warnings.push("SAVE ASSIGNMENT needs split-sample validation; ignored".into());
+        }
         let terminal_of: Vec<usize> = {
             let mut of = vec![0; cases.len()];
             for (id, node) in nodes.iter().enumerate() {
@@ -2144,6 +2149,24 @@ impl Engine {
                         data.set_measure(&name, Measure::Scale)?;
                     }
                     TreeSave::PredictedProbability if scale_dep => {}
+                    TreeSave::Assignment => {
+                        let name = fresh(data, given, "SampleAssignment")?;
+                        let mut values = vec![None; case_count];
+                        for (i, &c) in case_numbers.iter().enumerate() {
+                            values[c] = Some(if is_train[i] { 1.0 } else { 0.0 });
+                        }
+                        data.set_numeric_values(&name, values)?;
+                        data.set_variable_label(&name, Some("Sample assignment"))?;
+                        data.set_format(&name, "F8.0")?;
+                        data.set_value_labels(
+                            &name,
+                            vec![
+                                (Value::Number(0.0), "Test".into()),
+                                (Value::Number(1.0), "Training".into()),
+                            ],
+                        )?;
+                        data.set_measure(&name, Measure::Nominal)?;
+                    }
                     TreeSave::PredictedValue => {
                         let name = fresh(data, given, "PredictedValue")?;
                         let predicted: Vec<&Key> = terminal_of
