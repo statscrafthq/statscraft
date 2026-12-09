@@ -2079,6 +2079,7 @@ mod tests {
     fn fields() {
         assert_eq!(split_field("  1  2, 3", 1, 9, None), ["1", "2", "3"]);
         assert_eq!(split_field("123456", 1, 6, Some(2)), ["12", "34", "56"]);
-        assert_eq!(split_field("1234", 1, 6, Some(2)), ["12", "34"]);
+        // a field the record does not reach is blank (system-missing once read)
+        assert_eq!(split_field("1234", 1, 6, Some(2)), ["12", "34", ""]);
     }
 }
