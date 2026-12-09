@@ -369,7 +369,8 @@ fn choose(n: f64, k: f64) -> f64 {
 /// end of `nc` control and `ne` experimental cases. None unless at least 2 control cases are
 /// left after the trimming: with one the span is always 1 and the formula has no meaning.
 pub(crate) fn moses_p(span: f64, nc: f64, ne: f64, h: f64) -> Option<f64> {
-    if nc - 2.0 * h < 2.0 {
+    // with no experimental case every span is certain: there is nothing to test
+    if nc - 2.0 * h < 2.0 || ne < 1.0 {
         return None;
     }
     let g = span - (nc - 2.0 * h);
@@ -546,6 +547,45 @@ pub(crate) fn groups(
     }
     let names: Vec<String> = variables.iter().map(|v| run.shown.variable(v)).collect();
     let label = |run: &Run, key: f64| run.label(group, key);
+    // a test of two groups (or of ordered groups) with too few of them has no result; say so
+    // (KRUSKAL-WALLIS and MEDIAN say it in their own words)
+    let test_name = match test {
+        GroupTest::MannWhitney => Some("Mann-Whitney"),
+        GroupTest::KolmogorovSmirnov => Some("two-sample Kolmogorov-Smirnov"),
+        GroupTest::WaldWolfowitz => Some("Wald-Wolfowitz"),
+        GroupTest::Moses(_) => Some("Moses"),
+        GroupTest::JonckheereTerpstra => Some("Jonckheere-Terpstra"),
+        GroupTest::KruskalWallis | GroupTest::Median(_) => None,
+    };
+    if let Some(test_name) = test_name {
+        for (d, name) in data.iter().zip(&names) {
+            let sizes = d.sizes();
+            let empty: Vec<String> = d
+                .keys
+                .iter()
+                .zip(&sizes)
+                .filter(|(_, n)| **n <= 0.0)
+                .map(|(k, _)| label(run, *k))
+                .collect();
+            let message = if ranged {
+                (sizes.iter().filter(|n| **n > 0.0).count() < 2).then(|| {
+                    format!(
+                        "the {test_name} test of {name} is not done: fewer than two groups of {} have cases",
+                        group.name()
+                    )
+                })
+            } else {
+                (!empty.is_empty()).then(|| {
+                    format!(
+                        "the {test_name} test of {name} is not done: group {} of {} has no cases",
+                        empty.join(", "),
+                        group.name()
+                    )
+                })
+            };
+            run.warnings.extend(message);
+        }
+    }
     Ok(match test {
         GroupTest::MannWhitney => mann_whitney(run, &names, &data, group),
         GroupTest::KolmogorovSmirnov => {
@@ -1181,5 +1221,7 @@ mod tests {
         // one control case left after the trimming, or none: no probability
         assert_eq!(moses_p(1.0, 3.0, 3.0, 1.0), None);
         assert_eq!(moses_p(1.0, 1.0, 5.0, 0.0), None);
+        // no experimental case: no probability either
+        assert_eq!(moses_p(5.0, 5.0, 0.0, 0.0), None);
     }
 }

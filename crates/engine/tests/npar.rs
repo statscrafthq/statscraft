@@ -1013,3 +1013,28 @@ fn ks_sim_monte_carlo_significance() {
     assert_eq!(rows(&twice, 0), rows(&twice, 5));
     assert_ne!(rows(&twice, 0), rows(&seeded, 0));
 }
+
+/// A two-group test with an empty group, or J-T with one group, says that it is not done; Moses
+/// gives no significance without an experimental case (each span would be certain).
+#[test]
+fn tests_with_an_empty_group_say_they_are_not_done() {
+    let (tables, warnings) = run("DATA LIST FREE / x g.\nBEGIN DATA\n1 1 4 1 2 1 8 1 5 1\nEND DATA.\n\
+         NPAR TESTS /M-W=x BY g(1,2) /K-S=x BY g(1,2) /W-W=x BY g(1,2) /MOSES=x BY g(1,2) \
+         /J-T=x BY g(1,3).\n");
+    for test in ["Mann-Whitney", "two-sample Kolmogorov-Smirnov", "Wald-Wolfowitz", "Moses"] {
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.starts_with(&format!("the {test} test of x is not done: group 2"))),
+            "{test}: {warnings:?}"
+        );
+    }
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("Jonckheere-Terpstra test of x is not done: fewer than two")),
+        "{warnings:?}"
+    );
+    let moses = nth(&tables, "Moses Test", 0);
+    assert!(empty(moses, 1, 2) && empty(moses, 3, 2), "{:?}", moses.rows);
+}
