@@ -646,17 +646,42 @@ impl Engine {
     /// Two XSAVE commands of one set of transformations may not name the same file, even when
     /// they are written alike: each would add every case it reaches to the one file.
     pub(crate) fn check_xsave_files(&self, commands: &[Command]) -> Result<(), Error> {
-        let mut paths: Vec<PathBuf> = Vec::new();
+        self.collect_xsave_files(commands, &mut Vec::new())
+    }
+
+    fn collect_xsave_files(
+        &self,
+        commands: &[Command],
+        paths: &mut Vec<PathBuf>,
+    ) -> Result<(), Error> {
         for command in commands {
-            if let Command::Xsave(xsave) = command {
-                let path = self.path(&xsave.outfile);
-                if paths.contains(&path) {
-                    return Err(Error(format!(
-                        "two XSAVE commands write {} in one data pass",
-                        path.display()
-                    )));
+            match command {
+                Command::Xsave(xsave) => {
+                    let path = self.path(&xsave.outfile);
+                    if paths.contains(&path) {
+                        return Err(Error(format!(
+                            "two XSAVE commands write {} in one data pass",
+                            path.display()
+                        )));
+                    }
+                    paths.push(path);
                 }
-                paths.push(path);
+                // a DO REPEAT kept for the data pass makes its commands case by case: its XSAVE
+                // commands are those of every round. Lists or commands that cannot be made
+                // here are left to the run, which reports them.
+                Command::DoRepeat(repeat) => {
+                    let Ok(bodies) = self.repeat_bodies(repeat) else {
+                        continue;
+                    };
+                    for body in bodies {
+                        let made: Vec<Command> = statscraft_syntax::parse_raws(&body)
+                            .into_iter()
+                            .filter_map(|(_, parsed)| parsed.ok())
+                            .collect();
+                        self.collect_xsave_files(&made, paths)?;
+                    }
+                }
+                _ => {}
             }
         }
         Ok(())

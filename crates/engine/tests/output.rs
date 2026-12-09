@@ -770,6 +770,30 @@ fn two_xsave_commands_may_not_write_one_file() {
         "{message}"
     );
     assert!(!std::path::Path::new(&file).exists());
+    // one XSAVE inside DO REPEAT is one command per round: two rounds, the same error
+    let message = fails(
+        &mut s,
+        &format!("DO REPEAT k = 1 2.\nXSAVE OUTFILE='{file}'.\nEND REPEAT.\nEXECUTE."),
+    );
+    assert!(
+        message.contains(&format!("two XSAVE commands write {file} in one data pass")),
+        "{message}"
+    );
+    assert!(!std::path::Path::new(&file).exists());
+    // a stand-in in the file name gives each round its own file, which is fine
+    let (a, b) = (dir.join("a.sav"), dir.join("b.sav"));
+    run(
+        &mut s,
+        &format!(
+            "DO REPEAT f = '{}' '{}'.\nXSAVE OUTFILE=f.\nEND REPEAT.\nEXECUTE.",
+            a.display(),
+            b.display()
+        ),
+    );
+    for path in [a, b] {
+        let saved = Dataset::read_sav(&path).unwrap();
+        assert_eq!(saved.case_count(), s.dataset().unwrap().case_count());
+    }
     std::fs::remove_dir_all(dir).unwrap();
 }
 

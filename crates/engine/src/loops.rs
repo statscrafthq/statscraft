@@ -25,6 +25,9 @@ use statscraft_syntax::{
     VectorSpec, VectorVariables,
 };
 
+/// The replacement lists of a DO REPEAT and their common length.
+type RepeatLists = Result<(Vec<(String, Vec<RepeatItem>)>, usize), Error>;
+
 /// A LOOP whose commands are being collected up to its END LOOP.
 #[derive(Clone)]
 pub(crate) struct Collecting {
@@ -513,16 +516,9 @@ impl Engine {
         Ok(())
     }
 
-    /// DO REPEAT: the body once per item of the replacement lists.
-    pub(crate) fn do_repeat(&mut self, repeat: &DoRepeat) -> Result<Vec<Table>, Error> {
-        // (the parser refuses a deeper structure as a whole; this is the same limit for a
-        // program that is not parsed from text)
-        if self.repeat_depth >= MAX_NESTED_REPEATS {
-            return Err(Error(format!(
-                "DO REPEAT is nested more than {MAX_NESTED_REPEATS} levels deep"
-            )));
-        }
-        let data = self.active()?;
+    /// The replacement lists of a DO REPEAT, each stand-in with its items, and their common
+    /// length.
+    pub(crate) fn repeat_lists(&self, repeat: &DoRepeat) -> RepeatLists {
         let mut lists: Vec<(String, Vec<RepeatItem>)> = Vec::new();
         for (name, list) in &repeat.lists {
             let items = match list {
@@ -530,6 +526,7 @@ impl Engine {
                     values.iter().cloned().map(RepeatItem::Value).collect()
                 }
                 RepeatList::Variables(items) => {
+                    let data = self.active()?;
                     let exists = |n: &String| data.variable_index(n).is_some();
                     let known: Vec<bool> = items
                         .iter()
@@ -561,6 +558,38 @@ impl Engine {
                 items.len()
             )));
         }
+        Ok((lists, count))
+    }
+
+    /// The commands a DO REPEAT makes, one list for each round of replacements.
+    pub(crate) fn repeat_bodies(
+        &self,
+        repeat: &DoRepeat,
+    ) -> Result<Vec<Vec<statscraft_syntax::RawCommand>>, Error> {
+        let (lists, count) = self.repeat_lists(repeat)?;
+        Ok((0..count)
+            .map(|i| {
+                let items: Vec<(&str, &RepeatItem)> = lists
+                    .iter()
+                    .map(|(n, items)| (n.as_str(), &items[i]))
+                    .collect();
+                (repeat.body.iter())
+                    .map(|raw| statscraft_syntax::substitute(raw, &items))
+                    .collect()
+            })
+            .collect())
+    }
+
+    /// DO REPEAT: the body once per item of the replacement lists.
+    pub(crate) fn do_repeat(&mut self, repeat: &DoRepeat) -> Result<Vec<Table>, Error> {
+        // (the parser refuses a deeper structure as a whole; this is the same limit for a
+        // program that is not parsed from text)
+        if self.repeat_depth >= MAX_NESTED_REPEATS {
+            return Err(Error(format!(
+                "DO REPEAT is nested more than {MAX_NESTED_REPEATS} levels deep"
+            )));
+        }
+        let (lists, count) = self.repeat_lists(repeat)?;
         let mut tables = Vec::new();
         let mut generated = Vec::new();
         let mut warnings = std::mem::take(&mut self.warnings);
