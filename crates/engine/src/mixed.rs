@@ -3617,8 +3617,7 @@ impl Engine {
                     present.push((firsts, seconds));
                 }
                 let mut start = 0;
-                for gl in 0..res_levels.len() {
-                    let (firsts, seconds) = &present[gl];
+                for (gl, (firsts, seconds)) in present.iter().enumerate() {
                     let second = if kronecker { seconds.len() } else { 1 };
                     let dim = firsts.len() * seconds.len();
                     let mut block = Block::new(covtype, vec![0; dim], start, second);
