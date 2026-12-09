@@ -46,6 +46,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - GENLIN `/CRITERIA INITIAL=` takes a start value for the scale parameter after the parameters and a closing `NEGBIN(k)` for the negative binomial's k; numbers after those are not used.
 - NOMREG `/OUTFILE=MODEL('file')` and `PARAMETER('file')` write the fitted model as a JSON file: the estimates of every logit, and with MODEL their covariance matrix.
 - MIXED and GENLINMIXED name the covariance structures they fit when a spatial or Kronecker structure, KRONECKER, SPCOORDS or GROUPING is given; the MODEL PROGRAM and DERIVATIVES help says that PRINT, WRITE and XSAVE cannot stand in the program.
+- [PLS](docs/commands/pls.md) OUTDATASET draws a plot with each dataset: the X scores of the cases, the weights of the variables on the latent factors, and the VIP of every predictor column by factor.
 
 ## 0.62.0 (2026-12-08)
 
