@@ -2,7 +2,7 @@
 //! random effects of subjects. Options left as they are add nothing to the syntax. Whether a
 //! field is a factor or a covariate follows its measurement level, so the dialog has one list.
 
-use crate::advanced_dialogs::{Terms, ci_level, spatial};
+use crate::advanced_dialogs::{Terms, ci_level, kronecker, spatial};
 use crate::dialogs::whole;
 use crate::i18n::{t, t_args};
 use crate::stats_dialogs::parse;
@@ -51,8 +51,9 @@ pub const GLMM_COVARIANCES: [(&str, &str); 10] = [
 ];
 
 /// The structures of the residuals of repeated measures; the first, none written, is diagonal.
-/// The spatial ones need the fields that place the measurements.
-pub const GLMM_RESIDUALS: [(&str, &str); 15] = [
+/// The spatial ones need the fields that place the measurements, the Kronecker ones the fields
+/// of their first factor.
+pub const GLMM_RESIDUALS: [(&str, &str); 18] = [
     ("", "models-glmm-cov-diagonal"),
     ("IDENTITY", "models-glmm-cov-scaled-identity"),
     ("UNSTRUCTURED", "models-genlin-unstructured"),
@@ -68,6 +69,9 @@ pub const GLMM_RESIDUALS: [(&str, &str); 15] = [
     ("SP_LINEAR", "models-adv-cov-sp-linear"),
     ("SP_LINEARLOG", "models-adv-cov-sp-linearlog"),
     ("SP_SPHERICAL", "models-adv-cov-sp-spherical"),
+    ("UN_AR1", "models-adv-cov-un-ar1"),
+    ("UN_CS", "models-adv-cov-un-cs"),
+    ("UN_UN", "models-adv-cov-un-un"),
 ];
 
 /// The contrasts of an EMMEANS among the levels of the compared factor; the first is the default.
@@ -199,6 +203,8 @@ pub struct GenlinMixed {
     pub residual: usize,
     /// The fields that place the repeated measurements, for a spatial structure.
     pub coordinates: Vec<String>,
+    /// The fields of the first factor of a Kronecker structure.
+    pub kronecker: Vec<String>,
     pub emmeans: Vec<EmmeansBlock>,
     /// Covariates held at a value, as `name=value` separated by spaces; empty: at their mean.
     pub control: String,
@@ -245,6 +251,7 @@ impl Default for GenlinMixed {
             repeated: Vec::new(),
             residual: 0,
             coordinates: Vec::new(),
+            kronecker: Vec::new(),
             emmeans: Vec::new(),
             control: String::new(),
             transformed: false,
@@ -390,6 +397,12 @@ impl GenlinMixed {
                         return Err(t("models-adv-spatial-needs-coordinates").into());
                     }
                     text.push_str(&format!(" SPCOORDS={}", self.coordinates.join(" ")));
+                }
+                if kronecker(covariance) {
+                    if self.kronecker.is_empty() {
+                        return Err(t("models-adv-kronecker-needs-variables").into());
+                    }
+                    text.push_str(&format!(" KRONECKER_MEASURES={}", self.kronecker.join("*")));
                 }
             }
         }
@@ -773,6 +786,19 @@ mod tests {
                 "REPEATED_MEASURES=visit COVARIANCE_TYPE=SP_GAUSSIAN SPCOORDS=east north\n"
             )
         );
+        // a Kronecker structure needs the fields of its first factor
+        d.residual = GLMM_RESIDUALS
+            .iter()
+            .position(|(k, _)| *k == "UN_CS")
+            .unwrap();
+        assert_eq!(
+            syntax(&d).unwrap_err(),
+            "a Kronecker covariance type needs the variables of its first factor"
+        );
+        d.kronecker = vec!["trait".into(), "side".into()];
+        assert!(syntax(&d).unwrap().contains(
+            "REPEATED_MEASURES=visit COVARIANCE_TYPE=UN_CS KRONECKER_MEASURES=trait*side\n"
+        ));
     }
 
     #[test]

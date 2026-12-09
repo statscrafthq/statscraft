@@ -1288,15 +1288,48 @@ const fn with_spatial<const N: usize, const M: usize>(
     out
 }
 
+/// The Kronecker product structures of repeated measures (keyword and label); each needs the
+/// variables of its first factor (KRONECKER, KRONECKER_MEASURES). GENLINMIXED takes the same
+/// keywords.
+pub const KRONECKER_COVARIANCES: [(&str, &str); 3] = [
+    ("UN_AR1", "models-adv-cov-un-ar1"),
+    ("UN_CS", "models-adv-cov-un-cs"),
+    ("UN_UN", "models-adv-cov-un-un"),
+];
+
+/// Whether a covariance keyword is one of `KRONECKER_COVARIANCES`.
+pub fn kronecker(keyword: &str) -> bool {
+    KRONECKER_COVARIANCES.iter().any(|(k, _)| *k == keyword)
+}
+
+/// `first` followed by `KRONECKER_COVARIANCES`.
+const fn with_kronecker<const N: usize, const M: usize>(
+    first: [(&'static str, &'static str); N],
+) -> [(&'static str, &'static str); M] {
+    assert!(M == N + KRONECKER_COVARIANCES.len());
+    let mut out = [("", ""); M];
+    let mut i = 0;
+    while i < M {
+        out[i] = if i < N {
+            first[i]
+        } else {
+            KRONECKER_COVARIANCES[i - N]
+        };
+        i += 1;
+    }
+    out
+}
+
 /// The covariance structures of repeated measures; the first is the default. VC is left out:
 /// on REPEATED it is DIAG.
-pub const REPEATED_COVARIANCES: [(&str, &str); 22] = with_spatial::<16, 22>(with_more([
-    ("DIAG", "models-adv-cov-diag"),
-    ("ID", "models-adv-cov-id"),
-    ("CS", "models-adv-cov-cs"),
-    ("AR1", "models-adv-cov-ar1"),
-    ("UN", "models-adv-cov-un"),
-]));
+pub const REPEATED_COVARIANCES: [(&str, &str); 25] =
+    with_kronecker::<22, 25>(with_spatial::<16, 22>(with_more([
+        ("DIAG", "models-adv-cov-diag"),
+        ("ID", "models-adv-cov-id"),
+        ("CS", "models-adv-cov-cs"),
+        ("AR1", "models-adv-cov-ar1"),
+        ("UN", "models-adv-cov-un"),
+    ])));
 
 /// Keyword and label of every variable MIXED saves.
 pub const MIXED_SAVE: [(&str, &str); 7] = [
@@ -1356,6 +1389,8 @@ pub struct LinearMixed {
     pub repeated_covariance: usize,
     /// The variables that place the repeated measurements, for a spatial structure.
     pub coordinates: Vec<String>,
+    /// The variables of the first factor of a Kronecker structure.
+    pub kronecker: Vec<String>,
     pub dependent: String,
     pub factors: Vec<String>,
     pub covariates: Vec<String>,
@@ -1401,6 +1436,7 @@ impl Default for LinearMixed {
             repeated: Vec::new(),
             repeated_covariance: 0,
             coordinates: Vec::new(),
+            kronecker: Vec::new(),
             dependent: String::new(),
             factors: Vec::new(),
             covariates: Vec::new(),
@@ -1554,6 +1590,12 @@ impl LinearMixed {
                         return Err(t("models-adv-spatial-needs-coordinates").into());
                     }
                     text.push_str(&format!(" SPCOORDS({})", self.coordinates.join(" ")));
+                }
+                if kronecker(covariance) {
+                    if self.kronecker.is_empty() {
+                        return Err(t("models-adv-kronecker-needs-variables").into());
+                    }
+                    text.push_str(&format!(" KRONECKER({})", self.kronecker.join("*")));
                 }
             }
         }
@@ -2594,6 +2636,7 @@ mod tests {
         for (i, (covariance, _)) in REPEATED_COVARIANCES.iter().enumerate() {
             d.repeated_covariance = i;
             d.coordinates.clear();
+            d.kronecker.clear();
             if spatial(covariance) {
                 assert_eq!(
                     d.syntax().unwrap_err(),
@@ -2601,10 +2644,18 @@ mod tests {
                 );
                 d.coordinates = v(&["wave", "dose"]);
             }
+            if kronecker(covariance) {
+                assert_eq!(
+                    d.syntax().unwrap_err(),
+                    "a Kronecker covariance type needs the variables of its first factor"
+                );
+                d.kronecker = v(&["arm"]);
+            }
             let syntax = d.syntax().unwrap();
             let expected = match i {
                 0 => String::new(),
                 _ if spatial(covariance) => format!(" COVTYPE({covariance}) SPCOORDS(wave dose)"),
+                _ if kronecker(covariance) => format!(" COVTYPE({covariance}) KRONECKER(arm)"),
                 _ => format!(" COVTYPE({covariance})"),
             };
             assert_eq!(

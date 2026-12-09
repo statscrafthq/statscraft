@@ -10,7 +10,9 @@ use crate::advanced_dialogs::{
     STAGE_ESTIMATORS, STAGE_RATES, SampleDescriptives, SampleOptions, SamplePlan, SampleTables,
     Stage, Terms,
 };
-use crate::advanced_dialogs::{forget_old_covariates, forget_old_factors, mixed_print, spatial};
+use crate::advanced_dialogs::{
+    forget_old_covariates, forget_old_factors, kronecker, mixed_print, spatial,
+};
 use crate::app::{checkboxes, choice, field, file_dialog, target_list, target_one};
 use crate::i18n::{t, t_args};
 use crate::model_dialogs::GLM_ADJUSTMENTS;
@@ -423,6 +425,9 @@ fn mixed(ui: &mut Ui, d: &mut LinearMixed, picked: &mut Vec<String>) {
         );
         if spatial(REPEATED_COVARIANCES[d.repeated_covariance].0) {
             target_list(ui, t("models-adv-coordinates"), &mut d.coordinates, picked);
+        }
+        if kronecker(REPEATED_COVARIANCES[d.repeated_covariance].0) {
+            target_list(ui, t("models-adv-kronecker"), &mut d.kronecker, picked);
         }
     });
     ui.add_space(6.0);

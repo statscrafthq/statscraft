@@ -1,6 +1,6 @@
 //! Drawing of the Generalized Linear Mixed Models dialog.
 
-use crate::advanced_dialogs::spatial;
+use crate::advanced_dialogs::{kronecker, spatial};
 use crate::advanced_dialogs_view::terms_editor;
 use crate::app::{choice, field, target_list, target_one};
 use crate::glmm_dialog::{
@@ -46,6 +46,9 @@ pub fn glmm(ui: &mut Ui, d: &mut GenlinMixed, picked: &mut Vec<String>) {
         );
         if spatial(GLMM_RESIDUALS[d.residual].0) {
             target_list(ui, t("models-adv-coordinates"), &mut d.coordinates, picked);
+        }
+        if kronecker(GLMM_RESIDUALS[d.residual].0) {
+            target_list(ui, t("models-adv-kronecker"), &mut d.kronecker, picked);
         }
     }
     ui.add_space(6.0);
