@@ -2429,6 +2429,12 @@ fn a_joint_test_with_a_negative_direction_is_empty_with_a_reason() {
     // F test used to drop that direction and test one df; now it keeps both df, leaves F, its
     // df and Sig. empty and says why. By hand: the second row, g1 - g2, has the standard
     // error sqrt((UN(1,1) + UN(2,2) - 2 UN(2,1)) / 3), the intercept variance cancelling.
+    // The numbers are the point where the fit stops, not a fitted maximum: a random intercept
+    // beside an UN residual is not identified (UN takes in the intercept's variance), so the
+    // fit stops at a Hessian that is not positive definite. At the REML maximum the 2 x 2
+    // covariance is the sample covariance and g1 - g2 has the standard error 1.41931. The test
+    // checks the message, the two df and the empty cells, not the fit; the standard error only
+    // checks that the second row uses the fitted UN values as they are.
     let (engine, t) = run("DATA LIST FREE /y g s.
 BEGIN DATA
 2.7 1 1  5.3 2 1  6.1 1 2  4.0 2 2  3.3 1 3  4.8 2 3
