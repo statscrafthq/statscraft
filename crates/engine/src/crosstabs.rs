@@ -1107,15 +1107,21 @@ fn cmh_tables(
         .into_iter()
         .map(|(name, v)| vec![Cell::Text(name.into()), number(v)])
         .collect();
-    let caption = format!(
+    let mut caption = format!(
         "The confidence bounds are asymptotic 95% bounds. The significance tests the common odds ratio against {null_odds}."
     );
+    if let Some(why) = result.odds_why {
+        caption.push_str(&format!(" The estimate is empty: {why}."));
+    }
+    let homogeneity_note = result
+        .homogeneity_why
+        .map(|why| format!("Breslow-Day's and Tarone's statistics are empty: {why}."));
     vec![
         plain(
             "Tests of Homogeneity of the Odds Ratio",
             tests(),
             homogeneity,
-            None,
+            homogeneity_note,
         ),
         plain(
             "Tests of Conditional Independence",

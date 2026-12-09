@@ -20,6 +20,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - [UNIANOVA](docs/commands/unianova.md) and [GLM](docs/commands/glm.md) warn when the estimated marginal means have no standard errors, intervals or significances because the error has no degrees of freedom.
 - Estimated marginal means of repeated measures models in [GLM](docs/commands/glm.md) leave the standard error, interval and Sig. empty with a warning when the error has no degrees of freedom, instead of showing 0; [MIXED](docs/commands/mixed.md) says why when they are empty.
 - [KM](docs/commands/km.md) tests and the Mantel-Haenszel chi-square of [CROSSTABS](docs/commands/crosstabs.md) warn how many event times or strata they leave out because the cases there have a total weight of 1 or less.
+- The CROSSTABS tables of the Breslow-Day and Tarone tests and of the common odds ratio say in a note why they are empty, such as a single stratum or no stratum with both cells of a diagonal filled.
 
 ## 0.62.0 (2026-12-08)
 

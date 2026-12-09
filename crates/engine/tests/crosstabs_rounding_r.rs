@@ -465,3 +465,41 @@ WEIGHT BY w.
         "{warnings:?}"
     );
 }
+
+/// Empty homogeneity tests and an empty common odds ratio say why in their table notes: with
+/// no layer there is a single stratum, and two strata that each lack a cell of the main
+/// diagonal give a common odds ratio of 0 (whose log, and so every test built on it, is not
+/// defined).
+#[test]
+fn empty_homogeneity_tests_and_odds_ratio_give_their_reason() {
+    let data = "DATA LIST FREE /a b g w.
+BEGIN DATA
+1 2 1 2  2 1 1 3  2 2 1 1  1 1 2 2  1 2 2 1  2 1 2 1
+END DATA.
+WEIGHT BY w.
+";
+    let caption = |t: &[Table], title: &str| -> String {
+        t.iter()
+            .find(|t| t.title == title)
+            .and_then(|t| t.caption.clone())
+            .unwrap_or_default()
+    };
+    let (t, _) = run(data, "CROSSTABS a BY b /STATISTICS=CMH(1).");
+    assert!(
+        caption(&t, "Tests of Homogeneity of the Odds Ratio: a by b")
+            .contains("one stratum has nothing to be compared with"),
+        "{t:?}"
+    );
+    let (t, _) = run(data, "CROSSTABS a BY b BY g /STATISTICS=CMH(1).");
+    assert!(
+        caption(&t, "Mantel-Haenszel Common Odds Ratio Estimate: a by b by g").contains(
+            "The estimate is empty: no stratum has both cells of its main diagonal filled"
+        ),
+        "{t:?}"
+    );
+    assert!(
+        caption(&t, "Tests of Homogeneity of the Odds Ratio: a by b by g")
+            .contains("measured from the common odds ratio, which is empty"),
+        "{t:?}"
+    );
+}

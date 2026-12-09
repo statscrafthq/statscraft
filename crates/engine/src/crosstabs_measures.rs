@@ -698,6 +698,9 @@ pub(crate) struct Cmh {
     /// The common odds ratio, the standard error of its log and the significance against the
     /// null value.
     pub(crate) odds: Option<(f64, f64, f64)>,
+    /// Why the homogeneity tests and the common odds ratio are None, when they are.
+    pub(crate) homogeneity_why: Option<&'static str>,
+    pub(crate) odds_why: Option<&'static str>,
 }
 
 pub(crate) fn cmh(strata: &[[f64; 4]], null_odds: f64) -> Cmh {
@@ -763,6 +766,16 @@ pub(crate) fn cmh(strata: &[[f64; 4]], null_odds: f64) -> Cmh {
         let z = (theta.ln() - null_odds.ln()) / se;
         (theta, se, normal_p(z))
     });
+    // r sums the products of the main diagonals, s those of the other diagonals
+    let odds_why = odds.is_none().then_some(if r == 0.0 && s_ == 0.0 {
+        "no stratum has both cells of either diagonal filled, so the common odds ratio is not defined"
+    } else if r == 0.0 {
+        "no stratum has both cells of its main diagonal filled, so the common odds ratio is 0 and has no log"
+    } else if s_ == 0.0 {
+        "no stratum has both cells of its other diagonal filled, so the common odds ratio is infinite"
+    } else {
+        "the common odds ratio is not defined"
+    });
 
     // Breslow-Day and Tarone, from the expected first cells at the common odds ratio
     let homogeneity = odds.and_then(|(theta, _, _)| {
@@ -808,12 +821,19 @@ pub(crate) fn cmh(strata: &[[f64; 4]], null_odds: f64) -> Cmh {
         // one stratum has nothing to be homogeneous with: no test at 0 df
         (used > 1).then(|| (b, b - sum_gap * sum_gap / sum_v, df))
     });
+    let homogeneity_why = homogeneity.is_none().then_some(if odds.is_none() {
+        "they are measured from the common odds ratio, which is empty"
+    } else {
+        "fewer than two strata have both rows and both columns filled, and one stratum has nothing to be compared with"
+    });
     Cmh {
         homogeneity,
         independence: (cochran, mantel),
         independence_why,
         mantel_skipped,
         odds,
+        homogeneity_why,
+        odds_why,
     }
 }
 
