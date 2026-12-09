@@ -1,0 +1,99 @@
+//! The Huynh-Feldt epsilon of GLM and MANOVA when the error has fewer degrees of freedom than
+//! there are transformed variables. Invented data. With an error matrix of rank 1 the
+//! Greenhouse-Geisser epsilon is 1/d exactly and the Huynh-Feldt denominator is 0: a positive
+//! numerator makes the epsilon 1, a numerator of 0 leaves it undefined (lab/oracles/glmrm-2).
+//! An epsilon is never below the lower bound 1/d and never makes a negative df.
+
+use crate::common::{find, label, run_on};
+use statscraft_engine::{Cell, Table};
+
+const TWO_GROUPS: &str = "DATA LIST FREE / g y1 y2 y3 y4.
+BEGIN DATA
+1 10 12 15 13
+1 11 12 13 17
+2 9 14 14 18
+END DATA.
+";
+
+fn value(c: &Cell) -> Option<f64> {
+    match c {
+        Cell::Number(v) => Some(*v),
+        Cell::Empty => None,
+        other => panic!("not a number: {other:?}"),
+    }
+}
+
+/// The row of the averaged tests of `source` with `correction`.
+fn corrected<'a>(t: &'a Table, source: &str, correction: &str) -> &'a [Cell] {
+    let start = t
+        .rows
+        .iter()
+        .position(|r| label(&r[0]) == source)
+        .unwrap_or_else(|| panic!("no {source}"));
+    t.rows[start..]
+        .iter()
+        .find(|r| label(&r[1]) == correction)
+        .unwrap()
+}
+
+#[test]
+fn glm_takes_an_epsilon_of_one_when_the_denominator_vanishes() {
+    let tables = run_on(TWO_GROUPS, "GLM y1 y2 y3 y4 BY g /WSFACTOR=time 4.\n");
+    let m = &find(&tables, "Mauchly's Test of Sphericity").rows[0];
+    let gg = value(&m[5]).unwrap();
+    assert!((gg - 1.0 / 3.0).abs() < 1e-12, "{gg}");
+    assert_eq!(value(&m[6]), Some(1.0));
+    let t = find(&tables, "Tests of Within-Subjects Effects");
+    for source in ["time", "time * g"] {
+        let assumed = corrected(t, source, "Sphericity Assumed");
+        let hf = corrected(t, source, "Huynh-Feldt");
+        for k in 2..7 {
+            assert_eq!(value(&hf[k]), value(&assumed[k]), "{source} column {k}");
+        }
+    }
+}
+
+#[test]
+fn glm_leaves_an_undefined_epsilon_empty_with_a_note() {
+    // one group of two cases: numerator and denominator both 0
+    let data = "DATA LIST FREE / y1 y2 y3 y4.\nBEGIN DATA\n10 12 15 13\n11 12 13 17\nEND DATA.\n";
+    let tables = run_on(data, "GLM y1 y2 y3 y4 /WSFACTOR=time 4.\n");
+    let t = find(&tables, "Mauchly's Test of Sphericity");
+    assert_eq!(t.rows[0][6], Cell::Empty);
+    assert!(t.caption.as_deref().unwrap().contains("Huynh-Feldt epsilon that is empty"));
+    let hf = corrected(find(&tables, "Tests of Within-Subjects Effects"), "time", "Huynh-Feldt");
+    for k in [3, 4, 6] {
+        assert_eq!(hf[k], Cell::Empty, "column {k}");
+    }
+    // a single case: no error variation, so no W and no epsilons but the lower bound
+    let data = "DATA LIST FREE / y1 y2 y3 y4.\nBEGIN DATA\n10 12 15 13\nEND DATA.\n";
+    let tables = run_on(data, "GLM y1 y2 y3 y4 /WSFACTOR=time 4.\n");
+    let m = &find(&tables, "Mauchly's Test of Sphericity").rows[0];
+    assert_eq!(m[1], Cell::Empty);
+    assert_eq!(m[5], Cell::Empty);
+    assert_eq!(m[6], Cell::Empty);
+}
+
+#[test]
+fn manova_uses_the_same_epsilon() {
+    let tables = run_on(
+        TWO_GROUPS,
+        "MANOVA y1 y2 y3 y4 BY g(1,2) /WSFACTORS=time(4) /PRINT=SIGNIF(AVERF HF GG).\n",
+    );
+    let m = &find(&tables, "Mauchly Sphericity Test").rows[0];
+    assert_eq!(value(&m[6]), Some(1.0));
+    let t = find(&tables, "Averaged Tests of Significance");
+    for r in t.rows.iter().filter(|r| label(&r[0]) != "WITHIN CELLS") {
+        // Sig of F, then Greenhouse-Geisser, then Huynh-Feldt
+        assert_eq!(value(&r[7]), value(&r[5]), "{:?}", r[0]);
+    }
+    // two cases, one group: undefined, not 0
+    let data = "DATA LIST FREE / y1 y2 y3 y4.\nBEGIN DATA\n10 12 15 13\n11 12 13 17\nEND DATA.\n";
+    let tables = run_on(
+        data,
+        "MANOVA y1 y2 y3 y4 /WSFACTORS=time(4) /PRINT=SIGNIF(AVERF HF GG).\n",
+    );
+    let t = find(&tables, "Mauchly Sphericity Test");
+    assert_eq!(t.rows[0][6], Cell::Empty);
+    assert!(t.caption.as_deref().unwrap().contains("Huynh-Feldt epsilon that is empty"));
+}

@@ -45,6 +45,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - VARCOMP with MINQUE, ML or REML shows the variance of a random effect that lies within the fixed effects (such as a factor with one level) empty with a warning, and fits the other components without it.
 - VARCOMP shows the variance of a random effect that cannot be estimated (such as a factor with one level) empty with a warning, and computes the other components without it, for every method.
 - [VARCOMP](docs/commands/varcomp.md) gives the same components for a random slope on a covariate in any units: MINQUE no longer drops the slope, the ANOVA method no longer refuses the design, and ML and REML keep their covariance matrix.
+- [GLM](docs/commands/glm.md) and [MANOVA](docs/commands/manova.md) repeated measures no longer show a negative Huynh-Feldt epsilon or degrees of freedom when the error has few degrees of freedom: the epsilon is 1 where its denominator vanishes and empty, with a note, where it is undefined.
 
 ## 0.62.0 (2026-12-08)
 

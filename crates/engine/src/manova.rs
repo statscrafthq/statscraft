@@ -2135,7 +2135,7 @@ fn averaged_tables(
         let b = block(e, a);
         let tr2: f64 = b.iter().flatten().map(|x| x * x).sum();
         let gg = trace(&b).powi(2) / (kf * tr2);
-        let hf = ((n * kf * gg - 2.0) / (kf * dfe - kf * kf * gg)).min(1.0);
+        let hf = crate::glm::huynh_feldt(gg, n, kf, dfe);
         (gg, hf)
     };
     let label = |a: usize| {
@@ -2147,6 +2147,7 @@ fn averaged_tables(
     };
     let mut out = Vec::new();
     if let Some((e, dfe)) = error {
+        let hf_undefined = (0..nm).any(|a| epsilons(e, *dfe, a).1.is_nan());
         let rows = (0..nm)
             .map(|a| {
                 let b = block(e, a);
@@ -2176,7 +2177,12 @@ fn averaged_tables(
             ]),
             rows,
             Some(format!(
-                "{caption}. From the error matrix of the orthonormal transformed variables"
+                "{caption}. From the error matrix of the orthonormal transformed variables{}",
+                if hf_undefined {
+                    format!(".{}", crate::glm::HF_UNDEFINED.trim_end_matches('.'))
+                } else {
+                    String::new()
+                }
             )),
         ));
     }

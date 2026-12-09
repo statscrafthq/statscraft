@@ -258,6 +258,7 @@ mod significance_decimals;
 mod simulation;
 mod small_weights;
 mod spchart;
+mod sphericity_small_error;
 mod split_filter;
 mod stab_basic_r;
 mod stab_crosstabs_r;

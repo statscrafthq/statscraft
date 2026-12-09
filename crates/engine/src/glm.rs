@@ -5418,10 +5418,36 @@ pub(crate) fn multivariate(
     out
 }
 
+/// The Huynh-Feldt epsilon of `d` transformed variables from the Greenhouse-Geisser epsilon
+/// `gg`, `n` cases and `dfe` error degrees of freedom, at most 1. NaN where it is undefined: no
+/// `gg`, a denominator of 0 with a numerator not above 0, or a value below the lower bound 1/d
+/// (a negative denominator, when the error df is smaller than d).
+pub(crate) fn huynh_feldt(gg: f64, n: f64, d: f64, dfe: f64) -> f64 {
+    if !gg.is_finite() {
+        return f64::NAN;
+    }
+    let numerator = n * d * gg - 2.0;
+    let denominator = d * dfe - d * d * gg;
+    // a denominator within rounding of 0 is 0 (an error matrix of rank 1 gives gg = 1/d exactly)
+    if denominator.abs() <= 1e-10 * (d * dfe).abs().max(d * d * gg.abs()) {
+        return if numerator > 0.0 { 1.0 } else { f64::NAN };
+    }
+    let hf = (numerator / denominator).min(1.0);
+    if hf >= 1.0 / d { hf } else { f64::NAN }
+}
+
+/// The note under a sphericity table when a Huynh-Feldt epsilon could not be formed.
+pub(crate) const HF_UNDEFINED: &str = " A Huynh-Feldt epsilon that is empty is undefined for these data (too few error degrees of freedom for the number of transformed variables); its corrected test is left empty.";
+
 /// The significance of Mauchly's chi-square by the manual's expansion.
-/// A singular matrix gives W = 0 and no chi-square or Sig.
+/// A singular matrix gives W = 0 and no chi-square or Sig.; a matrix whose trace is not above 0
+/// (no error variation at all) gives no W either.
 pub(crate) fn mauchly(xi: &Matrix, dfe: f64, reference: &[f64]) -> (f64, f64, f64, f64) {
     let m = xi.len() as f64;
+    let total = trace(xi);
+    if total.is_nan() || total <= 0.0 {
+        return (f64::NAN, f64::NAN, m * (m + 1.0) / 2.0 - 1.0, f64::NAN);
+    }
     let (log_det, rank) = log_determinant_and_rank(xi, reference);
     let log_w = log_det - m * (trace(xi) / m).ln();
     let w = if rank == xi.len() { log_w.exp() } else { 0.0 };
@@ -6162,6 +6188,7 @@ impl Engine {
         let polynomial = Contrast::Polynomial(None);
         let mut mv_rows = Vec::new();
         let mut mauchly_rows = Vec::new();
+        let mut hf_undefined = false;
         let mut averaged = Vec::new();
         let mut contrast_table_rows = Vec::new();
         let mut contrast_sources: Vec<(String, String, f64, f64, f64, f64)> = Vec::new();
@@ -6188,7 +6215,8 @@ impl Engine {
             // Mauchly's test and the epsilons
             let gg = trace(&se_avg).powi(2) / (dd * trace(&multiply(&se_avg, &se_avg)));
             let n = fit.n;
-            let hf = ((n * dd * gg - 2.0) / (dd * dfe - dd * dd * gg)).min(1.0);
+            let hf = huynh_feldt(gg, n, dd, dfe);
+            hf_undefined |= hf.is_nan();
             let lb = 1.0 / dd;
             let (w, chi, df, sig) = if dd >= 2.0 {
                 mauchly(&se_avg, dfe, &transformed_scale(&m_avg, &raw))
@@ -6320,10 +6348,10 @@ impl Engine {
             1,
             columns,
             mauchly_rows,
-            Some(
-                "Tests the null hypothesis that the error covariance matrix of the orthonormalized transformed dependent variables is proportional to an identity matrix. The epsilons adjust the degrees of freedom of the averaged tests of significance."
-                    .into(),
-            ),
+            Some(format!(
+                "Tests the null hypothesis that the error covariance matrix of the orthonormalized transformed dependent variables is proportional to an identity matrix. The epsilons adjust the degrees of freedom of the averaged tests of significance.{}",
+                if hf_undefined { HF_UNDEFINED } else { "" }
+            )),
         ));
         // Tests of Within-Subjects Effects
         let mut columns = plain(&[
