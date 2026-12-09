@@ -216,13 +216,13 @@ pub struct Field {
 }
 
 /// A data format of READ or WRITE: an optional repetition factor, the type, an optional width
-/// and the decimals.
+/// and the decimals, when given.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DataFormat {
     pub repeat: Option<usize>,
     pub kind: crate::ast::FormatType,
     pub width: Option<usize>,
-    pub decimals: usize,
+    pub decimals: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1079,8 +1079,8 @@ pub(crate) fn data_format(text: &str) -> Result<DataFormat, String> {
         ),
     };
     let decimals = match decimals {
-        "" => 0,
-        d => d.parse::<usize>().map_err(|_| invalid())?,
+        "" => None,
+        d => Some(d.parse::<usize>().map_err(|_| invalid())?),
     };
     if repeat.is_some() && width.is_some() {
         return Err(format!(

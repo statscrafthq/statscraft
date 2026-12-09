@@ -892,7 +892,7 @@ impl Machine<'_> {
         let mut columns = vec![String::new()];
         columns.extend((0..m.cols).map(|j| label(&clabels, j, "col")));
         let (values, format, caption) = match &print.format {
-            Some(format) => (m.data.clone(), format.clone(), None),
+            Some(format) => (m.data.clone(), with_e_decimals(format), None),
             None => auto_format(&m.data),
         };
         let string = format.starts_with('A');
@@ -1096,7 +1096,7 @@ impl Machine<'_> {
             repeat: None,
             kind: statscraft_syntax::FormatType::F,
             width: None,
-            decimals: 0,
+            decimals: None,
         });
         let mut out = Mat::filled(rows, cols, f64::NAN);
         let mut short = false;
@@ -1116,7 +1116,7 @@ impl Machine<'_> {
                 let value = if format.kind == statscraft_syntax::FormatType::A {
                     pack(text.trim())
                 } else {
-                    crate::data_list::number(text, format.kind, format.decimals as u8)
+                    crate::data_list::number(text, format.kind, format.decimals.unwrap_or(0) as u8)
                         .map_err(|m| fault(span, format!("READ: {} {m}", text.trim())))?
                         .unwrap_or(f64::NAN)
                 };
@@ -1154,7 +1154,11 @@ impl Machine<'_> {
                 Some(f) if f.kind == statscraft_syntax::FormatType::A => unpack(v),
                 Some(f) if width.is_some() => {
                     let w = width.expect("checked");
-                    crate::format_value(v, &format!("{}{}.{}", f.kind.name(), w, f.decimals), false)
+                    let decimals = match (f.kind, f.decimals) {
+                        (statscraft_syntax::FormatType::E, None) => e_decimals(w),
+                        (_, d) => d.unwrap_or(0),
+                    };
+                    crate::format_value(v, &format!("{}{}.{}", f.kind.name(), w, decimals), false)
                 }
                 // no width: free field, each value as precise as it needs to be
                 Some(f) if f.kind == statscraft_syntax::FormatType::E => free_exponent(v),
@@ -1767,6 +1771,24 @@ fn free_number(v: f64) -> String {
         ".".into()
     } else {
         format!("{v}")
+    }
+}
+
+/// The decimals of an E format of `width` that gives none: as many as the width holds next to a
+/// sign, the first digit, the point and the exponent (E+000), at most 16. The manual has an E
+/// format show every element without losing precision.
+fn e_decimals(width: usize) -> usize {
+    width.saturating_sub(8).min(16)
+}
+
+/// A PRINT format, with the decimals of `e_decimals` when it is E with a width and no decimals.
+fn with_e_decimals(format: &str) -> String {
+    match format.strip_prefix('E') {
+        Some(width) if !width.is_empty() && width.bytes().all(|b| b.is_ascii_digit()) => {
+            let width: usize = width.parse().unwrap_or(0);
+            format!("E{width}.{}", e_decimals(width))
+        }
+        _ => format.to_string(),
     }
 }
 
