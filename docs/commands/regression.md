@@ -55,10 +55,10 @@ The example reads the sample data file [survey.sav](../sample/survey.sav), an in
 
 | Model |  | Unstandardized Coefficients / B | Unstandardized Coefficients / Std. Error | Standardized Coefficients / Beta | t | Sig. |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | (Constant) | 4.34 | 0.35 |  | 12.38 | 0.00 |
-|  | Age in years | -0.01 | 0.01 | -0.16 | -2.63 | 0.01 |
-|  | Monthly spend in euros | -0.02 | 0.01 | -0.18 | -2.90 | 0.00 |
-|  | Contacted customer support in the last year | 0.11 | 0.14 | 0.05 | 0.82 | 0.41 |
+| 1 | (Constant) | 4.34 | 0.35 |  | 12.38 | .000 |
+|  | Age in years | -0.01 | 0.01 | -0.16 | -2.63 | .009 |
+|  | Monthly spend in euros | -0.02 | 0.01 | -0.18 | -2.90 | .004 |
+|  | Contacted customer support in the last year | 0.11 | 0.14 | 0.05 | 0.82 | .414 |
 
 Dependent variable: Overall satisfaction with the service.
 

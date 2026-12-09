@@ -44,7 +44,7 @@ The example reads the sample data file [survey.sav](../sample/survey.sav), an in
 
 |  |  | Sum of Squares | df | Mean Square | F | Sig. |
 | --- | --- | --- | --- | --- | --- | --- |
-| Overall satisfaction with the service | Between Groups | 47.20 | 3 | 15.73 | 13.13 | 0.00 |
+| Overall satisfaction with the service | Between Groups | 47.20 | 3 | 15.73 | 13.13 | .000 |
 |  | Within Groups | 327.12 | 273 | 1.20 |  |  |
 |  | Total | 374.32 | 276 |  |  |  |
 

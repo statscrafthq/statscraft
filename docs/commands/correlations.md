@@ -37,13 +37,13 @@ The example reads the sample data file [survey.sav](../sample/survey.sav), an in
 |  |  | Age in years | Monthly spend in euros | Overall satisfaction with the service |
 | --- | --- | --- | --- | --- |
 | Age in years | Pearson Correlation | 1 | -0.14 | -0.14 |
-|  | Sig. (2-tailed) |  | 0.02 | 0.02 |
+|  | Sig. (2-tailed) |  | .021 | .017 |
 |  | N | 300 | 284 | 277 |
 | Monthly spend in euros | Pearson Correlation | -0.14 | 1 | -0.16 |
-|  | Sig. (2-tailed) | 0.02 |  | 0.01 |
+|  | Sig. (2-tailed) | .021 |  | .009 |
 |  | N | 284 | 284 | 261 |
 | Overall satisfaction with the service | Pearson Correlation | -0.14 | -0.16 | 1 |
-|  | Sig. (2-tailed) | 0.02 | 0.01 |  |
+|  | Sig. (2-tailed) | .017 | .009 |  |
 |  | N | 277 | 261 | 277 |
 
 `statscraft help CORRELATIONS` prints the same text in the terminal. [All commands](README.md)

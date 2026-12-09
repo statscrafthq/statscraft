@@ -112,7 +112,7 @@ const OUTPUTS: &[(&str, &str)] = &[
 
 |  |  | Sum of Squares | df | Mean Square | F | Sig. |
 | --- | --- | --- | --- | --- | --- | --- |
-| Overall satisfaction with the service | Between Groups | 47.20 | 3 | 15.73 | 13.13 | 0.00 |
+| Overall satisfaction with the service | Between Groups | 47.20 | 3 | 15.73 | 13.13 | .000 |
 |  | Within Groups | 327.12 | 273 | 1.20 |  |  |
 |  | Total | 374.32 | 276 |  |  |  |"#,
     ),
@@ -123,13 +123,13 @@ const OUTPUTS: &[(&str, &str)] = &[
 |  |  | Age in years | Monthly spend in euros | Overall satisfaction with the service |
 | --- | --- | --- | --- | --- |
 | Age in years | Pearson Correlation | 1 | -0.14 | -0.14 |
-|  | Sig. (2-tailed) |  | 0.02 | 0.02 |
+|  | Sig. (2-tailed) |  | .021 | .017 |
 |  | N | 300 | 284 | 277 |
 | Monthly spend in euros | Pearson Correlation | -0.14 | 1 | -0.16 |
-|  | Sig. (2-tailed) | 0.02 |  | 0.01 |
+|  | Sig. (2-tailed) | .021 |  | .009 |
 |  | N | 284 | 284 | 261 |
 | Overall satisfaction with the service | Pearson Correlation | -0.14 | -0.16 | 1 |
-|  | Sig. (2-tailed) | 0.02 | 0.01 |  |
+|  | Sig. (2-tailed) | .017 | .009 |  |
 |  | N | 277 | 261 | 277 |"#,
     ),
     (
@@ -138,10 +138,10 @@ const OUTPUTS: &[(&str, &str)] = &[
 
 | Model |  | Unstandardized Coefficients / B | Unstandardized Coefficients / Std. Error | Standardized Coefficients / Beta | t | Sig. |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | (Constant) | 4.34 | 0.35 |  | 12.38 | 0.00 |
-|  | Age in years | -0.01 | 0.01 | -0.16 | -2.63 | 0.01 |
-|  | Monthly spend in euros | -0.02 | 0.01 | -0.18 | -2.90 | 0.00 |
-|  | Contacted customer support in the last year | 0.11 | 0.14 | 0.05 | 0.82 | 0.41 |
+| 1 | (Constant) | 4.34 | 0.35 |  | 12.38 | .000 |
+|  | Age in years | -0.01 | 0.01 | -0.16 | -2.63 | .009 |
+|  | Monthly spend in euros | -0.02 | 0.01 | -0.18 | -2.90 | .004 |
+|  | Contacted customer support in the last year | 0.11 | 0.14 | 0.05 | 0.82 | .414 |
 
 Dependent variable: Overall satisfaction with the service."#,
     ),
