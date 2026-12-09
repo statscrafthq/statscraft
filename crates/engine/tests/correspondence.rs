@@ -1051,3 +1051,31 @@ CORRESPONDENCE TABLE=ALL(3,3) /PRINT=TABLE.
     assert!(!engine.warnings().iter().any(|w| w.contains("repeats")));
     check(&t, "Correspondence Table", "3", "Column / c1", 9.0, 0.0);
 }
+
+#[test]
+fn a_value_with_a_fraction_counts_in_its_whole_part_with_a_warning() {
+    // 1.6 counts as row 1 and 2.9 as row 2, the categories of their whole parts; two cases
+    let mut engine = Engine::default();
+    let t = run(
+        &mut engine,
+        "DATA LIST FREE / r c w.
+BEGIN DATA
+1 1 12  1 2 7  1 3 3
+2 1 4  2 2 15  2 3 8
+3 1 6  3 2 5  3 3 14
+1.6 2 5  2.9 3 4
+END DATA.
+WEIGHT BY w.
+CORRESPONDENCE TABLE=r(1,3) BY c(1,3) /PRINT=TABLE /PLOT=NONE.",
+    );
+    check(&t, "Correspondence Table", "1", "c / 2", 12.0, 0.0);
+    check(&t, "Correspondence Table", "2", "c / 3", 12.0, 0.0);
+    assert!(
+        engine
+            .warnings()
+            .iter()
+            .any(|w| w.contains("2 cases in the table have a value of r or c that is not a whole number")),
+        "{:?}",
+        engine.warnings()
+    );
+}
