@@ -41,6 +41,7 @@ use crate::crosstabs::Key;
 use crate::descriptives::{case_weights, number};
 use crate::dist::{normal_p, normal_quantile};
 use crate::means::is_valid;
+use crate::npar_tests::snap_cut;
 use crate::plot::{Plot, Point, PointGroup, ReferenceLine};
 use crate::roc::{Counted, area, cutoffs, model_quality_chart, shares_a_value, short};
 use crate::{Cell, Engine, Error, Table};
@@ -376,13 +377,13 @@ impl Engine {
                         let cut = match select {
                             RocSelect::Cutpoint(c) => *c,
                             _ => {
-                                let (lo, hi) = valid
+                                let values: Vec<f64> = valid.iter().map(|&c| value(g, c)).collect();
+                                let (lo, hi) = values
                                     .iter()
-                                    .map(|&c| value(g, c))
-                                    .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| {
+                                    .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &v| {
                                         (lo.min(v), hi.max(v))
                                     });
-                                (lo + hi) / 2.0
+                                snap_cut((lo + hi) / 2.0, &values)
                             }
                         };
                         let member = valid
