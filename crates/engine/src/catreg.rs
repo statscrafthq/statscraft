@@ -45,6 +45,9 @@ use statscraft_syntax::{
 const WHO: &str = "CATREG";
 /// Bootstrap samples for the standard errors of the coefficients.
 const SE_SAMPLES: usize = 1000;
+/// The note on an ANOVA or Coefficients table of a model that fits the response exactly.
+const EXACT_NOTE: &str =
+    "The predictors fit the response exactly (no residual): F and its significance are not computed.";
 
 /// An analysis variable as the fit sees it; the response comes first.
 struct Var {
@@ -1144,13 +1147,22 @@ impl Engine {
 
         // summary statistics
         let (r2, ape) = measures(&vars, s, w);
+        // rounding can carry an exact fit a hair above 1, and the residual sum of squares below 0
+        let r2 = r2.min(1.0);
+        // an exact fit leaves no residual to test against: no F or significance
+        let exact = 1.0 - r2 <= 1e-12;
         let ds: Vec<Vec<f64>> = vars.iter().map(|v| category_weights(v, w)).collect();
         let df: Vec<f64> = (1..vars.len())
             .map(|j| degrees(&vars[j], &s.y[j], &ds[j]))
             .collect();
         let df_sum: f64 = df.iter().sum();
         let st = stats(&vars, s, w);
-        let adjusted = |k: f64| 1.0 - (1.0 - r2) * (n_w - 1.0) / (n_w - 1.0 - k);
+        // without residual degrees of freedom (weights that add up to too little) there is no
+        // adjusted R square
+        let adjusted = |k: f64| match n_w - 1.0 - k > 0.0 {
+            true => 1.0 - (1.0 - r2) * (n_w - 1.0) / (n_w - 1.0 - k),
+            false => f64::NAN,
+        };
         if print.r {
             tables.push(plain_table(
                 "Model Summary",
@@ -1228,7 +1240,10 @@ impl Engine {
                         f64::NAN
                     },
                 );
-                let f = ms_reg / ms_res;
+                let f = match exact {
+                    true => f64::NAN,
+                    false => ms_reg / ms_res,
+                };
                 let df_cell = |df: f64| {
                     if df >= 0.0 {
                         Cell::Number(df)
@@ -1265,31 +1280,69 @@ impl Engine {
                             Cell::Empty,
                         ],
                     ],
-                    None,
+                    exact.then(|| EXACT_NOTE.to_string()),
                 ));
             }
         }
         if print.coeff {
             let se_beta = self.coefficient_errors(&m, w, s);
             let df_res = n_w - 1.0 - df_sum;
+            // a predictor in the model whose tolerance is below 1E-12 (or cannot be worked out)
+            // is a copy of the others: its coefficient is not computed
+            let singular: Vec<bool> = (0..p)
+                .map(|k| s.b[k + 1] != 0.0 && (st.tolerance[k].is_nan() || st.tolerance[k] < 1e-12))
+                .collect();
             let rows = (1..vars.len())
                 .map(|j| {
-                    let f = (s.b[j] / se_beta[j]).powi(2);
+                    if singular[j - 1] {
+                        return vec![
+                            text(pred_names[j - 1].clone()),
+                            Cell::Empty,
+                            Cell::Empty,
+                            Cell::Number(df[j - 1]),
+                            Cell::Empty,
+                            Cell::Empty,
+                        ];
+                    }
+                    // no F without residual degrees of freedom or with a standard error of 0
+                    let f = match df_res > 0.0 {
+                        true => (s.b[j] / se_beta[j]).powi(2),
+                        false => f64::NAN,
+                    };
+                    let sig = match f.is_finite() {
+                        true => f_p(f, df[j - 1], df_res),
+                        false => f64::NAN,
+                    };
                     vec![
                         text(pred_names[j - 1].clone()),
                         Cell::Number(s.b[j]),
                         num(se_beta[j]),
                         Cell::Number(df[j - 1]),
                         num(f),
-                        num(f_p(f, df[j - 1], df_res)),
+                        num(sig),
                     ]
                 })
                 .collect();
+            let mut caption = format!("Response: {}. F is the squared ratio of beta to its standard error, with the predictor's and the residual optimal scaling degrees of freedom.", titles[0]);
+            let dropped: Vec<String> = (0..p)
+                .filter(|&k| singular[k])
+                .map(|k| pred_names[k].clone())
+                .collect();
+            if !dropped.is_empty() {
+                caption.push_str(&format!(
+                    " Tolerance below 1E-12 for {}: the coefficient is not computed.",
+                    dropped.join(", ")
+                ));
+            }
+            if exact {
+                caption.push(' ');
+                caption.push_str(EXACT_NOTE);
+            }
             tables.push(plain_table(
                 "Coefficients",
                 names(&["", "Beta", &format!("Std. Error (Bootstrap, {SE_SAMPLES})"), "df", "F", "Sig."]),
                 rows,
-                Some(format!("Response: {}. F is the squared ratio of beta to its standard error, with the predictor's and the residual optimal scaling degrees of freedom.", titles[0])),
+                Some(caption),
             ));
             // before transformation: the codes the analysis used
             let codes: Vec<Vec<f64>> = vars
@@ -1310,7 +1363,7 @@ impl Engine {
             let rows = (0..p)
                 .map(|k| {
                     let t = st.tolerance[k];
-                    if t < 0.0001 {
+                    if t < 0.0001 && !singular[k] {
                         low.push(pred_names[k].clone());
                     }
                     let usable = t >= 1e-12;
@@ -1321,7 +1374,7 @@ impl Engine {
                         num(st.zero[k]),
                         if usable { num(partial) } else { Cell::Empty },
                         if usable { num(part) } else { Cell::Empty },
-                        match regularized {
+                        match regularized || singular[k] {
                             true => Cell::Empty,
                             false => num(s.b[k + 1] * st.zero[k] / r2),
                         },
@@ -1338,6 +1391,12 @@ impl Engine {
             }
             if !low.is_empty() {
                 caption.push_str(&format!(" Tolerance below 0.0001 for {}.", low.join(", ")));
+            }
+            if !dropped.is_empty() {
+                caption.push_str(&format!(
+                    " Tolerance below 1E-12 for {}: no importance.",
+                    dropped.join(", ")
+                ));
             }
             tables.push(plain_table(
                 "Correlations and Tolerance",

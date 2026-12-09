@@ -652,3 +652,107 @@ fn discretization_gives_the_same_fit_as_the_recoding_written_in_r() {
         );
     }
 }
+
+/// The cell of a table by row label and column title.
+fn cell(tables: &[Table], title: &str, row: &str, column: &str) -> Cell {
+    let t = tables
+        .iter()
+        .find(|t| t.title == title)
+        .unwrap_or_else(|| panic!("no table {title}"));
+    let r = t
+        .rows
+        .iter()
+        .position(|r| r[0] == Cell::Text(row.into()))
+        .unwrap_or_else(|| panic!("{title}: no row {row}"));
+    let c = t
+        .column_titles()
+        .iter()
+        .position(|c| c == column)
+        .unwrap_or_else(|| panic!("{title}: no column {column}"));
+    t.rows[r][c].clone()
+}
+
+fn caption(tables: &[Table], title: &str) -> String {
+    tables
+        .iter()
+        .find(|t| t.title == title)
+        .and_then(|t| t.caption.clone())
+        .unwrap_or_default()
+}
+
+#[test]
+fn a_copied_predictor_has_no_coefficient() {
+    // sleep2 is sleep: the correlations of the two are singular (tolerance 0), so neither has a
+    // coefficient, and the fit is that of sleep alone, R square the squared correlation
+    let t = tables(
+        "COMPUTE sleep2 = sleep.
+CATREG VARIABLES=mood sleep sleep2 /ANALYSIS=mood(LEVEL=NUME) WITH sleep(LEVEL=NUME)
+  sleep2(LEVEL=NUME) /PRINT=R COEFF.
+CATREG VARIABLES=mood sleep /ANALYSIS=mood(LEVEL=NUME) WITH sleep(LEVEL=NUME) /PRINT=R.",
+    );
+    let fits: Vec<f64> = t
+        .iter()
+        .filter(|t| t.title == "Model Summary")
+        .map(|t| match &t.rows[0][2] {
+            Cell::Number(x) => *x,
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert!((fits[0] - fits[1]).abs() < 1e-4, "{fits:?}");
+    for name in ["sleep", "sleep2"] {
+        for column in ["Beta", "F", "Sig."] {
+            assert_eq!(cell(&t, "Coefficients", name, column), Cell::Empty, "{name} {column}");
+        }
+        assert_eq!(
+            cell(&t, "Correlations and Tolerance", name, "Importance"),
+            Cell::Empty
+        );
+    }
+    assert!(caption(&t, "Coefficients").contains("Tolerance below 1E-12 for sleep, sleep2"));
+}
+
+#[test]
+fn an_exact_fit_has_no_f_test() {
+    // the response predicts itself: R square 1, a residual sum of squares of 0 and no F
+    let t = tables(
+        "COMPUTE mood2 = mood.
+CATREG VARIABLES=mood mood2 /ANALYSIS=mood(LEVEL=NUME) WITH mood2(LEVEL=NUME)
+  /PRINT=R COEFF ANOVA.",
+    );
+    assert!(r2(&t) <= 1.0 && (r2(&t) - 1.0).abs() < 1e-12);
+    for title in ["ANOVA", "ANOVA (Optimal Scaling df)"] {
+        let residual = value(&t, title, "Residual", "Sum of Squares");
+        assert!((0.0..1e-9).contains(&residual), "{title}: {residual}");
+        assert_eq!(cell(&t, title, "Regression", "F"), Cell::Empty);
+        assert_eq!(cell(&t, title, "Regression", "Sig."), Cell::Empty);
+        assert!(caption(&t, title).contains("fit the response exactly"));
+    }
+    assert_eq!(cell(&t, "Coefficients", "mood2", "F"), Cell::Empty);
+    assert_eq!(cell(&t, "Coefficients", "mood2", "Sig."), Cell::Empty);
+}
+
+#[test]
+fn weights_adding_up_to_less_than_the_model_leave_no_adjusted_r_square() {
+    // the weights add up to less than 1: n_w - 1 - k is below 0, so no adjusted R square and
+    // no F of a coefficient
+    let t = tables(
+        "COMPUTE fw = wt / 100.
+WEIGHT BY fw.
+CATREG VARIABLES=mood sleep diet /ANALYSIS=mood(LEVEL=NUME) WITH sleep(LEVEL=NUME)
+  diet(LEVEL=NUME) /PRINT=R COEFF.",
+    );
+    for column in [
+        "Adjusted R Square",
+        "Adjusted R Square (Optimal Scaling df)",
+    ] {
+        assert_eq!(
+            cell(&t, "Model Summary", "Standardized Data", column),
+            Cell::Empty
+        );
+    }
+    assert!(r2(&t) > 0.0);
+    for name in ["sleep", "diet"] {
+        assert_eq!(cell(&t, "Coefficients", name, "F"), Cell::Empty);
+        assert_eq!(cell(&t, "Coefficients", name, "Sig."), Cell::Empty);
+    }
+}
