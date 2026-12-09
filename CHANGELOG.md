@@ -43,6 +43,10 @@ no test or verification notes, no comparisons with other software, no internal h
 - [CD](docs/commands/cd.md) reads environment variables in the folder ($NAME, ${NAME}, %NAME%), and warns when it leaves out a last part that is neither a folder nor a file.
 - A string variable can take the AHEX format with [FORMATS](docs/commands/formats.md), PRINT FORMATS and WRITE FORMATS (twice its width), which LIST, PRINT and WRITE show as hex digits and data files keep; [ALTER TYPE](docs/commands/alter-type.md) AHEXMIN gives the AHEX format, and an AHEX target sets half its width in bytes. Data files with AHEX strings read with the right width.
 
+## Unreleased
+
+- A run that stops at an error keeps the output of the commands before it: their tables show and go to the workbook, and the files they wrote are listed, while the run's changes to the data are dropped as before.
+
 ## 0.62.0 (2026-12-08)
 
 Variables can now be reordered directly in the data editor, and cut, copy and paste work across both Variable View and Data View with standard keyboard shortcuts and context menus. This release also adds unit-independent results for multiple imputation and Bayesian regression, plus safer handling of undefined standard errors in KM and complex samples.

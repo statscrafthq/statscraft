@@ -128,6 +128,33 @@ fn own_name<'a>(command: &str, message: &'a str) -> Option<(&'a str, &'a str)> {
     (name == command || longer).then_some((name, rest))
 }
 
+/// What a run that stopped at an error did before it: the output of the commands that ran, in
+/// order, and the files they wrote. The run's data changes are dropped, but its output stays,
+/// as the output of the commands before an error does when a syntax file stops there.
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub struct Stopped {
+    pub commands: Vec<CommandResult>,
+    /// The files SAVE, SAVE TRANSLATE, SAVE CODEPAGE and EXPORT wrote, as the commands named
+    /// them; they stay written.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub written: Vec<String>,
+}
+
+/// A run's failures, with what it did before them.
+struct Halt {
+    failures: Vec<Failure>,
+    stopped: Stopped,
+}
+
+impl From<Vec<Failure>> for Halt {
+    fn from(failures: Vec<Failure>) -> Self {
+        Self {
+            failures,
+            stopped: Stopped::default(),
+        }
+    }
+}
+
 /// The tables of one command, with the lines it came from.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct CommandResult {
@@ -441,6 +468,8 @@ pub struct Session {
     undo: Vec<Step>,
     /// The states undo left, the next to redo last. A new change empties it.
     redo: Vec<Step>,
+    /// What the last run that failed did before its error; see `take_stopped`.
+    stopped: Stopped,
 }
 
 /// A run taken from a session's current state. `execute` it on any thread, then hand the
@@ -456,6 +485,8 @@ pub struct Done {
     check: bool,
     syntax: String,
     result: Result<(Engine, RunResult, String), Vec<Failure>>,
+    /// On a failure, what the run did before it.
+    stopped: Stopped,
 }
 
 impl Session {
@@ -730,6 +761,7 @@ impl Session {
 
     /// Keeps the dataset of a successful run and logs it; a check changes nothing.
     pub fn apply(&mut self, done: Done) -> Result<RunResult, Vec<Failure>> {
+        self.stopped = done.stopped;
         match done.result {
             Ok((mut engine, result, summary)) => {
                 if !done.check {
@@ -773,6 +805,13 @@ impl Session {
                 Err(errors)
             }
         }
+    }
+
+    /// What the last run or check did before the error it stopped at: the output of the
+    /// commands that ran and the files they wrote. Empty after a run that did not fail, or
+    /// that failed before any command ran; taking it empties it.
+    pub fn take_stopped(&mut self) -> Stopped {
+        std::mem::take(&mut self.stopped)
     }
 
     /// The syntax of the run that `undo` would take back.
@@ -893,10 +932,16 @@ impl Job {
                 .join("\n"),
             None => self.source.trim_end().to_string(),
         };
+        let check = self.engine.dry_run;
+        let (result, stopped) = match run(self.engine, &self.source, self.lines) {
+            Ok(done) => (Ok(done), Stopped::default()),
+            Err(halt) => (Err(halt.failures), halt.stopped),
+        };
         Done {
-            check: self.engine.dry_run,
+            check,
             syntax,
-            result: run(self.engine, &self.source, self.lines),
+            result,
+            stopped,
         }
     }
 }
@@ -1067,7 +1112,7 @@ fn run(
     mut engine: Engine,
     source: &str,
     lines: Option<(u32, u32)>,
-) -> Result<(Engine, RunResult, String), Vec<Failure>> {
+) -> Result<(Engine, RunResult, String), Halt> {
     // macros of earlier runs serve this one; those of the lines that run are kept after it
     let start = engine.macros().clone();
     let mut macros = start.clone();
@@ -1101,13 +1146,14 @@ fn run(
         }
     }
     if !errors.is_empty() {
-        return Err(errors);
+        return Err(errors.into());
     }
     if commands.is_empty() {
         return Err(vec![Failure {
             line: lines.map(|(first, _)| first),
             ..Failure::plain("usage", "no command to run")
-        }]);
+        }]
+        .into());
     }
 
     let before = engine.dataset().cloned();
@@ -1119,6 +1165,7 @@ fn run(
     let kept = |engine: &Engine| (engine.settings_syntax(), engine.random_state());
     let kept_before = kept(&engine);
     let mut outputs = Vec::new();
+    let mut written = Vec::new();
     let lines_of = SourceLines::new(source);
     for (raw, command) in &commands {
         let fail = |e: crate::Error| {
@@ -1137,6 +1184,16 @@ fn run(
             None => Vec::new(),
         };
         engine.set_command_place(&raw.name, raw.first_line);
+        // the output of the commands before an error stays with the failure
+        let halt = |failures: Vec<Failure>, outputs: Vec<CommandResult>, written: Vec<String>| {
+            Halt {
+                failures,
+                stopped: Stopped {
+                    commands: outputs,
+                    written,
+                },
+            }
+        };
         let mut tables = match engine.execute(command) {
             Ok(tables) => tables,
             Err(e) => {
@@ -1151,10 +1208,15 @@ fn run(
                     failure[0].line = Some(line);
                     failure[0].column = Some(column);
                 }
-                return Err(failure);
+                return Err(halt(failure, outputs, written));
             }
         };
-        engine.format_new_variables(command, &names).map_err(fail)?;
+        if let Some(file) = written_file(command).filter(|_| !engine.dry_run) {
+            written.push(file);
+        }
+        if let Err(e) = engine.format_new_variables(command, &names) {
+            return Err(halt(fail(e), outputs, written));
+        }
         // under SET DECIMAL=COMMA the tables show the comma where the setting's mark goes
         // and so do the numbers in the texts a procedure writes, but not those of the user's data
         let protected = engine
@@ -1212,7 +1274,7 @@ fn run(
         });
     }
     // the end of the run has no command of its own: the last command that ran is the place
-    engine.finish().map_err(|e| {
+    if let Err(e) = engine.finish() {
         let mut failure = Failure {
             line: outputs.last().map(|last| last.last_line),
             ..Failure::plain("run", e.to_string())
@@ -1222,8 +1284,15 @@ fn run(
             failure.command = Some(name);
             failure.line = Some(line);
         }
-        vec![failure]
-    })?;
+        let stopped = Stopped {
+            commands: outputs,
+            written,
+        };
+        return Err(Halt {
+            failures: vec![failure],
+            stopped,
+        });
+    }
     // what the pass at the end of the run printed shows with the last command
     let mut printed = std::mem::take(&mut engine.flushed);
     if let Some(last) = outputs.last_mut() {
@@ -1262,6 +1331,19 @@ fn run(
         commands: outputs,
     };
     Ok((engine, result, summary))
+}
+
+/// The file a command that ran wrote at once, as it names it: SAVE, SAVE TRANSLATE to a file,
+/// SAVE CODEPAGE and EXPORT. (PRINT, WRITE and XSAVE write at the next data pass.)
+fn written_file(command: &Command) -> Option<String> {
+    let file = match command {
+        Command::Save { outfile, .. } => outfile,
+        Command::SaveTranslate(save) => &save.outfile,
+        Command::SaveCodepage(save) => &save.outfile,
+        Command::Export(export) => &export.outfile,
+        _ => return None,
+    };
+    (!file.is_empty()).then(|| file.clone())
 }
 
 /// What a run did, in one line for the log, built from the engine's `Changes`.

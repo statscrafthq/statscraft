@@ -269,6 +269,7 @@ mod stab_models_r;
 mod star_join;
 mod statistics;
 mod stats_syntax;
+mod stopped_runs;
 mod string_date_functions_r;
 mod summarize_codebook;
 mod table_decimal_comma;
