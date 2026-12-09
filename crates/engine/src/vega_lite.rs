@@ -475,11 +475,16 @@ fn break_labels(spec: &mut Map<String, Value>) {
         }
     }
     if broke {
-        let split = json!({ "labelExpr": SPLIT });
-        spec.insert(
-            "config".into(),
-            json!({ "axis": split.clone(), "legend": split }),
-        );
+        // merged into a config the body may have set, keeping its other keys
+        let config = spec.entry("config").or_insert_with(|| json!({}));
+        if let Some(config) = config.as_object_mut() {
+            for part in ["axis", "legend"] {
+                let entry = config.entry(part).or_insert_with(|| json!({}));
+                if let Some(entry) = entry.as_object_mut() {
+                    entry.insert("labelExpr".into(), json!(SPLIT));
+                }
+            }
+        }
     }
 }
 
