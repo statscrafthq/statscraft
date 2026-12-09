@@ -100,16 +100,19 @@ pub(crate) fn is_similarity(m: &Proximity) -> bool {
     }
 }
 
-/// The binary measure from the 2 x 2 table; K1 and SS3 are limited to 9999.999 as the
+/// The value K1 and SS3 take where they are undefined or larger, as the manual says.
+pub(crate) const BINARY_CAP: f64 = 9999.999;
+
+/// The binary measure from the 2 x 2 table; K1 and SS3 are limited to `BINARY_CAP` as the
 /// manual says, the others are NaN where undefined.
 fn binary(m: BinaryMeasure, a: f64, b: f64, c: f64, d: f64) -> f64 {
     use BinaryMeasure as B;
     let n = a + b + c + d;
     let limited = |v: f64| {
         if v.is_finite() {
-            v.min(9999.999)
+            v.min(BINARY_CAP)
         } else {
-            9999.999
+            BINARY_CAP
         }
     };
     let t1 = a.max(b) + c.max(d) + a.max(c) + b.max(d);

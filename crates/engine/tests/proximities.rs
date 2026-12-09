@@ -539,3 +539,34 @@ fn a_layered_split_shares_columns_by_place_and_the_matrix_keeps_the_split() {
             .any(|t| t.title.starts_with("Agglomeration Schedule"))
     );
 }
+
+#[test]
+fn rescale_leaves_out_the_stand_in_of_an_undefined_k1() {
+    // four cases of six binary items; K1 = a / (b + c) between them is 2/3, 1/4, 3, 1/5, 3/2 and
+    // 2/3, and undefined (b + c = 0) for a case with itself, where it takes the stand-in
+    // 9999.999. RESCALE maps the pairs from 0.2 to 3 onto 0 to 1 and leaves the stand-in as it
+    // is (lab/oracles/w3a-proximities-audit/k1_rescale.R, "rescaled over pairs").
+    let tables = run_on(
+        &mut Engine::default(),
+        "DATA LIST FREE / b1 TO b6.
+BEGIN DATA
+1 0 1 1 0 0
+1 1 0 1 0 1
+0 0 1 0 1 1
+1 0 1 1 0 1
+END DATA.
+PROXIMITIES b1 TO b6 /MEASURE=K1 RESCALE.",
+    );
+    let (_, got) = matrix(&tables);
+    let r = |k: f64| (k - 0.2) / 2.8;
+    let s = 9999.999;
+    close(
+        &got,
+        &[
+            &[s, r(2.0 / 3.0), r(0.25), r(3.0)],
+            &[r(2.0 / 3.0), s, r(0.2), r(1.5)],
+            &[r(0.25), r(0.2), s, r(2.0 / 3.0)],
+            &[r(3.0), r(1.5), r(2.0 / 3.0), s],
+        ],
+    );
+}

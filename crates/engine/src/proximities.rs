@@ -13,7 +13,9 @@
 //! - The measures are those of CLUSTER (`cluster::proximity`), EUCLID by default.
 //! - ABSOLUTE, REVERSE (change of sign, a similarity becomes a dissimilarity) and RESCALE
 //!   (smallest proximity to 0, largest to 1) apply in that order to the whole matrix, the
-//!   diagonal included.
+//!   diagonal included. The 9999.999 that K1 and SS3 take where they are undefined is not a
+//!   value of the data: RESCALE leaves it out of the smallest and largest and leaves it as it
+//!   is (so it still marks the undefined pairs).
 //! - MATRIX=OUT writes ROWTYPE_ (PROX, its value label the measure and SIMILARITY or
 //!   DISSIMILARITY), the ID variable (cases with ID), CASENO_ (cases), VARNAME_ and one variable
 //!   per item: VAR1, VAR2, ... labeled CASE m for cases, the variables themselves for
@@ -22,12 +24,13 @@
 //!   transformations apply.
 
 use crate::cluster::{
-    Items, is_similarity, measure_name, proximity, proximity_table, summary_table, value_text,
+    BINARY_CAP, Items, is_similarity, measure_name, proximity, proximity_table, summary_table,
+    value_text,
 };
 use crate::means::is_valid;
 use crate::{Engine, Error, Table};
 use statscraft_data::{Dataset, Value, Values, Variable};
-use statscraft_syntax::{Proximities, Standardize, VarItem};
+use statscraft_syntax::{BinaryMeasure, Proximities, Proximity, Standardize, VarItem};
 
 /// The values standardized in place by `method`.
 pub(crate) fn standardize(values: &mut [f64], method: Standardize) {
@@ -64,6 +67,19 @@ pub(crate) fn standardize(values: &mut [f64], method: Standardize) {
 
 /// ABSOLUTE, REVERSE and RESCALE in that order; returns whether the result is a similarity.
 fn transform(command: &Proximities, prox: &mut [Vec<f64>], mut similarity: bool) -> bool {
+    // the cells that hold the stand-in of an undefined K1 or SS3, found before the signs change
+    let capped = command.matrix_in.is_none()
+        && matches!(
+            command.measure,
+            Some(Proximity::Binary(
+                BinaryMeasure::K1 | BinaryMeasure::Ss3,
+                ..
+            ))
+        );
+    let stand_in: Vec<Vec<bool>> = prox
+        .iter()
+        .map(|row| row.iter().map(|v| capped && *v == BINARY_CAP).collect())
+        .collect();
     let apply = |prox: &mut [Vec<f64>], f: &dyn Fn(f64) -> f64| {
         prox.iter_mut().flatten().for_each(|v| *v = f(*v));
     };
@@ -75,11 +91,21 @@ fn transform(command: &Proximities, prox: &mut [Vec<f64>], mut similarity: bool)
         similarity = !similarity;
     }
     if command.rescale {
-        let finite = || prox.iter().flatten().copied().filter(|v| v.is_finite());
-        let min = finite().fold(f64::INFINITY, f64::min);
-        let max = finite().fold(f64::NEG_INFINITY, f64::max);
+        let values = || {
+            prox.iter()
+                .flatten()
+                .zip(stand_in.iter().flatten())
+                .filter(|(v, s)| v.is_finite() && !**s)
+                .map(|(v, _)| *v)
+        };
+        let min = values().fold(f64::INFINITY, f64::min);
+        let max = values().fold(f64::NEG_INFINITY, f64::max);
         if max > min {
-            apply(prox, &|v| (v - min) / (max - min));
+            for (v, s) in prox.iter_mut().flatten().zip(stand_in.iter().flatten()) {
+                if !s {
+                    *v = (*v - min) / (max - min);
+                }
+            }
         }
     }
     similarity
