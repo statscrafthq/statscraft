@@ -119,8 +119,8 @@ struct Moments {
     corr: Matrix,
     /// The sum of case weights behind each entry.
     c: Matrix,
-    /// The sum of w behind each variable.
-    w: Vec<f64>,
+    /// The sum of case weight times regression weight behind each entry.
+    w: Matrix,
 }
 
 fn moments(columns: &[Vec<f64>], c: &[f64], g: &[f64], origin: bool) -> Moments {
@@ -130,7 +130,7 @@ fn moments(columns: &[Vec<f64>], c: &[f64], g: &[f64], origin: bool) -> Moments 
         cov: vec![vec![f64::NAN; m]; m],
         corr: vec![vec![f64::NAN; m]; m],
         c: vec![vec![0.0; m]; m],
-        w: vec![0.0; m],
+        w: vec![vec![0.0; m]; m],
     };
     // a pair of variables valid in the same cases has the sums of its class, taken once per
     // variable in the same order, so the results stay the same
@@ -158,7 +158,6 @@ fn moments(columns: &[Vec<f64>], c: &[f64], g: &[f64], origin: bool) -> Moments 
             };
             if i == j {
                 out.mean[i] = s.mx;
-                out.w[i] = s.w;
             }
             out.cov[i][j] = s.cxy / (s.c - 1.0);
             out.cov[j][i] = out.cov[i][j];
@@ -170,6 +169,8 @@ fn moments(columns: &[Vec<f64>], c: &[f64], g: &[f64], origin: bool) -> Moments 
             out.corr[j][i] = out.corr[i][j];
             out.c[i][j] = s.c;
             out.c[j][i] = s.c;
+            out.w[i][j] = s.w;
+            out.w[j][i] = s.w;
         }
     }
     out
@@ -1088,10 +1089,14 @@ impl Engine {
                     .map(|&i| order.iter().map(|&j| m[i][j]).collect())
                     .collect()
             };
-            // with PAIRWISE the smallest count of a pair stands for C
-            let pairs = order
-                .iter()
-                .flat_map(|&i| order.iter().map(move |&j| (i, j)));
+            // with PAIRWISE the smallest count of a pair stands for C, and the smallest sum of
+            // weights of a pair for W, so that the intercept's variance s2 / W and the residual
+            // df C - p* rest on the same cases (equal to C without REGWGT)
+            let pairs = || {
+                order
+                    .iter()
+                    .flat_map(|&i| order.iter().map(move |&j| (i, j)))
+            };
             let eq = Equation {
                 names: order.iter().map(|&i| names[i].clone()).collect(),
                 texts: order
@@ -1102,8 +1107,12 @@ impl Engine {
                 var: order.iter().map(|&i| mo.cov[i][i]).collect(),
                 mean: order.iter().map(|&i| mo.mean[i]).collect(),
                 cov: sub(&mo.cov),
-                c: pairs.map(|(i, j)| mo.c[i][j]).fold(f64::INFINITY, f64::min),
-                w: order.iter().map(|&i| mo.w[i]).fold(f64::INFINITY, f64::min),
+                c: pairs()
+                    .map(|(i, j)| mo.c[i][j])
+                    .fold(f64::INFINITY, f64::min),
+                w: pairs()
+                    .map(|(i, j)| mo.w[i][j])
+                    .fold(f64::INFINITY, f64::min),
                 origin: command.origin,
             };
             // C is a sum of weights: at 1 or less the variances have no degrees of freedom

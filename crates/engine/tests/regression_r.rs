@@ -728,7 +728,8 @@ fn mean_substitution_pairwise_deletion_and_the_origin_agree_with_r() {
         ],
     );
     // pairwise deletion: each variable's own mean and deviation, the correlations from the
-    // cases that have both, N the smallest of the pair counts (35)
+    // cases that have both, N the smallest of the pair counts (35), also in the intercept's
+    // variance s2 / C (lab/oracles/og2-regression-r/oracle.R)
     let (_, tables) = run_on(
         MISSING,
         "REGRESSION /MISSING=PAIRWISE /DEPENDENT=y /METHOD=ENTER x1 x2 x3 /STATISTICS=COEFF R ANOVA.",
@@ -743,7 +744,7 @@ fn mean_substitution_pairwise_deletion_and_the_origin_agree_with_r() {
         ],
         (12.04578972, 2.150083408e-05),
         &[
-            [2.607707331, 2.116463865, 1.2321057657, 0.2271735590],
+            [2.607707331, 2.117956147, 1.231237642, 0.2274934753],
             [0.8982184582, 0.2815546378, 3.190210133, 0.003246350819],
             [-0.6690563931, 0.2992156390, -2.236034170, 0.03268634113],
             [1.268332429, 0.2239341803, 5.663862605, 3.202573722e-06],
