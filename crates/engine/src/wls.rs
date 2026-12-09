@@ -311,13 +311,14 @@ const TOLERANCE: f64 = 0.0001;
 
 /// The independents (columns of `x`) REGRESSION's ENTER takes with the weights c g: in order,
 /// each one unless its tolerance, or that of one already in, would fall below TOLERANCE.
-/// Returns the columns kept and those left out with their tolerance among the kept ones.
+/// Returns the columns kept and those left out, each with the column whose tolerance failed
+/// (itself or one already in) and that tolerance.
 fn entered(
     x: &[Vec<f64>],
     c: &[f64],
     g: &[f64],
     constant: bool,
-) -> (Vec<usize>, Vec<(usize, f64)>) {
+) -> (Vec<usize>, Vec<(usize, usize, f64)>) {
     let k = x.first().map_or(0, Vec::len);
     let w: Vec<f64> = c.iter().zip(g).map(|(c, g)| c * g).collect();
     let sum_w: f64 = w.iter().sum();
@@ -377,7 +378,16 @@ fn entered(
         if tolerances.iter().all(|t| *t >= TOLERANCE) {
             kept.push(a);
         } else {
-            left.push((a, tolerances[trial.len() - 1].max(0.0)));
+            // the new one's own tolerance when it fails, else the smallest of those already in
+            let own = trial.len() - 1;
+            let i = if tolerances[own] < TOLERANCE {
+                own
+            } else {
+                (0..own)
+                    .min_by(|&x, &y| tolerances[x].total_cmp(&tolerances[y]))
+                    .expect("one already in failed")
+            };
+            left.push((a, trial[i], tolerances[i].max(0.0)));
         }
     }
     (kept, left)
@@ -535,13 +545,21 @@ impl Engine {
         let mut fit = |power: f64| -> Result<(LeastSquares, Vec<usize>), Error> {
             let g = weights_for(power);
             let (kept, left) = entered(&x, &c, &g, constant);
-            for (a, tolerance) in left {
+            for (a, whose, tolerance) in left {
                 let at = match command.weight {
                     Some(_) => String::new(),
                     None => format!(" at power {power}"),
                 };
+                let why = if whose == a {
+                    format!("its tolerance {tolerance:.3e} is below {TOLERANCE}")
+                } else {
+                    format!(
+                        "with it the tolerance of {} would be {tolerance:.3e}, below {TOLERANCE}",
+                        names[whose]
+                    )
+                };
                 left_out.push(format!(
-                    "{} is left out of the equation{at}: its tolerance {tolerance:.3e} is below {TOLERANCE}",
+                    "{} is left out of the equation{at}: {why}",
                     names[a]
                 ));
             }
