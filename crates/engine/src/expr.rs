@@ -559,6 +559,9 @@ const NUMBER_FORMATS: &[(&str, FormatType)] = &[
     ("YMDHMS", FormatType::Ymdhms),
     ("TIME", FormatType::Time),
     ("MTIME", FormatType::Mtime),
+    ("DTIME", FormatType::Dtime),
+    ("WKDAY", FormatType::Wkday),
+    ("MONTH", FormatType::Month),
     ("Z", FormatType::Z),
     ("PIBHEX", FormatType::Pibhex),
 ];
@@ -572,7 +575,6 @@ const STRING_FORMATS: &[&str] = &[
 
 /// The format argument of NUMBER and STRING (such as F8.2 or DATE11): its type in upper case,
 /// width and decimals. The parser hands it over as a variable name.
-// shortcut: NUMBER reads the formats DATA LIST reads except DTIME, which only DATA LIST reads
 fn format_arg(function: &str, expr: &Expr) -> Result<(String, usize, usize), Error> {
     let parsed = match expr {
         Expr::Variable(text) => {
@@ -643,6 +645,16 @@ fn read_number(
             crate::get_data::number(&field, format, false, reading.epoch)
         }
         FormatType::Pibhex => crate::data_list::pibhex(&field, width),
+        FormatType::Dtime => {
+            let format = statscraft_syntax::Format {
+                kind: *kind,
+                width: width as u16,
+                decimals: decimals as u8,
+            };
+            crate::data_list::duration(&field, format)
+        }
+        FormatType::Wkday => crate::data_list::weekday(&field),
+        FormatType::Month => crate::data_list::month_of_year(&field),
         _ => {
             let format = statscraft_syntax::Format {
                 kind: *kind,

@@ -352,4 +352,36 @@ fn blanks_separate_the_parts_of_a_time() {
         values.iter().map(|s| s.trim()).collect::<Vec<_>>(),
         ["787.0", "368120.5", "13771693510.0"]
     );
+/// NUMBER reads with DTIME, WKDAY and MONTH as DATA LIST does: days and a time of day; at least
+/// two letters of a day name (Sunday 1); a month number from 1 to 12 or at least three letters
+/// of its name. A text that is none of these is system-missing.
+#[test]
+fn number_and_data_list_read_durations_weekdays_and_months() {
+    let tables = run(
+        "COMPUTE a = NUMBER('1 12:00', DTIME8).\n\
+         COMPUTE b = NUMBER('-2 06:30:15', DTIME11).\n\
+         COMPUTE c = NUMBER('monday', WKDAY9).\n\
+         COMPUTE e = NUMBER('SA', WKDAY2).\n\
+         COMPUTE f = NUMBER('Mar', MONTH5).\n\
+         COMPUTE g = NUMBER('12', MONTH5).\n\
+         COMPUTE h = NMISS(NUMBER('M', WKDAY2), NUMBER('13', MONTH5), NUMBER('MA', MONTH5)).\n\
+         FORMATS a b (F10) c TO h (F2).\n\
+         LIST a TO h.",
+    );
+    assert_eq!(
+        row(tables.last().unwrap(), 0),
+        ["129600", "-196215", "2", "7", "3", "12", "3"]
+    );
+    let tables = run(
+        "DATA LIST FIXED /day 1-9 (WKDAY) mon 11-19 (MONTH).\n\
+         BEGIN DATA\n\
+         TU        october\n\
+         Thursday  2\n\
+         END DATA.\n\
+         FORMATS day mon (F2).\n\
+         LIST.",
+    );
+    let list = tables.last().unwrap();
+    assert_eq!(row(list, 0), ["3", "10"]);
+    assert_eq!(row(list, 1), ["5", "2"]);
 }
