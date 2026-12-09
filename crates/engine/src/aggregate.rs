@@ -402,6 +402,11 @@ impl Engine {
                 "MODE=ADDVARIABLES adds to the active dataset, so it needs OUTFILE=* instead of a file".into(),
             ));
         }
+        if command.overwrite && command.outfile.is_some() {
+            return Err(Error(
+                "OVERWRITE replaces variables of the active dataset, so it needs OUTFILE=* instead of a file".into(),
+            ));
+        }
         let keys = self.sort_keys(&command.breaks)?;
         // PRESORTED: the cases stay in file order and a group is a run of equal break values
         let order = if command.presorted {
@@ -461,9 +466,10 @@ impl Engine {
 
         let mut out = data.clone();
         if command.add_variables {
-            if let Some(name) = names.iter().find(|n| data.variable_index(n).is_some()) {
+            let exists = |name: &String| data.variable_index(name).is_some();
+            if let Some(name) = names.iter().find(|n| exists(n)).filter(|_| !command.overwrite) {
                 return Err(Error(format!(
-                    "the target {name} already exists in the dataset; choose a new name or delete the variable first"
+                    "the target {name} already exists in the dataset; choose a new name, delete the variable first or add OVERWRITE=YES"
                 )));
             }
             let mut group_of = vec![0; data.case_count()];
@@ -472,14 +478,50 @@ impl Engine {
                     group_of[case] = number;
                 }
             }
-            for target in &targets {
-                add(&mut out, &target.name, target, Some(&group_of), data)?;
+            if !names.iter().any(exists) {
+                for target in &targets {
+                    add(&mut out, &target.name, target, Some(&group_of), data)?;
+                }
+                return Ok(out);
             }
+            // OVERWRITE=YES: a target is added under an unused name, takes the place of the
+            // variable of its name (values and dictionary), and then gets that name
+            let parked = unused_names(&out, &names, "aggregating", targets.len());
+            for (target, parked) in targets.iter().zip(&parked) {
+                add(&mut out, parked, target, Some(&group_of), data)?;
+            }
+            let replacing = |v: &str| names.iter().position(|n| same(n, v));
+            let mut order: Vec<&str> = data
+                .variable_names()
+                .map(|v| replacing(v).map_or(v, |i| parked[i].as_str()))
+                .collect();
+            order.extend(
+                names
+                    .iter()
+                    .zip(&parked)
+                    .filter(|(n, _)| !exists(n))
+                    .map(|(_, p)| p.as_str()),
+            );
+            // the weight, filter and split stay on their names when a target replaces them
+            let weight = data.weight_variable().map(str::to_string);
+            let filter = data.filter_variable().map(str::to_string);
+            let split = data.split_file().cloned();
+            out.keep_variables(&order)?;
+            for (parked, name) in parked.iter().zip(&names) {
+                out.rename_variable(parked, name)?;
+            }
+            out.set_weight_variable(weight.as_deref())?;
+            out.set_filter_variable(filter.as_deref())?;
+            out.set_split_file(split)?;
             return Ok(out);
         }
 
         out.reorder_cases(&order)?;
         out.select_cases(&starts_group)?;
+        // a new aggregated file keeps the document lines only with /DOCUMENT
+        if !command.document {
+            out.set_documents(Vec::new());
+        }
         // A target may take the name of a variable that is about to go, so the targets are
         // added under names nothing else uses and renamed once the other variables are gone.
         let parked = unused_names(&out, &names, "aggregating", targets.len());

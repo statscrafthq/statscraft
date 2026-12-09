@@ -10,7 +10,6 @@ use crate::lexer::{Punct, TokenKind};
 use crate::parser::{PResult, Parser};
 use crate::table::matches_keyword;
 
-const AGGREGATE_SUBCOMMANDS: [&str; 1] = ["DOCUMENT"];
 
 const AGGREGATE_FUNCTIONS: [(&str, AggregateFunction); 24] = [
     ("SUM", AggregateFunction::Sum),
@@ -250,7 +249,7 @@ pub(crate) fn aggregate(p: &mut Parser) -> PResult<Command> {
     if !p.eat_keyword("OUTFILE") {
         // without OUTFILE the results are added to the active dataset (manual, basic specification)
         p.pos = start;
-        return aggregate_body(p, None, true);
+        return aggregate_body(p, None, true, false);
     }
     p.eat(Punct::Eq);
     let outfile = if p.eat(Punct::Star) {
@@ -258,7 +257,7 @@ pub(crate) fn aggregate(p: &mut Parser) -> PResult<Command> {
     } else {
         Some(crate::files::dataset_or_file(p)?)
     };
-    let mut add_variables = false;
+    let (mut add_variables, mut overwrite) = (false, false);
     if p.eat_keyword("MODE") {
         p.eat(Punct::Eq);
         if p.eat_keyword("ADDVARIABLES") {
@@ -267,17 +266,26 @@ pub(crate) fn aggregate(p: &mut Parser) -> PResult<Command> {
             return Err(p.unexpected(&["ADDVARIABLES", "REPLACE"]));
         }
     }
-    aggregate_body(p, outfile, add_variables)
+    if p.eat_keyword("OVERWRITE") {
+        p.eat(Punct::Eq);
+        if p.eat_keyword("YES") {
+            overwrite = true;
+        } else if !p.eat_keyword("NO") {
+            return Err(p.unexpected(&["YES", "NO"]));
+        }
+    }
+    aggregate_body(p, outfile, add_variables, overwrite)
 }
 
 fn aggregate_body(
     p: &mut Parser,
     outfile: Option<String>,
     add_variables: bool,
+    overwrite: bool,
 ) -> PResult<Command> {
     let mut breaks = Vec::new();
     let mut aggregations = Vec::new();
-    let (mut presorted, mut columnwise) = (false, false);
+    let (mut presorted, mut columnwise, mut document) = (false, false, false);
     // the first subcommand may come without its slash, as in `AGGREGATE BREAK=g /m = MEAN(x)`
     let mut first = true;
     while p.eat(Punct::Slash) || (std::mem::take(&mut first) && p.peek().is_some()) {
@@ -298,7 +306,9 @@ fn aggregate_body(
             continue;
         }
         if bare && p.at_keyword("DOCUMENT") {
-            return Err(p.subcommand_error("AGGREGATE", &AGGREGATE_SUBCOMMANDS));
+            p.pos += 1;
+            document = true;
+            continue;
         }
         if assigns && p.at_keyword("BREAK") {
             p.pos += 2;
@@ -314,6 +324,8 @@ fn aggregate_body(
     Ok(Command::Aggregate(Aggregate {
         outfile,
         add_variables,
+        overwrite,
+        document,
         presorted,
         columnwise,
         breaks,

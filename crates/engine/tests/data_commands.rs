@@ -774,13 +774,56 @@ fn aggregate_to_a_file_leaves_the_active_dataset_alone() {
     assert_eq!(show(&engine, "oldest", 9), "84");
 }
 
+// OVERWRITE=YES: a target named like a variable replaces its values and dictionary in its
+// place; OVERWRITE=NO is the default refusal. /DOCUMENT keeps the document lines in an
+// aggregated file, which drops them by default; with ADDVARIABLES they stay either way.
+#[test]
+fn aggregate_overwrite_and_document() {
+    let data = "DATA LIST FREE /y a b.
+BEGIN DATA
+1 1 1 2 1 2 3 2 1
+END DATA.
+VARIABLE LABELS y 'raw'.
+DOCUMENT A note on the file.
+";
+    let mut engine = Engine::default();
+    run(
+        &mut engine,
+        &format!(
+            "{data}AGGREGATE OUTFILE=* MODE=ADDVARIABLES OVERWRITE=YES /BREAK=a /y 'group mean' = MEAN(y) /n = N."
+        ),
+    );
+    assert_eq!(names(&engine), ["y", "a", "b", "n"]);
+    assert_close(&engine, "y", &[1.5, 1.5, 3.0]);
+    let dataset = engine.dataset().unwrap();
+    assert_eq!(dataset.variable("y").unwrap().label(), Some("group mean"));
+    assert!(!dataset.documents().is_empty());
+    let mut engine = Engine::default();
+    run(&mut engine, data);
+    assert_eq!(
+        error(
+            &mut engine,
+            "AGGREGATE OUTFILE=* MODE=ADDVARIABLES OVERWRITE=NO /BREAK=a /y = MEAN(y)."
+        ),
+        "the target y already exists in the dataset; choose a new name, delete the variable first or add OVERWRITE=YES"
+    );
+    let documents = |source: &str| {
+        let mut engine = Engine::default();
+        run(&mut engine, &format!("{data}{source}"));
+        engine.dataset().unwrap().documents().len()
+    };
+    assert_eq!(documents("AGGREGATE OUTFILE=* /BREAK=a /m = MEAN(y)."), 0);
+    assert!(documents("AGGREGATE OUTFILE=* /DOCUMENT /BREAK=a /m = MEAN(y).") > 0);
+    assert!(documents("AGGREGATE OUTFILE=* MODE=ADDVARIABLES /DOCUMENT /BREAK=a /m = MEAN(y).") > 0);
+}
+
 #[test]
 fn aggregate_errors() {
     let mut engine = survey();
     for (source, expected) in [
         (
             "AGGREGATE /OUTFILE=* MODE=ADDVARIABLES /BREAK=gender /age = MEAN(age).",
-            "the target age already exists in the dataset; choose a new name or delete the variable first",
+            "the target age already exists in the dataset; choose a new name, delete the variable first or add OVERWRITE=YES",
         ),
         (
             "AGGREGATE /OUTFILE=* /BREAK=gender /Gender = N.",

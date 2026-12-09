@@ -713,14 +713,18 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "AGGREGATE",
         summary: "Aggregate groups of cases into new variables or a new dataset.",
-        syntax: "AGGREGATE [/OUTFILE=* | 'path' | dataset [MODE=ADDVARIABLES | REPLACE]] [/MISSING=COLUMNWISE] [/PRESORTED]\n\
-                 \x20         [/BREAK=varlist [(A | D)] ...]\n\
+        syntax: "AGGREGATE [/OUTFILE=* | 'path' | dataset [MODE=ADDVARIABLES | REPLACE] [OVERWRITE=NO | YES]]\n\
+                 \x20         [/MISSING=COLUMNWISE] [/DOCUMENT] [/PRESORTED] [/BREAK=varlist [(A | D)] ...]\n\
                  \x20         /target ['label'] [target ...] = function(varlist) [/target ...].\n\
                  OUTFILE=* replaces the active dataset with one case per break group (break variables, then\n\
                  targets); with MODE=ADDVARIABLES it keeps the cases and adds the targets to each of them.\n\
                  OUTFILE='path' writes the aggregated dataset to a file and leaves the active dataset alone;\n\
                  OUTFILE=dataset puts it into a dataset that DATASET DECLARE or DATASET NAME defined.\n\
                  Without OUTFILE the targets are added to every case, as with OUTFILE=* MODE=ADDVARIABLES.\n\
+                 A target may not have the name of an existing variable, unless OVERWRITE=YES (OUTFILE=* only):\n\
+                 then it replaces that variable, values and dictionary, in its place. An aggregated dataset\n\
+                 leaves the document lines of the file behind; DOCUMENT keeps them. MODE=ADDVARIABLES keeps them\n\
+                 anyway.\n\
                  functions: SUM MEAN SD MEDIAN MIN MAX FIRST LAST N NU NMISS NUMISS; N and NU also without (varlist).\n\
                  PGT PLT FGT FLT CGT CLT (varlist, value) and PIN POUT FIN FOUT CIN COUT (varlist, low, high): the\n\
                  percentage, fraction or count of the valid values above, below, inside (bounds included) or\n\
