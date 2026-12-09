@@ -1015,6 +1015,23 @@ fn msave_refuses_a_name_used_twice_and_a_correlation_matrix_that_is_not_square()
 }
 
 #[test]
+fn msave_factor_holds_for_its_own_statement_only() {
+    let dir = folder("factor-once");
+    run(&format!(
+        "CD '{}'.\nMATRIX.\n\
+         MSAVE {{3, 4}} /TYPE=MEAN /OUTFILE='fac.sav' /VARIABLES=u, v /FNAMES=team /FACTOR=2.\n\
+         MSAVE {{1.5, 0.5}} /TYPE=STDDEV.\nEND MATRIX.",
+        dir.display()
+    ));
+    // the other specifications carry over to the next MSAVE, FACTOR does not: the STDDEV
+    // record has no factor value
+    let data = Dataset::read_sav(dir.join("fac.sav")).unwrap();
+    assert_eq!(names(&data), ["ROWTYPE_", "team", "VARNAME_", "u", "v"]);
+    assert_eq!(cases(&data), ["MEAN 2  3 4", "STDDEV .  1.5 0.5"]);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn read_and_write_text_files() {
     let dir = folder("text");
     let (_, tables, warnings) = run(&format!(
