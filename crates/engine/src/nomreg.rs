@@ -519,7 +519,10 @@ impl Model {
                     lconverge: 0.0,
                     ..*c
                 };
-                if self.fit(cols.clone(), intercept, &without, &mut Vec::new()).separated {
+                if self
+                    .fit(cols.clone(), intercept, &without, &mut Vec::new())
+                    .separated
+                {
                     warnings.push(LCONVERGE_SEPARATION.into());
                     separated = true;
                 }

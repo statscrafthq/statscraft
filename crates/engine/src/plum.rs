@@ -1047,22 +1047,20 @@ impl Engine {
         };
         // separation, checked after the last iteration: its warning explains how the
         // iterations ended, and estimates that do not exist get no standard errors
-        let separated = model
-            .separation(&fit.b, &fit.eval.information)
-            .or_else(|| {
-                // LCONVERGE can end the iterations while an estimate still runs off to
-                // infinity, long before the information matrix is nearly singular: the
-                // iterations go on without it to look
-                if !fit.converged || criteria.lconverge <= 0.0 {
-                    return None;
-                }
-                let without = statscraft_syntax::PlumCriteria {
-                    lconverge: 0.0,
-                    ..criteria
-                };
-                let further = maximize(model, fit.b.clone(), &without)?;
-                model.separation(&further.b, &further.eval.information)
-            });
+        let separated = model.separation(&fit.b, &fit.eval.information).or_else(|| {
+            // LCONVERGE can end the iterations while an estimate still runs off to
+            // infinity, long before the information matrix is nearly singular: the
+            // iterations go on without it to look
+            if !fit.converged || criteria.lconverge <= 0.0 {
+                return None;
+            }
+            let without = statscraft_syntax::PlumCriteria {
+                lconverge: 0.0,
+                ..criteria
+            };
+            let further = maximize(model, fit.b.clone(), &without)?;
+            model.separation(&further.b, &further.eval.information)
+        });
         match separated {
             Some(true) => warnings.push(COMPLETE_SEPARATION.into()),
             Some(false) => warnings.push(QUASI_SEPARATION.into()),
@@ -1426,7 +1424,8 @@ impl Engine {
                             let mut found = Vec::new();
                             for (offset, effects) in blocks {
                                 if let Some(e) = find_effect(&d, effects, term)? {
-                                    found.extend(offset + e.start..offset + e.start + e.cells.len());
+                                    found
+                                        .extend(offset + e.start..offset + e.start + e.cells.len());
                                 }
                             }
                             if found.is_empty() {

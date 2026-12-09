@@ -481,8 +481,20 @@ fn shifted_response_or_regressor_moves_only_the_intercept() {
             &format!("Posterior Distribution of the Means of {dependent}"),
         );
         for (row, mean, variance, lower, upper) in [
-            (0, 4.06666666667, 0.716888888889, 2.37457437829, 5.75875895504),
-            (1, 7.16666666667, 0.716888888889, 5.47457437829, 8.85875895504),
+            (
+                0,
+                4.06666666667,
+                0.716888888889,
+                2.37457437829,
+                5.75875895504,
+            ),
+            (
+                1,
+                7.16666666667,
+                0.716888888889,
+                5.47457437829,
+                8.85875895504,
+            ),
             (2, 10.6, 0.537666666667, 9.13460509272, 12.0653949073),
         ] {
             shifted_posterior(t, row, shift, [mean, mean, variance, lower, upper]);

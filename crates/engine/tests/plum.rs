@@ -717,7 +717,10 @@ fn assert_no_standard_errors(tables: &[Table], rows: &[&str]) {
     for row in rows {
         for column in ["Std. Error", "Wald", "Sig."] {
             assert!(
-                matches!(cell(tables, "Parameter Estimates", row, column), Cell::Empty),
+                matches!(
+                    cell(tables, "Parameter Estimates", row, column),
+                    Cell::Empty
+                ),
                 "{row} / {column}: {:?}",
                 cell(tables, "Parameter Estimates", row, column)
             );
@@ -771,17 +774,25 @@ fn quasi_complete_separation_keeps_the_thresholds_without_standard_errors() {
 #[test]
 fn complete_separation_is_named_and_has_no_standard_errors() {
     let mut engine = Engine::default();
-    let t = run(&mut engine, &format!("{COMPLETE}PLUM y WITH x /PRINT = PARAMETER."));
+    let t = run(
+        &mut engine,
+        &format!("{COMPLETE}PLUM y WITH x /PRINT = PARAMETER."),
+    );
     let warnings = engine.warnings();
     assert!(
-        warnings.iter().any(|w| w.starts_with("Complete separation")),
+        warnings
+            .iter()
+            .any(|w| w.starts_with("Complete separation")),
         "{warnings:?}"
     );
     assert!(
         !warnings.iter().any(|w| w.contains("did not converge")),
         "{warnings:?}"
     );
-    assert_no_standard_errors(&t, &["Threshold / [y=1]", "Threshold / [y=2]", "Location / x"]);
+    assert_no_standard_errors(
+        &t,
+        &["Threshold / [y=1]", "Threshold / [y=2]", "Location / x"],
+    );
 }
 
 /// LCONVERGE ends the iterations of separated data early: the complete example stopped at
@@ -830,7 +841,14 @@ fn separation_is_found_when_lconverge_ends_the_fit() {
         "{:?}",
         engine.warnings()
     );
-    assert!(number(cell(&t, "Parameter Estimates", "Location / dist", "Std. Error")) > 0.0);
+    assert!(
+        number(cell(
+            &t,
+            "Parameter Estimates",
+            "Location / dist",
+            "Std. Error"
+        )) > 0.0
+    );
 }
 
 /// TEST names an effect that is in both LOCATION and SCALE once, with values for its location
