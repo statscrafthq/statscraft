@@ -642,6 +642,39 @@ fn select_and_classify_options() {
     assert_eq!(classified, [36, 37]);
 }
 
+// CLASSIFY=UNSELECTED classifies the unselected cases only: no table for the selected ones
+// (no NaN percentage), and the processing summary puts the selected cases on their own row,
+// not on the missing-variable row. UNCLASSIFIED classifies ungrouped cases only, so there is
+// no percentage of grouped cases correctly classified.
+#[test]
+fn classify_unselected_and_unclassified_leave_out_what_they_do_not_classify() {
+    let tables = run(
+        "DISCRIMINANT GROUPS=g(1,3) /VARIABLES=x1 TO x4 /SELECT=s(1) /CLASSIFY=UNSELECTED /STATISTICS=TABLE.",
+    );
+    let results: Vec<&Table> = tables
+        .iter()
+        .filter(|t| t.title == "Classification Results")
+        .collect();
+    assert_eq!(results.len(), 1);
+    let caption = results[0].caption.clone().unwrap_or_default();
+    assert!(caption.starts_with("Cases Not Selected") && !caption.contains("NaN"), "{caption}");
+    let summary = find(&tables, "Classification Processing Summary");
+    assert_eq!(row(summary, "At least one missing discriminating variable")[0], 0.0);
+    let processed = row(summary, "Processed")[0];
+    let left_out = row(summary, "Selected cases (CLASSIFY=UNSELECTED)")[0];
+    assert_eq!(left_out + row(summary, "Used in Output")[0], processed);
+    let tables = run(
+        "DISCRIMINANT GROUPS=g(1,3) /VARIABLES=x1 TO x4 /CLASSIFY=UNCLASSIFIED /STATISTICS=TABLE.",
+    );
+    let results = find(&tables, "Classification Results");
+    let caption = results.caption.clone().unwrap_or_default();
+    assert!(!caption.contains("NaN") && !caption.contains("correctly classified"), "{caption}");
+    let summary = find(&tables, "Classification Processing Summary");
+    assert_eq!(row(summary, "At least one missing discriminating variable")[0], 0.0);
+    assert_eq!(row(summary, "Grouped cases (CLASSIFY=UNCLASSIFIED)")[0], 37.0);
+    assert_eq!(row(summary, "Used in Output")[0], 2.0);
+}
+
 #[test]
 fn errors() {
     let mut engine = Engine::default();
