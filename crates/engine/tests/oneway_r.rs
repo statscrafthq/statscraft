@@ -1101,3 +1101,33 @@ WEIGHT BY w.
     }
     assert!(tables.iter().all(|t| t.title != "ANOVA Effect Sizes"));
 }
+
+#[test]
+fn contrast_effect_sizes_of_one_case_groups_are_empty_with_a_warning() {
+    // groups 1 and 2 hold one case each: the standardizer of their contrast has no degrees of
+    // freedom, so Cohen's d and Hedges' correction are empty, and a warning says why
+    let source = "DATA LIST FREE / g y.\nBEGIN DATA\n1 3 2 5 3 4 3 6 3 7\nEND DATA.\n\
+                  ONEWAY y BY g /CONTRAST=1 -1 0 /ES=CONTRAST(GROUP).\n";
+    let (commands, errors) = statscraft_syntax::parse(source);
+    assert!(errors.is_empty(), "{errors:?}");
+    let mut engine = statscraft_engine::Engine::default();
+    let mut tables = Vec::new();
+    for command in &commands {
+        tables = engine.execute(&command.command).expect("runs");
+    }
+    let effects = tables
+        .iter()
+        .find(|t| t.title == "Contrast Effect Sizes")
+        .expect("the table");
+    for row in &effects.rows {
+        assert!(row[3..].iter().all(|c| *c == Cell::Empty), "{row:?}");
+    }
+    assert!(
+        engine
+            .warnings()
+            .iter()
+            .any(|w| w.contains("one case each")),
+        "{:?}",
+        engine.warnings()
+    );
+}

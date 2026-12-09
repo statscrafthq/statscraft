@@ -1301,8 +1301,17 @@ impl Engine {
                                 ((css / df).sqrt(), df)
                             }
                         };
-                        let (low, high) =
-                            noncentral_limits(value / (s * root), df, alpha, 1.0 / root);
+                        // groups of one case each leave no degrees of freedom: no standardizer
+                        let (low, high) = if df > 0.0 {
+                            noncentral_limits(value / (s * root), df, alpha, 1.0 / root)
+                        } else {
+                            warnings.push(format!(
+                                "ES=CONTRAST: the groups of contrast {} have one case each, so \
+                                 there is no standardizer and its effect sizes are empty",
+                                i + 1
+                            ));
+                            (f64::NAN, f64::NAN)
+                        };
                         let j = hedges_j(df);
                         let d = value / s;
                         for (r, (measure, s, d, low, high)) in [
