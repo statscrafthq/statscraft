@@ -550,3 +550,29 @@ WEIGHT BY w.
         "fisher one-sided",
     );
 }
+
+// Fisher's exact test has no limit on the cases of a 2 x 2 table: six million weighted cases
+// give R's fisher.test values (lab/oracles/w3d-crosstabs-2/fisher.R), not empty cells.
+#[test]
+fn fisher_exact_test_of_millions_of_cases_agrees_with_r() {
+    let t = run(
+        "DATA LIST FREE / r c w.
+BEGIN DATA
+1 1 1500100 1 2 1499900 2 1 1499900 2 2 1500100
+END DATA.
+WEIGHT BY w.
+",
+        "CROSSTABS /TABLES=r BY c /STATISTICS=CHISQ.",
+    );
+    let chi = "Chi-Square Tests";
+    near(
+        get(&t, chi, &["Fisher's Exact Test"], "Exact Sig. (2-sided)"),
+        0.87092565819859,
+        "two-sided",
+    );
+    near(
+        get(&t, chi, &["Fisher's Exact Test"], "Exact Sig. (1-sided)"),
+        0.435462829099288,
+        "one-sided",
+    );
+}

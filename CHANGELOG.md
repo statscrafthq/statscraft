@@ -54,6 +54,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - [BAYES INDEPENDENT](docs/commands/bayes-independent.md) GROUP SELECT=MIDPOINT and [BAYES ONESAMPLE](docs/commands/bayes-onesample.md) binomial SUCCESS=MIDPOINT count the cases whose value equals the middle of the range as at or above it, so decimal data such as 0.1, 0.15 and 0.2 give the same groups and successes as the same data in another unit.
 - [EXAMINE](docs/commands/examine.md) takes three or more factors crossed with BY (`EXAMINE y BY a BY b BY c`); before, more than two were refused.
 - EXAMINE /MESTIMATORS also takes the spelling HAMPELS for HAMPEL.
+- [CROSSTABS](docs/commands/crosstabs.md) gives Fisher's exact test of a 2 x 2 table of any realistic size; past five million cases its cells were left empty without a word. Only a table of more than about 9E15 cases goes without it, with a note under the table.
 
 ## 0.62.0 (2026-12-08)
 
