@@ -3506,7 +3506,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  nearest point that meets them. A bound that names the variable of a CONSTRAINED FUNCTIONS\n\
                  program is nonlinear: the variable stands alone against a number, and the bound is met at the\n\
                  solution. Without LOSS the sum of weighted squared residuals is minimized and the tables of NLR\n\
-                 follow (their standard errors take no account of the bounds). LOSS names a variable of the model\n\
+                 follow; a bound met exactly at the estimates is held fixed there, so a parameter it fixes has no\n\
+                 standard error and the degrees of freedom count the free parameters. LOSS names a variable of the model\n\
                  program that holds the loss of a case; the weighted sum of it is minimized, derivatives in the\n\
                  DERIVATIVES program are then those of the loss, and only the iteration history with the final\n\
                  estimates is shown. BOOTSTRAP re-estimates the model on samples drawn from the cases with\n\

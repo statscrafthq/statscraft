@@ -10,13 +10,16 @@
 //!   Simple and linear bounds hold at every trial point; a constrained function (computed by the
 //!   CONSTRAINED FUNCTIONS program from the parameters) is bounded by a constant and meets its
 //!   bound at the solution.
-//! - A squared loss gives the tables of NLR (asymptotic statistics, which ignore the bounds);
-//!   with a LOSS only the estimates, the iteration history and the stop are given, and BOOTSTRAP
-//!   adds standard errors, correlations and the 95% trimmed range from resamples: m = 10 p (p + 1)
-//!   / 2 by default; the covariance of the estimates S has the sums of cross products over the
-//!   m samples, the standard error is the root of s_jj / (m - 1), the correlation s_ij over the
-//!   root of s_ii s_jj, the trimmed range the extreme estimates left after the g = floor(0.025 m)
-//!   largest and smallest are removed.
+//! - A squared loss gives the tables of NLR (asymptotic statistics); the constraints met exactly
+//!   at the estimates are held fixed in them: the covariance is that of the directions they leave
+//!   free, a parameter they fix has no standard error and the residual df count the free
+//!   directions (the manual is silent here). With a LOSS only the estimates, the
+//!   iteration history and the stop are given, and BOOTSTRAP adds standard errors, correlations
+//!   and the 95% trimmed range from resamples: m = 10 p (p + 1) / 2 by default; the covariance
+//!   of the estimates S has the sums of cross products over the m samples, the standard error
+//!   is the root of s_jj / (m - 1), the correlation s_ij over the root of s_ii s_jj, the trimmed
+//!   range the extreme estimates left after the g = floor(0.025 m) largest and smallest are
+//!   removed.
 //! - OUTFILE has the parameters, SSE and NCASES; with BOOTSTRAP one case per sample after the
 //!   first, which holds the estimates.
 //!
@@ -285,7 +288,7 @@ fn feasible_start(x: &[f64], constraints: &[Inequality]) -> Option<Vec<f64>> {
 }
 
 /// An orthonormal basis of the null space of the rows `a` (as vectors of length `p`).
-fn null_space(rows: &[&Vec<f64>], p: usize) -> Vec<Vec<f64>> {
+pub(super) fn null_space(rows: &[&Vec<f64>], p: usize) -> Vec<Vec<f64>> {
     let mut basis: Vec<Vec<f64>> = Vec::new();
     let add = |v: Vec<f64>, basis: &mut Vec<Vec<f64>>| -> bool {
         let mut w = v;
@@ -749,6 +752,51 @@ impl Objective for Problem<'_> {
     }
 }
 
+/// The gradients of the constraints that hold with equality at `theta`: equalities, and bounds,
+/// linear constraints and constrained functions the estimates rest on (within the tolerance the
+/// solver keeps them, NFTOLERANCE for the constrained functions, whose gradient is a central
+/// difference).
+fn active_rows(
+    runner: &mut Runner,
+    theta: &[f64],
+    bounds: &Bounds,
+    used: &[usize],
+    nftol: f64,
+) -> Result<Vec<Vec<f64>>, Error> {
+    let p = theta.len();
+    let mut rows: Vec<Vec<f64>> = inequalities(bounds, p)
+        .into_iter()
+        .filter(|c| c.equality || (dot(&c.a, theta) - c.b).abs() <= 1e-9 * (1.0 + c.b.abs()))
+        .map(|c| c.a)
+        .collect();
+    if bounds.nonlinear.is_empty() {
+        return Ok(rows);
+    }
+    // a constrained function takes its value from the first case used
+    let value = |e: &Eval, k: usize| e.constraints[k][used[0]];
+    let at = runner.run(theta, false)?;
+    for &(k, lower, upper) in &bounds.nonlinear {
+        let c = value(&at, k);
+        let near = |edge: f64| {
+            edge.is_finite() && (c - edge).abs() <= nftol.max(1e-9) * (1.0 + edge.abs())
+        };
+        if !(lower == upper || near(lower) || near(upper)) {
+            continue;
+        }
+        let mut row = vec![0.0; p];
+        for (j, r) in row.iter_mut().enumerate() {
+            let h = crate::nlr::step_of(theta[j]);
+            let (mut up, mut down) = (theta.to_vec(), theta.to_vec());
+            up[j] += h;
+            down[j] -= h;
+            let (u, d) = (runner.run(&up, false)?, runner.run(&down, false)?);
+            *r = (value(&u, k) - value(&d, k)) / (2.0 * h);
+        }
+        rows.push(row);
+    }
+    Ok(rows)
+}
+
 /// How the whole estimation ended.
 struct Solution {
     theta: Vec<f64>,
@@ -1058,6 +1106,7 @@ impl Engine {
         let weights_sum_ok = used.iter().all(|&i| current.weight[i].is_finite());
         if squared && weights_sum_ok {
             let jac = crate::nlr::jacobian(&mut runner, &theta, &current, &y, &used, weights_vary)?;
+            let active = active_rows(&mut runner, &theta, &bounds, &used, settings.nftol)?;
             let stop = ended_text(solution.ended);
             tables.extend(self.statistics_tables(&Fit {
                 who: "CNLR",
@@ -1073,6 +1122,7 @@ impl Engine {
                 iterations: solution.history.len().saturating_sub(1),
                 runs: runner.runs,
                 stop,
+                active: &active,
             }));
         } else {
             tables.push(self.loss_tables(command, &names, &solution, runner.runs));

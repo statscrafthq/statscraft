@@ -392,6 +392,9 @@ pub(super) struct Fit<'a> {
     pub iterations: usize,
     pub runs: usize,
     pub stop: &'a str,
+    /// CNLR: the gradients of the constraints that hold with equality at the estimates. They are
+    /// held fixed: the statistics are those of the directions they leave free.
+    pub active: &'a [Vec<f64>],
 }
 
 /// How the iterations ended.
@@ -819,6 +822,7 @@ impl Engine {
             iterations: iteration,
             runs: runner.runs,
             stop: stop_text(stop),
+            active: &[],
         });
         if command.outfile.is_some() {
             self.outfile_cases(&names, &[(theta.clone(), ss, n as f64)])?;
@@ -844,23 +848,67 @@ impl Engine {
             iterations: iteration,
             runs,
             stop,
+            active,
         } = f;
         let (ss, iteration, runs) = (*ss, *iteration, *runs);
         let n = used.len();
         let p = theta.len();
+        // the directions the constraints that hold leave free (every parameter for NLR); a
+        // parameter they fix outright moves in none of them and has no standard error
+        let basis: Vec<Vec<f64>> = if active.is_empty() {
+            (0..p)
+                .map(|k| (0..p).map(|j| f64::from(u8::from(j == k))).collect())
+                .collect()
+        } else {
+            crate::cnlr::null_space(&active.iter().collect::<Vec<_>>(), p)
+        };
+        let q = basis.len();
+        let fixed: Vec<bool> = (0..p)
+            .map(|k| basis.iter().all(|z| z[k].abs() <= 1e-10))
+            .collect();
         // the statistics at the estimates
-        let df_res = (n - p) as f64;
+        let df_res = (n - q) as f64;
         let sum_w: f64 = used.iter().map(|&i| current.weight[i]).sum();
         let ss_unc: f64 = used.iter().map(|&i| current.weight[i] * y[i] * y[i]).sum();
         let y_bar = used.iter().map(|&i| current.weight[i] * y[i]).sum::<f64>() / sum_w;
         let ss_corrected = ss_unc - y_bar * y_bar * sum_w;
         let jtj = cross_products(&jac.j, p);
-        let covariance: Option<Matrix> = inverse_scaled(&jtj).map(|(inv, _)| {
-            let s2 = ss / df_res;
-            inv.iter()
-                .map(|r| r.iter().map(|v| v * s2).collect())
-                .collect()
-        });
+        // Z'J'JZ on the free directions Z, and the covariance Z (Z'J'JZ)^-1 Z' SSE / (n - q);
+        // with every direction free Z is the identity and this is (J'J)^-1 SSE / (n - p)
+        let reduced: Matrix = basis
+            .iter()
+            .map(|za| {
+                basis
+                    .iter()
+                    .map(|zb| {
+                        (0..p)
+                            .map(|r| za[r] * (0..p).map(|c| jtj[r][c] * zb[c]).sum::<f64>())
+                            .sum::<f64>()
+                    })
+                    .collect()
+            })
+            .collect();
+        let s2 = ss / df_res;
+        let covariance: Option<Matrix> = if q == 0 {
+            Some(vec![vec![0.0; p]; p])
+        } else {
+            inverse_scaled(&reduced).map(|(inv, _)| {
+                (0..p)
+                    .map(|r| {
+                        (0..p)
+                            .map(|c| {
+                                s2 * (0..q)
+                                    .map(|a| {
+                                        basis[a][r]
+                                            * (0..q).map(|b| inv[a][b] * basis[b][c]).sum::<f64>()
+                                    })
+                                    .sum::<f64>()
+                            })
+                            .collect()
+                    })
+                    .collect()
+            })
+        };
         if covariance.is_none() {
             self.warn(format!("{who}: the parameters cannot be told apart at the estimates (singular matrix), so no standard errors are shown"));
         }
@@ -868,6 +916,7 @@ impl Engine {
             .map(|k| {
                 covariance
                     .as_ref()
+                    .filter(|_| !fixed[k])
                     .map(|c| c[k][k])
                     .filter(|v| *v >= 0.0)
                     .map(f64::sqrt)
@@ -913,9 +962,9 @@ impl Engine {
         let rows = vec![
             vec![
                 text("Regression"),
-                Cell::Number(p as f64),
+                Cell::Number(q as f64),
                 number(ss_regression),
-                number(ss_regression / p as f64),
+                number(ss_regression / q as f64),
             ],
             vec![
                 text("Residual"),
@@ -976,13 +1025,22 @@ impl Engine {
             1,
             columns,
             rows,
-            Some("Asymptotic standard errors and confidence intervals.".into()),
+            Some(if active.is_empty() {
+                "Asymptotic standard errors and confidence intervals.".into()
+            } else {
+                "Asymptotic standard errors and confidence intervals, with the bounds met exactly at the estimates held fixed: a parameter they fix has none, and the degrees of freedom count only the free parameters.".into()
+            }),
         ));
-        if let Some(c) = &covariance {
+        if let Some(c) = &covariance
+            && q > 0
+        {
             let rows = (0..p)
                 .map(|a| {
                     let mut row = vec![text(&names[a])];
                     row.extend((0..p).map(|b| {
+                        if fixed[a] || fixed[b] {
+                            return Cell::Empty;
+                        }
                         let d = (c[a][a] * c[b][b]).sqrt();
                         number(c[a][b] / d)
                     }));
