@@ -60,16 +60,21 @@ struct Row {
     f: f64,
 }
 
-/// The weighted least squares fit on the columns that are not redundant.
+/// The weighted least squares fit on the columns that are not redundant. Every model here
+/// contains the constant, so the sums are taken around the weighted means: y always, and the
+/// columns after the intercept when there is one. A shift of y or of a covariate then moves
+/// only the intercept (or the group means) instead of swamping the sums of squares.
 struct Fit {
     /// The columns kept, in order.
     kept: Vec<usize>,
+    /// The weighted means taken off the kept columns (0 for the intercept and for columns
+    /// that are not centred).
+    means: Vec<f64>,
+    /// A'WA of the centred kept columns.
     xtx: Matrix,
-    xty: Vec<f64>,
-    yty: f64,
     /// N, the sum of the frequencies.
     n: f64,
-    /// (A'WA)^-1 and the coefficients on the kept columns.
+    /// (A'WA)^-1 and the least squares coefficients of y on the centred kept columns.
     inv: Matrix,
     coef: Vec<f64>,
     sse: f64,
@@ -78,25 +83,48 @@ struct Fit {
 }
 
 impl Fit {
-    /// Fits on the columns of `columns` (indices into each row's x).
-    fn new(rows: &[Row], columns: &[usize]) -> Option<Fit> {
+    /// Fits on the columns of `columns` (indices into each row's x). With `intercept` the
+    /// first of them is the column of ones and the others are centred; without it the
+    /// columns are group indicators that add up to the constant (BAYES ANOVA).
+    fn new(rows: &[Row], columns: &[usize], intercept: bool) -> Option<Fit> {
         let m = columns.len();
-        let mut cross = vec![vec![0.0; m]; m];
-        let mut xty = vec![0.0; m];
-        let (mut yty, mut n, mut sw, mut swy) = (0.0, 0.0, 0.0, 0.0);
+        let (mut n, mut sw, mut swy) = (0.0, 0.0, 0.0);
+        let mut sx = vec![0.0; m];
         for r in rows {
-            for (i, &a) in columns.iter().enumerate() {
-                xty[i] += r.w * r.x[a] * r.y;
-                for (j, &b) in columns.iter().enumerate() {
-                    cross[i][j] += r.w * r.x[a] * r.x[b];
-                }
-            }
-            yty += r.w * r.y * r.y;
             n += r.f;
             sw += r.w;
             swy += r.w * r.y;
+            for (i, &a) in columns.iter().enumerate() {
+                sx[i] += r.w * r.x[a];
+            }
         }
-        // a column whose residual on the earlier ones is below 1e-10 of its size is redundant
+        if sw <= 0.0 {
+            return None;
+        }
+        let my = swy / sw;
+        let means: Vec<f64> = (0..m)
+            .map(|i| if intercept && i > 0 { sx[i] / sw } else { 0.0 })
+            .collect();
+        let mut cross = vec![vec![0.0; m]; m];
+        let mut xty = vec![0.0; m];
+        let mut sst = 0.0;
+        for r in rows {
+            let d = r.y - my;
+            let xc: Vec<f64> = columns
+                .iter()
+                .zip(&means)
+                .map(|(&a, mean)| r.x[a] - mean)
+                .collect();
+            for ((t, row), a) in xty.iter_mut().zip(cross.iter_mut()).zip(&xc) {
+                *t += r.w * a * d;
+                for (c, b) in row.iter_mut().zip(&xc) {
+                    *c += r.w * a * b;
+                }
+            }
+            sst += r.w * d * d;
+        }
+        // a column whose residual on the earlier ones is below 1e-10 of its centred size is
+        // redundant
         let mut swept = cross.clone();
         let mut kept_at = Vec::new();
         for i in 0..m {
@@ -111,21 +139,24 @@ impl Fit {
             .collect();
         let xty: Vec<f64> = kept_at.iter().map(|&i| xty[i]).collect();
         let (inv, _) = inverse_scaled(&xtx)?;
-        let coef: Vec<f64> = inv
+        let centred = mat_vec(&inv, &xty);
+        let fitted = dot(&centred, &xty);
+        // y = (y - mean) + mean: the constant is the intercept alone, or the sum of the
+        // group indicators
+        let coef: Vec<f64> = kept_at
             .iter()
-            .map(|row| row.iter().zip(&xty).map(|(a, b)| a * b).sum())
+            .zip(&centred)
+            .map(|(&i, c)| if !intercept || i == 0 { c + my } else { *c })
             .collect();
-        let fitted: f64 = coef.iter().zip(&xty).map(|(a, b)| a * b).sum();
         Some(Fit {
             kept: kept_at.iter().map(|&i| columns[i]).collect(),
+            means: kept_at.iter().map(|&i| means[i]).collect(),
             xtx,
-            xty,
-            yty,
             n,
             inv,
             coef,
-            sse: (yty - fitted).max(0.0),
-            sst: yty - swy * swy / sw,
+            sse: (sst - fitted).max(0.0),
+            sst,
         })
     }
 
@@ -168,48 +199,101 @@ fn method_name(prior: GPrior) -> String {
     }
 }
 
-/// The normal-gamma posterior: coefficients t with 2a df, center `theta`, scale b/a `v`.
+/// The normal-gamma posterior: coefficients t with 2a df, center `theta`, scale b/a `v`, on
+/// the raw columns. The same on the centred columns of the fit (`means` taken off) gives the
+/// predictions without the loss of digits a shifted regressor would cause.
 struct Linear {
     theta: Vec<f64>,
     v: Matrix,
+    means: Vec<f64>,
+    centred_theta: Vec<f64>,
+    centred_v: Matrix,
     a: f64,
     b: f64,
 }
 
+/// The coefficients and matrix on the raw columns from those on the centred ones: b = T c,
+/// where the intercept (first) takes off sum(mean_j c_j) and the others stay; V = T Vc T'.
+fn uncentre(means: &[f64], theta: &[f64], v: &Matrix) -> (Vec<f64>, Matrix) {
+    let k = theta.len();
+    let mut raw = theta.to_vec();
+    if k > 0 {
+        raw[0] -= dot(means, theta);
+    }
+    let mut v = v.clone();
+    let row: Vec<f64> = (0..k)
+        .map(|j| (0..k).map(|l| means[l] * v[l][j]).sum::<f64>())
+        .collect();
+    for (j, r) in row.iter().enumerate() {
+        v[0][j] -= r;
+    }
+    let column: Vec<f64> = v.iter().map(|r| dot(r, means)).collect();
+    for (i, c) in column.iter().enumerate() {
+        v[i][0] -= c;
+    }
+    (raw, v)
+}
+
 impl Linear {
-    fn reference(fit: &Fit) -> Linear {
+    fn new(means: &[f64], centred_theta: Vec<f64>, centred_v: Matrix, a: f64, b: f64) -> Linear {
+        let (theta, v) = uncentre(means, &centred_theta, &centred_v);
         Linear {
-            theta: fit.coef.clone(),
-            v: fit.inv.clone(),
-            a: (fit.n - fit.kept.len() as f64) / 2.0,
-            b: fit.sse / 2.0,
+            theta,
+            v,
+            means: means.to_vec(),
+            centred_theta,
+            centred_v,
+            a,
+            b,
         }
     }
 
-    /// The conjugate update with prior mean `m0` and matrix `v0` on the kept columns.
+    fn reference(fit: &Fit) -> Linear {
+        Linear::new(
+            &fit.means,
+            fit.coef.clone(),
+            fit.inv.clone(),
+            (fit.n - fit.kept.len() as f64) / 2.0,
+            fit.sse / 2.0,
+        )
+    }
+
+    /// The conjugate update with prior mean `m0` and matrix `v0` on the kept raw columns,
+    /// carried out on the centred columns of the fit (c = T^-1 b, so the prior precision is
+    /// T' V0^-1 T). b1 = b0 + (SSE + (theta - coef)'A'WA(theta - coef) + (b - m0)'V0^-1(b - m0))/2,
+    /// the same as b0 + (m0'V0^-1 m0 + y'Wy - theta'(V0^-1 + A'WA) theta)/2 without its
+    /// cancellation.
     fn conjugate(fit: &Fit, m0: &[f64], v0: &Matrix, a0: f64, b0: f64) -> Option<Linear> {
         let (v0inv, _) = inverse_scaled(v0)?;
-        let precision: Matrix = v0inv
-            .iter()
-            .zip(&fit.xtx)
-            .map(|(a, b)| a.iter().zip(b).map(|(x, y)| x + y).collect())
+        let m = &fit.means;
+        let k = m.len();
+        let precision: Matrix = (0..k)
+            .map(|i| {
+                (0..k)
+                    .map(|j| {
+                        v0inv[i][j] - m[i] * v0inv[0][j] - m[j] * v0inv[i][0]
+                            + m[i] * m[j] * v0inv[0][0]
+                            + fit.xtx[i][j]
+                    })
+                    .collect()
+            })
             .collect();
         let (v, _) = inverse_scaled(&precision)?;
-        let prior_part = mat_vec(&v0inv, m0);
-        let right: Vec<f64> = prior_part
-            .iter()
-            .zip(&fit.xty)
-            .map(|(a, b)| a + b)
+        let raw_part = mat_vec(&v0inv, m0);
+        let fitted_part = mat_vec(&fit.xtx, &fit.coef);
+        let right: Vec<f64> = (0..k)
+            .map(|i| raw_part[i] - m[i] * raw_part[0] + fitted_part[i])
             .collect();
         let theta = mat_vec(&v, &right);
-        let b =
-            b0 + (dot(m0, &prior_part) + fit.yty - dot(&theta, &mat_vec(&precision, &theta))) / 2.0;
-        Some(Linear {
-            theta,
-            v,
-            a: a0 + fit.n / 2.0,
-            b,
-        })
+        let from_fit: Vec<f64> = theta.iter().zip(&fit.coef).map(|(t, c)| t - c).collect();
+        let (raw, _) = uncentre(m, &theta, &v);
+        let from_prior: Vec<f64> = raw.iter().zip(m0).map(|(t, c)| t - c).collect();
+        let b = b0
+            + (fit.sse
+                + dot(&from_fit, &mat_vec(&fit.xtx, &from_fit))
+                + dot(&from_prior, &mat_vec(&v0inv, &from_prior)))
+                / 2.0;
+        Some(Linear::new(m, theta, v, a0 + fit.n / 2.0, b))
     }
 
     fn coefficient(&self, i: usize, alpha: f64) -> Posterior {
@@ -225,10 +309,11 @@ impl Linear {
         inverse_gamma_posterior(self.a, self.b, alpha)
     }
 
-    /// The center and squared scale of the prediction at `x` (kept columns).
+    /// The center and squared scale of the prediction at `x` (kept raw columns).
     fn prediction(&self, x: &[f64]) -> (f64, f64) {
-        let spread = 1.0 + dot(x, &mat_vec(&self.v, x));
-        (dot(x, &self.theta), self.b / self.a * spread)
+        let x: Vec<f64> = x.iter().zip(&self.means).map(|(x, m)| x - m).collect();
+        let spread = 1.0 + dot(&x, &mat_vec(&self.centred_v, &x));
+        (dot(&x, &self.centred_theta), self.b / self.a * spread)
     }
 
     /// The Bayesian F test of the kept coefficients `which` at the values `c`: F, df1, df2.
@@ -695,8 +780,8 @@ impl Engine {
             })
             .collect();
         let all: Vec<usize> = (0..k).collect();
-        let fit =
-            Fit::new(&rows, &all).ok_or_else(|| Error("BAYES ANOVA: no valid cases".into()))?;
+        let fit = Fit::new(&rows, &all, false)
+            .ok_or_else(|| Error("BAYES ANOVA: no valid cases".into()))?;
         let labels: Vec<String> = groups.iter().map(|g| run.shown.value(&factor, g)).collect();
         let mut out = Vec::new();
         if c.analysis.factor() {
@@ -855,7 +940,7 @@ impl Engine {
             })
             .collect();
         let columns: Vec<usize> = (0..names.len()).collect();
-        let fit = Fit::new(&rows, &columns)
+        let fit = Fit::new(&rows, &columns, true)
             .ok_or_else(|| Error("BAYES REGRESSION: no valid cases".into()))?;
         let p = fit.kept.len() as f64 - 1.0;
         let mut out = Vec::new();
@@ -878,7 +963,7 @@ impl Engine {
                 for (t, term) in terms.iter().enumerate() {
                     let fewer: Vec<usize> =
                         (0..names.len()).filter(|&i| owner[i] != Some(t)).collect();
-                    let (r2, bf1) = match Fit::new(&rows, &fewer) {
+                    let (r2, bf1) = match Fit::new(&rows, &fewer, true) {
                         Some(sub) => {
                             let p1 = sub.kept.len() as f64 - 1.0;
                             let ln1 = if p1 == 0.0 {
