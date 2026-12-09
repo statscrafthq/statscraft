@@ -1900,7 +1900,8 @@ fn within_case_exact(
     let tail = crate::npar_exact::within_case_tail(blocks, &observed, 4e8);
     if tail.is_none() {
         run.warnings.push(format!(
-            "/METHOD: the exact significance of the {name} needs too many steps for these cases; the asymptotic one is shown"
+            "/METHOD: the exact significance of the {name} needs more than 400000000 steps or {} states in memory for these cases; the asymptotic one is shown",
+            crate::npar_exact::MOST_STATES
         ));
     }
     tail

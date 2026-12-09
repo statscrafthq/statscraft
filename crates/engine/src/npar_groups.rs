@@ -800,7 +800,8 @@ pub(crate) fn groups(
                     let tail = d.kruskal_exact(3e7);
                     if tail.is_none() {
                         run.warnings.push(format!(
-                            "/METHOD: the exact significance of the Kruskal-Wallis test of {name} needs too many steps; the asymptotic one is shown"
+                            "/METHOD: the exact significance of the Kruskal-Wallis test of {name} needs more than 30000000 steps or {} states in memory; the asymptotic one is shown",
+                            crate::npar_exact::MOST_STATES
                         ));
                     }
                     tail
@@ -857,7 +858,8 @@ pub(crate) fn groups(
                         let tail = d.jonckheere_exact(t, 3e7);
                         if tail.is_none() {
                             run.warnings.push(format!(
-                                "/METHOD: the exact significance of the Jonckheere-Terpstra test of {name} needs too many steps; the asymptotic one is shown"
+                                "/METHOD: the exact significance of the Jonckheere-Terpstra test of {name} needs more than 30000000 steps or {} states in memory; the asymptotic one is shown",
+                                crate::npar_exact::MOST_STATES
                             ));
                         }
                         tail

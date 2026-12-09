@@ -9,6 +9,12 @@
 //! equal probability.
 
 use crate::ctables::FastMap;
+
+/// The most distinct states the Kruskal-Wallis, Jonckheere-Terpstra and within-case walks keep
+/// at once: with its key and map entry a state takes about 100 bytes and two maps live at a
+/// time, so about 200 MB at most. The step budgets alone let a walk of 43 cases in three groups
+/// reach 1.4 GB.
+pub(crate) const MOST_STATES: usize = 1_000_000;
 use crate::npar_tests::ln_choose;
 
 /// The probability that the sum of squared column sums is at least the observed one, and
@@ -109,6 +115,9 @@ fn within_case_walk(blocks: &[(Vec<i64>, u64)], observed: &[i64], budget: f64) -
                             next.insert(moved.clone(), probability * share);
                         }
                     }
+                }
+                if next.len() > MOST_STATES {
+                    return None;
                 }
             }
             states = next;
@@ -580,6 +589,9 @@ fn kruskal_walk(
                 }
                 *next.entry(moved).or_insert(0.0) += weight * ways;
             }
+            if next.len() > MOST_STATES {
+                return None;
+            }
         }
         states = next;
         seen += t;
@@ -702,6 +714,9 @@ fn jonckheere_walk(
                 }
                 moved[k - 1] += gain;
                 *next.entry(moved).or_insert(0.0) += weight * ways;
+            }
+            if next.len() > MOST_STATES {
+                return None;
             }
         }
         states = next;

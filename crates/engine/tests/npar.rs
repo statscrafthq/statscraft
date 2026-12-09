@@ -912,10 +912,17 @@ NPAR TESTS /K-W=x BY g(1,4) /J-T=x BY g(1,4) /COCHRAN=p1 p2 p3 p4 p5 /MH=a WITH 
         assert!(
             warnings
                 .iter()
-                .any(|w| w.contains(test) && w.contains("needs too many steps")),
+                .any(|w| w.contains(test) && w.contains("needs ")),
             "{test}: {warnings:?}"
         );
     }
+    // the walks that keep states name the limits
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("Kruskal-Wallis") && w.contains("states in memory")),
+        "{warnings:?}"
+    );
 }
 
 #[test]
