@@ -2653,6 +2653,7 @@ impl Engine {
                 decorations: Vec::new(),
                 style: Default::default(),
                 decimal_comma: false,
+                as_written: Vec::new(),
             }
         };
         if command.display {
@@ -2800,6 +2801,7 @@ impl Engine {
                 decorations: Vec::new(),
                 style: Default::default(),
                 decimal_comma: false,
+                as_written: Vec::new(),
             });
         }
         if command.print.classification {
@@ -2858,6 +2860,7 @@ impl Engine {
                 decorations: Vec::new(),
                 style: Default::default(),
                 decimal_comma: false,
+                as_written: Vec::new(),
             });
         }
 

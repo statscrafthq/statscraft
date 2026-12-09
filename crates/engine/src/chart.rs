@@ -462,6 +462,7 @@ impl Chart {
             decorations: Vec::new(),
             style: Default::default(),
             decimal_comma: false,
+            as_written: Vec::new(),
         }
     }
 }

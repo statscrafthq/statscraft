@@ -2,7 +2,7 @@
 //! `statscraft run`, the window's Run button and the window's live session. Splits, selects,
 //! parses and executes; a run is all or nothing.
 
-use crate::{Cell, Changes, Engine, Table, cell_text, label_lines};
+use crate::{Cell, Changes, Engine, Table, cell_text, header_text};
 use serde::{Deserialize, Serialize};
 use statscraft_data::Dataset;
 use statscraft_syntax::{Command, RawCommand, SyntaxError};
@@ -315,10 +315,14 @@ pub(crate) fn markdown(out: &mut String, table: &Table) {
     let _ = writeln!(out, "### {}\n", table.title);
     // a pipe in a header is escaped as in a cell: a variable label with one split the header;
     // a line break of a label is <br>, as a table row is one line
-    let titles: Vec<String> = table
-        .column_titles()
-        .iter()
-        .map(|title| label_lines(title).replace('|', "\\|").replace('\n', "<br>"))
+    let titles: Vec<String> = (0..table.columns.len())
+        .map(|i| {
+            let mut path = table.column_groups.get(i).cloned().unwrap_or_default();
+            path.push(table.columns[i].clone());
+            path.retain(|level| !level.is_empty());
+            let shown: Vec<String> = path.iter().map(|l| header_text(table, l)).collect();
+            shown.join(" / ").replace('|', "\\|").replace('\n', "<br>")
+        })
         .collect();
     let _ = writeln!(out, "| {} |", titles.join(" | "));
     let _ = writeln!(out, "|{}", " --- |".repeat(table.columns.len()));

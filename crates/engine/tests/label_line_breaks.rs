@@ -156,3 +156,42 @@ fn an_oms_data_file_keeps_a_row_label_as_written() {
     assert!(!texts.iter().any(|t| t.contains('\n')), "{texts:?}");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn a_string_value_shown_as_a_category_keeps_a_backslash_n() {
+    // a value with no value label is data, not a label: no break, in rows or columns; a value
+    // label of a string value still breaks
+    let source = "DATA LIST LIST /path (A8) kind (A8).
+BEGIN DATA
+'C:\\new' 'a\\nb'
+'C:\\old' 'x'
+END DATA.
+VALUE LABELS path 'C:\\old' 'Old \\n folder'.
+CROSSTABS path BY kind.
+";
+    let result = Session::default().run(source, None).unwrap();
+    let table = (result.commands.iter())
+        .flat_map(|c| &c.tables)
+        .find(|t| {
+            t.rows
+                .iter()
+                .any(|r| r.contains(&Cell::Text("C:\\new".into())))
+        })
+        .expect("the crosstabulation")
+        .clone();
+    let shown: Vec<String> = (0..table.rows.len())
+        .flat_map(|r| (0..table.row_headers).map(move |c| (r, c)))
+        .map(|(r, c)| cell_text(&table, r, c))
+        .collect();
+    assert!(shown.contains(&"C:\\new".to_string()), "{shown:?}");
+    assert!(shown.contains(&"Old\nfolder".to_string()), "{shown:?}");
+    let headers: Vec<String> = header_rows(&table)
+        .into_iter()
+        .flatten()
+        .map(|cell| cell.label)
+        .collect();
+    assert!(headers.contains(&"a\\nb".to_string()), "{headers:?}");
+    let markdown = result.output(false, false);
+    assert!(markdown.contains("| C:\\new |"), "{markdown}");
+    assert!(markdown.contains("a\\nb"), "{markdown}");
+}

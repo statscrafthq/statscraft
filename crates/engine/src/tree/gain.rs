@@ -387,6 +387,7 @@ impl Context<'_> {
                     decorations: Vec::new(),
                     style: Default::default(),
                     decimal_comma: false,
+                    as_written: Vec::new(),
                 });
                 let mut series = vec![Series {
                     name: self.class_labels[j].clone(),
@@ -533,6 +534,7 @@ impl Context<'_> {
             decorations: Vec::new(),
             style: Default::default(),
             decimal_comma: false,
+            as_written: Vec::new(),
         }
     }
 
@@ -612,6 +614,7 @@ impl Context<'_> {
             decorations: Vec::new(),
             style: Default::default(),
             decimal_comma: false,
+            as_written: Vec::new(),
         }
     }
 

@@ -1,0 +1,1 @@
+- A string value with no value label shown as a row or column category (as in CROSSTABS or CTABLES) keeps a `\n` as written; only labels break there.

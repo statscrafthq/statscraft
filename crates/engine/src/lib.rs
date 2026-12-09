@@ -199,7 +199,7 @@ pub use html::{
 pub use output_docs::{KeptDocument, KeptOutput, OutputDocument};
 pub use random::RandomState;
 use serde::{Deserialize, Serialize};
-use statscraft_data::{Dataset, Measure, MissingValues, Value};
+use statscraft_data::{Dataset, Measure, MissingValues, Value, Values};
 use statscraft_syntax as syntax;
 use statscraft_syntax::{Bound, Command, VarItem};
 
@@ -260,6 +260,10 @@ pub struct Table {
     /// The numbers stay raw.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub decimal_comma: bool,
+    /// Row and column labels that are string values of the data, not labels: their "\n"
+    /// shows as written, not as a line break (`label_lines`). Filled by `Engine::execute`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub as_written: Vec<String>,
 }
 
 /// The statistics behind the cells of a table, for plugins. Rows and columns count as in
@@ -715,13 +719,22 @@ pub fn header_rows(table: &Table) -> Vec<Vec<HeaderCell>> {
                     _ => cells.push(HeaderCell {
                         first: column,
                         span: 1,
-                        label: label_lines(label(column, level)),
+                        label: header_text(table, label(column, level)),
                     }),
                 }
             }
             cells
         })
         .collect()
+}
+
+/// A header or row label as shown: a label with its line breaks, a data value as written.
+pub(crate) fn header_text(table: &Table, text: &str) -> String {
+    if table.as_written.iter().any(|w| w == text) {
+        text.to_string()
+    } else {
+        label_lines(text)
+    }
 }
 
 /// A label as shown in a header or row label cell: the manual lets a variable or value label
@@ -822,7 +835,7 @@ pub fn cell_text(table: &Table, row: usize, column: usize) -> String {
         .and_then(|f| f.get(column))
         .filter(|f| !f.is_empty());
     match (&table.rows[row][column], format) {
-        (Cell::Text(t), _) if column < table.row_headers => label_lines(t),
+        (Cell::Text(t), _) if column < table.row_headers => header_text(table, t),
         (Cell::Text(t), _) => t.clone(),
         (Cell::Number(n), Some(format)) => {
             format_value_decimal(*n, format, true, table.decimal_comma)
@@ -1203,6 +1216,7 @@ impl Engine {
         let mut tables = result?;
         for table in &mut tables {
             table.title = title_line(&table.title);
+            self.mark_written_values(table);
         }
         if !tables.is_empty() {
             self.warn_extreme_values(command);
@@ -1217,6 +1231,46 @@ impl Engine {
         }
         tables.iter_mut().for_each(significance_formats);
         Ok(tables)
+    }
+
+    /// The row and column labels of `table` that hold "\n" and are a string value of the data
+    /// that no variable or value label reads: a category shown by its value, so its "\n" stays
+    /// as written (`Table::as_written`). The labels themselves break there.
+    fn mark_written_values(&self, table: &mut Table) {
+        let Some(data) = self.dataset.as_ref() else {
+            return;
+        };
+        let rows = table
+            .rows
+            .iter()
+            .flat_map(|r| r.iter().take(table.row_headers));
+        let mut texts: Vec<String> = rows
+            .filter_map(|cell| match cell {
+                Cell::Text(t) => Some(t),
+                _ => None,
+            })
+            .chain(table.columns.iter())
+            .chain(table.column_groups.iter().flatten())
+            .filter(|t| t.contains("\\n"))
+            .cloned()
+            .collect();
+        if texts.is_empty() {
+            return;
+        }
+        texts.sort();
+        texts.dedup();
+        let variables: Vec<_> = data.variables().collect();
+        texts.retain(|text| {
+            let labelled = variables.iter().any(|v| {
+                v.label() == Some(text.as_str()) || v.value_labels().iter().any(|(_, l)| l == text)
+            });
+            let value = variables.iter().any(|v| match v.values() {
+                Values::String(values) => values.iter().any(|s| s.trim_end() == text.trim_end()),
+                Values::Numeric(_) => false,
+            });
+            value && !labelled
+        });
+        table.as_written = texts;
     }
 
     /// Sums of squares of values beyond about 1e100 overflow, and below about 1e-100 vanish, so

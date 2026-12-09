@@ -762,6 +762,7 @@ fn chi_square_table(
         decorations: Vec::new(),
         style: Default::default(),
         decimal_comma: false,
+        as_written: Vec::new(),
     })
 }
 
@@ -1057,6 +1058,7 @@ fn comparison_table(
         decorations: Vec::new(),
         style: Default::default(),
         decimal_comma: false,
+        as_written: Vec::new(),
     }
 }
 
