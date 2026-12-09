@@ -47,6 +47,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - [VARCOMP](docs/commands/varcomp.md) gives the same components for a random slope on a covariate in any units: MINQUE no longer drops the slope, the ANOVA method no longer refuses the design, and ML and REML keep their covariance matrix.
 - GLM and MANOVA repeated measures leave the multivariate tests and Mauchly's test empty, with a note, when the error has fewer degrees of freedom than transformed variables; the univariate tests stay.
 - [GLM](docs/commands/glm.md) and [MANOVA](docs/commands/manova.md) repeated measures no longer show a negative Huynh-Feldt epsilon or degrees of freedom when the error has few degrees of freedom: the epsilon is 1 where its denominator vanishes and empty, with a note, where it is undefined.
+- SURVIVAL refuses WRITE together with CALCULATE=COMPARE, which computes no survival tables to write.
 - [SURVIVAL](docs/commands/survival.md) leaves a Wilcoxon (Gehan) comparison empty, with a note, where its cases weigh 1 or less in all, instead of a negative statistic.
 
 ## 0.62.0 (2026-12-08)

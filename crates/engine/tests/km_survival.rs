@@ -764,3 +764,15 @@ fn a_comparison_of_cases_weighing_one_or_less_is_left_empty() {
         );
     }
 }
+
+#[test]
+fn write_is_refused_when_calculate_asks_for_comparisons_only() {
+    let (_, errors) = parse(
+        "SURVIVAL weeks BY plan(1,3) /INTERVAL=THRU 30 BY 5 /STATUS=outcome(1) /COMPARE \
+         /CALCULATE=COMPARE /WRITE=BOTH.",
+    );
+    assert!(
+        errors.iter().any(|e| e.message.contains("cannot WRITE")),
+        "{errors:?}"
+    );
+}

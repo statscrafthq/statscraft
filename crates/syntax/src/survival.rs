@@ -646,6 +646,12 @@ pub(crate) fn survival(p: &mut Parser) -> PResult<Command> {
     if command.compare_only && command.compare.is_none() {
         return Err(missing("COMPARE when CALCULATE asks for comparisons only"));
     }
+    if command.compare_only && command.write != SurvivalWrite::None {
+        return Err(SyntaxError::new(
+            p.span(),
+            "SURVIVAL cannot WRITE survival tables when CALCULATE=COMPARE asks for comparisons only",
+        ));
+    }
     if !calculate || command.compare.is_none() {
         // CALCULATE without COMPARE changes nothing
         (command.approximate, command.pairwise) = (false, false);
