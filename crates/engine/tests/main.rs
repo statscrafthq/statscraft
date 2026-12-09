@@ -294,6 +294,7 @@ mod unicode_roundtrip;
 mod update_r;
 mod user_missing_equivalence;
 mod varcomp;
+mod varcomp_units;
 mod vega_lite;
 mod verify;
 mod weights_r;

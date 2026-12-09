@@ -31,9 +31,10 @@
 //!   rows and the error row give a square system for the variances.
 
 use crate::glm::{
-    Fit, Part, between_factors, default_terms, effects_of, ginverse, intercept_term, model_data,
+    Fit, Part, between_factors, default_terms, effects_of, ginverse, ginverse_scaled,
+    intercept_term, model_data,
 };
-use crate::matrix::{Matrix, inverse, multiply, transpose};
+use crate::matrix::{Matrix, inverse, inverse_scaled, multiply, transpose};
 use crate::mixed::{cholesky_inverse, matrix_table};
 use crate::npar_tests::text;
 use crate::regression::{plain, table};
@@ -179,7 +180,8 @@ impl Model {
         }
         s[k][k] = *tr_r2;
         q[k] = u_r2[y][y];
-        let (inv, _) = ginverse(&s, 1e-10);
+        // scaled to a unit diagonal: a covariate in other units scales its rows, not the rank
+        let (inv, _) = ginverse_scaled(&s, 1e-10);
         Some(
             inv.iter()
                 .map(|row| row.iter().zip(&q).map(|(a, b)| a * b).sum())
@@ -391,16 +393,20 @@ fn maximize(
             c.iterate
         ));
     }
-    let cov = inverse(&negated(&e.fisher)).map(|(inv, _)| {
-        let s2 = th[k];
-        let mut j = vec![vec![0.0; k + 1]; k + 1];
-        for i in 0..k {
-            j[i][i] = s2;
-            j[i][k] = th[i];
-        }
-        j[k][k] = 1.0;
-        multiply(&multiply(&j, &inv), &transpose(&j))
-    });
+    // scaled to a unit diagonal first, so a covariate's units do not make it look singular
+    let information = negated(&e.fisher);
+    let cov = inverse_scaled(&information)
+        .or_else(|| inverse(&information))
+        .map(|(inv, _)| {
+            let s2 = th[k];
+            let mut j = vec![vec![0.0; k + 1]; k + 1];
+            for i in 0..k {
+                j[i][i] = s2;
+                j[i][k] = th[i];
+            }
+            j[k][k] = 1.0;
+            multiply(&multiply(&j, &inv), &transpose(&j))
+        });
     if cov.is_none() {
         warnings.push(
             "VARCOMP: the information matrix is singular; the asymptotic covariance matrix is left out"
@@ -794,7 +800,8 @@ fn anova_estimates(sources: &[Source], random: &[bool], mse: f64) -> Result<Vec<
     error_row[k] = 1.0;
     e.push(error_row);
     ms.push(mse);
-    let (inv, _) = inverse(&e).ok_or_else(|| {
+    // scaled first: a random slope's coefficients grow with the square of its covariate's units
+    let (inv, _) = inverse_scaled(&e).or_else(|| inverse(&e)).ok_or_else(|| {
         Error(
             "VARCOMP: the equations of the random rows and the error row have no unique solution"
                 .into(),

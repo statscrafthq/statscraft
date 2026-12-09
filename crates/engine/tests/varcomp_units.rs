@@ -1,0 +1,123 @@
+//! VARCOMP with a random slope on a covariate in large or small units. Invented data (33 cases,
+//! 7 subjects, 3 treatments). Changing the units of x by c leaves every other component as it is
+//! and divides the slope variance by c squared, for every method but MINQUE(1) (whose prior
+//! weight of 1 depends on the units). The numbers at c = 1 are from R, written out from the
+//! definitions and lme4: lab/oracles/varcomp-1, with its output.
+
+use crate::common::{find, label, num, run_on};
+use statscraft_engine::Table;
+
+const DATA: &str = "DATA LIST FREE / y trt s x w.
+BEGIN DATA
+15.57 1 1 4.1 1
+20.29 2 1 9.6 1.8
+15.45 3 1 5.6 1
+17.02 1 1 6 2.1
+15.65 2 1 6 2
+19.62 3 2 8.7 2.3
+10.67 1 2 1.5 1.2
+14.78 2 2 2.7 1.6
+18.57 3 2 8.7 1.6
+20.6 1 3 8.5 1.4
+13.04 2 3 1.1 0.7
+12.09 3 3 2.3 1
+19.84 1 3 8.8 0.7
+15.38 2 3 2.4 1.3
+18.51 3 3 9.9 1.7
+15.74 1 4 6.3 1.4
+14.42 2 4 3.6 2.2
+12.83 3 4 5.8 1.8
+13.99 1 4 7.8 0.6
+17.67 2 4 9.3 1.5
+15.21 3 5 7.4 1.5
+14.14 1 5 7.3 2.4
+17.84 2 5 7.6 1
+5.42 3 6 1.1 1.9
+8.88 1 6 2 1.7
+8.14 2 6 1.8 1.3
+7.23 3 6 5.6 2
+7.23 1 6 3.5 2.3
+9.1 2 6 2 1.2
+11.52 3 7 5.5 2.3
+13.66 1 7 3.1 0.9
+14.15 2 7 3.9 0.9
+13.36 3 7 6 1.6
+END DATA.
+";
+
+fn run(c: &str, method: &str) -> Vec<Table> {
+    run_on(
+        DATA,
+        &format!(
+            "COMPUTE xx = x * {c}.\nVARCOMP y BY trt s WITH xx /RANDOM=s /METHOD={method} \
+             /DESIGN=trt xx s xx*s.\n"
+        ),
+    )
+}
+
+/// Var(s), Var(xx * s) and Var(Error).
+fn estimates(tables: &[Table]) -> [f64; 3] {
+    let t = find(tables, "Variance Estimates");
+    let get = |name: &str| {
+        num(&t
+            .rows
+            .iter()
+            .find(|r| label(&r[0]) == name)
+            .unwrap_or_else(|| panic!("no {name}"))[1])
+    };
+    [get("Var(s)"), get("Var(xx * s)"), get("Var(Error)")]
+}
+
+fn close(actual: f64, expected: f64, tolerance: f64) {
+    assert!(
+        (actual - expected).abs() <= tolerance * expected.abs().max(1e-300),
+        "{actual} vs {expected}"
+    );
+}
+
+#[test]
+fn a_random_slope_in_other_units_keeps_every_component() {
+    // R at c = 1; the Type III numbers are the engine's own at c = 1
+    for (method, base) in [
+        ("MINQUE(0)", Some([9.917405756, -0.1436865763, 1.946068543])),
+        ("SSTYPE(1)", Some([1.074168299, 0.1334949243, 1.07548549])),
+        ("SSTYPE(3)", None),
+        ("REML", Some([3.447607157, 0.1012997415, 1.110312958])),
+    ] {
+        let at_one = estimates(&run("1", method));
+        if let Some(base) = base {
+            for k in 0..3 {
+                close(at_one[k], base[k], 1e-6);
+            }
+        }
+        for c in [1e7, 1e-7] {
+            let got = estimates(&run(&format!("{c:E}"), method));
+            close(got[0], at_one[0], 1e-6);
+            close(got[1] * c * c, at_one[1], 1e-6);
+            close(got[2], at_one[2], 1e-6);
+        }
+    }
+}
+
+#[test]
+fn the_reml_covariance_of_a_random_slope_follows_its_units() {
+    let matrix = |tables: &[Table]| -> Vec<Vec<f64>> {
+        find(tables, "Asymptotic Covariance Matrix")
+            .rows
+            .iter()
+            .map(|r| r[1..4].iter().map(num).collect())
+            .collect()
+    };
+    let at_one = matrix(&run("1", "REML"));
+    for c in [1e7, 1e-7] {
+        let tables = run(&format!("{c:E}"), "REML");
+        let got = matrix(&tables);
+        // the slope variance is in units of 1 / c^2, so its row and column scale by c^2
+        let unit = |i: usize| if i == 1 { c * c } else { 1.0 };
+        for i in 0..3 {
+            for j in 0..3 {
+                close(got[i][j] * unit(i) * unit(j), at_one[i][j], 1e-5);
+            }
+        }
+    }
+}
