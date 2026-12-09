@@ -3179,7 +3179,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  case of the axes as directions. The start is classical scaling of the mean scalar products of all matrices, after\n\
                  each got the smallest constant that makes it a metric. Iterations stop when S-stress improves by less\n\
                  than CONVERGE, falls to STRESSMIN or after ITER; DIMENS(min,max) solves from max down to min (1 only\n\
-                 for EUCLID), each smaller solution from the first dimensions of the one before.\n\
+                 for EUCLID), each smaller solution from the first dimensions of the one before. NOULB and CONSTRAIN\n\
+                 are accepted in CRITERIA but change nothing, with a warning.\n\
                  Tables per dimensionality: Iteration History (S-stress and its improvement), Stress and Squared\n\
                  Correlation (RSQ) in Distances per matrix (Kruskal's stress formula 1 and the squared correlation of\n\
                  disparities and distances, with their average), Stimulus Coordinates, for INDSCAL and AINDS Subject Weights and for ASCAL and AINDS Stimulus Weights;\n\

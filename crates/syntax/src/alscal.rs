@@ -67,6 +67,8 @@ pub struct Alscal {
     pub matrix_in: Option<Option<String>>,
     /// `/FILE`: the configuration and weights file the iterations start from.
     pub file: Option<AlscalFile>,
+    /// CRITERIA keywords that are read but change nothing here (NOULB, CONSTRAIN), for a warning.
+    pub no_effect: Vec<String>,
 }
 
 /// `/FILE=file [CONFIG | ROWCONF] [SUBJWGHT]`: what is read from the configuration/weights file.
@@ -144,6 +146,7 @@ pub(crate) fn alscal(p: &mut Parser) -> PResult<Command> {
         outfile: None,
         matrix_in: None,
         file: None,
+        no_effect: Vec::new(),
     };
     let mut first = true;
     loop {
@@ -277,8 +280,10 @@ pub(crate) fn alscal(p: &mut Parser) -> PResult<Command> {
                             "STRESSMIN must be from 0 to 1",
                         ));
                     }
-                } else if p.eat_keyword("NOULB") || p.eat_keyword("CONSTRAIN") {
-                    // missing values never enter the start here, and there is no unfolding
+                } else if p.eat_keyword("NOULB") {
+                    command.no_effect.push("NOULB".into());
+                } else if p.eat_keyword("CONSTRAIN") {
+                    command.no_effect.push("CONSTRAIN".into());
                 } else if p.eat_keyword("DIMENS") {
                     p.expect(Punct::LParen)?;
                     let start = p.pos;
