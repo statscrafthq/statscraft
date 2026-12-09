@@ -387,8 +387,14 @@ pub(super) fn parts(of: PercentOf) -> (PercentOf, PercentOf) {
     }
 }
 
-/// Response functions need a set, and a set has no functions of scale variables.
-pub(super) fn check_functions(var: &TermVar, summaries: &[Summary]) -> Result<(), Error> {
+/// Response functions need a set, and a set has no functions of scale variables. In the
+/// summaries of its totals (`totals`) a set has VALIDN and TOTALN, as a categorical variable
+/// does; their effective-base forms stay out.
+pub(super) fn check_functions(
+    var: &TermVar,
+    summaries: &[Summary],
+    totals: bool,
+) -> Result<(), Error> {
     let name = var.name();
     for s in summaries {
         let responses = counts_responses(s.function);
@@ -404,7 +410,12 @@ pub(super) fn check_functions(var: &TermVar, summaries: &[Summary]) -> Result<()
                 s.function.name()
             )));
         }
-        if var.set.is_some() && !responses && super::scale_only(s.function) {
+        let total_n = totals
+            && matches!(
+                s.function.statistic,
+                Statistic::Validn | Statistic::Totaln
+            );
+        if var.set.is_some() && !responses && !total_n && super::scale_only(s.function) {
             return Err(Error(format!(
                 "/TABLE: summary function {} applies only to scale variables, and {name} is a multiple response set",
                 s.function.name()

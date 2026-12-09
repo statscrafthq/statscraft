@@ -345,3 +345,36 @@ END DATA.
     let rows = shown("CTABLES /FORMAT MISSING='n/a' /TABLE g [C] > x [COUNT, MEAN, STDDEV].");
     assert_eq!(rows[0][2], Cell::Text("n/a".into()));
 }
+
+#[test]
+fn the_totals_of_a_set_have_validn_and_totaln() {
+    // the second case has no response: it is out of the set's count but in its total n, as
+    // for a categorical variable; ETOTALN stays out of sets
+    let data = "DATA LIST FREE / m1 m2 g.
+BEGIN DATA
+1 0 1
+0 0 2
+END DATA.
+MRSETS /MDGROUP NAME=$m VARIABLES=m1 m2 VALUE=1.
+";
+    let tables = run_on(
+        data,
+        "CTABLES /TABLE $m [COUNT, TOTALS [COUNT, VALIDN, TOTALN]] /CATEGORIES VARIABLES=$m TOTAL=YES.",
+    );
+    // the total row: COUNT 1, then VALIDN, then TOTALN 2
+    let t = &tables[0];
+    let total: Vec<f64> = t.rows[t.rows.len() - 1][t.row_headers..]
+        .iter()
+        .filter_map(|c| match c {
+            Cell::Number(n) => Some(*n),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(total.len(), 3, "{:?}", t.rows);
+    assert_eq!((total[0], total[2]), (1.0, 2.0), "{total:?}");
+    let e = error(
+        data,
+        "CTABLES /TABLE $m [COUNT, TOTALS [ETOTALN]] /CATEGORIES VARIABLES=$m TOTAL=YES.",
+    );
+    assert!(e.contains("ETOTALN"), "{e}");
+}

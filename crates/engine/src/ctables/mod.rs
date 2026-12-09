@@ -2025,7 +2025,7 @@ fn check_summaries(axes: [&[Term]; 3]) -> Result<Axis, Error> {
                             "/TABLE: TOTALS gives the summaries of the totals and subtotals of a categorical variable, and {name} is a scale variable"
                         )));
                     }
-                    mrsets::check_functions(var, totals)?;
+                    mrsets::check_functions(var, totals, true)?;
                     let measured = totals.iter().find(|s| scale_only(s.function));
                     if let Some(s) = measured.filter(|_| var.variable.is_string()) {
                         return Err(Error(format!(
@@ -2039,7 +2039,7 @@ fn check_summaries(axes: [&[Term]; 3]) -> Result<Axis, Error> {
                 }
                 let summaries = var.syntax.summaries.as_deref().unwrap_or_default();
                 found[axis] = Some(name.to_string());
-                mrsets::check_functions(var, summaries)?;
+                mrsets::check_functions(var, summaries, false)?;
                 if var.scale {
                     continue;
                 }
