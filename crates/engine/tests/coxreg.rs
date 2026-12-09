@@ -1131,6 +1131,60 @@ fn outfile_writes_the_coefficients_and_the_survival_table() {
     assert!(engine.dataset().unwrap().variable("SURVIVAL_4").is_err());
 }
 
+// OUTFILE PARAMETER writes our JSON model file: the name, coefficient and mean of every covariate
+// column of the final model. Expected values: lab/oracles/doc-coxreg-1/parameter.R (coxph with
+// Breslow ties on the deviation-coded columns, and the column means of the cases used). Under
+// SPLIT FILE no file is written, with a warning.
+#[test]
+fn outfile_parameter_writes_the_coefficients_and_means_as_a_model_file() {
+    let dir = std::env::temp_dir().join(format!("statscraft-coxreg-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    run(
+        &mut Engine::default(),
+        &format!(
+            "{DATA}CD '{}'.\nCOXREG months WITH plan spend /STATUS=ended(1) /CATEGORICAL=plan\n\
+             /OUTFILE=PARAMETER('cox.json') {TIGHT}",
+            dir.display()
+        ),
+    );
+    let model: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("cox.json")).unwrap()).unwrap();
+    assert_eq!(model["format"], "statscraft-coxreg-model");
+    assert_eq!(model["time"], "months");
+    let parameters = model["parameters"].as_array().unwrap();
+    assert_eq!(parameters.len(), 3);
+    for (k, (name, b, mean)) in [
+        ("plan(1)", 0.8063256136499, 0.03125),
+        ("plan(2)", -0.1915367558213, -0.0625),
+        ("spend", 0.0119580999743, 39.31875),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(parameters[k]["name"], name);
+        near(parameters[k]["estimate"].as_f64().unwrap(), b, 1e-6);
+        near(parameters[k]["mean"].as_f64().unwrap(), mean, 1e-9);
+    }
+    let mut engine = Engine::default();
+    run(
+        &mut engine,
+        &format!(
+            "{DATA}CD '{}'.\nSORT CASES BY site.\nSPLIT FILE BY site.\n\
+             COXREG months WITH spend /STATUS=ended(1) /OUTFILE=PARAMETER('split.json').",
+            dir.display()
+        ),
+    );
+    assert!(!dir.join("split.json").exists());
+    assert!(
+        engine
+            .warnings()
+            .iter()
+            .any(|w| w.contains("OUTFILE PARAMETER is not written under SPLIT FILE")),
+        "{:?}",
+        engine.warnings()
+    );
+}
+
 #[test]
 fn outfile_table_has_a_record_per_stratum_and_event_time() {
     let mut engine = Engine::default();

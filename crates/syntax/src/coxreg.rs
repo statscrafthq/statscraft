@@ -85,11 +85,12 @@ pub enum CoxregTemp {
 }
 
 /// `/OUTFILE`: where the coefficients of the final model and the survival table go, each a file
-/// or a dataset made with DATASET DECLARE.
+/// or a dataset made with DATASET DECLARE, and the model file of PARAMETER.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct CoxregOutfile {
     pub coeff: Option<String>,
     pub table: Option<String>,
+    pub parameter: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -246,12 +247,20 @@ fn outfile(p: &mut Parser) -> PResult<CoxregOutfile> {
         } else if p.eat_keyword("TABLE") {
             &mut out.table
         } else if p.eat_keyword("PARAMETER") {
-            return Err(SyntaxError::new(
-                p.span_from(at),
-                "PARAMETER would write a model file, which COXREG does not write; COEFF writes the coefficients to a data file",
-            ));
+            // a model file, not a dataset
+            if out.parameter.is_some() {
+                return Err(SyntaxError::new(
+                    p.span_from(at),
+                    "each keyword of OUTFILE is given only once",
+                ));
+            }
+            p.expect(Punct::LParen)?;
+            out.parameter = Some(p.file("a file")?);
+            p.expect(Punct::RParen)?;
+            p.eat(Punct::Comma);
+            continue;
         } else {
-            return Err(p.unexpected(&["COEFF", "TABLE"]));
+            return Err(p.unexpected(&["COEFF", "TABLE", "PARAMETER"]));
         };
         // COEFF('file') as the manual writes it, or COEFF=file
         let target = if p.eat(Punct::LParen) {
@@ -271,7 +280,7 @@ fn outfile(p: &mut Parser) -> PResult<CoxregOutfile> {
         *slot = Some(target);
     }
     if out == CoxregOutfile::default() {
-        return Err(p.unexpected(&["COEFF", "TABLE"]));
+        return Err(p.unexpected(&["COEFF", "TABLE", "PARAMETER"]));
     }
     Ok(out)
 }
@@ -465,7 +474,7 @@ pub(crate) fn coxreg(p: &mut Parser) -> PResult<Command> {
         } else if p.eat_keyword("EXTERNAL") {
             // only a memory hint: every case is held in memory anyway
         } else {
-            return Err(p.subcommand_error("COXREG", &["OUTFILE"]));
+            return Err(p.subcommand_error("COXREG", &[]));
         }
         if !at_end(p) {
             return Err(p.unexpected(&["'/'", "end of command"]));

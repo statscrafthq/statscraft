@@ -103,16 +103,23 @@ fn outfile_names_a_file_or_dataset_for_each_keyword() {
     let c = coxreg("COXREG months WITH spend /STATUS=ended(1) /OUTFILE TABLE='t.sav'.");
     let out = c.outfile.unwrap();
     assert_eq!((out.coeff, out.table.as_deref()), (None, Some("t.sav")));
+    // PARAMETER names the model file
+    let c = coxreg(
+        "COXREG months WITH spend /STATUS=ended(1) /OUTFILE=PARAMETER('m.json') COEFF('c.sav').",
+    );
+    let out = c.outfile.unwrap();
+    assert_eq!(out.parameter.as_deref(), Some("m.json"));
+    assert_eq!(out.coeff.as_deref(), Some("c.sav"));
 }
 
 #[test]
 fn errors() {
     assert!(err("COXREG months WITH spend.").contains("STATUS"));
     assert!(err("COXREG months age WITH spend /STATUS=ended(1).").contains("one survival time"));
-    // a model file is not written; each keyword once; a keyword is needed
+    // each keyword once; a keyword is needed
     assert!(
-        err("COXREG months WITH spend /STATUS=ended(1) /OUTFILE=PARAMETER('m.xml').")
-            .contains("PARAMETER")
+        err("COXREG months WITH spend /STATUS=ended(1) /OUTFILE=PARAMETER('a') PARAMETER('b').")
+            .contains("only once")
     );
     assert!(
         err("COXREG months WITH spend /STATUS=ended(1) /OUTFILE=COEFF('a.sav') COEFF('b.sav').")

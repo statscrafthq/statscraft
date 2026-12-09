@@ -45,6 +45,7 @@ use crate::npar_tests::text;
 use crate::regression::{plain, table};
 use crate::{Cell, Engine, Error, Table};
 use statscraft_data::{Dataset, Measure, Values};
+use serde_json::json;
 use statscraft_syntax::VarItem;
 use statscraft_syntax::{
     Command, Contrast, Coxreg, CoxregCriteria, CoxregTemp, LogisticMethodKind, MissingValue,
@@ -1560,7 +1561,38 @@ impl Engine {
         }
         // the files of OUTFILE, built here while the rows are at hand and written below
         let mut files: Vec<(&str, Dataset)> = Vec::new();
+        let mut model_file: Option<(&str, serde_json::Value)> = None;
         if let Some(out) = &command.outfile {
+            // PARAMETER: our own JSON model file with the coefficient and the mean of every
+            // covariate column of the final model (XBETA uses the covariates less their means)
+            if let Some(target) = &out.parameter {
+                if self.split_group.is_some() {
+                    warnings.push("OUTFILE PARAMETER is not written under SPLIT FILE".into());
+                } else {
+                    let parameters: Vec<serde_json::Value> = final_fit
+                        .cols
+                        .iter()
+                        .enumerate()
+                        .map(|(p, &c)| {
+                            json!({
+                                "name": names[c],
+                                "estimate": final_fit.b[p],
+                                "mean": means[c],
+                            })
+                        })
+                        .collect();
+                    model_file = Some((
+                        target,
+                        json!({
+                            "format": "statscraft-coxreg-model",
+                            "version": 1,
+                            "time": command.time,
+                            "strata": strata_name,
+                            "parameters": parameters,
+                        }),
+                    ));
+                }
+            }
             if let Some(target) = &out.coeff {
                 let mut part = Dataset::new(final_fit.cols.len());
                 let at = |f: &dyn Fn(usize) -> f64| -> Vec<Option<f64>> {
@@ -1682,6 +1714,9 @@ impl Engine {
         }
         for (target, part) in files {
             self.write_data_file(target, part)?;
+        }
+        if let Some((target, model)) = &model_file {
+            self.write_json("COXREG", target, "model", model)?;
         }
         if !command.save.is_empty() {
             let stats = CaseStats::new(&rows, strata, final_fit, &bases, used.len(), names.len());

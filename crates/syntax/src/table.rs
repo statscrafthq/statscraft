@@ -3335,9 +3335,10 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  \x20  HELMERT | REPEATED | POLYNOMIAL[(metric)] | SPECIAL(matrix) | INDICATOR[(ref)]]\n\
                  \x20  [/METHOD=ENTER | FSTEP[(COND | LR | WALD)] | BSTEP[(COND | LR | WALD)] [ALL | terms]] ...\n\
                  \x20  [/MISSING=EXCLUDE | INCLUDE] [/PRINT=[DEFAULT] [SUMMARY] [BASELINE] [CORR] [CI[(95)]] [ALL]]\n\
-                 \x20  [/CRITERIA=[BCON(1E-4)] [LCON(1E-5)] [ITERATE(20)] [PIN(0.05)] [POUT(0.1)]]\n\
+                 \x20  [/CRITERIA=[BCON(1E-4) | PCON(1E-4)] [LCON(1E-5)] [ITERATE(20)] [PIN(0.05)] [POUT(0.1)]]\n\
                  \x20  [/PLOT=[NONE] [SURVIVAL] [HAZARD] [LML] [OMS]] [/PATTERN=var(value) ... [BY var]] ...\n\
-                 \x20  [/SAVE=tempvar[(name)] ...] [/OUTFILE=[COEFF('file' | dataset)] [TABLE('file' | dataset)]] [/EXTERNAL].\n\
+                 \x20  [/SAVE=tempvar[(name)] ...]\n\
+                 \x20  [/OUTFILE=[COEFF('file' | dataset)] [TABLE('file' | dataset)] [PARAMETER('file')]] [/EXTERNAL].\n\
                  tempvar: SURVIVAL SE HAZARD (or RESID) LML XBETA DFBETA PRESID. A case is used when time, status,\n\
                  strata and covariates are valid and its weight is positive; a negative time drops it, and so does\n\
                  a censored time earlier than every event of its stratum. Status values on the EVENT list mark an\n\
@@ -3370,14 +3371,16 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  model, or the names given (DFBETA(name) gives name1, name2, ...). Weighted when a\n\
                  weight variable is set. After a TIME PROGRAM, covariates it creates change with time; SAVE then\n\
                  gives DFBETA only and the survival table, PATTERN and plots are left out. EXTERNAL changes\n\
-                 nothing.\n\
+                 nothing, and PCON is another name for BCON.\n\
                  OUTFILE writes each keyword to a .sav file or a dataset made with DATASET DECLARE. COEFF holds\n\
                  the final model: VARNAME_ (the coded column), B, SE, WALD, DF, SIG and EXPB, a record for each\n\
                  column, as in Variables in the Equation. TABLE holds the survival table of every stratum with a\n\
                  record for each event time: the strata variable (when there is one), TIME_, then SURVIVAL_,\n\
                  SE_ and HAZARD_ with the suffix 0 for the baseline (all covariates 0), M for the means, and the\n\
                  number of the line for each line of PATTERN (a BY line for each category); with a time program\n\
-                 TABLE is not written.",
+                 TABLE is not written. PARAMETER writes the final model as a JSON file of our own: the time\n\
+                 variable, the strata variable, and for each coded column of the model its name, coefficient and\n\
+                 mean. Under SPLIT FILE it is not written and a warning says so.",
         example: "COXREG months WITH plan spend /STATUS=ended(1) /STRATA=site /CATEGORICAL=plan /PRINT=CI(95) BASELINE /PLOT=SURVIVAL.",
         parse: coxreg::coxreg,
     },

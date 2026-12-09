@@ -48,6 +48,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - A string variable can take the AHEX format with [FORMATS](docs/commands/formats.md), PRINT FORMATS and WRITE FORMATS (twice its width), which LIST, PRINT and WRITE show as hex digits and data files keep; [ALTER TYPE](docs/commands/alter-type.md) AHEXMIN gives the AHEX format, and an AHEX target sets half its width in bytes. Data files with AHEX strings read with the right width.
 - GLM with WSFACTOR warns that PRINT MBP, BP, F and WHITE are not available there, instead of leaving them out without a word.
 - [GLM](docs/commands/glm.md) repeated measures with PRINT=TEST(MMATRIX) shows the whole transformation: the average and the contrast columns of every within-subjects effect.
+- COXREG `/OUTFILE=PARAMETER('file')` writes the final model as a JSON file: the coefficient and mean of every covariate column.
 
 ## 0.62.0 (2026-12-08)
 
