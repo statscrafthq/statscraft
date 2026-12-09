@@ -88,7 +88,7 @@ statscraft run -s demo -e "FREQUENCIES VARIABLES=gender."
 echo "DESCRIPTIVES VARIABLES=age monthly_spend." | statscraft run -s demo -
 ```
 
-A run is all or nothing. When any command fails, nothing is saved: not the session, not the workbook. Files that `SAVE` wrote before the failing command stay on disk.
+A run is all or nothing. When any command fails, nothing is saved: not the session, not the workbook. Files that earlier commands wrote or deleted (`SAVE`, `WRITE`, `ERASE` and the like) stay written or deleted.
 
 ## check
 
@@ -262,7 +262,7 @@ statscraft describe -s gui --json
 ```
 
 - The window runs the syntax as its own Run button does: the tables appear in the designated output window, the commands in the log, and the data windows show the new data.
-- The command line prints what it prints for a file session, with `"session": "gui"`. `saved` is true when the run changed what the window's session keeps (see [Sessions](#sessions-and-line-ranges)); nothing is written to disk unless the syntax says `SAVE`.
+- The command line prints what it prints for a file session, with `"session": "gui"`. `saved` is true when the run changed what the window's session keeps (see [Sessions](#sessions-and-line-ranges)); nothing is written to disk unless the syntax writes a file.
 - The window keeps the same state between runs as a file session, in memory until it closes; `describe -s gui` shows it the same way.
 - Relative paths in the syntax start from the folder where `statscraft` was started, unless a CD is in force in the window's session: a CD starts from that folder too and then stays until the next CD, as in a file session. INSERT and INCLUDE in a syntax file given to `run` start from the file's folder, as in a file session. A run leaves the caller's folder to the window's own later runs, and `describe` shows it as `directory`; a check uses it only for itself. A syntax window that an agent runs starts from its own file's folder, or from the agent's folder when it has no file. A folder that is gone makes relative files fail with their own error; nothing is read or written anywhere else.
 - Unlike a file session, the window names files in its messages by their full path, since it resolves relative names against the caller's folder.

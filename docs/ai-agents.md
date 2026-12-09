@@ -87,7 +87,8 @@ statistics command syntax (COMPUTE, RECODE, FREQUENCIES, CTABLES and so on). Use
 - If I have the Statscraft window open, use `-s gui` instead of `-s work`, so I see every result.
   Each run that works is added to the syntax window Agent there; with `-s work` it goes to
   `.statscraft/sessions/work/syntax.sps`. Tell me where ("trail" in the JSON).
-- Do not write data files unless I ask; nothing is saved to disk without a SAVE command.
+- Do not write or delete files unless I ask. SAVE, XSAVE, WRITE, OUTPUT SAVE, OUTPUT EXPORT,
+  OMS and the OUTFILE subcommands of procedures write files; ERASE deletes one.
 - Report numbers from the "tables" in the JSON; do not compute them yourself.
 ```
 
@@ -101,6 +102,6 @@ The window accepts syntax only from programs of the same user on the same comput
 - Requests larger than 64 MB are refused.
 - When the window closes, it removes its file. With two windows open the later one holds the file, so the command line and MCP talk to it; when it closes, the file goes back to the earlier window if that one is still open.
 
-What this means in practice: any program running as you can drive the window, just as it could run `statscraft` itself. Syntax sent to the window can do what syntax can do: read files, and write files with `SAVE` or `AGGREGATE OUTFILE`. The same connection lets a program read and change the text of your syntax windows, open .sps files in new ones, and save a syntax window to a file; saving does not replace another existing file unless the request says so. Treat an agent that can use `-s gui` like an agent that can run commands in your shell.
+What this means in practice: any program running as you can drive the window, just as it could run `statscraft` itself. Syntax sent to the window can do what syntax can do: read files, write them (for example with `SAVE`, `WRITE`, `OUTPUT EXPORT` or the `OUTFILE` of a procedure) and delete them with `ERASE`. `HOST`, which would run a program of the operating system, is refused. The same connection lets a program read and change the text of your syntax windows, open .sps files in new ones, and save a syntax window to a file; saving does not replace another existing file unless the request says so. Treat an agent that can use `-s gui` like an agent that can run commands in your shell.
 
 Syntax can also read a dataset from an OpenStatSpec database with `GET DATA /TYPE=OPENSTATSPEC`, a server included. An agent can then read any dataset the database account can read. The password never appears in the syntax, so it never lands in the Agent syntax window or a trail: a URL with one is refused, and Statscraft takes it from the `STATSCRAFT_DB_PASSWORD` environment variable of the window or the server. Give the agent an account that may only read when reading is all it needs.

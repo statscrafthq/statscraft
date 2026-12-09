@@ -37,7 +37,9 @@ CTABLES and so on) on the user's data files. Work in this loop:
 5. Read ok, errors (with line, column, expected and hint) and the warnings of each command. Fix the \
 line an error points to and run the same syntax again; a failed run changes nothing.
 6. Report numbers exactly as the result tables give them. Never compute statistics yourself.
-Nothing is written to disk unless the syntax says so (SAVE, AGGREGATE OUTFILE, the xlsx argument); \
+Nothing is written to disk unless the syntax or the xlsx argument says so; many commands write \
+files (SAVE, XSAVE, WRITE, OUTPUT SAVE, OUTPUT EXPORT, OMS, the OUTFILE of procedures) and ERASE \
+deletes one. \
 GET DATA from an OpenStatSpec database on SQLite, PostgreSQL, MySQL or MariaDB records the read \
 as an operation row in that database. \
 When the Statscraft window is open, calls go to it by default and the person sees every result.
@@ -1241,7 +1243,8 @@ impl Server {
     /// result has ok, the tables of each command with raw numbers, the warnings, the variables
     /// added, changed and removed, and the case counts. A run is all or nothing: when ok is
     /// false nothing changed; fix the line the error names and run again. Syntax can write
-    /// files (SAVE, AGGREGATE OUTFILE, OUTPUT EXPORT), so run only what the person wants.
+    /// files (SAVE, WRITE, OUTPUT EXPORT, a procedure's OUTFILE) and delete them (ERASE), so
+    /// run only what the person wants.
     /// A successful run keeps its syntax where trail says: the Agent syntax window of the open
     /// window, or syntax.sps of a file session. With window, it runs the text of that syntax
     /// window (or its lines) instead, which is then the record itself.
