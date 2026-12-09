@@ -731,13 +731,22 @@ impl Engine {
                     "The df and Sig. are empty: {zero_fitted} of the {cells} cells are fitted as 0, more than the {} parameters leave, so the model has no degrees of freedom.",
                     kept.len()
                 )),
-                // the df counts these cells out (the manual's rule), which the table says
-                false => (zero_fitted > structural).then(|| {
-                    format!(
-                        "{} of the {cells} cells have a count of 0 that the model fits as 0; the df leaves them out.",
-                        zero_fitted - structural
-                    )
-                }),
+                false => {
+                    let mut notes = Vec::new();
+                    // the df counts these cells out (the manual's rule), which the table says
+                    if zero_fitted > structural {
+                        notes.push(format!(
+                            "{} of the {cells} cells have a count of 0 that the model fits as 0; the df leaves them out.",
+                            zero_fitted - structural
+                        ));
+                    }
+                    if df == 0.0 {
+                        notes.push(
+                            "Sig. is empty: the model has no degrees of freedom.".to_string(),
+                        );
+                    }
+                    (!notes.is_empty()).then(|| notes.join(" "))
+                }
             },
         ));
         let p = command.print;
