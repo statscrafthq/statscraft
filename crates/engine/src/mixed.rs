@@ -1477,6 +1477,29 @@ fn solve_pd(a: &Matrix, b: &[f64]) -> Option<Vec<f64>> {
 }
 
 /// Indices of the distinct value combinations of `columns` over `rows`, in ascending order.
+/// Leaves out of a random effects fit the columns that `used` rejects, and any effect left
+/// without a column; returns the new place of every old column. Only the effects and the column
+/// count of such a fit are read afterwards.
+fn keep_columns(fit: &mut Fit, used: &dyn Fn(usize) -> bool) -> Vec<Option<usize>> {
+    let mut at = vec![None; fit.p];
+    let mut next = 0;
+    for e in &mut fit.effects {
+        let start = e.start;
+        let cells = std::mem::take(&mut e.cells);
+        e.start = next;
+        for (c, cell) in cells.into_iter().enumerate() {
+            if used(start + c) {
+                at[start + c] = Some(next);
+                e.cells.push(cell);
+                next += 1;
+            }
+        }
+    }
+    fit.effects.retain(|e| !e.cells.is_empty());
+    fit.p = next;
+    at
+}
+
 fn index_by(rows: &[usize], columns: &[&Vec<Option<Key>>]) -> (Vec<usize>, Vec<Vec<usize>>) {
     let key = |k: usize| -> Vec<&Key> {
         columns
@@ -3697,7 +3720,19 @@ impl Engine {
             });
             for (gl, level_rows) in group_levels.iter().enumerate() {
                 for &category in &categories {
-                    let fit = Fit::new(&d, effects.clone(), &empty, command.singular);
+                    let mut fit = Fit::new(&d, effects.clone(), &empty, command.singular);
+                    let design = fit.design(&d);
+                    // under GROUPING a column that no case of this level has would enter
+                    // nothing: the block covers only the columns of its own cases
+                    let at: Vec<Option<usize>> = match case_fields.is_empty() {
+                        true => (0..fit.p).map(Some).collect(),
+                        false => keep_columns(&mut fit, &|j| {
+                            design
+                                .iter()
+                                .zip(&group_index)
+                                .any(|(row, &g)| g == gl && row[j] != 0.0)
+                        }),
+                    };
                     let effect_of: Vec<usize> = fit
                         .effects
                         .iter()
@@ -3713,14 +3748,14 @@ impl Engine {
                     blocks.push(block);
                     // a case of another level has no column in this block
                     nz.push(
-                        fit.design(&d)
+                        design
                             .iter()
                             .zip(&group_index)
                             .map(|(row, &g)| {
                                 row.iter()
                                     .enumerate()
                                     .filter(|(_, v)| g == gl && **v != 0.0)
-                                    .map(|(j, v)| (j, *v))
+                                    .filter_map(|(j, v)| at[j].map(|j| (j, *v)))
                                     .collect::<Vec<_>>()
                             })
                             .collect::<Vec<_>>(),
