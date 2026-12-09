@@ -141,7 +141,8 @@ fn cell_weights_and_generalized_residuals() {
 fn missing_and_subcommand_errors() {
     assert!(ll("LOGLINEAR a b (1,2) /MISSING=INCLUDE.").include);
     assert!(!ll("LOGLINEAR a b (1,2) /MISSING=DEFAULT.").include);
-    assert!(err("LOGLINEAR a b (1,2) /MISSING=INCLUDE /MISSING=EXCLUDE.").contains("only once"));
+    // every LOGLINEAR subcommand may be given again; a later one overrides
+    assert!(!ll("LOGLINEAR a b (1,2) /MISSING=INCLUDE /MISSING=EXCLUDE.").include);
     assert!(err("LOGLINEAR a b (1,2) /BOGUS.").contains("unknown subcommand"));
     assert!(err("LOGLINEAR a b (1,2) /CRITERIA=ITERATE(0).").contains("whole number"));
     assert!(err("LOGLINEAR a b (1,2) /CRITERIA=DELTA(-1).").contains("not negative"));
