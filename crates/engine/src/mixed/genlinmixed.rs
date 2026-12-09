@@ -1742,10 +1742,6 @@ fn family_of(d: GenlinDistribution) -> Family {
     }
 }
 
-fn not_yet(what: &str) -> Error {
-    Error(format!("GENLINMIXED: {what} is not supported"))
-}
-
 impl Engine {
     pub(crate) fn genlinmixed(&mut self, command: &GenLinMixed) -> Result<Vec<Table>, Error> {
         let scale_min = self.scale_min();
@@ -1923,8 +1919,8 @@ impl Engine {
                 return Err(Error("GENLINMIXED: the multinomial distribution has no residual (R-side) effects, so REPEATED_MEASURES cannot be used with it".into()));
             }
             if command.save.as_ref().is_some_and(|s| s.pearson.is_some()) {
-                return Err(not_yet(
-                    "SAVE PEARSON_RESIDUALS with the multinomial distribution",
+                return Err(Error(
+                    "GENLINMIXED: SAVE PEARSON_RESIDUALS is not available with the multinomial distribution".into(),
                 ));
             }
             if values.len() < 2 {
