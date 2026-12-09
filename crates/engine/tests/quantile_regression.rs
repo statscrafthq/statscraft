@@ -650,7 +650,10 @@ QUANTILE REGRESSION y WITH wide z /CRITERIA IID=FALSE /SAVE CIPREDL(l1) CIPREDU(
         let got = values(&engine, name);
         for (case, w) in want.iter().enumerate() {
             let g = got[case].unwrap_or_else(|| panic!("{name} case {case} is missing"));
-            assert!((g - w).abs() <= 1e-7 * w.abs(), "{name} case {case}: {g} against {w}");
+            assert!(
+                (g - w).abs() <= 1e-7 * w.abs(),
+                "{name} case {case}: {g} against {w}"
+            );
         }
     }
 }
@@ -662,7 +665,9 @@ fn a_predictor_far_from_zero_stays_in_the_model() {
     let mut engine = Engine::default();
     let tables = run(
         &mut engine,
-        &format!("{SPREAD}COMPUTE far = x + 1E6.\nQUANTILE REGRESSION y WITH far z /PRINT PARAMETER."),
+        &format!(
+            "{SPREAD}COMPUTE far = x + 1E6.\nQUANTILE REGRESSION y WITH far z /PRINT PARAMETER."
+        ),
     );
     let get = |row: &str| number(cell(&tables, "Parameter Estimates", row, "Coefficient"));
     close(get("0.5 / far"), 0.958952898228, "far");
@@ -689,7 +694,12 @@ fn a_sparsity_of_zero_leaves_the_standard_errors_empty() {
         ),
     );
     for row in ["0.01 / Intercept", "0.01 / x", "0.01 / z"] {
-        for column in ["Std. Error", "t", "Sig.", "95% Confidence Interval / Lower Bound"] {
+        for column in [
+            "Std. Error",
+            "t",
+            "Sig.",
+            "95% Confidence Interval / Lower Bound",
+        ] {
             assert_eq!(
                 cell(&tables, "Parameter Estimates", row, column),
                 &Cell::Empty,
@@ -698,7 +708,14 @@ fn a_sparsity_of_zero_leaves_the_standard_errors_empty() {
         }
     }
     // the median keeps its standard errors
-    assert!(number(cell(&tables, "Parameter Estimates", "0.5 / x", "Std. Error")) > 0.0);
+    assert!(
+        number(cell(
+            &tables,
+            "Parameter Estimates",
+            "0.5 / x",
+            "Std. Error"
+        )) > 0.0
+    );
     assert!(values(&engine, "CIPREDL_01").iter().all(Option::is_none));
     assert!(values(&engine, "CIPREDL_50").iter().all(Option::is_some));
     assert!(
