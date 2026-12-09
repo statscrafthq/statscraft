@@ -492,3 +492,44 @@ fn long_document_lines_are_split_between_characters() {
     let (x80, x10, y79) = ("x".repeat(80), "x".repeat(10), "y".repeat(79));
     assert_eq!(documents, [&x80[..], &x10[..], &y79[..], "õõ"]);
 }
+
+/// A numeric variable in a date or time format takes quoted values in VALUE LABELS, ADD VALUE
+/// LABELS and MISSING VALUES written in its format, read as its data would be: 2020-01-01 is
+/// 13797216000 seconds from 1582-10-14. A text that is no date of the format is an error.
+#[test]
+fn date_variables_take_quoted_dates_as_values() {
+    let mut s = Session::default();
+    run(
+        &mut s,
+        "DATA LIST LIST /d (DATE11) t (TIME8).
+BEGIN DATA
+01-JAN-2020 1:30:00
+02-JAN-2020 2:00:00
+END DATA.
+VALUE LABELS d '01-JAN-2020' 'New year'.
+ADD VALUE LABELS d '02-JAN-2020' 'Day two' / t '1:30:00' 'Ninety minutes'.
+MISSING VALUES d ('31-DEC-2019').",
+    );
+    let data = s.dataset().unwrap();
+    let d = data.variable("d").unwrap();
+    assert_eq!(
+        d.value_labels(),
+        [
+            (Value::Number(13_797_216_000.0), "New year".to_string()),
+            (Value::Number(13_797_302_400.0), "Day two".to_string()),
+        ]
+    );
+    assert_eq!(
+        d.missing_values(),
+        &statscraft_data::MissingValues::Numbers(vec![13_797_129_600.0])
+    );
+    assert_eq!(
+        data.variable("t").unwrap().value_labels(),
+        [(Value::Number(5400.0), "Ninety minutes".to_string())]
+    );
+    let errors = s.run("VALUE LABELS d 'soon' 'Later'.", None).unwrap_err();
+    assert!(
+        errors[0].message.contains("d: 'soon' is not a value of its format DATE11"),
+        "{errors:?}"
+    );
+}

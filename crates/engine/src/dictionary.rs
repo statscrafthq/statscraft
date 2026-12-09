@@ -157,14 +157,13 @@ impl Engine {
             Command::AddValueLabels(groups) => {
                 for group in groups {
                     for name in self.expand(&group.vars)? {
-                        let data = self.active_mut()?;
-                        let mut labels = data.variable(&name)?.value_labels().to_vec();
+                        let mut labels = self.active()?.variable(&name)?.value_labels().to_vec();
                         for (value, label) in &group.labels {
-                            let value = crate::value(value);
+                            let value = self.dated(&name, crate::value(value))?;
                             labels.retain(|(v, _)| *v != value);
                             labels.push((value, label.clone()));
                         }
-                        data.set_value_labels(&name, labels)?;
+                        self.active_mut()?.set_value_labels(&name, labels)?;
                     }
                 }
             }

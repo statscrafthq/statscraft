@@ -1570,8 +1570,8 @@ impl Engine {
                         let labels = group
                             .labels
                             .iter()
-                            .map(|(v, l)| (value(v), l.clone()))
-                            .collect();
+                            .map(|(v, l)| Ok((self.dated(&name, value(v))?, l.clone())))
+                            .collect::<Result<_, Error>>()?;
                         self.active_mut()?.set_value_labels(&name, labels)?;
                     }
                 }
@@ -1580,8 +1580,21 @@ impl Engine {
                 for (vars, values) in groups {
                     no_scratch(&self.expand(vars)?, "MISSING VALUES")?;
                     for name in self.expand(vars)? {
+                        let values = values
+                            .iter()
+                            .map(|v| match v {
+                                syntax::MissingValue::Value(given) => {
+                                    let read = match self.dated(&name, value(given))? {
+                                        Value::Number(n) => syntax::Value::Number(n),
+                                        Value::String(s) => syntax::Value::String(s),
+                                    };
+                                    Ok(syntax::MissingValue::Value(read))
+                                }
+                                range => Ok(range.clone()),
+                            })
+                            .collect::<Result<Vec<_>, Error>>()?;
                         self.active_mut()?
-                            .set_missing_values(&name, missing(values)?)?;
+                            .set_missing_values(&name, missing(&values)?)?;
                     }
                 }
             }
@@ -2388,6 +2401,28 @@ fn no_scratch<'a>(names: impl IntoIterator<Item = &'a String>, command: &str) ->
             "{command} cannot name the scratch variable {name}"
         ))),
         None => Ok(()),
+    }
+}
+
+impl Engine {
+    /// A quoted value that VALUE LABELS or MISSING VALUES give a numeric variable in a date or
+    /// time format, read with that format as its data would be; any other value as it is.
+    pub(crate) fn dated(&self, name: &str, value: Value) -> Result<Value, Error> {
+        let Value::String(text) = &value else {
+            return Ok(value);
+        };
+        let variable = self.active()?.variable(name)?;
+        let format = variable.format();
+        if variable.is_string() || !crate::format::is_date_or_time(format) {
+            return Ok(value);
+        }
+        crate::expr::read_with(text.trim(), format, self.reading())
+            .map(Value::Number)
+            .ok_or_else(|| {
+                Error(format!(
+                    "{name}: '{text}' is not a value of its format {format}"
+                ))
+            })
     }
 }
 

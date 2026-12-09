@@ -53,6 +53,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - VALUE LABELS and ADD VALUE LABELS take an equals sign after the command name, as in VALUE LABELS=town 'n' 'North'.
 - FILE LABEL refuses a label over 64 bytes at the command itself, not only when the data is saved, and a quoted label ends at its closing quote: text after it is not part of the label.
 - SYSFILE INFO takes PASSWORD='text' and ignores it, as for a file that is not encrypted.
+- VALUE LABELS, ADD VALUE LABELS and MISSING VALUES take a quoted date or time for a numeric variable in a date or time format, written in that format, as in VALUE LABELS d '01-JAN-2020' 'New year'.
 
 ## 0.62.0 (2026-12-08)
 
