@@ -876,8 +876,10 @@ impl Engine {
         // one model and one tree cannot hold several split groups: nothing is written, as
         // NOMREG and TSMODEL do with their model files under SPLIT FILE
         let outfile = asked && self.split_group.is_none();
-        if asked && !outfile {
-            self.warn("TWOSTEP CLUSTER: OUTFILE is not written under SPLIT FILE");
+        // once per command, not once per split group
+        let message = "TWOSTEP CLUSTER: OUTFILE is not written under SPLIT FILE";
+        if asked && !outfile && !self.warnings.iter().any(|w| w == message) {
+            self.warn(message);
         }
         let data = self.active()?;
         let unique = |mut names: Vec<String>| {
