@@ -6593,7 +6593,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         summary: "Change the folder relative file names start from.",
         syntax: "CD 'folder' | handle.\n\
                  A relative folder starts from the current one, which is the folder of the syntax file at\n\
-                 first. When the last part names no existing folder it is taken as a file name and left out.",
+                 first. When the last part names no existing folder it is taken as a file name and left out,\n\
+                 with a warning when no such file exists either. $NAME, ${NAME} and %NAME% in the folder stand\n\
+                 for the environment variable NAME when it is set.",
         example: "CD 'data/2026'.",
         parse: session_commands::cd,
     },

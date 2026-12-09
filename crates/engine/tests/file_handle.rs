@@ -126,3 +126,18 @@ fn binary_modes_are_refused() {
         "{errors:?}"
     );
 }
+
+/// CD leaves out a last part that is no folder; when no such file exists either, it says so.
+#[test]
+fn cd_names_a_last_part_it_leaves_out() {
+    let dir = std::env::temp_dir().join(format!("statscraft-cd-env-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut session = Session::default();
+    let result = session
+        .run(&format!("CD '{}/nosuchpart'.", dir.display()), None)
+        .unwrap();
+    let warnings: Vec<&String> = result.commands.iter().flat_map(|c| &c.warnings).collect();
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].contains("nosuchpart is not a folder"), "{warnings:?}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
