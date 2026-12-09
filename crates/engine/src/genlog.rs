@@ -26,7 +26,11 @@
 //!   against CONVERGE times that mean (they are in count units).
 //! - The covariance of the estimates is (X'MX)^-1. Pearson chi-square; likelihood ratio
 //!   2 sum(n log(n/m) - (n - m)) (Poisson) or 2 sum n log(n/m) (multinomial). df: cells less
-//!   the non-redundant columns less the structural zeros and cells fitted as 0.
+//!   the non-redundant columns less the structural zeros and cells fitted as 0. A cell with a
+//!   count of 0 whose fit still falls by more than half in the last step of a converged fit is
+//!   heading for 0, its maximum likelihood fit: it is fitted as 0, its standardized and adjusted
+//!   residuals are empty, and the parameters that moved the linear predictor by 0.1 or more in
+//!   that step are infinite (empty, with a note).
 //! - Residuals: simple n - m; standardized (n - m) / sqrt(m), under MULTINOMIAL with m (1 - m /
 //!   N_j) inside the root (N_j the total of the cell's BY combination); adjusted (n - m) /
 //!   sqrt(m (1 - h)) with h the leverage m x'(X'MX)^-1 x; deviance sign(n - m) times the root
@@ -78,6 +82,9 @@ pub(crate) struct Fitted {
     /// The design as fitted: the columns after the group indicators centred within the groups.
     /// It spans the same space as the given one, so leverages are the same, with more digits.
     pub(crate) design: Vec<Vec<f64>>,
+    /// The parameters whose maximum likelihood estimate is infinite, because cells are fitted
+    /// as 0 (every one false when none is).
+    pub(crate) infinite: Vec<bool>,
 }
 
 /// A saved variable: its root, the name given, its label and the value of every case.
@@ -537,7 +544,7 @@ impl Engine {
                 let (o, e) = (n_fit[i], m[i]);
                 if !in_use[i] {
                     None
-                } else if o == e {
+                } else if o == e && e > 0.0 {
                     Some(0.0)
                 } else if multinomial {
                     let nj = setting_total[setting_of(i)];
@@ -552,7 +559,7 @@ impl Engine {
                 let (o, e) = (n_fit[i], m[i]);
                 if !in_use[i] {
                     None
-                } else if o == e {
+                } else if o == e && e > 0.0 {
                     Some(0.0)
                 } else {
                     let v = e * (1.0 - hat[i]);
@@ -824,11 +831,18 @@ impl Engine {
         let ci = format!("{}% Confidence Interval", trim_number(level));
         if p.estim {
             let mut any_redundant = false;
+            let mut any_infinite = false;
             let rows = shown_cols
                 .iter()
                 .map(|&j| {
                     let label = text(design_columns[j].label.clone());
                     match kept_at(j) {
+                        Some(k) if fitted.infinite[k] => {
+                            any_infinite = true;
+                            let mut row = vec![label];
+                            row.extend(std::iter::repeat_n(Cell::Empty, 6));
+                            row
+                        }
                         Some(k) => {
                             let b = fitted.beta[k];
                             let se = fitted.cov[k][k].max(0.0).sqrt();
@@ -855,6 +869,12 @@ impl Engine {
             let mut notes: Vec<String> = Vec::new();
             if any_redundant {
                 notes.push("A parameter of 0 without a standard error is redundant.".into());
+            }
+            if any_infinite {
+                notes.push(
+                    "An empty parameter has an infinite estimate: cells with a count of 0 are fitted as 0."
+                        .into(),
+                );
             }
             if multinomial {
                 notes.push(
@@ -903,6 +923,9 @@ impl Engine {
                 .map(|&(j, a)| {
                     let mut row = vec![text(design_columns[j].label.clone())];
                     row.extend(listed.iter().map(|&(_, b)| {
+                        if fitted.infinite[a] || fitted.infinite[b] {
+                            return Cell::Empty;
+                        }
                         let v = fitted.cov[a][b];
                         if correlation {
                             let d = (fitted.cov[a][a] * fitted.cov[b][b]).sqrt();
@@ -1223,6 +1246,16 @@ pub(crate) fn newton(
     // (x + 1E6) would otherwise nearly repeat the constant and lose its digits in the
     // information matrix. 0/1 columns have no shift to remove, and their zeros keep the
     // information matrix quick to build.
+    // the largest value of each given column, to read a parameter's change as a change of the
+    // linear predictor
+    let given_size: Vec<f64> = (0..p)
+        .map(|a| {
+            (0..cells)
+                .filter(|&i| in_use[i])
+                .map(|i| x[i][a].abs())
+                .fold(0.0, f64::max)
+        })
+        .collect();
     let indicator: Vec<bool> = (0..p)
         .map(|a| {
             (0..cells)
@@ -1310,8 +1343,12 @@ pub(crate) fn newton(
     let mut beta = vec![0.0; p];
     let mut steps = Vec::new();
     let mut converged = false;
+    // the last step's change of each parameter and the share of each fitted value it took away
+    let mut change = vec![0.0; p];
+    let mut fall = vec![0.0; cells];
     for _ in 0..iterate {
         let h = information(&m);
+        let previous = beta.clone();
         let q: Vec<f64> = (0..p)
             .map(|a| {
                 (0..cells)
@@ -1324,6 +1361,7 @@ pub(crate) fn newton(
         beta = (0..p)
             .map(|a| (0..p).map(|b| inv[a][b] * q[b]).sum())
             .collect();
+        change = beta.iter().zip(&previous).map(|(b, a)| b - a).collect();
         let next: Vec<f64> = (0..cells)
             .map(|i| {
                 if in_use[i] {
@@ -1355,6 +1393,9 @@ pub(crate) fn newton(
                 .sum();
             (sum / scored.len() as f64).sqrt()
         };
+        fall = (0..cells)
+            .map(|i| if m[i] > 0.0 { (m[i] - next[i]) / m[i] } else { 0.0 })
+            .collect();
         m = next;
         steps.push(Step {
             absolute,
@@ -1364,6 +1405,20 @@ pub(crate) fn newton(
         if (relative < converge || absolute < converge * unit) && score < converge * unit {
             converged = true;
             break;
+        }
+    }
+    // A cell without count whose fit still fell by more than half in the last step heads for a
+    // fit of 0 (each step takes about 1 - 1/e of it), which is the maximum likelihood fit and
+    // which the iterations never reach: it is fitted as 0. The parameters that moved the linear
+    // predictor by 0.1 or more in that step head for infinity with it (converged ones move by
+    // far less than CONVERGE).
+    let zero: Vec<bool> = (0..cells)
+        .map(|i| converged && steps.len() > 1 && in_use[i] && n[i] == 0.0 && fall[i] > 0.5)
+        .collect();
+    let any_zero = zero.contains(&true);
+    for (value, &z) in m.iter_mut().zip(&zero) {
+        if z {
+            *value = 0.0;
         }
     }
     let mut cov = invert(&information(&m));
@@ -1379,6 +1434,13 @@ pub(crate) fn newton(
     for (value, c) in beta.iter_mut().zip(correction) {
         *value -= c;
     }
+    let correction = back(&change);
+    for (value, c) in change.iter_mut().zip(correction) {
+        *value -= c;
+    }
+    let infinite: Vec<bool> = (0..p)
+        .map(|a| any_zero && change[a].abs() * given_size[a] >= 0.1)
+        .collect();
     let rows: Vec<Vec<f64>> = shift
         .iter()
         .enumerate()
@@ -1404,6 +1466,7 @@ pub(crate) fn newton(
         steps,
         converged,
         design: x,
+        infinite,
     }
 }
 

@@ -44,6 +44,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - A string variable can take the AHEX format with [FORMATS](docs/commands/formats.md), PRINT FORMATS and WRITE FORMATS (twice its width), which LIST, PRINT and WRITE show as hex digits and data files keep; [ALTER TYPE](docs/commands/alter-type.md) AHEXMIN gives the AHEX format, and an AHEX target sets half its width in bytes. Data files with AHEX strings read with the right width.
 - [GENLOG](docs/commands/genlog.md) and [LOGLINEAR](docs/commands/loglinear.md) fit tables of fractional counts (such as weights of cnt / 100000) to the same estimates as the whole counts, instead of stopping early with wrong estimates and a negative likelihood ratio.
 - [GENLOG](docs/commands/genlog.md) and [LOGLINEAR](docs/commands/loglinear.md) keep a cell covariate far from 0 (such as x + 1000000) in the model with its full slope, instead of declaring it redundant and fitting the model without it.
+- [GENLOG](docs/commands/genlog.md) and [LOGLINEAR](docs/commands/loglinear.md) fit a cell whose maximum likelihood fit is 0 (such as an empty column under independence) as 0: GENLOG takes it out of the degrees of freedom and leaves the infinite parameter estimates empty with a note, and LOGLINEAR shows no estimates, as for any expected count of 0.
 
 ## 0.62.0 (2026-12-08)
 
