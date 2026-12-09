@@ -975,3 +975,59 @@ fn files_of_coordinates_are_checked() {
     );
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// Six rankings of five objects, invented.
+const RANKS: &str = "DATA LIST FREE / c1 TO c5.
+BEGIN DATA
+1 2 3 4 5
+2 1 4 3 5
+5 4 3 1 2
+4 5 1 2 3
+3 1 2 5 4
+5 3 4 2 1
+END DATA.
+";
+
+/// The proximities times `unit`, then `syntax`.
+fn in_unit(unit: &str, syntax: &str) -> Vec<Table> {
+    run(
+        RANKS,
+        &format!("DO REPEAT v = c1 TO c5.\nCOMPUTE v = v * {unit}.\nEND REPEAT.\n{syntax}"),
+    )
+}
+
+#[test]
+fn the_unit_of_the_proximities_changes_nothing() {
+    // the fit runs in a power of two near the size of the proximities: data in 2^24 or 2^-24
+    // give the very same steps, and data in 1E7 or 1E-7 the same solution. Before, 1E7 stopped
+    // at the start (0 iterations, penalized stress 0.39168) and LINEAR(INTERCEPT) in 1E-7 lost
+    // its slope (a constant transformation and a negative penalized stress).
+    for transformation in ["ORDINAL", "LINEAR(INTERCEPT)", "SPLINE", "LINEAR"] {
+        let syntax = format!(
+            "PREFSCAL c1 TO c5 /TRANSFORMATION={transformation} /PRINT=MEASURES /PLOT=NONE."
+        );
+        let base = in_unit("1", &syntax);
+        let iterations = number(&table(&base, "Measures").rows[0][1]);
+        let want = measures_of(&base);
+        assert!(want[0] > 0.0, "{transformation}: {want:?}");
+        for (unit, exact) in [
+            ("16777216", true),
+            ("0.000000059604644775390625", true),
+            ("1E7", false),
+            ("1E-7", false),
+        ] {
+            let tables = in_unit(unit, &syntax);
+            let got = number(&table(&tables, "Measures").rows[0][1]);
+            if exact {
+                assert_eq!(got, iterations, "{transformation} in {unit}");
+            }
+            let tolerance = if exact { 1e-12 } else { 1e-6 };
+            for (g, w) in measures_of(&tables).iter().zip(&want).take(4) {
+                assert!(
+                    (g - w).abs() <= tolerance * w.abs().max(1e-6),
+                    "{transformation} in {unit}: {g} against {w}"
+                );
+            }
+        }
+    }
+}

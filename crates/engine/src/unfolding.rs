@@ -82,6 +82,8 @@ pub(crate) struct Fit {
     pub a: Vec<Matrix>,
     pub gamma: Vec<f64>,
     pub history: Vec<[f64; 3]>,
+    /// The iterations stopped early as the weights of a step left the objects apart.
+    pub stopped: bool,
 }
 
 impl Fit {
@@ -96,7 +98,8 @@ fn nu2(x: impl Iterator<Item = (f64, f64)> + Clone) -> f64 {
         (a + w, b + w * v, c + w * v * v)
     });
     match s1 > 0.0 {
-        true => (w * s2 - s1 * s1) / (s1 * s1),
+        // never below 0 by rounding: a constant list has no variation
+        true => ((w * s2 - s1 * s1) / (s1 * s1)).max(0.0),
         false => 0.0,
     }
 }
@@ -241,17 +244,20 @@ impl Unfolding {
         }
     }
 
-    /// The transformed proximities to start from: the proximities made admissible.
+    /// The transformed proximities to start from: the proximities made admissible, found in
+    /// the unit of the fit (see `iterate`).
     pub fn start_gamma(&self) -> Vec<f64> {
+        let unit = self.unit();
+        let inner = self.in_unit(unit);
         let mut gamma = vec![0.0; self.entries.len()];
-        for (l, list) in self.lists.iter().enumerate() {
+        for (l, list) in inner.lists.iter().enumerate() {
             let delta: Vec<f64> = list
                 .members
                 .iter()
-                .map(|&e| self.entries[e].delta)
+                .map(|&e| inner.entries[e].delta)
                 .collect();
-            for (&e, v) in list.members.iter().zip(self.project(l, &delta)) {
-                gamma[e] = v;
+            for (&e, v) in list.members.iter().zip(inner.project(l, &delta)) {
+                gamma[e] = v * unit;
             }
         }
         gamma
@@ -373,8 +379,77 @@ impl Unfolding {
         mds::mean_laplacian(&self.problem(&gamma).0).is_some()
     }
 
-    /// Minimizes penalized stress from the common space `z` and the space weights `a`.
+    /// The power of two nearest the weighted root mean square of the proximities.
+    fn unit(&self) -> f64 {
+        let (a, w) = self.entries.iter().fold((0.0, 0.0), |(a, w), e| {
+            (a + e.w * e.delta * e.delta, w + e.w)
+        });
+        let rms = (a / w).sqrt();
+        match rms > 0.0 && rms.is_finite() {
+            true => 2f64.powi(rms.log2().round() as i32),
+            false => 1.0,
+        }
+    }
+
+    /// The same problem with the proximities divided by `unit`.
+    fn in_unit(&self, unit: f64) -> Unfolding {
+        let mut out = self.clone();
+        out.entries.iter_mut().for_each(|e| e.delta /= unit);
+        // the spline bases are free of the unit; the slope column of LINEAR(INTERCEPT) is not
+        if self.kind == Kind::LinearIntercept {
+            for list in &mut out.lists {
+                list.basis.iter_mut().for_each(|r| r[1] /= unit);
+            }
+        }
+        out
+    }
+
+    /// Minimizes penalized stress from the common space `z` and the space weights `a`. The fit
+    /// runs with the proximities in a power of two near their size, so that no unit reaches the
+    /// cuts and tolerances of the steps, and comes back in the unit of the data; a power of two
+    /// divides every number exactly, so data in another such unit give the same steps.
     pub fn iterate(
+        &self,
+        model: Model,
+        criteria: &mds::Criteria,
+        z: Matrix,
+        a: Vec<Matrix>,
+        gamma: Vec<f64>,
+        restricted: Option<&[Vec<Option<f64>>]>,
+    ) -> Fit {
+        let unit = self.unit();
+        if unit == 1.0 {
+            return self.fit(model, criteria, z, a, gamma, restricted);
+        }
+        let times = |m: Matrix, f: f64| -> Matrix {
+            m.into_iter()
+                .map(|r| r.into_iter().map(|v| v * f).collect())
+                .collect()
+        };
+        let pinned: Option<Vec<Vec<Option<f64>>>> = restricted.map(|fixed| {
+            fixed
+                .iter()
+                .map(|r| r.iter().map(|v| v.map(|v| v / unit)).collect())
+                .collect()
+        });
+        let gamma = gamma.into_iter().map(|g| g / unit).collect();
+        let fit = self.in_unit(unit).fit(
+            model,
+            criteria,
+            times(z, 1.0 / unit),
+            a,
+            gamma,
+            pinned.as_deref(),
+        );
+        Fit {
+            start: times(fit.start, unit),
+            z: times(fit.z, unit),
+            gamma: fit.gamma.into_iter().map(|g| g * unit).collect(),
+            ..fit
+        }
+    }
+
+    fn fit(
         &self,
         model: Model,
         criteria: &mds::Criteria,
@@ -406,6 +481,7 @@ impl Unfolding {
         let mut now = self.parts(&gamma, &d);
         let mut history = vec![now];
         let fixed = self.kind == Kind::None;
+        let mut stopped = false;
         for _ in 0..criteria.max_iterations {
             if now[0] <= criteria.min_stress {
                 break;
@@ -413,6 +489,7 @@ impl Unfolding {
             let (problem, dhat) = self.problem(&gamma);
             let laplacians: Vec<Matrix> = problem.w.iter().map(mds::laplacian).collect();
             let Some((v, vinv)) = mds::mean_laplacian(&problem) else {
+                stopped = true;
                 break;
             };
             let same = model == Model::Identity;
@@ -468,6 +545,7 @@ impl Unfolding {
             a,
             gamma,
             history,
+            stopped,
         }
     }
 

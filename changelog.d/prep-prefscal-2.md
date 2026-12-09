@@ -1,0 +1,1 @@
+- [PREFSCAL](docs/commands/prefscal.md) no longer depends on the unit of the proximities: data in a large unit no longer stop at the start, and LINEAR(INTERCEPT) with small values keeps its slope instead of a constant transformation with a negative penalized stress. An early stop of the iterations now gives a warning.

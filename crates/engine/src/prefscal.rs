@@ -535,6 +535,13 @@ impl Engine {
                     best
                 }
             };
+            if fit.stopped {
+                warnings.push(format!(
+                    "PREFSCAL: the iterations in {p} dimensions stopped after {}, as the weights of a \
+                     step left the row and column objects apart",
+                    fit.history.len() - 1
+                ));
+            }
             let solution = mds::Solution {
                 z: fit.z.clone(),
                 a: fit.a.clone(),
