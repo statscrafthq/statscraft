@@ -1869,10 +1869,8 @@ fn binary(op: MatrixOp, a: &Mat, b: &Mat) -> Result<Mat, String> {
                 n >>= 1;
             }
             if e < 0.0 {
-                return match crate::matrix::inverse(&result.to_rows()) {
-                    Some((inverse, _)) => Ok(Mat::from_rows(&inverse, a.cols)),
-                    None => Err("** with a negative power needs a nonsingular matrix".into()),
-                };
+                return functions::invert(&result)
+                    .ok_or_else(|| "** with a negative power needs a nonsingular matrix".into());
             }
             Ok(result)
         }
