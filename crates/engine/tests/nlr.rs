@@ -9,7 +9,8 @@
 
 use crate::common::fails_on;
 use crate::common::run_on_expect;
-use statscraft_engine::{Cell, Table};
+use statscraft_engine::{Cell, Engine, Table};
+use statscraft_syntax::parse;
 
 const DATA: &str = "DATA LIST FREE /x y w g.
 BEGIN DATA
