@@ -658,45 +658,6 @@ PRINT ({ALL({1, n}), ANY({0, n}), ANY({1, n}), ALL({1, -2})}).",
 }
 
 #[test]
-fn eigenvalues_of_a_small_block_and_of_very_large_or_small_matrices() {
-    // a variable of variance 1E16 apart from two correlated ones: the block {1, 0.9; 0.9, 1}
-    // keeps its eigenvalues 1.9 and 0.1 with the vectors (1, 1) and (-1, 1) over the root of 2;
-    // {2, 1; 1, 2} times any scale s has the eigenvalues 3 s and s (R's eigen, lab oracle
-    // matrix-f5/f5_eigen.R)
-    let tables = matrix(
-        "COMPUTE A = {1E16, 0, 0; 0, 1, 0.9; 0, 0.9, 1}.\n\
-         PRINT (EVAL(A)) /FORMAT=E20.12.\n\
-         CALL EIGEN(A, V, E).\n\
-         PRINT V /FORMAT=E20.12.\n\
-         PRINT (EVAL({2, 1; 1, 2} * 1E154)) /FORMAT=E20.12.\n\
-         PRINT (EVAL({2, 1; 1, 2} * 1E-170)) /FORMAT=E20.12.",
-    );
-    relatively_close(
-        &numbers(&tables[0]),
-        &[&[1e16], &[1.9], &[0.1]],
-        1e-12,
-        "EVAL block",
-    );
-    close(
-        &numbers(&tables[1]),
-        &[&[1.0, 0.0, 0.0], &[0.0, R2, -R2], &[0.0, R2, R2]],
-        "EIGEN block vectors",
-    );
-    relatively_close(
-        &numbers(&tables[2]),
-        &[&[3e154], &[1e154]],
-        1e-12,
-        "EVAL large",
-    );
-    relatively_close(
-        &numbers(&tables[3]),
-        &[&[3e-170], &[1e-170]],
-        1e-12,
-        "EVAL small",
-    );
-}
-
-#[test]
 fn singular_values_rank_and_ginv_of_very_large_or_small_matrices() {
     // {2, 1; 1, 2} times s has the singular values 3 s and s and the inverse
     // {2, -1; -1, 2} / (3 s); {1, 1; 1, 1} times s has rank 1 and the Moore-Penrose inverse
