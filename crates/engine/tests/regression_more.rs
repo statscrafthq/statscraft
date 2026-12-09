@@ -1124,10 +1124,9 @@ fn an_independent_below_the_tolerance_is_left_out() {
     }
     for power in ["0", "1", "2"] {
         assert!(
-            r.warnings
-                .iter()
-                .any(|w| w.contains(&format!("near is left out of the equation at power {power}:"))
-                    && w.contains("below 0.0001")),
+            r.warnings.iter().any(|w| w.contains(&format!(
+                "near is left out of the equation at power {power}:"
+            )) && w.contains("below 0.0001")),
             "{:?}",
             r.warnings
         );

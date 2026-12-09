@@ -44,8 +44,8 @@ use crate::model_terms::{
 use crate::npar_tests::text;
 use crate::regression::{plain, table};
 use crate::{Cell, Engine, Error, Table};
-use statscraft_data::{Dataset, Measure, Values};
 use serde_json::json;
+use statscraft_data::{Dataset, Measure, Values};
 use statscraft_syntax::VarItem;
 use statscraft_syntax::{
     Command, Contrast, Coxreg, CoxregCriteria, CoxregTemp, LogisticMethodKind, MissingValue,

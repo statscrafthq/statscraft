@@ -325,7 +325,12 @@ fn entered(
         .map(|a| match constant {
             true => {
                 let first = x[0][a];
-                first + x.iter().zip(&w).map(|(r, wi)| wi * (r[a] - first)).sum::<f64>() / sum_w
+                first
+                    + x.iter()
+                        .zip(&w)
+                        .map(|(r, wi)| wi * (r[a] - first))
+                        .sum::<f64>()
+                        / sum_w
             }
             false => 0.0,
         })
@@ -362,7 +367,11 @@ fn entered(
             .collect();
         // the tolerance of each is 1 - R2 on the others, 1 over its diagonal of R^-1
         let tolerances: Vec<f64> = match inverse(&r) {
-            Some((inv, _)) => inv.iter().enumerate().map(|(i, row)| 1.0 / row[i]).collect(),
+            Some((inv, _)) => inv
+                .iter()
+                .enumerate()
+                .map(|(i, row)| 1.0 / row[i])
+                .collect(),
             None => vec![0.0; trial.len()],
         };
         if tolerances.iter().all(|t| *t >= TOLERANCE) {
