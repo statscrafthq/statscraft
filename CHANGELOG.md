@@ -57,6 +57,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - CNLR: CRITERIA accepts MITER for MINORITERATION.
 - [2SLS](docs/commands/2sls.md) leaves out, with a warning, an instrument that is a linear combination of the instruments before it, instead of stopping: the estimates are the same without it.
 - [CONJOINT](docs/commands/conjoint.md) warns that it does not use case weights; every case counts once.
+- CONJOINT simulations: two profiles whose predicted scores are equal share the maximum-utility probability even when the fit leaves them a rounding error apart.
 
 ## 0.62.0 (2026-12-08)
 

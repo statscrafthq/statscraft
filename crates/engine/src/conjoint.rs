@@ -294,10 +294,13 @@ type Choices = (Vec<f64>, Option<(Vec<f64>, Vec<f64>)>);
 /// BTL and logit are None unless every score is positive.
 fn probabilities(scores: &[f64]) -> Choices {
     let max = scores.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-    let ties = scores.iter().filter(|&&s| s == max).count() as f64;
+    // scores equal but for rounding tie, as the predictions do for Kendall's tau
+    let tolerance = scores.iter().fold(1.0_f64, |m, s| m.max(s.abs())) * 1e-10;
+    let top = |s: f64| max - s <= tolerance;
+    let ties = scores.iter().filter(|&&s| top(s)).count() as f64;
     let best = scores
         .iter()
-        .map(|&s| if s == max { 1.0 / ties } else { 0.0 })
+        .map(|&s| if top(s) { 1.0 / ties } else { 0.0 })
         .collect();
     if scores.iter().any(|&s| s <= 0.0) {
         return (best, None);
@@ -1146,5 +1149,13 @@ mod tests {
         assert!((logit[1] - e).abs() < 1e-12);
         assert!(probabilities(&[1.0, -1.0]).1.is_none());
         assert_eq!(suffixed(&"x".repeat(70), "_L").len(), 64);
+    }
+
+    /// Two simulation profiles whose scores are both 6 but for the last bits of the fit
+    /// (lab/oracles/conj-1: the third subject there) share the best place.
+    #[test]
+    fn simulation_scores_equal_but_for_rounding_tie() {
+        let (best, _) = probabilities(&[6.000000000000002, 16.0 / 3.0, 5.9999999999999964]);
+        assert_eq!(best, [0.5, 0.0, 0.5]);
     }
 }
