@@ -94,13 +94,14 @@ const VARIANTS: &[(&str, &str)] = &[
         "tab_comma_decimal",
         "SAVE TRANSLATE OUTFILE='{OUT}' /TYPE=TAB /TEXTOPTIONS DECIMAL=COMMA /ENCODING='UTF8' BOM=NO.",
     ),
+    // the golden files have no byte order mark, which WRITE writes by default
     (
         "write_columns",
-        "WRITE OUTFILE='{OUT}' /id (F3) name (A14) score (F9.3) cnt (F3) when (DATE11) at (TIME8) money (DOLLAR14.2) pct (PCT6.1) cm (COMMA12.1).\nEXECUTE.",
+        "WRITE OUTFILE='{OUT}' BOM=NO /id (F3) name (A14) score (F9.3) cnt (F3) when (DATE11) at (TIME8) money (DOLLAR14.2) pct (PCT6.1) cm (COMMA12.1).\nEXECUTE.",
     ),
     (
         "write_two_records",
-        "WRITE OUTFILE='{OUT}' RECORDS=2 /1 id (F3) ' ' grp (F1) ' ' stamp (DATETIME20) /2 name (A14) '|' cnt (F2).\nEXECUTE.",
+        "WRITE OUTFILE='{OUT}' BOM=NO RECORDS=2 /1 id (F3) ' ' grp (F1) ' ' stamp (DATETIME20) /2 name (A14) '|' cnt (F2).\nEXECUTE.",
     ),
 ];
 

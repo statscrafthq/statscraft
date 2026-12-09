@@ -115,14 +115,16 @@ fn print_to_a_file_with_carriage_control() {
     );
 }
 
+// BOM=NO on WRITE: PSPP writes no byte order mark, which WRITE writes by default as the manual
+// says
 #[test]
 #[ignore = "needs PSPP"]
 fn write_in_dictionary_and_given_formats() {
     compare(
         "write",
-        "WRITE OUTFILE='w.txt' /id name score big when.\n\
-         WRITE OUTFILE='w.txt' /score (COMMA10.2) big (DOLLAR14) score (PCT8.1) when (ADATE10).\n\
-         WRITE OUTFILE='w.txt' /score (E10.3) id (N5) name (A8) when (SDATE10) big (F4).",
+        "WRITE OUTFILE='w.txt' BOM=NO /id name score big when.\n\
+         WRITE OUTFILE='w.txt' BOM=NO /score (COMMA10.2) big (DOLLAR14) score (PCT8.1) when (ADATE10).\n\
+         WRITE OUTFILE='w.txt' BOM=NO /score (E10.3) id (N5) name (A8) when (SDATE10) big (F4).",
         &["w.txt"],
     );
 }
@@ -132,9 +134,9 @@ fn write_in_dictionary_and_given_formats() {
 fn write_in_columns_and_format_lists() {
     compare(
         "columns",
-        "WRITE OUTFILE='c.txt' /'#' 1 id 3-5 name 7-14 (A) score 16-23 (2) 'end' 25.\n\
-         WRITE OUTFILE='c.txt' /id score (T5,F4,2X,F8.1) big (F12) 'x' / score big (2(F12.1,1X)).\n\
-         WRITE OUTFILE='c.txt' /id 1-2 big 5-14 (COMMA).",
+        "WRITE OUTFILE='c.txt' BOM=NO /'#' 1 id 3-5 name 7-14 (A) score 16-23 (2) 'end' 25.\n\
+         WRITE OUTFILE='c.txt' BOM=NO /id score (T5,F4,2X,F8.1) big (F12) 'x' / score big (2(F12.1,1X)).\n\
+         WRITE OUTFILE='c.txt' BOM=NO /id 1-2 big 5-14 (COMMA).",
         &["c.txt"],
     );
 }
@@ -147,7 +149,7 @@ fn print_and_write_formats_change_the_output() {
         "PRINT FORMATS score (F6.1) / big (COMMA14).\n\
          WRITE FORMATS score (F10.4) / id (F2).\n\
          PRINT OUTFILE='p.txt' /id score big.\n\
-         WRITE OUTFILE='w.txt' /id score big.",
+         WRITE OUTFILE='w.txt' BOM=NO /id score big.",
         &["p.txt", "w.txt"],
     );
 }

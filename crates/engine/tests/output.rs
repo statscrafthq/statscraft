@@ -638,26 +638,25 @@ fn write_to_files_in_encodings() {
     let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
     assert_eq!(
         read("w.txt"),
-        "  1Ann     12.50\n  2Bob     -3.00\n  3Cy           \n"
+        "\u{feff}  1Ann     12.50\n  2Bob     -3.00\n  3Cy           \n"
     );
     assert_eq!(read("p.txt"), "   1 \n1h\n \n   2 \n1h\n \n   3 \n1h\n \n");
     assert_eq!(read("u8.txt"), "Ann   \nBob   \nCy    \n");
     let bytes = std::fs::read(dir.join("u16.txt")).unwrap();
     assert_eq!(bytes[..4], [0xFF, 0xFE, b'A', 0]);
     assert_eq!(bytes.len(), 2 + 3 * 7 * 2);
-    // BOM=YES gives the default UTF-8 file a byte order mark; BOM=NO leaves it out of a PRINT
-    // file in a named UTF encoding
+    // WRITE BOM=NO leaves the mark out of the default UTF-8 file; BOM=NO leaves it out of a
+    // PRINT file in a named UTF encoding
     run(
         &mut s,
         &format!(
-            "WRITE OUTFILE='{0}' BOM=YES /id.\n\
+            "WRITE OUTFILE='{0}' BOM=NO /id.\n\
              PRINT OUTFILE='{1}' ENCODING='UTF-8' BOM=NO /id.\nEXECUTE.",
             file("yes.txt"),
             file("no.txt")
         ),
     );
-    let bytes = std::fs::read(dir.join("yes.txt")).unwrap();
-    assert_eq!(bytes[..4], [0xEF, 0xBB, 0xBF, b' ']);
+    assert_eq!(read("yes.txt"), "  1\n  2\n  3\n");
     assert_eq!(read("no.txt"), "   1 \n   2 \n   3 \n");
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -693,7 +692,7 @@ fn print_and_write_formats_set_one_format_each() {
     assert_eq!(data.variable("id").unwrap().write_format(), "F5.1");
     assert_eq!(
         std::fs::read_to_string(&out).unwrap(),
-        "  1.0  12.50\n  2.0  -3.00\n  3.0       \n"
+        "\u{feff}  1.0  12.50\n  2.0  -3.00\n  3.0       \n"
     );
     // FORMATS sets both again
     run(&mut s, "FORMATS id (F4).");

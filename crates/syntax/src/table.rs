@@ -7828,9 +7828,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  Items as on PRINT, in the write formats, with no blank between values and no carriage\n\
                  control. System-missing is written as blanks. Without OUTFILE the lines go to the output.\n\
                  The file is replaced on each data pass; commands that name the same file in one pass\n\
-                 write to it in case order. ENCODING: UTF-8 (default, no byte order mark), UTF-16,\n\
-                 UTF-16LE, UTF-16BE or a code page such as windows-1252; a UTF encoding given by name\n\
-                 gets a byte order mark unless BOM=NO.",
+                 write to it in case order. ENCODING: UTF-8 (default), UTF-16, UTF-16LE, UTF-16BE or\n\
+                 a code page such as windows-1252; a file in a UTF encoding, the default included,\n\
+                 starts with a byte order mark unless BOM=NO.",
         example: "WRITE OUTFILE='scores.txt' /id (F4) score (F6.2).",
         parse: output::write,
     },

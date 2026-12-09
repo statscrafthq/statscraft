@@ -13,7 +13,7 @@ WRITE [OUTFILE='path'] [ENCODING='name'] [BOM=YES | NO] [RECORDS=n] [TABLE | NOT
 
 Items as on PRINT, in the write formats, with no blank between values and no carriage control. System-missing is written as blanks. Without OUTFILE the lines go to the output.
 
-The file is replaced on each data pass; commands that name the same file in one pass write to it in case order. ENCODING: UTF-8 (default, no byte order mark), UTF-16, UTF-16LE, UTF-16BE or a code page such as windows-1252; a UTF encoding given by name gets a byte order mark unless BOM=NO.
+The file is replaced on each data pass; commands that name the same file in one pass write to it in case order. ENCODING: UTF-8 (default), UTF-16, UTF-16LE, UTF-16BE or a code page such as windows-1252; a file in a UTF encoding, the default included, starts with a byte order mark unless BOM=NO.
 
 ## Example
 

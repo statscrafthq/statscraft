@@ -15,8 +15,8 @@
 //! - User-missing values show as valid values. System-missing is a period on PRINT and blanks on
 //!   WRITE.
 //! - PRINT EJECT starts a new page; PRINT SPACE gives blank lines, as many as its expression.
-//! - WRITE has no carriage control. ENCODING applies only with OUTFILE; a UTF encoding gets a
-//!   byte order mark unless BOM=NO. PRINT, PRINT EJECT and PRINT SPACE take BOM as WRITE does.
+//! - WRITE has no carriage control. ENCODING applies only with OUTFILE; the file is UTF-8 by
+//!   default and, in any UTF encoding, starts with a byte order mark unless BOM=NO.
 //! - XSAVE writes the cases as they reach it, scratch variables left out; KEEP, DROP and RENAME
 //!   shape the file as on SAVE, and MAP lists its variables.
 //!
@@ -29,8 +29,10 @@
 //!   one pass that name the same file write to it in case order.
 //! - PRINT SPACE with a negative or missing number of lines prints one line, with a warning,
 //!   as PSPP does; a fraction is cut off.
-//! - Without ENCODING the file is UTF-8 without a byte order mark unless BOM=YES asks for one.
-//!   RECORDS that does not match the lines gives a warning. A line has no length limit.
+//! - PRINT, PRINT EJECT and PRINT SPACE take BOM as WRITE does. The manual gives them no byte
+//!   order mark rule: their file has one in a named UTF encoding unless BOM=NO, and in the
+//!   default UTF-8 only with BOM=YES. RECORDS that does not match the lines gives a warning. A
+//!   line has no length limit.
 //! - The pass at the end of a run (see `Engine::finish`) also runs them.
 
 use crate::{Cell, Engine, Error, Table};
@@ -259,7 +261,13 @@ impl Engine {
                     self.case_outputs.push(CaseOutput::Lines {
                         file: print.outfile.clone(),
                         encoding: print.encoding.clone(),
-                        bom: print.bom,
+                        // WRITE files have a byte order mark unless BOM=NO, as the manual
+                        // says; the manual gives PRINT none, so PRINT has one only when asked
+                        // or in a named UTF encoding
+                        bom: match print.kind {
+                            PrintKind::Write => Some(print.bom.unwrap_or(true)),
+                            _ => print.bom,
+                        },
                         carriage: print.kind != PrintKind::Write,
                         eject: print.kind == PrintKind::PrintEject,
                         lines,

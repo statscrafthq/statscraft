@@ -249,6 +249,7 @@ FORMATS m (COMMA12.2) y (DOT10.2) d (DOLLAR10.2) p (PCT6.1).
 ";
 
 /// The commands; `{OUT}` stands for the file each one writes.
+// the R oracle's golden files have no byte order mark, which WRITE writes by default
 const VARIANTS: &[(&str, &str)] = &[
     (
         "csv_set_comma",
@@ -276,11 +277,11 @@ const VARIANTS: &[(&str, &str)] = &[
     ),
     (
         "write_set_comma",
-        "SET DECIMAL=COMMA.\nWRITE OUTFILE='{OUT}' /id (F2) ' ' x (F10.4) ' ' m (COMMA12.2) ' ' y (DOT10.2) ' ' d (DOLLAR10.2) ' ' p (PCT6.1) ' ' e (F12.3).\nEXECUTE.",
+        "SET DECIMAL=COMMA.\nWRITE OUTFILE='{OUT}' BOM=NO /id (F2) ' ' x (F10.4) ' ' m (COMMA12.2) ' ' y (DOT10.2) ' ' d (DOLLAR10.2) ' ' p (PCT6.1) ' ' e (F12.3).\nEXECUTE.",
     ),
     (
         "write_default",
-        "WRITE OUTFILE='{OUT}' /id (F2) ' ' x (F10.4) ' ' m (COMMA12.2) ' ' y (DOT10.2) ' ' d (DOLLAR10.2) ' ' p (PCT6.1) ' ' e (F12.3).\nEXECUTE.",
+        "WRITE OUTFILE='{OUT}' BOM=NO /id (F2) ' ' x (F10.4) ' ' m (COMMA12.2) ' ' y (DOT10.2) ' ' d (DOLLAR10.2) ' ' p (PCT6.1) ' ' e (F12.3).\nEXECUTE.",
     ),
 ];
 
