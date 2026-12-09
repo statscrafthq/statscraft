@@ -1501,8 +1501,8 @@ fn mean_change(before: &[Option<f64>], after: &[Option<f64>], t: &Field) -> f64 
 /// Sobol's total share of variance of an input: (D - D₋) / D with D₋ the mean product of the
 /// target and the target with that input drawn again, less the squared mean. The target is
 /// measured from its mean f0 (so f0 is 0 in the formula): the share is the same quantity, but
-/// the product no longer takes away two large, nearly equal numbers when the mean is far from
-/// 0, which made the share stray outside 0 to 1.
+/// the estimate loses the sampling term f0 (mean of the second sample - f0), which grows with the
+/// mean of the target. Being estimated from a sample, a share can still fall outside 0 to 1.
 fn sobol_total(y: &[Option<f64>], swapped: &[Option<f64>], t: &Field) -> f64 {
     let pairs: Vec<(f64, f64)> = y
         .iter()
