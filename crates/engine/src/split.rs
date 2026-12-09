@@ -182,6 +182,14 @@ impl Engine {
         })
     }
 
+    /// The cases that FILTER and USE keep, in order, taken as one group whatever SPLIT FILE says.
+    pub(crate) fn kept_cases(&self) -> Result<Vec<usize>, Error> {
+        Ok(match self.groups(false, true)? {
+            Some(groups) => groups.into_iter().flat_map(|g| g.cases).collect(),
+            None => (0..self.active()?.case_count()).collect(),
+        })
+    }
+
     /// The cases of every split group in order, whatever the filter says: one group of all cases
     /// when nothing splits.
     pub(crate) fn split_runs(&self) -> Result<Vec<Vec<usize>>, Error> {

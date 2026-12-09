@@ -51,8 +51,9 @@
 //! - The index of a loop keeps the value of its last iteration.
 //! - A loop stopped by MXLOOPS gives a warning.
 //! - SAVE, MSAVE and WRITE write their files at END MATRIX; a GET of such a file during the
-//!   program reads it as it was. GET of the active dataset reads all its cases, also those
-//!   that FILTER leaves out.
+//!   program reads it as it was. GET of the active dataset reads the cases that FILTER and
+//!   USE keep, as a procedure does; under SPLIT FILE it is an error, as the program sees all
+//!   cases at once (MGET reads the file as it is, as the manual says).
 //! - Division by zero gives an infinity or NaN, as in floating point; LN, SQRT and the like
 //!   check their arguments.
 //! - Blank fixed fields that READ reads are system-missing (NaN); running out of records fills
@@ -1252,6 +1253,18 @@ impl Machine<'_> {
 
     fn get_data(&mut self, get: &MatrixGet, span: Span) -> Run<()> {
         let data = self.source(&get.file, span)?;
+        let cases: Vec<usize> = match &get.file {
+            None => {
+                if data.split_file().is_some() {
+                    return Err(fault(
+                        span,
+                        "GET cannot read the active dataset while SPLIT FILE is in effect; use SPLIT FILE OFF before MATRIX",
+                    ));
+                }
+                self.engine.kept_cases().map_err(|e| fault(span, e.0))?
+            }
+            Some(_) => (0..data.case_count()).collect(),
+        };
         let names = match &get.variables {
             Some(items) => crate::expand_in(&data, items).map_err(|e| fault(span, e.0))?,
             None => data
@@ -1281,7 +1294,7 @@ impl Machine<'_> {
             }
         }
         let mut rows: Vec<Vec<f64>> = Vec::new();
-        'cases: for case in 0..data.case_count() {
+        'cases: for case in cases {
             let mut row = Vec::with_capacity(columns.len());
             for (j, (values, user)) in columns.iter().enumerate() {
                 let value = match (values[case], user[case]) {

@@ -726,6 +726,24 @@ fn get_reads_cases_as_rows_with_the_missing_value_rules() {
 }
 
 #[test]
+fn get_of_the_active_dataset_follows_filter_and_refuses_split_file() {
+    let data = "DATA LIST LIST /x g.\nBEGIN DATA\n10 1\n20 1\n30 2\n40 2\nEND DATA.\n";
+    // the filter keeps the cases where keep is neither 0 nor missing: 10, 30 and 40
+    let tables = run(&format!(
+        "{data}COMPUTE keep = (x <> 20).\nFILTER BY keep.\nMATRIX.\nGET A /VARIABLES=x.\nPRINT A.\nEND MATRIX."
+    ))
+    .1;
+    close(&numbers(&tables[0]), &[&[10.0], &[30.0], &[40.0]], "FILTER");
+    let error = fails(&format!(
+        "{data}SPLIT FILE BY g.\nMATRIX.\nGET A /VARIABLES=x.\nEND MATRIX."
+    ));
+    assert_eq!(
+        error,
+        "line 10, column 1: MATRIX: GET cannot read the active dataset while SPLIT FILE is in effect; use SPLIT FILE OFF before MATRIX"
+    );
+}
+
+#[test]
 fn save_writes_cases_to_the_active_dataset_and_files() {
     let dir = folder("save");
     let (session, _, warnings) = run(&format!(
