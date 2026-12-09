@@ -821,6 +821,44 @@ fn a_binary_target_with_an_intercept_grouped_within_its_subjects() {
     );
 }
 
+/// A nominal target with a store intercept grouped by the target: each category's logit has its
+/// own intercept variance (a first, then b; c is the reference). Invented data of 20 stores of
+/// 10 shoppers (tests/fixtures/glmm_nominal_grouping.csv); the oracle is the pseudo likelihood
+/// program of lab/oracles/r2-grouping/pql.R, which also reproduces the one-variance test above.
+#[test]
+fn a_nominal_target_with_an_intercept_variance_per_category() {
+    let csv = include_str!("../../../tests/fixtures/glmm_nominal_grouping.csv");
+    let body: Vec<&str> = csv.lines().skip(1).collect();
+    let tables = run(&format!(
+        "DATA LIST LIST(\",\") /store x2 (F8.1) choice (A1).\nBEGIN DATA\n{}\nEND DATA.\n\
+         GENLINMIXED /DATA_STRUCTURE SUBJECTS=store /FIELDS TARGET=choice /FIXED EFFECTS=x2\n\
+         /RANDOM USE_INTERCEPT=TRUE SUBJECTS=store GROUPING=choice /BUILD_OPTIONS PCONVERGE=1E-10.",
+        body.join("\n")
+    ));
+    grouped_agrees(
+        &tables,
+        &[
+            (2.53094372613, 1.21620047549),
+            (1.1369248627, 0.654888147998),
+        ],
+        &[
+            ("choice = a: Intercept", -0.728627159482, 0.615469297524),
+            ("choice = a: x2", -0.272158503713, 0.199277871688),
+            ("choice = b: Intercept", 0.802931504046, 0.440293181749),
+            ("choice = b: x2", -0.778816209871, 0.170617827246),
+        ],
+        1604.87506031,
+    );
+    let cov = table(&tables, "Estimates of Covariance Parameters");
+    for (row, category) in [(0, "choice = a"), (1, "choice = b")] {
+        assert!(
+            matches!(&cov.rows[row][0], Cell::Text(t) if t.contains(category)),
+            "{:?}",
+            cov.rows[row][0]
+        );
+    }
+}
+
 #[test]
 fn robust_covariance_and_marginal_means_of_a_binary_target() {
     let tables = run(&format!(
