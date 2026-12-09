@@ -292,15 +292,25 @@ fn control_flow_and_break() {
          COMPUTE K = 0.\nLOOP IF K < 5.\nCOMPUTE K = K + 2.\nEND LOOP.\nPRINT K.\n\
          COMPUTE N = 0.\nLOOP.\nCOMPUTE N = N + 1.\nEND LOOP IF N >= 7.\nPRINT N.\n\
          COMPUTE D = 0.\nLOOP J = 5 TO 1 BY -2.\nCOMPUTE D = D * 10 + J.\nEND LOOP.\nPRINT D.\n\
-         COMPUTE Z = 0.\nLOOP J = 1 TO 0.\nCOMPUTE Z = 1.\nEND LOOP.\nPRINT Z.",
+         COMPUTE Z = 0.\nLOOP J = 1 TO 0.\nCOMPUTE Z = 1.\nEND LOOP.\nPRINT Z.\n\
+         LOOP Q = 5 TO 1.\nEND LOOP.\nPRINT Q.\n\
+         LOOP F = 2.9 TO 7.9 BY 2.5.\nEND LOOP.\nPRINT F.\n\
+         LOOP E = 1 TO 5.\nEND LOOP IF E = 3.\nPRINT E.",
     );
     close(&numbers(&tables[0]), &[&[4.0]], "POS");
-    // I = 1, 4, 7, 10: 1 + 100 + 1000 + 1000; the index keeps its last value
-    close(&numbers(&tables[1]), &[&[2101.0, 10.0]], "S and I");
+    // I = 1, 4, 7, 10: 1 + 100 + 1000 + 1000; a normal end leaves the index one step past the
+    // last trip, 10 + 3
+    close(&numbers(&tables[1]), &[&[2101.0, 13.0]], "S and I");
     close(&numbers(&tables[2]), &[&[6.0]], "K");
     close(&numbers(&tables[3]), &[&[7.0]], "N");
     close(&numbers(&tables[4]), &[&[531.0]], "D");
     close(&numbers(&tables[5]), &[&[0.0]], "Z");
+    // a loop that runs no trip still creates its index with the first value
+    close(&numbers(&tables[6]), &[&[5.0]], "Q");
+    // 2 TO 7 BY 2 after truncation runs 2, 4 and 6 and ends at 8
+    close(&numbers(&tables[7]), &[&[8.0]], "F");
+    // END LOOP IF leaves the value of the trip that ended the loop
+    close(&numbers(&tables[8]), &[&[3.0]], "E");
 }
 
 #[test]
@@ -308,7 +318,8 @@ fn every_loop_stops_at_mxloops_with_a_warning() {
     let (_, tables, warnings) = run(
         "MATRIX.\nCOMPUTE N = 0.\nLOOP I = 1 TO 100.\nCOMPUTE N = N + 1.\nEND LOOP.\nPRINT {N, I}.\nEND MATRIX.",
     );
-    close(&numbers(&tables[0]), &[&[40.0, 40.0]], "N and I");
+    // the 40th trip moved the index on to 41 before the limit stopped the next one
+    close(&numbers(&tables[0]), &[&[40.0, 41.0]], "N and I");
     assert_eq!(
         warnings,
         ["the LOOP on line 3 stopped after 40 iterations, the limit SET MXLOOPS gives"]

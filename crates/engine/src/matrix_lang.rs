@@ -15,8 +15,11 @@
 //!   vector takes one index. COMPUTE on `M(i, j)` changes that part of an existing M, with a
 //!   matrix of the same size or a scalar.
 //! - DO IF and the IF of LOOP and END LOOP need a scalar, true when positive. A LOOP index
-//!   runs from first to last by step (1); the three are truncated to whole numbers. Every
-//!   loop, with an index or not, stops after SET MXLOOPS iterations (default 40).
+//!   runs from first to last by step (1); the three are truncated to whole numbers. The index
+//!   gets the first value before the first test and the next value after each trip, so a loop
+//!   that runs no trip leaves the first value and a normal end the first value past the last;
+//!   BREAK and END LOOP IF leave the value of their trip. Every loop, with an index or not,
+//!   stops after SET MXLOOPS iterations (default 40).
 //! - READ reads text files, each row from a new record and on over the next records as needed,
 //!   from the columns of FIELD: values separated by blanks or commas, or in fields of a fixed
 //!   width (BY, the width of FORMAT, or the columns divided by its repetition factor). MODE
@@ -48,7 +51,7 @@
 //!   names. Infinities and undefined values show as +Inf, -Inf and NaN. SPACE has no effect on
 //!   a table.
 //! - An error stops the program at the statement that caused it; nothing is saved or written.
-//! - The index of a loop keeps the value of its last iteration.
+//! - A loop stopped by MXLOOPS leaves its index at the value the next trip would have had.
 //! - A loop stopped by MXLOOPS gives a warning.
 //! - SAVE, MSAVE and WRITE write their files at END MATRIX; a GET of such a file during the
 //!   program reads it as it was. GET of the active dataset reads the cases that FILTER and
@@ -507,6 +510,10 @@ impl Machine<'_> {
                     None => None,
                 };
                 let mut value = index.map_or(0, |(_, first, _, _)| first);
+                // the index exists with its first value even when the loop runs no trip
+                if let Some((name, ..)) = index {
+                    self.set(name, Mat::scalar(value as f64));
+                }
                 let mut iterations = 0;
                 loop {
                     if let Some((_, _, last, step)) = index
@@ -520,9 +527,6 @@ impl Machine<'_> {
                             span.line, self.mxloops
                         ));
                         break;
-                    }
-                    if let Some((name, ..)) = index {
-                        self.set(name, Mat::scalar(value as f64));
                     }
                     if let Some(condition) = &spec.condition {
                         let c = self.eval(condition)?;
@@ -540,12 +544,15 @@ impl Machine<'_> {
                             break;
                         }
                     }
-                    if let Some((_, _, _, step)) = index {
+                    if let Some((name, _, _, step)) = index {
                         // an index past the largest whole number ends the loop
                         let Some(next) = value.checked_add(step) else {
                             break;
                         };
                         value = next;
+                        // also after the last trip: a normal end leaves the first value past
+                        // the last one, as the LOOP of transformations does
+                        self.set(name, Mat::scalar(value as f64));
                     }
                 }
             }
