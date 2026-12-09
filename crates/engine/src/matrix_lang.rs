@@ -575,7 +575,7 @@ impl Machine<'_> {
                     for element in row {
                         parts.push((self.eval(element)?, element.span));
                     }
-                    pieces.push(hconcat(parts)?);
+                    pieces.push(hconcat(parts, span)?);
                 }
                 vconcat(pieces, span)?
             }
@@ -1732,7 +1732,7 @@ fn auto_format(values: &[f64]) -> (Vec<f64>, String, Option<String>) {
     (scaled, format!("F{width}.{decimals}"), caption)
 }
 
-fn hconcat(parts: Vec<(Mat, Span)>) -> Run<Mat> {
+fn hconcat(parts: Vec<(Mat, Span)>, span: Span) -> Run<Mat> {
     let parts: Vec<(Mat, Span)> = parts
         .into_iter()
         .filter(|(m, _)| m.rows * m.cols > 0)
@@ -1751,6 +1751,7 @@ fn hconcat(parts: Vec<(Mat, Span)>) -> Run<Mat> {
         ));
     }
     let cols = parts.iter().map(|(m, _)| m.cols).sum();
+    fits(rows, cols).map_err(|m| fault(span, m))?;
     let mut out = Mat::filled(rows, cols, 0.0);
     let mut offset = 0;
     for (m, _) in &parts {
@@ -1779,6 +1780,7 @@ fn vconcat(rows: Vec<Mat>, span: Span) -> Run<Mat> {
             ),
         ));
     }
+    fits(rows.iter().map(|m| m.rows).sum(), cols).map_err(|m| fault(span, m))?;
     let data: Vec<f64> = rows.iter().flat_map(|m| m.data.iter().copied()).collect();
     Ok(Mat::new(data.len() / cols, cols, data))
 }

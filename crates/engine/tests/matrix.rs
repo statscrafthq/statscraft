@@ -1165,3 +1165,17 @@ fn a_range_needs_ends_that_are_exact_whole_numbers() {
         );
     }
 }
+
+/// BLOCK builds a matrix as large as the sums of the sizes of its arguments, so it keeps to the
+/// limit on elements every other builder has: two small vectors make a 10001 x 10001 matrix.
+/// The braces are checked the same way before the joined matrix is made.
+#[test]
+fn block_keeps_to_the_limit_on_elements() {
+    let error = fails("MATRIX.\nPRINT NROW(BLOCK(MAKE(10000, 1, 0), MAKE(1, 10000, 0))).\nEND MATRIX.");
+    assert!(
+        error.contains("MATRIX: a 10001x10001 matrix would hold more than 100000000 elements"),
+        "{error}"
+    );
+    let tables = matrix("PRINT BLOCK({1, 2}, 3).");
+    close(&numbers(&tables[0]), &[&[1.0, 2.0, 0.0], &[0.0, 0.0, 3.0]], "BLOCK");
+}
