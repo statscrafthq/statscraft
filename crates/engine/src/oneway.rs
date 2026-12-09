@@ -1378,7 +1378,8 @@ fn trend_rows(
     degree: usize,
     between: f64,
 ) -> Vec<(String, f64, f64, bool, bool)> {
-    let close = |a: f64, b: f64| (a - b).abs() <= 1e-9 * a.abs().max(b.abs()).max(1.0);
+    // relative only, so that the codes' unit cannot make unequal steps or sizes look equal
+    let close = |a: f64, b: f64| (a - b).abs() <= 1e-9 * a.abs().max(b.abs());
     let balanced = sizes.iter().all(|&n| close(n, sizes[0]));
     let step = x[1] - x[0];
     let spaced = x.windows(2).all(|p| close(p[1] - p[0], step));
