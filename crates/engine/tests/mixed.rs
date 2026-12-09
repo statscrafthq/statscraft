@@ -2998,3 +2998,34 @@ fn sp_linearlog_refuses_measurements_closer_than_1() {
         "{error}"
     );
 }
+
+/// The rate of SP_POWER lies between 0 and 1, so its Wald interval is taken on the logit scale
+/// and stays inside: logit(rho) +- z SE / (rho (1 - rho)), back through the logistic.
+#[test]
+fn the_sp_power_interval_stays_between_0_and_1() {
+    let (_, t) = run(&format!(
+        "{}MIXED level BY arm WITH dose /FIXED=arm dose /REPEATED=visit | SUBJECT(person) \
+         COVTYPE(SP_POWER) SPCOORDS(t) /PRINT=TESTCOV.",
+        spatial()
+    ));
+    let get = |column: &str| {
+        cell(
+            &t,
+            "Estimates of Covariance Parameters",
+            "Repeated Measures / SP_POWER rho",
+            column,
+        )
+        .expect(column)
+    };
+    let (rho, se) = (get("Estimate"), get("Std. Error"));
+    let (lo, hi) = (
+        get("95% Confidence Interval / Lower Bound"),
+        get("95% Confidence Interval / Upper Bound"),
+    );
+    let logit = (rho / (1.0 - rho)).ln();
+    let w = 1.959963984540054 * se / (rho * (1.0 - rho));
+    let back = |x: f64| 1.0 / (1.0 + (-x).exp());
+    assert!(0.0 < lo && hi < 1.0, "{lo} {hi}");
+    assert!((lo - back(logit - w)).abs() < 1e-9, "{lo}");
+    assert!((hi - back(logit + w)).abs() < 1e-9, "{hi}");
+}

@@ -111,6 +111,8 @@ enum Kind {
     Correlation,
     /// A spatial range: above 0, its Wald interval on the log scale as for a variance.
     Positive,
+    /// The rate of SP_POWER: between 0 and 1, its Wald interval on the logit scale.
+    Unit,
     General,
 }
 
@@ -346,7 +348,7 @@ impl Block {
                 let k = k as f64;
                 match kind {
                     Kind::Variance => 1.3 + 0.1 * k,
-                    Kind::Correlation => 0.31 + 0.6 * (k / (count as f64 + 1.0)),
+                    Kind::Correlation | Kind::Unit => 0.31 + 0.6 * (k / (count as f64 + 1.0)),
                     Kind::Positive | Kind::General => 0.7 + 0.05 * k,
                 }
             })
@@ -633,7 +635,7 @@ impl Block {
             }
             CovType::Hf => rest(Kind::Variance, t, Kind::General),
             CovType::Fa1 | CovType::Fah1 => rest(Kind::General, t, Kind::Variance),
-            CovType::SpPow => vec![Kind::Variance, Kind::Correlation],
+            CovType::SpPow => vec![Kind::Variance, Kind::Unit],
             CovType::SpExp | CovType::SpGau | CovType::SpSph => {
                 vec![Kind::Variance, Kind::Positive]
             }
@@ -1245,6 +1247,7 @@ impl Model {
                     Kind::Variance if b.uses_sd() => *v > 0.0,
                     Kind::Variance => *v >= 0.0,
                     Kind::Correlation => v.abs() < 1.0,
+                    Kind::Unit => *v > 0.0 && *v < 1.0,
                     Kind::Positive => *v > 0.0,
                     Kind::General => v.is_finite(),
                 })
@@ -4788,6 +4791,13 @@ impl Engine {
                         Kind::Correlation => {
                             let w = z * se / (1.0 - est * est);
                             ((est.atanh() - w).tanh(), (est.atanh() + w).tanh())
+                        }
+                        Kind::Unit => {
+                            // logit(rho) +- z SE / (rho (1 - rho)), back through the logistic
+                            let w = z * se / (est * (1.0 - est));
+                            let logit = (est / (1.0 - est)).ln();
+                            let back = |x: f64| 1.0 / (1.0 + (-x).exp());
+                            (back(logit - w), back(logit + w))
                         }
                         Kind::General => (est - z * se, est + z * se),
                     };
