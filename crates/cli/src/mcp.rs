@@ -35,7 +35,8 @@ CTABLES and so on) on the user's data files. Work in this loop:
 3. Call check_syntax; it runs on a copy and writes nothing.
 4. Call run_syntax in small steps; the session keeps the data, settings and macros between calls.
 5. Read ok, errors (with line, column, expected and hint) and the warnings of each command. Fix the \
-line an error points to and run the same syntax again; a failed run changes nothing.
+line an error points to and run the same syntax again; a failed run leaves the session's data as \
+it was, but files that commands before the failing one wrote or erased stay changed.
 6. Report numbers exactly as the result tables give them. Never compute statistics yourself.
 Nothing is written to disk unless the syntax or the xlsx argument says so; many commands write \
 files (SAVE, XSAVE, WRITE, OUTPUT SAVE, OUTPUT EXPORT, OMS, the OUTFILE of procedures) and ERASE \
@@ -1242,7 +1243,8 @@ impl Server {
     /// Runs syntax in a session and keeps the result there, so the next call builds on it. The
     /// result has ok, the tables of each command with raw numbers, the warnings, the variables
     /// added, changed and removed, and the case counts. A run is all or nothing: when ok is
-    /// false nothing changed; fix the line the error names and run again. Syntax can write
+    /// false the session's data stays as it was, though files that commands before the failing
+    /// one wrote or erased stay changed; fix the line the error names and run again. Syntax can write
     /// files (SAVE, WRITE, OUTPUT EXPORT, a procedure's OUTFILE) and delete them (ERASE), so
     /// run only what the person wants.
     /// A successful run keeps its syntax where trail says: the Agent syntax window of the open

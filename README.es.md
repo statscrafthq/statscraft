@@ -32,7 +32,7 @@ Después abra **Statscraft** desde el menú de aplicaciones, o compruebe la lín
 
 - **Todo es sintaxis.** Un agente escribe comandos que usted puede leer, guardar, volver a ejecutar y compartir, no clics que nadie puede repetir.
 - **Resultados que un agente puede leer.** Cada resultado vuelve como JSON con los números sin redondear, y un error indica su línea y su columna, a menudo con una pista.
-- **Pasos pequeños.** Una sesión conserva los datos entre ejecuciones, así que un agente trabaja por partes. Una comprobación se ejecuta sobre una copia y no escribe nada, y una ejecución fallida no cambia nada.
+- **Pasos pequeños.** Una sesión conserva los datos entre ejecuciones, así que un agente trabaja por partes. Una comprobación se ejecuta sobre una copia y no escribe nada, y una ejecución fallida deja los datos de la sesión como estaban (los archivos que ya escribieron o borraron los comandos anteriores de esa ejecución quedan cambiados).
 - **Usted mira y decide.** El trabajo del agente se ve en la ventana mientras ocurre, y Deshacer da un paso atrás.
 
 Ejecute `statscraft connect` una vez para añadir Statscraft a los agentes de IA de su equipo. [Statscraft para agentes de IA](docs/ai-agents.md) (en inglés) explica cómo debe trabajar un agente, y [Conecte su agente de IA](docs/connect.md) (en inglés) explica qué cambia el comando.

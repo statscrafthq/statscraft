@@ -30,7 +30,7 @@ Then open **Statscraft** from your applications menu, or check the command line 
 
 - **Everything is syntax.** An agent writes commands you can read, save, run again and share, not clicks nobody can replay.
 - **Results an agent can read.** Every result comes back as JSON with the raw numbers, and an error names its line and column, often with a hint.
-- **Small steps.** A session keeps the data between runs, so an agent works in pieces. A check runs on a copy and writes nothing, and a failed run changes nothing.
+- **Small steps.** A session keeps the data between runs, so an agent works in pieces. A check runs on a copy and writes nothing, and a failed run leaves the session's data as it was (files that earlier commands of the run wrote or erased stay changed).
 - **You watch and stay in charge.** The agent's work shows in the window as it happens, and Undo takes a step back.
 
 Run `statscraft connect` once to add Statscraft to the AI agents on your computer. [Statscraft for AI agents](docs/ai-agents.md) says how an agent should work, and [Connect your AI agent](docs/connect.md) says what the command changes.

@@ -142,7 +142,7 @@ A session keeps:
 TEMPORARY, N OF CASES, scratch variables and VECTOR end with the run that gives them. An open DO IF or LOOP fails the run.
 
 - The first run of a new session starts without data, so it usually begins with `GET FILE`.
-- A run is all or nothing: when one command fails, the session stays as it was. Fix the line and run it again.
+- A run is all or nothing: when one command fails, the session stays as it was. Files that earlier commands of the run wrote or erased stay changed. Fix the line and run it again.
 - `describe -s NAME` shows the active dataset and what the session keeps (see [describe](#describe)).
 - Sessions live in `.statscraft/sessions/<name>/` under the current folder. Delete that folder to start over.
 - Tables pile up in the session's output from run to run. `OUTPUT CLOSE ALL.` empties it. `--xlsx` writes only the tables of its own run; to write the tables of several runs at once, end with `OUTPUT EXPORT` (see [Excel export](#excel-export)).
