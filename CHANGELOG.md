@@ -52,6 +52,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - [SURVIVAL](docs/commands/survival.md) leaves a Wilcoxon (Gehan) comparison empty, with a note, where its cases weigh 1 or less in all, instead of a negative statistic.
 - LOGLINEAR accepts MISSING more than once, like its other subcommands; the last one holds.
 - [LOGLINEAR](docs/commands/loglinear.md) counts a fraction outside a factor's range (such as 2.5 for the range 1 to 2) as out of range, and truncates only fractions inside it.
+- HILOGLINEAR warns when its default convergence criterion is large against small weighted cells, and names CRITERIA=CONVERGE as the remedy.
 - [HILOGLINEAR](docs/commands/hiloglinear.md) adjusts the degrees of freedom for cells fitted as 0 by the count the algorithm gives (cells minus parameters minus those cells), the same as LOGLINEAR and GENLOG.
 
 ## 0.62.0 (2026-12-08)

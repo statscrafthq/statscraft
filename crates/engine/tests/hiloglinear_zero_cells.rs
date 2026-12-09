@@ -1,6 +1,7 @@
 //! HILOGLINEAR: the df of a fit with cells fitted as 0 follow the Algorithms chapter (cells
-//! minus parameters minus cells fitted as 0), as LOGLINEAR and GENLOG do. Invented data; R
-//! loglin in lab/oracles/hiloglinear-1.
+//! minus parameters minus cells fitted as 0), as LOGLINEAR and GENLOG do, and the default
+//! convergence criterion warns when its floor of 0.25 is large against the cells. Invented data;
+//! R loglin (eps 1e-12) in lab/oracles/hiloglinear-1 and hiloglinear-2.
 
 use crate::common::{find, label, num};
 use statscraft_engine::{Engine, Table};
@@ -38,4 +39,45 @@ fn an_empty_column_takes_its_cells_from_the_df() {
     let (lr, df) = likelihood_ratio(&tables);
     assert!((lr - 19.136818732).abs() < 1e-6, "{lr}");
     assert_eq!(df, 1.0);
+}
+
+const SMALL: &str = "DATA LIST FREE / a b c n.
+BEGIN DATA
+1 1 1 35
+1 1 2 28
+1 2 1 12
+1 2 2 20
+2 1 1 9
+2 1 2 30
+2 2 1 21
+2 2 2 17
+3 1 1 14
+3 1 2 22
+3 2 1 25
+3 2 2 0
+END DATA.
+COMPUTE w = n / 1000.
+WEIGHT BY w.
+";
+
+#[test]
+fn the_default_criterion_warns_on_small_cells() {
+    let (_, warnings) = run(&format!(
+        "{SMALL}HILOGLINEAR a(1,3) b c(1,2) /DESIGN=a*b a*c b*c.\n"
+    ));
+    assert!(
+        warnings.iter().any(|w| w.contains("CRITERIA=CONVERGE")),
+        "{warnings:?}"
+    );
+    // a criterion of one's own: no warning, and the fit of R
+    let (tables, warnings) = run(&format!(
+        "{SMALL}HILOGLINEAR a(1,3) b c(1,2) /CRITERIA=CONVERGE(1E-12) ITERATE(1000) \
+         /DESIGN=a*b a*c b*c.\n"
+    ));
+    assert!(
+        !warnings.iter().any(|w| w.contains("CRITERIA=CONVERGE")),
+        "{warnings:?}"
+    );
+    let (lr, _) = likelihood_ratio(&tables);
+    assert!((lr - 0.0331306922311).abs() < 1e-9, "{lr}");
 }

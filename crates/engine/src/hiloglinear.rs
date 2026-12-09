@@ -697,6 +697,13 @@ impl Context<'_> {
         }
         // with the weight as the fit uses it, cut to 1, so a weight above 1 acts as 1 here too
         let largest = n.iter().zip(&m0).map(|(n, w)| n * w).fold(0.0, f64::max);
+        // the manual's default floor of 0.25 is in count units: with cells this small it is a
+        // tenth of the largest or more, and IPF stops long before the fit settles
+        if design.criteria.converge.is_none() && largest > 0.0 && largest < 2.5 {
+            warnings.push(format!(
+                "HILOGLINEAR: the default convergence criterion 0.25 is a tenth or more of the largest weighted cell count ({largest}), so the fit may stop before it settles; give a smaller value with CRITERIA=CONVERGE"
+            ));
+        }
         let problem = Problem {
             levels: self.levels,
             n: n.clone(),
