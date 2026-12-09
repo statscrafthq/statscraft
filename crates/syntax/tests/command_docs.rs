@@ -118,6 +118,7 @@ const AREAS: &[(&str, &[&str])] = &[
             "CROSSTABS",
             "MULT RESPONSE",
             "MEANS",
+            "BREAKDOWN",
             "SUMMARIZE",
             "OLAP CUBES",
             "CODEBOOK",

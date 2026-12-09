@@ -1471,6 +1471,14 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         parse: stats::means,
     },
     CommandSpec {
+        name: "BREAKDOWN",
+        summary: "Another name for MEANS.",
+        syntax: "BREAKDOWN [TABLES=]deps [BY controls [BY ...]] [/subcommands of MEANS].\n\
+                 The same command as MEANS, with the same subcommands and defaults.",
+        example: "BREAKDOWN spend BY region /CELLS=MEAN COUNT.",
+        parse: stats::means,
+    },
+    CommandSpec {
         name: "SUMMARIZE",
         summary: "Statistics of dependents within groups of control variables, optionally listing the cases.",
         syntax: "SUMMARIZE [TABLES=]deps [BY controls [BY ...]] [/[TABLES=]deps BY ...] [/TITLE='text']\n\

@@ -1,5 +1,6 @@
 //! The direct marketing names DMROC, DMLOGISTIC, DMTREE and DMTABLES run the same commands as
-//! ROC, LOGISTIC REGRESSION, TREE and CTABLES: every table they give equals the primary's.
+//! ROC, LOGISTIC REGRESSION, TREE and CTABLES, and BREAKDOWN runs MEANS: every table they give
+//! equals the primary's.
 
 use statscraft_engine::{Engine, Table};
 use statscraft_syntax::parse;
@@ -115,4 +116,11 @@ fn dmtables_is_ctables() {
     let table = "/TABLE region BY bought [COUNT, ROWPCT.COUNT PCT8.1] /CATEGORIES VARIABLES=region bought TOTAL=YES.";
     same(&format!("CTABLES {table}"), &format!("DMTABLES {table}"));
     same(&format!("CTABLES {table}"), &format!("DMTA {table}"));
+}
+
+#[test]
+fn breakdown_is_means() {
+    let tail = "score BY region BY agegrp /CELLS=MEAN COUNT STDDEV /STATISTICS=ANOVA.";
+    same(&format!("MEANS {tail}"), &format!("BREAKDOWN {tail}"));
+    same(&format!("MEANS {tail}"), &format!("BREAKDOWN TABLES={tail}"));
 }
