@@ -12,7 +12,7 @@
 //!   after an equals sign, after a comma or after a space. A subcommand that repeats counts
 //!   with its last occurrence.
 //! - CNLR takes the same subcommands and SAVE also knows LOSS; its CRITERIA are ITER,
-//!   MINORITERATION, CRSHTOL, STEPLIMIT, FTOLERANCE, LFTOLERANCE, NFTOLERANCE, LSTOLERANCE,
+//!   MINORITERATION (also MITER), CRSHTOL, STEPLIMIT, FTOLERANCE, LFTOLERANCE, NFTOLERANCE, LSTOLERANCE,
 //!   OPTOLERANCE, FPRECISION, ISTEP and CKDER (a number in parentheses, after an equals sign, a
 //!   comma or a space). LOSS=variable names the variable of the model program that holds the
 //!   loss. BOOTSTRAP takes an optional number of samples. BOUNDS holds bounds separated by
@@ -406,9 +406,11 @@ fn bounds(p: &mut Parser, into: &mut Vec<ParameterBound>) -> PResult<()> {
 
 fn cnlr_criteria(p: &mut Parser, into: &mut CnlrCriteria) -> PResult<()> {
     p.eat(Punct::Eq);
-    const NAMES: [&str; 12] = [
+    // MITER is the syntax chart's short form of MINORITERATION, not an abbreviation of it
+    const NAMES: [&str; 13] = [
         "ITER",
         "MINORITERATION",
+        "MITER",
         "CRSHTOL",
         "STEPLIMIT",
         "FTOLERANCE",
@@ -439,7 +441,7 @@ fn cnlr_criteria(p: &mut Parser, into: &mut CnlrCriteria) -> PResult<()> {
             }
         };
         match *name {
-            "ITER" | "MINORITERATION" => {
+            "ITER" | "MINORITERATION" | "MITER" => {
                 check(
                     v >= 1.0 && v.fract() == 0.0 && v <= f64::from(u32::MAX),
                     "is a whole number above 0",
