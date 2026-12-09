@@ -515,7 +515,7 @@ impl Key {
 
     fn id(&self) -> String {
         match self {
-            Key::Number(n) => format!("n{}", n.to_bits()),
+            Key::Number(n) => format!("n{}", crate::number_key(*n)),
             Key::Text(t) => format!("t{t}"),
         }
     }
@@ -538,7 +538,8 @@ impl Key {
     /// Numbers before texts, numbers by size, texts by their characters.
     fn order(&self, other: &Key) -> std::cmp::Ordering {
         match (self, other) {
-            (Key::Number(a), Key::Number(b)) => a.total_cmp(b),
+            // -0 and 0 are one category
+            (Key::Number(a), Key::Number(b)) => (a + 0.0).total_cmp(&(b + 0.0)),
             (Key::Number(_), Key::Text(_)) => std::cmp::Ordering::Less,
             (Key::Text(_), Key::Number(_)) => std::cmp::Ordering::Greater,
             (Key::Text(a), Key::Text(b)) => a.cmp(b),
@@ -1029,4 +1030,16 @@ fn scatter(rows: &[&Row], channels: &HashMap<&str, Channel>) -> Result<Chart, St
     );
     chart.legend = color.map(Channel::title);
     Ok(chart)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Key;
+
+    #[test]
+    fn minus_zero_and_zero_are_one_category() {
+        let (minus, plus) = (Key::Number(-0.0), Key::Number(0.0));
+        assert_eq!(minus.id(), plus.id());
+        assert_eq!(minus.order(&plus), std::cmp::Ordering::Equal);
+    }
 }
