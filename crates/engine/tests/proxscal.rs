@@ -1081,3 +1081,36 @@ END DATA.
     let given = run(data, &format!("PROXSCAL prox /TABLE=r BY c /WEIGHTS=w {TIGHT}."));
     assert!((stress(&given, "Stress and Fit Measures") - weighted).abs() < 1e-12);
 }
+
+#[test]
+fn equal_proximities_keep_a_constant_transformation() {
+    // four objects all one apart: the interval (or spline) of a constant is a constant, so the
+    // best two-dimensional fit is a square, as for RATIO. Normalized raw stress
+    // 1 - (sum d)^2 / (6 sum d^2) for 4 sides s and 2 diagonals s sqrt(2): 1 - (4 + 2 sqrt 2)^2 / 48.
+    // Before, the shift to 0 left every transformed proximity 0 and every coordinate 0.
+    let data = "DATA LIST FREE / a b c d.
+BEGIN DATA
+0 1 1 1
+1 0 1 1
+1 1 0 1
+1 1 1 0
+END DATA.
+";
+    let want = 1.0 - (4.0 + 2.0 * 2f64.sqrt()).powi(2) / 48.0;
+    for transformation in ["INTERVAL", "RATIO"] {
+        let mut engine = Engine::default();
+        let tables = run_on(
+            &mut engine,
+            &format!("{data}PROXSCAL a TO d /TRANSFORMATION={transformation} {TIGHT}."),
+        );
+        let got = stress(&tables, "Stress and Fit Measures");
+        assert!((got - want).abs() < 1e-8, "{transformation}: {got} against {want}");
+        if transformation == "INTERVAL" {
+            assert!(
+                engine.warnings().iter().any(|w| w.contains("are all equal")),
+                "{:?}",
+                engine.warnings()
+            );
+        }
+    }
+}
