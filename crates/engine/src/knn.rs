@@ -23,7 +23,12 @@
 //!   predictor that gives the lowest error, until the fixed number is added or the error ratio
 //!   rule stops it. With NEIGHBORS=AUTO the selection runs for each k and the k with the
 //!   lowest final error wins.
-//! - Importance of predictor p among m: the error without p plus 1/m, normalized to sum 1.
+//! - Importance of predictor p among m: the error without p over the error e of all m, plus 1/m,
+//!   normalized to sum 1. The printed formula leaves out the division, but the manual calls the
+//!   value an error ratio and the syntax reference a ratio to the full model's error, and only the
+//!   ratio does not move with the unit of a scale target. Taken as (e_p + e/m) / sum(e_q + e/m),
+//!   the same for e > 0, so a full model that errs nowhere (e = 0) gives the errors without each
+//!   predictor, normalized, and 1/m each when they are all 0 as well.
 //! - Holdout cases with a factor category the training cases lack are not scored. WEIGHT is
 //!   ignored with a warning.
 
@@ -319,21 +324,27 @@ impl Space<'_> {
         (set, steps, error)
     }
 
-    /// The normalized importance of each of `features`: the error without it plus 1/m.
+    /// The normalized importance of each of `features`: the error without it over the error e
+    /// with all of them, plus 1/m, worked out as (e_p + e/m) / sum(e_q + e/m).
     fn importance(&self, train: &[usize], features: &[usize], k: usize) -> Vec<f64> {
         let m = features.len();
         if m == 1 {
             return vec![1.0];
         }
         let ones = vec![1.0; self.columns.len()];
+        let full = self.error(train, train, features, &ones, k);
         let raw: Vec<f64> = (0..m)
             .map(|i| {
                 let without: Vec<usize> = (0..m).filter(|&j| j != i).map(|j| features[j]).collect();
-                self.error(train, train, &without, &ones, k) + 1.0 / m as f64
+                self.error(train, train, &without, &ones, k) + full / m as f64
             })
             .collect();
         let total: f64 = raw.iter().sum();
-        raw.iter().map(|r| r / total).collect()
+        match total == 0.0 {
+            // no model errs on any case: every predictor counts the same
+            true => vec![1.0 / m as f64; m],
+            false => raw.iter().map(|r| r / total).collect(),
+        }
     }
 }
 

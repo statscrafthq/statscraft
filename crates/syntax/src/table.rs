@@ -2756,8 +2756,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  FEATURES=AUTO by the error left after feature selection. FEATURES=AUTO starts from the FORCE\n\
                  list and adds, one at a time, the predictor whose model errs least, until NUMFEATURES are added\n\
                  (AUTO: up to 20 in all) or, with ERRORRATIO, the relative change of the error is small.\n\
-                 Importance: the error without the predictor plus 1/m, scaled to sum 1; WEIGHTFEATURES=YES\n\
-                 multiplies each distance term by it. Tables: Case Processing Summary (CPS), then unless\n\
+                 Importance: the error without the predictor over the error with all m of them, plus 1/m,\n\
+                 scaled to sum 1 (when the full model errs on no case: the errors without each, scaled, or\n\
+                 1/m each when all are 0); WEIGHTFEATURES=YES multiplies each distance term by it. Tables: Case Processing Summary (CPS), then unless\n\
                  DISPLAY=NO Model Summary, the k or feature selection error log, Feature Importance, Error\n\
                  Summary, Classification Table, and the Nearest Neighbors and Distances of focal cases\n\
                  (FOCALCASES variable above 0, named by CASELABELS). SAVE adds KNN_PredictedValue,\n\

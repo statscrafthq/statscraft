@@ -247,10 +247,11 @@ fn feature_selection_and_importance() {
     assert_eq!(number(&log.rows[0][3]), 0.0);
     assert_eq!(text(&log.rows[1][1]), "z");
     assert!(close(number(&log.rows[1][3]), 100.0 / 6.0));
-    // importance: without x the error is 1/2, without z 0; plus 1/2 each, then scaled
+    // importance: without x the error is 1/2, without z 0, with both 1/6; the ratios to 1/6
+    // plus 1/2 each are 3.5 and 0.5, then scaled
     let importance = find(&tables, "Feature Importance");
-    assert!(close(number(&row(importance, &["x"])[1]), 2.0 / 3.0));
-    assert!(close(number(&row(importance, &["z"])[1]), 1.0 / 3.0));
+    assert!(close(number(&row(importance, &["x"])[1]), 7.0 / 8.0));
+    assert!(close(number(&row(importance, &["z"])[1]), 1.0 / 8.0));
     // a fixed count of one, and the error ratio rule that stops once the error is 0
     for rule in ["FIXED(1)", "ERRORRATIO"] {
         let tables = selection(rule);
@@ -285,13 +286,15 @@ fn feature_selection_and_importance() {
 
 #[test]
 fn weighted_features() {
-    // k = 2: alone, x errs on no training case and z on four (two-way ties go to class 1), so
-    // the importance is 4/6 + 1/2 for x and 0 + 1/2 for z, scaled: 0.7 and 0.3. Case 7 at
-    // (1.4, 3): case 2 at (1, 5) is sqrt(0.7 0.16 + 0.3 4) away, case 3 at (2, 1)
-    // sqrt(0.7 0.36 + 0.3 4); city block 0.7 0.4 + 0.3 2 and 0.7 0.6 + 0.3 2.
+    // k = 2: alone, x errs on no training case and z on four (two-way ties go to class 1).
+    // With both, in either metric, cases 4 and 5 err: case 4 finds 6 and then 2 (2 and 5 are
+    // equally far; 2 comes first), case 5 finds 3 and 4, a tie that goes to class 1; so the
+    // error is 2/6. The importance is (4/6) / (2/6) + 1/2 for x and 0 + 1/2 for z, scaled: 5/6
+    // and 1/6. Case 7 at (1.4, 3): case 2 at (1, 5) is sqrt(5/6 0.16 + 1/6 4) away, case 3 at
+    // (2, 1) sqrt(5/6 0.36 + 1/6 4); city block 5/6 0.4 + 1/6 2 and 5/6 0.6 + 1/6 2.
     for (metric, d2, d3) in [
-        ("EUCLID", 1.312f64.sqrt(), 1.452f64.sqrt()),
-        ("CITYBLOCK", 0.88, 1.02),
+        ("EUCLID", 0.8f64.sqrt(), (29.0f64 / 30.0).sqrt()),
+        ("CITYBLOCK", 2.0 / 3.0, 5.0 / 6.0),
     ] {
         let mut engine = Engine::default();
         let tables = run(
@@ -303,8 +306,8 @@ fn weighted_features() {
             ),
         );
         let importance = find(&tables, "Feature Importance");
-        assert!(close(number(&row(importance, &["x"])[1]), 0.7));
-        assert!(close(number(&row(importance, &["z"])[1]), 0.3));
+        assert!(close(number(&row(importance, &["x"])[1]), 5.0 / 6.0));
+        assert!(close(number(&row(importance, &["z"])[1]), 1.0 / 6.0));
         let near = find(&tables, "Nearest Neighbors and Distances");
         let cells: Vec<f64> = near.rows[0].iter().map(number).collect();
         let want = [7.0, 2.0, 3.0, d2, d3];
@@ -540,6 +543,120 @@ END DATA.
         assert!(
             cells.iter().zip(want).all(|(g, w)| close(*g, w)),
             "{cells:?}"
+        );
+    }
+}
+
+/// Two covariates and a scale target (invented draws, 60 cases).
+const UNITS: &str = "DATA LIST FREE /x1 x2 y.
+BEGIN DATA.
+-0.591 -0.849 2.065
+0.027 2.34 -0.463
+-1.517 -0.121 0.15
+-1.363 -1.95 0.968
+1.178 0.539 1.808
+-0.934 1.694 -0.075
+1.324 -0.791 3.363
+0.625 -1.075 2.455
+-0.046 -0.608 1.898
+-1.004 0.754 -0.818
+-0.828 0.453 -0.124
+-0.348 -0.123 0.116
+-1.538 -0.763 0.008
+-0.256 0.228 0.089
+-1.15 1.119 -0.968
+0.012 0.157 0.895
+-0.223 -0.689 0.947
+0.888 0.453 0.532
+-0.592 -1.068 0.798
+-0.656 0.402 0.284
+-0.683 -0.065 -0.428
+-0.016 0.315 1.098
+-0.443 -0.606 0.091
+0.353 -0.908 1.66
+0.073 2.262 -0.113
+0.007 -0.603 1.438
+-0.188 -1.298 1.656
+-0.766 0.506 0.989
+-0.221 -0.853 1.044
+-0.984 -1.506 0.959
+-1.104 1.202 -1.503
+-0.938 -1.028 0.911
+0.679 0.938 1.422
+-1.577 -0.543 0.039
+-0.87 0.513 -0.622
+0.485 -0.353 2.082
+-0.186 1.327 0.999
+1.546 -1.14 3.909
+-0.611 1.413 -0.701
+-0.348 -0.602 0.812
+-1.637 -0.442 -0.413
+0.02 0.244 0.616
+0.892 0.597 1.886
+-0.873 -0.12 0.241
+0.89 -2.07 2.271
+-0.344 0.586 0.314
+-2.187 0.489 -2.141
+0.88 -1.007 2.257
+0.724 1.27 1.105
+0.22 1.124 0.64
+0.79 0.842 1.627
+-0.23 1.621 0.126
+-0.819 0.448 0.429
+0.5 -2.299 2.805
+0.159 -0.079 0.654
+0.543 -0.523 2.335
+-0.157 -0.418 0.557
+0.439 0.305 1.861
+1.488 -0.031 2.945
+0.06 0.105 1.589
+END DATA.
+";
+
+#[test]
+fn importance_does_not_depend_on_the_unit_of_a_scale_target() {
+    // leave-one-out sums of squares at k = 3 in R (lab/oracles/knn-1/importance.R): 28.0408 with
+    // both, 90.6709 without x1, 38.5465 without x2; (e_p / e + 1/2) scaled: 0.66572892 and
+    // 0.33427108, the same in every unit of the target
+    for unit in ["1", "1E3", "1E-3"] {
+        let mut engine = Engine::default();
+        let tables = run_on(
+            &mut engine,
+            &format!(
+                "{UNITS}COMPUTE yy = y * {unit}.\nVARIABLE LEVEL yy (SCALE).
+KNN yy WITH x1 x2 /PARTITION TRAINING=100 HOLDOUT=0 /MODEL NEIGHBORS=FIXED(K=3)
+  /CRITERIA WEIGHTFEATURES=YES."
+            ),
+        );
+        let importance = find(&tables, "Feature Importance");
+        for (name, want) in [("x1", 0.66572892), ("x2", 0.33427108)] {
+            let got = number(&row(importance, &[name])[1]);
+            assert!((got - want).abs() < 1e-7, "{unit} {name}: {got}");
+        }
+    }
+}
+
+#[test]
+fn importance_when_the_full_model_errs_nowhere() {
+    // k = 1 without rescaling: x alone errs on no training case and so does x with z / 1000
+    // (x decides every neighbor); z / 1000 alone errs on half. The ratios to an error of 0 are
+    // taken in the limit: the errors without each predictor, scaled, 1 for x and 0 for zs. With
+    // x and 2 x every model errs nowhere: 1/2 each.
+    for (second, x_share) in [("zs", 1.0), ("xx", 0.5)] {
+        let mut engine = Engine::default();
+        let tables = run(
+            &mut engine,
+            &format!(
+                "COMPUTE zs = z / 1000.\nCOMPUTE xx = 2 * x.
+KNN c (MLEVEL=N) WITH x {second} /PARTITION VARIABLE=part /RESCALE COVARIATE=NONE
+  /MODEL NEIGHBORS=FIXED(K=1) /CRITERIA WEIGHTFEATURES=YES."
+            ),
+        );
+        let importance = find(&tables, "Feature Importance");
+        assert!(close(number(&row(importance, &["x"])[1]), x_share), "{second}");
+        assert!(
+            close(number(&row(importance, &[second])[1]), 1.0 - x_share),
+            "{second}"
         );
     }
 }
