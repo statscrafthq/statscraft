@@ -1777,7 +1777,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "EXAMINE",
         summary: "Descriptives, percentiles, M-estimators, extreme values and normality tests, by factor cells.",
-        syntax: "EXAMINE [VARIABLES=]deps [BY factor [BY factor] [factor ...]] [/TOTAL | NOTOTAL] [/ID=var]\n\
+        syntax: "EXAMINE [VARIABLES=]deps [BY factor [BY factor ...] [factor ...]] [/TOTAL | NOTOTAL] [/ID=var]\n\
                  \x20       [/PERCENTILES[(list)][=HAVERAGE | WAVERAGE | ROUND | EMPIRICAL | AEMPIRICAL | NONE]]\n\
                  \x20       [/STATISTICS=DESCRIPTIVES EXTREME[(n)] ALL NONE] [/CINTERVAL=95]\n\
                  \x20       [/MESTIMATORS[=HUBER[(c)] TUKEY[(c)] HAMPEL[(a,b,c)] ANDREW[(c)] ALL NONE]]\n\
@@ -1785,7 +1785,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  \x20       [/COMPARE=GROUPS | VARIABLES]\n\
                  \x20       [/MISSING=LISTWISE | PAIRWISE  EXCLUDE | INCLUDE  NOREPORT | REPORT].\n\
                  Each dependent is analyzed over all cases (unless NOTOTAL) and in every cell of each factor term,\n\
-                 two factors crossed with BY. Descriptives (the default): mean with its confidence interval (CINTERVAL,\n\
+                 one factor or several crossed with BY. Descriptives (the default): mean with its confidence interval (CINTERVAL,\n\
                  50 to 99.99), 5% trimmed mean, median, variance, standard deviation, minimum, maximum, range,\n\
                  interquartile range, skewness and kurtosis with standard errors. PERCENTILES alone gives 5 10 25 50\n\
                  75 90 95 by HAVERAGE, with Tukey's hinges when 25, 50 or 75 is listed; the method also gives the median\n\

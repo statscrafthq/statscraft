@@ -5,7 +5,7 @@
 //! - Every statistic works on the distinct values y_1 < ... < y_m of a cell with their summed
 //!   weights c_i, the cumulative weights cc_i and the total W. Cases with a missing, zero or
 //!   negative weight are left out.
-//! - Each factor term (one factor, or two crossed) is a model of its own, after the model of all
+//! - Each factor term (one factor, or several crossed) is a model of its own, after the model of all
 //!   cases unless NOTOTAL; its cells are the combinations of factor values that occur.
 //! - LISTWISE (default) uses a case only when every dependent and every factor of the command is
 //!   valid; PAIRWISE when the dependent and the factors of the model are. INCLUDE makes user-

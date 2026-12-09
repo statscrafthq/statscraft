@@ -1672,7 +1672,7 @@ pub struct TreePrint {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Examine {
     pub dependents: Vec<VarItem>,
-    /// The factor terms after BY: one variable, or two crossed with BY.
+    /// The factor terms after BY: one variable, or several crossed with BY.
     pub factors: Vec<Vec<VarItem>>,
     /// `/TOTAL` (the default): also every dependent over all cases when there are factors.
     pub total: bool,

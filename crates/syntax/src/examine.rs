@@ -135,11 +135,7 @@ fn variables_subcommand(p: &mut Parser, command: &mut Examine) -> PResult<()> {
                 break;
             }
         }
-        if term.len() > 2 {
-            let message = "more than two crossed factors are not supported";
-            return Err(SyntaxError::new(p.span_from(start), message));
-        }
-        if term.len() == 2 && term.iter().any(|item| !matches!(item, VarItem::Name(_))) {
+        if term.len() > 1 && term.iter().any(|item| !matches!(item, VarItem::Name(_))) {
             let message = "crossed factors are single variable names";
             return Err(SyntaxError::new(p.span_from(start), message));
         }
