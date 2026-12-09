@@ -956,7 +956,114 @@ pub(crate) struct Estimation {
 
 /// Estimates a model from `theta` by Marquardt steps on SSQ', over the cases from `start`
 /// to the end of `y_used`.
+///
+/// A regressor far from 0 (such as values near 1E6) is nearly collinear with the constant, and
+/// neither the steps nor the second differences can tell the two apart. Moving a regressor
+/// column by its mean moves only the constant, by mean times the regressor's gain, so the model
+/// is estimated on the columns about their means and mapped back: the constant, and its
+/// covariances by the delta method. With differencing the constant never meets the level of a
+/// regressor, and an innovational outlier starts from 0, so those stay as they are.
 pub(crate) fn estimate(
+    st: &Structure,
+    y_used: &[Option<f64>],
+    x_used: &[Values],
+    start: usize,
+    mut theta: Vec<f64>,
+    c: &Controls,
+) -> Result<Estimation, &'static str> {
+    let means: Vec<f64> = x_used
+        .iter()
+        .enumerate()
+        .map(|(i, column)| {
+            let valid: Vec<f64> = column.iter().flatten().copied().collect();
+            match st.transfers.get(i).is_some_and(|t| t.innovational) || valid.is_empty() {
+                true => 0.0,
+                false => valid.iter().sum::<f64>() / valid.len() as f64,
+            }
+        })
+        .collect();
+    if !st.constant || st.reach() > 0 || means.iter().all(|m| *m == 0.0) {
+        return estimate_from(st, y_used, x_used, start, theta, c);
+    }
+    let centered: Vec<Values> = x_used
+        .iter()
+        .zip(&means)
+        .map(|(column, m)| column.iter().map(|v| v.map(|v| v - m)).collect())
+        .collect();
+    // the constant is the last parameter
+    let last = theta.len() - 1;
+    let shift = level_shift(st, &theta, &means).0;
+    theta[last] += shift;
+    let mut e = estimate_from(st, y_used, &centered, start, theta, c)?;
+    for step in &mut e.history {
+        let shift = level_shift(st, &step.theta, &means).0;
+        step.theta[last] -= shift;
+    }
+    let (shift, gradient) = level_shift(st, &e.theta, &means);
+    e.theta[last] -= shift;
+    if let Some(cov) = &mut e.covariance {
+        // J = I but for the constant's row, e_last - gradient (the gradient is 0 at the
+        // constant itself); J C J' changes only the constant's row and column
+        let row: Vec<f64> = (0..=last)
+            .map(|i| f64::from(i == last) - gradient[i])
+            .collect();
+        let c_row: Vec<f64> = (0..=last)
+            .map(|i| (0..=last).map(|l| cov[i][l] * row[l]).sum())
+            .collect();
+        let variance: f64 = (0..=last).map(|i| row[i] * c_row[i]).sum();
+        for (i, v) in c_row.iter().enumerate().take(last) {
+            cov[i][last] = *v;
+            cov[last][i] = *v;
+        }
+        cov[last][last] = variance;
+    }
+    Ok(e)
+}
+
+/// How far the constant moves when each regressor column moves by its mean in `means`: the sum
+/// of mean times gain, the gain of a plain regressor its coefficient and of a transfer function
+/// Num(1) / Den(1); with its gradient over `theta`.
+fn level_shift(st: &Structure, theta: &[f64], means: &[f64]) -> (f64, Vec<f64>) {
+    let mut at = st.ar.len() + st.ma.len() + st.sar.len() + st.sma.len();
+    let mut total = 0.0;
+    let mut gradient = vec![0.0; theta.len()];
+    for (i, m) in means.iter().enumerate() {
+        match st.transfers.get(i) {
+            None => {
+                total += m * theta[at];
+                gradient[at] = *m;
+                at += 1;
+            }
+            Some(tr) => {
+                let c = &theta[at..at + tr.len()];
+                let (w0, rest) = c.split_at(1);
+                let (num, rest) = rest.split_at(tr.num.len());
+                let (snum, rest) = rest.split_at(tr.snum.len());
+                let (den, sden) = rest.split_at(tr.den.len());
+                // Num(1) = (w0 - sum w)(1 - sum W), Den(1) = (1 - sum d)(1 - sum D)
+                let a = w0[0] - num.iter().sum::<f64>();
+                let b = 1.0 - snum.iter().sum::<f64>();
+                let p = 1.0 - den.iter().sum::<f64>();
+                let q = 1.0 - sden.iter().sum::<f64>();
+                let gain = a * b / (p * q);
+                total += m * gain;
+                let parts = std::iter::once(b / (p * q))
+                    .chain(num.iter().map(|_| -b / (p * q)))
+                    .chain(snum.iter().map(|_| -a / (p * q)))
+                    .chain(den.iter().map(|_| gain / p))
+                    .chain(sden.iter().map(|_| gain / q));
+                for (j, v) in parts.enumerate() {
+                    gradient[at + j] = m * v;
+                }
+                at += tr.len();
+            }
+        }
+    }
+    (total, gradient)
+}
+
+/// `estimate` on the columns as given.
+fn estimate_from(
     st: &Structure,
     y_used: &[Option<f64>],
     x_used: &[Values],
