@@ -1524,14 +1524,17 @@ impl Evaluator<'_> {
                 });
                 checked(&columns, result)
             }
-            // a parameter or value out of range gives system-missing
+            // a parameter or value out of range gives system-missing, with the warning the
+            // manual asks for an out-of-range argument
             (_, count) if distribution_arity(function) == Some(count) => {
-                each_case(&numbers()?, cases, |p| {
+                let columns = numbers()?;
+                let result = each_case(&columns, cases, |p| {
                     let valid = distributions::x_in_range(function, p);
                     valid
                         .then(|| distributions::evaluate(function, p))
                         .flatten()
-                })
+                });
+                checked(&columns, result)
             }
             (_, count) if crate::random::arity(function) == Some(count) => {
                 let parameters = numbers()?;
@@ -1544,11 +1547,9 @@ impl Evaluator<'_> {
                     crate::random::draw(random, function, &p?).and_then(finite)
                 };
                 let result = Column::Number((0..cases).map(value).collect());
-                // NORMAL with a standard deviation of 0 or less is a domain error
-                if function == "NORMAL" {
-                    return Ok(checked(&parameters, result));
-                }
-                result
+                // NORMAL with a standard deviation of 0 or less is a domain error, and an RV.
+                // parameter out of range an invalid argument
+                checked(&parameters, result)
             }
 
             (_, count) => {

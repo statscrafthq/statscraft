@@ -435,6 +435,46 @@ EXECUTE.",
     assert!(quiet.is_empty(), "{quiet:?}");
 }
 
+/// The manual's rule for the distribution and random variable functions: an argument out of
+/// range gives system-missing with a warning. x = -1, 0.5, 2 and missing: a standard deviation
+/// of 0 fails for every number, a probability outside 0 to 1 for -1 and 2, an exponential x below
+/// 0 for -1, a binomial x that is not a whole number from 0 to 4 for -1 and 0.5, a standard
+/// deviation of x for -1; a missing x and arguments in range give no warning.
+#[test]
+fn distribution_arguments_out_of_range_give_a_warning() {
+    let warnings = all_warnings(
+        "DATA LIST FREE / x.
+BEGIN DATA
+-1 0.5 2 .
+END DATA.
+COMPUTE a = CDF.NORMAL(x, 0, 0).
+COMPUTE b = IDF.CHISQ(x, 3).
+COMPUTE c = CDF.EXP(x, 1).
+COMPUTE d = PDF.BINOM(x, 4, 0.5).
+COMPUTE e = RV.NORMAL(0, x).
+EXECUTE.",
+    );
+    let text = warnings.join("\n");
+    for part in [
+        "CDF.NORMAL in 3 cases",
+        "IDF.CHISQ in 2 cases",
+        "CDF.EXP in 1 case",
+        "PDF.BINOM in 2 cases",
+        "RV.NORMAL in 1 case",
+    ] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+    let quiet = all_warnings(
+        "DATA LIST FREE / x.
+BEGIN DATA
+-1 0.5 2 .
+END DATA.
+COMPUTE a = CDF.NORMAL(x, 0, 1) + IDF.CHISQ(0.5, 3) + RV.UNIFORM(0, 1).
+EXECUTE.",
+    );
+    assert!(quiet.is_empty(), "{quiet:?}");
+}
+
 #[test]
 fn string_functions() {
     let engine = survey(
