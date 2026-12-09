@@ -47,6 +47,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - [NONPAR CORR](docs/commands/nonpar-corr.md) /PRINT=NOMATRIX with /CI lists each pair of variables once per coefficient with its interval instead of the matrix; before, the keyword was accepted and did nothing.
 - The R-E-G-W F post hoc test ([ONEWAY](docs/commands/oneway.md) and [UNIANOVA](docs/commands/unianova.md) /POSTHOC=FREGW) no longer depends on how far the dependent is from zero: a dependent around 1E9 put every group in one subset, and around 1E6 the significance was already off.
 - [ONEWAY](docs/commands/oneway.md) /POLYNOMIAL shows the unweighted trend rows only for equally spaced groups also when the group codes are very small numbers (below about 1E-9 apart).
+- A cut point that a test computes from the data (the mean in [NPAR TESTS](docs/commands/npar-tests.md) /RUNS(MEAN) and NPTESTS RUNS, the midpoint in [NPTESTS](docs/commands/nptests.md) BINOMIAL) now treats values equal to it as equal: decimal data such as 0.1, 0.4 and 0.7 no longer put the cases at 0.4 on the wrong side through a rounding error, and the same data in another unit give the same test.
 
 ## 0.62.0 (2026-12-08)
 

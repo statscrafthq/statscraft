@@ -40,8 +40,8 @@ use crate::examine::lilliefors;
 use crate::means::is_valid;
 use crate::npar_groups::{Grouped, moses_p, run_bounds};
 use crate::npar_tests::{
-    SignedRanks, cochran, friedman, ks_cdf, ks_extremes, ks_problem, marginal_statistic, middle,
-    runs_exact, runs_sd, runs_z, sign_exact, smirnov_p_pi, tally, text,
+    SignedRanks, accurate_mean, cochran, friedman, ks_cdf, ks_extremes, ks_problem, marginal_statistic, middle,
+    runs_exact, runs_sd, runs_z, sign_exact, smirnov_p_pi, snap_cut, tally, text,
 };
 use crate::random::{Random, time_seed};
 use crate::shown::Shown;
@@ -689,7 +689,7 @@ impl<'d> Np<'d> {
             let cut = spec.cut.unwrap_or_else(|| {
                 let lo = xs.iter().copied().fold(f64::INFINITY, f64::min);
                 let hi = xs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-                (lo + hi) / 2.0
+                snap_cut((lo + hi) / 2.0, &xs)
             });
             let shown = self.value(v, &Key::Number(cut));
             (
@@ -1016,10 +1016,12 @@ impl<'d> Np<'d> {
                 .iter()
                 .map(|&c| (number_value(v, c), self.weights[c]))
                 .collect();
-            let n: f64 = pairs.iter().map(|p| p.1).sum();
             let cut = match spec.cut {
                 NpCut::Value(x) => Some(x),
-                NpCut::Mean => (n > 0.0).then(|| pairs.iter().map(|(x, w)| x * w).sum::<f64>() / n),
+                NpCut::Mean => {
+                    let values: Vec<f64> = pairs.iter().map(|p| p.0).collect();
+                    accurate_mean(&pairs).map(|m| snap_cut(m, &values))
+                }
                 NpCut::Median => middle(&pairs),
             };
             let Some(cut) = cut else {
