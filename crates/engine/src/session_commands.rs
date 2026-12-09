@@ -532,8 +532,14 @@ impl Engine {
             Command::Restore(words) => {
                 self.ignored_words("RESTORE", "brings back", words);
                 match self.session.preserved.pop() {
-                    Some((settings, cwd)) => {
+                    Some((mut settings, cwd)) => {
                         self.restore_also(words, &settings, &cwd);
+                        // the manual leaves MEXPAND out of what PRESERVE stores
+                        let expand = self.session.settings.get("MEXPAND").cloned();
+                        match expand {
+                            Some(v) => settings.insert("MEXPAND".into(), v),
+                            None => settings.remove("MEXPAND"),
+                        };
                         self.session.settings = settings;
                         self.session.cwd = cwd;
                         self.random.get_mut().mt_active = self.setting("RNG") == "MT";
@@ -638,7 +644,9 @@ impl Engine {
         let mut also: Vec<String> = current
             .keys()
             .chain(stored.keys())
-            .filter(|name| !named(name) && value(current, name) != value(stored, name))
+            .filter(|name| {
+                !named(name) && *name != "MEXPAND" && value(current, name) != value(stored, name)
+            })
             .cloned()
             .collect();
         also.sort();

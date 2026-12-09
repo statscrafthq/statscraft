@@ -185,6 +185,25 @@ fn restore_brings_back_every_setting_with_the_currencies_and_the_macro_settings(
     assert!(!titles.contains(&"Macro expansion"), "{titles:?}");
 }
 
+#[test]
+fn restore_leaves_mexpand_as_it_is() {
+    let mut session = Session::default();
+    run(&mut session, DATA);
+    // MEXPAND is the one setting PRESERVE does not store: OFF after RESTORE stays OFF, so the
+    // macro call is not expanded and the unknown name stops the command
+    let result = run(
+        &mut session,
+        "DEFINE !v () q1 !ENDDEFINE.\n\
+         PRESERVE.\n\
+         SET MEXPAND=OFF.\n\
+         RESTORE.\n\
+         SHOW MEXPAND.",
+    );
+    assert!(warnings(&result).is_empty(), "{:?}", warnings(&result));
+    assert_eq!(row(tables(&result)[0], 0), "MEXPAND|OFF");
+    assert!(session.run("DESCRIPTIVES !v.", None).is_err());
+}
+
 fn warnings(result: &RunResult) -> Vec<&String> {
     result.commands.iter().flat_map(|c| &c.warnings).collect()
 }

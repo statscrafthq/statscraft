@@ -64,9 +64,9 @@ pub struct MacroState {
     pub(crate) expand: bool,
     /// SET MPRINT
     pub(crate) print: bool,
-    /// What PRESERVE stored for RESTORE, innermost last: the settings above (MEXPAND, MPRINT,
+    /// What PRESERVE stored for RESTORE, innermost last: the settings above but MEXPAND (MPRINT,
     /// MNEST, MITERATE) and the folder INSERT starts from, which CD sets.
-    preserved: Vec<(bool, bool, usize, usize, PathBuf)>,
+    preserved: Vec<(bool, usize, usize, PathBuf)>,
     /// FILE HANDLE, by upper-case name. INSERT and INCLUDE need them before the commands run.
     handles: BTreeMap<String, FileHandle>,
 }
@@ -151,15 +151,16 @@ impl MacroState {
     fn preserve(&mut self, folder: &Path) {
         if self.preserved.len() < MAX_PRESERVE {
             let (nest, iterate) = (self.macros.nest, self.macros.iterate);
-            let saved = (self.expand, self.print, nest, iterate, folder.to_path_buf());
+            let saved = (self.print, nest, iterate, folder.to_path_buf());
             self.preserved.push(saved);
         }
     }
 
-    /// RESTORE: the settings PRESERVE stored come back; the folder is returned.
+    /// RESTORE: the settings PRESERVE stored come back, except MEXPAND, which the manual
+    /// leaves out of PRESERVE; the folder is returned.
     fn restore(&mut self) -> Option<PathBuf> {
-        let (expand, print, nest, iterate, folder) = self.preserved.pop()?;
-        (self.expand, self.print) = (expand, print);
+        let (print, nest, iterate, folder) = self.preserved.pop()?;
+        self.print = print;
         (self.macros.nest, self.macros.iterate) = (nest, iterate);
         Some(folder)
     }

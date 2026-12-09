@@ -6552,8 +6552,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         name: "PRESERVE",
         summary: "Store the current settings and folder, to bring them back with RESTORE.",
         syntax: "PRESERVE.\n\
-                 Stores every setting of SET (CCA to CCE, DECIMAL, FORMAT, LOCALE, MPRINT, MEXPAND, MNEST,\n\
-                 MITERATE and the rest) and the folder of CD. PRESERVE and RESTORE nest up to five levels.\n\
+                 Stores every setting of SET (CCA to CCE, DECIMAL, FORMAT, LOCALE, MPRINT, MNEST, MITERATE\n\
+                 and the rest) but MEXPAND, which RESTORE leaves as it is, and the folder of CD. PRESERVE and RESTORE nest up to five levels.\n\
                  A SET subcommand name after PRESERVE (PRESERVE LOCALE, as survey tools write it) is\n\
                  accepted, since every setting is stored anyway; other words are ignored with a warning.",
         example: "PRESERVE.",
