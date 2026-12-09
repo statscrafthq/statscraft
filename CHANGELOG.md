@@ -42,17 +42,6 @@ no test or verification notes, no comparisons with other software, no internal h
 - Inside [DO IF](docs/commands/do-if.md) and [LOOP](docs/commands/loop.md), commands that only change the dictionary (labels, missing values, formats, WEIGHT and the like) or need no data (SET, TITLE, DISPLAY and the like) are no longer refused: they take effect at once and for every case, with a warning that the condition does not apply to them.
 - [CD](docs/commands/cd.md) reads environment variables in the folder ($NAME, ${NAME}, %NAME%), and warns when it leaves out a last part that is neither a folder nor a file.
 - A string variable can take the AHEX format with [FORMATS](docs/commands/formats.md), PRINT FORMATS and WRITE FORMATS (twice its width), which LIST, PRINT and WRITE show as hex digits and data files keep; [ALTER TYPE](docs/commands/alter-type.md) AHEXMIN gives the AHEX format, and an AHEX target sets half its width in bytes. Data files with AHEX strings read with the right width.
-- [GENLOG](docs/commands/genlog.md) and [LOGLINEAR](docs/commands/loglinear.md) fit tables of fractional counts (such as weights of cnt / 100000) to the same estimates as the whole counts, instead of stopping early with wrong estimates and a negative likelihood ratio.
-- [GENLOG](docs/commands/genlog.md) and [LOGLINEAR](docs/commands/loglinear.md) keep a cell covariate far from 0 (such as x + 1000000) in the model with its full slope, instead of declaring it redundant and fitting the model without it.
-- [GENLOG](docs/commands/genlog.md) and [LOGLINEAR](docs/commands/loglinear.md) fit a cell whose maximum likelihood fit is 0 (such as an empty column under independence) as 0: GENLOG takes it out of the degrees of freedom and leaves the infinite parameter estimates empty with a note, and LOGLINEAR shows no estimates, as for any expected count of 0.
-- [LOGISTIC REGRESSION](docs/commands/logistic-regression.md) fits a covariate in large units (such as x * 10000000) to the end instead of stopping after one step, and its leverage, Cook's distance, studentized residuals and DFBETA no longer depend on a covariate's distance from 0.
-- [LOGISTIC REGRESSION](docs/commands/logistic-regression.md) /ID labels the cases of the casewise list with the value labels of the ID variable, cut to eight characters, as it does strings.
-
-- PROBIT with an estimated natural response rate no longer stops on a singular information matrix at its starting point.
-- PROBIT fits a model with as many dose groups as parameters: the chi-square test has 0 degrees of freedom and no significance.
-- [PROBIT](docs/commands/probit.md) confidence limits and relative median potency keep their digits for a dose far from 0, such as a dose plus 100000000.
-- [GLM](docs/commands/glm.md), [UNIANOVA](docs/commands/unianova.md) and the commands that share their model (VARCOMP, MIXED, GENLIN and others) keep a covariate far from 0 with an ordinary spread (such as x + 1000000) in the model, and a covariate they leave out no longer takes the test of a factor with it: the factor is tested as in the model without the covariate.
-- [GLM](docs/commands/glm.md) and [UNIANOVA](docs/commands/unianova.md) fit each covariate about its mean (within each group for a covariate within a factor) and map the results back, so a covariate far from 0 gives the same tests, slopes and standard errors as without the shift, not only the first few digits.
 
 ## 0.62.0 (2026-12-08)
 
