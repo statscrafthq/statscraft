@@ -60,6 +60,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - CONJOINT simulations: two profiles whose predicted scores are equal share the maximum-utility probability even when the fit leaves them a rounding error apart.
 - CONJOINT fits IDEAL and ANTIIDEAL factors on their centred values: levels far from 0 (such as 1000001 to 1000003) no longer lose digits or stop the analysis.
 - CONJOINT on a plan with no more profiles than the model has terms warns that the fit reproduces the preferences, and leaves the significance of Pearson's R and Kendall's tau empty instead of showing 0.
+- BAYES REGRESSION and BAYES ANOVA give the same sums of squares, Bayes factors and posteriors when the dependent variable or a covariate is moved by a large constant (a year, a code in the millions); only the intercept or the group means move with it.
 
 ## 0.62.0 (2026-12-08)
 

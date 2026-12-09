@@ -366,6 +366,142 @@ fn regression_conjugate_prediction_tests_and_save() {
     );
 }
 
+/// Ten invented cases: a response, a regressor and three groups, plus the response moved by
+/// 1E8 and the regressor moved by 1E6.
+const SHIFTED: &str = "DATA LIST FREE /y x g.
+BEGIN DATA
+3.1 1 1  4.2 2 1  4.9 3 1  6.3 4 2  6.8 5 2  8.4 6 2  8.9 7 3  10.2 8 3  10.8 9 3  12.5 10 3
+END DATA.
+COMPUTE yb = y + 1E8.
+COMPUTE xb = x + 1E6.
+";
+
+/// A posterior row whose location values are `shift` away from `expected`.
+fn shifted_posterior(table: &Table, row: usize, shift: f64, expected: [f64; 5]) {
+    let ci = table.column_groups.last().unwrap()[0].clone();
+    let columns = [
+        "Mode".to_string(),
+        "Mean".into(),
+        "Variance".into(),
+        format!("{ci} / Lower"),
+        format!("{ci} / Upper"),
+    ];
+    for (k, (column, value)) in columns.iter().zip(expected).enumerate() {
+        let got = at(table, row, column) - if k == 2 { 0.0 } else { shift };
+        close(got, value, 1e-6);
+    }
+}
+
+#[test]
+fn shifted_response_or_regressor_moves_only_the_intercept() {
+    // lab/oracles/w5a-bayes-centre/bayes_centre.R: lm on y and x, the JZS factor by numerical
+    // integration; a shift of y adds 1E8 to the intercept and the predictions, a shift of x
+    // gives the intercept b0 - 1E6 b1 with scale s2 (1/n + m^2/Sxx) and the same prediction
+    let error_variance = [
+        0.0560242424242,
+        0.0933737373737,
+        0.00435932741557,
+        0.0319507798939,
+        0.257023682833,
+    ];
+    for (dependent, regressor, at_x, shift) in [
+        ("y", "x", "5.5", 0.0),
+        ("yb", "x", "5.5", 1e8),
+        ("y", "xb", "1000005.5", 0.0),
+    ] {
+        let r = run(&format!(
+            "{SHIFTED}BAYES REGRESSION {dependent} WITH {regressor} /INFERENCE ANALYSIS=BOTH \
+             /PREDICT REGRESSORS={at_x}."
+        ));
+        let t = find(&r.tables, "ANOVA");
+        close(at(t, 0, "Sum of Squares"), 84.2087575758, 1e-7);
+        close(at(t, 1, "Sum of Squares"), 0.560242424242, 1e-7);
+        close(at(t, 2, "Sum of Squares"), 84.769, 1e-7);
+        close(at(t, 0, "F"), 1202.46170489, 1e-6);
+        close(at(t, 0, "Bayes Factor"), 15317642.0829, 1e-6);
+        let t = find(&r.tables, "Posterior Distribution of the Parameters");
+        assert!(!t.caption.as_ref().unwrap().contains("redundant"));
+        if regressor == "x" {
+            shifted_posterior(
+                t,
+                0,
+                shift,
+                [
+                    2.05333333333,
+                    2.05333333333,
+                    0.0435744107744,
+                    1.63645773458,
+                    2.47020893208,
+                ],
+            );
+        } else {
+            posterior(
+                t,
+                0,
+                [
+                    -1010300.97697,
+                    -1010300.97697,
+                    1131815327.13,
+                    -1077486.93261,
+                    -943115.021326,
+                ],
+            );
+        }
+        posterior(
+            t,
+            1,
+            [
+                1.0103030303,
+                1.0103030303,
+                0.00113180287726,
+                0.94311744418,
+                1.07748861643,
+            ],
+        );
+        shifted_posterior(t, 2, 0.0, error_variance);
+        let t = find(&r.tables, "Predictive Distribution");
+        shifted_posterior(
+            t,
+            0,
+            shift,
+            [7.61, 7.61, 0.102711111111, 6.96997133214, 8.25002866786],
+        );
+    }
+    for (dependent, shift) in [("y", 0.0), ("yb", 1e8)] {
+        let r = run(&format!(
+            "{SHIFTED}BAYES ANOVA {dependent} BY g /INFERENCE ANALYSIS=BOTH."
+        ));
+        let t = find(&r.tables, "ANOVA");
+        close(at(t, 0, "Sum of Squares"), 74.0156666667, 1e-7);
+        close(at(t, 1, "Sum of Squares"), 10.7533333333, 1e-7);
+        close(at(t, 0, "F"), 24.0906540608, 1e-6);
+        close(at(t, 0, "Bayes Factor"), 81.375109631, 1e-6);
+        let t = find(
+            &r.tables,
+            &format!("Posterior Distribution of the Means of {dependent}"),
+        );
+        for (row, mean, variance, lower, upper) in [
+            (0, 4.06666666667, 0.716888888889, 2.37457437829, 5.75875895504),
+            (1, 7.16666666667, 0.716888888889, 5.47457437829, 8.85875895504),
+            (2, 10.6, 0.537666666667, 9.13460509272, 12.0653949073),
+        ] {
+            shifted_posterior(t, row, shift, [mean, mean, variance, lower, upper]);
+        }
+        shifted_posterior(
+            t,
+            3,
+            0.0,
+            [
+                1.19481481481,
+                2.15066666667,
+                3.08357807407,
+                0.671547594713,
+                6.36341171038,
+            ],
+        );
+    }
+}
+
 #[test]
 fn repeated_bic_rouder_and_posterior() {
     let r = run("BAYES REPEATED t1 t2 t3 /INFERENCE ANALYSIS=BOTH /PLOT MEANS=t2.");
