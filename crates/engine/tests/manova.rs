@@ -2087,6 +2087,21 @@ fn the_plots_of_the_cells_and_the_scores() {
     let (alone, _) = charts_of(&format!("{head}/PLOT /DESIGN."));
     assert_eq!(alone.len(), 4);
     assert!(alone.iter().all(|c| c.title.contains("boxplots")));
+    // ALL is every plot; with one dependent ZCORR does not apply and is left out
+    let (all, _) = charts_of(&format!("{head}/PLOT=ALL /DESIGN."));
+    assert_eq!(all.len(), charts.len());
+    let (commands, _) = parse(&format!(
+        "{DATA}\nMANOVA y1 BY a(1,3) b(1,2) WITH x /PLOT=ALL /DESIGN."
+    ));
+    let mut engine = Engine::default();
+    for command in &commands {
+        engine.execute(&command.command).expect("runs");
+    }
+    let warned = engine.warnings().iter().any(|w| w.contains("every plot but ZCORR"));
+    let one = engine.take_charts();
+    assert!(one.iter().any(|c| c.title.contains("boxplots")));
+    assert!(!one.iter().any(|c| c.title.contains("half-normal")));
+    assert!(warned, "the note names ZCORR and why");
 }
 
 /// PMEANS PLOT draws the adjusted predicted mean of each cell, the values of the table; RESIDUALS

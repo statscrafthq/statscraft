@@ -208,7 +208,14 @@ pub(super) fn cell_charts(s: &Setup, c: &Manova, ndeps: usize) -> (Vec<Chart>, V
                 ));
             }
         }
-        if plots.zcorr {
+        // ALL takes ZCORR only where it applies: with two or more dependents
+        if plots.zcorr && plots.all && ndeps < 2 {
+            warnings.push(
+                "MANOVA: PLOT=ALL draws every plot but ZCORR, which needs two or more dependent \
+                 variables"
+                    .into(),
+            );
+        } else if plots.zcorr {
             match zcorr_chart(s, ndeps) {
                 Ok(chart) => charts.push(chart),
                 Err(why) => warnings.push(format!("MANOVA: PLOT ZCORR {why}")),

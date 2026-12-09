@@ -3866,7 +3866,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  \x20\x20\x20[/CINTERVAL=[INDIVIDUAL | JOINT][(level)]\n\
                  \x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20[UNIVARIATE(SCHEFFE | BONFER) | MULTIVARIATE(ROY | PILLAI | WILKS | HOTELLING | BONFER)]]\n\
                  \x20\x20\x20[/POWER[=[F(alpha)] [T(alpha)] [APPROXIMATE | EXACT]]] [/RESIDUALS[=CASEWISE] [PLOT]]\n\
-                 \x20\x20\x20[/PLOT=[BOXPLOTS] [CELLPLOTS] [NORMAL] [ZCORR]]\n\
+                 \x20\x20\x20[/PLOT=[BOXPLOTS] [CELLPLOTS] [NORMAL] [ZCORR] [ALL]]\n\
                  \x20\x20\x20[/PCOMPS=[COR] [COV] [ROTATE[(VARIMAX | EQUAMAX | QUARTIMAX | NOROTATE)]] [NCOMP(n)]\n\
                  \x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20[MINEIGEN(value)] [ALL]]\n\
                  \x20\x20\x20[/DISCRIM[=[RAW] [STAN] [ESTIM] [COR] [ROTATE[(VARIMAX | EQUAMAX | QUARTIMAX)]] [ALL]\n\
@@ -3942,7 +3942,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  and VARNAME_, and the within-cell STDDEV and CORR. MATRIX=IN analyzes such a file, or a CORRELATIONS\n\
                  file as one cell; CELLINFO, HOMOGENEITY, RESIDUALS and PLOT are refused then. PLOT draws, once per\n\
                  command, BOXPLOTS (the default), CELLPLOTS (cell means against spreads), NORMAL (normal and\n\
-                 detrended plots) and ZCORR (half-normal plot of within-cell correlations). PMEANS PLOT draws\n\
+                 detrended plots) and ZCORR (half-normal plot of within-cell correlations); ALL draws them all,\n\
+                 ZCORR with two or more dependents (a note says when it is left out). PMEANS PLOT draws\n\
                  adjusted predicted cell means; RESIDUALS PLOT draws standardized residuals against observed,\n\
                  predicted and case number, with normal plots. RESIDUALS=PLOT alone skips the listing.",
         example: "MANOVA score1 score2 BY method(1,3) school(1,2) WITH pretest /PRINT=SIGNIF(EIGEN) /DESIGN.\n\

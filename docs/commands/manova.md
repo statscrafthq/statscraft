@@ -22,7 +22,7 @@ MANOVA dependents [BY factors (min,max) [factors (min,max) ...]] [WITH covariate
    [/CINTERVAL=[INDIVIDUAL | JOINT][(level)]
               [UNIVARIATE(SCHEFFE | BONFER) | MULTIVARIATE(ROY | PILLAI | WILKS | HOTELLING | BONFER)]]
    [/POWER[=[F(alpha)] [T(alpha)] [APPROXIMATE | EXACT]]] [/RESIDUALS[=CASEWISE] [PLOT]]
-   [/PLOT=[BOXPLOTS] [CELLPLOTS] [NORMAL] [ZCORR]]
+   [/PLOT=[BOXPLOTS] [CELLPLOTS] [NORMAL] [ZCORR] [ALL]]
    [/PCOMPS=[COR] [COV] [ROTATE[(VARIMAX | EQUAMAX | QUARTIMAX | NOROTATE)]] [NCOMP(n)]
             [MINEIGEN(value)] [ALL]]
    [/DISCRIM[=[RAW] [STAN] [ESTIM] [COR] [ROTATE[(VARIMAX | EQUAMAX | QUARTIMAX)]] [ALL]
@@ -49,7 +49,7 @@ OMEANS gives weighted and unweighted means of the VARIABLES over the factors on 
 
 With several dependents, PCOMPS gives principal components of the error matrix as COR or COV, for eigenvalues of at least MINEIGEN (0). ROTATE turns the first NCOMP (all) by VARIMAX unless named, until NOROTATE. ALL means COR, COV and ROTATE. DISCRIM gives discriminant functions of each multivariate effect and the covariates, kept while their dimension reduction Sig. is at most ALPHA (0.25). It shows RAW and STAN coefficients, ESTIM (estimates times coefficients) and COR (dependent-function correlations), all four by default; ALL adds ROTATE.
 
-MATRIX=OUT writes N (total and per cell), each cell's MEAN with its factor values between ROWTYPE\_ and VARNAME\_, and the within-cell STDDEV and CORR. MATRIX=IN analyzes such a file, or a CORRELATIONS file as one cell; CELLINFO, HOMOGENEITY, RESIDUALS and PLOT are refused then. PLOT draws, once per command, BOXPLOTS (the default), CELLPLOTS (cell means against spreads), NORMAL (normal and detrended plots) and ZCORR (half-normal plot of within-cell correlations). PMEANS PLOT draws adjusted predicted cell means; RESIDUALS PLOT draws standardized residuals against observed, predicted and case number, with normal plots. RESIDUALS=PLOT alone skips the listing.
+MATRIX=OUT writes N (total and per cell), each cell's MEAN with its factor values between ROWTYPE\_ and VARNAME\_, and the within-cell STDDEV and CORR. MATRIX=IN analyzes such a file, or a CORRELATIONS file as one cell; CELLINFO, HOMOGENEITY, RESIDUALS and PLOT are refused then. PLOT draws, once per command, BOXPLOTS (the default), CELLPLOTS (cell means against spreads), NORMAL (normal and detrended plots) and ZCORR (half-normal plot of within-cell correlations); ALL draws them all, ZCORR with two or more dependents (a note says when it is left out). PMEANS PLOT draws adjusted predicted cell means; RESIDUALS PLOT draws standardized residuals against observed, predicted and case number, with normal plots. RESIDUALS=PLOT alone skips the listing.
 
 ## Example
 

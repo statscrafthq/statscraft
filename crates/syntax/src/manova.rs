@@ -143,6 +143,8 @@ pub struct ManovaPlots {
     pub normal: bool,
     /// A half-normal plot of the within-cells correlations of the dependents.
     pub zcorr: bool,
+    /// PLOT=ALL: every plot, ZCORR only where there are two or more dependents.
+    pub all: bool,
 }
 
 /// CINTERVAL: the confidence level and the kind of interval.
@@ -1231,8 +1233,16 @@ pub(crate) fn manova(p: &mut Parser) -> PResult<Command> {
                     m.plots.normal = true;
                 } else if p.eat_keyword("ZCORR") {
                     m.plots.zcorr = true;
+                } else if p.eat_keyword("ALL") {
+                    m.plots = ManovaPlots {
+                        boxplots: true,
+                        cellplots: true,
+                        normal: true,
+                        zcorr: true,
+                        all: true,
+                    };
                 } else {
-                    return Err(p.unexpected(&["BOXPLOTS", "CELLPLOTS", "NORMAL", "ZCORR"]));
+                    return Err(p.unexpected(&["BOXPLOTS", "CELLPLOTS", "NORMAL", "ZCORR", "ALL"]));
                 }
                 p.eat(Punct::Comma);
             }
@@ -1291,6 +1301,9 @@ mod tests {
         // PLOT alone is BOXPLOTS, the last PLOT is the one in effect
         let m = manova("MANOVA a b BY f(1,2) /PLOT /DESIGN.");
         assert!(m.plots.boxplots && !m.plots.cellplots);
+        let m = manova("MANOVA a b BY f(1,2) /PLOT=ALL /DESIGN.");
+        let all = &m.plots;
+        assert!(all.boxplots && all.cellplots && all.normal && all.zcorr && all.all);
         let m = manova("MANOVA a b BY f(1,2) /PLOT=NORMAL /PLOT=BOXPLOTS /DESIGN.");
         assert!(m.plots.boxplots && !m.plots.normal);
         let m = manova("MANOVA a BY f(1,2) /PMEANS=PLOT /RESIDUALS=PLOT /DESIGN.");
