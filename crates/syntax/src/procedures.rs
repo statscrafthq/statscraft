@@ -42,7 +42,7 @@ const STATISTICS: [(&str, &[Stat]); 14] = [
     ),
 ];
 
-const CROSSTABS_SUBCOMMANDS: [&str; 2] = ["EXACT", "SHOWDIM"];
+const CROSSTABS_SUBCOMMANDS: [&str; 1] = ["EXACT"];
 
 const CELLS: [(&str, &[CrosstabsCell]); 10] = [
     ("COUNT", &[CrosstabsCell::Count]),
@@ -69,7 +69,7 @@ const CELLS: [(&str, &[CrosstabsCell]); 10] = [
     ("NONE", &[]),
 ];
 
-const UNSUPPORTED_CELLS: [&str; 3] = ["BPROP", "PROP", "SUMMARY"];
+const UNSUPPORTED_CELLS: [&str; 1] = ["SUMMARY"];
 
 /// The words of /FORMAT that shaped the old text listing; they are read and change nothing.
 const LAYOUT_FORMATS: [&str; 6] = ["PIVOT", "NOPIVOT", "BOX", "NOBOX", "INDEX", "NOINDEX"];
@@ -456,6 +456,17 @@ pub(crate) fn crosstabs(p: &mut Parser) -> PResult<Command> {
                 ]
             } else {
                 keywords(p, &CELLS, |p| {
+                    if let Some(TokenKind::Word(w)) = p.peek()
+                        && ["PROP", "BPROP"].iter().any(|k| matches_keyword(w, k))
+                    {
+                        let mut error = SyntaxError::new(
+                            p.span(),
+                            "CROSSTABS /CELLS shows counts, percentages, expected counts and \
+                             residuals; CTABLES /COMPARETEST TYPE=PROP tests column proportions",
+                        );
+                        error.expected = names(&CELLS).iter().map(|s| s.to_string()).collect();
+                        return error;
+                    }
                     keyword_error(p, "CROSSTABS /CELLS", &UNSUPPORTED_CELLS, &names(&CELLS))
                 })?
             };
@@ -621,6 +632,11 @@ pub(crate) fn crosstabs(p: &mut Parser) -> PResult<Command> {
         } else if p.eat_keyword("METHOD") {
             p.eat(Punct::Eq);
             command.method = Some(crosstabs_method(p)?);
+        } else if matches!(p.peek(), Some(TokenKind::Word(w)) if matches_keyword(w, "SHOWDIM")) {
+            let message = "CROSSTABS shows the row and column variables as rows and columns and \
+                           splits the table into blocks by the layer variables; CTABLES places \
+                           variables in layers";
+            return Err(SyntaxError::new(p.span(), message));
         } else if p.eat_keyword("HIDESMALLCOUNTS") {
             // COUNT=n, 5 when left out; 0 means no cutoff
             hide_at = Some(p.span_from(p.pos - 1));

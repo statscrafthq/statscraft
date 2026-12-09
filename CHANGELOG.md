@@ -51,6 +51,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - [POWER PROPORTIONS INDEPENDENT](docs/commands/power-proportions-independent.md) METHOD=FISHER with ESTIMATE=BINOMIAL says in the table note that the sizes reach the power with the exact chi-square test and that the power of Fisher's test shown can be lower; the note said the sizes reach the power asked for.
 - POWER commands draw both surface charts of one pair of quantities when PLOT asks for both (N_XAXIS with ES_YAXIS and N_YAXIS with ES_XAXIS, say); the second was refused as a keyword given twice.
 - [BAYES REPEATED](docs/commands/bayes-repeated.md) with ESTBF=ROUDER and case weights says in the table note that the sums of squares, F and Sig. use the case weights and the Bayes factor does not.
+- CROSSTABS /CELLS=PROP or BPROP and /SHOWDIM now give errors that say what CROSSTABS shows and point to CTABLES, which tests column proportions and places variables in layers.
 - [CROSSTABS](docs/commands/crosstabs.md) takes /HIDESMALLCOUNTS [COUNT=n]: a count below n shows as "<n" and its percentages are left empty.
 - [BREAKDOWN](docs/commands/breakdown.md) runs MEANS, as another name for it.
 - [REPORT](docs/commands/report.md) with ONEBREAKCOLUMN ON shows every break level's value on a line of its own, inner levels and their summary titles indented, instead of letting the inner level overwrite the outer one.

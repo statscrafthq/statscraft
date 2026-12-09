@@ -236,11 +236,12 @@ fn crosstabs() {
     assert_eq!(c.measures.len(), 14);
     let e = err("CROSSTABS a BY b /STATISTICS=CHISQ SOMETHING.");
     assert_eq!(e.expected[0], "CHISQ");
-    assert!(
-        err("CROSSTABS a BY b /CELLS=BPROP.")
-            .message
-            .contains("not supported")
-    );
+    // PROP and BPROP, SHOWDIM: the error says what the command does and where the tests are
+    for text in ["CROSSTABS a BY b /CELLS=BPROP.", "CROSSTABS a BY b /CELLS=COUNT PROP."] {
+        let e = err(text);
+        assert!(e.message.contains("COMPARETEST TYPE=PROP"), "{}", e.message);
+        assert!(!e.message.contains("not supported"));
+    }
     assert!(
         err("CROSSTABS a BY b /CELLS=BOGUS.")
             .message
@@ -266,11 +267,9 @@ fn crosstabs() {
             .message
             .contains("general mode")
     );
-    assert!(
-        err("CROSSTABS a BY b /SHOWDIM=1.")
-            .message
-            .contains("not supported yet")
-    );
+    let e = err("CROSSTABS a BY b /SHOWDIM=1.");
+    assert!(e.message.contains("blocks by the layer variables"), "{}", e.message);
+    assert!(!e.message.contains("not supported"));
     let write = |text: &str| {
         let Command::Crosstabs(c) = one(text) else {
             panic!()
