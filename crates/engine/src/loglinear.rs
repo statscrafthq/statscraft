@@ -689,7 +689,7 @@ impl Setup {
             }
         };
         let makeup: Vec<Makeup> = (0..total_cols).map(makeup_of).collect();
-        let swept = kept_columns(&values, &makeup, &in_use, 1e-8);
+        let (swept, shifted_out) = kept_columns(&values, &makeup, &in_use, 1e-8);
         let kept: Vec<usize> = (0..total_cols).filter(|&j| swept[j]).collect();
         let kept_rows = kept.iter().filter(|&&j| j < rows_count).count();
         let model_columns: Vec<usize> = kept
@@ -702,6 +702,12 @@ impl Setup {
         if redundant > 0 {
             warnings.push(format!(
                 "LOGLINEAR{}: {redundant} column(s) of the design repeat others and are left out of the model",
+                label.as_ref().map_or(String::new(), |l| format!(" ({l})"))
+            ));
+        }
+        if shifted_out > 0 {
+            warnings.push(format!(
+                "LOGLINEAR{}: {shifted_out} of them are left out because a covariate is far from 0 next to its spread, not because they repeat others; subtract a value near its mean from the covariate to keep them",
                 label.as_ref().map_or(String::new(), |l| format!(" ({l})"))
             ));
         }
