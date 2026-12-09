@@ -188,9 +188,16 @@ fn tree_subcommand(p: &mut Parser, command: &mut Tree) -> PResult<()> {
         if p.eat_keyword("DISPLAY") {
             let display = choice(p, &["TOPDOWN", "LEFTTORIGHT", "RIGHTTOLEFT", "NONE"])?;
             command.display = display != 3;
+            if display == 1 || display == 2 {
+                let message = "TREE DISPLAY: the tree is drawn top down; the direction is ignored";
+                command.ignored.push(message.into());
+            }
         } else if p.eat_keyword("NODES") {
             // charts in nodes are not drawn: the statistics stand for them
-            choice(p, &["STATISTICS", "CHART", "BOTH"])?;
+            if choice(p, &["STATISTICS", "CHART", "BOTH"])? != 0 {
+                let message = "TREE NODES: the nodes show their statistics, not charts; ignored";
+                command.ignored.push(message.into());
+            }
         } else if p.eat_keyword("BRANCHSTATISTICS") {
             command.branch_statistics = yes(p)?;
         } else if p.eat_keyword("NODEDEFS") {
@@ -200,6 +207,8 @@ fn tree_subcommand(p: &mut Parser, command: &mut Tree) -> PResult<()> {
             p.eat(Punct::Eq);
             if !p.eat_keyword("AUTO") {
                 number(p, "SCALE", 5.0, 200.0)?;
+                let message = "TREE SCALE: the tree is drawn to fit; the scale is ignored";
+                command.ignored.push(message.into());
             }
         } else {
             return Err(p.unexpected(&[
@@ -241,8 +250,8 @@ fn print(p: &mut Parser, command: &mut Tree) -> PResult<()> {
         } else if p.eat_keyword("SURROGATES") {
             command.print_surrogates = true;
         } else if p.eat_keyword("CATEGORYSPECS") {
-            let message = "PRINT CATEGORYSPECS is not shown; costs are equal and the scores are \
-                           the ones /SCORES gives";
+            let message = "PRINT CATEGORYSPECS: the table of the categories' costs, priors and \
+                           scores is not shown; ignored";
             command.ignored.push(message.into());
         } else if p.eat_keyword("NONE") {
             none = Some(start);
