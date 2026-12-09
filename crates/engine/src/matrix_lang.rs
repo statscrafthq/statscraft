@@ -1434,7 +1434,7 @@ impl Machine<'_> {
         };
         let key = |ks: &[usize], case: usize| -> Vec<Option<u64>> {
             ks.iter()
-                .map(|&k| number(k, case).map(f64::to_bits))
+                .map(|&k| number(k, case).map(crate::number_key))
                 .collect()
         };
         let mut split_groups: Vec<Vec<Option<u64>>> = Vec::new();

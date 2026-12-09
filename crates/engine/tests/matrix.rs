@@ -667,6 +667,30 @@ fn msave_writes_a_matrix_file_that_mget_and_factor_read() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+// A factor value of -0 (RND of a small negative number) and one of 0 are the same cell: MGET
+// makes the same matrices as from the file with +0 only.
+#[test]
+fn mget_takes_minus_zero_and_zero_for_one_factor_cell() {
+    let dir = folder("zero");
+    let (_, tables, _) = run(&format!(
+        "CD '{}'.\n\
+         DATA LIST FREE /ROWTYPE_ (A8) s (F8.2) VARNAME_ (A8) a b.\nBEGIN DATA.\n\
+         MEAN -0.3 \"\" 1 2\nMEAN 0.2 \"\" 3 4\nEND DATA.\n\
+         COMPUTE g = RND(s).\nSAVE OUTFILE='minus.sav' /KEEP=ROWTYPE_ g VARNAME_ a b.\n\
+         COMPUTE g = g + 0.\nSAVE OUTFILE='plus.sav' /KEEP=ROWTYPE_ g VARNAME_ a b.\n\
+         MATRIX.\nMGET /FILE='minus.sav' /TYPE=MEAN.\nEND MATRIX.\n\
+         MATRIX.\nMGET /FILE='plus.sav' /TYPE=MEAN.\nEND MATRIX.",
+        dir.display()
+    ));
+    let created: Vec<&Table> = tables
+        .iter()
+        .filter(|t| t.title == "Matrix variables created by MGET")
+        .collect();
+    assert_eq!(created.len(), 2);
+    assert_eq!(texts(created[0]), texts(created[1]));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn msave_with_factors_and_mget_names_by_cell_and_split() {
     let dir = folder("factors");
