@@ -1125,3 +1125,38 @@ fn a_weighted_bootstrap_of_millions_of_units_draws_counts() {
         assert!(sd < 1e-2 * value, "{row:?}");
     }
 }
+
+#[test]
+fn a_variable_with_one_category_is_left_out() {
+    // a constant has no variance to quantify: it does not count among the variables, so the
+    // model summary is that of the analysis without it, and a warning names it
+    let summary = |analysis: &str| -> (Vec<Vec<Option<f64>>>, Vec<String>) {
+        let mut engine = Engine::default();
+        let t = run(
+            &mut engine,
+            &format!(
+                "{DATA}COMPUTE k = 1.\nCATPCA {analysis} /ANALYSIS={analysis} (LEVEL=NUME)."
+            ),
+        );
+        let rows = (0..3).map(|r| numbers_of(&t, "Model Summary", r, 1)).collect();
+        (rows, engine.warnings().to_vec())
+    };
+    let (with_k, warnings) = summary("taste price service k");
+    let (without, none) = summary("taste price service");
+    for (a, b) in with_k.iter().flatten().zip(without.iter().flatten()) {
+        match (a, b) {
+            (Some(a), Some(b)) => assert!((a - b).abs() < 1e-9, "{a} {b}"),
+            _ => assert_eq!(a, b),
+        }
+    }
+    assert!(
+        warnings.iter().any(|w| w.contains("k has a single category")),
+        "{warnings:?}"
+    );
+    assert!(none.iter().all(|w| !w.contains("single category")));
+    // with one variable left there is nothing to analyse
+    let error = run_error(&format!(
+        "{DATA}COMPUTE k = 1.\nCATPCA taste k /ANALYSIS=taste k (LEVEL=NUME)."
+    ));
+    assert!(error.contains("fewer than two analysis variables"), "{error}");
+}

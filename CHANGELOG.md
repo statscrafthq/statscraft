@@ -48,6 +48,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - [CURVEFIT](docs/commands/curvefit.md) names the right reason when a model is not fitted: a dependent that does not vary, terms that depend on each other (the tolerance message, also for a cubic model of an independent far from 0), or too few distinct values of the independent. Before, the first two said "too few distinct cases".
 - [ARIMA](docs/commands/arima.md), [EXSMOOTH](docs/commands/exsmooth.md), [SEASON](docs/commands/season.md) and [SPECTRA](docs/commands/spectra.md) warn under WEIGHT that they do not use case weights, as TSMODEL already did.
 - [TSMODEL](docs/commands/tsmodel.md) ARIMA: a single lag value now names that lag only, as a list does: AR=2 means lag 2 only (before, lags 1 and 2; write AR=[1 2] for both). The same holds for MA, ARSEASONAL, MASEASONAL and the TRANSFERFUNCTION orders. The window's ARIMA boxes keep reading one number as an order and write its lags out.
+- [CATPCA](docs/commands/catpca.md) leaves an active variable with a single category out of the analysis, with a warning. Before, it stayed in silently and counted among the variables, which lowered the percent of variance and Cronbach's alpha.
 
 ## 0.62.0 (2026-12-08)
 

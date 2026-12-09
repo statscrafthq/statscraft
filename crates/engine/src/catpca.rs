@@ -729,12 +729,48 @@ impl Engine {
                 "{WHO}: RESAMPLE=BOOTSTRAP cannot be used with a FIXED configuration"
             )));
         }
-        let lists: Vec<(&[VarItem], f64)> = command
-            .analysis
-            .iter()
-            .map(|(items, spec)| (items.as_slice(), spec.weight))
-            .collect();
-        let prep = self.prepare_scaling(WHO, &command.common, &lists)?;
+        // an active variable with a single category among the active objects has no variance to
+        // quantify: it is left out of the analysis, so it does not count among the variables
+        // (leaving it out can drop objects and so categories: repeat until none is left)
+        let mut command = command.clone();
+        let prep = loop {
+            let lists: Vec<(&[VarItem], f64)> = command
+                .analysis
+                .iter()
+                .map(|(items, spec)| (items.as_slice(), spec.weight))
+                .collect();
+            let prep = self.prepare_scaling(WHO, &command.common, &lists)?;
+            let flat: Vec<usize> = (prep.active_vars.iter().copied())
+                .filter(|&j| prep.avars[j].cats.len() < 2)
+                .collect();
+            if flat.is_empty() {
+                break prep;
+            }
+            let names: Vec<&str> = flat.iter().map(|&j| prep.analysis_names[j].as_str()).collect();
+            if prep.active_vars.len() - flat.len() < 2 {
+                return Err(Error(format!(
+                    "{WHO}: {} {} a single category among the active cases, which leaves fewer than two analysis variables",
+                    names.join(", "),
+                    if names.len() == 1 { "has" } else { "have" }
+                )));
+            }
+            for name in &names {
+                self.warn(format!(
+                    "{WHO}: {name} has a single category among the active cases; it is left out of the analysis"
+                ));
+            }
+            command.analysis = (command.analysis.iter().enumerate())
+                .map(|(list, (_, spec))| {
+                    let kept: Vec<VarItem> = (prep.avars.iter().enumerate())
+                        .filter(|(j, v)| v.list == list && !flat.contains(j))
+                        .map(|(j, _)| VarItem::Name(prep.analysis_names[j].clone()))
+                        .collect();
+                    (kept, *spec)
+                })
+                .filter(|(kept, _)| !kept.is_empty())
+                .collect();
+        };
+        let command = &command;
         let mut warnings = prep.warnings.clone();
         let fixed = prep.fixed;
         let (avars, coded) = (&prep.avars, &prep.coded);
