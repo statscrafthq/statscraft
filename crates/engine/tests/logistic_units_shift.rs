@@ -82,7 +82,12 @@ COMPUTE x7 = x * 1E7.
 ",
         "LOGISTIC REGRESSION VARIABLES = y WITH x7.",
     );
-    let t = find(&tables, "Variables in the Equation");
+    // the last table of that name is the fitted model's, the first is block 0's
+    let t = tables
+        .iter()
+        .rev()
+        .find(|t| t.title == "Variables in the Equation")
+        .expect("the equation");
     close(coefficient(t, "x7", "B"), 6.683778e-8, 1e-5, "B of x7");
     close(coefficient(t, "x7", "Wald"), 1.780205, 1e-5, "Wald of x7");
 }

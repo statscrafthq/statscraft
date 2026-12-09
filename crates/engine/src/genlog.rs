@@ -710,21 +710,19 @@ impl Engine {
             ));
         }
         let sig = |v: Option<f64>| number(v.filter(|_| df > 0.0).map(|v| chi_square_p(v, df)));
+        // more cells fitted as 0 than the parameters leave (one case in the table, say) give no
+        // degrees of freedom: the df is empty, never negative
+        let df_cell = || number(Some(df).filter(|d| *d >= 0.0));
         tables.push(table(
             "Goodness-of-Fit Tests",
             1,
             plain(&["", "Value", "df", "Sig."]),
             vec![
-                vec![
-                    text("Likelihood Ratio"),
-                    number(lr),
-                    Cell::Number(df),
-                    sig(lr),
-                ],
+                vec![text("Likelihood Ratio"), number(lr), df_cell(), sig(lr)],
                 vec![
                     text("Pearson Chi-Square"),
                     number(pearson),
-                    Cell::Number(df),
+                    df_cell(),
                     sig(pearson),
                 ],
             ],
