@@ -5031,12 +5031,14 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  of each test and marginal mean, neither for the ordinal model.\n\
                  INITIAL gives numbers for all parameters in table order, redundant ones included (fewer is an\n\
                  error), then may give the scale parameter and end with NEGBIN(k); numbers after those are not used.\n\
-                 The scale value starts the search for the scale when SCALE=MLE estimates it for GAMMA or TWEEDIE;\n\
-                 other distributions compute their scale directly and another SCALE does not use it. NEGBIN(k)\n\
-                 starts the search for k of NEGBIN(MLE) (k is 0 or more; that search runs on ln k, so 0 starts at 1\n\
-                 with a warning) and is not used with a fixed k. A file or dataset gives them in its first record\n\
-                 with RowType_ EST (the variables after VarName_ in order: the parameters, the scale parameter and,\n\
-                 for NEGBIN, k; a file of several SPLIT FILE groups is read group by group). INITIAL is ignored with a\n\
+                 The scale value starts the search for the scale when SCALE=MLE estimates it for GAMMA or TWEEDIE\n\
+                 (if the search fails from there, a warning says so and it starts again from the computed\n\
+                 estimate); other distributions compute their scale directly and another SCALE does not use it.\n\
+                 NEGBIN(k) starts the search for k of NEGBIN(MLE) (k is 0 or more; that search runs on ln k, so 0\n\
+                 starts at 1 with a warning) and is not used with a fixed k. A file or dataset gives them in its\n\
+                 first record with RowType_ EST (the variables after VarName_ in order: the parameters, the scale\n\
+                 parameter and, for NEGBIN, k; a file of several SPLIT FILE groups is read group by group). INITIAL\n\
+                 is ignored with a\n\
                  warning for NORMAL with IDENTITY and for the ordinal model. OUTFILE writes such a file, a .sav file\n\
                  or a dataset made with DATASET DECLARE: RowType_, VarName_ and a column P1, P2, ... for every\n\
                  parameter in table order (a redundant one blank), the scale parameter and, for NEGBIN, k. COVB gives\n\

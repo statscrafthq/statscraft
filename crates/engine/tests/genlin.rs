@@ -3104,6 +3104,40 @@ fn initial_takes_the_scale_and_k_starts_and_leaves_numbers_after_them() {
          /CRITERIA INITIAL=3 0.4 0 0.1 0."
     ));
     assert!(message.contains("a scale starts above 0"), "{message}");
+    // from a scale of 1E-200 the second derivative overflows and the steps stop short of the
+    // maximum (lab/oracles/doc-genlin-1/scale_search.R): the search starts again from the
+    // computed estimate, with a warning, and ends at the same scale
+    let mut engine = Engine::default();
+    let t = run(
+        &mut engine,
+        &format!(
+            "{COSTS}GENLIN cost BY crew WITH size /MODEL crew size DISTRIBUTION=GAMMA LINK=LOG \
+             /CRITERIA INITIAL=3 0.4 0 0.1 1E-200."
+        ),
+    );
+    close(get(&t, PE, "(Scale)", B), 0.226346730543, 1e-6, "scale from 1E-200");
+    assert!(
+        engine
+            .warnings()
+            .iter()
+            .any(|w| w.contains("started again from the computed estimate")),
+        "{:?}",
+        engine.warnings()
+    );
+    // a start that works gives no warning
+    let mut engine = Engine::default();
+    run(
+        &mut engine,
+        &format!(
+            "{COSTS}GENLIN cost BY crew WITH size /MODEL crew size DISTRIBUTION=GAMMA LINK=LOG \
+             /CRITERIA INITIAL=3 0.4 0 0.1 5."
+        ),
+    );
+    assert!(
+        engine.warnings().iter().all(|w| !w.contains("INITIAL")),
+        "{:?}",
+        engine.warnings()
+    );
     // parameters: intercept, [shop=1], [shop=2], [shop=3] (redundant), temp; then the scale
     // value, which the fixed scale of NEGBIN does not use
     let negbin = |distribution: &str, list: &str| {

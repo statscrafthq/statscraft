@@ -478,6 +478,8 @@ struct GlmFit {
     history: Vec<Vec<f64>>,
     /// Whether the last information is the expected one (Fisher scoring) or the observed one.
     fisher: bool,
+    /// The search for the scale from the start of INITIAL failed; it ran from the computed start.
+    scale_start_failed: bool,
 }
 
 fn dot(a: &[f64], b: &[f64]) -> f64 {
@@ -1102,11 +1104,14 @@ fn fit_glm(c: &Cases, x: &[Vec<f64>], spec: &Spec, start: Option<&[f64]>) -> Opt
     };
     let mut phi = fixed_phi;
     let mut log_variance = log_variance_k;
+    let mut scale_start_failed = false;
     if spec.scale == ScaleMode::Mle {
         phi = scale_estimate(c, spec.family, &bf.mu);
         // a perfect fit has scale 0 and nothing to iterate on
         if matches!(spec.family, Family::Gamma | Family::Tweedie(_)) && phi > 0.0 {
-            // Newton steps on ln phi; true when they reached a stationary point
+            // Newton steps on ln phi; true when they end where the score is 0 (a step that
+            // vanishes because the second derivative overflowed does not count)
+            let n: f64 = c.f.iter().sum();
             let search = |mut tau: f64| -> (f64, bool) {
                 for _ in 0..100 {
                     let (s, h) = scale_score(c, spec.family, &bf.mu, tau.exp());
@@ -1116,16 +1121,20 @@ fn fit_glm(c: &Cases, x: &[Vec<f64>], spec: &Spec, start: Option<&[f64]>) -> Opt
                     let step = (-s / h).clamp(-3.0, 3.0);
                     tau += step;
                     if step.abs() < 1e-12 {
-                        return (tau, true);
+                        return (tau, s.abs() <= 1e-6 * (1.0 + n));
                     }
                 }
                 (tau, false)
             };
-            // a start from INITIAL where the curvature does not lead to the maximum gives way
-            // to the computed one
+            // a start from INITIAL from which the steps do not find the maximum gives way to
+            // the computed one, with a warning
             let tau = match spec.scale_start.map(|v| search(v.ln())) {
                 Some((tau, true)) => tau,
-                _ => search(phi.ln()).0,
+                Some((_, false)) => {
+                    scale_start_failed = true;
+                    search(phi.ln()).0
+                }
+                None => search(phi.ln()).0,
             };
             phi = tau.exp();
         }
@@ -1205,6 +1214,7 @@ fn fit_glm(c: &Cases, x: &[Vec<f64>], spec: &Spec, start: Option<&[f64]>) -> Opt
         log_variance,
         history: bf.history,
         fisher,
+        scale_start_failed,
     })
 }
 
@@ -2570,6 +2580,11 @@ impl Engine {
             r
         } else {
             let f = fit_glm(&c, &x, &spec, start_values.as_deref()).ok_or_else(failed)?;
+            if f.scale_start_failed {
+                warnings.push(
+                    "GENLIN: the search for the scale parameter from its INITIAL value did not find the maximum; it started again from the computed estimate".into(),
+                );
+            }
             // separation has its own warning, which explains these
             let separated = f.separation.is_some();
             if !separated && !f.converged {
