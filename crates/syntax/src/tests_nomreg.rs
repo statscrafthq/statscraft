@@ -121,13 +121,25 @@ fn nomreg_stepwise_methods_and_criteria() {
 }
 
 #[test]
+fn nomreg_outfile_names_the_model_and_parameter_files_and_the_last_one_applies() {
+    let n = nomreg("NOMREG pick BY zone /OUTFILE=MODEL('full.json') PARAMETER('est.json').");
+    assert_eq!(n.model_file.as_deref(), Some("full.json"));
+    assert_eq!(n.parameter_file.as_deref(), Some("est.json"));
+    let n = nomreg("NOMREG pick BY zone /OUTFILE=MODEL('a.json') /OUTFILE PARA('b.json').");
+    assert_eq!(n.model_file, None);
+    assert_eq!(n.parameter_file.as_deref(), Some("b.json"));
+}
+
+#[test]
 fn nomreg_errors_name_what_is_not_supported() {
     assert!(err("NOMREG pick BY zone /MODEL=| FSTEP=.").contains("at least one effect"));
     assert!(err("NOMREG pick BY zone /MODEL=| FSTEP=INTERCEPT zone.").contains("intercept"));
     assert!(err("NOMREG pick BY zone /MODEL=| STEP=zone.").contains("unexpected word STEP"));
     assert!(err("NOMREG pick BY zone /STEPWISE=PIN(0).").contains("PIN"));
     assert!(err("NOMREG pick BY zone /STEPWISE=MAXEFFECT(1.5).").contains("whole number"));
-    assert!(err("NOMREG pick BY zone /OUTFILE=MODEL('m.xml').").contains("not supported"));
+    assert!(err("NOMREG pick BY zone /OUTFILE=MODEL('a') MODEL('b').").contains("once each"));
+    assert!(err("NOMREG pick BY zone /OUTFILE=.").contains("MODEL"));
+    assert!(err("NOMREG pick BY zone /OUTFILE=COVB('a').").contains("MODEL"));
     assert!(err("NOMREG pick BY zone /PRINT=HISTORY(0).").contains("positive whole number"));
     assert!(err("NOMREG pick zone.").contains("one dependent"));
     assert!(err("NOMREG pick BY zone /FULLFACTORIAL /MODEL=zone.").contains("FULLFACTORIAL"));

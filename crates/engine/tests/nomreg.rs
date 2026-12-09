@@ -296,6 +296,99 @@ fn nomreg_main_effects_match_the_reference_fit_with_the_last_category_as_base() 
     assert_eq!(hit[17], None, "no observed category");
 }
 
+// OUTFILE MODEL and PARAMETER write our JSON model file: the estimates of each logit in table
+// order, a redundant one 0, and for MODEL the covariance matrix of the estimated ones, logit by
+// logit. Expected values: lab/oracles/doc-nomreg-1/outfile.R (Newton-Raphson on the same cases
+// with the analytic information matrix). Under SPLIT FILE no file is written, with a warning.
+#[test]
+fn nomreg_outfile_writes_the_estimates_and_their_covariance_matrix() {
+    let dir = std::env::temp_dir().join(format!("statscraft-nomreg-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    run(
+        &mut Engine::default(),
+        &format!(
+            "{DATA}CD '{}'.\nNOMREG mode BY district WITH km /OUTFILE=MODEL('full.json') PARAMETER('est.json').",
+            dir.display()
+        ),
+    );
+    let read = |name: &str| -> serde_json::Value {
+        serde_json::from_str(&std::fs::read_to_string(dir.join(name)).unwrap()).unwrap()
+    };
+    let near = |a: &serde_json::Value, e: f64, what: &str| {
+        let a = a.as_f64().unwrap_or_else(|| panic!("{what}: {a}"));
+        assert!((a - e).abs() <= 1e-6 * e.abs().max(1.0), "{what}: {a} != {e}");
+    };
+    let full = read("full.json");
+    assert_eq!(full["format"], "statscraft-nomreg-model");
+    assert_eq!(full["dependent"], "mode");
+    assert_eq!(full["reference"], "3");
+    let names = ["Intercept", "[district=1]", "[district=2]", "[district=3]", "km"];
+    // the estimated parameters, logit 1 then logit 2: Intercept, [district=1], [district=2], km
+    let b = [
+        1.228244427257,
+        0.613240454817,
+        0.227531014199,
+        -0.240387510198,
+        -1.490235819417,
+        0.333223844002,
+        2.218031701322,
+        -0.042889357977,
+    ];
+    let logits = full["logits"].as_array().unwrap();
+    assert_eq!(logits.len(), 2);
+    for (l, logit) in logits.iter().enumerate() {
+        assert_eq!(logit["category"], ["1", "2"][l]);
+        let parameters = logit["parameters"].as_array().unwrap();
+        assert_eq!(parameters.len(), 5);
+        for (k, parameter) in parameters.iter().enumerate() {
+            assert_eq!(parameter["name"], names[k]);
+            assert_eq!(parameter["redundant"], k == 3);
+            let want = match k {
+                3 => 0.0,
+                4 => b[4 * l + 3],
+                _ => b[4 * l + k],
+            };
+            near(&parameter["estimate"], want, names[k]);
+        }
+    }
+    // rows 1, 3 and 8 of the covariance matrix of the eight estimated parameters
+    let covariance = full["covariance"].as_array().unwrap();
+    assert_eq!(covariance.len(), 8);
+    for (i, j, want) in [
+        (0, 0, 5.821225465471e-01),
+        (0, 4, 2.513393958527e-01),
+        (2, 2, 5.562962370326e-01),
+        (2, 6, 2.075674318068e-01),
+        (7, 3, 2.313441780822e-03),
+        (7, 7, 7.320524159038e-03),
+    ] {
+        near(&covariance[i][j], want, &format!("covariance {i} {j}"));
+    }
+    // PARAMETER: the same estimates without the covariance matrix
+    let estimates = read("est.json");
+    assert_eq!(estimates["logits"], full["logits"]);
+    assert!(estimates.get("covariance").is_none());
+    // SPLIT FILE: no file
+    let mut engine = Engine::default();
+    run(
+        &mut engine,
+        &format!(
+            "{DATA}CD '{}'.\nSORT CASES BY shift.\nSPLIT FILE BY shift.\n\
+             NOMREG mode BY district WITH km /OUTFILE=PARAMETER('split.json').",
+            dir.display()
+        ),
+    );
+    assert!(!dir.join("split.json").exists());
+    assert!(
+        engine
+            .warnings()
+            .iter()
+            .any(|w| w.contains("OUTFILE is not written under SPLIT FILE")),
+        "{:?}",
+        engine.warnings()
+    );
+}
+
 #[test]
 fn nomreg_kernel_drops_the_multinomial_constant() {
     let mut engine = Engine::default();

@@ -15,6 +15,7 @@
 //! - PRINT keywords; NONE overrides the others. Without PRINT: CPS, MFI and STEP.
 //! - SAVE: ACPROB, ESTPROB[(root[:n])], PCPROB, PREDCAT, each with an optional new name.
 //! - SCALE: a positive number, DEVIANCE or PEARSON. SUBPOP: a variable list.
+//! - OUTFILE: MODEL(file) and PARAMETER(file), each at most once; the last OUTFILE applies.
 
 use crate::ast::{Command, Value, VarItem};
 use crate::error::SyntaxError;
@@ -202,6 +203,10 @@ pub struct Nomreg {
     /// The stepwise method of MODEL and the effects it works on.
     pub stepwise: Option<(StepMethod, Vec<Term>)>,
     pub step_criteria: NomregStepwise,
+    /// `/OUTFILE MODEL(file)`: the model file with the covariance matrix of the estimates.
+    pub model_file: Option<String>,
+    /// `/OUTFILE PARAMETER(file)`: the model file with the estimates only.
+    pub parameter_file: Option<String>,
 }
 
 fn value_in_parens(p: &mut Parser) -> PResult<f64> {
@@ -574,6 +579,8 @@ pub(crate) fn nomreg(p: &mut Parser) -> PResult<Command> {
         subpop: None,
         stepwise: None,
         step_criteria: NomregStepwise::default(),
+        model_file: None,
+        parameter_file: None,
     };
     if p.eat(Punct::LParen) {
         dependent_options(p, &mut command)?;
@@ -698,8 +705,35 @@ pub(crate) fn nomreg(p: &mut Parser) -> PResult<Command> {
             }
         } else if p.eat_keyword("TEST") {
             command.tests.push(custom_test(p, false)?);
+        } else if p.eat_keyword("OUTFILE") {
+            p.eat(Punct::Eq);
+            command.model_file = None;
+            command.parameter_file = None;
+            if at_end(p) {
+                return Err(p.unexpected(&["MODEL", "PARAMETER"]));
+            }
+            while !at_end(p) {
+                let start = p.pos;
+                let slot = if p.eat_keyword("MODEL") {
+                    &mut command.model_file
+                } else if p.eat_keyword("PARAMETER") {
+                    &mut command.parameter_file
+                } else {
+                    return Err(p.unexpected(&["MODEL", "PARAMETER"]));
+                };
+                if slot.is_some() {
+                    return Err(SyntaxError::new(
+                        p.span_from(start),
+                        "OUTFILE takes MODEL and PARAMETER once each",
+                    ));
+                }
+                p.expect(Punct::LParen)?;
+                *slot = Some(p.file("a file")?);
+                p.expect(Punct::RParen)?;
+                p.eat(Punct::Comma);
+            }
         } else {
-            return Err(p.subcommand_error("NOMREG", &["OUTFILE"]));
+            return Err(p.subcommand_error("NOMREG", &[]));
         }
         if !at_end(p) {
             return Err(p.unexpected(&["'/'", "end of command"]));

@@ -3572,7 +3572,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  \x20\x20\x20\x20\x20\x20\x20\x20\x20\x20[STEP] [HISTORY[(n)]] [ASSOCIATION] [CELLPROB] [NONE]]\n\
                  \x20\x20\x20[/SAVE=[ESTPROB[(root[:n])]] [PREDCAT[(name)]] [PCPROB[(name)]] [ACPROB[(name)]]]\n\
                  \x20\x20\x20[/SCALE=1 | n | DEVIANCE | PEARSON] [/SUBPOP=varlist] [/MISSING=EXCLUDE | INCLUDE]\n\
-                 \x20\x20\x20[/TEST[(constants)]=['label'] effect values ... | ALL values [; ...]] [/TEST ...].\n\
+                 \x20\x20\x20[/TEST[(constants)]=['label'] effect values ... | ALL values [; ...]] [/TEST ...]\n\
+                 \x20\x20\x20[/OUTFILE=[MODEL('file')] [PARAMETER('file')]].\n\
                  The command fits a multinomial logistic regression: one logit for each category of a nominal\n\
                  dependent against a reference category. The dependent and the factors may be numeric or string;\n\
                  covariates are numeric. ORDER sorts the categories (ASCENDING by default; DATA keeps the order of\n\
@@ -3603,6 +3604,11 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  (ESTPROB: EST1_1, EST2_1 and so on, or root1, root2 and so on; the first n, 25 by default), the\n\
                  predicted category (PREDCAT: PRE_1), its probability (PCPROB: PCP_1) and the probability of the\n\
                  observed category (ACPROB: ACP_1).\n\
+                 OUTFILE writes the final model as a JSON file of our own: the dependent, factors and covariates,\n\
+                 the reference category, and for each other category its parameters in the order of the estimates\n\
+                 table with their names (a redundant one 0). MODEL adds the covariance matrix of the estimated\n\
+                 parameters, one logit after the other; PARAMETER leaves it out. Under SPLIT FILE no file is written\n\
+                 and a warning says so. Of several OUTFILE subcommands the last applies.\n\
                  Stepwise: the intercept and the effects before | always stay in; the method chooses among those\n\
                  after it. FORWARD adds, BACKWARD starts with all and drops, FSTEP adds one and then drops while it\n\
                  can, BSTEP starts with all, drops while it can, then adds one. The effect with the smallest p below\n\
