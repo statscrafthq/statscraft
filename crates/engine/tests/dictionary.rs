@@ -287,7 +287,10 @@ fn save_and_get_keep_drop_and_rename_and_apply_dictionary() {
     );
     let data = s.dataset().unwrap();
     let fresh = data.variable("fresh").unwrap();
-    assert_eq!(fresh.value_labels(), [(Value::Number(1.0), "one".to_string())]);
+    assert_eq!(
+        fresh.value_labels(),
+        [(Value::Number(1.0), "one".to_string())]
+    );
     assert!(numbers(data, "fresh").iter().all(Option::is_none));
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -483,10 +486,7 @@ fn long_document_lines_are_split_between_characters() {
     let mut s = session();
     let long = "x".repeat(90);
     let edge = format!("{}õõ", "y".repeat(79));
-    run(
-        &mut s,
-        &format!("DOCUMENT {long}.\nADD DOCUMENT '{edge}'."),
-    );
+    run(&mut s, &format!("DOCUMENT {long}.\nADD DOCUMENT '{edge}'."));
     let file = format!("statscraft-documents-{}.sav", std::process::id());
     let path = std::env::temp_dir().join(file);
     s.dataset().unwrap().write_sav(&path).unwrap();
@@ -561,7 +561,9 @@ MISSING VALUES d ('31-DEC-2019').",
     );
     let errors = s.run("VALUE LABELS d 'soon' 'Later'.", None).unwrap_err();
     assert!(
-        errors[0].message.contains("d: 'soon' is not a value of its format DATE11"),
+        errors[0]
+            .message
+            .contains("d: 'soon' is not a value of its format DATE11"),
         "{errors:?}"
     );
 }
@@ -609,7 +611,10 @@ fn long_label_values_are_cut_and_left_out_text_is_named() {
     let warnings: Vec<&String> = result.commands.iter().flat_map(|c| &c.warnings).collect();
     assert_eq!(warnings.len(), 3, "{warnings:?}");
     assert!(warnings[0].contains("\"abcdef\""), "{warnings:?}");
-    assert!(warnings[2].contains("after the closing quote"), "{warnings:?}");
+    assert!(
+        warnings[2].contains("after the closing quote"),
+        "{warnings:?}"
+    );
     // an ADD DOCUMENT line over 80 bytes is an error at the command
     let errors = s
         .run(&format!("ADD DOCUMENT 'ok' '{}'.", "x".repeat(81)), None)

@@ -3,9 +3,7 @@
 use crate::common;
 
 use common::{assert_survives_write, file_name, fixture, fixture_files, scratch};
-use statscraft_data::{
-    Dataset, Error, Measure, MissingValues, SavCompression, Value, VariableSet,
-};
+use statscraft_data::{Dataset, Error, Measure, MissingValues, SavCompression, Value, VariableSet};
 
 #[test]
 fn every_fixture_survives_a_write_read_cycle() {
@@ -333,7 +331,8 @@ fn a_code_page_string_longer_in_utf8_widens_its_variable() {
     data.set_string_values("other", 4, vec!["xy".into(), "z".into()])
         .unwrap();
     data.set_encoding("windows-1257").unwrap();
-    data.write_sav_as(&path, Some(SavCompression::None)).unwrap();
+    data.write_sav_as(&path, Some(SavCompression::None))
+        .unwrap();
     // Õžš in Windows-1257 in place of the placeholder
     let mut bytes = std::fs::read(&path).unwrap();
     let at = bytes.windows(3).position(|w| w == b"qzq").unwrap();
@@ -354,5 +353,8 @@ fn a_code_page_string_longer_in_utf8_widens_its_variable() {
     let utf8 = scratch("code-page-width-utf8.sav");
     copy.write_sav(&utf8).unwrap();
     let back = Dataset::read_sav(&utf8).unwrap();
-    assert_eq!(back.variable("word").unwrap().string().unwrap().get(0), "Õžš");
+    assert_eq!(
+        back.variable("word").unwrap().string().unwrap().get(0),
+        "Õžš"
+    );
 }

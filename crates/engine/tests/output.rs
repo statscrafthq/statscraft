@@ -544,7 +544,10 @@ fn one_format_after_a_list_applies_to_every_variable_of_it() {
 #[test]
 fn print_and_write_show_system_variables() {
     let mut s = session();
-    let result = run(&mut s, "PRINT /$CASENUM id.\nWRITE /$casenum (F2) id.\nEXECUTE.");
+    let result = run(
+        &mut s,
+        "PRINT /$CASENUM id.\nWRITE /$casenum (F2) id.\nEXECUTE.",
+    );
     let lines = &pages(&result)[0];
     assert_eq!(
         lines[..4],
@@ -816,10 +819,7 @@ fn sort_cases_outfile_saves_the_sorted_cases() {
     let saved = Dataset::read_sav(&file).unwrap();
     // scores 12.5, -3 and system-missing, low to high; system-missing sorts first
     assert_eq!(numbers(&saved, "id"), [Some(3.0), Some(2.0), Some(1.0)]);
-    assert_eq!(
-        numbers(&saved, "id"),
-        numbers(s.dataset().unwrap(), "id")
-    );
+    assert_eq!(numbers(&saved, "id"), numbers(s.dataset().unwrap(), "id"));
     std::fs::remove_dir_all(dir).unwrap();
 }
 

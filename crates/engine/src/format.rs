@@ -510,7 +510,9 @@ pub(crate) fn statistic_format(format: &str, stat: Stat) -> String {
 /// except that a point on the scale of a variable with more than two decimals (a minimum,
 /// maximum, mean) shows them, as its data values do.
 pub(crate) fn procedure_format(format: &str, stat: Stat) -> String {
-    let decimals = format.split_once('.').and_then(|(_, d)| d.parse::<usize>().ok());
+    let decimals = format
+        .split_once('.')
+        .and_then(|(_, d)| d.parse::<usize>().ok());
     match scale(format) {
         Scale::Plain if stat == Stat::Value && decimals.is_some_and(|d| d > 2) => {
             format.to_string()

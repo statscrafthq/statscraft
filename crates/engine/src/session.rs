@@ -1261,14 +1261,12 @@ fn run(
         };
         engine.set_command_place(&raw.name, raw.first_line);
         // the output of the commands before an error stays with the failure
-        let halt = |failures: Vec<Failure>, outputs: Vec<CommandResult>, saved: Vec<String>| {
-            Halt {
-                failures,
-                stopped: Stopped {
-                    commands: outputs,
-                    saved_data_files: saved,
-                },
-            }
+        let halt = |failures: Vec<Failure>, outputs: Vec<CommandResult>, saved: Vec<String>| Halt {
+            failures,
+            stopped: Stopped {
+                commands: outputs,
+                saved_data_files: saved,
+            },
         };
         let mut tables = match engine.execute(command) {
             Ok(tables) => tables,

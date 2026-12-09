@@ -289,7 +289,10 @@ fn a_run_that_stops_shows_and_exports_the_output_before_the_error() {
     assert!(!out.status.success());
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains("### "), "the tables before the error: {text}");
-    assert!(text.contains("data file saved before the error: kept.sav"), "{text}");
+    assert!(
+        text.contains("data file saved before the error: kept.sav"),
+        "{text}"
+    );
     assert!(text.contains("stopped after 3 command(s)"), "{text}");
     let errors = String::from_utf8_lossy(&out.stderr);
     assert!(errors.contains("error: line 4"), "{errors}");
@@ -298,7 +301,10 @@ fn a_run_that_stops_shows_and_exports_the_output_before_the_error() {
         .into_iter()
         .map(|(_, text)| text)
         .collect();
-    assert!(cells.contains("Run stopped"), "the note of where it stopped");
+    assert!(
+        cells.contains("Run stopped"),
+        "the note of where it stopped"
+    );
     assert!(cells.contains("no_such_variable"), "the error in the note");
 
     let out = dir.run(&["run", "--json", "-e", &syntax]);

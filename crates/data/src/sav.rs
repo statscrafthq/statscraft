@@ -493,7 +493,10 @@ fn writer_missing(missing: &MissingValues) -> Vec<statscraft_sav::MissingSpec> {
 /// The longest value of a string column in UTF-8 bytes, trailing blanks left out.
 fn longest(column: &dyn Array) -> usize {
     let values = column.as_string_view().iter().flatten();
-    values.map(|v| v.trim_end_matches(' ').len()).max().unwrap_or(0)
+    values
+        .map(|v| v.trim_end_matches(' ').len())
+        .max()
+        .unwrap_or(0)
 }
 
 /// The canonical name of an encoding `write_sav` can write in.

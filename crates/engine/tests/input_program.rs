@@ -1090,10 +1090,12 @@ fn a_case_built_for_a_record_without_records_below_keeps_its_own_identifier() {
     // households 12 and 14 have no person record; 12 is followed by another household record,
     // so DUPLICATE=CASE builds its case, with its own identifier and income; 14 ends the file
     // and so is no duplicate
-    let (s, _) = ran("FILE TYPE NESTED RECORD=#kind 1 CASE=house 3-4 DUPLICATE=CASE.\n\
+    let (s, _) = ran(
+        "FILE TYPE NESTED RECORD=#kind 1 CASE=house 3-4 DUPLICATE=CASE.\n\
          RECORD TYPE 1.\nDATA LIST / income 6-8.\nRECORD TYPE 2.\nDATA LIST / years 6-7.\n\
          END FILE TYPE.\nBEGIN DATA\n1 11 410\n2 11 34\n1 12 275\n1 13 520\n2 13 61\n\
-         1 14 330\nEND DATA.");
+         1 14 330\nEND DATA.",
+    );
     let data = s.dataset().unwrap();
     assert_eq!(whole(data, "house"), [11.0, 12.0, 13.0]);
     assert_eq!(whole(data, "income"), [410.0, 275.0, 520.0]);
@@ -1257,11 +1259,20 @@ fn leave_with_lag_sums_per_group() {
 fn free_values_on_one_line_feed_one_run_each() {
     // each run takes the next value of the line, so the program moves on and ends:
     // n = 2, 1 and 3 give k = 1 2, then 1, then 1 2 3
-    let (s, _) = ran("INPUT PROGRAM.\nDATA LIST FREE / n.\nLOOP #k = 1 TO n.\nCOMPUTE k = #k.\n\
-         END CASE.\nEND LOOP.\nEND INPUT PROGRAM.\nBEGIN DATA\n2 1 3\nEND DATA.");
+    let (s, _) = ran(
+        "INPUT PROGRAM.\nDATA LIST FREE / n.\nLOOP #k = 1 TO n.\nCOMPUTE k = #k.\n\
+         END CASE.\nEND LOOP.\nEND INPUT PROGRAM.\nBEGIN DATA\n2 1 3\nEND DATA.",
+    );
     assert_eq!(
         numbers(s.dataset().unwrap(), "k"),
-        [Some(1.0), Some(2.0), Some(1.0), Some(1.0), Some(2.0), Some(3.0)]
+        [
+            Some(1.0),
+            Some(2.0),
+            Some(1.0),
+            Some(1.0),
+            Some(2.0),
+            Some(3.0)
+        ]
     );
 }
 

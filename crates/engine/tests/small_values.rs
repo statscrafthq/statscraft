@@ -17,7 +17,11 @@ fn small_values_keep_their_digits_in_procedure_tables() {
         .unwrap();
     let table = &result.commands.last().unwrap().tables[0];
     let rows = 0..table.rows.len();
-    let row = |name: &str| rows.clone().find(|&r| cell_text(table, r, 0) == name).unwrap();
+    let row = |name: &str| {
+        rows.clone()
+            .find(|&r| cell_text(table, r, 0) == name)
+            .unwrap()
+    };
     let column = |title: &str| table.columns.iter().position(|c| c == title).unwrap();
     let text = |name: &str, title: &str| cell_text(table, row(name), column(title));
     // a variable with six decimals shows its values with them
@@ -39,7 +43,9 @@ fn a_number_without_a_format_shows_two_decimals_or_two_significant_digits() {
             .to_vec(),
         ..Default::default()
     };
-    let shown: Vec<String> = (0..table.rows.len()).map(|r| cell_text(&table, r, 0)).collect();
+    let shown: Vec<String> = (0..table.rows.len())
+        .map(|r| cell_text(&table, r, 0))
+        .collect();
     assert_eq!(
         shown,
         ["12", "0.25", "0.01", "0.0040", "-0.00012", "3.2E-15", "0"]

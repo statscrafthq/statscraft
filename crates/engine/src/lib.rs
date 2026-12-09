@@ -841,9 +841,7 @@ pub fn cell_text(table: &Table, row: usize, column: usize) -> String {
             format_value_decimal(*n, format, true, table.decimal_comma)
         }
         // a number near 0 shows enough digits not to show as 0
-        (Cell::Number(n), None) if table.decimal_comma => {
-            format::plain_text(*n).replace('.', ",")
-        }
+        (Cell::Number(n), None) if table.decimal_comma => format::plain_text(*n).replace('.', ","),
         (Cell::Number(n), None) => format::plain_text(*n),
         (Cell::Empty, _) => String::new(),
     }

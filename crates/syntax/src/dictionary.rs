@@ -57,7 +57,10 @@ pub(crate) fn add_document(p: &mut Parser) -> PResult<Command> {
         if line.len() > 80 {
             return Err(SyntaxError::new(
                 span,
-                format!("the line takes {} bytes; a document line holds at most 80", line.len()),
+                format!(
+                    "the line takes {} bytes; a document line holds at most 80",
+                    line.len()
+                ),
             ));
         }
         lines.push(line);

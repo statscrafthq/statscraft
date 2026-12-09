@@ -35,9 +35,9 @@
 //!   line has no length limit.
 //! - The pass at the end of a run (see `Engine::finish`) also runs them.
 
+use crate::expr::Column;
 use crate::{Cell, Engine, Error, Table};
 use statscraft_data::{Dataset, Values};
-use crate::expr::Column;
 use statscraft_syntax::{
     Command, Expr, FormatItem, Placement, Print, PrintItem, PrintKind, PrintSpace, VarItem, Xsave,
 };
@@ -92,8 +92,8 @@ struct Printed {
 /// A variable of `data` or a system variable, which shows in the format the manual gives it.
 fn printed(data: &Dataset, name: &str) -> Result<Printed, Error> {
     if name.starts_with('$') {
-        let format = system_format(name)
-            .ok_or_else(|| Error(format!("unknown system variable {name}")))?;
+        let format =
+            system_format(name).ok_or_else(|| Error(format!("unknown system variable {name}")))?;
         let string_width = format.strip_prefix('A').and_then(|w| w.parse().ok());
         return Ok(Printed {
             string_width,
@@ -558,7 +558,10 @@ impl Engine {
     ) -> Result<String, Error> {
         let (kind, width, decimals) = split_format(format);
         let system = if name.starts_with('$') {
-            Some(self.evaluator(None)?.eval(&Expr::Variable(name.to_string()))?)
+            Some(
+                self.evaluator(None)?
+                    .eval(&Expr::Variable(name.to_string()))?,
+            )
         } else {
             None
         };
@@ -661,7 +664,7 @@ impl Engine {
 
     pub(crate) fn emit_case_output(&mut self, outputs: Vec<CaseOutput>) -> Result<(), Error> {
         let mut tables: Vec<Table> = Vec::new();
-        let mut texts: Vec<(PathBuf, Option<String>, bool, String)> = Vec::new();
+        let mut texts: Vec<(PathBuf, Option<String>, Option<bool>, String)> = Vec::new();
         let mut saves: Vec<(PathBuf, Box<Xsave>, Vec<Dataset>)> = Vec::new();
         for output in outputs {
             match output {
