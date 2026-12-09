@@ -832,3 +832,45 @@ fn separation_is_found_when_lconverge_ends_the_fit() {
     );
     assert!(number(cell(&t, "Parameter Estimates", "Location / dist", "Std. Error")) > 0.0);
 }
+
+/// TEST names an effect that is in both LOCATION and SCALE once, with values for its location
+/// parameters and then its scale ones (the manual: enter such an effect once). It used to be
+/// refused. Each single parameter's row gives that parameter's estimate and standard error,
+/// the reference fit's numbers of `scale_model_matches_the_reference_fit`, and the Wald
+/// statistic (estimate / standard error) squared; a mixed row equals the same row written with
+/// ALL.
+#[test]
+fn test_names_an_effect_of_location_and_scale_once() {
+    let mut engine = Engine::default();
+    let tables = run(
+        &mut engine,
+        &format!(
+            "{DATA}PLUM delay BY region plan WITH dist /SCALE=plan /PRINT=PARAMETER\n\
+             /TEST=plan 1 0 0 0; plan 0 0 1 0; plan 1 0 1 0\n\
+             /TEST=ALL 0 0 0 0 0 0 0 1 0 1 0."
+        ),
+    );
+    let nth = |n: usize, row: &str, column: &str| {
+        let found: Vec<&Table> = tables
+            .iter()
+            .filter(|t| t.title == "Contrast Estimates")
+            .collect();
+        number(cell(
+            std::slice::from_ref(found[n]),
+            "Contrast Estimates",
+            row,
+            column,
+        ))
+    };
+    for (row, est, se) in [
+        ("L1", 1.127652177, 0.3143949026),
+        ("L2", -0.7678483924, 0.2882593729),
+    ] {
+        assert_close(nth(0, row, "Estimate"), est, 2e-6, row);
+        assert_close(nth(0, row, "Std. Error"), se, 2e-5, row);
+        assert_close(nth(0, row, "Wald"), (est / se).powi(2), 1e-4, row);
+    }
+    for column in ["Estimate", "Std. Error", "Wald"] {
+        assert_close(nth(0, "L3", column), nth(1, "L1", column), 1e-12, column);
+    }
+}

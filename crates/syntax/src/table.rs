@@ -4434,10 +4434,11 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  most likely category, its probability and the probability of the observed category, for every case\n\
                  with valid factors and covariates. TEST gives Wald tests of combinations of the parameters, in the\n\
                  order of the Parameter Estimates (thresholds, location, scale, redundant ones included): INTERCEPT\n\
-                 takes one value per threshold, ALL one per parameter; one TEST uses either ALL in every row or\n\
-                 effect names, never both. Each row is tested against its constant (0 by default) on 1 df and the\n\
-                 rows together on the rank of their covariance; a coefficient on a redundant parameter multiplies\n\
-                 its 0.",
+                 takes one value per threshold, ALL one per parameter; an effect in both LOCATION and SCALE is\n\
+                 named once, with its location values and then its scale values. One TEST uses either ALL in\n\
+                 every row or effect names, never both. Each row is tested against its constant (0 by default) on\n\
+                 1 df and the rows together on the rank of their covariance; a coefficient on a redundant\n\
+                 parameter multiplies its 0.",
         example: "PLUM comfort BY seat_row WITH trip_hours /LINK=PROBIT /PRINT=FIT PARAMETER SUMMARY TPARALLEL /SAVE=ESTPROB PREDCAT.",
         parse: plum::plum,
     },
