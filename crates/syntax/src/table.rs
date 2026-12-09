@@ -5837,9 +5837,10 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  out; MISSING works as in GRAPH. With SPLIT FILE each group gets a chart.\n\
                  Keywords that only change the look (CHARTLOOK, the LENGTH subcommands, EFFECT, SIZE, KEY=OFF,\n\
                  LEGEND=OFF, MIN, label, baseline, whisker, cap and line style settings, JITTER, SHOWEMPTY,\n\
-                 X1INTERVAL and X1START, FORMAT) are accepted and named in one warning. REFLINE, SPIKE,\n\
+                 FORMAT) are accepted and named in one warning. X1INTERVAL NUM or WIDTH and X1START are accepted\n\
+                 and ignored with a warning of their own: the bins are chosen as for FREQUENCIES. REFLINE, SPIKE,\n\
                  FITLINE METHOD=LLR, FITLINE INTERVAL and SPIKE=ON cannot be drawn and give an error, as do\n\
-                 X2 outside a scatterplot and a mix of elements other than those above.",
+                 X2 outside a scatterplot, CUM with CURVE=ON and a mix of elements other than those above.",
         example: "IGRAPH /X1=VAR(store) TYPE=CATEGORICAL /Y=VAR(basket) TYPE=SCALE /COLOR=VAR(daypart) /BAR (MEAN).",
         parse: igraph::igraph,
     },

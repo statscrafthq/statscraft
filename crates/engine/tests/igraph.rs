@@ -367,6 +367,20 @@ END DATA.
         &[sixth, 4.0 * sixth, 4.0 * sixth, 5.0 * sixth, 100.0],
     );
     assert_eq!(chart.value_axis.title, "Cumulative Percent");
+    // bin settings change the counts, so their warning does not call them a matter of looks
+    let (engine, result) = engine(&format!(
+        "{source}IGRAPH /X1=VAR(v) /Y=$count /HISTOGRAM X1INTERVAL NUM=3 X1START=50."
+    ));
+    result.unwrap();
+    let warnings: Vec<&String> = engine
+        .warnings()
+        .iter()
+        .filter(|w| w.starts_with("IGRAPH"))
+        .collect();
+    assert_eq!(
+        warnings,
+        ["IGRAPH: X1INTERVAL, X1START are ignored: the histogram's bins are chosen as for FREQUENCIES"]
+    );
 }
 
 #[test]
