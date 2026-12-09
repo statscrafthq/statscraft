@@ -3369,16 +3369,7 @@ fn design_parts(
         columns
     };
     let (mut out, mut notes) = (Vec::new(), Vec::new());
-    // DESIGN(ALL) gives what the design allows: without cells, SOLUTION is left out with a note
-    let solution_left_out = pr.solution && continuous && pr.design_all;
-    if solution_left_out {
-        notes.push(
-            "MANOVA PRINT=DESIGN(ALL): the SOLUTION table needs the cells of the factors, so it is \
-             left out when DESIGN names a continuous variable"
-                .to_string(),
-        );
-    }
-    if pr.solution && !solution_left_out {
+    if pr.solution {
         if continuous {
             return Err(err(
                 "PRINT DESIGN(SOLUTION) needs the cells of the factors; it is not available when \
