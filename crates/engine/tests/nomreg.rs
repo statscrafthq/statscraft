@@ -316,13 +316,22 @@ fn nomreg_outfile_writes_the_estimates_and_their_covariance_matrix() {
     };
     let near = |a: &serde_json::Value, e: f64, what: &str| {
         let a = a.as_f64().unwrap_or_else(|| panic!("{what}: {a}"));
-        assert!((a - e).abs() <= 1e-6 * e.abs().max(1.0), "{what}: {a} != {e}");
+        assert!(
+            (a - e).abs() <= 1e-6 * e.abs().max(1.0),
+            "{what}: {a} != {e}"
+        );
     };
     let full = read("full.json");
     assert_eq!(full["format"], "statscraft-nomreg-model");
     assert_eq!(full["dependent"], "mode");
     assert_eq!(full["reference"], "3");
-    let names = ["Intercept", "[district=1]", "[district=2]", "[district=3]", "km"];
+    let names = [
+        "Intercept",
+        "[district=1]",
+        "[district=2]",
+        "[district=3]",
+        "km",
+    ];
     // the estimated parameters, logit 1 then logit 2: Intercept, [district=1], [district=2], km
     let b = [
         1.228244427257,

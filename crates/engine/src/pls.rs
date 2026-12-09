@@ -19,12 +19,12 @@
 //!   sum of squares of factor l.
 //! - The distance to the X model of a case is sqrt(N / (N - d - 1) e'e), e its X residual.
 
+use crate::chart::{Axis, Category, Series, Statistic};
+use crate::cluster::value_text;
 use crate::crosstabs::{Key, categories, distinct_keys};
 use crate::descriptives::case_weights;
 use crate::glm::{Data, Effect, design, effects_of, key_value_text, parameter_name};
 use crate::matrix::{Matrix, inverse, symmetric_eigen};
-use crate::chart::{Axis, Category, Series, Statistic};
-use crate::cluster::value_text;
 use crate::proxscal::labelled_space;
 use crate::regression::table;
 use crate::{Cell, Chart, Engine, Error, Table};
