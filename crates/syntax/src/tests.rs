@@ -641,6 +641,14 @@ fn value_labels() {
             &[(num(1.0), "Male"), (num(2.0), "Female")]
         )])
     );
+    // an equals sign may follow the command name
+    assert_eq!(
+        one("VALUE LABELS=town area 'n' 'North'."),
+        Command::ValueLabels(vec![group(
+            vec![var("town"), var("area")],
+            &[(text("n"), "North")]
+        )])
+    );
     let source = "value labels /q1 TO q3, extra -1 'Refused' 1.5 \"Half\"\n\
                   / plan 'b' 'Basic'\n    'p' 'It''s premium'\n\
                   / cleared ALL.";

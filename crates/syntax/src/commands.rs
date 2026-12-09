@@ -99,6 +99,8 @@ pub(crate) fn variable_labels(p: &mut Parser) -> PResult<Command> {
 
 pub(crate) fn value_labels(p: &mut Parser) -> PResult<Command> {
     let mut groups = Vec::new();
+    // the manual's examples also write VALUE LABELS=var ...
+    p.eat(Punct::Eq);
     p.eat(Punct::Slash);
     loop {
         let vars = p.var_list()?;
