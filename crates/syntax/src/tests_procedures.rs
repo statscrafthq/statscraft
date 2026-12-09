@@ -1044,6 +1044,10 @@ fn examine_errors() {
     assert_eq!(three.factors[0].len(), 3);
     assert!(message("EXAMINE a BY f BY g TO h.").contains("single variable names"));
     assert!(message("EXAMINE a /PERCENTILES(0, 50).").contains("between 0 and 100"));
+    let Command::Examine(hampels) = one("EXAMINE a /MESTIMATORS=HAMPELS(2,4,8).") else {
+        panic!("not EXAMINE")
+    };
+    assert_eq!(hampels.mestimators, [MEstimator::Hampel(2.0, 4.0, 8.0)]);
     assert!(message("EXAMINE a /MESTIMATORS=HAMPEL(3,2,8).").contains("0 < a <= b <= c"));
     assert!(message("EXAMINE a /MESTIMATORS=HUBER(1,2).").contains("takes 1 constant"));
     assert!(message("EXAMINE a /STATISTICS=EXTREME(0).").contains("positive whole number"));
