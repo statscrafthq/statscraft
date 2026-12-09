@@ -178,13 +178,13 @@ fn probit_two_strains_both_links() {
         (
             3.56516972993,
             [-3.41460862702, -4.15452445924],
-            [0.355403312198, 0.375523136083, 0.416566998865],
+            [0.355403335390152, 0.375523152124944, 0.416567034227628],
             0.514013191371,
         ),
         (
             2.09655996831,
             [-2.00214601763, -2.43111401164],
-            [0.191525602632, 0.203561110218, 0.220692115827],
+            [0.191525606512551, 0.203561113363678, 0.220692126235744],
             0.767753497432,
         ),
     ];
@@ -192,11 +192,11 @@ fn probit_two_strains_both_links() {
         let t = find(&r.tables, "Parameter Estimates", i);
         let dose = row(t, &["dose"]);
         close(num(&dose[1]), *slope, 1e-6);
-        close(num(&dose[2]), ses[0], 1e-5);
+        close(num(&dose[2]), ses[0], 1e-8);
         for (g, label) in ["field", "lab"].iter().enumerate() {
             let a = row(t, &[&format!("Intercept, strain = {label}")]);
             close(num(&a[1]), intercepts[g], 1e-6);
-            close(num(&a[2]), ses[g + 1], 1e-5);
+            close(num(&a[2]), ses[g + 1], 1e-8);
         }
         let tests = find(&r.tables, "Chi-Square Tests", i);
         let pearson = row(tests, &["Pearson Goodness-of-Fit Test"]);
@@ -341,19 +341,22 @@ fn probit_heterogeneity_factor_and_print_none() {
 
 #[test]
 fn probit_natural_response() {
-    // estimated: the control batch only starts the rate; it stays out of the fit under the log
+    // estimated: the control batch only starts the rate; it stays out of the fit under the log.
+    // Newton's method on the analytic score and observed information to a score below 1e-13
+    // (lab/oracles/og2-regression-more/oracle.R); the earlier constants came from a numerical
+    // Hessian a little away from the optimum and were off by up to 3.3e-5.
     let expected = [
         (
             "PROBIT",
-            [-2.746911963470, 2.734874949320, 0.152601899376],
-            [0.6310883519770, 0.5198294538200, 0.0465877576671],
-            0.266630863261,
+            [-2.7469121304551, 2.73487508675867, 0.152601905476687],
+            [0.631093219697722, 0.519832184301655, 0.0465892858851789],
+            0.266630869859559,
         ),
         (
             "LOGIT",
-            [-4.597641194334, 4.591167510365, 0.146489506745],
-            [1.153743187152, 0.963273925503, 0.049194430460],
-            0.396002495715,
+            [-4.59764148870796, 4.59116778507332, 0.146489511558339],
+            [1.1537508969025, 0.963278185065114, 0.0491959667340933],
+            0.396002514574311,
         ),
     ];
     for (model, est, se, chi) in expected {
@@ -362,15 +365,15 @@ fn probit_natural_response() {
             &format!("PROBIT sprouted OF sown WITH strength /MODEL={model} /NATRES."),
         );
         let t = find(&r.tables, "Parameter Estimates", 0);
-        close(num(&row(t, &["Intercept"])[1]), est[0], 1e-4);
-        close(num(&row(t, &["strength"])[1]), est[1], 1e-4);
-        close(num(&row(t, &["Intercept"])[2]), se[0], 1e-3);
-        close(num(&row(t, &["strength"])[2]), se[1], 1e-3);
+        close(num(&row(t, &["Intercept"])[1]), est[0], 1e-8);
+        close(num(&row(t, &["strength"])[1]), est[1], 1e-8);
+        close(num(&row(t, &["Intercept"])[2]), se[0], 1e-8);
+        close(num(&row(t, &["strength"])[2]), se[1], 1e-8);
         let natural = &find(&r.tables, "Natural Response Rate", 0).rows[0];
-        close(num(&natural[1]), est[2], 1e-4);
-        close(num(&natural[2]), se[2], 1e-3);
+        close(num(&natural[1]), est[2], 1e-8);
+        close(num(&natural[2]), se[2], 1e-8);
         let tests = find(&r.tables, "Chi-Square Tests", 0);
-        close(num(&tests.rows[0][1]), chi, 1e-4);
+        close(num(&tests.rows[0][1]), chi, 1e-8);
         assert_eq!(num(&tests.rows[0][2]), 3.0);
         let info = find(&r.tables, "Data Information", 0);
         assert_eq!(num(&row(info, &["Valid cases"])[1]), 6.0);
@@ -385,11 +388,11 @@ fn probit_natural_response() {
     // fixed at 0.1
     let r = run(SEEDS, "PROBIT sprouted OF sown WITH strength /NATRES=0.1.");
     let t = find(&r.tables, "Parameter Estimates", 0);
-    close(num(&row(t, &["Intercept"])[1]), -2.24128824741, 1e-5);
-    close(num(&row(t, &["strength"])[1]), 2.35586659524, 1e-5);
-    close(num(&row(t, &["strength"])[2]), 0.343622537309, 1e-4);
+    close(num(&row(t, &["Intercept"])[1]), -2.24128805652842, 1e-8);
+    close(num(&row(t, &["strength"])[1]), 2.35586640062613, 1e-8);
+    close(num(&row(t, &["strength"])[2]), 0.343622639379868, 1e-8);
     let tests = find(&r.tables, "Chi-Square Tests", 0);
-    close(num(&tests.rows[0][1]), 1.48035160083, 1e-5);
+    close(num(&tests.rows[0][1]), 1.48035150124598, 1e-8);
     assert_eq!(num(&tests.rows[0][2]), 4.0);
 }
 
