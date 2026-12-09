@@ -12,7 +12,10 @@
 //! - Fit, residual (original units) and the prediction interval
 //!   back(yhat* -/+ t s sqrt(1 + h)), h the leverage x'(X'WX)^-1 x with the constant column.
 //! - Listwise deletion over all named variables; case weights only with an independent; the
-//!   case sequence is 1, 2, ... in the data as the procedure sees them.
+//!   case sequence is 1, 2, ... from the first case of the USE range (of the file without USE).
+//! - The fit uses the USE range; fits and forecasts are saved from its first case to the end of
+//!   the PREDICT period (to the end of the USE range without PREDICT). Past the file the
+//!   sequence goes on; an independent variable has forecasts only where it has values.
 //! - QUADRATIC and CUBIC are not fitted when a term's tolerance falls below 0.0001.
 
 use crate::chart::{Axis, ChartKind};
@@ -241,12 +244,23 @@ impl Engine {
             .map(|n| numeric_column(data, n, include, "CURVEFIT"))
             .collect::<Result<_, _>>()?;
         let cases = data.case_count();
+        // the USE range (first to last) is fitted; values are saved through the PREDICT end
+        let (first, last, end) = match cases {
+            0 => (0, 0, 0),
+            _ => {
+                let p = self.periods("CURVEFIT")?;
+                (p.first, p.last, p.end.max(p.last))
+            }
+        };
         let (x, x_text) = match &command.independent {
             Some(name) => (
                 numeric_column(data, name, include, "CURVEFIT")?,
                 shown.named(data, name),
             ),
-            None => ((1..=cases).map(|k| k as f64).collect(), "Sequence".into()),
+            None => (
+                (0..cases).map(|k| k as f64 + 1.0 - first as f64).collect(),
+                "Sequence".into(),
+            ),
         };
         // case weights count only against an independent variable
         let weights = match command.independent {
@@ -265,7 +279,11 @@ impl Engine {
             None => None,
         };
         let weight = |k: usize| weights.as_ref().map_or(1.0, |w| w[k]);
-        let used: Vec<usize> = (0..cases)
+        let in_use = match cases {
+            0 => 0,
+            _ => last + 1 - first,
+        };
+        let used: Vec<usize> = (first..first + in_use)
             .filter(|&k| weight(k) > 0.0 && !x[k].is_nan() && ys.iter().all(|y| !y[k].is_nan()))
             .collect();
         let models = &command.models;
@@ -302,10 +320,10 @@ impl Engine {
             1,
             crate::regression::plain(&["", "N"]),
             vec![
-                vec![text("Total Cases"), Cell::Number(cases as f64)],
+                vec![text("Total Cases"), Cell::Number(in_use as f64)],
                 vec![
                     text("Excluded Cases"),
-                    Cell::Number((cases - used.len()) as f64),
+                    Cell::Number((in_use - used.len()) as f64),
                 ],
             ],
             Some("A case missing on any variable of the command is left out of every fit.".into()),
@@ -434,7 +452,7 @@ impl Engine {
                     let t_crit = t_quantile((1.0 - level / 100.0) / 2.0, f.ls.df_res());
                     let values = (0..cases)
                         .map(|k| {
-                            let Some((fit, low, high)) = (!x[k].is_nan())
+                            let Some((fit, low, high)) = (k >= first && k <= end && !x[k].is_nan())
                                 .then(|| f.predict(x[k], inv_u, t_crit))
                                 .flatten()
                             else {

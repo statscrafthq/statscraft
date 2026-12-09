@@ -4071,7 +4071,10 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  analysis of variance and the coefficients with t tests. SAVE adds per dependent and model\n\
                  FIT_n (PRED), ERR_n (RESID, in the original units) and LCL_n and UCL_n (CIN: a prediction\n\
                  interval at the CIN level), n the first number free for all of them; fits and intervals\n\
-                 are also given for cases with only the dependent missing. Without SAVE, TSET NEWVAR\n\
+                 are also given for cases with only the dependent missing. USE limits the fit to its range,\n\
+                 with the sequence starting at 1 on its first case. PREDICT adds fits and forecasts after it\n\
+                 up to the PREDICT end; past the last case the file gets new cases when there is no WITH,\n\
+                 while an independent variable gives forecasts only where it has values. Without SAVE, TSET NEWVAR\n\
                  decides: CURRENT (the default) saves all four, numbered from 1 in the order of dependents\n\
                  and models and replacing variables of those names; ALL saves them under free numbers;\n\
                  NONE saves none. PLOT=FIT (the default) gives a\n\

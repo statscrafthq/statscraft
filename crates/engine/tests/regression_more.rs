@@ -695,6 +695,49 @@ fn curvefit_upper_bound_anova_and_saved_intervals() {
     assert!(error(SERIES, "CURVEFIT y /MODEL=LGSTIC /UPPERBOUND=20.").contains("UPPERBOUND"));
 }
 
+// USE gives the cases of the fit and PREDICT the forecasts after them (values from R lm and
+// predict, interval="prediction"): the sequence starts at 1 on the first case of USE, goes on
+// past the file, which gets the new cases, and an independent variable forecasts only where it
+// has values.
+#[test]
+fn curvefit_forecasts_the_predict_period() {
+    let r = run(SERIES, "USE 1 THRU 8.\nPREDICT 9 THRU 14.\nCURVEFIT y.");
+    let summary = find(&r.tables, "Case Processing Summary", 0);
+    assert_eq!(num(&summary.rows[0][1]), 8.0);
+    let (fit, low, high, err) = (
+        values(&r, "FIT_1"),
+        values(&r, "LCL_1"),
+        values(&r, "UCL_1"),
+        values(&r, "ERR_1"),
+    );
+    assert_eq!(fit.len(), 14);
+    for (k, f, l, u) in [
+        (8, 12.6642857142857, 10.7838833501002, 14.5446880784712),
+        (11, 16.5071428571429, 14.1786812737737, 18.8356044405120),
+        (13, 19.0690476190476, 16.3852469846660, 21.7528482534292),
+    ] {
+        close(fit[k].unwrap(), f, 1e-10);
+        close(low[k].unwrap(), l, 1e-10);
+        close(high[k].unwrap(), u, 1e-10);
+    }
+    close(err[8].unwrap(), 14.9 - 12.6642857142857, 1e-10);
+    assert_eq!((err[12], values(&r, "y")[12]), (None, None));
+    // the sequence starts on the first case of USE; cases before it get no fit
+    let r = run(SERIES, "USE 3 THRU 10.\nPREDICT 11 THRU 12.\nCURVEFIT y.");
+    let fit = values(&r, "FIT_1");
+    assert_eq!((fit.len(), fit[0], fit[1]), (12, None, None));
+    close(fit[10].unwrap(), 18.3214285714286, 1e-10);
+    close(fit[11].unwrap(), 20.1511904761905, 1e-10);
+    // with an independent: forecasts where it has values, and no new cases
+    let r = run(SERIES, "USE 1 THRU 8.\nPREDICT 9 THRU 14.\nCURVEFIT y WITH x.");
+    let (fit, high) = (values(&r, "FIT_1"), values(&r, "UCL_1"));
+    assert_eq!(fit.len(), 12);
+    close(fit[8].unwrap(), 13.3926702041550, 1e-10);
+    close(fit[11].unwrap(), 18.0342386905297, 1e-10);
+    close(high[11].unwrap(), 21.1136912113766, 1e-10);
+    assert!(r.warnings.iter().any(|w| w.contains("the file is not extended")), "{:?}", r.warnings);
+}
+
 fn run_label(run: &Run, name: &str) -> String {
     let data = run.engine.dataset().expect("data");
     data.variable(name)

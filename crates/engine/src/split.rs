@@ -329,11 +329,13 @@ impl Engine {
     }
 
     fn in_view(&mut self, command: &Command, use_split: bool) -> Result<Vec<Table>, Error> {
-        // EXSMOOTH, ARIMA, AREG, TSMODEL, TSAPPLY and FIT apply USE themselves, as they also
-        // use the PREDICT period after it; VERIFY reports the USE period of the whole file
+        // EXSMOOTH, ARIMA, AREG, TSMODEL, TSAPPLY, FIT and CURVEFIT apply USE themselves, as
+        // they also use the PREDICT period after it; VERIFY reports the USE period of the whole
+        // file
         let use_range = !matches!(
             command,
-            Command::Exsmooth(_)
+            Command::Curvefit(_)
+                | Command::Exsmooth(_)
                 | Command::Arima(_)
                 | Command::Areg(_)
                 | Command::Tsmodel(_)

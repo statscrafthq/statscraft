@@ -270,8 +270,8 @@ impl Engine {
         })
     }
 
-    /// Before EXSMOOTH or ARIMA: adds the cases the PREDICT period needs past the end of an
-    /// unsplit, unfiltered file, with their date variables.
+    /// Before EXSMOOTH, ARIMA or CURVEFIT: adds the cases the PREDICT period needs past the end
+    /// of an unsplit, unfiltered file, with their date variables.
     pub(crate) fn extend_for_predict(&mut self, command: &Command) -> Result<(), Error> {
         let name = match command {
             Command::Exsmooth(_) => "EXSMOOTH",
@@ -279,9 +279,15 @@ impl Engine {
             // these two do not follow TSET: they add cases when they save variables
             Command::Tsmodel(t) if !t.output.save.is_empty() => "TSMODEL",
             Command::Tsapply(t) if !t.output.save.is_empty() => "TSAPPLY",
+            Command::Curvefit(_) => "CURVEFIT",
             _ => return Ok(()),
         };
-        let saves = matches!(command, Command::Tsmodel(_) | Command::Tsapply(_));
+        // SAVE saves whatever TSET NEWVAR says
+        let saves = match command {
+            Command::Tsmodel(_) | Command::Tsapply(_) => true,
+            Command::Curvefit(c) => c.save_pred || c.save_resid || c.save_cin,
+            _ => false,
+        };
         if self.ts_predict.is_none() || (self.tset.newvar == NewVar::None && !saves) {
             return Ok(());
         }
@@ -295,6 +301,16 @@ impl Engine {
             return Ok(());
         };
         if end < n {
+            return Ok(());
+        }
+        if let Command::Curvefit(c) = command
+            && c.independent.is_some()
+        {
+            self.warn(
+                "CURVEFIT: the PREDICT period runs past the last case, where the independent \
+                 variable has no values; the file is not extended, and there are forecasts only \
+                 where the independent variable has values",
+            );
             return Ok(());
         }
         if data.split_file().is_some() || data.filter_variable().is_some() {
