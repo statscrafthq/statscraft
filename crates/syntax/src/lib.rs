@@ -415,7 +415,7 @@ pub use prefscal::{
     InputCount, Prefscal, PrefscalCondition, PrefscalFile, PrefscalPlot, PrefscalPrint,
     PrefscalStart, PrefscalTransformation, ValueList,
 };
-pub use preprocess::{FileHandle, MacroState};
+pub use preprocess::{FileHandle, MacroState, expand_env};
 pub use proportions::{Proportions, ProportionsAnalysis, ProportionsGroups, ProportionsSuccess};
 pub use proximities::{Proximities, Standardize};
 pub use proxscal::{

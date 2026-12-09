@@ -383,6 +383,18 @@ fn temp_dir(tag: &str) -> std::path::PathBuf {
 }
 
 #[test]
+fn insert_after_cd_reads_from_the_folder_cd_settled_on() {
+    // CD to a file leaves out the last part, as the command does, so INSERT finds more.sps in
+    // lib; before, the preprocessor looked in lib/more.sps/
+    let dir = temp_dir("cd-file");
+    std::fs::write(dir.join("lib/more.sps"), "TITLE 'more'.\n").unwrap();
+    let raw = split_commands_in("CD 'lib/more.sps'.\nINSERT FILE='more.sps'.", Some(&dir)).unwrap();
+    let names: Vec<&str> = raw.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["CD", "INSERT", "TITLE"]);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn insert_and_include_read_files_relative_to_the_including_file() {
     let dir = temp_dir("insert");
     // the library defines a macro by the batch rules: continuation lines are indented

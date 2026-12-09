@@ -459,8 +459,19 @@ impl Pre {
                 Some("CD") => {
                     let dir = tokens.iter().filter(|t| t.kind != Kind::Newline).nth(1);
                     if let Some(dir) = dir.filter(|t| matches!(t.kind, Kind::Str | Kind::Id)) {
-                        let (dir, _) = self.state.resolve_file(&crate::macros::unquote(&dir.text));
-                        *base = resolve_path(base, &dir);
+                        // as the CD command takes it: environment variables put in, and a last
+                        // part that is no folder left out, so INSERT reads from the same folder
+                        let dir = expand_env(&crate::macros::unquote(&dir.text), |name| {
+                            std::env::var(name).ok()
+                        });
+                        let (dir, _) = self.state.resolve_file(&dir);
+                        let path = resolve_path(base, &dir);
+                        *base = match path.parent() {
+                            Some(parent) if !path.is_dir() && parent.is_dir() => {
+                                parent.to_path_buf()
+                            }
+                            _ => path,
+                        };
                     }
                 }
                 Some("FILE HANDLE") => {
@@ -747,5 +758,54 @@ fn set(state: &mut MacroState, tokens: &[Tok]) {
         } else if t.is("MITERATE") {
             state.macros.iterate = limit(value(k + 1), state.macros.iterate);
         }
+    }
+}
+
+/// `text` with $NAME, ${NAME} and %NAME% replaced by the value `lookup` gives the variable; a
+/// name it does not know stays as written.
+pub fn expand_env(text: &str, lookup: impl Fn(&str) -> Option<String>) -> String {
+    let is_name = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find(['$', '%']) {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + 1..];
+        let (name, len) = match (rest.as_bytes()[at], after.strip_prefix('{')) {
+            (b'$', Some(braced)) => match braced.find('}') {
+                Some(end) => (&braced[..end], end + 3),
+                None => ("", 1),
+            },
+            (b'$', None) => {
+                let end = after.find(|c| !is_name(c)).unwrap_or(after.len());
+                (&after[..end], end + 1)
+            }
+            _ => match after.find('%') {
+                Some(end) if after[..end].chars().all(is_name) => (&after[..end], end + 2),
+                _ => ("", 1),
+            },
+        };
+        match lookup(name).filter(|_| !name.is_empty()) {
+            Some(value) => out.push_str(&value),
+            None => out.push_str(&rest[at..at + len]),
+        }
+        rest = &rest[at + len..];
+    }
+    out.push_str(rest);
+    out
+}
+
+#[cfg(test)]
+mod env_tests {
+    use super::expand_env;
+
+    #[test]
+    fn environment_variables_in_a_folder_are_replaced_when_known() {
+        let lookup = |name: &str| (name == "BASE").then(|| "/data".to_string());
+        assert_eq!(expand_env("$BASE/july", lookup), "/data/july");
+        assert_eq!(expand_env("${BASE}x/%BASE%", lookup), "/datax//data");
+        // unknown names, a lone sign and a 50% share stay as written
+        assert_eq!(expand_env("$NOPE/a$/50% off", lookup), "$NOPE/a$/50% off");
+        assert_eq!(expand_env("${BASE", lookup), "${BASE");
+        assert_eq!(expand_env("plain", lookup), "plain");
     }
 }
