@@ -441,7 +441,7 @@ impl Base {
 
     /// The cumulative hazard, the survival and the cumulative hazard's standard error at `t`
     /// for the centered pattern `z`.
-    fn at(&self, t: f64, z: &[f64], b: &[f64]) -> (f64, f64, f64) {
+    fn at(&self, t: f64, z: &[f64], b: &[f64], design: &Design) -> (f64, f64, f64) {
         let k = self.times.partition_point(|&s| s <= t);
         if k == 0 {
             return (0.0, 1.0, 0.0);
@@ -460,7 +460,7 @@ impl Base {
                 var += gm * gl * c[m + 1][l + 1];
             }
         }
-        (self.h[j] * r, self.s[j].powf(r), r * sd(var))
+        (self.h[j] * r, self.s[j].powf(r), r * design.sd(var))
     }
 }
 
@@ -1517,7 +1517,7 @@ impl Engine {
                     .iter()
                     .map(|row| row.iter().map(|&v| snap(v)).collect())
                     .collect();
-                let w = wald(&est, &l, &vec![0.0; l.len()]);
+                let w = wald(&design, &est, &l, &vec![0.0; l.len()]);
                 let mut row = vec![text(label.clone())];
                 row.extend(test_cells(c.test, w.as_ref(), df, None));
                 out.push(row);
@@ -1584,7 +1584,7 @@ impl Engine {
                     continue;
                 }
                 let mut row = vec![text(names[j].clone())];
-                let se = sd(est.v[j][j]);
+                let se = design.sd(est.v[j][j]);
                 let (lo, hi) = (b - tq * se, b + tq * se);
                 if s.parameter {
                     row.push(number(Some(b)));
@@ -1686,7 +1686,7 @@ impl Engine {
             let tests: Vec<Option<Wald>> = l
                 .iter()
                 .zip(&k_values)
-                .map(|(row, k)| wald(&est, &vec![row.clone()], &[*k]))
+                .map(|(row, k)| wald(&design, &est, &vec![row.clone()], &[*k]))
                 .collect();
             let ps: Vec<Option<f64>> = tests
                 .iter()
@@ -1702,7 +1702,7 @@ impl Engine {
             let mut out: Vec<Vec<Cell>> = Vec::new();
             for (i, row) in l.iter().enumerate() {
                 let e = est.estimate(row);
-                let se = sd(est.quad(&est.v, row));
+                let se = design.sd(est.quad(&est.v, row));
                 let k = k_values[i];
                 let mut cells = vec![
                     text(format!("Contrast {}", i + 1)),
@@ -1720,7 +1720,7 @@ impl Engine {
             overall.extend(std::iter::repeat_n(Cell::Empty, 6));
             overall.extend(test_cells(
                 c.test,
-                wald(&est, &l, &k_values).as_ref(),
+                wald(&design, &est, &l, &k_values).as_ref(),
                 df,
                 None,
             ));
@@ -1949,7 +1949,7 @@ impl Engine {
                 let mut out = Vec::new();
                 for (g, base) in bases.iter().enumerate() {
                     for &t in &base.times {
-                        let (h, s, se) = base.at(t, z, &cox.b);
+                        let (h, s, se) = base.at(t, z, &cox.b, &design);
                         out.push((g, t, h, s, se));
                     }
                 }
@@ -2107,7 +2107,7 @@ impl Engine {
             recs.iter()
                 .map(|r| {
                     let base = &bases[r.stratum];
-                    let (h, s, se) = base.at(r.stop, &r.z, &cox.b);
+                    let (h, s, se) = base.at(r.stop, &r.z, &cox.b, &design);
                     let e = dot(&r.z, &cox.b).exp();
                     let m = f64::from(u8::from(r.event)) - (base.h0(r.stop) - base.h0(r.start)) * e;
                     (h, s, se, m)
@@ -2290,7 +2290,7 @@ impl Engine {
             .matrix
             .as_ref()
             .map(|(_, corr)| {
-                super::matrix_file(&est, &parameters, df, *corr, &|j| names[j].clone())
+                super::matrix_file(&design, &est, &parameters, df, *corr, &|j| names[j].clone())
             })
             .transpose()?;
         let model = c.outfile.model.as_ref().map(|_| {
@@ -2637,7 +2637,7 @@ fn prophazard_tables(
                 .collect()
         })
         .collect();
-    let w = wald(&est, &l, &vec![0.0; q]);
+    let w = wald(o.design, &est, &l, &vec![0.0; q]);
     let cap = format!(
         "{caption} Alternative model: each predictor also enters times g(t) = {g_text}; the test is that all those coefficients are 0."
     );
@@ -2665,7 +2665,7 @@ fn prophazard_tables(
                 vec![
                     text(names[j].clone()),
                     number(Some(est.b[j])),
-                    number(Some(sd(est.v[j][j]))),
+                    number(Some(o.design.sd(est.v[j][j]))),
                 ]
             })
             .collect();

@@ -57,7 +57,7 @@
 //!   t test) and DF, then one COV or CORR row per parameter. MODEL / PARAMETER write our own
 //!   JSON with the estimates (and for MODEL the covariances).
 
-use super::{Design, keys_of, numbers, sd};
+use super::{Design, keys_of, numbers};
 use crate::contrast::contrast_rows;
 use crate::crosstabs::Key;
 use crate::descriptives::number;
@@ -160,7 +160,9 @@ fn trace(m: &Matrix) -> f64 {
     (0..m.len()).map(|i| m[i][i]).sum()
 }
 
-fn wald(est: &Estimates, l: &Matrix, k: &[f64]) -> Option<Wald> {
+/// The Wald test of L b = k; None without a row of rank, or when the design makes a variance
+/// of L b negative (Yates-Grundy), which leaves the test undefined.
+fn wald(design: &Design, est: &Estimates, l: &Matrix, k: &[f64]) -> Option<Wald> {
     if l.is_empty() {
         return None;
     }
@@ -171,6 +173,9 @@ fn wald(est: &Estimates, l: &Matrix, k: &[f64]) -> Option<Wald> {
         .collect();
     let lt = transpose(l);
     let a = multiply(&multiply(l, &est.v), &lt);
+    if design.negative(&(0..a.len()).map(|i| a[i][i]).collect::<Vec<f64>>()) {
+        return None;
+    }
     let (ainv, r) = ginverse_scaled(&a, 1e-10);
     if r == 0 {
         return None;
@@ -546,6 +551,7 @@ type Files = (Option<Dataset>, Option<serde_json::Value>);
 /// The OUTFILE COVB or CORB data of the parameters in `order`: rows EST, SE, SIG and DF, then one
 /// COV or CORR row per parameter; a redundant parameter has its estimate 0 and nothing else.
 fn matrix_file(
+    design: &Design,
     est: &Estimates,
     order: &[usize],
     df: f64,
@@ -553,7 +559,7 @@ fn matrix_file(
     label: &dyn Fn(usize) -> String,
 ) -> Result<Dataset, Error> {
     let ok = |a: usize| !est.redundant[a];
-    let se = |a: usize| ok(a).then(|| sd(est.v[a][a]));
+    let se = |a: usize| ok(a).then(|| design.sd(est.v[a][a]));
     let mut rows: Vec<(&str, String, Vec<Option<f64>>)> = vec![
         (
             "EST",
@@ -1530,7 +1536,7 @@ impl Engine {
                     .map(|row| row.iter().map(|&v| snap(v)).collect())
                     .collect();
                 let l = blocks(&l_star);
-                let w = wald(&est, &l, &vec![0.0; l.len()]);
+                let w = wald(&design, &est, &l, &vec![0.0; l.len()]);
                 let mut row = vec![text(label.clone())];
                 row.extend(test_cells(c.test, w.as_ref(), df, None));
                 out.push(row);
@@ -1650,7 +1656,7 @@ impl Engine {
                     continue;
                 }
                 row.push(text(name_of));
-                let se = sd(est.v[a][a]);
+                let se = design.sd(est.v[a][a]);
                 let lo = b - tq * se;
                 let hi = b + tq * se;
                 if s.parameter {
@@ -1746,7 +1752,7 @@ impl Engine {
                 .outfile
                 .matrix
                 .as_ref()
-                .map(|(_, corr)| matrix_file(&est, &order, df, *corr, &param_label));
+                .map(|(_, corr)| matrix_file(&design, &est, &order, df, *corr, &param_label));
             let model = c.outfile.model.as_ref().map(|(_, with_covariance)| {
                 let parameters: Vec<_> = order
                     .iter()
@@ -1813,7 +1819,7 @@ impl Engine {
                         l.push(row);
                     }
                 }
-                let w = wald(g, &l, &vec![0.0; l.len()]);
+                let w = wald(&design, g, &l, &vec![0.0; l.len()]);
                 let mut row = vec![text("General Model")];
                 row.extend(test_cells(c.test, w.as_ref(), df, None));
                 let mut cols = plain(&[""]);
@@ -1837,7 +1843,7 @@ impl Engine {
                         Some(a) => row.extend([
                             text(label),
                             number(Some(g.b[a])),
-                            number(Some(sd(g.v[a][a]))),
+                            number(Some(design.sd(g.v[a][a]))),
                         ]),
                         None => row.extend([
                             text(format!("{label} (redundant)")),
@@ -2098,7 +2104,7 @@ impl Engine {
                     // a comparison through a cell without cases is not estimable: no value
                     let row_l = est.spread(diff, l);
                     let cc = sign * est.estimate(&row_l);
-                    let se = sd(est.quad(&est.v, &row_l));
+                    let se = design.sd(est.quad(&est.v, &row_l));
                     let shown_value = |v: f64| number(ok.then(|| v.exp()));
                     let mut row = Vec::new();
                     if let Some(label_l) = label_l {
@@ -2162,7 +2168,7 @@ impl Engine {
         let row_cells = |l: &[f64], k: f64, w: Option<&Wald>, sig: Option<f64>| -> Vec<Cell> {
             let e = est.estimate(l);
             let var = est.quad(&est.v, l);
-            let se = sd(var);
+            let se = design.sd(var);
             let mut cells = vec![
                 number(Some(e)),
                 number(Some(k)),
@@ -2187,7 +2193,7 @@ impl Engine {
             cols.extend(test_columns(c.test));
             cols
         };
-        let single = |l: &[f64], k: f64| wald(&est, &vec![l.to_vec()], &[k]);
+        let single = |l: &[f64], k: f64| wald(&design, &est, &vec![l.to_vec()], &[k]);
         let p_of = |w: &Option<Wald>| {
             w.as_ref()
                 .and_then(|w| test_values(c.test, w, df))
@@ -2336,7 +2342,12 @@ impl Engine {
             let k: Vec<f64> = expanded.iter().map(|(_, _, k)| *k).collect();
             let mut overall = vec![text("Overall Test")];
             overall.extend(std::iter::repeat_n(Cell::Empty, 6));
-            overall.extend(test_cells(c.test, wald(&est, &l, &k).as_ref(), df, None));
+            overall.extend(test_cells(
+                c.test,
+                wald(&design, &est, &l, &k).as_ref(),
+                df,
+                None,
+            ));
             out.push(overall);
             let mut cap = caption.clone();
             if let Some(label) = &custom.label {
@@ -2389,7 +2400,7 @@ impl Engine {
                 let l = emmeans_l(&d, &fit, &fixed, &with);
                 fit.estimable(&l, &h).then(|| {
                     let m = est.estimate(&l);
-                    let se = sd(est.quad(&est.v, &l));
+                    let se = design.sd(est.quad(&est.v, &l));
                     (l, m, se)
                 })
             };
@@ -2571,7 +2582,7 @@ impl Engine {
                 overall.extend(std::iter::repeat_n(Cell::Empty, 6));
                 let l: Matrix = rows_l.iter().filter_map(|(_, l)| l.clone()).collect();
                 let w = if estimable {
-                    wald(&est, &l, &vec![0.0; l.len()])
+                    wald(&design, &est, &l, &vec![0.0; l.len()])
                 } else {
                     None
                 };

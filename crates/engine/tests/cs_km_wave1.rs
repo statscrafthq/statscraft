@@ -2,6 +2,8 @@
 //! - a Kaplan-Meier group of one case has no standard error or interval for its mean and median;
 //! - a negative Yates-Grundy variance (UNEQUAL_WOR) leaves the standard error, interval, test and
 //!   design effect of an odds ratio, a relative risk and every model parameter empty;
+//! - a parameter variance that the sandwich turns negative while the score variances are not is
+//!   empty too, with the same warning;
 //! - a design with one sampling unit in every stratum warns that nothing can be estimated.
 //!
 //! The expected numbers are those of lab/oracles/wave1-audit/cs_check.R (R: OR 4/3 with a
@@ -109,6 +111,47 @@ END DATA.
         assert_eq!(number(&cells[3]), None, "upper: {cells:?}");
     }
     assert!(warnings.iter().any(|w| w.contains("Yates-Grundy")));
+}
+
+/// Units 1 and 2 have the joint probability 0.2, the other pairs 0.3, each unit 0.5: the
+/// Yates-Grundy factors are 0.25, -1/6 and -1/6, so a variance can come out either way.
+const JOINT_MIXED: &str =
+    "DATA LIST FREE / str psu Unit_No_ Joint_Prob_1_ Joint_Prob_2_ Joint_Prob_3_.
+BEGIN DATA
+1 1 1 0.5 0.2 0.3
+1 2 2 0.2 0.5 0.3
+1 3 3 0.3 0.3 0.5
+END DATA.
+SAVE OUTFILE='jp_neg.sav'.
+";
+
+/// Both score variances are positive (133.67 and 1644), but the covariance they make is not, so
+/// the intercept's variance comes out negative (-1.187315) after the sandwich while the slope's
+/// stays positive: lab/oracles/cs-negative-parameter/oracle.R.
+#[test]
+fn a_negative_parameter_variance_from_positive_score_variances_is_empty() {
+    let source = format!(
+        "{}{JOINT_MIXED}DATA LIST FREE / str psu w x y.
+BEGIN DATA
+1 1 2 0 22  1 1 2 1 9   1 1 2 2 30  1 1 2 3 22
+1 2 2 0 18  1 2 2 1 29  1 2 2 2 11  1 2 2 3 10
+1 3 2 0 9   1 3 2 1 28  1 3 2 2 10  1 3 2 3 25
+END DATA.
+{PLAN}CSGLM y WITH x /PLAN FILE='plan_neg.csaplan' /JOINTPROB FILE='jp_neg.sav'
+  /MODEL x /STATISTICS PARAMETER SE TTEST.",
+        folder("mixed")
+    );
+    let (tables, warnings) = run(&source);
+    let t = table(&tables, "Parameter Estimates");
+    let (a, b) = (&t.rows[0][t.row_headers..], &t.rows[1][t.row_headers..]);
+    near(number(&a[0]).unwrap(), 18.0 + 2.0 / 15.0, "intercept");
+    near(number(&b[0]).unwrap(), 0.3, "slope");
+    assert_eq!(number(&a[1]), None, "intercept standard error: {a:?}");
+    near(number(&b[1]).unwrap(), 0.3570714214, "slope standard error");
+    assert!(
+        warnings.iter().any(|w| w.contains("Yates-Grundy")),
+        "{warnings:?}"
+    );
 }
 
 #[test]

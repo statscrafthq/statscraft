@@ -1013,6 +1013,27 @@ impl Design {
         v
     }
 
+    /// The standard deviation of a variance made from this design's covariance. The
+    /// Yates-Grundy part of UNEQUAL_WOR can leave the score variances non-negative and still
+    /// make a combination of them (a parameter's variance, a contrast, a baseline hazard at a
+    /// covariate pattern) negative: that one is undefined (NaN) and `notes` says so.
+    pub(crate) fn sd(&self, variance: f64) -> f64 {
+        if self.negative(&[variance]) {
+            return f64::NAN;
+        }
+        sd(variance)
+    }
+
+    /// Whether any of these variances made from this design's covariance is negative (see
+    /// `sd`), which leaves what uses it undefined; noted as `sd` does.
+    pub(crate) fn negative(&self, variances: &[f64]) -> bool {
+        let found = self.stages.iter().any(|s| s.unequal) && variances.iter().any(|&v| v < 0.0);
+        if found {
+            self.undefined_variance.set(true);
+        }
+        found
+    }
+
     /// What the results of this design need a warning for: every first-stage stratum holds one
     /// sampling unit (no degrees of freedom; the variance is 0 by the single-unit rule), or a
     /// Yates-Grundy variance was negative.
