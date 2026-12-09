@@ -1045,3 +1045,44 @@ fn macros_and_abbreviations_reach_the_program() {
     );
     close(&numbers(&tables[0]), &[&[1.0, 2.0], &[0.0, 1.0]], "macro");
 }
+
+/// The cells of a PRINT table without the row labels, rows joined with "; ".
+fn shown(table: &Table) -> String {
+    texts(table)
+        .iter()
+        .map(|row| row[1..].join(" "))
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// R (lab/oracles/w4d-matrix-fn-audit/f_product_nan.R): c(0, 1) %*% c(NaN, 2) is NaN in either
+/// order, crossprod({0, NaN; 1, 2}) is {1, NaN; NaN, NaN}, and {0, 1; 1, 0} %*% {Inf, 1; 2, 3}
+/// is {NaN, 3; Inf, 1}, the same as the transposed product transposed back.
+#[test]
+fn a_product_takes_zero_times_missing_or_infinite_as_missing() {
+    let tables = matrix(
+        "COMPUTE z = 0.
+COMPUTE a = {0, 1}.
+COMPUTE b = {z/z; 2}.
+PRINT (a * b).
+PRINT (T(b) * T(a)).
+PRINT SSCP({0, z/z; 1, 2}).
+COMPUTE p = {0, 1; 1, 0}.
+COMPUTE m = {1/z, 1; 2, 3}.
+PRINT (p * m).
+PRINT (T(T(m) * T(p))).
+PRINT (p * {1, 2; 3, 4}).",
+    );
+    let got: Vec<String> = tables.iter().map(shown).collect();
+    assert_eq!(
+        got,
+        [
+            "NaN",
+            "NaN",
+            "1 NaN; NaN NaN",
+            "NaN 3; +Inf 1",
+            "NaN 3; +Inf 1",
+            "3 4; 1 2"
+        ]
+    );
+}
