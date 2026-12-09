@@ -1559,3 +1559,49 @@ GENLINMIXED /DATA_STRUCTURE SUBJECTS=s REPEATED_MEASURES=g COVARIANCE_TYPE=UNSTR
         engine.warnings()
     );
 }
+
+#[test]
+fn saved_intervals_say_why_they_are_empty() {
+    // A nominal target whose only covariance parameter, the random intercept's variance, ends
+    // at the bound 0, with Satterthwaite's df: the df of the predictions are not defined, so the
+    // saved intervals are empty, and a warning now names the reason for SAVE. At variance 0 the
+    // probabilities are those of the plain multinomial logit model (R, nnet::multinom with the
+    // last value as reference).
+    let (engine, _) = run_engine(
+        "DATA LIST FREE /c x s.
+BEGIN DATA
+1 0.3 1  2 1.1 1  3 0.8 1  1 1.9 1  2 0.2 2  3 1.4 2  2 0.7 2  1 1.2 2
+3 0.5 3  1 1.6 3  2 0.9 3  3 1.3 3  1 0.4 4  2 1.8 4  3 1.0 4  2 0.6 4
+END DATA.
+GENLINMIXED /DATA_STRUCTURE SUBJECTS=s /FIELDS TARGET=c
+  /TARGET_OPTIONS DISTRIBUTION=MULTINOMIAL
+  /FIXED EFFECTS=x /RANDOM USE_INTERCEPT=TRUE SUBJECTS=s
+  /BUILD_OPTIONS DF_METHOD=SATTERTHWAITE
+  /SAVE PREDICTED_PROBABILITY(p) CONFIDENCE_INTERVALS(ci).",
+    );
+    for (case, p) in [
+        (0, [0.233265798678, 0.473991908833, 0.292742292489]),
+        (3, [0.424342583045, 0.249779765874, 0.325877651081]),
+    ] {
+        for (j, want) in p.iter().enumerate() {
+            close(saved(&engine, &format!("p_{}", j + 1), case), *want, "p");
+            let data = engine.dataset().unwrap();
+            for side in ["Lower", "Upper"] {
+                let name = format!("ci_{side}_{}", j + 1);
+                match data.variable(&name).unwrap().values() {
+                    statscraft_data::Values::Numeric(v) => {
+                        assert_eq!(v.get(case), None, "{name} of case {case}")
+                    }
+                    _ => panic!("{name} is a string"),
+                }
+            }
+        }
+    }
+    assert!(
+        engine.warnings().iter().any(|w| w
+            .contains("GENLINMIXED: SAVE CONFIDENCE_INTERVALS for c: ")
+            && w.ends_with("; the confidence intervals that need them are empty")),
+        "{:?}",
+        engine.warnings()
+    );
+}

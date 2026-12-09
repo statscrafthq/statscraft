@@ -2319,7 +2319,11 @@ MIXED y BY g /FIXED=g /REPEATED=g | SUBJECT(s) COVTYPE(UN) /EMMEANS=TABLES(g) CO
         .iter()
         .find(|t| t.title == "Estimated Marginal Means: g")
         .expect("the means");
-    assert!(matches!(means.rows[0][3], Cell::Empty), "{:?}", means.rows[0]);
+    assert!(
+        matches!(means.rows[0][3], Cell::Empty),
+        "{:?}",
+        means.rows[0]
+    );
     assert!(
         engine.warnings().iter().any(|w| w.contains(
             "EMMEANS for y: the Hessian of the covariance parameters is not positive definite, so the degrees of freedom are not defined"
@@ -2327,4 +2331,62 @@ MIXED y BY g /FIXED=g /REPEATED=g | SUBJECT(s) COVTYPE(UN) /EMMEANS=TABLES(g) CO
         "{:?}",
         engine.warnings()
     );
+}
+
+#[test]
+fn negative_prediction_variances_are_empty_with_a_reason() {
+    // Three subjects, a random intercept and an unstructured 2 x 2 residual covariance: the fit
+    // stops with a residual covariance that is not positive definite (UN(1,1) 2.8605, UN(2,1)
+    // -1.6406, UN(2,2) 0.1183, intercept variance 0.4621). At those values the prediction
+    // error variances are negative, worked out by hand from G - G Z' V^-1 Z G plus the fixed
+    // part: about -1.19 for subject 1's intercept, -0.39 and -1.30 for its two cases and
+    // -0.025 for the TEST row. They used to show as a standard error of 0; now they are
+    // empty and a warning names the reason. By hand: the predicted intercepts add up to 0 (the
+    // intercept's GLS equation with the same V for every subject), and the TEST row is the
+    // mean of the two group means, (4.0333 + 4.7) / 2.
+    let (engine, t) = run("DATA LIST FREE /y g s.
+BEGIN DATA
+2.7 1 1  5.3 2 1  6.1 1 2  4.0 2 2  3.3 1 3  4.8 2 3
+END DATA.
+MIXED y BY g /FIXED=g /RANDOM=INTERCEPT | SUBJECT(s) SOLUTION
+ /REPEATED=g | SUBJECT(s) COVTYPE(UN) /SAVE=SEPRED DFPRED
+ /TEST 'rnd' intercept 1 g 0.5 0.5 | intercept 1.");
+    let random = "Estimates of Random Effects";
+    let mut sum = 0.0;
+    for s in 1..=3 {
+        let row = format!("s = {s} / Intercept");
+        sum += cell(&t, random, &row, "Estimate").expect("an estimate");
+        assert_eq!(cell(&t, random, &row, "Std. Error"), None, "{row}");
+        assert_eq!(cell(&t, random, &row, "t"), None, "{row}");
+    }
+    assert!(sum.abs() < 1e-8, "{sum}");
+    let test = "Contrast Estimates";
+    let estimate = cell(&t, test, "L1", "Estimate").expect("an estimate");
+    assert!(
+        (estimate - (12.1 / 3.0 + 14.1 / 3.0) / 2.0).abs() < 1e-8,
+        "{estimate}"
+    );
+    assert_eq!(cell(&t, test, "L1", "Std. Error"), None);
+    let data = engine.dataset().unwrap();
+    match data.variable("SEPRED_1").unwrap().values() {
+        statscraft_data::Values::Numeric(v) => {
+            assert_eq!((v.get(0), v.get(1)), (None, None))
+        }
+        _ => panic!("SEPRED_1 is a string"),
+    }
+    let why = "the variance of an estimate is not defined at the fitted covariance parameters";
+    for what in [
+        "the predicted random effects of y",
+        "TEST rnd for y",
+        "SAVE for y",
+    ] {
+        assert!(
+            engine
+                .warnings()
+                .iter()
+                .any(|w| w.contains(&format!("MIXED: {what}: {why}"))),
+            "{what}: {:?}",
+            engine.warnings()
+        );
+    }
 }

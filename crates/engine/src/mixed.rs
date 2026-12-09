@@ -1232,6 +1232,31 @@ fn satterthwaite(var: f64, grad: &[f64], sigma: Option<&Matrix>) -> f64 {
     }
 }
 
+/// Why a standard error or df is empty, None when both are defined; `no_hessian`: there is no
+/// covariance of the covariance parameters for the df.
+fn empty_reason(
+    se: f64,
+    df: f64,
+    residual_df: Option<f64>,
+    no_hessian: bool,
+) -> Option<&'static str> {
+    if !se.is_finite() {
+        Some("the variance of an estimate is not defined at the fitted covariance parameters")
+    } else if df.is_finite() && df > 0.0 {
+        None
+    } else if residual_df.is_some() {
+        Some("the residual has no degrees of freedom")
+    } else if no_hessian {
+        Some(
+            "the Hessian of the covariance parameters is not positive definite, so the degrees of freedom are not defined",
+        )
+    } else {
+        Some(
+            "the degrees of freedom of an estimate are not defined at the fitted covariance parameters",
+        )
+    }
+}
+
 /// Kenward-Roger: the adjusted covariance of the fixed effects and the covariance W of the
 /// covariance parameters it was built with.
 struct Kr {
@@ -1408,19 +1433,12 @@ impl Infer<'_> {
     /// Why the standard error or the df of an estimate (and with them its interval and test)
     /// is empty; None when both are defined.
     fn empty_reason(&self, se: f64, df: f64) -> Option<&'static str> {
-        if !se.is_finite() {
-            Some("the variance of an estimate is not defined at the fitted covariance parameters")
-        } else if df.is_finite() && df > 0.0 {
-            None
-        } else if self.residual_df.is_some() {
-            Some("the residual has no degrees of freedom")
-        } else if self.sigma.is_none() && self.kr.is_none() {
-            Some(
-                "the Hessian of the covariance parameters is not positive definite, so the degrees of freedom are not defined",
-            )
-        } else {
-            Some("the degrees of freedom of an estimate are not defined at the fitted covariance parameters")
-        }
+        empty_reason(
+            se,
+            df,
+            self.residual_df,
+            self.sigma.is_none() && self.kr.is_none(),
+        )
     }
 
     /// l b with its standard error and degrees of freedom.
@@ -1599,6 +1617,12 @@ impl Model {
     /// The covariance of the prediction errors of two combinations:
     /// d_a' C d_b + l_a G l_b' - w_a' V^-1 w_b.
     fn combo_cov(e: &Eval, a: &Combo, b: &Combo) -> f64 {
+        let [fixed, lgl, wvw] = Model::combo_cov_parts(e, a, b);
+        fixed + lgl - wvw
+    }
+
+    /// The three terms of `combo_cov`.
+    fn combo_cov_parts(e: &Eval, a: &Combo, b: &Combo) -> [f64; 3] {
         let lgl: f64 =
             a.lr.iter()
                 .map(|&(k, s, col, c)| b.gl.get(&(k, s)).map_or(0.0, |g| c * g[col]))
@@ -1607,7 +1631,22 @@ impl Model {
             a.w.iter()
                 .map(|(i, x)| x * b.vw.get(i).copied().unwrap_or(0.0))
                 .sum();
-        dot(&a.d, &mat_vec(&e.a_inv, &b.d)) + lgl - wvw
+        [dot(&a.d, &mat_vec(&e.a_inv, &b.d)), lgl, wvw]
+    }
+
+    /// The prediction error variance of a combination. A small negative from rounding is 0;
+    /// a negative beyond rounding (the fitted covariances are not positive definite) is no
+    /// variance and NaN, as is one that is not defined.
+    fn combo_var(e: &Eval, c: &Combo) -> f64 {
+        let [fixed, lgl, wvw] = Model::combo_cov_parts(e, c, c);
+        let var = fixed + lgl - wvw;
+        if var >= 0.0 {
+            var
+        } else if var >= -1e-8 * (fixed.abs() + lgl.abs() + wvw.abs()) {
+            0.0
+        } else {
+            f64::NAN
+        }
     }
 }
 
@@ -1701,13 +1740,18 @@ impl<'a> Predict<'a> {
     /// The same, the df (NaN) skipped unless `with_df`.
     fn estimate_with(&self, lf: &[f64], lr: &RandomRow, with_df: bool) -> (f64, f64, f64) {
         let c = self.model.combo(self.th, self.e, lf, lr);
-        let var = Model::combo_cov(self.e, &c, &c);
+        let var = Model::combo_var(self.e, &c);
         let df = if with_df {
             self.df(var, lf, lr)
         } else {
             f64::NAN
         };
-        (c.estimate, var.max(0.0).sqrt(), df)
+        (c.estimate, var.sqrt(), df)
+    }
+
+    /// Why the standard error or df of a combination is empty, None when both are defined.
+    fn empty_reason(&self, se: f64, df: f64) -> Option<&'static str> {
+        empty_reason(se, df, self.residual_df, self.sigma.is_none())
     }
 
     /// The F test of rows (l_f, l_r) against `a`, as Infer::f_test does for fixed rows.
@@ -1763,18 +1807,26 @@ impl<'a> Predict<'a> {
     }
 }
 
-/// The t value of a two-sided interval at `alpha` on `df`, NaN when df is not known.
 /// EMMEANS (MIXED and GENLINMIXED, whose warnings are renamed): a warning for standard
 /// errors or df that are empty, once per reason.
 fn warn_empty_emmeans(warnings: &mut Vec<String>, dependent: &str, why: &str) {
-    let w = format!(
-        "MIXED: EMMEANS for {dependent}: {why}; the standard errors, df, confidence intervals and significances that need them are empty"
+    warn_empty(
+        warnings,
+        &format!("EMMEANS for {dependent}"),
+        why,
+        "standard errors, df, confidence intervals and significances",
     );
+}
+
+/// The same for any output: `what` names it, `cells` the kinds of values that can go empty.
+fn warn_empty(warnings: &mut Vec<String>, what: &str, why: &str, cells: &str) {
+    let w = format!("MIXED: {what}: {why}; the {cells} that need them are empty");
     if !warnings.contains(&w) {
         warnings.push(w);
     }
 }
 
+/// The t value of a two-sided interval at `alpha` on `df`, NaN when df is not known.
 fn t_crit(alpha: f64, df: f64) -> f64 {
     if df.is_finite() {
         t_quantile(alpha / 2.0, df)
@@ -2162,10 +2214,24 @@ impl FixedPart<'_> {
                 }
                 coefficients.push((name.clone(), column));
             }
-            let (est, se, df) = match random {
-                Some((predict, _)) if any_random => predict.estimate(&lf, &lr),
-                _ => self.inf.estimate(&lf),
+            let ((est, se, df), why) = match random {
+                Some((predict, _)) if any_random => {
+                    let e = predict.estimate(&lf, &lr);
+                    (e, predict.empty_reason(e.1, e.2))
+                }
+                _ => {
+                    let e = self.inf.estimate(&lf);
+                    (e, self.inf.empty_reason(e.1, e.2))
+                }
             };
+            if let Some(why) = why {
+                warn_empty(
+                    warnings,
+                    &format!("TEST {title} for {}", self.dependent),
+                    why,
+                    "standard errors, df, confidence intervals and significances",
+                );
+            }
             let tv = (est - constant) / se;
             let tc = t_crit(alpha, df);
             let mut cells = vec![text(name)];
@@ -4010,6 +4076,14 @@ impl Engine {
                 }
                 for (col, name) in random_names[k].iter().enumerate() {
                     let (est, se, df) = predict.estimate(&zero, &vec![(k, s, col, 1.0)]);
+                    if let Some(why) = predict.empty_reason(se, df) {
+                        warn_empty(
+                            &mut warnings,
+                            &format!("the predicted random effects of {dep_text}"),
+                            why,
+                            "standard errors, df, confidence intervals and significances",
+                        );
+                    }
                     let t = est / se;
                     let tc = t_crit(alpha, df);
                     let mut row = vec![
@@ -4257,6 +4331,7 @@ impl Engine {
             let want_df = saved(MixedTemp::Dfpred);
             let wanted = want_df || saved(MixedTemp::Sepred);
             let mut values: Vec<[f64; 7]> = vec![[f64::NAN; 7]; n];
+            let mut empty = Vec::new();
             for (gi, cases) in model.groups.iter().enumerate() {
                 let r: Vec<f64> = cases
                     .iter()
@@ -4294,6 +4369,15 @@ impl Engine {
                                 })
                                 .collect();
                             let (_, se, df) = pr.estimate_with(&model.x[i], &lr, want_df);
+                            // without DFPRED only the standard error counts
+                            if let Some(why) = pr.empty_reason(se, if want_df { df } else { 1.0 }) {
+                                warn_empty(
+                                    &mut empty,
+                                    &format!("SAVE for {dep_text}"),
+                                    why,
+                                    "values of SEPRED and DFPRED",
+                                );
+                            }
                             (se, df)
                         }
                         _ => (f64::NAN, f64::NAN),
@@ -4308,6 +4392,9 @@ impl Engine {
                         dfpred,
                     ];
                 }
+            }
+            for w in empty {
+                self.warn(w);
             }
             self.save_mixed(command, &d.case, &values, &dep_text, cases)?;
         }

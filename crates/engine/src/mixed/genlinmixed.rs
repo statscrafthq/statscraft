@@ -38,7 +38,7 @@
 
 use std::cell::Cell;
 
-use super::{CaseBlocks, Eval, Fitted, cholesky_inverse, find, warn_empty_emmeans};
+use super::{CaseBlocks, Eval, Fitted, cholesky_inverse, find, warn_empty, warn_empty_emmeans};
 use super::{
     FixedPart, Model, Predict, RandomRow, What, ci_title, dot, fit_model, mat_vec, product,
 };
@@ -820,7 +820,7 @@ impl Glmm<'_> {
             }
         }
         let saved = match (&self.command.save, &self.multi) {
-            (Some(_), Some(m)) => self.save_multi(m, model, th, part, predict),
+            (Some(_), Some(m)) => self.save_multi(m, model, th, part, predict, warnings),
             (Some(_), None) => self.save(model, th, part, predict, warnings),
             (None, _) => Vec::new(),
         };
@@ -1253,6 +1253,9 @@ impl Glmm<'_> {
                     Some(pr) if s.intervals.is_some() => {
                         let (_, se, df) =
                             pr.estimate_with(&model.x[i], &random_row(model, i), true);
+                        if let Some(why) = pr.empty_reason(se, df) {
+                            warn_empty_intervals(warnings, part.dependent, why);
+                        }
                         (se, df)
                     }
                     _ => (f64::NAN, f64::NAN),
@@ -1410,6 +1413,7 @@ impl Glmm<'_> {
         th: &[f64],
         part: &FixedPart,
         predict: Option<&Predict>,
+        warnings: &mut Vec<String>,
     ) -> Vec<Saved> {
         let s = self.command.save.as_ref().expect("SAVE");
         let r = m.rows();
@@ -1438,7 +1442,11 @@ impl Glmm<'_> {
                 };
                 let bounds = match predict {
                     Some(pr) if s.intervals.is_some() => {
-                        self.multi_bounds(m, pr, own, &eta, &pi, alpha)
+                        let (bounds, why) = self.multi_bounds(m, pr, own, &eta, &pi, alpha);
+                        if let Some(why) = why {
+                            warn_empty_intervals(warnings, part.dependent, why);
+                        }
+                        bounds
                     }
                     _ => Vec::new(),
                 };
@@ -1544,7 +1552,8 @@ impl Glmm<'_> {
         out
     }
 
-    /// The bounds of the intervals of one case (model order), its rows `own`.
+    /// The bounds of the intervals of one case (model order), its rows `own`, and why bounds
+    /// are empty, if any are.
     fn multi_bounds(
         &self,
         m: &Multi,
@@ -1553,7 +1562,7 @@ impl Glmm<'_> {
         eta: &[f64],
         pi: &[f64],
         alpha: f64,
-    ) -> Vec<(f64, f64)> {
+    ) -> (Vec<(f64, f64)>, Option<&'static str>) {
         let model = pr.model;
         let lrs: Vec<RandomRow> = own.iter().map(|&a| random_row(model, a)).collect();
         let combos: Vec<_> = own
@@ -1576,10 +1585,15 @@ impl Glmm<'_> {
             .enumerate()
             .map(|(j, (&a, lr))| pr.df(cov[j][j], &model.x[a], lr))
             .collect();
+        // a tiny negative from rounding is 0; a variance that is not defined stays empty
+        let se = |var: f64| if var < 0.0 { 0.0 } else { var.sqrt() };
+        let mut why = None;
         if m.ordinal {
-            return (0..own.len())
+            let bounds: Vec<(f64, f64)> = (0..own.len())
                 .map(|j| {
-                    let half = t_at(alpha, df[j]) * cov[j][j].max(0.0).sqrt();
+                    let se = se(cov[j][j]);
+                    why = why.or(pr.empty_reason(se, df[j]));
+                    let half = t_at(alpha, df[j]) * se;
                     let (a, b) = (
                         link_inverse(self.link, eta[j] - half, 0.0),
                         link_inverse(self.link, eta[j] + half, 0.0),
@@ -1587,6 +1601,7 @@ impl Glmm<'_> {
                     (a.min(b), a.max(b))
                 })
                 .collect();
+            return (bounds, why);
         }
         // d pi_k / d eta_j = pi_j (1 - pi_j) for k = j, -pi_j pi_k otherwise; one df for the
         // case, the smallest of its predictors
@@ -1598,18 +1613,37 @@ impl Glmm<'_> {
                 -pi[j] * pi[k]
             }
         };
-        let t = t_at(alpha, df.iter().copied().fold(f64::INFINITY, f64::min));
-        (0..=r)
+        // f64::min would skip a df that is not defined
+        let least = if df.iter().any(|d| d.is_nan()) {
+            f64::NAN
+        } else {
+            df.iter().copied().fold(f64::INFINITY, f64::min)
+        };
+        let t = t_at(alpha, least);
+        let bounds: Vec<(f64, f64)> = (0..=r)
             .map(|k| {
                 let var: f64 = (0..r)
                     .flat_map(|j| (0..r).map(move |l| (j, l)))
                     .map(|(j, l)| grad(j, k) * cov[j][l] * grad(l, k))
                     .sum();
-                let half = t * var.max(0.0).sqrt();
+                let se = se(var);
+                why = why.or(pr.empty_reason(se, least));
+                let half = t * se;
                 (pi[k] - half, pi[k] + half)
             })
-            .collect()
+            .collect();
+        (bounds, why)
     }
+}
+
+/// SAVE CONFIDENCE_INTERVALS: a warning for intervals that are empty, once per reason.
+fn warn_empty_intervals(warnings: &mut Vec<String>, dependent: &str, why: &str) {
+    warn_empty(
+        warnings,
+        &format!("SAVE CONFIDENCE_INTERVALS for {dependent}"),
+        why,
+        "confidence intervals",
+    );
 }
 
 /// The probabilities of a case's categories (model order) and the bounds of their intervals.
