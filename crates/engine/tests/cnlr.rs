@@ -419,3 +419,23 @@ fn saved_derivatives_with_a_loss_are_all_of_the_loss() {
         near(case[3], s * a * x / (b + x).powi(2), "D.b, estimated");
     }
 }
+
+/// LFTOLERANCE is the most a bound or linear constraint may be missed by. R:
+/// lab/oracles/cnlr-4/lftol.R.
+#[test]
+fn bounds_met_within_lftolerance_are_accepted() {
+    // b >= 2.5 and b <= 2.495 cross by 0.005: within 0.01 both hold at b = 2.4975, where the
+    // least squares a is sum(y g) / sum(g^2) with g = x / (2.4975 + x)
+    let bounds = "/BOUNDS b >= 2.5; b <= 2.495";
+    let t = run(&format!("{MODEL}CNLR y {bounds} {TIGHT} LFTOLERANCE(0.01)."));
+    near(estimate(&t, "b"), 2.4975, "b");
+    near(estimate(&t, "a"), 9.78747469165863, "a");
+    assert!(fails(&format!("{MODEL}CNLR y {bounds}.")).contains("exclude every value"));
+    // a + b >= 13 and a + b <= 12.99: the start meets the second and misses the first by 0.01,
+    // within 0.05; the fit keeps a + b = 12.99
+    let bounds = "/BOUNDS a + b >= 13; a + b <= 12.99";
+    let t = run(&format!("{MODEL}CNLR y {bounds} {TIGHT} LFTOLERANCE(0.05)."));
+    near(estimate(&t, "b"), 2.83688208351181, "b");
+    near(estimate(&t, "a"), 10.1531179164882, "a");
+    assert!(fails(&format!("{MODEL}CNLR y {bounds}.")).contains("no point meets"));
+}
