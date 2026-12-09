@@ -6270,7 +6270,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  METHOD=FISHER(n) takes n Fisher scoring steps first (FISHER alone: until convergence),\n\
                  then Newton-Raphson. The start is b = 0 with each threshold at the link of the weighted\n\
                  cumulative share of its category. The covariance is a sandwich: the inverse observed\n\
-                 information on both sides of the design covariance of the score total. Design, df,\n\
+                 information on both sides of the design covariance of the score total. From iteration\n\
+                 CHKSEP on, and after the last one, the fit is checked for separation as in PLUM (CHKSEP=0\n\
+                 turns this off); separated data give a warning and no standard errors or tests. Design, df,\n\
                  domains and TEST work as in CSGLM; the Tests of Model Effects test the coefficients of\n\
                  each effect (and all of them in the corrected model). The model summary gives the pseudo\n\
                  R squares of Cox and Snell, Nagelkerke and McFadden against the thresholds-only fit,\n\

@@ -1060,8 +1060,13 @@ impl Engine {
                     warnings,
                 )
             };
-            // the design covariance of a fit's estimates, and the SRS one
+            // the design covariance of a fit's estimates, and the SRS one; none (NaN) for
+            // separated data, whose estimates do not exist
             let sandwich_of = |r: &ordinal::Ordinal, warnings: &mut Vec<String>| {
+                if r.separation.is_some() {
+                    let unknown = vec![vec![f64::NAN; r.b.len()]; r.b.len()];
+                    return (unknown.clone(), srs_factor.map(|_| unknown));
+                }
                 let mut us = vec![vec![0.0; n]; r.b.len()];
                 for (row, &i) in rows.iter().enumerate() {
                     for (u, s) in us.iter_mut().zip(&r.scores[row]) {
