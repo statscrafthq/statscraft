@@ -238,6 +238,21 @@ fn strings_print_with_a_format_and_labels_name_rows_and_columns() {
 }
 
 #[test]
+fn a_string_over_eight_bytes_is_cut_after_a_whole_character_and_saves() {
+    let dir = folder("utf8");
+    let (_, tables, _) = run(&format!(
+        "CD '{}'.\nMATRIX.\nCOMPUTE S = {{\"Estimated\", \"aõõõõ\", \"Põlva\"}}.\nPRINT S /FORMAT=A8.\n\
+         SAVE S /OUTFILE='s.sav' /STRINGS=COL1, COL2, COL3.\nEND MATRIX.",
+        dir.display()
+    ));
+    // õ takes 2 bytes in UTF-8: a and three of them are 7 bytes, a fourth would make 9
+    assert_eq!(texts(&tables[0]), [["row1", "Estimate", "aõõõ", "Põlva"]]);
+    let saved = Dataset::read_sav(dir.join("s.sav")).unwrap();
+    assert_eq!(cases(&saved), ["Estimate aõõõ Põlva"]);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn a_power_of_ten_scales_a_wide_range_of_values() {
     let tables = matrix(
         "COMPUTE W = {.0000000002841, 5.937, 4120000000}.\n\
