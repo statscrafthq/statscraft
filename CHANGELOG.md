@@ -43,6 +43,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - [CD](docs/commands/cd.md) reads environment variables in the folder ($NAME, ${NAME}, %NAME%), and warns when it leaves out a last part that is neither a folder nor a file.
 - A string variable can take the AHEX format with [FORMATS](docs/commands/formats.md), PRINT FORMATS and WRITE FORMATS (twice its width), which LIST, PRINT and WRITE show as hex digits and data files keep; [ALTER TYPE](docs/commands/alter-type.md) AHEXMIN gives the AHEX format, and an AHEX target sets half its width in bytes. Data files with AHEX strings read with the right width.
 - [MATRIX](docs/commands/matrix.md): INV, SOLVE and a negative power no longer call a matrix singular because its columns are in very different units (a constant, a sum in euros and a share): singularity is judged after each row and column is brought to the same size.
+- MATRIX EVAL and CALL EIGEN (and the procedures that use the same eigen routine) work out a block far smaller than the rest of the matrix, and matrices with very large or very small elements, instead of returning the diagonal unchanged.
 
 ## 0.62.0 (2026-12-08)
 
