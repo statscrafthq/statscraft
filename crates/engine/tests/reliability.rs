@@ -2053,3 +2053,43 @@ fn icc_and_a_matrix_file_use_the_covariance_method_too() {
         assert!(close(alpha, 0.92258064516129), "{extra}: {alpha}");
     }
 }
+
+#[test]
+fn an_item_in_a_large_unit_keeps_the_statistics_that_need_the_inverse() {
+    // a1 in a unit 1E7 times larger: V is no closer to singular, so the squared multiple
+    // correlations (which do not depend on the unit), lambda 6 and the parallel model's test
+    // stay. R: lab/oracles/reliability-1/reliability1.R.
+    let tables = run(
+        &mut Engine::default(),
+        &format!(
+            "{DATA}\nCOMPUTE a1 = a1 * 1E7.\n\
+             RELIABILITY /VARIABLES=a1 TO a4 /MODEL=GUTTMAN /SUMMARY=TOTAL.\n\
+             RELIABILITY /VARIABLES=a1 TO a4 /MODEL=PARALLEL."
+        ),
+    );
+    let expected = [
+        ("Item-Total Statistics", "a1", "Squared Multiple Correlation", 0.848424583987242),
+        ("Item-Total Statistics", "a2", "Squared Multiple Correlation", 0.775255070798044),
+        ("Item-Total Statistics", "a3", "Squared Multiple Correlation", 0.552841413902853),
+        ("Item-Total Statistics", "a4", "Squared Multiple Correlation", 0.521315659575493),
+        ("Reliability Statistics", "Lambda / 6", "Value", 0.848424646377612),
+        ("Test for Goodness of Fit", "Chi-Square / Value", "Value", 877.086978771043),
+        ("Test for Goodness of Fit", "Chi-Square / df", "Value", 8.0),
+        (
+            "Test for Goodness of Fit",
+            "Log of Determinant of / Unconstrained Matrix",
+            "Value",
+            29.364025860586,
+        ),
+        (
+            "Test for Goodness of Fit",
+            "Log of Determinant of / Constrained Matrix",
+            "Value",
+            124.042080540518,
+        ),
+    ];
+    for (title, row, column, want) in expected {
+        let actual = number(cell(&tables, title, row, column));
+        assert!(close(actual, want), "{title} / {row}: {actual} is not {want}");
+    }
+}
