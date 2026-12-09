@@ -1249,16 +1249,6 @@ pub(crate) fn newton(
     // (x + 1E6) would otherwise nearly repeat the constant and lose its digits in the
     // information matrix. 0/1 columns have no shift to remove, and their zeros keep the
     // information matrix quick to build.
-    // the largest value of each given column, to read a parameter's change as a change of the
-    // linear predictor
-    let given_size: Vec<f64> = (0..p)
-        .map(|a| {
-            (0..cells)
-                .filter(|&i| in_use[i])
-                .map(|i| x[i][a].abs())
-                .fold(0.0, f64::max)
-        })
-        .collect();
     let indicator: Vec<bool> = (0..p)
         .map(|a| {
             (0..cells)
@@ -1444,13 +1434,17 @@ pub(crate) fn newton(
     for (value, c) in beta.iter_mut().zip(correction) {
         *value -= c;
     }
-    let correction = back(&change);
-    for (value, c) in change.iter_mut().zip(correction) {
-        *value -= c;
-    }
-    let infinite: Vec<bool> = (0..p)
-        .map(|a| any_zero && change[a].abs() * given_size[a] >= 0.1)
+    // judged on the centred columns the fit moves, so a shift of a covariate (x + 1E6) does not
+    // turn the constant's share of a tiny step into a large one
+    let mut infinite: Vec<bool> = (0..p)
+        .map(|a| any_zero && change[a].abs() * column_size[a] >= 0.1)
         .collect();
+    // a constant mapped back from an infinite slope is infinite with it
+    for (b, sb) in shift.iter().enumerate() {
+        if (base..p).any(|a| sb[a] != 0.0 && infinite[a]) {
+            infinite[b] = true;
+        }
+    }
     let rows: Vec<Vec<f64>> = shift
         .iter()
         .enumerate()
