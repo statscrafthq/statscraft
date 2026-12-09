@@ -281,3 +281,26 @@ fn print_space_formats_and_xsave() {
     assert!(err("XSAVE /KEEP a.").contains("XSAVE needs OUTFILE"));
     assert!(err("XSAVE OUTFILE='x' /WHAT.").contains("expected: OUTFILE"));
 }
+
+/// nX at the start of a format list is a skip also among the first words after the command
+/// name, which are read before the command is known: PRINT and WRITE read them again.
+#[test]
+fn a_skip_among_the_first_words_is_a_skip() {
+    for source in ["PRINT /id (1X,F2) n.", "WRITE /id (3X,F2) n."] {
+        let p = print(source);
+        assert_eq!(
+            p.lines,
+            vec![vec![
+                PrintItem::Variables(
+                    names(&["id"]),
+                    Some(Placement::Formats(vec![
+                        FormatItem::Skip(if source.starts_with("PRINT") { 1 } else { 3 }),
+                        FormatItem::Format(f(FormatType::F, 2, 0)),
+                    ]))
+                ),
+                PrintItem::Variables(names(&["n"]), None),
+            ]],
+            "{source}"
+        );
+    }
+}

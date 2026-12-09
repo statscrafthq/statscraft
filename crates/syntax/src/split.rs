@@ -181,11 +181,25 @@ fn build(lines: &[(u32, &str)], end: Span) -> Option<Result<RawCommand, SyntaxEr
             });
             spec.name.to_string()
         }
-        Resolution::Supported(spec, _) => {
-            lexer.glued_words = matches!(
+        Resolution::Supported(spec, used) => {
+            let glued = matches!(
                 spec.name,
                 "DATA LIST" | "PRINT" | "PRINT EJECT" | "WRITE" | "REPEATING DATA"
             );
+            // the look-ahead for the name read the words after it as other commands read them,
+            // where 1X is a bad number: read them again with glued words
+            if glued && (tokens.len() > used || lex_error.is_some()) {
+                lexer = Lexer::new(lines);
+                tokens.clear();
+                lex_error = None;
+                for first in (0..used).map(|i| i == 0) {
+                    lexer.glued_words = first;
+                    if let Ok(Some(token)) = lexer.next_token() {
+                        tokens.push(token);
+                    }
+                }
+            }
+            lexer.glued_words = glued;
             lexer.period_words = spec.name == "AGGREGATE";
             lexer.colon = matches!(
                 spec.name,

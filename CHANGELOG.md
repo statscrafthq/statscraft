@@ -49,6 +49,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - MATRIX: the tables PRINT and DISPLAY made before an error in the program still show, and an error writing a file of SAVE, MSAVE or WRITE at END MATRIX points to the statement that named the file.
 - RENAME VARIABLES and the RENAME subcommand of GET, SAVE and the file-combining commands refuse a new name that starts with #: such a name makes a scratch variable, so the variable and its values were dropped at the next data pass.
 - SAVE splits a document line longer than 80 bytes into lines of at most 80 bytes between characters; the end of such a line was lost, and a letter at the edge could be cut in two.
+- PRINT, PRINT EJECT, WRITE, DATA LIST and REPEATING DATA read a column skip such as 1X at any place in a format list; among the first words after the command name it was an invalid number.
 
 ## 0.62.0 (2026-12-08)
 
