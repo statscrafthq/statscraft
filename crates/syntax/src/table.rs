@@ -5722,10 +5722,10 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "GGRAPH",
         summary: "A chart from a graph dataset and a chart program in BEGIN GPL: bars (clustered, stacked), lines, areas, points, a pie or a histogram.",
-        syntax: "GGRAPH /GRAPHDATASET NAME=\"name\" VARIABLES=item ... [TRANSFORM=NO | VARSTOCASES(SUMMARY=\"n\" INDEX=\"n\" [HIGH=\"n\" LOW=\"n\"])]\n\
+        syntax: "GGRAPH /GRAPHDATASET NAME=\"name\" [DATASET=name | *] VARIABLES=item ... [TRANSFORM=NO | VARSTOCASES(SUMMARY=\"n\" INDEX=\"n\" [HIGH=\"n\" LOW=\"n\"])]\n\
                  \x20             [MISSING=LISTWISE | VARIABLEWISE] [REPORTMISSING=NO | YES] [CASELIMIT=n]\n\
                  \x20             [DATAFILTER=var(VALUES=value ... | ALL [UNLABELED=INCLUDE | EXCLUDE]) ...]\n\
-                 \x20      /GRAPHSPEC SOURCE=INLINE [LABEL=\"text\"].\n\
+                 \x20      /GRAPHSPEC SOURCE=INLINE | GPLFILE(\"file\") [LABEL=\"text\"].\n\
                  BEGIN GPL\n\
                  chart program\n\
                  END GPL.\n\
@@ -5758,7 +5758,10 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  in quotes; the text ALL in quotes). A value not listed stays when it has no value label, unless\n\
                  UNLABELED=EXCLUDE. VALUES=ALL keeps the values without a label, or with UNLABELED=EXCLUDE those with\n\
                  one. A system-missing value passes; the missing-value rules decide about it.\n\
-                 Each GRAPHSPEC takes the next BEGIN GPL block; both stand right after the command. In the chart\n\
+                 DATASET=name takes the cases of another open dataset as they are: FILTER, USE, SPLIT FILE, pending\n\
+                 transformations and dropping cases whose weight is 0 or less apply to the active dataset only (*).\n\
+                 Each GRAPHSPEC with SOURCE=INLINE takes the next BEGIN GPL block; both stand right after the\n\
+                 command. GPLFILE reads the chart program from a file instead. In the chart\n\
                  program: SOURCE: s=userSource(id(\"name\")); DATA: x=col(source(s), name(\"column\")\n\
                  [, unit.category()]); GUIDE: axis(dim(1 | 2), label(\"text\") | null()), legend(aesthetic(...),\n\
                  label(\"text\")), text.title, text.subtitle, text.footnote(label(\"text\")); SCALE: linear(dim(2),\n\

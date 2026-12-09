@@ -7,10 +7,10 @@ A chart from a graph dataset and a chart program in BEGIN GPL: bars (clustered, 
 ## Syntax
 
 ```text
-GGRAPH /GRAPHDATASET NAME="name" VARIABLES=item ... [TRANSFORM=NO | VARSTOCASES(SUMMARY="n" INDEX="n" [HIGH="n" LOW="n"])]
+GGRAPH /GRAPHDATASET NAME="name" [DATASET=name | *] VARIABLES=item ... [TRANSFORM=NO | VARSTOCASES(SUMMARY="n" INDEX="n" [HIGH="n" LOW="n"])]
               [MISSING=LISTWISE | VARIABLEWISE] [REPORTMISSING=NO | YES] [CASELIMIT=n]
               [DATAFILTER=var(VALUES=value ... | ALL [UNLABELED=INCLUDE | EXCLUDE]) ...]
-       /GRAPHSPEC SOURCE=INLINE [LABEL="text"].
+       /GRAPHSPEC SOURCE=INLINE | GPLFILE("file") [LABEL="text"].
 ```
 
 BEGIN GPL chart program END GPL.
@@ -27,7 +27,9 @@ A multiple response set (from MRSETS) is a category column named after it, \$ in
 
 DATAFILTER keeps the cases whose value of each named variable is listed in VALUES (text as words or in quotes; the text ALL in quotes). A value not listed stays when it has no value label, unless UNLABELED=EXCLUDE. VALUES=ALL keeps the values without a label, or with UNLABELED=EXCLUDE those with one. A system-missing value passes; the missing-value rules decide about it.
 
-Each GRAPHSPEC takes the next BEGIN GPL block; both stand right after the command. In the chart program: SOURCE: s=userSource(id("name")); DATA: x=col(source(s), name("column") \[, unit.category()\]); GUIDE: axis(dim(1 \| 2), label("text") \| null()), legend(aesthetic(...), label("text")), text.title, text.subtitle, text.footnote(label("text")); SCALE: linear(dim(2), include(0), max(n)), cat(dim(n) \| aesthetic(...), include("value", ...)), which adds categories; COORD: rect(dim(1,2), cluster(3)) clusters, transpose() lays bars across, polar.theta() makes a pie; ELEMENT: interval, interval.dodge, interval.stack, line, area, area.stack or point with position(x\*y) or position(x\*y\*z) with cluster, and color(variable) for a series per category or color("name") to name the series. Several rows on one point need summary.count, mean, sum, median, mode, min, max or percent around the position; position(summary.count(bin.rect(x))) is a histogram and line(position(density.normal(x))) adds its normal curve. point over two scale variables is a scatterplot. interval(position(region.spread.range(x\*(low+high)))), with shape(shape.ibeam) allowed, adds error bars around the values of the other element over the same categories. Other statements and settings give a warning and are skipped.
+DATASET=name takes the cases of another open dataset as they are: FILTER, USE, SPLIT FILE, pending transformations and dropping cases whose weight is 0 or less apply to the active dataset only (\*).
+
+Each GRAPHSPEC with SOURCE=INLINE takes the next BEGIN GPL block; both stand right after the command. GPLFILE reads the chart program from a file instead. In the chart program: SOURCE: s=userSource(id("name")); DATA: x=col(source(s), name("column") \[, unit.category()\]); GUIDE: axis(dim(1 \| 2), label("text") \| null()), legend(aesthetic(...), label("text")), text.title, text.subtitle, text.footnote(label("text")); SCALE: linear(dim(2), include(0), max(n)), cat(dim(n) \| aesthetic(...), include("value", ...)), which adds categories; COORD: rect(dim(1,2), cluster(3)) clusters, transpose() lays bars across, polar.theta() makes a pie; ELEMENT: interval, interval.dodge, interval.stack, line, area, area.stack or point with position(x\*y) or position(x\*y\*z) with cluster, and color(variable) for a series per category or color("name") to name the series. Several rows on one point need summary.count, mean, sum, median, mode, min, max or percent around the position; position(summary.count(bin.rect(x))) is a histogram and line(position(density.normal(x))) adds its normal curve. point over two scale variables is a scatterplot. interval(position(region.spread.range(x\*(low+high)))), with shape(shape.ibeam) allowed, adds error bars around the values of the other element over the same categories. Other statements and settings give a warning and are skipped.
 
 ## Example
 

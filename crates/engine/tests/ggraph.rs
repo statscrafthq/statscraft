@@ -634,3 +634,62 @@ fn datafilter_keeps_the_listed_values() {
     let excluded = labelled.replace("(VALUES=1)", "(VALUES=1 UNLABELED=EXCLUDE)");
     close(&run(&excluded).series[0].values, &[4.0]);
 }
+
+#[test]
+fn a_program_file_and_another_open_dataset() {
+    let dir = std::env::temp_dir().join(format!("statscraft-ggraph-files-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("bars.gpl");
+    std::fs::write(
+        &file,
+        format!(
+            "SOURCE: s=userSource(id(\"h\"))\n{FIELD}\n\
+             DATA: count=col(source(s), name(\"COUNT\"))\n\
+             ELEMENT: interval(position(field*count))\n"
+        ),
+    )
+    .unwrap();
+    let file = file.display().to_string();
+    // the orchard data is named and stays open; the active dataset is another one
+    let source = format!(
+        "{DATA}DATASET NAME orchard.\nDATA LIST FREE /k.\nBEGIN DATA\n1 2\nEND DATA.\n\
+         GGRAPH /GRAPHDATASET NAME=\"h\" DATASET=orchard VARIABLES=field COUNT()\n\
+         /GRAPHSPEC SOURCE=GPLFILE(\"{file}\")\n\
+         /GRAPHSPEC SOURCE=INLINE.\n\
+         BEGIN GPL\nSOURCE: s=userSource(id(\"h\"))\n{FIELD}\n\
+         DATA: count=col(source(s), name(\"COUNT\"))\n\
+         ELEMENT: point(position(field*count))\nEND GPL.\n"
+    );
+    let (commands, errors) = parse(&source);
+    assert!(errors.is_empty(), "{errors:?}");
+    let mut engine = Engine::default();
+    for command in &commands {
+        engine
+            .execute(&command.command)
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+    let charts = engine.take_charts();
+    // the file's bars, then the block's points, both of the orchard with its weight
+    assert_eq!(charts.len(), 2);
+    assert_eq!(charts[0].kind, ChartKind::Bar);
+    for chart in &charts {
+        assert_eq!(labels(chart), ["North", "South", "East"]);
+        close(&chart.series[0].values, &[4.0, 2.0, 2.0]);
+    }
+    // a file that is not there, and a dataset that is not open
+    let missing = format!(
+        "{DATA}GGRAPH /GRAPHDATASET NAME=\"h\" VARIABLES=field COUNT()\n\
+         /GRAPHSPEC SOURCE=GPLFILE(\"{file}.none\")."
+    );
+    let (commands, _) = parse(&missing);
+    let mut engine = Engine::default();
+    let failed = commands
+        .iter()
+        .map(|c| engine.execute(&c.command))
+        .find_map(Result::err)
+        .expect("an error");
+    assert!(failed.to_string().contains("cannot read the chart program"), "{failed}");
+    let no_set = error(&program("field COUNT() DATASET=elsewhere", FIELD));
+    assert!(no_set.contains("DATASET=elsewhere names no open dataset"), "{no_set}");
+    std::fs::remove_dir_all(&dir).ok();
+}

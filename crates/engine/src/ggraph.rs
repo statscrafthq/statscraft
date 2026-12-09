@@ -16,6 +16,9 @@
 //! - TRANSFORM=VARSTOCASES turns the functions into rows: an index column numbers them and a
 //!   summary column holds their values; the other variables stay as they are.
 //! - CASELIMIT keeps the first rows of the graph dataset only.
+//! - DATASET=name takes another open dataset as it stands: FILTER, USE, SPLIT FILE, pending
+//!   and temporary transformations and the leaving out of cases with a weight of 0 or less hold
+//!   for the active dataset only. GPLFILE reads the chart program from a file.
 //! - A multiple response set among the variables is a categorical column whose categories a
 //!   case can have several of, or none: the variables of a dichotomy set that hold its counted
 //!   value, or the values of the variables of a category set. A case counts once in each of its
@@ -68,7 +71,7 @@ use crate::{Engine, Error, Table};
 use statscraft_data::{Dataset, Measure, Value, Variable};
 use statscraft_syntax::{
     Bounds, Command, DataFilter, ErrorFn, FilterValue, Ggraph, GplExpr, GplProgram, GraphDataset,
-    GraphFunction as F, GraphInterval, GraphItem, GraphStat,
+    GraphFunction as F, GraphInterval, GraphItem, GraphStat, read_gpl,
 };
 use std::cmp::Ordering;
 use std::collections::HashMap;
@@ -84,7 +87,7 @@ impl Engine {
     /// GGRAPH waits for the BEGIN GPL block of each GRAPHSPEC and runs with the last one.
     pub(crate) fn gpl_step(&mut self, command: &Command) -> Result<GplStep, Error> {
         match command {
-            Command::Ggraph(g) if g.programs.len() < g.specs.len() => {
+            Command::Ggraph(g) if g.programs.len() < inline(g) => {
                 if self.ggraph.replace((**g).clone()).is_some() {
                     self.warn(NOT_DRAWN);
                 }
@@ -99,7 +102,7 @@ impl Engine {
                     ));
                 };
                 g.programs.push((**program).clone());
-                if g.programs.len() < g.specs.len() {
+                if g.programs.len() < inline(&g) {
                     self.ggraph = Some(g);
                     return Ok(GplStep::Wait);
                 }
@@ -120,18 +123,45 @@ impl Engine {
             .iter()
             .map(|s| format!("GGRAPH: {s} is not supported and is skipped"))
             .collect();
+        // the chart program of each GRAPHSPEC: from its file, or the next BEGIN GPL block
+        let mut blocks = command.programs.iter();
+        let mut programs = Vec::new();
+        for spec in &command.specs {
+            match &spec.file {
+                Some(file) => {
+                    let text = std::fs::read_to_string(self.path(file)).map_err(|e| {
+                        Error(format!("GGRAPH: cannot read the chart program {file}: {e}"))
+                    })?;
+                    let lines: Vec<(u32, String)> = (text.lines().enumerate())
+                        .map(|(i, line)| (i as u32 + 1, line.to_string()))
+                        .collect();
+                    programs.push(read_gpl(&lines));
+                }
+                None => programs.extend(blocks.next().cloned()),
+            }
+        }
         let charts = {
-            let data = self.active()?;
-            let weights = case_weights(data)?;
+            let active = self.active()?;
             let shown = self.shown();
-            let numbers = self.case_numbers.as_deref();
-            let sets = command
-                .datasets
-                .iter()
-                .map(|set| build(data, set, weights.as_deref(), &shown, numbers))
-                .collect::<Result<Vec<_>, _>>()?;
+            let mut sets = Vec::new();
+            for set in &command.datasets {
+                // another dataset is used as it stands: FILTER, USE, SPLIT FILE, the pending
+                // transformations and the leaving out of cases without a positive weight
+                // belong to the active one only
+                let (data, numbers, own) = match &set.dataset {
+                    Some(name) if !self.is_active_name(name) => {
+                        let data = self.named_dataset(name).ok_or_else(|| {
+                            Error(format!("GGRAPH: DATASET={name} names no open dataset"))
+                        })?;
+                        (data, None, false)
+                    }
+                    _ => (active, self.case_numbers.as_deref(), true),
+                };
+                let weights = case_weights(data)?;
+                sets.push(build(data, set, (weights.as_deref(), own), &shown, numbers)?);
+            }
             let mut charts = Vec::new();
-            for (spec, program) in command.specs.iter().zip(&command.programs) {
+            for (spec, program) in command.specs.iter().zip(&programs) {
                 let mut chart = draw(&sets, program, &shown, &mut warnings)?;
                 chart.outline = spec.label.clone();
                 charts.push(chart);
@@ -144,6 +174,11 @@ impl Engine {
         self.charts.extend(charts);
         Ok(Vec::new())
     }
+}
+
+/// How many GRAPHSPEC subcommands take their program from a BEGIN GPL block.
+fn inline(g: &Ggraph) -> usize {
+    g.specs.iter().filter(|s| s.file.is_none()).count()
 }
 
 const NOT_DRAWN: &str = "GGRAPH drew nothing: the BEGIN GPL block of each GRAPHSPEC with \
@@ -446,7 +481,7 @@ type Pairs = Vec<(f64, f64)>;
 fn build<'a>(
     data: &'a Dataset,
     set: &GraphDataset,
-    weights: Option<&[f64]>,
+    (weights, active): (Option<&[f64]>, bool),
     shown: &Shown,
     numbers: Option<&[usize]>,
 ) -> Result<Set<'a>, Error> {
@@ -455,7 +490,7 @@ fn build<'a>(
         .map(|f| Ok((data.variable(&f.variable)?, f)))
         .collect::<Result<Vec<_>, Error>>()?;
     let cases: Vec<usize> = (0..data.case_count())
-        .filter(|&c| weight(c) > 0.0 && filters.iter().all(|(v, f)| kept(v, f, c)))
+        .filter(|&c| (!active || weight(c) > 0.0) && filters.iter().all(|(v, f)| kept(v, f, c)))
         .collect();
     // the multiple response sets, each with its column
     let mut sets: Vec<(MrSet, Column)> = Vec::new();

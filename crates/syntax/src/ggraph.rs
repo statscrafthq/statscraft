@@ -14,7 +14,9 @@
 //!   the summary only). A level runs from 50 to below 100; a multiplier is a whole number above 0.
 //! - A function among the variables makes the data a summary by the other variables;
 //!   CASEVALUE keeps one row per case and does not mix with the summary functions.
-//! - GRAPHSPEC SOURCE=INLINE takes its chart program from the BEGIN GPL block that follows.
+//! - GRAPHSPEC SOURCE=INLINE takes its chart program from the BEGIN GPL block that follows;
+//!   SOURCE=GPLFILE("file") reads it from a file. DATASET=name takes the graph dataset from an
+//!   open dataset other than the active one; DATASET=* is the active one.
 //! - A multiple response set ($name, with an optional [NAME="new"]) may stand among the
 //!   variables; it needs a function other than CASEVALUE. RESPONSES() counts the responses of a
 //!   dichotomy set, RESPONSES(DUP) or RESPONSES(NODUP) those of a category set (NODUP when no
@@ -56,6 +58,8 @@ pub struct GraphDataset {
     pub case_limit: usize,
     /// DATAFILTER, one entry per variable.
     pub filters: Vec<DataFilter>,
+    /// DATASET=name; None for the active dataset (no DATASET, or DATASET=*).
+    pub dataset: Option<String>,
 }
 
 /// One variable of DATAFILTER: the values it keeps.
@@ -150,6 +154,8 @@ pub enum GraphStat {
 pub struct GraphSpec {
     /// LABEL: the name of the chart in the outline.
     pub label: Option<String>,
+    /// SOURCE=GPLFILE: the file of the chart program; None for SOURCE=INLINE.
+    pub file: Option<String>,
 }
 
 /// The statements between BEGIN GPL and END GPL.
@@ -614,15 +620,17 @@ fn graph_dataset(p: &mut Parser) -> PResult<GraphDataset> {
         report_missing: false,
         case_limit: 1_000_000,
         filters: Vec::new(),
+        dataset: None,
     };
     let start = p.span();
     while !crate::procedures::at_end(p) {
         if keyword(p, "NAME")? {
             set.name = p.string("the name of the graph dataset in quotes")?;
         } else if keyword(p, "DATASET")? {
-            if !p.eat(Punct::Star) {
-                return Err(not_yet(p.span(), "DATASET with a name"));
-            }
+            set.dataset = match p.eat(Punct::Star) {
+                true => None,
+                false => Some(p.name("a dataset name or *")?),
+            };
         } else if keyword(p, "VARIABLES")? {
             set.items = items(p)?;
         } else if keyword(p, "DATAFILTER")? {
@@ -707,7 +715,10 @@ fn graph_dataset(p: &mut Parser) -> PResult<GraphDataset> {
 }
 
 fn graph_spec(p: &mut Parser, skipped: &mut Vec<String>) -> PResult<GraphSpec> {
-    let mut spec = GraphSpec { label: None };
+    let mut spec = GraphSpec {
+        label: None,
+        file: None,
+    };
     let mut inline = false;
     let start = p.span();
     while !crate::procedures::at_end(p) {
@@ -715,10 +726,18 @@ fn graph_spec(p: &mut Parser, skipped: &mut Vec<String>) -> PResult<GraphSpec> {
             let at = p.span();
             if p.eat_word("INLINE") {
                 inline = true;
+                spec.file = None;
+                continue;
+            }
+            if p.eat_word("GPLFILE") {
+                p.expect(Punct::LParen)?;
+                spec.file = Some(p.string("a file name in quotes")?);
+                p.expect(Punct::RParen)?;
+                inline = true;
                 continue;
             }
             let Some(w) = word(p) else {
-                return Err(p.unexpected(&["INLINE"]));
+                return Err(p.unexpected(&["INLINE", "GPLFILE"]));
             };
             return Err(not_yet(at, &format!("SOURCE={}", w.to_uppercase())));
         } else if keyword(p, "LABEL")? {
@@ -743,7 +762,8 @@ fn graph_spec(p: &mut Parser, skipped: &mut Vec<String>) -> PResult<GraphSpec> {
         }
     }
     if !inline {
-        return Err(SyntaxError::new(start, "GRAPHSPEC needs SOURCE=INLINE"));
+        let message = "GRAPHSPEC needs SOURCE=INLINE or SOURCE=GPLFILE(\"file\")";
+        return Err(SyntaxError::new(start, message));
     }
     Ok(spec)
 }
@@ -790,7 +810,8 @@ pub(crate) fn ggraph(p: &mut Parser) -> PResult<Command> {
     }
     p.finish(&["'/'"])?;
     if command.specs.is_empty() {
-        let message = "GGRAPH needs GRAPHSPEC SOURCE=INLINE with its BEGIN GPL block";
+        let message =
+            "GGRAPH needs GRAPHSPEC SOURCE=INLINE with its BEGIN GPL block, or SOURCE=GPLFILE";
         return Err(SyntaxError::new(p.span(), message));
     }
     Ok(Command::Ggraph(Box::new(command)))

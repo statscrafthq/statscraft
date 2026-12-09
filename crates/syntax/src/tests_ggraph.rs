@@ -220,8 +220,8 @@ fn errors_name_what_is_not_supported() {
         "a multiple response set in VARIABLES needs a function such as COUNT()"
     );
     assert_eq!(
-        err("GGRAPH /GRAPHDATASET NAME=\"g\" VARIABLES=a /GRAPHSPEC SOURCE=GPLFILE(\"x.gpl\")."),
-        "SOURCE=GPLFILE of GGRAPH is not supported"
+        err("GGRAPH /GRAPHDATASET NAME=\"g\" VARIABLES=a /GRAPHSPEC SOURCE=VIZMLFILE(\"x\")."),
+        "SOURCE=VIZMLFILE of GGRAPH is not supported"
     );
     assert_eq!(
         err("GGRAPH /GRAPHDATASET VARIABLES=a /GRAPHSPEC SOURCE=INLINE."),
@@ -325,5 +325,23 @@ fn reads_sets_responses_and_datafilter() {
                 unlabeled: true,
             },
         ]
+    );
+}
+
+#[test]
+fn reads_a_named_dataset_and_a_program_file() {
+    let g = ggraph(
+        "GGRAPH /GRAPHDATASET NAME=\"g\" DATASET=shop VARIABLES=a COUNT()\n\
+         /GRAPHDATASET NAME=\"h\" DATASET=* VARIABLES=a COUNT()\n\
+         /GRAPHSPEC SOURCE=GPLFILE('bars.gpl') LABEL=\"Bars\".",
+    );
+    assert_eq!(g.datasets[0].dataset.as_deref(), Some("shop"));
+    assert_eq!(g.datasets[1].dataset, None);
+    assert_eq!(
+        g.specs,
+        [GraphSpec {
+            label: Some("Bars".into()),
+            file: Some("bars.gpl".into())
+        }]
     );
 }
