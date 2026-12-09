@@ -1,3 +1,6 @@
 - [REGRESSION](docs/commands/regression.md) treats a dependent whose spread is negligible next to its mean as constant also after MISSING=MEANSUBSTITUTION or with REGWGT, and with MISSING=PAIRWISE and REGWGT the intercept's variance rests on the same pair of variables as the case count.
 - [GENLOG](docs/commands/genlog.md) and [LOGLINEAR](docs/commands/loglinear.md) mark the same parameters as infinite whether a covariate is near 0 or shifted far from it, such as x + 1000000.
 - [GLM](docs/commands/glm.md) repeated measures with MMATRIX and PRINT=TEST(MMATRIX) also shows the transformation that WSFACTOR builds, after the MMATRIX one.
+- [LOGLINEAR](docs/commands/loglinear.md) applies MISSING to the designs after it, like its other subcommands, so `/MISSING=INCLUDE /DESIGN /MISSING=EXCLUDE /DESIGN` fits the first model with user-missing values and the second without; each setting gets its own Data Information table. Before, the last MISSING held for every design.
+- [MANOVA](docs/commands/manova.md) repeated measures with an error that has fewer degrees of freedom than the transformed variables leaves the eigenvalues and the dimension reduction empty together with the multivariate tests.
+- [SURVIVAL](docs/commands/survival.md) comparisons say a test was left empty for its small total weight only under the table that has one.
