@@ -626,10 +626,32 @@ impl Pre {
         else {
             return;
         };
+        // the token that names the file, as written
+        let named = match code.iter().position(|t| t.kind == Kind::Id && t.is("FILE")) {
+            Some(k) if code.get(k + 1).is_some_and(|t| t.is("=")) => code.get(k + 2),
+            Some(k) => code.get(k + 1),
+            None => bare,
+        };
         let batch = include || setting("SYNTAX").is_some_and(|s| s.eq_ignore_ascii_case("BATCH"));
         let (resolved, handle_encoding) = self.state.resolve_file(&file);
         let encoding = setting("ENCODING").or(handle_encoding.map(str::to_string));
         let path = resolve_path(base, &resolved);
+        // an INSERT inside an inserted file names its file from that file's folder, but the
+        // command itself runs (and reports a file it cannot read) from the outer syntax's
+        // folder: it gets the whole path
+        if origin.is_some()
+            && let Some(token) = named.filter(|t| t.kind == Kind::Str)
+        {
+            let whole = std::path::absolute(&path).unwrap_or_else(|_| path.clone());
+            let quoted = format!("'{}'", whole.display().to_string().replace('\'', "''"));
+            let line = self.out.iter_mut().rev().find_map(|piece| match piece {
+                Piece::Line(line) if line.text.contains(token.text.as_str()) => Some(line),
+                _ => None,
+            });
+            if let Some(line) = line {
+                line.text = line.text.replacen(token.text.as_str(), &quoted, 1);
+            }
+        }
         let Ok(bytes) = std::fs::read(&path) else {
             return;
         };

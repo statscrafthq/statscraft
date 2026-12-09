@@ -159,10 +159,14 @@ impl Engine {
         self.session.macros.resolve_file(file).1.map(str::to_string)
     }
 
-    /// `relative_base` for syntax files, with "." for the process's folder.
+    /// `relative_base` for syntax files as a whole path. No folder, or the empty one of a
+    /// syntax file named without a folder, is the process's folder.
     pub(crate) fn syntax_folder(&self) -> PathBuf {
-        self.relative_base(true)
-            .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
+        let folder = self
+            .relative_base(true)
+            .filter(|d| !d.as_os_str().is_empty())
+            .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
+        std::path::absolute(&folder).unwrap_or(folder)
     }
 
     /// The value of a setting: as SET gave it, else its default.

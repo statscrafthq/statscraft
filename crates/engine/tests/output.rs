@@ -205,6 +205,41 @@ fn clear_transformations_drops_a_write_behind_commands_that_take_effect_at_once(
 }
 
 #[test]
+fn an_insert_inside_an_inserted_file_starts_from_that_files_folder() {
+    let dir = folder("nested-insert");
+    let q = dir.join("q");
+    std::fs::create_dir_all(&q).unwrap();
+    std::fs::write(q.join("b.sps"), "ECHO 'inner b'.\n").unwrap();
+    std::fs::write(q.join("a.sps"), "INSERT FILE='b.sps'.\n").unwrap();
+    let mut s = Session::default();
+    s.set_base_dir(Some(dir.clone()));
+    let result = run(&mut s, "INSERT FILE='q/a.sps'.\nINCLUDE FILE='q/a.sps'.");
+    let texts: Vec<String> = tables(&result).iter().map(|t| text(&t.rows[0][0])).collect();
+    assert_eq!(texts, ["inner b", "inner b"]);
+    // a file the inner INSERT cannot find is named with its whole path
+    std::fs::write(q.join("c.sps"), "INSERT FILE='gone.sps'.\n").unwrap();
+    let message = fails(&mut s, "INSERT FILE='q/c.sps'.");
+    let gone = q.join("gone.sps").display().to_string();
+    assert!(message.contains(&gone), "{message}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_syntax_file_named_without_a_folder_runs_from_the_current_folder() {
+    // the folder of `statscraft run file.sps` is empty: SHOW DIRECTORY shows the current
+    // folder, and CD finds its folder from there
+    let here = std::env::current_dir().unwrap().display().to_string();
+    let mut s = Session::default();
+    s.set_base_dir(Some(PathBuf::new()));
+    let result = run(
+        &mut s,
+        "SHOW DIRECTORY.\nCD 'no-such-folder-of-statscraft'.\nSHOW DIRECTORY.",
+    );
+    let shown: Vec<String> = tables(&result).iter().map(|t| text(&t.rows[0][1])).collect();
+    assert_eq!(shown, [here.clone(), here]);
+}
+
+#[test]
 fn erase_and_permissions_work_on_files() {
     let dir = folder("files");
     let file = dir.join("old.txt");
