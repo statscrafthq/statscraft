@@ -4515,7 +4515,11 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  case with valid predictors, LATENTFACTORS (loadings and weights of each variable) and\n\
                  PREDICTORS (coefficients and VIP of each predictor column). Under SPLIT FILE every group is fitted\n\
                  and the datasets hold the groups one after the other, with the split variables in front (the\n\
-                 case number is that of the whole file). No plots.",
+                 case number is that of the whole file). Each dataset comes with a plot. CASES plots the X\n\
+                 scores of the cases (labelled by ID or case number) and LATENTFACTORS the weights of the\n\
+                 predictor columns and the dependents, with one axis per latent factor: a line for one factor, a\n\
+                 scatter for two, a scatterplot matrix for more. PREDICTORS plots one line per predictor column\n\
+                 through its VIP after each factor.",
         example: "PLS yield MLEVEL=S quality MLEVEL=N REFERENCE=FIRST BY plot WITH rain sun soil_ph /CRITERIA LATENTFACTORS=3 /OUTDATASET CASES=plsCases.",
         parse: pls::pls,
     },

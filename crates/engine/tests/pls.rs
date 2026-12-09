@@ -10,6 +10,8 @@
 use crate::common::find_table as find;
 use crate::common::{run, run_error};
 use statscraft_data::{Dataset, Values};
+use statscraft_engine::chart::ChartKind;
+use statscraft_engine::plot::Plot;
 use statscraft_engine::{Cell, Engine, Table};
 
 fn cell(table: &Table, row: &str, column: &str) -> f64 {
@@ -279,6 +281,41 @@ PLS y1 y2 BY g WITH x1 x3 /CRITERIA LATENTFACTORS=3
     let vip = numbers(coefficients, "VIP_2");
     assert_eq!(vip[0], None);
     close(vip[2].unwrap(), C.vip[5 + 1], "VIP");
+    // each dataset comes with its plot, from the same numbers: three factors give scatterplot
+    // matrices of the X scores and of the weights, and the VIP is a line per predictor column
+    let charts = engine.take_charts();
+    let titles: Vec<&str> = charts.iter().map(|c| c.title.as_str()).collect();
+    assert_eq!(
+        titles,
+        [
+            "Latent Factor Scores",
+            "Latent Factor Weights",
+            "Variable Importance by Latent Factor"
+        ]
+    );
+    let Some(Plot::Matrix { variables, groups }) = &charts[0].plot else {
+        panic!("{:?}", charts[0].plot)
+    };
+    assert_eq!(variables[2].title, "Latent factor 3");
+    assert_eq!(groups[0].cases.len(), 16);
+    assert_eq!(groups[0].cases[1].label.as_deref(), Some("2"));
+    for i in 0..15 {
+        close(groups[0].cases[i].values[1], C.t[15 + i], "plotted X score 2");
+    }
+    let Some(Plot::Matrix { groups, .. }) = &charts[1].plot else {
+        panic!("{:?}", charts[1].plot)
+    };
+    let names: Vec<&str> = groups.iter().map(|g| g.name.as_str()).collect();
+    assert_eq!(names, ["Predictors", "Dependent variables"]);
+    assert_eq!(groups[0].cases[1].label.as_deref(), Some("[g=2]"));
+    close(groups[0].cases[1].values[0], C.w[1], "plotted weight");
+    close(groups[1].cases[0].values[0], C.c[0], "plotted Y weight");
+    let lines = &charts[2];
+    assert_eq!(lines.kind, ChartKind::Line);
+    assert_eq!(lines.categories.len(), 3);
+    assert_eq!(lines.series.len(), 5);
+    assert_eq!(lines.series[1].name, "[g=2]");
+    close(lines.series[1].values[1], C.vip[5 + 1], "plotted VIP");
 }
 
 #[test]
@@ -339,6 +376,15 @@ fn pls_interactions_and_id() {
     );
     let out = named(&engine, "out");
     assert_eq!(numbers(out, "x2")[..3], [Some(10.0), Some(14.0), Some(9.0)]);
+    // two factors: the scores are a scatter, each case labelled by its ID value
+    let charts = engine.take_charts();
+    assert_eq!(charts.len(), 1);
+    let Some(Plot::Points { groups, .. }) = &charts[0].plot else {
+        panic!("{:?}", charts[0].plot)
+    };
+    let first = groups[0].points[0].label.as_deref().unwrap_or_default();
+    assert!(first.starts_with("10"), "{first}");
+    assert_eq!(charts[0].value_axis.title, "Latent factor 2");
 }
 
 #[test]

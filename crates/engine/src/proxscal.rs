@@ -1371,7 +1371,19 @@ fn decomposition(
 /// The objects in a space: a scatter in two dimensions, a scatterplot matrix in more, the
 /// points on a line in one.
 pub(crate) fn space_chart(title: String, objects: &[String], z: &Matrix, p: usize) -> Chart {
-    let axis = |d: usize| Axis::titled(format!("Dimension {d}"));
+    let rows = objects.iter().cloned().zip(z.iter().cloned()).collect();
+    labelled_space(title, "Dimension", vec![("Objects".into(), rows)], p)
+}
+
+/// Labelled points in groups on `p` axes named "`axis` 1", "`axis` 2", ...: a scatter in two
+/// dimensions, a scatterplot matrix in more, the points on a line in one.
+pub(crate) fn labelled_space(
+    title: String,
+    axis: &str,
+    groups: Vec<(String, Vec<(String, Vec<f64>)>)>,
+    p: usize,
+) -> Chart {
+    let axis = |d: usize| Axis::titled(format!("{axis} {d}"));
     if p >= 3 {
         return Chart::plot(
             ChartKind::Scatter,
@@ -1380,28 +1392,35 @@ pub(crate) fn space_chart(title: String, objects: &[String], z: &Matrix, p: usiz
             Axis::titled(String::new()),
             Plot::Matrix {
                 variables: (1..=p).map(axis).collect(),
-                groups: vec![CaseGroup {
-                    name: "Objects".into(),
-                    cases: objects
-                        .iter()
-                        .zip(z)
-                        .map(|(name, r)| CaseValues {
-                            values: r.clone(),
-                            label: Some(name.clone()),
-                        })
-                        .collect(),
-                }],
+                groups: groups
+                    .into_iter()
+                    .map(|(name, rows)| CaseGroup {
+                        name,
+                        cases: rows
+                            .into_iter()
+                            .map(|(label, values)| CaseValues {
+                                values,
+                                label: Some(label),
+                            })
+                            .collect(),
+                    })
+                    .collect(),
             },
         );
     }
-    let points = objects
-        .iter()
-        .zip(z)
-        .map(|(name, r)| Point {
-            x: r[0],
-            y: r.get(1).copied().unwrap_or(0.0),
-            z: None,
-            label: Some(name.clone()),
+    let groups = groups
+        .into_iter()
+        .map(|(name, rows)| PointGroup {
+            name,
+            points: rows
+                .into_iter()
+                .map(|(label, r)| Point {
+                    x: r[0],
+                    y: r.get(1).copied().unwrap_or(0.0),
+                    z: None,
+                    label: Some(label),
+                })
+                .collect(),
         })
         .collect();
     Chart::plot(
@@ -1413,10 +1432,7 @@ pub(crate) fn space_chart(title: String, objects: &[String], z: &Matrix, p: usiz
             _ => axis(2),
         },
         Plot::Points {
-            groups: vec![PointGroup {
-                name: "Objects".into(),
-                points,
-            }],
+            groups,
             lines: Vec::new(),
             z_axis: None,
         },

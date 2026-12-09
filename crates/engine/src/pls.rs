@@ -23,8 +23,11 @@ use crate::crosstabs::{Key, categories, distinct_keys};
 use crate::descriptives::case_weights;
 use crate::glm::{Data, Effect, design, effects_of, key_value_text, parameter_name};
 use crate::matrix::{Matrix, inverse, symmetric_eigen};
+use crate::chart::{Axis, Category, Series, Statistic};
+use crate::cluster::value_text;
+use crate::proxscal::labelled_space;
 use crate::regression::table;
-use crate::{Cell, Engine, Error, Table};
+use crate::{Cell, Chart, Engine, Error, Table};
 use statscraft_data::{Dataset, Measure, Values, Variable};
 use statscraft_syntax::{Pls, PlsLevel, PlsReference, Term, Value};
 
@@ -714,6 +717,8 @@ impl Engine {
             )));
         }
         let mut made: Vec<(String, Dataset)> = Vec::new();
+        // each dataset comes with its plot
+        let mut charts: Vec<Chart> = Vec::new();
         if let Some(name) = &command.out_cases {
             let mut picked: Vec<(usize, Vec<f64>)> = Vec::new();
             for k in (0..cases).filter(|&k| x_valid[k]) {
@@ -727,6 +732,13 @@ impl Engine {
                     picked.push((k, row));
                 }
             }
+            let labels: Vec<String> = picked
+                .iter()
+                .map(|(k, _)| match &id_var {
+                    Some(v) => value_text(v, *k),
+                    None => self.case_number(*k).to_string(),
+                })
+                .collect();
             let mut out = Dataset::new(picked.len());
             match &id_var {
                 Some(v) => {
@@ -795,6 +807,20 @@ impl Engine {
                 )?;
             }
             named_column(&mut out, "DModX", "Distance to the X model", dmodx)?;
+            let rows = labels
+                .into_iter()
+                .enumerate()
+                .map(|(i, label)| {
+                    let scores = t_scores.iter().map(|t| t[i].unwrap_or(f64::NAN));
+                    (label, scores.collect())
+                })
+                .collect();
+            charts.push(labelled_space(
+                "Latent Factor Scores".into(),
+                "Latent factor",
+                vec![("Cases".into(), rows)],
+                factors,
+            ));
             for (l, values) in t_scores.into_iter().enumerate() {
                 named_column(
                     &mut out,
@@ -816,6 +842,15 @@ impl Engine {
         if let Some(name) = &command.out_factors {
             let rows = both(&fit.p, &fit.q);
             let weights = both(&fit.w, &fit.c);
+            charts.push(labelled_space(
+                "Latent Factor Weights".into(),
+                "Latent factor",
+                vec![
+                    ("Predictors".into(), weights[..n].to_vec()),
+                    ("Dependent variables".into(), weights[n..].to_vec()),
+                ],
+                factors,
+            ));
             let mut out = Dataset::new(rows.len());
             text_column(
                 &mut out,
@@ -863,11 +898,38 @@ impl Engine {
                 )?;
             }
             made.push((name.clone(), out));
+            let categories = (1..=factors)
+                .map(|l| Category {
+                    label: l.to_string(),
+                    value: Cell::Number(l as f64),
+                    missing: false,
+                    bin: None,
+                })
+                .collect();
+            let series = x_names
+                .iter()
+                .zip(&vip)
+                .map(|(name, row)| Series {
+                    name: name.clone(),
+                    statistic: Statistic::Value,
+                    variable: None,
+                    value: Cell::Empty,
+                    values: row.clone(),
+                })
+                .collect();
+            charts.push(Chart::lines(
+                "Variable Importance by Latent Factor".into(),
+                Axis::titled("Latent factors"),
+                Axis::titled("Variable importance up to the factor"),
+                categories,
+                series,
+            ));
         }
         for (name, out) in made {
             let part = self.with_split_variables("PLS", "OUTDATASET", "of the output", out)?;
             self.named_parts.push((name, part));
         }
+        self.charts.extend(charts);
         warnings.into_iter().for_each(|w| self.warn(w));
         Ok(tables)
     }
