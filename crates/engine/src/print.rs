@@ -100,6 +100,14 @@ fn put(line: &mut Vec<char>, column: usize, text: &str) {
     }
 }
 
+/// A string in an AHEX format `width` wide: two hex digits a byte, blanks (20) filling out
+/// the width.
+pub(crate) fn ahex(value: &str, width: usize) -> String {
+    let hex: String = value.bytes().map(|b| format!("{b:02X}")).collect();
+    let filler = "20".repeat(width.div_ceil(2));
+    pad(&(hex + &filler), width)
+}
+
 fn pad(text: &str, width: usize) -> String {
     let mut out: String = text.chars().take(width).collect();
     let n = out.chars().count();
@@ -468,9 +476,7 @@ impl Engine {
             Values::String(values) => {
                 let value = values.get(0);
                 if kind == "AHEX" {
-                    let hex: String = value.bytes().map(|b| format!("{b:02X}")).collect();
-                    let filler = "20".repeat(width.div_ceil(2));
-                    pad(&(hex + &filler), width)
+                    ahex(value, width)
                 } else {
                     pad(value, width)
                 }

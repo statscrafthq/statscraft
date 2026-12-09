@@ -1313,7 +1313,14 @@ impl Engine {
                         Some(x) => text(format_value(x, format, true)),
                         None => text("."),
                     },
-                    Values::String(values) => text(values.get(case - 1)),
+                    // AHEX shows the bytes as hex digits, as PRINT does
+                    Values::String(values) => match format.strip_prefix("AHEX") {
+                        Some(width) => text(crate::print::ahex(
+                            values.get(case - 1),
+                            width.parse().unwrap_or(0),
+                        )),
+                        None => text(values.get(case - 1)),
+                    },
                 });
             }
             rows.push(row);

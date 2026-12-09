@@ -478,6 +478,21 @@ impl SavFormat {
         })
     }
 
+    /// The width in bytes of a string variable with the display format `s` (not capped at 255):
+    /// the format's width, half of it for AHEX, which shows each byte as two hex digits. None
+    /// for a numeric format or one that does not parse.
+    pub fn string_width(s: &str) -> Option<usize> {
+        let s = s.trim();
+        let digits = s.find(|c: char| c.is_ascii_digit())?;
+        let kind = FormatType::from_prefix(&s[..digits])?;
+        let width: usize = s[digits..].split('.').next()?.parse().ok()?;
+        match kind {
+            FormatType::A => Some(width),
+            FormatType::Ahex => Some(width / 2),
+            _ => None,
+        }
+    }
+
     /// Render as a human-readable format string like "F8.2" or "A50".
     pub fn to_format_string(&self) -> String {
         // only time formats can show fractions of a second (TIME11.2, DATETIME23.2)

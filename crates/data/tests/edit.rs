@@ -340,8 +340,13 @@ fn measure_and_format() {
     assert_error!(
         data.set_format("plan", "A20"),
         Error::Invalid(_),
-        "plan has width 10, format A20 does not fit"
+        "plan has width 10: its format can be A10 or AHEX20, not A20; ALTER TYPE changes the width"
     );
+    // AHEX shows each byte as two hex digits: twice the width, the width itself unchanged
+    data.set_format("plan", "ahex20").unwrap();
+    assert_eq!(data.variable("plan").unwrap().format(), "AHEX20");
+    assert_eq!(data.variable("plan").unwrap().string_width(), Some(10));
+    data.set_format("plan", "A10").unwrap();
     assert_error!(
         data.set_format("nope", "F8.2"),
         Error::UnknownVariable(_),

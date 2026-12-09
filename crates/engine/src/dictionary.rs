@@ -254,6 +254,8 @@ impl Engine {
                     None => !is_string && v.format().to_uppercase().starts_with(kind.name()),
                 };
                 let same_width = only_width.is_none_or(|w| match width {
+                    // an AHEX width counts two digits a byte
+                    Some(sw) if kind == FormatType::Ahex => 2 * sw == usize::from(w),
                     Some(sw) => sw == usize::from(w),
                     None => v.format().contains(&w.to_string()),
                 });
@@ -262,7 +264,7 @@ impl Engine {
                 }
             }
             let format = match &group.to {
-                AlterTarget::Amin { plus, percent } => {
+                AlterTarget::Amin { plus, percent, hex } => {
                     let Values::String(values) = v.values() else {
                         continue; // AMIN changes strings only
                     };
@@ -272,10 +274,18 @@ impl Engine {
                     } else {
                         *plus
                     };
-                    statscraft_syntax::Format {
-                        kind: FormatType::A,
-                        width: (longest + extra.max(0.0) as usize) as u16,
-                        decimals: 0,
+                    let bytes = (longest + extra.max(0.0) as usize) as u16;
+                    match hex {
+                        true => statscraft_syntax::Format {
+                            kind: FormatType::Ahex,
+                            width: 2 * bytes,
+                            decimals: 0,
+                        },
+                        false => statscraft_syntax::Format {
+                            kind: FormatType::A,
+                            width: bytes,
+                            decimals: 0,
+                        },
                     }
                 }
                 AlterTarget::Format(format) => *format,
@@ -285,7 +295,12 @@ impl Engine {
                 text.push_str(&format!(".{}", format.decimals));
             }
             let to_string = matches!(format.kind, FormatType::A | FormatType::Ahex);
-            let new_width = usize::from(format.width).max(1);
+            // AHEX shows a byte as two hex digits: the string is half as wide as the format
+            let new_width = match format.kind {
+                FormatType::Ahex => usize::from(format.width / 2),
+                _ => usize::from(format.width),
+            }
+            .max(1);
             let old_format = v.format().to_string();
             // F5 and F5.0 are one format
             let plain = |f: &str| f.trim_end_matches(".0").to_ascii_uppercase();

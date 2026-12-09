@@ -289,10 +289,7 @@ pub(super) fn compute_layout(
             let declared_width = meta
                 .variable_formats
                 .get(name.as_str())
-                .and_then(|s| {
-                    let rest = s.trim_start_matches(|c: char| !c.is_ascii_digit());
-                    rest.split('.').next().and_then(|w| w.parse::<usize>().ok())
-                })
+                .and_then(|s| SavFormat::string_width(s))
                 .unwrap_or(format.width as usize)
                 .max(1);
 

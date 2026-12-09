@@ -566,7 +566,10 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         name: "FORMATS",
         summary: "Set the display format of variables.",
         syntax: "FORMATS varlist (format) [[/] varlist (format) ...].\n\
-                 format: type, width and optional decimals, for example F8.2, A20, DATE11.\n\
+                 format: type, width and optional decimals, for example F8.2, A20, DATE11. A string variable\n\
+                 keeps its width: its format is A with that width, or AHEX with twice it (AHEX shows each byte\n\
+                 as two hex digits, in LIST, PRINT and WRITE, for strings of up to 127 bytes); ALTER TYPE\n\
+                 changes the width.\n\
                  Output shows values in the format: DATE11 28-OCT-1990, DATE9 28-OCT-90, ADATE10 10/28/1990,\n\
                  TIME8 01:02:34, TIME5 01:02 (what the width cannot show is cut off), CCA to CCE as SET defines.\n\
                  Procedures show the mean, median, mode, minimum, maximum and percentiles of a date, time or\n\
@@ -7130,7 +7133,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "ALTER TYPE",
         summary: "Change the type, string width or format of variables.",
-        syntax: "ALTER TYPE varlist ([input =] format | AMIN [+ n[%]]) [varlist (...) ...] [/PRINT ...].\n\
+        syntax: "ALTER TYPE varlist ([input =] format | AMIN | AHEXMIN [+ n[%]]) [varlist (...) ...] [/PRINT ...].\n\
                  A string variable may get another width (A20); values longer than it are cut. A numeric\n\
                  variable may get another numeric format, or become a string holding its formatted\n\
                  values; a string may become numeric with an F, COMMA, DOT, E, DOLLAR, PCT or N format, or a\n\
@@ -7140,7 +7143,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  system-missing. A type change drops value labels and missing values.\n\
                  input = (A=, F=, A10=) limits the change to variables of that type and width.\n\
                  AMIN gives a string variable the width of its longest value, plus n bytes or n percent of\n\
-                 that width (rounded); AHEXMIN does the same.\n\
+                 that width (rounded). AHEXMIN sets the same width and the format AHEX, twice as wide; an\n\
+                 AHEX format sets half its width in bytes (AHEX8: 4 bytes).\n\
                  /PRINT=ALTEREDTYPES (the default) lists the variables whose format changed, with the old and the new\n\
                  format; ALTEREDVALUES lists the values that changed with the type or the width (every value when the\n\
                  type changed, the cut ones when only the width did), the first 25 of each variable, by case number;\n\
@@ -7692,7 +7696,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         name: "PRINT FORMATS",
         summary: "Set the print format of variables: how procedures and PRINT show them.",
         syntax: "PRINT FORMATS varlist (format) [[/] varlist (format) ...].\n\
-                 As FORMATS, but the write format stays as it is. A string variable keeps its width.",
+                 As FORMATS, but the write format stays as it is. A string variable keeps its width (A, or AHEX\n\
+                 at twice the width).",
         example: "PRINT FORMATS salary (DOLLAR8) / rate (PCT5.1).",
         parse: output::print_formats,
     },

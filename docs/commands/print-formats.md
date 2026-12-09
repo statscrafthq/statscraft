@@ -10,7 +10,7 @@ Set the print format of variables: how procedures and PRINT show them.
 PRINT FORMATS varlist (format) [[/] varlist (format) ...].
 ```
 
-As FORMATS, but the write format stays as it is. A string variable keeps its width.
+As FORMATS, but the write format stays as it is. A string variable keeps its width (A, or AHEX at twice the width).
 
 ## Example
 

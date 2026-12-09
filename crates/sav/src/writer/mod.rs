@@ -105,13 +105,10 @@ fn fill_defaults_from_schema(meta: &mut SavMetadata, schema: &arrow::datatypes::
 
         if !meta.variable_storage_widths.contains_key(name.as_str()) {
             let fmt_str = meta.variable_formats.get(name.as_str()).unwrap();
-            let sw = if let Some(rest) = fmt_str.strip_prefix('A') {
-                rest.split('.')
-                    .next()
-                    .and_then(|w| w.parse::<usize>().ok())
-                    .unwrap_or(255)
-            } else {
-                8
+            let sw = match crate::constants::SavFormat::string_width(fmt_str) {
+                Some(width) => width,
+                None if fmt_str.starts_with('A') => 255,
+                None => 8,
             };
             meta.variable_storage_widths.insert(name.clone(), sw);
         }

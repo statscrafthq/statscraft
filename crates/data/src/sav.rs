@@ -146,9 +146,9 @@ impl Dataset {
         for (name, column) in meta.variable_names.iter().zip(batch.columns()) {
             let format = meta.variable_formats.swap_remove(name).unwrap_or_default();
             let width = (column.data_type() == &DataType::Utf8View).then(|| {
-                // the declared width is in the format (A10); the reader's storage width is padded
-                let digits = format.trim_start_matches(|c: char| c.is_ascii_alphabetic());
-                digits.parse().unwrap_or(0)
+                // the declared width is in the format (A10, AHEX20 for 10 bytes); the reader's
+                // storage width is padded
+                statscraft_sav::constants::SavFormat::string_width(&format).unwrap_or(0)
             });
             variables.push(VariableDef {
                 name: name.clone(),
@@ -388,13 +388,25 @@ pub(crate) fn canonical_format(format: &str, def: &VariableDef) -> Result<String
     let parsed = SavFormat::from_string(format).ok_or_else(invalid)?;
     let kind = parsed.format_type;
     match def.width {
-        // a display format cannot change the width of a string variable
+        // a display format cannot change the width of a string variable: A shows it as it is,
+        // AHEX each byte as two hex digits, so AHEX is exactly twice as wide
         Some(width) if format.trim().eq_ignore_ascii_case(&format!("A{width}")) => {
             Ok(format!("A{width}"))
         }
+        // a data file keeps a format's width in one byte: AHEX reaches strings of 127 bytes
+        Some(width) if format.trim().eq_ignore_ascii_case(&format!("AHEX{}", 2 * width)) => {
+            match width <= 127 {
+                true => Ok(format!("AHEX{}", 2 * width)),
+                false => Err(Error::Invalid(format!(
+                    "{} has width {width}: AHEX shows strings of at most 127 bytes",
+                    def.name
+                ))),
+            }
+        }
         Some(width) if kind.is_string() => Err(Error::Invalid(format!(
-            "{} has width {width}, format {format} does not fit",
-            def.name
+            "{} has width {width}: its format can be A{width} or AHEX{}, not {format}; ALTER TYPE changes the width",
+            def.name,
+            2 * width
         ))),
         Some(_) => Err(def.wrong_type("numeric")),
         None if kind.is_string() => Err(def.wrong_type("string")),

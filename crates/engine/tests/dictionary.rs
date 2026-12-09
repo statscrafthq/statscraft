@@ -382,3 +382,49 @@ fn dictionary_commands_inside_do_if_and_loop_take_effect_at_once() {
         assert!(errors[0].message.contains("before or after the block"), "{errors:?}");
     }
 }
+
+#[test]
+fn ahex_shows_a_string_in_hex_at_twice_its_width() {
+    let mut s = session();
+    // FORMATS switches a string between A and AHEX, which is exactly twice as wide
+    let result = run(&mut s, "FORMATS code (AHEX12).\nLIST VARIABLES=code.");
+    let data = s.dataset().unwrap();
+    let code = data.variable("code").unwrap();
+    assert_eq!((code.format(), code.string_width()), ("AHEX12", Some(6)));
+    let listed: Vec<String> = result
+        .commands
+        .iter()
+        .flat_map(|c| &c.tables)
+        .flat_map(|t| &t.rows)
+        .flatten()
+        .filter_map(|cell| match cell {
+            statscraft_engine::Cell::Text(t) => Some(t.clone()),
+            _ => None,
+        })
+        .collect();
+    // "x7" is 78 37, then blanks
+    assert!(listed.iter().any(|t| t == "783720202020"), "{listed:?}");
+    // the width itself stays: another AHEX width is refused
+    assert!(s.run("FORMATS code (AHEX8).", None).is_err());
+    // the format and the width survive a save
+    let dir = std::env::temp_dir().join(format!("statscraft-ahex-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("ahex.sav");
+    run(
+        &mut s,
+        &format!("SAVE OUTFILE='{0}'.\nGET FILE='{0}'.", file.display()),
+    );
+    let data = s.dataset().unwrap();
+    let code = data.variable("code").unwrap();
+    assert_eq!((code.format(), code.string_width()), ("AHEX12", Some(6)));
+    assert_eq!(strings(data, "code")[1].trim_end(), "x7");
+    std::fs::remove_dir_all(&dir).ok();
+    // ALTER TYPE: AHEXMIN is AMIN shown in AHEX; an AHEX target sets half its width in bytes
+    run(&mut s, "ALTER TYPE code (AHEXMIN) name (AHEX8).");
+    let data = s.dataset().unwrap();
+    let code = data.variable("code").unwrap();
+    assert_eq!((code.format(), code.string_width()), ("AHEX10", Some(5)));
+    let name = data.variable("name").unwrap();
+    assert_eq!((name.format(), name.string_width()), ("AHEX8", Some(4)));
+    assert_eq!(strings(data, "name")[0], "Anna");
+}

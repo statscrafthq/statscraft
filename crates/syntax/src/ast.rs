@@ -607,9 +607,11 @@ pub struct AlterPrint {
 pub enum AlterTarget {
     Format(Format),
     /// AMIN [+ n[%]]: the narrowest string width that holds every value, plus n bytes or n percent.
+    /// AHEXMIN (`hex`) sets the same width and shows it in AHEX, twice as wide.
     Amin {
         plus: f64,
         percent: bool,
+        hex: bool,
     },
 }
 

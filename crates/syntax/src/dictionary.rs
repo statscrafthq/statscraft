@@ -254,7 +254,11 @@ pub(crate) fn alter_type(p: &mut Parser) -> PResult<Command> {
                 plus = p.number().ok_or_else(|| p.unexpected(&["a number"]))?;
                 percent = p.eat(Punct::Percent);
             }
-            AlterTarget::Amin { plus, percent }
+            AlterTarget::Amin {
+                plus,
+                percent,
+                hex: first.eq_ignore_ascii_case("AHEXMIN"),
+            }
         } else {
             let parsed =
                 format(&first).map_err(|message| SyntaxError::new(p.span_from(start), message))?;
