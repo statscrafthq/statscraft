@@ -2262,6 +2262,15 @@ fn means_and_posthoc(
     };
     let dfe = fit.df_error();
     let mse = fit.s[0][0] / dfe;
+    // the means stay; their standard errors, intervals and tests need the error mean square
+    if !command.emmeans.is_empty() && dfe <= 0.0 {
+        let w = format!(
+            "EMMEANS for {dependent}: the error has no degrees of freedom, so the standard errors, confidence intervals and significances are empty"
+        );
+        if !warnings.contains(&w) {
+            warnings.push(w);
+        }
+    }
     for e in &command.emmeans {
         out.extend(emmeans_tables(
             command, d, fit, &h, e, dependent, flags, label_of,

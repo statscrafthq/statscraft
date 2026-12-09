@@ -3304,7 +3304,7 @@ fn outfile_effect_writes_the_between_subjects_table() {
 /// PAT-15. One case per group leaves the error no degrees of freedom, so a pairwise comparison
 /// has no significance. A Bonferroni adjustment kept it as min(m p, 1) and so printed 1 (the
 /// minimum of a missing value and 1 is 1) while LSD and Sidak left it empty; all three leave it
-/// empty now, next to the empty standard error.
+/// empty now, next to the empty standard error, and a warning gives the reason.
 #[test]
 fn emmeans_comparisons_without_error_df_have_no_adjusted_significance() {
     for adjustment in ["LSD", "BONFERRONI", "SIDAK"] {
@@ -3332,5 +3332,13 @@ UNIANOVA y BY g /EMMEANS=TABLES(g) COMPARE ADJ({adjustment})."
         for row in &table.rows {
             assert!(matches!(row[sig], Cell::Empty), "{adjustment}: {row:?}");
         }
+        assert!(
+            engine
+                .warnings()
+                .iter()
+                .any(|w| w.contains("EMMEANS for y: the error has no degrees of freedom")),
+            "{adjustment}: {:?}",
+            engine.warnings()
+        );
     }
 }

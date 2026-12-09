@@ -17,6 +17,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - Pairwise comparisons of estimated marginal means ([UNIANOVA](docs/commands/unianova.md), [GLM](docs/commands/glm.md), [MIXED](docs/commands/mixed.md), [GENLIN](docs/commands/genlin.md), [GENLINMIXED](docs/commands/genlinmixed.md) and the complex samples models) leave Sig. empty when the test has no significance, as with no error degrees of freedom; some adjustments, such as Bonferroni, showed 1 there.
 - [MANOVA](docs/commands/manova.md) warns when the cells leave no degrees of freedom within cells and the effects are therefore tested against RESIDUAL, names that error term in the captions of the tests, and warns when the error term used has no degrees of freedom, so its tests are empty.
 - [KM](docs/commands/km.md) tests and the Cochran and Mantel-Haenszel chi-squares of [CROSSTABS](docs/commands/crosstabs.md) that come out empty now say why in a warning, for example when every risk set or stratum has a total weight of 1 or less.
+- [UNIANOVA](docs/commands/unianova.md) and [GLM](docs/commands/glm.md) warn when the estimated marginal means have no standard errors, intervals or significances because the error has no degrees of freedom.
 
 ## 0.62.0 (2026-12-08)
 
