@@ -42,17 +42,6 @@ no test or verification notes, no comparisons with other software, no internal h
 - Inside [DO IF](docs/commands/do-if.md) and [LOOP](docs/commands/loop.md), commands that only change the dictionary (labels, missing values, formats, WEIGHT and the like) or need no data (SET, TITLE, DISPLAY and the like) are no longer refused: they take effect at once and for every case, with a warning that the condition does not apply to them.
 - [CD](docs/commands/cd.md) reads environment variables in the folder ($NAME, ${NAME}, %NAME%), and warns when it leaves out a last part that is neither a folder nor a file.
 - A string variable can take the AHEX format with [FORMATS](docs/commands/formats.md), PRINT FORMATS and WRITE FORMATS (twice its width), which LIST, PRINT and WRITE show as hex digits and data files keep; [ALTER TYPE](docs/commands/alter-type.md) AHEXMIN gives the AHEX format, and an AHEX target sets half its width in bytes. Data files with AHEX strings read with the right width.
-- [CTABLES](docs/commands/ctables.md) with two COMPARETEST subcommands that both use MERGE=YES (for example proportions and means) keeps every count and mean under its own category header, with the letters of each test after them; before, the last category's values were lost and the other columns shifted, in the window and in the Excel export.
-- [CTABLES](docs/commands/ctables.md) leaves MEAN.SE, SUM.SE and their confidence limits empty for a cell whose weights sum to 1 or less, as it does for SEMEAN, instead of a stray letter in the table and in the Excel export.
-- [CTABLES](docs/commands/ctables.md) HIDESMALLCOUNTS also hides small counts in computed categories (PCOMPUTE), so a hidden count can no longer be read from a category such as `[1]`.
-- A saved .sav file names a string variable wider than 8 bytes by its full name where its missing values are stored, so programs that match that name can open the file.
-- SAVE TRANSLATE /TYPE=STATA writes a number above 8.98846567431158E307, the largest a Stata file holds, as missing with a warning; before, it was written as it is and read in Stata as one of its extended missing values.
-- Significance values (the Sig. columns and rows of every table) show three decimals in the output and in the Excel export, so a p of .046 no longer shows as 0.05 next to a mark of significance at the 0.05 level.
-- The Excel export shows values in a DOT format with thousands grouped, as COMMA values are.
-- [CTABLES](docs/commands/ctables.md) shows a period, the default of FORMAT MISSING, in a cell with cases whose statistic cannot be computed (a standard deviation of one case, say); such cells were empty, like cells without cases.
-- [CTABLES](docs/commands/ctables.md) TOTALS [VALIDN] and [TOTALN] work on a multiple response set as on a categorical variable; they were refused.
-- [CTABLES](docs/commands/ctables.md) COMPARETEST TYPE=MEAN with a multiple response set no longer says in its caption that the variance is pooled from all tested categories; a set pools the two categories compared.
-- [CTABLES](docs/commands/ctables.md) reads a quoted value of a date or time variable in the variable's format, in /CATEGORIES lists and in /PCOMPUTE, and takes ranges with quoted ends ('a' THRU 'm', LO THRU 'c', '01-JAN-2020' THRU HI) for string, date and time variables.
 
 ## 0.62.0 (2026-12-08)
 
