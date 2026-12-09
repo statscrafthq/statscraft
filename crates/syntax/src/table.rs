@@ -4359,7 +4359,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  forecasts and charts. MODELSUMMARY PLOT draws a histogram of each fit measure named (the names of MODELFIT),\n\
                  one value per model, and for RESIDACF and RESIDPACF a boxplot per lag of the models'\n\
                  residual autocorrelations (they need reestimation). OUTFILE writes the models to a JSON\n\
-                 file for TSAPPLY. SAVE adds root_series_model variables (Predicted, LCL, UCL, NResidual).",
+                 file for TSAPPLY; OUTPMML is an error. SAVE adds root_series_model variables (Predicted, LCL, UCL, NResidual).",
         example: "TSMODEL /MODELDETAILS PRINT=[PARAMETERS FORECASTS] /MODEL DEPENDENT=bookings /EXSMOOTH TYPE=HOLT.",
         parse: tsmodel::tsmodel,
     },
@@ -4373,7 +4373,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  make the forecasts, which start after the case the model was estimated to, counted from\n\
                  the first case of the file; the fit measures are the saved ones. REESTIMATE=YES keeps the\n\
                  form of each model and estimates it again over the USE range of the active dataset.\n\
-                 KEEP and DROP pick models by identifier; OUTFILE writes the models applied. Output and\n\
+                 KEEP and DROP pick models by identifier; OUTFILE writes the models applied as JSON, and\n\
+                 OUTPMML is an error. Output and\n\
                  SAVE are as in TSMODEL; residual autocorrelations, fitted values and residuals need\n\
                  REESTIMATE=YES. It does not run under SPLIT FILE.",
         example: "TSAPPLY /MODELDETAILS PRINT=FORECASTS /MODEL FILE='bookings_models.json'.",
