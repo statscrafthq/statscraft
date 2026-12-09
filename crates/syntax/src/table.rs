@@ -3499,7 +3499,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  replacement (10 p (p + 1) / 2 of them unless a number is given, p the parameters) and shows the\n\
                  bootstrap standard errors, the 95% trimmed range and the correlations of the estimates;\n\
                  OUTFILE then gets the case of the estimates followed by one case per sample, NCASES counting the\n\
-                 distinct cases drawn. ITER limits the iterations in all, MINORITERATION those of one inner\n\
+                 distinct cases drawn. ITER limits the iterations in all, MINORITERATION (or MITER) those of one inner\n\
                  minimization; CRSHTOL moves a starting value that lies within that relative distance of a bound\n\
                  onto it; STEPLIMIT limits the length of a step to that multiple of the length of the parameters\n\
                  (at least 1); FTOLERANCE, LFTOLERANCE and NFTOLERANCE say how far a constraint may be missed\n\

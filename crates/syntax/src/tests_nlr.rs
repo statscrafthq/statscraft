@@ -89,3 +89,21 @@ fn nlr_checks_its_criteria() {
     assert!(err("NLR y /BOGUS.").contains("unknown subcommand"));
     assert!(!err("NLR.").is_empty());
 }
+
+#[test]
+fn cnlr_criteria_take_the_short_forms_of_the_syntax_chart() {
+    let cnlr = |source: &str| match one(source) {
+        Command::Cnlr(c) => c.criteria,
+        other => panic!("{other:?}"),
+    };
+    let short = cnlr(
+        "CNLR y /CRITERIA=MITER 20 FPR 1E-10 LFTOL 0.01 LSTOL 0.5 NFTOL 1E-6 FTOL 1E-7 OPTOL 1E-9.",
+    );
+    let long = cnlr(
+        "CNLR y /CRITERIA=MINORITERATION(20) FPRECISION(1E-10) LFTOLERANCE(0.01) \
+         LSTOLERANCE(0.5) NFTOLERANCE(1E-6) FTOLERANCE(1E-7) OPTOLERANCE(1E-9).",
+    );
+    assert_eq!(short, long);
+    assert_eq!(short.minor_iterations, Some(20));
+    assert!(err("CNLR y /CRITERIA=MITER(0).").contains("whole number"));
+}
