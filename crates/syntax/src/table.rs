@@ -1617,10 +1617,12 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  \x20           [/PRINT=SPEARMAN | KENDALL | BOTH  TWOTAIL | ONETAIL  SIG | NOSIG\n\
                  \x20                   FULL | LOWER | LNODIAG] [/MISSING=PAIRWISE | LISTWISE [INCLUDE]] [/SAMPLE]\n\
                  \x20           [/MATRIX=OUT(* | 'file' | dataset)] [/CI [METHOD(FHP | CC | BW)] [CILEVEL(95)]].\n\
-                 CI adds the lower and upper limit of Spearman's rho (not of tau-b, which gets a warning): Fisher's\n\
-                 transformation with the standard error sqrt(1.06 / (W - 3)) (FHP, the default), or\n\
+                 CI adds the lower and upper limit of each coefficient by Fisher's transformation. For Spearman's rho\n\
+                 the standard error is sqrt(1.06 / (W - 3)) (FHP, the default), or\n\
                  sqrt(1 / (W - 2) + |z| / (6 W + 4 sqrt(W))) (CC) or sqrt((1 + rho^2 / 2) / (W - 3)) (BW), z the\n\
-                 transformed rho and W the sum of the weights of the pair; ONETAIL gives a bound as in CORRELATIONS.\n\
+                 transformed rho and W the sum of the weights of the pair; for Kendall's tau-b it is\n\
+                 sqrt(0.437 / (W - 4)), with W above 4, whatever METHOD says. ONETAIL gives a bound as in\n\
+                 CORRELATIONS.\n\
                  MATRIX writes the last list without WITH: the records N (as in CORRELATIONS) and RHO, or TAUB\n\
                  when only KENDALL is asked (BOTH writes rho alone), with VARNAME_ and one set per SPLIT FILE group.\n\
                  A list alone gives a square matrix, WITH a rectangular one (left variables in rows). Ties get\n\

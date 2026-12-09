@@ -15,6 +15,8 @@
 //!   every variable of the list, each list on its own, and shows N once in a caption.
 //! - ONETAIL halves the two-tailed significance; NOSIG marks coefficients significant at 0.05
 //!   with * and at 0.01 with ** and shows them as text with three decimals.
+//! - /CI gives both coefficients an interval by Fisher's transformation: rho with the standard
+//!   error that METHOD names, tau-b with sqrt(0.437 / (W - 4)) when W is above 4.
 
 use crate::correlations::pair;
 use crate::descriptives::{case_weights, number};
@@ -154,6 +156,22 @@ fn spearman_interval(
     crate::correlations::fisher_interval(rho, se, 0.0, ci.level, one_tailed)
 }
 
+/// The interval of Kendall's tau-b: Fisher's transformation with the standard error
+/// sqrt(0.437 / (W - 4)), W the sum of the weights, above 4.
+fn kendall_interval(tau: f64, w: f64, level: f64, one_tailed: bool) -> Option<(f64, f64)> {
+    (w > 4.0)
+        .then(|| {
+            crate::correlations::fisher_interval(
+                tau,
+                (0.437 / (w - 4.0)).sqrt(),
+                0.0,
+                level,
+                one_tailed,
+            )
+        })
+        .flatten()
+}
+
 impl Engine {
     pub(crate) fn nonpar_corr(&mut self, command: &NonparCorr) -> Result<Vec<Table>, Error> {
         let data = self.active()?;
@@ -195,7 +213,6 @@ impl Engine {
             }
             None => (String::new(), String::new()),
         };
-        let ci_ignored = command.ci.is_some() && !command.spearman;
         let mut methods = Vec::new();
         if command.kendall {
             methods.push((true, "Kendall's tau_b"));
@@ -283,8 +300,7 @@ impl Engine {
                     if !command.listwise {
                         statistics.push(("N", Vec::new()));
                     }
-                    let with_ci = command.ci.is_some() && !kendall;
-                    if with_ci {
+                    if command.ci.is_some() {
                         statistics.push((ci_lower.as_str(), Vec::new()));
                         statistics.push((ci_upper.as_str(), Vec::new()));
                     }
@@ -333,9 +349,15 @@ impl Engine {
                         if !command.listwise {
                             values.push(Cell::Number(n));
                         }
-                        if let (true, Some(ci)) = (with_ci, &command.ci) {
+                        if let Some(ci) = &command.ci {
                             let interval = (!same && r.is_finite())
-                                .then(|| spearman_interval(r, n, ci, command.one_tailed))
+                                .then(|| {
+                                    if kendall {
+                                        kendall_interval(r, n, ci.level, command.one_tailed)
+                                    } else {
+                                        spearman_interval(r, n, ci, command.one_tailed)
+                                    }
+                                })
                                 .flatten();
                             values.push(number(interval.map(|i| i.0)));
                             values.push(number(interval.map(|i| i.1)));
@@ -387,9 +409,6 @@ impl Engine {
                 caption: (!captions.is_empty()).then(|| captions.join(" ")),
                 ..Table::default()
             });
-        }
-        if ci_ignored {
-            self.warn("NONPAR CORR /CI is for Spearman's rho; with KENDALL alone it is ignored");
         }
         if let Some(part) = matrix_file {
             self.matrix_parts.1.push(part);

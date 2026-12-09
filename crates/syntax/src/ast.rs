@@ -1460,7 +1460,7 @@ pub struct NonparCorr {
     pub include: bool,
     /// `/MATRIX=OUT(...)`: the matrix data file of the last list without WITH.
     pub matrix: crate::matrix_io::MatrixIo,
-    /// `/CI`: confidence intervals of Spearman's rho.
+    /// `/CI`: confidence intervals of the coefficients.
     pub ci: Option<NonparCi>,
 }
 

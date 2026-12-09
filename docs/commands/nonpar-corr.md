@@ -13,7 +13,7 @@ NONPAR CORR [/VARIABLES=]varlist [WITH varlist] [/varlist ...]
             [/MATRIX=OUT(* | 'file' | dataset)] [/CI [METHOD(FHP | CC | BW)] [CILEVEL(95)]].
 ```
 
-CI adds the lower and upper limit of Spearman's rho (not of tau-b, which gets a warning): Fisher's transformation with the standard error sqrt(1.06 / (W - 3)) (FHP, the default), or sqrt(1 / (W - 2) + \|z\| / (6 W + 4 sqrt(W))) (CC) or sqrt((1 + rho^2 / 2) / (W - 3)) (BW), z the transformed rho and W the sum of the weights of the pair; ONETAIL gives a bound as in CORRELATIONS.
+CI adds the lower and upper limit of each coefficient by Fisher's transformation. For Spearman's rho the standard error is sqrt(1.06 / (W - 3)) (FHP, the default), or sqrt(1 / (W - 2) + \|z\| / (6 W + 4 sqrt(W))) (CC) or sqrt((1 + rho^2 / 2) / (W - 3)) (BW), z the transformed rho and W the sum of the weights of the pair; for Kendall's tau-b it is sqrt(0.437 / (W - 4)), with W above 4, whatever METHOD says. ONETAIL gives a bound as in CORRELATIONS.
 
 MATRIX writes the last list without WITH: the records N (as in CORRELATIONS) and RHO, or TAUB when only KENDALL is asked (BOTH writes rho alone), with VARNAME\_ and one set per SPLIT FILE group.
 

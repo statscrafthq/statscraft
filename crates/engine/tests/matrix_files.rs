@@ -1176,18 +1176,68 @@ fn nonpar_corr_ci_uses_the_three_standard_errors_of_spearmans_rho() {
         1.0,
         "one-tailed upper",
     );
-    // Kendall's tau gets none, with a warning
-    let before = engine.warnings().len();
-    let t = ci(&mut engine, "NONPAR CORR a b /PRINT=KENDALL /CI.");
+}
+
+// Kendall's tau-b gets Fisher's interval with the standard error sqrt(0.437 / (W - 4)) of the
+// Algorithms manual, whatever METHOD says (R in lab/oracles/w3d-corr, tau-b from cor()).
+#[test]
+fn nonpar_corr_ci_of_kendalls_tau_b() {
+    let mut engine = Engine::default();
+    let ci = |engine: &mut Engine, rest: &str| run(engine, &format!("{GAPS}{rest}"));
+    for (rest, label, lower, upper) in [
+        (
+            "NONPAR CORR a b /PRINT=KENDALL /CI.",
+            "95% CI Lower (2-tailed)",
+            0.04530033667707,
+            0.5544370784111,
+        ),
+        (
+            "NONPAR CORR a b /PRINT=KENDALL /CI METHOD(BW) CILEVEL(90).",
+            "90% CI Lower (2-tailed)",
+            0.09165224163548,
+            0.5213459651314,
+        ),
+        // a positive tau: the lower bound at the one-tailed level, the upper is 1
+        (
+            "NONPAR CORR a b /PRINT=KENDALL ONETAIL /CI.",
+            "95% CI Lower (1-tailed)",
+            0.09165224163548,
+            1.0,
+        ),
+        // a negative tau: -1 and the upper bound
+        (
+            "NONPAR CORR a c /PRINT=KENDALL ONETAIL /CI.",
+            "95% CI Lower (1-tailed)",
+            -1.0,
+            0.1915558907843,
+        ),
+    ] {
+        let before = engine.warnings().len();
+        let t = ci(&mut engine, rest);
+        let upper_label = label.replace("Lower", "Upper");
+        near(Some(ci_limit(&t, label)), lower, rest);
+        near(Some(ci_limit(&t, &upper_label)), upper, rest);
+        assert_eq!(engine.warnings().len(), before, "{rest}");
+    }
+    // BOTH: the Kendall block comes first and has its interval, rho keeps its own
+    let t = ci(&mut engine, "NONPAR CORR a b /PRINT=BOTH /CI.");
     let table = t.iter().find(|t| t.title == "Correlations").unwrap();
-    assert!(
-        !table
-            .rows
-            .iter()
-            .flatten()
-            .any(|c| matches!(c, Cell::Text(t) if t.contains("CI")))
-    );
-    assert!(engine.warnings().len() > before);
+    let label = |c: &Cell| matches!(c, Cell::Text(t) if t == "95% CI Lower (2-tailed)");
+    let lowers: Vec<Option<f64>> = table
+        .rows
+        .iter()
+        .filter(|r| r.iter().any(label))
+        .map(|r| match r.last().unwrap() {
+            Cell::Number(n) => Some(*n),
+            _ => None,
+        })
+        .collect();
+    // per block the rows of a and b: the a row's last cell is the a-b pair, the b row's the
+    // diagonal, which has none
+    assert_eq!(lowers.len(), 4);
+    near(lowers[0], 0.04530033667707, "tau-b in BOTH");
+    assert_eq!(lowers[1], None);
+    near(lowers[2], 0.0048221782373, "rho in BOTH");
 }
 
 /// A file in the scratch folder of this test process.
