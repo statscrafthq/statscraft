@@ -10,7 +10,6 @@ use crate::lexer::{Punct, TokenKind};
 use crate::parser::{PResult, Parser};
 use crate::table::matches_keyword;
 
-
 const AGGREGATE_FUNCTIONS: [(&str, AggregateFunction); 24] = [
     ("SUM", AggregateFunction::Sum),
     ("MEAN", AggregateFunction::Mean),

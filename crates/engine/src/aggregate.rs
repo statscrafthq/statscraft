@@ -467,7 +467,11 @@ impl Engine {
         let mut out = data.clone();
         if command.add_variables {
             let exists = |name: &String| data.variable_index(name).is_some();
-            if let Some(name) = names.iter().find(|n| exists(n)).filter(|_| !command.overwrite) {
+            if let Some(name) = names
+                .iter()
+                .find(|n| exists(n))
+                .filter(|_| !command.overwrite)
+            {
                 return Err(Error(format!(
                     "the target {name} already exists in the dataset; choose a new name, delete the variable first or add OVERWRITE=YES"
                 )));

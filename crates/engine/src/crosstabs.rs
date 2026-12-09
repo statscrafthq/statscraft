@@ -1759,7 +1759,8 @@ pub(crate) fn fisher(a: u64, b: u64, c: u64, d: u64) -> (f64, f64) {
     let (row1, row2, column1) = (a + b, c + d, a + c);
     let (low, high) = ((column1 - row2).max(0.0), row1.min(column1));
     // ln p(x + 1) - ln p(x) of the hypergeometric distribution
-    let step = |x: f64| ((row1 - x) * (column1 - x)).ln() - ((x + 1.0) * (row2 - column1 + x + 1.0)).ln();
+    let step =
+        |x: f64| ((row1 - x) * (column1 - x)).ln() - ((x + 1.0) * (row2 - column1 + x + 1.0)).ln();
     // Each table's probability is kept as the ln of its ratio to the observed table's, and the
     // sums are scaled by the largest term seen; dividing by the sum of all terms makes them
     // probabilities, so no factorial is needed. The walk goes out from the observed table each
@@ -1808,10 +1809,7 @@ pub(crate) fn fisher(a: u64, b: u64, c: u64, d: u64) -> (f64, f64) {
             break;
         }
     }
-    (
-        (two / all).min(1.0),
-        (left / all).min(right / all).min(1.0),
-    )
+    ((two / all).min(1.0), (left / all).min(right / all).min(1.0))
 }
 
 #[cfg(test)]

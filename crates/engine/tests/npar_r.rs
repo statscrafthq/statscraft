@@ -94,7 +94,12 @@ NPAR TESTS /WILCOXON=x10 WITH y10.
             &what,
         );
         near(
-            stat(&tables, "Wilcoxon Signed Ranks Test", nth, "Asymp. Sig. (2-tailed)"),
+            stat(
+                &tables,
+                "Wilcoxon Signed Ranks Test",
+                nth,
+                "Asymp. Sig. (2-tailed)",
+            ),
             0.12257499989831,
             1e-9,
             &what,
