@@ -179,8 +179,8 @@ WEIGHT BY w.
 
 #[test]
 fn empty_exclude_ignores_cases_without_weight() {
-    // 3 has weight 0, 4 a negative weight, 5 a missing weight: they carry no weight, so their
-    // categories are empty and go; 6 is the only labelled value that stays empty by data
+    // 3 has weight 0, 4 a negative weight, 5 a missing weight: they carry no weight, so the
+    // procedure does not see them and their values are not categories
     let data = "DATA LIST FREE / g w.
 BEGIN DATA
 1 1
@@ -198,9 +198,18 @@ WEIGHT BY w.
     );
     assert_eq!(row_keys(&exclude[0]), ["g / 1.00", "g / 2.00", "g / 6.00"]);
     assert_eq!(cells(&exclude[0], 2), [Some(2.0)]);
-    // the default EMPTY=INCLUDE still lists every value that is in the data
+    // EMPTY=INCLUDE lists the values of the cases with weight, and an unlabelled value that
+    // only cases without weight have is not in the data the procedure sees
     let include = run_on(data, "CTABLES /TABLE g [COUNT].");
-    assert_eq!(row_keys(&include[0]).len(), 6);
+    assert_eq!(row_keys(&include[0]), ["g / 1.00", "g / 2.00", "g / 6.00"]);
+    // a labelled value is an empty category whatever the cases without weight hold
+    let labelled = format!("{data}VALUE LABELS g 3 'three'.\n");
+    let include = run_on(&labelled, "CTABLES /TABLE g [COUNT].");
+    assert_eq!(
+        row_keys(&include[0]),
+        ["g / 1.00", "g / 2.00", "g / three", "g / 6.00"]
+    );
+    assert_eq!(cells(&include[0], 2), [Some(0.0)]);
 }
 
 #[test]

@@ -33,7 +33,7 @@ use statscraft_syntax::{
     EmptyCells, Estimate, LabelsMoved, PercentBase, PercentOf, Statistic, Summary, SummaryFunction,
     Value as SyntaxValue, VlabelsDisplay,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// A map with a fast hash for the cell keys, small vectors of category numbers that are added
 /// to once or more per case. The standard hash resists keys chosen to collide, which these
@@ -651,30 +651,31 @@ fn categories(
 ) -> Result<CategoryList, Error> {
     let variable = &variables[0];
     let mut seen: Vec<Key> = Vec::new();
-    let mut counts: HashMap<String, usize> = HashMap::new();
+    let mut found: HashSet<String> = HashSet::new();
     let id = |key: &Key| format!("{key:?}");
-    // a case that weighs nothing, or has a negative or missing weight, is out of every result:
-    // its value is still a category that was seen, but it does not make the category non-empty
-    let mut note = |key: Key, live: bool, seen: &mut Vec<Key>| {
-        let entry = counts.entry(id(&key));
-        if matches!(entry, std::collections::hash_map::Entry::Vacant(_)) {
+    let mut note = |key: Key, seen: &mut Vec<Key>| {
+        if found.insert(id(&key)) {
             seen.push(key);
         }
-        *entry.or_insert(0) += usize::from(live);
     };
+    // a case that weighs nothing, or has a negative or missing weight, is invisible to the
+    // procedure (WEIGHT): its value is not in the data, so it is listed only as a labelled or
+    // named category
     let live = |case: usize| weights.is_none_or(|w| w[case] > 0.0);
     for variable in variables {
         match variable.values() {
             Values::Numeric(values) => {
                 for (case, v) in values.iter().enumerate() {
-                    if let Some(v) = v {
-                        note(Key::Number(v + 0.0), live(case), &mut seen);
+                    if let Some(v) = v.filter(|_| live(case)) {
+                        note(Key::Number(v + 0.0), &mut seen);
                     }
                 }
             }
             Values::String(values) => {
                 for (case, v) in values.iter().enumerate() {
-                    note(Key::Text(v.to_string()), live(case), &mut seen);
+                    if live(case) {
+                        note(Key::Text(v.to_string()), &mut seen);
+                    }
                 }
             }
         }
@@ -835,7 +836,7 @@ fn categories(
                 continue;
             }
         };
-        if exclude_empty && counts.get(&id(&key)).is_none_or(|n| *n == 0) {
+        if exclude_empty && !found.contains(&id(&key)) {
             continue;
         }
         let index = list.categories.len();
