@@ -548,7 +548,16 @@ impl Engine {
                     .into(),
             ));
         };
-        mds::prepare(&mut problem, similarities);
+        for g in mds::prepare(&mut problem, similarities) {
+            let names: Vec<&str> = problem.groups[g]
+                .iter()
+                .map(|&k| input.sources[k].as_str())
+                .collect();
+            warnings.push(format!(
+                "PROXSCAL: the proximities of {} are all equal, so their transformation is a constant",
+                names.join(", ")
+            ));
+        }
         let start_dhat = mds::initial_dhat(&problem);
         let criteria = Criteria {
             max_iterations: command.max_iterations,

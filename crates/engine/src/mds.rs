@@ -451,9 +451,13 @@ pub(crate) fn spline_rows(points: &[f64], knots: &[f64], degree: usize) -> Matri
 }
 
 /// The proximities turned and shifted as the transformation needs: similarities change sign;
-/// INTERVAL and SPLINE (and similarities) start at 0 within each group.
-pub(crate) fn prepare(problem: &mut Problem, similarities: bool) {
-    for group in problem.groups.clone() {
+/// INTERVAL and SPLINE (and similarities) start at 0 within each group. A group whose
+/// proximities are all equal would be all 0, a transformation that the iterations cannot leave
+/// and that drops the group from the stress; its interval or spline is a constant, so it is set
+/// to 1 instead. Returns the indices of those groups.
+pub(crate) fn prepare(problem: &mut Problem, similarities: bool) -> Vec<usize> {
+    let mut constant = Vec::new();
+    for (g, group) in problem.groups.clone().into_iter().enumerate() {
         if similarities {
             for &k in &group {
                 problem.delta[k].iter_mut().flatten().for_each(|v| *v = -*v);
@@ -465,21 +469,28 @@ pub(crate) fn prepare(problem: &mut Problem, similarities: bool) {
                 Transform::Interval | Transform::Spline { .. }
             );
         if shift {
-            let min = group
+            let values: Vec<f64> = group
                 .iter()
                 .flat_map(|&k| pairs(problem, k).map(move |(i, j)| (k, i, j)))
                 .map(|(k, i, j)| problem.delta[k][i][j])
-                .fold(f64::INFINITY, f64::min);
+                .collect();
+            let min = values.iter().copied().fold(f64::INFINITY, f64::min);
+            let max = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
             if min.is_finite() {
+                let equal = max == min;
+                if equal {
+                    constant.push(g);
+                }
                 for &k in &group {
                     problem.delta[k]
                         .iter_mut()
                         .flatten()
-                        .for_each(|v| *v -= min);
+                        .for_each(|v| *v = if equal { 1.0 } else { *v - min });
                 }
             }
         }
     }
+    constant
 }
 
 /// The entries (source, i, j) of a group with positive weight.
