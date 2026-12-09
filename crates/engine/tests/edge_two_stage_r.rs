@@ -75,6 +75,45 @@ fn the_unchanged_data_agrees_with_r() {
     );
 }
 
+/// z2 = z1 + 2 g spans nothing the other instruments do not: it is left out with a warning and
+/// the estimates are those of the base run (R with a generalized inverse of X'X agrees to 1E-11,
+/// lab/oracles/2sls-1).
+#[test]
+fn a_redundant_instrument_is_left_out_with_a_warning() {
+    let mut engine = Engine::default();
+    let (commands, errors) = parse(&format!(
+        "{DATA}COMPUTE z2 = z1 + 2 * g.\n2SLS y WITH x1 x2 /INSTRUMENTS=z1 x1 g z2."
+    ));
+    assert!(errors.is_empty(), "{errors:?}");
+    let mut tables = Vec::new();
+    for command in &commands {
+        match engine.execute(&command.command) {
+            Ok(more) => tables.extend(more),
+            Err(error) => panic!("line {}: {error}", command.first_line),
+        }
+    }
+    assert!(
+        engine
+            .warnings()
+            .iter()
+            .any(|w| w.contains("instrument z2 is a linear combination")),
+        "{:?}",
+        engine.warnings()
+    );
+    check(
+        &tables,
+        "redundant",
+        &[
+            ("x1", "B", 0.359640168746),
+            ("x1", "Std. Error", 0.334915127396),
+            ("x2", "B", -0.956167856252),
+            ("x2", "Std. Error", 0.553126052862),
+            ("Constant", "B", 11.9291184159),
+            ("Constant", "Std. Error", 6.81633848289),
+        ],
+    );
+}
+
 #[test]
 fn a_predictor_in_hundred_millions_of_units_agrees_with_r() {
     check(
