@@ -2486,7 +2486,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         name: "BEGIN EXPR",
         summary: "Starts a block of expressions that END EXPR saves as a model for SIMPLAN.",
         syntax: "BEGIN EXPR /OUTFILE PREPXML='file'.\n\
-                 NUMERIC and STRING, VARIABLE LEVEL, VALUE LABELS and COMPUTE commands, then END EXPR.\n\
+                 NUMERIC, VARIABLE LEVEL, VALUE LABELS and COMPUTE commands, then END EXPR.\n\
+                 The inputs and values of a model are numeric: STRING and string value labels are refused.\n\
                  Nothing in the block touches the active dataset. Each COMPUTE gives a target, in order, and may\n\
                  use the targets before it; a variable is computed once. NUMERIC names the inputs the active\n\
                  dataset lacks, and only those. Targets and declared inputs are\n\

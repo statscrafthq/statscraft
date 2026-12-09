@@ -338,7 +338,7 @@ fn errors_name_what_is_missing_or_unsupported() {
         &mut engine,
         &format!("{cd}SIMPLAN CREATE /MODEL FILE='tree.xml' /SIMINPUT INPUT=a /PLAN FILE='p'."),
     );
-    assert!(error.contains("not supported"), "{error}");
+    assert!(error.contains("reads no model files of other procedures"), "{error}");
     let error = fails(
         &mut Engine::default(),
         &format!(
@@ -351,6 +351,14 @@ fn errors_name_what_is_missing_or_unsupported() {
         "BEGIN EXPR /OUTFILE PREPXML='*\\m'.\nNUMERIC a.\nCOMPUTE t = a.\nCOMPUTE t = 2 * a.\nEND EXPR.",
     );
     assert!(error.contains("computed twice"), "{error}");
+    let error = fails(
+        &mut Engine::default(),
+        "BEGIN EXPR /OUTFILE PREPXML='*\\m'.\nNUMERIC a.\nSTRING tag (A4).\nCOMPUTE t = a.\nEND EXPR.",
+    );
+    assert!(
+        error.contains("STRING in BEGIN EXPR: the inputs of a model are numeric"),
+        "{error}"
+    );
     let error = fails(
         &mut Engine::default(),
         "BEGIN EXPR /OUTFILE PREPXML='*\\m'.\nCOMPUTE t = a.\nEND EXPR.",

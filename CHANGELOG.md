@@ -6,6 +6,7 @@ no test or verification notes, no comparisons with other software, no internal h
 
 ## Unreleased
 
+- The [BEGIN EXPR](docs/commands/begin-expr.md) page says that STRING and string value labels are refused, since the inputs of a model are numeric; the simulation messages for this, for model files of other procedures, SIMPLAN SOURCE='file' and MULTIWAY=YES say what is refused.
 - [SET](docs/commands/set.md) MNEST above 100 warns that macro calls nest at most 100 levels deep, and [SHOW](docs/commands/show.md) MNEST notes it.
 - [RESTORE](docs/commands/restore.md) leaves SET MEXPAND as it is: [PRESERVE](docs/commands/preserve.md) stores every other setting.
 - [OUTPUT MODIFY](docs/commands/output-modify.md) matches SUBTYPES as OMS does (Frequencies for the one-variable tables of FREQUENCIES, a final * for any ending), and warns when a /SELECT block picks no output item.
