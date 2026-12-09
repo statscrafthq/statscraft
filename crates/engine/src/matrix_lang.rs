@@ -61,7 +61,11 @@
 //! - Division by zero gives an infinity or NaN, as in floating point; LN, SQRT and the like
 //!   check their arguments.
 //! - Blank fixed fields that READ reads are system-missing (NaN), also those past the end of a
-//!   short record; running out of records fills the rest with NaN and warns.
+//!   short record; running out of records fills the rest with NaN and warns. In free field two
+//!   commas with only blanks between them (or a comma with only blanks before it at the start of
+//!   the columns) give a missing value, as in DATA LIST FREE; blanks after the last comma of a
+//!   record give nothing. A value that is not a number is an error that names it, its record and
+//!   the file.
 
 use crate::matrix_functions as functions;
 use crate::{Cell, Engine, Error, Table};
@@ -1110,7 +1114,8 @@ impl Machine<'_> {
         let mut short = false;
         for i in 0..rows {
             let wanted = if read.symmetric { i + 1 } else { cols };
-            let mut values: Vec<String> = Vec::new();
+            // each value with the number of its record, counted from 1
+            let mut values: Vec<(String, usize)> = Vec::new();
             while values.len() < wanted {
                 let Some(record) = state.records.get(state.next) else {
                     short = true;
@@ -1118,14 +1123,22 @@ impl Machine<'_> {
                 };
                 state.last = Some(state.next);
                 state.next += 1;
-                values.extend(split_field(record, field.first, field.last, width));
+                let number = state.next;
+                let fields = split_field(record, field.first, field.last, width);
+                values.extend(fields.into_iter().map(|text| (text, number)));
             }
-            for (j, text) in values.iter().take(wanted).enumerate() {
+            for (j, (text, record)) in values.iter().take(wanted).enumerate() {
                 let value = if format.kind == statscraft_syntax::FormatType::A {
                     pack(text.trim())
                 } else {
-                    crate::data_list::number(text, format.kind, format.decimals.unwrap_or(0) as u8)
-                        .map_err(|m| fault(span, format!("READ: {} {m}", text.trim())))?
+                    let decimals = format.decimals.unwrap_or(0) as u8;
+                    crate::data_list::number(text, format.kind, decimals)
+                        .map_err(|m| {
+                            let text = text.trim();
+                            let message =
+                                format!("READ: {text} in record {record} of {} {m}", read.file);
+                            fault(span, message)
+                        })?
                         .unwrap_or(f64::NAN)
                 };
                 out.set(i, j, value);
@@ -1769,11 +1782,21 @@ fn split_field(record: &str, first: usize, last: usize, width: Option<usize>) ->
                 .map(|k| area.iter().skip(k * w).take(w).collect())
                 .collect()
         }
-        None => area
-            .split(|c: char| c.is_whitespace() || c == ',')
-            .filter(|t| !t.is_empty())
-            .map(str::to_string)
-            .collect(),
+        // a comma ends a value, so a comma with only blanks before it (back to the previous
+        // comma or the start) is a missing value; blanks after the last comma give nothing
+        None => {
+            let pieces: Vec<&str> = area.split(',').collect();
+            let last = pieces.len() - 1;
+            let mut values = Vec::new();
+            for (k, piece) in pieces.into_iter().enumerate() {
+                let before = values.len();
+                values.extend(piece.split_whitespace().map(str::to_string));
+                if values.len() == before && k < last {
+                    values.push(String::new());
+                }
+            }
+            values
+        }
     }
 }
 

@@ -1101,6 +1101,32 @@ fn write_cuts_a_string_longer_than_its_a_format() {
 }
 
 #[test]
+fn read_free_field_takes_two_commas_as_a_missing_value() {
+    let dir = folder("commas");
+    // record 1: an empty value between two commas, a trailing comma that adds nothing;
+    // record 2: a leading comma before 9 and a comma with blanks around it
+    std::fs::write(dir.join("c.txt"), "5,,7,\n,9 , 8\n2 x 4\n").unwrap();
+    let (_, tables, warnings) = run(&format!(
+        "CD '{}'.\nMATRIX.\nREAD A /FILE='c.txt' /FIELD=1 TO 20 /SIZE={{2, 3}}.\nPRINT A.\nEND MATRIX.",
+        dir.display()
+    ));
+    assert_eq!(
+        texts(&tables[0]),
+        [["row1", "5", "NaN", "7"], ["row2", "NaN", "9", "8"]]
+    );
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let error = fails(&format!(
+        "CD '{}'.\nMATRIX.\nREAD A /FILE='c.txt' /FIELD=1 TO 20 /SIZE={{3, 3}}.\nEND MATRIX.",
+        dir.display()
+    ));
+    assert_eq!(
+        error,
+        "line 3, column 1: MATRIX: READ: x in record 3 of c.txt is not a number"
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn display_and_release() {
     let (_, tables, warnings) = run(
         "MATRIX.\nCOMPUTE A = {1, 2}.\nCOMPUTE b = IDENT(3).\nDISPLAY.\nRELEASE A, C.\nDISPLAY DICTIONARY.\nEND MATRIX.",
