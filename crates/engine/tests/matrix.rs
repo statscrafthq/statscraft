@@ -897,6 +897,24 @@ fn mget_gives_each_group_of_a_string_split_variable_its_own_matrix() {
 }
 
 #[test]
+fn msave_refuses_a_name_used_twice_and_a_correlation_matrix_that_is_not_square() {
+    let error = fails(
+        "MATRIX.\nMSAVE {5, 6} /TYPE=MEAN /OUTFILE='m.sav' /VARIABLES=p, q /SNAMES=P /SPLIT=3.\nEND MATRIX.",
+    );
+    assert_eq!(
+        error,
+        "line 2, column 1: MATRIX: MSAVE: the variable name p comes twice among SNAMES, FNAMES, VARIABLES, ROWTYPE_ and VARNAME_"
+    );
+    let error = fails(
+        "MATRIX.\nMSAVE {1, .2; .2, 1; 4, 4} /TYPE=CORR /OUTFILE='m.sav' /VARIABLES=p, q.\nEND MATRIX.",
+    );
+    assert_eq!(
+        error,
+        "line 2, column 1: MATRIX: MSAVE /TYPE=CORR needs a square matrix, but it is 3x2"
+    );
+}
+
+#[test]
 fn read_and_write_text_files() {
     let dir = folder("text");
     let (_, tables, warnings) = run(&format!(

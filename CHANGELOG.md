@@ -53,6 +53,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - MATRIX MGET reads a matrix file split by a string variable into one matrix per group (CRS1, CRS2, ...) instead of one matrix with all groups stacked.
 - MATRIX GET of the active dataset leaves out the cases that FILTER (and USE) leave out, and stops with an error under SPLIT FILE instead of reading all groups as one.
 - MATRIX READ with fixed fields takes the fields a short record does not reach as blank (missing) instead of filling them from the next record, which shifted the rest of the matrix.
+- MATRIX MSAVE stops with an error when a name comes twice among the split, factor and data variables, or when a COV or CORR matrix is not square, instead of writing a broken matrix file.
 
 ## 0.62.0 (2026-12-08)
 

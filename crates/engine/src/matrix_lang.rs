@@ -1578,6 +1578,17 @@ impl Machine<'_> {
     fn msave(&mut self, msave: &MatrixMsave, span: Span) -> Run<()> {
         let mut m = self.eval(&msave.expr)?;
         let matrix = matches!(msave.kind.as_str(), "COV" | "CORR");
+        // each row of COV or CORR is the row of one variable, named in VARNAME_
+        if matrix && m.rows != m.cols {
+            return Err(fault(
+                span,
+                format!(
+                    "MSAVE /TYPE={} needs a square matrix, but it is {}",
+                    msave.kind,
+                    m.dims()
+                ),
+            ));
+        }
         if !matrix {
             if !m.is_vector() {
                 return Err(fault(
@@ -1639,6 +1650,26 @@ impl Machine<'_> {
                 .map_or(factor.as_ref().map_or(0, Vec::len), Vec::len);
             file.snames = names(&msave.snames, splits, "SPL");
             file.fnames = names(&msave.fnames, factors, "FAC");
+            // every name is one variable of the file
+            let all: Vec<&String> = file
+                .snames
+                .iter()
+                .chain(&file.fnames)
+                .chain(&file.variables)
+                .collect();
+            for (k, name) in all.iter().enumerate() {
+                let reserved = ["ROWTYPE_", "VARNAME_"]
+                    .iter()
+                    .any(|r| r.eq_ignore_ascii_case(name));
+                if reserved || all[..k].iter().any(|n| n.eq_ignore_ascii_case(name)) {
+                    return Err(fault(
+                        span,
+                        format!(
+                            "MSAVE: the variable name {name} comes twice among SNAMES, FNAMES, VARIABLES, ROWTYPE_ and VARNAME_"
+                        ),
+                    ));
+                }
+            }
         }
         if m.cols != file.variables.len() {
             return Err(fault(
