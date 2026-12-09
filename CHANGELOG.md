@@ -52,6 +52,7 @@ no test or verification notes, no comparisons with other software, no internal h
 - NLR and CNLR: a warning says when cases left out because the model could not be computed at the starting values can be computed at the estimates, since the result then depends on the starting values.
 - CNLR: a parameter fixed by an equality, or by a bound the estimates rest on, gets no standard error or confidence interval, and the standard errors and degrees of freedom of the others are those of the free parameters.
 - CNLR: with LOSS and a weight that the model program recomputes, the fit now reaches the minimum of the weighted loss; before, the change of the weight was left out of the search direction.
+- CNLR: with LOSS, SAVE DERIVATIVES writes derivatives of the loss for every parameter, also for those the derivatives program leaves out; before, these were derivatives of the predicted value.
 
 ## 0.62.0 (2026-12-08)
 
