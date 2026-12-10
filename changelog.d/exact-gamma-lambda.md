@@ -1,4 +1,0 @@
-- [CROSSTABS](docs/commands/crosstabs.md) /METHOD=EXACT now gives the exact significance of gamma and the symmetric lambda too, within the TIMER limit.
-- [CROSSTABS](docs/commands/crosstabs.md) /METHOD=EXACT and MC give linear-by-linear association, Pearson's R and the Spearman correlation the same significance whatever the units of the values; a large offset (such as values near 1E6) used to change it.
-- The complex samples models ([CSGLM](docs/commands/csglm.md), CSLOGISTIC, CSORDINAL, CSCOXREG) leave a standard error, interval or test empty, with a warning, when an UNEQUAL_WOR design makes that variance negative, instead of showing 0.
-- [CTABLES](docs/commands/ctables.md) no longer lists a value that only cases with a zero, negative or missing weight have, unless it has a value label.

@@ -1,1 +1,0 @@
-- A pairwise comparison of estimated marginal means without a significance still counts in the family that the multiple comparison adjustments are sized by, in every command that gives these comparisons.

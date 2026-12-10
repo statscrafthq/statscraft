@@ -1,1 +1,0 @@
-- TSMODEL and TSAPPLY: the error for OUTPMML says that no PMML file is written and that OUTFILE saves the models as a JSON model file TSAPPLY reads.

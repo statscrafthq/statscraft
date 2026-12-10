@@ -1,3 +1,0 @@
-- QUANTILE REGRESSION /SAVE CIPREDL and CIPREDU give the same prediction intervals whatever the units of a predictor; a predictor in large units (an income in cents beside a score) made them thousands of times too wide.
-- QUANTILE REGRESSION leaves the standard errors, tests and intervals of a quantile empty, with a warning, when the residuals at the two bandwidth ranks are equal (a quantile near 0 or 1 in a small sample), instead of a standard error of 0 and an interval of zero width.
-- QUANTILE REGRESSION keeps a predictor far from 0 with a small spread (a year, a time stamp) in the model; it was left out as redundant.
