@@ -1,1 +1,0 @@
-- [GET STATA](docs/commands/get-stata.md) reads files of Stata 4 to 7 (formats 104, 105, 108, 110 and 111), and [SAVE TRANSLATE](docs/commands/save-translate.md) /TYPE=STATA writes them with /VERSION=4 to 7.

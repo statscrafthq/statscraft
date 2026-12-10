@@ -1,5 +1,0 @@
-- A label, missing-value or other dictionary command inside a [LOOP](docs/commands/loop.md) or [DO IF](docs/commands/do-if.md) can name a variable that the block itself makes, such as the target of a COMPUTE in the loop: the variable exists for it, as it would outside the block.
-- An error in the condition of END LOOP IF, or a DO IF still open at END LOOP, names END LOOP and its line. An error in transformations that run case by case at the data pass (LAG, carried scratch variables, a loop that holds them) names the command that failed and its line.
-- A [CD](docs/commands/cd.md) after a PRINT, WRITE or XSAVE inside a DO IF or LOOP no longer moves that command's file: the file goes to the folder that was current where the command stands.
-- A label or missing-value command after a waiting transformation that only assigns to variables the data already have (such as COMPUTE x = LAG(x)) now waits too, so [CLEAR TRANSFORMATIONS](docs/commands/clear-transformations.md) still drops a PRINT or WRITE before it.
-- [OMS](docs/commands/oms.md) data files keep a `\n` in a row label as written, as the data do.

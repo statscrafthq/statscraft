@@ -1,2 +1,0 @@
-- [GENLIN](docs/commands/genlin.md) OUTFILE MODEL and PARAMETER write the final model as a JSON file: the distribution, link, thresholds, parameters, scale and negative binomial k, and for MODEL the covariance matrix of the estimates. Before, both keywords were an error.
-- [GENLIN](docs/commands/genlin.md) PRINT LMATRIX and GEF now work for the ordinal multinomial model: the L' matrices of the effect tests and the general estimable function show a row per threshold where the intercept would be. Before, both were ignored with a warning.

@@ -1,1 +1,0 @@
-- [TSPLOT](docs/commands/tsplot.md) and CASEPLOT under SPLIT FILE: SPLIT=UNIFORM, the default, gives the charts of the groups one value axis and puts the reference line at the mean of the whole file; SCALE keeps each group's own axis and mean. Before, both did what SCALE does. Charts carry a value-axis minimum for this, honoured in pictures, Vega-Lite and Excel.

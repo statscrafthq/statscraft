@@ -1,9 +1,0 @@
-- [MANOVA](docs/commands/manova.md) PRINT gives DESIGN(BIAS SOLUTION REDUNDANCY ALL) and PARAMETERS(OPTIMAL): the confounding of the terms, the cell-mean weights of the orthogonal estimates, the redundant columns and the contrast of each term with the largest Scheffe F.
-- [MANOVA](docs/commands/manova.md) takes PLOT=ALL: every plot, ZCORR when there are two or more dependents.
-- [HILOGLINEAR](docs/commands/hiloglinear.md) warns when a cell weight above 1 is cut to 1, as the algorithm starts the fit.
-- [UNIANOVA](docs/commands/unianova.md) and GLM run POSTHOC WALLER: the Waller-Duncan subsets of the observed means with the model's error.
-- [COXREG](docs/commands/coxreg.md) with no covariate leaves out the Covariate Means table, which had only its header, when PRINT=BASELINE or a plot asks for it.
-- GLM with WSFACTOR warns that PRINT MBP, BP, F and WHITE are not available there, instead of leaving them out without a word.
-- [GLM](docs/commands/glm.md) repeated measures with PRINT=TEST(MMATRIX) shows the whole transformation: the average and the contrast columns of every within-subjects effect.
-- COXREG `/OUTFILE=PARAMETER('file')` writes the final model as a JSON file: the coefficient and mean of every covariate column.
-- WLS leaves out an independent whose tolerance under a power's weights is below 0.0001 (nearly a combination of the others), as REGRESSION does, with a warning naming it, the power and the tolerance; its Coefficients row stays empty and the log-likelihood counts only the coefficients fitted.

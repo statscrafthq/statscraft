@@ -1,1 +1,0 @@
-- [REGRESSION](docs/commands/regression.md) with REGWGT keeps the predicted value and the residual of a case whose regression weight is 0, negative or missing, as for a case outside SELECT, and a warning counts the cases left out of the fit; before, such cases lost their saved values without a word.

@@ -1,3 +1,0 @@
-- [ARIMA](docs/commands/arima.md) and [TSMODEL](docs/commands/tsmodel.md) (ARIMA with predictors) give the same estimates and standard errors for a regressor far from 0, such as values near a million, as for the same regressor near 0; only the constant moves. Before, such a regressor got a far too small standard error.
-- [ARIMA](docs/commands/arima.md) replaces a given AR, MA, SAR or SMA start value that makes the model nonstationary or not invertible by a value computed from the data, with a warning. Before, an MA start of 1.5 gave a meaningless fit and a nonstationary AR start stopped the whole run.
-- [ARIMA](docs/commands/arima.md) estimation no longer stops early when a seasonal MA weight is near 1, so the estimates are the same whatever the unit of the series.

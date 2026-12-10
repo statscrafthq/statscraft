@@ -1,1 +1,0 @@
-- A [VECTOR](docs/commands/vector.md) element read with an index that is missing or outside the vector gives a warning, as an assignment with such an index already did; the value is system-missing as before.
