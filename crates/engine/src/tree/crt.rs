@@ -6,8 +6,9 @@
 //! - A scale or ordinal predictor offers one split after each of its values present in the node
 //!   (x <= v goes left, v a value of the data); a nominal one offers every subset of its
 //!   categories. For two classes the best subset is found by ordering the categories by their
-//!   share of the first class; for more classes the subsets are listed, up to
-//!   `MAX_SUBSET_CATEGORIES` categories present in a node.
+//!   share of the first class; for more classes every subset is listed, and the predictor has
+//!   at most `MAX_SUBSET_CATEGORIES` categories (the manual's limit, checked with the data; with
+//!   two classes or a scale dependent the ordering is exact, so more are allowed).
 //! - The class probability in a node t is p(j,t) = prior(j) N_j(t) / N_j, with the counts of the
 //!   cases that have a value of the predictor being split (the root counts too). p(t) is their
 //!   sum. Gini: i(t) = 1 - sum_j (p(j,t) / p(t))^2. Twoing: pL pR (sum_j |p(j|tL) - p(j|tR)|)^2.
@@ -43,9 +44,12 @@ use crate::Error;
 use statscraft_syntax::TreeImpurity;
 use std::collections::VecDeque;
 
-/// Most categories of a nominal predictor present in a node whose subsets are listed when the
-/// dependent has more than two classes.
-pub(super) const MAX_SUBSET_CATEGORIES: usize = 20;
+/// Most categories of a nominal CRT predictor when its subsets are listed: the manual's limit.
+pub(super) const MAX_SUBSET_CATEGORIES: usize = 32;
+
+/// Above this many categories present in a node the subsets are listed in Gray code order, which
+/// keeps the left counts up to date by one category a step; up to it they are listed by mask.
+const MASK_ORDER_CATEGORIES: usize = 20;
 
 /// A chosen split: the predictor, the categories that go left and right, the improvement and,
 /// for QUEST, the test behind it.
@@ -272,16 +276,61 @@ impl Growth<'_> {
             for k in 1..order.len() {
                 offer(order[..k].to_vec());
             }
-        } else {
-            if present.len() > MAX_SUBSET_CATEGORIES {
-                return Err(Error(format!(
-                    "the nominal predictor {} has {} categories in a node, and the dependent has \
-                     more than two classes; the subsets are searched up to {} categories",
-                    predictor.name,
-                    present.len(),
-                    MAX_SUBSET_CATEGORIES
-                )));
+        } else if present.len() > MASK_ORDER_CATEGORIES {
+            // up to 2^31 subsets: no sum and no list per subset, only per better one. Equal
+            // improvements keep the smallest mask, as the listing by mask below does.
+            let rest = &present[1..];
+            let full = (1_u64 << rest.len()) - 1;
+            let all_frequency: f64 = present.iter().map(|&c| frequency[c]).sum();
+            let mut l = table[present[0]].clone();
+            let mut left_frequency = frequency[present[0]];
+            let mut mask = 0_u64;
+            let mut found: Option<(u64, f64)> = None;
+            let mut r = vec![0.0; self.dim()];
+            // step i visits the mask i ^ (i >> 1), every one once; all of them left is no split
+            for step in 0..=full {
+                if step > 0 {
+                    let bit = step.trailing_zeros() as usize;
+                    mask ^= 1 << bit;
+                    let sign = if mask >> bit & 1 == 1 { 1.0 } else { -1.0 };
+                    for (a, n) in l.iter_mut().zip(&table[rest[bit]]) {
+                        *a += sign * n;
+                    }
+                    left_frequency += sign * frequency[rest[bit]];
+                }
+                if mask == full {
+                    continue;
+                }
+                for ((r, t), a) in r.iter_mut().zip(&total).zip(&l) {
+                    *r = t - a;
+                }
+                let (nl, nr) = if self.frequency.is_some() {
+                    (left_frequency, all_frequency - left_frequency)
+                } else {
+                    (self.size(&l), self.size(&r))
+                };
+                if nl < self.min_child || nr < self.min_child {
+                    continue;
+                }
+                let gain = self.improvement(&l, &r, &factor);
+                let better = found.is_none_or(|(m, b)| {
+                    let margin = 1e-12 * b.abs();
+                    gain > b + margin || (gain >= b - margin && mask < m)
+                });
+                if better {
+                    found = Some((mask, gain));
+                }
             }
+            if let Some((mask, _)) = found {
+                let mut left = vec![present[0]];
+                left.extend(
+                    (0..rest.len())
+                        .filter(|b| mask >> b & 1 == 1)
+                        .map(|b| rest[b]),
+                );
+                offer(left);
+            }
+        } else {
             // the first category always goes left, so no split is listed twice
             let rest = present.len() - 1;
             for mask in 0..(1_usize << rest) - 1 {

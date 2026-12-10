@@ -85,6 +85,29 @@ fn ratio_interval_and_ordinal_match_the_oracle() {
 }
 
 #[test]
+fn the_size_of_the_space_does_not_depend_on_where_the_iterations_stop() {
+    // a relaxed step overshoots the size of the space, so two runs that stop one iteration
+    // apart gave distances 0.5% apart; the result now takes the size that fits best
+    let distances = |iterations: usize| -> Vec<f64> {
+        let tables = run(
+            PLACES,
+            &format!(
+                "PROXSCAL o1 TO o8 /INITIAL=TORGERSON \
+                 /CRITERIA=MAXITER({iterations}) DIFFSTRESS(0) MINSTRESS(0) /PRINT=DISTANCES."
+            ),
+        );
+        table(&tables, "Distances").rows[0][2..]
+            .iter()
+            .map(number)
+            .collect()
+    };
+    let (even, odd) = (distances(50), distances(51));
+    for (a, b) in even.iter().zip(&odd) {
+        assert!((a - b).abs() < 1e-5 * b, "{even:?} against {odd:?}");
+    }
+}
+
+#[test]
 fn fit_measures_follow_from_the_normalized_raw_stress() {
     let tables = run(PLACES, &format!("PROXSCAL o1 TO o8 {TIGHT}."));
     let rows = &table(&tables, "Stress and Fit Measures").rows;
@@ -1153,7 +1176,12 @@ END DATA.
         let mut engine = Engine::default();
         let tables = run_on(
             &mut engine,
-            &format!("{data}PROXSCAL a TO d /TRANSFORMATION={transformation} {TIGHT}."),
+            // the classical start of four equal distances is any flat view of a regular
+            // tetrahedron (a tied eigenvalue), so several random starts find the square
+            &format!(
+                "{data}PROXSCAL a TO d /TRANSFORMATION={transformation} /INITIAL=RANDOM(10) \
+                 /CRITERIA=MAXITER(100000) DIFFSTRESS(0) MINSTRESS(0)."
+            ),
         );
         let got = stress(&tables, "Stress and Fit Measures");
         assert!(

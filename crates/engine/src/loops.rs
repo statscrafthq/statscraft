@@ -642,19 +642,17 @@ pub(crate) fn element_values(
                 })
                 .collect(),
         ),
-        Values::String(_) => {
-            let width = first.string_width().unwrap_or(0);
-            Column::String(
-                (0..cases)
-                    .map(|case| {
-                        let text = pick(case)
-                            .and_then(|k| resolved[k].as_ref())
-                            .and_then(|v| v.string().ok().map(|s| s.get(case).to_string()))
-                            .unwrap_or_default();
-                        format!("{text}{:1$}", "", width.saturating_sub(text.len()))
-                    })
-                    .collect(),
-            )
-        }
+        // without trailing blanks, as a string variable reads in an expression
+        Values::String(_) => Column::String(
+            (0..cases)
+                .map(|case| {
+                    let text = pick(case)
+                        .and_then(|k| resolved[k].as_ref())
+                        .and_then(|v| v.string().ok().map(|s| s.get(case).to_string()))
+                        .unwrap_or_default();
+                    text.trim_end_matches(' ').to_string()
+                })
+                .collect(),
+        ),
     })
 }

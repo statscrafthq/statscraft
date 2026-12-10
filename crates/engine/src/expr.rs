@@ -9,7 +9,8 @@
 //! logic. Dividing by 0 is missing, also 0 / 0. A string is never missing in an expression,
 //! except to MISSING.
 //!
-//! Strings: a string variable reads with its padding spaces, as wide as it is declared. LENGTH
+//! Strings: a string variable reads without its trailing blanks, as the manual has it for
+//! Unicode mode (the only mode here); NTRIM gives the value padded to the declared width. LENGTH
 //! counts bytes (as widths do); SUBSTR, INDEX and the other positions count characters, and
 //! CHAR.LENGTH leaves out the trailing blanks. `expr_functions` holds the date, time and string
 //! functions of one value with their rules.
@@ -310,6 +311,24 @@ pub(crate) struct Evaluator<'a> {
 }
 
 impl Evaluator<'_> {
+    /// Counts, for the warning at the end of the command, the cases the result is used for
+    /// where every operand of `what` was a number and the result is none: a domain error (the
+    /// result is undefined or too large for a double), which the manual has give
+    /// system-missing with a warning.
+    fn domain_errors(&self, what: &str, valid: &[bool], result: &Column) {
+        let Column::Number(result) = result else {
+            return;
+        };
+        let count = (0..result.len())
+            .filter(|&case| valid[case] && result[case].is_none())
+            .filter(|&case| self.active.is_none_or(|active| active[case]))
+            .count();
+        if count > 0 {
+            let mut found = self.engine.domain_errors.borrow_mut();
+            *found.entry(what.to_string()).or_default() += count;
+        }
+    }
+
     /// $TIME: whole seconds from 1582-10-14 to the local time of the first use.
     fn now(&self) -> f64 {
         *self.now.get_or_init(|| {
@@ -334,6 +353,14 @@ fn map(values: Numbers, f: impl Fn(f64) -> f64) -> Column {
             .map(|v| v.and_then(|v| finite(f(v))))
             .collect(),
     )
+}
+
+/// For each case, whether both operands are numbers.
+fn both_valid(a: &[Option<f64>], b: &[Option<f64>]) -> Vec<bool> {
+    a.iter()
+        .zip(b)
+        .map(|(a, b)| a.is_some() && b.is_some())
+        .collect()
 }
 
 fn zip(a: Numbers, b: Numbers, f: impl Fn(Option<f64>, Option<f64>) -> Option<f64>) -> Column {
@@ -458,10 +485,28 @@ fn mean_of(values: &[f64]) -> f64 {
     }
 }
 
-fn variance(values: &[f64]) -> f64 {
+/// The variance and the mean of the values divided by a power of two near the largest of them,
+/// and that power: the squares of the deviations then neither overflow nor vanish, so an SD or
+/// CFVAR of values near 1E300 or 1E-200 is computed although their squares are not numbers a
+/// double holds. A power of two divides exactly, so other values give the same bits as before.
+fn scaled_variance(values: &[f64]) -> (f64, f64, f64) {
     let n = values.len() as f64;
-    let mean = mean_of(values);
-    values.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / (n - 1.0)
+    let largest = values.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+    let scale = if largest > 0.0 && largest.is_finite() {
+        2f64.powi(largest.log2().floor() as i32)
+    } else {
+        1.0
+    };
+    let scaled: Vec<f64> = values.iter().map(|v| v / scale).collect();
+    let mean = mean_of(&scaled);
+    let squares: f64 = scaled.iter().map(|v| (v - mean).powi(2)).sum();
+    (squares / (n - 1.0), mean, scale)
+}
+
+/// Not finite (missing) when the variance is too large for a double, 0 when too small.
+fn variance(values: &[f64]) -> f64 {
+    let (variance, _, scale) = scaled_variance(values);
+    variance * scale * scale
 }
 
 fn statistic(name: &str, values: &[f64]) -> f64 {
@@ -481,9 +526,16 @@ fn statistic(name: &str, values: &[f64]) -> f64 {
         "MIN" => values.iter().copied().fold(f64::INFINITY, f64::min),
         "MAX" => values.iter().copied().fold(f64::NEG_INFINITY, f64::max),
         "VARIANCE" => variance(values),
-        "SD" => variance(values).sqrt(),
-        // a mean of zero gives a result that is not finite, which becomes missing
-        _ => variance(values).sqrt() / mean_of(values),
+        "SD" => {
+            let (variance, _, scale) = scaled_variance(values);
+            variance.sqrt() * scale
+        }
+        // the scale cancels; a mean of zero gives a result that is not finite, which becomes
+        // missing
+        _ => {
+            let (variance, mean, _) = scaled_variance(values);
+            variance.sqrt() / mean
+        }
     }
 }
 
@@ -532,6 +584,9 @@ const NUMBER_FORMATS: &[(&str, FormatType)] = &[
     ("YMDHMS", FormatType::Ymdhms),
     ("TIME", FormatType::Time),
     ("MTIME", FormatType::Mtime),
+    ("DTIME", FormatType::Dtime),
+    ("WKDAY", FormatType::Wkday),
+    ("MONTH", FormatType::Month),
     ("Z", FormatType::Z),
     ("PIBHEX", FormatType::Pibhex),
 ];
@@ -545,7 +600,6 @@ const STRING_FORMATS: &[&str] = &[
 
 /// The format argument of NUMBER and STRING (such as F8.2 or DATE11): its type in upper case,
 /// width and decimals. The parser hands it over as a variable name.
-// shortcut: NUMBER reads the formats DATA LIST reads except DTIME, which only DATA LIST reads
 fn format_arg(function: &str, expr: &Expr) -> Result<(String, usize, usize), Error> {
     let parsed = match expr {
         Expr::Variable(text) => {
@@ -616,6 +670,16 @@ fn read_number(
             crate::get_data::number(&field, format, false, reading.epoch)
         }
         FormatType::Pibhex => crate::data_list::pibhex(&field, width),
+        FormatType::Dtime => {
+            let format = statscraft_syntax::Format {
+                kind: *kind,
+                width: width as u16,
+                decimals: decimals as u8,
+            };
+            crate::data_list::duration(&field, format)
+        }
+        FormatType::Wkday => crate::data_list::weekday(&field),
+        FormatType::Month => crate::data_list::month_of_year(&field),
         _ => {
             let format = statscraft_syntax::Format {
                 kind: *kind,
@@ -848,11 +912,13 @@ impl Evaluator<'_> {
                 let missing = |v: &f64| user_missing && variable.is_user_missing(*v);
                 Column::Number(values.iter().map(|v| v.filter(|v| !missing(v))).collect())
             }
-            Values::String(values) => {
-                let width = variable.string_width().unwrap_or(0);
-                let padded = |v: &str| format!("{v}{:1$}", "", width.saturating_sub(v.len()));
-                Column::String(values.iter().map(padded).collect())
-            }
+            // trailing blanks are not part of the value (NTRIM pads it again)
+            Values::String(values) => Column::String(
+                values
+                    .iter()
+                    .map(|v| v.trim_end_matches(' ').to_string())
+                    .collect(),
+            ),
         })
     }
 
@@ -907,7 +973,10 @@ impl Evaluator<'_> {
             BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Pow => {
                 let a = self.number(left, &side("left"))?;
                 let b = self.number(right, &side("right"))?;
-                Ok(zip(a, b, |a, b| arithmetic(op, a, b)))
+                let valid = both_valid(&a, &b);
+                let result = zip(a, b, |a, b| arithmetic(op, a, b));
+                self.domain_errors(name, &valid, &result);
+                Ok(result)
             }
             _ => match (self.eval(left)?, self.eval(right)?) {
                 (Column::Number(a), Column::Number(b)) => {
@@ -995,20 +1064,17 @@ impl Evaluator<'_> {
                     })
                     .collect(),
             ),
-            Values::String(_) => {
-                let width = variable.string_width().unwrap_or(0);
-                Column::String(
-                    (0..cases)
-                        .map(|case| {
-                            let text = back(case).and_then(|(data, at)| {
-                                Some(data.variable(name).ok()?.string().ok()?.get(at).to_string())
-                            });
-                            let text = text.unwrap_or_default();
-                            format!("{text}{:1$}", "", width.saturating_sub(text.len()))
-                        })
-                        .collect(),
-                )
-            }
+            // without trailing blanks, as the variable itself reads
+            Values::String(_) => Column::String(
+                (0..cases)
+                    .map(|case| {
+                        let text = back(case).and_then(|(data, at)| {
+                            Some(data.variable(name).ok()?.string().ok()?.get(at).to_string())
+                        });
+                        text.unwrap_or_default().trim_end_matches(' ').to_string()
+                    })
+                    .collect(),
+            ),
         })
     }
 
@@ -1052,7 +1118,23 @@ impl Evaluator<'_> {
         let number = |i: usize| self.number(&args[i], &argument(i));
         let text = |i: usize| self.text(&args[i], &argument(i));
         let numbers = || (0..args.len()).map(number).collect::<Result<Vec<_>, _>>();
-        let one = |f: fn(f64) -> f64| number(0).map(|values| map(values, f));
+        // a function of one number; a number in and none out is a domain error
+        let one = |f: fn(f64) -> f64| -> Result<Column, Error> {
+            let values = number(0)?;
+            let valid: Vec<bool> = values.iter().map(Option::is_some).collect();
+            let result = map(values, f);
+            self.domain_errors(function, &valid, &result);
+            Ok(result)
+        };
+        // the result of a function whose arguments `columns` are numbers: a case where all are
+        // numbers and the result is none had an invalid argument or a domain error
+        let checked = |columns: &[Numbers], result: Column| -> Column {
+            let valid: Vec<bool> = (0..cases)
+                .map(|case| columns.iter().all(|c| c[case].is_some()))
+                .collect();
+            self.domain_errors(function, &valid, &result);
+            result
+        };
         let constant = |value: f64| vec![Some(value); cases];
         // an argument that was left out, with its default value
         let optional = |i: usize, default: f64| match args.get(i) {
@@ -1091,7 +1173,13 @@ impl Evaluator<'_> {
             ("ARTAN", 1) => one(f64::atan)?,
             ("RND", 1..=3) => rounded(0.5)?,
             ("TRUNC", 1..=3) => rounded(0.0)?,
-            ("MOD", 2) => zip(number(0)?, number(1)?, modulo),
+            ("MOD", 2) => {
+                let (a, b) = (number(0)?, number(1)?);
+                let valid = both_valid(&a, &b);
+                let result = zip(a, b, modulo);
+                self.domain_errors("MOD", &valid, &result);
+                result
+            }
 
             (_, count) if least > 0 && count >= least => {
                 let columns: Vec<Column> = args
@@ -1274,7 +1362,19 @@ impl Evaluator<'_> {
                 Column::String(values.iter().zip(&what).map(trimmed).collect())
             }
             ("NTRIM", 1) => match &args[0] {
-                Expr::Variable(name) => self.variable(name, true)?,
+                // the value with the blanks that pad it to the variable's width
+                Expr::Variable(name) => match self.variable(name, true)? {
+                    Column::String(values) => {
+                        let width = self.data.variable(name).ok();
+                        let width = width.and_then(|v| v.string_width()).unwrap_or(0);
+                        let padded = |v: String| {
+                            let pad = width.saturating_sub(v.len());
+                            format!("{v}{:pad$}", "")
+                        };
+                        Column::String(values.into_iter().map(padded).collect())
+                    }
+                    numbers => numbers,
+                },
                 other => {
                     return Err(Error(format!(
                         "the argument of NTRIM must be a variable name, but it is {}",
@@ -1355,23 +1455,35 @@ impl Evaluator<'_> {
 
             ("DATE.DMY" | "DATE.MDY", 3) => {
                 let dmy = function == "DATE.DMY";
-                each_case(&numbers()?, cases, |p| {
+                let columns = numbers()?;
+                let result = each_case(&columns, cases, |p| {
                     let (day, month) = if dmy { (p[0], p[1]) } else { (p[1], p[0]) };
                     f::date(
                         day,
                         month,
                         crate::data_list::full_year(p[2], self.reading.epoch),
                     )
-                })
+                });
+                checked(&columns, result)
             }
             ("DATE.MOYR" | "DATE.QYR" | "DATE.WKYR" | "DATE.YRDAY", 2) => {
-                each_case(&numbers()?, cases, |p| {
+                let columns = numbers()?;
+                let result = each_case(&columns, cases, |p| {
                     f::date_of(function, p[0], p[1], self.reading.epoch)
-                })
+                });
+                checked(&columns, result)
             }
-            ("YRMODA", 3) => each_case(&numbers()?, cases, |p| f::yrmoda(p[0], p[1], p[2])),
+            ("YRMODA", 3) => {
+                let columns = numbers()?;
+                let result = each_case(&columns, cases, |p| f::yrmoda(p[0], p[1], p[2]));
+                checked(&columns, result)
+            }
             ("TIME.DAYS", 1) => one(|days| days * f::DAY)?,
-            ("TIME.HMS", 1..=3) => each_case(&numbers()?, cases, f::time_hms),
+            ("TIME.HMS", 1..=3) => {
+                let columns = numbers()?;
+                let result = each_case(&columns, cases, f::time_hms);
+                checked(&columns, result)
+            }
             ("CTIME.DAYS", 1) => one(|time| time / f::DAY)?,
             ("CTIME.HOURS", 1) => one(|time| time / 3600.0)?,
             ("CTIME.MINUTES", 1) => one(|time| time / 60.0)?,
@@ -1405,17 +1517,24 @@ impl Evaluator<'_> {
             ("CDFNORM", 1) => each_case(&numbers()?, cases, |p| {
                 distributions::evaluate("CDF.NORMAL", &[p[0], 0.0, 1.0])
             }),
-            ("PROBIT", 1) => each_case(&numbers()?, cases, |p| {
-                distributions::evaluate("IDF.NORMAL", &[p[0], 0.0, 1.0])
-            }),
-            // a parameter or value out of range gives system-missing
+            ("PROBIT", 1) => {
+                let columns = numbers()?;
+                let result = each_case(&columns, cases, |p| {
+                    distributions::evaluate("IDF.NORMAL", &[p[0], 0.0, 1.0])
+                });
+                checked(&columns, result)
+            }
+            // a parameter or value out of range gives system-missing, with the warning the
+            // manual asks for an out-of-range argument
             (_, count) if distribution_arity(function) == Some(count) => {
-                each_case(&numbers()?, cases, |p| {
+                let columns = numbers()?;
+                let result = each_case(&columns, cases, |p| {
                     let valid = distributions::x_in_range(function, p);
                     valid
                         .then(|| distributions::evaluate(function, p))
                         .flatten()
-                })
+                });
+                checked(&columns, result)
             }
             (_, count) if crate::random::arity(function) == Some(count) => {
                 let parameters = numbers()?;
@@ -1427,7 +1546,10 @@ impl Evaluator<'_> {
                     let p: Option<Vec<f64>> = parameters.iter().map(|c| c[case]).collect();
                     crate::random::draw(random, function, &p?).and_then(finite)
                 };
-                Column::Number((0..cases).map(value).collect())
+                let result = Column::Number((0..cases).map(value).collect());
+                // NORMAL with a standard deviation of 0 or less is a domain error, and an RV.
+                // parameter out of range an invalid argument
+                checked(&parameters, result)
             }
 
             (_, count) => {

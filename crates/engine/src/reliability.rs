@@ -158,9 +158,25 @@ impl Scale {
     }
 
     /// The error variance of every item: one over the diagonal of V^-1, None when V is singular.
+    /// Scaled, so an item in a large or small unit does not make V look singular.
     fn errors(&self) -> Option<Vec<f64>> {
-        let (inv, _) = inverse(&self.v)?;
+        let (inv, _) = inverse_scaled(&self.v)?;
         Some((0..self.k()).map(|i| 1.0 / inv[i][i]).collect())
+    }
+
+    /// The natural log of the determinant of V: the log determinant of the correlations plus
+    /// the logs of the variances, so neither the units nor many items make it overflow or
+    /// vanish as the determinant itself would. None when V is singular.
+    fn log_det(&self) -> Option<f64> {
+        let k = self.k();
+        if (0..k).any(|i| self.v[i][i] <= 0.0 || !self.v[i][i].is_finite()) {
+            return None;
+        }
+        let r: Matrix = (0..k)
+            .map(|i| (0..k).map(|j| self.corr(i, j)).collect())
+            .collect();
+        let (_, det) = inverse(&r)?;
+        (det > 0.0).then(|| det.ln() + (0..k).map(|i| self.v[i][i].ln()).sum::<f64>())
     }
 
     /// The sums of squares of the ANOVA table: between people, between measures, residual.
@@ -634,7 +650,7 @@ impl Engine {
                 let cov_mean = (total_var - sum_var) / (kf * (kf - 1.0));
                 let grand = scale.mean.iter().sum::<f64>() / kf;
                 let spread: f64 = scale.mean.iter().map(|m| (m - grand).powi(2)).sum();
-                let det = inverse(&scale.v).map(|(_, d)| d);
+                let log_uc = scale.log_det();
                 let mut rows = Vec::new();
                 let (log_c, df, statistics) = if strict {
                     let (_, between_measures, residual) = scale.anova();
@@ -644,9 +660,9 @@ impl Engine {
                     let true_var = common - error;
                     let r = (cov_mean - spread / ((kf - 1.0) * kf)) / (var_mean + spread / kf);
                     let rel = kf * r / (1.0 + (kf - 1.0) * r);
-                    let log_c = ((var_mean + (kf - 1.0) * cov_mean)
-                        * (var_mean - cov_mean + spread / (kf - 1.0)).powf(kf - 1.0))
-                    .ln();
+                    // a sum of logs: the product overflows with many items in a large unit
+                    let log_c = (var_mean + (kf - 1.0) * cov_mean).ln()
+                        + (kf - 1.0) * (var_mean - cov_mean + spread / (kf - 1.0)).ln();
                     (
                         log_c,
                         kf * (kf + 3.0) / 2.0 - 3.0,
@@ -665,9 +681,8 @@ impl Engine {
                     )
                 } else {
                     let alpha = scale.alpha(0..k);
-                    let log_c = ((var_mean - cov_mean).powf(kf - 1.0)
-                        * (var_mean + (kf - 1.0) * cov_mean))
-                        .ln();
+                    let log_c = (kf - 1.0) * (var_mean - cov_mean).ln()
+                        + (var_mean + (kf - 1.0) * cov_mean).ln();
                     (
                         log_c,
                         kf * (kf + 1.0) / 2.0 - 2.0,
@@ -684,9 +699,8 @@ impl Engine {
                         ],
                     )
                 };
-                match det.filter(|d| *d > 0.0) {
-                    Some(det) => {
-                        let log_uc = det.ln();
+                match log_uc {
+                    Some(log_uc) => {
                         let middle = if strict {
                             kf * (kf + 3.0) / 2.0 - 3.0
                         } else {

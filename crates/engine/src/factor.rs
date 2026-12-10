@@ -28,7 +28,7 @@
 
 use crate::descriptives::{case_weights, number};
 use crate::dist::{chi_square_p, t_p};
-use crate::matrix::{Matrix, inverse, multiply, symmetric_eigen, transpose};
+use crate::matrix::{Matrix, inverse, inverse_scaled, multiply, symmetric_eigen, transpose};
 use crate::matrix_file::MatrixRows;
 use crate::means::is_valid;
 use crate::npar_tests::text;
@@ -535,6 +535,22 @@ fn determinant_caption(det: f64) -> Option<String> {
         true => format!("Determinant = {det:.3}"),
         false => format!("Determinant = {det:.3E}"),
     })
+}
+
+/// The determinant on its own, in the notation of `determinant_caption`: a small determinant
+/// in two decimals would read as 0.00, a singular matrix.
+fn determinant_table(title: &str, det: f64) -> Table {
+    let mut t = table(
+        title,
+        0,
+        &[plain(&["Determinant"])],
+        vec![vec![number(Some(det))]],
+    );
+    t.caption = None;
+    if det.abs() < 0.001 {
+        t.formats = vec![vec!["E11.3".into()]];
+    }
+    t
 }
 
 /// The squared multiple correlations, or the largest absolute correlation of each variable
@@ -1731,9 +1747,10 @@ impl Engine {
         };
         let inv = inv.map(|(inv, _)| inv);
         // DET and INV describe the matrix that METHOD names; KMO and the anti-image matrices
-        // stay on the correlations
+        // stay on the correlations. Scaled, so a variable in a large or small unit does not
+        // make the covariance matrix look singular.
         let (det_shown, inv_shown) = match covariance {
-            true => match inverse(sigma) {
+            true => match inverse_scaled(sigma) {
                 Some((inv, det)) => (det, Some(inv)),
                 None => (0.0, None),
             },
@@ -1796,14 +1813,7 @@ impl Engine {
             }
             let caption = determinant_caption(det);
             if blocks.is_empty() {
-                let mut t = table(
-                    "Correlation Matrix",
-                    0,
-                    &[plain(&["Determinant"])],
-                    vec![vec![number(Some(det))]],
-                );
-                t.caption = None;
-                tables.push(t);
+                tables.push(determinant_table("Correlation Matrix", det));
             } else {
                 let mut t = square_table("Correlation Matrix", names, &blocks);
                 if print.det {
@@ -1822,16 +1832,7 @@ impl Engine {
                     }
                     tables.push(t);
                 }
-                Some(_) => {
-                    let mut t = table(
-                        "Covariance Matrix",
-                        0,
-                        &[plain(&["Determinant"])],
-                        vec![vec![number(Some(det_shown))]],
-                    );
-                    t.caption = None;
-                    tables.push(t);
-                }
+                Some(_) => tables.push(determinant_table("Covariance Matrix", det_shown)),
                 None => warnings.push(
                     "FACTOR: a correlation matrix without standard deviations has no covariances"
                         .into(),
@@ -2934,27 +2935,24 @@ fn score_coefficients(
                 .zip(var)
                 .map(|(row, v)| row.iter().map(|x| x * v).collect())
                 .collect();
-            let (inner_inv, _) = inverse(&multiply(&transpose(pattern), &weighted))?;
+            // P'DP holds the raw eigenvalues, which differ by the square of the unit ratio
+            let (inner_inv, _) = inverse_scaled(&multiply(&transpose(pattern), &weighted))?;
             Some(multiply(&weighted, &inner_inv))
         }
         ScoreMethod::Regression => match (&extracted.pc_values, rotated) {
-            (Some(values), false) => {
-                if values.iter().any(|v| v.abs() <= 1e-8) {
-                    return None;
-                }
-                Some(
-                    pattern
-                        .iter()
-                        .map(|row| (0..m).map(|j| row[j] / values[j]).collect())
-                        .collect(),
-                )
-            }
+            // the same test with or without rotation: L'L = T' diag(values) T, so it is
+            // singular exactly when a kept eigenvalue is zero (its determinant, the product of
+            // the eigenvalues, is small for many items even when none is)
+            (Some(values), _) if values.iter().any(|v| v.abs() <= 1e-8) => None,
+            (Some(values), false) => Some(
+                pattern
+                    .iter()
+                    .map(|row| (0..m).map(|j| row[j] / values[j]).collect())
+                    .collect(),
+            ),
             (Some(_), true) => {
                 let ltl = multiply(&transpose(pattern), pattern);
-                let (ltl_inv, det) = inverse(&ltl)?;
-                if det < 1e-8 {
-                    return None;
-                }
+                let (ltl_inv, _) = inverse(&ltl)?;
                 Some(multiply(pattern, &ltl_inv))
             }
             (None, _) => Some(multiply(inv?, structure.unwrap_or(pattern))),

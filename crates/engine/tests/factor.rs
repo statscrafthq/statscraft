@@ -1401,6 +1401,146 @@ fn covariance_det_and_inverse_describe_the_covariance_matrix() {
     );
 }
 
+/// `actual` within a relative 1e-9 of `expected`, however small `expected` is.
+fn relative(actual: f64, expected: f64, what: &str) {
+    assert!(
+        (actual / expected - 1.0).abs() <= 1e-9,
+        "{what}: ours {actual:e}, expected {expected:e}"
+    );
+}
+
+#[test]
+fn covariance_det_inverse_and_scores_do_not_depend_on_the_unit() {
+    // x1 in a unit 1E8 times larger: the covariances of x1 grow by 1E8 and 1E16 but the matrix
+    // is no closer to singular, so DET, INV and the component scores stay. Expected numbers
+    // from R (lab/oracles/factor-1/factor1.R): det and inverse of the covariance matrix by
+    // scaling it to correlations and back, the components by a Jacobi eigen decomposition
+    // (accurate on such a graded matrix), the z-score coefficients as sd V diag(1/sqrt(values)).
+    let tables = on_scales(
+        "COMPUTE x1 = x1 * 1E8.\n\
+         FACTOR VARIABLES=x1 TO x5 /METHOD=COVARIANCE /PRINT=DET INV FSCORE \
+         /CRITERIA=FACTORS(2) /ROTATION=NOROTATE.",
+    );
+    let d = find(&tables, "Covariance Matrix");
+    relative(number(&d.rows[0][0]), 5.476915555185e20, "determinant");
+    let inv = find(&tables, "Inverse of Covariance Matrix");
+    relative(row(inv, "x1")[0], 1.67062464807522e-16, "inverse x1");
+    relative(row(inv, "x3")[2], 0.00974760570114364, "inverse x3");
+    relative(row(inv, "x5")[4], 0.00185643530656008, "inverse x5");
+    let w = rows(
+        find(&tables, "Component Score Coefficient Matrix"),
+        &["x1", "x2", "x3", "x4", "x5"],
+    );
+    let want = [
+        [1.0, -0.244083992872505],
+        [0.0, 0.001563219608474357],
+        [0.0, 0.06716037738142637],
+        [0.0, 0.000134272282205453],
+        [0.0, 1.002384264683677],
+    ];
+    for (a, e) in w.iter().zip(&want) {
+        check(a, e, 1e-7, "coefficients with x1 in a large unit");
+    }
+    // in a unit 1E7 times smaller the determinant is 5.48E-10: shown in E notation, not 0.00
+    let tables = on_scales(
+        "COMPUTE x1 = x1 * 1E-7.\n\
+         FACTOR VARIABLES=x1 TO x5 /METHOD=COVARIANCE /PRINT=DET INV /CRITERIA=FACTORS(1).",
+    );
+    let d = find(&tables, "Covariance Matrix");
+    relative(
+        number(&d.rows[0][0]),
+        5.476915555185e-10,
+        "small determinant",
+    );
+    assert_eq!(d.formats, vec![vec!["E11.3".to_string()]]);
+    let inv = find(&tables, "Inverse of Covariance Matrix");
+    relative(
+        row(inv, "x1")[0],
+        1.67062464807522e14,
+        "inverse x1, small unit",
+    );
+}
+
+/// Eight items that load on one strong component, x = sin(1.3 i) + 0.3 sin(0.7 i j + j^2) for
+/// case i = 1..40 and item j = 1..8: det(R) = 7.734092317425e-11 although the smallest
+/// eigenvalue is 0.00045 (R, lab/oracles/factor-1/factor2.R).
+fn one_strong_component() -> (Engine, Vec<Vec<f64>>) {
+    let x: Vec<Vec<f64>> = (1..=8)
+        .map(|j| {
+            (1..=40)
+                .map(|i| {
+                    let (i, j) = (f64::from(i), f64::from(j));
+                    (1.3 * i).sin() + 0.3 * (0.7 * i * j + j * j).sin()
+                })
+                .collect()
+        })
+        .collect();
+    let mut data = statscraft_data::Dataset::new(40);
+    for (j, column) in x.iter().enumerate() {
+        let values = column.iter().map(|v| Some(*v)).collect();
+        data.set_numeric_values(&format!("x{}", j + 1), values)
+            .unwrap();
+    }
+    (Engine::with_dataset(Some(data)), x)
+}
+
+#[test]
+fn a_small_correlation_determinant_shows_in_e_notation() {
+    let (mut engine, _) = one_strong_component();
+    let tables = run_on(
+        &mut engine,
+        "FACTOR VARIABLES=x1 TO x8 /PRINT=DET /CRITERIA=FACTORS(1).",
+    );
+    let d = find(&tables, "Correlation Matrix");
+    relative(number(&d.rows[0][0]), 7.734092317425e-11, "determinant");
+    assert_eq!(d.formats, vec![vec!["E11.3".to_string()]]);
+}
+
+#[test]
+fn rotated_component_scores_need_no_determinant_cut() {
+    // all eight components kept and rotated: L'L has the determinant of R, far below 1E-8,
+    // yet R is well conditioned, so the regression coefficients W = L (L'L)^-1 exist, and
+    // with every component kept they turn the z-scores into uncorrelated unit scores: W'RW = I
+    let (mut engine, x) = one_strong_component();
+    let tables = run_on(
+        &mut engine,
+        "FACTOR VARIABLES=x1 TO x8 /PRINT=FSCORE /CRITERIA=FACTORS(8) ITERATE(200) \
+         /ROTATION=VARIMAX.",
+    );
+    let names: Vec<String> = (1..=8).map(|j| format!("x{j}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let w = rows(find(&tables, "Component Score Coefficient Matrix"), &names);
+    // the correlations of the generated columns, written out
+    let n = 40.0;
+    let mean: Vec<f64> = x.iter().map(|c| c.iter().sum::<f64>() / n).collect();
+    let cov = |a: usize, b: usize| -> f64 {
+        x[a].iter()
+            .zip(&x[b])
+            .map(|(u, v)| (u - mean[a]) * (v - mean[b]))
+            .sum::<f64>()
+    };
+    let r: Vec<Vec<f64>> = (0..8)
+        .map(|a| {
+            (0..8)
+                .map(|b| cov(a, b) / (cov(a, a) * cov(b, b)).sqrt())
+                .collect()
+        })
+        .collect();
+    for f in 0..8 {
+        for g in 0..8 {
+            let wrw: f64 = (0..8)
+                .flat_map(|a| (0..8).map(move |b| (a, b)))
+                .map(|(a, b)| w[a][f] * r[a][b] * w[b][g])
+                .sum();
+            let want = f64::from(u8::from(f == g));
+            assert!(
+                (wrw - want).abs() < 1e-8,
+                "W'RW[{f}][{g}] = {wrw}, expected {want}"
+            );
+        }
+    }
+}
+
 #[test]
 fn covariance_needs_a_method_that_works_on_covariances() {
     for method in ["ML", "GLS", "ULS", "ALPHA"] {

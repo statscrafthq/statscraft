@@ -370,6 +370,111 @@ COMPUTE early = RANGE(plan, 'A', 'F').",
     assert_eq!(constant("ANY(2, 1, $SYSMIS)"), Some(0.0));
 }
 
+/// The warnings of every command of `source`, run from an empty engine.
+fn all_warnings(source: &str) -> Vec<String> {
+    let mut engine = Engine::default();
+    let (commands, errors) = parse(source);
+    assert!(errors.is_empty(), "{errors:?}");
+    let mut warnings = Vec::new();
+    for parsed in &commands {
+        engine.execute(&parsed.command).unwrap();
+        warnings.extend(engine.warnings().iter().cloned());
+    }
+    warnings
+}
+
+/// A domain error (an operation whose operands are numbers but whose result is undefined or too
+/// large) gives system-missing with a warning, as the manual's list of domain errors says; the
+/// warning names each operation and its number of cases. x = -4, 0, 9 and missing: SQRT and
+/// x - 1 to the power 0.5 fail for the negative values, 10 / x and MOD(5, x) for 0, LG10 for -4
+/// and 0, EXP(200 x) for 9 (e^1800), PROBIT for all three numbers, and DATE.DMY for the days
+/// 33 and 42 (the manual allows 0 to 31); a missing x is no domain error, and nor is a case a
+/// DO IF branch leaves out.
+#[test]
+fn domain_errors_give_system_missing_with_a_warning() {
+    let warnings = all_warnings(
+        "DATA LIST FREE / x.
+BEGIN DATA
+-4 0 9 .
+END DATA.
+COMPUTE a = SQRT(x).
+COMPUTE b = 10 / x.
+COMPUTE c = LG10(x).
+COMPUTE d = MOD(5, x).
+COMPUTE e = (x - 1) ** 0.5.
+COMPUTE f = EXP(x * 200).
+COMPUTE g = PROBIT(x).
+COMPUTE h = DATE.DMY(x + 33, 1, 2000).
+EXECUTE.",
+    );
+    let text = warnings.join("\n");
+    for part in [
+        "SQRT in 1 case",
+        "/ in 1 case",
+        "LG10 in 2 cases",
+        "MOD in 1 case",
+        "** in 2 cases",
+        "EXP in 1 case",
+        "PROBIT in 3 cases",
+        "DATE.DMY in 2 cases",
+    ] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+    assert!(text.contains("domain error"), "{text}");
+    let quiet = all_warnings(
+        "DATA LIST FREE / x.
+BEGIN DATA
+-4 0 9 .
+END DATA.
+COMPUTE a = SQRT(x + 4) + 10 / (x + 5).
+DO IF (x > 0).
+COMPUTE k = SQRT(x) + LG10(x).
+END IF.
+EXECUTE.",
+    );
+    assert!(quiet.is_empty(), "{quiet:?}");
+}
+
+/// The manual's rule for the distribution and random variable functions: an argument out of
+/// range gives system-missing with a warning. x = -1, 0.5, 2 and missing: a standard deviation
+/// of 0 fails for every number, a probability outside 0 to 1 for -1 and 2, an exponential x below
+/// 0 for -1, a binomial x that is not a whole number from 0 to 4 for -1 and 0.5, a standard
+/// deviation of x for -1; a missing x and arguments in range give no warning.
+#[test]
+fn distribution_arguments_out_of_range_give_a_warning() {
+    let warnings = all_warnings(
+        "DATA LIST FREE / x.
+BEGIN DATA
+-1 0.5 2 .
+END DATA.
+COMPUTE a = CDF.NORMAL(x, 0, 0).
+COMPUTE b = IDF.CHISQ(x, 3).
+COMPUTE c = CDF.EXP(x, 1).
+COMPUTE d = PDF.BINOM(x, 4, 0.5).
+COMPUTE e = RV.NORMAL(0, x).
+EXECUTE.",
+    );
+    let text = warnings.join("\n");
+    for part in [
+        "CDF.NORMAL in 3 cases",
+        "IDF.CHISQ in 2 cases",
+        "CDF.EXP in 1 case",
+        "PDF.BINOM in 2 cases",
+        "RV.NORMAL in 1 case",
+    ] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+    let quiet = all_warnings(
+        "DATA LIST FREE / x.
+BEGIN DATA
+-1 0.5 2 .
+END DATA.
+COMPUTE a = CDF.NORMAL(x, 0, 1) + IDF.CHISQ(0.5, 3) + RV.UNIFORM(0, 1).
+EXECUTE.",
+    );
+    assert!(quiet.is_empty(), "{quiet:?}");
+}
+
 #[test]
 fn string_functions() {
     let engine = survey(
@@ -389,14 +494,15 @@ COMPUTE is_basic = plan = 'BASIC'.
 COMPUTE before = plan < 'PLUS'.",
     );
     // plans: BASIC, PREMIUM, ..., ENTERPRISE in case 6, PLUS in case 7
-    assert_eq!(text(&engine, "joined", 1), "BASIC     /BASIC!");
+    // a string variable reads without its trailing blanks
+    assert_eq!(text(&engine, "joined", 1), "BASIC/BASIC!");
     assert_eq!(text(&engine, "part", 1), "ASI");
     assert_eq!(text(&engine, "rest", 2), "MIUM");
     assert_eq!(text(&engine, "none", 1), "");
     assert_eq!(text(&engine, "lower", 6), "enterprise");
     assert_eq!(text(&engine, "trimmed", 1), "49.00");
     assert_eq!(text(&engine, "short", 1), "PLEASE");
-    assert_eq!(number(&engine, "width", 1), Some(10.0));
+    assert_eq!(number(&engine, "width", 1), Some(5.0));
     assert_eq!(number(&engine, "used", 1), Some(5.0));
     assert_eq!(number(&engine, "used", 6), Some(10.0));
     assert_eq!(number(&engine, "at", 1), Some(3.0));
@@ -418,6 +524,48 @@ COMPUTE before = plan < 'PLUS'.",
     );
 }
 
+/// In string functions a string variable reads without its trailing blanks (the manual's rule
+/// for Unicode mode, the only mode here), also through LAG and a vector; NTRIM keeps the blanks
+/// that pad it to its width (A10, in bytes). Expected values from `lab/oracles/compute-1/oracle.R`.
+#[test]
+fn string_variables_lose_their_trailing_blanks_except_through_ntrim() {
+    let mut engine = Engine::default();
+    try_run(
+        &mut engine,
+        "DATA LIST FREE / s t (A10).
+BEGIN DATA
+'ok' 'a'
+'kõik' 'b'
+'xy z' 'c'
+END DATA.
+VECTOR w = s TO t.
+STRING o1 o2 o3 o4 o5 (A20).
+COMPUTE o1 = CONCAT(s, '|').
+COMPUTE o2 = CONCAT(NTRIM(s), '|').
+COMPUTE o3 = CHAR.LPAD(s, 6, '*').
+COMPUTE o4 = CONCAT(LAG(s), '|').
+COMPUTE o5 = CONCAT(w(1), '|').
+COMPUTE n1 = LENGTH(s).
+COMPUTE n2 = LENGTH(NTRIM(s)).
+COMPUTE i1 = CHAR.INDEX(s, ' ').
+COMPUTE i2 = CHAR.RINDEX(s, 'k ').
+COMPUTE same = s = 'ok'.
+EXECUTE.",
+    )
+    .unwrap();
+    let texts = |name: &str| (1..=3).map(|c| text(&engine, name, c)).collect::<Vec<_>>();
+    assert_eq!(texts("o1"), ["ok|", "kõik|", "xy z|"]);
+    assert_eq!(texts("o2"), ["ok        |", "kõik     |", "xy z      |"]);
+    assert_eq!(texts("o3"), ["****ok", "**kõik", "**xy z"]);
+    assert_eq!(texts("o4")[1..], ["ok|", "kõik|"]);
+    assert_eq!(texts("o5"), texts("o1"));
+    assert_eq!(numbers(&engine, "n1"), [2.0, 5.0, 4.0].map(Some));
+    assert_eq!(numbers(&engine, "n2"), [10.0; 3].map(Some));
+    assert_eq!(numbers(&engine, "i1"), [0.0, 0.0, 3.0].map(Some));
+    assert_eq!(numbers(&engine, "i2"), [0.0; 3].map(Some));
+    assert_eq!(numbers(&engine, "same"), [1.0, 0.0, 0.0].map(Some));
+}
+
 #[test]
 fn strings_count_bytes_for_width_and_characters_for_positions() {
     let mut engine = loaded("unicode.sav");
@@ -434,7 +582,8 @@ COMPUTE comma = INDEX(tervitus, ',').",
     // case 2 is five CJK characters of three bytes each; case 1 is Cyrillic with a comma
     assert_eq!(number(&engine, "bytes", 2), Some(15.0));
     assert_eq!(number(&engine, "characters", 2), Some(5.0));
-    assert_eq!(number(&engine, "width", 2), Some(44.0));
+    // LENGTH leaves out the trailing blanks of a string variable
+    assert_eq!(number(&engine, "width", 2), Some(15.0));
     assert_eq!(text(&engine, "first", 2).chars().count(), 2);
     assert_eq!(text(&engine, "first", 2).len(), 6);
     assert_eq!(number(&engine, "comma", 1), Some(12.0));
@@ -1145,9 +1294,9 @@ fn string_searching_padding_and_trimming() {
     );
     assert_eq!(text(&engine, "s", 1), "[BASIC     ]");
     assert_eq!(text(&engine, "t", 1), "[BASIC]");
-    // CHAR.LENGTH leaves out the trailing blanks, LENGTH counts the width
+    // both lengths leave out the trailing blanks of a string variable
     assert_eq!(number(&engine, "n", 1), Some(5.0));
-    assert_eq!(number(&engine, "w", 1), Some(10.0));
+    assert_eq!(number(&engine, "w", 1), Some(5.0));
 }
 
 #[test]

@@ -401,30 +401,9 @@ pub(crate) fn read(
         FormatType::Datetime | FormatType::Ymdhms | FormatType::Time | FormatType::Mtime => {
             crate::get_data::number(text, format, false, reading.epoch)
         }
-        // days, a blank, then a time of day
-        FormatType::Dtime => {
-            let text = text.trim();
-            let (sign, text) = match text.strip_prefix('-') {
-                Some(rest) => (-1.0, rest.trim()),
-                None => (1.0, text),
-            };
-            let (days, time) = text.split_once(' ').unwrap_or(("0", text));
-            let time_format = Format {
-                kind: FormatType::Time,
-                ..format
-            };
-            // the sign goes before the days only
-            let parts = (!text.contains(['-', '+'])).then(|| {
-                (
-                    days.trim().parse::<f64>(),
-                    crate::get_data::number(time, time_format, false, None),
-                )
-            });
-            match parts {
-                Some((Ok(d), Ok(Some(t)))) => Ok(Some(sign * (d * 86_400.0 + t))),
-                _ => Err("is not a duration in days and hours"),
-            }
-        }
+        FormatType::Dtime => duration(text, format),
+        FormatType::Wkday => weekday(text),
+        FormatType::Month => month_of_year(text),
         FormatType::Pibhex => pibhex(text, usize::from(format.width)),
         _ => crate::get_data::number_in(text, format, reading.comma, reading.epoch, fixed),
     };
@@ -563,6 +542,59 @@ pub(crate) fn pibhex(text: &str, width: usize) -> Result<Option<f64>, &'static s
     u64::from_str_radix(text, 16)
         .map(|v| Some(v as f64))
         .map_err(|_| invalid)
+}
+
+/// A DTIME field: days, a blank, then a time of day, as DATA LIST and NUMBER read it.
+pub(crate) fn duration(text: &str, format: Format) -> Result<Option<f64>, &'static str> {
+    let text = text.trim();
+    let (sign, text) = match text.strip_prefix('-') {
+        Some(rest) => (-1.0, rest.trim()),
+        None => (1.0, text),
+    };
+    let (days, time) = text.split_once(' ').unwrap_or(("0", text));
+    let time_format = Format {
+        kind: FormatType::Time,
+        ..format
+    };
+    // the sign goes before the days only
+    let parts = (!text.contains(['-', '+'])).then(|| {
+        (
+            days.trim().parse::<f64>(),
+            crate::get_data::number(time, time_format, false, None),
+        )
+    });
+    match parts {
+        Some((Ok(d), Ok(Some(t)))) => Ok(Some(sign * (d * 86_400.0 + t))),
+        _ => Err("is not a duration in days and hours"),
+    }
+}
+
+/// A WKDAY field: at least two letters of an English day name, SUNDAY being 1 and SATURDAY 7.
+pub(crate) fn weekday(text: &str) -> Result<Option<f64>, &'static str> {
+    const DAYS: [&str; 7] = [
+        "SUNDAY",
+        "MONDAY",
+        "TUESDAY",
+        "WEDNESDAY",
+        "THURSDAY",
+        "FRIDAY",
+        "SATURDAY",
+    ];
+    let upper = text.trim().to_uppercase();
+    let day = (upper.len() >= 2)
+        .then(|| DAYS.iter().position(|d| d.starts_with(&upper)))
+        .flatten();
+    day.map(|d| Some(d as f64 + 1.0))
+        .ok_or("is not a day of the week")
+}
+
+/// A MONTH field: a month number from 1 to 12 or a month as a date field gives it (at least
+/// three letters of its English name, or a Roman numeral).
+pub(crate) fn month_of_year(text: &str) -> Result<Option<f64>, &'static str> {
+    month(text.trim())
+        .filter(|m| (1.0..=12.0).contains(m))
+        .map(Some)
+        .ok_or("is not a month")
 }
 
 /// The month of a date field: a number, a Roman numeral or at least three letters of its
