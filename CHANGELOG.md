@@ -4,6 +4,14 @@
 then at most five one-line bullets of the main visible changes. No option-by-option lists,
 no test or verification notes, no comparisons with other software, no internal history. -->
 
+## 0.63.1 (2026-12-14)
+
+This release fixes calculations at extreme scales and two cases where commands produced unintended output.
+
+* COMPUTE keeps SD, CFVAR and VARIANCE accurate when squaring the differences would overflow or round them to zero.
+* [XSAVE](docs/commands/xsave.md) inside DO REPEAT now raises a syntax error before any files are written, including in nested blocks.
+* [MANOVA](docs/commands/manova.md) warns and omits PMEANS tables and plots for designs with MUPLUS. Casewise residuals and results for other designs stay available.
+
 ## 0.63.0 (2026-12-10)
 
 An accuracy release: many more procedures give the same results whatever the units or the offset of the data, and a statistic that cannot be computed is left empty with a reason instead of showing 0, a negative value or a misleading test. Labels can now break across lines in tables and charts.

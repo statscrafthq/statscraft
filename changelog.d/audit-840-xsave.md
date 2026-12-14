@@ -1,1 +1,0 @@
-- An [XSAVE](docs/commands/xsave.md) in a DO REPEAT block now reports a syntax error at the XSAVE command before the run can write files. This also applies to nested blocks and the XSA abbreviation.
