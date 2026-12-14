@@ -316,6 +316,8 @@ COMPUTE squared = VARIANCE(-1e154, 0, 1e154).",
     close(number(&engine, "spread", 2), 8e307);
     assert_eq!(numbers(&engine, "ratio"), [Some(1.0), Some(1.0)]);
     close(number(&engine, "squared", 1), 1e308);
+    // The opposite values cancel, leaving mean 1/3 and sample SD 1e200.
+    close(constant("CFVAR(1e200, 1, -1e200)"), 3e200);
 }
 
 #[test]
