@@ -1573,52 +1573,54 @@ impl Engine {
                             })
                             .collect::<Result<_, _>>()?,
                     };
-                    let muplus = written.iter().any(|t| t.muplus);
-                    let (design_only, design_swept) = sweep_in_order(&zwz, &all, EPS);
-                    if pm.plot && !muplus {
-                        let predicted: Vec<(String, Vec<f64>)> = s
-                            .groups()
-                            .iter()
-                            .map(|g| {
-                                let i = s
-                                    .cases
-                                    .iter()
-                                    .position(|c| std::ptr::eq(c, g[0]))
-                                    .expect("a case of the cell");
-                                (
-                                    plots::cell_label(s.factors, &g[0].levels),
-                                    keep.iter()
-                                        .map(|&j| fit(&x, (&full, &swept), nx + j, i))
-                                        .collect(),
-                                )
-                            })
-                            .collect();
-                        let kept: Vec<String> = keep.iter().map(|&j| names[j].clone()).collect();
-                        let mut chart = plots::pmeans_chart(&kept, &predicted);
-                        if !caption.is_empty() {
-                            chart.title = format!("{}; {caption}", chart.title);
+                    if written.iter().any(|t| t.muplus) {
+                        for name in pm.tables.iter().flatten() {
+                            pmeans_factor(s, name)?;
                         }
-                        s.charts.borrow_mut().push(chart);
-                    }
-                    let means = predicted_means(
-                        s,
-                        &x,
-                        (&full, &swept),
-                        (&design_only, &design_swept),
-                        nx,
-                        dv,
-                        &names,
-                        &keep,
-                        &pm.tables,
-                        &cov,
-                        &cap(&error_name(default)),
-                    )?;
-                    if muplus {
                         s.warnings
                             .borrow_mut()
                             .push(cap("MANOVA skips PMEANS because this design uses MUPLUS"));
                     } else {
-                        out.extend(means);
+                        let (design_only, design_swept) = sweep_in_order(&zwz, &all, EPS);
+                        if pm.plot {
+                            let predicted: Vec<(String, Vec<f64>)> = s
+                                .groups()
+                                .iter()
+                                .map(|g| {
+                                    let i = s
+                                        .cases
+                                        .iter()
+                                        .position(|c| std::ptr::eq(c, g[0]))
+                                        .expect("a case of the cell");
+                                    (
+                                        plots::cell_label(s.factors, &g[0].levels),
+                                        keep.iter()
+                                            .map(|&j| fit(&x, (&full, &swept), nx + j, i))
+                                            .collect(),
+                                    )
+                                })
+                                .collect();
+                            let kept: Vec<String> =
+                                keep.iter().map(|&j| names[j].clone()).collect();
+                            let mut chart = plots::pmeans_chart(&kept, &predicted);
+                            if !caption.is_empty() {
+                                chart.title = format!("{}; {caption}", chart.title);
+                            }
+                            s.charts.borrow_mut().push(chart);
+                        }
+                        out.extend(predicted_means(
+                            s,
+                            &x,
+                            (&full, &swept),
+                            (&design_only, &design_swept),
+                            nx,
+                            dv,
+                            &names,
+                            &keep,
+                            &pm.tables,
+                            &cov,
+                            &cap(&error_name(default)),
+                        )?);
                     }
                 }
                 if d.residual_plot {
@@ -3690,6 +3692,13 @@ fn fit(x: &[Vec<f64>], m: (&Matrix, &[bool]), row: usize, i: usize) -> f64 {
         .sum()
 }
 
+fn pmeans_factor(s: &Setup, name: &str) -> Result<usize, Error> {
+    s.factors
+        .iter()
+        .position(|f| f.name.eq_ignore_ascii_case(name))
+        .ok_or_else(|| err(format!("PMEANS TABLES names {name}, which is not a factor")))
+}
+
 /// Observed and predicted cell means of each dependent with the residuals, and with TABLES the
 /// adjusted means collapsed over the other factors.
 #[allow(clippy::too_many_arguments)]
@@ -3750,12 +3759,7 @@ fn predicted_means(
     for spec in specs {
         let fs: Vec<usize> = spec
             .iter()
-            .map(|n| {
-                s.factors
-                    .iter()
-                    .position(|f| f.name.eq_ignore_ascii_case(n))
-                    .ok_or_else(|| err(format!("PMEANS TABLES names {n}, which is not a factor")))
-            })
+            .map(|n| pmeans_factor(s, n))
             .collect::<Result<_, _>>()?;
         let key = |c: &Case| -> Vec<usize> { fs.iter().map(|&f| c.levels[f]).collect() };
         let mut keys: Vec<Vec<usize>> = groups.iter().map(|g| key(g[0])).collect();

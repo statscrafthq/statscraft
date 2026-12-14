@@ -1345,6 +1345,10 @@ fn muplus_suppresses_pmeans_only_for_its_design() {
             .iter()
             .any(|w| w.contains("MUPLUS") && w.contains("Design 1"))
     );
+    let error = run_error(&format!(
+        "{DATA}\nMANOVA y1 BY a(1,3) /PMEANS=TABLES(b) /DESIGN MUPLUS a."
+    ));
+    assert!(error.contains("which is not a factor"), "{error}");
 }
 
 #[test]
