@@ -318,6 +318,13 @@ COMPUTE squared = VARIANCE(-1e154, 0, 1e154).",
     close(number(&engine, "squared", 1), 1e308);
     // The opposite values cancel, leaving mean 1/3 and sample SD 1e200.
     close(constant("CFVAR(1e200, 1, -1e200)"), 3e200);
+    // Sample SD rounds to x. Dividing by z/3 puts the ratio just below the maximum.
+    let x = 2f64.powi(500);
+    let z = 3.0 * 2f64.powi(-524) + 2f64.powi(-574);
+    close(
+        constant(&format!("CFVAR({x:e}, -{x:e}, {z:e})")),
+        3.0 * x / z,
+    );
     let same = "1.5000000000000004, 1.5000000000000004, 1.5000000000000004";
     for function in ["SD", "VARIANCE", "CFVAR"] {
         assert_eq!(constant(&format!("{function}({same})")), Some(0.0));

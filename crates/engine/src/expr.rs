@@ -461,7 +461,8 @@ fn mean_of(values: &[f64]) -> f64 {
 fn spread(name: &str, values: &[f64]) -> f64 {
     // Scale before squaring so the deviations can be squared even at extreme magnitudes.
     let largest = values.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
-    let scale = crate::matrix_functions::unit_scale(largest);
+    // Keep room for a tiny mean after cancellation when CFVAR is near the largest finite value.
+    let scale = crate::matrix_functions::unit_scale(largest.max(f64::MIN_POSITIVE) * f64::EPSILON);
     let scaled = values.iter().map(|v| v * scale);
     let n = values.len() as f64;
     // Center on a data point so rounding the mean cannot create spread among equal values.
