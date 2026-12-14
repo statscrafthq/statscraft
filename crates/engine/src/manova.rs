@@ -1573,8 +1573,9 @@ impl Engine {
                             })
                             .collect::<Result<_, _>>()?,
                     };
+                    let muplus = written.iter().any(|t| t.muplus);
                     let (design_only, design_swept) = sweep_in_order(&zwz, &all, EPS);
-                    if pm.plot {
+                    if pm.plot && !muplus {
                         let predicted: Vec<(String, Vec<f64>)> = s
                             .groups()
                             .iter()
@@ -1599,7 +1600,7 @@ impl Engine {
                         }
                         s.charts.borrow_mut().push(chart);
                     }
-                    out.extend(predicted_means(
+                    let means = predicted_means(
                         s,
                         &x,
                         (&full, &swept),
@@ -1611,7 +1612,14 @@ impl Engine {
                         &pm.tables,
                         &cov,
                         &cap(&error_name(default)),
-                    )?);
+                    )?;
+                    if muplus {
+                        s.warnings
+                            .borrow_mut()
+                            .push(cap("MANOVA skips PMEANS because this design uses MUPLUS"));
+                    } else {
+                        out.extend(means);
+                    }
                 }
                 if d.residual_plot {
                     let rows = fitted_rows(s, &x, (&full, &swept), (nx, p), dv, cv, &cov);

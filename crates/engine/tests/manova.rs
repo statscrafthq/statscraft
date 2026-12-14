@@ -1322,6 +1322,32 @@ fn predicted_means_tables_and_casewise_residuals() {
 }
 
 #[test]
+fn muplus_suppresses_pmeans_only_for_its_design() {
+    let (mut engine, tables) = crate::common::engine_run(&format!(
+        "{DATA}\nMANOVA y1 BY a(1,3) /PMEANS=TABLES(a) PLOT /RESIDUALS=CASEWISE \
+         /DESIGN MUPLUS a /DESIGN a."
+    ));
+    for title in ["Observed and Predicted Means", "Combined Adjusted Means"] {
+        let mut found = tables.iter().filter(|t| t.title == title);
+        let table = found.next().expect(title);
+        assert!(found.next().is_none(), "{title}");
+        assert!(table.caption.as_ref().unwrap().ends_with("Design 2"));
+    }
+    let cases = "Observed and Predicted Values for Each Case";
+    assert_eq!(tables.iter().filter(|t| t.title == cases).count(), 2);
+    check(&tables, &[(cases, "1", "Predicted", 17.5)]);
+    let charts = engine.take_charts();
+    assert_eq!(charts.len(), 1);
+    assert!(charts[0].title.ends_with("Design 2"));
+    assert!(
+        engine
+            .warnings()
+            .iter()
+            .any(|w| w.contains("MUPLUS") && w.contains("Design 1"))
+    );
+}
+
+#[test]
 fn covariates_that_vary_over_the_times() {
     // R: lm of the transformed scores on the groups and the same transformation of v4 to v6
     let t = run(&format!(

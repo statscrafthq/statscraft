@@ -3995,7 +3995,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  BARTLETT, COCHRAN and BOXM (all by default).\n\
                  OMEANS gives weighted and unweighted means of the VARIABLES over the factors on TABLES; alone it\n\
                  gives cell means. PMEANS gives observed, adjusted and estimated cell means with residuals, and with\n\
-                 TABLES adjusted means over the other factors. RESIDUALS lists each case's predictions and\n\
+                 TABLES adjusted means over the other factors. MANOVA skips PMEANS for a design with MUPLUS\n\
+                 and issues a warning. RESIDUALS lists each case's predictions and\n\
                  residuals. CINTERVAL sets estimate intervals: INDIVIDUAL at the level given (0.95 by default), or\n\
                  JOINT over a term's parameters by SCHEFFE or BONFER. MULTIVARIATE widens them to cover all\n\
                  dependents (ignored with one). POWER adds noncentrality and observed power to F tests (alpha\n\
