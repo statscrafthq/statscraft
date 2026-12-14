@@ -582,11 +582,22 @@ pub fn parse_raws(
                 continue;
             }
         };
+        let body = &raws[i + 1..end];
+        if let Some(xsave) = body.iter().find(|raw| raw.name == "XSAVE") {
+            let span = xsave.tokens.first().map_or(xsave.end, |token| token.span);
+            let mut error = SyntaxError::new(span, "XSAVE cannot run inside DO REPEAT");
+            if let Some(origin) = &xsave.origin {
+                error = error.in_origin(origin);
+            }
+            out.push((i..end + 1, Err(error)));
+            i = end + 1;
+            continue;
+        }
         repeat.print =
             raws[end].tokens.iter().skip(2).any(
                 |t| matches!(&t.kind, TokenKind::Word(w) if table::matches_keyword(w, "PRINT")),
             );
-        repeat.body = raws[i + 1..end].to_vec();
+        repeat.body = body.to_vec();
         let items: Vec<(String, RepeatItem)> = repeat
             .lists
             .iter()

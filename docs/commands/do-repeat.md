@@ -13,7 +13,7 @@ DO REPEAT standin = varlist | values [/ standin = varlist | values ...].
 
 END REPEAT \[PRINT\].
 
-Every list must have as many items; the commands run once per item, each stand-in replaced by its item. A list holds existing variables (TO in file order, ALL) or new names (v1 TO v5), or numbers and quoted strings (1 TO 5 counts up). PRINT shows the generated commands.
+Every list must have as many items; the commands run once per item, each stand-in replaced by its item. A list holds existing variables (TO in file order, ALL) or new names (v1 TO v5), or numbers and quoted strings (1 TO 5 counts up). PRINT shows the generated commands. Place XSAVE outside the block.
 
 ## Example
 

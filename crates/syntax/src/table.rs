@@ -1095,7 +1095,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  Every list must have as many items; the commands run once per item, each stand-in\n\
                  replaced by its item. A list holds existing variables (TO in file order, ALL) or new\n\
                  names (v1 TO v5), or numbers and quoted strings (1 TO 5 counts up). PRINT shows the\n\
-                 generated commands.",
+                 generated commands. Place XSAVE outside the block.",
         example: "DO REPEAT r = region1 TO region5 / v = 1 TO 5.\nCOMPUTE r = (region = v).\nEND REPEAT.",
         parse: loops::do_repeat,
     },
@@ -7928,7 +7928,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  A transformation: the file holds the cases as they reach XSAVE in the next procedure or\n\
                  EXECUTE (or the end of the run), with the variables of that moment, scratch variables\n\
                  left out. KEEP, DROP and RENAME as on SAVE. MAP lists the saved variables. Two XSAVE\n\
-                 commands cannot write the same file in one pass. Compression as on SAVE.",
+                 commands cannot write the same file in one pass. Use XSAVE outside DO REPEAT blocks.\n\
+                 Compression as on SAVE.",
         example: "XSAVE OUTFILE='wave2.sav' /DROP=tmp1 TO tmp5.",
         parse: output::xsave,
     },

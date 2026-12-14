@@ -709,6 +709,36 @@ fn xsave_writes_the_cases_as_they_pass() {
 }
 
 #[test]
+fn xsave_inside_do_repeat_stops_the_run_before_file_writes() {
+    let dir = folder("xsave-repeat");
+    let inside = dir.join("inside.sav");
+    let earlier = dir.join("earlier.sav");
+    let mut s = session();
+    let result = s.run(
+        &format!(
+            "SAVE OUTFILE='{}'.\nDO REPEAT offset = 17.\n  COMPUTE id = id + offset.\n  \
+             DO REPEAT extra = 29.\n    xsa out='{}'.\n  END REPEAT.\nEND REPEAT.\nEXECUTE.",
+            earlier.display(),
+            inside.display()
+        ),
+        None,
+    );
+    let files_written = (earlier.exists(), inside.exists());
+    std::fs::remove_dir_all(dir).unwrap();
+    assert_eq!(files_written, (false, false));
+    let errors = result.unwrap_err();
+    assert_eq!(errors.len(), 1);
+    let error = &errors[0];
+    assert_eq!(error.kind, "syntax");
+    assert_eq!(error.message, "XSAVE cannot run inside DO REPEAT");
+    assert_eq!((error.line, error.column), (Some(5), Some(5)));
+    assert_eq!(
+        numbers(s.dataset().unwrap(), "id"),
+        [Some(1.0), Some(2.0), Some(3.0)]
+    );
+}
+
+#[test]
 fn finish_ends_the_run() {
     let mut s = Session::default();
     // what follows FINISH is not read, so even broken syntax there is no error

@@ -123,6 +123,26 @@ fn do_repeat_takes_its_body_up_to_end_repeat() {
 }
 
 #[test]
+fn xsave_is_rejected_at_its_command_inside_do_repeat() {
+    for (body, line, column) in [
+        ("  XSAVE OUTFILE='trial.sav'.\n", 2, 3),
+        (
+            "  do rep units = 7.\n    xsa out='trial.sav'.\n  end rep.\n",
+            3,
+            5,
+        ),
+    ] {
+        let source = format!("DO REPEAT rate = 13.\n{body}END REPEAT.\nxsa out='summary.sav'.");
+        let (parsed, errors) = parse(&source);
+        assert_eq!(errors.len(), 1, "{source}: {errors:?}");
+        assert_eq!(errors[0].message, "XSAVE cannot run inside DO REPEAT");
+        assert_eq!((errors[0].span.line, errors[0].span.column), (line, column));
+        assert_eq!(parsed.len(), 1);
+        assert!(matches!(parsed[0].command, Command::Xsave(_)));
+    }
+}
+
+#[test]
 fn substitution_replaces_stand_ins_after_the_command_name() {
     let raw = &split_commands("COMPUTE compute = a + b.").unwrap()[0];
     let a = RepeatItem::Value(Value::Number(-1.0));
