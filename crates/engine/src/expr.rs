@@ -464,13 +464,19 @@ fn spread(name: &str, values: &[f64]) -> f64 {
     let scale = crate::matrix_functions::unit_scale(largest);
     let scaled = values.iter().map(|v| v * scale);
     let n = values.len() as f64;
-    let mean = crate::npar_tests::accurate_mean(scaled.clone().map(|v| (v, 1.0)))
-        .expect("at least two valid values");
-    let variance = scaled.map(|v| (v - mean).powi(2)).sum::<f64>() / (n - 1.0);
+    // Center on a data point so rounding the mean cannot create spread among equal values.
+    let origin = values[0] * scale;
+    let offsets = scaled.clone().map(|v| v - origin);
+    let center = offsets.clone().sum::<f64>() / n;
+    let variance = offsets.map(|v| (v - center).powi(2)).sum::<f64>() / (n - 1.0);
     match name {
         "VARIANCE" => variance / scale / scale,
         "SD" => variance.sqrt() / scale,
-        _ => variance.sqrt() / mean,
+        _ => {
+            let mean = crate::npar_tests::accurate_mean(scaled.map(|v| (v, 1.0)))
+                .expect("at least two valid values");
+            variance.sqrt() / mean
+        }
     }
 }
 

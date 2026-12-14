@@ -318,6 +318,16 @@ COMPUTE squared = VARIANCE(-1e154, 0, 1e154).",
     close(number(&engine, "squared", 1), 1e308);
     // The opposite values cancel, leaving mean 1/3 and sample SD 1e200.
     close(constant("CFVAR(1e200, 1, -1e200)"), 3e200);
+    let same = "1.5000000000000004, 1.5000000000000004, 1.5000000000000004";
+    for function in ["SD", "VARIANCE", "CFVAR"] {
+        assert_eq!(constant(&format!("{function}({same})")), Some(0.0));
+    }
+    assert_eq!(constant("CFVAR(0, 0)"), None);
+    // Two adjacent values have sample SD equal to their distance divided by sqrt(2).
+    close(
+        constant("SD(1, 1.0000000000000002)"),
+        f64::EPSILON / 2f64.sqrt(),
+    );
 }
 
 #[test]
