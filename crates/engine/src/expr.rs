@@ -491,7 +491,7 @@ fn spread(name: &str, values: &[f64]) -> f64 {
     match name {
         "VARIANCE" => variance / scale / scale,
         "SD" => variance.sqrt() / scale,
-        _ => variance.sqrt() / (scaled_sum(scaled) / n),
+        _ => variance.sqrt() * n / scaled_sum(scaled),
     }
 }
 

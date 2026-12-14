@@ -334,6 +334,17 @@ COMPUTE squared = VARIANCE(-1e154, 0, 1e154).",
         constant(&format!("CFVAR({x:e}, -{x:e}, {z:e})")),
         3.0 * x / z,
     );
+    // Here SD rounds to x/2. Rounding the sum and then the mean would overflow the ratio.
+    let x = (1.25 + 4.0 * f64::EPSILON) * 2f64.powi(500);
+    let u = 2f64.powi(-577);
+    let z = 11.25 * 2f64.powi(-525) + 40.0 * u;
+    close(
+        constant(&format!(
+            "CFVAR({x:e}, -{x:e}, {z:e}, {:e}, 0, 0, 0, 0, 0)",
+            3.0 * u
+        )),
+        f64::MAX,
+    );
     let same = "1.5000000000000004, 1.5000000000000004, 1.5000000000000004";
     for function in ["SD", "VARIANCE", "CFVAR"] {
         assert_eq!(constant(&format!("{function}({same})")), Some(0.0));
