@@ -297,6 +297,28 @@ COMPUTE gaps = NMISS(q6_mention1 TO q6_mention3).",
 }
 
 #[test]
+fn spread_survives_extreme_units() {
+    let mut engine = Engine::default();
+    try_run(
+        &mut engine,
+        "DATA LIST FREE /u.
+BEGIN DATA
+1e-310
+8e307
+END DATA.
+COMPUTE spread = SD(0, u, 2*u).
+COMPUTE ratio = CFVAR(0, u, 2*u).
+COMPUTE squared = VARIANCE(-1e154, 0, 1e154).",
+    )
+    .unwrap();
+    // Three equally spaced values have sample SD equal to their spacing.
+    close(number(&engine, "spread", 1), 1e-310);
+    close(number(&engine, "spread", 2), 8e307);
+    assert_eq!(numbers(&engine, "ratio"), [Some(1.0), Some(1.0)]);
+    close(number(&engine, "squared", 1), 1e308);
+}
+
+#[test]
 fn missing_value_functions() {
     let engine = survey(
         "COMPUTE any_missing = MISSING(q1_satisfaction).

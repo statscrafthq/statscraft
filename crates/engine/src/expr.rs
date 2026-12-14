@@ -458,10 +458,19 @@ fn mean_of(values: &[f64]) -> f64 {
     }
 }
 
-fn variance(values: &[f64]) -> f64 {
+fn spread(name: &str, values: &[f64]) -> f64 {
+    // Scale before squaring so the deviations can be squared even at extreme magnitudes.
+    let largest = values.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+    let scale = crate::matrix_functions::unit_scale(largest);
+    let scaled = values.iter().map(|v| v * scale);
     let n = values.len() as f64;
-    let mean = mean_of(values);
-    values.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / (n - 1.0)
+    let mean = scaled.clone().sum::<f64>() / n;
+    let variance = scaled.map(|v| (v - mean).powi(2)).sum::<f64>() / (n - 1.0);
+    match name {
+        "VARIANCE" => variance / scale / scale,
+        "SD" => variance.sqrt() / scale,
+        _ => variance.sqrt() / mean,
+    }
 }
 
 fn statistic(name: &str, values: &[f64]) -> f64 {
@@ -480,10 +489,7 @@ fn statistic(name: &str, values: &[f64]) -> f64 {
         }
         "MIN" => values.iter().copied().fold(f64::INFINITY, f64::min),
         "MAX" => values.iter().copied().fold(f64::NEG_INFINITY, f64::max),
-        "VARIANCE" => variance(values),
-        "SD" => variance(values).sqrt(),
-        // a mean of zero gives a result that is not finite, which becomes missing
-        _ => variance(values).sqrt() / mean_of(values),
+        _ => spread(name, values),
     }
 }
 

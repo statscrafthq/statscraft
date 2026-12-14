@@ -519,7 +519,7 @@ fn subtract_row(m: &mut [Vec<f64>], target: usize, source: usize, f: f64, from: 
 
 /// The power of 2 nearest to 1 / `size`, so that multiplying by it is exact and brings `size`
 /// near 1; 1 for 0 and for a size that is not finite.
-fn unit_scale(size: f64) -> f64 {
+pub(crate) fn unit_scale(size: f64) -> f64 {
     if size == 0.0 || !size.is_finite() {
         return 1.0;
     }
