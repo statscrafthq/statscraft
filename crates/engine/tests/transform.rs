@@ -318,6 +318,15 @@ COMPUTE squared = VARIANCE(-1e154, 0, 1e154).",
     close(number(&engine, "squared", 1), 1e308);
     // The opposite values cancel, leaving mean 1/3 and sample SD 1e200.
     close(constant("CFVAR(1e200, 1, -1e200)"), 3e200);
+    // Two pairs cancel at different scales. The sum is tiny and SD rounds to big / sqrt(3).
+    let big = 2f64.powi(60);
+    let tiny = 2f64.powi(-54);
+    close(
+        constant(&format!(
+            "CFVAR({big:e}, 1, {tiny:e}, -1, -{tiny:e}, -{big:e}, {tiny:e})"
+        )),
+        big / 3f64.sqrt() * 7.0 / tiny,
+    );
     // Sample SD rounds to x. Dividing by z/3 puts the ratio just below the maximum.
     let x = 2f64.powi(500);
     let z = 3.0 * 2f64.powi(-524) + 2f64.powi(-574);

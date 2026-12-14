@@ -458,6 +458,24 @@ fn mean_of(values: &[f64]) -> f64 {
     }
 }
 
+// FastTwoSum keeps each rounding error so cancellation at several scales preserves the mean.
+fn scaled_sum(values: impl Iterator<Item = f64>) -> f64 {
+    let mut parts = Vec::<f64>::new();
+    for mut x in values {
+        parts.retain_mut(|y| {
+            if x.abs() < y.abs() {
+                std::mem::swap(&mut x, y);
+            }
+            let sum = x + *y;
+            *y -= sum - x;
+            x = sum;
+            *y != 0.0
+        });
+        parts.push(x);
+    }
+    parts.into_iter().sum()
+}
+
 fn spread(name: &str, values: &[f64]) -> f64 {
     // Scale before squaring so the deviations can be squared even at extreme magnitudes.
     let largest = values.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
@@ -473,11 +491,7 @@ fn spread(name: &str, values: &[f64]) -> f64 {
     match name {
         "VARIANCE" => variance / scale / scale,
         "SD" => variance.sqrt() / scale,
-        _ => {
-            let mean = crate::npar_tests::accurate_mean(scaled.map(|v| (v, 1.0)))
-                .expect("at least two valid values");
-            variance.sqrt() / mean
-        }
+        _ => variance.sqrt() / (scaled_sum(scaled) / n),
     }
 }
 

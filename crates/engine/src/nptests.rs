@@ -1037,7 +1037,7 @@ impl<'d> Np<'d> {
                 NpCut::Value(x) => Some(x),
                 NpCut::Mean => {
                     let values: Vec<f64> = pairs.iter().map(|p| p.0).collect();
-                    accurate_mean(pairs.iter().copied()).map(|m| snap_cut(m, &values))
+                    accurate_mean(&pairs).map(|m| snap_cut(m, &values))
                 }
                 NpCut::Median => middle(&pairs),
             };

@@ -870,9 +870,9 @@ fn binomial(run: &mut Run, variables: &[Variable], p: f64, split: BinomialSplit)
 
 /// The weighted mean of (value, weight) pairs with a compensated (Neumaier) sum, so that its
 /// error stays within about one unit in the last place however many cases there are.
-pub(crate) fn accurate_mean(pairs: impl Iterator<Item = (f64, f64)>) -> Option<f64> {
+pub(crate) fn accurate_mean(pairs: &[(f64, f64)]) -> Option<f64> {
     let (mut sum, mut carry, mut total) = (0.0_f64, 0.0_f64, 0.0);
-    for (x, w) in pairs {
+    for &(x, w) in pairs {
         let term = x * w;
         let next = sum + term;
         carry += if sum.abs() >= term.abs() {
@@ -991,7 +991,7 @@ fn runs(run: &mut Run, variables: &[Variable], cut: RunsCut) -> Vec<Table> {
             RunsCut::Value(x) => Some(x),
             RunsCut::Mean => {
                 let values: Vec<f64> = pairs.iter().map(|p| p.0).collect();
-                accurate_mean(pairs.iter().copied()).map(|m| snap_cut(m, &values))
+                accurate_mean(&pairs).map(|m| snap_cut(m, &values))
             }
             RunsCut::Median => middle(&pairs),
             RunsCut::Mode => {
