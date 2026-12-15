@@ -359,6 +359,56 @@ OMS /SELECT WARNINGS /DESTINATION VIEWER=NO.",
 }
 
 #[test]
+fn failed_sav_outfile_shows_selected_tables_with_mismatched_row_labels() {
+    let dir = folder("unwritable-with-row-label-mismatch");
+    let outfile = dir.join("missing").join("tables.sav");
+    let mut session = Session::default();
+    run(&mut session, DATA);
+    let (tables, warnings) = run(
+        &mut session,
+        &format!(
+            "OMS /SELECT TABLES /EXCEPTIF LABELS=['grp']
+ /DESTINATION FORMAT=SAV OUTFILE='{outfile}' VIEWER=NO NUMBERED.
+OMS /SELECT TABLES /IF LABELS=['score']
+ /DESTINATION FORMAT=SAV OUTFILE='{outfile}' VIEWER=NO.
+OMS /SELECT TABLES /IF LABELS=['grp'] /DESTINATION VIEWER=NO.
+FREQUENCIES score grp /STATISTICS=MEAN.",
+            outfile = path_text(&outfile)
+        ),
+    );
+    assert_eq!(titles(&tables), ["Statistics", "score"]);
+    assert_eq!(warnings.len(), 2, "{warnings:?}");
+    assert!(warnings[0].contains("it was left out of that file"));
+    assert!(warnings[1].contains(&path_text(&outfile)));
+    assert!(!outfile.exists());
+
+    std::fs::create_dir(outfile.parent().unwrap()).unwrap();
+    let (tables, warnings) = run(&mut session, "FREQUENCIES score /STATISTICS=NONE.");
+    assert!(tables.is_empty());
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].contains("it was left out of that file"));
+    assert!(
+        !outfile.exists(),
+        "a row-label mismatch alone should leave the file absent"
+    );
+
+    let (tables, warnings) = run(
+        &mut session,
+        "OMS /SELECT TABLES /IF SUBTYPES=['Statistics'] /DESTINATION VIEWER=YES.
+FREQUENCIES score grp /STATISTICS=MEAN.",
+    );
+    assert_eq!(titles(&tables), ["Statistics"]);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].contains("it was left out of that file"));
+    let saved = cases(&outfile);
+    assert_eq!(saved.len(), 6);
+    assert!(saved.iter().all(|row| row.contains("Subtype_=Statistics ")));
+    assert!(saved[2].contains("TableNumber_=1 ") && saved[2].ends_with("score=2.6 grp=1.4"));
+    assert!(saved[5].contains("TableNumber_=2 ") && saved[5].ends_with("score=2.6 grp=1.4"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn failed_shared_outfile_allows_outputset_and_retains_its_tables_for_retry() {
     let dir = folder("outputset-with-failed-outfile");
     let outfile = dir.join("missing").join("combined.sav");

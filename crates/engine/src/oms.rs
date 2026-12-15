@@ -1067,6 +1067,8 @@ impl Engine {
             ..Table::default()
         };
         let mut touched: Vec<(String, Vec<usize>)> = Vec::new();
+        // Track omitted SAV tables for visibility recovery when their destination fails.
+        let mut mismatches = Vec::new();
         let mut singles = Vec::new();
         let mut notes = Vec::new();
         for (key, i, nowarn) in sent {
@@ -1113,6 +1115,7 @@ impl Engine {
                             first.unwrap_or(0)
                         ));
                     }
+                    mismatches.push((key, i));
                     continue;
                 }
                 x.tables.push(entry);
@@ -1153,6 +1156,11 @@ impl Engine {
             if let Err(e) = self.write_destination(&key) {
                 for i in items {
                     hidden[i] = false;
+                }
+                for (destination, i) in &mismatches {
+                    if destination == &key {
+                        hidden[*i] = false;
+                    }
                 }
                 notes.push(format!("OMS: {e}"));
             }
