@@ -9,10 +9,10 @@
 //! logic. Dividing by 0 is missing, also 0 / 0. A string is never missing in an expression,
 //! except to MISSING.
 //!
-//! Strings: a string variable reads with its padding spaces, as wide as it is declared. LENGTH
-//! counts bytes (as widths do); SUBSTR, INDEX and the other positions count characters, and
-//! CHAR.LENGTH leaves out the trailing blanks. `expr_functions` holds the date, time and string
-//! functions of one value with their rules.
+//! String functions drop trailing spaces from variable arguments. NTRIM supplies the value
+//! at its declared byte width. LENGTH counts bytes, while SUBSTR, INDEX and the other
+//! positions count characters. CHAR.LENGTH counts characters after removing trailing spaces.
+//! `expr_functions` holds the date, time and string functions of one value with their rules.
 //!
 //! Functions with a parameter out of range give system-missing, also the distribution functions
 //! with an x the distribution does not take. Scoring (APPLYMODEL) is not supported.
@@ -904,11 +904,31 @@ impl Evaluator<'_> {
 
     fn text(&self, expr: &Expr, what: &str) -> Result<Vec<String>, Error> {
         match self.eval(expr)? {
-            Column::String(values) => Ok(values),
+            Column::String(mut values) => {
+                self.trim_string_argument(expr, &mut values);
+                Ok(values)
+            }
             Column::Number(_) => Err(Error(format!(
                 "{what} must be a string, but {} is a number",
                 describe(expr)
             ))),
+        }
+    }
+
+    /// Direct and indirect variable reads lose their padding in string functions.
+    fn trim_string_argument(&self, expr: &Expr, values: &mut [String]) {
+        let reads_variable = match expr {
+            Expr::Variable(_) => true,
+            Expr::Call { name, args } => {
+                name.eq_ignore_ascii_case("LAG")
+                    || (args.len() == 1 && self.vectors.contains_key(&name.to_lowercase()))
+            }
+            _ => false,
+        };
+        if reads_variable {
+            for value in values {
+                value.truncate(value.trim_end_matches(' ').len());
+            }
         }
     }
 
@@ -1144,8 +1164,12 @@ impl Evaluator<'_> {
                 if strings && suffix.is_none() && matches!(function, "MIN" | "MAX") {
                     let texts: Vec<Vec<String>> = columns
                         .into_iter()
-                        .filter_map(|c| match c {
-                            Column::String(values) => Some(values),
+                        .zip(args)
+                        .filter_map(|(column, expr)| match column {
+                            Column::String(mut values) => {
+                                self.trim_string_argument(expr, &mut values);
+                                Some(values)
+                            }
                             Column::Number(_) => None,
                         })
                         .collect();

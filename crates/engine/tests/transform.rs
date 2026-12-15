@@ -450,14 +450,14 @@ COMPUTE is_basic = plan = 'BASIC'.
 COMPUTE before = plan < 'PLUS'.",
     );
     // plans: BASIC, PREMIUM, ..., ENTERPRISE in case 6, PLUS in case 7
-    assert_eq!(text(&engine, "joined", 1), "BASIC     /BASIC!");
+    assert_eq!(text(&engine, "joined", 1), "BASIC/BASIC!");
     assert_eq!(text(&engine, "part", 1), "ASI");
     assert_eq!(text(&engine, "rest", 2), "MIUM");
     assert_eq!(text(&engine, "none", 1), "");
     assert_eq!(text(&engine, "lower", 6), "enterprise");
     assert_eq!(text(&engine, "trimmed", 1), "49.00");
     assert_eq!(text(&engine, "short", 1), "PLEASE");
-    assert_eq!(number(&engine, "width", 1), Some(10.0));
+    assert_eq!(number(&engine, "width", 1), Some(5.0));
     assert_eq!(number(&engine, "used", 1), Some(5.0));
     assert_eq!(number(&engine, "used", 6), Some(10.0));
     assert_eq!(number(&engine, "at", 1), Some(3.0));
@@ -480,6 +480,62 @@ COMPUTE before = plan < 'PLUS'.",
 }
 
 #[test]
+fn string_functions_drop_variable_padding_and_preserve_explicit_spaces() {
+    let mut engine = Engine::default();
+    try_run(
+        &mut engine,
+        "DATA LIST FREE / word token (A8).
+BEGIN DATA
+'émi ' '1'
+'x y' '2'
+' ' '3'
+END DATA.
+MISSING VALUES word ('x y').
+VECTOR phrases = word TO token.
+STRING joined padded previous indexed chosen (A16) / copy (A6).
+COMPUTE joined = CONCAT(word, '|').
+COMPUTE padded = CONCAT(NTRIM(word), '|').
+COMPUTE previous = CONCAT(LAG(word), '|').
+COMPUTE indexed = CONCAT(PHRASES(1), '|').
+COMPUTE chosen = CONCAT(MIN(word, 'zz'), '|').
+COMPUTE copy = word.
+COMPUTE bytes = LENGTH(word).
+COMPUTE chars = CHAR.LENGTH(word).
+COMPUTE space_at = CHAR.INDEX(word, ' ').
+COMPUTE literal_bytes = LENGTH('émi ').
+COMPUTE result_bytes = LENGTH(CONCAT(word, '  ')).
+COMPUTE copy_width = LENGTH(NTRIM(copy)).
+COMPUTE missing_word = MISSING(word).
+COMPUTE same = word = 'émi   '.
+COMPUTE in_set = ANY('émi   ', word, 'absent').
+COMPUTE parsed = NUMBER(token, F8.0).
+EXECUTE.",
+    )
+    .unwrap();
+    let texts = |name| {
+        (1..=3)
+            .map(|case| text(&engine, name, case))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(texts("joined"), ["émi|", "x y|", "|"]);
+    assert_eq!(texts("padded"), ["émi    |", "x y     |", "        |"]);
+    assert_eq!(texts("previous"), ["|", "émi|", "x y|"]);
+    assert_eq!(texts("indexed"), texts("joined"));
+    assert_eq!(texts("chosen"), ["zz|", "x y|", "|"]);
+    assert_eq!(texts("copy"), ["émi", "x y", ""]);
+    assert_eq!(numbers(&engine, "bytes"), [4.0, 3.0, 0.0].map(Some));
+    assert_eq!(numbers(&engine, "chars"), [3.0, 3.0, 0.0].map(Some));
+    assert_eq!(numbers(&engine, "space_at"), [0.0, 2.0, 0.0].map(Some));
+    assert_eq!(numbers(&engine, "literal_bytes"), [5.0; 3].map(Some));
+    assert_eq!(numbers(&engine, "result_bytes"), [6.0, 5.0, 2.0].map(Some));
+    assert_eq!(numbers(&engine, "copy_width"), [6.0; 3].map(Some));
+    assert_eq!(numbers(&engine, "missing_word"), [0.0, 1.0, 0.0].map(Some));
+    assert_eq!(numbers(&engine, "same"), [1.0, 0.0, 0.0].map(Some));
+    assert_eq!(numbers(&engine, "in_set"), [1.0, 0.0, 0.0].map(Some));
+    assert_eq!(numbers(&engine, "parsed"), [1.0, 2.0, 3.0].map(Some));
+}
+
+#[test]
 fn strings_count_bytes_for_width_and_characters_for_positions() {
     let mut engine = loaded("unicode.sav");
     try_run(
@@ -495,7 +551,7 @@ COMPUTE comma = INDEX(tervitus, ',').",
     // case 2 is five CJK characters of three bytes each; case 1 is Cyrillic with a comma
     assert_eq!(number(&engine, "bytes", 2), Some(15.0));
     assert_eq!(number(&engine, "characters", 2), Some(5.0));
-    assert_eq!(number(&engine, "width", 2), Some(44.0));
+    assert_eq!(number(&engine, "width", 2), Some(15.0));
     assert_eq!(text(&engine, "first", 2).chars().count(), 2);
     assert_eq!(text(&engine, "first", 2).len(), 6);
     assert_eq!(number(&engine, "comma", 1), Some(12.0));
@@ -1206,9 +1262,8 @@ fn string_searching_padding_and_trimming() {
     );
     assert_eq!(text(&engine, "s", 1), "[BASIC     ]");
     assert_eq!(text(&engine, "t", 1), "[BASIC]");
-    // CHAR.LENGTH leaves out the trailing blanks, LENGTH counts the width
     assert_eq!(number(&engine, "n", 1), Some(5.0));
-    assert_eq!(number(&engine, "w", 1), Some(10.0));
+    assert_eq!(number(&engine, "w", 1), Some(5.0));
 }
 
 #[test]
