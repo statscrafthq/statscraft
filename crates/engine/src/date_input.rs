@@ -13,7 +13,7 @@
 //!   it is the first day of the quarter. MOYR is month and year; it is the first of the month.
 //!   WKYR is the week, WK, and the year (`43WK90`, `43 1990`, `431990`); week 1 begins on
 //!   January 1, week 2 on January 8, and it is the first day of the week.
-//! - A time is hours and minutes with seconds after a colon, or hhmm and hhmmss with no colon.
+//! - Colons or spaces separate the clock fields. Compact clocks use hhmm or hhmmss.
 //!   Hours have no upper limit, minutes are at most 59 and seconds below 60, a fraction of a
 //!   second follows a period. MTIME is minutes and seconds, minutes without an upper limit. A
 //!   sign before the interval makes all of it negative.
@@ -23,8 +23,9 @@
 //! Choices where the table is silent: a day the month does not have rolls into the next month,
 //! as in the DATE functions; a word other than Q and WK where those belong is no date.
 
-use crate::data_list::{full_year, month};
+use crate::data_list::full_year;
 use crate::expr_functions;
+use crate::format::{MONTHS, WEEKDAYS};
 use statscraft_syntax::FormatType;
 
 /// A piece of a date text: a run of digits or a run of letters.
@@ -104,7 +105,7 @@ pub(crate) fn date(
     epoch: Option<f64>,
 ) -> Result<Option<f64>, &'static str> {
     let text = text.trim();
-    if text.is_empty() {
+    if text.is_empty() || text == "." {
         return Ok(None);
     }
     let parts = pieces(text).ok_or(NOT_A_DATE)?;
@@ -221,22 +222,28 @@ pub(crate) fn date(
 }
 
 /// The seconds of `text` as hours, minutes and seconds (`mtime`: minutes and seconds), with a
-/// colon between them or none, after an optional sign.
+/// colon, spaces or no separator between them, after an optional sign.
 pub(crate) fn clock(text: &str, mtime: bool) -> Result<f64, &'static str> {
-    let invalid = if mtime {
-        "is not a time in minutes and seconds"
-    } else {
-        "is not a time"
-    };
+    let (sign, body) = signed_interval(text).ok_or("is not a time")?;
+    clock_seconds(body, mtime).map(|seconds| sign * seconds)
+}
+
+fn signed_interval(text: &str) -> Option<(f64, &str)> {
     let text = text.trim();
     let (sign, body) = match text.chars().next() {
         Some('-') => (-1.0, text[1..].trim_start()),
         Some('+') => (1.0, text[1..].trim_start()),
         _ => (1.0, text),
     };
-    if body.is_empty() || body.contains(['-', '+']) {
-        return Err(invalid);
-    }
+    (!body.is_empty() && !body.contains(['-', '+'])).then_some((sign, body))
+}
+
+fn clock_seconds(body: &str, mtime: bool) -> Result<f64, &'static str> {
+    let invalid = if mtime {
+        "is not a time in minutes and seconds"
+    } else {
+        "is not a time"
+    };
     let (whole, fraction) = match body.split_once('.') {
         Some((w, f)) => (w, Some(f)),
         None => (body, None),
@@ -245,19 +252,17 @@ pub(crate) fn clock(text: &str, mtime: bool) -> Result<f64, &'static str> {
         return Err(invalid);
     }
     let digits_only = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
-    // a bare number of MTIME that is not mmss is minutes, as it always was
-    if mtime && !whole.contains(':') && digits_only(whole) && whole.len() != 4 {
-        return body
-            .parse::<f64>()
-            .map(|minutes| sign * minutes * 60.0)
-            .map_err(|_| invalid);
+    let delimited = whole.contains(|c: char| c == ':' || c.is_whitespace());
+    // Retain the single-number MTIME form, which gives minutes except in compact mmss.
+    if mtime && !delimited && digits_only(whole) && whole.len() != 4 {
+        let minutes = body.parse::<f64>().map_err(|_| invalid)?;
+        return finite_time(minutes * 60.0).ok_or(invalid);
     }
-    // hh:mm and hhmm have no seconds to hold a fraction
-    if !mtime && fraction.is_some() && (whole.matches(':').count() == 1 || whole.len() == 4) {
-        return Err(invalid);
-    }
-    let parts: Vec<&str> = if whole.contains(':') {
-        whole.split(':').collect()
+    let parts: Vec<&str> = if delimited {
+        if whole.split(':').any(|part| part.trim().is_empty()) {
+            return Err(invalid);
+        }
+        whole.split(':').flat_map(str::split_whitespace).collect()
     } else if digits_only(whole) {
         // no colon: hhmm, hhmmss, or for MTIME mmss
         match (mtime, whole.len()) {
@@ -274,28 +279,114 @@ pub(crate) fn clock(text: &str, mtime: bool) -> Result<f64, &'static str> {
     } else {
         (2..=3).contains(&parts.len())
     };
-    if !allowed || !parts.iter().all(|p| digits_only(p.trim())) {
+    if !allowed
+        || !parts.iter().all(|p| digits_only(p))
+        || (!mtime && parts.len() == 2 && fraction.is_some())
+    {
         return Err(invalid);
     }
-    let value = |i: usize| parts[i].trim().parse::<f64>().unwrap_or(0.0);
+    let value = |i: usize| parts[i].parse::<f64>().map_err(|_| invalid);
     let last = parts.len() - 1;
-    // the fraction belongs to the seconds, which are the last part
-    let seconds_part =
-        value(last) + fraction.map_or(0.0, |f| format!("0.{f}").parse::<f64>().unwrap_or(0.0));
+    let fraction = match fraction {
+        Some(f) => format!("0.{f}").parse::<f64>().map_err(|_| invalid)?,
+        None => 0.0,
+    };
+    let seconds_part = value(last)? + fraction;
     if seconds_part >= 60.0 {
         return Err(invalid);
     }
     let total = if mtime {
-        value(0) * 60.0 + seconds_part
+        value(0)? * 60.0 + seconds_part
     } else {
-        let minutes = value(1);
+        let minutes = value(1)?;
         if minutes >= 60.0 {
             return Err(invalid);
         }
         let seconds = if parts.len() == 3 { seconds_part } else { 0.0 };
-        value(0) * 3600.0 + minutes * 60.0 + seconds
+        value(0)? * 3600.0 + minutes * 60.0 + seconds
     };
-    Ok(sign * total)
+    finite_time(total).ok_or(invalid)
+}
+
+fn finite_time(seconds: f64) -> Option<f64> {
+    seconds.is_finite().then_some(seconds)
+}
+
+/// Days and a clock, with a sign for the whole interval.
+pub(crate) fn duration(text: &str) -> Result<Option<f64>, &'static str> {
+    let text = text.trim();
+    if text.is_empty() || text == "." {
+        return Ok(None);
+    }
+    let invalid = "is not a duration in days and hours";
+    let (sign, body) = signed_interval(text).ok_or(invalid)?;
+    let separator = |c: char| c == ':' || c.is_whitespace();
+    let (days, time) = if let Some(at) = body.find(separator) {
+        let rest = body[at..].trim_start();
+        match rest.strip_prefix(':') {
+            // With four fields the first is days, even if a colon follows it.
+            Some(clock)
+                if body
+                    .split(separator)
+                    .filter(|part| !part.is_empty())
+                    .count()
+                    == 4 =>
+            {
+                (&body[..at], clock.trim_start())
+            }
+            Some(_) => ("0", body),
+            None => (&body[..at], rest),
+        }
+    } else {
+        ("0", body)
+    };
+    let days = days.parse::<f64>().map_err(|_| invalid)?;
+    let time = clock_seconds(time, false).map_err(|_| invalid)?;
+    finite_time(sign * (days * 86_400.0 + time))
+        .map(Some)
+        .ok_or(invalid)
+}
+
+/// A weekday name or a month name/code, stored as its one-based index.
+pub(crate) fn named(text: &str, weekday: bool) -> Result<Option<f64>, &'static str> {
+    let text = text.trim();
+    if text.is_empty() || text == "." {
+        return Ok(None);
+    }
+    if weekday {
+        name_code(&text.to_uppercase(), &WEEKDAYS, 2)
+            .map(Some)
+            .ok_or("is not a day of the week")
+    } else {
+        month(text)
+            .or_else(|| text.parse::<f64>().ok())
+            .filter(|code| code.fract() == 0.0 && (1.0..=12.0).contains(code))
+            .map(Some)
+            .ok_or("is not a month")
+    }
+}
+
+fn name_code(upper: &str, names: &[&str], minimum: usize) -> Option<f64> {
+    (upper.len() >= minimum)
+        .then(|| names.iter().position(|name| name.starts_with(upper)))
+        .flatten()
+        .map(|index| (index + 1) as f64)
+}
+
+/// A month in a date, as digits, a Roman numeral or a name.
+fn month(text: &str) -> Option<f64> {
+    const ROMAN: [&str; 12] = [
+        "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII",
+    ];
+    let upper = text.to_uppercase();
+    if let Ok(code) = upper.parse::<u8>() {
+        return Some(f64::from(code));
+    }
+    ROMAN
+        .iter()
+        .position(|code| *code == upper)
+        .map(|index| (index + 1) as f64)
+        .or_else(|| name_code(&upper, &MONTHS, 3))
 }
 
 /// A date with a time of day, DATETIME (the usual orders of the date) or YMDHMS (year, month,
@@ -319,26 +410,35 @@ pub(crate) fn datetime(
         let day = date(date_part, FormatType::Sdate, epoch)?.ok_or(NOT_A_DATE)?;
         return Ok(Some(day + clock(time_part, false)?));
     }
-    // the time is the last blank-separated word with a colon; an uppercase T may stand for the
-    // blank before it in YMDHMS
-    let (date_text, time_text) = match text.rsplit_once(char::is_whitespace) {
-        Some((d, t)) if t.contains(':') => (d.trim(), Some(t)),
-        _ => match t_separator(text) {
-            Some(at) if text[at + 1..].contains(':') => (&text[..at], Some(&text[at + 1..])),
-            _ => (text, None),
-        },
+    let read_date = |text| {
+        if ymdhms {
+            date(text, FormatType::Sdate, epoch)
+        } else {
+            any_date(text, epoch)
+        }
     };
-    let day = if ymdhms {
-        date(date_text, FormatType::Sdate, epoch)?
-    } else {
-        any_date(date_text, epoch)?
+    let with_clock = |date, time| {
+        let day = read_date(date)?.ok_or(NOT_A_DATE)?;
+        Ok(Some(day + clock(time, false)?))
+    };
+    if let Some(at) = t_separator(text) {
+        return with_clock(&text[..at], &text[at + 1..]);
     }
-    .ok_or(NOT_A_DATE)?;
-    let time = match time_text {
-        Some(t) => clock(t, false)?,
-        None => 0.0,
-    };
-    Ok(Some(day + time))
+
+    let date_only = read_date(text);
+    if date_only.is_ok() {
+        return date_only;
+    }
+    // A space may separate date fields, clock fields, or the two groups.
+    for (at, _) in text.match_indices(char::is_whitespace) {
+        let time = text[at..].trim_start();
+        if time.starts_with(|c: char| c.is_ascii_digit() || matches!(c, '+' | '-'))
+            && let Ok(Some(day)) = read_date(&text[..at])
+        {
+            return Ok(Some(day + clock(time, false)?));
+        }
+    }
+    date_only
 }
 
 /// The place of an uppercase T between the date and the time: one with a digit on each side, so
@@ -355,7 +455,7 @@ fn t_separator(text: &str) -> Option<usize> {
 fn any_date(text: &str, epoch: Option<f64>) -> Result<Option<f64>, &'static str> {
     let year_first = text
         .trim()
-        .split(['-', '/', '.'])
+        .split(['-', '/', '.', ' ', '\t', ','])
         .next()
         .is_some_and(|p| p.len() == 4 && p.bytes().all(|b| b.is_ascii_digit()));
     if year_first {

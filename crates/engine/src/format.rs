@@ -25,7 +25,7 @@ use crate::expr::{DAYS_TO_1970, civil_from_days, days_from_civil, format_number}
 /// The SET CCA to CCE default.
 pub(crate) const DEFAULT_CURRENCY: &str = "-,,,";
 
-const MONTHS: [&str; 12] = [
+pub(crate) const MONTHS: [&str; 12] = [
     "JANUARY",
     "FEBRUARY",
     "MARCH",
@@ -40,7 +40,7 @@ const MONTHS: [&str; 12] = [
     "DECEMBER",
 ];
 
-const WEEKDAYS: [&str; 7] = [
+pub(crate) const WEEKDAYS: [&str; 7] = [
     "SUNDAY",
     "MONDAY",
     "TUESDAY",

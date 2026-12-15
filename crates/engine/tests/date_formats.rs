@@ -317,3 +317,74 @@ fn data_list_reads_dates_with_times_and_durations() {
     );
     assert_eq!(row(tables.last().unwrap(), 0), ["3"]);
 }
+
+#[test]
+fn data_list_reads_blank_and_mixed_time_separators() {
+    let tables = run(
+        "DATA LIST LIST /h (TIME16.2) m (MTIME16.2) d (DTIME16.2) stamp (DATETIME32.2) y (YMDHMS32.2).\n\
+         BEGIN DATA\n\
+         '9 4 7.25' '82 19.5' '-3 09 : 07 6.5' '29 February, 2028 06 07:08.5' '2043-07-16T08 19 04.125'\n\
+         '4::5' '17 60' '2 -7 04' '32 November 2016 09 17:05.25' '2043-07-16T08 19:60'\n\
+         END DATA.\n\
+         FORMATS ALL (F18.3).\n\
+         LIST.",
+    );
+    let list = tables.last().unwrap();
+    assert_eq!(
+        row(list, 0),
+        [
+            "32647.250",
+            "4939.500",
+            "-292026.500",
+            "14054796428.500",
+            "14540026744.125"
+        ]
+    );
+    assert_eq!(row(list, 1), [".", ".", ".", ".", "."]);
+}
+
+#[test]
+fn number_reads_durations_and_names_and_round_trips_their_formats() {
+    let tables = run(r"COMPUTE elapsed = NUMBER('+6:04:13:52.25', DTIME18.2).
+         COMPUTE clock = NUMBER('4 7 11.5', TIME16.2).
+         COMPUTE day = NUMBER('thUr', WKDAY9).
+         COMPUTE mon = NUMBER('09', MONTH9).
+         COMPUTE names = NUMBER('xi', MONTH9) + NUMBER('jULy', MONTH9).
+         COMPUTE short = NUMBER(STRING(day, WKDAY2), WKDAY2) + NUMBER(STRING(mon, MONTH3), MONTH3).
+         COMPUTE roundtrip = NUMBER(STRING(elapsed, DTIME16.2), DTIME16.2).
+         COMPUTE bad = NMISS(NUMBER('4', WKDAY4), NUMBER('XIII', MONTH9), NUMBER('6.5', MONTH9),
+           NUMBER('S', WKDAY2), NUMBER('ju', MONTH9), NUMBER('.', DTIME10), NUMBER('32-FEB-2028', DATE12)).
+         FORMATS elapsed clock roundtrip (F14.2) day mon names short bad (F2).
+         LIST elapsed clock day mon names short roundtrip bad.");
+    assert_eq!(
+        row(tables.last().unwrap(), 0),
+        [
+            "533632.25",
+            "14831.50",
+            "5",
+            "9",
+            "18",
+            "14",
+            "533632.25",
+            "7"
+        ]
+    );
+}
+
+#[test]
+fn data_list_reads_weekday_names_and_month_codes_in_fixed_fields() {
+    let tables = run(
+        "DATA LIST FIX /day 1-8 (WKDAY) mon 10-19 (MONTH) elapsed 21-40 (DTIME).\n\
+         BEGIN DATA\n\
+         We       11         +2 6 11\n\
+         7        13         .\n\
+         FRIday   Oct        -5:04:17:23\n\
+         END DATA.\n\
+         FORMATS day mon (F2) elapsed (F14).\n\
+         LIST.",
+    );
+    let list = tables.last().unwrap();
+    assert_eq!(row(list, 0), ["4", "11", "195060"]);
+    assert_eq!(row(list, 1), [".", ".", "."]);
+    assert_eq!(row(list, 2), ["6", "10", "-447443"]);
+}

@@ -560,6 +560,9 @@ const NUMBER_FORMATS: &[(&str, FormatType)] = &[
     ("YMDHMS", FormatType::Ymdhms),
     ("TIME", FormatType::Time),
     ("MTIME", FormatType::Mtime),
+    ("DTIME", FormatType::Dtime),
+    ("WKDAY", FormatType::Wkday),
+    ("MONTH", FormatType::Month),
     ("Z", FormatType::Z),
     ("PIBHEX", FormatType::Pibhex),
 ];
@@ -573,7 +576,6 @@ const STRING_FORMATS: &[&str] = &[
 
 /// The format argument of NUMBER and STRING (such as F8.2 or DATE11): its type in upper case,
 /// width and decimals. The parser hands it over as a variable name.
-// shortcut: NUMBER reads the formats DATA LIST reads except DTIME, which only DATA LIST reads
 fn format_arg(function: &str, expr: &Expr) -> Result<(String, usize, usize), Error> {
     let parsed = match expr {
         Expr::Variable(text) => {
@@ -642,6 +644,10 @@ fn read_number(
                 decimals: decimals as u8,
             };
             crate::get_data::number(&field, format, false, reading.epoch)
+        }
+        FormatType::Dtime => crate::date_input::duration(&field),
+        FormatType::Wkday | FormatType::Month => {
+            crate::date_input::named(&field, *kind == FormatType::Wkday)
         }
         FormatType::Pibhex => crate::data_list::pibhex(&field, width),
         _ => {

@@ -100,6 +100,10 @@ fn read_formatted(
         FormatType::Datetime | FormatType::Ymdhms | FormatType::Time | FormatType::Mtime => {
             crate::get_data::number(&field, format, false, epoch)
         }
+        FormatType::Dtime => crate::date_input::duration(&field),
+        FormatType::Wkday | FormatType::Month => {
+            crate::date_input::named(&field, format.kind == FormatType::Wkday)
+        }
         _ => crate::data_list::number(&field, format.kind, format.decimals),
     };
     read.ok().flatten()
@@ -399,13 +403,16 @@ impl Engine {
                         | FormatType::Datetime
                         | FormatType::Ymdhms
                         | FormatType::Time
-                        | FormatType::Mtime => values
+                        | FormatType::Mtime
+                        | FormatType::Dtime
+                        | FormatType::Wkday
+                        | FormatType::Month => values
                             .iter()
                             .map(|s| read_formatted(s, format, epoch))
                             .collect(),
                         other => {
                             return Err(Error(format!(
-                                "ALTER TYPE from string to {} is not supported; use F, COMMA, DOT, E, DOLLAR, PCT, N, DATE, ADATE, EDATE, SDATE, JDATE, QYR, MOYR, WKYR, DATETIME, YMDHMS, TIME or MTIME",
+                                "ALTER TYPE from string to {} is not supported; use F, COMMA, DOT, E, DOLLAR, PCT, N, DATE, ADATE, EDATE, SDATE, JDATE, QYR, MOYR, WKYR, DATETIME, YMDHMS, TIME, MTIME, DTIME, WKDAY or MONTH",
                                 other.name()
                             )));
                         }

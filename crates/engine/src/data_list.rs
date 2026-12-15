@@ -23,7 +23,7 @@
 
 use crate::{Engine, Error, Table};
 use statscraft_data::Dataset;
-use statscraft_syntax::{DataField, DataLayout, DataList, Format, FormatType};
+use statscraft_syntax::{DataField, DataLayout, DataList, FormatType};
 
 /// Warnings beyond this many are counted, not listed.
 pub(crate) const SHOWN_WARNINGS: usize = 20;
@@ -401,29 +401,9 @@ pub(crate) fn read(
         FormatType::Datetime | FormatType::Ymdhms | FormatType::Time | FormatType::Mtime => {
             crate::get_data::number(text, format, false, reading.epoch)
         }
-        // days, a blank, then a time of day
-        FormatType::Dtime => {
-            let text = text.trim();
-            let (sign, text) = match text.strip_prefix('-') {
-                Some(rest) => (-1.0, rest.trim()),
-                None => (1.0, text),
-            };
-            let (days, time) = text.split_once(' ').unwrap_or(("0", text));
-            let time_format = Format {
-                kind: FormatType::Time,
-                ..format
-            };
-            // the sign goes before the days only
-            let parts = (!text.contains(['-', '+'])).then(|| {
-                (
-                    days.trim().parse::<f64>(),
-                    crate::get_data::number(time, time_format, false, None),
-                )
-            });
-            match parts {
-                Some((Ok(d), Ok(Some(t)))) => Ok(Some(sign * (d * 86_400.0 + t))),
-                _ => Err("is not a duration in days and hours"),
-            }
+        FormatType::Dtime => crate::date_input::duration(text),
+        FormatType::Wkday | FormatType::Month => {
+            crate::date_input::named(text, format.kind == FormatType::Wkday)
         }
         FormatType::Pibhex => pibhex(text, usize::from(format.width)),
         _ => crate::get_data::number_in(text, format, reading.comma, reading.epoch, fixed),
@@ -563,38 +543,6 @@ pub(crate) fn pibhex(text: &str, width: usize) -> Result<Option<f64>, &'static s
     u64::from_str_radix(text, 16)
         .map(|v| Some(v as f64))
         .map_err(|_| invalid)
-}
-
-/// The month of a date field: a number, a Roman numeral or at least three letters of its
-/// English name.
-pub(crate) fn month(text: &str) -> Option<f64> {
-    const NAMES: [&str; 12] = [
-        "JANUARY",
-        "FEBRUARY",
-        "MARCH",
-        "APRIL",
-        "MAY",
-        "JUNE",
-        "JULY",
-        "AUGUST",
-        "SEPTEMBER",
-        "OCTOBER",
-        "NOVEMBER",
-        "DECEMBER",
-    ];
-    const ROMAN: [&str; 12] = [
-        "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII",
-    ];
-    let upper = text.to_uppercase();
-    if let Ok(n) = upper.parse::<u8>() {
-        return Some(f64::from(n));
-    }
-    let position = ROMAN.iter().position(|r| *r == upper).or_else(|| {
-        (upper.len() >= 3)
-            .then(|| NAMES.iter().position(|name| name.starts_with(&upper)))
-            .flatten()
-    });
-    position.map(|i| i as f64 + 1.0)
 }
 
 /// A date by one of the date formats (DATE, ADATE, EDATE, SDATE, JDATE, QYR, MOYR, WKYR); see

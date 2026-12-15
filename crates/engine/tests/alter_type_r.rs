@@ -344,3 +344,26 @@ fn a_format_that_stays_is_not_reported_and_an_empty_print_is_refused() {
     let error = tables_of(&format!("{DATA}ALTER TYPE n2 (F6) /PRINT=.")).unwrap_err();
     assert!(error.contains("ALTEREDTYPES"), "{error}");
 }
+
+#[test]
+fn alter_type_reads_date_and_time_formats_and_round_trips_displayed_values() {
+    let mut engine = Engine::default();
+    execute_all(
+        &mut engine,
+        "DATA LIST LIST /weekday month duration stamp (4A32).\n\
+         BEGIN DATA\n\
+         'sAt' 'August' '-4 3 12 7.5' '23 Nov 2016 09 : 17 05.25'\n\
+         'TUes' '03' '+7:04:29:16' '32 Nov 2016 09 17 05.25'\n\
+         '2' '00' '3 08 60' '.'\n\
+         '' '' '' ''\n\
+         END DATA.\n\
+         ALTER TYPE weekday (WKDAY2) month (MONTH9) duration (DTIME16.2) stamp (DATETIME28.2).\n\
+         ALTER TYPE weekday TO stamp (A32).\n\
+         ALTER TYPE weekday (WKDAY2) month (MONTH9) duration (DTIME16.2) stamp (DATETIME28.2).",
+    )
+    .unwrap();
+    assert_eq!(show(&engine, "weekday").unwrap(), "7 3 . .");
+    assert_eq!(show(&engine, "month").unwrap(), "8 3 . .");
+    assert_eq!(show(&engine, "duration").unwrap(), "-357127.5 620956 . .");
+    assert_eq!(show(&engine, "stamp").unwrap(), "13699271825.25 . . .");
+}
