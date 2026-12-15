@@ -4,32 +4,34 @@ use std::io::{self, ErrorKind};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+/// Returns `None` when the two names could not be compared.
 pub(super) fn same_destination(
     first: &Path,
     second: &Path,
     staging_outputs: Option<&[PathBuf]>,
-) -> bool {
+) -> Option<bool> {
     if first == second {
-        return true;
+        return Some(true);
     }
     let (Some(a), Some(b)) = (first.file_name(), second.file_name()) else {
-        return false;
+        return Some(false);
     };
     let Some((folder, other_folder)) = first.parent().zip(second.parent()) else {
-        return false;
+        return Some(false);
     };
     if !same_directory(folder, other_folder) {
-        return false;
+        return Some(false);
     }
-    a == b
-        || staging_outputs
-            .filter(|_| safe_component(a) && safe_component(b))
-            .and_then(|outputs| probe_names(folder, a, b, outputs))
-            .unwrap_or_else(|| {
-                safe_lookup_component(a)
-                    && safe_lookup_component(b)
-                    && read_only_alias(folder, a, b)
-            })
+    if a == b {
+        return Some(true);
+    }
+    if !safe_lookup_component(a) || !safe_lookup_component(b) {
+        return None;
+    }
+    staging_outputs
+        .filter(|_| safe_component(a) && safe_component(b))
+        .and_then(|outputs| probe_names(folder, a, b, outputs))
+        .or_else(|| read_only_alias(folder, a, b))
 }
 
 #[cfg(unix)]
@@ -260,46 +262,48 @@ fn create_private_dir(_path: &Path) -> io::Result<()> {
 }
 
 #[cfg(unix)]
-fn read_only_alias(folder: &Path, a: &OsStr, b: &OsStr) -> bool {
+fn read_only_alias(folder: &Path, a: &OsStr, b: &OsStr) -> Option<bool> {
     use std::os::unix::fs::{DirEntryExt, MetadataExt};
-    let file_id = |path: &Path| {
-        fs::symlink_metadata(path)
-            .ok()
-            .map(|meta| (meta.dev(), meta.ino()))
+    let file_id = |path: &Path| fs::symlink_metadata(path).map(|meta| (meta.dev(), meta.ino()));
+    let id = match (file_id(&folder.join(a)), file_id(&folder.join(b))) {
+        (Ok(first), Ok(second)) if first == second => first,
+        (Ok(_), Ok(_)) => return Some(false),
+        (Ok(_), Err(error)) | (Err(error), Ok(_)) if error.kind() == ErrorKind::NotFound => {
+            return Some(false);
+        }
+        _ => return None,
     };
-    let (Some(first), Some(second)) = (file_id(&folder.join(a)), file_id(&folder.join(b))) else {
-        return false;
-    };
-    if first != second {
-        return false;
-    }
-    // A second directory entry for this inode could be a hard link with its own name.
-    let Ok(entries) = fs::read_dir(folder) else {
-        return false;
-    };
-    let mut found = false;
-    for entry in entries {
-        let Ok(entry) = entry else { return false };
-        if entry.ino() == first.1 && file_id(&entry.path()) == Some(first) {
-            if found {
-                return false;
-            }
-            found = true;
+    // Two literal directory entries can be distinct hard links to the same inode.
+    let mut entries = 0;
+    let mut exact = 0;
+    for entry in fs::read_dir(folder).ok()? {
+        let entry = entry.ok()?;
+        if entry.ino() == id.1 && file_id(&entry.path()).ok()? == id {
+            entries += 1;
+            let name = entry.file_name();
+            exact += usize::from(name == a || name == b);
         }
     }
-    found
+    match (entries, exact) {
+        (_, 2) => Some(false),
+        (1, _) => Some(true),
+        _ => None,
+    }
 }
 
 #[cfg(not(unix))]
-fn read_only_alias(folder: &Path, a: &OsStr, b: &OsStr) -> bool {
+fn read_only_alias(folder: &Path, a: &OsStr, b: &OsStr) -> Option<bool> {
     let first = fs::canonicalize(folder.join(a));
     let second = fs::canonicalize(folder.join(b));
     match (first, second) {
-        (Ok(first), Ok(second)) => first == second,
+        (Ok(first), Ok(second)) => Some(first == second),
+        (Ok(_), Err(error)) | (Err(error), Ok(_)) if error.kind() == ErrorKind::NotFound => {
+            Some(false)
+        }
         #[cfg(windows)]
         _ => windows::case_alias(folder, a, b),
         #[cfg(not(windows))]
-        _ => false,
+        _ => None,
     }
 }
 
@@ -307,10 +311,16 @@ fn read_only_alias(folder: &Path, a: &OsStr, b: &OsStr) -> bool {
 fn case_alias_from_settings(
     directory_sensitive: Option<bool>,
     volume_supports_sensitive_search: impl FnOnce() -> Option<bool>,
-    ordinal_equal: impl FnOnce() -> bool,
-) -> bool {
+    ordinal_equal: impl FnOnce() -> Option<bool>,
+) -> Option<bool> {
     // A volume that supports case-sensitive search leaves the directory's setting unknown.
-    directory_sensitive.or_else(volume_supports_sensitive_search) == Some(false) && ordinal_equal()
+    let sensitive = directory_sensitive
+        .or_else(|| volume_supports_sensitive_search().filter(|supports| !supports))?;
+    if sensitive {
+        Some(false)
+    } else {
+        ordinal_equal()
+    }
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -519,11 +529,9 @@ mod windows {
         (result != 0).then_some(flags)
     }
 
-    pub(super) fn case_alias(folder: &Path, a: &OsStr, b: &OsStr) -> bool {
+    pub(super) fn case_alias(folder: &Path, a: &OsStr, b: &OsStr) -> Option<bool> {
         const CASE_SENSITIVE_SEARCH: u32 = 1;
-        let Ok(directory) = open_directory(folder) else {
-            return false;
-        };
+        let directory = open_directory(folder).ok()?;
         super::case_alias_from_settings(
             directory_case(&directory),
             || volume_flags(&directory).map(|flags| flags & CASE_SENSITIVE_SEARCH != 0),
@@ -531,36 +539,38 @@ mod windows {
         )
     }
 
-    fn equal_ignoring_case(first: &OsStr, second: &OsStr) -> bool {
+    fn equal_ignoring_case(first: &OsStr, second: &OsStr) -> Option<bool> {
         let first: Vec<_> = first.encode_wide().collect();
         let second: Vec<_> = second.encode_wide().collect();
-        let (Ok(first_len), Ok(second_len)) =
-            (i32::try_from(first.len()), i32::try_from(second.len()))
-        else {
-            return false;
-        };
-        const EQUAL: i32 = 2;
+        let first_len = i32::try_from(first.len()).ok()?;
+        let second_len = i32::try_from(second.len()).ok()?;
         // SAFETY: both UTF-16 buffers stay live and their lengths are passed in code units.
-        unsafe {
-            CompareStringOrdinal(first.as_ptr(), first_len, second.as_ptr(), second_len, 1) == EQUAL
+        match unsafe {
+            CompareStringOrdinal(first.as_ptr(), first_len, second.as_ptr(), second_len, 1)
+        } {
+            1 | 3 => Some(false),
+            2 => Some(true),
+            _ => None,
         }
     }
 
     #[cfg(test)]
     #[test]
     fn ordinal_comparison_ignores_case() {
-        assert!(equal_ignoring_case(
-            OsStr::new("Report.sav"),
-            OsStr::new("report.sav")
-        ));
-        assert!(equal_ignoring_case(
-            OsStr::new("Åker.sav"),
-            OsStr::new("åker.sav")
-        ));
-        assert!(!equal_ignoring_case(
-            OsStr::new("Aker.sav"),
-            OsStr::new("åker.sav")
-        ));
+        for (first, second, equal) in [
+            ("Report.sav", "report.sav", true),
+            ("Åker.sav", "åker.sav", true),
+            ("Aker.sav", "åker.sav", false),
+            ("Report.sav.", "report.sav.", true),
+            ("Report.sav.", "report.sav", false),
+            ("Report.sav ", "report.sav ", true),
+            ("Report.sav ", "report.sav", false),
+        ] {
+            assert_eq!(
+                equal_ignoring_case(OsStr::new(first), OsStr::new(second)),
+                Some(equal),
+            );
+        }
     }
 
     pub(super) fn create_private_dir(path: &Path) -> io::Result<()> {
@@ -607,13 +617,21 @@ mod tests {
 
     #[test]
     fn windows_read_only_alias_uses_directory_then_volume_case_settings() {
-        let equal = || "Report.sav".eq_ignore_ascii_case("report.sav");
-        assert!(case_alias_from_settings(None, || Some(false), equal));
-        assert!(!case_alias_from_settings(None, || Some(true), equal));
-        assert!(!case_alias_from_settings(None, || None, equal));
-        assert!(!case_alias_from_settings(Some(true), || Some(false), equal));
-        assert!(case_alias_from_settings(Some(false), || Some(true), equal));
-        assert!(!case_alias_from_settings(Some(false), || None, || false));
+        for (directory, volume, ordinal, expected) in [
+            (None, Some(false), Some(true), Some(true)),
+            (None, Some(true), Some(true), None),
+            (None, None, Some(true), None),
+            (Some(true), Some(false), Some(true), Some(false)),
+            (Some(false), Some(true), Some(true), Some(true)),
+            (Some(false), None, Some(false), Some(false)),
+            (Some(false), None, None, None),
+        ] {
+            assert_eq!(
+                case_alias_from_settings(directory, || volume, || ordinal),
+                expected,
+                "directory={directory:?}, volume={volume:?}, ordinal={ordinal:?}"
+            );
+        }
     }
 
     #[test]
@@ -624,7 +642,7 @@ mod tests {
         let first = temp.path.join("Report.sav");
         let second = child.join("../Report.sav");
         assert_ne!(first, second);
-        assert!(same_destination(&first, &second, None));
+        assert_eq!(same_destination(&first, &second, None), Some(true));
         assert_eq!(fs::read_dir(&temp.path).unwrap().count(), 1);
     }
 
@@ -684,15 +702,21 @@ mod tests {
             assert!(!first.exists());
             assert!(!second.exists());
             assert!(!plain.exists());
-            let insensitive = windows::case_alias(
+            let comparison = windows::case_alias(
                 &folder,
                 first.file_name().unwrap(),
                 second.file_name().unwrap(),
             );
-            assert_eq!(same_destination(&first, &second, None), insensitive);
-            assert_eq!(same_destination(&first, &second, Some(&[])), insensitive);
-            assert!(!same_destination(&first, &plain, None));
-            assert!(!same_destination(&first, &plain, Some(&[])));
+            assert_eq!(same_destination(&first, &second, None), comparison);
+            assert_eq!(same_destination(&first, &second, Some(&[])), comparison);
+            assert_eq!(
+                same_destination(&first, &plain, None),
+                comparison.map(|_| false)
+            );
+            assert_eq!(
+                same_destination(&first, &plain, Some(&[])),
+                comparison.map(|_| false)
+            );
         }
     }
 
@@ -717,18 +741,20 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn existing_entry_check_keeps_hard_links_distinct() {
+    fn existing_entry_check_distinguishes_files_and_hard_links() {
         let temp = create_stage(&std::env::temp_dir(), &[]).unwrap();
         let first = temp.path.join("first.sav");
         let second = temp.path.join("second.sav");
+        let third = temp.path.join("third.sav");
+        assert_eq!(same_destination(&first, &second, None), None);
         fs::write(&first, b"keep").unwrap();
+        assert_eq!(same_destination(&first, &second, None), Some(false));
+        fs::write(&third, b"another file").unwrap();
+        assert_eq!(same_destination(&first, &third, None), Some(false));
         fs::hard_link(&first, &second).unwrap();
-        assert!(!read_only_alias(
-            &temp.path,
-            OsStr::new("first.sav"),
-            OsStr::new("second.sav")
-        ));
+        assert_eq!(same_destination(&first, &second, None), Some(false));
         fs::remove_file(first).unwrap();
         fs::remove_file(second).unwrap();
+        fs::remove_file(third).unwrap();
     }
 }

@@ -796,6 +796,36 @@ fn checking_xsave_leaves_destination_directory_untouched() {
 }
 
 #[test]
+fn xsave_stops_before_writing_when_destinations_cannot_be_distinguished() {
+    let dir = folder("xsave-no-staging");
+    let text = dir.join("queued.txt");
+    let earlier = dir.join("earlier.sav");
+    let missing = dir.join("missing");
+    let first = missing.join("Report.sav");
+    let second = missing.join("report.sav");
+    let syntax = format!(
+        "WRITE OUT='{}' /id.\nXSAVE OUT='{}'.\nXSAVE OUT='{}'.\nXSAVE OUT='{}'.\nEXECUTE.",
+        text.display(),
+        earlier.display(),
+        first.display(),
+        second.display()
+    );
+    session().check(&syntax, None).unwrap();
+    let errors = session().run(&syntax, None).unwrap_err();
+    let entries = std::fs::read_dir(&dir).unwrap().count();
+    std::fs::remove_dir_all(dir).unwrap();
+    assert!(
+        errors[0]
+            .message
+            .contains("cannot verify that XSAVE destinations")
+            && errors[0].message.contains("Report.sav")
+            && errors[0].message.contains("report.sav"),
+        "{errors:?}"
+    );
+    assert_eq!(entries, 0);
+}
+
+#[test]
 fn xsave_respects_destination_directory_case() {
     let dir = folder("xsave-case");
     let marker = dir.join("CaseMarker");

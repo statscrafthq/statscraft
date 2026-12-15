@@ -576,19 +576,34 @@ impl Engine {
             }
         }
         let staging_outputs = (!self.dry_run).then_some(destinations.as_slice());
+        let mut unverified = None;
         for (i, (destination, path)) in saves.iter().enumerate() {
-            if saves[..i].iter().any(|(seen, _)| {
-                xsave_path::same_destination(
+            for (seen, earlier) in &saves[..i] {
+                match xsave_path::same_destination(
                     &destinations[*seen],
                     &destinations[*destination],
                     staging_outputs,
-                )
-            }) {
-                return Err(Error(format!(
-                    "two XSAVE commands write {} in one data pass",
-                    path.display()
-                )));
+                ) {
+                    Some(true) => {
+                        return Err(Error(format!(
+                            "two XSAVE commands write {} in one data pass",
+                            path.display()
+                        )));
+                    }
+                    None if !self.dry_run => {
+                        unverified.get_or_insert((earlier, path));
+                    }
+                    _ => {}
+                }
             }
+        }
+        if let Some((first, second)) = unverified {
+            return Err(Error(format!(
+                "cannot verify that XSAVE destinations {} and {} are distinct in one data pass. \
+                 Use separate directories or a directory that allows a private temporary subdirectory.",
+                first.display(),
+                second.display()
+            )));
         }
         Ok(())
     }
