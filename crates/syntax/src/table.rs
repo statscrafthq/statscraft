@@ -7084,7 +7084,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         syntax: "OMS [/SELECT kinds | ALL [EXCEPT=[kinds]]]\n\
                  \x20  [/IF [COMMANDS=['name' ...]] [SUBTYPES=['title' ...]] [LABELS=['text' ...]] [INSTANCES=[n ... LAST]]]\n\
                  \x20  [/EXCEPTIF [COMMANDS=[...]] [SUBTYPES=[...]] [LABELS=[...]]]\n\
-                 \x20  /DESTINATION [FORMAT=SAV | HTML | TEXT | TABTEXT | XLSX | DOC | PDF OUTFILE='file' | dataset]\n\
+                 \x20  /DESTINATION [FORMAT=SAV | HTML | TEXT | TABTEXT | XLSX | DOC | PDF]\n\
+                 \x20       [OUTFILE='file' | dataset | OUTPUTSET=LABELS | SUBTYPES [FOLDER='folder']]\n\
                  \x20       [VIEWER=YES | NO] [NUMBERED[='name']] [IMAGES=YES | NO] [IMAGEFORMAT=PNG | JPG | BMP] [CHARTSIZE=n]\n\
                  \x20  [/COLUMNS DIMNAMES=['name' ...] | SEQUENCE=[R1 R2 ... RALL C1 ... CALL]]\n\
                  \x20  [/TAG='name'] [/NOWARN].\n\
@@ -7096,8 +7097,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  outline text, any case. A trailing * matches every text that starts with what comes before\n\
                  it. INSTANCES keep the nth of the matching items of each command. An item must meet every\n\
                  list of /IF, and is left out when it meets every list of /EXCEPTIF. The request lasts until\n\
-                 OMSEND, and its file is\n\
-                 written again after each command that adds to it. FORMAT=SAV makes a data file of the\n\
+                 OMSEND. OUTFILE is updated after each command that adds to it. FORMAT=SAV makes a data file of the\n\
                  tables: string variables Command_, Subtype_ and Label_, Var1, Var2, ... for the row labels,\n\
                  and one variable per column, named after its header (levels joined by _); a column of\n\
                  numbers is numeric. A table whose number of row labels differs from the earlier tables is\n\
@@ -7105,8 +7105,13 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  TABTEXT, XLSX, DOC and PDF write as OUTPUT EXPORT does. VIEWER=NO keeps the chosen items\n\
                  out of the results; when several requests choose an item, the latest decides. COLUMNS puts\n\
                  the named row labels (DIMNAMES, by the header of their column) or positions (SEQUENCE) in\n\
-                 the columns and the rest in the rows, in the files only. OXML, SPV, XLS, the report formats,\n\
-                 XMLWORKSPACE and OUTPUTSET are not written: a warning, and the request only lists in\n\
+                 the columns and the rest in the rows, in the files only.\n\
+                 OUTPUTSET saves each item when its command ends. LABELS uses the outline label for the\n\
+                 file name. SUBTYPES uses the table subtype and uses the label for other items. The files\n\
+                 go to FOLDER, or the current folder by default. A missing final folder is created if its\n\
+                 parent exists. Unusable characters in a name become underscores. A taken name gets _1,\n\
+                 _2 and so on before the extension. NUMBERED counts the tables across the files.\n\
+                 OXML, SPV, XLS, the report formats and XMLWORKSPACE are not written: a warning, and the request only lists in\n\
                  OMSINFO. Keywords that change nothing here, such as IMAGEMAP, give a warning unless NOWARN.",
         example: "OMS /SELECT TABLES /IF COMMANDS=['Descriptives'] /DESTINATION FORMAT=SAV OUTFILE='stats.sav'\n\
                  \x20 VIEWER=NO /TAG='desc'.",

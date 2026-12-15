@@ -101,6 +101,140 @@ fn frequencies_and_descriptives_tables_become_data_files() {
 }
 
 #[test]
+fn outputset_keeps_existing_entries_and_numbers_repeated_output() {
+    let dir = folder("outputset-numbered");
+    let existing = dir.join("Statistics.sav");
+    std::fs::write(&existing, b"existing output").unwrap();
+    std::fs::create_dir(dir.join("Statistics_1.sav")).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("missing.sav", dir.join("Statistics_2.sav")).unwrap();
+
+    let mut session = Session::default();
+    run(&mut session, DATA);
+    run(
+        &mut session,
+        &format!(
+            "OMS /SELECT TABLES /IF SUBTYPES=['Statistics']
+ /DESTINATION FORMAT=SAV OUTP=SUBT FOLDER='{}' NUMBERED.
+FREQUENCIES score /STATISTICS=MEAN.
+FREQUENCIES score /STATISTICS=MEAN.",
+            path_text(&dir)
+        ),
+    );
+    let first = if cfg!(unix) { 3 } else { 2 };
+    for (number, suffix) in (first..).take(2).enumerate() {
+        let rows = cases(&dir.join(format!("Statistics_{suffix}.sav")));
+        assert!(
+            rows.iter()
+                .all(|row| row.contains(&format!("TableNumber_={}", number + 1)))
+        );
+        assert!(rows.iter().any(|row| row.contains("2.6")));
+    }
+    assert_eq!(std::fs::read(&existing).unwrap(), b"existing output");
+    assert!(dir.join("Statistics_1.sav").is_dir());
+    #[cfg(unix)]
+    {
+        assert_eq!(
+            std::fs::read_link(dir.join("Statistics_2.sav")).unwrap(),
+            PathBuf::from("missing.sav")
+        );
+        assert!(!dir.join("missing.sav").exists());
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn outputset_labels_make_only_the_final_folder() {
+    let dir = folder("outputset-labels");
+    let labels = dir.join("labels");
+    let mut session = Session::default();
+    run(&mut session, DATA);
+    run(
+        &mut session,
+        &format!(
+            "VARIABLE LABELS grp 'Sector: east/west?'.
+OMS /SELECT TABLES /IF SUBTYPES=['Frequencies']
+ /DESTINATION FORMAT=TEXT OUTPUTSET=LABELS FOLDER='{}'.
+FREQUENCIES grp.",
+            path_text(&labels)
+        ),
+    );
+    let text = std::fs::read_to_string(labels.join("Sector_ east_west_.txt")).unwrap();
+    assert!(text.contains("Sector: east/west?"), "{text}");
+    run(
+        &mut session,
+        "VARIABLE LABELS grp 'CON.details'.\nFREQUENCIES grp.",
+    );
+    assert!(labels.join("CON_.details.txt").is_file());
+
+    let missing = dir.join("missing").join("labels");
+    let error = session
+        .run(
+            &format!(
+                "OMS /DESTINATION FORMAT=TEXT OUTPUTSET=LABELS FOLDER='{}'.",
+                path_text(&missing)
+            ),
+            None,
+        )
+        .unwrap_err();
+    assert!(error[0].message.contains("does not exist"), "{error:?}");
+    assert!(!dir.join("missing").exists());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn outputset_concurrent_exports_each_claim_a_filename() {
+    let dir = folder("outputset-concurrent");
+    let source = format!(
+        "{DATA}OMS /SELECT TABLES /IF SUBTYPES=['Statistics']
+ /DESTINATION FORMAT=XLSX OUTPUTSET=SUBTYPES FOLDER='{}'.
+FREQUENCIES score /STATISTICS=MEAN.",
+        path_text(&dir)
+    );
+    let ready = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+        for _ in 0..2 {
+            scope.spawn(|| {
+                let mut session = Session::default();
+                ready.wait();
+                let (_, warnings) = run(&mut session, &source);
+                assert!(warnings.is_empty(), "{warnings:?}");
+            });
+        }
+    });
+    for name in ["Statistics.xlsx", "Statistics_1.xlsx"] {
+        let bytes = std::fs::read(dir.join(name)).unwrap();
+        assert!(bytes.starts_with(b"PK"));
+    }
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+#[cfg(unix)]
+fn outputset_uses_native_folder_paths_and_check_creates_nothing() {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+
+    let dir = folder("outputset-native");
+    let parent = dir.join(OsString::from_vec(b"out-\xFF".to_vec()));
+    std::fs::create_dir(&parent).unwrap();
+    let mut session = Session::default();
+    session.set_work_dir(parent.clone()).unwrap();
+    run(&mut session, DATA);
+    let source = "OMS /SELECT TABLES /IF SUBTYPES=['Statistics']
+ /DESTINATION FORMAT=HTML OUTPUTSET=SUBTYPES FOLDER='tables'.
+FREQUENCIES score /STATISTICS=MEAN.";
+    session.check(source, None).unwrap();
+    assert!(!parent.join("tables").exists());
+    let (_, warnings) = run(&mut session, source);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let file = parent.join("tables").join("Statistics.html");
+    assert!(std::fs::read_to_string(file).unwrap().contains("2.6"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn viewer_no_hides_only_the_chosen_tables() {
     let mut s = Session::default();
     run(&mut s, DATA);

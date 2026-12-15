@@ -665,6 +665,15 @@ impl Engine {
         export: &OutputExport,
         all: Vec<(String, Shown)>,
     ) -> Result<(), Error> {
+        self.export_items_at(export, all, None)
+    }
+
+    fn export_items_at(
+        &mut self,
+        export: &OutputExport,
+        all: Vec<(String, Shown)>,
+        staged_path: Option<&Path>,
+    ) -> Result<(), Error> {
         let shown: Vec<Shown> = all.iter().map(|(_, s)| s.clone()).collect();
         let tables: Vec<(String, Arc<Table>)> = all
             .iter()
@@ -703,7 +712,7 @@ impl Engine {
                     ));
                 }
                 for (n, bytes) in drawn.iter().enumerate() {
-                    self.write_file(&format!("{root}{n}.{extension}"), bytes)?;
+                    self.write_file(&format!("{root}{n}.{extension}"), bytes, None)?;
                 }
             }
         }
@@ -716,7 +725,10 @@ impl Engine {
                     location,
                     notes,
                 } => self.export_xlsx(
-                    file,
+                    (
+                        file,
+                        staged_path.map_or_else(|| self.path(file), Path::to_path_buf),
+                    ),
                     *operation,
                     sheet.as_deref(),
                     *location,
@@ -746,7 +758,7 @@ impl Engine {
                             (command.as_str(), piece)
                         });
                     let text = crate::html::page(pieces, *styling);
-                    self.write_file(file, text.as_bytes())?;
+                    self.write_file(file, text.as_bytes(), staged_path)?;
                 }
                 ExportTarget::Text {
                     file,
@@ -774,7 +786,7 @@ impl Engine {
                         if let (Some(bytes), Some(chart)) = (p, chart) {
                             let name = format!("{root}{n}.{extension}");
                             n += 1;
-                            self.write_file(&name, &bytes)?;
+                            self.write_file(&name, &bytes, None)?;
                             let shown_name = Path::new(&name)
                                 .file_name()
                                 .map_or_else(|| name.clone(), |f| f.to_string_lossy().into_owned());
@@ -792,13 +804,13 @@ impl Engine {
                         }
                         TextEncoding::Locale | TextEncoding::Utf8 => text.into_bytes(),
                     };
-                    self.write_file(file, &bytes)?;
+                    self.write_file(file, &bytes, staged_path)?;
                 }
                 ExportTarget::Doc { file, notes } => {
                     let items: Vec<Item> = shown.iter().map(item).collect();
                     let bytes = crate::office::document(&items, *notes)
                         .map_err(|e| Error(format!("OUTPUT EXPORT: {file}: {e}")))?;
-                    self.write_file(file, &bytes)?;
+                    self.write_file(file, &bytes, staged_path)?;
                 }
                 ExportTarget::Ppt {
                     file,
@@ -808,7 +820,7 @@ impl Engine {
                     let items: Vec<Item> = shown.iter().map(item).collect();
                     let bytes = crate::office::presentation(&items, *notes, *titles)
                         .map_err(|e| Error(format!("OUTPUT EXPORT: {file}: {e}")))?;
-                    self.write_file(file, &bytes)?;
+                    self.write_file(file, &bytes, staged_path)?;
                 }
                 ExportTarget::Pdf {
                     file,
@@ -822,7 +834,7 @@ impl Engine {
                         embed_fonts: *embed_fonts,
                         title: self.documents.title.clone(),
                     };
-                    self.write_file(file, &crate::pdf::document(&items, &options))?;
+                    self.write_file(file, &crate::pdf::document(&items, &options), staged_path)?;
                 }
                 ExportTarget::Csv { file, notes } => {
                     let mut text = String::new();
@@ -832,11 +844,24 @@ impl Engine {
                         }
                         text.push_str(&table_csv(table, *notes));
                     }
-                    self.write_file(file, text.as_bytes())?;
+                    self.write_file(file, text.as_bytes(), staged_path)?;
                 }
             }
         }
         Ok(())
+    }
+
+    /// An OUTPUTSET export is staged and published by OMS, so the staging workbook cannot
+    /// receive sheets from later OUTPUT EXPORT commands.
+    pub(crate) fn export_oms_stage(
+        &mut self,
+        export: &OutputExport,
+        items: Vec<(String, Shown)>,
+        path: &Path,
+    ) -> Result<(), Error> {
+        let result = self.export_items_at(export, items, Some(path));
+        self.documents.books.remove(path);
+        result
     }
 
     /// The picture of each chart of `shown` with the settings of `image`, in the order of
@@ -868,21 +893,26 @@ impl Engine {
             .collect()
     }
 
-    fn write_file(&self, file: &str, bytes: &[u8]) -> Result<(), Error> {
-        statscraft_data::write_bytes(&self.path(file), bytes)
+    fn write_file(
+        &self,
+        file: &str,
+        bytes: &[u8],
+        staged_path: Option<&Path>,
+    ) -> Result<(), Error> {
+        let path = staged_path.map_or_else(|| self.path(file), Path::to_path_buf);
+        statscraft_data::write_bytes(&path, bytes)
             .map_err(|e| Error(format!("OUTPUT EXPORT: cannot write {file}: {e}")))
     }
 
     fn export_xlsx(
         &mut self,
-        file: &str,
+        (file, path): (&str, PathBuf),
         operation: SheetOperation,
         sheet: Option<&str>,
         location: SheetLocation,
         notes: bool,
         tables: Vec<Shown>,
     ) -> Result<(), Error> {
-        let path = self.path(file);
         let books = &mut self.documents.books;
         let mut book = match operation {
             SheetOperation::CreateFile => Book::default(),

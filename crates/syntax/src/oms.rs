@@ -79,8 +79,11 @@ pub struct OmsDestination {
     pub format: Option<&'static str>,
     /// OUTFILE: a file in quotes, a file handle or a dataset name.
     pub outfile: Option<String>,
-    /// XMLWORKSPACE or OUTPUTSET, given instead of OUTFILE.
+    /// XMLWORKSPACE, given instead of OUTFILE.
     pub other_target: Option<&'static str>,
+    /// OUTPUTSET: LABELS or SUBTYPES, with an optional FOLDER.
+    pub output_set: Option<&'static str>,
+    pub folder: Option<String>,
     pub viewer: bool,
     /// NUMBERED: the name of the table number variable.
     pub numbered: Option<String>,
@@ -252,6 +255,8 @@ fn destination(p: &mut Parser, start: usize) -> PResult<OmsDestination> {
         format: None,
         outfile: None,
         other_target: None,
+        output_set: None,
+        folder: None,
         viewer: true,
         numbered: None,
         images: true,
@@ -279,10 +284,8 @@ fn destination(p: &mut Parser, start: usize) -> PResult<OmsDestination> {
                 p.string("a name in quotes")?;
                 d.other_target = Some(key);
             }
-            "OUTPUTSET" => {
-                expect_keyword(p, &["SUBTYPES", "LABELS"])?;
-                d.other_target = Some(key);
-            }
+            "OUTPUTSET" => d.output_set = Some(expect_keyword(p, &["SUBTYPES", "LABELS"])?),
+            "FOLDER" => d.folder = Some(p.string("a folder in quotes")?),
             "VIEWER" => d.viewer = yes_no(p)?,
             "NUMBERED" => {
                 let name = if equals {
@@ -311,7 +314,7 @@ fn destination(p: &mut Parser, start: usize) -> PResult<OmsDestination> {
                 }
                 _ => return Err(p.unexpected(&["a percentage from 10 to 200"])),
             },
-            "FOLDER" | "IMAGEROOT" | "REPORTTITLE" => {
+            "IMAGEROOT" | "REPORTTITLE" => {
                 p.string("a text in quotes")?;
                 d.ignored.push(key);
             }
@@ -326,22 +329,31 @@ fn destination(p: &mut Parser, start: usize) -> PResult<OmsDestination> {
         p.eat(Punct::Comma);
     }
     let span = p.span_from(start);
+    let targets = usize::from(d.outfile.is_some())
+        + usize::from(d.other_target.is_some())
+        + usize::from(d.output_set.is_some());
+    if targets > 1 {
+        return Err(SyntaxError::new(
+            span,
+            "Choose one of OUTFILE, XMLWORKSPACE and OUTPUTSET on /DESTINATION",
+        ));
+    }
     if d.format.is_none() && !seen.contains(&"VIEWER") {
         return Err(SyntaxError::new(
             span,
-            "/DESTINATION needs FORMAT with OUTFILE, or VIEWER, or both",
+            "/DESTINATION needs VIEWER or FORMAT with a target",
         ));
     }
-    if d.format.is_some() && d.outfile.is_none() && d.other_target.is_none() {
+    if d.format.is_some() && targets == 0 {
         return Err(SyntaxError::new(
             span,
-            "FORMAT needs OUTFILE='file' on /DESTINATION",
+            "FORMAT needs OUTFILE, XMLWORKSPACE or OUTPUTSET on /DESTINATION",
         ));
     }
-    if d.format.is_none() && (d.outfile.is_some() || d.other_target.is_some()) {
+    if d.format.is_none() && targets != 0 {
         return Err(SyntaxError::new(
             span,
-            "OUTFILE needs FORMAT on /DESTINATION, such as FORMAT=SAV",
+            "OUTFILE, XMLWORKSPACE and OUTPUTSET need FORMAT on /DESTINATION",
         ));
     }
     Ok(d)
@@ -606,6 +618,23 @@ mod tests {
                 .format
                 .is_none()
         );
+    }
+
+    #[test]
+    fn outputset_selects_a_name_mode_and_excludes_other_targets() {
+        let d = oms("OMS /DEST FORMAT=TEXT OUTP=LAB FOLD='items'.").destination;
+        assert_eq!(d.output_set, Some("LABELS"));
+        assert_eq!(d.folder.as_deref(), Some("items"));
+        for targets in [
+            "OUTFILE='x.txt' OUTPUTSET=SUBTYPES",
+            "OUTPUTSET=LABELS XMLWORKSPACE='results'",
+            "XMLWORKSPACE='results' OUTFILE='x.txt'",
+        ] {
+            assert!(
+                error(&format!("OMS /DESTINATION FORMAT=TEXT {targets}.")).contains("Choose one")
+            );
+        }
+        assert!(error("OMS /DESTINATION VIEWER=YES OUTPUTSET=SUBTYPES.").contains("need FORMAT"));
     }
 
     #[test]

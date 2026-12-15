@@ -45,11 +45,13 @@
 //!   the names keeps its layout. SEQUENCE counts row elements (R) by label column and column
 //!   elements (C) by header level, outermost first; L names nothing.
 //! - TEXT and TABTEXT leave charts out; HTML puts them in as pictures unless IMAGES=NO.
-//! - Formats Statscraft does not write (OXML, SPV, XLS and the report formats), XMLWORKSPACE
-//!   and OUTPUTSET give a warning; such a request writes nothing and hides nothing, and only
+//! - OUTPUTSET gives each routed item a separate file. Its label or table subtype supplies the
+//!   name. Existing entries are kept, with numbered suffixes used for new files instead.
+//! - Formats Statscraft does not write (OXML, SPV, XLS and the report formats) and XMLWORKSPACE
+//!   give a warning; such a request writes nothing and hides nothing, and only
 //!   OMSINFO lists it. Its other keywords that change nothing give a warning unless NOWARN.
 //! - A request without TAG is named $Oms1, $Oms2, ... in start order.
-//! - A file that cannot be written fails the command whose output it was writing.
+//! - A failed write warns and keeps the command's output visible.
 
 use crate::output_docs::Shown;
 use crate::output_modify::ALIASES;
@@ -60,7 +62,11 @@ use statscraft_syntax::{
     Omslog, OutputExport, SheetLocation, SheetOperation, TextEncoding,
 };
 use std::collections::HashSet;
+use std::fs::{self, File};
+use std::io::{self, ErrorKind};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 const WRITTEN: [&str; 7] = ["SAV", "HTML", "TEXT", "TABTEXT", "XLSX", "DOC", "PDF"];
 
@@ -91,6 +97,14 @@ struct Destination {
     tables: Vec<SavTable>,
     items: Vec<(String, Shown)>,
     written: bool,
+    set: Option<OutputSet>,
+    sent: usize,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct OutputSet {
+    mode: &'static str,
+    folder: PathBuf,
 }
 
 #[derive(Clone)]
@@ -365,6 +379,129 @@ fn decimals(format: &str) -> Option<usize> {
     format.rsplit_once('.').and_then(|(_, d)| d.parse().ok())
 }
 
+fn file_stem(name: &str) -> String {
+    let safe: String = name
+        .chars()
+        .map(|c| {
+            if c.is_control() || "\\/:*?\"<>|".contains(c) {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let mut stem = statscraft_data::cut_to(safe.trim(), 200)
+        .trim_end_matches(|c: char| c == '.' || c.is_whitespace())
+        .to_string();
+    if stem.is_empty() {
+        return "Output".into();
+    }
+    // A device can retain its special meaning even when it has a dotted suffix.
+    let prefix = stem.split('.').next().expect("a nonempty stem");
+    let device = prefix.trim_end_matches(' ').to_ascii_uppercase();
+    let numbered = device
+        .strip_prefix("COM")
+        .or_else(|| device.strip_prefix("LPT"));
+    if matches!(
+        device.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$" | "CLOCK$"
+    ) || numbered.is_some_and(|n| {
+        matches!(
+            n,
+            "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+        )
+    }) {
+        let at = prefix.trim_end_matches(' ').len();
+        stem.insert(at, '_');
+        stem.truncate(statscraft_data::cut_to(&stem, 200).len());
+    }
+    stem
+}
+
+fn output_extension(format: &str) -> &str {
+    match format {
+        "SAV" => "sav",
+        "HTML" => "html",
+        "TEXT" | "TABTEXT" => "txt",
+        "XLSX" => "xlsx",
+        "DOC" => "docx",
+        "PDF" => "pdf",
+        _ => unreachable!("only writable formats have destinations"),
+    }
+}
+
+/// Render privately with the ordinary exporters before claiming an output name.
+struct OutputStage {
+    folder: PathBuf,
+    file: PathBuf,
+}
+
+impl OutputStage {
+    fn new(parent: &Path, extension: &str) -> io::Result<Self> {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        loop {
+            let n = NEXT.fetch_add(1, Ordering::Relaxed);
+            let folder = parent.join(format!(".statscraft-oms-{}-{n}", std::process::id()));
+            match builder.create(&folder) {
+                Ok(()) => {
+                    let file = folder.join(format!("object.{extension}"));
+                    return Ok(Self { folder, file });
+                }
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(e),
+            }
+        }
+    }
+}
+
+impl Drop for OutputStage {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.file);
+        let _ = fs::remove_dir(&self.folder);
+    }
+}
+
+fn publish_object(
+    folder: &Path,
+    name: &str,
+    extension: &str,
+    mut input: File,
+) -> Result<(), Error> {
+    let stem = file_stem(name);
+    for n in 0usize.. {
+        let file = if n == 0 {
+            format!("{stem}.{extension}")
+        } else {
+            format!("{stem}_{n}.{extension}")
+        };
+        let path = folder.join(file);
+        // Keep the exclusive handle. Reopening the pathname could overwrite a later arrival.
+        let mut output = match File::options().write(true).create_new(true).open(&path) {
+            Ok(output) => output,
+            Err(e)
+                if e.kind() == ErrorKind::AlreadyExists || fs::symlink_metadata(&path).is_ok() =>
+            {
+                continue;
+            }
+            Err(e) => return Err(Error(format!("cannot create {}: {e}", path.display()))),
+        };
+        io::copy(&mut input, &mut output).map_err(|e| {
+            Error(format!(
+                "could not finish writing new file {}: {e}",
+                path.display()
+            ))
+        })?;
+        return Ok(());
+    }
+    unreachable!()
+}
+
 impl Destination {
     /// The data file of the tables so far.
     fn dataset(&self) -> Result<Dataset, Error> {
@@ -420,7 +557,7 @@ impl Destination {
                 for i in 0..row_labels {
                     text[3 + i].push(written_text(table, r, i));
                 }
-                numbers.push(Some(number as f64 + 1.0));
+                numbers.push(Some((self.sent + number) as f64 + 1.0));
                 for &(c, i) in &at {
                     if c < table.rows[r].len() {
                         let format = table.formats.get(r).and_then(|f| f.get(c)).cloned();
@@ -559,6 +696,41 @@ impl Engine {
             .to_string()
     }
 
+    fn outputset_folder(&self, folder: Option<&str>) -> Result<PathBuf, Error> {
+        let folder = self.path(folder.unwrap_or("."));
+        let folder = std::path::absolute(&folder).map_err(|e| {
+            Error(format!(
+                "OMS: cannot resolve FOLDER {}: {e}",
+                folder.display()
+            ))
+        })?;
+        if folder.is_dir() {
+            return Ok(folder);
+        }
+        if fs::symlink_metadata(&folder).is_ok() {
+            return Err(Error(format!(
+                "OMS: FOLDER {} is not a directory",
+                folder.display()
+            )));
+        }
+        if !folder.parent().is_some_and(Path::is_dir) {
+            return Err(Error(format!(
+                "OMS: the parent of FOLDER {} does not exist",
+                folder.display()
+            )));
+        }
+        if !self.dry_run
+            && let Err(e) = fs::create_dir(&folder)
+            && !(e.kind() == ErrorKind::AlreadyExists && folder.is_dir())
+        {
+            return Err(Error(format!(
+                "OMS: cannot create FOLDER {}: {e}",
+                folder.display()
+            )));
+        }
+        Ok(folder)
+    }
+
     pub(crate) fn oms(&mut self, spec: &Oms) -> Result<Vec<Table>, Error> {
         let state = &self.oms;
         if let Some(tag) = &spec.tag
@@ -606,8 +778,42 @@ impl Engine {
                     tables: Vec::new(),
                     items: Vec::new(),
                     written: false,
+                    set: None,
+                    sent: 0,
                 }),
             }
+            destination = Some(key);
+        }
+        if let (Some(format), Some(mode)) = (writes, d.output_set) {
+            let folder = self.outputset_folder(d.folder.as_deref())?;
+            let set = OutputSet { mode, folder };
+            let existing = self
+                .oms
+                .destinations
+                .iter()
+                .find(|dest| dest.format == format && dest.set.as_ref() == Some(&set));
+            let key = if let Some(existing) = existing {
+                existing.key.clone()
+            } else {
+                let folder = set.folder.display().to_string();
+                let key = format!(
+                    "outputset {} {mode} {format} {folder}",
+                    self.oms.started + 1
+                );
+                self.oms.destinations.push(Destination {
+                    key: key.clone(),
+                    outfile: folder,
+                    format,
+                    numbered: d.numbered.clone().filter(|_| format == "SAV"),
+                    spec: Arc::new(spec.clone()),
+                    tables: Vec::new(),
+                    items: Vec::new(),
+                    written: false,
+                    set: Some(set),
+                    sent: 0,
+                });
+                key
+            };
             destination = Some(key);
         }
         if !spec.nowarn {
@@ -618,6 +824,9 @@ impl Engine {
             );
             if d.numbered.is_some() && writes != Some("SAV") {
                 warnings.push("OMS: NUMBERED applies to FORMAT=SAV only".into());
+            }
+            if d.folder.is_some() && d.output_set.is_none() {
+                warnings.push("OMS: FOLDER applies to OUTPUTSET only".into());
             }
         }
         let state = &mut self.oms;
@@ -708,7 +917,12 @@ impl Engine {
                 Cell::Text(r.tag.clone()),
                 Cell::Text(kind_names(&r.spec.kinds)),
                 Cell::Text(d.format.unwrap_or_default().to_string()),
-                Cell::Text(d.outfile.clone().unwrap_or_default()),
+                Cell::Text(match d.output_set {
+                    Some(mode) => {
+                        format!("OUTPUTSET={mode} in {}", d.folder.as_deref().unwrap_or("."))
+                    }
+                    None => d.outfile.clone().unwrap_or_default(),
+                }),
                 Cell::Text(if d.viewer { "Yes" } else { "No" }.into()),
             ]
         });
@@ -855,6 +1069,7 @@ impl Engine {
             ..Table::default()
         };
         let mut touched: Vec<String> = Vec::new();
+        let mut singles = Vec::new();
         let mut notes = Vec::new();
         for (key, i, nowarn) in sent {
             let x = self
@@ -877,25 +1092,32 @@ impl Engine {
                     Some(columns) => pivot(table, columns),
                     None => table.clone(),
                 };
+                let entry = SavTable {
+                    command: command.to_string(),
+                    subtype: item.subtype.clone().unwrap_or_default(),
+                    label: item.label.clone(),
+                    table,
+                };
+                if x.set.is_some() {
+                    let mut one = x.clone();
+                    one.tables.push(entry);
+                    singles.push((one, i));
+                    continue;
+                }
                 let first = x.tables.first().map(|t| t.table.row_headers);
-                if first.is_some_and(|n| n != table.row_headers) {
+                if first.is_some_and(|n| n != entry.table.row_headers) {
                     if !nowarn {
                         notes.push(format!(
                             "OMS: the table {} has {} row label columns and the earlier tables of {} have {}; it was left out of that file",
-                            table.title,
-                            table.row_headers,
+                            entry.table.title,
+                            entry.table.row_headers,
                             x.outfile,
                             first.unwrap_or(0)
                         ));
                     }
                     continue;
                 }
-                x.tables.push(SavTable {
-                    command: command.to_string(),
-                    subtype: item.subtype.clone().unwrap_or_default(),
-                    label: item.label.clone(),
-                    table,
-                });
+                x.tables.push(entry);
             } else {
                 let shown: Shown = match item.what {
                     What::Chart(c) if x.takes_charts() => {
@@ -912,6 +1134,12 @@ impl Engine {
                         (Arc::new(table), None)
                     }
                 };
+                if x.set.is_some() {
+                    let mut one = x.clone();
+                    one.items.push((command.to_string(), shown));
+                    singles.push((one, i));
+                    continue;
+                }
                 x.items.push((command.to_string(), shown));
             }
             if !touched.contains(&key) {
@@ -920,6 +1148,26 @@ impl Engine {
         }
         for key in touched {
             self.write_destination(&key)?;
+        }
+        for (mut one, i) in singles {
+            let at = self
+                .oms
+                .destinations
+                .iter()
+                .position(|x| x.key == one.key)
+                .expect("an active request has a destination");
+            one.sent = self.oms.destinations[at].sent;
+            let set = one.set.as_ref().expect("a single object has an OUTPUTSET");
+            let item = &items[i];
+            let name = if set.mode == "SUBTYPES" && item.kind == OmsKind::Tables {
+                item.subtype.as_deref().unwrap_or(&item.label)
+            } else {
+                &item.label
+            };
+            self.write_outputset(&one, set, name)?;
+            let destination = &mut self.oms.destinations[at];
+            destination.sent += one.tables.len();
+            destination.written = true;
         }
         // what a request keeps out of the results goes, the latest request deciding
         let keep = |what: fn(&What) -> Option<usize>, count: usize| -> Vec<bool> {
@@ -983,6 +1231,41 @@ impl Engine {
         result.map_err(|e| Error(format!("OMS: {}", e.0.replace("OUTPUT EXPORT: ", ""))))?;
         self.oms.destinations[at.expect("checked")].written = true;
         Ok(())
+    }
+
+    fn write_outputset(
+        &mut self,
+        one: &Destination,
+        set: &OutputSet,
+        name: &str,
+    ) -> Result<(), Error> {
+        let data = (one.format == "SAV").then(|| one.dataset()).transpose()?;
+        if self.dry_run {
+            return Ok(());
+        }
+        let extension = output_extension(one.format);
+        let stage = OutputStage::new(&set.folder, extension).map_err(|e| {
+            Error(format!(
+                "cannot stage output in {}: {e}",
+                set.folder.display()
+            ))
+        })?;
+        if let Some(data) = data {
+            // OUTPUTSET always writes a file, even if a dataset has the same name.
+            data.write_sav(&stage.file)?;
+        } else {
+            let mut rendering = one.clone();
+            rendering.outfile = stage.file.display().to_string();
+            self.export_oms_stage(&rendering.export(), one.items.clone(), &stage.file)
+                .map_err(|e| Error(e.0.replace("OUTPUT EXPORT: ", "")))?;
+        }
+        let input = File::open(&stage.file).map_err(|e| {
+            Error(format!(
+                "cannot read staged output in {}: {e}",
+                set.folder.display()
+            ))
+        })?;
+        publish_object(&set.folder, name, extension, input)
     }
 }
 
