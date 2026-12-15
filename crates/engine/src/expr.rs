@@ -316,13 +316,8 @@ impl Evaluator<'_> {
         operation: &str,
         result: Column,
         valid: impl Fn(usize) -> bool,
-    ) -> Column {
+    ) -> Result<Column, Error> {
         if let Column::Number(values) = &result {
-            let origins = self
-                .engine
-                .program_cases
-                .as_ref()
-                .or(self.engine.case_numbers.as_ref());
             let mut cases = values
                 .iter()
                 .enumerate()
@@ -331,24 +326,29 @@ impl Evaluator<'_> {
                 })
                 .map(|(case, _)| {
                     let case = self.first_case + case;
-                    let origin = origins
-                        .and_then(|source| source.get(case))
-                        .copied()
-                        .unwrap_or(case);
-                    self.engine.domain.source_case(origin)
+                    if let Some(program_cases) = self.engine.program_cases.as_deref() {
+                        // These are already parent positions. The parent applies its diagnostic
+                        // remap when it collects the program's cases.
+                        crate::case_from_map(Some(program_cases), case, "time program")
+                    } else {
+                        let origin = crate::case_from_map(
+                            self.engine.case_numbers.as_deref(),
+                            case,
+                            "procedure",
+                        )?;
+                        self.engine.domain.source_case(origin)
+                    }
                 })
                 .peekable();
             if cases.peek().is_some() {
-                self.engine
-                    .domain
-                    .affected
-                    .borrow_mut()
-                    .entry(operation.to_string())
-                    .or_default()
-                    .extend(cases);
+                let mut affected = self.engine.domain.affected.borrow_mut();
+                let affected_cases = affected.entry(operation.to_string()).or_default();
+                for case in cases {
+                    affected_cases.insert(case?);
+                }
             }
         }
-        result
+        Ok(result)
     }
 
     /// Applies a numeric function to each case's arguments in their original order.
@@ -357,7 +357,7 @@ impl Evaluator<'_> {
         operation: &str,
         columns: &[Numbers],
         f: impl Fn(&[f64]) -> Option<f64>,
-    ) -> Column {
+    ) -> Result<Column, Error> {
         let value = |case: usize| {
             let row: Option<Vec<f64>> = columns.iter().map(|column| column[case]).collect();
             f(&row?).and_then(finite)
@@ -1023,7 +1023,7 @@ impl Evaluator<'_> {
                 let a = self.number(left, &side("left"))?;
                 let b = self.number(right, &side("right"))?;
                 let result = zip(&a, &b, |a, b| arithmetic(op, a, b));
-                Ok(self.check_domain(name, result, |case| a[case].is_some() && b[case].is_some()))
+                self.check_domain(name, result, |case| a[case].is_some() && b[case].is_some())
             }
             _ => match (self.eval(left)?, self.eval(right)?) {
                 (Column::Number(a), Column::Number(b)) => {
@@ -1171,7 +1171,7 @@ impl Evaluator<'_> {
         let one = |f: fn(f64) -> f64| {
             let values = number(0)?;
             let result = map(&values, f);
-            Ok::<_, Error>(self.check_domain(function, result, |case| values[case].is_some()))
+            self.check_domain(function, result, |case| values[case].is_some())
         };
         let constant = |value: f64| vec![Some(value); cases];
         // an argument that was left out, with its default value
@@ -1184,11 +1184,9 @@ impl Evaluator<'_> {
                 (number(0)?, optional(1, 1.0)?, optional(2, self.fuzzbits)?);
             let results = x.iter().zip(&multiple).zip(&fuzzbits);
             let results = results.map(|((&x, &m), &f)| round(x, m, f, half).and_then(finite));
-            Ok(
-                self.check_domain(function, Column::Number(results.collect()), |case| {
-                    x[case].is_some() && multiple[case].is_some() && fuzzbits[case].is_some()
-                }),
-            )
+            self.check_domain(function, Column::Number(results.collect()), |case| {
+                x[case].is_some() && multiple[case].is_some() && fuzzbits[case].is_some()
+            })
         };
         // an optional numeric argument: None when it is left out
         let given = |i: usize| args.get(i).map(|_| number(i)).transpose();
@@ -1220,7 +1218,7 @@ impl Evaluator<'_> {
                 let result = zip(&a, &b, modulo);
                 self.check_domain(function, result, |case| {
                     a[case].is_some() && b[case].is_some()
-                })
+                })?
             }
 
             (_, count) if least > 0 && count >= least => {
@@ -1266,7 +1264,7 @@ impl Evaluator<'_> {
                     } else {
                         self.check_domain(function, result, |case| {
                             columns.iter().all(|column| column[case].is_some())
-                        })
+                        })?
                     }
                 }
             }
@@ -1504,29 +1502,29 @@ impl Evaluator<'_> {
                         month,
                         crate::data_list::full_year(p[2], self.reading.epoch),
                     )
-                })
+                })?
             }
             ("DATE.MOYR" | "DATE.QYR" | "DATE.WKYR" | "DATE.YRDAY", 2) => {
                 self.numeric_call(function, &numbers()?, |p| {
                     f::date_of(function, p[0], p[1], self.reading.epoch)
-                })
+                })?
             }
             ("YRMODA", 3) => {
-                self.numeric_call(function, &numbers()?, |p| f::yrmoda(p[0], p[1], p[2]))
+                self.numeric_call(function, &numbers()?, |p| f::yrmoda(p[0], p[1], p[2]))?
             }
             ("TIME.DAYS", 1) => one(|days| days * f::DAY)?,
-            ("TIME.HMS", 1..=3) => self.numeric_call(function, &numbers()?, f::time_hms),
+            ("TIME.HMS", 1..=3) => self.numeric_call(function, &numbers()?, f::time_hms)?,
             ("CTIME.DAYS", 1) => one(|time| time / f::DAY)?,
             ("CTIME.HOURS", 1) => one(|time| time / 3600.0)?,
             ("CTIME.MINUTES", 1) => one(|time| time / 60.0)?,
             ("CTIME.SECONDS", 1) => one(|time| time)?,
             (_, 1) if known && function.starts_with("XDATE.") => {
-                self.numeric_call(function, &numbers()?, |p| f::xdate(function, p[0]))
+                self.numeric_call(function, &numbers()?, |p| f::xdate(function, p[0]))?
             }
             ("DATEDIFF", 3) => {
                 let unit = self.unit(function, args.get(2))?;
                 let dates = [number(0)?, number(1)?];
-                self.numeric_call(function, &dates, |p| f::date_diff(p[0], p[1], unit))
+                self.numeric_call(function, &dates, |p| f::date_diff(p[0], p[1], unit))?
             }
             ("DATESUM", 3 | 4) => {
                 let unit = self.unit(function, args.get(2))?;
@@ -1545,15 +1543,15 @@ impl Evaluator<'_> {
                 let values = [number(0)?, number(1)?];
                 self.numeric_call(function, &values, |p| {
                     f::date_sum(p[0], p[1], unit, rollover)
-                })
+                })?
             }
 
             ("CDFNORM", 1) => self.numeric_call(function, &numbers()?, |p| {
                 distributions::evaluate("CDF.NORMAL", &[p[0], 0.0, 1.0])
-            }),
+            })?,
             ("PROBIT", 1) => self.numeric_call(function, &numbers()?, |p| {
                 distributions::evaluate("IDF.NORMAL", &[p[0], 0.0, 1.0])
-            }),
+            })?,
             // a parameter or value out of range gives system-missing
             (_, count) if distribution_arity(function) == Some(count) => {
                 self.numeric_call(function, &numbers()?, |p| {
@@ -1561,7 +1559,7 @@ impl Evaluator<'_> {
                     valid
                         .then(|| distributions::evaluate(function, p))
                         .flatten()
-                })
+                })?
             }
             (_, count) if crate::random::arity(function) == Some(count) => {
                 let parameters = numbers()?;
@@ -1576,7 +1574,7 @@ impl Evaluator<'_> {
                 let result = Column::Number((0..cases).map(value).collect());
                 self.check_domain(function, result, |case| {
                     parameters.iter().all(|column| column[case].is_some())
-                })
+                })?
             }
 
             (_, count) => {
@@ -1638,6 +1636,117 @@ impl Evaluator<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn domain_case_map_engine() -> crate::Engine {
+        let mut data = Dataset::new(2);
+        data.set_numeric_values("x", vec![Some(-5.0), Some(-7.0)])
+            .unwrap();
+        crate::Engine::with_dataset(Some(data))
+    }
+
+    fn domain_case_map_command(engine: &mut crate::Engine, source: &str) -> Result<(), Error> {
+        let (commands, errors) = statscraft_syntax::parse(source);
+        assert!(errors.is_empty(), "{errors:?}");
+        for parsed in commands {
+            engine.execute(&parsed.command)?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn domain_case_maps_reject_an_unmapped_expression_row() {
+        let kinds = ["procedure", "time program", "diagnostic"];
+        let failures = kinds.map(|kind| {
+            let mut engine = domain_case_map_engine();
+            match kind {
+                "procedure" => engine.case_numbers = Some(vec![3]),
+                "time program" => engine.program_cases = Some(vec![3]),
+                _ => engine.domain.source_cases = Some(vec![3]),
+            }
+            domain_case_map_command(&mut engine, "COMPUTE bad = SQRT(x).").map_err(|error| error.0)
+        });
+        assert_eq!(
+            failures,
+            kinds.map(|kind| Err(format!(
+                "the {kind} case map has no entry for index 1 (length 1)"
+            )))
+        );
+    }
+
+    #[test]
+    fn domain_case_maps_reject_an_unmapped_deferred_case() {
+        let mut engine = domain_case_map_engine();
+        domain_case_map_command(&mut engine, "COMPUTE bad = SQRT(LAG(x)).").unwrap();
+        engine.domain.source_cases = Some(vec![3]);
+        let result = domain_case_map_command(&mut engine, "EXECUTE.");
+        assert_eq!(
+            result.map_err(|error| error.0),
+            Err("the diagnostic case map has no entry for index 1 (length 1)".into())
+        );
+        domain_case_map_command(&mut engine, "COMPUTE clean = SQRT(25).").unwrap();
+        assert!(engine.warnings().is_empty());
+    }
+
+    #[test]
+    fn domain_case_maps_reject_an_unmapped_nested_selection() {
+        let mut engine = domain_case_map_engine();
+        engine.domain.depth = 1;
+        engine.domain.source_cases = Some(vec![3]);
+        let result = domain_case_map_command(&mut engine, "SELECT IF $CASENUM = 2.");
+        assert_eq!(
+            result.map_err(|error| error.0),
+            Err("the diagnostic case map has no entry for index 1 (length 1)".into())
+        );
+        assert_eq!(engine.dataset().unwrap().case_count(), 2);
+    }
+
+    #[test]
+    fn domain_case_maps_preserve_identity_across_nested_selections() {
+        let mut data = Dataset::new(3);
+        data.set_numeric_values("x", vec![Some(-5.0), Some(-7.0), Some(-9.0)])
+            .unwrap();
+        let mut engine = crate::Engine::with_dataset(Some(data));
+        engine.domain.depth = 1;
+        domain_case_map_command(
+            &mut engine,
+            "IF ($CASENUM = 3) bad = SQRT(x).
+SELECT IF $CASENUM > 1.
+SELECT IF $CASENUM = 2.
+COMPUTE bad = SQRT(x).",
+        )
+        .unwrap();
+        assert_eq!(engine.domain.affected.borrow()["SQRT"], [2].into());
+    }
+
+    #[test]
+    fn domain_case_maps_use_each_stage_once_in_a_time_program() {
+        let mut engine = domain_case_map_engine();
+        engine.case_numbers = Some(vec![2, 0]);
+        engine.domain.source_cases = Some(vec![11, 13, 17]);
+        let (commands, errors) =
+            statscraft_syntax::parse("COMPUTE from_case = $CASENUM.\nCOMPUTE bad = SQRT(x).");
+        assert!(errors.is_empty(), "{errors:?}");
+        let program = crate::coxreg::TimeProgram {
+            commands: commands.into_iter().map(|parsed| parsed.command).collect(),
+            ..Default::default()
+        };
+        let take = [Some(0), Some(1), Some(0)];
+        let times = vec![Some(3.0), Some(3.0), Some(5.0)];
+        let (data, warnings) = engine
+            .run_time_program(&program, &take, times.clone(), &[])
+            .unwrap();
+        let case = data.variable("from_case").unwrap().numeric().unwrap();
+        assert_eq!(case.iter().collect::<Vec<_>>(), [3.0, 1.0, 3.0].map(Some));
+        assert!(warnings.is_empty());
+        assert_eq!(engine.domain.affected.borrow()["SQRT"], [11, 17].into());
+
+        engine.case_numbers = Some(vec![2]);
+        let result = engine.run_time_program(&program, &take, times, &[]);
+        assert_eq!(
+            result.err().map(|error| error.0).as_deref(),
+            Some("TIME PROGRAM: the procedure case map has no entry for index 1 (length 1)")
+        );
+    }
 
     #[test]
     fn every_distribution_and_random_function_is_listed_with_its_arguments() {

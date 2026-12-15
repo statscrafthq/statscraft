@@ -913,6 +913,18 @@ impl Changes {
     }
 }
 
+fn case_from_map(cases: Option<&[usize]>, case: usize, kind: &str) -> Result<usize, Error> {
+    let Some(cases) = cases else {
+        return Ok(case);
+    };
+    cases.get(case).copied().ok_or_else(|| {
+        Error(format!(
+            "the {kind} case map has no entry for index {case} (length {})",
+            cases.len()
+        ))
+    })
+}
+
 #[derive(Clone, Default)]
 struct DomainErrors {
     /// Nested commands contribute to the warning of the command that called them.
@@ -931,16 +943,17 @@ impl DomainErrors {
         }
     }
 
-    fn source_case(&self, case: usize) -> usize {
-        self.source_cases
-            .as_ref()
-            .and_then(|source| source.get(case))
-            .copied()
-            .unwrap_or(case)
+    fn source_case(&self, case: usize) -> Result<usize, Error> {
+        case_from_map(self.source_cases.as_deref(), case, "diagnostic")
     }
 
-    fn remap(&mut self, order: impl Iterator<Item = usize>) {
-        self.source_cases = Some(order.map(|case| self.source_case(case)).collect());
+    fn remap(&mut self, order: impl Iterator<Item = usize>) -> Result<(), Error> {
+        self.source_cases = Some(
+            order
+                .map(|case| self.source_case(case))
+                .collect::<Result<_, _>>()?,
+        );
+        Ok(())
     }
 }
 
@@ -1330,17 +1343,18 @@ impl Engine {
         }
     }
 
-    fn take_domain_errors(&self, child: &mut Self) {
+    fn take_domain_errors(&self, child: &mut Self) -> Result<(), Error> {
         let affected = std::mem::take(child.domain.affected.get_mut());
         if !affected.is_empty() {
             let mut merged = self.domain.affected.borrow_mut();
             for (operation, cases) in affected {
-                merged
-                    .entry(operation)
-                    .or_default()
-                    .extend(cases.into_iter().map(|case| self.domain.source_case(case)));
+                let merged_cases = merged.entry(operation).or_default();
+                for case in cases {
+                    merged_cases.insert(self.domain.source_case(case)?);
+                }
             }
         }
+        Ok(())
     }
 
     /// The row and column labels of `table` that hold "\n" and are a string value of the data

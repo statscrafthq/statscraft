@@ -729,7 +729,8 @@ impl Engine {
                 .map(|case| {
                     let case =
                         case.ok_or_else(|| fault("an expanded row has no source case".into()))?;
-                    Ok(self.case_numbers.as_ref().map_or(case, |n| n[case]))
+                    crate::case_from_map(self.case_numbers.as_deref(), case, "procedure")
+                        .map_err(|error| fault(error.0))
                 })
                 .collect::<Result<_, Error>>()?,
         );
@@ -753,7 +754,7 @@ impl Engine {
         if data.case_count() != rows_before {
             return Err(fault("the transformations cannot add or drop cases".into()));
         }
-        self.take_domain_errors(&mut sub);
+        self.take_domain_errors(&mut sub)?;
         Ok((data, program_warnings))
     }
 

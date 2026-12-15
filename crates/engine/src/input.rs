@@ -435,7 +435,7 @@ impl Engine {
         };
         self.random = std::mem::take(&mut engine.random);
         let (tables, template) = result?;
-        self.take_domain_errors(&mut engine);
+        self.take_domain_errors(&mut engine)?;
         let state = engine.input.take().expect("set above");
         let mut parts = state.chunks;
         parts.extend(state.built);

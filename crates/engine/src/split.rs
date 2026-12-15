@@ -162,6 +162,13 @@ impl Engine {
 
     /// Keeps the cases whose entry is true, in the dataset and in the open DO IF blocks.
     pub(crate) fn select_kept(&mut self, keep: &[bool]) -> Result<(), Error> {
+        if self.domain.depth > 1 && self.row.is_none() && keep.contains(&false) {
+            self.domain.remap(
+                keep.iter()
+                    .enumerate()
+                    .filter_map(|(case, &kept)| kept.then_some(case)),
+            )?;
+        }
         for block in &mut self.blocks {
             block.retain(keep);
         }
@@ -169,15 +176,7 @@ impl Engine {
             let mut kept = keep.iter();
             mask.retain(|_| *kept.next().unwrap_or(&true));
         }
-        self.active_mut()?.select_cases(keep)?;
-        if self.domain.depth > 1 && self.row.is_none() && keep.contains(&false) {
-            self.domain.remap(
-                keep.iter()
-                    .enumerate()
-                    .filter_map(|(case, &kept)| kept.then_some(case)),
-            );
-        }
-        Ok(())
+        Ok(self.active_mut()?.select_cases(keep)?)
     }
 
     /// The cases of every split group the filter keeps, in order; one group of all cases when
