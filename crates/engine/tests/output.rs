@@ -738,6 +738,43 @@ fn duplicate_xsave_commands_leave_every_file_in_the_pass_untouched() {
 }
 
 #[test]
+fn xsave_respects_destination_directory_case() {
+    let dir = folder("xsave-case");
+    let marker = dir.join("CaseMarker");
+    std::fs::write(&marker, b"sentinel").unwrap();
+    let insensitive = dir.join("casemarker").exists();
+    let upper = dir.join("Report.sav");
+    let lower = dir.join("report.sav");
+    let result = session().run(
+        &format!(
+            "XSAVE OUT='{}'.\nCOMPUTE id = id + 18.\nXSAVE OUT='{}'.\nEXECUTE.",
+            upper.display(),
+            lower.display()
+        ),
+        None,
+    );
+    if insensitive {
+        let files = (upper.exists(), lower.exists());
+        let contents = std::fs::read(&marker).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(files, (false, false));
+        let errors = result.expect_err("the case variants designate the same destination");
+        assert!(
+            errors[0].message.contains("two XSAVE commands"),
+            "{errors:?}"
+        );
+        assert_eq!(contents, b"sentinel");
+    } else {
+        result.unwrap();
+        let first = Dataset::read_sav(&upper).unwrap();
+        let second = Dataset::read_sav(&lower).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(numbers(&first, "id"), [Some(1.0), Some(2.0), Some(3.0)]);
+        assert_eq!(numbers(&second, "id"), [Some(19.0), Some(20.0), Some(21.0)]);
+    }
+}
+
+#[test]
 fn duplicate_xsave_commands_in_an_input_program_create_no_file() {
     let dir = folder("input-xsave-duplicate");
     let file = dir.join("loads.sav");

@@ -30,6 +30,8 @@
 //!   the lines gives a warning. A line has no length limit.
 //! - The pass at the end of a run (see `Engine::finish`) also runs them.
 
+mod xsave_path;
+
 use crate::{Cell, Engine, Error, Table};
 use statscraft_data::{Dataset, Values};
 use statscraft_syntax::{
@@ -544,16 +546,21 @@ impl Engine {
 
     /// Checks the destinations before any of the pass's queued output can be written.
     pub(crate) fn check_xsave_files(&self, commands: &[Command]) -> Result<(), Error> {
-        let mut destinations = HashSet::new();
+        let mut destinations = Vec::<PathBuf>::new();
         for command in commands {
             if let Command::Xsave(xsave) = command {
                 let path = self.path(&xsave.outfile);
-                if !destinations.insert(xsave_destination(path.clone())) {
+                let destination = xsave_destination(path.clone());
+                if destinations
+                    .iter()
+                    .any(|seen| xsave_path::same_destination(seen, &destination))
+                {
                     return Err(Error(format!(
                         "two XSAVE commands write {} in one data pass",
                         path.display()
                     )));
                 }
+                destinations.push(destination);
             }
         }
         Ok(())
