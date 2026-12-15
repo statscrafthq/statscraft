@@ -382,7 +382,6 @@ fn document_lines<'a>(
     drop(whole);
 
     let mut lines = Vec::new();
-    let mut saw_text = false;
     let mut lost_spacing = false;
     while !note.is_empty() {
         let mut end = note.len();
@@ -403,7 +402,7 @@ fn document_lines<'a>(
                 // the following character, including any shifts its encoding needs.
                 let first = encode(&tail[..ch.len_utf8()], encoding)?;
                 excess -= DOCUMENT_LINE_BYTES - first.len();
-                lost_spacing |= saw_text && note.as_bytes()[..excess].contains(&b' ');
+                lost_spacing |= note.as_bytes()[..excess].contains(&b' ');
             }
             lines.extend(
                 note.as_bytes()[..excess]
@@ -417,7 +416,6 @@ fn document_lines<'a>(
         let line = if end < note.len() { content } else { line };
         lines.push(encode(line, encoding)?);
         note = &note[line.len()..];
-        saw_text |= !content.is_empty();
     }
     Ok((lines, lost_spacing))
 }

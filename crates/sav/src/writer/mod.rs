@@ -155,7 +155,7 @@ pub fn write_sav_to_writer_with_warning<W: Write + Seek>(
     )
     .map(|lost_spacing| {
         lost_spacing.then_some(
-            "some spaces between document characters will be lost on read because they are stored as record padding",
+            "some leading or interior document spaces will be lost on read because they are stored as record padding",
         )
     })
 }

@@ -276,6 +276,37 @@ fn sav_commands_warn_once_for_unrepresentable_document_spacing() {
 }
 
 #[test]
+fn sav_commands_warn_once_for_unrepresentable_leading_document_spaces() {
+    let dir = temp_dir("document-leading-spaces");
+    for (command, encoding, glyph, fit) in [
+        ("SAVE", "", "a", 79),
+        ("SAVE CODEPAGE", " /ENCODING='ISO-2022-JP'", "波", 72),
+    ] {
+        let file = dir.join(format!("{}.sav", command.replace(' ', "-")));
+        let continuation = format!("{}{glyph}", " ".repeat(fit));
+        let mut data = Dataset::new(1);
+        data.set_numeric_values("load", vec![Some(67.0)]).unwrap();
+        data.set_documents(vec![
+            format!("  {continuation}"),
+            format!("     {continuation}"),
+            continuation.clone(),
+        ]);
+        let source = format!("{command} OUT='{}'{encoding}.", file.display());
+        let result = run(&mut Session::with_dataset(Some(data)), &source);
+        let warnings: Vec<_> = result.commands.iter().flat_map(|c| &c.warnings).collect();
+        let saved = Dataset::read_sav(&file).unwrap();
+        assert_eq!(warnings.len(), 1, "{source}: {warnings:?}");
+        assert!(warnings[0].contains("padding"), "{warnings:?}");
+        assert_eq!(
+            saved.documents(),
+            ["", &continuation, "", &continuation, &continuation]
+        );
+        assert_eq!(numbers(&saved, "load"), [Some(67.0)]);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn sav_commands_allow_blank_lines_padding_and_representable_document_spacing() {
     let dir = temp_dir("document-padding");
     for (encoding, glyph, fit) in [("UTF-8", "🧭", 76), ("ISO-2022-JP", "波", 72)] {
