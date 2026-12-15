@@ -2053,3 +2053,234 @@ fn icc_and_a_matrix_file_use_the_covariance_method_too() {
         assert!(close(alpha, 0.92258064516129), "{extra}: {alpha}");
     }
 }
+
+#[test]
+fn an_item_in_a_large_unit_keeps_the_statistics_that_need_the_inverse() {
+    // a1 in a unit 1E7 times larger: V is no closer to singular, so the squared multiple
+    // correlations (which do not depend on the unit), lambda 6 and the parallel model's test
+    // stay. R: lab/oracles/reliability-1/reliability1.R.
+    let tables = run(
+        &mut Engine::default(),
+        &format!(
+            "{DATA}\nCOMPUTE a1 = a1 * 1E7.\n\
+             RELIABILITY /VARIABLES=a1 TO a4 /MODEL=GUTTMAN /SUMMARY=TOTAL.\n\
+             RELIABILITY /VARIABLES=a1 TO a4 /MODEL=PARALLEL."
+        ),
+    );
+    let expected = [
+        (
+            "Item-Total Statistics",
+            "a1",
+            "Squared Multiple Correlation",
+            0.848424583987242,
+        ),
+        (
+            "Item-Total Statistics",
+            "a2",
+            "Squared Multiple Correlation",
+            0.775255070798044,
+        ),
+        (
+            "Item-Total Statistics",
+            "a3",
+            "Squared Multiple Correlation",
+            0.552841413902853,
+        ),
+        (
+            "Item-Total Statistics",
+            "a4",
+            "Squared Multiple Correlation",
+            0.521315659575493,
+        ),
+        (
+            "Reliability Statistics",
+            "Lambda / 6",
+            "Value",
+            0.848424646377612,
+        ),
+        (
+            "Test for Goodness of Fit",
+            "Chi-Square / Value",
+            "Value",
+            877.086978771043,
+        ),
+        ("Test for Goodness of Fit", "Chi-Square / df", "Value", 8.0),
+        (
+            "Test for Goodness of Fit",
+            "Log of Determinant of / Unconstrained Matrix",
+            "Value",
+            29.364025860586,
+        ),
+        (
+            "Test for Goodness of Fit",
+            "Log of Determinant of / Constrained Matrix",
+            "Value",
+            124.042080540518,
+        ),
+    ];
+    for (title, row, column, want) in expected {
+        let actual = number(cell(&tables, title, row, column));
+        assert!(
+            close(actual, want),
+            "{title} / {row}: {actual} is not {want}"
+        );
+    }
+}
+
+#[test]
+fn many_items_in_a_large_or_small_unit_keep_the_parallel_models_test() {
+    // 25 generated items, y = sin(0.9 i) + 0.8 sin(1.7 i j + j) for case i = 1..60 and item
+    // j = 1..25, all in units 1E7 times larger or smaller: the determinant of V and the
+    // constrained determinant as products leave the range of numbers ((1E14)^25), but their
+    // logs do not, and the test statistic is a ratio, the same in every unit.
+    // R: lab/oracles/reliability-1/reliability1.R.
+    let lines: String = (1..=60)
+        .map(|i| {
+            let i = f64::from(i);
+            let values: Vec<String> = (1..=25)
+                .map(|j| {
+                    let j = f64::from(j);
+                    format!("{:?}", (0.9 * i).sin() + 0.8 * (1.7 * i * j + j).sin())
+                })
+                .collect();
+            values.join(" ") + "\n"
+        })
+        .collect();
+    let data = format!("DATA LIST FREE /y1 TO y25.\nBEGIN DATA.\n{lines}END DATA.");
+    // (unit, log |V|, log C of the parallel and of the strictly parallel model)
+    let cases = [
+        ("1E7", 779.268365926165, 781.736815548490, 781.760866283175),
+        (
+            "1E-7",
+            -832.541199169667,
+            -830.072749547342,
+            -830.048698812657,
+        ),
+        // the 1E7 logs plus 50 ln(1E73): a variance near 1E160 squared leaves the range of
+        // numbers, so the correlations take the roots of the variances apart
+        (
+            "1E80",
+            9183.703955354433,
+            9186.172404976756,
+            9186.196455711442,
+        ),
+        (
+            "1E-80",
+            -9236.976788597932,
+            -9234.508338975607,
+            -9234.484288240922,
+        ),
+    ];
+    for (unit, log_uc, log_c, log_c_strict) in &cases {
+        let tables = run(
+            &mut Engine::default(),
+            &format!(
+                "{data}\nDO REPEAT v = y1 TO y25.\nCOMPUTE v = v * {unit}.\nEND REPEAT.\n\
+                 RELIABILITY /VARIABLES=y1 TO y25 /MODEL=PARALLEL /STATISTICS=CORRELATIONS.\n\
+                 RELIABILITY /VARIABLES=y1 TO y25 /MODEL=STRICTPARALLEL."
+            ),
+        );
+        let correlation = number(cell(&tables, "Inter-Item Correlation Matrix", "y1", "y2"));
+        assert!(
+            close(correlation, 0.5994281786222031),
+            "unit {unit}: {correlation}"
+        );
+        let fits: Vec<&Table> = tables
+            .iter()
+            .filter(|t| t.title == "Test for Goodness of Fit")
+            .collect();
+        assert_eq!(fits.len(), 2, "unit {unit}: both models have the test");
+        let value = |t: &Table, row: &str| -> f64 {
+            number(cell(std::slice::from_ref(t), &t.title, row, "Value"))
+        };
+        for (fit, chi, df, constrained) in [
+            (fits[0], 124.561283833782, 323.0, *log_c),
+            (fits[1], 127.246911938052, 347.0, *log_c_strict),
+        ] {
+            let got = [
+                value(fit, "Chi-Square / Value"),
+                value(fit, "Chi-Square / df"),
+                value(fit, "Log of Determinant of / Unconstrained Matrix"),
+                value(fit, "Log of Determinant of / Constrained Matrix"),
+            ];
+            let want = [chi, df, *log_uc, constrained];
+            for (g, w) in got.iter().zip(&want) {
+                assert!(
+                    (g - w).abs() <= 1e-8 * w.abs().max(1.0),
+                    "unit {unit}: {got:?} is not {want:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn parallel_log_determinant_survives_underflow_even_at_unit_variance() {
+    // Orthogonal sign columns give one shared signal and independent errors.
+    // The sample covariance has eigenvalues proportional to k + error² and error².
+    let cases = 128;
+    let items = 100;
+    let error = 1.0 / 64.0;
+    let mut data = statscraft_data::Dataset::new(cases);
+    for j in 1..=items {
+        let sign = |i: usize, mask: usize| {
+            if (i & mask).count_ones() % 2 == 0 {
+                1.0
+            } else {
+                -1.0
+            }
+        };
+        let values = (0..cases)
+            .map(|i| Some(sign(i, 1) + error * sign(i, j + 1)))
+            .collect();
+        data.set_numeric_values(&format!("item{j}"), values)
+            .unwrap();
+    }
+    let tables = run(
+        &mut Engine::with_dataset(Some(data)),
+        "RELIABILITY /VARIABLES=item1 TO item100 /MODEL=PARALLEL.",
+    );
+    let log_det = number(cell(
+        &tables,
+        "Test for Goodness of Fit",
+        "Log of Determinant of / Unconstrained Matrix",
+        "Value",
+    ));
+    let n = cases as f64;
+    let k = items as f64;
+    let expected =
+        k * (n / (n - 1.0)).ln() + (k + error * error).ln() + (k - 1.0) * (error * error).ln();
+    assert!(close(log_det, expected), "{log_det} vs {expected}");
+}
+
+#[test]
+fn a_scaled_duplicate_still_omits_inverse_statistics_and_parallel_fit() {
+    let syntax = format!("{DATA}\nCOMPUTE duplicate = a1 * 1E80.");
+    let tables = run(
+        &mut Engine::default(),
+        &format!(
+            "{syntax}\nRELIABILITY /VARIABLES=a1 a2 a3 duplicate /MODEL=GUTTMAN /SUMMARY=TOTAL."
+        ),
+    );
+    assert_eq!(
+        cell(&tables, "Reliability Statistics", "Lambda / 6", "Value"),
+        &Cell::Empty
+    );
+    let totals = find(&tables, "Item-Total Statistics");
+    assert!(
+        !totals
+            .columns
+            .iter()
+            .any(|c| c == "Squared Multiple Correlation")
+    );
+
+    for model in ["PARALLEL", "STRICTPARALLEL"] {
+        let mut engine = Engine::default();
+        let tables = run(
+            &mut engine,
+            &format!("{syntax}\nRELIABILITY /VARIABLES=a1 a2 a3 duplicate /MODEL={model}."),
+        );
+        assert!(!tables.iter().any(|t| t.title == "Test for Goodness of Fit"));
+        assert!(engine.warnings().iter().any(|w| w.contains("singular")));
+    }
+}
