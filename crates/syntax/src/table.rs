@@ -7951,10 +7951,12 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  separate DO IF branches. Use XSAVE outside DO REPEAT blocks.\n\
                  Syntax checking compares identical destinations and known aliases without writing. \
                  Some aliases between new output paths can only be detected when XSAVE runs.\n\
-                 If execution cannot verify that destinations are distinct, it stops before \
-                 writing output for that data pass. Use separate directories or a directory \
-                 that allows a private temporary subdirectory for this check.\n\
-                 On Windows, an earlier output can acquire a short file name during writing. \
+                 Execution stops before writing any output for the pass if the first check \
+                 cannot verify that destinations are distinct. Use separate directories or, on \
+                 Unix, a directory that allows a private temporary subdirectory for this check.\n\
+                 On Windows, XSAVE checks names in the destination directory. After queued \
+                 text output is written, it checks again before writing any XSAVE files. \
+                 An earlier output can acquire a short file name during writing. \
                  If a later XSAVE destination appears during writing, XSAVE stops before \
                  replacing it and leaves earlier outputs on disk.\n\
                  Compression as on SAVE.",

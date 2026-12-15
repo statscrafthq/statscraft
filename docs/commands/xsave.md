@@ -15,9 +15,9 @@ A transformation: the file holds the cases as they reach XSAVE in the next proce
 
 Syntax checking compares identical destinations and known aliases without writing. Some aliases between new output paths can only be detected when XSAVE runs.
 
-If execution cannot verify that destinations are distinct, it stops before writing output for that data pass. Use separate directories or a directory that allows a private temporary subdirectory for this check.
+Execution stops before writing any output for the pass if the first check cannot verify that destinations are distinct. Use separate directories or, on Unix, a directory that allows a private temporary subdirectory for this check.
 
-On Windows, an earlier output can acquire a short file name during writing. If a later XSAVE destination appears during writing, XSAVE stops before replacing it and leaves earlier outputs on disk.
+On Windows, XSAVE checks names in the destination directory. After queued text output is written, it checks again before writing any XSAVE files. An earlier output can acquire a short file name during writing. If a later XSAVE destination appears during writing, XSAVE stops before replacing it and leaves earlier outputs on disk.
 
 Compression as on SAVE.
 

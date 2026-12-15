@@ -575,37 +575,11 @@ impl Engine {
                 }
             }
         }
-        let staging_outputs = (!self.dry_run).then_some(destinations.as_slice());
-        let mut unverified = None;
-        for (i, (destination, path)) in saves.iter().enumerate() {
-            for (seen, earlier) in &saves[..i] {
-                match xsave_path::same_destination(
-                    &destinations[*seen],
-                    &destinations[*destination],
-                    staging_outputs,
-                ) {
-                    Some(true) => {
-                        return Err(Error(format!(
-                            "two XSAVE commands write {} in one data pass",
-                            path.display()
-                        )));
-                    }
-                    None if !self.dry_run => {
-                        unverified.get_or_insert((earlier, path));
-                    }
-                    _ => {}
-                }
-            }
-        }
-        if let Some((first, second)) = unverified {
-            return Err(Error(format!(
-                "cannot verify that XSAVE destinations {} and {} are distinct in one data pass. \
-                 Use separate directories or a directory that allows a private temporary subdirectory.",
-                first.display(),
-                second.display()
-            )));
-        }
-        Ok(())
+        let staging_outputs = (!cfg!(windows) && !self.dry_run).then_some(destinations.as_slice());
+        let paths = saves
+            .iter()
+            .map(|(index, path)| (path.as_path(), destinations[*index].as_path()));
+        check_xsave_destinations(paths, staging_outputs, self.dry_run)
     }
 
     /// At the end of a case-by-case pass: shows the lines, writes the files.
@@ -677,6 +651,8 @@ impl Engine {
         if self.dry_run {
             return Ok(());
         }
+        #[cfg(windows)]
+        let wrote_text = !texts.is_empty();
         for (path, encoding, bom, text) in texts {
             let bytes = encode(&text, encoding.as_deref(), bom)?;
             statscraft_data::write_bytes(&path, &bytes)
@@ -685,7 +661,10 @@ impl Engine {
         // An earlier Windows XSAVE can acquire a short name that matches a later target.
         #[cfg(windows)]
         let initially_absent = if saves.len() > 1 {
-            xsave_path::absent_destinations(saves.iter().map(|(path, _, _)| path.as_path()))?
+            snapshot_xsave_destinations(
+                saves.iter().map(|(path, _, _)| path.as_path()),
+                wrote_text,
+            )?
         } else {
             HashSet::new()
         };
@@ -700,6 +679,49 @@ impl Engine {
         }
         Ok(())
     }
+}
+
+fn check_xsave_destinations<'a, P: AsRef<Path>>(
+    paths: impl IntoIterator<Item = (&'a Path, P)>,
+    staging_outputs: Option<&[PathBuf]>,
+    dry_run: bool,
+) -> Result<(), Error> {
+    let mut seen: Vec<(&Path, P)> = Vec::new();
+    let mut unverified = None;
+    for (path, destination) in paths {
+        for (earlier, previous) in &seen {
+            match xsave_path::same_destination(
+                previous.as_ref(),
+                destination.as_ref(),
+                staging_outputs,
+            ) {
+                Some(true) => {
+                    return Err(Error(format!(
+                        "two XSAVE commands write {} in one data pass",
+                        path.display()
+                    )));
+                }
+                None if !dry_run => {
+                    unverified.get_or_insert((*earlier, path));
+                }
+                _ => {}
+            }
+        }
+        seen.push((path, destination));
+    }
+    if let Some((first, second)) = unverified {
+        let suggestion = if cfg!(windows) {
+            "Use separate directories."
+        } else {
+            "Use separate directories or a directory that allows a private temporary subdirectory."
+        };
+        return Err(Error(format!(
+            "cannot verify that XSAVE destinations {} and {} are distinct in one data pass. {suggestion}",
+            first.display(),
+            second.display()
+        )));
+    }
+    Ok(())
 }
 
 /// Identifies the output by its directory entry, following symlinks even when the file is new.
@@ -732,6 +754,55 @@ fn xsave_destination(mut path: PathBuf) -> PathBuf {
             return path;
         }
     }
+}
+
+#[cfg(any(windows, test))]
+fn snapshot_xsave_destinations<'a>(
+    paths: impl Iterator<Item = &'a Path> + Clone,
+    wrote_text: bool,
+) -> Result<HashSet<PathBuf>, Error> {
+    if wrote_text {
+        let refreshed = paths
+            .clone()
+            .map(|path| (path, xsave_destination(path.to_path_buf())));
+        check_xsave_destinations(refreshed, None, false)
+            .map_err(|error| Error(format!("after writing queued text output, {}", error.0)))?;
+    }
+    xsave_path::absent_destinations(paths)
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn xsave_rechecks_aliases_created_by_queued_text() {
+    use std::fs;
+    use std::os::unix::fs::symlink;
+
+    let dir = std::env::temp_dir().join(format!("statscraft-xsave-text-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let first = dir.join("results.sav");
+    let second = dir.join("alternate.sav");
+    assert_eq!(
+        xsave_path::same_destination(&first, &second, Some(&[])),
+        Some(false)
+    );
+
+    fs::write(&first, b"queued text").unwrap();
+    let paths = [first.as_path(), second.as_path()];
+    assert_eq!(
+        snapshot_xsave_destinations(paths.into_iter(), true).unwrap(),
+        HashSet::from([second.clone()])
+    );
+    symlink("results.sav", &second).unwrap();
+    let result = snapshot_xsave_destinations(paths.into_iter(), true);
+    let contents = fs::read(&first).unwrap();
+    fs::remove_dir_all(dir).unwrap();
+
+    let error = result.unwrap_err();
+    assert!(
+        error.0.contains("after writing queued text output")
+            && error.0.contains("two XSAVE commands")
+    );
+    assert_eq!(contents, b"queued text");
 }
 
 #[cfg(all(test, windows))]

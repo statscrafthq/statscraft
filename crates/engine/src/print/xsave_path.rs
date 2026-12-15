@@ -3,9 +3,12 @@ use crate::Error;
 #[cfg(any(windows, test))]
 use std::collections::HashSet;
 use std::ffi::OsStr;
+#[cfg(any(not(windows), test))]
 use std::fs;
+#[cfg(not(windows))]
 use std::io::{self, ErrorKind};
 use std::path::{Component, Path, PathBuf};
+#[cfg(not(windows))]
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[cfg(any(windows, test))]
@@ -69,10 +72,13 @@ pub(super) fn same_destination(
     if !safe_lookup_component(a) || !safe_lookup_component(b) {
         return None;
     }
-    staging_outputs
-        .filter(|_| safe_component(a) && safe_component(b))
-        .and_then(|outputs| probe_names(folder, a, b, outputs))
-        .or_else(|| read_only_alias(folder, a, b))
+    #[cfg(not(windows))]
+    if let Some(alias) = staging_outputs.and_then(|outputs| probe_names(folder, a, b, outputs)) {
+        return Some(alias);
+    }
+    #[cfg(windows)]
+    let _ = staging_outputs;
+    read_only_alias(folder, a, b)
 }
 
 #[cfg(unix)]
@@ -95,18 +101,14 @@ fn same_directory(first: &Path, second: &Path) -> Option<bool> {
     Some(identity(first)? == identity(second)?)
 }
 
+#[cfg(not(windows))]
 fn probe_names(folder: &Path, a: &OsStr, b: &OsStr, outputs: &[PathBuf]) -> Option<bool> {
     identity(folder)?;
     let stage = create_stage(folder, outputs).ok()?;
-    if !stage.is_private() || !stage.has_same_case_setting(folder) {
+    if !stage.is_private() {
         return None;
     }
     stage.compare(a, b)
-}
-
-fn safe_component(name: &OsStr) -> bool {
-    safe_lookup_component(name)
-        && (!cfg!(windows) || !matches!(name.as_encoded_bytes().last(), Some(b' ' | b'.')))
 }
 
 fn safe_lookup_component(name: &OsStr) -> bool {
@@ -148,6 +150,7 @@ fn safe_platform_name(_name: &OsStr) -> bool {
     true
 }
 
+#[cfg(not(windows))]
 fn create_stage(folder: &Path, outputs: &[PathBuf]) -> io::Result<EmptyDirectory> {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     loop {
@@ -167,6 +170,7 @@ fn create_stage(folder: &Path, outputs: &[PathBuf]) -> io::Result<EmptyDirectory
     }
 }
 
+#[cfg(not(windows))]
 fn reserved_stage_name(name: &str, outputs: &[PathBuf]) -> bool {
     // Comparing the digits also covers spellings with ignored characters between them.
     let digits: Vec<_> = name.bytes().filter(u8::is_ascii_digit).collect();
@@ -184,11 +188,13 @@ fn reserved_stage_name(name: &str, outputs: &[PathBuf]) -> bool {
     })
 }
 
+#[cfg(not(windows))]
 struct EmptyDirectory {
     path: PathBuf,
     id: Identity,
 }
 
+#[cfg(not(windows))]
 impl EmptyDirectory {
     fn create(path: PathBuf, create: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<Self> {
         create(&path)?;
@@ -202,7 +208,7 @@ impl EmptyDirectory {
     }
 
     fn compare(&self, a: &OsStr, b: &OsStr) -> Option<bool> {
-        if !safe_component(a) || !safe_component(b) || !self.is_owned() {
+        if !safe_lookup_component(a) || !safe_lookup_component(b) || !self.is_owned() {
             return None;
         }
         self.compare_entries(a, b)
@@ -221,8 +227,6 @@ impl EmptyDirectory {
 
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     fn compare_entries(&self, a: &OsStr, b: &OsStr) -> Option<bool> {
-        #[cfg(windows)]
-        let _prevent_rename = windows::lock_directory(&self.path, self.id)?;
         let first = Self::create(self.path.join(a), |path| fs::create_dir(path)).ok()?;
         if !self.is_owned() {
             return None;
@@ -247,28 +251,9 @@ impl EmptyDirectory {
         #[cfg(not(unix))]
         true
     }
-
-    #[cfg(windows)]
-    fn has_same_case_setting(&self, parent: &Path) -> bool {
-        let (Ok(parent), Ok(child)) = (
-            windows::open_directory(parent),
-            windows::open_directory(&self.path),
-        ) else {
-            return false;
-        };
-        matching_case_settings(
-            windows::directory_case(&parent),
-            windows::directory_case(&child),
-            || windows::volume_supports_sensitive_search(&parent),
-        )
-    }
-
-    #[cfg(not(windows))]
-    fn has_same_case_setting(&self, _parent: &Path) -> bool {
-        true
-    }
 }
 
+#[cfg(not(windows))]
 impl Drop for EmptyDirectory {
     fn drop(&mut self) {
         if self.is_owned() {
@@ -287,7 +272,7 @@ fn identity(path: &Path) -> Option<Identity> {
 }
 
 #[cfg(windows)]
-use windows::{Identity, create_private_dir, identity};
+use windows::identity;
 
 #[cfg(unix)]
 fn create_private_dir(path: &Path) -> io::Result<()> {
@@ -336,7 +321,19 @@ fn read_only_alias(folder: &Path, a: &OsStr, b: &OsStr) -> Option<bool> {
     }
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+fn read_only_alias(folder: &Path, a: &OsStr, b: &OsStr) -> Option<bool> {
+    let first = folder.join(a);
+    let second = folder.join(b);
+    // Short names depend on the entries already in this directory.
+    match (first.try_exists().ok()?, second.try_exists().ok()?) {
+        (true, true) => Some(first.canonicalize().ok()? == second.canonicalize().ok()?),
+        (false, false) => windows::case_alias(folder, a, b),
+        _ => Some(false),
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
 fn read_only_alias(folder: &Path, a: &OsStr, b: &OsStr) -> Option<bool> {
     let first = fs::canonicalize(folder.join(a));
     let second = fs::canonicalize(folder.join(b));
@@ -345,23 +342,7 @@ fn read_only_alias(folder: &Path, a: &OsStr, b: &OsStr) -> Option<bool> {
         (Ok(_), Err(error)) | (Err(error), Ok(_)) if error.kind() == ErrorKind::NotFound => {
             Some(false)
         }
-        #[cfg(windows)]
-        _ => windows::case_alias(folder, a, b),
-        #[cfg(not(windows))]
         _ => None,
-    }
-}
-
-#[cfg(any(windows, test))]
-fn matching_case_settings(
-    parent: Option<bool>,
-    child: Option<bool>,
-    volume_supports_sensitive_search: impl FnOnce() -> Option<bool>,
-) -> bool {
-    match (parent, child) {
-        (Some(parent), Some(child)) => parent == child,
-        (Some(true), _) | (_, Some(true)) => false,
-        _ => volume_supports_sensitive_search() == Some(false),
     }
 }
 
@@ -439,9 +420,9 @@ mod unix {
 
 #[cfg(windows)]
 mod windows {
-    use std::ffi::{OsStr, c_char, c_void};
+    use std::ffi::{OsStr, c_void};
     use std::fs::{File, OpenOptions};
-    use std::io::{self, ErrorKind};
+    use std::io;
     use std::os::windows::{
         ffi::OsStrExt,
         fs::{MetadataExt, OpenOptionsExt},
@@ -457,13 +438,6 @@ mod windows {
         file: [u8; 16],
     }
 
-    #[repr(C)]
-    struct SecurityAttributes {
-        length: u32,
-        descriptor: *mut c_void,
-        inherit_handle: i32,
-    }
-
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn CompareStringOrdinal(
@@ -473,7 +447,6 @@ mod windows {
             second_len: i32,
             ignore_case: i32,
         ) -> i32;
-        fn CreateDirectoryW(path: *const u16, attributes: *const SecurityAttributes) -> i32;
         fn GetFileInformationByHandleEx(
             handle: RawHandle,
             class: i32,
@@ -490,41 +463,17 @@ mod windows {
             fs_name: *mut u16,
             fs_name_len: u32,
         ) -> i32;
-        fn LocalFree(pointer: *mut c_void) -> *mut c_void;
     }
 
-    #[link(name = "advapi32")]
-    unsafe extern "system" {
-        fn ConvertStringSecurityDescriptorToSecurityDescriptorA(
-            text: *const c_char,
-            revision: u32,
-            descriptor: *mut *mut c_void,
-            length: *mut u32,
-        ) -> i32;
-    }
-
-    pub(super) fn open_directory(path: &Path) -> io::Result<File> {
-        directory_options().open(path)
-    }
-
-    fn directory_options() -> OpenOptions {
+    fn open_directory(path: &Path) -> io::Result<File> {
         const READ_ATTRIBUTES: u32 = 0x80;
         const BACKUP_SEMANTICS: u32 = 0x0200_0000;
         const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
         let mut options = OpenOptions::new();
         options
             .access_mode(READ_ATTRIBUTES)
-            .custom_flags(BACKUP_SEMANTICS | OPEN_REPARSE_POINT);
-        options
-    }
-
-    pub(super) fn lock_directory(path: &Path, expected: Identity) -> Option<File> {
-        const SHARE_READ_WRITE: u32 = 3;
-        let directory = directory_options()
-            .share_mode(SHARE_READ_WRITE)
+            .custom_flags(BACKUP_SEMANTICS | OPEN_REPARSE_POINT)
             .open(path)
-            .ok()?;
-        (handle_identity(&directory) == Some(expected)).then_some(directory)
     }
 
     pub(super) fn identity(path: &Path) -> Option<Identity> {
@@ -554,7 +503,7 @@ mod windows {
         (result != 0).then_some(id)
     }
 
-    pub(super) fn directory_case(handle: &File) -> Option<bool> {
+    fn directory_case(handle: &File) -> Option<bool> {
         const FILE_CASE_SENSITIVE_INFO: i32 = 23;
         let mut flags = 0u32;
         // SAFETY: the live directory handle and output buffer match FILE_CASE_SENSITIVE_INFO.
@@ -587,7 +536,7 @@ mod windows {
         (result != 0).then_some(flags)
     }
 
-    pub(super) fn volume_supports_sensitive_search(directory: &File) -> Option<bool> {
+    fn volume_supports_sensitive_search(directory: &File) -> Option<bool> {
         const CASE_SENSITIVE_SEARCH: u32 = 1;
         volume_flags(directory).map(|flags| flags & CASE_SENSITIVE_SEARCH != 0)
     }
@@ -633,43 +582,6 @@ mod windows {
                 Some(equal),
             );
         }
-    }
-
-    pub(super) fn create_private_dir(path: &Path) -> io::Result<()> {
-        const PERSISTENT_ACLS: u32 = 8;
-        let parent = open_directory(path.parent().ok_or(ErrorKind::InvalidInput)?)?;
-        if volume_flags(&parent).is_none_or(|flags| flags & PERSISTENT_ACLS == 0) {
-            return Err(ErrorKind::Unsupported.into());
-        }
-        let path: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
-        let mut descriptor = null_mut();
-        // SAFETY: the descriptor is written through a valid pointer. The string is NUL terminated.
-        let result = unsafe {
-            ConvertStringSecurityDescriptorToSecurityDescriptorA(
-                c"D:P(A;OICI;FA;;;OW)".as_ptr(),
-                1,
-                &mut descriptor,
-                null_mut(),
-            )
-        };
-        if result == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        let attributes = SecurityAttributes {
-            length: size_of::<SecurityAttributes>() as u32,
-            descriptor,
-            inherit_handle: 0,
-        };
-        // SAFETY: the path is NUL terminated and the attributes and descriptor remain live.
-        let result = unsafe { CreateDirectoryW(path.as_ptr(), &attributes) };
-        let outcome = if result != 0 {
-            Ok(())
-        } else {
-            Err(io::Error::last_os_error())
-        };
-        // SAFETY: the descriptor was allocated by the conversion function and has one owner.
-        unsafe { LocalFree(descriptor) };
-        outcome
     }
 }
 
@@ -723,28 +635,6 @@ mod tests {
     }
 
     #[test]
-    fn windows_staging_requires_matching_case_settings() {
-        for (parent, child, volume, expected) in [
-            (None, None, None, false),
-            (None, None, Some(true), false),
-            (None, None, Some(false), true),
-            (Some(false), None, Some(false), true),
-            (None, Some(false), Some(false), true),
-            (Some(false), None, Some(true), false),
-            (Some(true), None, Some(false), false),
-            (Some(true), Some(false), Some(false), false),
-            (Some(true), Some(true), None, true),
-            (Some(false), Some(false), None, true),
-        ] {
-            assert_eq!(
-                matching_case_settings(parent, child, || volume),
-                expected,
-                "parent={parent:?}, child={child:?}, volume={volume:?}"
-            );
-        }
-    }
-
-    #[test]
     fn windows_read_only_alias_uses_directory_then_volume_case_settings() {
         for (directory, volume, ordinal, expected) in [
             (None, Some(false), Some(true), Some(true)),
@@ -765,14 +655,16 @@ mod tests {
 
     #[test]
     fn exact_names_match_across_directory_spellings() {
-        let temp = create_stage(&std::env::temp_dir(), &[]).unwrap();
-        let child = temp.path.join("child");
-        let _child = EmptyDirectory::create(child.clone(), |path| fs::create_dir(path)).unwrap();
-        let first = temp.path.join("Report.sav");
+        let root =
+            std::env::temp_dir().join(format!("statscraft-xsave-{}-spellings", std::process::id()));
+        let child = root.join("child");
+        fs::create_dir_all(&child).unwrap();
+        let first = root.join("Report.sav");
         let second = child.join("../Report.sav");
         assert_ne!(first, second);
         assert_eq!(same_destination(&first, &second, None), Some(true));
-        assert_eq!(fs::read_dir(&temp.path).unwrap().count(), 1);
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -781,24 +673,26 @@ mod tests {
             "statscraft-xsave-{}-unidentified-parents",
             std::process::id()
         ));
-        let temp = EmptyDirectory::create(root, |path| fs::create_dir(path)).unwrap();
-        let routes_dir = temp.path.join("Routes");
+        fs::create_dir(&root).unwrap();
+        let routes_dir = root.join("Routes");
         let routes = routes_dir.join("export.sav");
-        let alternate = temp.path.join("routes").join("export.sav");
+        let alternate = root.join("routes").join("export.sav");
         assert_eq!(same_destination(&routes, &alternate, None), None);
         assert_eq!(same_destination(&routes, &alternate, Some(&[])), None);
         assert_eq!(same_destination(&routes, &routes, None), Some(true));
-        assert_eq!(fs::read_dir(&temp.path).unwrap().count(), 0);
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
 
-        let preview =
-            EmptyDirectory::create(temp.path.join("preview"), |path| fs::create_dir(path)).unwrap();
-        let other = preview.path.join("export.sav");
+        let preview = root.join("preview");
+        fs::create_dir(&preview).unwrap();
+        let other = preview.join("export.sav");
         assert_eq!(same_destination(&routes, &other, Some(&[])), None);
 
-        let _routes = EmptyDirectory::create(routes_dir, |path| fs::create_dir(path)).unwrap();
+        fs::create_dir(routes_dir).unwrap();
         assert_eq!(same_destination(&routes, &other, Some(&[])), Some(false));
+        fs::remove_dir_all(root).unwrap();
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn staging_cleans_up_after_success_and_error() {
         let temp = create_stage(&std::env::temp_dir(), &[]).unwrap();
@@ -818,6 +712,7 @@ mod tests {
         assert_eq!(fs::read_dir(&temp.path).unwrap().count(), 0);
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn staging_leaves_unowned_entries_alone() {
         let temp = create_stage(&std::env::temp_dir(), &[]).unwrap();
@@ -835,12 +730,50 @@ mod tests {
         fs::remove_dir(dir).unwrap();
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn staging_avoids_destination_names_even_with_ignored_characters() {
         let path = PathBuf::from("0001\u{ad}2200.037");
         assert!(reserved_stage_name("00012200.037", &[path]));
-        assert!(!safe_component(OsStr::new("../report.sav")));
-        assert!(!safe_component(OsStr::new("/report.sav")));
+        assert!(!safe_lookup_component(OsStr::new("../report.sav")));
+        assert!(!safe_lookup_component(OsStr::new("/report.sav")));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_uses_existing_destination_evidence_without_probing() {
+        use std::fs::{FileTimes, OpenOptions};
+        use std::os::windows::fs::OpenOptionsExt;
+        use std::time::{Duration, UNIX_EPOCH};
+
+        let root =
+            std::env::temp_dir().join(format!("statscraft-xsave-names-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        let existing = root.join("WatershedEstimates.sav");
+        let absent = root.join("OTHER~1.SAV");
+        fs::write(&existing, b"existing output").unwrap();
+        assert!(!absent.try_exists().unwrap());
+
+        const READ_WRITE_ATTRIBUTES: u32 = 0x180;
+        const BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        let directory = OpenOptions::new()
+            .access_mode(READ_WRITE_ATTRIBUTES)
+            .custom_flags(BACKUP_SEMANTICS)
+            .open(&root)
+            .unwrap();
+        directory
+            .set_times(
+                FileTimes::new().set_modified(UNIX_EPOCH + Duration::from_secs(1_700_000_000)),
+            )
+            .unwrap();
+        let before = directory.metadata().unwrap().modified().unwrap();
+        assert_eq!(same_destination(&existing, &absent, Some(&[])), Some(false));
+        assert_eq!(same_destination(&existing, &absent, None), Some(false));
+        assert_eq!(directory.metadata().unwrap().modified().unwrap(), before);
+        assert_eq!(fs::read(&existing).unwrap(), b"existing output");
+        drop(directory);
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[cfg(windows)]
@@ -875,7 +808,7 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn staging_excludes_device_names_and_drive_prefixes() {
+    fn windows_lookup_excludes_device_names_and_drive_prefixes() {
         for name in [
             "C:report.sav",
             "CON.txt",
@@ -883,11 +816,9 @@ mod tests {
             "LPT¹.sav",
             "a:stream",
         ] {
-            assert!(!safe_component(OsStr::new(name)), "{name:?}");
             assert!(!safe_lookup_component(OsStr::new(name)), "{name:?}");
         }
         for name in ["log.sav.", "log.sav "] {
-            assert!(!safe_component(OsStr::new(name)), "{name:?}");
             assert!(safe_lookup_component(OsStr::new(name)), "{name:?}");
         }
     }
