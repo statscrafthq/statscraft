@@ -406,13 +406,14 @@ impl Engine {
                         | FormatType::Mtime
                         | FormatType::Dtime
                         | FormatType::Wkday
-                        | FormatType::Month => values
+                        | FormatType::Month
+                        | FormatType::Z => values
                             .iter()
                             .map(|s| read_formatted(s, format, epoch))
                             .collect(),
                         other => {
                             return Err(Error(format!(
-                                "ALTER TYPE from string to {} is not supported; use F, COMMA, DOT, E, DOLLAR, PCT, N, DATE, ADATE, EDATE, SDATE, JDATE, QYR, MOYR, WKYR, DATETIME, YMDHMS, TIME, MTIME, DTIME, WKDAY or MONTH",
+                                "ALTER TYPE from string to {} is not supported; use F, COMMA, DOT, E, DOLLAR, PCT, N, Z, DATE, ADATE, EDATE, SDATE, JDATE, QYR, MOYR, WKYR, DATETIME, YMDHMS, TIME, MTIME, DTIME, WKDAY or MONTH",
                                 other.name()
                             )));
                         }

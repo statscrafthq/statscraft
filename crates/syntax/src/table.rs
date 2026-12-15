@@ -7352,7 +7352,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         syntax: "ALTER TYPE varlist ([input =] format | AMIN | AHEXMIN [+ n[%]]) [varlist (...) ...] [/PRINT ...].\n\
                  A string variable may get another width (A20); values longer than it are cut. A numeric\n\
                  variable may get another numeric format, or become a string holding its formatted\n\
-                 values; a string may become numeric with an F, COMMA, DOT, E, DOLLAR, PCT or N format, or a\n\
+                 values; a string may become numeric with an F, COMMA, DOT, E, DOLLAR, PCT, N or Z format, or a\n\
                  date or time with a DATE, ADATE, EDATE, SDATE, JDATE, QYR, MOYR, WKYR, DATETIME, YMDHMS, TIME,\n\
                  MTIME, DTIME, WKDAY or MONTH format, read in the width\n\
                  of the format as DATA LIST reads it; a value that does not fit the format becomes\n\

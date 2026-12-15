@@ -520,6 +520,9 @@ fn zoned(text: &str, decimals: u8) -> Result<Option<f64>, &'static str> {
         _ => format!("{mantissa}e{shift}").parse(),
     }
     .map_err(|_| invalid)?;
+    if !value.is_finite() {
+        return Err(invalid);
+    }
     Ok(Some(if negative { -value } else { value }))
 }
 

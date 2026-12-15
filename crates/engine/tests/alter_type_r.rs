@@ -367,3 +367,22 @@ fn alter_type_reads_date_and_time_formats_and_round_trips_displayed_values() {
     assert_eq!(show(&engine, "duration").unwrap(), "-357127.5 620956 . .");
     assert_eq!(show(&engine, "stamp").unwrap(), "13699271825.25 . . .");
 }
+
+#[test]
+fn alter_type_reads_zoned_decimal_text() {
+    let mut engine = Engine::default();
+    execute_all(
+        &mut engine,
+        "DATA LIST LIST /z (A9).\n\
+         BEGIN DATA\n\
+         '075N'\n\
+         '16.2H'\n\
+         '75}'\n\
+         '4?7'\n\
+         '.'\n\
+         END DATA.\n\
+         ALTER TYPE z (Z9.2).",
+    )
+    .unwrap();
+    assert_eq!(show(&engine, "z").unwrap(), "-7.55 16.28 -7.5 . .");
+}
