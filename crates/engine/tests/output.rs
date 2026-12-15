@@ -948,6 +948,84 @@ fn duplicate_xsave_commands_resolve_file_handles_and_parent_directories() {
     assert!(!wrote_file);
 }
 
+#[cfg(windows)]
+#[test]
+fn xsave_rejects_ordinary_windows_trailing_dot_and_space_aliases() {
+    for (suffix, alias) in [("dot", "report.sav."), ("space", "report.sav ")] {
+        for (mode, source) in [
+            (
+                "pinned",
+                format!("XSAVE OUT='report.sav'.\nXSAVE OUT='{alias}'.\nEXECUTE."),
+            ),
+            (
+                "encoded-handle",
+                format!(
+                    "FILE HANDLE saved /NAME='{alias}' /ENCODING='UTF-8'.\n\
+                     XSAVE OUT='report.sav'.\nXSAVE OUT=saved.\nEXECUTE."
+                ),
+            ),
+            (
+                "input-program",
+                format!(
+                    "INPUT PROGRAM.\nDATA LIST LIST /load.\nDO IF load < 50.\n\
+                     XSAVE OUT='report.sav'.\nELSE.\nXSAVE OUT='{alias}'.\nEND IF.\n\
+                     END INPUT PROGRAM.\nBEGIN DATA\n23\n91\nEND DATA."
+                ),
+            ),
+        ] {
+            let dir = folder(&format!("xsave-win32-{mode}-{suffix}"));
+            let canonical = dir.canonicalize().unwrap();
+            let canonical = canonical.to_str().unwrap();
+            let ordinary = if let Some(unc) = canonical.strip_prefix(r"\\?\UNC\") {
+                PathBuf::from(format!(r"\\{unc}"))
+            } else {
+                PathBuf::from(canonical.strip_prefix(r"\\?\").unwrap_or(canonical))
+            };
+            let mut session = session();
+            session.set_work_dir(ordinary).unwrap();
+            let result = session.run(&source, None);
+            let entries = std::fs::read_dir(&dir).unwrap().count();
+            std::fs::remove_dir_all(dir).unwrap();
+            let Err(errors) = result else {
+                panic!("{mode}: {alias:?} aliases report.sav");
+            };
+            assert!(
+                errors[0].message.contains("two XSAVE commands"),
+                "{errors:?}"
+            );
+            assert_eq!(entries, 0, "{mode}: {alias:?}");
+        }
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn xsave_preserves_literal_windows_output_names() {
+    let dir = folder("xsave-windows-verbatim");
+    let verbatim = dir.canonicalize().unwrap();
+    let first = verbatim.join("report.sav");
+    let second = verbatim.join("report.sav.");
+    run(
+        &mut session(),
+        &format!(
+            "XSAVE OUT='{}'.\nCOMPUTE id = id + 24.\nXSAVE OUT='{}'.\nEXECUTE.",
+            first.display(),
+            second.display()
+        ),
+    );
+    let saved_first = Dataset::read_sav(&first).unwrap();
+    let saved_second = Dataset::read_sav(&second).unwrap();
+    std::fs::remove_dir_all(verbatim).unwrap();
+    assert_eq!(
+        numbers(&saved_first, "id"),
+        [Some(1.0), Some(2.0), Some(3.0)]
+    );
+    assert_eq!(
+        numbers(&saved_second, "id"),
+        [Some(25.0), Some(26.0), Some(27.0)]
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn duplicate_xsave_commands_resolve_a_link_to_a_new_file() {

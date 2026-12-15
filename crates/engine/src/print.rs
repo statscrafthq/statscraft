@@ -682,6 +682,11 @@ impl Engine {
 fn xsave_destination(mut path: PathBuf) -> PathBuf {
     let mut links = HashSet::new();
     loop {
+        // Normalize ordinary Windows paths before the canonical parent adds a verbatim prefix.
+        #[cfg(windows)]
+        if let Ok(absolute) = std::path::absolute(&path) {
+            path = absolute;
+        }
         if let Ok(existing) = path.canonicalize() {
             return existing;
         }
@@ -702,5 +707,20 @@ fn xsave_destination(mut path: PathBuf) -> PathBuf {
         } else {
             return path;
         }
+    }
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn xsave_destination_distinguishes_ordinary_and_verbatim_names() {
+    let name = format!("statscraft-xsave-name-{}.sav", std::process::id());
+    let ordinary = xsave_destination(PathBuf::from(&name));
+    let folder = PathBuf::from(".").canonicalize().unwrap();
+    for suffix in [".", " "] {
+        let alias = format!("{name}{suffix}");
+        assert_eq!(xsave_destination(PathBuf::from(&alias)), ordinary);
+        let literal = folder.join(alias);
+        assert_eq!(xsave_destination(literal.clone()), literal);
+        assert_ne!(literal, ordinary);
     }
 }
