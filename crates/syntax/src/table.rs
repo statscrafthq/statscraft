@@ -7954,6 +7954,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  If execution cannot verify that destinations are distinct, it stops before \
                  writing output for that data pass. Use separate directories or a directory \
                  that allows a private temporary subdirectory for this check.\n\
+                 On Windows, an earlier output can acquire a short file name during writing. \
+                 If a later XSAVE destination appears during writing, XSAVE stops before \
+                 replacing it and leaves earlier outputs on disk.\n\
                  Compression as on SAVE.",
         example: "XSAVE OUTFILE='wave2.sav' /DROP=tmp1 TO tmp5.",
         parse: output::xsave,

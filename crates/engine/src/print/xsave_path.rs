@@ -1,8 +1,49 @@
+#[cfg(any(windows, test))]
+use crate::Error;
+#[cfg(any(windows, test))]
+use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
+
+#[cfg(any(windows, test))]
+pub(super) fn absent_destinations<'a>(
+    paths: impl IntoIterator<Item = &'a Path>,
+) -> Result<HashSet<PathBuf>, Error> {
+    let mut absent = HashSet::new();
+    for path in paths {
+        if !destination_exists(path)? {
+            absent.insert(path.to_path_buf());
+        }
+    }
+    Ok(absent)
+}
+
+#[cfg(any(windows, test))]
+pub(super) fn check_before_write(
+    path: &Path,
+    initially_absent: &HashSet<PathBuf>,
+) -> Result<(), Error> {
+    if initially_absent.contains(path) && destination_exists(path)? {
+        return Err(Error(format!(
+            "XSAVE destination {} appeared during this data pass and was left in place",
+            path.display()
+        )));
+    }
+    Ok(())
+}
+
+#[cfg(any(windows, test))]
+fn destination_exists(path: &Path) -> Result<bool, Error> {
+    path.try_exists().map_err(|error| {
+        Error(format!(
+            "cannot check whether XSAVE destination {} exists ({error})",
+            path.display()
+        ))
+    })
+}
 
 /// Returns `None` when the two names could not be compared.
 pub(super) fn same_destination(
@@ -635,6 +676,51 @@ mod windows {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn xsave_leaves_a_newly_appeared_destination_in_place() {
+        let root = std::env::temp_dir().join(format!(
+            "statscraft-xsave-{}-appearing-destination",
+            std::process::id()
+        ));
+        fs::create_dir(&root).unwrap();
+        let earlier = root.join("results.sav");
+        let later = root.join("second-name.sav");
+        let existing = root.join("existing.sav");
+        fs::write(&existing, b"old content").unwrap();
+
+        let absent =
+            absent_destinations([earlier.as_path(), later.as_path(), existing.as_path()]).unwrap();
+        check_before_write(&existing, &absent).unwrap();
+        fs::write(&existing, b"intentional replacement").unwrap();
+        check_before_write(&earlier, &absent).unwrap();
+        fs::write(&earlier, b"earlier output").unwrap();
+        fs::hard_link(&earlier, &later).unwrap();
+        let result = check_before_write(&later, &absent);
+        if result.is_ok() {
+            fs::write(&later, b"later output").unwrap();
+        }
+        let earlier_content = fs::read(&earlier).unwrap();
+        let later_content = fs::read(&later).unwrap();
+        let existing_content = fs::read(&existing).unwrap();
+        fs::remove_dir_all(&root).unwrap();
+
+        let error = result.unwrap_err();
+        assert!(error.0.contains("second-name.sav") && error.0.contains("appeared"));
+        assert_eq!(earlier_content, b"earlier output");
+        assert_eq!(later_content, b"earlier output");
+        assert_eq!(existing_content, b"intentional replacement");
+    }
+
+    #[test]
+    fn xsave_reports_unknown_destination_existence() {
+        let invalid = Path::new("xsave\0invalid.sav");
+        let error = absent_destinations([invalid]).unwrap_err();
+        assert!(error.0.contains("cannot check whether XSAVE destination"));
+        let error =
+            check_before_write(invalid, &HashSet::from([invalid.to_path_buf()])).unwrap_err();
+        assert!(error.0.contains("cannot check whether XSAVE destination"));
+    }
 
     #[test]
     fn windows_staging_requires_matching_case_settings() {

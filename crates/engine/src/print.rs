@@ -682,8 +682,17 @@ impl Engine {
             statscraft_data::write_bytes(&path, &bytes)
                 .map_err(|e| Error(format!("{}: {e}", path.display())))?;
         }
+        // An earlier Windows XSAVE can acquire a short name that matches a later target.
+        #[cfg(windows)]
+        let initially_absent = if saves.len() > 1 {
+            xsave_path::absent_destinations(saves.iter().map(|(path, _, _)| path.as_path()))?
+        } else {
+            HashSet::new()
+        };
         for (path, xsave, parts) in saves {
             let data = Dataset::from_parts(&parts[0], &parts)?;
+            #[cfg(windows)]
+            xsave_path::check_before_write(&path, &initially_absent)?;
             self.write_sav_file(&data, &path, crate::sav_compression(xsave.compression))?;
             if let Some(read_only) = xsave.read_only {
                 crate::output::set_permissions(&path, read_only)?;
