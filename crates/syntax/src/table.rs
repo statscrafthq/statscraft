@@ -7112,7 +7112,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  file name. SUBTYPES uses the table subtype and uses the label for other items. The files\n\
                  go to FOLDER, or the current folder by default. A missing final folder is created if its\n\
                  parent exists. Unusable characters in a name become underscores. A taken name gets _1,\n\
-                 _2 and so on before the extension. NUMBERED counts the tables across the files.\n\
+                 _2 and so on before the extension. If two requests in the same folder select an item,\n\
+                 each saves it with its own settings. NUMBERED starts at 1 for each request and counts\n\
+                 its tables across the files.\n\
                  OXML, SPV, XLS, the report formats and XMLWORKSPACE are not written: a warning, and the request only lists in\n\
                  OMSINFO. Keywords that change nothing here, such as IMAGEMAP, give a warning unless NOWARN.",
         example: "OMS /SELECT TABLES /IF COMMANDS=['Descriptives'] /DESTINATION FORMAT=SAV OUTFILE='stats.sav'\n\

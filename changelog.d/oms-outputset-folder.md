@@ -1,1 +1,1 @@
-OMS OUTPUTSET routes each selected item to its own file in FOLDER, with names based on labels or table subtypes. Repeated names get numbered suffixes and existing files stay in place.
+OMS OUTPUTSET routes each selected item to its own file in FOLDER, with names based on labels or table subtypes. Requests in a shared folder keep their own settings and table numbers, even when they select the same item. Repeated names get numbered suffixes and existing files stay in place.

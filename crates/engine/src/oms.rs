@@ -88,7 +88,8 @@ struct Request {
 
 #[derive(Clone)]
 struct Destination {
-    /// The absolute path, or "dataset " and the lower-case name.
+    /// An absolute file path, a lower-case dataset name with the "dataset " prefix,
+    /// or a unique key for an OUTPUTSET request.
     key: String,
     outfile: String,
     format: &'static str,
@@ -101,7 +102,7 @@ struct Destination {
     sent: usize,
 }
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone)]
 struct OutputSet {
     mode: &'static str,
     folder: PathBuf,
@@ -786,34 +787,24 @@ impl Engine {
         }
         if let (Some(format), Some(mode)) = (writes, d.output_set) {
             let folder = self.outputset_folder(d.folder.as_deref())?;
+            let outfile = folder.display().to_string();
             let set = OutputSet { mode, folder };
-            let existing = self
-                .oms
-                .destinations
-                .iter()
-                .find(|dest| dest.format == format && dest.set.as_ref() == Some(&set));
-            let key = if let Some(existing) = existing {
-                existing.key.clone()
-            } else {
-                let folder = set.folder.display().to_string();
-                let key = format!(
-                    "outputset {} {mode} {format} {folder}",
-                    self.oms.started + 1
-                );
-                self.oms.destinations.push(Destination {
-                    key: key.clone(),
-                    outfile: folder,
-                    format,
-                    numbered: d.numbered.clone().filter(|_| format == "SAV"),
-                    spec: Arc::new(spec.clone()),
-                    tables: Vec::new(),
-                    items: Vec::new(),
-                    written: false,
-                    set: Some(set),
-                    sent: 0,
-                });
-                key
-            };
+            let key = format!(
+                "outputset {} {mode} {format} {outfile}",
+                self.oms.started + 1
+            );
+            self.oms.destinations.push(Destination {
+                key: key.clone(),
+                outfile,
+                format,
+                numbered: d.numbered.clone().filter(|_| format == "SAV"),
+                spec: Arc::new(spec.clone()),
+                tables: Vec::new(),
+                items: Vec::new(),
+                written: false,
+                set: Some(set),
+                sent: 0,
+            });
             destination = Some(key);
         }
         if !spec.nowarn {

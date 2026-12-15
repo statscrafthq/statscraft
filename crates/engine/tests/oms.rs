@@ -144,6 +144,71 @@ FREQUENCIES score /STATISTICS=MEAN.",
 }
 
 #[test]
+fn outputset_requests_in_one_folder_keep_their_own_tables_and_options() {
+    let dir = folder("outputset-shared-folder");
+    let existing = dir.join("Descriptive Statistics.sav");
+    std::fs::write(&existing, b"existing output").unwrap();
+
+    let mut session = Session::default();
+    run(&mut session, DATA);
+    let (_, warnings) = run(
+        &mut session,
+        &format!(
+            "OMS /SELECT TABLES /IF SUBTYPES=['Statistics' 'Descriptive Statistics']
+ /DESTINATION FORMAT=SAV OUTPUTSET=SUBTYPES FOLDER='{folder}' NUMBERED='PlainSeq'
+ /TAG='plain'.
+OMS /SELECT TABLES /IF SUBTYPES=['Descriptive Statistics']
+ /DESTINATION FORMAT=SAV OUTPUTSET=SUBTYPES FOLDER='{folder}' NUMBERED='PivotSeq'
+ /COLUMNS DIMNAMES=['variable'] /TAG='pivot'.
+DESCRIPTIVES score grp.
+FREQUENCIES grp /STATISTICS=MEAN.",
+            folder = path_text(&dir)
+        ),
+    );
+    assert!(warnings.is_empty(), "{warnings:?}");
+
+    let plain = cases(&dir.join("Descriptive Statistics_1.sav"));
+    let pivot_path = dir.join("Descriptive Statistics_2.sav");
+    assert!(pivot_path.is_file(), "both requests selected the table");
+    let pivot = cases(&pivot_path);
+    assert!(plain.iter().all(|row| row.contains("PlainSeq=1 ")));
+    assert!(plain.iter().all(|row| !row.contains("PivotSeq=")));
+    assert!(plain[0].contains("Var1=score Var2= N=5 Mean=2.6 "));
+    assert!(plain[1].contains("Var1=grp Var2= N=5 Mean=1.4 "));
+    assert!(pivot.iter().all(|row| row.contains("PivotSeq=1 ")));
+    assert!(pivot.iter().all(|row| !row.contains("PlainSeq=")));
+    assert!(pivot[1].contains("Var2=Mean score=2.6 grp=1.4 "));
+
+    let frequencies_path = dir.join("Statistics.sav");
+    let frequencies = cases(&frequencies_path);
+    assert!(!frequencies.is_empty());
+    assert!(frequencies.iter().all(|row| row.contains("PlainSeq=2 ")));
+    assert!(frequencies.iter().any(|row| row.ends_with("grp=1.4")));
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 4);
+
+    let (tables, warnings) = run(
+        &mut session,
+        "OMSEND TAG=['plain'].
+OMSINFO.
+FREQUENCIES grp /STATISTICS=MEAN.
+DESCRIPTIVES grp.
+OMSEND TAG=['pivot'].",
+    );
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(tables[0].title, "OMS Requests");
+    assert_eq!(tables[0].rows.len(), 1);
+    assert_eq!(cell_text(&tables[0], 0, 0), "pivot");
+    let later = cases(&dir.join("Descriptive Statistics_3.sav"));
+    assert!(later.iter().all(|row| row.contains("PivotSeq=2 ")));
+    assert!(later[1].contains("Var2=Mean grp=1.4 "));
+    assert_eq!(cases(&frequencies_path), frequencies);
+    assert_eq!(cases(&pivot_path), pivot);
+    assert_eq!(std::fs::read(&existing).unwrap(), b"existing output");
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 5);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn outputset_labels_make_only_the_final_folder() {
     let dir = folder("outputset-labels");
     let labels = dir.join("labels");
