@@ -4,7 +4,11 @@ use std::io::{self, ErrorKind};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-pub(super) fn same_destination(first: &Path, second: &Path, outputs: &[PathBuf]) -> bool {
+pub(super) fn same_destination(
+    first: &Path,
+    second: &Path,
+    staging_outputs: Option<&[PathBuf]>,
+) -> bool {
     if first == second {
         return true;
     }
@@ -20,7 +24,9 @@ pub(super) fn same_destination(first: &Path, second: &Path, outputs: &[PathBuf])
     a == b
         || (safe_component(a)
             && safe_component(b)
-            && probe_names(folder, a, b, outputs).unwrap_or_else(|| read_only_alias(folder, a, b)))
+            && staging_outputs
+                .and_then(|outputs| probe_names(folder, a, b, outputs))
+                .unwrap_or_else(|| read_only_alias(folder, a, b)))
 }
 
 #[cfg(unix)]
@@ -611,7 +617,7 @@ mod tests {
         let first = temp.path.join("Report.sav");
         let second = child.join("../Report.sav");
         assert_ne!(first, second);
-        assert!(same_destination(&first, &second, &[]));
+        assert!(same_destination(&first, &second, None));
         assert_eq!(fs::read_dir(&temp.path).unwrap().count(), 1);
     }
 

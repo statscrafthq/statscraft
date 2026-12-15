@@ -575,12 +575,13 @@ impl Engine {
                 }
             }
         }
+        let staging_outputs = (!self.dry_run).then_some(destinations.as_slice());
         for (i, (destination, path)) in saves.iter().enumerate() {
             if saves[..i].iter().any(|(seen, _)| {
                 xsave_path::same_destination(
                     &destinations[*seen],
                     &destinations[*destination],
-                    &destinations,
+                    staging_outputs,
                 )
             }) {
                 return Err(Error(format!(

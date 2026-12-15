@@ -737,6 +737,64 @@ fn duplicate_xsave_commands_leave_every_file_in_the_pass_untouched() {
     assert!(!wrote_text);
 }
 
+#[cfg(unix)]
+#[test]
+fn checking_xsave_leaves_destination_directory_untouched() {
+    use std::fs::{File, FileTimes};
+    use std::os::unix::fs::MetadataExt;
+    use std::path::Path;
+    use std::time::{Duration, UNIX_EPOCH};
+
+    let dir = folder("xsave-check");
+    let first = dir.join("north.sav");
+    let second = dir.join("south.sav");
+    let existing = dir.join("Kept.sav");
+    let alternate = dir.join("kept.sav");
+    let link = dir.join("current.sav");
+    std::fs::write(&existing, b"sentinel").unwrap();
+    std::os::unix::fs::symlink("north.sav", &link).unwrap();
+    File::open(&dir)
+        .unwrap()
+        .set_times(FileTimes::new().set_modified(UNIX_EPOCH + Duration::from_secs(1_234_567_890)))
+        .unwrap();
+    let before = std::fs::metadata(&dir).unwrap().modified().unwrap();
+    let syntax = |a: &Path, b: &Path| {
+        format!(
+            "XSAVE OUT='{}'.\nXSAVE OUT='{}'.\nEXECUTE.",
+            a.display(),
+            b.display()
+        )
+    };
+    let mut session = session();
+    session.check(&syntax(&first, &second), None).unwrap();
+    for (a, b) in [(&first, &first), (&first, &link)] {
+        let errors = session.check(&syntax(a, b), None).unwrap_err();
+        assert!(
+            errors[0].message.contains("two XSAVE commands"),
+            "{errors:?}"
+        );
+    }
+    if std::fs::metadata(&alternate).ok().is_some_and(|alias| {
+        let original = std::fs::metadata(&existing).unwrap();
+        (alias.dev(), alias.ino()) == (original.dev(), original.ino())
+    }) {
+        let errors = session
+            .check(&syntax(&existing, &alternate), None)
+            .unwrap_err();
+        assert!(
+            errors[0].message.contains("two XSAVE commands"),
+            "{errors:?}"
+        );
+    }
+    let after = std::fs::metadata(&dir).unwrap().modified().unwrap();
+    let entries = std::fs::read_dir(&dir).unwrap().count();
+    let contents = std::fs::read(&existing).unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+    assert_eq!(after, before);
+    assert_eq!(entries, 2);
+    assert_eq!(contents, b"sentinel");
+}
+
 #[test]
 fn xsave_respects_destination_directory_case() {
     let dir = folder("xsave-case");
