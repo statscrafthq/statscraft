@@ -1716,6 +1716,58 @@ FACTOR MATRIX=IN(COV=*) /METHOD=COVARIANCE /PRINT=DET INV
 }
 
 #[test]
+fn indefinite_covariance_matrix_input_keeps_all_pivots() {
+    let mut engine = Engine::default();
+    let tables = run_on(
+        &mut engine,
+        "DATA LIST LIST /ROWTYPE_ (A8) VARNAME_ (A8) length width depth.
+BEGIN DATA.
+COV length 1E-100 1 0
+COV width 1 1E-100 0
+COV depth 0 0 1
+END DATA.
+FACTOR MATRIX=IN(COV=*) /METHOD=COVARIANCE /PRINT=DET INV
+ /CRITERIA=FACTORS(1) /ROTATION=NOROTATE.",
+    );
+    let det = number(&find(&tables, "Covariance Matrix").rows[0][0]);
+    let inverse = tables
+        .iter()
+        .find(|t| t.title == "Inverse of Covariance Matrix");
+    // The depth block is the identity. The other block has determinant
+    // (1E-100)^2 - 1, which rounds to -1, and its inverse is its adjugate divided by -1.
+    assert!(
+        close(det, -1.0, 1e-12) && inverse.is_some(),
+        "determinant {det:e}, inverse present {}, warnings {:?}",
+        inverse.is_some(),
+        engine.warnings()
+    );
+    let inverse = inverse.unwrap();
+    let length = row(inverse, "length");
+    let width = row(inverse, "width");
+    relative(length[0], -1e-100, "inverse length, length");
+    relative(width[1], -1e-100, "inverse width, width");
+    check(&length[1..], &[1.0, 0.0], 1e-12, "first inverse row");
+    check(
+        &[width[0], width[2]],
+        &[1.0, 0.0],
+        1e-12,
+        "second inverse row",
+    );
+    check(
+        &row(inverse, "depth"),
+        &[0.0, 0.0, 1.0],
+        1e-12,
+        "third inverse row",
+    );
+    assert!(
+        !engine
+            .warnings()
+            .iter()
+            .any(|w| w.contains("singular and has no inverse"))
+    );
+}
+
+#[test]
 fn a_scaled_duplicate_still_has_zero_determinant_and_no_inverse() {
     let mut engine = Engine::default();
     let tables = run_on(
