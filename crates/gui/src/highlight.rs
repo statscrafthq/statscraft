@@ -620,10 +620,11 @@ mod tests {
                 "MAP",
                 "RENAME",
                 "UNCOMPRESSED",
+                "UNSELECTED",
                 "ZCOMPRESSED"
             ]
         );
-        assert_eq!(keywords, &["OUTFILE"]);
+        assert_eq!(keywords, &["DELETE", "OUTFILE", "RETAIN"]);
         assert!(words_of("FREQUENCIES").0.contains(&"VARIABLES".to_string()));
         assert_eq!(words_of("NO SUCH"), &(Vec::new(), Vec::new()));
     }

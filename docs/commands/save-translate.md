@@ -10,12 +10,12 @@ Write the active dataset to a CSV or tab-delimited text file, an Excel workbook,
 SAVE TRANSLATE OUTFILE='path' | handle /TYPE=CSV | TAB | XLS /VERSION=12 | STATA | SAS /VERSION=X | DB3 | DB4 [/REPLACE]
     [/FIELDNAMES [VALUE=NAMES | LABELS]] [/CELLS=VALUES | LABELS] [/MISSING=IGNORE | RECODE]
     [/TEXTOPTIONS [DELIMITER='c'] [QUALIFIER='c'] [DECIMAL=DOT | COMMA] [FORMAT=PLAIN | VARIABLE]]
-    [/EXCELOPTIONS SHEET='name'] [/ENCODING='name' [BOM=YES | NO]] [/UNSELECTED=RETAIN | DELETE]
+    [/EXCELOPTIONS SHEET='name'] [/ENCODING='name' [BOM=YES | NO]] [/UNSELECTED[=RETAIN | DELETE]]
     [/KEEP=varlist] [/DROP=varlist] [/RENAME=(old = new) ...] [/MAP]
     [/VERSION=4 to 14] [/EDITION=INTERCOOLED | SE].
 ```
 
-TYPE may be left out for a .csv, .xlsx or .dta file; TYPE=XLSX is short for XLS /VERSION=12. An existing file is overwritten only with REPLACE. FIELDNAMES writes a first row of names (VALUE=LABELS: the variable labels, else the names). CELLS=LABELS writes the value label where a value has one. MISSING=RECODE writes user-missing values as empty. UNSELECTED=DELETE leaves out the cases FILTER leaves out. KEEP, DROP and RENAME shape the file only, in the order written; KEEP does not change the order of the variables. Each MAP lists the names in the file next to the names in the dataset, as the subcommands before it leave them.
+TYPE may be left out for a .csv, .xlsx or .dta file; TYPE=XLSX is short for XLS /VERSION=12. An existing file is overwritten only with REPLACE. FIELDNAMES writes a first row of names (VALUE=LABELS: the variable labels, else the names). CELLS=LABELS writes the value label where a value has one. MISSING=RECODE writes user-missing values as empty. UNSELECTED=DELETE honors the current case filter or time-series range. Otherwise every case is written, including when UNSELECTED is given alone. KEEP, DROP and RENAME shape the file in the order written; KEEP does not change the order of the variables. Each MAP lists the names in the file next to the names in the dataset, as the subcommands before it leave them.
 
 Text: system-missing is empty. FORMAT=PLAIN (default) writes numbers with the decimals they need, dates as mm/dd/yyyy and times as hh:mm:ss; VARIABLE writes the display formats. The decimal mark is DECIMAL's, else SET DECIMAL's. CSV separates values with a comma, or with a semicolon when the decimal mark is a comma, and puts the qualifier (default ") around a value that holds the delimiter, the qualifier (doubled inside) or a line break. TAB never qualifies.
 

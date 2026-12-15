@@ -62,9 +62,18 @@ pub(crate) fn save(p: &mut Parser) -> PResult<Command> {
     let outfile = file_path(p, "OUTFILE")?;
     let mut compression = None;
     let mut options = Vec::new();
+    let mut delete_unselected = false;
     while p.eat(Punct::Slash) {
         if let Some(option) = file_option(p)? {
             options.push(option);
+            continue;
+        }
+        if p.eat_keyword("UNSELECTED") {
+            p.eat(Punct::Eq);
+            delete_unselected = p.eat_keyword("DELETE");
+            if !delete_unselected {
+                p.eat_keyword("RETAIN");
+            }
             continue;
         }
         compression = Some(if p.eat_keyword("COMPRESSED") {
@@ -82,6 +91,7 @@ pub(crate) fn save(p: &mut Parser) -> PResult<Command> {
         outfile,
         compression,
         options,
+        delete_unselected,
     })
 }
 

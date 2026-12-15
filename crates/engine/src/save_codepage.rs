@@ -25,14 +25,7 @@ impl Engine {
         let name = command.encoding.as_deref().unwrap_or("LOCALE");
         let encoding = encoding_for(name)
             .ok_or_else(|| Error(format!("SAVE CODEPAGE: unknown encoding {name}")))?;
-        let mut data = self.active()?.clone();
-        if command.delete_unselected
-            && let Some(filter) = data.filter_variable()
-        {
-            let variable = data.variable(filter)?;
-            let keep: Vec<bool> = (0..data.case_count()).map(|c| variable.keeps(c)).collect();
-            data.select_cases(&keep)?;
-        }
+        let data = self.data_for_export(command.delete_unselected)?;
         let mut data = self.file_options(data, &command.options, false)?;
         data.set_encoding(encoding.name())
             .map_err(|e| Error(format!("SAVE CODEPAGE: {e}")))?;

@@ -511,10 +511,12 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         name: "SAVE",
         summary: "Write the active dataset to a data file.",
         syntax: "SAVE OUTFILE='path' | handle [/COMPRESSED | /UNCOMPRESSED | /ZCOMPRESSED] [/KEEP=varlist] [/DROP=varlist]\n\
-                 \x20    [/RENAME=(old = new) ...] [/MAP].\n\
+                 \x20    [/RENAME=(old = new) ...] [/MAP] [/UNSELECTED[=RETAIN | DELETE]].\n\
                  KEEP, DROP and RENAME shape the saved file only; the active dataset stays as it is. MAP lists the\n\
                  variables of the file as the options before it leave them, each with its name in the active\n\
                  dataset; it may come as often as you like.\n\
+                 Every case is written unless the unselected option is set to delete, which honors the\n\
+                 current case filter or time-series range. Giving the option alone retains every case.\n\
                  COMPRESSED compresses case by case, ZCOMPRESSED in zlib blocks, UNCOMPRESSED not at all;\n\
                  without one a file named .zsav gets zlib blocks and any other the case by case form.",
         example: "GET FILE='survey.sav'.\n\
@@ -7461,14 +7463,15 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         syntax: "SAVE TRANSLATE OUTFILE='path' | handle /TYPE=CSV | TAB | XLS /VERSION=12 | STATA | SAS /VERSION=X | DB3 | DB4 [/REPLACE]\n\
                  \x20   [/FIELDNAMES [VALUE=NAMES | LABELS]] [/CELLS=VALUES | LABELS] [/MISSING=IGNORE | RECODE]\n\
                  \x20   [/TEXTOPTIONS [DELIMITER='c'] [QUALIFIER='c'] [DECIMAL=DOT | COMMA] [FORMAT=PLAIN | VARIABLE]]\n\
-                 \x20   [/EXCELOPTIONS SHEET='name'] [/ENCODING='name' [BOM=YES | NO]] [/UNSELECTED=RETAIN | DELETE]\n\
+                 \x20   [/EXCELOPTIONS SHEET='name'] [/ENCODING='name' [BOM=YES | NO]] [/UNSELECTED[=RETAIN | DELETE]]\n\
                  \x20   [/KEEP=varlist] [/DROP=varlist] [/RENAME=(old = new) ...] [/MAP]\n\
                  \x20   [/VERSION=4 to 14] [/EDITION=INTERCOOLED | SE].\n\
                  TYPE may be left out for a .csv, .xlsx or .dta file; TYPE=XLSX is short for XLS /VERSION=12. An\n\
                  existing file is overwritten only with REPLACE. FIELDNAMES writes a first row of names\n\
                  (VALUE=LABELS: the variable labels, else the names). CELLS=LABELS writes the value label where\n\
-                 a value has one. MISSING=RECODE writes user-missing values as empty. UNSELECTED=DELETE leaves\n\
-                 out the cases FILTER leaves out. KEEP, DROP and RENAME shape the file only, in the order\n\
+                 a value has one. MISSING=RECODE writes user-missing values as empty. UNSELECTED=DELETE\n\
+                 honors the current case filter or time-series range. Otherwise every case is written,\n\
+                 including when UNSELECTED is given alone. KEEP, DROP and RENAME shape the file in the order\n\
                  written; KEEP does not change the order of the variables. Each MAP lists the names in the\n\
                  file next to the names in the dataset, as the subcommands before it leave them.\n\
                  Text: system-missing is empty. FORMAT=PLAIN (default) writes numbers with the decimals they\n\
@@ -7524,7 +7527,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "SAVE CODEPAGE",
         summary: "Write the active dataset to a data file whose text is in a code page.",
-        syntax: "SAVE CODEPAGE OUTFILE='path' | handle [/ENCODING=LOCALE | 'encoding'] [/UNSELECTED=RETAIN | DELETE]\n\
+        syntax: "SAVE CODEPAGE OUTFILE='path' | handle [/ENCODING=LOCALE | 'encoding'] [/UNSELECTED[=RETAIN | DELETE]]\n\
                  \x20    [/KEEP=varlist] [/DROP=varlist] [/PASSPROTECT PASSWORD=NONE].\n\
                  The file is a data file like the one SAVE writes, but every piece of text in it (variable names\n\
                  and labels, value labels, string values, the file label and the notes) is in the code page that\n\
@@ -7532,8 +7535,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  '1252', or a name such as 'windows-1257', 'iso-8859-1' or 'cp1252'; LOCALE, the default, is the\n\
                  legacy code page of the system. The file says which code page it is in. If any text has a\n\
                  character the code page lacks, nothing is written and the command stops with an error that names\n\
-                 the text. The active dataset stays as it is, in UTF-8. UNSELECTED=DELETE leaves out the cases FILTER\n\
-                 leaves out. KEEP and DROP shape the file only; the variables come in the order KEEP lists them. A\n\
+                 the text. The active dataset stays as it is, in UTF-8. Every case is written unless\n\
+                 UNSELECTED=DELETE applies the current case filter or time-series range. A bare UNSELECTED\n\
+                 retains every case. KEEP and DROP shape the file only; the variables come in KEEP order. A\n\
                  file named .zsav gets zlib blocks and any other the case by case form. PASSPROTECT takes only\n\
                  PASSWORD=NONE: Statscraft does not encrypt files.",
         example: "SAVE CODEPAGE OUTFILE='orders_latin.sav' /ENCODING='1252' /DROP=internal_note.",
@@ -7542,11 +7546,12 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "EXPORT",
         summary: "Write the active dataset to a portable (.por) file.",
-        syntax: "EXPORT OUTFILE='path' | handle [/TYPE=COMM | TAPE] [/UNSELECTED=RETAIN | DELETE]\n\
+        syntax: "EXPORT OUTFILE='path' | handle [/TYPE=COMM | TAPE] [/UNSELECTED[=RETAIN | DELETE]]\n\
                  \x20      [/KEEP=varlist] [/DROP=varlist] [/RENAME=(old = new) ...] [/MAP] [/DIGITS=n].\n\
                  KEEP, DROP and RENAME shape the file only, in the order written; KEEP sets the order of\n\
                  the variables. Each MAP shows the variables as the subcommands before it leave them.\n\
-                 UNSELECTED=DELETE leaves out the cases FILTER leaves out. DIGITS rounds values that are\n\
+                 UNSELECTED=DELETE honors the current case filter or time-series range. A bare UNSELECTED\n\
+                 uses the default and retains every case. DIGITS rounds values that are\n\
                  not whole to n significant digits; without it every value is written exactly.\n\
                  The file holds names (upper case, at most 8 bytes: longer ones are shortened and made\n\
                  unique, as MYLONGRO and MYLONG_2), variable and value labels, missing values, formats,\n\

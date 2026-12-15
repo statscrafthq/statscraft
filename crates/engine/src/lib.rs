@@ -1096,6 +1096,29 @@ impl Engine {
         self.warnings.push(message.into());
     }
 
+    /// Copies the active data for a file writer, applying the current selection on request.
+    fn data_for_export(&self, delete_unselected: bool) -> Result<Dataset, Error> {
+        let mut data = self.active()?.clone();
+        if !delete_unselected {
+            return Ok(data);
+        }
+        let range = self.use_bounds(&data, None)?;
+        let filter = data
+            .filter_variable()
+            .map(|name| data.variable(name))
+            .transpose()?;
+        if range.is_some() || filter.is_some() {
+            let keep: Vec<_> = (0..data.case_count())
+                .map(|case| {
+                    range.is_none_or(|(first, last)| (first..=last).contains(&case))
+                        && filter.as_ref().is_none_or(|variable| variable.keeps(case))
+                })
+                .collect();
+            data.select_cases(&keep)?;
+        }
+        Ok(data)
+    }
+
     pub(crate) fn write_sav_file(
         &mut self,
         data: &Dataset,
@@ -1532,9 +1555,10 @@ impl Engine {
                 outfile,
                 compression,
                 options,
+                delete_unselected,
             } => {
                 self.begin_pass()?;
-                let active = self.active()?.clone();
+                let active = self.data_for_export(*delete_unselected)?;
                 // /MAP: the names in the file next to those in the active dataset
                 let names: Vec<String> = active.variable_names().map(str::to_string).collect();
                 let same = |names: Vec<&str>| names.into_iter().map(str::to_string).collect();

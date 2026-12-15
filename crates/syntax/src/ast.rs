@@ -14,6 +14,7 @@ pub enum Command {
         compression: Option<Compression>,
         /// `/KEEP`, `/DROP` and `/RENAME` in the order written; the active dataset stays as is.
         options: Vec<FileOption>,
+        delete_unselected: bool,
     },
     /// (variable, label) pairs in source order.
     VariableLabels(Vec<(String, String)>),

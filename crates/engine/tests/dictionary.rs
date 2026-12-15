@@ -3,6 +3,7 @@
 use crate::common::{numbers, strings};
 use statscraft_data::{Dataset, Value};
 use statscraft_engine::session::{RunResult, Session};
+use std::fmt::Write;
 
 const DATA: &str = "\
 DATA LIST LIST /id (F3) score (F5.1) name (A12) code (A6).
@@ -225,6 +226,225 @@ fn temp_dir(tag: &str) -> std::path::PathBuf {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
+}
+
+const SELECTION_DATA: &str = "\
+DATA LIST LIST /id (F3) gate (F2) depth (F7.2) spare (F2).
+BEGIN DATA
+43 1 31 2
+19 0 17 2
+87 . 28 3
+27 -2 44 3
+64 9 12 4
+52 1 25 4
+END DATA.
+FORMATS depth (F7.2).
+MISSING VALUES gate (9) depth (28).
+VARIABLE LABELS depth 'Water depth'.
+VALUE LABELS depth 31 'Above mark'.
+ADD DOCUMENT 'Gauge calibration'.
+";
+
+const SELECTION_WRITERS: [(&str, &str, &str); 4] = [
+    ("SAVE CODEPAGE", "cp.sav", "/ENCODING='1252'"),
+    (
+        "SAVE TRANSLATE",
+        "levels.csv",
+        "/TYPE=CSV /FIELDNAMES /ENCODING='UTF8' BOM=NO",
+    ),
+    ("EXPORT", "levels.por", ""),
+    ("SAV", "levels.sav", ""),
+];
+
+fn assert_selected_files(
+    tag: &str,
+    selection: &str,
+    option: &str,
+    columns: &str,
+    expected: &[(i32, i32)],
+) {
+    let dir = temp_dir(tag);
+    for (writer, name, extra) in SELECTION_WRITERS {
+        let mut session = Session::default();
+        session.set_work_dir(dir.clone()).unwrap();
+        run(&mut session, SELECTION_DATA);
+        run(&mut session, selection);
+        let filter = session
+            .dataset()
+            .unwrap()
+            .filter_variable()
+            .map(str::to_string);
+        let source = format!("{writer} OUTFILE='{name}' {extra} {option} {columns}.");
+        session
+            .run(&source, None)
+            .unwrap_or_else(|errors| panic!("{source}: {errors:?}"));
+
+        let path = dir.join(name);
+        if name.ends_with(".csv") {
+            let file = std::fs::read_to_string(path).unwrap();
+            let mut wanted = String::from("id,depth\r\n");
+            for (id, depth) in expected {
+                write!(wanted, "{id},{depth}\r\n").unwrap();
+            }
+            assert_eq!(file, wanted, "{source}");
+        } else {
+            let saved = if name.ends_with(".por") {
+                Dataset::read_por(path).unwrap()
+            } else {
+                Dataset::read_sav(path).unwrap()
+            };
+            assert_eq!(saved.case_count(), expected.len(), "{source}");
+            assert_eq!(
+                saved
+                    .variable_names()
+                    .map(str::to_ascii_lowercase)
+                    .collect::<Vec<_>>(),
+                ["id", "depth"],
+                "{source}"
+            );
+            for (variable, index) in [("id", 0), ("depth", 1)] {
+                let values: Vec<_> = expected
+                    .iter()
+                    .map(|&(id, depth)| Some(f64::from([id, depth][index])))
+                    .collect();
+                assert_eq!(numbers(&saved, variable), values, "{source}");
+            }
+            let depth = saved.variable("depth").unwrap();
+            assert_eq!(depth.label(), Some("Water depth"), "{source}");
+            assert_eq!(depth.format(), "F7.2", "{source}");
+            assert_eq!(
+                depth.value_labels(),
+                [(Value::Number(31.0), "Above mark".into())]
+            );
+            assert!(depth.is_user_missing(28.0), "{source}");
+            assert_eq!(
+                saved.documents().first().map(String::as_str),
+                Some("Gauge calibration")
+            );
+        }
+        let data = session.dataset().unwrap();
+        assert_eq!(data.case_count(), 6, "{source}");
+        assert_eq!(
+            numbers(data, "id"),
+            [43.0, 19.0, 87.0, 27.0, 64.0, 52.0].map(Some)
+        );
+        assert_eq!(
+            data.variable_names().collect::<Vec<_>>(),
+            ["id", "gate", "depth", "spare"]
+        );
+        assert_eq!(data.filter_variable(), filter.as_deref());
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn unselected_delete_exports_the_filter_selection_before_keep() {
+    assert_selected_files(
+        "unselected-filter",
+        "USE 2 THRU 4.\nFILTER BY gate.",
+        "/UNS=DEL",
+        "/KEEP=id depth",
+        &[(43, 31), (27, 44), (52, 25)],
+    );
+}
+
+#[test]
+fn unselected_delete_exports_the_use_selection_before_drop() {
+    for (tag, selection, rows) in [
+        (
+            "closed",
+            "FILTER BY gate.\nUSE 2 THRU 4.",
+            &[(19, 17), (87, 28), (27, 44)][..],
+        ),
+        ("start", "USE THRU 2.", &[(43, 31), (19, 17)][..]),
+        ("end", "USE 5.", &[(64, 12), (52, 25)][..]),
+        ("overshoot", "USE 5 THRU 20.", &[(64, 12), (52, 25)][..]),
+        (
+            "all",
+            "USE ALL.",
+            &[(43, 31), (19, 17), (87, 28), (27, 44), (64, 12), (52, 25)][..],
+        ),
+    ] {
+        assert_selected_files(
+            tag,
+            selection,
+            "/UNSELECTED=DELETE",
+            "/DROP=gate spare",
+            rows,
+        );
+    }
+}
+
+#[test]
+fn unselected_retain_exports_all_cases() {
+    for (tag, selection, option) in [
+        ("unselected-default", "FILTER BY gate.", ""),
+        ("unselected-bare", "USE 2 THRU 4.", "/UNSELECTED"),
+        ("unselected-retain", "USE 90 THRU 91.", "/UNS=RET"),
+    ] {
+        assert_selected_files(
+            tag,
+            selection,
+            option,
+            "/KEEP=id depth",
+            &[(43, 31), (19, 17), (87, 28), (27, 44), (64, 12), (52, 25)],
+        );
+    }
+}
+
+#[test]
+fn unselected_delete_reports_a_use_range_without_cases_before_writing() {
+    let dir = temp_dir("unselected-no-range");
+    for (writer, name, extra) in SELECTION_WRITERS {
+        let mut session = Session::default();
+        session.set_work_dir(dir.clone()).unwrap();
+        run(&mut session, SELECTION_DATA);
+        let source = format!("{writer} OUTFILE='{name}' {extra} /UNSELECTED=DELETE.");
+        for (selection, message) in [
+            ("USE 90 THRU 91.", "USE range 90 THRU 91 holds no case"),
+            (
+                "COMPUTE year_ = 2024.\nUSE YEAR 2023.",
+                "no case is at or after YEAR 2023",
+            ),
+        ] {
+            run(&mut session, selection);
+            let errors = session.run(&source, None).unwrap_err();
+            assert!(errors[0].message.contains(message), "{errors:?}");
+            assert!(!dir.join(name).exists(), "{source}");
+            assert_eq!(session.dataset().unwrap().case_count(), 6, "{source}");
+        }
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn unselected_delete_keeps_sav_document_warnings() {
+    let dir = temp_dir("unselected-document-warning");
+    for (writer, name, extra) in &SELECTION_WRITERS {
+        if !name.ends_with(".sav") {
+            continue;
+        }
+        let mut data = Dataset::new(2);
+        data.set_numeric_values("load", vec![Some(34.0), Some(57.0)])
+            .unwrap();
+        data.set_documents(vec![format!("a{}z", " ".repeat(81))]);
+        let mut session = Session::with_dataset(Some(data));
+        session.set_work_dir(dir.clone()).unwrap();
+        let result = run(
+            &mut session,
+            &format!("USE THRU 1.\n{writer} OUTFILE='{name}' {extra} /UNSELECTED=DELETE."),
+        );
+        let warnings = &result.commands.last().unwrap().warnings;
+        assert_eq!(warnings.len(), 1, "{writer}: {warnings:?}");
+        assert!(warnings[0].contains("padding"), "{writer}: {warnings:?}");
+        let saved = Dataset::read_sav(dir.join(name)).unwrap();
+        assert_eq!(numbers(&saved, "load"), [Some(34.0)]);
+        assert_eq!(
+            numbers(session.dataset().unwrap(), "load"),
+            [Some(34.0), Some(57.0)]
+        );
+    }
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

@@ -203,14 +203,7 @@ impl Encoder {
 impl Engine {
     pub(crate) fn save_translate(&mut self, command: &SaveTranslate) -> Result<Vec<Table>, Error> {
         let fail = |e: String| Error(format!("SAVE TRANSLATE: {}: {e}", command.outfile));
-        let mut data = self.active()?.clone();
-        if command.delete_unselected
-            && let Some(filter) = data.filter_variable()
-        {
-            let variable = data.variable(filter)?;
-            let keep: Vec<bool> = (0..data.case_count()).map(|c| variable.keeps(c)).collect();
-            data.select_cases(&keep)?;
-        }
+        let data = self.data_for_export(command.delete_unselected)?;
         let names: Vec<String> = data.variable_names().map(str::to_string).collect();
         let stata = command.kind == TranslateType::Stata;
         let unicode = command.stata_version >= 14;

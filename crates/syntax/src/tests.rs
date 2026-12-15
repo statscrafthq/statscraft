@@ -574,6 +574,7 @@ fn save_outfile() {
         outfile: outfile.to_string(),
         compression,
         options: vec![],
+        delete_unselected: false,
     };
     assert_eq!(one("SAVE OUTFILE='out.sav'."), expected("out.sav", None));
     assert_eq!(
@@ -593,6 +594,17 @@ fn save_outfile() {
         panic!()
     };
     assert_eq!(options, [FileOption::Map, FileOption::Map]);
+    for (option, delete) in [
+        ("/UNSELECTED", false),
+        ("/UNSELECTED=RETAIN", false),
+        ("/UNS DEL", true),
+    ] {
+        let command = one(&format!("SAV OUT='records.sav' {option}."));
+        assert!(
+            matches!(command, Command::Save { delete_unselected, .. } if delete_unselected == delete)
+        );
+    }
+    err("SAVE OUTFILE='a.sav' /UNSELECTED=NONE.");
     assert_eq!(
         err("SAVE OUTFILE='a.sav' /FAST.").message,
         "unknown subcommand FAST of SAVE"
