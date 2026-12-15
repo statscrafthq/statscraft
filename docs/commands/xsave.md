@@ -13,6 +13,8 @@ XSAVE OUTFILE='path' | handle [/KEEP=varlist] [/DROP=varlist] [/RENAME=(old = ne
 
 A transformation: the file holds the cases as they reach XSAVE in the next procedure or EXECUTE (or the end of the run), with the variables of that moment, scratch variables left out. KEEP, DROP and RENAME as on SAVE. MAP lists the saved variables. Each file can be the destination of only one XSAVE per data pass, including XSAVE commands in separate DO IF branches. Use XSAVE outside DO REPEAT blocks.
 
+Syntax checking compares identical destinations and known aliases without writing. Some aliases between new output paths can only be detected when XSAVE runs.
+
 Compression as on SAVE.
 
 ## Example

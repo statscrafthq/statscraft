@@ -7949,6 +7949,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  left out. KEEP, DROP and RENAME as on SAVE. MAP lists the saved variables. Each file\n\
                  can be the destination of only one XSAVE per data pass, including XSAVE commands in\n\
                  separate DO IF branches. Use XSAVE outside DO REPEAT blocks.\n\
+                 Syntax checking compares identical destinations and known aliases without writing. \
+                 Some aliases between new output paths can only be detected when XSAVE runs.\n\
                  Compression as on SAVE.",
         example: "XSAVE OUTFILE='wave2.sav' /DROP=tmp1 TO tmp5.",
         parse: output::xsave,
