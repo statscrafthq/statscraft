@@ -1631,6 +1631,51 @@ END DATA.";
 }
 
 #[test]
+fn covariance_matrix_input_can_have_a_zero_diagonal_and_an_inverse() {
+    for (covariance, variance, expected) in [
+        ("1", "1", Some(1.0)),
+        ("1", "1E160", Some(1e160)),
+        ("0", "1", None),
+    ] {
+        let mut engine = Engine::default();
+        let tables = run_on(
+            &mut engine,
+            &format!(
+                "DATA LIST LIST /ROWTYPE_ (A8) VARNAME_ (A8) length width.\n\
+                 BEGIN DATA.\nCOV length 0 {covariance}\nCOV width {covariance} {variance}\nEND DATA.\n\
+                 FACTOR MATRIX=IN(COV=*) /METHOD=COVARIANCE /PRINT=DET INV \
+                 /CRITERIA=FACTORS(1) /ROTATION=NOROTATE."
+            ),
+        );
+        let det = number(&find(&tables, "Covariance Matrix").rows[0][0]);
+        let inv = tables
+            .iter()
+            .find(|t| t.title == "Inverse of Covariance Matrix");
+        let singular = engine
+            .warnings()
+            .iter()
+            .any(|w| w.contains("singular and has no inverse"));
+        let Some(expected) = expected else {
+            assert_eq!(det, 0.0);
+            assert!(inv.is_none() && singular);
+            continue;
+        };
+        // The determinant is -1 and the inverse comes from the two-by-two adjugate.
+        assert!(
+            close(det, -1.0, 1e-12) && inv.is_some() && !singular,
+            "determinant {det}, inverse present {}, warnings {:?}",
+            inv.is_some(),
+            engine.warnings()
+        );
+        let inv = inv.unwrap();
+        let first = row(inv, "length");
+        relative(first[0], -expected, "inverse diagonal");
+        relative(first[1], 1.0, "inverse off diagonal");
+        check(&row(inv, "width"), &[1.0, 0.0], 1e-12, "second inverse row");
+    }
+}
+
+#[test]
 fn a_scaled_duplicate_still_has_zero_determinant_and_no_inverse() {
     let mut engine = Engine::default();
     let tables = run_on(

@@ -30,6 +30,8 @@ use crate::descriptives::{case_weights, number};
 use crate::dist::{chi_square_p, t_p};
 use crate::matrix::{Matrix, inverse, inverse_scaled, multiply, symmetric_eigen, transpose};
 use crate::matrix_file::MatrixRows;
+use crate::matrix_functions::{finite, invert, unit_scale};
+use crate::matrix_lang::Mat;
 use crate::means::is_valid;
 use crate::npar_tests::text;
 use crate::{Cell, Engine, Error, Table};
@@ -538,25 +540,43 @@ fn determinant_caption(det: f64) -> Option<String> {
 }
 
 /// The sign and log magnitude of a covariance determinant, shared with the parallel models.
-/// Scale by the diagonal as in `inverse_scaled` and sum the logs of the pivots.
+/// Equilibrate the matrix and sum the logs of the pivots.
 pub(crate) fn covariance_log_determinant(cov: &Matrix) -> Option<(f64, f64)> {
     let n = cov.len();
     let sd: Vec<f64> = (0..n).map(|i| cov[i][i].abs().sqrt()).collect();
-    if sd.iter().any(|s| *s == 0.0 || !s.is_finite()) {
+    if sd.iter().any(|s| !s.is_finite()) {
         return None;
     }
-    let mut scaled: Matrix = cov
-        .iter()
-        .enumerate()
-        .map(|(i, row)| {
-            row.iter()
-                .enumerate()
-                .map(|(j, v)| v / (sd[i] * sd[j]))
-                .collect()
-        })
-        .collect();
+    let (mut scaled, mut log_det) = if sd.contains(&0.0) {
+        // A zero diagonal can still admit a pivot after swapping rows. Use the
+        // row and column equilibration of MATRIX INV for this case.
+        let mut scaled = cov.clone();
+        let mut adjustment = 0.0;
+        for row in &mut scaled {
+            let scale = unit_scale(row.iter().map(|v| v.abs()).fold(0.0, f64::max));
+            row.iter_mut().for_each(|v| *v *= scale);
+            adjustment -= scale.ln();
+        }
+        for j in 0..n {
+            let scale = unit_scale(scaled.iter().map(|row| row[j].abs()).fold(0.0, f64::max));
+            scaled.iter_mut().for_each(|row| row[j] *= scale);
+            adjustment -= scale.ln();
+        }
+        (scaled, adjustment)
+    } else {
+        let scaled = cov
+            .iter()
+            .enumerate()
+            .map(|(i, row)| {
+                row.iter()
+                    .enumerate()
+                    .map(|(j, v)| v / (sd[i] * sd[j]))
+                    .collect()
+            })
+            .collect();
+        (scaled, 2.0 * sd.iter().map(|s| s.ln()).sum::<f64>())
+    };
     let size = scaled.iter().flatten().map(|v| v.abs()).fold(0.0, f64::max);
-    let mut log_det = 2.0 * sd.iter().map(|s| s.ln()).sum::<f64>();
     let mut sign = 1.0;
     for j in 0..n {
         let pivot = (j..n).max_by(|&a, &b| scaled[a][j].abs().total_cmp(&scaled[b][j].abs()))?;
@@ -579,6 +599,18 @@ pub(crate) fn covariance_log_determinant(cov: &Matrix) -> Option<(f64, f64)> {
         }
     }
     Some((sign, log_det))
+}
+
+fn covariance_inverse(cov: &Matrix) -> Option<Matrix> {
+    let n = cov.len();
+    if (0..n).any(|i| cov[i][i] == 0.0) {
+        let matrix = Mat::new(n, n, cov.iter().flatten().copied().collect());
+        if !finite(&matrix) {
+            return None;
+        }
+        return invert(&matrix).map(|inv| inv.to_rows());
+    }
+    inverse_scaled(cov).map(|(inv, _)| inv)
 }
 
 fn covariance_determinant(cov: &Matrix, warnings: &mut Vec<String>) -> f64 {
@@ -1894,7 +1926,7 @@ impl Engine {
         }
         if print.inv {
             let inv_shown = if covariance {
-                inverse_scaled(sigma).map(|(inv, _)| inv)
+                covariance_inverse(sigma)
             } else {
                 inv.clone()
             };
