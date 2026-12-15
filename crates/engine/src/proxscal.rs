@@ -693,7 +693,7 @@ impl Engine {
                     }
                     done
                 }
-                _ => mds::finish(model, raw.clone()),
+                _ => mds::finish_proxscal(&problem, model, raw.clone()),
             };
             solutions.push((p, raw, done));
         }

@@ -1201,6 +1201,13 @@ pub(crate) fn first_positive(z: &mut Matrix) -> Vec<f64> {
         .collect()
 }
 
+pub(crate) fn finish_proxscal(problem: &Problem, model: Model, mut s: Solution) -> Solution {
+    // The minimized stress is invariant to a uniform rescaling, and a relaxed
+    // update can stop at a different scale. Fit the scale before orienting the solution.
+    dilate(problem, &s.dhat, &mut s.z, &s.a);
+    finish(model, s)
+}
+
 /// The solution in its output form (see the module notes).
 pub(crate) fn finish(model: Model, mut s: Solution) -> Solution {
     let n = s.z.len() as f64;
@@ -1390,6 +1397,52 @@ mod tests {
         assert!(s[10].iter().all(|v| (v - 1.0).abs() < 1e-12));
         for pair in s.windows(2) {
             assert!(pair[1].iter().zip(&pair[0]).all(|(b, a)| b >= &(a - 1e-12)));
+        }
+    }
+
+    #[test]
+    fn early_stops_report_distances_at_the_least_squares_scale() {
+        let prob = problem(
+            vec![
+                vec![0.0, 4.0, 7.0, 9.0],
+                vec![4.0, 0.0, 3.0, 5.0],
+                vec![7.0, 3.0, 0.0, 8.0],
+                vec![9.0, 5.0, 8.0, 0.0],
+            ],
+            Transform::Ratio,
+        );
+        let dhat = initial_dhat(&prob);
+        let start = vec![
+            vec![0.0, 0.0],
+            vec![2.0, 0.0],
+            vec![1.0, 3.0],
+            vec![2.0, 4.0],
+        ];
+        // Independent R majorization followed by the minimizing dilation.
+        for (max_iterations, expected) in [(1, 0.7381670750279595), (2, 0.8433100292373962)] {
+            let criteria = Criteria {
+                max_iterations,
+                diff_stress: 0.0,
+                min_stress: 0.0,
+                acceleration: true,
+            };
+            let s = iterate(
+                &prob,
+                Model::Identity,
+                &criteria,
+                start.clone(),
+                vec![identity(2)],
+                dhat.clone(),
+                None,
+            );
+            assert_eq!(s.history.len(), max_iterations + 1);
+            let s = finish_proxscal(&prob, Model::Identity, s);
+            // The loss along a uniform dilation has its minimum at scale one.
+            let moments = sums(&prob, &s.dhat, &spaces(&s.z, &s.a));
+            let dilation = moments.rho / moments.eta_x;
+            assert!((dilation - 1.0).abs() < 1e-12, "dilation {dilation}");
+            let distance = distances(&s.z)[0][1];
+            assert!((distance - expected).abs() < 1e-12, "distance {distance}");
         }
     }
 
