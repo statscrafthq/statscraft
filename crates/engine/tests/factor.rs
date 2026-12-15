@@ -1676,6 +1676,46 @@ fn covariance_matrix_input_can_have_a_zero_diagonal_and_an_inverse() {
 }
 
 #[test]
+fn covariance_matrix_input_can_exceed_the_range_of_diagonal_scaling() {
+    let mut engine = Engine::default();
+    let tables = run_on(
+        &mut engine,
+        "DATA LIST LIST /ROWTYPE_ (A8) VARNAME_ (A8) length width.
+BEGIN DATA.
+COV length 1E-320 1E100
+COV width 1E100 1E-320
+END DATA.
+FACTOR MATRIX=IN(COV=*) /METHOD=COVARIANCE /PRINT=DET INV
+ /CRITERIA=FACTORS(1) /ROTATION=NOROTATE.",
+    );
+    let det = number(&find(&tables, "Covariance Matrix").rows[0][0]);
+    let inverse = tables
+        .iter()
+        .find(|t| t.title == "Inverse of Covariance Matrix");
+    // The two-by-two determinant is dominated by the negative squared covariance.
+    // Dividing the adjugate by that determinant leaves two representable entries.
+    assert!(
+        (det / -1e200 - 1.0).abs() <= 1e-9 && inverse.is_some(),
+        "determinant {det:e}, inverse present {}, warnings {:?}",
+        inverse.is_some(),
+        engine.warnings()
+    );
+    let inverse = inverse.unwrap();
+    let length = row(inverse, "length");
+    let width = row(inverse, "width");
+    assert_eq!(length[0], 0.0);
+    assert_eq!(width[1], 0.0);
+    relative(length[1], 1e-100, "inverse length, width");
+    relative(width[0], 1e-100, "inverse width, length");
+    assert!(
+        !engine
+            .warnings()
+            .iter()
+            .any(|w| w.contains("singular and has no inverse"))
+    );
+}
+
+#[test]
 fn a_scaled_duplicate_still_has_zero_determinant_and_no_inverse() {
     let mut engine = Engine::default();
     let tables = run_on(
