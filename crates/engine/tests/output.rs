@@ -717,7 +717,7 @@ fn duplicate_xsave_commands_leave_every_file_in_the_pass_untouched() {
     let result = session().run(
         &format!(
             "WRITE OUTFILE='{}' /id.\nXSAVE OUTFILE='{}'.\n\
-             COMPUTE id = id + 58.\nxsa out='{}'.\nEXECUTE.",
+             DO IF id > 50.\nxsa out='{}'.\nEND IF.\nEXECUTE.",
             text.display(),
             file.display(),
             file.display(),
@@ -823,6 +823,53 @@ fn xsave_stops_before_writing_when_destinations_cannot_be_distinguished() {
         "{errors:?}"
     );
     assert_eq!(entries, 0);
+}
+
+#[test]
+fn xsave_writes_distinct_new_files_after_queued_text() {
+    let dir = folder("xsave-text");
+    let text = dir.join("queued.txt");
+    let first = dir.join("north.sav");
+    let second = dir.join("south.sav");
+    let unused = dir.join("unused.sav");
+    run(
+        &mut session(),
+        &format!(
+            "WRITE OUT='{}' /id.\nXSAVE OUT='{}'.\nCOMPUTE id = id + 29.\nXSAVE OUT='{}'.\n\
+             DO IF id > 50.\nXSAVE OUT='{}'.\nEND IF.\nEXECUTE.",
+            text.display(),
+            first.display(),
+            second.display(),
+            unused.display()
+        ),
+    );
+    let text = std::fs::read_to_string(text).unwrap();
+    let north = Dataset::read_sav(first).unwrap();
+    let south = Dataset::read_sav(second).unwrap();
+    assert!(!unused.exists());
+    std::fs::remove_dir_all(dir).unwrap();
+    assert_eq!(text.split_whitespace().collect::<Vec<_>>(), ["1", "2", "3"]);
+    assert_eq!(numbers(&north, "id"), [Some(1.0), Some(2.0), Some(3.0)]);
+    assert_eq!(numbers(&south, "id"), [Some(30.0), Some(31.0), Some(32.0)]);
+}
+
+#[test]
+fn xsave_keeps_the_dictionary_for_an_empty_data_pass() {
+    let dir = folder("xsave-empty-pass");
+    let file = dir.join("empty.sav");
+    let mut session = session();
+    run(&mut session, "SELECT IF id > 50.\nEXECUTE.");
+    run(
+        &mut session,
+        &format!("XSAVE OUT='{}'.\nEXECUTE.", file.display()),
+    );
+    let saved = Dataset::read_sav(file).unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+    assert_eq!(saved.case_count(), 0);
+    assert_eq!(
+        saved.variable_names().collect::<Vec<_>>(),
+        ["id", "name", "score"]
+    );
 }
 
 #[test]

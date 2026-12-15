@@ -1,6 +1,4 @@
-#[cfg(any(windows, test))]
 use crate::Error;
-#[cfg(any(windows, test))]
 use std::collections::HashSet;
 use std::ffi::OsStr;
 #[cfg(any(not(windows), test))]
@@ -11,7 +9,6 @@ use std::path::{Component, Path, PathBuf};
 #[cfg(not(windows))]
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-#[cfg(any(windows, test))]
 pub(super) fn absent_destinations<'a>(
     paths: impl IntoIterator<Item = &'a Path>,
 ) -> Result<HashSet<PathBuf>, Error> {
@@ -24,7 +21,6 @@ pub(super) fn absent_destinations<'a>(
     Ok(absent)
 }
 
-#[cfg(any(windows, test))]
 pub(super) fn check_before_write(
     path: &Path,
     initially_absent: &HashSet<PathBuf>,
@@ -38,7 +34,6 @@ pub(super) fn check_before_write(
     Ok(())
 }
 
-#[cfg(any(windows, test))]
 fn destination_exists(path: &Path) -> Result<bool, Error> {
     path.try_exists().map_err(|error| {
         Error(format!(
@@ -72,13 +67,14 @@ pub(super) fn same_destination(
     if !safe_lookup_component(a) || !safe_lookup_component(b) {
         return None;
     }
+    // An empty staging directory can allocate short names differently.
+    let alias = read_only_alias(folder, a, b);
     #[cfg(not(windows))]
-    if let Some(alias) = staging_outputs.and_then(|outputs| probe_names(folder, a, b, outputs)) {
-        return Some(alias);
-    }
+    let alias =
+        alias.or_else(|| staging_outputs.and_then(|outputs| probe_names(folder, a, b, outputs)));
     #[cfg(windows)]
     let _ = staging_outputs;
-    read_only_alias(folder, a, b)
+    alias
 }
 
 #[cfg(unix)]
@@ -825,6 +821,31 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn existing_destination_evidence_skips_staging() {
+        use std::fs::FileTimes;
+        use std::time::{Duration, UNIX_EPOCH};
+
+        let temp = create_stage(&std::env::temp_dir(), &[]).unwrap();
+        let existing = temp.path.join("WatershedEstimates.sav");
+        let absent = temp.path.join("OTHER~1.SAV");
+        fs::write(&existing, b"existing output").unwrap();
+        let directory = fs::File::open(&temp.path).unwrap();
+        directory
+            .set_times(
+                FileTimes::new().set_modified(UNIX_EPOCH + Duration::from_secs(1_700_000_000)),
+            )
+            .unwrap();
+        let before = directory.metadata().unwrap().modified().unwrap();
+        let result = same_destination(&existing, &absent, Some(&[]));
+        let after = directory.metadata().unwrap().modified().unwrap();
+        fs::remove_file(existing).unwrap();
+
+        assert_eq!(result, Some(false));
+        assert_eq!(after, before);
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn existing_entry_check_distinguishes_files_and_hard_links() {
         let temp = create_stage(&std::env::temp_dir(), &[]).unwrap();
         let first = temp.path.join("first.sav");
@@ -837,6 +858,7 @@ mod tests {
         assert_eq!(same_destination(&first, &third, None), Some(false));
         fs::hard_link(&first, &second).unwrap();
         assert_eq!(same_destination(&first, &second, None), Some(false));
+        assert_eq!(same_destination(&first, &second, Some(&[])), Some(false));
         fs::remove_file(first).unwrap();
         fs::remove_file(second).unwrap();
         fs::remove_file(third).unwrap();

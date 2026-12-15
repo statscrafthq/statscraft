@@ -54,9 +54,13 @@ pub(crate) enum CaseOutput {
         eject: bool,
         lines: Vec<String>,
     },
-    /// One case for XSAVE (no case at all for the pass on no case, which gives the
-    /// dictionary).
-    Case { xsave: Box<Xsave>, data: Dataset },
+    /// One case for XSAVE or the dictionary from the pass on no cases.
+    Case {
+        xsave: Box<Xsave>,
+        data: Dataset,
+        /// XSAVE outside a branch can write a dictionary without cases.
+        allow_empty: bool,
+    },
 }
 
 /// One thing placed on a line: a variable in a format, or a text.
@@ -294,6 +298,7 @@ impl Engine {
             self.case_outputs.push(CaseOutput::Case {
                 xsave: Box::new(xsave.clone()),
                 data,
+                allow_empty: self.blocks.is_empty(),
             });
         }
         Ok(tables)
@@ -586,7 +591,7 @@ impl Engine {
     pub(crate) fn emit_case_output(&mut self, outputs: Vec<CaseOutput>) -> Result<(), Error> {
         let mut tables: Vec<Table> = Vec::new();
         let mut texts: Vec<(PathBuf, Option<String>, bool, String)> = Vec::new();
-        let mut saves: Vec<(PathBuf, Box<Xsave>, Vec<Dataset>)> = Vec::new();
+        let mut saves: Vec<(PathBuf, Box<Xsave>, Vec<Dataset>, bool)> = Vec::new();
         for output in outputs {
             match output {
                 CaseOutput::Lines {
@@ -632,7 +637,11 @@ impl Engine {
                         text.push('\n');
                     }
                 }
-                CaseOutput::Case { xsave, data } => {
+                CaseOutput::Case {
+                    xsave,
+                    data,
+                    allow_empty,
+                } => {
                     let path = self.path(&xsave.outfile);
                     match saves.iter_mut().find(|s| s.0 == path) {
                         Some(save) if save.1 != xsave => {
@@ -642,7 +651,7 @@ impl Engine {
                             )));
                         }
                         Some(save) => save.2.push(data),
-                        None => saves.push((path, xsave, vec![data])),
+                        None => saves.push((path, xsave, vec![data], allow_empty)),
                     }
                 }
             }
@@ -651,26 +660,24 @@ impl Engine {
         if self.dry_run {
             return Ok(());
         }
-        #[cfg(windows)]
+        // A branch that never runs for a case can still have queued a dictionary.
+        saves.retain(|(_, _, parts, allow_empty)| {
+            *allow_empty || parts.iter().any(|part| part.case_count() != 0)
+        });
         let wrote_text = !texts.is_empty();
         for (path, encoding, bom, text) in texts {
             let bytes = encode(&text, encoding.as_deref(), bom)?;
             statscraft_data::write_bytes(&path, &bytes)
                 .map_err(|e| Error(format!("{}: {e}", path.display())))?;
         }
-        // An earlier Windows XSAVE can acquire a short name that matches a later target.
-        #[cfg(windows)]
+        // A filesystem can assign a short name that matches a later target.
         let initially_absent = if saves.len() > 1 {
-            snapshot_xsave_destinations(
-                saves.iter().map(|(path, _, _)| path.as_path()),
-                wrote_text,
-            )?
+            snapshot_xsave_destinations(saves.iter().map(|(path, ..)| path.as_path()), wrote_text)?
         } else {
             HashSet::new()
         };
-        for (path, xsave, parts) in saves {
+        for (path, xsave, parts, _) in saves {
             let data = Dataset::from_parts(&parts[0], &parts)?;
-            #[cfg(windows)]
             xsave_path::check_before_write(&path, &initially_absent)?;
             self.write_sav_file(&data, &path, crate::sav_compression(xsave.compression))?;
             if let Some(read_only) = xsave.read_only {
@@ -756,16 +763,17 @@ fn xsave_destination(mut path: PathBuf) -> PathBuf {
     }
 }
 
-#[cfg(any(windows, test))]
 fn snapshot_xsave_destinations<'a>(
     paths: impl Iterator<Item = &'a Path> + Clone,
     wrote_text: bool,
 ) -> Result<HashSet<PathBuf>, Error> {
     if wrote_text {
-        let refreshed = paths
+        let refreshed: Vec<_> = paths
             .clone()
-            .map(|path| (path, xsave_destination(path.to_path_buf())));
-        check_xsave_destinations(refreshed, None, false)
+            .map(|path| xsave_destination(path.to_path_buf()))
+            .collect();
+        let staging_outputs = (!cfg!(windows)).then_some(refreshed.as_slice());
+        check_xsave_destinations(paths.clone().zip(&refreshed), staging_outputs, false)
             .map_err(|error| Error(format!("after writing queued text output, {}", error.0)))?;
     }
     xsave_path::absent_destinations(paths)
@@ -786,8 +794,9 @@ fn xsave_rechecks_aliases_created_by_queued_text() {
         Some(false)
     );
 
-    fs::write(&first, b"queued text").unwrap();
     let paths = [first.as_path(), second.as_path()];
+    let distinct = snapshot_xsave_destinations(paths.into_iter(), true);
+    fs::write(&first, b"queued text").unwrap();
     assert_eq!(
         snapshot_xsave_destinations(paths.into_iter(), true).unwrap(),
         HashSet::from([second.clone()])
@@ -797,6 +806,7 @@ fn xsave_rechecks_aliases_created_by_queued_text() {
     let contents = fs::read(&first).unwrap();
     fs::remove_dir_all(dir).unwrap();
 
+    assert_eq!(distinct.unwrap(), HashSet::from([first, second]));
     let error = result.unwrap_err();
     assert!(
         error.0.contains("after writing queued text output")

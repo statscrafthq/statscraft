@@ -7947,18 +7947,17 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  A transformation: the file holds the cases as they reach XSAVE in the next procedure or\n\
                  EXECUTE (or the end of the run), with the variables of that moment, scratch variables\n\
                  left out. KEEP, DROP and RENAME as on SAVE. MAP lists the saved variables. Each file\n\
-                 can be the destination of only one XSAVE per data pass, including XSAVE commands in\n\
-                 separate DO IF branches. Use XSAVE outside DO REPEAT blocks.\n\
+                 can be the destination of only one XSAVE per data pass. The first check includes \
+                 commands in branches that receive no cases. Use XSAVE outside DO REPEAT blocks.\n\
                  Syntax checking compares identical destinations and known aliases without writing. \
                  Some aliases between new output paths can only be detected when XSAVE runs.\n\
                  Execution stops before writing any output for the pass if the first check \
                  cannot verify that destinations are distinct. Use separate directories or, on \
                  Unix, a directory that allows a private temporary subdirectory for this check.\n\
-                 On Windows, XSAVE checks names in the destination directory. After queued \
-                 text output is written, it checks again before writing any XSAVE files. \
-                 An earlier output can acquire a short file name during writing. \
-                 If a later XSAVE destination appears during writing, XSAVE stops before \
-                 replacing it and leaves earlier outputs on disk.\n\
+                 After queued text output is written, XSAVE rechecks the files it will write. \
+                 A branch that receives no cases writes no file. Some filesystems give new \
+                 files short names. If a previously absent XSAVE destination appears during \
+                 writing, XSAVE stops before replacing it and leaves earlier outputs on disk.\n\
                  Compression as on SAVE.",
         example: "XSAVE OUTFILE='wave2.sav' /DROP=tmp1 TO tmp5.",
         parse: output::xsave,
