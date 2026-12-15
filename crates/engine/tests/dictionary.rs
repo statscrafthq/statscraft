@@ -228,6 +228,36 @@ fn temp_dir(tag: &str) -> std::path::PathBuf {
 }
 
 #[test]
+fn scratch_file_rename_refuses_to_write_or_load_the_changed_dictionary() {
+    let dir = temp_dir("scratch-file-rename");
+    let input = dir.join("readings.sav");
+    let output = dir.join("renamed.sav");
+    let mut s = session();
+    s.dataset().unwrap().write_sav(&input).unwrap();
+    let save = s.run(
+        &format!("SAVE OUTFILE='{}' /REN=(score=#held).", output.display()),
+        None,
+    );
+    let get = s.run(
+        &format!("GET FILE='{}' /REN=(score=#held).", input.display()),
+        None,
+    );
+    let wrote_file = output.exists();
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    for result in [save, get] {
+        let errors = result.unwrap_err();
+        assert!(errors[0].message.contains("#held"), "{errors:?}");
+        assert!(errors[0].message.contains("scratch"), "{errors:?}");
+    }
+    assert!(!wrote_file);
+    assert_eq!(
+        numbers(s.dataset().unwrap(), "score"),
+        [Some(10.5), Some(20.0), None]
+    );
+}
+
+#[test]
 fn save_and_get_keep_drop_and_rename_and_apply_dictionary() {
     let dir = temp_dir("files");
     let path = |f: &str| dir.join(f).to_string_lossy().into_owned();

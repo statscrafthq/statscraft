@@ -1,6 +1,6 @@
 //! RENAME VARIABLES, and what the commands that create or rename variables share.
 
-use crate::{Engine, Error};
+use crate::{Engine, Error, rows::is_scratch};
 use statscraft_data::Dataset;
 use statscraft_syntax::VarItem;
 
@@ -94,6 +94,11 @@ impl Engine {
         if let Some(name) = duplicate(&new) {
             return Err(Error(format!(
                 "the new name {name} is given to two variables"
+            )));
+        }
+        if let Some(name) = new.iter().find(|name| is_scratch(name)) {
+            return Err(Error(format!(
+                "cannot rename a variable to the scratch name {name}"
             )));
         }
         // The dataset renames one variable at a time and refuses a name that is in use, so

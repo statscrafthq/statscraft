@@ -465,6 +465,23 @@ RENAME VARIABLES region = area weight = w.",
 }
 
 #[test]
+fn scratch_rename_rejects_the_whole_group_before_changing_data() {
+    let mut engine = Engine::default();
+    run(
+        &mut engine,
+        "DATA LIST LIST /reading backup.\nBEGIN DATA\n47 68\n92 35\nEND DATA.",
+    );
+    let message = error(&mut engine, "REN VAR (backup = copy) (reading = #held).");
+    assert!(
+        message.contains("#held") && message.contains("scratch"),
+        "{message}"
+    );
+    assert_eq!(names(&engine), ["reading", "backup"]);
+    assert_eq!(show(&engine, "reading", 2), "47 92");
+    assert_eq!(show(&engine, "backup", 2), "68 35");
+}
+
+#[test]
 fn delete_variables_and_weight() {
     let mut engine = weighted();
     run(
