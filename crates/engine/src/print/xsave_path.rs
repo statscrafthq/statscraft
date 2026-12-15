@@ -215,7 +215,11 @@ impl EmptyDirectory {
         ) else {
             return false;
         };
-        windows::directory_case(&parent) == windows::directory_case(&child)
+        matching_case_settings(
+            windows::directory_case(&parent),
+            windows::directory_case(&child),
+            || windows::volume_supports_sensitive_search(&parent),
+        )
     }
 
     #[cfg(not(windows))]
@@ -304,6 +308,19 @@ fn read_only_alias(folder: &Path, a: &OsStr, b: &OsStr) -> Option<bool> {
         _ => windows::case_alias(folder, a, b),
         #[cfg(not(windows))]
         _ => None,
+    }
+}
+
+#[cfg(any(windows, test))]
+fn matching_case_settings(
+    parent: Option<bool>,
+    child: Option<bool>,
+    volume_supports_sensitive_search: impl FnOnce() -> Option<bool>,
+) -> bool {
+    match (parent, child) {
+        (Some(parent), Some(child)) => parent == child,
+        (Some(true), _) | (_, Some(true)) => false,
+        _ => volume_supports_sensitive_search() == Some(false),
     }
 }
 
@@ -529,12 +546,16 @@ mod windows {
         (result != 0).then_some(flags)
     }
 
-    pub(super) fn case_alias(folder: &Path, a: &OsStr, b: &OsStr) -> Option<bool> {
+    pub(super) fn volume_supports_sensitive_search(directory: &File) -> Option<bool> {
         const CASE_SENSITIVE_SEARCH: u32 = 1;
+        volume_flags(directory).map(|flags| flags & CASE_SENSITIVE_SEARCH != 0)
+    }
+
+    pub(super) fn case_alias(folder: &Path, a: &OsStr, b: &OsStr) -> Option<bool> {
         let directory = open_directory(folder).ok()?;
         super::case_alias_from_settings(
             directory_case(&directory),
-            || volume_flags(&directory).map(|flags| flags & CASE_SENSITIVE_SEARCH != 0),
+            || volume_supports_sensitive_search(&directory),
             || equal_ignoring_case(a, b),
         )
     }
@@ -614,6 +635,28 @@ mod windows {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_staging_requires_matching_case_settings() {
+        for (parent, child, volume, expected) in [
+            (None, None, None, false),
+            (None, None, Some(true), false),
+            (None, None, Some(false), true),
+            (Some(false), None, Some(false), true),
+            (None, Some(false), Some(false), true),
+            (Some(false), None, Some(true), false),
+            (Some(true), None, Some(false), false),
+            (Some(true), Some(false), Some(false), false),
+            (Some(true), Some(true), None, true),
+            (Some(false), Some(false), None, true),
+        ] {
+            assert_eq!(
+                matching_case_settings(parent, child, || volume),
+                expected,
+                "parent={parent:?}, child={child:?}, volume={volume:?}"
+            );
+        }
+    }
 
     #[test]
     fn windows_read_only_alias_uses_directory_then_volume_case_settings() {
