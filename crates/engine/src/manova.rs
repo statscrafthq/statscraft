@@ -25,6 +25,9 @@
 //!   regression against the adjusted error.
 //! - Multivariate tests from the eigenvalues of H E^-1: Pillai, Hotelling, Wilks (Rao's F)
 //!   and Roy's largest root as lambda / (1 + lambda) without an F.
+//! - With a continuous DESIGN term, PMEANS averages each cell's fitted values using the case
+//!   weights. Adjusted means use the design part of the full fit, and estimated means use the
+//!   fit with only the design terms.
 
 use crate::descriptives::{case_weights, number};
 use crate::dist::{f_p, f_quantile, t_p, t_quantile};
@@ -1554,11 +1557,6 @@ impl Engine {
                     ));
                 }
                 if let Some(pm) = &d.pmeans {
-                    if continuous {
-                        return Err(err(
-                            "PMEANS is not available when DESIGN names a continuous variable",
-                        ));
-                    }
                     let keep: Vec<usize> = match &pm.variables {
                         None => (0..p).collect(),
                         Some(items) => self
@@ -1582,32 +1580,6 @@ impl Engine {
                             .push(cap("MANOVA skips PMEANS because this design uses MUPLUS"));
                     } else {
                         let (design_only, design_swept) = sweep_in_order(&zwz, &all, EPS);
-                        if pm.plot {
-                            let predicted: Vec<(String, Vec<f64>)> = s
-                                .groups()
-                                .iter()
-                                .map(|g| {
-                                    let i = s
-                                        .cases
-                                        .iter()
-                                        .position(|c| std::ptr::eq(c, g[0]))
-                                        .expect("a case of the cell");
-                                    (
-                                        plots::cell_label(s.factors, &g[0].levels),
-                                        keep.iter()
-                                            .map(|&j| fit(&x, (&full, &swept), nx + j, i))
-                                            .collect(),
-                                    )
-                                })
-                                .collect();
-                            let kept: Vec<String> =
-                                keep.iter().map(|&j| names[j].clone()).collect();
-                            let mut chart = plots::pmeans_chart(&kept, &predicted);
-                            if !caption.is_empty() {
-                                chart.title = format!("{}; {caption}", chart.title);
-                            }
-                            s.charts.borrow_mut().push(chart);
-                        }
                         out.extend(predicted_means(
                             s,
                             &x,
@@ -1620,6 +1592,8 @@ impl Engine {
                             &pm.tables,
                             &cov,
                             &cap(&error_name(default)),
+                            continuous,
+                            pm.plot.then_some(caption),
                         )?);
                     }
                 }
@@ -3700,7 +3674,7 @@ fn pmeans_factor(s: &Setup, name: &str) -> Result<usize, Error> {
 }
 
 /// Observed and predicted cell means of each dependent with the residuals, and with TABLES the
-/// adjusted means collapsed over the other factors.
+/// adjusted means collapsed over the other factors. PLOT uses the same adjusted cell means.
 #[allow(clippy::too_many_arguments)]
 fn predicted_means(
     s: &Setup,
@@ -3714,24 +3688,39 @@ fn predicted_means(
     specs: &[Vec<String>],
     cov: &Matrix,
     caption: &str,
+    continuous: bool,
+    plot_caption: Option<&str>,
 ) -> Result<Vec<Table>, Error> {
-    let groups = s.groups();
+    // Keep fitted design rows aligned with the cases, in the same cell order as Setup::groups.
+    let mut by_cell = std::collections::BTreeMap::<usize, Vec<usize>>::new();
+    for (i, c) in s.cases.iter().enumerate() {
+        by_cell.entry(c.cell).or_default().push(i);
+    }
+    let groups: Vec<_> = by_cell.into_values().collect();
     let mut rows = Vec::new();
     // each kept dependent's adjusted mean in each cell, with the cell's weight
     let mut adjusted: Vec<Vec<(f64, f64)>> = Vec::new();
     for &j in keep {
         let mut cells = Vec::new();
-        for g in &groups {
-            let w: f64 = g.iter().map(|c| c.w).sum();
-            let obs = g.iter().map(|c| c.w * c.v[dv[j]]).sum::<f64>() / w;
-            let i = s
-                .cases
-                .iter()
-                .position(|c| std::ptr::eq(c, g[0]))
-                .expect("a case of the cell");
-            let (adj, est) = (fit(x, full, nx + j, i), fit(x, design_only, nx + j, i));
+        for group in &groups {
+            let cases = group.iter().map(|&i| &s.cases[i]);
+            let w: f64 = cases.clone().map(|c| c.w).sum();
+            let obs = cases.map(|c| c.w * c.v[dv[j]]).sum::<f64>() / w;
+            let cell_fit = |model| {
+                if continuous {
+                    group
+                        .iter()
+                        .map(|&i| s.cases[i].w * fit(x, model, nx + j, i))
+                        .sum::<f64>()
+                        / w
+                } else {
+                    // Factor-only designs have one fitted design value throughout the cell.
+                    fit(x, model, nx + j, group[0])
+                }
+            };
+            let (adj, est) = (cell_fit(full), cell_fit(design_only));
             let mut row = vec![text(names[j].clone())];
-            row.extend(levels_text(s.factors, &g[0].levels));
+            row.extend(levels_text(s.factors, &s.cases[group[0]].levels));
             row.extend(
                 [obs, adj, est, obs - est, (obs - est) / cov[j][j].sqrt()].map(|v| number(Some(v))),
             );
@@ -3756,13 +3745,30 @@ fn predicted_means(
         rows,
         Some(caption.to_string()),
     )];
+    if let Some(plot_caption) = plot_caption {
+        let predicted: Vec<_> = groups
+            .iter()
+            .enumerate()
+            .map(|(i, group)| {
+                let label = plots::cell_label(s.factors, &s.cases[group[0]].levels);
+                let fits = adjusted.iter().map(|cells| cells[i].0).collect();
+                (label, fits)
+            })
+            .collect();
+        let kept: Vec<_> = keep.iter().map(|&j| names[j].clone()).collect();
+        let mut chart = plots::pmeans_chart(&kept, &predicted);
+        if !plot_caption.is_empty() {
+            chart.title = format!("{}; {plot_caption}", chart.title);
+        }
+        s.charts.borrow_mut().push(chart);
+    }
     for spec in specs {
         let fs: Vec<usize> = spec
             .iter()
             .map(|n| pmeans_factor(s, n))
             .collect::<Result<_, _>>()?;
         let key = |c: &Case| -> Vec<usize> { fs.iter().map(|&f| c.levels[f]).collect() };
-        let mut keys: Vec<Vec<usize>> = groups.iter().map(|g| key(g[0])).collect();
+        let mut keys: Vec<Vec<usize>> = groups.iter().map(|g| key(&s.cases[g[0]])).collect();
         keys.sort();
         keys.dedup();
         let mut rows = Vec::new();
@@ -3771,7 +3777,7 @@ fn predicted_means(
                 let mine: Vec<(f64, f64)> = groups
                     .iter()
                     .zip(cells)
-                    .filter(|(g, _)| key(g[0]) == *k)
+                    .filter(|(g, _)| key(&s.cases[g[0]]) == *k)
                     .map(|(_, c)| *c)
                     .collect();
                 let w: f64 = mine.iter().map(|c| c.1).sum();

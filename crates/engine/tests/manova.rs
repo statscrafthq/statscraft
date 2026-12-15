@@ -1352,6 +1352,123 @@ fn muplus_suppresses_pmeans_only_for_its_design() {
 }
 
 #[test]
+fn continuous_pmeans_uses_weighted_fits_for_cells_tables_and_plot() {
+    // The oracle fits each dependent with R's lm using the case weights.
+    let (charts, tables) = charts_of(&format!(
+        "{DATA}\nCOMPUTE w = 0.5 + (y3 > 12).\nWEIGHT BY w.\n\
+         MANOVA y1 y2 BY a(1,3) b(1,2) WITH x y3 /ANALYSIS=y1 y2 WITH y3 \
+         /PME=TABLES(a) PLO /RES=CAS /DES a b x."
+    ));
+    let pm = "Observed and Predicted Means";
+    let combined = "Combined Adjusted Means";
+    let cases = "Observed and Predicted Values for Each Case";
+    check(
+        &tables,
+        &[
+            (pm, "y1 / 1 / 2", "Obs. Mean", 19.325),
+            (pm, "y1 / 1 / 2", "Adj. Mean", 17.6594509503711),
+            (pm, "y1 / 1 / 2", "Est. Mean", 19.0021849648933),
+            (pm, "y1 / 1 / 2", "Raw Resid.", 0.322815035106704),
+            (pm, "y1 / 1 / 2", "Std. Resid.", 0.162340911771831),
+            (pm, "y2 / 2 / 2", "Adj. Mean", 39.4024939903229),
+            (pm, "y2 / 2 / 2", "Est. Mean", 41.2623562853971),
+            (pm, "y2 / 2 / 2", "Std. Resid.", -0.0438174642027978),
+            (combined, "y1 / 1", "Weighted Mean", 16.4451285928399),
+            (combined, "y1 / 1", "Unweighted Mean", 16.7284704762639),
+            (combined, "y2 / 1", "Weighted Mean", 36.7543728324309),
+            (combined, "y2 / 1", "Unweighted Mean", 37.2519218680808),
+            (cases, "1 / y1", "Predicted", 17.3627216220994),
+            (cases, "1 / y1", "Std. Resid.", 1.07481896084523),
+            (cases, "1 / y2", "Predicted", 37.6430107074223),
+        ],
+    );
+    let means = points(chart(&charts, "MANOVA: predicted means of the cells"));
+    assert_eq!(means.len(), 12);
+    for (point, cell) in [(1, "y1 / 1 / 2"), (9, "y2 / 2 / 2")] {
+        let expected = value(&tables, pm, cell, "Adj. Mean");
+        assert!((means[point].1 - expected).abs() < 1e-9, "{means:?}");
+    }
+}
+
+#[test]
+fn continuous_pmeans_fits_each_split_with_its_own_nonempty_cells() {
+    let tables = run(&format!(
+        "{DATA}\nCOMPUTE g = (y3 > 12).\nSORT CASES BY g.\nSPLIT FILE BY g.\n\
+         MANOVA y1 BY a(1,3) b(1,2) WITH x /ANALYSIS=y1 /PMEANS /DESIGN a b x."
+    ));
+    let pm = "Observed and Predicted Means";
+    check(
+        &tables,
+        &[
+            (pm, "0 / y1 / 1 / 2", "Adj. Mean", 16.58),
+            (pm, "0 / y1 / 3 / 2", "Std. Resid.", 0.0),
+            (pm, "1 / y1 / 1 / 2", "Obs. Mean", 23.9),
+            (pm, "1 / y1 / 1 / 2", "Adj. Mean", 21.7144012824317),
+            (pm, "1 / y1 / 1 / 2", "Std. Resid.", 1.0319955346642),
+            (pm, "1 / y1 / 2 / 2", "Est. Mean", 20.9942617831815),
+        ],
+    );
+}
+
+#[test]
+fn continuous_designs_respect_muplus_suppression_and_validation() {
+    let head = format!("{DATA}\nMANOVA y1 BY a(1,3) b(1,2) WITH x /ANALYSIS=y1");
+    let (mut engine, tables) = crate::common::engine_run(&format!(
+        "{head} /PMEANS=TABLES(a) PLOT /RESIDUALS=CASEWISE PLOT \
+         /DESIGN MUPLUS a b x /DESIGN a b x."
+    ));
+    let pm = "Observed and Predicted Means";
+    for title in [pm, "Combined Adjusted Means"] {
+        let found: Vec<_> = tables.iter().filter(|t| t.title == title).collect();
+        assert_eq!(found.len(), 1, "{title}");
+        assert!(found[0].caption.as_ref().unwrap().ends_with("Design 2"));
+    }
+    check(
+        &tables,
+        &[(pm, "y1 / 1 / 1", "Adj. Mean", 17.0262460711874)],
+    );
+    let cases = "Observed and Predicted Values for Each Case";
+    for design in ["Design 1", "Design 2"] {
+        let casewise = tables
+            .iter()
+            .find(|t| t.title == cases && t.caption.as_ref().unwrap().ends_with(design))
+            .expect(design);
+        check(
+            std::slice::from_ref(casewise),
+            &[
+                (cases, "1", "Predicted", 17.0473569141512),
+                (cases, "1", "Std. Resid.", 1.27281572479715),
+            ],
+        );
+    }
+    let charts = engine.take_charts();
+    assert_eq!(charts.len(), 11);
+    chart(&charts, "MANOVA: predicted means of the cells; Design 2");
+    for design in ["Design 1", "Design 2"] {
+        let residuals = points(chart(
+            &charts,
+            &format!("MANOVA: standardized residuals of y1 against predicted values; {design}"),
+        ));
+        assert_eq!(residuals.len(), 33);
+        assert!((residuals[0].0 - 17.0473569141512).abs() < 1e-9);
+        assert!((residuals[0].1 - 1.27281572479715).abs() < 1e-9);
+    }
+    assert!(
+        engine
+            .warnings()
+            .iter()
+            .any(|w| w.contains("MUPLUS") && w.contains("Design 1"))
+    );
+    for (request, expected) in [
+        ("TABLES(x)", "not a factor"),
+        ("VARIABLES(x)", "not a dependent variable"),
+    ] {
+        let error = run_error(&format!("{head} /PMEANS={request} /DESIGN MUPLUS a b x."));
+        assert!(error.to_lowercase().contains(expected), "{error}");
+    }
+}
+
+#[test]
 fn covariates_that_vary_over_the_times() {
     // R: lm of the transformed scores on the groups and the same transformation of v4 to v6
     let t = run(&format!(
