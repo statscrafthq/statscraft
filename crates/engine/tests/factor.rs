@@ -1768,6 +1768,53 @@ FACTOR MATRIX=IN(COV=*) /METHOD=COVARIANCE /PRINT=DET INV
 }
 
 #[test]
+fn covariance_matrix_input_keeps_inverse_entries_that_fit() {
+    let mut engine = Engine::default();
+    let tables = run_on(
+        &mut engine,
+        "DATA LIST LIST /ROWTYPE_ (A8) VARNAME_ (A8) length width.
+BEGIN DATA.
+COV length 0 1E-120
+COV width 1E-120 1E210
+END DATA.
+FACTOR MATRIX=IN(COV=*) /METHOD=COVARIANCE /PRINT=DET INV
+ /CRITERIA=FACTORS(1) /ROTATION=NOROTATE.",
+    );
+    let det = number(&find(&tables, "Covariance Matrix").rows[0][0]);
+    let inverse = tables
+        .iter()
+        .find(|t| t.title == "Inverse of Covariance Matrix");
+    // The determinant is minus the squared covariance. In the inverse, the
+    // first diagonal would be -1E450 and the covariance entries are 1E120.
+    assert!(
+        (det / -1e-240 - 1.0).abs() <= 1e-9 && inverse.is_some(),
+        "determinant {det:e}, inverse present {}, warnings {:?}",
+        inverse.is_some(),
+        engine.warnings()
+    );
+    let inverse = inverse.unwrap();
+    let start = inverse.row_headers;
+    assert_eq!(inverse.rows[0][start], Cell::Empty);
+    relative(
+        number(&inverse.rows[0][start + 1]),
+        1e120,
+        "inverse length, width",
+    );
+    let width = row(inverse, "width");
+    relative(width[0], 1e120, "inverse width, length");
+    assert_eq!(width[1], 0.0);
+    let warnings = engine.warnings();
+    assert!(warnings.iter().any(|w| {
+        w.contains("inverse of the covariance matrix") && w.contains("beyond the range")
+    }));
+    assert!(
+        !warnings
+            .iter()
+            .any(|w| w.contains("singular and has no inverse"))
+    );
+}
+
+#[test]
 fn a_scaled_duplicate_still_has_zero_determinant_and_no_inverse() {
     let mut engine = Engine::default();
     let tables = run_on(

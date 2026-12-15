@@ -30,8 +30,6 @@ use crate::descriptives::{case_weights, number};
 use crate::dist::{chi_square_p, t_p};
 use crate::matrix::{Matrix, inverse, inverse_scaled, multiply, symmetric_eigen, transpose};
 use crate::matrix_file::MatrixRows;
-use crate::matrix_functions::{finite, invert, unit_scale};
-use crate::matrix_lang::Mat;
 use crate::means::is_valid;
 use crate::npar_tests::text;
 use crate::{Cell, Engine, Error, Table};
@@ -561,10 +559,62 @@ fn covariance_exceeds_correlation_bound(cov: &Matrix, sd: &[f64]) -> bool {
     })
 }
 
+fn scale_by_power_of_two(value: f64, power: i32) -> f64 {
+    let step = power.clamp(f64::MIN_EXP - 1, f64::MAX_EXP - 1);
+    let value = if step == power {
+        value
+    } else {
+        scale_by_power_of_two(value, power - step)
+    };
+    value * 2f64.powi(step)
+}
+
+fn equilibrate_covariance(cov: &Matrix) -> Option<(Matrix, Vec<i32>, Vec<i32>)> {
+    if cov.iter().flatten().any(|v| !v.is_finite()) {
+        return None;
+    }
+    let scale_power = |log_size: f64| {
+        if log_size.is_finite() {
+            -(log_size.round() as i32)
+        } else {
+            0
+        }
+    };
+    let rows: Vec<_> = cov
+        .iter()
+        .map(|row| {
+            let size = row.iter().map(|v| v.abs()).fold(0.0, f64::max);
+            scale_power(size.log2())
+        })
+        .collect();
+    // Measure the columns before applying the row powers, which could
+    // otherwise round a small entry to zero before it can be scaled up.
+    let columns: Vec<_> = (0..cov.len())
+        .map(|j| {
+            let log_size = cov
+                .iter()
+                .zip(&rows)
+                .map(|(row, &r)| row[j].abs().log2() + f64::from(r))
+                .fold(f64::NEG_INFINITY, f64::max);
+            scale_power(log_size)
+        })
+        .collect();
+    let scaled = cov
+        .iter()
+        .zip(&rows)
+        .map(|(row, &r)| {
+            row.iter()
+                .zip(&columns)
+                .map(|(&v, &c)| scale_by_power_of_two(v, r + c))
+                .collect()
+        })
+        .collect();
+    Some((scaled, rows, columns))
+}
+
 /// The sign and log magnitude of a covariance determinant, shared with the parallel models.
 /// Equilibrate the matrix and sum the logs of the pivots.
 pub(crate) fn covariance_log_determinant(cov: &Matrix) -> Option<(f64, f64)> {
-    let n = cov.len();
     if let Some(sd) = covariance_diagonal_scaling(cov) {
         let scaled = cov
             .iter()
@@ -585,21 +635,9 @@ pub(crate) fn covariance_log_determinant(cov: &Matrix) -> Option<(f64, f64)> {
 
     // A weak diagonal can inflate entries enough to obscure a pivot in
     // another column. Use row and column magnitudes to scale the matrix.
-    if cov.iter().flatten().any(|v| !v.is_finite()) {
-        return None;
-    }
-    let mut scaled = cov.clone();
-    let mut adjustment = 0.0;
-    for row in &mut scaled {
-        let scale = unit_scale(row.iter().map(|v| v.abs()).fold(0.0, f64::max));
-        row.iter_mut().for_each(|v| *v *= scale);
-        adjustment -= scale.ln();
-    }
-    for j in 0..n {
-        let scale = unit_scale(scaled.iter().map(|row| row[j].abs()).fold(0.0, f64::max));
-        scaled.iter_mut().for_each(|row| row[j] *= scale);
-        adjustment -= scale.ln();
-    }
+    let (scaled, rows, columns) = equilibrate_covariance(cov)?;
+    let total_power = rows.into_iter().chain(columns).map(f64::from).sum::<f64>();
+    let adjustment = -total_power * std::f64::consts::LN_2;
     pivot_log_determinant(scaled, adjustment)
 }
 
@@ -637,12 +675,20 @@ fn covariance_inverse(cov: &Matrix) -> Option<Matrix> {
             return result;
         }
     }
-    let n = cov.len();
-    let matrix = Mat::new(n, n, cov.iter().flatten().copied().collect());
-    if !finite(&matrix) {
-        return None;
-    }
-    invert(&matrix).map(|inv| inv.to_rows())
+    let (scaled, rows, columns) = equilibrate_covariance(cov)?;
+    let (inv, _) = inverse(&scaled)?;
+    // If the scaled matrix is R A C, the original inverse is C (R A C)^-1 R.
+    Some(
+        inv.into_iter()
+            .zip(columns)
+            .map(|(row, c)| {
+                row.into_iter()
+                    .zip(&rows)
+                    .map(|(v, &r)| scale_by_power_of_two(v, c + r))
+                    .collect()
+            })
+            .collect(),
+    )
 }
 
 fn covariance_determinant(cov: &Matrix, warnings: &mut Vec<String>) -> f64 {
@@ -1968,18 +2014,27 @@ impl Engine {
                 "correlation"
             };
             match &inv_shown {
-                Some(inv) => tables.push(square_table(
-                    &format!(
-                        "Inverse of {} Matrix",
-                        if covariance {
-                            "Covariance"
-                        } else {
-                            "Correlation"
-                        }
-                    ),
-                    names,
-                    &[("", inv.clone(), false)],
-                )),
+                Some(inv) => {
+                    if covariance && inv.iter().flatten().any(|v| !v.is_finite()) {
+                        warnings.push(
+                            "FACTOR: entries in the inverse of the covariance matrix that are \
+                             beyond the range of numbers are left empty"
+                                .into(),
+                        );
+                    }
+                    tables.push(square_table(
+                        &format!(
+                            "Inverse of {} Matrix",
+                            if covariance {
+                                "Covariance"
+                            } else {
+                                "Correlation"
+                            }
+                        ),
+                        names,
+                        &[("", inv.clone(), false)],
+                    ));
+                }
                 None => warnings.push(format!(
                     "FACTOR: the {which} matrix is singular and has no inverse"
                 )),
