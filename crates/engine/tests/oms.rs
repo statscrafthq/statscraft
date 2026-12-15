@@ -300,28 +300,134 @@ FREQUENCIES score /STATISTICS=MEAN.";
 }
 
 #[test]
-fn outputset_keeps_selected_output_visible_when_the_folder_becomes_unusable() {
+fn outputset_continues_other_writes_and_numbers_only_successes() {
     let dir = folder("outputset-write-failure");
     let destination = dir.join("tables");
+    let healthy = dir.join("healthy");
     let mut session = Session::default();
     run(&mut session, DATA);
     run(
         &mut session,
         &format!(
             "OMS /SELECT TABLES /IF SUBTYPES=['Statistics']
- /DESTINATION FORMAT=SAV OUTPUTSET=SUBTYPES FOLDER='{}' VIEWER=NO.",
-            path_text(&destination)
+ /DESTINATION FORMAT=SAV OUTPUTSET=SUBTYPES FOLDER='{}' VIEWER=NO NUMBERED.
+OMS /SELECT TABLES /IF SUBTYPES=['Statistics' 'Frequencies']
+ /DESTINATION FORMAT=SAV OUTPUTSET=SUBTYPES FOLDER='{}' VIEWER=NO NUMBERED.
+OMS /SELECT WARNINGS /DESTINATION VIEWER=NO.",
+            path_text(&destination),
+            path_text(&healthy)
         ),
     );
     std::fs::remove_dir(&destination).unwrap();
     std::fs::write(&destination, b"keep this").unwrap();
 
-    let (tables, warnings) = run(&mut session, "FREQUENCIES score /STATISTICS=MEAN.");
-    assert_eq!(titles(&tables), ["Statistics", "score"]);
+    let (tables, warnings) = run(
+        &mut session,
+        "FREQUENCIES score /STATISTICS=MEAN /PERCENTILES=25 /FORMAT=DVALUE.",
+    );
+    let stats = healthy.join("Statistics.sav");
+    let frequencies = healthy.join("Frequencies.sav");
+    assert!(
+        stats.is_file() && frequencies.is_file(),
+        "the second request should write both tables"
+    );
+    let first = cases(&stats);
+    assert!(first.iter().all(|row| row.contains("TableNumber_=1 ")));
+    assert!(first.iter().any(|row| row.ends_with("score=2.6")));
+    let second = cases(&frequencies);
+    assert!(second.iter().all(|row| row.contains("TableNumber_=2 ")));
+    assert!(second[0].contains("Frequency=1 Percent=20 "));
+    assert_eq!(titles(&tables), ["Statistics"]);
     assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert!(warnings[0].starts_with("OMS: cannot stage output"));
     assert_eq!(std::fs::read(&destination).unwrap(), b"keep this");
-    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+
+    std::fs::remove_file(&destination).unwrap();
+    std::fs::create_dir(&destination).unwrap();
+    let (tables, warnings) = run(&mut session, "FREQUENCIES grp /STATISTICS=MEAN.");
+    assert!(tables.is_empty() && warnings.is_empty(), "{warnings:?}");
+    let recovered = cases(&destination.join("Statistics.sav"));
+    assert!(recovered.iter().all(|row| row.contains("TableNumber_=1 ")));
+    assert!(recovered.iter().any(|row| row.ends_with("grp=1.4")));
+    let continued = cases(&healthy.join("Statistics_1.sav"));
+    assert!(continued.iter().all(|row| row.contains("TableNumber_=3 ")));
+    assert!(continued.iter().any(|row| row.ends_with("grp=1.4")));
+    let continued = cases(&healthy.join("Frequencies_1.sav"));
+    assert!(continued.iter().all(|row| row.contains("TableNumber_=4 ")));
+    assert!(continued[0].contains("Frequency=3 Percent=60 "));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn failed_shared_outfile_allows_outputset_and_retains_its_tables_for_retry() {
+    let dir = folder("outputset-with-failed-outfile");
+    let outfile = dir.join("missing").join("combined.sav");
+    let outputset = dir.join("single");
+    let mut session = Session::default();
+    run(&mut session, DATA);
+    let (tables, warnings) = run(
+        &mut session,
+        &format!(
+            "OMS /SELECT TABLES /IF SUBTYPES=['Statistics']
+ /DESTINATION FORMAT=SAV OUTFILE='{outfile}' VIEWER=NO NUMBERED.
+OMS /SELECT TABLES /IF COMMANDS=['Frequencies'] SUBTYPES=['Statistics']
+ /DESTINATION FORMAT=SAV OUTFILE='{outfile}' VIEWER=NO.
+OMS /SELECT TABLES /IF SUBTYPES=['Frequencies']
+ /DESTINATION FORMAT=SAV OUTPUTSET=SUBTYPES FOLDER='{}' VIEWER=NO.
+FREQUENCIES score /STATISTICS=MEAN.",
+            path_text(&outputset),
+            outfile = path_text(&outfile)
+        ),
+    );
+    let frequency = outputset.join("Frequencies.sav");
+    assert!(frequency.is_file(), "the OUTPUTSET should write its table");
+    assert!(cases(&frequency)[0].contains("Frequency=1 Percent=20 "));
+    assert_eq!(titles(&tables), ["Statistics"]);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].starts_with("OMS: "), "{warnings:?}");
+    assert!(!outfile.exists());
+
+    std::fs::create_dir(outfile.parent().unwrap()).unwrap();
+    let (tables, warnings) = run(&mut session, "FREQUENCIES grp /STATISTICS=MEAN.");
+    assert!(tables.is_empty() && warnings.is_empty(), "{warnings:?}");
+    let shared = cases(&outfile);
+    assert_eq!(shared.len(), 6);
+    assert!(shared[2].contains("TableNumber_=1 ") && shared[2].contains("score=2.6"));
+    assert!(shared[5].contains("TableNumber_=2 ") && shared[5].contains("grp=1.4"));
+    assert!(outputset.join("Frequencies_1.sav").is_file());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn end_of_run_oms_routing_keeps_the_failed_item_and_its_warning() {
+    let dir = folder("outputset-late");
+    let outfile = dir.join("missing").join("out.txt");
+    let mut session = Session::default();
+    run(&mut session, DATA);
+    let (tables, warnings) = run(
+        &mut session,
+        &format!(
+            "OMS /SELECT TABLES /IF COMMANDS=['Print']
+ /DESTINATION FORMAT=TEXT OUTFILE='{}' VIEWER=NO.
+OMS /SELECT TABLES /IF COMMANDS=['Print']
+ /DESTINATION FORMAT=SAV OUTPUTSET=SUBTYPES FOLDER='{}' VIEWER=NO.
+PRINT /score (F1.0).",
+            path_text(&outfile),
+            path_text(&dir)
+        ),
+    );
+    let file = dir.join("Text output.sav");
+    assert!(
+        file.is_file(),
+        "the OUTPUTSET should write the flushed table"
+    );
+    let exported = cases(&file);
+    assert_eq!(exported.len(), 5);
+    assert!(exported[0].ends_with("Line=1") && exported[4].ends_with("Line=5"));
+    assert_eq!(titles(&tables), ["Text output"]);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].starts_with("OMS: "), "{warnings:?}");
+    assert!(!outfile.exists());
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

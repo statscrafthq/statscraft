@@ -51,7 +51,7 @@
 //!   give a warning; such a request writes nothing and hides nothing, and only
 //!   OMSINFO lists it. Its other keywords that change nothing give a warning unless NOWARN.
 //! - A request without TAG is named $Oms1, $Oms2, ... in start order.
-//! - A failed write warns and keeps the command's output visible.
+//! - A failed write warns and keeps the affected items visible. Other writes continue.
 
 use crate::output_docs::Shown;
 use crate::output_modify::ALIASES;
@@ -1008,15 +1008,11 @@ impl Engine {
     /// Sends the output of one command to the requests in force and takes out of `tables`, the
     /// charts and the warnings what a request keeps out of the results. With `whole` false
     /// only `tables` are looked at: the tables a run printed at its end.
-    pub(crate) fn route_output(
-        &mut self,
-        command: &str,
-        tables: &mut Vec<Table>,
-        whole: bool,
-    ) -> Result<(), Error> {
+    pub(crate) fn route_output(&mut self, command: &str, tables: &mut Vec<Table>, whole: bool) {
         if self.oms.requests.is_empty() {
-            return Ok(());
+            return;
         }
+        let warning_count = self.warnings.len();
         let texts = ["ECHO", "TITLE", "SUBTITLE"].contains(&command);
         let mut items: Vec<Item> = tables
             .iter()
@@ -1039,7 +1035,7 @@ impl Engine {
                 subtype: None,
                 what: What::Chart(i),
             }));
-            if !self.warnings.is_empty() {
+            if warning_count != 0 {
                 items.push(Item {
                     kind: OmsKind::Warnings,
                     label: "Warnings".into(),
@@ -1070,7 +1066,7 @@ impl Engine {
                 .collect(),
             ..Table::default()
         };
-        let mut touched: Vec<String> = Vec::new();
+        let mut touched: Vec<(String, Vec<usize>)> = Vec::new();
         let mut singles = Vec::new();
         let mut notes = Vec::new();
         for (key, i, nowarn) in sent {
@@ -1144,12 +1140,22 @@ impl Engine {
                 }
                 x.items.push((command.to_string(), shown));
             }
-            if !touched.contains(&key) {
-                touched.push(key);
+            if let Some((_, items)) = touched
+                .iter_mut()
+                .find(|(destination, _)| *destination == key)
+            {
+                items.push(i);
+            } else {
+                touched.push((key, vec![i]));
             }
         }
-        for key in touched {
-            self.write_destination(&key)?;
+        for (key, items) in touched {
+            if let Err(e) = self.write_destination(&key) {
+                for i in items {
+                    hidden[i] = false;
+                }
+                notes.push(format!("OMS: {e}"));
+            }
         }
         for (mut one, i) in singles {
             let at = self
@@ -1166,7 +1172,11 @@ impl Engine {
             } else {
                 &item.label
             };
-            self.write_outputset(&one, set, name)?;
+            if let Err(e) = self.write_outputset(&one, set, name) {
+                hidden[i] = false;
+                notes.push(format!("OMS: {e}"));
+                continue;
+            }
             let destination = &mut self.oms.destinations[at];
             destination.sent += one.tables.len();
             destination.written = true;
@@ -1210,12 +1220,11 @@ impl Engine {
             .zip(&hidden)
             .any(|(item, hide)| matches!(item.what, What::Warnings) && *hide);
         if warnings_hidden {
-            self.warnings.clear();
+            self.warnings.drain(..warning_count);
         }
         for note in notes {
             self.warn(note);
         }
-        Ok(())
     }
 
     fn write_destination(&mut self, key: &str) -> Result<(), Error> {
@@ -1230,7 +1239,7 @@ impl Engine {
         } else {
             self.export_items(&x.export(), x.items.clone())
         };
-        result.map_err(|e| Error(format!("OMS: {}", e.0.replace("OUTPUT EXPORT: ", ""))))?;
+        result.map_err(|e| Error(e.0.replace("OUTPUT EXPORT: ", "")))?;
         self.oms.destinations[at.expect("checked")].written = true;
         Ok(())
     }

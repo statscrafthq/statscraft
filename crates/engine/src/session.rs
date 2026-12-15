@@ -1191,10 +1191,7 @@ fn run(
                 crate::decimal_text::comma_table(table, protected);
             }
         }
-        // an OMS file that cannot be written is a warning: the command's own output stays
-        if let Err(e) = engine.route_output(&raw.name, &mut tables, true) {
-            engine.warn(format!("OMS: {e}"));
-        }
+        engine.route_output(&raw.name, &mut tables, true);
         // SET MPRINT=YES: the command as macro expansion made it, before its results
         if let Some(echo) = &raw.echo {
             let rows = echo.lines().map(|l| vec![Cell::Text(l.to_string())]);
@@ -1252,6 +1249,7 @@ fn run(
     // what the pass at the end of the run printed shows with the last command
     let mut printed = std::mem::take(&mut engine.flushed);
     if let Some(last) = outputs.last_mut() {
+        engine.route_output(&last.name, &mut printed, false);
         last.warnings
             .extend_from_slice(&engine.warnings()[warnings_before_finish..]);
         if engine.time_program_unwritable() {
@@ -1261,9 +1259,6 @@ fn run(
                  keep the program for its next run"
                     .into(),
             );
-        }
-        if let Err(e) = engine.route_output(&last.name, &mut printed, false) {
-            engine.warn(format!("OMS: {e}"));
         }
         let syntax = match printed.is_empty() && engine.charts.is_empty() {
             true => String::new(),

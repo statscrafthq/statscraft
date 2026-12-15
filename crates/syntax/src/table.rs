@@ -7105,7 +7105,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  numbers is numeric. A table whose number of row labels differs from the earlier tables is\n\
                  left out with a warning. OUTFILE may name a dataset that DATASET DECLARE made. HTML, TEXT,\n\
                  TABTEXT, XLSX, DOC and PDF write as OUTPUT EXPORT does. VIEWER=NO keeps the chosen items\n\
-                 out of the results; when several requests choose an item, the latest decides. COLUMNS puts\n\
+                 out of the results; when several requests choose an item, the latest decides. If a write\n\
+                 fails, OMS warns, shows the affected items, and continues the other writes. COLUMNS puts\n\
                  the named row labels (DIMNAMES, by the header of their column) or positions (SEQUENCE) in\n\
                  the columns and the rest in the rows, in the files only.\n\
                  OUTPUTSET saves each item when its command ends. LABELS uses the outline label for the\n\
@@ -7114,7 +7115,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  parent exists. Unusable characters in a name become underscores. A taken name gets _1,\n\
                  _2 and so on before the extension. If two requests in the same folder select an item,\n\
                  each saves it with its own settings. NUMBERED starts at 1 for each request and counts\n\
-                 its tables across the files.\n\
+                 its successfully saved tables across the files.\n\
                  OXML, SPV, XLS, the report formats and XMLWORKSPACE are not written: a warning, and the request only lists in\n\
                  OMSINFO. Keywords that change nothing here, such as IMAGEMAP, give a warning unless NOWARN.",
         example: "OMS /SELECT TABLES /IF COMMANDS=['Descriptives'] /DESTINATION FORMAT=SAV OUTFILE='stats.sav'\n\
