@@ -1263,7 +1263,12 @@ impl Evaluator<'_> {
                         result
                     } else {
                         self.check_domain(function, result, |case| {
-                            columns.iter().all(|column| column[case].is_some())
+                            columns
+                                .iter()
+                                .filter(|column| column[case].is_some())
+                                .take(needed)
+                                .count()
+                                == needed
                         })?
                     }
                 }

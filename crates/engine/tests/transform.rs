@@ -133,6 +133,70 @@ IF (enabled = 1) y = SQRT(x) + SQRT(x) + x / d.",
 }
 
 #[test]
+fn statistical_domain_warnings_use_the_valid_argument_threshold() {
+    let mut engine = Engine::default();
+    try_run(
+        &mut engine,
+        "DATA LIST FREE / a b c.
+BEGIN DATA
+1E308 1E308 .
+1E308 1E308 1
+4 6 -99
+4 6 8
+. . .
+1E308 -1E308 .
+1E308 . .
+END DATA.
+MISSING VALUES c (-99).
+COMPUTE total = SUM(a, b, c).",
+    )
+    .unwrap();
+    assert_eq!(
+        numbers(&engine, "total"),
+        [
+            None,
+            None,
+            Some(10.0),
+            Some(18.0),
+            None,
+            Some(0.0),
+            Some(1e308)
+        ]
+    );
+    assert_eq!(
+        engine.warnings(),
+        ["Numeric domain errors produced system-missing results for SUM in 2 cases."]
+    );
+
+    try_run(&mut engine, "COMPUTE strict_total = SUM.3(a, b, c).").unwrap();
+    assert_eq!(
+        numbers(&engine, "strict_total"),
+        [None, None, None, Some(18.0), None, None, None]
+    );
+    assert_eq!(
+        engine.warnings(),
+        ["Numeric domain errors produced system-missing results for SUM in 1 case."]
+    );
+
+    try_run(&mut engine, "COMPUTE dispersion = VARIANCE(a, b, $SYSMIS).").unwrap();
+    assert_eq!(
+        numbers(&engine, "dispersion"),
+        [Some(0.0), Some(0.0), Some(2.0), Some(2.0), None, None, None]
+    );
+    assert_eq!(
+        engine.warnings(),
+        ["Numeric domain errors produced system-missing results for VARIANCE in 1 case."]
+    );
+    try_run(
+        &mut engine,
+        "COMPUTE strict_dispersion = VARIANCE.3(a, b, $SYSMIS).",
+    )
+    .unwrap();
+    assert_eq!(numbers(&engine, "strict_dispersion"), [None; 7]);
+    assert!(engine.warnings().is_empty());
+}
+
+#[test]
 fn compute_domain_warnings_keep_distribution_values_and_random_stream() {
     let mut engine = Engine::default();
     try_run(
