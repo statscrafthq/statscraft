@@ -635,7 +635,7 @@ impl Engine {
         }
         for (path, xsave, parts) in saves {
             let data = Dataset::from_parts(&parts[0], &parts)?;
-            data.write_sav_as(&path, crate::sav_compression(xsave.compression))?;
+            self.write_sav_file(&data, &path, crate::sav_compression(xsave.compression))?;
             if let Some(read_only) = xsave.read_only {
                 crate::output::set_permissions(&path, read_only)?;
             }

@@ -228,6 +228,85 @@ fn temp_dir(tag: &str) -> std::path::PathBuf {
 }
 
 #[test]
+fn sav_commands_warn_once_for_unrepresentable_document_spacing() {
+    let dir = temp_dir("document-spacing");
+    for (command, encoding, execute, first, second, fit) in [
+        ("SAVE", "", "", "b", "d", 79),
+        ("XSAVE", "", "\nEXECUTE.", "b", "d", 79),
+        ("XSA", "", "", "b", "d", 79),
+        (
+            "SAVE CODEPAGE",
+            " /ENCODING='ISO-2022-JP'",
+            "",
+            "波",
+            "航",
+            72,
+        ),
+    ] {
+        let mut data = Dataset::new(1);
+        data.set_numeric_values("load", vec![Some(43.0)]).unwrap();
+        data.set_documents(vec![
+            format!("a{}{first}", " ".repeat(81)),
+            format!("c{}{second}", " ".repeat(84)),
+            "end of notes".into(),
+        ]);
+        let continuation = |text| format!("{}{text}", " ".repeat(fit));
+        let file = dir.join(format!("{}.sav", command.replace(' ', "-")));
+        let source = format!("{command} OUT='{}'{encoding}.{execute}", file.display());
+        let result = run(&mut Session::with_dataset(Some(data)), &source);
+        let warnings: Vec<_> = result.commands.iter().flat_map(|c| &c.warnings).collect();
+        let saved = Dataset::read_sav(&file).unwrap();
+        assert_eq!(warnings.len(), 1, "{source}: {warnings:?}");
+        assert!(warnings[0].contains("padding"), "{warnings:?}");
+        assert_eq!(
+            saved.documents(),
+            [
+                "a",
+                "",
+                &continuation(first),
+                "c",
+                "",
+                &continuation(second),
+                "end of notes"
+            ]
+        );
+        assert_eq!(numbers(&saved, "load"), [Some(43.0)]);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn sav_commands_allow_blank_lines_padding_and_representable_document_spacing() {
+    let dir = temp_dir("document-padding");
+    for (encoding, glyph, fit) in [("UTF-8", "🧭", 76), ("ISO-2022-JP", "波", 72)] {
+        let file = dir.join(format!("{encoding}.sav"));
+        let mut data = Dataset::new(1);
+        data.set_numeric_values("load", vec![Some(59.0)]).unwrap();
+        let continuation = format!("{}{glyph}", " ".repeat(fit));
+        data.set_documents(vec![
+            String::new(),
+            " ".repeat(81),
+            format!("padding{}", " ".repeat(81)),
+            format!("n{continuation}"),
+        ]);
+        let source = format!(
+            "SAVE CODEPAGE OUT='{}' /ENCODING='{encoding}'.",
+            file.display()
+        );
+        let result = run(&mut Session::with_dataset(Some(data)), &source);
+        let warnings: Vec<_> = result.commands.iter().flat_map(|c| &c.warnings).collect();
+        assert!(warnings.is_empty(), "{encoding}: {warnings:?}");
+        let saved = Dataset::read_sav(&file).unwrap();
+        assert_eq!(
+            saved.documents(),
+            ["", "", "", "padding", "", "", "n", &continuation]
+        );
+        assert_eq!(numbers(&saved, "load"), [Some(59.0)]);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn scratch_file_rename_refuses_to_write_or_load_the_changed_dictionary() {
     let dir = temp_dir("scratch-file-rename");
     let input = dir.join("readings.sav");

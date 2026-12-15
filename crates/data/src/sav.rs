@@ -251,7 +251,7 @@ impl Dataset {
     /// text the encoding cannot hold, or a value that does not fit its width there, is an
     /// error. An existing file is replaced only after the new one is complete.
     pub fn write_sav(&self, path: impl AsRef<Path>) -> Result<(), Error> {
-        self.write_sav_level(path, None, None)
+        self.write_sav_level(path, None, None).map(|_| ())
     }
 
     /// Writes like `write_sav`, with the compression given (SAVE /COMPRESSED, /UNCOMPRESSED,
@@ -261,13 +261,23 @@ impl Dataset {
         path: impl AsRef<Path>,
         compression: Option<Compression>,
     ) -> Result<(), Error> {
+        self.write_sav_as_with_warning(path, compression)
+            .map(|_| ())
+    }
+
+    #[doc(hidden)]
+    pub fn write_sav_as_with_warning(
+        &self,
+        path: impl AsRef<Path>,
+        compression: Option<Compression>,
+    ) -> Result<Option<&'static str>, Error> {
         self.write_sav_level(path, None, compression)
     }
 
     /// Writes like `write_sav`, a `.zsav` file with zlib level 1: larger, but several times
     /// faster to write. For files that are read back by Statscraft only, such as a session.
     pub fn write_sav_quick(&self, path: impl AsRef<Path>) -> Result<(), Error> {
-        self.write_sav_level(path, Some(1), None)
+        self.write_sav_level(path, Some(1), None).map(|_| ())
     }
 
     fn write_sav_level(
@@ -275,7 +285,7 @@ impl Dataset {
         path: impl AsRef<Path>,
         level: Option<u32>,
         chosen: Option<Compression>,
-    ) -> Result<(), Error> {
+    ) -> Result<Option<&'static str>, Error> {
         if let Some(scratch) = self.variable_names().find(|name| name.starts_with('#')) {
             return Err(Error::Invalid(format!(
                 "{scratch} is a scratch variable, which a data file cannot hold"
@@ -386,12 +396,21 @@ impl Dataset {
             None => statscraft_sav::Compression::Bytecode,
         };
         // a failed or interrupted write must not destroy the previous file
+        let mut warning = None;
         crate::write_file(path, |file| {
             let writer = std::io::BufWriter::with_capacity(4 * 1024 * 1024, file);
-            statscraft_sav::write_sav_to_writer(writer, &batch, &meta, compression, level)
-                .map_err(|e| e.to_string())
+            warning = statscraft_sav::writer::write_sav_to_writer_with_warning(
+                writer,
+                &batch,
+                &meta,
+                compression,
+                level,
+            )
+            .map_err(|e| e.to_string())?;
+            Ok(())
         })
-        .map_err(file_error)
+        .map_err(file_error)?;
+        Ok(warning)
     }
 }
 

@@ -1236,6 +1236,7 @@ fn run(
         });
     }
     // the end of the run has no command of its own: the last command that ran is the place
+    let warnings_before_finish = engine.warnings().len();
     engine.finish().map_err(|e| {
         let mut failure = Failure {
             line: outputs.last().map(|last| last.last_line),
@@ -1251,6 +1252,8 @@ fn run(
     // what the pass at the end of the run printed shows with the last command
     let mut printed = std::mem::take(&mut engine.flushed);
     if let Some(last) = outputs.last_mut() {
+        last.warnings
+            .extend_from_slice(&engine.warnings()[warnings_before_finish..]);
         if engine.time_program_unwritable() {
             last.warnings.push(
                 "TIME PROGRAM: a command of the waiting program holds a string with a line \

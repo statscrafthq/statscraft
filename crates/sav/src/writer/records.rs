@@ -342,19 +342,23 @@ pub(super) fn write_value_label_records<W: Write>(
 }
 
 const DOCUMENT_LINE_BYTES: usize = 80;
+const DOCUMENT_PADDING: [char; 2] = [' ', '\0'];
 
 pub(super) fn write_document_record<W: Write>(
     w: &mut W,
     meta: &SavMetadata,
     layout: &CaseLayout,
-) -> Result<()> {
+) -> Result<bool> {
     if meta.notes.is_empty() {
-        return Ok(());
+        return Ok(false);
     }
 
     let mut lines = Vec::new();
+    let mut lost_spacing = false;
     for note in &meta.notes {
-        lines.extend(document_lines(note, layout.encoding)?);
+        let (encoded, lost) = document_lines(note, layout.encoding)?;
+        lines.extend(encoded);
+        lost_spacing |= lost;
     }
 
     w.write_i32_le(RECORD_TYPE_DOCUMENT)?;
@@ -364,20 +368,22 @@ pub(super) fn write_document_record<W: Write>(
         w.write_fixed_bytes(line, DOCUMENT_LINE_BYTES)?;
     }
 
-    Ok(())
+    Ok(lost_spacing)
 }
 
 fn document_lines<'a>(
     mut note: &'a str,
     encoding: &'static encoding_rs::Encoding,
-) -> Result<Vec<Cow<'a, [u8]>>> {
+) -> Result<(Vec<Cow<'a, [u8]>>, bool)> {
     let whole = encode(note, encoding)?;
     if whole.len() <= DOCUMENT_LINE_BYTES {
-        return Ok(vec![whole]);
+        return Ok((vec![whole], false));
     }
     drop(whole);
 
     let mut lines = Vec::new();
+    let mut saw_text = false;
+    let mut lost_spacing = false;
     while !note.is_empty() {
         let mut end = note.len();
         for (index, ch) in note.char_indices() {
@@ -387,16 +393,33 @@ fn document_lines<'a>(
                 break;
             }
         }
-        let mut line = &note[..end];
-        let content = line.trim_end_matches([' ', '\0']);
-        // Carry interior spaces to the next line where the reader can distinguish them from padding.
-        if end < note.len() && !content.is_empty() {
-            line = content;
+        let line = &note[..end];
+        let content = line.trim_end_matches(DOCUMENT_PADDING);
+        if end < note.len() && content.is_empty() {
+            let tail = note.trim_start_matches(DOCUMENT_PADDING);
+            let mut excess = note.len() - tail.len();
+            if let Some(ch) = tail.chars().next() {
+                // These padding characters use one byte each. Keep as many as fit with
+                // the following character, including any shifts its encoding needs.
+                let first = encode(&tail[..ch.len_utf8()], encoding)?;
+                excess -= DOCUMENT_LINE_BYTES - first.len();
+                lost_spacing |= saw_text && note.as_bytes()[..excess].contains(&b' ');
+            }
+            lines.extend(
+                note.as_bytes()[..excess]
+                    .chunks(DOCUMENT_LINE_BYTES)
+                    .map(Cow::Borrowed),
+            );
+            note = &note[excess..];
+            continue;
         }
+        // A space at the end of a record would be read as padding.
+        let line = if end < note.len() { content } else { line };
         lines.push(encode(line, encoding)?);
         note = &note[line.len()..];
+        saw_text |= !content.is_empty();
     }
-    Ok(lines)
+    Ok((lines, lost_spacing))
 }
 
 fn write_info_record_header<W: Write>(

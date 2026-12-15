@@ -365,6 +365,44 @@ fn saved_document_lines_round_trip_across_encoded_character_boundaries() {
 }
 
 #[test]
+fn document_space_runs_keep_the_suffix_that_fits_with_the_next_character() {
+    for (encoding, glyph, fit) in [
+        ("UTF-8", "🧭", 76),
+        ("Shift_JIS", "刊", 78),
+        ("windows-1252", "€", 79),
+        ("ISO-2022-JP", "波", 72),
+    ] {
+        let path = scratch(&format!("document-spaces-{encoding}.sav"));
+        let mut data = Dataset::new(1);
+        data.set_numeric_values("sample", vec![Some(71.0)]).unwrap();
+        data.set_encoding(encoding).unwrap();
+        data.set_documents(vec![
+            format!("a{}{glyph}", " ".repeat(81)),
+            format!("b{}{glyph}", " ".repeat(fit)),
+            format!("c{}{glyph}", " ".repeat(fit + 1)),
+        ]);
+        data.write_sav(&path).unwrap();
+        let read = Dataset::read_sav(&path).unwrap();
+        let continuation = format!("{}{glyph}", " ".repeat(fit));
+        assert_eq!(
+            read.documents(),
+            [
+                "a",
+                "",
+                &continuation,
+                "b",
+                &continuation,
+                "c",
+                "",
+                &continuation
+            ],
+            "{encoding}"
+        );
+        assert_eq!(cases(&read), cases(&data));
+    }
+}
+
+#[test]
 fn code_page_strings_triple_declared_widths_and_round_trip_in_utf8() {
     let source = scratch("legacy-readings.sav");
     let mut data = Dataset::new(1);

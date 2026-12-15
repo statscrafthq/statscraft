@@ -37,7 +37,8 @@ impl Engine {
         data.set_encoding(encoding.name())
             .map_err(|e| Error(format!("SAVE CODEPAGE: {e}")))?;
         if !self.dry_run {
-            data.write_sav_as(self.path(&command.outfile), None)
+            let path = self.path(&command.outfile);
+            self.write_sav_file(&data, &path, None)
                 .map_err(|e| Error(format!("SAVE CODEPAGE: {e}")))?;
         }
         Ok(())

@@ -1096,6 +1096,18 @@ impl Engine {
         self.warnings.push(message.into());
     }
 
+    pub(crate) fn write_sav_file(
+        &mut self,
+        data: &Dataset,
+        path: &std::path::Path,
+        compression: Option<statscraft_data::SavCompression>,
+    ) -> Result<(), Error> {
+        if let Some(warning) = data.write_sav_as_with_warning(path, compression)? {
+            self.warn(format!("{}: {warning}", path.display()));
+        }
+        Ok(())
+    }
+
     /// The charts of the last `execute`, taken out of the engine.
     pub fn take_charts(&mut self) -> Vec<Chart> {
         std::mem::take(&mut self.charts)
@@ -1530,7 +1542,7 @@ impl Engine {
                 let data = self.file_options(active, options, false)?;
                 if !self.dry_run {
                     let path = self.path(outfile);
-                    data.write_sav_as(&path, sav_compression(*compression))?;
+                    self.write_sav_file(&data, &path, sav_compression(*compression))?;
                     let path = std::path::absolute(&path).unwrap_or(path);
                     self.active_mut()?.set_file(Some(path));
                 }

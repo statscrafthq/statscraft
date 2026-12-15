@@ -133,6 +133,18 @@ pub fn write_sav_to_writer<W: Write + Seek>(
     compression: Compression,
     compression_level: Option<u32>,
 ) -> Result<()> {
+    write_sav_to_writer_with_warning(writer, batch, metadata, compression, compression_level)
+        .map(|_| ())
+}
+
+#[doc(hidden)]
+pub fn write_sav_to_writer_with_warning<W: Write + Seek>(
+    writer: W,
+    batch: &RecordBatch,
+    metadata: &SavMetadata,
+    compression: Compression,
+    compression_level: Option<u32>,
+) -> Result<Option<&'static str>> {
     write_sav_with_block_size(
         writer,
         batch,
@@ -141,6 +153,11 @@ pub fn write_sav_to_writer<W: Write + Seek>(
         compression_level,
         data::ZSAV_BLOCK_SIZE,
     )
+    .map(|lost_spacing| {
+        lost_spacing.then_some(
+            "some spaces between document characters will be lost on read because they are stored as record padding",
+        )
+    })
 }
 
 /// `write_sav_to_writer` with the size of the zsav blocks as a parameter, which is
@@ -152,7 +169,7 @@ pub(crate) fn write_sav_with_block_size<W: Write + Seek>(
     compression: Compression,
     compression_level: Option<u32>,
     zsav_block_size: usize,
-) -> Result<()> {
+) -> Result<bool> {
     // Fill any missing metadata fields from the schema
     let mut meta = metadata.clone();
     fill_defaults_from_schema(&mut meta, batch.schema().as_ref());
@@ -170,7 +187,7 @@ pub(crate) fn write_sav_with_block_size<W: Write + Seek>(
     records::write_header(&mut writer, &layout, metadata, compression, nrows)?;
     records::write_variable_records(&mut writer, &layout)?;
     records::write_value_label_records(&mut writer, &layout, metadata)?;
-    records::write_document_record(&mut writer, metadata, &layout)?;
+    let lost_spacing = records::write_document_record(&mut writer, metadata, &layout)?;
     records::write_info_integer(&mut writer, compression, &layout)?;
     records::write_info_float(&mut writer)?;
     records::write_info_var_display(&mut writer, &layout)?;
@@ -196,5 +213,5 @@ pub(crate) fn write_sav_with_block_size<W: Write + Seek>(
     }
 
     writer.flush()?;
-    Ok(())
+    Ok(lost_spacing)
 }
