@@ -282,10 +282,56 @@ fn outfile_writes_model_and_state() {
         ))
         .contains("cannot write the model file")
     );
-    assert!(
-        fails("SPLIT FILE BY plan.\nTWOSTEP CLUSTER /CONTINUOUS VARIABLES=spend /OUTFILE STATE='s.json'.")
-            .contains("SPLIT FILE")
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn twostep_split_outfile_warns_once_and_leaves_existing_files_intact() {
+    let dir = std::env::temp_dir().join(format!("statscraft-twostep-split-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (model, state) = (dir.join("m.json"), dir.join("s.json"));
+    std::fs::write(&model, "previous model").unwrap();
+    std::fs::write(&state, "previous state").unwrap();
+    let mut engine = Engine::default();
+    let tables = run_on(
+        &mut engine,
+        &format!(
+            "DATA LIST FREE /site score.
+BEGIN DATA.
+2 1   2 3   2 21   2 23
+1 5   1 7   1 43   1 49
+END DATA.
+CD '{}'.
+SPLIT FILE SEPARATE BY site.
+TWOSTEP CLUS /CONTINUOUS VARIABLES=score /DISTANCE=EUCLIDEAN
+ /NUMCLUSTERS FIXED=2 /VIEWMODEL DISPLAY=NO /PRINT=COUNT
+ /SAVE CLUSTER VARIABLE=segment /OUTFILE MODEL='m.json' STATE='s.json'.",
+            dir.display()
+        ),
     );
+    let warning = "TWOSTEP CLUSTER: OUTFILE is skipped under SPLIT FILE";
+    assert_eq!(engine.warnings(), [warning]);
+    for site in [2, 1] {
+        let title = format!("Cluster Distribution (site = {site})");
+        assert_eq!(column(find(&tables, &title), 2), [2.0, 2.0, 4.0, 0.0, 4.0]);
+    }
+    let saved = crate::common::values(&engine, "segment");
+    assert_eq!(saved.len(), 8);
+    for group in saved.chunks_exact(4) {
+        assert_eq!(group[0], group[1]);
+        assert_eq!(group[2], group[3]);
+        assert!(group[0].is_some() && group[2].is_some() && group[0] != group[2]);
+    }
+    assert_eq!(std::fs::read_to_string(&model).unwrap(), "previous model");
+    assert_eq!(std::fs::read_to_string(&state).unwrap(), "previous state");
+    run_on(
+        &mut engine,
+        "TWOSTEP CLUSTER /CONTINUOUS VARIABLES=score /DISTANCE=EUCLIDEAN
+ /NUMCLUSTERS FIXED=2 /VIEWMODEL DISPLAY=NO
+ /OUTFILE STATE='new.json'.",
+    );
+    assert_eq!(engine.warnings(), [warning]);
+    assert!(!dir.join("new.json").exists());
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

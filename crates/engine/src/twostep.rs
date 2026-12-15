@@ -873,12 +873,6 @@ impl Engine {
             .map(|file| self.read_twostep_state(file))
             .transpose()?;
         let outfile = command.model_file.is_some() || command.state_file.is_some();
-        if outfile && self.split_group.is_some() {
-            return Err(Error(
-                "TWOSTEP CLUSTER /OUTFILE is not available with SPLIT FILE; turn SPLIT FILE off"
-                    .into(),
-            ));
-        }
         let data = self.active()?;
         let unique = |mut names: Vec<String>| {
             let mut seen: Vec<String> = Vec::new();
@@ -1332,7 +1326,7 @@ impl Engine {
                 });
             }
         }
-        if outfile {
+        if outfile && self.split_group.is_none() {
             let continuous: Vec<_> = continuous
                 .iter()
                 .zip(&scales)

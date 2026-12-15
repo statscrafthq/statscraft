@@ -2687,8 +2687,10 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  Centroids and one frequency table per categorical variable (SUMMARY). Cases missing on any\n\
                  variable are left out; the weight variable is not used. SAVE adds the cluster numbers, named\n\
                  TSC_1, TSC_2 and so on unless given. OUTFILE writes Statscraft's own JSON: MODEL the variables,\n\
-                 their standardization and the final clusters, STATE the subclusters and settings of the tree\n\
-                 (not with SPLIT FILE). INFILE updates a model whose STATE file an earlier run wrote: the\n\
+                 their standardization and the final clusters, STATE the subclusters and settings of the tree.\n\
+                 With SPLIT FILE, each group is clustered. If OUTFILE requests MODEL or STATE, the command\n\
+                 skips those writes and gives one warning.\n\
+                 INFILE updates a model whose STATE file an earlier run wrote: the\n\
                  saved subclusters go into the tree first and the cases of the active file follow, with the\n\
                  saved distance, threshold, branch and level limits, standardization and categories (the\n\
                  variables are named in the order of the file, a new category is an error, CRITERIA, DISTANCE,\n\

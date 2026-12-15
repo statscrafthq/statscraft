@@ -1792,6 +1792,14 @@ impl Engine {
                 self.store_named_parts(parts)?;
                 return Ok(tables);
             }
+            Command::Twostep(c) => {
+                if (c.model_file.is_some() || c.state_file.is_some())
+                    && self.active()?.split_file().is_some()
+                {
+                    self.warn("TWOSTEP CLUSTER: OUTFILE is skipped under SPLIT FILE");
+                }
+                return self.procedure(command);
+            }
             Command::Frequencies(_)
             | Command::Descriptives(_)
             | Command::Crosstabs(_)
@@ -1814,7 +1822,6 @@ impl Engine {
             | Command::Bayes(_)
             | Command::Factor(_)
             | Command::QuickCluster(_)
-            | Command::Twostep(_)
             | Command::Knn(_)
             | Command::Aim(_)
             | Command::ResponseRate(_)
