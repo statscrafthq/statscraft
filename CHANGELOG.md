@@ -4,6 +4,16 @@
 then at most five one-line bullets of the main visible changes. No option-by-option lists,
 no test or verification notes, no comparisons with other software, no internal history. -->
 
+## 0.64.0 (2026-12-15)
+
+This release adds input formats and split-group output, improves numerical accuracy and protects data when reading and writing files.
+
+* FACTOR keeps component scores accurate when variables use very different units. RELIABILITY preserves fit statistics at small scales, and MATRIX resolves small eigenvalues alongside large ones.
+* COXREG time programs can use the original case number after filtering and splitting. MANOVA reports weighted predicted means for designs with continuous terms.
+* With SPLIT FILE, RATIO STATISTICS writes the groups to one file. TWOSTEP CLUSTER analyzes each group and warns once when it skips model and state files.
+* DATA LIST, NUMBER and ALTER TYPE read clocks with spaces, durations, weekdays and months. ALTER TYPE also reads zoned decimals, unsigned hexadecimal values and custom currencies.
+* XSAVE rejects duplicate destinations before writing. Long document lines in .sav files split between characters, and opening a code-page file triples text widths up to 32,767 bytes.
+
 ## 0.63.1 (2026-12-14)
 
 This release fixes calculations at extreme scales and two cases where commands produced unintended output.
