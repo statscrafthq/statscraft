@@ -3041,13 +3041,23 @@ fn score_coefficients(
             })
         }
         ScoreMethod::Regression => match (&extracted.pc_values, rotated.is_some()) {
-            (Some(values), false) if values.iter().any(|v| v.abs() <= 1e-8) => None,
-            (Some(values), false) => Some(
-                pattern
+            (Some(values), false) => {
+                // With orthogonal columns, L'L is diagonal. Apply the same
+                // relative pivot check as `inverse` to its diagonal directly.
+                let scale = values
                     .iter()
-                    .map(|row| (0..m).map(|j| row[j] / values[j]).collect())
-                    .collect(),
-            ),
+                    .map(|v| v.abs())
+                    .fold(f64::MIN_POSITIVE, f64::max);
+                if values.iter().any(|v| v.abs() <= 1e-13 * scale) {
+                    return None;
+                }
+                Some(
+                    pattern
+                        .iter()
+                        .map(|row| (0..m).map(|j| row[j] / values[j]).collect())
+                        .collect(),
+                )
+            }
             (Some(_), true) => {
                 let ltl = multiply(&transpose(pattern), pattern);
                 let (ltl_inv, _) = inverse(&ltl)?;

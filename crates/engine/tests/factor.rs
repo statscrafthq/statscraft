@@ -1782,7 +1782,7 @@ fn rotated_component_scores_need_no_determinant_cut() {
 }
 
 #[test]
-fn rotated_scores_are_available_for_a_small_positive_eigenvalue() {
+fn component_scores_are_available_for_a_small_positive_eigenvalue() {
     let data = "DATA LIST LIST /ROWTYPE_ (A8) VARNAME_ (A8) a b c.
 BEGIN DATA.
 CORR a 1 -.499999996 -.499999996
@@ -1797,15 +1797,12 @@ END DATA.";
                  /CRITERIA=FACTORS(3) /ROTATION={rotation}."
             ),
         );
-        let title = "Component Score Coefficient Matrix";
-        if rotation == "NOROTATE" {
-            assert!(!tables.iter().any(|t| t.title == title));
-            continue;
-        }
-
         // R has eigenvalue 8E-9 in the constant direction and 1.499999996 in
         // its orthogonal complement. Evaluate W' R W in those two subspaces.
-        let w = rows(find(&tables, title), &["a", "b", "c"]);
+        let w = rows(
+            find(&tables, "Component Score Coefficient Matrix"),
+            &["a", "b", "c"],
+        );
         let mean = [0, 1, 2].map(|j| w.iter().map(|row| row[j]).sum::<f64>() / 3.0);
         for i in 0..3 {
             for j in 0..3 {
@@ -1817,7 +1814,7 @@ END DATA.";
                 let expected = f64::from(u8::from(i == j));
                 assert!(
                     close(covariance, expected, 5e-7),
-                    "score covariance [{i}, {j}]: {covariance}"
+                    "{rotation} score covariance [{i}, {j}]: {covariance}"
                 );
             }
         }
@@ -1825,27 +1822,31 @@ END DATA.";
 }
 
 #[test]
-fn rotating_a_kept_zero_component_still_omits_scores() {
-    let mut engine = Engine::default();
-    let tables = run_on(
-        &mut engine,
-        &format!(
-            "{SCALES}COMPUTE duplicate = x1.\n\
+fn a_kept_zero_component_still_omits_scores() {
+    for rotation in ["NOROTATE", "VARIMAX"] {
+        let mut engine = Engine::default();
+        let tables = run_on(
+            &mut engine,
+            &format!(
+                "{SCALES}COMPUTE duplicate = x1.\n\
              FACTOR VARIABLES=x1 duplicate x3 /PRINT=FSCORE \
-             /CRITERIA=FACTORS(3) /ROTATION=VARIMAX."
-        ),
-    );
-    assert!(
-        !tables
-            .iter()
-            .any(|t| t.title == "Component Score Coefficient Matrix")
-    );
-    assert!(
-        engine
-            .warnings()
-            .iter()
-            .any(|w| w.contains("score coefficients cannot be computed"))
-    );
+             /CRITERIA=FACTORS(3) /ROTATION={rotation}."
+            ),
+        );
+        assert!(
+            !tables
+                .iter()
+                .any(|t| t.title == "Component Score Coefficient Matrix"),
+            "{rotation}"
+        );
+        assert!(
+            engine
+                .warnings()
+                .iter()
+                .any(|w| w.contains("score coefficients cannot be computed")),
+            "{rotation}"
+        );
+    }
 }
 
 #[test]
