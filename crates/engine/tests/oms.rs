@@ -300,6 +300,32 @@ FREQUENCIES score /STATISTICS=MEAN.";
 }
 
 #[test]
+fn outputset_keeps_selected_output_visible_when_the_folder_becomes_unusable() {
+    let dir = folder("outputset-write-failure");
+    let destination = dir.join("tables");
+    let mut session = Session::default();
+    run(&mut session, DATA);
+    run(
+        &mut session,
+        &format!(
+            "OMS /SELECT TABLES /IF SUBTYPES=['Statistics']
+ /DESTINATION FORMAT=SAV OUTPUTSET=SUBTYPES FOLDER='{}' VIEWER=NO.",
+            path_text(&destination)
+        ),
+    );
+    std::fs::remove_dir(&destination).unwrap();
+    std::fs::write(&destination, b"keep this").unwrap();
+
+    let (tables, warnings) = run(&mut session, "FREQUENCIES score /STATISTICS=MEAN.");
+    assert_eq!(titles(&tables), ["Statistics", "score"]);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].starts_with("OMS: cannot stage output"));
+    assert_eq!(std::fs::read(&destination).unwrap(), b"keep this");
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn viewer_no_hides_only_the_chosen_tables() {
     let mut s = Session::default();
     run(&mut s, DATA);

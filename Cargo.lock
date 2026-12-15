@@ -4580,6 +4580,7 @@ dependencies = [
  "statscraft-syntax",
  "statscraft-update",
  "subsetter",
+ "tempfile",
  "unicode-normalization",
  "zip",
 ]

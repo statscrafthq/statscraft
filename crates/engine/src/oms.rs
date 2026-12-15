@@ -62,11 +62,12 @@ use statscraft_syntax::{
     Omslog, OutputExport, SheetLocation, SheetOperation, TextEncoding,
 };
 use std::collections::HashSet;
-use std::fs::{self, File};
+use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use tempfile::TempPath;
 
 const WRITTEN: [&str; 7] = ["SAV", "HTML", "TEXT", "TABTEXT", "XLSX", "DOC", "PDF"];
 
@@ -440,12 +441,14 @@ struct OutputStage {
 impl OutputStage {
     fn new(parent: &Path, extension: &str) -> io::Result<Self> {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let mut builder = fs::DirBuilder::new();
+        let builder = fs::DirBuilder::new();
         #[cfg(unix)]
-        {
+        let builder = {
             use std::os::unix::fs::DirBuilderExt;
+            let mut builder = builder;
             builder.mode(0o700);
-        }
+            builder
+        };
         loop {
             let n = NEXT.fetch_add(1, Ordering::Relaxed);
             let folder = parent.join(format!(".statscraft-oms-{}-{n}", std::process::id()));
@@ -472,8 +475,14 @@ fn publish_object(
     folder: &Path,
     name: &str,
     extension: &str,
-    mut input: File,
+    staged_file: &Path,
 ) -> Result<(), Error> {
+    let mut staged = TempPath::try_from_path(staged_file).map_err(|e| {
+        Error(format!(
+            "cannot prepare staged output {} for publication: {e}",
+            staged_file.display()
+        ))
+    })?;
     let stem = file_stem(name);
     for n in 0usize.. {
         let file = if n == 0 {
@@ -482,23 +491,25 @@ fn publish_object(
             format!("{stem}_{n}.{extension}")
         };
         let path = folder.join(file);
-        // Keep the exclusive handle. Reopening the pathname could overwrite a later arrival.
-        let mut output = match File::options().write(true).create_new(true).open(&path) {
-            Ok(output) => output,
+        match staged.persist_noclobber(&path) {
+            Ok(()) => return Ok(()),
+            // Windows can report access denied for an occupied name, including a directory.
             Err(e)
-                if e.kind() == ErrorKind::AlreadyExists || fs::symlink_metadata(&path).is_ok() =>
+                if e.error.kind() == ErrorKind::AlreadyExists
+                    || (cfg!(windows)
+                        && e.error.kind() == ErrorKind::PermissionDenied
+                        && fs::symlink_metadata(&path).is_ok()) =>
             {
-                continue;
+                staged = e.path;
             }
-            Err(e) => return Err(Error(format!("cannot create {}: {e}", path.display()))),
-        };
-        io::copy(&mut input, &mut output).map_err(|e| {
-            Error(format!(
-                "could not finish writing new file {}: {e}",
-                path.display()
-            ))
-        })?;
-        return Ok(());
+            Err(e) => {
+                return Err(Error(format!(
+                    "cannot publish {}: {}",
+                    path.display(),
+                    e.error
+                )));
+            }
+        }
     }
     unreachable!()
 }
@@ -1235,7 +1246,16 @@ impl Engine {
             return Ok(());
         }
         let extension = output_extension(one.format);
-        let stage = OutputStage::new(&set.folder, extension).map_err(|e| {
+        let folder = &set.folder;
+        // The Windows move operation takes verbatim paths when the full name is long.
+        #[cfg(windows)]
+        let folder = &folder.canonicalize().map_err(|e| {
+            Error(format!(
+                "cannot resolve output folder {}: {e}",
+                folder.display()
+            ))
+        })?;
+        let stage = OutputStage::new(folder, extension).map_err(|e| {
             Error(format!(
                 "cannot stage output in {}: {e}",
                 set.folder.display()
@@ -1250,19 +1270,63 @@ impl Engine {
             self.export_oms_stage(&rendering.export(), one.items.clone(), &stage.file)
                 .map_err(|e| Error(e.0.replace("OUTPUT EXPORT: ", "")))?;
         }
-        let input = File::open(&stage.file).map_err(|e| {
-            Error(format!(
-                "cannot read staged output in {}: {e}",
-                set.folder.display()
-            ))
-        })?;
-        publish_object(&set.folder, name, extension, input)
+        publish_object(folder, name, extension, &stage.file)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(unix)]
+    fn outputset_publishes_the_staged_file_itself_after_collisions() {
+        use std::os::unix::fs::MetadataExt;
+
+        let root = OutputStage::new(&std::env::temp_dir(), "txt").unwrap();
+        let folder = &root.folder;
+        let stage = OutputStage::new(folder, "txt").unwrap();
+        fs::write(&stage.file, b"finished chart").unwrap();
+        let staged = fs::metadata(&stage.file).unwrap();
+        fs::write(folder.join("Summary.txt"), b"keep this").unwrap();
+        fs::create_dir(folder.join("Summary_1.txt")).unwrap();
+        std::os::unix::fs::symlink("missing.txt", folder.join("Summary_2.txt")).unwrap();
+
+        publish_object(folder, "Summary", "txt", &stage.file).unwrap();
+
+        let path = folder.join("Summary_3.txt");
+        let output = fs::metadata(&path).unwrap();
+        assert_eq!(fs::read(path).unwrap(), b"finished chart");
+        assert_eq!(
+            (output.dev(), output.ino()),
+            (staged.dev(), staged.ino()),
+            "publish the completed file without copying into a new one"
+        );
+        assert_eq!(fs::read(folder.join("Summary.txt")).unwrap(), b"keep this");
+        assert!(folder.join("Summary_1.txt").is_dir());
+        assert_eq!(
+            fs::read_link(folder.join("Summary_2.txt")).unwrap(),
+            Path::new("missing.txt")
+        );
+        assert!(!folder.join("missing.txt").exists());
+        drop(stage);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn outputset_reports_a_publication_failure_without_leaving_an_output() {
+        let root = OutputStage::new(&std::env::temp_dir(), "txt").unwrap();
+        let folder = &root.folder;
+        let stage = OutputStage::new(folder, "txt").unwrap();
+        fs::write(&stage.file, b"finished chart").unwrap();
+        let destination = folder.join("absent");
+        let result = publish_object(&destination, "Summary", "txt", &stage.file);
+        let error = result.unwrap_err();
+        assert!(error.0.contains("Summary.txt"), "{error}");
+        assert!(!destination.exists());
+        drop(stage);
+        assert_eq!(fs::read_dir(folder).unwrap().count(), 0);
+    }
 
     fn table() -> Table {
         // two row elements (group, variable) and a column level over the statistics

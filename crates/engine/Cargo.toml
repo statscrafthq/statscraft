@@ -58,6 +58,8 @@ subsetter = { version = "0.2.6", default-features = false }
 # MIT OR Apache-2.0; compresses the pages and the font of a PDF file (already built for png)
 flate2 = "1"
 encoding_rs = "0.8"
+# MIT OR Apache-2.0; publishes completed OMS OUTPUTSET files without replacing existing entries
+tempfile = "3.27.0"
 
 [dev-dependencies]
 # MIT OR Apache-2.0; the .sav reader reads on a thread pool, and the tests that watch its
