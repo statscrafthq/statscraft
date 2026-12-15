@@ -4580,7 +4580,6 @@ dependencies = [
  "statscraft-syntax",
  "statscraft-update",
  "subsetter",
- "unicase",
  "unicode-normalization",
  "zip",
 ]
@@ -5121,12 +5120,6 @@ checksum = "dce1bf08044d4b7a94028c93786f8566047edc11110595914de93362559bc658"
 dependencies = [
  "tinystr",
 ]
-
-[[package]]
-name = "unicase"
-version = "2.10.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "357cc3acc6a036009fd6c973ed009037c732d60d0b4f6c673e9041497482a28f"
 
 [[package]]
 name = "unicode-bidi"

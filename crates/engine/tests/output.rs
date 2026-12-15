@@ -743,11 +743,14 @@ fn xsave_respects_destination_directory_case() {
     let marker = dir.join("CaseMarker");
     std::fs::write(&marker, b"sentinel").unwrap();
     let insensitive = dir.join("casemarker").exists();
+    std::fs::remove_file(marker).unwrap();
     let upper = dir.join("Report.sav");
     let lower = dir.join("report.sav");
+    let text = dir.join("queued.txt");
     let result = session().run(
         &format!(
-            "XSAVE OUT='{}'.\nCOMPUTE id = id + 18.\nXSAVE OUT='{}'.\nEXECUTE.",
+            "WRITE OUT='{}' /id.\nXSAVE OUT='{}'.\nCOMPUTE id = id + 18.\nXSAVE OUT='{}'.\nEXECUTE.",
+            text.display(),
             upper.display(),
             lower.display()
         ),
@@ -755,43 +758,47 @@ fn xsave_respects_destination_directory_case() {
     );
     if insensitive {
         let files = (upper.exists(), lower.exists());
-        let contents = std::fs::read(&marker).unwrap();
-        std::fs::remove_dir_all(dir).unwrap();
+        let entries = std::fs::read_dir(&dir).unwrap().count();
+        std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(files, (false, false));
+        assert_eq!(entries, 0);
         let errors = result.expect_err("the case variants designate the same destination");
         assert!(
             errors[0].message.contains("two XSAVE commands"),
             "{errors:?}"
         );
-        assert_eq!(contents, b"sentinel");
     } else {
         result.unwrap();
         let first = Dataset::read_sav(&upper).unwrap();
         let second = Dataset::read_sav(&lower).unwrap();
-        std::fs::remove_dir_all(dir).unwrap();
+        assert!(text.exists());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 3);
+        std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(numbers(&first, "id"), [Some(1.0), Some(2.0), Some(3.0)]);
         assert_eq!(numbers(&second, "id"), [Some(19.0), Some(20.0), Some(21.0)]);
     }
 }
 
 #[test]
-fn xsave_respects_non_ascii_case_in_the_destination_directory() {
-    for (index, (first, second, case_pair)) in [
-        ("État.sav", "état.sav", true),
-        ("Õhtu.sav", "õhtu.sav", true),
-        ("Etat.sav", "État.sav", false),
+fn xsave_respects_unicode_aliases_in_empty_destination_directories() {
+    for (index, (first, second)) in [
+        ("État.sav", "état.sav"),
+        ("Õhtu.sav", "õhtu.sav"),
+        ("Etat.sav", "État.sav"),
+        ("Quartierstraße.sav", "Quartierstrasse.sav"),
+        ("Écluse.sav", "E\u{301}cluse.sav"),
+        ("Fa\u{ad}hren.sav", "Fahren.sav"),
     ]
     .into_iter()
     .enumerate()
     {
         let dir = folder(&format!("xsave-unicode-{index}"));
-        let marker = dir.join("Ü");
-        std::fs::write(&marker, b"sentinel").unwrap();
-        let insensitive = dir.join("ü").exists();
-        // Windows and macOS can report case sensitivity for an empty directory.
-        if !insensitive || cfg!(any(windows, target_os = "macos")) {
-            std::fs::remove_file(marker).unwrap();
-        }
+        let oracle = dir.join("oracle");
+        std::fs::create_dir(&oracle).unwrap();
+        std::fs::write(oracle.join(first), b"sentinel").unwrap();
+        let aliases = oracle.join(second).exists();
+        std::fs::remove_file(oracle.join(first)).unwrap();
+        std::fs::remove_dir(oracle).unwrap();
         let first = dir.join(first);
         let second = dir.join(second);
         let result = session().run(
@@ -802,10 +809,12 @@ fn xsave_respects_non_ascii_case_in_the_destination_directory() {
             ),
             None,
         );
-        if insensitive && case_pair {
+        if aliases {
             let files = (first.exists(), second.exists());
+            let entries = std::fs::read_dir(&dir).unwrap().count();
             std::fs::remove_dir_all(dir).unwrap();
             assert_eq!(files, (false, false));
+            assert_eq!(entries, 0);
             let errors = result.expect_err("the case variants designate the same destination");
             assert!(
                 errors[0].message.contains("two XSAVE commands"),
@@ -815,6 +824,7 @@ fn xsave_respects_non_ascii_case_in_the_destination_directory() {
             result.unwrap();
             let saved_first = Dataset::read_sav(&first).unwrap();
             let saved_second = Dataset::read_sav(&second).unwrap();
+            assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
             std::fs::remove_dir_all(dir).unwrap();
             assert_eq!(
                 numbers(&saved_first, "id"),

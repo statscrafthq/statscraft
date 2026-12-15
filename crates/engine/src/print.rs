@@ -546,21 +546,47 @@ impl Engine {
 
     /// Checks the destinations before any of the pass's queued output can be written.
     pub(crate) fn check_xsave_files(&self, commands: &[Command]) -> Result<(), Error> {
-        let mut destinations = Vec::<PathBuf>::new();
+        if commands
+            .iter()
+            .filter(|command| matches!(command, Command::Xsave(_)))
+            .take(2)
+            .count()
+            < 2
+        {
+            return Ok(());
+        }
+        let mut destinations = Vec::new();
+        let mut saves = Vec::new();
         for command in commands {
-            if let Command::Xsave(xsave) = command {
-                let path = self.path(&xsave.outfile);
-                let destination = xsave_destination(path.clone());
-                if destinations
-                    .iter()
-                    .any(|seen| xsave_path::same_destination(seen, &destination))
-                {
-                    return Err(Error(format!(
-                        "two XSAVE commands write {} in one data pass",
-                        path.display()
-                    )));
+            let outfile = match command {
+                Command::Xsave(xsave) => Some(xsave.outfile.as_str()),
+                Command::Print(print) => print.outfile.as_deref(),
+                Command::PrintSpace(space) => space.outfile.as_deref(),
+                _ => None,
+            };
+            if let Some(outfile) = outfile {
+                let path = self.path(outfile);
+                if matches!(command, Command::Xsave(_)) {
+                    let destination = xsave_destination(path.clone());
+                    saves.push((destinations.len(), path));
+                    destinations.push(destination);
+                } else {
+                    destinations.push(path);
                 }
-                destinations.push(destination);
+            }
+        }
+        for (i, (destination, path)) in saves.iter().enumerate() {
+            if saves[..i].iter().any(|(seen, _)| {
+                xsave_path::same_destination(
+                    &destinations[*seen],
+                    &destinations[*destination],
+                    &destinations,
+                )
+            }) {
+                return Err(Error(format!(
+                    "two XSAVE commands write {} in one data pass",
+                    path.display()
+                )));
             }
         }
         Ok(())
