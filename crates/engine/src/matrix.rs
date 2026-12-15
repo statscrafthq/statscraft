@@ -215,6 +215,7 @@ pub(crate) fn inverse_scaled(a: &Matrix) -> Option<(Matrix, f64)> {
 /// so a small block converges independently of the size of the rest of the matrix.
 pub(crate) fn symmetric_eigen(a: &Matrix) -> Vec<(f64, Vec<f64>)> {
     let n = a.len();
+    let tolerance = 1e-15;
     let mut m = a.clone();
     let mut v: Matrix = (0..n)
         .map(|i| (0..n).map(|j| f64::from(u8::from(i == j))).collect())
@@ -225,11 +226,15 @@ pub(crate) fn symmetric_eigen(a: &Matrix) -> Vec<(f64, Vec<f64>)> {
             for q in p + 1..n {
                 let apq = m[p][q];
                 let (app, aqq) = (m[p][p], m[q][q]);
-                if apq == 0.0 || apq.abs() <= 1e-15 * app.abs().sqrt() * aqq.abs().sqrt() {
+                let gap = aqq - app;
+                // A tiny coupling can still rotate the vectors when the diagonals nearly tie.
+                if apq == 0.0
+                    || (apq.abs() <= tolerance * gap.abs()
+                        && apq.abs() <= tolerance * app.abs().sqrt() * aqq.abs().sqrt())
+                {
                     continue;
                 }
                 rotated = true;
-                let gap = aqq - app;
                 let t = if gap == 0.0 {
                     1.0
                 } else {
@@ -492,6 +497,30 @@ mod tests {
         let s = 0.5_f64.sqrt();
         assert!(close(pairs[1].1[1], s) && close(pairs[1].1[2], s));
         assert!(close(pairs[2].1[1], s) && close(pairs[2].1[2], -s));
+    }
+
+    #[test]
+    fn eigenvectors_resolve_small_couplings_between_nearby_diagonals() {
+        let u = f64::EPSILON;
+        let s = 0.5_f64.sqrt();
+        let r = 1.0 / 5.0_f64.sqrt();
+        // The small blocks have equal diagonals or a diagonal gap of 3u
+        // and coupling of 2u, which give an eigenvalue gap of 5u.
+        for (diagonal, coupling, high, low, x, y) in [
+            (1.0, 9e-16, 1.0 + 9e-16, 1.0 - 9e-16, s, s),
+            (1.0 + 3.0 * u, 2.0 * u, 1.0 + 4.0 * u, 1.0 - u, r, 2.0 * r),
+        ] {
+            let a = vec![
+                vec![1.0, coupling, 0.0, 0.0],
+                vec![coupling, diagonal, 0.0, 0.0],
+                vec![0.0, 0.0, 2.0, 0.1],
+                vec![0.0, 0.0, 0.1, 2.0],
+            ];
+            let pairs = symmetric_eigen(&a);
+            assert_eq!([pairs[2].0, pairs[3].0], [high, low]);
+            assert!(close(pairs[2].1[0], x) && close(pairs[2].1[1], y));
+            assert!(close(pairs[3].1[0], y) && close(pairs[3].1[1], -x));
+        }
     }
 
     #[test]
