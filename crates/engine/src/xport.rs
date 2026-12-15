@@ -162,6 +162,18 @@ pub(crate) fn write_xport(
         return Err("the dataset has no variables".into());
     }
     let names = xport_names(variables.iter().map(|v| v.name()));
+    let renamed: Vec<_> = variables
+        .iter()
+        .zip(&names)
+        .filter(|(variable, exported)| variable.name() != exported.as_str())
+        .map(|(variable, exported)| format!("{} as {exported}", variable.name()))
+        .collect();
+    if !renamed.is_empty() {
+        warnings.push(format!(
+            "Column names changed in the SAS file: {}",
+            renamed.join(", ")
+        ));
+    }
     let created = stamp(now);
     // the descriptors, and per variable its length and kind
     let mut namestrs: Vec<u8> = Vec::new();
@@ -240,6 +252,7 @@ pub(crate) fn write_xport(
     ));
     let mut lost: Vec<&str> = Vec::new();
     let mut large: Vec<&str> = Vec::new();
+    let mut underflowed: Vec<&str> = Vec::new();
     for case in 0..data.case_count() {
         for (v, (length, number)) in variables.iter().zip(&layout) {
             match (v.values(), number) {
@@ -261,7 +274,13 @@ pub(crate) fn write_xport(
                         Number::Datetime => x - SECONDS_TO_1960,
                     });
                     match x.map(hex_float) {
-                        Some(Some(bytes)) => out.extend(bytes),
+                        Some(Some(bytes)) => {
+                            if bytes == [0; 8] && x != Some(0.0) && !underflowed.contains(&v.name())
+                            {
+                                underflowed.push(v.name());
+                            }
+                            out.extend(bytes);
+                        }
                         Some(None) => {
                             if !large.contains(&v.name()) {
                                 large.push(v.name());
@@ -284,6 +303,11 @@ pub(crate) fn write_xport(
     for name in large {
         warnings.push(format!(
             "{name}: values too large for a SAS number are written as missing"
+        ));
+    }
+    for name in underflowed {
+        warnings.push(format!(
+            "{name}: nonzero values too small for SAS transport were written as zero"
         ));
     }
     Ok((out, warnings))

@@ -159,20 +159,82 @@ fn descriptor_names(b: &[u8], count: usize) -> Vec<String> {
 #[test]
 fn names_have_eight_bytes_and_the_data_set_is_named_after_the_file() {
     let dir = temp_dir("names");
-    let data = "DATA LIST LIST /first.name very_long_name_a Very_Long_Name_B @code (F1).\nBEGIN DATA\n1 2 3 4\nEND DATA.\n";
+    let data = "DATA LIST LIST /ridge.elevation watershed_east Watershed_West @zone \u{f5}un id.\n\
+                BEGIN DATA\n12 27 38 4 5 6\nEND DATA.\n";
     let mut s = session(&dir, data);
-    run(
-        &mut s,
-        "SAVE TRANSLATE OUTFILE='2nd wave.xpt' /TYPE=SAS /VERSION=X.",
+    let result = s
+        .run(
+            "SAVE TRANSLATE OUTFILE='2nd wave.xpt' /TYPE=SAS /VERSION=X.",
+            None,
+        )
+        .unwrap();
+    assert_eq!(
+        result.commands[0].warnings,
+        [
+            "Column names changed in the SAS file: ridge.elevation as ridge_el, \
+          watershed_east as watershe, Watershed_West as Watersh2, @zone as _zone, õun as V5"
+        ]
     );
     let b = std::fs::read(dir.join("2nd wave.xpt")).unwrap();
     assert_eq!(
-        descriptor_names(&b, 4),
-        ["first_na", "very_lon", "Very_Lo2", "_code"]
+        descriptor_names(&b, 6),
+        ["ridge_el", "watershe", "Watersh2", "_zone", "V5", "id"]
     );
     // a file name that starts with a digit gets a V
     assert_eq!(String::from_utf8_lossy(&b[408..416]), "V2ND_WAV");
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn xport_warns_once_per_column_when_nonzero_values_become_zero() {
+    let dir = temp_dir("underflow");
+    let data = "DATA LIST LIST /signal control.\nBEGIN DATA\n\
+                1E-91 0\n-1E-302 -0\n. 5.397605346934028E-79\n\
+                0 -5.397605346934028E-79\n1E-92 0.375\nEND DATA.\n\
+                MISSING VALUES signal (1E-92).\n";
+    let result = session(&dir, data)
+        .run(
+            "SAVE TRANSLATE OUTFILE='signal.xpt' /TYPE=SAS /VERSION=X.",
+            None,
+        )
+        .unwrap();
+    let bytes = std::fs::read(dir.join("signal.xpt")).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    let start = (640 + 2 * 140usize).next_multiple_of(80) + 80;
+    let (fields, _) = bytes[start..start + 80].as_chunks::<8>();
+    let numbers: Vec<_> = fields
+        .iter()
+        .map(|field| {
+            if *field == [b'.', 0, 0, 0, 0, 0, 0, 0] {
+                return None;
+            }
+            let word = u64::from_be_bytes(*field);
+            let mantissa = word & 0x00ff_ffff_ffff_ffff;
+            let exponent = i32::from(field[0] & 0x7f) - 64;
+            let sign = if field[0] & 0x80 == 0 { 1.0 } else { -1.0 };
+            Some(sign * mantissa as f64 * 2.0_f64.powi(4 * exponent - 56))
+        })
+        .collect();
+    let minimum = 2.0_f64.powi(-260);
+    assert_eq!(
+        numbers,
+        [
+            Some(0.0),
+            Some(0.0),
+            Some(0.0),
+            Some(0.0),
+            None,
+            Some(minimum),
+            Some(0.0),
+            Some(-minimum),
+            None,
+            Some(0.375)
+        ]
+    );
+    assert_eq!(
+        result.commands[0].warnings,
+        ["signal: nonzero values too small for SAS transport were written as zero"]
+    );
 }
 
 #[test]

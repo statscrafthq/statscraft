@@ -27,7 +27,11 @@ Stata: VERSION is the Stata release that reads the file (default 14; 4 and 5 giv
 
 INTERCOOLED (the default) keeps up to 2047 variables and 80 bytes of each string; SE keeps 32767 variables and 244 bytes before Stata 13, whole strings from 13 on (over 2045 bytes as strL). Stata 4 to 6 have one edition, with the limits of INTERCOOLED. Names keep their case: characters other than letters, digits and \_ become \_, and names are cut to 32 bytes (8 before Stata 7) and made unique; before Stata 14 a name that is not ASCII becomes v and its position. Variable labels and the file label keep 80 bytes (31 for Stata 4 and 5, with a warning). Value labels go with numeric variables, for whole values up to 2147483620 (80 bytes each for Stata 6 to 8; for Stata 4 and 5 values from -32767 to 32766 and 8 bytes each, with a warning). Dates become %td days since 1960, dates with a time %tc milliseconds; times and other numbers are plain. User-missing values stay valid values unless MISSING=RECODE. Text is UTF-8 from Stata 14 on, else in ENCODING (default: the system's code page).
 
-SAS: TYPE=SAS /VERSION=X writes a transport file (the layout of version 5, which SAS and other software read); the other SAS versions are not written. Names are cut to 8 bytes, with \_ for any other character than a letter or digit, and made unique; the data set is named after the file. The label is the variable label, else the name (40 bytes at most).
+SAS: TYPE=SAS /VERSION=X writes a transport file (the layout of version 5, which SAS and other software read); the other SAS versions are not written. Names are cut to 8 bytes, with \_ for any other character than a letter or digit, and made unique. A non-ASCII name starts from V followed by its column position. A warning lists the original and exported names for every column that changes. The data set is named after the file.
+
+The label is the variable label, else the name (40 bytes at most).
+
+A nonzero value too small to represent is written as zero, with a warning for its column.
 
 Dates are days since 1960-01-01 with the format DATE, dates with a time of day seconds with DATETIME, times seconds with TIME; other numbers have no format. Every missing value, user missing ones too, is the SAS missing value. Text is Windows Latin-1, 200 bytes at most; value labels are not written. ENCODING is not used.
 
