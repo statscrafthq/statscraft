@@ -468,6 +468,21 @@ impl Currency {
     }
 
     fn read_digits(&self, digits: &str) -> Option<f64> {
+        if digits.contains(self.grouping) {
+            let digits = digits.trim_start();
+            let magnitude = digits
+                .strip_prefix(['+', '-'])
+                .unwrap_or(digits)
+                .trim_start();
+            let integer_end = magnitude
+                .find(|c: char| !c.is_ascii_digit() && c != self.grouping)
+                .unwrap_or(magnitude.len());
+            let (integer, rest) = magnitude.split_at(integer_end);
+            // Empty groups put a separator at an edge of the integer part or next to another one.
+            if rest.contains(self.grouping) || integer.split(self.grouping).any(str::is_empty) {
+                return None;
+            }
+        }
         let decimal = if self.grouping == ',' { '.' } else { ',' };
         let plain: String = digits
             .chars()

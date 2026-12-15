@@ -458,3 +458,79 @@ fn alter_type_still_refuses_a_binary_format_without_a_text_reader() {
         "{error}"
     );
 }
+
+#[test]
+fn alter_type_rejects_misplaced_currency_grouping_marks() {
+    let mut engine = Engine::default();
+    execute_all(
+        &mut engine,
+        r#"DATA LIST LIST /comma_group dot_group (2A28).
+BEGIN DATA
+'1.2,3' '1,2.3'
+'4.5e1,2' '4,5e1.2'
+'7E-1,2' '7D-1.2'
+'6+1,1' '6+1.1'
+',52' '.52'
+'52,' '52.'
+'5,,2' '5..2'
+'41,.6' '41.,6'
+'8,e2' '8.e2'
+'[c, 7.1,2 c,]' '(p. 7,1.2 p.)'
+'c, 8e1,2' 'p. 8e1.2'
+END DATA.
+SET CCA="[,c', , c',,]" CCB="(.p'. . p'..)".
+ALTER TYPE comma_group (CCA28.3) dot_group (CCB28.3)."#,
+    )
+    .unwrap();
+    assert_eq!(
+        ["comma_group", "dot_group"].map(|name| show(&engine, name).unwrap()),
+        [". . . . . . . . . . ."; 2]
+    );
+}
+
+#[test]
+fn alter_type_round_trips_valid_currency_grouping_exponents_and_affixes() {
+    let mut engine = Engine::default();
+    execute_all(
+        &mut engine,
+        r#"DATA LIST LIST /comma_group dot_group (2A28).
+BEGIN DATA
+'[c, 6,247.625 c,]' '(p. 6.247,625 p.)'
+'c, 8,73.125' 'p. 8.73,125'
+'c, 42.375 c,' 'p. 42,375 p.'
+'31.125' '31,125'
+'+ 1,2.875e+2' '+ 1.2,875e+2'
+'9,4.5D-1' '9.4,5D-1'
+'6,3+1' '6.3+1'
+'-.625' '-,625'
+'[c, 26.75 c,' '(p. 26,75 p.'
+'7 c,]' '7 p.)'
+END DATA.
+SET CCA="[,c', , c',,]" CCB="(.p'. . p'..)".
+ALTER TYPE comma_group (CCA28.3) dot_group (CCB28.3)."#,
+    )
+    .unwrap();
+    let expected = "-6247.625 873.125 42.375 31.125 1287.5 9.45 630 -0.625 -26.75 -7";
+    for name in ["comma_group", "dot_group"] {
+        assert_eq!(show(&engine, name).unwrap(), expected, "{name}");
+    }
+    execute_all(&mut engine, "ALTER TYPE comma_group dot_group (A28).").unwrap();
+    assert!(
+        show(&engine, "comma_group")
+            .unwrap()
+            .starts_with("[c, 6,247.625 c,]|c, 873.125 c,|")
+    );
+    assert!(
+        show(&engine, "dot_group")
+            .unwrap()
+            .starts_with("(p. 6.247,625 p.)|p. 873,125 p.|")
+    );
+    execute_all(
+        &mut engine,
+        "ALTER TYPE comma_group (CCA28.3) dot_group (CCB28.3).",
+    )
+    .unwrap();
+    for name in ["comma_group", "dot_group"] {
+        assert_eq!(show(&engine, name).unwrap(), expected, "{name}");
+    }
+}
