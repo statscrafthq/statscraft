@@ -1509,3 +1509,94 @@ fn equal_priors_agree_with_rpart() {
         R_EQUAL,
     );
 }
+
+fn category_limit_data() -> Engine {
+    let mut engine = Engine::default();
+    run(
+        &mut engine,
+        "INPUT PROGRAM.
+LOOP #i = 1 TO 128.
+COMPUTE band = #i.
+COMPUTE band127 = MIN(#i, 127).
+COMPUTE score = #i / 2.
+COMPUTE side = 1.
+IF (#i > 64) side = 2.
+END CASE.
+END LOOP.
+END FILE.
+END INPUT PROGRAM.
+EXECUTE.",
+    );
+    engine
+}
+
+const ROOT_ONLY: &str = "/GROWTHLIMIT MINPARENTSIZE=200 /PRINT NONE /TREE DISPLAY=NONE";
+
+#[test]
+fn tree_category_ceilings_follow_the_method() {
+    let mut engine = category_limit_data();
+    run(
+        &mut engine,
+        &format!("TREE band [n] BY score [s] /METHOD TYPE=CRT {ROOT_ONLY} /SAVE PREDPROB(p)."),
+    );
+    let data = engine.dataset().unwrap();
+    // The undivided root has one case in each of 128 equally probable classes.
+    for name in ["p_1", "p_126"] {
+        let values = data.variable(name).unwrap().numeric().unwrap();
+        assert!(values.iter().all(|v| v == Some(1.0 / 128.0)));
+    }
+    assert!(data.variable("p_127").is_err());
+    assert!(
+        engine
+            .warnings()
+            .iter()
+            .any(|w| w.contains("first 126") && w.contains("128 categories"))
+    );
+
+    for predictors in ["band [n] BY score [s]", "band127 [n] BY side [n]"] {
+        run(
+            &mut engine,
+            &format!("TREE {predictors} /METHOD TYPE=QUEST {ROOT_ONLY}."),
+        );
+    }
+    let quest = error(
+        &mut engine,
+        &format!("TREE band [n] BY side [n] /METHOD TYPE=QUEST {ROOT_ONLY}."),
+    );
+    assert!(
+        quest.contains("127 categories") && quest.contains("128"),
+        "{quest}"
+    );
+    let chaid = error(
+        &mut engine,
+        &format!("TREE band127 [n] BY side [n] /METHOD TYPE=CHAID {ROOT_ONLY}."),
+    );
+    assert!(chaid.contains("more than 126 categories"), "{chaid}");
+}
+
+#[test]
+fn large_predictor_category_counts_depend_on_the_outcome() {
+    let mut engine = category_limit_data();
+    run(
+        &mut engine,
+        &format!("TREE score [s] BY band [o] /METHOD TYPE=CHAID {ROOT_ONLY}."),
+    );
+    let chaid = error(
+        &mut engine,
+        &format!("TREE side [n] BY band [o] /METHOD TYPE=CHAID {ROOT_ONLY}."),
+    );
+    assert!(
+        chaid.contains("predictor band has more than 126 categories"),
+        "{chaid}"
+    );
+    run(
+        &mut engine,
+        "TREE side [n] BY band [n] /METHOD TYPE=CRT
+         /GROWTHLIMIT MAXDEPTH=1 MINPARENTSIZE=2 MINCHILDSIZE=1
+         /PRINT NONE /TREE DISPLAY=NONE /SAVE PREDVAL(chosen).",
+    );
+    let data = engine.dataset().unwrap();
+    let actual = data.variable("chosen").unwrap().numeric().unwrap();
+    let expected = data.variable("side").unwrap().numeric().unwrap();
+    assert!(actual.iter().eq(expected.iter()));
+}

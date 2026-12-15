@@ -59,6 +59,9 @@ use statscraft_syntax::{
 use std::collections::VecDeque;
 use std::rc::Rc;
 
+/// Maximum number of dependent categories written by SAVE PREDPROB.
+const MAX_SAVED_PROBABILITIES: usize = 126;
+
 /// One predictor, its categories coded per analysis case; `missing` (= the number of
 /// categories) is the code of a missing value.
 struct Predictor {
@@ -1227,7 +1230,7 @@ impl Engine {
                 dependent.name()
             )));
         }
-        if classes.len() > 126 {
+        if !command.binary() && classes.len() > 126 {
             return Err(Error(format!(
                 "the dependent variable {} has more than 126 categories",
                 dependent.name()
@@ -1273,6 +1276,17 @@ impl Engine {
             {
                 warnings.push(message("SAVE PREDPROB"));
             }
+        } else if classes.len() > MAX_SAVED_PROBABILITIES
+            && command
+                .save
+                .iter()
+                .any(|(what, _)| *what == TreeSave::PredictedProbability)
+        {
+            warnings.push(format!(
+                "SAVE PREDPROB saves the first {MAX_SAVED_PROBABILITIES} of the {} categories of {}",
+                classes.len(),
+                dependent.name()
+            ));
         }
         if let Some(spec) = &command.rules
             && matches!(
@@ -1565,7 +1579,7 @@ impl Engine {
                             keys.len()
                         )));
                     }
-                    if keys.len() > 126 {
+                    if !command.binary() && !scale_dep && keys.len() > 126 {
                         return Err(Error(format!(
                             "the predictor {} has more than 126 categories",
                             variable.name()
@@ -1595,6 +1609,13 @@ impl Engine {
                 coded.push(predictor);
             }
             if command.quest {
+                if classes.len() > 127 && coded.iter().any(|p| p.nominal) {
+                    return Err(Error(format!(
+                        "QUEST with a nominal predictor allows at most 127 categories of the dependent. {} has {}",
+                        dependent.name(),
+                        classes.len()
+                    )));
+                }
                 // a nominal predictor of more than two categories is scored once, on the whole sample
                 for p in coded.iter_mut().filter(|p| p.nominal && p.labels.len() > 2) {
                     p.numbers = quest::coordinates(
@@ -2258,7 +2279,11 @@ impl Engine {
                     }
                     TreeSave::PredictedProbability => {
                         let root = given.as_deref().unwrap_or("PredictedProbability");
-                        for (j, class_label) in class_labels.iter().enumerate() {
+                        for (j, class_label) in class_labels
+                            .iter()
+                            .take(MAX_SAVED_PROBABILITIES)
+                            .enumerate()
+                        {
                             let name = fresh(data, &None, &format!("{root}_{}", j + 1))?;
                             let mut values = vec![None; case_count];
                             for (i, &c) in case_numbers.iter().enumerate() {
