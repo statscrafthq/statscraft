@@ -1486,6 +1486,40 @@ fn covariance_det_inverse_and_scores_do_not_depend_on_the_unit() {
 }
 
 #[test]
+fn covariance_scores_match_r_with_a_variable_scaled_by_1e8() {
+    // R's SVD of the centered cases gives the coefficients for standardized inputs.
+    // Multiply the right singular vectors by the item SDs and divide each column
+    // by its singular value scaled by 1/sqrt(n - 1).
+    let expected = [
+        [0.999999999999995, -0.244083992872487],
+        [4.59311951587775e-16, 0.00156321960847438],
+        [2.74347652734384e-15, 0.06716037738142633],
+        [-7.31803165892233e-20, 0.000134272282205453],
+        [1.80254044102830e-14, 1.002384264683677],
+    ];
+    for rotation in ["NOROTATE", "VARIMAX"] {
+        let tables = on_scales(&format!(
+            "COMPUTE x1 = x1 * 1E8.\n\
+             FACTOR VARIABLES=x1 TO x5 /METHOD=COVARIANCE /PRINT=FSCORE ROTATION \
+             /CRITERIA=FACTORS(2) /ROTATION={rotation}."
+        ));
+        let coefficients = rows(
+            find(&tables, "Component Score Coefficient Matrix"),
+            &["x1", "x2", "x3", "x4", "x5"],
+        );
+        for (row, want) in coefficients.iter().zip(&expected) {
+            let want = if rotation == "VARIMAX" {
+                let t = find(&tables, "Component Transformation Matrix");
+                [1, 2].map(|j| want[0] * number(&t.rows[0][j]) + want[1] * number(&t.rows[1][j]))
+            } else {
+                *want
+            };
+            check(row, &want, 1e-10, rotation);
+        }
+    }
+}
+
+#[test]
 fn covariance_scores_keep_small_components_in_mixed_units() {
     // The first item is orthogonal to the others. Their correlation is 4/5,
     // so the two smaller covariance eigenvalues are 72/7 and 8/7.

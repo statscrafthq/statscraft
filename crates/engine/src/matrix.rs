@@ -211,7 +211,8 @@ pub(crate) fn inverse_scaled(a: &Matrix) -> Option<(Matrix, f64)> {
 }
 
 /// The eigenvalues of a symmetric matrix in descending order, each with its unit eigenvector,
-/// by Jacobi rotations.
+/// by Jacobi rotations. Compare each off-diagonal entry with its own diagonal pair
+/// so a small block converges independently of the size of the rest of the matrix.
 pub(crate) fn symmetric_eigen(a: &Matrix) -> Vec<(f64, Vec<f64>)> {
     let n = a.len();
     let mut m = a.clone();
@@ -219,40 +220,54 @@ pub(crate) fn symmetric_eigen(a: &Matrix) -> Vec<(f64, Vec<f64>)> {
         .map(|i| (0..n).map(|j| f64::from(u8::from(i == j))).collect())
         .collect();
     for _ in 0..100 {
-        let off: f64 = (0..n)
-            .flat_map(|i| (0..n).filter(move |&j| j != i).map(move |j| (i, j)))
-            .map(|(i, j)| m[i][j] * m[i][j])
-            .sum();
-        let size: f64 = m.iter().flatten().map(|x| x * x).sum();
-        if off <= 1e-30 * size.max(f64::MIN_POSITIVE) {
-            break;
-        }
+        let mut rotated = false;
         for p in 0..n {
             for q in p + 1..n {
-                if m[p][q] == 0.0 {
+                let apq = m[p][q];
+                let (app, aqq) = (m[p][p], m[q][q]);
+                if apq == 0.0 || apq.abs() <= 1e-15 * app.abs().sqrt() * aqq.abs().sqrt() {
                     continue;
                 }
-                let theta = (m[q][q] - m[p][p]) / (2.0 * m[p][q]);
-                let t = theta.signum() / (theta.abs() + (theta * theta + 1.0).sqrt());
-                let t = if theta == 0.0 { 1.0 } else { t };
+                rotated = true;
+                let gap = aqq - app;
+                let t = if gap == 0.0 {
+                    1.0
+                } else {
+                    // Form the tangent from the diagonal gap and off-diagonal entry
+                    // in common units. Halve both if the gap itself exceeds the range.
+                    let (gap, off) = if gap.is_finite() {
+                        (gap, apq)
+                    } else {
+                        (aqq * 0.5 - app * 0.5, apq * 0.5)
+                    };
+                    let scale = gap.abs().max(off.abs());
+                    let gap = gap / scale;
+                    let off = 2.0 * (off / scale);
+                    off / (gap + gap.hypot(off).copysign(gap))
+                };
                 let c = 1.0 / (t * t + 1.0).sqrt();
                 let s = t * c;
-                for row in m.iter_mut() {
-                    let (mkp, mkq) = (row[p], row[q]);
-                    row[p] = c * mkp - s * mkq;
-                    row[q] = s * mkp + c * mkq;
+                for k in (0..n).filter(|&k| k != p && k != q) {
+                    let (mkp, mkq) = (m[k][p], m[k][q]);
+                    m[k][p] = c * mkp - s * mkq;
+                    m[k][q] = s * mkp + c * mkq;
+                    m[p][k] = m[k][p];
+                    m[q][k] = m[k][q];
                 }
-                let (row_p, row_q) = (m[p].clone(), m[q].clone());
-                for k in 0..n {
-                    m[p][k] = c * row_p[k] - s * row_q[k];
-                    m[q][k] = s * row_p[k] + c * row_q[k];
-                }
+                let shift = t * apq;
+                m[p][p] = app - shift;
+                m[q][q] = aqq + shift;
+                m[p][q] = 0.0;
+                m[q][p] = 0.0;
                 for row in v.iter_mut() {
                     let (vp, vq) = (row[p], row[q]);
                     row[p] = c * vp - s * vq;
                     row[q] = s * vp + c * vq;
                 }
             }
+        }
+        if !rotated {
+            break;
         }
     }
     let mut pairs: Vec<(f64, Vec<f64>)> = (0..n)
@@ -462,6 +477,53 @@ mod tests {
         assert!(close(values[0], 5.0) && close(values[1], 3.0) && close(values[2], 1.0));
         let v = &pairs[1].1;
         assert!(close(v[0].abs(), 0.5_f64.sqrt()) && close(v[0], v[1]));
+    }
+
+    #[test]
+    fn eigenvalues_resolve_a_small_block_beside_a_large_one() {
+        let a = vec![
+            vec![1e16, 0.0, 0.0],
+            vec![0.0, 1.0, 0.9],
+            vec![0.0, 0.9, 1.0],
+        ];
+        let pairs = symmetric_eigen(&a);
+        assert_eq!(pairs[0], (1e16, vec![1.0, 0.0, 0.0]));
+        assert!(close(pairs[1].0, 1.9) && close(pairs[2].0, 0.1));
+        let s = 0.5_f64.sqrt();
+        assert!(close(pairs[1].1[1], s) && close(pairs[1].1[2], s));
+        assert!(close(pairs[2].1[1], s) && close(pairs[2].1[2], -s));
+    }
+
+    #[test]
+    fn eigenvalues_keep_their_relative_accuracy_at_extreme_scales() {
+        for scale in [1e154, 1e-170] {
+            let a = vec![vec![2.0 * scale, scale], vec![scale, 2.0 * scale]];
+            let pairs = symmetric_eigen(&a);
+            assert!(close(pairs[0].0 / scale, 3.0));
+            assert!(close(pairs[1].0 / scale, 1.0));
+        }
+    }
+
+    #[test]
+    fn jacobi_angle_handles_an_overflowing_gap_and_a_tiny_rotation() {
+        let a = vec![vec![-1.2e308, 6e307], vec![6e307, 1.2e308]];
+        let pairs = symmetric_eigen(&a);
+        let magnitude = 1.2_f64.hypot(0.6);
+        assert!(close(pairs[0].0 / 1e308, magnitude));
+        assert!(close(pairs[1].0 / 1e308, -magnitude));
+
+        let a = vec![vec![1e154, 1e-23], vec![1e-23, 0.0]];
+        let pairs = symmetric_eigen(&a);
+        assert!(close(pairs[1].0 / -1e-200, 1.0));
+        assert!(close(pairs[0].1[1] / 1e-177, 1.0));
+    }
+
+    #[test]
+    fn eigenvalues_include_zero_for_a_singular_matrix() {
+        let a = vec![vec![4.0, -2.0], vec![-2.0, 1.0]];
+        let pairs = symmetric_eigen(&a);
+        assert!(close(pairs[0].0, 5.0) && close(pairs[1].0, 0.0));
+        assert!(close(2.0 * pairs[1].1[0], pairs[1].1[1]));
     }
 }
 

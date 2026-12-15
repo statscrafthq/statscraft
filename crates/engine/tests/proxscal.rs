@@ -1153,7 +1153,12 @@ END DATA.
         let mut engine = Engine::default();
         let tables = run_on(
             &mut engine,
-            &format!("{data}PROXSCAL a TO d /TRANSFORMATION={transformation} {TIGHT}."),
+            // Three equal eigenvalues leave the two-axis classical start undetermined.
+            &format!(
+                "{data}SET SEED=12345.\n\
+                 PROXSCAL a TO d /TRANSFORMATION={transformation} /INITIAL=RANDOM(10) \
+                 /CRITERIA=MAXITER(100000) DIFFSTRESS(0) MINSTRESS(0)."
+            ),
         );
         let got = stress(&tables, "Stress and Fit Measures");
         assert!(
