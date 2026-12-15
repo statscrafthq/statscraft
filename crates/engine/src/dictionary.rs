@@ -247,6 +247,7 @@ impl Engine {
         self.begin_pass()?;
         let comma = self.setting("DECIMAL").eq_ignore_ascii_case("COMMA");
         let epoch = self.reading().epoch;
+        let currencies = self.currencies();
         for (name, group) in plan {
             let data = self.active_mut()?;
             let v = data.variable(&name)?;
@@ -340,7 +341,7 @@ impl Engine {
                     )?;
                 }
                 (Values::Numeric(values), true) => {
-                    let old = v.format().to_string();
+                    let old = currencies.resolve(v.format());
                     let old_shown: Vec<String> = if print.values {
                         values
                             .iter()
@@ -419,16 +420,25 @@ impl Engine {
                                     .flatten()
                             })
                             .collect(),
+                        FormatType::Cca
+                        | FormatType::Ccb
+                        | FormatType::Ccc
+                        | FormatType::Ccd
+                        | FormatType::Cce => {
+                            let currency = currencies.reader(format.kind.name()).map_err(Error)?;
+                            values.iter().map(|s| currency.read(s)).collect()
+                        }
                         other => {
                             return Err(Error(format!(
-                                "ALTER TYPE from string to {} is not supported; use F, COMMA, DOT, E, DOLLAR, PCT, N, Z, PIBHEX, DATE, ADATE, EDATE, SDATE, JDATE, QYR, MOYR, WKYR, DATETIME, YMDHMS, TIME, MTIME, DTIME, WKDAY or MONTH",
+                                "ALTER TYPE from string to {} is not supported because this binary format has no text reader",
                                 other.name()
                             )));
                         }
                     };
                     if print.values {
+                        let resolved = currencies.resolve(&text);
                         let shown = |x: &Option<f64>| match x {
-                            Some(x) => format_value(*x, &text, true),
+                            Some(x) => format_value(*x, &resolved, true),
                             None => ".".to_string(),
                         };
                         let pairs = old_strings.into_iter().zip(&values).enumerate();

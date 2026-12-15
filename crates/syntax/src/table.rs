@@ -7356,8 +7356,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  date or time with a DATE, ADATE, EDATE, SDATE, JDATE, QYR, MOYR, WKYR, DATETIME, YMDHMS, TIME,\n\
                  MTIME, DTIME, WKDAY or MONTH format, read in the width\n\
                  of the format as DATA LIST reads it. PIBHEX takes a string of hexadecimal digits exactly as\n\
-                 long as its width. Invalid values become system-missing. A type change drops value labels\n\
-                 and missing values.\n\
+                 long as its width. CCA to CCE accept plain numbers and text with the affixes and punctuation\n\
+                 configured by SET for that currency. Invalid values become system-missing. A type change\n\
+                 drops value labels and missing values.\n\
                  input = (A=, F=, A10=) limits the change to variables of that type and width.\n\
                  AMIN gives a string variable the width of its longest value, plus n bytes or n percent of\n\
                  that width (rounded). AHEXMIN sets the same width and the format AHEX, twice as wide; an\n\

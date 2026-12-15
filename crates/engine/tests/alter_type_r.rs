@@ -412,3 +412,49 @@ fn alter_type_reads_whole_hex_fields_and_round_trips() {
         "4503599627370497 9007199254740992 . . . ."
     );
 }
+
+#[test]
+fn alter_type_reads_and_writes_the_session_currency_formats() {
+    let mut engine = Engine::default();
+    execute_all(
+        &mut engine,
+        "DATA LIST LIST /euro token standard marks (4A28).\n\
+         BEGIN DATA\n\
+         '[EUR 7.294,50 c]' '!#4,398.25t?' '-2,813.75' '!! 16.25 kr?'\n\
+         '15,75' '0.625' '24.5' '! 5,609.75 kr'\n\
+         '.' '' '.' ''\n\
+         'EUR bark c' '#star t' 'frog' '-?abc'\n\
+         '[EUR 26,75 c' '#7t?' '.' '.'\n\
+         END DATA.\n\
+         SET CCA='[.EUR . c.]' CCB='!,! , kr,?' CCE='!,#,t,?'.\n\
+         ALTER TYPE euro (CCA20.3) token (CCE20.3) standard (CCC20.3) marks (CCB20.3).\n\
+         ALTER TYPE euro TO marks (A28).",
+    )
+    .unwrap();
+    assert_eq!(
+        show(&engine, "euro").unwrap(),
+        "[EUR 7.294,500 c]|EUR 15,750 c|||[EUR 26,750 c]"
+    );
+    assert_eq!(
+        show(&engine, "marks").unwrap(),
+        "!! 16.250 kr?|! 5,609.750 kr|||"
+    );
+    execute_all(
+        &mut engine,
+        "ALTER TYPE euro (CCA20.3) token (CCE20.3) standard (CCC20.3) marks (CCB20.3).",
+    )
+    .unwrap();
+    assert_eq!(show(&engine, "euro").unwrap(), "-7294.5 15.75 . . -26.75");
+    assert_eq!(show(&engine, "token").unwrap(), "-4398.25 0.625 . . -7");
+    assert_eq!(show(&engine, "standard").unwrap(), "-2813.75 24.5 . . .");
+    assert_eq!(show(&engine, "marks").unwrap(), "-16.25 5609.75 . . .");
+}
+
+#[test]
+fn alter_type_still_refuses_a_binary_format_without_a_text_reader() {
+    let error = tables_of(&format!("{DATA}ALTER TYPE s1 (PIB4).")).unwrap_err();
+    assert!(
+        error.contains("PIB") && error.contains("binary format"),
+        "{error}"
+    );
+}

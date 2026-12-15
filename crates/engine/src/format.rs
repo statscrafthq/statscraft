@@ -409,6 +409,76 @@ impl Currency {
         })
     }
 
+    /// Interpret a value written with this currency's affixes and punctuation.
+    pub(crate) fn read(&self, text: &str) -> Option<f64> {
+        let text = text.trim();
+        if text.is_empty() || text == "." {
+            return None;
+        }
+        let negative_before = format!("{}{}", self.negative_prefix, self.prefix);
+        let negative_after = format!("{}{}", self.suffix, self.negative_suffix);
+        let has_negative_marks =
+            !(self.negative_prefix.trim().is_empty() && self.negative_suffix.trim().is_empty());
+        if has_negative_marks
+            && let Some(number) = self.read_between(text, &negative_before, &negative_after)
+        {
+            return Some(-number);
+        }
+        if let Some(number) = self.read_between(text, &self.prefix, &self.suffix) {
+            return Some(number);
+        }
+
+        // Accept an unadorned number or a number with only some of the currency's affixes.
+        let mut rest = text;
+        let mut negative = false;
+        for (prefix, marks_negative) in [(&self.negative_prefix, true), (&self.prefix, false)] {
+            let prefix = prefix.trim_start();
+            if !prefix.is_empty()
+                && let Some(stripped) = rest.strip_prefix(prefix)
+            {
+                rest = stripped.trim_start();
+                negative |= marks_negative;
+            }
+        }
+        for (suffix, marks_negative) in [(&self.negative_suffix, true), (&self.suffix, false)] {
+            let suffix = suffix.trim_end();
+            if !suffix.is_empty()
+                && let Some(stripped) = rest.strip_suffix(suffix)
+            {
+                rest = stripped.trim_end();
+                negative |= marks_negative;
+            }
+        }
+        if negative && rest.starts_with(['+', '-']) {
+            return None;
+        }
+        self.read_digits(rest)
+            .map(|number| if negative { -number } else { number })
+    }
+
+    fn read_between(&self, text: &str, before: &str, after: &str) -> Option<f64> {
+        let digits = text
+            .strip_prefix(before.trim_start())?
+            .strip_suffix(after.trim_end())?
+            .trim();
+        if digits.starts_with(['+', '-']) {
+            return None;
+        }
+        self.read_digits(digits)
+    }
+
+    fn read_digits(&self, digits: &str) -> Option<f64> {
+        let decimal = if self.grouping == ',' { '.' } else { ',' };
+        let plain: String = digits
+            .chars()
+            .filter(|&c| c != self.grouping)
+            .map(|c| if c == decimal { '.' } else { c })
+            .collect();
+        crate::data_list::number(&plain, statscraft_syntax::FormatType::F, 0)
+            .ok()
+            .flatten()
+    }
+
     /// `value` in a width of `width` with `decimals` places: grouped when it fits, otherwise
     /// without separators and with fewer decimals, otherwise asterisks.
     fn show(&self, value: f64, width: usize, decimals: usize) -> String {
@@ -551,13 +621,24 @@ impl Currencies {
     /// specification after a space when it is not the default; other formats stay as they are.
     pub fn resolve(&self, format: &str) -> String {
         let kind = format.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
-        let letter = ["CCA", "CCB", "CCC", "CCD", "CCE"]
-            .iter()
-            .position(|cc| kind.eq_ignore_ascii_case(cc));
-        match letter.map(|i| &self.0[i]) {
+        match self.specification(kind) {
             Some(spec) if spec != DEFAULT_CURRENCY => format!("{format} {spec}"),
             _ => format.to_string(),
         }
+    }
+
+    pub(crate) fn reader(&self, kind: &str) -> Result<Currency, String> {
+        let spec = self
+            .specification(kind)
+            .ok_or_else(|| format!("{kind} is not a custom currency format"))?;
+        Currency::parse(spec)
+    }
+
+    fn specification(&self, kind: &str) -> Option<&str> {
+        let index = ["CCA", "CCB", "CCC", "CCD", "CCE"]
+            .iter()
+            .position(|cc| kind.eq_ignore_ascii_case(cc))?;
+        Some(&self.0[index])
     }
 }
 
