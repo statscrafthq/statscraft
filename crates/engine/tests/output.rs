@@ -775,6 +775,60 @@ fn xsave_respects_destination_directory_case() {
 }
 
 #[test]
+fn xsave_respects_non_ascii_case_in_the_destination_directory() {
+    for (index, (first, second, case_pair)) in [
+        ("État.sav", "état.sav", true),
+        ("Õhtu.sav", "õhtu.sav", true),
+        ("Etat.sav", "État.sav", false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let dir = folder(&format!("xsave-unicode-{index}"));
+        let marker = dir.join("Ü");
+        std::fs::write(&marker, b"sentinel").unwrap();
+        let insensitive = dir.join("ü").exists();
+        // Windows and macOS can report case sensitivity for an empty directory.
+        if !insensitive || cfg!(any(windows, target_os = "macos")) {
+            std::fs::remove_file(marker).unwrap();
+        }
+        let first = dir.join(first);
+        let second = dir.join(second);
+        let result = session().run(
+            &format!(
+                "XSAVE OUT='{}'.\nCOMPUTE id = id + 24.\nXSAVE OUT='{}'.\nEXECUTE.",
+                first.display(),
+                second.display()
+            ),
+            None,
+        );
+        if insensitive && case_pair {
+            let files = (first.exists(), second.exists());
+            std::fs::remove_dir_all(dir).unwrap();
+            assert_eq!(files, (false, false));
+            let errors = result.expect_err("the case variants designate the same destination");
+            assert!(
+                errors[0].message.contains("two XSAVE commands"),
+                "{errors:?}"
+            );
+        } else {
+            result.unwrap();
+            let saved_first = Dataset::read_sav(&first).unwrap();
+            let saved_second = Dataset::read_sav(&second).unwrap();
+            std::fs::remove_dir_all(dir).unwrap();
+            assert_eq!(
+                numbers(&saved_first, "id"),
+                [Some(1.0), Some(2.0), Some(3.0)]
+            );
+            assert_eq!(
+                numbers(&saved_second, "id"),
+                [Some(25.0), Some(26.0), Some(27.0)]
+            );
+        }
+    }
+}
+
+#[test]
 fn duplicate_xsave_commands_in_an_input_program_create_no_file() {
     let dir = folder("input-xsave-duplicate");
     let file = dir.join("loads.sav");

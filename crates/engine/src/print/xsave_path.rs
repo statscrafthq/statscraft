@@ -15,17 +15,67 @@ fn same_destination_with(
     if first == second {
         return true;
     }
-    let (Some(a), Some(b)) = (
-        first.file_name().and_then(OsStr::to_str),
-        second.file_name().and_then(OsStr::to_str),
-    ) else {
+    let (Some(a), Some(b)) = (first.file_name(), second.file_name()) else {
         return false;
     };
-    a.eq_ignore_ascii_case(b)
+    equal_ignoring_case(a, b)
         && first
             .parent()
             .zip(second.parent())
             .is_some_and(|(a, b)| same_directory(a, b) && case_insensitive(a))
+}
+
+#[cfg(windows)]
+fn equal_ignoring_case(first: &OsStr, second: &OsStr) -> bool {
+    use std::os::windows::ffi::OsStrExt;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CompareStringOrdinal(
+            first: *const u16,
+            first_len: i32,
+            second: *const u16,
+            second_len: i32,
+            ignore_case: i32,
+        ) -> i32;
+    }
+
+    if first.is_ascii() && second.is_ascii() {
+        return first.eq_ignore_ascii_case(second);
+    }
+    let first: Vec<_> = first.encode_wide().collect();
+    let second: Vec<_> = second.encode_wide().collect();
+    let (Ok(first_len), Ok(second_len)) = (i32::try_from(first.len()), i32::try_from(second.len()))
+    else {
+        return false;
+    };
+    const EQUAL: i32 = 2;
+    // SAFETY: both UTF-16 buffers stay live and their lengths are passed in code units.
+    unsafe {
+        CompareStringOrdinal(first.as_ptr(), first_len, second.as_ptr(), second_len, 1) == EQUAL
+    }
+}
+
+#[cfg(not(windows))]
+fn equal_ignoring_case(first: &OsStr, second: &OsStr) -> bool {
+    let (Some(first), Some(second)) = (first.to_str(), second.to_str()) else {
+        return false;
+    };
+    // Filesystems differ in their Unicode rules. Compare single characters without
+    // expanding them, removing accents, or treating normalized spellings as aliases.
+    first
+        .chars()
+        .map(|c| single_case_mapping(c, c.to_lowercase()))
+        .eq(second
+            .chars()
+            .map(|c| single_case_mapping(c, c.to_lowercase())))
+}
+
+fn single_case_mapping(original: char, mut mapping: impl Iterator<Item = char>) -> char {
+    match (mapping.next(), mapping.next()) {
+        (Some(mapped), None) => mapped,
+        _ => original,
+    }
 }
 
 fn same_directory(first: &Path, second: &Path) -> bool {
@@ -59,11 +109,26 @@ fn case_insensitive(folder: &Path) -> bool {
         return false;
     };
     names.iter().any(|name| {
-        let lower = name.to_ascii_lowercase();
-        let alternate = if lower == *name {
-            name.to_ascii_uppercase()
+        let alternate = if let Some(name) = name.to_str() {
+            let lower: String = name
+                .chars()
+                .map(|c| single_case_mapping(c, c.to_lowercase()))
+                .collect();
+            if lower == name {
+                name.chars()
+                    .map(|c| single_case_mapping(c, c.to_uppercase()))
+                    .collect::<String>()
+                    .into()
+            } else {
+                lower.into()
+            }
         } else {
-            lower
+            let lower = name.to_ascii_lowercase();
+            if lower == *name {
+                name.to_ascii_uppercase()
+            } else {
+                lower
+            }
         };
         !names.contains(&alternate) && folder.join(alternate).symlink_metadata().is_ok()
     })
@@ -205,15 +270,28 @@ mod tests {
     #[test]
     fn case_variants_share_a_destination_only_in_insensitive_directories() {
         let folder = Path::new("xsave-test-directory");
-        let first = folder.join("Report.sav");
-        let second = folder.join("report.sav");
-        assert!(same_destination_with(&first, &second, |p| p == folder));
-        assert!(!same_destination_with(&first, &second, |_| false));
-        assert!(same_destination_with(&first, &first, |_| false));
-        assert!(!same_destination_with(
-            &first,
-            &folder.join("summary.sav"),
-            |_| true
-        ));
+        for (first, second) in [
+            ("Report.sav", "report.sav"),
+            ("État.sav", "état.sav"),
+            ("Õhtu.sav", "õhtu.sav"),
+        ] {
+            let first = folder.join(first);
+            let second = folder.join(second);
+            assert!(same_destination_with(&first, &second, |p| p == folder));
+            assert!(!same_destination_with(&first, &second, |_| false));
+            assert!(same_destination_with(&first, &first, |_| false));
+        }
+        for (first, second) in [
+            ("Report.sav", "summary.sav"),
+            ("Etat.sav", "État.sav"),
+            ("Straße.sav", "Strasse.sav"),
+            ("İ.sav", "i\u{307}.sav"),
+        ] {
+            assert!(!same_destination_with(
+                &folder.join(first),
+                &folder.join(second),
+                |_| true
+            ));
+        }
     }
 }
