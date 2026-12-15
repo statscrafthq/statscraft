@@ -843,6 +843,14 @@ impl Evaluator<'_> {
             return Ok(Column::Number(vec![None; self.data.case_count()]));
         }
         if name.eq_ignore_ascii_case("$CASENUM") {
+            if let Some(cases) = &self.engine.program_cases {
+                if cases.len() != self.data.case_count() {
+                    return Err(Error("the transformations cannot add or drop cases".into()));
+                }
+                return Ok(Column::Number(
+                    cases.iter().map(|&case| Some((case + 1) as f64)).collect(),
+                ));
+            }
             let first = self.first_case + 1;
             let cases = first..first + self.data.case_count();
             return Ok(Column::Number(

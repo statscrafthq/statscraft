@@ -291,8 +291,8 @@ impl Engine {
     /// `IF ($CASENUM = k) target = constant.`, the line of an edit of one cell, on a variable that
     /// exists, outside a DO IF, a loop, an input program and a case-by-case pass: it sets that one
     /// value and nothing else, as the general path does, without going over all the cases. False
-    /// when the line is anything else (or would fail); nothing has changed then, and the general
-    /// path runs and reports.
+    /// when the line is anything else (or would fail). In a TIME PROGRAM, one case number can
+    /// match several expanded rows, so the general path handles the assignment.
     fn assign_cell(&mut self, target: &str, expr: &Expr, condition: &Expr) -> Result<bool, Error> {
         let Expr::Binary {
             op: BinaryOp::Eq,
@@ -308,6 +308,7 @@ impl Engine {
         if !name.eq_ignore_ascii_case("$CASENUM")
             || !self.blocks.is_empty()
             || self.row.is_some()
+            || self.program_cases.is_some()
             || self.input.is_some()
             || self.loop_depth != 0
             || crate::rows::is_scratch(target)

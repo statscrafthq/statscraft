@@ -948,6 +948,8 @@ pub struct Engine {
     /// While a procedure runs on a split group or the filtered cases: the case number in the
     /// whole dataset (0-based) of each case it sees.
     case_numbers: Option<Vec<usize>>,
+    /// In a TIME PROGRAM, the source case's zero-based position for each expanded row.
+    program_cases: Option<Vec<usize>>,
     /// Per scratch variable (lower case): the cases that gave it a value in this pass.
     scratch_assigned: std::collections::HashMap<String, Vec<bool>>,
     /// The transformations kept to run case by case at the end of the pass, and how many

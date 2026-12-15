@@ -3456,7 +3456,10 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  keeps it in its files: the end of a run only ends its list of transformations, and a run that\n\
                  stops at an error leaves it as it was. Any other command that reads the data drops the\n\
                  program, as do CLEAR TIME PROGRAM and CLEAR TRANSFORMATIONS. A case the program gives a missing value while it is\n\
-                 missing on a variable the program names is left out.",
+                 missing on a variable the program names is left out.\n\n\
+                 At each event time, $CASENUM gives the case's position in the full dataset, including with\n\
+                 FILTER and SPLIT FILE. LAG and scratch variables that carry values between cases cause an\n\
+                 error because adjacent rows can represent different event times or cases.",
         example: "TIME PROGRAM.\nCOMPUTE spend_t = spend * LN(T_ + 1).",
         parse: coxreg::time_program,
     },

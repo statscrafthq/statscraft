@@ -872,13 +872,24 @@ fn time_program_edge_cases() {
         )
         .contains("PRINT")
     );
-    // LAG would carry values from case to case through the expanded rows
+    for pass in [
+        "DO IF (spend > 0).\nCOMPUTE before = LAG(spend).\nEND IF.",
+        "COMPUTE #running = #running + spend.",
+    ] {
+        assert!(
+            run_error(&format!(
+                "TIME PROGRAM.\n{pass}\nCOMPUTE spend_t = spend * T_.\n\
+                 COXREG months WITH spend_t /STATUS=ended(1)."
+            ))
+            .contains("the previous row can represent a different event time or case")
+        );
+    }
     assert!(
         run_error(
-            "TIME PROGRAM.\nDO IF (spend > 0).\nCOMPUTE before = LAG(spend).\nEND IF.\n\
-             COMPUTE spend_t = spend * T_.\nCOXREG months WITH spend_t /STATUS=ended(1)."
+            "TIME PROGRAM.\nSELECT IF ($CASENUM <> 1).\n\
+             COMPUTE spend_t = $CASENUM * T_.\nCOXREG months WITH spend_t /STATUS=ended(1)."
         )
-        .contains("not supported")
+        .contains("the transformations cannot add or drop cases")
     );
     // a case missing on a variable the program reads is dropped, not an error
     let t = tables(
@@ -967,6 +978,117 @@ COXREG months WITH first plan /STATUS=ended(1) /CATEGORICAL=plan /CONTRAST(plan)
     let eq = "Variables in the Equation";
     let table = t.iter().rfind(|t| t.title == eq).unwrap();
     assert!(row_keys(table).iter().any(|k| k == "Step 1 / first"));
+}
+
+#[test]
+fn time_program_casenum_uses_file_positions_with_and_without_filter() {
+    let program = "TIM PROG.
+COMPUTE c_t = MOD($CASENUM, 3) * LN(T_ + 1).
+COXREG months WITH spend c_t /STATUS=ended(1)";
+    // R coxph with Breslow ties on counting-process rows. Each row uses its source
+    // case's position and the event time at the end of the interval.
+    for (setup, b, se, deviance) in [
+        ("", 0.04810695905422, 0.09498847628093, 274.4667192985113),
+        (
+            "COMPUTE keep = site = 2 AND $CASENUM <= 64.\nFILTER BY keep.\n",
+            -0.09830178014494,
+            0.13875654568564,
+            108.5211705340815,
+        ),
+    ] {
+        let t = tables(&format!("{setup}{program} {TIGHT}"));
+        let eq = "Variables in the Equation";
+        near(value(&t, eq, "Step 1 / c_t", "B"), b, 1e-6);
+        near(value(&t, eq, "Step 1 / c_t", "SE"), se, 1e-6);
+        near(
+            value(
+                &t,
+                "Omnibus Tests of Model Coefficients",
+                "Step 1",
+                "-2 Log Likelihood",
+            ),
+            deviance,
+            1e-8,
+        );
+    }
+}
+
+#[test]
+fn time_program_casenum_replays_vectors_in_filtered_split_groups() {
+    use statscraft_engine::session::Session;
+
+    let mut waiting = Session::default();
+    waiting
+        .run(
+            &format!(
+                "{DATA}COMPUTE keep = MOD($CASENUM, 5) <> 0 AND $CASENUM <= 64.
+FILTER BY keep.
+SPLIT FILE SEPARATE BY site.
+COMPUTE feed = 0.
+VECTOR bins = spend TO site.
+TIME PROGRAM.
+COMPUTE #slot = 1 + MOD($CASENUM, 2).
+COMPUTE c_t = MOD($CASENUM, 3) * LN(T_ + 1) + bins(#slot) / 20 + feed.
+IF ($CASENUM = 54) c_t = 3.5."
+            ),
+            None,
+        )
+        .unwrap();
+    let settings = waiting.settings_syntax();
+    assert!(settings.contains("VECTOR bins = spend TO site."));
+    let mut restored = Session::with_dataset(waiting.dataset().cloned());
+    restored.restore_settings(&settings).unwrap();
+    for session in [&mut waiting, &mut restored] {
+        // These edits are outside the saved program. Removing case 64 during the fit
+        // removes site 2's first event time and leaves case 33 censored before any event.
+        session
+            .run(
+                "IF ($CASENUM = 33) months = 1.5.\nIF ($CASENUM = 64) feed = $SYSMIS.",
+                None,
+            )
+            .unwrap();
+        let result = session
+            .run(
+                &format!("COXREG months WITH spend c_t /STATUS=ended(1) /SAVE=DFBETA {TIGHT}"),
+                None,
+            )
+            .unwrap();
+        let t: Vec<Table> = crate::common::tables(&result)
+            .into_iter()
+            .cloned()
+            .collect();
+        // R coxph on each site's counting-process rows after filtering and removing
+        // case 64. Case 54 uses 3.5 in every interval it contributes.
+        for (site, b, se, deviance) in [
+            (1, -0.02630706639744, 0.13858175898876, 79.36845246136767),
+            (2, -0.04537248308836, 0.13969340651778, 77.6188005109352),
+        ] {
+            let eq = format!("Variables in the Equation (site = {site})");
+            let omnibus = format!("Omnibus Tests of Model Coefficients (site = {site})");
+            near(value(&t, &eq, "Step 1 / c_t", "B"), b, 1e-6);
+            near(value(&t, &eq, "Step 1 / c_t", "SE"), se, 1e-6);
+            near(
+                value(&t, &omnibus, "Step 1", "-2 Log Likelihood"),
+                deviance,
+                1e-8,
+            );
+        }
+        assert_eq!(
+            value(
+                &t,
+                "Case Processing Summary (site = 2)",
+                "Cases dropped / Censored cases before the earliest event in a stratum",
+                "N",
+            ),
+            1.0,
+        );
+        let dataset = session.dataset().unwrap();
+        let dfb = dataset.variable("DFB2_1").unwrap().numeric().unwrap();
+        near(dfb.get(53).unwrap(), 0.00885091954479, 1e-6);
+        assert_eq!(dfb.get(32), None);
+        assert_eq!(dfb.get(63), None);
+        assert!(dataset.variable_index("c_t").is_none());
+    }
 }
 
 #[test]

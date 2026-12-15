@@ -647,32 +647,6 @@ pub(crate) fn program_targets(commands: &[Command]) -> Vec<String> {
     computed
 }
 
-/// Some expression of the program reads $CASENUM.
-// shortcut: a DO REPEAT body is not searched; walk its commands when that is needed
-fn program_reads_casenum(commands: &[Command]) -> bool {
-    let (mut names, mut ranges) = (Vec::new(), Vec::new());
-    for c in commands {
-        let exprs: Vec<&statscraft_syntax::Expr> = match c {
-            Command::Compute { expr, .. } => vec![expr],
-            Command::If {
-                condition, expr, ..
-            } => vec![condition, expr],
-            Command::DoIf(e) | Command::ElseIf(e) | Command::SelectIf(e) => vec![e],
-            Command::VectorAssign {
-                condition,
-                index,
-                expr,
-                ..
-            } => condition.iter().chain([index, expr]).collect(),
-            _ => Vec::new(),
-        };
-        for e in exprs {
-            crate::rows::expr_names(e, &mut names, &mut ranges);
-        }
-    }
-    names.iter().any(|n| n.eq_ignore_ascii_case("$CASENUM"))
-}
-
 impl Engine {
     /// True when a waiting time program cannot go into a session file: one of its commands ran
     /// without its text.
@@ -749,22 +723,22 @@ impl Engine {
             self.program_fault.set(true);
             Error(format!("TIME PROGRAM: {message}"))
         };
+        sub.program_cases = Some(
+            take.iter()
+                .map(|case| {
+                    let case =
+                        case.ok_or_else(|| fault("an expanded row has no source case".into()))?;
+                    Ok(self.case_numbers.as_ref().map_or(case, |n| n[case]))
+                })
+                .collect::<Result<_, Error>>()?,
+        );
         for c in &program.commands {
             sub.execute(c).map_err(|e| fault(e.0))?;
             program_warnings.append(&mut sub.warnings);
         }
-        // shortcut: the expanded rows of all cases form one stream, so a value carried from
-        // row to row, or the row number, would cross from case to case; run each case apart
-        // to support them
-        // a program whose names cannot all be listed may read it anywhere
-        let casenum = program_reads_casenum(&program.commands)
-            || (refs.all
-                && format!("{:?}", program.commands)
-                    .to_ascii_uppercase()
-                    .contains("$CASENUM"));
-        if sub.pending.is_some() || casenum {
+        if sub.pending.is_some() {
             return Err(fault(
-                "a case-by-case pass (LAG, $CASENUM, a scratch variable kept from case to case) is not supported in it"
+                "LAG and scratch variables carried between cases are unavailable because the previous row can represent a different event time or case"
                     .into(),
             ));
         }
