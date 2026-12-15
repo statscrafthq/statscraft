@@ -317,7 +317,7 @@ TWOSTEP CLUS /CONTINUOUS VARIABLES=score /DISTANCE=EUCLIDEAN
     }
     let saved = crate::common::values(&engine, "segment");
     assert_eq!(saved.len(), 8);
-    for group in saved.chunks_exact(4) {
+    for group in saved.as_chunks::<4>().0 {
         assert_eq!(group[0], group[1]);
         assert_eq!(group[2], group[3]);
         assert!(group[0].is_some() && group[2].is_some() && group[0] != group[2]);

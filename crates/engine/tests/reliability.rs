@@ -2224,7 +2224,7 @@ fn parallel_log_determinant_survives_underflow_even_at_unit_variance() {
     let mut data = statscraft_data::Dataset::new(cases);
     for j in 1..=items {
         let sign = |i: usize, mask: usize| {
-            if (i & mask).count_ones() % 2 == 0 {
+            if (i & mask).count_ones().is_multiple_of(2) {
                 1.0
             } else {
                 -1.0
