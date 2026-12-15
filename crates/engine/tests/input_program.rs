@@ -1086,6 +1086,20 @@ fn spread_no_gives_the_field_to_its_first_plot_only() {
 }
 
 #[test]
+fn nested_duplicate_cases_keep_the_previous_header_id() {
+    let (s, _) = ran(
+        "FILE TYPE NESTED RECORD=#kind 1 CASE=batch 3-4 (A) DUP=CASE.\n\
+         RECORD TYPE 4.\nDATA LIST /size 6-8.\n\
+         RECORD TYPE 7.\nDATA LIST /inspection 6-7.\nEND FILE TYPE.\n\
+         BEGIN DATA\n4 QJ 324\n7 QJ 69\n4 VR 286\n4 SX 477\n7 SX 82\n4 TP 591\nEND DATA.",
+    );
+    let data = s.dataset().unwrap();
+    assert_eq!(strings(data, "batch"), ["QJ", "VR", "SX"]);
+    assert_eq!(whole(data, "size"), [324.0, 286.0, 477.0]);
+    assert_eq!(numbers(data, "inspection"), [Some(69.0), None, Some(82.0)]);
+}
+
+#[test]
 fn duplicate_and_missing_records_of_a_nested_file() {
     // a field record with no plot below it, just before the record of field 2
     let duplicated = FARMS.replace(

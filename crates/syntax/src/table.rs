@@ -389,7 +389,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  commands go from the highest level to the lowest; each lowest-level record is a case\n\
                  with the values of the records above it. Defaults: WILD=NOWARN (WARN for grouped),\n\
                  DUPLICATE and MISSING WARN for grouped and NOWARN for nested, ORDERED=YES (grouped\n\
-                 only); DUPLICATE=CASE (nested) makes a case of a record that has no records below it.",
+                 only). With DUPLICATE=CASE, a new record can close a case for the previous record at\n\
+                 that level if it came before a lowest-level record. That case keeps the earlier\n\
+                 highest-level identifier. A trailing upper-level record alone produces no case.",
         example: "FILE TYPE GROUPED RECORD=#kind 6 CASE=runner 1-4.\nRECORD TYPE 1.\nDATA LIST /club 8-9 (A).\nRECORD TYPE 2.\nDATA LIST /sprint 8-10.\nEND FILE TYPE.",
         parse: input_program::file_type,
     },

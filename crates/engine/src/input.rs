@@ -27,9 +27,9 @@
 //!   listed type is a case. GROUPED: the records with one case identifier make a case, with
 //!   warnings for undefined, duplicate, missing and out-of-order records as asked. NESTED:
 //!   each record of the lowest level is a case with the values of the records above it;
-//!   records before the first one of the highest level are skipped; DUPLICATE=CASE makes a
-//!   case of a record that has no record below it; SPREAD=NO gives the values to the first
-//!   case only.
+//!   records before the first one of the highest level are skipped. DUPLICATE=CASE can turn
+//!   an upper-level record into a case when another record at that level takes its place.
+//!   SPREAD=NO gives the values to the first case only.
 //!
 //! The program runs on an engine of its own whose dataset is the one case being built, as
 //! in the case-by-case pass, so DO IF, LOOP and the other transformations work unchanged. A
@@ -1443,15 +1443,12 @@ impl Engine {
                 continue;
             }
             let mut warnings = Vec::new();
+            let mut next_top = None;
             if let Some(case) = &file_type.case {
                 let field = id_field(case, walk.sections[s].spec.case);
                 let value = read_id(&field, &record, reading, &mut warnings);
                 if level == 0 {
-                    top = Some(match &value {
-                        Read::Number(n) => Read::Number(*n),
-                        Read::Text(t) => Read::Text(t.clone()),
-                    });
-                    self.set_id(case, value)?;
+                    next_top = Some((case, value));
                 } else if let Some(top) = &top
                     && !same(top, &value)
                 {
@@ -1499,6 +1496,14 @@ impl Engine {
                 }
                 let names = blank(self, level);
                 self.reset(&names)?;
+            }
+            // Install the new identifier after any case made from the preceding record.
+            if let Some((case, value)) = next_top {
+                top = Some(match &value {
+                    Read::Number(n) => Read::Number(*n),
+                    Read::Text(t) => Read::Text(t.clone()),
+                });
+                self.set_id(case, value)?;
             }
             self.state().warnings.extend(warnings);
             self.set_id(&file_type.record, id)?;
