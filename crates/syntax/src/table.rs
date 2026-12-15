@@ -7933,8 +7933,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  \x20     [/MAP] [/COMPRESSED | /UNCOMPRESSED | /ZCOMPRESSED] [/PERMISSIONS=READONLY | WRITEABLE].\n\
                  A transformation: the file holds the cases as they reach XSAVE in the next procedure or\n\
                  EXECUTE (or the end of the run), with the variables of that moment, scratch variables\n\
-                 left out. KEEP, DROP and RENAME as on SAVE. MAP lists the saved variables. Two XSAVE\n\
-                 commands cannot write the same file in one pass. Use XSAVE outside DO REPEAT blocks.\n\
+                 left out. KEEP, DROP and RENAME as on SAVE. MAP lists the saved variables. Each file\n\
+                 can be the destination of only one XSAVE per data pass, including XSAVE commands in\n\
+                 separate DO IF branches. Use XSAVE outside DO REPEAT blocks.\n\
                  Compression as on SAVE.",
         example: "XSAVE OUTFILE='wave2.sav' /DROP=tmp1 TO tmp5.",
         parse: output::xsave,

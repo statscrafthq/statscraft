@@ -709,6 +709,169 @@ fn xsave_writes_the_cases_as_they_pass() {
 }
 
 #[test]
+fn duplicate_xsave_commands_leave_every_file_in_the_pass_untouched() {
+    let dir = folder("xsave-duplicate");
+    let file = dir.join("readings.sav");
+    let text = dir.join("readings.txt");
+    std::fs::write(&file, b"original").unwrap();
+    let result = session().run(
+        &format!(
+            "WRITE OUTFILE='{}' /id.\nXSAVE OUTFILE='{}'.\n\
+             COMPUTE id = id + 58.\nxsa out='{}'.\nEXECUTE.",
+            text.display(),
+            file.display(),
+            file.display(),
+        ),
+        None,
+    );
+    let contents = std::fs::read(&file).unwrap();
+    let wrote_text = text.exists();
+    std::fs::remove_dir_all(dir).unwrap();
+
+    let errors = result.unwrap_err();
+    assert!(
+        errors[0].message.contains("two XSAVE commands"),
+        "{errors:?}"
+    );
+    assert_eq!(contents, b"original");
+    assert!(!wrote_text);
+}
+
+#[test]
+fn duplicate_xsave_commands_in_an_input_program_create_no_file() {
+    let dir = folder("input-xsave-duplicate");
+    let file = dir.join("loads.sav");
+    let result = Session::default().run(
+        &format!(
+            "INPUT PROGRAM.\nDATA LIST LIST /load.\nDO IF load < 50.\nXSAVE OUTFILE='{}'.\n\
+             ELSE.\nXSAVE OUTFILE='{}'.\nEND IF.\nEND INPUT PROGRAM.\n\
+             BEGIN DATA\n23\n91\nEND DATA.",
+            file.display(),
+            file.display(),
+        ),
+        None,
+    );
+    let wrote_file = file.exists();
+    std::fs::remove_dir_all(dir).unwrap();
+
+    let errors = result.unwrap_err();
+    assert!(
+        errors[0].message.contains("two XSAVE commands"),
+        "{errors:?}"
+    );
+    assert!(!wrote_file);
+}
+
+#[test]
+fn duplicate_xsave_commands_resolve_file_handles_and_parent_directories() {
+    let dir = folder("xsave-alias");
+    let subdir = dir.join("staging");
+    std::fs::create_dir(&subdir).unwrap();
+    let file = dir.join("report.sav");
+    let alias = subdir.join("../report.sav");
+    let result = session().run(
+        &format!(
+            "FILE HANDLE report /NAME='{}'.\nXSAVE OUTFILE=report.\n\
+             XSAVE OUTFILE='{}'.\nEXECUTE.",
+            alias.display(),
+            file.display(),
+        ),
+        None,
+    );
+    let wrote_file = file.exists();
+    std::fs::remove_dir_all(dir).unwrap();
+
+    let errors = result.unwrap_err();
+    assert!(
+        errors[0].message.contains("two XSAVE commands"),
+        "{errors:?}"
+    );
+    assert!(!wrote_file);
+}
+
+#[cfg(unix)]
+#[test]
+fn duplicate_xsave_commands_resolve_a_link_to_a_new_file() {
+    let dir = folder("xsave-link");
+    let file = dir.join("survey.sav");
+    let link = dir.join("current.sav");
+    std::os::unix::fs::symlink("survey.sav", &link).unwrap();
+    let result = session().run(
+        &format!(
+            "XSAVE OUTFILE='{}'.\nXSAVE OUTFILE='{}'.\nEXECUTE.",
+            link.display(),
+            file.display()
+        ),
+        None,
+    );
+    let wrote_file = file.exists();
+    std::fs::remove_dir_all(dir).unwrap();
+
+    let errors = result.unwrap_err();
+    assert!(
+        errors[0].message.contains("two XSAVE commands"),
+        "{errors:?}"
+    );
+    assert!(!wrote_file);
+}
+
+#[test]
+fn xsave_can_write_from_one_input_program_command() {
+    let dir = folder("input-xsave-single");
+    let file = dir.join("cycles.sav");
+    let mut session = Session::default();
+    run(
+        &mut session,
+        &format!(
+            "INPUT PROGRAM.\nDATA LIST FREE /cycles.\nXSAVE OUTFILE='{}'.\n\
+             END INPUT PROGRAM.\nBEGIN DATA\n39 84 57\nEND DATA.",
+            file.display(),
+        ),
+    );
+    let saved = Dataset::read_sav(&file).unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+    let expected = [Some(39.0), Some(84.0), Some(57.0)];
+    assert_eq!(numbers(&saved, "cycles"), expected);
+    assert_eq!(numbers(session.dataset().unwrap(), "cycles"), expected);
+}
+
+#[test]
+fn xsave_can_run_in_a_loop_or_reuse_a_file_in_a_later_pass() {
+    let dir = folder("xsave-separate");
+    let file = dir.join("summary.sav");
+    let other = dir.join("detail.sav");
+    run(
+        &mut session(),
+        &format!(
+            "XSAVE OUTFILE='{}'.\nLOOP #i = 1 TO 2.\nCOMPUTE reading = id * 13 + #i.\n\
+             XSAVE OUTFILE='{}'.\nEND LOOP.\nEXECUTE.\n\
+             COMPUTE id = id + 71.\nXSAVE OUTFILE='{}'.\nEXECUTE.",
+            file.display(),
+            other.display(),
+            file.display(),
+        ),
+    );
+    let summary = Dataset::read_sav(&file).unwrap();
+    let detail = Dataset::read_sav(&other).unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+    assert_eq!(
+        numbers(&summary, "id"),
+        [Some(72.0), Some(73.0), Some(74.0)]
+    );
+    assert_eq!(
+        numbers(&detail, "reading"),
+        [
+            Some(14.0),
+            Some(15.0),
+            Some(27.0),
+            Some(28.0),
+            Some(40.0),
+            Some(41.0)
+        ],
+    );
+}
+
+#[test]
 fn xsave_inside_do_repeat_stops_the_run_before_file_writes() {
     let dir = folder("xsave-repeat");
     let inside = dir.join("inside.sav");

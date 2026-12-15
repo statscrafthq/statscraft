@@ -11,7 +11,7 @@ XSAVE OUTFILE='path' | handle [/KEEP=varlist] [/DROP=varlist] [/RENAME=(old = ne
       [/MAP] [/COMPRESSED | /UNCOMPRESSED | /ZCOMPRESSED] [/PERMISSIONS=READONLY | WRITEABLE].
 ```
 
-A transformation: the file holds the cases as they reach XSAVE in the next procedure or EXECUTE (or the end of the run), with the variables of that moment, scratch variables left out. KEEP, DROP and RENAME as on SAVE. MAP lists the saved variables. Two XSAVE commands cannot write the same file in one pass. Use XSAVE outside DO REPEAT blocks.
+A transformation: the file holds the cases as they reach XSAVE in the next procedure or EXECUTE (or the end of the run), with the variables of that moment, scratch variables left out. KEEP, DROP and RENAME as on SAVE. MAP lists the saved variables. Each file can be the destination of only one XSAVE per data pass, including XSAVE commands in separate DO IF branches. Use XSAVE outside DO REPEAT blocks.
 
 Compression as on SAVE.
 

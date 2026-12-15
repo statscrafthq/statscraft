@@ -23,8 +23,7 @@
 //!   last column when there are no decimals), as PSPP does.
 //! - PRINT to a file starts every line with the carriage control: a blank, or 1 for the first
 //!   line after PRINT EJECT, as PSPP does. On the screen a new page is a new table.
-//! - A file named on PRINT, WRITE or XSAVE is written anew at every data pass; the commands of
-//!   one pass that name the same file write to it in case order.
+//! - Each data pass writes its files anew. PRINT and WRITE can share a file in case order.
 //! - PRINT SPACE with a negative or missing number of lines prints one line, with a warning,
 //!   as PSPP does; a fraction is cut off.
 //! - Without ENCODING the file is UTF-8 without a byte order mark. RECORDS that does not match
@@ -36,7 +35,8 @@ use statscraft_data::{Dataset, Values};
 use statscraft_syntax::{
     Command, FormatItem, Placement, Print, PrintItem, PrintKind, PrintSpace, Xsave,
 };
-use std::path::PathBuf;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 
 /// What one of these commands gave for a case, collected in order during the pass.
 #[derive(Clone)]
@@ -542,6 +542,23 @@ impl Engine {
         }
     }
 
+    /// Checks the destinations before any of the pass's queued output can be written.
+    pub(crate) fn check_xsave_files(&self, commands: &[Command]) -> Result<(), Error> {
+        let mut destinations = HashSet::new();
+        for command in commands {
+            if let Command::Xsave(xsave) = command {
+                let path = self.path(&xsave.outfile);
+                if !destinations.insert(xsave_destination(path.clone())) {
+                    return Err(Error(format!(
+                        "two XSAVE commands write {} in one data pass",
+                        path.display()
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// At the end of a case-by-case pass: shows the lines, writes the files.
     pub(crate) fn emit_case_output(&mut self, outputs: Vec<CaseOutput>) -> Result<(), Error> {
         let mut tables: Vec<Table> = Vec::new();
@@ -624,5 +641,32 @@ impl Engine {
             }
         }
         Ok(())
+    }
+}
+
+/// Identifies the output by its directory entry, following symlinks even when the file is new.
+fn xsave_destination(mut path: PathBuf) -> PathBuf {
+    let mut links = HashSet::new();
+    loop {
+        if let Ok(existing) = path.canonicalize() {
+            return existing;
+        }
+        if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
+            let folder = if parent.as_os_str().is_empty() {
+                Path::new(".")
+            } else {
+                parent
+            };
+            if let Ok(folder) = folder.canonicalize() {
+                path = folder.join(name);
+            }
+        }
+        if let Ok(target) = path.read_link()
+            && links.insert(path.clone())
+        {
+            path.set_file_name(target);
+        } else {
+            return path;
+        }
     }
 }
