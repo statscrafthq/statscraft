@@ -7951,9 +7951,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  separate DO IF branches. Use XSAVE outside DO REPEAT blocks.\n\
                  Syntax checking compares identical destinations and known aliases without writing. \
                  Some aliases between new output paths can only be detected when XSAVE runs.\n\
-                 If execution cannot verify that destinations in the same directory are distinct, \
-                 it stops before writing output for that data pass. Use separate directories or \
-                 a directory that allows a private temporary subdirectory for this check.\n\
+                 If execution cannot verify that destinations are distinct, it stops before \
+                 writing output for that data pass. Use separate directories or a directory \
+                 that allows a private temporary subdirectory for this check.\n\
                  Compression as on SAVE.",
         example: "XSAVE OUTFILE='wave2.sav' /DROP=tmp1 TO tmp5.",
         parse: output::xsave,

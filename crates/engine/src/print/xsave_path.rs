@@ -19,7 +19,7 @@ pub(super) fn same_destination(
     let Some((folder, other_folder)) = first.parent().zip(second.parent()) else {
         return Some(false);
     };
-    if !same_directory(folder, other_folder) {
+    if !same_directory(folder, other_folder)? {
         return Some(false);
     }
     if a == b {
@@ -35,23 +35,23 @@ pub(super) fn same_destination(
 }
 
 #[cfg(unix)]
-fn same_directory(first: &Path, second: &Path) -> bool {
+fn same_directory(first: &Path, second: &Path) -> Option<bool> {
     use std::os::unix::fs::MetadataExt;
-    first == second
-        || first
-            .metadata()
-            .ok()
-            .zip(second.metadata().ok())
-            .is_some_and(|(first, second)| {
-                first.is_dir()
-                    && second.is_dir()
-                    && (first.dev(), first.ino()) == (second.dev(), second.ino())
-            })
+    if first == second {
+        return Some(true);
+    }
+    let first = first.metadata().ok()?;
+    let second = second.metadata().ok()?;
+    (first.is_dir() && second.is_dir())
+        .then_some((first.dev(), first.ino()) == (second.dev(), second.ino()))
 }
 
 #[cfg(not(unix))]
-fn same_directory(first: &Path, second: &Path) -> bool {
-    first == second || identity(first).is_some_and(|id| identity(second) == Some(id))
+fn same_directory(first: &Path, second: &Path) -> Option<bool> {
+    if first == second {
+        return Some(true);
+    }
+    Some(identity(first)? == identity(second)?)
 }
 
 fn probe_names(folder: &Path, a: &OsStr, b: &OsStr, outputs: &[PathBuf]) -> Option<bool> {
@@ -687,6 +687,30 @@ mod tests {
         assert_ne!(first, second);
         assert_eq!(same_destination(&first, &second, None), Some(true));
         assert_eq!(fs::read_dir(&temp.path).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn unidentified_parents_do_not_prove_destinations_are_distinct() {
+        let root = std::env::temp_dir().join(format!(
+            "statscraft-xsave-{}-unidentified-parents",
+            std::process::id()
+        ));
+        let temp = EmptyDirectory::create(root, |path| fs::create_dir(path)).unwrap();
+        let routes_dir = temp.path.join("Routes");
+        let routes = routes_dir.join("export.sav");
+        let alternate = temp.path.join("routes").join("export.sav");
+        assert_eq!(same_destination(&routes, &alternate, None), None);
+        assert_eq!(same_destination(&routes, &alternate, Some(&[])), None);
+        assert_eq!(same_destination(&routes, &routes, None), Some(true));
+        assert_eq!(fs::read_dir(&temp.path).unwrap().count(), 0);
+
+        let preview =
+            EmptyDirectory::create(temp.path.join("preview"), |path| fs::create_dir(path)).unwrap();
+        let other = preview.path.join("export.sav");
+        assert_eq!(same_destination(&routes, &other, Some(&[])), None);
+
+        let _routes = EmptyDirectory::create(routes_dir, |path| fs::create_dir(path)).unwrap();
+        assert_eq!(same_destination(&routes, &other, Some(&[])), Some(false));
     }
 
     #[test]

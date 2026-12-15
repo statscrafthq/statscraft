@@ -818,8 +818,8 @@ fn xsave_stops_before_writing_when_destinations_cannot_be_distinguished() {
         errors[0]
             .message
             .contains("cannot verify that XSAVE destinations")
-            && errors[0].message.contains("Report.sav")
-            && errors[0].message.contains("report.sav"),
+            && errors[0].message.contains("earlier.sav")
+            && errors[0].message.contains("Report.sav"),
         "{errors:?}"
     );
     assert_eq!(entries, 0);
