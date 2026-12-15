@@ -20,7 +20,7 @@ pub(super) fn same_destination(first: &Path, second: &Path, outputs: &[PathBuf])
     a == b
         || (safe_component(a)
             && safe_component(b)
-            && probe_names(folder, a, b, outputs).unwrap_or_else(|| existing_alias(folder, a, b)))
+            && probe_names(folder, a, b, outputs).unwrap_or_else(|| read_only_alias(folder, a, b)))
 }
 
 #[cfg(unix)]
@@ -44,9 +44,7 @@ fn same_directory(first: &Path, second: &Path) -> bool {
 }
 
 fn probe_names(folder: &Path, a: &OsStr, b: &OsStr, outputs: &[PathBuf]) -> Option<bool> {
-    if identity(folder).is_none() {
-        return None;
-    }
+    identity(folder)?;
     let stage = create_stage(folder, outputs).ok()?;
     if !stage.is_private() || !stage.has_same_case_setting(folder) {
         return None;
@@ -249,7 +247,7 @@ fn create_private_dir(_path: &Path) -> io::Result<()> {
 }
 
 #[cfg(unix)]
-fn existing_alias(folder: &Path, a: &OsStr, b: &OsStr) -> bool {
+fn read_only_alias(folder: &Path, a: &OsStr, b: &OsStr) -> bool {
     use std::os::unix::fs::{DirEntryExt, MetadataExt};
     let file_id = |path: &Path| {
         fs::symlink_metadata(path)
@@ -280,10 +278,26 @@ fn existing_alias(folder: &Path, a: &OsStr, b: &OsStr) -> bool {
 }
 
 #[cfg(not(unix))]
-fn existing_alias(folder: &Path, a: &OsStr, b: &OsStr) -> bool {
-    fs::canonicalize(folder.join(a))
-        .ok()
-        .is_some_and(|first| fs::canonicalize(folder.join(b)).ok() == Some(first))
+fn read_only_alias(folder: &Path, a: &OsStr, b: &OsStr) -> bool {
+    let first = fs::canonicalize(folder.join(a));
+    let second = fs::canonicalize(folder.join(b));
+    match (first, second) {
+        (Ok(first), Ok(second)) => first == second,
+        #[cfg(windows)]
+        _ => windows::case_alias(folder, a, b),
+        #[cfg(not(windows))]
+        _ => false,
+    }
+}
+
+#[cfg(any(windows, test))]
+fn case_alias_from_settings(
+    directory_sensitive: Option<bool>,
+    volume_supports_sensitive_search: impl FnOnce() -> Option<bool>,
+    ordinal_equal: impl FnOnce() -> bool,
+) -> bool {
+    // A volume that supports case-sensitive search leaves the directory's setting unknown.
+    directory_sensitive.or_else(volume_supports_sensitive_search) == Some(false) && ordinal_equal()
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -344,7 +358,7 @@ mod unix {
 
 #[cfg(windows)]
 mod windows {
-    use std::ffi::{c_char, c_void};
+    use std::ffi::{OsStr, c_char, c_void};
     use std::fs::{File, OpenOptions};
     use std::io::{self, ErrorKind};
     use std::os::windows::{
@@ -371,6 +385,13 @@ mod windows {
 
     #[link(name = "kernel32")]
     unsafe extern "system" {
+        fn CompareStringOrdinal(
+            first: *const u16,
+            first_len: i32,
+            second: *const u16,
+            second_len: i32,
+            ignore_case: i32,
+        ) -> i32;
         fn CreateDirectoryW(path: *const u16, attributes: *const SecurityAttributes) -> i32;
         fn GetFileInformationByHandleEx(
             handle: RawHandle,
@@ -467,14 +488,12 @@ mod windows {
         (result != 0).then_some(flags & 1 != 0)
     }
 
-    pub(super) fn create_private_dir(path: &Path) -> io::Result<()> {
-        const PERSISTENT_ACLS: u32 = 8;
-        let parent = open_directory(path.parent().ok_or(ErrorKind::InvalidInput)?)?;
+    fn volume_flags(directory: &File) -> Option<u32> {
         let mut flags = 0;
         // SAFETY: the handle is live and the volume flags are the only requested output.
         let result = unsafe {
             GetVolumeInformationByHandleW(
-                parent.as_raw_handle(),
+                directory.as_raw_handle(),
                 null_mut(),
                 0,
                 null_mut(),
@@ -484,7 +503,57 @@ mod windows {
                 0,
             )
         };
-        if result == 0 || flags & PERSISTENT_ACLS == 0 {
+        (result != 0).then_some(flags)
+    }
+
+    pub(super) fn case_alias(folder: &Path, a: &OsStr, b: &OsStr) -> bool {
+        const CASE_SENSITIVE_SEARCH: u32 = 1;
+        let Ok(directory) = open_directory(folder) else {
+            return false;
+        };
+        super::case_alias_from_settings(
+            directory_case(&directory),
+            || volume_flags(&directory).map(|flags| flags & CASE_SENSITIVE_SEARCH != 0),
+            || equal_ignoring_case(a, b),
+        )
+    }
+
+    fn equal_ignoring_case(first: &OsStr, second: &OsStr) -> bool {
+        let first: Vec<_> = first.encode_wide().collect();
+        let second: Vec<_> = second.encode_wide().collect();
+        let (Ok(first_len), Ok(second_len)) =
+            (i32::try_from(first.len()), i32::try_from(second.len()))
+        else {
+            return false;
+        };
+        const EQUAL: i32 = 2;
+        // SAFETY: both UTF-16 buffers stay live and their lengths are passed in code units.
+        unsafe {
+            CompareStringOrdinal(first.as_ptr(), first_len, second.as_ptr(), second_len, 1) == EQUAL
+        }
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn ordinal_comparison_ignores_case() {
+        assert!(equal_ignoring_case(
+            OsStr::new("Report.sav"),
+            OsStr::new("report.sav")
+        ));
+        assert!(equal_ignoring_case(
+            OsStr::new("Åker.sav"),
+            OsStr::new("åker.sav")
+        ));
+        assert!(!equal_ignoring_case(
+            OsStr::new("Aker.sav"),
+            OsStr::new("åker.sav")
+        ));
+    }
+
+    pub(super) fn create_private_dir(path: &Path) -> io::Result<()> {
+        const PERSISTENT_ACLS: u32 = 8;
+        let parent = open_directory(path.parent().ok_or(ErrorKind::InvalidInput)?)?;
+        if volume_flags(&parent).is_none_or(|flags| flags & PERSISTENT_ACLS == 0) {
             return Err(ErrorKind::Unsupported.into());
         }
         let path: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
@@ -522,6 +591,17 @@ mod windows {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_read_only_alias_uses_directory_then_volume_case_settings() {
+        let equal = || "Report.sav".eq_ignore_ascii_case("report.sav");
+        assert!(case_alias_from_settings(None, || Some(false), equal));
+        assert!(!case_alias_from_settings(None, || Some(true), equal));
+        assert!(!case_alias_from_settings(None, || None, equal));
+        assert!(!case_alias_from_settings(Some(true), || Some(false), equal));
+        assert!(case_alias_from_settings(Some(false), || Some(true), equal));
+        assert!(!case_alias_from_settings(Some(false), || None, || false));
+    }
 
     #[test]
     fn exact_names_match_across_directory_spellings() {
@@ -602,7 +682,7 @@ mod tests {
         let second = temp.path.join("second.sav");
         fs::write(&first, b"keep").unwrap();
         fs::hard_link(&first, &second).unwrap();
-        assert!(!existing_alias(
+        assert!(!read_only_alias(
             &temp.path,
             OsStr::new("first.sav"),
             OsStr::new("second.sav")
