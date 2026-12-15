@@ -28,7 +28,7 @@
 
 use crate::descriptives::{case_weights, number};
 use crate::dist::{chi_square_p, t_p};
-use crate::matrix::{Matrix, inverse, multiply, symmetric_eigen, transpose};
+use crate::matrix::{Matrix, inverse, inverse_scaled, multiply, symmetric_eigen, transpose};
 use crate::matrix_file::MatrixRows;
 use crate::means::is_valid;
 use crate::npar_tests::text;
@@ -535,6 +535,83 @@ fn determinant_caption(det: f64) -> Option<String> {
         true => format!("Determinant = {det:.3}"),
         false => format!("Determinant = {det:.3E}"),
     })
+}
+
+/// The sign and log magnitude of a covariance determinant, shared with the parallel models.
+/// Scale by the diagonal as in `inverse_scaled` and sum the logs of the pivots.
+pub(crate) fn covariance_log_determinant(cov: &Matrix) -> Option<(f64, f64)> {
+    let n = cov.len();
+    let sd: Vec<f64> = (0..n).map(|i| cov[i][i].abs().sqrt()).collect();
+    if sd.iter().any(|s| *s == 0.0 || !s.is_finite()) {
+        return None;
+    }
+    let mut scaled: Matrix = cov
+        .iter()
+        .enumerate()
+        .map(|(i, row)| {
+            row.iter()
+                .enumerate()
+                .map(|(j, v)| v / (sd[i] * sd[j]))
+                .collect()
+        })
+        .collect();
+    let size = scaled.iter().flatten().map(|v| v.abs()).fold(0.0, f64::max);
+    let mut log_det = 2.0 * sd.iter().map(|s| s.ln()).sum::<f64>();
+    let mut sign = 1.0;
+    for j in 0..n {
+        let pivot = (j..n).max_by(|&a, &b| scaled[a][j].abs().total_cmp(&scaled[b][j].abs()))?;
+        let value = scaled[pivot][j];
+        if !value.is_finite() || value.abs() <= 1e-13 * size {
+            return None;
+        }
+        if pivot != j {
+            scaled.swap(j, pivot);
+            sign = -sign;
+        }
+        sign *= value.signum();
+        log_det += value.abs().ln();
+        let (head, tail) = scaled.split_at_mut(j + 1);
+        for row in tail {
+            let ratio = row[j] / value;
+            for (entry, above) in row[j + 1..].iter_mut().zip(&head[j][j + 1..]) {
+                *entry -= ratio * above;
+            }
+        }
+    }
+    Some((sign, log_det))
+}
+
+fn covariance_determinant(cov: &Matrix, warnings: &mut Vec<String>) -> f64 {
+    if cov.iter().flatten().any(|v| !v.is_finite()) {
+        return f64::NAN;
+    }
+    let Some((sign, log_det)) = covariance_log_determinant(cov) else {
+        return 0.0;
+    };
+    let det = sign * log_det.exp();
+    if det.is_finite() && det != 0.0 {
+        return det;
+    }
+    let prefix = if sign < 0.0 { "-" } else { "" };
+    let exponent = (log_det / std::f64::consts::LN_10).floor();
+    warnings.push(format!(
+        "FACTOR: the determinant of the covariance matrix is about {prefix}1E{exponent}, \
+         beyond the range of numbers, so it is left empty"
+    ));
+    f64::NAN
+}
+
+fn determinant_table(title: &str, det: f64) -> Table {
+    let mut t = table(
+        title,
+        0,
+        &[plain(&["Determinant"])],
+        vec![vec![number(Some(det))]],
+    );
+    if det != 0.0 && det.abs() < 0.001 {
+        t.formats = vec![vec!["E11.3".into()]];
+    }
+    t
 }
 
 /// The squared multiple correlations, or the largest absolute correlation of each variable
@@ -1730,15 +1807,6 @@ impl Engine {
             None => 0.0,
         };
         let inv = inv.map(|(inv, _)| inv);
-        // DET and INV describe the matrix that METHOD names; KMO and the anti-image matrices
-        // stay on the correlations
-        let (det_shown, inv_shown) = match covariance {
-            true => match inverse(sigma) {
-                Some((inv, det)) => (det, Some(inv)),
-                None => (0.0, None),
-            },
-            false => (det, inv.clone()),
-        };
         let mut tables = Vec::new();
 
         if print.univariate {
@@ -1794,20 +1862,12 @@ impl Engine {
                 }
                 _ => {}
             }
-            let caption = determinant_caption(det);
             if blocks.is_empty() {
-                let mut t = table(
-                    "Correlation Matrix",
-                    0,
-                    &[plain(&["Determinant"])],
-                    vec![vec![number(Some(det))]],
-                );
-                t.caption = None;
-                tables.push(t);
+                tables.push(determinant_table("Correlation Matrix", det));
             } else {
                 let mut t = square_table("Correlation Matrix", names, &blocks);
                 if print.det {
-                    t.caption = caption;
+                    t.caption = determinant_caption(det);
                 }
                 tables.push(t);
             }
@@ -1818,20 +1878,14 @@ impl Engine {
                     let mut t =
                         square_table("Covariance Matrix", names, &[("", cov.clone(), false)]);
                     if print.det && covariance {
-                        t.caption = determinant_caption(det_shown);
+                        t.caption = determinant_caption(covariance_determinant(cov, &mut warnings));
                     }
                     tables.push(t);
                 }
-                Some(_) => {
-                    let mut t = table(
-                        "Covariance Matrix",
-                        0,
-                        &[plain(&["Determinant"])],
-                        vec![vec![number(Some(det_shown))]],
-                    );
-                    t.caption = None;
-                    tables.push(t);
-                }
+                Some(cov) => tables.push(determinant_table(
+                    "Covariance Matrix",
+                    covariance_determinant(cov, &mut warnings),
+                )),
                 None => warnings.push(
                     "FACTOR: a correlation matrix without standard deviations has no covariances"
                         .into(),
@@ -1839,6 +1893,11 @@ impl Engine {
             }
         }
         if print.inv {
+            let inv_shown = if covariance {
+                inverse_scaled(sigma).map(|(inv, _)| inv)
+            } else {
+                inv.clone()
+            };
             let which = if covariance {
                 "covariance"
             } else {
@@ -2440,7 +2499,7 @@ impl Engine {
                 inv.as_ref(),
                 (pattern, structure.as_ref()),
                 &extracted,
-                rotated.is_some(),
+                rotated.as_ref(),
                 covariance.then_some(var_scale.as_slice()),
             );
             match coefficients {
@@ -2918,7 +2977,7 @@ fn score_coefficients(
     inv: Option<&Matrix>,
     (pattern, structure): (&Matrix, Option<&Matrix>),
     extracted: &Extracted,
-    rotated: bool,
+    rotated: Option<&Rotated>,
     variances: Option<&[f64]>,
 ) -> Option<Matrix> {
     let p = r.len();
@@ -2929,32 +2988,39 @@ fn score_coefficients(
         // with the rescaled pattern P and the variances D
         ScoreMethod::Regression if extracted.pc_values.is_some() && variances.is_some() => {
             let var = variances?;
+            // An orthogonal rotation can turn the scores after solving in the original basis.
+            // This keeps the Gram matrix from mixing eigenvalues of very different sizes.
+            let transform = rotated.and_then(|rot| rot.transform.as_ref());
+            let pattern = if transform.is_some() {
+                &extracted.loadings
+            } else {
+                pattern
+            };
             let weighted: Matrix = pattern
                 .iter()
                 .zip(var)
                 .map(|(row, v)| row.iter().map(|x| x * v).collect())
                 .collect();
-            let (inner_inv, _) = inverse(&multiply(&transpose(pattern), &weighted))?;
-            Some(multiply(&weighted, &inner_inv))
+            let (inner_inv, _) = inverse_scaled(&multiply(&transpose(pattern), &weighted))?;
+            let weights = multiply(&weighted, &inner_inv);
+            Some(match transform {
+                Some(t) => multiply(&weights, t),
+                None => weights,
+            })
         }
-        ScoreMethod::Regression => match (&extracted.pc_values, rotated) {
-            (Some(values), false) => {
-                if values.iter().any(|v| v.abs() <= 1e-8) {
-                    return None;
-                }
-                Some(
-                    pattern
-                        .iter()
-                        .map(|row| (0..m).map(|j| row[j] / values[j]).collect())
-                        .collect(),
-                )
-            }
+        ScoreMethod::Regression => match (&extracted.pc_values, rotated.is_some()) {
+            // Test the retained eigenvalues individually. Their product can be tiny
+            // even when the score equations have a unique solution.
+            (Some(values), _) if values.iter().any(|v| v.abs() <= 1e-8) => None,
+            (Some(values), false) => Some(
+                pattern
+                    .iter()
+                    .map(|row| (0..m).map(|j| row[j] / values[j]).collect())
+                    .collect(),
+            ),
             (Some(_), true) => {
                 let ltl = multiply(&transpose(pattern), pattern);
-                let (ltl_inv, det) = inverse(&ltl)?;
-                if det < 1e-8 {
-                    return None;
-                }
+                let (ltl_inv, _) = inverse(&ltl)?;
                 Some(multiply(pattern, &ltl_inv))
             }
             (None, _) => Some(multiply(inv?, structure.unwrap_or(pattern))),
