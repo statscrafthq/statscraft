@@ -1766,8 +1766,12 @@ impl Engine {
                 let target = c.matrix.output.clone().expect("checked");
                 return self.procedure_with_matrix_out(command, &target);
             }
-            Command::Glm(_) => {
-                let split = self.active()?.split_file().cloned();
+            Command::Glm(_) | Command::RatioStatistics(_) => {
+                let data = self.active()?;
+                if let Command::RatioStatistics(c) = command {
+                    ratio_statistics::check_split_outfile_names(data, c)?;
+                }
+                let split = data.split_file().cloned();
                 self.matrix_parts = (split, Vec::new());
                 self.named_parts.clear();
                 let tables = self.procedure(command);
@@ -1806,7 +1810,6 @@ impl Engine {
             | Command::Reliability(_)
             | Command::WeightedKappa(_)
             | Command::FleissKappa(_)
-            | Command::RatioStatistics(_)
             | Command::Proportions(_)
             | Command::Bayes(_)
             | Command::Factor(_)

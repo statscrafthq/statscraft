@@ -375,17 +375,105 @@ LIST."
 }
 
 #[test]
+fn ratio_split_outfile_keeps_typed_keys_and_records_in_run_order() {
+    let dir = std::env::temp_dir().join(format!("statscraft-ratio-split-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("ratios.sav");
+    let (tables, warnings) = run(&format!(
+        "DATA LIST FREE /lane (A6) wave batch goods hours.
+BEGIN DATA.
+zulu 2 4 3 2
+zulu 2 8 6 2
+zulu 2 4 8 2
+void -3 8 0 2
+void -3 4 6 .
+alpha . 4 8 4
+alpha . 9 2 2
+alpha . 4 9 3
+END DATA.
+VARIABLE LABELS wave 'Intake wave'.
+SPLIT FILE SEPARATE BY lane wave.
+RATIO STAT goods WITH hours BY batch (DESCENDING)
+ /PRINT=MEDIAN CIN(90) /OUTFILE('{}')=MEAN MEDIAN.",
+        file.display()
+    ));
+    assert!(warnings.iter().any(|w| w.contains("void")
+        && w.contains("no case has a valid positive numerator and denominator")));
+    assert_eq!(
+        tables
+            .iter()
+            .filter(|t| t
+                .caption
+                .as_deref()
+                .is_some_and(|c| c.contains("order statistics")))
+            .count(),
+        2
+    );
+    let data = statscraft_data::Dataset::read_sav(&file).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(
+        data.variable_names().collect::<Vec<_>>(),
+        ["lane", "wave", "batch", "Mean", "Median"]
+    );
+    assert_eq!(data.case_count(), 6);
+    let lane = data.variable("lane").unwrap();
+    assert_eq!(lane.string_width(), Some(6));
+    let lane = lane.string().unwrap();
+    assert_eq!(data.variable("wave").unwrap().label(), Some("Intake wave"));
+    // Divide goods by hours within each row, then take the mean and median of each selection.
+    for (i, (name, wave, batch, mean, median)) in [
+        ("zulu", Some(2.0), None, 17.0 / 6.0, 3.0),
+        ("zulu", Some(2.0), Some(8.0), 3.0, 3.0),
+        ("zulu", Some(2.0), Some(4.0), 2.75, 2.75),
+        ("alpha", None, None, 2.0, 2.0),
+        ("alpha", None, Some(9.0), 1.0, 1.0),
+        ("alpha", None, Some(4.0), 2.5, 2.5),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(lane.get(i), name);
+        for (column, expected) in [
+            ("wave", wave),
+            ("batch", batch),
+            ("Mean", Some(mean)),
+            ("Median", Some(median)),
+        ] {
+            let actual = data.variable(column).unwrap().numeric().unwrap().get(i);
+            match expected {
+                Some(n) => close(&Cell::Number(actual.unwrap()), n),
+                None => assert_eq!(actual, None),
+            }
+        }
+    }
+}
+
+#[test]
+fn ratio_split_outfile_rejects_split_keys_that_match_output_columns() {
+    for (key, by) in [("district", " BY district"), ("mEAN", "")] {
+        let error = fails(&format!(
+            "{RENT}COMPUTE mEAN = district.
+IF (district = 1) rent = 0.
+DATASET DECLARE collision.
+SPLIT FILE BY {key}.
+RATIO STATISTICS rent WITH income{by} /OUTFILE('collision')=MEAN."
+        ));
+        assert!(
+            error.to_lowercase().contains(&format!(
+                "split variable {} has the name of a variable of the file",
+                key.to_lowercase()
+            )),
+            "{error}"
+        );
+    }
+}
+
+#[test]
 fn ratio_statistics_errors() {
     assert!(
         fails(&format!(
             "{RENT}STRING s (A3).\nRATIO STATISTICS s WITH income."
         ))
         .contains("numeric")
-    );
-    assert!(
-        fails(&format!(
-            "{RENT}SPLIT FILE BY district.\nRATIO STATISTICS rent WITH income /OUTFILE('x.sav')=MEAN."
-        ))
-        .contains("SPLIT FILE")
     );
 }

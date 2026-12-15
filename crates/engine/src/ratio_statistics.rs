@@ -235,17 +235,38 @@ fn statistics(cases: &[Case], request: &RatioRequest) -> Results {
     out
 }
 
+/// Check the file layout before running groups, so empty groups cannot turn a name clash
+/// into a warning from only the groups that would write records.
+pub(crate) fn check_split_outfile_names(
+    data: &Dataset,
+    command: &RatioStatistics,
+) -> Result<(), Error> {
+    let (Some((_, request)), Some(split)) = (&command.outfile, data.split_file()) else {
+        return Ok(());
+    };
+    let by = command
+        .group
+        .as_ref()
+        .and_then(|(name, _)| data.variable_index(name));
+    let items = statistics(&[], request);
+    if let Some(name) = split.variables.iter().find(|name| {
+        by.is_some_and(|by| data.variable_index(name) == Some(by))
+            || items
+                .iter()
+                .any(|(item, _)| item.name.eq_ignore_ascii_case(name))
+    }) {
+        return Err(Error(format!(
+            "RATIO STATISTICS /OUTFILE: the split variable {name} has the name of a variable of the file"
+        )));
+    }
+    Ok(())
+}
+
 impl Engine {
     pub(crate) fn ratio_statistics(
         &mut self,
         command: &RatioStatistics,
     ) -> Result<Vec<Table>, Error> {
-        if command.outfile.is_some() && self.split_group.is_some() {
-            return Err(Error(
-                "RATIO STATISTICS /OUTFILE is not available with SPLIT FILE; turn SPLIT FILE off"
-                    .into(),
-            ));
-        }
         let data = self.active()?;
         let numerator = data.variable(&command.numerator)?;
         let denominator = data.variable(&command.denominator)?;
@@ -403,7 +424,13 @@ impl Engine {
                 out.set_numeric_values(&item.name, values)?;
                 out.set_variable_label(&item.name, Some(&item.label))?;
             }
-            self.write_data_file(file, out)?;
+            if self.split_group.is_some() {
+                let part =
+                    self.with_split_variables("RATIO STATISTICS", "/OUTFILE", "of the file", out)?;
+                self.named_parts.push((file.clone(), part));
+            } else {
+                self.write_data_file(file, out)?;
+            }
         }
         Ok(tables)
     }

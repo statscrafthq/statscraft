@@ -2034,9 +2034,12 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  to MEDIAN (from order statistics, with the actual coverage, at least the level asked; empty in a\n\
                  group too small to reach that level). Without\n\
                  PRINT only the case processing summary shows. The groups may include a missing value. OUTFILE\n\
-                 writes the overall record first, the group variable empty, then one record per group; it is\n\
-                 not available under SPLIT FILE. A group whose value is missing comes right after the overall\n\
-                 record, with the same empty group value, so the order of the two tells them apart. A subcommand without content is ignored.",
+                 writes the overall record first, the group variable empty, then one record per group. A\n\
+                 group whose value is missing comes right after the overall record, with the same empty group\n\
+                 value, so the order of the two tells them apart. A subcommand without content is ignored.\n\
+                 With SPLIT FILE, the split variables are the first columns. Each split group appends its\n\
+                 overall and BY records in run order. A split group with no usable cases gives a warning and\n\
+                 adds no records. A split variable cannot share a name with an output column.",
         example: "RATIO STATISTICS rent WITH income BY district (DESCENDING)\n\
                   \x20 /PRINT=MEDIAN COD PRD WCOC(10 25) CIN(90).",
         parse: ratio_statistics::ratio_statistics,
