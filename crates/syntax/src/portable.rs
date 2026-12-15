@@ -52,12 +52,7 @@ pub(crate) fn export(p: &mut Parser) -> PResult<Command> {
         } else if p.eat_keyword("TYPE") {
             transport(p)?;
         } else if p.eat_keyword("UNSELECTED") {
-            p.eat(Punct::Eq);
-            if p.eat_keyword("DELETE") {
-                command.delete_unselected = true;
-            } else {
-                p.eat_keyword("RETAIN");
-            }
+            command.delete_unselected |= crate::commands::unselected(p)?;
         } else if p.eat_keyword("DIGITS") {
             p.eat(Punct::Eq);
             command.digits = match p.number() {

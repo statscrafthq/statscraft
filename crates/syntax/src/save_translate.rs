@@ -142,12 +142,7 @@ pub(crate) fn save_translate(p: &mut Parser) -> PResult<Command> {
         } else if p.eat_keyword("EDITION") {
             command.stata_se = choice(p, &["INTERCOOLED", "SE"])? == 1;
         } else if p.eat_keyword("UNSELECTED") {
-            p.eat(Punct::Eq);
-            if p.eat_keyword("DELETE") {
-                command.delete_unselected = true;
-            } else {
-                p.eat_keyword("RETAIN");
-            }
+            command.delete_unselected |= crate::commands::unselected(p)?;
         } else if p.eat_keyword("MISSING") {
             command.recode_missing = choice(p, &["IGNORE", "RECODE"])? == 1;
         } else if p.eat_keyword("ENCODING") {

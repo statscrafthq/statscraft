@@ -58,6 +58,18 @@ pub(crate) fn get(p: &mut Parser) -> PResult<Command> {
     Ok(Command::Get { file, options })
 }
 
+/// Reads UNSELECTED's optional value and returns whether to delete excluded cases.
+pub(crate) fn unselected(p: &mut Parser) -> PResult<bool> {
+    let has_equals = p.eat(Punct::Eq);
+    if p.eat_keyword("DELETE") {
+        Ok(true)
+    } else if p.eat_keyword("RETAIN") || !has_equals {
+        Ok(false)
+    } else {
+        Err(p.unexpected(&["RETAIN", "DELETE"]))
+    }
+}
+
 pub(crate) fn save(p: &mut Parser) -> PResult<Command> {
     let outfile = file_path(p, "OUTFILE")?;
     let mut compression = None;
@@ -69,11 +81,7 @@ pub(crate) fn save(p: &mut Parser) -> PResult<Command> {
             continue;
         }
         if p.eat_keyword("UNSELECTED") {
-            p.eat(Punct::Eq);
-            delete_unselected = p.eat_keyword("DELETE");
-            if !delete_unselected {
-                p.eat_keyword("RETAIN");
-            }
+            delete_unselected = unselected(p)?;
             continue;
         }
         compression = Some(if p.eat_keyword("COMPRESSED") {

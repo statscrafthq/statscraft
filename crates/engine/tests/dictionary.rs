@@ -393,6 +393,39 @@ fn unselected_retain_exports_all_cases() {
 }
 
 #[test]
+fn unselected_missing_value_never_creates_or_replaces_a_file() {
+    let dir = temp_dir("unselected-missing-value");
+    let mut session = Session::default();
+    session.set_work_dir(dir.clone()).unwrap();
+    run(&mut session, SELECTION_DATA);
+    run(&mut session, "FILTER BY gate.");
+    for (writer, name, extra) in SELECTION_WRITERS {
+        let path = dir.join(name);
+        let replace = if name.ends_with(".csv") {
+            "/REPLACE"
+        } else {
+            ""
+        };
+        let original = b"existing output for a different selection";
+        for option in ["/UNSELECTED=", "/UNSELECTED= /KEEP=id"] {
+            let source = format!("{writer} OUTFILE='{name}' {extra} {replace} {option}.");
+            let result = session.run(&source, None);
+            assert!(!path.exists(), "{source} created a file");
+            let errors = result.unwrap_err();
+            assert_eq!(errors[0].expected, ["RETAIN", "DELETE"], "{source}");
+
+            std::fs::write(&path, original).unwrap();
+            let result = session.run(&source, None);
+            assert_eq!(std::fs::read(&path).unwrap(), original, "{source}");
+            let errors = result.unwrap_err();
+            assert_eq!(errors[0].expected, ["RETAIN", "DELETE"], "{source}");
+            std::fs::remove_file(&path).unwrap();
+        }
+    }
+    std::fs::remove_dir(dir).unwrap();
+}
+
+#[test]
 fn unselected_delete_reports_a_use_range_without_cases_before_writing() {
     let dir = temp_dir("unselected-no-range");
     for (writer, name, extra) in SELECTION_WRITERS {

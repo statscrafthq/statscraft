@@ -55,12 +55,7 @@ pub(crate) fn save_codepage(p: &mut Parser) -> PResult<Command> {
             };
         } else if p.eat_keyword("UNSELECTED") {
             once(p, 1, "UNSELECTED")?;
-            p.eat(Punct::Eq);
-            if p.eat_keyword("DELETE") {
-                command.delete_unselected = true;
-            } else {
-                p.eat_keyword("RETAIN");
-            }
+            command.delete_unselected = crate::commands::unselected(p)?;
         } else if p.eat_keyword("PASSPROTECT") {
             once(p, 2, "PASSPROTECT")?;
             if !p.eat_keyword("PASSWORD") {

@@ -613,6 +613,59 @@ fn save_outfile() {
 }
 
 #[test]
+fn unselected_requires_a_value_after_equals() {
+    for (writer, target) in [
+        ("SAVE", "readings.sav"),
+        ("SAVE CODEPAGE", "readings-cp.sav"),
+        ("SAVE TRANSLATE", "readings.csv"),
+        ("EXPORT", "readings.por"),
+    ] {
+        for option in ["/UNSELECTED=", "/UNS= /KEEP=station"] {
+            let source = format!("{writer} OUTFILE='{target}' {option}.");
+            assert_eq!(err(&source).expected, ["RETAIN", "DELETE"], "{source}");
+        }
+    }
+}
+
+#[test]
+fn unselected_preserves_valid_spellings_and_duplicate_handling() {
+    let delete = |source: &str| match one(source) {
+        Command::Save {
+            delete_unselected, ..
+        } => delete_unselected,
+        Command::SaveCodepage(save) => save.delete_unselected,
+        Command::SaveTranslate(save) => save.delete_unselected,
+        Command::Export(export) => export.delete_unselected,
+        command => panic!("{command:?}"),
+    };
+    for (writer, target) in [
+        ("SAVE", "meters.sav"),
+        ("SAVE CODEPAGE", "meters-cp.sav"),
+        ("SAVE TRANSLATE", "meters.csv"),
+        ("EXPORT", "meters.por"),
+    ] {
+        for (option, expected) in [
+            ("", false),
+            ("/UNS", false),
+            ("/UNSELECTED=RETAIN", false),
+            ("/UNS RET", false),
+            ("/UNSELECTED=DELETE", true),
+            ("/UNS DEL", true),
+        ] {
+            let source = format!("{writer} OUTFILE='{target}' {option}.");
+            assert_eq!(delete(&source), expected, "{source}");
+        }
+    }
+    assert!(!delete("SAVE OUT='meters.sav' /UNS=DEL /UNS RET."));
+    assert!(delete("SAVE TRANSLATE OUT='meters.csv' /UNS=DEL /UNS RET."));
+    assert!(delete("EXPORT OUT='meters.por' /UNS=DEL /UNS RET."));
+    assert_eq!(
+        err("SAVE CODEPAGE OUT='meters.sav' /UNS=DEL /UNS RET.").message,
+        "UNSELECTED of SAVE CODEPAGE is given only once"
+    );
+}
+
+#[test]
 fn variable_labels() {
     let pairs = |pairs: &[(&str, &str)]| {
         Command::VariableLabels(
