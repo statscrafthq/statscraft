@@ -169,7 +169,15 @@ impl Engine {
             let mut kept = keep.iter();
             mask.retain(|_| *kept.next().unwrap_or(&true));
         }
-        Ok(self.active_mut()?.select_cases(keep)?)
+        self.active_mut()?.select_cases(keep)?;
+        if self.domain.depth > 1 && self.row.is_none() && keep.contains(&false) {
+            self.domain.remap(
+                keep.iter()
+                    .enumerate()
+                    .filter_map(|(case, &kept)| kept.then_some(case)),
+            );
+        }
+        Ok(())
     }
 
     /// The cases of every split group the filter keeps, in order; one group of all cases when

@@ -162,7 +162,9 @@ impl Engine {
             program.vectors.extend(self.vectors.clone());
             program
         });
-        self.begin_pass()?;
+        let result = self.begin_pass();
+        self.finish_domain_warning(result.is_ok());
+        result?;
         self.end_pass(None);
         self.clean = None;
         self.time_program = program;
@@ -328,7 +330,9 @@ impl Engine {
         let case = *number as usize - 1;
         let width = variable.string_width();
         let one = Dataset::new(1);
-        let Ok(value) = self.evaluator_over(&one, None).eval(expr) else {
+        let mut evaluator = self.evaluator_over(&one, None);
+        evaluator.first_case = case;
+        let Ok(value) = evaluator.eval(expr) else {
             return Ok(false);
         };
         let data = self.active_mut()?;

@@ -712,6 +712,7 @@ impl Engine {
         data.set_numeric_values("T_", times)?;
         let rows_before = data.case_count();
         let mut sub = self.clone();
+        sub.domain = crate::DomainErrors::nested();
         sub.dataset = Some(data);
         sub.time_program = None;
         sub.running_program = None;
@@ -752,6 +753,7 @@ impl Engine {
         if data.case_count() != rows_before {
             return Err(fault("the transformations cannot add or drop cases".into()));
         }
+        self.take_domain_errors(&mut sub);
         Ok((data, program_warnings))
     }
 

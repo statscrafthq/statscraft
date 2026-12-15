@@ -73,6 +73,245 @@ fn constant_text(expr: &str) -> String {
 }
 
 #[test]
+fn compute_domain_warnings_count_valid_operands_in_active_cases() {
+    let mut engine = Engine::default();
+    try_run(
+        &mut engine,
+        "DATA LIST FREE / x d enabled.
+BEGIN DATA
+-4 0 1
+9 2 1
+-16 0 0
+. 0 1
+-99 0 1
+END DATA.
+MISSING VALUES x (-99).
+IF (enabled = 1) y = SQRT(x) + SQRT(x) + x / d.",
+    )
+    .unwrap();
+    assert_eq!(numbers(&engine, "y"), [None, Some(10.5), None, None, None]);
+    assert_eq!(
+        engine.warnings(),
+        ["Numeric domain errors produced system-missing results for / in 1 case, SQRT in 1 case."]
+    );
+    try_run(&mut engine, "COMPUTE huge = 1E308 + 1E308.").unwrap();
+    assert_eq!(numbers(&engine, "huge"), [None; 5]);
+    assert_eq!(
+        engine.warnings(),
+        ["Numeric domain errors produced system-missing results for + in 5 cases."]
+    );
+    assert!(try_run(&mut engine, "COMPUTE bad = SQRT(x) + absent.").is_err());
+    try_run(&mut engine, "COMPUTE clean = SQRT(25).").unwrap();
+    assert!(engine.warnings().is_empty());
+    try_run(
+        &mut engine,
+        "VECTOR pair = x TO d.\nCOMPUTE bad = SQRT(x) + pair(3).",
+    )
+    .unwrap();
+    assert_eq!(
+        engine.warnings(),
+        [
+            "an index of pair is missing or outside 1 to 2; those cases read system-missing",
+            "Numeric domain errors produced system-missing results for SQRT in 2 cases.",
+        ]
+    );
+    try_run(
+        &mut engine,
+        "COMPUTE bad = (-9)**.5 + MOD(7, 0) + TRUNC(7, 0) + DATE.DMY(35, 8, 2014)
+              + VARIANCE(1E308, -1E308).",
+    )
+    .unwrap();
+    assert_eq!(
+        engine.warnings(),
+        [
+            "Numeric domain errors produced system-missing results for ** in 5 cases, DATE.DMY in 5 cases, MOD in 5 cases, TRUNC in 5 cases, VARIANCE in 5 cases."
+        ]
+    );
+    try_run(&mut engine, "COMPUTE unavailable = MEAN.4(6, 7).").unwrap();
+    assert_eq!(numbers(&engine, "unavailable"), [None; 5]);
+    assert!(engine.warnings().is_empty());
+}
+
+#[test]
+fn compute_domain_warnings_keep_distribution_values_and_random_stream() {
+    let mut engine = Engine::default();
+    try_run(
+        &mut engine,
+        "DATA LIST FREE / p.
+BEGIN DATA
+-1
+.5
+2
+.
+END DATA.
+COMPUTE z = PROBIT(p) + IDF.NORMAL(p, 0, 1) + CDF.NORMAL(p, 0, 0).",
+    )
+    .unwrap();
+    assert_eq!(numbers(&engine, "z"), [None; 4]);
+    assert_eq!(
+        engine.warnings(),
+        [
+            "Numeric domain errors produced system-missing results for CDF.NORMAL in 3 cases, IDF.NORMAL in 2 cases, PROBIT in 2 cases."
+        ]
+    );
+    try_run(
+        &mut engine,
+        "COMPUTE center = CDF.NORMAL(0, 0, 1).
+COMPUTE endpoint = IDF.UNIFORM(1, -3, 5).",
+    )
+    .unwrap();
+    assert_eq!(numbers(&engine, "center"), [Some(0.5); 4]);
+    assert_eq!(numbers(&engine, "endpoint"), [Some(5.0); 4]);
+    assert!(engine.warnings().is_empty());
+
+    try_run(
+        &mut engine,
+        "SET SEED = 817.\nCOMPUTE drawn = RV.NORMAL(0, p).",
+    )
+    .unwrap();
+    let draw = number(&engine, "drawn", 2);
+    assert!(draw.is_some());
+    assert_eq!(number(&engine, "drawn", 1), None);
+    assert_eq!(number(&engine, "drawn", 4), None);
+    assert_eq!(
+        engine.warnings(),
+        ["Numeric domain errors produced system-missing results for RV.NORMAL in 1 case."]
+    );
+    try_run(&mut engine, "COMPUTE next_draw = RV.NORMAL(0, 1).").unwrap();
+    try_run(
+        &mut engine,
+        "SET SEED = 817.
+IF ($CASENUM = 2 OR $CASENUM = 3) expected = RV.NORMAL(0, p).
+COMPUTE expected_next = RV.NORMAL(0, 1).",
+    )
+    .unwrap();
+    assert_eq!(numbers(&engine, "drawn"), numbers(&engine, "expected"));
+    assert_eq!(
+        numbers(&engine, "next_draw"),
+        numbers(&engine, "expected_next")
+    );
+    assert!(engine.warnings().is_empty());
+}
+
+#[test]
+fn compute_domain_warnings_cover_loop_conditions_and_deferred_cases() {
+    let mut engine = Engine::default();
+    try_run(
+        &mut engine,
+        "DATA LIST FREE / x.
+BEGIN DATA
+-1
+0
+4
+END DATA.
+LOOP outer = 1 TO 2.
+  LOOP probe = 1 TO 1 IF (LG10(x) > 0).
+    COMPUTE seen = probe.
+  END LOOP.
+  LOOP inner = 1 TO 3.
+    COMPUTE y = 1 / x + SQRT(x).
+  END LOOP IF (LN(x) > 90).
+END LOOP.",
+    )
+    .unwrap();
+    assert_eq!(
+        engine.warnings(),
+        [
+            "Numeric domain errors produced system-missing results for / in 1 case, LG10 in 2 cases, LN in 2 cases, SQRT in 1 case."
+        ]
+    );
+    try_run(
+        &mut engine,
+        "COMPUTE y = SQRT(LAG(x)).
+LOOP outer = 1 TO 3.
+  COMPUTE y = SQRT(LAG(x)) + 1 / x.
+END LOOP.",
+    )
+    .unwrap();
+    assert!(engine.warnings().is_empty());
+    try_run(&mut engine, "EXECUTE.").unwrap();
+    assert_eq!(
+        engine.warnings(),
+        ["Numeric domain errors produced system-missing results for / in 1 case, SQRT in 1 case."]
+    );
+    try_run(&mut engine, "COMPUTE y = SQRT(LAG(x)).").unwrap();
+    engine.finish().unwrap();
+    assert_eq!(
+        engine.warnings(),
+        ["Numeric domain errors produced system-missing results for SQRT in 1 case."]
+    );
+    assert!(
+        try_run(
+            &mut engine,
+            "LOOP outer = 1 TO 2.
+               COMPUTE y = SQRT(x).
+               COMPUTE y = missing_name.
+             END LOOP.",
+        )
+        .is_err()
+    );
+    try_run(&mut engine, "COMPUTE y = SQRT(9).").unwrap();
+    assert_eq!(numbers(&engine, "y"), [Some(3.0); 3]);
+    assert!(engine.warnings().is_empty());
+}
+
+#[test]
+fn compute_domain_warnings_count_input_program_cases_instead_of_records() {
+    let mut engine = Engine::default();
+    try_run(
+        &mut engine,
+        "INPUT PROGRAM.
+LOOP i = 1 TO 2.
+  DATA LIST FREE / v.
+  COMPUTE bad = SQRT(v).
+END LOOP.
+END CASE.
+END INPUT PROGRAM.
+BEGIN DATA
+-2
+-3
+-4
+-5
+END DATA.",
+    )
+    .unwrap();
+    assert_eq!(numbers(&engine, "bad"), [None; 2]);
+    assert_eq!(
+        engine.warnings(),
+        ["Numeric domain errors produced system-missing results for SQRT in 2 cases."]
+    );
+}
+
+#[test]
+fn compute_domain_warnings_keep_case_identity_after_queued_selection() {
+    let mut engine = Engine::default();
+    try_run(
+        &mut engine,
+        "DATA LIST FREE / id x.
+COMPUTE first = SQRT(x).
+COMPUTE date_check = 0.
+IF ($CASENUM = 1) date_check = DATE.DMY(35, 8, 2014).
+IF ($CASENUM = 2) date_check = DATE.DMY(35, 8, 2014).
+SELECT IF id = 2.
+COMPUTE second = SQRT(-x).
+BEGIN DATA
+1 -3
+2 9
+END DATA.",
+    )
+    .unwrap();
+    assert_eq!(numbers(&engine, "first"), [Some(3.0)]);
+    assert_eq!(numbers(&engine, "date_check"), [None]);
+    assert_eq!(numbers(&engine, "second"), [None]);
+    assert_eq!(
+        engine.warnings(),
+        [
+            "Numeric domain errors produced system-missing results for DATE.DMY in 2 cases, SQRT in 2 cases."
+        ]
+    );
+}
+
+#[test]
 fn a_user_missing_value_is_missing_in_an_expression() {
     let engine = survey(
         "COMPUTE r = q1_satisfaction + 1.

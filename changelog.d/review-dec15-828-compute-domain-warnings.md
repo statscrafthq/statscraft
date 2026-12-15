@@ -1,0 +1,1 @@
+* Numeric expressions warn when an operation gives a system-missing result with all its operands present. Each command reports the number of affected cases per operation, including expressions run in loops, input programs and deferred transformations.

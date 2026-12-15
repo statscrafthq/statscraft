@@ -202,6 +202,8 @@ use serde::{Deserialize, Serialize};
 use statscraft_data::{Dataset, Measure, MissingValues, Value, Values};
 use statscraft_syntax as syntax;
 use statscraft_syntax::{Bound, Command, VarItem};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug)]
 pub struct Error(pub String);
@@ -911,6 +913,37 @@ impl Changes {
     }
 }
 
+#[derive(Clone, Default)]
+struct DomainErrors {
+    /// Nested commands contribute to the warning of the command that called them.
+    depth: usize,
+    affected: RefCell<BTreeMap<String, BTreeSet<usize>>>,
+    /// Original positions after a deferred pass or nested selection removes cases.
+    source_cases: Option<Vec<usize>>,
+}
+
+impl DomainErrors {
+    /// A child engine contributes its cases to its caller's warning.
+    fn nested() -> Self {
+        Self {
+            depth: 1,
+            ..Self::default()
+        }
+    }
+
+    fn source_case(&self, case: usize) -> usize {
+        self.source_cases
+            .as_ref()
+            .and_then(|source| source.get(case))
+            .copied()
+            .unwrap_or(case)
+    }
+
+    fn remap(&mut self, order: impl Iterator<Item = usize>) {
+        self.source_cases = Some(order.map(|case| self.source_case(case)).collect());
+    }
+}
+
 /// The state commands run against: at most one active dataset.
 #[derive(Default, Clone)]
 pub struct Engine {
@@ -921,6 +954,7 @@ pub struct Engine {
     blocks: Vec<transform::Block>,
     /// What the last command did differently from what was asked, without failing.
     warnings: Vec<String>,
+    domain: DomainErrors,
     /// The charts of the last command.
     charts: Vec<Chart>,
     /// A DATA LIST without FILE or an input program, waiting for its BEGIN DATA, and the
@@ -1246,11 +1280,16 @@ fn is_transformation(command: &Command) -> bool {
 
 impl Engine {
     pub fn execute(&mut self, command: &Command) -> Result<Vec<Table>, Error> {
+        self.domain.depth += 1;
         let result = self.execute_inner(command);
+        self.domain.depth -= 1;
         for note in self.notes.take() {
             if !self.warnings.contains(&note) {
                 self.warnings.push(note);
             }
+        }
+        if self.domain.depth == 0 {
+            self.finish_domain_warning(result.is_ok());
         }
         let mut tables = result?;
         for table in &mut tables {
@@ -1270,6 +1309,38 @@ impl Engine {
         }
         tables.iter_mut().for_each(significance_formats);
         Ok(tables)
+    }
+
+    fn finish_domain_warning(&mut self, completed: bool) {
+        let affected = std::mem::take(self.domain.affected.get_mut());
+        self.domain.source_cases = None;
+        if completed && !affected.is_empty() {
+            let operations: Vec<_> = affected
+                .iter()
+                .map(|(operation, cases)| {
+                    let count = cases.len();
+                    let noun = if count == 1 { "case" } else { "cases" };
+                    format!("{operation} in {count} {noun}")
+                })
+                .collect();
+            self.warn(format!(
+                "Numeric domain errors produced system-missing results for {}.",
+                operations.join(", ")
+            ));
+        }
+    }
+
+    fn take_domain_errors(&self, child: &mut Self) {
+        let affected = std::mem::take(child.domain.affected.get_mut());
+        if !affected.is_empty() {
+            let mut merged = self.domain.affected.borrow_mut();
+            for (operation, cases) in affected {
+                merged
+                    .entry(operation)
+                    .or_default()
+                    .extend(cases.into_iter().map(|case| self.domain.source_case(case)));
+            }
+        }
     }
 
     /// The row and column labels of `table` that hold "\n" and are a string value of the data

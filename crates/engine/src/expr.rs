@@ -310,6 +310,64 @@ pub(crate) struct Evaluator<'a> {
 }
 
 impl Evaluator<'_> {
+    /// Records active cases where a numeric operation failed with all its inputs present.
+    fn check_domain(
+        &self,
+        operation: &str,
+        result: Column,
+        valid: impl Fn(usize) -> bool,
+    ) -> Column {
+        if let Column::Number(values) = &result {
+            let origins = self
+                .engine
+                .program_cases
+                .as_ref()
+                .or(self.engine.case_numbers.as_ref());
+            let mut cases = values
+                .iter()
+                .enumerate()
+                .filter(|&(case, value)| {
+                    value.is_none() && self.active.is_none_or(|active| active[case]) && valid(case)
+                })
+                .map(|(case, _)| {
+                    let case = self.first_case + case;
+                    let origin = origins
+                        .and_then(|source| source.get(case))
+                        .copied()
+                        .unwrap_or(case);
+                    self.engine.domain.source_case(origin)
+                })
+                .peekable();
+            if cases.peek().is_some() {
+                self.engine
+                    .domain
+                    .affected
+                    .borrow_mut()
+                    .entry(operation.to_string())
+                    .or_default()
+                    .extend(cases);
+            }
+        }
+        result
+    }
+
+    /// Applies a numeric function to each case's arguments in their original order.
+    fn numeric_call(
+        &self,
+        operation: &str,
+        columns: &[Numbers],
+        f: impl Fn(&[f64]) -> Option<f64>,
+    ) -> Column {
+        let value = |case: usize| {
+            let row: Option<Vec<f64>> = columns.iter().map(|column| column[case]).collect();
+            f(&row?).and_then(finite)
+        };
+        let result = Column::Number((0..self.data.case_count()).map(value).collect());
+        self.check_domain(operation, result, |case| {
+            columns.iter().all(|column| column[case].is_some())
+        })
+    }
+
     /// $TIME: whole seconds from 1582-10-14 to the local time of the first use.
     fn now(&self) -> f64 {
         *self.now.get_or_init(|| {
@@ -327,17 +385,21 @@ fn boolean(value: bool) -> Option<f64> {
     Some(f64::from(u8::from(value)))
 }
 
-fn map(values: Numbers, f: impl Fn(f64) -> f64) -> Column {
+fn map(values: &[Option<f64>], f: impl Fn(f64) -> f64) -> Column {
     Column::Number(
         values
-            .into_iter()
+            .iter()
             .map(|v| v.and_then(|v| finite(f(v))))
             .collect(),
     )
 }
 
-fn zip(a: Numbers, b: Numbers, f: impl Fn(Option<f64>, Option<f64>) -> Option<f64>) -> Column {
-    let results = a.into_iter().zip(b).map(|(a, b)| f(a, b).and_then(finite));
+fn zip(
+    a: &[Option<f64>],
+    b: &[Option<f64>],
+    f: impl Fn(Option<f64>, Option<f64>) -> Option<f64>,
+) -> Column {
+    let results = a.iter().zip(b).map(|(&a, &b)| f(a, b).and_then(finite));
     Column::Number(results.collect())
 }
 
@@ -784,15 +846,6 @@ fn numeric(column: Column, expr: &Expr, what: &str) -> Result<Numbers, Error> {
     }
 }
 
-/// `f` of the arguments of each case; a missing argument makes the result missing.
-fn each_case(columns: &[Numbers], cases: usize, f: impl Fn(&[f64]) -> Option<f64>) -> Column {
-    let value = |case: usize| {
-        let row: Option<Vec<f64>> = columns.iter().map(|c| c[case]).collect();
-        f(&row?).and_then(finite)
-    };
-    Column::Number((0..cases).map(value).collect())
-}
-
 /// The literal text of a DATEDIFF or DATESUM keyword argument such as "days".
 fn keyword<'e>(function: &str, expr: Option<&'e Expr>, what: &str) -> Result<&'e str, Error> {
     match expr {
@@ -821,7 +874,7 @@ impl Evaluator<'_> {
                 let operator = if *op == UnaryOp::Neg { "-" } else { "NOT" };
                 let values = self.number(operand, &format!("the operand of {operator}"))?;
                 match op {
-                    UnaryOp::Neg => map(values, |v| -v),
+                    UnaryOp::Neg => map(&values, |v| -v),
                     UnaryOp::Not => {
                         let truth = self.truth(values, "the operand of NOT")?;
                         Column::Number(truth.into_iter().map(|v| boolean(!v?)).collect())
@@ -969,11 +1022,12 @@ impl Evaluator<'_> {
             BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Pow => {
                 let a = self.number(left, &side("left"))?;
                 let b = self.number(right, &side("right"))?;
-                Ok(zip(a, b, |a, b| arithmetic(op, a, b)))
+                let result = zip(&a, &b, |a, b| arithmetic(op, a, b));
+                Ok(self.check_domain(name, result, |case| a[case].is_some() && b[case].is_some()))
             }
             _ => match (self.eval(left)?, self.eval(right)?) {
                 (Column::Number(a), Column::Number(b)) => {
-                    Ok(zip(a, b, |a, b| boolean(holds(op, a?.partial_cmp(&b?)?))))
+                    Ok(zip(&a, &b, |a, b| boolean(holds(op, a?.partial_cmp(&b?)?))))
                 }
                 (Column::String(a), Column::String(b)) => {
                     let results = a.iter().zip(&b);
@@ -1114,7 +1168,11 @@ impl Evaluator<'_> {
         let number = |i: usize| self.number(&args[i], &argument(i));
         let text = |i: usize| self.text(&args[i], &argument(i));
         let numbers = || (0..args.len()).map(number).collect::<Result<Vec<_>, _>>();
-        let one = |f: fn(f64) -> f64| number(0).map(|values| map(values, f));
+        let one = |f: fn(f64) -> f64| {
+            let values = number(0)?;
+            let result = map(&values, f);
+            Ok::<_, Error>(self.check_domain(function, result, |case| values[case].is_some()))
+        };
         let constant = |value: f64| vec![Some(value); cases];
         // an argument that was left out, with its default value
         let optional = |i: usize, default: f64| match args.get(i) {
@@ -1124,9 +1182,13 @@ impl Evaluator<'_> {
         let rounded = |half: f64| -> Result<Column, Error> {
             let (x, multiple, fuzzbits) =
                 (number(0)?, optional(1, 1.0)?, optional(2, self.fuzzbits)?);
-            let results = x.into_iter().zip(multiple).zip(fuzzbits);
-            let results = results.map(|((x, m), f)| round(x, m, f, half).and_then(finite));
-            Ok(Column::Number(results.collect()))
+            let results = x.iter().zip(&multiple).zip(&fuzzbits);
+            let results = results.map(|((&x, &m), &f)| round(x, m, f, half).and_then(finite));
+            Ok(
+                self.check_domain(function, Column::Number(results.collect()), |case| {
+                    x[case].is_some() && multiple[case].is_some() && fuzzbits[case].is_some()
+                }),
+            )
         };
         // an optional numeric argument: None when it is left out
         let given = |i: usize| args.get(i).map(|_| number(i)).transpose();
@@ -1153,7 +1215,13 @@ impl Evaluator<'_> {
             ("ARTAN", 1) => one(f64::atan)?,
             ("RND", 1..=3) => rounded(0.5)?,
             ("TRUNC", 1..=3) => rounded(0.0)?,
-            ("MOD", 2) => zip(number(0)?, number(1)?, modulo),
+            ("MOD", 2) => {
+                let (a, b) = (number(0)?, number(1)?);
+                let result = zip(&a, &b, modulo);
+                self.check_domain(function, result, |case| {
+                    a[case].is_some() && b[case].is_some()
+                })
+            }
 
             (_, count) if least > 0 && count >= least => {
                 let columns: Vec<Column> = args
@@ -1188,10 +1256,18 @@ impl Evaluator<'_> {
                     let columns = columns.into_iter().zip(args).enumerate();
                     let columns =
                         columns.map(|(i, (column, arg))| numeric(column, arg, &argument(i)));
-                    // MEAN.4 of three arguments is missing, as the manual says
-                    across(&columns.collect::<Result<Vec<_>, _>>()?, cases, |valid| {
+                    let columns = columns.collect::<Result<Vec<_>, _>>()?;
+                    let result = across(&columns, cases, |valid| {
                         (valid.len() >= needed).then(|| statistic(function, valid))
-                    })
+                    });
+                    // A request for more arguments than supplied yields a missing result by design.
+                    if columns.len() < needed {
+                        result
+                    } else {
+                        self.check_domain(function, result, |case| {
+                            columns.iter().all(|column| column[case].is_some())
+                        })
+                    }
                 }
             }
             (_, count) if least > 0 && count >= 1 => {
@@ -1421,7 +1497,7 @@ impl Evaluator<'_> {
 
             ("DATE.DMY" | "DATE.MDY", 3) => {
                 let dmy = function == "DATE.DMY";
-                each_case(&numbers()?, cases, |p| {
+                self.numeric_call(function, &numbers()?, |p| {
                     let (day, month) = if dmy { (p[0], p[1]) } else { (p[1], p[0]) };
                     f::date(
                         day,
@@ -1431,24 +1507,26 @@ impl Evaluator<'_> {
                 })
             }
             ("DATE.MOYR" | "DATE.QYR" | "DATE.WKYR" | "DATE.YRDAY", 2) => {
-                each_case(&numbers()?, cases, |p| {
+                self.numeric_call(function, &numbers()?, |p| {
                     f::date_of(function, p[0], p[1], self.reading.epoch)
                 })
             }
-            ("YRMODA", 3) => each_case(&numbers()?, cases, |p| f::yrmoda(p[0], p[1], p[2])),
+            ("YRMODA", 3) => {
+                self.numeric_call(function, &numbers()?, |p| f::yrmoda(p[0], p[1], p[2]))
+            }
             ("TIME.DAYS", 1) => one(|days| days * f::DAY)?,
-            ("TIME.HMS", 1..=3) => each_case(&numbers()?, cases, f::time_hms),
+            ("TIME.HMS", 1..=3) => self.numeric_call(function, &numbers()?, f::time_hms),
             ("CTIME.DAYS", 1) => one(|time| time / f::DAY)?,
             ("CTIME.HOURS", 1) => one(|time| time / 3600.0)?,
             ("CTIME.MINUTES", 1) => one(|time| time / 60.0)?,
             ("CTIME.SECONDS", 1) => one(|time| time)?,
             (_, 1) if known && function.starts_with("XDATE.") => {
-                each_case(&numbers()?, cases, |p| f::xdate(function, p[0]))
+                self.numeric_call(function, &numbers()?, |p| f::xdate(function, p[0]))
             }
             ("DATEDIFF", 3) => {
                 let unit = self.unit(function, args.get(2))?;
                 let dates = [number(0)?, number(1)?];
-                each_case(&dates, cases, |p| f::date_diff(p[0], p[1], unit))
+                self.numeric_call(function, &dates, |p| f::date_diff(p[0], p[1], unit))
             }
             ("DATESUM", 3 | 4) => {
                 let unit = self.unit(function, args.get(2))?;
@@ -1465,18 +1543,20 @@ impl Evaluator<'_> {
                     },
                 };
                 let values = [number(0)?, number(1)?];
-                each_case(&values, cases, |p| f::date_sum(p[0], p[1], unit, rollover))
+                self.numeric_call(function, &values, |p| {
+                    f::date_sum(p[0], p[1], unit, rollover)
+                })
             }
 
-            ("CDFNORM", 1) => each_case(&numbers()?, cases, |p| {
+            ("CDFNORM", 1) => self.numeric_call(function, &numbers()?, |p| {
                 distributions::evaluate("CDF.NORMAL", &[p[0], 0.0, 1.0])
             }),
-            ("PROBIT", 1) => each_case(&numbers()?, cases, |p| {
+            ("PROBIT", 1) => self.numeric_call(function, &numbers()?, |p| {
                 distributions::evaluate("IDF.NORMAL", &[p[0], 0.0, 1.0])
             }),
             // a parameter or value out of range gives system-missing
             (_, count) if distribution_arity(function) == Some(count) => {
-                each_case(&numbers()?, cases, |p| {
+                self.numeric_call(function, &numbers()?, |p| {
                     let valid = distributions::x_in_range(function, p);
                     valid
                         .then(|| distributions::evaluate(function, p))
@@ -1493,7 +1573,10 @@ impl Evaluator<'_> {
                     let p: Option<Vec<f64>> = parameters.iter().map(|c| c[case]).collect();
                     crate::random::draw(random, function, &p?).and_then(finite)
                 };
-                Column::Number((0..cases).map(value).collect())
+                let result = Column::Number((0..cases).map(value).collect());
+                self.check_domain(function, result, |case| {
+                    parameters.iter().all(|column| column[case].is_some())
+                })
             }
 
             (_, count) => {

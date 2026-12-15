@@ -1092,6 +1092,43 @@ IF ($CASENUM = 54) c_t = 3.5."
 }
 
 #[test]
+fn compute_domain_warnings_use_source_cases_across_split_time_programs() {
+    use statscraft_engine::session::Session;
+
+    let result = Session::default()
+        .run(
+            &format!(
+                "{DATA}COMPUTE keep = MOD($CASENUM, 5) <> 0.
+FILTER BY keep.
+SPLIT FILE SEPARATE BY site.
+TIME PROGRAM.
+IF ($CASENUM = 4 OR $CASENUM = 54) bad = SQRT(-T_).
+COMPUTE timed = spend * LN(T_ + 1).
+COXREG months WITH spend timed /STATUS=ended(1) {TIGHT}"
+            ),
+            None,
+        )
+        .unwrap();
+    let last = result.commands.last().unwrap();
+    let warnings: Vec<_> = last
+        .warnings
+        .iter()
+        .filter(|warning| warning.contains("domain errors"))
+        .collect();
+    assert_eq!(
+        warnings,
+        ["Numeric domain errors produced system-missing results for SQRT in 2 cases."]
+    );
+    assert_eq!(
+        last.tables
+            .iter()
+            .filter(|t| t.title.starts_with("Variables in the Equation"))
+            .count(),
+        2
+    );
+}
+
+#[test]
 fn a_time_program_may_use_vectors() {
     // the same model as time_dependent_covariate_matches_r, written with a vector
     let t = tables(&format!(

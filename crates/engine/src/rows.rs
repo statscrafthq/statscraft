@@ -509,6 +509,7 @@ impl Engine {
 
         let engine = |data: Dataset, case: Option<usize>, previous: Vec<Dataset>| Engine {
             dataset: Some(data),
+            domain: crate::DomainErrors::nested(),
             blocks: blocks
                 .iter()
                 .map(|b| b.slice(case.map_or(0..0, |c| c..c + 1)))
@@ -588,6 +589,7 @@ impl Engine {
                 warnings.extend(engine.warnings.iter().cloned());
             }
             random = std::mem::take(&mut engine.random);
+            self.take_domain_errors(&mut engine);
             outputs.append(&mut engine.case_outputs);
             let data = engine.dataset.take().expect("the engine keeps its dataset");
             let dropped = engine.row.and_then(|row| row.dropped);
@@ -613,6 +615,9 @@ impl Engine {
 
         let combined = Dataset::from_parts(&template, &chunks)?;
         let mut result = base;
+        if kept_cases.len() != result.case_count() {
+            self.domain.remap(kept_cases.iter().copied().flatten());
+        }
         result.take_cases(&kept_cases)?;
         let all: Vec<Option<usize>> = (0..combined.case_count()).map(Some).collect();
         for variable in combined.variables() {

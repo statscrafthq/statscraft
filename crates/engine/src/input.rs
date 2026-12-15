@@ -418,6 +418,7 @@ impl Engine {
         };
         let mut engine = Engine {
             dataset: Some(Dataset::new(0)),
+            domain: crate::DomainErrors::nested(),
             session: self.session.settings_only(),
             row: Some(Box::default()),
             input: Some(Box::new(InputState {
@@ -434,6 +435,7 @@ impl Engine {
         };
         self.random = std::mem::take(&mut engine.random);
         let (tables, template) = result?;
+        self.take_domain_errors(&mut engine);
         let state = engine.input.take().expect("set above");
         let mut parts = state.chunks;
         parts.extend(state.built);
