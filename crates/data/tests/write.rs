@@ -2,8 +2,8 @@
 
 use crate::common;
 
-use common::{assert_survives_write, file_name, fixture, fixture_files, scratch};
-use statscraft_data::{Dataset, Error, Measure, MissingValues, Value, VariableSet};
+use common::{assert_survives_write, cases, file_name, fixture, fixture_files, scratch};
+use statscraft_data::{Dataset, Error, Measure, MissingValues, SavCompression, Value, VariableSet};
 
 #[test]
 fn every_fixture_survives_a_write_read_cycle() {
@@ -291,12 +291,21 @@ fn a_file_is_written_in_the_chosen_encoding() {
     data.set_string_values("baltic", 20, text).unwrap();
     data.set_encoding("1257").unwrap();
     assert_eq!(data.encoding(), "windows-1257");
-    let copy = assert_survives_write(&data, "baltic.sav");
+    let path = scratch("baltic.sav");
+    data.write_sav(&path).unwrap();
+    let copy = Dataset::read_sav(&path).unwrap();
     assert_eq!(copy.encoding(), "windows-1257");
+    assert_eq!(copy.variable("baltic").unwrap().string_width(), Some(60));
+    assert_eq!(cases(&copy), cases(&data));
 
-    // the copy keeps its encoding: written again, it is still windows-1257
-    let again = assert_survives_write(&copy, "baltic_again.zsav");
+    // Saving to the same code page preserves the text. Reopening expands the width on disk.
+    let path = scratch("baltic_again.zsav");
+    copy.write_sav(&path).unwrap();
+    let again = Dataset::read_sav(&path).unwrap();
     assert_eq!(again.encoding(), "windows-1257");
+    assert_eq!(again.compression(), "zlib");
+    assert_eq!(again.variable("baltic").unwrap().string_width(), Some(180));
+    assert_eq!(cases(&again), cases(&copy));
 
     // and written as UTF-8 when asked
     let mut utf8 = copy.clone();
@@ -353,4 +362,54 @@ fn saved_document_lines_round_trip_across_encoded_character_boundaries() {
             "{encoding}"
         );
     }
+}
+
+#[test]
+fn code_page_strings_triple_declared_widths_and_round_trip_in_utf8() {
+    let source = scratch("legacy-readings.sav");
+    let mut data = Dataset::new(1);
+    data.set_encoding("windows-1252").unwrap();
+    data.set_string_values("reading", 3, vec!["qzj".into()])
+        .unwrap();
+    data.set_string_values("note", 4, vec!["ok".into()])
+        .unwrap();
+    data.set_write_format("note", "AHEX8").unwrap();
+    data.set_string_values("hexview", 50, vec!["tag".into()])
+        .unwrap();
+    data.set_format("hexview", "AHEX100").unwrap();
+    data.set_string_values("margin", 11_000, vec!["short".into()])
+        .unwrap();
+    data.set_numeric_values("cycles", vec![Some(37.0)]).unwrap();
+    data.write_sav_as(&source, Some(SavCompression::None))
+        .unwrap();
+    let mut bytes = std::fs::read(&source).unwrap();
+    let at = bytes.windows(3).position(|slot| slot == b"qzj").unwrap();
+    bytes[at..at + 3].copy_from_slice(&[0x80, 0xE9, 0xC8]);
+    std::fs::write(&source, bytes).unwrap();
+
+    let mut read = Dataset::read_sav(&source).unwrap();
+    let reading = read.variable("reading").unwrap();
+    assert_eq!(reading.string().unwrap().get(0), "€éÈ");
+    assert_eq!((reading.string_width(), reading.format()), (Some(9), "A9"));
+    let note = read.variable("note").unwrap();
+    assert_eq!(
+        (note.string_width(), note.format(), note.write_format()),
+        (Some(12), "A12", "AHEX24")
+    );
+    let hexview = read.variable("hexview").unwrap();
+    assert_eq!(
+        (hexview.string_width(), hexview.format()),
+        (Some(150), "A150")
+    );
+    assert_eq!(
+        read.variable("margin").unwrap().string_width(),
+        Some(32_767)
+    );
+    assert_eq!(
+        read.variable("cycles").unwrap().numeric().unwrap().get(0),
+        Some(37.0)
+    );
+
+    read.set_encoding("UTF-8").unwrap();
+    assert_survives_write(&read, "legacy-readings-utf8.sav");
 }

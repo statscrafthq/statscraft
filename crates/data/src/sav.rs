@@ -17,7 +17,7 @@ use crate::{
 };
 use arrow::array::RecordBatch;
 use arrow::datatypes::{DataType, Field, Schema};
-use statscraft_sav::constants::SavFormat;
+use statscraft_sav::constants::{FormatType, SavFormat};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -139,16 +139,30 @@ impl Dataset {
         let file_error = |e: String| Error::File(format!("{}: {e}", path.display()));
         let (batch, mut meta) =
             statscraft_sav::read_sav(path).map_err(|e| file_error(e.to_string()))?;
+        let code_page = meta.file_encoding != "UTF-8";
 
         // date and time variables arrive as the stored numbers, which is what the model keeps
         let columns = batch.columns().to_vec();
         let mut variables = Vec::with_capacity(batch.num_columns());
         for (name, column) in meta.variable_names.iter().zip(batch.columns()) {
-            let format = meta.variable_formats.swap_remove(name).unwrap_or_default();
+            let mut format = meta.variable_formats.swap_remove(name).unwrap_or_default();
+            let mut write_format = meta.variable_write_formats.swap_remove(name);
             let width = (column.data_type() == &DataType::Utf8View).then(|| {
                 // the declared width is in the format (A10, AHEX20 for 10 bytes); the reader's
                 // storage width is padded
-                statscraft_sav::constants::SavFormat::string_width(&format).unwrap_or(0)
+                let declared = SavFormat::string_width(&format).unwrap_or(0);
+                if !code_page {
+                    return declared;
+                }
+                let width = declared.saturating_mul(3).min(32_767);
+                if width != declared {
+                    format = string_format_at_width(&format, width);
+                    write_format = write_format
+                        .as_deref()
+                        .map(|write| string_format_at_width(write, width))
+                        .filter(|write| write != &format);
+                }
+                width
             });
             variables.push(VariableDef {
                 name: name.clone(),
@@ -179,7 +193,7 @@ impl Dataset {
                         .into_iter()
                         .flatten()
                         .collect(),
-                    write_format: meta.variable_write_formats.swap_remove(name),
+                    write_format,
                 },
             });
         }
@@ -378,6 +392,17 @@ impl Dataset {
                 .map_err(|e| e.to_string())
         })
         .map_err(file_error)
+    }
+}
+
+fn string_format_at_width(format: &str, width: usize) -> String {
+    if width <= usize::from(u8::MAX) / 2
+        && SavFormat::from_string(format)
+            .is_some_and(|format| format.format_type == FormatType::Ahex)
+    {
+        format!("AHEX{}", 2 * width)
+    } else {
+        format!("A{width}")
     }
 }
 
