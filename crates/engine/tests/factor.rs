@@ -1737,6 +1737,49 @@ fn rotated_component_scores_need_no_determinant_cut() {
 }
 
 #[test]
+fn rotated_scores_are_available_for_a_small_positive_eigenvalue() {
+    let data = "DATA LIST LIST /ROWTYPE_ (A8) VARNAME_ (A8) a b c.
+BEGIN DATA.
+CORR a 1 -.499999996 -.499999996
+CORR b -.499999996 1 -.499999996
+CORR c -.499999996 -.499999996 1
+END DATA.";
+    for rotation in ["NOROTATE", "VARIMAX"] {
+        let tables = run_on(
+            &mut Engine::default(),
+            &format!(
+                "{data}\nFACTOR MATRIX=IN(COR=*) /PRINT=FSCORE \
+                 /CRITERIA=FACTORS(3) /ROTATION={rotation}."
+            ),
+        );
+        let title = "Component Score Coefficient Matrix";
+        if rotation == "NOROTATE" {
+            assert!(!tables.iter().any(|t| t.title == title));
+            continue;
+        }
+
+        // R has eigenvalue 8E-9 in the constant direction and 1.499999996 in
+        // its orthogonal complement. Evaluate W' R W in those two subspaces.
+        let w = rows(find(&tables, title), &["a", "b", "c"]);
+        let mean = [0, 1, 2].map(|j| w.iter().map(|row| row[j]).sum::<f64>() / 3.0);
+        for i in 0..3 {
+            for j in 0..3 {
+                let centered = w
+                    .iter()
+                    .map(|row| (row[i] - mean[i]) * (row[j] - mean[j]))
+                    .sum::<f64>();
+                let covariance = 3.0 * 8e-9 * mean[i] * mean[j] + 1.499999996 * centered;
+                let expected = f64::from(u8::from(i == j));
+                assert!(
+                    close(covariance, expected, 5e-7),
+                    "score covariance [{i}, {j}]: {covariance}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn rotating_a_kept_zero_component_still_omits_scores() {
     let mut engine = Engine::default();
     let tables = run_on(

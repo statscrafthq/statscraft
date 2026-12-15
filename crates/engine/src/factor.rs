@@ -3009,9 +3009,7 @@ fn score_coefficients(
             })
         }
         ScoreMethod::Regression => match (&extracted.pc_values, rotated.is_some()) {
-            // Test the retained eigenvalues individually. Their product can be tiny
-            // even when the score equations have a unique solution.
-            (Some(values), _) if values.iter().any(|v| v.abs() <= 1e-8) => None,
+            (Some(values), false) if values.iter().any(|v| v.abs() <= 1e-8) => None,
             (Some(values), false) => Some(
                 pattern
                     .iter()
