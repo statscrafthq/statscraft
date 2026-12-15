@@ -411,9 +411,17 @@ impl Engine {
                             .iter()
                             .map(|s| read_formatted(s, format, epoch))
                             .collect(),
+                        FormatType::Pibhex => values
+                            .iter()
+                            .map(|s| {
+                                crate::data_list::pibhex(s, usize::from(format.width))
+                                    .ok()
+                                    .flatten()
+                            })
+                            .collect(),
                         other => {
                             return Err(Error(format!(
-                                "ALTER TYPE from string to {} is not supported; use F, COMMA, DOT, E, DOLLAR, PCT, N, Z, DATE, ADATE, EDATE, SDATE, JDATE, QYR, MOYR, WKYR, DATETIME, YMDHMS, TIME, MTIME, DTIME, WKDAY or MONTH",
+                                "ALTER TYPE from string to {} is not supported; use F, COMMA, DOT, E, DOLLAR, PCT, N, Z, PIBHEX, DATE, ADATE, EDATE, SDATE, JDATE, QYR, MOYR, WKYR, DATETIME, YMDHMS, TIME, MTIME, DTIME, WKDAY or MONTH",
                                 other.name()
                             )));
                         }

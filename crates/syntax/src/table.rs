@@ -7355,8 +7355,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  values; a string may become numeric with an F, COMMA, DOT, E, DOLLAR, PCT, N or Z format, or a\n\
                  date or time with a DATE, ADATE, EDATE, SDATE, JDATE, QYR, MOYR, WKYR, DATETIME, YMDHMS, TIME,\n\
                  MTIME, DTIME, WKDAY or MONTH format, read in the width\n\
-                 of the format as DATA LIST reads it; a value that does not fit the format becomes\n\
-                 system-missing. A type change drops value labels and missing values.\n\
+                 of the format as DATA LIST reads it. PIBHEX takes a string of hexadecimal digits exactly as\n\
+                 long as its width. Invalid values become system-missing. A type change drops value labels\n\
+                 and missing values.\n\
                  input = (A=, F=, A10=) limits the change to variables of that type and width.\n\
                  AMIN gives a string variable the width of its longest value, plus n bytes or n percent of\n\
                  that width (rounded). AHEXMIN sets the same width and the format AHEX, twice as wide; an\n\

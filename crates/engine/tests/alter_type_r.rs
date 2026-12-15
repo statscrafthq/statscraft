@@ -386,3 +386,29 @@ fn alter_type_reads_zoned_decimal_text() {
     .unwrap();
     assert_eq!(show(&engine, "z").unwrap(), "-7.55 16.28 -7.5 . .");
 }
+
+#[test]
+fn alter_type_reads_whole_hex_fields_and_round_trips() {
+    let mut engine = Engine::default();
+    execute_all(
+        &mut engine,
+        "DATA LIST LIST /h wide (2A18).\n\
+         BEGIN DATA\n\
+         '1Eb4' '0010000000000001'\n\
+         '00Cd' '0020000000000000'\n\
+         ' E11' '.'\n\
+         '9F' ''\n\
+         '08ED7' ''\n\
+         '-33C' ''\n\
+         END DATA.\n\
+         ALTER TYPE h (PIBHEX4) wide (PIBHEX16).\n\
+         ALTER TYPE h wide (A18).\n\
+         ALTER TYPE h (PIBHEX4) wide (PIBHEX16).",
+    )
+    .unwrap();
+    assert_eq!(show(&engine, "h").unwrap(), "7860 205 . . . .");
+    assert_eq!(
+        show(&engine, "wide").unwrap(),
+        "4503599627370497 9007199254740992 . . . ."
+    );
+}
