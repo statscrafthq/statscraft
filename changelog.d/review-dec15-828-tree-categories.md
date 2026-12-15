@@ -1,1 +1,0 @@
-* [TREE](docs/commands/tree.md) applies category limits by growth method and measurement level. CRT and QUEST can fit more than 126 outcome categories where the method allows it, and SAVE PREDPROB warns when it saves the first 126 probabilities.

@@ -4,6 +4,16 @@
 then at most five one-line bullets of the main visible changes. No option-by-option lists,
 no test or verification notes, no comparisons with other software, no internal history. -->
 
+## 0.65.0 (2026-12-15)
+
+Statscraft can now save each selected output item in a separate file and report how many cases a calculation could not evaluate.
+
+* OMS OUTPUTSET names files by label or table subtype. Requests in one folder keep their own table numbers, and repeated names get numbered suffixes to protect existing files.
+* SAVE, SAVE CODEPAGE, SAVE TRANSLATE and EXPORT honor FILTER or USE with UNSELECTED=DELETE. An empty value after the equals sign stops the export.
+* SAS transport exports report changed column names and nonzero values rounded to zero.
+* Numeric warnings count each case once per operation, even in loops. Unicode string functions drop trailing spaces from variables unless you use NTRIM.
+* TREE applies category limits by growth method. CRT and QUEST warn when they fit more classes than the 126 probabilities they can save.
+
 ## 0.64.0 (2026-12-15)
 
 This release adds input formats and split-group output, improves numerical accuracy and protects data when reading and writing files.
