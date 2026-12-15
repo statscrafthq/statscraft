@@ -318,3 +318,39 @@ fn a_file_is_written_in_the_chosen_encoding() {
     assert!(data.set_encoding("UTF-16").is_err());
     assert!(data.set_encoding("no such encoding").is_err());
 }
+
+#[test]
+fn saved_document_lines_round_trip_across_encoded_character_boundaries() {
+    for (encoding, suffix, prefix) in [
+        ("UTF-8", " 🧭é", "r".repeat(79)),
+        ("Shift_JIS", "刊票", "s".repeat(79)),
+        ("windows-1252", "€€", "€".repeat(80)),
+        ("ISO-2022-JP", "航", "波".repeat(37)),
+    ] {
+        let path = scratch(&format!("document-{encoding}.sav"));
+        let mut data = Dataset::new(1);
+        data.set_numeric_values("sample", vec![Some(49.0)]).unwrap();
+        data.set_encoding(encoding).unwrap();
+        data.set_documents(vec![
+            "p".repeat(173),
+            format!("{prefix}{suffix}"),
+            String::new(),
+            "kept separately".into(),
+        ]);
+        data.write_sav(&path).unwrap();
+        let read = Dataset::read_sav(&path).unwrap();
+        assert_eq!(
+            read.documents(),
+            [
+                "p".repeat(80),
+                "p".repeat(80),
+                "p".repeat(13),
+                prefix,
+                suffix.into(),
+                String::new(),
+                "kept separately".into()
+            ],
+            "{encoding}"
+        );
+    }
+}

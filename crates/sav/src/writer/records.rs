@@ -1,6 +1,6 @@
 //! Dictionary record writers for SAV/ZSAV files.
 
-use std::io::Write;
+use std::{borrow::Cow, io::Write};
 
 use indexmap::IndexMap;
 
@@ -341,6 +341,8 @@ pub(super) fn write_value_label_records<W: Write>(
     Ok(())
 }
 
+const DOCUMENT_LINE_BYTES: usize = 80;
+
 pub(super) fn write_document_record<W: Write>(
     w: &mut W,
     meta: &SavMetadata,
@@ -350,21 +352,51 @@ pub(super) fn write_document_record<W: Write>(
         return Ok(());
     }
 
-    // Split notes into 80-byte lines
-    let mut lines: Vec<String> = Vec::new();
+    let mut lines = Vec::new();
     for note in &meta.notes {
-        // Each note can be one line
-        lines.push(note.clone());
+        lines.extend(document_lines(note, layout.encoding)?);
     }
 
     w.write_i32_le(RECORD_TYPE_DOCUMENT)?;
     w.write_i32_le(lines.len() as i32)?;
 
     for line in &lines {
-        w.write_fixed_bytes(&encode(line, layout.encoding)?, 80)?;
+        w.write_fixed_bytes(line, DOCUMENT_LINE_BYTES)?;
     }
 
     Ok(())
+}
+
+fn document_lines<'a>(
+    mut note: &'a str,
+    encoding: &'static encoding_rs::Encoding,
+) -> Result<Vec<Cow<'a, [u8]>>> {
+    let whole = encode(note, encoding)?;
+    if whole.len() <= DOCUMENT_LINE_BYTES {
+        return Ok(vec![whole]);
+    }
+    drop(whole);
+
+    let mut lines = Vec::new();
+    while !note.is_empty() {
+        let mut end = note.len();
+        for (index, ch) in note.char_indices() {
+            // Encode each candidate as a complete record so stateful encodings can reset.
+            if encode(&note[..index + ch.len_utf8()], encoding)?.len() > DOCUMENT_LINE_BYTES {
+                end = index;
+                break;
+            }
+        }
+        let mut line = &note[..end];
+        let content = line.trim_end_matches([' ', '\0']);
+        // Carry interior spaces to the next line where the reader can distinguish them from padding.
+        if end < note.len() && !content.is_empty() {
+            line = content;
+        }
+        lines.push(encode(line, encoding)?);
+        note = &note[line.len()..];
+    }
+    Ok(lines)
 }
 
 fn write_info_record_header<W: Write>(
