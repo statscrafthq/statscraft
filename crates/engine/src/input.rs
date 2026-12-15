@@ -126,6 +126,8 @@ struct Source {
     /// FREE data: the values of the last line not read yet, and where the line is.
     rest: VecDeque<Option<String>>,
     rest_place: String,
+    /// Fewest unread FREE values at the end of a run since this source last advanced.
+    free_remaining: Option<usize>,
     skipped: bool,
     /// END= was set to 1.
     ended: bool,
@@ -141,6 +143,7 @@ impl Source {
             current: None,
             rest: VecDeque::new(),
             rest_place: String::new(),
+            free_remaining: None,
             skipped: false,
             ended: false,
             length: longest.max(RECORD_LENGTH),
@@ -150,6 +153,7 @@ impl Source {
     fn take(&mut self) -> Option<(usize, Record)> {
         let record = self.records.get(self.next)?.clone();
         self.next += 1;
+        self.free_remaining = None;
         Some((self.next - 1, record))
     }
 }
@@ -612,9 +616,21 @@ impl Engine {
             if !explicit {
                 self.build_case()?;
             }
-            if self.state().read == read {
+            let state = self.state();
+            let mut advanced = state.read != read;
+            for source in state.sources.values_mut() {
+                let remaining = source.rest.len();
+                let previous = source.free_remaining.get_or_insert(remaining);
+                // REREAD can refill the buffer. Passing the previous furthest point
+                // counts as progress even when no new record was read.
+                if remaining < *previous {
+                    *previous = remaining;
+                    advanced = true;
+                }
+            }
+            if !advanced {
                 return Err(Error(
-                    "the input program ran from top to bottom without reading a record or \
+                    "the input program ran from top to bottom without advancing in the data or \
                      reaching END FILE, so it would never end: read data with DATA LIST, or end \
                      it with END FILE"
                         .into(),

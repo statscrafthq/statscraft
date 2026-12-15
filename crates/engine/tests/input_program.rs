@@ -1239,6 +1239,39 @@ fn leave_with_lag_sums_per_group() {
 }
 
 #[test]
+fn free_input_program_uses_the_values_left_on_each_line() {
+    let (s, _) = ran(
+        "INP PROG.\nDATA LIST FREE /length weight.\nEND INPUT PROGRAM.\n\
+         BEGIN DATA\n27 83 46 79 32\n61 53 94\nEND DATA.",
+    );
+    let data = s.dataset().unwrap();
+    assert_eq!(whole(data, "length"), [27.0, 46.0, 32.0, 53.0]);
+    assert_eq!(whole(data, "weight"), [83.0, 79.0, 61.0, 94.0]);
+}
+
+#[test]
+fn free_input_program_counts_remaining_fields_after_a_single_reread() {
+    let (s, _) = ran("INPUT PROGRAM.\nNUMERIC #started.\n\
+         DO IF #started = 0.\nDATA LIST FREE /kind.\nREREAD COLUMN=3.\n\
+         COMPUTE #started = 1.\nEND IF.\nDATA LIST FREE /reading.\nEND INPUT PROGRAM.\n\
+         BEGIN DATA\n8 39 76\nEND DATA.");
+    assert_eq!(whole(s.dataset().unwrap(), "reading"), [39.0, 76.0]);
+}
+
+#[test]
+fn free_input_program_detects_a_reread_that_keeps_rewinding() {
+    // END FILE bounds the run even if a rewind is mistaken for progress.
+    let message = fails(
+        "INPUT PROGRAM.\nNUMERIC #round.\n\
+         COMPUTE #round = #round + 1.\nDO IF #round > 3.\nEND FILE.\nEND IF.\n\
+         DO IF #round > 1.\nREREAD.\nEND IF.\n\
+         DATA LIST FREE /first.\nDATA LIST FREE /second.\nEND INPUT PROGRAM.\n\
+         BEGIN DATA\n37 64 92\nEND DATA.",
+    );
+    assert!(message.contains("would never end"), "{message}");
+}
+
+#[test]
 fn mistakes_in_input_programs_are_named() {
     let message = fails("INPUT PROGRAM.\nCOMPUTE x = 1.\nEND CASE.\nEND INPUT PROGRAM.");
     assert!(message.contains("would never end"), "{message}");

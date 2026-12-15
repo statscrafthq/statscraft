@@ -301,14 +301,14 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         summary: "Start an input program: commands that build the cases of a new active dataset.",
         syntax: "INPUT PROGRAM.\n\
                  \x20 DATA LIST, REREAD, REPEATING DATA, END CASE, END FILE and transformations\n\
-                 END INPUT PROGRAM.\n\
+                 \x20 END INPUT PROGRAM.\n\
                  The commands run again and again, each time from the top, until a DATA LIST runs out\n\
                  of data or END FILE runs. Each run builds a case at its end, or at each END CASE when\n\
                  the program has one. Before each case the variables are blank or system-missing again,\n\
-                 except scratch variables and those named on LEAVE. A run that reads no record and does\n\
-                 not end the file is an error, since it would repeat forever. SELECT IF, SAMPLE, FILTER,\n\
-                 TEMPORARY and procedures cannot stand inside. The program runs right away, or at\n\
-                 BEGIN DATA when it reads inline data.",
+                 except scratch variables and those named on LEAVE. DATA LIST FREE can supply several\n\
+                 runs from one line. A run that neither advances in the data nor reaches END FILE\n\
+                 stops with an error. SELECT IF, SAMPLE, FILTER, TEMPORARY and procedures cannot\n\
+                 stand inside. The program runs right away, or at BEGIN DATA when it reads inline data.",
         example: "INPUT PROGRAM.\nDATA LIST /#n 1 head 3-4 (A).\nLEAVE head.\nLOOP #i = 1 TO #n.\nDATA LIST /item 1-2.\nEND CASE.\nEND LOOP.\nEND INPUT PROGRAM.",
         parse: input_program::input_program,
     },
