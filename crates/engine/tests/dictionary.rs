@@ -426,6 +426,30 @@ fn unselected_missing_value_never_creates_or_replaces_a_file() {
 }
 
 #[test]
+fn repeated_save_unselected_never_creates_or_replaces_a_file() {
+    let dir = temp_dir("save-unselected-repeated");
+    let path = dir.join("readings.sav");
+    let mut session = Session::default();
+    session.set_work_dir(dir.clone()).unwrap();
+    run(&mut session, SELECTION_DATA);
+    run(&mut session, "FILTER BY gate.");
+    let original = b"existing output for a different selection";
+    for options in ["/UNSELECTED=DELETE /UNSELECTED", "/UNS /UNSELECTED DEL"] {
+        let source = format!("SAVE OUT='readings.sav' {options}.");
+        let result = session.run(&source, None);
+        assert!(!path.exists(), "{source} created a file");
+        assert!(result.unwrap_err()[0].message.contains("given only once"));
+
+        std::fs::write(&path, original).unwrap();
+        let result = session.run(&source, None);
+        assert_eq!(std::fs::read(&path).unwrap(), original, "{source}");
+        assert!(result.unwrap_err()[0].message.contains("given only once"));
+        std::fs::remove_file(&path).unwrap();
+    }
+    std::fs::remove_dir(dir).unwrap();
+}
+
+#[test]
 fn unselected_delete_reports_a_use_range_without_cases_before_writing() {
     let dir = temp_dir("unselected-no-range");
     for (writer, name, extra) in SELECTION_WRITERS {

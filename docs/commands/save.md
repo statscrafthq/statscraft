@@ -15,6 +15,8 @@ KEEP, DROP and RENAME shape the saved file only; the active dataset stays as it 
 
 Every case is written unless the unselected option is set to delete, which honors the current case filter or time-series range. Giving the option alone retains every case.
 
+Give UNSELECTED at most once.
+
 COMPRESSED compresses case by case, ZCOMPRESSED in zlib blocks, UNCOMPRESSED not at all; without one a file named .zsav gets zlib blocks and any other the case by case form.
 
 ## Example

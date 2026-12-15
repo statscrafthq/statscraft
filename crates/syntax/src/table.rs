@@ -517,6 +517,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  dataset; it may come as often as you like.\n\
                  Every case is written unless the unselected option is set to delete, which honors the\n\
                  current case filter or time-series range. Giving the option alone retains every case.\n\
+                 Give UNSELECTED at most once.\n\
                  COMPRESSED compresses case by case, ZCOMPRESSED in zlib blocks, UNCOMPRESSED not at all;\n\
                  without one a file named .zsav gets zlib blocks and any other the case by case form.",
         example: "GET FILE='survey.sav'.\n\

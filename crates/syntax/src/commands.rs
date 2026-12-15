@@ -74,14 +74,20 @@ pub(crate) fn save(p: &mut Parser) -> PResult<Command> {
     let outfile = file_path(p, "OUTFILE")?;
     let mut compression = None;
     let mut options = Vec::new();
-    let mut delete_unselected = false;
+    let mut delete_unselected = None;
     while p.eat(Punct::Slash) {
         if let Some(option) = file_option(p)? {
             options.push(option);
             continue;
         }
         if p.eat_keyword("UNSELECTED") {
-            delete_unselected = unselected(p)?;
+            if delete_unselected.is_some() {
+                return Err(SyntaxError::new(
+                    p.span_from(p.pos - 1),
+                    "UNSELECTED of SAVE is given only once",
+                ));
+            }
+            delete_unselected = Some(unselected(p)?);
             continue;
         }
         compression = Some(if p.eat_keyword("COMPRESSED") {
@@ -99,7 +105,7 @@ pub(crate) fn save(p: &mut Parser) -> PResult<Command> {
         outfile,
         compression,
         options,
-        delete_unselected,
+        delete_unselected: delete_unselected.unwrap_or(false),
     })
 }
 

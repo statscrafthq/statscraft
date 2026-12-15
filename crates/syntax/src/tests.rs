@@ -656,13 +656,25 @@ fn unselected_preserves_valid_spellings_and_duplicate_handling() {
             assert_eq!(delete(&source), expected, "{source}");
         }
     }
-    assert!(!delete("SAVE OUT='meters.sav' /UNS=DEL /UNS RET."));
     assert!(delete("SAVE TRANSLATE OUT='meters.csv' /UNS=DEL /UNS RET."));
     assert!(delete("EXPORT OUT='meters.por' /UNS=DEL /UNS RET."));
     assert_eq!(
         err("SAVE CODEPAGE OUT='meters.sav' /UNS=DEL /UNS RET.").message,
         "UNSELECTED of SAVE CODEPAGE is given only once"
     );
+}
+
+#[test]
+fn save_rejects_repeated_unselected() {
+    let options = ["/UNSELECTED", "/UNS=DEL", "/UNSELECTED RETAIN"];
+    for first in options {
+        for second in options {
+            let source = format!("SAV OUT='meters.sav' {first} {second}.");
+            let error = err(&source);
+            assert_eq!(error.message, "UNSELECTED of SAVE is given only once");
+            assert_eq!(error.span.column as usize, source.rfind('/').unwrap() + 2);
+        }
+    }
 }
 
 #[test]
