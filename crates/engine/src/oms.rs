@@ -1005,14 +1005,19 @@ impl Engine {
         result.map_err(|e| Error(format!("OMSLOG: cannot write {shown_path}: {e}")))
     }
 
-    /// Sends the output of one command to the requests in force and takes out of `tables`, the
-    /// charts and the warnings what a request keeps out of the results. With `whole` false
-    /// only `tables` are looked at: the tables a run printed at its end.
-    pub(crate) fn route_output(&mut self, command: &str, tables: &mut Vec<Table>, whole: bool) {
+    /// Routes tables, charts when requested, and warnings from `warnings_from` onward.
+    /// The final data pass supplies its printed tables and new warnings.
+    pub(crate) fn route_output(
+        &mut self,
+        command: &str,
+        tables: &mut Vec<Table>,
+        include_charts: bool,
+        warnings_from: usize,
+    ) {
         if self.oms.requests.is_empty() {
             return;
         }
-        let warning_count = self.warnings.len();
+        let warnings_end = self.warnings.len();
         let texts = ["ECHO", "TITLE", "SUBTITLE"].contains(&command);
         let mut items: Vec<Item> = tables
             .iter()
@@ -1028,21 +1033,21 @@ impl Engine {
                 what: What::Table(i),
             })
             .collect();
-        if whole {
+        if include_charts {
             items.extend(self.charts.iter().enumerate().map(|(i, c)| Item {
                 kind: OmsKind::Charts,
                 label: c.title.clone(),
                 subtype: None,
                 what: What::Chart(i),
             }));
-            if warning_count != 0 {
-                items.push(Item {
-                    kind: OmsKind::Warnings,
-                    label: "Warnings".into(),
-                    subtype: None,
-                    what: What::Warnings,
-                });
-            }
+        }
+        if warnings_from < warnings_end {
+            items.push(Item {
+                kind: OmsKind::Warnings,
+                label: "Warnings".into(),
+                subtype: None,
+                what: What::Warnings,
+            });
         }
         let mut hidden = vec![false; items.len()];
         let mut sent: Vec<(String, usize, bool)> = Vec::new();
@@ -1059,8 +1064,7 @@ impl Engine {
         let warnings_table = Table {
             title: "Warnings".into(),
             columns: vec!["Text".into()],
-            rows: self
-                .warnings
+            rows: self.warnings[warnings_from..warnings_end]
                 .iter()
                 .map(|w| vec![Cell::Text(w.clone())])
                 .collect(),
@@ -1228,7 +1232,7 @@ impl Engine {
             .zip(&hidden)
             .any(|(item, hide)| matches!(item.what, What::Warnings) && *hide);
         if warnings_hidden {
-            self.warnings.drain(..warning_count);
+            self.warnings.drain(warnings_from..warnings_end);
         }
         for note in notes {
             self.warn(note);

@@ -1191,7 +1191,7 @@ fn run(
                 crate::decimal_text::comma_table(table, protected);
             }
         }
-        engine.route_output(&raw.name, &mut tables, true);
+        engine.route_output(&raw.name, &mut tables, true, 0);
         // SET MPRINT=YES: the command as macro expansion made it, before its results
         if let Some(echo) = &raw.echo {
             let rows = echo.lines().map(|l| vec![Cell::Text(l.to_string())]);
@@ -1249,7 +1249,7 @@ fn run(
     // what the pass at the end of the run printed shows with the last command
     let mut printed = std::mem::take(&mut engine.flushed);
     if let Some(last) = outputs.last_mut() {
-        engine.route_output(&last.name, &mut printed, false);
+        engine.route_output(&last.name, &mut printed, false, warnings_before_finish);
         last.warnings
             .extend_from_slice(&engine.warnings()[warnings_before_finish..]);
         if engine.time_program_unwritable() {

@@ -482,6 +482,101 @@ PRINT /score (F1.0).",
 }
 
 #[test]
+fn oms_routes_and_hides_warnings_from_explicit_and_implicit_passes() {
+    for (mode, finish) in [("explicit", "\nEXECUTE."), ("implicit", "")] {
+        let dir = folder(mode);
+        let file = dir.join("warnings.txt");
+        let mut session = Session::default();
+        run(&mut session, DATA);
+        let (tables, warnings) = run(
+            &mut session,
+            &format!(
+                "OMS /SELECT WARNINGS /DESTINATION FORMAT=TEXT OUTFILE='{}' VIEWER=NO.
+PRINT /score (F1.0).
+PRINT SPACE score - 2.{finish}",
+                path_text(&file)
+            ),
+        );
+        assert!(file.is_file(), "{mode} pass did not route its warning");
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert_eq!(text.matches("PRINT SPACE gave -1").count(), 1, "{text}");
+        assert!(warnings.is_empty(), "{mode}: {warnings:?}");
+        assert_eq!(titles(&tables), ["Text output"]);
+        assert_eq!(tables[0].rows.len(), 10);
+        let digits: Vec<_> = (0..tables[0].rows.len())
+            .map(|r| cell_text(&tables[0], r, 0).trim().to_owned())
+            .filter(|s| !s.is_empty())
+            .collect();
+        assert_eq!(digits, ["1", "2", "2", "3", "5"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[test]
+fn oms_routes_late_warnings_without_repeating_earlier_warnings_or_charts() {
+    let dir = folder("late-warning-prefix");
+    let file = dir.join("warnings.txt");
+    let charts = dir.join("charts");
+    let mut session = Session::default();
+    run(&mut session, DATA);
+    let (_, warnings) = run(
+        &mut session,
+        &format!(
+            "OMS /SELECT WARNINGS /DESTINATION FORMAT=TEXT OUTFILE='{}'.
+OMS /SELECT CHARTS /DESTINATION FORMAT=HTML OUTPUTSET=LABELS FOLDER='{}' VIEWER=NO.
+FREQUENCIES grp /BARCHART.
+PRINT SPACE score - 2.
+OMS /SELECT TEXTS /DESTINATION VIEWER=YES FOLDER='unused'.",
+            path_text(&file),
+            path_text(&charts)
+        ),
+    );
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(
+        text.matches("FOLDER applies to OUTPUTSET only").count(),
+        1,
+        "{text}"
+    );
+    assert_eq!(text.matches("PRINT SPACE gave -1").count(), 1, "{text}");
+    assert_eq!(warnings.len(), 2, "{warnings:?}");
+    assert!(warnings[0].contains("FOLDER applies to OUTPUTSET only"));
+    assert!(warnings[1].contains("PRINT SPACE gave -1"));
+    assert_eq!(std::fs::read_dir(&charts).unwrap().count(), 1);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn failed_oms_warning_destination_keeps_the_late_warning_visible() {
+    let dir = folder("late-warning-failure");
+    let missing = dir.join("missing").join("warnings.txt");
+    let healthy = dir.join("healthy");
+    let file = healthy.join("Warnings.txt");
+    let mut session = Session::default();
+    run(&mut session, DATA);
+    let (_, warnings) = run(
+        &mut session,
+        &format!(
+            "OMS /SELECT WARNINGS /DESTINATION FORMAT=TEXT OUTFILE='{}' VIEWER=NO.
+OMS /SELECT WARNINGS /DESTINATION FORMAT=TEXT OUTPUTSET=LABELS FOLDER='{}' VIEWER=NO.
+PRINT SPACE score - 2.",
+            path_text(&missing),
+            path_text(&healthy)
+        ),
+    );
+    assert!(
+        file.is_file(),
+        "the healthy request should write the warning"
+    );
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(text.matches("PRINT SPACE gave -1").count(), 1, "{text}");
+    assert!(!missing.exists());
+    assert_eq!(warnings.len(), 2, "{warnings:?}");
+    assert!(warnings[0].contains("PRINT SPACE gave -1"));
+    assert!(warnings[1].starts_with("OMS: ") && warnings[1].contains(&path_text(&missing)));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn viewer_no_hides_only_the_chosen_tables() {
     let mut s = Session::default();
     run(&mut s, DATA);
