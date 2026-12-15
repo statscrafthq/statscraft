@@ -3,14 +3,22 @@ use std::ffi::OsStr;
 use std::fs;
 use std::path::Path;
 
+enum CaseMode {
+    Ordinary {
+        insensitive: bool,
+    },
+    #[cfg(target_os = "linux")]
+    UnicodeCasefold,
+}
+
 pub(super) fn same_destination(first: &Path, second: &Path) -> bool {
-    same_destination_with(first, second, case_insensitive)
+    same_destination_with(first, second, native_case_mode)
 }
 
 fn same_destination_with(
     first: &Path,
     second: &Path,
-    case_insensitive: impl FnOnce(&Path) -> bool,
+    native_case_mode: impl FnOnce(&Path) -> Option<CaseMode>,
 ) -> bool {
     if first == second {
         return true;
@@ -18,11 +26,39 @@ fn same_destination_with(
     let (Some(a), Some(b)) = (first.file_name(), second.file_name()) else {
         return false;
     };
-    equal_ignoring_case(a, b)
-        && first
-            .parent()
-            .zip(second.parent())
-            .is_some_and(|(a, b)| same_directory(a, b) && case_insensitive(a))
+    if a.is_ascii() && b.is_ascii() && !a.eq_ignore_ascii_case(b) {
+        return false;
+    }
+    let Some((folder, other_folder)) = first.parent().zip(second.parent()) else {
+        return false;
+    };
+    if !same_directory(folder, other_folder) {
+        return false;
+    }
+    let ordinary_equal = equal_ignoring_case(a, b);
+    let mode = native_case_mode(folder).unwrap_or_else(|| CaseMode::Ordinary {
+        insensitive: ordinary_equal && observed_case_insensitivity(folder),
+    });
+    match mode {
+        CaseMode::Ordinary { insensitive } => insensitive && ordinary_equal,
+        #[cfg(target_os = "linux")]
+        CaseMode::UnicodeCasefold => equal_with_unicode_casefold(a, b),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn equal_with_unicode_casefold(first: &OsStr, second: &OsStr) -> bool {
+    use unicase::UniCase;
+    use unicode_normalization::UnicodeNormalization;
+
+    fn fold(name: &str) -> String {
+        UniCase::unicode(name.nfd().collect::<String>()).to_folded_case()
+    }
+
+    let (Some(first), Some(second)) = (first.to_str(), second.to_str()) else {
+        return false;
+    };
+    fold(first).nfd().eq(fold(second).nfd())
 }
 
 #[cfg(windows)]
@@ -93,12 +129,9 @@ fn same_directory(first: &Path, second: &Path) -> bool {
     false
 }
 
-fn case_insensitive(folder: &Path) -> bool {
-    if let Some(insensitive) = native_case_insensitive(folder) {
-        return insensitive;
-    }
+fn observed_case_insensitivity(folder: &Path) -> bool {
     // Some filesystems expose no case setting. An existing name can demonstrate case
-    // folding if the other spelling resolves and is absent from the directory listing.
+    // insensitivity if the other spelling resolves and is absent from the listing.
     let Ok(entries) = fs::read_dir(folder) else {
         return false;
     };
@@ -135,7 +168,7 @@ fn case_insensitive(folder: &Path) -> bool {
 }
 
 #[cfg(target_os = "linux")]
-fn native_case_insensitive(folder: &Path) -> Option<bool> {
+fn native_case_mode(folder: &Path) -> Option<CaseMode> {
     use std::ffi::{c_int, c_long};
     use std::os::fd::AsRawFd;
 
@@ -169,11 +202,11 @@ fn native_case_insensitive(folder: &Path) -> Option<bool> {
     let mut flags: c_int = 0;
     // SAFETY: GET_FLAGS reads inode flags into an int and the fd is open throughout.
     let result = unsafe { ioctl(directory.as_raw_fd(), GET_FLAGS, &mut flags as *mut c_int) };
-    (result == 0 && flags & CASEFOLD != 0).then_some(true)
+    (result == 0 && flags & CASEFOLD != 0).then_some(CaseMode::UnicodeCasefold)
 }
 
 #[cfg(target_os = "macos")]
-fn native_case_insensitive(folder: &Path) -> Option<bool> {
+fn native_case_mode(folder: &Path) -> Option<CaseMode> {
     use std::ffi::{c_int, c_long};
     use std::os::fd::AsRawFd;
 
@@ -184,14 +217,14 @@ fn native_case_insensitive(folder: &Path) -> Option<bool> {
     let directory = fs::File::open(folder).ok()?;
     // SAFETY: fpathconf looks up a setting by number on a live directory fd.
     match unsafe { fpathconf(directory.as_raw_fd(), PC_CASE_SENSITIVE) } {
-        0 => Some(true),
-        1 => Some(false),
+        0 => Some(CaseMode::Ordinary { insensitive: true }),
+        1 => Some(CaseMode::Ordinary { insensitive: false }),
         _ => None,
     }
 }
 
 #[cfg(windows)]
-fn native_case_insensitive(folder: &Path) -> Option<bool> {
+fn native_case_mode(folder: &Path) -> Option<CaseMode> {
     use std::os::windows::{
         fs::OpenOptionsExt,
         io::{AsRawHandle, RawHandle},
@@ -240,7 +273,9 @@ fn native_case_insensitive(folder: &Path) -> Option<bool> {
         )
     };
     if result != 0 {
-        return Some(flags & CASE_SENSITIVE_DIR == 0);
+        return Some(CaseMode::Ordinary {
+            insensitive: flags & CASE_SENSITIVE_DIR == 0,
+        });
     }
     // SAFETY: the handle is still live. The volume call accepts nulls for unused outputs.
     let result = unsafe {
@@ -255,11 +290,12 @@ fn native_case_insensitive(folder: &Path) -> Option<bool> {
             0,
         )
     };
-    (result != 0 && flags & CASE_SENSITIVE_SEARCH == 0).then_some(true)
+    (result != 0 && flags & CASE_SENSITIVE_SEARCH == 0)
+        .then_some(CaseMode::Ordinary { insensitive: true })
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-fn native_case_insensitive(_folder: &Path) -> Option<bool> {
+fn native_case_mode(_folder: &Path) -> Option<CaseMode> {
     None
 }
 
@@ -277,21 +313,50 @@ mod tests {
         ] {
             let first = folder.join(first);
             let second = folder.join(second);
-            assert!(same_destination_with(&first, &second, |p| p == folder));
-            assert!(!same_destination_with(&first, &second, |_| false));
-            assert!(same_destination_with(&first, &first, |_| false));
+            assert!(same_destination_with(&first, &second, |p| {
+                assert_eq!(p, folder);
+                Some(CaseMode::Ordinary { insensitive: true })
+            }));
+            let sensitive = |_: &Path| Some(CaseMode::Ordinary { insensitive: false });
+            assert!(!same_destination_with(&first, &second, sensitive));
+            assert!(same_destination_with(&first, &first, sensitive));
         }
         for (first, second) in [
             ("Report.sav", "summary.sav"),
             ("Etat.sav", "État.sav"),
             ("Straße.sav", "Strasse.sav"),
+            ("Écluse.sav", "E\u{301}cluse.sav"),
             ("İ.sav", "i\u{307}.sav"),
         ] {
             assert!(!same_destination_with(
                 &folder.join(first),
                 &folder.join(second),
-                |_| true
+                |_| Some(CaseMode::Ordinary { insensitive: true })
             ));
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn native_unicode_casefold_expands_and_decomposes_names() {
+        let folder = Path::new("xsave-test-directory");
+        for (first, second, same) in [
+            ("Quartierstraße.sav", "Quartierstrasse.sav", true),
+            ("Écluse.sav", "E\u{301}cluse.sav", true),
+            ("Écluse.sav", "e\u{301}cluse.sav", true),
+            ("Écluse.sav", "ecluse.sav", false),
+            ("İncir.sav", "incir.sav", false),
+        ] {
+            let first = folder.join(first);
+            let second = folder.join(second);
+            assert_eq!(
+                same_destination_with(&first, &second, |_| Some(CaseMode::UnicodeCasefold)),
+                same,
+                "{first:?} and {second:?}"
+            );
+            assert!(!same_destination_with(&first, &second, |_| {
+                Some(CaseMode::Ordinary { insensitive: false })
+            }));
         }
     }
 }
