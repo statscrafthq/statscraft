@@ -22,11 +22,14 @@ pub(super) fn same_destination(
         return false;
     }
     a == b
-        || (safe_component(a)
-            && safe_component(b)
-            && staging_outputs
-                .and_then(|outputs| probe_names(folder, a, b, outputs))
-                .unwrap_or_else(|| read_only_alias(folder, a, b)))
+        || staging_outputs
+            .filter(|_| safe_component(a) && safe_component(b))
+            .and_then(|outputs| probe_names(folder, a, b, outputs))
+            .unwrap_or_else(|| {
+                safe_lookup_component(a)
+                    && safe_lookup_component(b)
+                    && read_only_alias(folder, a, b)
+            })
 }
 
 #[cfg(unix)]
@@ -59,6 +62,11 @@ fn probe_names(folder: &Path, a: &OsStr, b: &OsStr, outputs: &[PathBuf]) -> Opti
 }
 
 fn safe_component(name: &OsStr) -> bool {
+    safe_lookup_component(name)
+        && (!cfg!(windows) || !matches!(name.as_encoded_bytes().last(), Some(b' ' | b'.')))
+}
+
+fn safe_lookup_component(name: &OsStr) -> bool {
     Path::new(name).components().eq([Component::Normal(name)])
         && !name.as_encoded_bytes().contains(&0)
         && safe_platform_name(name)
@@ -69,7 +77,6 @@ fn safe_platform_name(name: &OsStr) -> bool {
     let name = name.to_string_lossy();
     if name.contains([':', '/', '\\', '<', '>', '"', '|', '?', '*'])
         || name.chars().any(|c| c < ' ')
-        || name.ends_with([' ', '.'])
     {
         return false;
     }
@@ -667,6 +674,30 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn literal_windows_suffixes_are_compared_without_staging() {
+        let folder = std::env::temp_dir().canonicalize().unwrap();
+        let stem = format!("statscraft-xsave-{}", std::process::id());
+        let plain = folder.join(format!("{stem}-report.sav"));
+        for suffix in [".", " "] {
+            let first = folder.join(format!("{stem}-Report.sav{suffix}"));
+            let second = folder.join(format!("{stem}-report.sav{suffix}"));
+            assert!(!first.exists());
+            assert!(!second.exists());
+            assert!(!plain.exists());
+            let insensitive = windows::case_alias(
+                &folder,
+                first.file_name().unwrap(),
+                second.file_name().unwrap(),
+            );
+            assert_eq!(same_destination(&first, &second, None), insensitive);
+            assert_eq!(same_destination(&first, &second, Some(&[])), insensitive);
+            assert!(!same_destination(&first, &plain, None));
+            assert!(!same_destination(&first, &plain, Some(&[])));
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn staging_excludes_device_names_and_drive_prefixes() {
         for name in [
             "C:report.sav",
@@ -674,9 +705,13 @@ mod tests {
             "nul .sav",
             "LPT¹.sav",
             "a:stream",
-            "log.sav.",
         ] {
             assert!(!safe_component(OsStr::new(name)), "{name:?}");
+            assert!(!safe_lookup_component(OsStr::new(name)), "{name:?}");
+        }
+        for name in ["log.sav.", "log.sav "] {
+            assert!(!safe_component(OsStr::new(name)), "{name:?}");
+            assert!(safe_lookup_component(OsStr::new(name)), "{name:?}");
         }
     }
 
