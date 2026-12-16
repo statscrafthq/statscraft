@@ -1,10 +1,10 @@
 //! GGRAPH: the numbers of its charts on a small made-up orchard harvest, with a weight,
 //! missing values in both roles and the MISSING and REPORTMISSING options.
 
-use crate::common::{labels, names};
+use crate::common::{labels, names, run};
 use statscraft_engine::chart::{ChartKind, Grouping, Orientation, Statistic};
 use statscraft_engine::plot::Plot;
-use statscraft_engine::{Chart, Engine};
+use statscraft_engine::{Cell, Chart, Engine};
 use statscraft_syntax::parse;
 
 /// field (9 = unknown, user-missing; one case system-missing), crop (a apple, p pear), the
@@ -175,6 +175,112 @@ END GPL.
         archived.replace("DATASET=archive", "DATASET=unknown")
     );
     assert!(error(&unknown).contains("unknown"));
+}
+
+const ACTIVE_PASS_DATA: &str = "DATASET NAME archive.
+NEW FILE.
+DATA LIST FREE / serial shard mass.
+BEGIN DATA
+78 1 11
+79 2 5
+80 3 19
+END DATA.
+SPLIT FILE SEPARATE BY shard.
+WEIGHT BY mass.
+";
+
+fn pass_graph(mixed: bool) -> String {
+    let (active, block) = if mixed {
+        (
+            "/GRAPHDATASET NAME='live' VARIABLES=serial COUNT() /GRAPHSPEC SOURCE=INLINE",
+            "BEGIN GPL
+SOURCE: a=userSource(id(\"live\"))
+DATA: x=col(source(a), name(\"serial\"), unit.category())
+DATA: n=col(source(a), name(\"COUNT\"))
+ELEMENT: interval(position(x*n))
+END GPL.",
+        )
+    } else {
+        ("", "")
+    };
+    format!(
+        "GGRAPH /GRAPHDATASET NAME='old' DATASET=archive VARIABLES=field COUNT()
+ /GRAPHSPEC SOURCE=INLINE {active}.
+BEGIN GPL
+SOURCE: a=userSource(id(\"old\"))
+DATA: x=col(source(a), name(\"field\"), unit.category())
+DATA: n=col(source(a), name(\"COUNT\"))
+ELEMENT: interval(position(x*n))
+END GPL.
+{block}"
+    )
+}
+
+#[test]
+fn named_graph_pass_consumes_temporary_selection() {
+    for mixed in [false, true] {
+        let (mut e, result) = engine(ACTIVE_PASS_DATA);
+        result.unwrap();
+        run(
+            &mut e,
+            "TEMPORARY.
+SELECT IF serial=79.
+COMPUTE previous=LAG(serial).",
+        );
+        run(&mut e, &pass_graph(mixed));
+        let charts = e.take_charts();
+        assert_eq!(charts.len(), 1 + usize::from(mixed));
+        assert!(!charts[0].title.contains("shard"));
+        close(&charts[0].series[0].values, &[4.0, 2.0, 2.0]);
+        if mixed {
+            assert_eq!(charts[1].categories[0].value, Cell::Number(79.0));
+            close(&charts[1].series[0].values, &[5.0]);
+        }
+
+        let tables = run(
+            &mut e,
+            "SPLIT FILE OFF.
+LIST serial.",
+        );
+        let serials = tables[0]
+            .rows
+            .iter()
+            .map(|r| match &r[0] {
+                Cell::Text(text) => text.trim().parse::<f64>().unwrap(),
+                cell => panic!("expected a listed serial, got {cell:?}"),
+            })
+            .collect::<Vec<_>>();
+        close(&serials, &[78.0, 79.0, 80.0]);
+        assert!(e.dataset().unwrap().variable("previous").is_err());
+    }
+}
+
+#[test]
+fn named_graph_pass_runs_deferred_work_and_reports_errors_before_drawing() {
+    for mixed in [false, true] {
+        let (mut e, result) = engine(ACTIVE_PASS_DATA);
+        result.unwrap();
+        run(&mut e, "COMPUTE previous=LAG(serial).");
+        run(&mut e, &pass_graph(mixed));
+        let previous = e.dataset().unwrap().variable("previous").unwrap();
+        assert_eq!(
+            previous.numeric().unwrap().iter().collect::<Vec<_>>(),
+            [None, Some(78.0), Some(79.0)],
+        );
+
+        let source = format!(
+            "{ACTIVE_PASS_DATA}COMPUTE broken=LAG(absent).
+{}",
+            pass_graph(mixed)
+        );
+        let (mut failed, result) = engine(&source);
+        let message = result.unwrap_err();
+        assert!(
+            message.contains("transformations") && message.contains("absent"),
+            "{message}"
+        );
+        assert!(failed.take_charts().is_empty());
+    }
 }
 
 #[test]

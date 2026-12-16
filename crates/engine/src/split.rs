@@ -288,15 +288,12 @@ impl Engine {
                 ));
             }
         }
-        let result = match command {
-            Command::Ggraph(graph) => self.ggraph_pass(command, graph),
-            _ => self.procedure_pass(command),
-        };
+        let result = self.procedure_pass(command);
         self.bootstrap_run = None;
         result
     }
 
-    pub(crate) fn procedure_pass(&mut self, command: &Command) -> Result<Vec<Table>, Error> {
+    fn procedure_pass(&mut self, command: &Command) -> Result<Vec<Table>, Error> {
         self.begin_pass()?;
         let before = self.dataset.clone();
         // TREE, DETECTANOMALY, OPTIMAL BINNING, MULTIPLE CORRESPONDENCE, CATPCA and the complex samples procedures ignore SPLIT FILE, as
@@ -332,7 +329,10 @@ impl Engine {
                 | Command::CsCox(_)
                 | Command::Verify(_)
         );
-        let result = self.in_view(command, use_split);
+        let result = match command {
+            Command::Ggraph(graph) => self.ggraph_in_view(command, graph),
+            _ => self.in_view(command, use_split),
+        };
         // also after an early error inside a group
         self.split_group = None;
         if let Command::Aggregate(aggregate) = command
@@ -346,7 +346,11 @@ impl Engine {
         result
     }
 
-    fn in_view(&mut self, command: &Command, use_split: bool) -> Result<Vec<Table>, Error> {
+    pub(crate) fn in_view(
+        &mut self,
+        command: &Command,
+        use_split: bool,
+    ) -> Result<Vec<Table>, Error> {
         // EXSMOOTH, ARIMA, AREG, TSMODEL, TSAPPLY, FIT and CURVEFIT apply USE themselves, as
         // they also use the PREDICT period after it; VERIFY reports the USE period of the whole
         // file

@@ -141,7 +141,8 @@ impl Engine {
         })
     }
 
-    pub(crate) fn ggraph_pass(
+    /// Draws named-only specifications outside the active case view, within the same data pass.
+    pub(crate) fn ggraph_in_view(
         &mut self,
         original: &Command,
         command: &Ggraph,
@@ -152,7 +153,7 @@ impl Engine {
                 .is_none_or(|name| self.is_active_name(name))
         };
         if command.datasets.iter().all(active) {
-            return self.procedure_pass(original);
+            return self.in_view(original, true);
         }
 
         let mut independent = Ggraph {
@@ -193,7 +194,7 @@ impl Engine {
         let result = if dependent.specs.is_empty() {
             Ok(Vec::new())
         } else {
-            self.procedure_pass(&Command::Ggraph(Box::new(dependent)))
+            self.in_view(&Command::Ggraph(Box::new(dependent)), true)
         };
         let mut dependent = self.charts.split_off(start).into_iter();
         // Keep specification order for the first group, then append any remaining split charts.
