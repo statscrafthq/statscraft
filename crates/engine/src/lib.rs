@@ -842,9 +842,8 @@ pub fn cell_text(table: &Table, row: usize, column: usize) -> String {
         (Cell::Number(n), Some(format)) => {
             format_value_decimal(*n, format, true, table.decimal_comma)
         }
-        (Cell::Number(n), None) if n.fract() == 0.0 => format!("{n:.0}"),
-        (Cell::Number(n), None) if table.decimal_comma => format!("{n:.2}").replace('.', ","),
-        (Cell::Number(n), None) => format!("{n:.2}"),
+        (Cell::Number(n), None) if table.decimal_comma => format::plain_text(*n).replace('.', ","),
+        (Cell::Number(n), None) => format::plain_text(*n),
         (Cell::Empty, _) => String::new(),
     }
 }

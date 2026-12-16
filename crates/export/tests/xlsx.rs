@@ -556,6 +556,58 @@ fn dates_times_and_currencies_stay_numbers_with_an_excel_format() {
 }
 
 #[test]
+fn small_values_keep_their_workbook_numbers_and_show_useful_decimals() {
+    let values = [8.6e-13, -0.000467, -0.0, 0.0003, 1e-10, 0.005];
+    let table = Table {
+        title: "Monitor readings".into(),
+        columns: ["A", "B", "C", "Sig.", "D", "E"]
+            .map(str::to_string)
+            .to_vec(),
+        rows: vec![values.map(Cell::Number).to_vec()],
+        formats: vec![["", "", "", "F5.3", "", ""].map(str::to_string).to_vec()],
+        decimal_comma: true,
+        ..Table::default()
+    };
+    let shown = |column| statscraft_engine::cell_text(&table, 0, column);
+    assert_eq!(
+        (0..values.len()).map(shown).collect::<Vec<_>>(),
+        ["8,6E-13", "-0,00047", "0", ",000", "0,00000000010", "0,01"]
+    );
+    let sheets = round_trip("small-values", &[table], false);
+    let expected_formats = ["0.0E+00", "0.00000", "0", "0.000", "0.00000000000", "0.00"];
+    for (column, (value, format)) in values.into_iter().zip(expected_formats).enumerate() {
+        let actual = sheets[0]
+            .cells
+            .iter()
+            .find(|(address, cell)| {
+                address.starts_with((b'A' + column as u8) as char)
+                    && matches!(cell.value, Value::Number(_))
+            })
+            .unwrap_or_else(|| panic!("column {column}: {:?}", sheets[0]));
+        assert_eq!(actual.1.value, Value::Number(value));
+        assert_eq!(actual.1.format, format);
+    }
+
+    let result = Session::default().run(
+        "DATA LIST LIST /signal (F17.12).\nBEGIN DATA\n0.000004\n0.000006\n0.000008\nEND DATA.\nFORMATS signal (F17.12).\nDESCRIPTIVES signal.",
+        None,
+    ).unwrap();
+    let source = &result.commands.last().unwrap().tables[0];
+    for (name, value) in [("Mean", 6e-6), ("Minimum", 4e-6), ("Maximum", 8e-6)] {
+        let column = source
+            .columns
+            .iter()
+            .position(|heading| heading == name)
+            .unwrap();
+        let Cell::Number(actual) = source.rows[0][column] else {
+            panic!("{name} should be numeric")
+        };
+        assert!((actual - value).abs() <= 2e-21);
+        assert_eq!(source.formats[0][column], "F17.12");
+    }
+}
+
+#[test]
 fn label_line_breaks_are_lines_of_wrapped_cells() {
     // "\n" in a variable and a value label: line breaks in the header and the row label cells
     let tables = tables(

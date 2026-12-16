@@ -4,3 +4,4 @@
 * Value labels and missing values accept dates and times as quoted text. Oversize string values for labels are shortened with a warning.
 * File reads accept documented password and lock settings for local unencrypted data and warn when the settings have no effect. Unsupported SAVE TRANSLATE options explain which export capability they require.
 * FILE LABEL and ADD DOCUMENT check text lengths at the command. FILE LABEL warns when it discards text after a quoted label.
+* Small table results display more digits when needed. Excel writes the original numbers with the matching display precision.

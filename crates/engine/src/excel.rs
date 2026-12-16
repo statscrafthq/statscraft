@@ -6,8 +6,8 @@ use crate::{currency_parts, is_date_time_or_currency};
 /// The Excel number format that shows `value` as our display format `format` does ("F8.2",
 /// "PCT40.1", "COMMA12.1", "DOLLAR8.2", "E10.3", the CTABLES formats such as "PCTPAREN8.1").
 /// The value is never scaled: a percentage cell holds 45.2 for 45.2 percent, so the % sign is
-/// a literal; a negative section writes its own minus where the text output has one. Without a format, whole numbers show
-/// without decimals and others with two, as in the text output. Other formats show like F, as
+/// a literal; a negative section writes its own minus where the text output has one. Unformatted
+/// numbers use the same display precision as text output. Other formats show like F, as
 /// `format_value` does. Excel adds a leading zero (0.50 where the text output has .50).
 fn number_format(format: &str, value: f64) -> String {
     let letters = format
@@ -15,7 +15,10 @@ fn number_format(format: &str, value: f64) -> String {
         .unwrap_or(format.len());
     let (kind, size) = format.split_at(letters);
     let decimals = match size.split_once('.') {
-        _ if format.is_empty() => usize::from(value.fract() != 0.0) * 2,
+        _ if format.is_empty() => match crate::format::plain_decimals(value) {
+            Some(decimals) => decimals,
+            None => return "0.0E+00".to_string(),
+        },
         Some((_, d)) => d.parse().unwrap_or(0),
         None => 0,
     };
