@@ -1351,27 +1351,33 @@ impl Engine {
                 hyp.push((sub(&s_minus, &s_wr), (rank - r_minus) as f64));
             }
         }
-        // Start each cell at one of its cases so the within-cell products never include
-        // the square of a large common offset.
+        // Keep each mean relative to a case in its cell. Accumulate deviations from
+        // that mean directly so a light outlier survives even if it is the first case.
         let mut sums = std::collections::BTreeMap::new();
         for case in s.cases {
-            let (first, w, sum, cross) = sums
+            let (first, w, sum) = sums
                 .entry(case.cell)
-                .or_insert_with(|| (case, 0.0, vec![0.0; p + q], vec![vec![0.0; p + q]; p + q]));
-            let delta: Vec<_> = used.iter().map(|&j| case.v[j] - first.v[j]).collect();
+                .or_insert_with(|| (case, 0.0, vec![0.0; p + q]));
             *w += case.w;
-            for a in 0..p + q {
-                sum[a] += case.w * delta[a];
-                for b in 0..p + q {
-                    cross[a][b] += case.w * delta[a] * delta[b];
-                }
+            for (total, &j) in sum.iter_mut().zip(&used) {
+                *total += case.w * (case.v[j] - first.v[j]);
+            }
+        }
+        for (_, w, mean) in sums.values_mut() {
+            for value in mean {
+                *value /= *w;
             }
         }
         let mut s_w = vec![vec![0.0; p + q]; p + q];
-        for (_, w, sum, cross) in sums.values() {
+        let mut delta = vec![0.0; p + q];
+        for case in s.cases {
+            let (first, _, mean) = &sums[&case.cell];
+            for (a, &j) in used.iter().enumerate() {
+                delta[a] = (case.v[j] - first.v[j]) - mean[a];
+            }
             for a in 0..p + q {
                 for b in 0..p + q {
-                    s_w[a][b] += cross[a][b] - sum[a] * sum[b] / w;
+                    s_w[a][b] += case.w * delta[a] * delta[b];
                 }
             }
         }

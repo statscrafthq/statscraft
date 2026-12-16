@@ -1391,6 +1391,18 @@ fn continuous_pmeans_uses_weighted_fits_for_cells_tables_and_plot() {
 }
 
 #[test]
+fn within_cell_error_keeps_a_light_observation_in_either_order() {
+    // The first cell contributes w / (1 + w) for w = 1e17. The other is constant.
+    for pair in ["1 1 1\n1 0 1E17", "1 0 1E17\n1 1 1"] {
+        let tables = run(&format!(
+            "DATA LIST FREE /g y w.\nBEGIN DATA\n{pair}\n2 1 1E17\n2 1 1\nEND DATA.\n\
+             WEIGHT BY w.\nMANOVA y BY g(1,2)."
+        ));
+        check(&tables, &[(SIG, "WITHIN CELLS", "SS", 1.0)]);
+    }
+}
+
+#[test]
 fn shifted_covariate_keeps_manova_tests_and_estimates_in_their_original_units() {
     let tables = run(&format!(
         "{DATA}\nCOMPUTE v=x+1000000.\nMANOVA y1 y2 BY a(1,3) WITH v
