@@ -1,14 +1,11 @@
-//! Edge cases and numerical stability of GENLIN against R (`glm`, the covariance from its
-//! fit) on ten invented cases: a Poisson log model with a constant covariate beside a real one
-//! (left out, its parameter 0), a binomial logit model, a zero weight and a weight of two (cases
-//! repeated as often as their weight), and the covariate with 10000 added (a column far from 0
-//! is judged on the criterion of 1e-12 of its raw sum of squares, so 1e6 would be left out).
-//! R fits the covariate shifted by its first value and maps the estimates and their covariance
-//! back. The iteration stops by the parameter criterion, so the estimates agree to about 1e-6.
-//! Scripts in lab/oracles/edge-gl.
+//! GENLIN edge cases checked against R on synthetic data, including redundant and shifted
+//! covariates, a binomial logit model and frequency weights. R centers the shifted predictors
+//! before fitting and converts the coefficients and covariance back to their original scales.
+//! Some of the oracle scripts are in lab/oracles/edge-gl.
 
 use crate::common::first_column_keys as row_keys;
-use crate::common::run_on;
+use crate::common::{numbers, run_on, tables};
+use statscraft_engine::session::Session;
 use statscraft_engine::{Cell, Table};
 
 const DATA: &str = "DATA LIST FREE /y c x k w b (6F12.2).
@@ -125,6 +122,188 @@ fn poisson_log_model() {
             ("Goodness of Fit", "Log Likelihood", "Value", -17.1905655958),
         ],
     );
+}
+
+#[test]
+fn poisson_log_retains_a_shifted_covariate_with_a_factor() {
+    let data = "DATA LIST FREE /g x cnt w.
+BEGIN DATA
+1 0.81 1 1
+2 1.43 3 2
+3 1.05 2 1
+1 1.68 3 2
+2 0.96 1 1
+3 2.92 4 2
+1 2.42 4 1
+2 3.78 8 1
+3 1.48 2 2
+1 3.24 7 2
+2 2.67 3 2
+3 3.55 8 1
+1 2.88 3 1
+2 3.05 6 1
+3 2.16 5 1
+1 0.81 . 1
+END DATA.";
+    let fit = |covariate, weighted, covariance| {
+        let weight = if weighted { "WEIGHT BY w." } else { "" };
+        let at = if covariate == "far" { 1000000.81 } else { 0.81 };
+        let mut session = Session::default();
+        let result = session
+            .run(
+                &format!(
+                    "{data}\nCOMPUTE far = x + 1E6.\n{weight}\n\
+                     GENLIN cnt BY g WITH {covariate} /MODEL g {covariate} DISTRIBUTION=POISSON LINK=LOG\n\
+                       /CRITERIA ANALYSISTYPE=ALL COVB={covariance} /PRINT FIT SOLUTION COVB SUMMARY\n\
+                       /EMMEANS TABLES=g CONTROL={covariate}({at}) SCALE=TRANSFORMED\n\
+                       /SAVE MEANPRED(mu) XBSTDERROR(eta_se) LEVERAGE(hat)."
+                ),
+                None,
+            )
+            .unwrap();
+        (session, result)
+    };
+    // R's Poisson glm on the stored predictors, with the shifted
+    // coefficients and covariance converted back to the original origin.
+    for (covariate, weighted, covariance, expected) in [
+        (
+            "far",
+            false,
+            "MODEL",
+            [
+                0.5710388392224334,
+                0.1543770629094159,
+                -571038.8138537927,
+                154377.4791233218,
+                -0.1166494453058374,
+                3.45165040132812,
+                11.0,
+                1.449560859703102,
+                0.360591268427982,
+                0.1884806914726165,
+                -23832.34180639427,
+            ],
+        ),
+        (
+            "far",
+            true,
+            "MODEL",
+            [
+                0.5532858769114665,
+                0.1355649314598576,
+                -553285.8701542781,
+                135565.2874037622,
+                0.01569042093813648,
+                4.802709173822595,
+                17.0,
+                1.600969158029002,
+                0.3111542518608066,
+                0.1550009804640411,
+                -18377.89889520841,
+            ],
+        ),
+        (
+            "far",
+            true,
+            "ROBUST",
+            [
+                0.5532858769114665,
+                0.05294300449023979,
+                -553285.8701542781,
+                52943.14681620147,
+                0.01569042093813648,
+                4.802709173822595,
+                17.0,
+                1.600969158029002,
+                0.1230271755728656,
+                0.1550009804640411,
+                -2802.969259613506,
+            ],
+        ),
+        (
+            "x",
+            false,
+            "MODEL",
+            [
+                0.5710388392211597,
+                0.1543770629091642,
+                0.0253686407128835,
+                0.4699499279067193,
+                -0.116649445316063,
+                3.451650401409575,
+                11.0,
+                1.449560859674979,
+                0.3605912684331303,
+                0.1884806914743424,
+                -0.06425385653287233,
+            ],
+        ),
+    ] {
+        let (session, result) = fit(covariate, weighted, covariance);
+        let tables: Vec<_> = tables(&result).into_iter().cloned().collect();
+        let [
+            b,
+            se,
+            intercept,
+            intercept_se,
+            group,
+            deviance,
+            df,
+            mu,
+            eta_se,
+            hat,
+            cov,
+        ] = expected;
+        check(
+            &tables,
+            &[
+                ("Parameter Estimates", covariate, "B", b),
+                ("Parameter Estimates", covariate, "Std. Error", se),
+                ("Parameter Estimates", "(Intercept)", "B", intercept),
+                (
+                    "Parameter Estimates",
+                    "(Intercept)",
+                    "Std. Error",
+                    intercept_se,
+                ),
+                ("Parameter Estimates", "[g=1]", "B", group),
+                ("Goodness of Fit", "Deviance", "Value", deviance),
+                ("Goodness of Fit", "Deviance", "df", df),
+                (
+                    "Covariances of Parameter Estimates",
+                    "(Intercept)",
+                    covariate,
+                    cov,
+                ),
+                (
+                    "Tests of Model Effects",
+                    covariate,
+                    "Type I / Wald Chi-Square",
+                    (b / se).powi(2),
+                ),
+                ("Tests of Model Effects", covariate, "Type I / df", 1.0),
+                ("Tests of Model Effects", covariate, "Type III / df", 1.0),
+                ("Estimated Marginal Means: g", "1", "Mean", mu.ln()),
+                ("Estimated Marginal Means: g", "1", "Std. Error", eta_se),
+            ],
+        );
+        let data = session.dataset().unwrap();
+        for (name, expected, without_response) in [
+            ("mu", mu, true),
+            ("eta_se", eta_se, true),
+            ("hat", hat, false),
+        ] {
+            let values = numbers(data, name);
+            assert!(values[0].is_some());
+            assert_eq!(values[15].is_some(), without_response);
+            for actual in [values[0], values[15]].into_iter().flatten() {
+                assert!(
+                    (actual - expected).abs() < 1e-8,
+                    "{covariate} {name}: {actual} vs {expected}"
+                );
+            }
+        }
+    }
 }
 
 #[test]

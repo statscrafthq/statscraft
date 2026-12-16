@@ -450,6 +450,7 @@ struct Spec<'a> {
     scale: ScaleMode,
     criteria: &'a GenlinCriteria,
     full: bool,
+    orthogonalize: bool,
     /// Where the search for the scale (SCALE=MLE of the gamma and Tweedie distributions) and
     /// for k (NEGBIN(MLE)) starts: INITIAL, or None for the computed start.
     scale_start: Option<f64>,
@@ -457,6 +458,7 @@ struct Spec<'a> {
 }
 
 struct GlmFit {
+    basis: Option<FitBasis>,
     beta: Vec<f64>,
     mu: Vec<f64>,
     k: f64,
@@ -481,6 +483,97 @@ struct GlmFit {
     fisher: bool,
     /// The search for the scale from the start of INITIAL failed; it ran from the computed start.
     scale_start_failed: bool,
+}
+
+/// X = QR on the columns already retained by the design's rank test.
+struct FitBasis {
+    q: Matrix,
+    r: Matrix,
+    inverse: Matrix,
+}
+
+impl FitBasis {
+    fn for_fit(x: &[Vec<f64>], weights: &[f64], singular: f64) -> Option<Self> {
+        let p = x.first()?.len();
+        let mut columns: Matrix = Vec::with_capacity(p);
+        let mut r = vec![vec![0.0; p]; p];
+        let inner = |a: &[f64], b: &[f64]| -> f64 {
+            a.iter()
+                .zip(b)
+                .zip(weights)
+                .map(|((u, v), w)| w * u * v)
+                .sum()
+        };
+        // A small residual can lose half its digits to cancellation in the raw
+        // cross-products, or fall below the solver's singularity tolerance.
+        let threshold = f64::EPSILON.sqrt().max(singular);
+        let mut needed = false;
+        for j in 0..p {
+            let mut column: Vec<f64> = x.iter().map(|row| row[j]).collect();
+            let total = inner(&column, &column);
+            for _ in 0..2 {
+                for (i, earlier) in columns.iter().enumerate() {
+                    let projection = inner(earlier, &column);
+                    r[i][j] += projection;
+                    for (v, &u) in column.iter_mut().zip(earlier) {
+                        *v = (-projection).mul_add(u, *v);
+                    }
+                }
+            }
+            let residual = inner(&column, &column);
+            let norm = residual.sqrt();
+            if !(norm > 0.0 && norm.is_finite()) {
+                return None;
+            }
+            needed |= residual <= total * threshold;
+            r[j][j] = norm;
+            column.iter_mut().for_each(|v| *v /= norm);
+            columns.push(column);
+        }
+        if !needed {
+            return None;
+        }
+        let mut inverse = vec![vec![0.0; p]; p];
+        for j in 0..p {
+            inverse[j][j] = 1.0 / r[j][j];
+            for i in (0..j).rev() {
+                let sum: f64 = (i + 1..=j).map(|k| r[i][k] * inverse[k][j]).sum();
+                inverse[i][j] = -sum / r[i][i];
+            }
+        }
+        Some(Self {
+            q: crate::matrix::transpose(&columns),
+            r,
+            inverse,
+        })
+    }
+
+    /// Solve q R = x for a prediction or contrast given on the original columns.
+    fn row(&self, x: &[f64]) -> Vec<f64> {
+        let mut q = Vec::with_capacity(x.len());
+        for (j, &v) in x.iter().enumerate() {
+            let residual = q
+                .iter()
+                .enumerate()
+                .fold(v, |left, (i, &qi)| (-self.r[i][j]).mul_add(qi, left));
+            q.push(residual / self.r[j][j]);
+        }
+        q
+    }
+
+    fn covariance(&self, cov: &Matrix) -> Matrix {
+        let left = crate::matrix::multiply(&self.inverse, cov);
+        crate::matrix::multiply(&left, &crate::matrix::transpose(&self.inverse))
+    }
+}
+
+impl GlmFit {
+    fn coefficients(&self) -> Vec<f64> {
+        match &self.basis {
+            Some(basis) => mat_vec(&basis.inverse, &self.beta),
+            None => self.beta.clone(),
+        }
+    }
 }
 
 fn dot(a: &[f64], b: &[f64]) -> f64 {
@@ -643,6 +736,7 @@ fn fit_beta(
     k: f64,
     phi: f64,
     start: Option<&[f64]>,
+    basis: Option<&FitBasis>,
 ) -> Option<BetaFit> {
     let q = x.first().map_or(0, Vec::len);
     let crit = spec.criteria;
@@ -734,7 +828,14 @@ fn fit_beta(
             halving_failed = true;
             break;
         };
-        let change = largest_change(&beta, &next, crit.pconverge.relative);
+        let change = match basis {
+            Some(basis) => largest_change(
+                &mat_vec(&basis.inverse, &beta),
+                &mat_vec(&basis.inverse, &next),
+                crit.pconverge.relative,
+            ),
+            None => largest_change(&beta, &next, crit.pconverge.relative),
+        };
         // the iterations work at scale 1; the criteria are on the model's own scale
         let (scale_now, l_model) = if criteria_used {
             criteria_scale(c, spec, k, &m, l)
@@ -1025,12 +1126,30 @@ fn scale_score(c: &Cases, family: Family, mu: &[f64], phi: f64) -> (f64, f64) {
 
 /// The full fit for the scale mode of `spec`.
 fn fit_glm(c: &Cases, x: &[Vec<f64>], spec: &Spec, start: Option<&[f64]>) -> Option<GlmFit> {
+    let basis = if spec.orthogonalize {
+        let weights: Vec<f64> = (0..c.n()).map(|i| c.f[i] * c.a(i)).collect();
+        FitBasis::for_fit(x, &weights, spec.criteria.singular)
+    } else {
+        None
+    };
+    let converted_start = basis.as_ref().and_then(|b| {
+        start
+            .filter(|s| s.len() == b.r.len())
+            .map(|s| mat_vec(&b.r, s))
+    });
+    let start = if basis.is_some() {
+        converted_start.as_deref()
+    } else {
+        start
+    };
+    let x = basis.as_ref().map_or(x, |b| &b.q);
     let fixed_phi = match spec.scale {
         ScaleMode::Fixed(v) => v,
         _ => 1.0,
     };
     let q = x.first().map_or(0, Vec::len);
-    let fit_at = |k: f64, start: Option<&[f64]>| fit_beta(c, x, spec, k, fixed_phi, start);
+    let fit_at =
+        |k: f64, start: Option<&[f64]>| fit_beta(c, x, spec, k, fixed_phi, start, basis.as_ref());
     let (bf, k, log_variance_k) = match (spec.family, spec.k) {
         (Family::NegBin, None) => {
             // the profile likelihood in tau = ln k, by Newton steps on its derivative
@@ -1202,6 +1321,7 @@ fn fit_glm(c: &Cases, x: &[Vec<f64>], spec: &Spec, start: Option<&[f64]>) -> Opt
         log_variance = Some(inv[q][q]);
     }
     Some(GlmFit {
+        basis,
         beta: bf.beta,
         mu: bf.mu,
         k,
@@ -1275,7 +1395,7 @@ fn profile_interval(setup: &Profile, j: usize, b: &[f64], se: f64) -> (Option<f6
         if !fit.converged {
             return None;
         }
-        start = fit.beta.clone();
+        start = fit.coefficients();
         Some(2.0 * (ll_max - fit.ll) - z2)
     };
     profile_limits(b[j], se, tolerance, &mut drop)
@@ -1354,6 +1474,7 @@ pub(crate) fn negbin_k(
         scale: ScaleMode::Fixed(1.0),
         criteria: &criteria,
         full: true,
+        orthogonalize: false,
         scale_start: None,
         k_start: None,
     };
@@ -2500,6 +2621,7 @@ impl Engine {
             scale,
             criteria: crit,
             full: !crit.kernel,
+            orthogonalize: repeated.is_none(),
             scale_start,
             k_start,
         };
@@ -2606,7 +2728,7 @@ impl Engine {
                 warnings.push(HESSIAN_WARNING.into());
             }
             let r = Result_ {
-                b: f.beta.clone(),
+                b: f.coefficients(),
                 cov: f.cov.clone(),
                 ll: f.ll,
                 phi: f.phi,
@@ -2868,6 +2990,8 @@ impl Engine {
         }
         let phi = result.phi;
         let gee = gee_fit.is_some() || gee_ordinal;
+        let basis = glm_fit.as_ref().and_then(|f| f.basis.as_ref());
+        let fit_x = basis.map_or(&x, |b| &b.q);
         // the covariance at the scale, robust if asked
         if !gee {
             result.cov = result
@@ -2890,7 +3014,7 @@ impl Engine {
                     let m = f.mu[i];
                     let sc = c.a(i) * (c.y[i] - m)
                         / (phi * variance(family, m, f.k) * link_d1(command.link, m, f.k));
-                    x[i].iter().map(|v| v * sc).collect()
+                    fit_x[i].iter().map(|v| v * sc).collect()
                 };
                 for a in 0..q {
                     for bb in 0..q {
@@ -2901,6 +3025,10 @@ impl Engine {
             let m1 = crate::matrix::multiply(&result.cov, &meat);
             result.cov = crate::matrix::multiply(&m1, &result.cov);
         }
+        let working_cov = basis.map(|b| {
+            let raw = b.covariance(&result.cov);
+            std::mem::replace(&mut result.cov, raw)
+        });
         let ll_shown = |ll_at_phi: f64| ll_at_phi + constant / phi;
         // the log likelihood shown: at scale 1 for DEVIANCE and PEARSON
         let ll_one = result.ll + constant / fixed_phi;
@@ -3408,7 +3536,7 @@ impl Engine {
                     } else {
                         "Scale parameter"
                     };
-                    let tested = lagrange_test(&c, &x, &spec, &f.beta, &f.mu, phi, result_k);
+                    let tested = lagrange_test(&c, fit_x, &spec, &f.beta, &f.mu, phi, result_k);
                     let (columns, row) = match tested {
                         Lagrange::Statistic(t) => {
                             if !t.is_finite() {
@@ -3511,6 +3639,11 @@ impl Engine {
             .iter()
             .map(|r| r[offset_b..].to_vec())
             .collect();
+        let inference_cov = working_cov.as_ref().unwrap_or(&cov_x);
+        let inference_beta = match (&glm_fit, basis) {
+            (Some(f), Some(_)) => &f.beta,
+            _ => &b_x,
+        };
         // PRINT HISTORY: the iterations of the final fit, then its last gradient and Hessian
         if let Some(every) = print.history {
             // the estimates of every iteration, their log likelihoods (none for the estimating
@@ -3545,7 +3678,7 @@ impl Engine {
                         .history
                         .iter()
                         .map(|b| {
-                            evaluate(&c, &x, &spec, f.k, f.phi, b)
+                            evaluate(&c, fit_x, &spec, f.k, f.phi, b)
                                 .map(|e| e.2 + constant / fixed_phi)
                         })
                         .collect();
@@ -3559,7 +3692,11 @@ impl Engine {
                         .iter()
                         .map(|r| r.iter().map(|v| v / f.phi).collect())
                         .collect();
-                    Some((f.history.clone(), Some(lls), gradient, hessian, kind))
+                    let history = match basis {
+                        Some(b) => f.history.iter().map(|v| mat_vec(&b.inverse, v)).collect(),
+                        None => f.history.clone(),
+                    };
+                    Some((history, Some(lls), gradient, hessian, kind))
                 }
                 (_, Some(f), None) => {
                     let lls = f
@@ -3725,6 +3862,25 @@ impl Engine {
         // the Type I rows come from X'WX, W the frequency times the scale weight times the trials
         let type1_of = || {
             let p = design.p;
+            if let Some(basis) = basis {
+                let mut out = vec![None; p];
+                for (i, &col) in kept.iter().enumerate() {
+                    // Project onto the fitted orthogonal column, with the original
+                    // column's coefficient normalized to 1 for the printed hypothesis.
+                    let mut row = vec![0.0; p];
+                    for (j, value) in row.iter_mut().enumerate().skip(col) {
+                        let projection = match kept.binary_search(&j) {
+                            Ok(k) => basis.r[i][k],
+                            Err(_) => (0..n_rows)
+                                .map(|r| c.f[r] * c.a(r) * basis.q[r][i] * design_x[r][j])
+                                .sum(),
+                        };
+                        *value = projection / basis.r[i][i];
+                    }
+                    out[col] = Some(row);
+                }
+                return out;
+            }
             let mut xwx = vec![vec![0.0; p]; p];
             for (i, row) in design_x.iter().enumerate() {
                 let w = c.f[i] * c.a(i);
@@ -3841,7 +3997,13 @@ impl Engine {
                         };
                         (pair.map(|(lf, ls)| 2.0 * (lf - ls) / lr_scale), df)
                     } else {
-                        let (chi, df) = wald(&l, &b_x, &cov_x);
+                        let (chi, df) = match basis {
+                            Some(b) => {
+                                let work = l.iter().map(|r| b.row(r)).collect();
+                                wald(&work, inference_beta, inference_cov)
+                            }
+                            None => wald(&l, inference_beta, inference_cov),
+                        };
                         (Some(chi), df)
                     };
                     let df = df as f64;
@@ -3997,7 +4159,7 @@ impl Engine {
                         if !fit.converged {
                             return None;
                         }
-                        start = fit.beta.clone();
+                        start = fit.coefficients();
                         Some(2.0 * (full.ll - fit.ll) - z2)
                     };
                     let (lower, upper) = profile_limits(
@@ -4480,8 +4642,9 @@ impl Engine {
                             design: &design,
                             h: &h,
                             kept: &kept,
-                            b: &b_x,
-                            cov: &cov_x,
+                            b: inference_beta,
+                            cov: inference_cov,
+                            basis,
                             link: command.link,
                             k: result.k,
                             level: &level,
@@ -4552,7 +4715,8 @@ impl Engine {
                 result: &result,
                 glm: glm_fit.as_ref(),
                 cases: &c,
-                x: &x,
+                x: fit_x,
+                cov: working_cov.as_ref().unwrap_or(&result.cov),
                 rows_of: &rows_of,
                 fitted_row: &fitted_row,
                 offset_of: &offset_of,
@@ -4789,6 +4953,7 @@ struct EmmContext<'a> {
     kept: &'a [usize],
     b: &'a [f64],
     cov: &'a Matrix,
+    basis: Option<&'a FitBasis>,
     link: GenlinLink,
     k: f64,
     level: &'a str,
@@ -4849,9 +5014,13 @@ fn emmeans_tables(cx: EmmContext, warnings: &mut Vec<String>) -> Result<Vec<Tabl
     let ls: Vec<Option<Vec<f64>>> = full
         .iter()
         .map(|l| {
-            cx.design
-                .estimable(l, cx.h)
-                .then(|| cx.kept.iter().map(|&j| l[j]).collect())
+            cx.design.estimable(l, cx.h).then(|| {
+                let raw: Vec<f64> = cx.kept.iter().map(|&j| l[j]).collect();
+                match cx.basis {
+                    Some(b) => b.row(&raw),
+                    None => raw,
+                }
+            })
         })
         .collect();
     let r = combos.len();
@@ -5378,6 +5547,7 @@ struct SaveContext<'a> {
     glm: Option<&'a GlmFit>,
     cases: &'a Cases,
     x: &'a [Vec<f64>],
+    cov: &'a Matrix,
     /// The design row (kept columns) of every case of the dataset with valid predictors.
     rows_of: &'a [Option<Vec<f64>>],
     /// The row of the fit of each case of the dataset.
@@ -5526,9 +5696,18 @@ fn save_columns(s: &SaveContext, warnings: &mut Vec<String>) -> Vec<Saved> {
     let k = r.k;
     let phi = r.phi;
     let eta = |kc: usize| -> Option<(f64, f64)> {
-        let x = s.rows_of[kc].as_ref()?;
-        let value = dot(x, &r.b) + (s.offset_of)(kc);
-        let var = dot(x, &mat_vec(&r.cov, x));
+        let raw = s.rows_of[kc].as_ref()?;
+        let transformed;
+        let x = match (&glm.basis, s.fitted_row[kc]) {
+            (Some(_), Some(i)) => &s.x[i],
+            (Some(b), None) => {
+                transformed = b.row(raw);
+                &transformed
+            }
+            (None, _) => raw,
+        };
+        let value = dot(x, &glm.beta) + (s.offset_of)(kc);
+        let var = dot(x, &mat_vec(s.cov, x));
         Some((value, var.max(0.0).sqrt()))
     };
     let trials = |kc: usize| -> Option<f64> { if s.events { s.trials[kc] } else { Some(1.0) } };
