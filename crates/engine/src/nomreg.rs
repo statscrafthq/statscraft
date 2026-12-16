@@ -49,9 +49,7 @@ use crate::crosstabs::{Key, categories, distinct_keys};
 use crate::descriptives::{case_weights, number};
 use crate::dist::{chi_square_p, ln_gamma, normal_quantile};
 use crate::format::category_text;
-use crate::glm::{
-    Effect, Part, default_terms, effects_of, ginverse_scaled, intercept_term, sweep_in_order,
-};
+use crate::glm::{Effect, Part, default_terms, effects_of, ginverse_scaled, intercept_term};
 use crate::matrix::{Matrix, inverse, lower_inverse, multiply, transpose};
 use crate::npar_tests::text;
 use crate::regression::{plain, table};
@@ -132,15 +130,11 @@ struct Rescale {
 }
 
 impl Rescale {
-    fn new(model: &Model, cols: &[usize], intercept: bool) -> (Rescale, Model) {
+    fn new(model: &Model, cols: &[usize], columns: Vec<WorkingColumn>) -> (Rescale, Model) {
         let q = cols.len();
         let mut back = vec![vec![0.0; q]; q];
         let mut x = model.x.clone();
-        for (k, column) in model
-            .working_columns(cols, intercept)
-            .into_iter()
-            .enumerate()
-        {
+        for (k, column) in columns.into_iter().enumerate() {
             for (row, value) in x.iter_mut().zip(column.values) {
                 row[cols[k]] = value;
             }
@@ -205,6 +199,54 @@ impl Rescale {
         let left = multiply(&t, cov);
         let tt = transpose(&t);
         multiply(&left, &tt)
+    }
+}
+
+struct Design {
+    cols: Vec<usize>,
+    columns: Vec<WorkingColumn>,
+}
+
+/// The cross-products with earlier columns just before their respective
+/// pivots. Keep both directions to retain the sweep's order of operations.
+struct Pivot {
+    row: Vec<f64>,
+    col: Vec<f64>,
+    diagonal: f64,
+}
+
+impl Pivot {
+    /// Extend the ordered sweep by one column. Only its row, column and
+    /// diagonal need updating, since later columns cannot change earlier pivots.
+    fn next(
+        previous: &[Self],
+        columns: &[WorkingColumn],
+        values: &[f64],
+        weights: &[f64],
+    ) -> (Self, f64) {
+        let mut row = vec![0.0; previous.len()];
+        let mut col = vec![0.0; previous.len()];
+        let mut original = 0.0;
+        for (i, (&x, &w)) in values.iter().zip(weights).enumerate() {
+            if x == 0.0 {
+                continue;
+            }
+            original += w * x * x;
+            for (j, other) in columns.iter().enumerate() {
+                let y = other.values[i];
+                row[j] += w * x * y;
+                col[j] += w * y * x;
+            }
+        }
+        let mut diagonal = original;
+        for (k, pivot) in previous.iter().enumerate() {
+            for (j, earlier) in previous[..k].iter().enumerate() {
+                row[k] -= row[j] * pivot.col[j] / earlier.diagonal;
+                col[k] -= pivot.row[j] * col[j] / earlier.diagonal;
+            }
+            diagonal -= row[k] * col[k] / pivot.diagonal;
+        }
+        (Self { row, col, diagonal }, original)
     }
 }
 
@@ -323,15 +365,18 @@ impl Model {
         squares(1) < squares(0)
     }
 
-    /// Express each working column as a combination of raw columns in this fit.
-    /// Only the last member of a combination changes, so an exact alias still
-    /// leaves the first independent columns in place.
-    fn basis(&self, cols: &[usize], centred: bool, weights: &[f64]) -> Vec<Vec<(usize, f64)>> {
-        let mut terms: Vec<_> = (0..cols.len()).map(|i| vec![(i, 1.0)]).collect();
-        let mut position = vec![None; self.x[0].len()];
-        for (k, &col) in cols.iter().enumerate() {
-            position[col] = Some(k);
-        }
+    /// The last column is the candidate. Only earlier retained columns
+    /// have positions, so no change of basis can restore a rejected term.
+    fn basis_column(
+        &self,
+        cols: &[usize],
+        position: &[Option<usize>],
+        centred: bool,
+        weights: &[f64],
+    ) -> Vec<(usize, f64)> {
+        let last = cols.len() - 1;
+        let current = cols[last];
+        let mut terms = vec![(last, 1.0)];
         let indicators: Vec<_> = self
             .effects
             .iter()
@@ -347,8 +392,7 @@ impl Model {
         };
         for e in self.effects.iter().filter(|e| !e.covariates.is_empty()) {
             let mut pair = |slope: usize, group: &[usize], complement: bool| {
-                let last = group.iter().copied().fold(slope, usize::max);
-                if terms[last].len() != 1 {
+                if terms.len() != 1 || (slope != last && !group.contains(&last)) {
                     return;
                 }
                 // An observed origin makes a constant slope column exactly
@@ -369,7 +413,7 @@ impl Model {
                         column.extend(group.iter().map(|&k| (k, -origin)));
                     }
                     if self.prefer_combination(cols, weights, centred, &column) {
-                        terms[last] = column;
+                        terms = column;
                     }
                 }
             };
@@ -381,7 +425,9 @@ impl Model {
             }
             // Match on the observed factor levels, even if written in a different order.
             for parent in &indicators {
-                if parent.factors.len() != e.factors.len() {
+                if parent.factors.len() != e.factors.len()
+                    || !(e.range().contains(&current) || parent.range().contains(&current))
+                {
                     continue;
                 }
                 let Some(order) = parent
@@ -397,6 +443,9 @@ impl Model {
                     let Some(slope) = position[e.start + j] else {
                         continue;
                     };
+                    if slope != last && !parent.range().contains(&current) {
+                        continue;
+                    }
                     let key = order.iter().map(|&i| cell[i]).collect::<Vec<_>>();
                     let i = parent
                         .cells
@@ -408,9 +457,8 @@ impl Model {
                         && present.len() + 1 == parent.cells.len()
                         && present.iter().all(|&k| k < slope)
                     {
-                        // After the sweep the reference group is the intercept
-                        // minus the retained indicators, even if another group's
-                        // slope was itself redundant.
+                        // A missing indicator is the intercept minus all other
+                        // indicators only if every one of them survived.
                         pair(slope, &present, true);
                     }
                 }
@@ -418,99 +466,104 @@ impl Model {
             // Without group intercepts we can only center the sum of all
             // group slopes. Leave the other columns as group contrasts.
             if centred
+                && terms.len() == 1
+                && e.range().contains(&current)
                 && let Some(group) = e.range().map(|j| position[j]).collect::<Option<Vec<_>>>()
             {
-                let last = *group.iter().max().expect("observed cells");
-                if terms[last].len() == 1 {
-                    let sum: Vec<_> = group.into_iter().map(|i| (i, 1.0)).collect();
-                    if self.prefer_combination(cols, weights, centred, &sum) {
-                        terms[last] = sum;
-                    }
+                let sum: Vec<_> = group.into_iter().map(|i| (i, 1.0)).collect();
+                if self.prefer_combination(cols, weights, centred, &sum) {
+                    terms = sum;
                 }
             }
         }
         terms
     }
 
-    fn working_columns(&self, wanted: &[usize], intercept: bool) -> Vec<WorkingColumn> {
-        let weights: Vec<f64> = self.n.iter().map(|r| r.iter().sum()).collect();
-        let total: f64 = weights.iter().sum();
-        let centred = intercept && wanted.first() == Some(&0);
-        self.basis(wanted, centred, &weights)
-            .into_iter()
-            .enumerate()
-            .map(|(a, mut raw)| {
-                let mut values: Vec<f64> = self
-                    .x
-                    .iter()
-                    .map(|row| column_value(row, wanted, &raw))
-                    .collect();
-                if centred && a == 0 {
-                    return WorkingColumn { values, raw };
-                }
-                let first = values
-                    .iter()
-                    .zip(&weights)
-                    .find(|(_, w)| **w > 0.0)
-                    .map_or(0.0, |(v, _)| *v);
-                let mean = first
-                    + values
-                        .iter()
-                        .zip(&weights)
-                        .map(|(v, w)| w * (v - first))
-                        .sum::<f64>()
-                        / total.max(f64::MIN_POSITIVE);
-                let origin = if centred { mean } else { 0.0 };
-                let spread = (values
-                    .iter()
-                    .zip(&weights)
-                    .map(|(v, w)| w * (v - origin).powi(2))
-                    .sum::<f64>()
-                    / total.max(f64::MIN_POSITIVE))
-                .sqrt();
-                let spread = if spread.is_finite() && spread > 0.0 {
-                    spread
-                } else {
-                    1.0
-                };
+    fn working_column(
+        &self,
+        cols: &[usize],
+        position: &[Option<usize>],
+        intercept: bool,
+        weights: &[f64],
+        total: f64,
+    ) -> WorkingColumn {
+        let centred = intercept && cols.first() == Some(&0);
+        let mut raw = self.basis_column(cols, position, centred, weights);
+        let mut values: Vec<f64> = self
+            .x
+            .iter()
+            .map(|row| column_value(row, cols, &raw))
+            .collect();
+        if centred && cols.len() == 1 {
+            return WorkingColumn { values, raw };
+        }
+        let first = values
+            .iter()
+            .zip(weights)
+            .find(|(_, w)| **w > 0.0)
+            .map_or(0.0, |(v, _)| *v);
+        let mean = first
+            + values
+                .iter()
+                .zip(weights)
+                .map(|(v, w)| w * (v - first))
+                .sum::<f64>()
+                / total.max(f64::MIN_POSITIVE);
+        let origin = if centred { mean } else { 0.0 };
+        let spread = (values
+            .iter()
+            .zip(weights)
+            .map(|(v, w)| w * (v - origin).powi(2))
+            .sum::<f64>()
+            / total.max(f64::MIN_POSITIVE))
+        .sqrt();
+        let spread = if spread.is_finite() && spread > 0.0 {
+            spread
+        } else {
+            1.0
+        };
 
-                if centred {
-                    raw.push((0, -origin));
-                }
-                for (_, v) in &mut raw {
-                    *v /= spread;
-                }
-                for v in &mut values {
-                    *v = (*v - origin) / spread;
-                }
-                WorkingColumn { values, raw }
-            })
-            .collect()
+        if centred {
+            raw.push((0, -origin));
+        }
+        for (_, v) in &mut raw {
+            *v /= spread;
+        }
+        for v in &mut values {
+            *v = (*v - origin) / spread;
+        }
+        WorkingColumn { values, raw }
     }
 
-    /// The columns of `wanted` that are not redundant, in order.
-    fn independent(&self, wanted: &[usize], intercept: bool, singular: f64) -> Vec<usize> {
-        let k = wanted.len();
+    /// Keep a fitted prefix for score tests. Rank each new column against
+    /// the retained prefix and pass the actual tested basis to the fit.
+    fn design(
+        &self,
+        prefix: &[usize],
+        wanted: impl IntoIterator<Item = usize>,
+        intercept: bool,
+        singular: f64,
+    ) -> Design {
         let weights: Vec<f64> = self.n.iter().map(|r| r.iter().sum()).collect();
-        let columns = self.working_columns(wanted, intercept);
-        let mut xwx = vec![vec![0.0; k]; k];
-        for (i, w) in weights.iter().enumerate() {
-            for a in 0..k {
-                let va = columns[a].values[i];
-                if va == 0.0 {
-                    continue;
-                }
-                for c in 0..k {
-                    xwx[a][c] += w * va * columns[c].values[i];
-                }
+        let total = weights.iter().sum();
+        let mut position = vec![None; self.x[0].len()];
+        let mut cols = Vec::new();
+        let mut columns = Vec::new();
+        let mut pivots = Vec::new();
+        for (i, col) in prefix.iter().copied().chain(wanted).enumerate() {
+            position[col] = Some(cols.len());
+            cols.push(col);
+            let column = self.working_column(&cols, &position, intercept, &weights, total);
+            let (pivot, original) = Pivot::next(&pivots, &columns, &column.values, &weights);
+            if i < prefix.len() || (original > 0.0 && pivot.diagonal > singular * original) {
+                columns.push(column);
+                pivots.push(pivot);
+            } else {
+                position[col] = None;
+                cols.pop();
             }
         }
-        let (_, swept) = sweep_in_order(&xwx, &(0..k).collect::<Vec<_>>(), singular);
-        wanted
-            .iter()
-            .zip(swept)
-            .filter_map(|(&c, s)| s.then_some(c))
-            .collect()
+        Design { cols, columns }
     }
 
     /// True when every subpopulation's counts all fall in its most probable category.
@@ -534,11 +587,12 @@ impl Model {
 
     fn fit(
         &self,
-        cols: Vec<usize>,
+        design: Design,
         intercept: bool,
         c: &NomregCriteria,
         warnings: &mut Vec<String>,
     ) -> Fit {
+        let Design { cols, columns } = design;
         if cols.is_empty() {
             // the null model: every category equally likely, nothing to estimate
             return Fit {
@@ -555,7 +609,7 @@ impl Model {
         }
         let q = cols.len();
         let l_count = self.others.len();
-        let (rescale, scaled) = Rescale::new(self, &cols, intercept);
+        let (rescale, scaled) = Rescale::new(self, &cols, columns);
         let model = &scaled;
         let mut raw = vec![0.0; l_count * q];
         if intercept && cols.first() == Some(&0) {
@@ -667,7 +721,12 @@ impl Model {
                     ..*c
                 };
                 if self
-                    .fit(cols.clone(), intercept, &without, &mut Vec::new())
+                    .fit(
+                        self.design(&cols, [], intercept, c.singular),
+                        intercept,
+                        &without,
+                        &mut Vec::new(),
+                    )
                     .separated
                 {
                     warnings.push(LCONVERGE_SEPARATION.into());
@@ -797,15 +856,14 @@ fn select(
         .unwrap_or_else(|| effects.iter().filter(|e| !e.is_intercept()).count());
     let mut troubled = false;
     let mut refit = |set: &[bool]| -> Fit {
-        let wanted: Vec<usize> = effects
+        let wanted = effects
             .iter()
             .zip(set)
             .filter(|(_, on)| **on)
-            .flat_map(|(e, _)| e.range())
-            .collect();
-        let cols = model.independent(&wanted, intercept, c.singular);
+            .flat_map(|(e, _)| e.range());
+        let design = model.design(&[], wanted, intercept, c.singular);
         let mut quiet = Vec::new();
-        let fit = model.fit(cols, intercept, c, &mut quiet);
+        let fit = model.fit(design, intercept, c, &mut quiet);
         troubled |= !quiet.is_empty() || !fit.converged;
         fit
     };
@@ -841,23 +899,27 @@ fn select(
                 continue;
             }
             let (chi, df) = if rules.score_entry {
-                let mut wanted = fit.cols.clone();
-                wanted.extend(effects[e].range());
-                let cols = model.independent(&wanted, intercept, c.singular);
+                let Design { cols, columns } =
+                    model.design(&fit.cols, effects[e].range(), intercept, c.singular);
                 let (q0, q1) = (fit.cols.len(), cols.len());
-                let mut b = vec![0.0; l_count * q1];
-                for l in 0..l_count {
-                    b[l * q1..l * q1 + q0].copy_from_slice(&fit.b[l * q0..(l + 1) * q0]);
+                if q1 == q0 {
+                    // With no new direction the score test has zero df.
+                    (0.0, 0.0)
+                } else {
+                    let mut b = vec![0.0; l_count * q1];
+                    for l in 0..l_count {
+                        b[l * q1..l * q1 + q0].copy_from_slice(&fit.b[l * q0..(l + 1) * q0]);
+                    }
+                    // on centred columns of unit spread: the statistic is the same in any
+                    // parameterisation, and a covariate far from 0 or in other units keeps its place
+                    let (rescale, scaled) = Rescale::new(model, &cols, columns);
+                    let (info, g) = scaled.information(&cols, &rescale.to_scaled(&b));
+                    let (inv, _) = ginverse_scaled(&info, 1e-10);
+                    let score: f64 = (0..g.len())
+                        .map(|i| (0..g.len()).map(|j| g[i] * inv[i][j] * g[j]).sum::<f64>())
+                        .sum();
+                    (score, ((q1 - q0) * l_count) as f64)
                 }
-                // on centred columns of unit spread: the statistic is the same in any
-                // parameterisation, and a covariate far from 0 or in other units keeps its place
-                let (rescale, scaled) = Rescale::new(model, &cols, intercept);
-                let (info, g) = scaled.information(&cols, &rescale.to_scaled(&b));
-                let (inv, _) = ginverse_scaled(&info, 1e-10);
-                let score: f64 = (0..g.len())
-                    .map(|i| (0..g.len()).map(|j| g[i] * inv[i][j] * g[j]).sum::<f64>())
-                    .sum();
-                (score, ((q1 - q0) * l_count) as f64)
             } else {
                 let mut more = set.to_vec();
                 more[e] = true;
@@ -1489,8 +1551,8 @@ impl Engine {
         let l_count = others.len() as f64;
         // the fit
         let all: Vec<usize> = (0..p).collect();
-        let cols = model.independent(&all, command.intercept, c.singular);
-        let fit = model.fit(cols, command.intercept, &c, &mut warnings);
+        let design = model.design(&[], all.iter().copied(), command.intercept, c.singular);
+        let fit = model.fit(design, command.intercept, &c, &mut warnings);
         if !fit.converged && fit.iterations >= c.mxiter as usize {
             warnings.push(format!(
                 "NOMREG: no convergence after {} iterations; the estimates of the last iteration are shown",
@@ -1808,14 +1870,10 @@ impl Engine {
             columns.extend(ic_columns(true));
             let mut out = Vec::new();
             for e in effects.iter().filter(|e| !e.is_intercept()) {
-                let wanted: Vec<usize> = all
-                    .iter()
-                    .copied()
-                    .filter(|c| !e.range().contains(c))
-                    .collect();
-                let cols = model.independent(&wanted, command.intercept, c.singular);
+                let wanted = all.iter().copied().filter(|c| !e.range().contains(c));
+                let design = model.design(&[], wanted, command.intercept, c.singular);
                 let mut sub_warnings = Vec::new();
-                let reduced = model.fit(cols, command.intercept, &c, &mut sub_warnings);
+                let reduced = model.fit(design, command.intercept, &c, &mut sub_warnings);
                 let chi = 2.0 * (fit.ll - reduced.ll);
                 let df = parameters - reduced.parameters() as f64;
                 let mut row = vec![text(effect_label(e))];
