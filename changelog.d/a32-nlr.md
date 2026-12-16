@@ -1,0 +1,1 @@
+* [NLR](docs/commands/nlr.md) and [CNLR](docs/commands/cnlr.md) give more accurate standard errors and confidence intervals when a predictor has a large offset, including fits with active constraints.
