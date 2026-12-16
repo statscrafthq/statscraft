@@ -149,6 +149,11 @@ fn shared_text_destinations_require_compatible_encodings() {
         .flat_map(u16::to_le_bytes)
         .collect();
     assert_eq!(std::fs::read(file).unwrap(), expected);
+    run(&mut s, &syntax("LO-CALE", "LOCALE"));
+    assert_eq!(
+        std::fs::read(dir.join("lines.txt")).unwrap(),
+        b"1\n1\n2\n2\n3\n3\n"
+    );
     for (first, second) in [("LOCALE", "UTF8"), ("UTF8", "LOCALE")] {
         let marked =
             syntax(first, second).replace("/id (F1).\nEXECUTE.", "BOM=YES /id (F1).\nEXECUTE.");

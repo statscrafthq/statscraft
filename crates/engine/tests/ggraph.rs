@@ -115,6 +115,17 @@ GGRAPH /GRAPHDATASET NAME=\"h\" VARIABLES=field COUNT()
     );
     let message = error(&source);
     assert!(message.contains("absent.gpl"), "{message}");
+    for suffix in ["/.", "/"] {
+        let invalid = source.replace(
+            "GPLFILE('absent.gpl')",
+            &format!("GPLFILE('bars.gpl') /GRAPHSPEC SOURCE=GPLFILE('bars.gpl{suffix}')"),
+        );
+        let message = error(&invalid);
+        assert!(
+            message.contains("cannot read") && message.contains("bars.gpl"),
+            "{message}"
+        );
+    }
 }
 
 #[test]

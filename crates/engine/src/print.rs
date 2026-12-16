@@ -157,14 +157,16 @@ fn pad(text: &str, width: usize) -> String {
     out
 }
 
-fn text_encoding(encoding: Option<&str>) -> Result<&'static encoding_rs::Encoding, Error> {
-    let name = encoding.unwrap_or("UTF-8");
-    let key: String = name
-        .chars()
+fn encoding_key(name: &str) -> String {
+    name.chars()
         .filter(|c| c.is_ascii_alphanumeric())
         .collect::<String>()
-        .to_uppercase();
-    match key.as_str() {
+        .to_uppercase()
+}
+
+fn text_encoding(encoding: Option<&str>) -> Result<&'static encoding_rs::Encoding, Error> {
+    let name = encoding.unwrap_or("UTF-8");
+    match encoding_key(name).as_str() {
         "UTF8" | "LOCALE" => Ok(encoding_rs::UTF_8),
         "UTF16" | "UTF16LE" => Ok(encoding_rs::UTF_16LE),
         "UTF16BE" => Ok(encoding_rs::UTF_16BE),
@@ -702,13 +704,7 @@ impl Engine {
                     lines,
                 } => {
                     let path = self.path(&file);
-                    // Path equality ignores a final slash or dot, but a file cannot have either.
-                    let raw = path.as_os_str().as_encoded_bytes();
-                    if path.file_name().is_none()
-                        || raw.ends_with(b"/")
-                        || raw.ends_with(b"/.")
-                        || (cfg!(windows) && (raw.ends_with(b"\\") || raw.ends_with(b"\\.")))
-                    {
+                    if Self::requires_directory(&path) {
                         return Err(Error(format!("{} requires a directory", path.display())));
                     }
                     let at = *text_paths.entry(path.clone()).or_insert_with(|| {
@@ -724,7 +720,7 @@ impl Engine {
                                     default_bom: (!carriage || encoding.is_some())
                                         && !encoding
                                             .as_deref()
-                                            .is_some_and(|s| s.eq_ignore_ascii_case("LOCALE")),
+                                            .is_some_and(|s| encoding_key(s) == "LOCALE"),
                                     encoding: encoding.clone(),
                                     bom: None,
                                     text: String::new(),

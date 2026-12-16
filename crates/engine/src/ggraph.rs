@@ -117,6 +117,9 @@ impl Engine {
                     let path = self.path(file);
                     let read_error =
                         |e| Error(format!("GGRAPH: cannot read {}: {e}", path.display()));
+                    if Self::requires_directory(&path) {
+                        return Err(read_error(io::Error::from(io::ErrorKind::IsADirectory)));
+                    }
                     let key = std::path::absolute(&path).map_err(read_error)?;
                     match files.entry(key) {
                         Entry::Occupied(entry) => entry.into_mut(),

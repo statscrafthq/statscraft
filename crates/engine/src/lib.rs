@@ -1188,6 +1188,15 @@ impl Engine {
         Ok(path)
     }
 
+    // Path equality ignores a final slash or dot. Check the original spelling before cache lookup.
+    fn requires_directory(path: &std::path::Path) -> bool {
+        let raw = path.as_os_str().as_encoded_bytes();
+        path.file_name().is_none()
+            || raw.ends_with(b"/")
+            || raw.ends_with(b"/.")
+            || (cfg!(windows) && (raw.ends_with(b"\\") || raw.ends_with(b"\\.")))
+    }
+
     fn absolute_output_path(path: std::path::PathBuf) -> Result<std::path::PathBuf, Error> {
         if path.is_relative() {
             // On Unix a final /. requires a directory. Normalizing it can replace a regular file.
