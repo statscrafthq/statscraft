@@ -4,6 +4,16 @@
 then at most five one-line bullets of the main visible changes. No option-by-option lists,
 no test or verification notes, no comparisons with other software, no internal history. -->
 
+## 0.66.0 (2026-12-16)
+
+Statscraft keeps completed tables when a run stops and lists the data files it wrote. A stopped run can save a new workbook with the error on a separate sheet while leaving any existing workbook intact.
+
+* SORT CASES can save the sorted data. If the file write fails, the cases keep their previous order. SAVE can set file permissions.
+* PRINT and WRITE share column formats and check that commands writing to the same file agree on the byte order mark. Tables show small nonzero results with more precision.
+* GGRAPH can combine chart programs from files and inline text, filter named datasets and summarize multiple response sets.
+* Repeated measures GLM can plot standardized residuals and spread against level for each dependent variable.
+* TREE finds eligible CRT splits under minimum child sizes and searches up to 32 categories of a nominal predictor for multiclass outcomes.
+
 ## 0.65.0 (2026-12-15)
 
 Statscraft can now save each selected output item in a separate file and report how many cases a calculation could not evaluate.
