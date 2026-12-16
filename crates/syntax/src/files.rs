@@ -88,6 +88,7 @@ fn merge(p: &mut Parser, command: &str, kind: Kind) -> PResult<Merge> {
             };
             merge.inputs.push(MergeInput {
                 file,
+                password: crate::commands::read_file_password(p)?,
                 table,
                 rename: Vec::new(),
                 flag: None,

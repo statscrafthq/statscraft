@@ -7,15 +7,15 @@ Show the values of variables for every case, as lines of text.
 ## Syntax
 
 ```text
-PRINT [OUTFILE='path'] [ENCODING='name'] [RECORDS=n] [TABLE | NOTABLE]
+PRINT [OUTFILE='path'] [ENCODING='name'] [BOM=YES | NO] [RECORDS=n] [TABLE | NOTABLE]
       /[line] item [item ...] [/[line] ...].
 ```
 
-item: varlist, varlist first-last \[(type\[,decimals\])\], varlist (format list), 'text' \[column\], or \* to end the variables a format applies to. Format list: formats such as F8.2, n(...) repeats, Tn goes to column n, nX skips n columns.
+item: varlist, varlist first-last \[(type\[,decimals\])\], varlist (format list), 'text' \[column\], or \* to end the variables a format applies to. Format list: formats such as F8.2, n(...) repeats, Tn goes to column n, nX skips n columns. One format can be shared by a variable list, including any relative skips. Lists with absolute tabs need a format for each variable. System variables can appear in the list.
 
 A transformation: the lines appear when the data are next read, case by case, one line per slash. A variable in its own print format is followed by a blank; one with a given format or columns is not. System-missing shows as a period. OUTFILE writes the lines to a file, each starting with a blank (the carriage control), replaced on each data pass.
 
-TABLE shows where each variable goes.
+TABLE shows where each variable goes. Named UTF encodings get a byte order mark unless disabled. Default UTF-8 gets a mark only when explicitly requested.
 
 ## Example
 

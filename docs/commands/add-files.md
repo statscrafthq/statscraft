@@ -7,12 +7,14 @@ Append the cases of several data files, matching variables by name.
 ## Syntax
 
 ```text
-ADD FILES /FILE=* | 'path' | dataset [/RENAME=(old = new) ...] [/IN=var]
+ADD FILES /FILE=* | 'path' [PASSWORD='text'] | dataset [/RENAME=(old = new) ...] [/IN=var]
           /FILE=... [/RENAME=...] [/IN=var] [/BY varlist] [/FIRST=var] [/LAST=var]
           [/MAP] [/KEEP=varlist [ALL]] [/DROP=varlist].
 ```
 
 FILE=\* is the active dataset; a dataset name (DATASET NAME), quoted or not, is that open dataset and comes before a file of the same name. A variable missing from a file is blank in its cases.
+
+A password is valid only on a file operand and is ignored with a warning for an unencrypted file.
 
 The first file that has a variable gives its format and measurement level; a later file fills in a label, value labels or missing values the earlier ones lack. A string variable takes its widest width; a variable that is numeric in one file and a string in another is an error. BY interleaves files sorted by the key variables.
 

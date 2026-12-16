@@ -10,7 +10,7 @@ Set the label of the data file.
 FILE LABEL text.
 ```
 
-The text needs no quotes; a label that starts with a quote is read as a quoted string.
+The label can hold up to 64 UTF-8 bytes. Quoting is optional. When the label starts with a quote, text after the closing quote is ignored with a warning.
 
 ## Example
 

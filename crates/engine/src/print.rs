@@ -32,10 +32,11 @@
 
 mod xsave_path;
 
+use crate::expr::Column;
 use crate::{Cell, Engine, Error, Table};
 use statscraft_data::{Dataset, Values};
 use statscraft_syntax::{
-    Command, FormatItem, Placement, Print, PrintItem, PrintKind, PrintSpace, Xsave,
+    Command, Expr, FormatItem, Placement, Print, PrintItem, PrintKind, PrintSpace, VarItem, Xsave,
 };
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -47,7 +48,7 @@ pub(crate) enum CaseOutput {
         /// As written; None: the output.
         file: Option<String>,
         encoding: Option<String>,
-        bom: bool,
+        bom: Option<bool>,
         /// PRINT: a carriage control character starts each line in a file.
         carriage: bool,
         /// PRINT EJECT: a new page starts with these lines.
@@ -72,6 +73,41 @@ enum Piece {
 struct Layout {
     /// Per line: (1-based column, piece).
     lines: Vec<Vec<(usize, Piece)>>,
+}
+
+struct Printed<'a> {
+    width: Option<usize>,
+    print: &'a str,
+    write: &'a str,
+}
+
+fn printed<'a>(data: &'a Dataset, name: &str) -> Result<Printed<'a>, Error> {
+    if name.starts_with('$') {
+        let format = match name {
+            "$CASENUM" => "F8.0",
+            "$JDATE" => "F6.0",
+            "$TIME" => "F20.0",
+            "$LENGTH" => "F11.0",
+            "$WIDTH" => "F3.0",
+            "$SYSMIS" => "F8.2",
+            "$DATE" => "A9",
+            "$DATE11" => "A11",
+            _ => return Err(Error(format!("unknown system variable {name}"))),
+        };
+        return Ok(Printed {
+            width: format
+                .strip_prefix('A')
+                .and_then(|width| width.parse().ok()),
+            print: format,
+            write: format,
+        });
+    }
+    let variable = data.variable(name)?;
+    Ok(Printed {
+        width: variable.string_width(),
+        print: variable.format(),
+        write: variable.write_format(),
+    })
 }
 
 /// (type, width, decimals) of a format text such as "F8.2".
@@ -122,10 +158,9 @@ fn pad(text: &str, width: usize) -> String {
 }
 
 /// The bytes of `text` in an encoding named on ENCODING.
-fn encode(text: &str, encoding: Option<&str>, bom: bool) -> Result<Vec<u8>, Error> {
-    let Some(name) = encoding else {
-        return Ok(text.as_bytes().to_vec());
-    };
+fn encode(text: &str, encoding: Option<&str>, bom: Option<bool>) -> Result<Vec<u8>, Error> {
+    let bom = bom.unwrap_or(encoding.is_some());
+    let name = encoding.unwrap_or("UTF-8");
     let key: String = name
         .chars()
         .filter(|c| c.is_ascii_alphanumeric())
@@ -203,7 +238,11 @@ impl Engine {
                     self.case_outputs.push(CaseOutput::Lines {
                         file: print.outfile.clone(),
                         encoding: print.encoding.clone(),
-                        bom: !print.no_bom,
+                        bom: if print.kind == PrintKind::Write {
+                            Some(print.bom.unwrap_or(true))
+                        } else {
+                            print.bom
+                        },
                         carriage: print.kind != PrintKind::Write,
                         eject: print.kind == PrintKind::PrintEject,
                         lines,
@@ -247,7 +286,7 @@ impl Engine {
             self.case_outputs.push(CaseOutput::Lines {
                 file: space.outfile.clone(),
                 encoding: space.encoding.clone(),
-                bom: true,
+                bom: space.bom,
                 carriage: true,
                 eject: false,
                 lines: vec![String::new(); count],
@@ -332,19 +371,27 @@ impl Engine {
                         cursor += width;
                     }
                     PrintItem::Variables(vars, placement) => {
-                        let names = self.expand(vars)?;
+                        let mut names = Vec::new();
+                        for item in vars {
+                            match item {
+                                VarItem::Name(name) if name.starts_with('$') => {
+                                    names.push(name.to_ascii_uppercase())
+                                }
+                                _ => names.extend(self.expand(std::slice::from_ref(item))?),
+                            }
+                        }
                         let fits = |name: &str, kind: &str, width: usize| -> Result<(), Error> {
-                            let variable = data.variable(name)?;
-                            let string = variable.is_string();
+                            let variable = printed(data, name)?;
+                            let string = variable.width.is_some();
                             // WRITE writes a string in its full width
                             let full = match kind {
-                                "AHEX" => variable.string_width().map(|w| w * 2),
-                                _ => variable.string_width(),
+                                "AHEX" => variable.width.map(|w| w * 2),
+                                _ => variable.width,
                             };
                             if write && string && full.is_some_and(|full| full != width) {
                                 return Err(Error(format!(
                                     "{name} is {} bytes wide; WRITE needs {kind}{} for it",
-                                    variable.string_width().unwrap_or(0),
+                                    variable.width.unwrap_or(0),
                                     full.unwrap_or(0)
                                 )));
                             }
@@ -361,8 +408,8 @@ impl Engine {
                         match placement {
                             None => {
                                 for name in names {
-                                    let v = data.variable(&name)?;
-                                    let format = if write { v.write_format() } else { v.format() };
+                                    let v = printed(data, &name)?;
+                                    let format = if write { v.write } else { v.print };
                                     let width = split_format(format).1;
                                     let format = format.to_string();
                                     placed.push((cursor, Piece::Value { name, format }));
@@ -389,7 +436,7 @@ impl Engine {
                                 }
                                 let share = columns / names.len();
                                 for (i, name) in names.into_iter().enumerate() {
-                                    let string = data.variable(&name)?.is_string();
+                                    let string = printed(data, &name)?.width.is_some();
                                     let kind = match kind {
                                         Some(kind) => kind.name(),
                                         None if string => "A",
@@ -410,15 +457,19 @@ impl Engine {
                                     .iter()
                                     .filter(|i| matches!(i, FormatItem::Format(_)))
                                     .count();
-                                if formats != names.len() {
+                                let repeat = formats == 1
+                                    && names.len() > 1
+                                    && !items.iter().any(|item| matches!(item, FormatItem::Tab(_)));
+                                if formats != names.len() && !repeat {
                                     return Err(Error(format!(
-                                        "{} variables but {formats} formats: give one format \
-                                         per variable",
+                                        "{} variables but {formats} formats. Give one format per \
+                                         variable when using an absolute tab, or one shared format",
                                         names.len()
                                     )));
                                 }
+                                let repeats = if repeat { names.len() } else { 1 };
                                 let mut names = names.into_iter();
-                                for item in items {
+                                for item in (0..repeats).flat_map(|_| items) {
                                     match item {
                                         FormatItem::Tab(column) => cursor = *column as usize,
                                         FormatItem::Skip(n) => cursor += *n as usize,
@@ -479,41 +530,51 @@ impl Engine {
         comma: bool,
     ) -> Result<String, Error> {
         let (kind, width, decimals) = split_format(format);
-        Ok(match data.variable(name)?.values() {
-            Values::String(values) => {
-                let value = values.get(0);
-                if kind == "AHEX" {
-                    ahex(value, width)
+        let string = |value| {
+            if kind == "AHEX" {
+                ahex(value, width)
+            } else {
+                pad(value, width)
+            }
+        };
+        let numeric = |value| match value {
+            None if write => " ".repeat(width),
+            None => {
+                let at = if decimals > 0 && decimals + 1 < width {
+                    width - decimals - 1
                 } else {
-                    pad(value, width)
+                    width - 1
+                };
+                let mut text = " ".repeat(width);
+                text.replace_range(at..at + 1, ".");
+                text
+            }
+            Some(value) => {
+                let text = crate::format::format_value_decimal(
+                    value,
+                    &self.currency_format(format),
+                    false,
+                    comma,
+                );
+                if text.chars().count() > width {
+                    "*".repeat(width)
+                } else {
+                    format!("{text:>width$}")
                 }
             }
-            Values::Numeric(values) => match values.get(0) {
-                None if write => " ".repeat(width),
-                None => {
-                    let at = if decimals > 0 && decimals + 1 < width {
-                        width - decimals - 1
-                    } else {
-                        width - 1
-                    };
-                    let mut text = " ".repeat(width);
-                    text.replace_range(at..at + 1, ".");
-                    text
-                }
-                Some(value) => {
-                    let text = crate::format::format_value_decimal(
-                        value,
-                        &self.currency_format(format),
-                        false,
-                        comma,
-                    );
-                    if text.chars().count() > width {
-                        "*".repeat(width)
-                    } else {
-                        format!("{text:>width$}")
-                    }
-                }
-            },
+        };
+        if name.starts_with('$') {
+            let value = self
+                .evaluator(None)?
+                .eval(&Expr::Variable(name.to_string()))?;
+            return Ok(match value {
+                Column::String(values) => string(values.first().map_or("", |v| v.trim_end())),
+                Column::Number(values) => numeric(values.first().copied().flatten()),
+            });
+        }
+        Ok(match data.variable(name)?.values() {
+            Values::String(values) => string(values.get(0)),
+            Values::Numeric(values) => numeric(values.get(0)),
         })
     }
 
@@ -590,7 +651,7 @@ impl Engine {
     /// At the end of a case-by-case pass: shows the lines, writes the files.
     pub(crate) fn emit_case_output(&mut self, outputs: Vec<CaseOutput>) -> Result<(), Error> {
         let mut tables: Vec<Table> = Vec::new();
-        let mut texts: Vec<(PathBuf, Option<String>, bool, String)> = Vec::new();
+        let mut texts: Vec<(PathBuf, Option<String>, Option<bool>, String)> = Vec::new();
         let mut saves: Vec<(PathBuf, Box<Xsave>, Vec<Dataset>, bool)> = Vec::new();
         for output in outputs {
             match output {

@@ -24,8 +24,7 @@ pub struct Print {
     /// None: the lines go to the output.
     pub outfile: Option<String>,
     pub encoding: Option<String>,
-    /// WRITE BOM=NO
-    pub no_bom: bool,
+    pub bom: Option<bool>,
     /// RECORDS=n as given; it only says how many lines are expected.
     pub records: Option<u32>,
     /// TABLE: a table of where each variable goes.
@@ -73,6 +72,7 @@ pub enum FormatItem {
 pub struct PrintSpace {
     pub outfile: Option<String>,
     pub encoding: Option<String>,
+    pub bom: Option<bool>,
     /// How many lines; None is one.
     pub lines: Option<Expr>,
 }
@@ -212,14 +212,9 @@ pub(crate) fn sysfile_info(p: &mut Parser) -> PResult<Command> {
         p.eat(Punct::Eq);
     }
     let file = p.file("a quoted file path")?;
-    if p.eat_keyword("PASSWORD") {
-        return Err(SyntaxError::new(
-            p.span_from(p.pos - 1),
-            "encrypted data files are not supported",
-        ));
-    }
+    let password = crate::commands::read_file_password(p)?;
     p.finish(&[])?;
-    Ok(Command::SysfileInfo(file))
+    Ok(Command::SysfileInfo { file, password })
 }
 
 /// `PERMISSIONS FILE='file' /PERMISSIONS READONLY | WRITEABLE`
@@ -240,7 +235,7 @@ pub(crate) fn permissions(p: &mut Parser) -> PResult<Command> {
     Ok(Command::Permissions { file, read_only })
 }
 
-fn read_only(p: &mut Parser) -> PResult<bool> {
+pub(crate) fn read_only(p: &mut Parser) -> PResult<bool> {
     if p.eat_keyword("READONLY") {
         Ok(true)
     } else if p.eat_keyword("WRITEABLE") {
@@ -586,15 +581,12 @@ fn print_command(p: &mut Parser, kind: PrintKind) -> PResult<Command> {
         kind,
         outfile: None,
         encoding: None,
-        no_bom: false,
+        bom: None,
         records: None,
         table: false,
         lines: Vec::new(),
     };
-    let mut known = vec!["OUTFILE", "ENCODING", "RECORDS", "TABLE", "NOTABLE"];
-    if kind == PrintKind::Write {
-        known.push("BOM");
-    }
+    let known = ["OUTFILE", "ENCODING", "BOM", "RECORDS", "TABLE", "NOTABLE"];
     // PRINT EJECT alone only starts a new page
     while !p.at(Punct::Slash) && !(kind == PrintKind::PrintEject && p.peek().is_none()) {
         if p.eat_keyword("OUTFILE") {
@@ -612,17 +604,11 @@ fn print_command(p: &mut Parser, kind: PrintKind) -> PResult<Command> {
             print.table = true;
         } else if p.eat_keyword("NOTABLE") {
             print.table = false;
-        } else if kind == PrintKind::Write && p.eat_keyword("BOM") {
+        } else if p.eat_keyword("BOM") {
             p.eat(Punct::Eq);
-            if p.eat_keyword("NO") {
-                print.no_bom = true;
-            } else if p.eat_keyword("YES") {
-                print.no_bom = false;
-            } else {
-                return Err(p.unexpected(&["YES", "NO"]));
-            }
+            print.bom = Some(print_bom(p)?);
         } else {
-            let mut expected = known.clone();
+            let mut expected = known.to_vec();
             expected.push("'/' and the variables");
             return Err(p.unexpected(&expected));
         }
@@ -636,6 +622,16 @@ fn print_command(p: &mut Parser, kind: PrintKind) -> PResult<Command> {
     }
     p.finish(&["'/'"])?;
     Ok(Command::Print(Box::new(print)))
+}
+
+fn print_bom(p: &mut Parser) -> PResult<bool> {
+    if p.eat_keyword("YES") {
+        Ok(true)
+    } else if p.eat_keyword("NO") {
+        Ok(false)
+    } else {
+        Err(p.unexpected(&["YES", "NO"]))
+    }
 }
 
 pub(crate) fn print(p: &mut Parser) -> PResult<Command> {
@@ -655,6 +651,7 @@ pub(crate) fn print_space(p: &mut Parser) -> PResult<Command> {
     let mut space = PrintSpace {
         outfile: None,
         encoding: None,
+        bom: None,
         lines: None,
     };
     loop {
@@ -667,6 +664,9 @@ pub(crate) fn print_space(p: &mut Parser) -> PResult<Command> {
         } else if keyword(p, "ENCODING") {
             p.pos += 2;
             space.encoding = Some(p.string("a quoted encoding")?);
+        } else if keyword(p, "BOM") {
+            p.pos += 2;
+            space.bom = Some(print_bom(p)?);
         } else {
             break;
         }

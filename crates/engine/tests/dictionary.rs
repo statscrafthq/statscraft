@@ -475,6 +475,106 @@ fn unselected_delete_reports_a_use_range_without_cases_before_writing() {
 }
 
 #[test]
+fn save_changes_permissions_only_when_sav_serialization_succeeds() {
+    let dir = temp_dir("save-mode");
+    let path = dir.join("sounding.sav");
+    let mut session = Session::default();
+    session.set_work_dir(dir.clone()).unwrap();
+    run(&mut session, SELECTION_DATA);
+    run(&mut session, "FILTER BY gate.");
+    run(
+        &mut session,
+        "SAV OUT='sounding.sav' /VER=3 /PASS PASS=NONE /PER=REA /UNS=DEL.",
+    );
+    assert!(std::fs::metadata(&path).unwrap().permissions().readonly());
+    let saved = Dataset::read_sav(&path).unwrap();
+    assert_eq!(numbers(&saved, "id"), [43.0, 27.0, 52.0].map(Some));
+
+    let mut bad = saved.clone();
+    bad.set_encoding("Windows-1252").unwrap();
+    bad.set_documents(vec!["Measurement 水".into()]);
+    let mut failing = Session::with_dataset(Some(bad));
+    failing.set_work_dir(dir.clone()).unwrap();
+    let bytes = std::fs::read(&path).unwrap();
+    let mode = std::fs::metadata(&path).unwrap().permissions();
+    let errors = failing
+        .run("SAVE OUT='sounding.sav' /PERMISSIONS=WRITEABLE.", None)
+        .unwrap_err();
+    assert!(errors[0].message.contains("encod"), "{errors:?}");
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    assert_eq!(std::fs::metadata(&path).unwrap().permissions(), mode);
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+
+    #[cfg(unix)]
+    let alias = {
+        std::os::unix::fs::symlink("sounding.sav", dir.join("alias.sav")).unwrap();
+        "alias.sav"
+    };
+    #[cfg(not(unix))]
+    let alias = "sounding.sav";
+    run(
+        &mut session,
+        &format!("FILE HANDLE target /NAME='{alias}'."),
+    );
+    run(&mut session, "SAVE OUT=target /PERMISSIONS=WRITEABLE.");
+    #[cfg(unix)]
+    assert!(
+        std::fs::symlink_metadata(dir.join(alias))
+            .unwrap()
+            .is_symlink()
+    );
+    assert!(!std::fs::metadata(&path).unwrap().permissions().readonly());
+    assert_eq!(Dataset::read_sav(&path).unwrap().case_count(), 6);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn sort_cases_outfile_saves_all_sorted_rows_and_reports_document_loss() {
+    let dir = temp_dir("sort-outfile");
+    let mut session = Session::default();
+    session.set_work_dir(dir.clone()).unwrap();
+    run(&mut session, SELECTION_DATA);
+    let mut data = session.dataset().unwrap().clone();
+    data.set_documents(vec![format!("{}note", " ".repeat(81))]);
+    let mut session = Session::with_dataset(Some(data));
+    session.set_work_dir(dir.clone()).unwrap();
+    run(
+        &mut session,
+        "FILTER BY gate.\nFILE HANDLE ranked /NAME='ranked.sav'.",
+    );
+    let output = run(
+        &mut session,
+        "SORT CASES id (D) /OUT='unused.sav' /OUT=ranked /PASS PASSWORD=NONE.",
+    );
+    assert!(!dir.join("unused.sav").exists());
+    let expected = [87.0, 64.0, 52.0, 43.0, 27.0, 19.0].map(Some);
+    assert_eq!(numbers(session.dataset().unwrap(), "id"), expected);
+    assert_eq!(
+        numbers(&Dataset::read_sav(dir.join("ranked.sav")).unwrap(), "id"),
+        expected
+    );
+    let warnings = &output.commands.last().unwrap().warnings;
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].contains("padding"), "{warnings:?}");
+    let path = dir.join("ranked.sav");
+    let original = std::fs::read(&path).unwrap();
+    let mode = std::fs::metadata(&path).unwrap().permissions();
+    let mut invalid = session.dataset().unwrap().clone();
+    invalid.set_encoding("Windows-1252").unwrap();
+    invalid.set_file_label(Some("Station 水"));
+    let mut invalid = Session::with_dataset(Some(invalid));
+    invalid.set_work_dir(dir.clone()).unwrap();
+    let errors = invalid
+        .run("SORT CASES id /OUT='ranked.sav'.", None)
+        .unwrap_err();
+    assert!(errors[0].message.contains("encod"), "{errors:?}");
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    assert_eq!(std::fs::metadata(&path).unwrap().permissions(), mode);
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn unselected_delete_keeps_sav_document_warnings() {
     let dir = temp_dir("unselected-document-warning");
     for (writer, name, extra) in &SELECTION_WRITERS {
@@ -746,6 +846,195 @@ fn apply_dictionary_newvars_adds_the_missing_variables() {
         "low".to_string()
     );
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn apply_dictionary_newvars_can_fill_one_to_many_targets() {
+    let mut s = session();
+    run(
+        &mut s,
+        "MISSING VALUES score (42).\nVARIABLE LABELS score 'Indicator'.\n\
+         APPLY DICTIONARY FROM * /SOURCE VARIABLES=score /TARGET VARIABLES=id estimate /NEWVARS.\n\
+         APPLY DICTIONARY FROM * /SOURCE VARIABLES=name /TARGET VARIABLES=borrower /NEWVARS.",
+    );
+    let data = s.dataset().unwrap();
+    assert_eq!(numbers(data, "id"), [1.0, 2.0, 3.0].map(Some));
+    assert_eq!(numbers(data, "estimate"), [None; 3]);
+    assert_eq!(strings(data, "borrower"), [""; 3]);
+    let estimate = data.variable("estimate").unwrap();
+    let score = data.variable("score").unwrap();
+    assert_eq!(estimate.label(), Some("Indicator"));
+    assert_eq!(estimate.format(), score.format());
+    assert_eq!(estimate.value_labels(), score.value_labels());
+    assert!(estimate.is_user_missing(42.0));
+    assert_eq!(data.variable("borrower").unwrap().string_width(), Some(12));
+
+    let before = data.clone();
+    assert!(
+        s.run(
+            "APPLY DICTIONARY FROM * /SOURCE VARIABLES=id score /TARGET VARIABLES=z /NEWVARS.",
+            None,
+        )
+        .is_err()
+    );
+    assert!(s.dataset().unwrap() == &before);
+}
+
+#[test]
+fn display_only_lists_scratch_variables_when_requested() {
+    use statscraft_engine::Cell;
+    let mut s = session();
+    let result = run(
+        &mut s,
+        "COMPUTE #trial = 31.\nCOMPUTE computed = id + 40.\nDISPLAY NAMES.\n\
+         DISPLAY INDEX /VARIABLES=ALL.\nDISPLAY INDEX /VARIABLES=#trial computed.\nDISPLAY SCRATCH.",
+    );
+    let rows = |index: usize| &result.commands[index].tables[0].rows;
+    let name = |value: &str| Cell::Text(value.into());
+    assert_eq!(
+        rows(2).iter().flatten().collect::<Vec<_>>(),
+        [
+            &name("id"),
+            &name("score"),
+            &name("name"),
+            &name("code"),
+            &name("computed")
+        ]
+    );
+    assert_eq!(
+        rows(3).last().unwrap(),
+        &[name("computed"), Cell::Number(5.0)]
+    );
+    assert_eq!(rows(3).len(), 5);
+    assert_eq!(
+        rows(4),
+        &[
+            vec![name("#trial"), Cell::Number(1.0)],
+            vec![name("computed"), Cell::Number(5.0)],
+        ]
+    );
+    assert_eq!(rows(5), &[vec![name("#trial")]]);
+}
+
+#[test]
+fn dictionary_reads_quoted_dates_and_time_ranges() {
+    let mut s = Session::default();
+    run(
+        &mut s,
+        "DATA LIST LIST /day stamp clock (F20) text (A14).\nBEGIN DATA\n0 0 0 marker\nEND DATA.\n\
+         FORMATS day (DATE11) stamp (DATETIME23) clock (TIME8).\n\
+         VALUE LABELS=day '24-MAR-2015' 'Deployment' / text '24-MAR-2015' 'As written'.\n\
+         ADD VALUE LABELS=stamp '24-MAR-2015 02:15:00' 'Turn'.\n\
+         MISSING VALUES day ('24-MAR-2015' THRU '26-MAR-2015', '20-MAR-2015')\n\
+           / clock (LOWEST THRU '2:15:00').",
+    );
+    let data = s.dataset().unwrap();
+    let midnight = 13_646_534_400.0;
+    let day = data.variable("day").unwrap();
+    assert_eq!(
+        day.value_labels(),
+        [(Value::Number(midnight), "Deployment".into())]
+    );
+    assert!(day.is_user_missing(midnight + 2.0 * 86_400.0));
+    assert!(!day.is_user_missing(midnight - 1.0));
+    assert!(day.is_user_missing(midnight - 4.0 * 86_400.0));
+    assert_eq!(
+        data.variable("stamp").unwrap().value_labels(),
+        [(Value::Number(midnight + 8100.0), "Turn".into())]
+    );
+    assert_eq!(
+        data.variable("text").unwrap().value_labels(),
+        [(Value::String("24-MAR-2015".into()), "As written".into())]
+    );
+    assert!(data.variable("clock").unwrap().is_user_missing(8100.0));
+    assert!(!data.variable("clock").unwrap().is_user_missing(8101.0));
+    let before = data.clone();
+    let errors = s
+        .run("MISSING VALUES day ('after the storm' THRU HIGHEST).", None)
+        .unwrap_err();
+    assert!(errors[0].message.contains("DATE11"), "{errors:?}");
+    assert!(s.dataset().unwrap() == &before);
+}
+
+#[test]
+fn overwidth_string_value_labels_warn_and_keep_whole_characters() {
+    let mut s = Session::default();
+    run(&mut s, "STRING hull (A3).");
+    for (command, label) in [("VALUE LABELS", "New"), ("ADD VALUE LABELS", "Updated")] {
+        let out = run(
+            &mut s,
+            &format!("{command} hull 'õä' 'Earlier' 'õø' '{label}'."),
+        );
+        let labels = s
+            .dataset()
+            .unwrap()
+            .variable("hull")
+            .unwrap()
+            .value_labels();
+        assert_eq!(labels, [(Value::String("õ".into()), label.into())]);
+        let warnings = &out.commands[0].warnings;
+        assert_eq!(warnings.len(), 2, "{warnings:?}");
+        assert!(warnings.iter().all(|warning| warning.contains("hull")));
+    }
+}
+
+#[test]
+fn file_labels_validate_bytes_and_warn_about_text_after_the_label() {
+    let mut s = session();
+    let result = run(
+        &mut s,
+        "FILE LABEL 'Crew''s log' observer's notes.\nDISPLAY FILE LABEL.",
+    );
+    assert_eq!(s.dataset().unwrap().file_label(), Some("Crew's log"));
+    let warnings = &result.commands[0].warnings;
+    assert_eq!(warnings.len(), 1);
+    assert!(warnings[0].contains("after the closing quote"));
+    assert_eq!(result.commands[1].tables[0].rows.len(), 1);
+    run(&mut s, "FILE LABEL 'Buoy' + ' inspections'.");
+    assert_eq!(s.dataset().unwrap().file_label(), Some("Buoy inspections"));
+    run(&mut s, "FILE LABEL Observations\nfrom the quay.");
+    assert_eq!(
+        s.dataset().unwrap().file_label(),
+        Some("Observations\nfrom the quay")
+    );
+    run(&mut s, "FILE LABEL 'Tide on\nthe quay'.");
+    assert!(
+        s.dataset()
+            .unwrap()
+            .file_label()
+            .unwrap()
+            .contains("the quay")
+    );
+    let limit = "õ".repeat(32);
+    run(&mut s, &format!("FILE LABEL '{limit}'."));
+    assert!(
+        s.run(&format!("FILE LABEL '{limit}w'."), None).unwrap_err()[0]
+            .message
+            .contains("64 bytes")
+    );
+    assert!(s.run("FILE LABEL 'Flag left open.", None).is_err());
+    assert_eq!(s.dataset().unwrap().file_label(), Some(limit.as_str()));
+}
+
+#[test]
+fn add_document_checks_line_bytes_while_free_text_can_be_longer() {
+    let mut s = session();
+    let limit = "õ".repeat(40);
+    run(&mut s, &format!("ADD DOCUMENT '{limit}'."));
+    assert_eq!(s.dataset().unwrap().documents()[0], limit);
+    let before = s.dataset().unwrap().documents().to_vec();
+    assert!(
+        s.run(&format!("ADD DOCUMENT '{limit}w'."), None)
+            .unwrap_err()[0]
+            .message
+            .contains("80 bytes")
+    );
+    assert_eq!(s.dataset().unwrap().documents(), before);
+    run(&mut s, &format!("DOCUMENT {limit}w."));
+    assert_eq!(
+        s.dataset().unwrap().documents()[before.len()],
+        format!("{limit}w")
+    );
 }
 
 #[test]

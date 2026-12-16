@@ -6,20 +6,30 @@ use crate::error::SyntaxError;
 use crate::lexer::{Punct, TokenKind};
 use crate::parser::{PResult, Parser};
 
-/// Subcommands of the manual that are refused as not supported.
-const NOT_YET: [&str; 12] = [
-    "APPEND",
-    "CONNECT",
-    "ENCRYPTED",
-    "UNENCRYPTED",
-    "TABLE",
-    "SQL",
-    "BULKLOADING",
-    "ODBCOPTIONS",
-    "PLATFORM",
-    "VALFILE",
-    "COMPRESSED",
-    "UNCOMPRESSED",
+const ODBC: &str = "SAVE TRANSLATE does not export through ODBC";
+const PC: &str = "COMPRESSED and UNCOMPRESSED require the legacy PC file format";
+const UNSUPPORTED: &[(&str, &str)] = &[
+    (
+        "APPEND",
+        "SAVE TRANSLATE currently writes complete files. APPEND is unavailable",
+    ),
+    ("CONNECT", ODBC),
+    ("ENCRYPTED", ODBC),
+    ("UNENCRYPTED", ODBC),
+    ("TABLE", ODBC),
+    ("SQL", ODBC),
+    ("BULKLOADING", ODBC),
+    ("ODBCOPTIONS", ODBC),
+    (
+        "PLATFORM",
+        "PLATFORM requires native SAS files. Transport files use TYPE=SAS VERSION=X",
+    ),
+    (
+        "VALFILE",
+        "SAVE TRANSLATE cannot write a SAS value-label program with VALFILE",
+    ),
+    ("COMPRESSED", PC),
+    ("UNCOMPRESSED", PC),
 ];
 
 /// One of `choices` as its index, or an error that lists them.
@@ -152,7 +162,10 @@ pub(crate) fn save_translate(p: &mut Parser) -> PResult<Command> {
                 command.bom = choice(p, &["YES", "NO"])? == 0;
             }
         } else {
-            return Err(p.subcommand_error("SAVE TRANSLATE", &NOT_YET));
+            if let Some((_, message)) = UNSUPPORTED.iter().find(|(name, _)| p.at_keyword(name)) {
+                return Err(SyntaxError::new(p.span(), *message));
+            }
+            return Err(p.subcommand_error("SAVE TRANSLATE", &[]));
         }
     }
     let span = p.span_from(start);

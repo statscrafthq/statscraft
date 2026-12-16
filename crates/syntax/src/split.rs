@@ -1,7 +1,7 @@
 //! Splitting source text into commands and selecting commands by line range.
 
 use crate::error::{Span, SyntaxError};
-use crate::lexer::{Lexer, Token, TokenKind};
+use crate::lexer::{Lexer, Punct, Token, TokenKind};
 use crate::preprocess::{Line, MacroState, Piece, preprocess_with};
 use crate::table::{Resolution, matches_keyword, resolve_tokens};
 use std::path::Path;
@@ -178,8 +178,15 @@ fn build(lines: &[(u32, &str)], end: Span) -> Option<Result<RawCommand, SyntaxEr
         {
             tokens.truncate(used);
             let name_end = tokens[used - 1].span;
+            let body = free_text(lines, name_end);
+            if spec.name == "FILE LABEL"
+                && body.starts_with(['\'', '"'])
+                && let Some(error) = lex_error
+            {
+                return Some(Err(error));
+            }
             tokens.push(Token {
-                kind: TokenKind::Str(free_text(lines, name_end)),
+                kind: TokenKind::Str(body),
                 number_spelling: None,
                 span: Span {
                     line: name_end.end_line,
@@ -189,11 +196,18 @@ fn build(lines: &[(u32, &str)], end: Span) -> Option<Result<RawCommand, SyntaxEr
             });
             spec.name.to_string()
         }
-        Resolution::Supported(spec, _) => {
-            lexer.glued_words = matches!(
+        Resolution::Supported(spec, used) => {
+            let glued = matches!(
                 spec.name,
                 "DATA LIST" | "PRINT" | "PRINT EJECT" | "WRITE" | "REPEATING DATA"
             );
+            if glued && (tokens.len() > used || lex_error.is_some()) {
+                // Command lookup may already have read into a format list.
+                lexer = Lexer::new(lines);
+                tokens.clear();
+                lex_error = None;
+            }
+            lexer.glued_words = glued;
             lexer.period_words = spec.name == "AGGREGATE";
             lexer.colon = matches!(
                 spec.name,
@@ -216,7 +230,16 @@ fn build(lines: &[(u32, &str)], end: Span) -> Option<Result<RawCommand, SyntaxEr
                 }
             }
             if let Some(error) = lex_error {
-                return Some(Err(multiline_hint(&tokens, error)));
+                if spec.name == "FILE LABEL" {
+                    // A valid quoted label can be followed by text containing unmatched quotes.
+                    tokens.push(Token {
+                        kind: TokenKind::Punct(Punct::Comma),
+                        number_spelling: None,
+                        span: error.span,
+                    });
+                } else {
+                    return Some(Err(multiline_hint(&tokens, error)));
+                }
             }
             spec.name.to_string()
         }

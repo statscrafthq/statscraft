@@ -219,11 +219,26 @@ fn fill_dictionary(out: &mut Dataset, name: &str, from: &Dataset) -> Result<(), 
 }
 
 impl Engine {
-    fn merge_input(&self, input: &MergeInput) -> Result<Input, Error> {
+    fn merge_input(&mut self, input: &MergeInput) -> Result<Input, Error> {
+        if input.password
+            && input
+                .file
+                .as_deref()
+                .is_none_or(|file| self.named_dataset(file).is_some())
+        {
+            return Err(Error(
+                "PASSWORD requires a data file outside the active session".into(),
+            ));
+        }
         let (name, data) = match &input.file {
             None => ("FILE=*".to_string(), self.active()?.clone()),
             Some(file) => (format!("FILE='{file}'"), self.data_file(file)?),
         };
+        if input.password {
+            self.warn(format!(
+                "{name}: ignored PASSWORD because the data file is unencrypted"
+            ));
+        }
         let old_names = data.variable_names().map(str::to_string).collect();
         let mut renamed = Engine::with_dataset(Some(data));
         if !input.rename.is_empty() {

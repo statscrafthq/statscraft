@@ -210,10 +210,10 @@ fn format_groups_have_a_depth_and_a_size_limit() {
     );
     let wide_group = "DATA LIST FIXED / a (1000000(1000000(F1))).";
     assert!(err(wide_group).message.contains("at most"));
-    // PRINT reads such a number as invalid, a group repeat above its limit as unexpected
+    // Both forms of repetition still observe the limits after the command name is read.
     let print_wide = "PRINT / x (4000000000F8).";
     assert!(
-        err(print_wide).message.contains("invalid number"),
+        err(print_wide).message.contains("at most"),
         "{}",
         err(print_wide).message
     );

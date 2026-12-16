@@ -529,6 +529,8 @@ fn get_file() {
     let expected = |file: &str| Command::Get {
         file: file.to_string(),
         options: vec![],
+        lock: false,
+        password: false,
     };
     assert_eq!(
         one("GET FILE='data/survey.sav'."),
@@ -548,6 +550,8 @@ fn get_file() {
         one("GET FILE='a.sav' /KEEP=a /MAP /RENAME=(a=b) /MAP."),
         Command::Get {
             file: "a.sav".into(),
+            lock: false,
+            password: false,
             options: vec![
                 FileOption::Keep(vec![VarItem::Name("a".into())]),
                 FileOption::Map,
@@ -569,12 +573,34 @@ fn get_file() {
 }
 
 #[test]
+fn save_accepts_default_format_and_permissions() {
+    one("SAV OUT='gauge.sav' /VER /PER=REA /PASS PASS=NONE.");
+    one("SAVE OUT='gauge.sav' /VERSION=3 /PERMISSIONS=WRITEABLE.");
+    assert!(
+        err("SAVE OUT='gauge.sav' /VERSION=2.")
+            .message
+            .contains("VERSION=3")
+    );
+    assert!(
+        err("SAVE OUT='gauge.sav' /PASSPROTECT PASSWORD='mist'.")
+            .message
+            .contains("encrypt")
+    );
+    assert!(
+        err("SAVE OUT='gauge.sav' /NAMES.")
+            .message
+            .contains("short names")
+    );
+}
+
+#[test]
 fn save_outfile() {
     let expected = |outfile: &str, compression| Command::Save {
         outfile: outfile.to_string(),
         compression,
         options: vec![],
         delete_unselected: false,
+        read_only: None,
     };
     assert_eq!(one("SAVE OUTFILE='out.sav'."), expected("out.sav", None));
     assert_eq!(
@@ -1222,7 +1248,7 @@ fn recode() {
 fn help_for_one_command() {
     let help_text = help(Some("VALUE LABELS")).unwrap();
     assert!(help_text.starts_with("VALUE LABELS: Replace the value labels of variables."));
-    assert!(help_text.contains("VALUE LABELS varlist value 'label'"));
+    assert!(help_text.contains("VALUE LABELS [=] varlist value 'label'"));
     assert!(help_text.contains("Example:\n  VALUE LABELS gender 1 'Male' 2 'Female'"));
     assert_eq!(help(Some("val lab")), Some(help_text));
     assert!(help(Some("gra")).unwrap().starts_with("GRAPH: "));

@@ -17,6 +17,8 @@ ATTRIBUTES: custom attributes except those starting with @ or \$@; @ATTRIBUTES a
 
 MACROS: the names of the macros defined in this run and the runs of the session before, sorted. SORTED sorts by name; /VARIABLES limits the list.
 
+Use SCRATCH or name a scratch variable explicitly to see it. Scratch variables do not affect the positions of regular variables.
+
 ## Example
 
 ```text

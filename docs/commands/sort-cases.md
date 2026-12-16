@@ -7,12 +7,16 @@ Sort the cases by the values of variables.
 ## Syntax
 
 ```text
-SORT CASES [BY] varlist [(A | D)] [varlist [(A | D)] ...].
+SORT CASES [BY] varlist [(A | D)] [varlist [(A | D)] ...]
+     [/OUTFILE='path' | handle [INDEX=NO | YES] [SIZE=DEFAULT | value]]
+     [/PASSPROTECT PASSWORD=NONE [ENCRYPTEDPW=NO | YES]].
 ```
 
 A is ascending (the default), D descending; a direction covers the variables before it.
 
 System-missing sorts lowest. Cases with equal keys keep their order.
+
+The last output path receives a data file with all sorted cases. Index settings have no effect and produce a warning. Files are saved without encryption.
 
 ## Example
 

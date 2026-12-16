@@ -11,6 +11,7 @@ pub enum Compression {
     Zlib,
 }
 
+use crate::files::{WriteMode, write_file_in_mode};
 use crate::{
     Dataset, Dictionary, Error, Measure, MissingValues, MultipleResponseSet, Value, VariableDef,
     VariableSet, non_empty,
@@ -251,7 +252,8 @@ impl Dataset {
     /// text the encoding cannot hold, or a value that does not fit its width there, is an
     /// error. An existing file is replaced only after the new one is complete.
     pub fn write_sav(&self, path: impl AsRef<Path>) -> Result<(), Error> {
-        self.write_sav_level(path, None, None).map(|_| ())
+        self.write_sav_level(path, None, None, WriteMode::Compatible)
+            .map(|_| ())
     }
 
     /// Writes like `write_sav`, with the compression given (SAVE /COMPRESSED, /UNCOMPRESSED,
@@ -271,13 +273,24 @@ impl Dataset {
         path: impl AsRef<Path>,
         compression: Option<Compression>,
     ) -> Result<Option<&'static str>, Error> {
-        self.write_sav_level(path, None, compression)
+        self.write_sav_level(path, None, compression, WriteMode::Compatible)
+    }
+
+    #[doc(hidden)]
+    pub fn write_sav_atomically_with_warning(
+        &self,
+        path: impl AsRef<Path>,
+        compression: Option<Compression>,
+        read_only: Option<bool>,
+    ) -> Result<Option<&'static str>, Error> {
+        self.write_sav_level(path, None, compression, WriteMode::Atomic { read_only })
     }
 
     /// Writes like `write_sav`, a `.zsav` file with zlib level 1: larger, but several times
     /// faster to write. For files that are read back by Statscraft only, such as a session.
     pub fn write_sav_quick(&self, path: impl AsRef<Path>) -> Result<(), Error> {
-        self.write_sav_level(path, Some(1), None).map(|_| ())
+        self.write_sav_level(path, Some(1), None, WriteMode::Compatible)
+            .map(|_| ())
     }
 
     fn write_sav_level(
@@ -285,6 +298,7 @@ impl Dataset {
         path: impl AsRef<Path>,
         level: Option<u32>,
         chosen: Option<Compression>,
+        mode: WriteMode,
     ) -> Result<Option<&'static str>, Error> {
         if let Some(scratch) = self.variable_names().find(|name| name.starts_with('#')) {
             return Err(Error::Invalid(format!(
@@ -397,7 +411,7 @@ impl Dataset {
         };
         // a failed or interrupted write must not destroy the previous file
         let mut warning = None;
-        crate::write_file(path, |file| {
+        write_file_in_mode(path, mode, |file| {
             let writer = std::io::BufWriter::with_capacity(4 * 1024 * 1024, file);
             warning = statscraft_sav::writer::write_sav_to_writer_with_warning(
                 writer,

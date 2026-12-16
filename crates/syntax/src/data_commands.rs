@@ -65,6 +65,9 @@ fn count_values(p: &mut Parser) -> PResult<Vec<RecodeInput>> {
             match p.value_or_range()? {
                 Some(MissingValue::Value(value)) => RecodeInput::Value(value),
                 Some(MissingValue::Range(low, high)) => RecodeInput::Range(low, high),
+                Some(MissingValue::QuotedRange(..)) => {
+                    unreachable!("only MISSING VALUES reads quoted ranges")
+                }
                 None if values.is_empty() => return Err(p.unexpected(&EXPECTED)),
                 None => return Err(p.unexpected(&["a value", "')'"])),
             }
@@ -125,8 +128,46 @@ fn sort_keys(p: &mut Parser) -> PResult<Vec<SortKey>> {
 pub(crate) fn sort_cases(p: &mut Parser) -> PResult<Command> {
     p.eat_word("BY");
     let keys = sort_keys(p)?;
-    p.finish(&["a variable name", "'('"])?;
-    Ok(Command::SortCases(keys))
+    let mut outfile = None;
+    let mut unused_index_options = Vec::new();
+    while p.eat(Punct::Slash) {
+        let start = p.pos;
+        if p.eat_keyword("OUTFILE") {
+            p.eat(Punct::Eq);
+            outfile = Some(p.file("a quoted file path or a file handle")?);
+            unused_index_options.clear();
+            loop {
+                let option = if p.eat_keyword("INDEX") {
+                    p.eat(Punct::Eq);
+                    if !p.eat_keyword("NO") && !p.eat_keyword("YES") {
+                        return Err(p.unexpected(&["NO", "YES"]));
+                    }
+                    "INDEX"
+                } else if p.eat_keyword("SIZE") {
+                    p.eat(Punct::Eq);
+                    if !p.eat_keyword("DEFAULT") && p.number().is_none() {
+                        return Err(p.unexpected(&["DEFAULT", "a number"]));
+                    }
+                    "SIZE"
+                } else {
+                    break;
+                };
+                if !unused_index_options.contains(&option) {
+                    unused_index_options.push(option);
+                }
+            }
+        } else if p.eat_keyword("PASSPROTECT") {
+            crate::commands::passprotect_none(p, start, "SORT CASES")?;
+        } else {
+            return Err(p.subcommand_error("SORT CASES", &["OUTFILE", "PASSPROTECT"]));
+        }
+    }
+    p.finish(&["a variable name", "'('", "'/'"])?;
+    Ok(Command::SortCases {
+        keys,
+        outfile,
+        unused_index_options,
+    })
 }
 
 pub(crate) fn rename_variables(p: &mut Parser) -> PResult<Command> {

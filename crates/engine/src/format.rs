@@ -540,6 +540,10 @@ enum Scale {
     Plain,
 }
 
+pub(crate) fn is_date_or_time(format: &str) -> bool {
+    matches!(scale(format), Scale::Moment | Scale::Duration)
+}
+
 fn scale(format: &str) -> Scale {
     let letters = format.find(|c: char| !c.is_ascii_alphabetic());
     match format[..letters.unwrap_or(format.len())]
@@ -588,9 +592,37 @@ pub(crate) fn statistic_format(format: &str, stat: Stat) -> String {
 /// `statistic_format` for dates, times and custom currencies, whose numbers say little
 /// without it; other variables keep plain numbers with the decimals the procedure chooses.
 pub(crate) fn procedure_format(format: &str, stat: Stat) -> String {
+    let decimals = format
+        .split_once('.')
+        .and_then(|(_, decimals)| decimals.parse::<usize>().ok());
     match scale(format) {
+        Scale::Plain if stat == Stat::Value && decimals.is_some_and(|decimals| decimals > 2) => {
+            format.to_string()
+        }
         Scale::Plain => String::new(),
         _ => statistic_format(format, stat),
+    }
+}
+
+/// Display precision for an unformatted number. None selects scientific notation.
+pub(crate) fn plain_decimals(number: f64) -> Option<usize> {
+    let size = number.abs();
+    if number.fract() == 0.0 {
+        Some(0)
+    } else if !number.is_finite() || size >= 0.005 {
+        Some(2)
+    } else if size < 1e-10 {
+        None
+    } else {
+        Some((-size.log10()).ceil() as usize + 1)
+    }
+}
+
+pub(crate) fn plain_text(number: f64) -> String {
+    let number = if number == 0.0 { 0.0 } else { number };
+    match plain_decimals(number) {
+        Some(decimals) => format!("{number:.decimals$}"),
+        None => format!("{number:.1E}"),
     }
 }
 

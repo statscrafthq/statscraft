@@ -842,9 +842,8 @@ pub fn cell_text(table: &Table, row: usize, column: usize) -> String {
         (Cell::Number(n), Some(format)) => {
             format_value_decimal(*n, format, true, table.decimal_comma)
         }
-        (Cell::Number(n), None) if n.fract() == 0.0 => format!("{n:.0}"),
-        (Cell::Number(n), None) if table.decimal_comma => format!("{n:.2}").replace('.', ","),
-        (Cell::Number(n), None) => format!("{n:.2}"),
+        (Cell::Number(n), None) if table.decimal_comma => format::plain_text(*n).replace('.', ","),
+        (Cell::Number(n), None) => format::plain_text(*n),
         (Cell::Empty, _) => String::new(),
     }
 }
@@ -1172,10 +1171,14 @@ impl Engine {
         path: &std::path::Path,
         compression: Option<statscraft_data::SavCompression>,
     ) -> Result<(), Error> {
-        if let Some(warning) = data.write_sav_as_with_warning(path, compression)? {
+        self.warn_sav(path, data.write_sav_as_with_warning(path, compression)?);
+        Ok(())
+    }
+
+    fn warn_sav(&mut self, path: &std::path::Path, warning: Option<&str>) {
+        if let Some(warning) = warning {
             self.warn(format!("{}: {warning}", path.display()));
         }
-        Ok(())
     }
 
     /// The charts of the last `execute`, taken out of the engine.
@@ -1621,9 +1624,20 @@ impl Engine {
             ));
         }
         match command {
-            Command::Get { file, options } => {
+            Command::Get {
+                file,
+                options,
+                lock,
+                password,
+            } => {
                 let path = self.path(file);
                 let read = Dataset::read_sav(&path)?;
+                if *lock {
+                    self.warn("GET ignores LOCK for a local data file");
+                }
+                if *password {
+                    self.warn("GET ignored PASSWORD because the data file is unencrypted");
+                }
                 // /MAP: the names in the file next to those the options leave
                 let names: Vec<String> = read.variable_names().map(str::to_string).collect();
                 let maps = self.map_tables(&read, &names, options, false, None)?;
@@ -1641,6 +1655,7 @@ impl Engine {
                 compression,
                 options,
                 delete_unselected,
+                read_only,
             } => {
                 self.begin_pass()?;
                 let active = self.data_for_export(*delete_unselected)?;
@@ -1651,7 +1666,15 @@ impl Engine {
                 let data = self.file_options(active, options, false)?;
                 if !self.dry_run {
                     let path = self.path(outfile);
-                    self.write_sav_file(&data, &path, sav_compression(*compression))?;
+                    let compression = sav_compression(*compression);
+                    if read_only.is_some() {
+                        self.warn_sav(
+                            &path,
+                            data.write_sav_atomically_with_warning(&path, compression, *read_only)?,
+                        );
+                    } else {
+                        self.write_sav_file(&data, &path, compression)?;
+                    }
                     let path = std::path::absolute(&path).unwrap_or(path);
                     self.active_mut()?.set_file(Some(path));
                 }
@@ -1687,11 +1710,7 @@ impl Engine {
                 for group in groups {
                     no_scratch(&self.expand(&group.vars)?, "VALUE LABELS")?;
                     for name in self.expand(&group.vars)? {
-                        let labels = group
-                            .labels
-                            .iter()
-                            .map(|(v, l)| (value(v), l.clone()))
-                            .collect();
+                        let labels = self.dictionary_labels(&name, &group.labels)?;
                         self.active_mut()?.set_value_labels(&name, labels)?;
                     }
                 }
@@ -1700,8 +1719,8 @@ impl Engine {
                 for (vars, values) in groups {
                     no_scratch(&self.expand(vars)?, "MISSING VALUES")?;
                     for name in self.expand(vars)? {
-                        self.active_mut()?
-                            .set_missing_values(&name, missing(values)?)?;
+                        let values = missing(values, |value| self.dictionary_value(&name, value))?;
+                        self.active_mut()?.set_missing_values(&name, values)?;
                     }
                 }
             }
@@ -2116,7 +2135,11 @@ impl Engine {
                 self.warn_reversed(inputs);
                 self.all_or_nothing(|engine| engine.count(counts))?
             }
-            Command::SortCases(keys) => {
+            Command::SortCases {
+                keys,
+                outfile,
+                unused_index_options,
+            } => {
                 self.not_temporary("SORT CASES")?;
                 self.begin_pass()?;
                 self.sort_cases(keys)?;
@@ -2124,6 +2147,21 @@ impl Engine {
                 if self.active()?.split_file().is_some() {
                     self.active_mut()?.set_split_file(None)?;
                     self.warn("SORT CASES turns SPLIT FILE off; give SPLIT FILE again to split");
+                }
+                if !unused_index_options.is_empty() {
+                    let options = unused_index_options.join(" and ");
+                    self.warn(format!(
+                        "SORT CASES writes the file without an index and ignores {options}"
+                    ));
+                }
+                if let Some(outfile) = outfile
+                    && !self.dry_run
+                {
+                    let path = self.path(outfile);
+                    let warning = self
+                        .active()?
+                        .write_sav_atomically_with_warning(&path, None, None)?;
+                    self.warn_sav(&path, warning);
                 }
             }
             Command::RenameVariables(groups) => {
@@ -2533,18 +2571,35 @@ fn value(v: &syntax::Value) -> Value {
     }
 }
 
-fn missing(values: &[syntax::MissingValue]) -> Result<MissingValues, Error> {
+fn missing(
+    values: &[syntax::MissingValue],
+    read: impl Fn(&syntax::Value) -> Result<Value, Error>,
+) -> Result<MissingValues, Error> {
     let bound = |b: &Bound| match b {
         Bound::Lowest => f64::MIN,
         Bound::Highest => f64::MAX,
         Bound::Number(n) => *n,
     };
     let (mut numbers, mut strings, mut range) = (Vec::new(), Vec::new(), None);
+    let read_end = |text: &Option<String>, default| match text {
+        None => Ok(default),
+        Some(text) => match read(&syntax::Value::String(text.clone()))? {
+            Value::Number(number) => Ok(number),
+            Value::String(_) => Err(Error(
+                "quoted range ends require a date or time variable".into(),
+            )),
+        },
+    };
     for v in values {
         match v {
-            syntax::MissingValue::Value(syntax::Value::Number(n)) => numbers.push(*n),
-            syntax::MissingValue::Value(syntax::Value::String(s)) => strings.push(s.clone()),
+            syntax::MissingValue::Value(value) => match read(value)? {
+                Value::Number(number) => numbers.push(number),
+                Value::String(text) => strings.push(text),
+            },
             syntax::MissingValue::Range(low, high) => range = Some((bound(low), bound(high))),
+            syntax::MissingValue::QuotedRange(low, high) => {
+                range = Some((read_end(low, f64::MIN)?, read_end(high, f64::MAX)?));
+            }
         }
     }
     Ok(match (range, numbers.as_slice(), strings.is_empty()) {

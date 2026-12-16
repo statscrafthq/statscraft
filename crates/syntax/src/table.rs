@@ -266,6 +266,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  a code page such as '1257' or 'windows-1252', UTF16LE, UTF16BE (ignored without FILE). Fixed columns and the\n\
                  widths of A formats count bytes in a UTF-8 file (a letter with an accent takes two); columns count\n\
                  letters in a code page or UTF-16 file, but the width of a string is still in bytes of UTF-8.\n\
+                 A leading UTF-8 byte order mark is skipped before reading column 1.\n\
                  A value that cannot be read is system-missing, with a warning naming its line. TABLE and NOTABLE are\n\
                  accepted and change nothing.",
         example: "DATA LIST LIST /id (F3) name (A12) score.",
@@ -491,17 +492,20 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  MXLOOPS iterations (default 40) with a warning. The first READ, WRITE, SAVE and MSAVE name\n\
                  their file; later ones use the last one named. SAVE, MSAVE and WRITE write their files at END\n\
                  MATRIX; SAVE /OUTFILE=* replaces the active dataset then. GET of the active dataset reads the\n\
-                 cases that FILTER and USE keep, and stops with an error under SPLIT FILE. An error stops the\n\
-                 program at its statement, and nothing is saved.",
+                 cases that FILTER and USE keep, and stops with an error under SPLIT FILE. A statement error\n\
+                 stops the program before its file writes. An error writing a file at END MATRIX points to\n\
+                 the statement that first named the file.",
         example: "MATRIX.\nCOMPUTE A = {4, 2; 2, 3}.\nCALL EIGEN(A, V, E).\nPRINT E /TITLE='Eigenvalues'.\nPRINT INV(A) /FORMAT=F8.3.\nEND MATRIX.",
         parse: matrix::matrix_command,
     },
     CommandSpec {
         name: "GET",
         summary: "Read a data file and make it the active dataset.",
-        syntax: "GET FILE='path' | handle [/KEEP=varlist] [/DROP=varlist] [/RENAME=(old = new) ...] [/MAP].\n\
+        syntax: "GET FILE='path' | handle [LOCK=YES | NO] [PASSWORD='text']\n\
+                 \x20    [/KEEP=varlist [ALL]] [/DROP=varlist] [/RENAME=(old = new) ...] [/MAP].\n\
                  KEEP, DROP and RENAME work in the order written, as in ADD FILES. MAP lists the variables as the\n\
-                 options before it leave them, each with its name in the file; it may come as often as you like.",
+                 options before it leave them, each with its name in the file; it may come as often as you like.\n\
+                 On local unencrypted files, the lock and password settings are ignored with warnings.",
         example: "GET FILE='survey.sav'.\n\
                  GET FILE='survey.sav' /KEEP=id region satisfaction spend.\n\
                  GET FILE='survey.sav' /DROP=ch_web TO ch_email /RENAME=(spend = monthly_bill) /MAP.",
@@ -511,7 +515,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         name: "SAVE",
         summary: "Write the active dataset to a data file.",
         syntax: "SAVE OUTFILE='path' | handle [/COMPRESSED | /UNCOMPRESSED | /ZCOMPRESSED] [/KEEP=varlist] [/DROP=varlist]\n\
-                 \x20    [/RENAME=(old = new) ...] [/MAP] [/UNSELECTED[=RETAIN | DELETE]].\n\
+                 \x20    [/RENAME=(old = new) ...] [/MAP] [/UNSELECTED[=RETAIN | DELETE]]\n\
+                 \x20    [/PERMISSIONS=READONLY | WRITEABLE] [/VERSION[=3]]\n\
+                 \x20    [/PASSPROTECT PASSWORD=NONE [ENCRYPTEDPW=NO | YES]].\n\
                  KEEP, DROP and RENAME shape the saved file only; the active dataset stays as it is. MAP lists the\n\
                  variables of the file as the options before it leave them, each with its name in the active\n\
                  dataset; it may come as often as you like.\n\
@@ -519,7 +525,11 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  current case filter or time-series range. Giving the option alone retains every case.\n\
                  Give UNSELECTED at most once.\n\
                  COMPRESSED compresses case by case, ZCOMPRESSED in zlib blocks, UNCOMPRESSED not at all;\n\
-                 without one a file named .zsav gets zlib blocks and any other the case by case form.",
+                 without one a file named .zsav gets zlib blocks and any other the case by case form.\n\
+                 The permissions option applies when the completed file replaces its destination. Choose\n\
+                 read-only to remove write access or writeable to enable writing by the owner. Replacing a\n\
+                 read-only file requires the writeable setting and permission from the operating system.\n\
+                 The only file version is 3. Files are saved without encryption.",
         example: "GET FILE='survey.sav'.\n\
                  SAVE OUTFILE='survey_copy.sav'.\n\
                  SAVE OUTFILE='satisfaction.sav' /KEEP=id region satisfaction /RENAME=(satisfaction = sat) /MAP.",
@@ -541,9 +551,10 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "VALUE LABELS",
         summary: "Replace the value labels of variables.",
-        syntax: "VALUE LABELS varlist value 'label' [value 'label' ...] [/ varlist ...].\n\
+        syntax: "VALUE LABELS [=] varlist value 'label' [value 'label' ...] [/ varlist ...].\n\
                  Values are numbers or quoted strings; a label may be joined from quoted pieces with +. A varlist\n\
-                 with no labels removes its labels.\n\
+                 with no labels removes its labels. Dates and times may be quoted using the variable's format.\n\
+                 A string value that exceeds the variable's width is shortened with a warning.\n\
                  The two characters \\n in a label break it into lines where a table shows it, in its headers\n\
                  and row labels, and in chart axes and legends; titles show a space there. The label itself\n\
                  keeps them.",
@@ -558,7 +569,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  range: low THRU high, LOWEST THRU high, low THRU HIGHEST (LO and HI also work).\n\
                  Empty parentheses clear the missing values. ALL names every variable; with values they must all\n\
                  be numeric or all strings, and ALL () clears them all. A string missing value holds at most 8\n\
-                 bytes.",
+                 bytes. A date or time may be quoted in the variable's format, including at the ends of a range.",
         example: "MISSING VALUES q1 q2 (98, 99) / income (LOWEST THRU -1, 999999) / plan ().",
         parse: commands::missing_values,
     },
@@ -658,9 +669,13 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "SORT CASES",
         summary: "Sort the cases by the values of variables.",
-        syntax: "SORT CASES [BY] varlist [(A | D)] [varlist [(A | D)] ...].\n\
+        syntax: "SORT CASES [BY] varlist [(A | D)] [varlist [(A | D)] ...]\n\
+                 \x20    [/OUTFILE='path' | handle [INDEX=NO | YES] [SIZE=DEFAULT | value]]\n\
+                 \x20    [/PASSPROTECT PASSWORD=NONE [ENCRYPTEDPW=NO | YES]].\n\
                  A is ascending (the default), D descending; a direction covers the variables before it.\n\
-                 System-missing sorts lowest. Cases with equal keys keep their order.",
+                 System-missing sorts lowest. Cases with equal keys keep their order.\n\
+                 The last output path receives a data file with all sorted cases. Index settings have\n\
+                 no effect and produce a warning. Files are saved without encryption.",
         example: "GET FILE='survey.sav'.\n\
                  SORT CASES BY spend (D).\n\
                  LIST id region spend /CASES=FROM 1 TO 5.\n\
@@ -6547,11 +6562,12 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "ADD FILES",
         summary: "Append the cases of several data files, matching variables by name.",
-        syntax: "ADD FILES /FILE=* | 'path' | dataset [/RENAME=(old = new) ...] [/IN=var]\n\
+        syntax: "ADD FILES /FILE=* | 'path' [PASSWORD='text'] | dataset [/RENAME=(old = new) ...] [/IN=var]\n\
                  \x20         /FILE=... [/RENAME=...] [/IN=var] [/BY varlist] [/FIRST=var] [/LAST=var]\n\
                  \x20         [/MAP] [/KEEP=varlist [ALL]] [/DROP=varlist].\n\
                  FILE=* is the active dataset; a dataset name (DATASET NAME), quoted or not, is that open\n\
                  dataset and comes before a file of the same name. A variable missing from a file is blank in its cases.\n\
+                 A password is valid only on a file operand and is ignored with a warning for an unencrypted file.\n\
                  The first file that has a variable gives its format and measurement level; a later file\n\
                  fills in a label, value labels or missing values the earlier ones lack. A string variable\n\
                  takes its widest width; a variable that is numeric in one file and a string in another is\n\
@@ -6570,12 +6586,13 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "MATCH FILES",
         summary: "Combine the variables of several data files case by case or by key.",
-        syntax: "MATCH FILES /FILE=* | 'path' | dataset [/RENAME=(old = new) ...] [/IN=var]\n\
-                 \x20           [/TABLE='path' | dataset | * [/RENAME=...] [/IN=var] ...]\n\
+        syntax: "MATCH FILES /FILE=* | 'path' [PASSWORD='text'] | dataset [/RENAME=(old = new) ...] [/IN=var]\n\
+                 \x20           [/TABLE='path' [PASSWORD='text'] | dataset | * [/RENAME=...] [/IN=var] ...]\n\
                  \x20           /FILE=... [/BY varlist] [/FIRST=var] [/LAST=var]\n\
                  \x20           [/MAP] [/KEEP=varlist [ALL]] [/DROP=varlist].\n\
                  A dataset name (DATASET NAME), quoted or not, is that open dataset and comes before a file\n\
-                 of the same name.\n\
+                 of the same name. A password is valid only on a file operand and is ignored with a warning\n\
+                 for an unencrypted file.\n\
                  With BY, cases with equal keys are joined; every file must be sorted by the keys (use\n\
                  SORT CASES). Without BY the n-th cases of the files are joined. A TABLE adds its variables\n\
                  to the cases whose key it holds and adds no cases; it may hold each key once. A variable in\n\
@@ -6626,11 +6643,12 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "UPDATE",
         summary: "Replace values of a primary file with the values of transaction files, by key.",
-        syntax: "UPDATE FILE=* | 'path' | dataset [/RENAME=(old = new) ...] [/IN=var]\n\
+        syntax: "UPDATE FILE=* | 'path' [PASSWORD='text'] | dataset [/RENAME=(old = new) ...] [/IN=var]\n\
                  \x20      /FILE=... [/RENAME=...] [/IN=var] [/FILE=...] /BY varlist\n\
                  \x20      [/MAP] [/KEEP=varlist [ALL]] [/DROP=varlist].\n\
                  The first FILE is the primary file, which may hold each key once; the others are\n\
-                 transactions. Every file must be sorted by the keys. A transaction value replaces the value\n\
+                 transactions. A password is valid only on a file operand and is ignored with a warning for an\n\
+                 unencrypted file. Every file must be sorted by the keys. A transaction value replaces the value\n\
                  of the case with its key unless it is system-missing, user-missing or blank; transactions\n\
                  apply in order, case by case and file by file. A key only a transaction has adds a case, a\n\
                  variable only a transaction has adds a variable. Dictionaries combine as in MATCH FILES.\n\
@@ -7210,7 +7228,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  keywords.\n\
                  ATTRIBUTES: custom attributes except those starting with @ or $@; @ATTRIBUTES all of them.\n\
                  MACROS: the names of the macros defined in this run and the runs of the session before,\n\
-                 sorted. SORTED sorts by name; /VARIABLES limits the list.",
+                 sorted. SORTED sorts by name; /VARIABLES limits the list.\n\
+                 Use SCRATCH or name a scratch variable explicitly to see it. Scratch variables do\n\
+                 not affect the positions of regular variables.",
         example: "DISPLAY SORTED DICTIONARY /VARIABLES=age TO q5.",
         parse: session_commands::display,
     },
@@ -7299,8 +7319,10 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "ADD VALUE LABELS",
         summary: "Add or change value labels, keeping the other labels of the variables.",
-        syntax: "ADD VALUE LABELS varlist value 'label' [value 'label' ...] [/ varlist ...].\n\
-                 Values are numbers or quoted strings; a label may be joined from pieces with +.\n\
+        syntax: "ADD VALUE LABELS [=] varlist value 'label' [value 'label' ...] [/ varlist ...].\n\
+                 Values are numbers or quoted strings; a label may be joined from pieces with +. Dates\n\
+                 and times may be quoted using the variable's format. A string value that exceeds the\n\
+                 variable's width is shortened with a warning.\n\
                  The two characters \\n in a label break it into lines where a table shows it, in its headers\n\
                  and row labels, and in chart axes and legends; titles show a space there. The label itself\n\
                  keeps them.",
@@ -7311,7 +7333,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         name: "FILE LABEL",
         summary: "Set the label of the data file.",
         syntax: "FILE LABEL text.\n\
-                 The text needs no quotes; a label that starts with a quote is read as a quoted string.",
+                 The label can hold up to 64 UTF-8 bytes. Quoting is optional. When the label starts\n\
+                 with a quote, text after the closing quote is ignored with a warning.",
         example: "FILE LABEL Survey wave 2, cleaned.",
         parse: dictionary::file_label,
     },
@@ -7329,7 +7352,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         name: "ADD DOCUMENT",
         summary: "Add quoted lines to the documents of the data file.",
         syntax: "ADD DOCUMENT ['line' ...].\n\
-                 Each string is one line; an empty string gives a blank line. A line with the date, such as\n\
+                 Each string is one line of up to 80 bytes; an empty string gives a blank line. A line with the date, such as\n\
                  (Entered 2026-03-14), follows them, also when no string is given.",
         example: "ADD DOCUMENT 'Cleaned on 10 November.' 'Outliers removed.'",
         parse: dictionary::add_document,
@@ -7416,7 +7439,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  information to every target of the same type. Empty information in the source does\n\
                  not overwrite the active dataset's. NEWVARS adds the source variables the active dataset\n\
                  lacks, with their dictionary information and missing values; without an active dataset it\n\
-                 makes one with the source's variables and no cases.",
+                 makes one with the source's variables and no cases. With one source and several\n\
+                 targets, it also creates missing named targets from that source variable.",
         example: "APPLY DICTIONARY FROM 'template.sav' /FILEINFO VARSETS=MERGE MRSETS.",
         parse: dictionary::apply_dictionary,
     },
@@ -7704,9 +7728,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "SYSFILE INFO",
         summary: "Show the dictionary of a data file without opening it as the active dataset.",
-        syntax: "SYSFILE INFO [FILE=] 'path'.\n\
+        syntax: "SYSFILE INFO [FILE=] 'path' [PASSWORD='text'].\n\
                  A table of the file (label, cases, variables, documents) and the tables of\n\
-                 DISPLAY DICTIONARY.",
+                 DISPLAY DICTIONARY. A password on an unencrypted file produces a warning and is ignored.",
         example: "SYSFILE INFO FILE='survey.sav'.",
         parse: output::sysfile_info,
     },
@@ -7906,23 +7930,26 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "PRINT",
         summary: "Show the values of variables for every case, as lines of text.",
-        syntax: "PRINT [OUTFILE='path'] [ENCODING='name'] [RECORDS=n] [TABLE | NOTABLE]\n\
+        syntax: "PRINT [OUTFILE='path'] [ENCODING='name'] [BOM=YES | NO] [RECORDS=n] [TABLE | NOTABLE]\n\
                  \x20     /[line] item [item ...] [/[line] ...].\n\
                  item: varlist, varlist first-last [(type[,decimals])], varlist (format list), 'text'\n\
                  [column], or * to end the variables a format applies to. Format list: formats such as\n\
-                 F8.2, n(...) repeats, Tn goes to column n, nX skips n columns.\n\
+                 F8.2, n(...) repeats, Tn goes to column n, nX skips n columns. One format can be\n\
+                 shared by a variable list, including any relative skips. Lists with absolute tabs\n\
+                 need a format for each variable. System variables can appear in the list.\n\
                  A transformation: the lines appear when the data are next read, case by case, one line\n\
                  per slash. A variable in its own print format is followed by a blank; one with a given\n\
                  format or columns is not. System-missing shows as a period. OUTFILE writes the lines to a\n\
                  file, each starting with a blank (the carriage control), replaced on each data pass.\n\
-                 TABLE shows where each variable goes.",
+                 TABLE shows where each variable goes. Named UTF encodings get a byte order mark unless\n\
+                 disabled. Default UTF-8 gets a mark only when explicitly requested.",
         example: "PRINT /id * name (A10) score (F6.2).",
         parse: output::print,
     },
     CommandSpec {
         name: "PRINT EJECT",
         summary: "Like PRINT, starting a new page each time it runs.",
-        syntax: "PRINT EJECT [OUTFILE='path'] [ENCODING='name'] [RECORDS=n] [TABLE | NOTABLE] /item ....\n\
+        syntax: "PRINT EJECT [OUTFILE='path'] [ENCODING='name'] [BOM=YES | NO] [RECORDS=n] [TABLE | NOTABLE] /item ....\n\
                  As PRINT. In the output each new page is a new table; in a file its first line starts\n\
                  with 1 in place of the blank. Usually inside DO IF, for headings.",
         example: "DO IF $CASENUM = 1.\nPRINT EJECT /'Name' 1 'Score' 12.\nEND IF.",
@@ -7931,9 +7958,10 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "PRINT SPACE",
         summary: "Add blank lines to the PRINT output, for every case it runs on.",
-        syntax: "PRINT SPACE [OUTFILE='path'] [ENCODING='name'] [expression].\n\
+        syntax: "PRINT SPACE [OUTFILE='path'] [ENCODING='name'] [BOM=YES | NO] [expression].\n\
                  The expression gives the number of lines (default 1); a fraction is cut off; a missing\n\
-                 or negative number gives one line and a warning. Usually inside DO IF.",
+                 or negative number gives one line and a warning. Usually inside DO IF. File encoding\n\
+                 and byte order marks follow PRINT.",
         example: "PRINT SPACE.",
         parse: output::print_space,
     },
@@ -7945,9 +7973,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  Items as on PRINT, in the write formats, with no blank between values and no carriage\n\
                  control. System-missing is written as blanks. Without OUTFILE the lines go to the output.\n\
                  The file is replaced on each data pass; commands that name the same file in one pass\n\
-                 write to it in case order. ENCODING: UTF-8 (default, no byte order mark), UTF-16,\n\
-                 UTF-16LE, UTF-16BE or a code page such as windows-1252; a UTF encoding given by name\n\
-                 gets a byte order mark unless BOM=NO.",
+                 write to it in case order. The default encoding is UTF-8. UTF-8 and UTF-16 files start\n\
+                 with a byte order mark unless disabled. Code-page files have no mark.",
         example: "WRITE OUTFILE='scores.txt' /id (F4) score (F6.2).",
         parse: output::write,
     },

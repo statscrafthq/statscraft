@@ -7,6 +7,8 @@ pub enum Command {
         file: String,
         /// `/KEEP`, `/DROP` and `/RENAME` in the order written.
         options: Vec<FileOption>,
+        lock: bool,
+        password: bool,
     },
     Save {
         outfile: String,
@@ -15,6 +17,7 @@ pub enum Command {
         /// `/KEEP`, `/DROP` and `/RENAME` in the order written; the active dataset stays as is.
         options: Vec<FileOption>,
         delete_unselected: bool,
+        read_only: Option<bool>,
     },
     /// (variable, label) pairs in source order.
     VariableLabels(Vec<(String, String)>),
@@ -28,7 +31,11 @@ pub enum Command {
     Frequencies(Frequencies),
     Execute,
     Count(Vec<Count>),
-    SortCases(Vec<SortKey>),
+    SortCases {
+        keys: Vec<SortKey>,
+        outfile: Option<String>,
+        unused_index_options: Vec<&'static str>,
+    },
     /// (old names, new names) groups. All groups rename at the same moment, so names may swap.
     RenameVariables(Vec<(Vec<VarItem>, Vec<VarItem>)>),
     DeleteVariables(Vec<VarItem>),
@@ -260,7 +267,10 @@ pub enum Command {
     List(List),
     /// Like VALUE LABELS, but the other labels of the variables stay.
     AddValueLabels(Vec<ValueLabels>),
-    FileLabel(String),
+    FileLabel {
+        label: String,
+        trailing: bool,
+    },
     /// DOCUMENT or ADD DOCUMENT: the lines to add.
     AddDocument(Vec<String>),
     DropDocuments,
@@ -318,7 +328,10 @@ pub enum Command {
     /// `ERASE FILE='path'`
     Erase(String),
     /// `SYSFILE INFO FILE='path'`
-    SysfileInfo(String),
+    SysfileInfo {
+        file: String,
+        password: bool,
+    },
     Permissions {
         file: String,
         read_only: bool,
@@ -1819,6 +1832,7 @@ pub struct JoinSource {
 pub struct MergeInput {
     /// None is `*`, the active dataset.
     pub file: Option<String>,
+    pub password: bool,
     /// `/TABLE` of MATCH FILES: a lookup file that adds variables but no cases.
     pub table: bool,
     /// `/RENAME` groups, as in RENAME VARIABLES.
@@ -1961,6 +1975,8 @@ pub enum MissingValue {
     Value(Value),
     /// `low THRU high`
     Range(Bound, Bound),
+    /// A range of quoted dates or times. An omitted end is open on that side.
+    QuotedRange(Option<String>, Option<String>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

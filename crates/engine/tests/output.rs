@@ -53,6 +53,93 @@ fn folder(case: &str) -> PathBuf {
 }
 
 #[test]
+fn print_and_write_show_the_current_system_case_number() {
+    let mut s = session();
+    let result = run(
+        &mut s,
+        "COMPUTE gate = id <> 2.\nFILTER BY gate.\n\
+         DO IF id <> 2.\nPRINT /$CASENUM * id (F2).\nWRITE /$casenum (F2) id (F2).\nEND IF.\nEXECUTE.",
+    );
+    let rows = &pages(&result)[0];
+    assert_eq!(rows, &["       1  1", " 1 1", "       3  3", " 3 3"]);
+    assert!(fails(&mut s, "PRINT /$DOESNOTEXIST.").contains("unknown system variable"));
+}
+
+#[test]
+fn one_format_on_a_print_list_repeats_relative_spacing() {
+    let mut s = session();
+    let result = run(&mut s, "PRINT TABLE / id score (F5.1,2X).\nEXECUTE.");
+    let lines = &pages(&result)[0];
+    assert_eq!(lines[0], "  1.0   12.5");
+    let layout = tables(&result)
+        .into_iter()
+        .find(|table| table.title == "Writing 1 record")
+        .unwrap();
+    assert_eq!(text(&layout.rows[0][2]), "1-5");
+    assert_eq!(text(&layout.rows[1][2]), "8-12");
+}
+
+#[test]
+fn read_options_warn_only_after_opening_a_plain_data_file() {
+    let dir = folder("read-options");
+    let mut setup = session();
+    setup.set_work_dir(dir.clone()).unwrap();
+    run(&mut setup, "SAVE OUT='plain.sav'.");
+    let mut reader = Session::default();
+    reader.set_work_dir(dir.clone()).unwrap();
+    let opened = run(
+        &mut reader,
+        "FILE HANDLE logs /NAME='plain.sav'.\nGET FILE=logs LOC=YES PAS='fog' /KEEP=score ALL.",
+    );
+    let warnings = &opened.commands.last().unwrap().warnings;
+    assert_eq!(warnings.len(), 2, "{warnings:?}");
+    assert!(warnings.iter().any(|warning| warning.contains("LOCK")));
+    assert!(warnings.iter().any(|warning| warning.contains("PASSWORD")));
+    assert!(warnings.iter().all(|warning| !warning.contains("fog")));
+    assert_eq!(
+        reader
+            .dataset()
+            .unwrap()
+            .variable_names()
+            .collect::<Vec<_>>(),
+        ["score", "id", "name"],
+    );
+    let info = run(&mut reader, "SYSFILE INFO 'plain.sav' PAS='fog'.");
+    assert_eq!(info.commands[0].warnings.len(), 1);
+    assert!(info.commands[0].warnings[0].contains("PASSWORD"));
+
+    for (syntax, count) in [
+        ("ADD FILES /FILE=* /FILE='plain.sav' PAS='fog'.", 6),
+        ("MATCH FILES /FILE=* /FILE='plain.sav' PAS='fog'.", 3),
+        ("UPDATE /FILE=* /FILE='plain.sav' PAS='fog' /BY id.", 3),
+    ] {
+        let mut reader = session();
+        reader.set_work_dir(dir.clone()).unwrap();
+        let output = run(&mut reader, syntax);
+        assert_eq!(reader.dataset().unwrap().case_count(), count);
+        assert_eq!(output.commands[0].warnings.len(), 1);
+        assert!(output.commands[0].warnings[0].contains("PASSWORD"));
+    }
+
+    run(&mut reader, "DATASET NAME Memory.");
+    let before = reader.dataset().unwrap().clone();
+    for operand in ["*", "Memory", "'Memory'"] {
+        let syntax = format!("ADD FILES /FILE={operand} PAS='fog' /FILE='plain.sav'.");
+        assert!(
+            fails(&mut reader, &syntax).contains("data file"),
+            "{syntax}"
+        );
+        assert!(reader.dataset().unwrap() == &before);
+    }
+    let error = fails(&mut reader, "GET FILE='absent.sav' PAS='fog'.");
+    assert!(
+        error.contains("absent.sav") && !error.contains("fog"),
+        "{error}"
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn titles_and_echo_show_where_they_stand() {
     let mut s = session();
     let long = "x".repeat(70);
@@ -207,7 +294,7 @@ fn clear_transformations_drops_a_write_behind_commands_that_take_effect_at_once(
     run(
         &mut s,
         &format!(
-            "COMPUTE #n = #n + 1.\nCOMPUTE seq = #n.\nWRITE OUTFILE='{}' /seq (F1).\n\
+            "COMPUTE #n = #n + 1.\nCOMPUTE seq = #n.\nWRITE OUTFILE='{}' BOM=NO /seq (F1).\n\
              VARIABLE LABELS seq 'Order'.\nCLEAR TRANSFORMATIONS.",
             made.display()
         ),
@@ -237,7 +324,13 @@ fn a_cd_after_a_waiting_write_does_not_move_its_file() {
         ),
     );
     let lines = std::fs::read_to_string(dir.join("kept.txt")).unwrap();
-    assert_eq!(lines.split_whitespace().collect::<Vec<_>>(), ["2", "3"]);
+    assert_eq!(
+        lines
+            .trim_start_matches('\u{feff}')
+            .split_whitespace()
+            .collect::<Vec<_>>(),
+        ["2", "3"]
+    );
     assert!(!dir.join("sub").join("kept.txt").exists());
     // the same inside a LOOP, whose CD runs while the loop is being read
     run(
@@ -584,7 +677,10 @@ fn print_table_records_and_errors() {
         result.commands[1].warnings,
         ["RECORDS=1 does not match the 2 lines given; RECORDS is ignored"]
     );
-    assert!(fails(&mut s, "PRINT /id name (F3).\nEXECUTE.").contains("2 variables but 1 formats"));
+    assert!(
+        fails(&mut s, "PRINT /id name score (F3,A6).\nEXECUTE.")
+            .contains("3 variables but 2 formats")
+    );
     assert!(fails(&mut s, "PRINT /name (F3).\nEXECUTE.").contains("give it an A format"));
     assert!(fails(&mut s, "PRINT /id score 1-5.\nEXECUTE.").contains("shared equally"));
     assert!(fails(&mut s, "PRINT /nothing.\nEXECUTE.").contains("unknown variable"));
@@ -610,13 +706,53 @@ fn write_to_files_in_encodings() {
     let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
     assert_eq!(
         read("w.txt"),
-        "  1Ann     12.50\n  2Bob     -3.00\n  3Cy           \n"
+        "\u{feff}  1Ann     12.50\n  2Bob     -3.00\n  3Cy           \n"
     );
     assert_eq!(read("p.txt"), "   1 \n1h\n \n   2 \n1h\n \n   3 \n1h\n \n");
     assert_eq!(read("u8.txt"), "Ann   \nBob   \nCy    \n");
     let bytes = std::fs::read(dir.join("u16.txt")).unwrap();
     assert_eq!(bytes[..4], [0xFF, 0xFE, b'A', 0]);
     assert_eq!(bytes.len(), 2 + 3 * 7 * 2);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn text_file_marks_and_fixed_columns_round_trip() {
+    let dir = folder("text-file-marks");
+    let mut s = session();
+    s.set_work_dir(dir.clone()).unwrap();
+    run(
+        &mut s,
+        "WRITE OUT='default.txt' /id (F3) name (A6).\n\
+         WRITE OUT='named.txt' ENCODING='UTF16LE' /id (F3) name (A6).\n\
+         WRITE OUT='plain.txt' BOM=NO /id (F3).\n\
+         PRINT OUT='marked.txt' BOM=YES /id.\n\
+         PRINT EJECT OUT='big.txt' ENCODING='UTF16BE' BOM=NO /'rise'.\n\
+         PRINT SPACE OUT='blank.txt' BOM=YES.\n\
+         PRINT OUT='legacy.txt' ENCODING='windows-1252' BOM=YES /'õ'.\nEXECUTE.",
+    );
+    let read = |file| std::fs::read(dir.join(file)).unwrap();
+    assert!(read("default.txt").starts_with(b"\xef\xbb\xbf  1Ann"));
+    assert!(read("named.txt").starts_with(b"\xff\xfe \0 \x001\0"));
+    assert_eq!(read("plain.txt"), b"  1\n  2\n  3\n");
+    assert!(read("marked.txt").starts_with(b"\xef\xbb\xbf"));
+    assert!(read("big.txt").starts_with(b"\x00\x31\x00r"));
+    assert!(read("blank.txt").starts_with(b"\xef\xbb\xbf \n"));
+    assert!(read("legacy.txt").starts_with(b" \xf5\n"));
+    for operand in ["'default.txt'", "part"] {
+        let mut reader = Session::default();
+        reader.set_work_dir(dir.clone()).unwrap();
+        run(
+            &mut reader,
+            &format!(
+                "FILE HANDLE part /NAME='named.txt' /ENCODING='UTF16LE'.\n\
+                     DATA LIST FILE={operand} FIXED /row 1-3 name 4-9 (A)."
+            ),
+        );
+        let data = reader.dataset().unwrap();
+        assert_eq!(numbers(data, "row"), [1.0, 2.0, 3.0].map(Some));
+        assert_eq!(strings(data, "name"), ["Ann", "Bob", "Cy"]);
+    }
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -630,7 +766,7 @@ fn print_and_write_formats_set_one_format_each() {
         &mut s,
         &format!(
             "PRINT FORMATS score (F5.1).\nWRITE FORMATS id (F5.1).\nDISPLAY VARIABLES.\n\
-             SAVE OUTFILE='{saved}'.\nGET FILE='{saved}'.\nWRITE OUTFILE='{out}' /id score.\nEXECUTE."
+             SAVE OUTFILE='{saved}'.\nGET FILE='{saved}'.\nWRITE OUTFILE='{out}' BOM=NO /id score.\nEXECUTE."
         ),
     );
     let display: Vec<(String, String, String)> = tables(&result)[0]
@@ -835,7 +971,7 @@ fn xsave_writes_distinct_new_files_after_queued_text() {
     run(
         &mut session(),
         &format!(
-            "WRITE OUT='{}' /id.\nXSAVE OUT='{}'.\nCOMPUTE id = id + 29.\nXSAVE OUT='{}'.\n\
+            "WRITE OUT='{}' BOM=NO /id.\nXSAVE OUT='{}'.\nCOMPUTE id = id + 29.\nXSAVE OUT='{}'.\n\
              DO IF id > 50.\nXSAVE OUT='{}'.\nEND IF.\nEXECUTE.",
             text.display(),
             first.display(),

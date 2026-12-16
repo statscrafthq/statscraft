@@ -246,8 +246,8 @@ struct ReadFile {
 }
 
 /// A text file that WRITE writes.
-#[derive(Default)]
 struct WriteFile {
+    span: Span,
     lines: Vec<String>,
     /// HOLD: the last line, still open.
     held: Option<String>,
@@ -255,6 +255,7 @@ struct WriteFile {
 
 /// The cases of SAVE for one file.
 struct SaveFile {
+    span: Span,
     names: Vec<String>,
     strings: Vec<bool>,
     rows: Vec<Vec<f64>>,
@@ -262,6 +263,7 @@ struct SaveFile {
 
 /// The records of MSAVE.
 struct MatrixFile {
+    span: Span,
     outfile: String,
     snames: Vec<String>,
     fnames: Vec<String>,
@@ -316,7 +318,11 @@ impl Engine {
             self.end_pass(before.as_ref());
             return Err(Error(fault.message));
         }
-        self.finish_matrix(writes, saves, msave)?;
+        if let Err(fault) = self.finish_matrix(writes, saves, msave) {
+            self.error_at = Some((fault.span.line, fault.span.column));
+            self.end_pass(before.as_ref());
+            return Err(Error(fault.message));
+        }
         self.end_pass(before.as_ref());
         Ok(tables)
     }
@@ -326,18 +332,19 @@ impl Engine {
         writes: Vec<(String, WriteFile)>,
         saves: Vec<(Option<String>, SaveFile)>,
         msave: Option<MatrixFile>,
-    ) -> Result<(), Error> {
+    ) -> Run<()> {
         for (file, mut written) in writes {
             written.lines.extend(written.held.take());
             if !self.dry_run {
                 let mut text = written.lines.join("\n");
                 text.push('\n');
                 statscraft_data::write_bytes(&self.path(&file), text.as_bytes())
-                    .map_err(|e| Error(format!("cannot write {file}: {e}")))?;
+                    .map_err(|e| fault(written.span, format!("cannot write {file}: {e}")))?;
             }
         }
         for (target, save) in saves {
-            let data = save_dataset(&save)?;
+            let at = |error: Error| fault(save.span, error.0);
+            let data = save_dataset(&save).map_err(at)?;
             match target {
                 None => {
                     self.park_active();
@@ -346,12 +353,13 @@ impl Engine {
                     self.temporary = None;
                     self.case_limit = None;
                 }
-                Some(file) => self.write_data_file(&file, data)?,
+                Some(file) => self.write_data_file(&file, data).map_err(at)?,
             }
         }
         if let Some(file) = msave {
-            let data = matrix_dataset(&file)?;
-            self.write_data_file(&file.outfile, data)?;
+            let at = |error: Error| fault(file.span, error.0);
+            let data = matrix_dataset(&file).map_err(at)?;
+            self.write_data_file(&file.outfile, data).map_err(at)?;
         }
         Ok(())
     }
@@ -1197,8 +1205,14 @@ impl Machine<'_> {
         {
             Some(at) => at,
             None => {
-                self.writes
-                    .push((write.outfile.clone(), WriteFile::default()));
+                self.writes.push((
+                    write.outfile.clone(),
+                    WriteFile {
+                        span,
+                        lines: Vec::new(),
+                        held: None,
+                    },
+                ));
                 self.writes.len() - 1
             }
         };
@@ -1452,6 +1466,7 @@ impl Machine<'_> {
                 self.saves.push((
                     save.outfile.clone(),
                     SaveFile {
+                        span,
                         names,
                         strings,
                         rows: Vec::new(),
@@ -1654,6 +1669,7 @@ impl Machine<'_> {
         let split = vector(self, &msave.split)?;
         let factor = vector(self, &msave.factor)?;
         let file = self.msave.get_or_insert_with(|| MatrixFile {
+            span,
             outfile: msave.outfile.clone(),
             snames: Vec::new(),
             fnames: Vec::new(),
