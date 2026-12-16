@@ -2165,10 +2165,33 @@ impl Engine {
             } => {
                 self.not_temporary("SORT CASES")?;
                 self.begin_pass()?;
-                self.sort_cases(keys)?;
+                let was_split = self.active()?.split_file().is_some();
+                let sort = |engine: &mut Self| -> Result<(), Error> {
+                    engine.sort_cases(keys)?;
+                    if was_split {
+                        engine.active_mut()?.set_split_file(None)?;
+                    }
+                    Ok(())
+                };
+                let written = if let Some(outfile) = outfile
+                    && !self.dry_run
+                {
+                    let path = self.path(outfile);
+                    let mut warning = None;
+                    self.all_or_nothing(|engine| {
+                        sort(engine)?;
+                        warning = engine
+                            .active()?
+                            .write_sav_atomically_with_warning(&path, None, None)?;
+                        Ok(())
+                    })?;
+                    Some((path, warning))
+                } else {
+                    sort(self)?;
+                    None
+                };
                 self.ts_use = None;
-                if self.active()?.split_file().is_some() {
-                    self.active_mut()?.set_split_file(None)?;
+                if was_split {
                     self.warn("SORT CASES turns SPLIT FILE off; give SPLIT FILE again to split");
                 }
                 if !unused_index_options.is_empty() {
@@ -2177,13 +2200,7 @@ impl Engine {
                         "SORT CASES writes the file without an index and ignores {options}"
                     ));
                 }
-                if let Some(outfile) = outfile
-                    && !self.dry_run
-                {
-                    let path = self.path(outfile);
-                    let warning = self
-                        .active()?
-                        .write_sav_atomically_with_warning(&path, None, None)?;
+                if let Some((path, warning)) = written {
                     self.warn_sav(&path, warning);
                     self.record_data_file(&path);
                 }

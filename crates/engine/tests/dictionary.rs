@@ -2,6 +2,7 @@
 
 use crate::common::{numbers, strings};
 use statscraft_data::{Dataset, Value};
+use statscraft_engine::Engine;
 use statscraft_engine::session::{RunResult, Session};
 use std::fmt::Write;
 
@@ -571,6 +572,83 @@ fn sort_cases_outfile_saves_all_sorted_rows_and_reports_document_loss() {
     assert_eq!(std::fs::read(&path).unwrap(), original);
     assert_eq!(std::fs::metadata(&path).unwrap().permissions(), mode);
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn failed_sort_outfile_keeps_order_split_and_use_after_the_data_pass() {
+    let dir = temp_dir("failed-sort-state");
+    let mut engine = Engine::with_dataset(None);
+    engine.work_dir = Some(dir.clone());
+    let execute = |engine: &mut Engine, syntax: &str| {
+        let (commands, errors) = statscraft_syntax::parse(syntax);
+        assert!(errors.is_empty(), "{errors:?}");
+        for parsed in commands {
+            engine.execute(&parsed.command)?;
+        }
+        Ok::<(), statscraft_engine::Error>(())
+    };
+    execute(&mut engine, SELECTION_DATA).unwrap();
+    execute(
+        &mut engine,
+        "SPLIT FILE LAYERED BY spare.\nUSE 2 THRU 4.\nPRINT /id.\nCOMPUTE id = id + 1.",
+    )
+    .unwrap();
+    let error = execute(
+        &mut engine,
+        "SORT CASES id (D) /OUTFILE='absent/levels.sav' INDEX=YES.",
+    )
+    .unwrap_err();
+    assert!(error.0.contains("absent"), "{error}");
+    let original = [44.0, 20.0, 88.0, 28.0, 65.0, 53.0].map(Some);
+    let data = engine.dataset().unwrap();
+    assert_eq!(numbers(data, "id"), original);
+    assert_eq!(data.split_file().unwrap().variables, ["spare"]);
+    assert!(engine.warnings().is_empty(), "{:?}", engine.warnings());
+    assert!(!dir.join("absent").exists());
+    execute(
+        &mut engine,
+        "SAVE OUTFILE='selected.sav' /UNSELECTED=DELETE.",
+    )
+    .unwrap();
+    let selected = Dataset::read_sav(dir.join("selected.sav")).unwrap();
+    assert_eq!(numbers(&selected, "id"), [20.0, 88.0, 28.0].map(Some));
+
+    execute(&mut engine, "SORT CASES id (D) /OUTFILE='levels.sav'.").unwrap();
+    let sorted = [88.0, 65.0, 53.0, 44.0, 28.0, 20.0].map(Some);
+    let data = engine.dataset().unwrap();
+    assert_eq!(numbers(data, "id"), sorted);
+    assert!(data.split_file().is_none());
+    assert!(
+        engine
+            .warnings()
+            .iter()
+            .any(|w| w.contains("turns SPLIT FILE off"))
+    );
+    assert_eq!(
+        numbers(&Dataset::read_sav(dir.join("levels.sav")).unwrap(), "id"),
+        sorted
+    );
+    execute(
+        &mut engine,
+        "SAVE OUTFILE='after-sort.sav' /UNSELECTED=DELETE.",
+    )
+    .unwrap();
+    let after = Dataset::read_sav(dir.join("after-sort.sav")).unwrap();
+    assert_eq!(numbers(&after, "id"), sorted);
+
+    let mut session = Session::with_dataset(Some(after));
+    session.set_work_dir(dir.clone()).unwrap();
+    let errors = session
+        .run("SORT CASES id /OUTFILE='absent/levels.sav'.", None)
+        .unwrap_err();
+    assert!(
+        session
+            .stopped_result(errors)
+            .unwrap()
+            .saved_data_files
+            .is_empty()
+    );
     std::fs::remove_dir_all(dir).unwrap();
 }
 
