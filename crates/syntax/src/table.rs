@@ -7924,15 +7924,17 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  \x20     /[line] item [item ...] [/[line] ...].\n\
                  item: varlist, varlist first-last [(type[,decimals])], varlist (format list), 'text'\n\
                  [column], or * to end the variables a format applies to. Format list: formats such as\n\
-                 F8.2, n(...) repeats, Tn goes to column n, nX skips n columns. One format can be\n\
-                 shared by a variable list, including any relative skips. Lists with absolute tabs\n\
-                 need a format for each variable. System variables can appear in the list.\n\
+                 F8.2, n(...) repeats, Tn goes to column n, nX skips n columns. With one format\n\
+                 shared by a variable list, absolute tabs apply once and relative skips repeat for\n\
+                 each variable. System variables can appear in the list.\n\
                  A transformation: the lines appear when the data are next read, case by case, one line\n\
                  per slash. A variable in its own print format is followed by a blank; one with a given\n\
                  format or columns is not. System-missing shows as a period. OUTFILE writes the lines to a\n\
                  file, each starting with a blank (the carriage control), replaced on each data pass.\n\
                  TABLE shows where each variable goes. Named UTF encodings get a byte order mark unless\n\
-                 disabled. Default UTF-8 gets a mark only when explicitly requested.",
+                 disabled. Default UTF-8 gets a mark only when explicitly requested. Commands sharing\n\
+                 a file use the same explicit BOM choice. Conflicting choices stop the data pass\n\
+                 before writing.",
         example: "PRINT /id * name (A10) score (F6.2).",
         parse: output::print,
     },
@@ -7964,7 +7966,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  control. System-missing is written as blanks. Without OUTFILE the lines go to the output.\n\
                  The file is replaced on each data pass; commands that name the same file in one pass\n\
                  write to it in case order. The default encoding is UTF-8. UTF-8 and UTF-16 files start\n\
-                 with a byte order mark unless disabled. Code-page files have no mark.",
+                 with a byte order mark unless disabled. Code-page files have no mark. File output\n\
+                 follows the shared BOM rules of PRINT.",
         example: "WRITE OUTFILE='scores.txt' /id (F4) score (F6.2).",
         parse: output::write,
     },

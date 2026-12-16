@@ -80,6 +80,42 @@ fn one_format_on_a_print_list_repeats_relative_spacing() {
 }
 
 #[test]
+fn shared_text_format_uses_an_absolute_tab_once() {
+    let mut s = session();
+    let result = run(&mut s, "PRINT / id score (T4,1X,F5.1,2X) 'end'.\nEXECUTE.");
+    assert_eq!(pages(&result)[0][0], "      1.0    12.5  end");
+}
+
+#[test]
+fn shared_text_file_applies_explicit_mark_and_refuses_conflicts() {
+    let dir = folder("shared-mark");
+    let mut s = session();
+    s.set_work_dir(dir.clone()).unwrap();
+    run(
+        &mut s,
+        "FILE HANDLE joint /NAME='shared.txt'.\n\
+         WRITE OUTFILE='shared.txt' /id (F1).\nPRINT SPACE OUTFILE=joint BOM=NO.\nEXECUTE.",
+    );
+    assert_eq!(
+        std::fs::read(dir.join("shared.txt")).unwrap(),
+        b"1\n \n2\n \n3\n \n"
+    );
+    let error = fails(
+        &mut s,
+        "WRITE OUTFILE='new.txt' /id (F1).\n\
+         WRITE OUTFILE='shared.txt' BOM=NO /id (F1).\n\
+         PRINT EJECT OUTFILE=joint BOM=YES /'heading'.\nEXECUTE.",
+    );
+    assert!(error.contains("conflicting BOM"), "{error}");
+    assert!(!dir.join("new.txt").exists());
+    assert_eq!(
+        std::fs::read(dir.join("shared.txt")).unwrap(),
+        b"1\n \n2\n \n3\n \n"
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn read_options_warn_only_after_opening_a_plain_data_file() {
     let dir = folder("read-options");
     let mut setup = session();

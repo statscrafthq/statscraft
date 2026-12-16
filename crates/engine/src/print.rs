@@ -158,8 +158,7 @@ fn pad(text: &str, width: usize) -> String {
 }
 
 /// The bytes of `text` in an encoding named on ENCODING.
-fn encode(text: &str, encoding: Option<&str>, bom: Option<bool>) -> Result<Vec<u8>, Error> {
-    let bom = bom.unwrap_or(encoding.is_some());
+fn encode(text: &str, encoding: Option<&str>, bom: bool) -> Result<Vec<u8>, Error> {
     let name = encoding.unwrap_or("UTF-8");
     let key: String = name
         .chars()
@@ -238,11 +237,7 @@ impl Engine {
                     self.case_outputs.push(CaseOutput::Lines {
                         file: print.outfile.clone(),
                         encoding: print.encoding.clone(),
-                        bom: if print.kind == PrintKind::Write {
-                            Some(print.bom.unwrap_or(true))
-                        } else {
-                            print.bom
-                        },
+                        bom: print.bom,
                         carriage: print.kind != PrintKind::Write,
                         eject: print.kind == PrintKind::PrintEject,
                         lines,
@@ -457,21 +452,29 @@ impl Engine {
                                     .iter()
                                     .filter(|i| matches!(i, FormatItem::Format(_)))
                                     .count();
-                                let repeat = formats == 1
-                                    && names.len() > 1
-                                    && !items.iter().any(|item| matches!(item, FormatItem::Tab(_)));
+                                let repeat = formats == 1 && names.len() > 1;
                                 if formats != names.len() && !repeat {
                                     return Err(Error(format!(
                                         "{} variables but {formats} formats. Give one format per \
-                                         variable when using an absolute tab, or one shared format",
+                                         variable or one shared format",
                                         names.len()
                                     )));
                                 }
                                 let repeats = if repeat { names.len() } else { 1 };
                                 let mut names = names.into_iter();
+                                if repeat {
+                                    for item in items {
+                                        if let FormatItem::Tab(column) = item {
+                                            cursor = *column as usize;
+                                        }
+                                    }
+                                }
                                 for item in (0..repeats).flat_map(|_| items) {
                                     match item {
-                                        FormatItem::Tab(column) => cursor = *column as usize,
+                                        FormatItem::Tab(column) if !repeat => {
+                                            cursor = *column as usize
+                                        }
+                                        FormatItem::Tab(_) => {}
                                         FormatItem::Skip(n) => cursor += *n as usize,
                                         FormatItem::Format(format) => {
                                             let name = names.next().expect("counted");
@@ -633,7 +636,7 @@ impl Engine {
             if let Some(outfile) = outfile {
                 let path = self.path(outfile);
                 if matches!(command, Command::Xsave(_)) {
-                    let destination = xsave_destination(path.clone());
+                    let destination = output_entry(path.clone());
                     saves.push((destinations.len(), path));
                     destinations.push(destination);
                 } else {
@@ -650,8 +653,17 @@ impl Engine {
 
     /// At the end of a case-by-case pass: shows the lines, writes the files.
     pub(crate) fn emit_case_output(&mut self, outputs: Vec<CaseOutput>) -> Result<(), Error> {
+        struct TextFile {
+            path: PathBuf,
+            entry: PathBuf,
+            encoding: Option<String>,
+            bom: Option<bool>,
+            default_bom: bool,
+            text: String,
+        }
         let mut tables: Vec<Table> = Vec::new();
-        let mut texts: Vec<(PathBuf, Option<String>, Option<bool>, String)> = Vec::new();
+        let mut texts: Vec<TextFile> = Vec::new();
+        let mut text_paths = std::collections::HashMap::new();
         let mut saves: Vec<(PathBuf, Box<Xsave>, Vec<Dataset>, bool)> = Vec::new();
         for output in outputs {
             match output {
@@ -682,14 +694,36 @@ impl Engine {
                     lines,
                 } => {
                     let path = self.path(&file);
-                    let at = match texts.iter().position(|t| t.0 == path) {
-                        Some(at) => at,
-                        None => {
-                            texts.push((path, encoding, bom, String::new()));
-                            texts.len() - 1
+                    let at = *text_paths.entry(path.clone()).or_insert_with(|| {
+                        let destination = output_entry(path.clone());
+                        match texts.iter().position(|t| {
+                            xsave_path::same_destination(&t.entry, &destination, None) == Some(true)
+                        }) {
+                            Some(at) => at,
+                            None => {
+                                texts.push(TextFile {
+                                    path: path.clone(),
+                                    entry: destination,
+                                    default_bom: !carriage || encoding.is_some(),
+                                    encoding,
+                                    bom: None,
+                                    text: String::new(),
+                                });
+                                texts.len() - 1
+                            }
                         }
-                    };
-                    let text = &mut texts[at].3;
+                    });
+                    let file = &mut texts[at];
+                    if let Some(bom) = bom {
+                        if file.bom.is_some_and(|earlier| earlier != bom) {
+                            return Err(Error(format!(
+                                "conflicting BOM settings for {} in one data pass",
+                                path.display()
+                            )));
+                        }
+                        file.bom = Some(bom);
+                    }
+                    let text = &mut file.text;
                     for (i, line) in lines.iter().enumerate() {
                         if carriage {
                             text.push(if eject && i == 0 { '1' } else { ' ' });
@@ -726,10 +760,14 @@ impl Engine {
             *allow_empty || parts.iter().any(|part| part.case_count() != 0)
         });
         let wrote_text = !texts.is_empty();
-        for (path, encoding, bom, text) in texts {
-            let bytes = encode(&text, encoding.as_deref(), bom)?;
-            statscraft_data::write_bytes(&path, &bytes)
-                .map_err(|e| Error(format!("{}: {e}", path.display())))?;
+        for file in texts {
+            let bytes = encode(
+                &file.text,
+                file.encoding.as_deref(),
+                file.bom.unwrap_or(file.default_bom),
+            )?;
+            statscraft_data::write_bytes(&file.path, &bytes)
+                .map_err(|e| Error(format!("{}: {e}", file.path.display())))?;
         }
         // A filesystem can assign a short name that matches a later target.
         let initially_absent = if saves.len() > 1 {
@@ -793,7 +831,7 @@ fn check_xsave_destinations<'a, P: AsRef<Path>>(
 }
 
 /// Identifies the output by its directory entry, following symlinks even when the file is new.
-fn xsave_destination(mut path: PathBuf) -> PathBuf {
+pub(crate) fn output_entry(mut path: PathBuf) -> PathBuf {
     let mut links = HashSet::new();
     loop {
         // Normalize ordinary Windows paths before the canonical parent adds a verbatim prefix.
@@ -831,7 +869,7 @@ fn snapshot_xsave_destinations<'a>(
     if wrote_text {
         let refreshed: Vec<_> = paths
             .clone()
-            .map(|path| xsave_destination(path.to_path_buf()))
+            .map(|path| output_entry(path.to_path_buf()))
             .collect();
         let staging_outputs = (!cfg!(windows)).then_some(refreshed.as_slice());
         check_xsave_destinations(paths.clone().zip(&refreshed), staging_outputs, false)
@@ -880,13 +918,13 @@ fn xsave_rechecks_aliases_created_by_queued_text() {
 #[test]
 fn xsave_destination_distinguishes_ordinary_and_verbatim_names() {
     let name = format!("statscraft-xsave-name-{}.sav", std::process::id());
-    let ordinary = xsave_destination(PathBuf::from(&name));
+    let ordinary = output_entry(PathBuf::from(&name));
     let folder = PathBuf::from(".").canonicalize().unwrap();
     for suffix in [".", " "] {
         let alias = format!("{name}{suffix}");
-        assert_eq!(xsave_destination(PathBuf::from(&alias)), ordinary);
+        assert_eq!(output_entry(PathBuf::from(&alias)), ordinary);
         let literal = folder.join(alias);
-        assert_eq!(xsave_destination(literal.clone()), literal);
+        assert_eq!(output_entry(literal.clone()), literal);
         assert_ne!(literal, ordinary);
     }
 }
