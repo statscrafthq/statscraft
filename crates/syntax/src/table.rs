@@ -493,8 +493,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  their file; later ones use the last one named. SAVE, MSAVE and WRITE write their files at END\n\
                  MATRIX; SAVE /OUTFILE=* replaces the active dataset then. GET of the active dataset reads the\n\
                  cases that FILTER and USE keep, and stops with an error under SPLIT FILE. A statement error\n\
-                 stops the program before its file writes. An error writing a file at END MATRIX points to\n\
-                 the statement that first named the file.",
+                 keeps earlier PRINT and DISPLAY tables and stops the program before its file writes.\n\
+                 A file error at END MATRIX keeps earlier completed writes and points to the statement\n\
+                 that first named the failing file.",
         example: "MATRIX.\nCOMPUTE A = {4, 2; 2, 3}.\nCALL EIGEN(A, V, E).\nPRINT E /TITLE='Eigenvalues'.\nPRINT INV(A) /FORMAT=F8.3.\nEND MATRIX.",
         parse: matrix::matrix_command,
     },
@@ -529,7 +530,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  The permissions option applies when the completed file replaces its destination. Choose\n\
                  read-only to remove write access or writeable to enable writing by the owner. Replacing a\n\
                  read-only file requires the writeable setting and permission from the operating system.\n\
-                 The only file version is 3. Files are saved without encryption.",
+                 The only file version is 3. Give 3 if VERSION is followed by an equals sign.\n\
+                 Files are saved without encryption.",
         example: "GET FILE='survey.sav'.\n\
                  SAVE OUTFILE='survey_copy.sav'.\n\
                  SAVE OUTFILE='satisfaction.sav' /KEEP=id region satisfaction /RENAME=(satisfaction = sat) /MAP.",
@@ -569,7 +571,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  range: low THRU high, LOWEST THRU high, low THRU HIGHEST (LO and HI also work).\n\
                  Empty parentheses clear the missing values. ALL names every variable; with values they must all\n\
                  be numeric or all strings, and ALL () clears them all. A string missing value holds at most 8\n\
-                 bytes. A date or time may be quoted in the variable's format, including at the ends of a range.",
+                 bytes. A date or time may be quoted in the variable's format. Range ends may mix\n\
+                 numbers and quoted dates or times.",
         example: "MISSING VALUES q1 q2 (98, 99) / income (LOWEST THRU -1, 999999) / plan ().",
         parse: commands::missing_values,
     },
@@ -673,9 +676,11 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  \x20    [/OUTFILE='path' | handle [INDEX=NO | YES] [SIZE=DEFAULT | value]]\n\
                  \x20    [/PASSPROTECT PASSWORD=NONE [ENCRYPTEDPW=NO | YES]].\n\
                  A is ascending (the default), D descending; a direction covers the variables before it.\n\
-                 System-missing sorts lowest. Cases with equal keys keep their order.\n\
+                 System-missing sorts lowest. Strings sort by character code. Cases with equal keys\n\
+                 keep their order.\n\
                  The last output path receives a data file with all sorted cases. Index settings have\n\
-                 no effect and produce a warning. Files are saved without encryption.",
+                 no effect and produce a warning. If writing fails, the case order, split and USE setting\n\
+                 stay as they were after the pending data pass. Files are saved without encryption.",
         example: "GET FILE='survey.sav'.\n\
                  SORT CASES BY spend (D).\n\
                  LIST id region spend /CASES=FROM 1 TO 5.\n\
@@ -7536,8 +7541,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  position. Variable labels and the file label keep 80 bytes (31 for Stata 4 and 5, with a\n\
                  warning). Value labels go with numeric variables, for whole values up to 2147483620 (80\n\
                  bytes each for Stata 6 to 8; for Stata 4 and 5 values from -32767 to 32766 and 8 bytes\n\
-                 each, with a warning). Dates\n\
-                 become %td days since 1960, dates with a time %tc milliseconds; times and other numbers\n\
+                 each, with a warning). Dates become %td days since 1960. Dates with a time of day\n\
+                 become %tc milliseconds since 1960 from VERSION=10 on. Earlier versions use %td\n\
+                 with the time stored as a fraction of a day. Time intervals and other numbers\n\
                  are plain. User-missing values stay valid values unless MISSING=RECODE. Text is UTF-8 from\n\
                  Stata 14 on, else in ENCODING (default: the system's code page).\n\
                  SAS: TYPE=SAS /VERSION=X writes a transport file (the layout of version 5, which SAS and\n\
@@ -7936,15 +7942,17 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  \x20     /[line] item [item ...] [/[line] ...].\n\
                  item: varlist, varlist first-last [(type[,decimals])], varlist (format list), 'text'\n\
                  [column], or * to end the variables a format applies to. Format list: formats such as\n\
-                 F8.2, n(...) repeats, Tn goes to column n, nX skips n columns. One format can be\n\
-                 shared by a variable list, including any relative skips. Lists with absolute tabs\n\
-                 need a format for each variable. System variables can appear in the list.\n\
+                 F8.2, n(...) repeats, Tn goes to column n, nX skips n columns. With one format\n\
+                 shared by a variable list, absolute tabs apply once and relative skips repeat for\n\
+                 each variable. System variables can appear in the list.\n\
                  A transformation: the lines appear when the data are next read, case by case, one line\n\
                  per slash. A variable in its own print format is followed by a blank; one with a given\n\
                  format or columns is not. System-missing shows as a period. OUTFILE writes the lines to a\n\
                  file, each starting with a blank (the carriage control), replaced on each data pass.\n\
                  TABLE shows where each variable goes. Named UTF encodings get a byte order mark unless\n\
-                 disabled. Default UTF-8 gets a mark only when explicitly requested.",
+                 disabled. Default UTF-8 gets a mark only when explicitly requested. Commands sharing\n\
+                 a file use the same explicit BOM choice. Conflicting choices stop the data pass\n\
+                 before writing.",
         example: "PRINT /id * name (A10) score (F6.2).",
         parse: output::print,
     },
@@ -7976,7 +7984,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  control. System-missing is written as blanks. Without OUTFILE the lines go to the output.\n\
                  The file is replaced on each data pass; commands that name the same file in one pass\n\
                  write to it in case order. The default encoding is UTF-8. UTF-8 and UTF-16 files start\n\
-                 with a byte order mark unless disabled. Code-page files have no mark.",
+                 with a byte order mark unless disabled. Code-page files have no mark. File output\n\
+                 follows the shared BOM rules of PRINT.",
         example: "WRITE OUTFILE='scores.txt' /id (F4) score (F6.2).",
         parse: output::write,
     },

@@ -1008,6 +1008,10 @@ pub struct Engine {
     row: Option<Box<rows::Row>>,
     /// Tables of the case-by-case pass, shown with the command that ended it.
     flushed: Vec<Table>,
+    /// Completed tables from the failed command in a session run.
+    stopped_tables: Vec<Table>,
+    /// The successful data file commits of a session run, in order.
+    saved_data_files: Option<Vec<String>>,
     /// A LOOP whose commands are being collected.
     collecting: Option<loops::Collecting>,
     /// How many loops are running.
@@ -1172,7 +1176,15 @@ impl Engine {
         compression: Option<statscraft_data::SavCompression>,
     ) -> Result<(), Error> {
         self.warn_sav(path, data.write_sav_as_with_warning(path, compression)?);
+        self.record_data_file(path);
         Ok(())
+    }
+
+    fn record_data_file(&mut self, path: &std::path::Path) {
+        if let Some(files) = &mut self.saved_data_files {
+            let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+            files.push(print::output_entry(path).display().to_string());
+        }
     }
 
     fn warn_sav(&mut self, path: &std::path::Path, warning: Option<&str>) {
@@ -1307,8 +1319,23 @@ impl Engine {
         if self.domain.depth == 0 {
             self.finish_domain_warning(result.is_ok());
         }
-        let mut tables = result?;
-        for table in &mut tables {
+        let mut tables = match result {
+            Ok(tables) => tables,
+            Err(error) => {
+                if self.domain.depth == 0 && self.saved_data_files.is_some() {
+                    let mut tables = std::mem::take(&mut self.flushed);
+                    self.prepare_tables(command, &mut tables);
+                    self.stopped_tables = tables;
+                }
+                return Err(error);
+            }
+        };
+        self.prepare_tables(command, &mut tables);
+        Ok(tables)
+    }
+
+    fn prepare_tables(&mut self, command: &Command, tables: &mut [Table]) {
+        for table in tables.iter_mut() {
             table.title = title_line(&table.title);
             self.mark_written_values(table);
         }
@@ -1324,7 +1351,6 @@ impl Engine {
             }
         }
         tables.iter_mut().for_each(significance_formats);
-        Ok(tables)
     }
 
     fn finish_domain_warning(&mut self, completed: bool) {
@@ -1672,6 +1698,7 @@ impl Engine {
                             &path,
                             data.write_sav_atomically_with_warning(&path, compression, *read_only)?,
                         );
+                        self.record_data_file(&path);
                     } else {
                         self.write_sav_file(&data, &path, compression)?;
                     }
@@ -2142,10 +2169,33 @@ impl Engine {
             } => {
                 self.not_temporary("SORT CASES")?;
                 self.begin_pass()?;
-                self.sort_cases(keys)?;
+                let was_split = self.active()?.split_file().is_some();
+                let sort = |engine: &mut Self| -> Result<(), Error> {
+                    engine.sort_cases(keys)?;
+                    if was_split {
+                        engine.active_mut()?.set_split_file(None)?;
+                    }
+                    Ok(())
+                };
+                let written = if let Some(outfile) = outfile
+                    && !self.dry_run
+                {
+                    let path = self.path(outfile);
+                    let mut warning = None;
+                    self.all_or_nothing(|engine| {
+                        sort(engine)?;
+                        warning = engine
+                            .active()?
+                            .write_sav_atomically_with_warning(&path, None, None)?;
+                        Ok(())
+                    })?;
+                    Some((path, warning))
+                } else {
+                    sort(self)?;
+                    None
+                };
                 self.ts_use = None;
-                if self.active()?.split_file().is_some() {
-                    self.active_mut()?.set_split_file(None)?;
+                if was_split {
                     self.warn("SORT CASES turns SPLIT FILE off; give SPLIT FILE again to split");
                 }
                 if !unused_index_options.is_empty() {
@@ -2154,14 +2204,9 @@ impl Engine {
                         "SORT CASES writes the file without an index and ignores {options}"
                     ));
                 }
-                if let Some(outfile) = outfile
-                    && !self.dry_run
-                {
-                    let path = self.path(outfile);
-                    let warning = self
-                        .active()?
-                        .write_sav_atomically_with_warning(&path, None, None)?;
+                if let Some((path, warning)) = written {
                     self.warn_sav(&path, warning);
+                    self.record_data_file(&path);
                 }
             }
             Command::RenameVariables(groups) => {
@@ -2581,9 +2626,9 @@ fn missing(
         Bound::Number(n) => *n,
     };
     let (mut numbers, mut strings, mut range) = (Vec::new(), Vec::new(), None);
-    let read_end = |text: &Option<String>, default| match text {
+    let read_end = |value: &Option<syntax::Value>, default| match value {
         None => Ok(default),
-        Some(text) => match read(&syntax::Value::String(text.clone()))? {
+        Some(value) => match read(value)? {
             Value::Number(number) => Ok(number),
             Value::String(_) => Err(Error(
                 "quoted range ends require a date or time variable".into(),

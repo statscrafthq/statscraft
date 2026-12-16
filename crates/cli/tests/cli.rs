@@ -273,6 +273,180 @@ fn a_failing_run_saves_nothing() {
 }
 
 #[test]
+fn a_stopped_run_keeps_tables_and_commit_history() {
+    let dir = Workdir::new("stopped-history");
+    let data = "DATA LIST LIST /score.\nBEGIN DATA\n13\n27\nEND DATA.";
+    dir.ok(&["run", "-s", "scores", "-e", data]);
+    std::fs::create_dir(dir.0.join("other")).unwrap();
+    let syntax = "FREQUENCIES score.\nFILE HANDLE dest /NAME='scores.sav'.\n\
+                  SAVE OUTFILE=dest.\nERASE FILE='scores.sav'.\nCD 'other'.\n\
+                  SORT CASES BY score (D) /OUTFILE='scores.sav'.\n\
+                  SAVE TRANSLATE OUTFILE='scores.csv' /TYPE=CSV.\n\
+                  WRITE OUTFILE='lines.txt' /score.\n\
+                  XSAVE OUTFILE='cases.sav'.\nCOMPUTE nonexistent = unknown.";
+    let out = dir.run(&["run", "-s", "scores", "--json", "-e", syntax]);
+    assert!(!out.status.success());
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["ok"], false);
+    assert_eq!(report["saved"], false);
+    assert_eq!(report["errors"][0]["command"], "COMPUTE", "{report}");
+    assert!(
+        !report["commands"][0]["tables"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    let base = dir.0.canonicalize().unwrap();
+    let expected = [
+        base.join("scores.sav"),
+        base.join("other").join("scores.sav"),
+        base.join("other").join("scores.csv"),
+    ]
+    .map(|path| path.display().to_string());
+    assert_eq!(report["saved_data_files"], serde_json::json!(expected));
+    assert!(!dir.0.join("scores.sav").exists());
+    assert!(!dir.0.join("other/cases.sav").exists());
+    assert!(report["trail"].is_null());
+    assert!(
+        dir.ok(&["run", "-s", "scores", "-e", "LIST score."])
+            .contains("13")
+    );
+}
+
+#[test]
+fn data_commit_history_resolves_aliases_and_excludes_checks_and_text_writes() {
+    let dir = Workdir::new("commit-history");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("portable.por", dir.0.join("alias.por")).unwrap();
+    #[cfg(unix)]
+    let portable = "alias.por";
+    #[cfg(not(unix))]
+    let portable = "portable.por";
+    let syntax = format!(
+        "DATA LIST LIST /score.\nBEGIN DATA\n13\n27\nEND DATA.\n\
+         SAVE CODEPAGE OUT='alternate.sav' /ENCODING='1252'.\n\
+         EXPORT OUTFILE='{portable}'.\nXSAVE OUTFILE='cases.sav'.\n\
+         WRITE OUTFILE='lines.txt' /score."
+    );
+    let check = dir.json(&["check", "--json", "-e", &syntax]);
+    assert!(
+        check["saved_data_files"]
+            .as_array()
+            .is_none_or(Vec::is_empty)
+    );
+    assert!(!dir.0.join("alternate.sav").exists());
+    assert!(!dir.0.join("portable.por").exists());
+    assert!(!dir.0.join("cases.sav").exists());
+    let run = dir.json(&["run", "--json", "-e", &syntax]);
+    let base = dir.0.canonicalize().unwrap();
+    let paths = ["alternate.sav", "portable.por", "cases.sav"]
+        .map(|name| base.join(name).display().to_string());
+    assert_eq!(run["saved_data_files"], serde_json::json!(paths));
+    assert!(dir.0.join("lines.txt").is_file());
+}
+
+#[test]
+fn a_stopped_matrix_keeps_tables_and_only_committed_files() {
+    let dir = Workdir::new("stopped-matrix");
+    let check = |tail, line| {
+        let syntax = format!(
+            "SET DECIMAL=COMMA.\nMATRIX.\nPRINT {{13.5, 27}} /FORMAT=F7.1.\n\
+             SAVE {{13, 27}} /OUTFILE='values.sav' /VARIABLES=west east.\n{tail}\nEND MATRIX."
+        );
+        let out = dir.run(&["run", "--json", "-e", &syntax]);
+        assert!(!out.status.success());
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["errors"][0]["line"], line, "{report}");
+        let matrix = &report["commands"][1];
+        assert_eq!(matrix["name"], "MATRIX");
+        assert_eq!(matrix["tables"][0]["rows"][0][1], 13.5);
+        assert_eq!(matrix["tables"][0]["decimal_comma"], true);
+        report
+    };
+    let early = check("PRINT nonexistent.", 5);
+    assert!(
+        early["saved_data_files"]
+            .as_array()
+            .is_none_or(Vec::is_empty)
+    );
+    let path = dir.0.join("values.sav");
+    assert!(!path.exists());
+    let late = check(
+        "SAVE {51} /OUTFILE='missing/values.sav' /VARIABLES=west.",
+        5,
+    );
+    assert_eq!(
+        late["saved_data_files"],
+        serde_json::json!([path.canonicalize().unwrap().display().to_string()])
+    );
+    assert!(
+        dir.ok(&["run", "-e", "GET FILE='values.sav'.\nLIST."])
+            .contains("27")
+    );
+}
+
+#[test]
+fn a_stopped_workbook_preserves_existing_entries_and_the_original_error() {
+    let dir = Workdir::new("stopped-workbook");
+    let syntax = "DATA LIST LIST /score.\nBEGIN DATA\n13\n27\nEND DATA.\n\
+                  FREQUENCIES score.\nFREQUENCIES unknown.";
+    let stopped = |path| {
+        let out = dir.run(&[
+            "run",
+            "--json",
+            "--xlsx",
+            path,
+            "--xlsx-one-sheet",
+            "-e",
+            syntax,
+        ]);
+        assert!(!out.status.success());
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["errors"][0]["command"], "FREQUENCIES");
+        assert_eq!(report["errors"][0]["line"], 7);
+        assert!(
+            report["errors"][0]["message"]
+                .as_str()
+                .unwrap()
+                .contains("unknown")
+        );
+        report
+    };
+    let good = stopped("new.xlsx");
+    assert_eq!(good["errors"].as_array().unwrap().len(), 1);
+    let book = dir.0.join("new.xlsx");
+    assert_eq!(sheet_names(&book), ["Tables", "Run stopped"]);
+    let bytes = std::fs::read(&book).unwrap();
+    for path in ["new.xlsx", "missing/nowhere.xlsx"] {
+        let stopped = stopped(path);
+        assert_eq!(stopped["errors"][1]["kind"], "file", "{stopped}");
+    }
+    assert_eq!(std::fs::read(&book).unwrap(), bytes);
+    #[cfg(unix)]
+    {
+        let link = dir.0.join("dangling.xlsx");
+        std::os::unix::fs::symlink("no-target.xlsx", &link).unwrap();
+        assert_eq!(stopped("dangling.xlsx")["errors"][1]["kind"], "file");
+        assert!(std::fs::symlink_metadata(link).unwrap().is_symlink());
+        assert!(!dir.0.join("no-target.xlsx").exists());
+    }
+
+    let parse = dir.run(&[
+        "run",
+        "--json",
+        "--xlsx",
+        "parse.xlsx",
+        "-e",
+        "ECHO 'early'.\nCOMPUTE =.",
+    ]);
+    assert!(!parse.status.success());
+    let report: serde_json::Value = serde_json::from_slice(&parse.stdout).unwrap();
+    assert_eq!(report["errors"][0]["kind"], "syntax");
+    assert!(report["commands"].as_array().is_none_or(Vec::is_empty));
+    assert!(!dir.0.join("parse.xlsx").exists());
+}
+
+#[test]
 fn check_reports_problems_without_changing_the_session() {
     let dir = Workdir::new("check");
     dir.ok(&["run", "-s", "t1", "-e", &get_fixture("survey_basic.sav")]);

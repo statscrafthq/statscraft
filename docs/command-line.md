@@ -89,7 +89,7 @@ statscraft run -s demo -e "FREQUENCIES VARIABLES=gender."
 echo "DESCRIPTIVES VARIABLES=age spend." | statscraft run -s demo -
 ```
 
-For the session and the workbook a run is all or nothing. When any command fails, nothing is saved: not the session, not the workbook. Files that earlier commands wrote or deleted (`SAVE`, `WRITE`, `ERASE` and the like) stay written or deleted.
+The whole selection is parsed before execution. If execution stops, the completed tables and charts are returned with the original error. The session data and settings roll back. Files already written or deleted by the syntax stay written or deleted.
 
 ## check
 
@@ -209,7 +209,7 @@ statscraft run -s gui -e "FREQUENCIES VARIABLES=region." --xlsx region.xlsx
 
 Every table and chart of the run goes into the workbook, one sheet per table, named after its title. `--xlsx-one-sheet` puts them all on one sheet `Tables`, one below the other. `--xlsx-no-titles` leaves out the title row above each table and chart, for example to stack custom tables on one sheet. The workbook looks as the window's export makes it: see [Exporting all output](window.md#exporting-all-output). The text output on the terminal is the same as without `--xlsx`.
 
-A workbook that cannot be written fails the run, and the session is then not saved.
+A workbook that cannot be written fails the run, and the session is then not saved. When execution stops with an error, the workbook includes the completed output and a separate `Run stopped` sheet. The completed workbook is published only if its requested path is free. If publication fails, the export error follows the original error.
 
 To collect the tables of several runs in one workbook, end the last run with OUTPUT EXPORT, which writes the whole output document of the session: `OUTPUT EXPORT /XLSX DOCUMENTFILE='all.xlsx'.` OUTPUT EXPORT also writes Word documents (/DOC), presentations (/PPT), web pages (/HTML) and picture files of the charts (see [Chart pictures](#chart-pictures)).
 
@@ -572,10 +572,11 @@ On any failure `--json` prints this on standard output, and the exit code is 1:
 | `expected` | for syntax errors, what would have been valid at that point |
 | `hint` | a suggestion, such as `"did you mean FREQUENCIES?"` |
 
-More examples:
+After an execution error, `commands` also holds the output completed before the failure. The first entry in `errors` is the original failure. A parse error has no command output because execution has not started. The optional `saved_data_files` lists successful data exports in write order, using absolute paths with file handles and aliases resolved. It covers SAVE, SAVE CODEPAGE, SAVE TRANSLATE, EXPORT, SORT CASES OUTFILE, XSAVE, and MATRIX SAVE or MSAVE to files. A write remains in the history if the file is later erased.
+
+A parse error can point to an unknown command.
 
 ```json
-{"ok":false,"errors":[{"kind":"run","message":"unknown variable agee","command":"FREQUENCIES","line":2}],"saved":false}
 {"ok":false,"errors":[{"kind":"syntax","message":"unknown command FREQUENCIS","line":1,"column":1,"hint":"did you mean FREQUENCIES?"}],"saved":false}
 ```
 

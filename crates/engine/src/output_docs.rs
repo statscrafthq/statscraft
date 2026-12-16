@@ -325,6 +325,13 @@ pub struct KeptDocument {
     pub items: Vec<output_file::Item>,
 }
 
+fn output_items(tables: &[Table], charts: &[crate::Chart]) -> Vec<output_file::Item> {
+    use output_file::Item;
+    let tables = tables.iter().map(|t| Item::Table(Arc::new(t.clone())));
+    let charts = charts.iter().map(|c| Item::Chart(Arc::new(c.clone())));
+    tables.chain(charts).collect()
+}
+
 impl Engine {
     /// Adds the tables and the charts of one command (those it made so far, before
     /// `take_charts`), with its syntax and warnings, to the designated document and returns its
@@ -340,12 +347,47 @@ impl Engine {
         if tables.is_empty() && self.charts.is_empty() {
             return None;
         }
+        let items = output_items(tables, &self.charts);
+        Some(Self::record_command(
+            &mut self.documents,
+            command,
+            syntax,
+            self.warnings.clone(),
+            items,
+            append,
+        ))
+    }
+
+    /// Keep the completed tables and charts in the retained session's output document.
+    pub(crate) fn record_stopped_command(
+        &mut self,
+        command: &mut crate::session::CommandResult,
+        syntax: &str,
+    ) {
+        command.opened = None;
+        command.modified.clear();
+        let items = output_items(&command.tables, &command.charts);
+        command.document = (!items.is_empty()).then(|| {
+            Self::record_command(
+                &mut self.documents,
+                &command.name,
+                syntax,
+                command.warnings.clone(),
+                items,
+                false,
+            )
+        });
+    }
+
+    fn record_command(
+        documents: &mut Documents,
+        command: &str,
+        syntax: &str,
+        warnings: Vec<String>,
+        items: Vec<output_file::Item>,
+        append: bool,
+    ) -> String {
         use output_file::Item as Out;
-        let tables = tables.iter().map(|t| Out::Table(Arc::new(t.clone())));
-        let charts = self.charts.iter().map(|c| Out::Chart(Arc::new(c.clone())));
-        let items: Vec<Out> = tables.chain(charts).collect();
-        let warnings = self.warnings.clone();
-        let documents = &mut self.documents;
         let at = documents.designated();
         let document = &mut documents.open[at];
         document.changed = true;
@@ -360,7 +402,7 @@ impl Engine {
                 items,
             })),
         }
-        Some(document.name.clone())
+        document.name.clone()
     }
 
     /// The open output documents, in the order they were opened.

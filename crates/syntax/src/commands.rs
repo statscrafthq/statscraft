@@ -130,8 +130,12 @@ pub(crate) fn save(p: &mut Parser) -> PResult<Command> {
             continue;
         }
         if p.eat_keyword("VERSION") {
-            p.eat(Punct::Eq);
-            if p.number().is_some_and(|version| version != 3.0) {
+            let has_equals = p.eat(Punct::Eq);
+            let version = p.number();
+            if has_equals && version.is_none() {
+                return Err(p.unexpected(&["3"]));
+            }
+            if version.is_some_and(|version| version != 3.0) {
                 return Err(SyntaxError::new(
                     p.span_from(start),
                     "SAVE supports VERSION=3 only",
@@ -255,7 +259,7 @@ pub(crate) fn missing_values(p: &mut Parser) -> PResult<Command> {
     groups(p, |p| {
         let start = p.pos;
         let mut values = Vec::new();
-        while let Some(value) = missing_value(p)? {
+        while let Some(value) = p.value_or_range_with_quotes(true)? {
             values.push(value);
             p.eat(Punct::Comma);
         }
@@ -276,29 +280,6 @@ pub(crate) fn missing_values(p: &mut Parser) -> PResult<Command> {
         Ok(values)
     })
     .map(Command::MissingValues)
-}
-
-fn missing_value(p: &mut Parser) -> PResult<Option<MissingValue>> {
-    let start = p.pos;
-    let low = if p.eat_word("LO") || p.eat_keyword("LOWEST") {
-        None
-    } else if let Some(TokenKind::Str(text)) = p.peek() {
-        let text = text.clone();
-        p.pos += 1;
-        Some(text)
-    } else {
-        return p.value_or_range();
-    };
-    if !p.eat_keyword("THRU") || (low.is_none() && !matches!(p.peek(), Some(TokenKind::Str(_)))) {
-        p.pos = start;
-        return p.value_or_range();
-    }
-    let high = if p.eat_word("HI") || p.eat_keyword("HIGHEST") {
-        None
-    } else {
-        Some(p.string("a quoted value or HIGHEST")?)
-    };
-    Ok(Some(MissingValue::QuotedRange(low, high)))
 }
 
 pub(crate) fn variable_level(p: &mut Parser) -> PResult<Command> {

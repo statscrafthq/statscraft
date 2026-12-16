@@ -576,6 +576,10 @@ fn get_file() {
 fn save_accepts_default_format_and_permissions() {
     one("SAV OUT='gauge.sav' /VER /PER=REA /PASS PASS=NONE.");
     one("SAVE OUT='gauge.sav' /VERSION=3 /PERMISSIONS=WRITEABLE.");
+    one("SAVE OUT='gauge.sav' /VERSION 3.");
+    for bad in ["/VERSION=", "/VER= /KEEP=all"] {
+        assert_eq!(err(&format!("SAVE OUT='gauge.sav' {bad}.")).expected, ["3"]);
+    }
     assert!(
         err("SAVE OUT='gauge.sav' /VERSION=2.")
             .message

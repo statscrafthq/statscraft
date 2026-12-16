@@ -278,6 +278,7 @@ impl Engine {
             _ => self.write_text(&data, command, &path),
         };
         written.map_err(fail)?;
+        self.record_data_file(&path);
         Ok(tables)
     }
 

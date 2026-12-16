@@ -1224,7 +1224,8 @@ impl App {
         self.windows_closed(root, &closed);
     }
 
-    fn finish(&mut self, after: After, mut result: Result<RunResult, Vec<Failure>>) {
+    fn finish(&mut self, after: After, result: Result<RunResult, Vec<Failure>>) {
+        let mut result = result.or_else(|errors| self.session.stopped_result(errors));
         self.view.data_changed();
         for view in self.windows.data_views() {
             view.data_resize = None;
@@ -1251,6 +1252,7 @@ impl App {
                 // changed nothing
                 if request.action == Action::Run
                     && let Ok(r) = &mut result
+                    && r.ok
                 {
                     let syntax = live::last_syntax(&self.session);
                     r.trail = Some(live::keep_trail(&mut self.windows, &syntax));
@@ -1294,7 +1296,9 @@ impl App {
                 self.show(result, "syntax editor", Some(id));
             }
             After::Window((request, reply), id) => {
-                if let Ok(r) = &mut result {
+                if let Ok(r) = &mut result
+                    && r.ok
+                {
                     let name = self
                         .windows
                         .syntax(id)
@@ -1397,9 +1401,14 @@ impl App {
         editor: Option<WindowId>,
     ) -> bool {
         let from_editor = editor.is_some();
+        let errors = match &result {
+            Ok(r) => &r.errors,
+            Err(errors) => errors,
+        };
         if let Some(w) = editor.and_then(|id| self.windows.syntax_mut(id)) {
-            w.errors = result.as_ref().err().cloned().unwrap_or_default();
+            w.errors = errors.clone();
         }
+        let stopped = (!errors.is_empty()).then(|| error_text(errors));
         match result.map(|r| r.commands) {
             Ok(outputs) => {
                 let mut shown = None;
@@ -1421,6 +1430,10 @@ impl App {
                 }
                 if let Some(id) = shown {
                     self.front(id);
+                }
+                if let Some(message) = stopped {
+                    self.status = Err(message);
+                    return false;
                 }
                 let last = self.session.log.last();
                 let summary = last.and_then(|e| e.result.as_ref().ok());

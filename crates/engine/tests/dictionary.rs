@@ -2,6 +2,7 @@
 
 use crate::common::{numbers, strings};
 use statscraft_data::{Dataset, Value};
+use statscraft_engine::Engine;
 use statscraft_engine::session::{RunResult, Session};
 use std::fmt::Write;
 
@@ -575,6 +576,83 @@ fn sort_cases_outfile_saves_all_sorted_rows_and_reports_document_loss() {
 }
 
 #[test]
+fn failed_sort_outfile_keeps_order_split_and_use_after_the_data_pass() {
+    let dir = temp_dir("failed-sort-state");
+    let mut engine = Engine::with_dataset(None);
+    engine.work_dir = Some(dir.clone());
+    let execute = |engine: &mut Engine, syntax: &str| {
+        let (commands, errors) = statscraft_syntax::parse(syntax);
+        assert!(errors.is_empty(), "{errors:?}");
+        for parsed in commands {
+            engine.execute(&parsed.command)?;
+        }
+        Ok::<(), statscraft_engine::Error>(())
+    };
+    execute(&mut engine, SELECTION_DATA).unwrap();
+    execute(
+        &mut engine,
+        "SPLIT FILE LAYERED BY spare.\nUSE 2 THRU 4.\nPRINT /id.\nCOMPUTE id = id + 1.",
+    )
+    .unwrap();
+    let error = execute(
+        &mut engine,
+        "SORT CASES id (D) /OUTFILE='absent/levels.sav' INDEX=YES.",
+    )
+    .unwrap_err();
+    assert!(error.0.contains("absent"), "{error}");
+    let original = [44.0, 20.0, 88.0, 28.0, 65.0, 53.0].map(Some);
+    let data = engine.dataset().unwrap();
+    assert_eq!(numbers(data, "id"), original);
+    assert_eq!(data.split_file().unwrap().variables, ["spare"]);
+    assert!(engine.warnings().is_empty(), "{:?}", engine.warnings());
+    assert!(!dir.join("absent").exists());
+    execute(
+        &mut engine,
+        "SAVE OUTFILE='selected.sav' /UNSELECTED=DELETE.",
+    )
+    .unwrap();
+    let selected = Dataset::read_sav(dir.join("selected.sav")).unwrap();
+    assert_eq!(numbers(&selected, "id"), [20.0, 88.0, 28.0].map(Some));
+
+    execute(&mut engine, "SORT CASES id (D) /OUTFILE='levels.sav'.").unwrap();
+    let sorted = [88.0, 65.0, 53.0, 44.0, 28.0, 20.0].map(Some);
+    let data = engine.dataset().unwrap();
+    assert_eq!(numbers(data, "id"), sorted);
+    assert!(data.split_file().is_none());
+    assert!(
+        engine
+            .warnings()
+            .iter()
+            .any(|w| w.contains("turns SPLIT FILE off"))
+    );
+    assert_eq!(
+        numbers(&Dataset::read_sav(dir.join("levels.sav")).unwrap(), "id"),
+        sorted
+    );
+    execute(
+        &mut engine,
+        "SAVE OUTFILE='after-sort.sav' /UNSELECTED=DELETE.",
+    )
+    .unwrap();
+    let after = Dataset::read_sav(dir.join("after-sort.sav")).unwrap();
+    assert_eq!(numbers(&after, "id"), sorted);
+
+    let mut session = Session::with_dataset(Some(after));
+    session.set_work_dir(dir.clone()).unwrap();
+    let errors = session
+        .run("SORT CASES id /OUTFILE='absent/levels.sav'.", None)
+        .unwrap_err();
+    assert!(
+        session
+            .stopped_result(errors)
+            .unwrap()
+            .saved_data_files
+            .is_empty()
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn unselected_delete_keeps_sav_document_warnings() {
     let dir = temp_dir("unselected-document-warning");
     for (writer, name, extra) in &SELECTION_WRITERS {
@@ -917,6 +995,28 @@ fn display_only_lists_scratch_variables_when_requested() {
 }
 
 #[test]
+fn malformed_save_version_leaves_destinations_alone() {
+    let dir = temp_dir("missing-save-version");
+    let mut s = session();
+    s.set_work_dir(dir.clone()).unwrap();
+    run(&mut s, "SAVE OUT='current.sav' /VERSION.");
+    let current = dir.join("current.sav");
+    let bytes = std::fs::read(&current).unwrap();
+    for (name, args) in [
+        ("current.sav", "/VERSION="),
+        ("absent.sav", "/VER= /KEEP=all"),
+    ] {
+        let error = s
+            .run(&format!("SAVE OUT='{name}' {args}."), None)
+            .unwrap_err();
+        assert_eq!(error[0].kind, "syntax", "{error:?}");
+    }
+    assert_eq!(std::fs::read(current).unwrap(), bytes);
+    assert!(!dir.join("absent.sav").exists());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn dictionary_reads_quoted_dates_and_time_ranges() {
     let mut s = Session::default();
     run(
@@ -954,6 +1054,48 @@ fn dictionary_reads_quoted_dates_and_time_ranges() {
         .unwrap_err();
     assert!(errors[0].message.contains("DATE11"), "{errors:?}");
     assert!(s.dataset().unwrap() == &before);
+}
+
+#[test]
+fn missing_date_and_time_ranges_mix_numeric_and_quoted_bounds() {
+    let mut s = Session::default();
+    run(
+        &mut s,
+        "DATA LIST LIST /day clock raw (F20) text (A14).\nBEGIN DATA\n0 0 0 marker\nEND DATA.\n\
+         FORMATS day (DATE11) clock (TIME8).\n\
+         MISSING VALUES day (13646534400 THRU '25-MAR-2015') / clock ('1:00:00' THRU 7200).",
+    );
+    let data = s.dataset().unwrap();
+    let day = data.variable("day").unwrap();
+    assert!(!day.is_user_missing(13_646_534_399.0));
+    assert!(day.is_user_missing(13_646_534_400.0));
+    assert!(day.is_user_missing(13_646_620_800.0));
+    assert!(!day.is_user_missing(13_646_620_801.0));
+    let clock = data.variable("clock").unwrap();
+    assert!(!clock.is_user_missing(3599.0));
+    assert!(clock.is_user_missing(3600.0));
+    assert!(clock.is_user_missing(7200.0));
+    assert!(!clock.is_user_missing(7201.0));
+    let before = data.clone();
+    for bad in [
+        "raw (0 THRU '25-MAR-2015')",
+        "day ('32-MAR-2015' THRU 13646620800)",
+        "text ('a' THRU 2)",
+    ] {
+        assert!(s.run(&format!("MISSING VALUES {bad}."), None).is_err());
+        assert!(s.dataset().unwrap() == &before);
+    }
+    run(
+        &mut s,
+        "MISSING VALUES day ('25-MAR-2015' THRU HI) / clock (LO THRU '1:00:00').",
+    );
+    let data = s.dataset().unwrap();
+    assert!(
+        data.variable("day")
+            .unwrap()
+            .is_user_missing(13_646_620_801.0)
+    );
+    assert!(data.variable("clock").unwrap().is_user_missing(3599.0));
 }
 
 #[test]

@@ -375,9 +375,40 @@ pub fn reply(result: &mut Result<RunResult, Vec<Failure>>, request: &Request) ->
     match result {
         Ok(result) => {
             result.session = Some(SESSION.into());
+            if !result.ok {
+                let mut errors = result.errors.clone();
+                if let Some(first) = errors.first_mut() {
+                    first.stopped_run = Some(serde_json::to_string(result).expect("plain data"));
+                }
+                return Err(errors);
+            }
             Ok(result.output(request.json, request.action == Action::Check))
         }
         Err(errors) => Err(errors.clone()),
+    }
+}
+
+/// Reads the run reply, including a partial report carried by an error from a newer window.
+pub fn run_response(response: Response) -> Result<RunResult, Vec<Failure>> {
+    match response {
+        Ok(text) => serde_json::from_str(&text).map_err(|e| {
+            vec![Failure::plain(
+                "session",
+                format!("reply of the window: {e}"),
+            )]
+        }),
+        Err(mut errors) => {
+            let stopped = errors
+                .first_mut()
+                .and_then(|error| error.stopped_run.take());
+            match stopped.and_then(|text| serde_json::from_str::<RunResult>(&text).ok()) {
+                Some(mut result) if !result.ok => {
+                    result.errors = errors;
+                    Ok(result)
+                }
+                _ => Err(errors),
+            }
+        }
     }
 }
 
@@ -414,7 +445,13 @@ pub fn redone(syntax: Option<String>) -> Response {
 pub fn answer(session: &mut Session, request: &Request) -> Response {
     match request.action {
         Action::Describe => describe(session, request.json),
-        Action::Run | Action::Check => reply(&mut request.run_or_check(session), request),
+        Action::Run | Action::Check => {
+            let mut result = request.run_or_check(session);
+            if request.action == Action::Run {
+                result = result.or_else(|errors| session.stopped_result(errors));
+            }
+            reply(&mut result, request)
+        }
         _ => Err(window_failure("this session has no syntax windows")),
     }
 }
@@ -880,8 +917,12 @@ impl Desk {
     pub fn answer(&mut self, request: &Request) -> Response {
         match request.action {
             Action::Run => {
-                let mut result = request.run_or_check(&mut self.session);
-                if let Ok(result) = &mut result {
+                let mut result = request
+                    .run_or_check(&mut self.session)
+                    .or_else(|errors| self.session.stopped_result(errors));
+                if let Ok(result) = &mut result
+                    && result.ok
+                {
                     let syntax = last_syntax(&self.session);
                     result.trail = Some(keep_trail(self, &syntax));
                 }
@@ -897,8 +938,13 @@ impl Desk {
                 if let (None, Some(dir)) = (own, caller) {
                     self.session.set_work_dir(dir.to_path_buf())?;
                 }
-                let mut result = self.session.run(&text, request.lines);
-                if let Ok(result) = &mut result {
+                let mut result = self
+                    .session
+                    .run(&text, request.lines)
+                    .or_else(|errors| self.session.stopped_result(errors));
+                if let Ok(result) = &mut result
+                    && result.ok
+                {
                     // the window's own text is the trail of this run
                     result.trail = Some(format!("syntax window {}", window.name));
                 }

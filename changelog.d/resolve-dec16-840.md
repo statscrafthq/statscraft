@@ -7,3 +7,8 @@
 * Small table results display more digits when needed. Excel writes the original numbers with the matching display precision.
 * PRINT and WRITE handle system variables, early column skips, and shared formats with relative spacing. WRITE adds a Unicode byte order mark by default, and DATA LIST skips a leading UTF-8 mark.
 * An error writing a file at END MATRIX points to the statement that requested the file.
+* SAVE requires a version number after an explicit equals sign.
+* MISSING VALUES accepts a mix of numeric and quoted date or time endpoints.
+* Shared PRINT and WRITE formats apply absolute tabs once and repeat relative skips. Commands that share a text file must agree on an explicit byte order mark.
+* Stopped runs keep completed tables and report data files already written. A stopped Excel export uses a free destination and includes a Run stopped sheet.
+* A failed SORT CASES file write preserves the case order, split and USE setting from the completed data pass.

@@ -153,6 +153,29 @@ fn the_window_answers_exactly_like_a_file_session() {
 }
 
 #[test]
+fn a_stopped_window_run_preserves_wire_failure_and_delivers_completed_tables() {
+    let dir = Workdir::new("stopped-live");
+    let _server = start_window(&dir.endpoint());
+    let source = "ECHO 'finished'.\nFREQUENCIES unknown.";
+    let request = Request {
+        action: Action::Run,
+        source: source.into(),
+        json: true,
+        cwd: Some(dir.0.clone()),
+        ..Request::default()
+    };
+    let reply = live::send(&dir.endpoint(), request);
+    assert!(reply.is_err(), "older clients must see a failure");
+    let result = live::run_response(reply).unwrap();
+    assert!(!result.ok);
+    assert_eq!(result.errors[0].command.as_deref(), Some("FREQUENCIES"));
+    assert_eq!(result.commands[0].name, "ECHO");
+    let out = dir.cli(&["run", "-s", "gui", "-e", source]);
+    let (ok, stdout, stderr) = text(&out);
+    assert!(!ok && stdout.contains("finished") && stderr.contains("FREQUENCIES"));
+}
+
+#[test]
 fn a_request_without_the_token_is_refused() {
     let dir = Workdir::new("token");
     let _server = start_window(&dir.endpoint());
