@@ -828,6 +828,90 @@ fn a_child_below_the_minimum_size_is_not_offered() {
     );
 }
 
+fn constrained_nominal_cut(data: &str, level: &str, left_size: f64, right_size: f64, gain: f64) {
+    let data = format!(
+        "DATA LIST FREE / band response frequency.
+         BEGIN DATA
+         {data}
+         END DATA.
+         WEIGHT BY frequency."
+    );
+    check_constrained_nominal_cut(&data, level, "", left_size, right_size, gain);
+}
+
+fn check_constrained_nominal_cut(
+    data: &str,
+    level: &str,
+    options: &str,
+    left_size: f64,
+    right_size: f64,
+    gain: f64,
+) {
+    let mut engine = Engine::default();
+    let tables = run(
+        &mut engine,
+        &format!(
+            "{data}
+             TREE response [{level}] BY band [n] /METHOD TYPE=CRT {options}
+             /GROWTHLIMIT MAXDEPTH=1 MINPARENTSIZE=31 MINCHILDSIZE=30
+             /PRINT TREETABLE /TREE DISPLAY=NONE."
+        ),
+    );
+    let tree = table(&tables, "Tree Table");
+    let n = tree.columns.iter().rposition(|name| name == "N").unwrap();
+    let improvement = column(tree, "Improvement");
+    assert_eq!(tree.rows.len(), 3, "{:?}", tree.rows);
+    assert_eq!(number(&tree.rows[1][n]), left_size);
+    assert_eq!(number(&tree.rows[2][n]), right_size);
+    close(number(&tree.rows[0][improvement]), gain, 1e-10);
+}
+
+#[test]
+fn nominal_binary_crt_finds_a_legal_cut_when_no_prefix_is_legal() {
+    constrained_nominal_cut(
+        "11 2 20\n17 1 20\n17 2 60\n23 1 20",
+        "n",
+        40.0,
+        80.0,
+        1.0 / 36.0,
+    );
+}
+
+#[test]
+fn nominal_binary_crt_can_improve_on_a_legal_prefix() {
+    constrained_nominal_cut(
+        "11 1 4\n11 2 16\n17 1 42\n17 2 8\n23 1 34\n23 2 6\n29 1 49\n29 2 1",
+        "n",
+        60.0,
+        100.0,
+        6889.0 / 192000.0,
+    );
+}
+
+#[test]
+fn nominal_scale_crt_finds_a_legal_cut_when_no_prefix_is_legal() {
+    constrained_nominal_cut("11 0 20\n17 1 80\n23 4 20", "s", 40.0, 80.0, 2.0 / 9.0);
+}
+
+#[test]
+fn nominal_binary_crt_uses_frequency_for_size_and_influence_for_gain() {
+    check_constrained_nominal_cut(
+        "DATA LIST FREE / band response frequency impact.
+         BEGIN DATA
+         11 2 20 2
+         17 1 20 1.5
+         17 2 60 1.25
+         23 1 20 4
+         END DATA.
+         WEIGHT BY frequency.",
+        "n",
+        "/INFLUENCE impact /PRIORS CUSTOM=1 [4] 2 [1] /COSTS CUSTOM=2 1 [4]",
+        40.0,
+        80.0,
+        0.08115712304339205,
+    );
+}
+
 #[test]
 fn a_split_below_the_minimum_improvement_is_not_made() {
     grown(
@@ -1599,4 +1683,59 @@ fn large_predictor_category_counts_depend_on_the_outcome() {
     let actual = data.variable("chosen").unwrap().numeric().unwrap();
     let expected = data.variable("side").unwrap().numeric().unwrap();
     assert!(actual.iter().eq(expected.iter()));
+}
+
+#[test]
+fn nominal_binary_crt_keeps_ordered_search_for_equal_category_masses() {
+    let mut engine = category_limit_data();
+    let tables = run(
+        &mut engine,
+        "COMPUTE side = 2.
+         IF band = 1 side = 1.
+         TREE side [n] BY band [n] /METHOD TYPE=CRT
+         /GROWTHLIMIT MAXDEPTH=1 MINPARENTSIZE=31 MINCHILDSIZE=30
+         /PRINT TREETABLE /TREE DISPLAY=NONE.",
+    );
+    let tree = table(&tables, "Tree Table");
+    let n = tree.columns.iter().rposition(|name| name == "N").unwrap();
+    assert_eq!(tree.rows.len(), 3);
+    assert_eq!(number(&tree.rows[1][n]), 30.0);
+    assert_eq!(number(&tree.rows[2][n]), 98.0);
+    close(
+        number(&tree.rows[0][column(tree, "Improvement")]),
+        196.0 / (128.0 * 128.0 * 30.0),
+        1e-10,
+    );
+}
+
+#[test]
+fn nominal_binary_crt_finds_the_smallest_legal_child_for_a_rare_class() {
+    let mut engine = Engine::default();
+    let tables = run(
+        &mut engine,
+        "INPUT PROGRAM.
+         LOOP #i = 1 TO 32.
+         COMPUTE band = #i.
+         COMPUTE frequency = #i.
+         COMPUTE side = 2.
+         IF #i = 1 side = 1.
+         END CASE.
+         END LOOP.
+         END FILE.
+         END INPUT PROGRAM.
+         WEIGHT BY frequency.
+         TREE side [n] BY band [n] /METHOD TYPE=CRT
+         /GROWTHLIMIT MAXDEPTH=1 MINPARENTSIZE=191 MINCHILDSIZE=190
+         /CRT MINIMPROVEMENT=1e-10 /PRINT TREETABLE /TREE DISPLAY=NONE.",
+    );
+    let tree = table(&tables, "Tree Table");
+    let n = tree.columns.iter().rposition(|name| name == "N").unwrap();
+    assert_eq!(tree.rows.len(), 3);
+    assert_eq!(number(&tree.rows[1][n]), 190.0);
+    assert_eq!(number(&tree.rows[2][n]), 338.0);
+    close(
+        number(&tree.rows[0][column(tree, "Improvement")]),
+        676.0 / (528.0 * 528.0 * 190.0),
+        1e-9,
+    );
 }

@@ -5,8 +5,9 @@
 //! Algorithms, CART):
 //! - A scale or ordinal predictor offers one split after each of its values present in the node
 //!   (x <= v goes left, v a value of the data); a nominal one offers every subset of its
-//!   categories. For two classes the best subset is found by ordering the categories by their
-//!   share of the first class; for more classes the subsets are listed, up to
+//!   categories. Ordering the categories by their response mean or first-class share finds an
+//!   unconstrained optimum. When the child size rules rule out that optimum, other subsets can
+//!   improve on the allowed prefixes. For more than two classes the subsets are listed, up to
 //!   `MAX_SUBSET_CATEGORIES` categories present in a node.
 //! - The class probability in a node t is p(j,t) = prior(j) N_j(t) / N_j, with the counts of the
 //!   cases that have a value of the predictor being split (the root counts too). p(t) is their
@@ -53,6 +54,10 @@ type Picked = (usize, Vec<usize>, Vec<usize>, f64, Option<QuestSplit>);
 
 /// The categories that go left and right, and the improvement.
 type Cut = (Vec<usize>, Vec<usize>, f64);
+
+fn improves(best: f64, candidate: f64) -> bool {
+    candidate > best + 1e-12 * best.abs()
+}
 
 pub(super) struct Growth<'a> {
     pub predictors: &'a [Predictor],
@@ -218,59 +223,170 @@ impl Growth<'_> {
                 *t += n;
             }
         }
-        let sum = |codes: &[usize]| {
+        let sum = |codes: &[usize], tail: &[usize]| {
             let mut counts = vec![0.0; self.dim()];
-            for &c in codes {
+            for &c in codes.iter().chain(tail) {
                 for (t, n) in counts.iter_mut().zip(&table[c]) {
                     *t += n;
                 }
             }
             counts
         };
-        // each candidate is the present codes that go left
-        let mut best: Option<(Vec<usize>, f64)> = None;
-        let mut offer = |left: Vec<usize>| {
-            let l = sum(&left);
-            let r: Vec<f64> = total.iter().zip(&l).map(|(t, a)| t - a).collect();
-            let (nl, nr) = if self.frequency.is_some() {
-                let left_size: f64 = left.iter().map(|&c| frequency[c]).sum();
-                let all: f64 = present.iter().map(|&c| frequency[c]).sum();
-                (left_size, all - left_size)
+        let frequency_total: f64 = present.iter().map(|&c| frequency[c]).sum();
+        let sizes = |left: &[usize], l: &[f64], r: &[f64]| {
+            if self.frequency.is_some() {
+                let nl: f64 = left.iter().map(|&c| frequency[c]).sum();
+                (nl, frequency_total - nl)
             } else {
-                (self.size(&l), self.size(&r))
-            };
-            if nl < self.min_child || nr < self.min_child {
-                return;
+                (self.size(l), self.size(r))
             }
-            let gain = self.improvement(&l, &r, &factor);
-            if best
-                .as_ref()
-                .is_none_or(|(_, b)| gain > *b + 1e-12 * b.abs())
-            {
-                best = Some((left, gain));
+        };
+        let counts = |left: &[usize]| {
+            let l = sum(left, &[]);
+            let r: Vec<f64> = total.iter().zip(&l).map(|(t, a)| t - a).collect();
+            (l, r)
+        };
+        let legal = |nl, nr| !(nl < self.min_child || nr < self.min_child);
+        let offer = |best: &mut Option<(Vec<usize>, f64)>, left: &[usize], gain| {
+            if best.as_ref().is_none_or(|(_, b)| improves(*b, gain)) {
+                *best = Some((left.to_vec(), gain));
+            }
+        };
+        let mut best = None;
+        let offer_legal = |best: &mut _, left: &[usize]| {
+            let (l, r) = counts(left);
+            let (nl, nr) = sizes(left, &l, &r);
+            if legal(nl, nr) {
+                offer(best, left, self.improvement(&l, &r, &factor));
             }
         };
         if !predictor.nominal {
             for k in 1..present.len() {
-                offer(present[..k].to_vec());
+                offer_legal(&mut best, &present[..k]);
             }
-        } else if self.values.is_some() {
-            // the categories ordered by their mean give the best subset
-            let mean = |c: usize| table[c][1] / table[c][0];
-            let mut order = present.clone();
-            order.sort_by(|&a, &b| mean(a).total_cmp(&mean(b)));
-            for k in 1..order.len() {
-                offer(order[..k].to_vec());
-            }
-        } else if self.classes == 2 {
-            let share = |c: usize| {
-                let w = weighted(&table[c], &factor);
-                w[0] / (w[0] + w[1])
+        } else if self.values.is_some() || self.classes == 2 {
+            let score = |c: usize| {
+                if self.values.is_some() {
+                    table[c][1] / table[c][0]
+                } else {
+                    let a = table[c][0] * factor[0];
+                    let b = table[c][1] * factor[1];
+                    a / (a + b)
+                }
             };
             let mut order = present.clone();
-            order.sort_by(|&a, &b| share(a).total_cmp(&share(b)));
+            order.sort_by(|&a, &b| score(a).total_cmp(&score(b)));
+            // If one class fits entirely inside the minimum size, its greatest possible
+            // separation puts it all in a child of exactly that size. Frequency with
+            // influence can constrain size independently of these class counts.
+            let rare_class = if self.values.is_none() && self.frequency.is_none() {
+                let j = usize::from(total[1] < total[0]);
+                (total[j] <= self.min_child).then_some(j)
+            } else {
+                None
+            };
+            let reaches_bound = |l: &[f64], r: &[f64], nl, nr| {
+                rare_class.is_some_and(|j| {
+                    (nl == self.min_child && r[j] == 0.0) || (nr == self.min_child && l[j] == 0.0)
+                })
+            };
+            let mut best_illegal = None::<f64>;
+            let mut reaches_bound_at_prefix = false;
             for k in 1..order.len() {
-                offer(order[..k].to_vec());
+                let left = &order[..k];
+                let (l, r) = counts(left);
+                let gain = self.improvement(&l, &r, &factor);
+                let (nl, nr) = sizes(left, &l, &r);
+                if legal(nl, nr) {
+                    offer(&mut best, left, gain);
+                    reaches_bound_at_prefix |= reaches_bound(&l, &r, nl, nr);
+                } else if !gain.is_nan() {
+                    best_illegal = Some(best_illegal.map_or(gain, |b| b.max(gain)));
+                }
+            }
+            let needs_search = best_illegal
+                .is_some_and(|gain| best.as_ref().is_none_or(|(_, b)| improves(*b, gain)));
+            // With equal sizes and equal criterion mass, the size constraint restricts only
+            // the number of categories in a child. At a fixed cardinality, an extreme of the
+            // ordered scores still gives the best split.
+            let mass = |c: usize| {
+                if self.values.is_some() {
+                    table[c][0]
+                } else {
+                    table[c][0] * factor[0] + table[c][1] * factor[1]
+                }
+            };
+            let category_size = |c: usize| {
+                if self.frequency.is_some() {
+                    frequency[c]
+                } else {
+                    self.size(&table[c])
+                }
+            };
+            let enough_weight = if self.frequency.is_some() {
+                frequency_total - self.min_child >= self.min_child
+            } else if self.values.is_some() {
+                total[0] - self.min_child >= self.min_child
+            } else {
+                true
+            };
+            if needs_search
+                && !reaches_bound_at_prefix
+                && enough_weight
+                && !present.iter().all(|&c| {
+                    category_size(c) == category_size(order[0]) && mass(c) == mass(order[0])
+                })
+            {
+                // Keep the prefix winner on ties. Anchor the first ordered category to visit
+                // each partition once. Extending a subset can only shrink its right child.
+                let can_reach_minimum = |left: &[usize], tail: &[usize]| {
+                    let upper = if self.frequency.is_some() {
+                        left.iter().chain(tail).map(|&c| frequency[c]).sum()
+                    } else {
+                        self.size(&sum(left, tail))
+                    };
+                    upper >= self.min_child
+                };
+                let equivalent =
+                    |a: usize, b: usize| frequency[a] == frequency[b] && table[a] == table[b];
+                let mut positions = vec![0];
+                let mut left = vec![order[0]];
+                'search: loop {
+                    let (l, r) = counts(&left);
+                    let (nl, nr) = sizes(&left, &l, &r);
+                    let next = positions.last().unwrap() + 1;
+                    if nr >= self.min_child {
+                        if nl >= self.min_child {
+                            offer(&mut best, &left, self.improvement(&l, &r, &factor));
+                            if reaches_bound(&l, &r, nl, nr) {
+                                break 'search;
+                            }
+                        }
+                        if next < order.len()
+                            && (nl >= self.min_child || can_reach_minimum(&left, &order[next..]))
+                        {
+                            positions.push(next);
+                            left.push(order[next]);
+                            continue;
+                        }
+                    }
+                    loop {
+                        if positions.len() == 1 {
+                            break 'search;
+                        }
+                        let last = positions.pop().unwrap();
+                        let code = left.pop().unwrap();
+                        // Consecutive identical categories give identical sums at the same
+                        // cardinality. The earlier subset has already competed for the split.
+                        if let Some(i) =
+                            (last + 1..order.len()).find(|&i| !equivalent(code, order[i]))
+                        {
+                            positions.push(i);
+                            left.push(order[i]);
+                            break;
+                        }
+                    }
+                }
             }
         } else {
             if present.len() > MAX_SUBSET_CATEGORIES {
@@ -291,7 +407,7 @@ impl Growth<'_> {
                         .filter(|b| mask >> b & 1 == 1)
                         .map(|b| present[b + 1]),
                 );
-                offer(left);
+                offer_legal(&mut best, &left);
             }
         }
         Ok(best.map(|(left, gain)| {
