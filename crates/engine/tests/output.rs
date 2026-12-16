@@ -126,6 +126,33 @@ fn shared_text_file_applies_explicit_mark_and_refuses_conflicts() {
 }
 
 #[test]
+fn shared_text_destinations_require_compatible_encodings() {
+    let dir = folder("shared-encoding");
+    let mut s = session();
+    s.set_work_dir(dir.clone()).unwrap();
+    let file = dir.join("lines.txt");
+    std::fs::write(&file, b"keep").unwrap();
+    let syntax = |first: &str, second: &str| {
+        format!(
+            "WRITE OUTFILE='lines.txt' ENCODING='{first}' /id (F1).\n\
+         WRITE OUTFILE='./lines.txt' ENCODING='{second}' /id (F1).\nEXECUTE."
+        )
+    };
+    for pair in [("UTF8", "UTF16LE"), ("UTF16LE", "UTF8")] {
+        let error = fails(&mut s, &syntax(pair.0, pair.1));
+        assert!(error.contains("conflicting encodings"), "{error}");
+        assert_eq!(std::fs::read(&file).unwrap(), b"keep");
+    }
+    run(&mut s, &syntax("1200", "UTF-16LE"));
+    let expected: Vec<_> = "\u{feff}1\n1\n2\n2\n3\n3\n"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    assert_eq!(std::fs::read(file).unwrap(), expected);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn read_options_warn_only_after_opening_a_plain_data_file() {
     let dir = folder("read-options");
     let mut setup = session();

@@ -7951,8 +7951,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  file, each starting with a blank (the carriage control), replaced on each data pass.\n\
                  TABLE shows where each variable goes. Named UTF encodings get a byte order mark unless\n\
                  disabled. Default UTF-8 gets a mark only when explicitly requested. Commands sharing\n\
-                 a file use the same explicit BOM choice. Conflicting choices stop the data pass\n\
-                 before writing.",
+                 a file must agree on its encoding and any explicit BOM choice. Conflicts stop\n\
+                 the data pass before writing.",
         example: "PRINT /id * name (A10) score (F6.2).",
         parse: output::print,
     },
@@ -7985,7 +7985,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  The file is replaced on each data pass; commands that name the same file in one pass\n\
                  write to it in case order. The default encoding is UTF-8. UTF-8 and UTF-16 files start\n\
                  with a byte order mark unless disabled. Code-page files have no mark. File output\n\
-                 follows the shared BOM rules of PRINT.",
+                 follows the shared encoding and BOM rules of PRINT.",
         example: "WRITE OUTFILE='scores.txt' /id (F4) score (F6.2).",
         parse: output::write,
     },

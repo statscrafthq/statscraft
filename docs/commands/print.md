@@ -15,7 +15,7 @@ item: varlist, varlist first-last \[(type\[,decimals\])\], varlist (format list)
 
 A transformation: the lines appear when the data are next read, case by case, one line per slash. A variable in its own print format is followed by a blank; one with a given format or columns is not. System-missing shows as a period. OUTFILE writes the lines to a file, each starting with a blank (the carriage control), replaced on each data pass.
 
-TABLE shows where each variable goes. Named UTF encodings get a byte order mark unless disabled. Default UTF-8 gets a mark only when explicitly requested. Commands sharing a file use the same explicit BOM choice. Conflicting choices stop the data pass before writing.
+TABLE shows where each variable goes. Named UTF encodings get a byte order mark unless disabled. Default UTF-8 gets a mark only when explicitly requested. Commands sharing a file must agree on its encoding and any explicit BOM choice. Conflicts stop the data pass before writing.
 
 ## Example
 

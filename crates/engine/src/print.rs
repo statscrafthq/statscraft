@@ -157,14 +157,25 @@ fn pad(text: &str, width: usize) -> String {
     out
 }
 
-/// The bytes of `text` in an encoding named on ENCODING.
-fn encode(text: &str, encoding: Option<&str>, bom: bool) -> Result<Vec<u8>, Error> {
+fn text_encoding(encoding: Option<&str>) -> Result<&'static encoding_rs::Encoding, Error> {
     let name = encoding.unwrap_or("UTF-8");
     let key: String = name
         .chars()
         .filter(|c| c.is_ascii_alphanumeric())
         .collect::<String>()
         .to_uppercase();
+    match key.as_str() {
+        "UTF8" | "LOCALE" => Ok(encoding_rs::UTF_8),
+        "UTF16" | "UTF16LE" => Ok(encoding_rs::UTF_16LE),
+        "UTF16BE" => Ok(encoding_rs::UTF_16BE),
+        _ => statscraft_syntax::encoding_for(name)
+            .ok_or_else(|| Error(format!("unknown encoding {name}"))),
+    }
+}
+
+/// The bytes of `text` in an encoding named on ENCODING.
+fn encode(text: &str, encoding: Option<&str>, bom: bool) -> Result<Vec<u8>, Error> {
+    let codec = text_encoding(encoding)?;
     let utf16 = |big: bool| {
         let mut bytes = Vec::new();
         let units = (bom.then_some(0xFEFF))
@@ -179,9 +190,9 @@ fn encode(text: &str, encoding: Option<&str>, bom: bool) -> Result<Vec<u8>, Erro
         }
         bytes
     };
-    Ok(match key.as_str() {
-        "UTF8" | "LOCALE" => {
-            let mut bytes = if bom && key == "UTF8" {
+    Ok(match codec.name() {
+        "UTF-8" => {
+            let mut bytes = if bom && !encoding.is_some_and(|s| s.eq_ignore_ascii_case("LOCALE")) {
                 vec![0xEF, 0xBB, 0xBF]
             } else {
                 Vec::new()
@@ -189,13 +200,12 @@ fn encode(text: &str, encoding: Option<&str>, bom: bool) -> Result<Vec<u8>, Erro
             bytes.extend(text.as_bytes());
             bytes
         }
-        "UTF16" | "UTF16LE" => utf16(false),
-        "UTF16BE" => utf16(true),
+        "UTF-16LE" => utf16(false),
+        "UTF-16BE" => utf16(true),
         _ => {
-            let encoding = statscraft_syntax::encoding_for(name)
-                .ok_or_else(|| Error(format!("unknown encoding {name}")))?;
-            let (bytes, _, unmappable) = encoding.encode(text);
+            let (bytes, _, unmappable) = codec.encode(text);
             if unmappable {
+                let name = codec.name();
                 return Err(Error(format!(
                     "the text holds characters that {name} cannot write"
                 )));
@@ -703,7 +713,7 @@ impl Engine {
                                     path: path.clone(),
                                     entry: destination,
                                     default_bom: !carriage || encoding.is_some(),
-                                    encoding,
+                                    encoding: encoding.clone(),
                                     bom: None,
                                     text: String::new(),
                                 });
@@ -712,6 +722,15 @@ impl Engine {
                         }
                     });
                     let file = &mut texts[at];
+                    if encoding != file.encoding
+                        && text_encoding(encoding.as_deref())?
+                            != text_encoding(file.encoding.as_deref())?
+                    {
+                        return Err(Error(format!(
+                            "conflicting encodings for {} in one data pass",
+                            path.display()
+                        )));
+                    }
                     if let Some(bom) = bom {
                         if file.bom.is_some_and(|earlier| earlier != bom) {
                             return Err(Error(format!(
