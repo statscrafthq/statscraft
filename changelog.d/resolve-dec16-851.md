@@ -1,0 +1,1 @@
+GLM repeated measures can plot spread versus level and standardized residuals for each dependent. The plots use the common analysis sample.

@@ -915,13 +915,79 @@ fn glm_spread_level_and_residual_plots() {
     close(r[0].y, 10.0);
     close(r[0].z.unwrap(), 0.338_818_180_072_648_7);
     close(r[13].z.unwrap(), 0.799_610_904_971_458_1);
-    // with within-subjects factors there are no plots yet
-    let (_, charts, warnings) = run(SHOP, "GLM x y /WSFACTOR=t 2 /PLOT=SPREADLEVEL.");
-    assert!(charts.is_empty());
-    assert!(
-        warnings.iter().any(|w| w.contains("WSFACTOR")),
-        "{warnings:?}"
-    );
+}
+
+#[test]
+fn repeated_glm_diagnostics_share_the_listwise_factor_covariate_sample() {
+    let data = "DATA LIST FREE / group cov r1 r2 r3 r4.
+BEGIN DATA
+1 -1  9 23 31 38
+1  0  8 16 22 38
+1  1 13 21 37 44
+2 -1 19 33 41 48
+2  0 18 26 32 48
+2  1 23 31 47 54
+1 19 99 98  . 97
+. 10 92 94 96 98
+2  . 98 96 94 92
+END DATA.
+";
+    for design in ["/WSF=visit 4", "/WSF=visit 2 /MEAS=mass depth"] {
+        let (_, charts, warnings) = run(
+            data,
+            &format!("GLM r1 r2 r3 r4 BY group WITH cov {design} /PLOT=SPREAD RESID."),
+        );
+        assert_eq!(charts.len(), 12, "{design}: {warnings:?}");
+        for (i, ((level, slope), amplitude)) in
+            [(10.0, 2.0), (20.0, -1.0), (30.0, 3.0), (40.0, 3.0)]
+                .into_iter()
+                .zip([1.0, 2.0, 4.0, 1.0])
+                .enumerate()
+        {
+            let dependent = format!("r{}", i + 1);
+            let (_, univariate, _) = run(
+                data,
+                &format!(
+                    "SELECT IF NMISS(group,cov,r1,r2,r3,r4)=0.
+UNIANOVA {dependent} BY group WITH cov /PLOT=SPREADLEVEL RESIDUALS."
+                ),
+            );
+            let [sd, variance, residuals] = &charts[3 * i..3 * i + 3] else {
+                unreachable!()
+            };
+            for (chart, control) in [sd, variance, residuals].into_iter().zip(&univariate) {
+                assert_eq!(chart.title, control.title);
+                assert_eq!(chart.kind, control.kind);
+                let got = points(chart);
+                let expected = points(control);
+                assert_eq!(got.len(), expected.len());
+                for (p, q) in got.iter().zip(expected) {
+                    close(p.x, q.x);
+                    close(p.y, q.y);
+                    if let Some(z) = q.z {
+                        close(p.z.unwrap(), z);
+                    }
+                }
+            }
+            let cell_variance: f64 = slope * slope + 3.0 * amplitude * amplitude;
+            assert_eq!(points(sd).len(), 2);
+            assert_eq!(points(variance).len(), 2);
+            for (g, (s, v)) in points(sd).iter().zip(points(variance)).enumerate() {
+                close(s.x, level + 10.0 * g as f64);
+                close(v.x, s.x);
+                close(s.y, cell_variance.sqrt());
+                close(v.y, cell_variance);
+            }
+            assert_eq!(points(residuals).len(), 6);
+            for (row, point) in points(residuals).iter().enumerate() {
+                let predicted = level + 10.0 * (row / 3) as f64 + slope * (row % 3) as f64 - slope;
+                let residual = [1.0, -2.0, 1.0][row % 3];
+                close(point.x, predicted);
+                close(point.y, predicted + amplitude * residual);
+                close(point.z.unwrap(), residual / 2.0);
+            }
+        }
+    }
 }
 
 /// Three made-up groups of four plants measured on two traits (u, v), and one plant of no

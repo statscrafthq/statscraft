@@ -3523,8 +3523,8 @@ fn plots(
                     command.alpha,
                 )?);
             }
-            GlmPlot::SpreadLevel => charts.extend(spread_level(d, dependent, label_of)),
-            GlmPlot::Residuals => charts.push(residual_plot(d, fit, dependent)),
+            GlmPlot::SpreadLevel => charts.extend(spread_level(d, 0, dependent, label_of)),
+            GlmPlot::Residuals => charts.push(residual_plot(d, fit, 0, dependent)),
         }
     }
     Ok(charts)
@@ -3661,16 +3661,11 @@ fn rm_profile_plots(
     ws: &[statscraft_syntax::WsFactor],
     label_of: &dyn Fn(usize, usize) -> String,
     measure: &str,
-    warnings: &mut Vec<String>,
 ) -> Result<Vec<Chart>, Error> {
     let mut charts = Vec::new();
     let h = fit.h();
     for plot in &command.plots {
         let GlmPlot::Profile(profile) = plot else {
-            warnings.push(
-                "PLOT SPREADLEVEL and RESIDUALS are not available with WSFACTOR; they are left out"
-                    .into(),
-            );
             continue;
         };
         if profile.factors.len() > 3 {
@@ -3870,6 +3865,7 @@ fn draw_profile(
 /// descriptive statistics.
 fn spread_level(
     d: &Data,
+    column: usize,
     dependent: &str,
     label_of: &dyn Fn(usize, usize) -> String,
 ) -> Vec<Chart> {
@@ -3885,10 +3881,14 @@ fn spread_level(
         if n <= 1.0 {
             continue;
         }
-        let mean = members.iter().map(|&i| d.f[i] * d.y[i][0]).sum::<f64>() / n;
+        let mean = members
+            .iter()
+            .map(|&i| d.f[i] * d.y[i][column])
+            .sum::<f64>()
+            / n;
         let ss: f64 = members
             .iter()
-            .map(|&i| d.f[i] * (d.y[i][0] - mean).powi(2))
+            .map(|&i| d.f[i] * (d.y[i][column] - mean).powi(2))
             .sum();
         let label = match combo.is_empty() {
             true => "Total".to_string(),
@@ -3941,22 +3941,23 @@ fn spread_level(
 
 /// RESIDUALS: every case of the analysis with its predicted value (x), observed value (y)
 /// and standardized residual (z), from which the matrix of the three is drawn.
-fn residual_plot(d: &Data, fit: &Fit, dependent: &str) -> Chart {
+fn residual_plot(d: &Data, fit: &Fit, column: usize, dependent: &str) -> Chart {
     use crate::chart::{Axis, ChartKind};
     use crate::plot::{Plot, Point, PointGroup};
-    let mse = fit.s[0][0] / fit.df_error();
+    let mse = fit.s[column][column] / fit.df_error();
     let points = (0..d.rows())
         .map(|i| {
             let pred: f64 = fit
                 .row(d, i)
                 .iter()
                 .zip(&fit.b)
-                .map(|(x, b)| x * b[0])
+                .map(|(x, b)| x * b[column])
                 .sum();
+            let observed = d.y[i][column];
             Point {
                 x: pred,
-                y: d.y[i][0],
-                z: Some((d.y[i][0] - pred) / (mse / d.g[i]).sqrt()),
+                y: observed,
+                z: Some((observed - pred) / (mse / d.g[i]).sqrt()),
                 label: None,
             }
         })
@@ -6669,8 +6670,22 @@ impl Engine {
         }
         let measure =
             (command.measures.first().cloned()).unwrap_or_else(|| "MEASURE_1".to_string());
-        let charts = rm_profile_plots(command, d, &fit, ws, label_of, &measure, warnings)?;
+        let charts = rm_profile_plots(command, d, &fit, ws, label_of, &measure)?;
         self.charts.extend(charts);
+        for (column, dependent) in dependents.iter().enumerate() {
+            for plot in &command.plots {
+                match plot {
+                    GlmPlot::SpreadLevel => {
+                        self.charts
+                            .extend(spread_level(d, column, dependent, label_of));
+                    }
+                    GlmPlot::Residuals => {
+                        self.charts.push(residual_plot(d, &fit, column, dependent));
+                    }
+                    GlmPlot::Profile(_) => {}
+                }
+            }
+        }
         Ok(out)
     }
 }

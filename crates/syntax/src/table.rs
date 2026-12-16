@@ -5324,8 +5324,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  default their full factorial). The tables are Multivariate Tests, Mauchly's Test of Sphericity,\n\
                  Tests of Within-Subjects Effects (sphericity assumed, Greenhouse-Geisser, Huynh-Feldt and lower\n\
                  bound), Tests of Within-Subjects Contrasts, and Tests of Between-Subjects Effects on the average of\n\
-                 the levels. PROFILE may plot within-subjects factors too; SPREADLEVEL and RESIDUALS are left out\n\
-                 with a warning.\n\
+                 the levels. PROFILE may plot within-subjects factors too. SPREADLEVEL and RESIDUALS use the\n\
+                 between-subjects model and produce separate plots for each dependent on the shared sample.\n\
                  MEASURE=names makes a doubly multivariate model: the dependents are the cells of the within-subjects\n\
                  design for the first measure, then for the second, and so on. Each measure gets its own sphericity,\n\
                  within-subjects, contrast and between-subjects tests, and the multivariate tests take the measures\n\
