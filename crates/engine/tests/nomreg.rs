@@ -1352,6 +1352,83 @@ NOMREG y BY g WITH x /MODEL=g*x /CRITERIA=SINGULAR(.5) /PRINT=MFI KERNEL."
     }
 }
 
+const PAIRED_MODELS: [(&str, f64); 6] = [
+    ("g g*x", 3.0),
+    ("g*x g", 3.0),
+    ("g g*x /INTERCEPT=EXCLUDE", 4.0),
+    ("g*x g /INTERCEPT=EXCLUDE", 4.0),
+    ("g x /INTERCEPT=EXCLUDE", 3.0),
+    ("x g /INTERCEPT=EXCLUDE", 3.0),
+];
+
+#[test]
+fn nomreg_orthogonal_slopes_keep_their_rank_in_either_order() {
+    // Both group slopes are orthogonal to the indicators. With an intercept
+    // the second indicator is the only redundant column.
+    for (model, df) in PAIRED_MODELS {
+        let t = crate::common::run_on(
+            "DATA LIST FREE /g x y.
+BEGIN DATA
+1 -1 1
+1 -1 2
+1 1 1
+1 1 2
+2 -1 1
+2 -1 2
+2 1 1
+2 1 2
+END DATA.
+",
+            &format!(
+                "NOMREG y BY g WITH x /MODEL={model} /CRITERIA=SINGULAR(.8) /PRINT=PARAMETER MFI KERNEL."
+            ),
+        );
+        kernel(&t, 16.0 * std::f64::consts::LN_2, df);
+        if model.contains("g*x") {
+            check_shifted(&t, PE, "1 / [g=1] * x", "Std. Error", 1.0);
+            assert_eq!(value(&t, PE, "1 / [g=2]", "df"), df - 3.0);
+        }
+    }
+}
+
+#[test]
+fn nomreg_tiny_weight_at_a_large_predictor_keeps_the_slope() {
+    // The two distant cases add 2 to the weighted sum of squares in group 1.
+    // At probability 1/2, slope information is a quarter of the within-group sum.
+    for (model, df) in PAIRED_MODELS {
+        let t = crate::common::run_on(
+            "DATA LIST FREE /g x y w.
+BEGIN DATA
+1 -1 1 1
+1 -1 2 1
+1 1 1 1
+1 1 2 1
+1 1E6 1 1E-12
+1 1E6 2 1E-12
+2 -1 1 1
+2 -1 2 1
+2 1 1 1
+2 1 2 1
+END DATA.
+WEIGHT BY w.
+",
+            &format!("NOMREG y BY g WITH x /MODEL={model} /PRINT=PARAMETER MFI KERNEL LRT."),
+        );
+        kernel(&t, (16.0 + 4e-12) * std::f64::consts::LN_2, df);
+        let (row, ss) = if model.contains("g*x") {
+            ("1 / [g=1] * x", 6.0)
+        } else {
+            ("1 / x", 10.0)
+        };
+        let within = ss - (2e-6_f64).powi(2) / (4.0 + 2e-12);
+        check_shifted(&t, PE, row, "Std. Error", (4.0 / within).sqrt());
+        assert_eq!(
+            value(&t, LRT, "g", DF),
+            if model.contains("EXCLUDE") { 2.0 } else { 1.0 }
+        );
+    }
+}
+
 #[test]
 fn nomreg_indicators_supply_a_constant_without_an_intercept() {
     for model in ["g xb", "xb g"] {

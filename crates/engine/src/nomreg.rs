@@ -213,6 +213,10 @@ struct WorkingColumn {
     raw: Vec<(usize, f64)>,
 }
 
+fn column_value(row: &[f64], cols: &[usize], raw: &[(usize, f64)]) -> f64 {
+    raw.iter().map(|&(i, v)| row[cols[i]] * v).sum()
+}
+
 impl Model {
     fn categories(&self) -> usize {
         self.others.len() + 1
@@ -273,15 +277,26 @@ impl Model {
         (info, g)
     }
 
-    /// Adding the earlier slopes leaves the residual pivot unchanged. Prefer
-    /// the sum only when it reduces the pivot's reference sum of squares.
-    fn prefer_slope_sum(&self, effect: &Effect, last: usize, weights: &[f64]) -> bool {
+    /// Adding earlier columns leaves the residual pivot unchanged once the
+    /// last column is in the same units on both sides. When an indicator
+    /// follows its slope, its coefficient in the candidate is the shift.
+    fn prefer_combination(
+        &self,
+        cols: &[usize],
+        weights: &[f64],
+        centred: bool,
+        candidate: &[(usize, f64)],
+    ) -> bool {
+        let &(last, coefficient) = candidate.iter().max_by_key(|&&(i, _)| i).expect("a slope");
         let rows: Vec<_> = self
             .x
             .iter()
             .zip(weights)
             .filter(|&(_, &w)| w > 0.0)
-            .map(|(row, &w)| ([row[last], row[effect.range()].iter().sum::<f64>()], w))
+            .map(|(row, &w)| {
+                let original = row[cols[last]] * coefficient;
+                ([original, column_value(row, cols, candidate)], w)
+            })
             .collect();
         let Some(&(anchor, largest_weight)) = rows.iter().max_by(|a, b| a.1.total_cmp(&b.1)) else {
             return false;
@@ -294,10 +309,15 @@ impl Model {
         let scale = crate::matrix_functions::unit_scale(largest);
         let total = rows.iter().map(|(_, w)| w / largest_weight).sum::<f64>();
         let squares = |j: usize| {
+            let origin = if centred { anchor[j] * scale } else { 0.0 };
             let offsets = rows
                 .iter()
-                .map(|(v, w)| (v[j] * scale - anchor[j] * scale, w / largest_weight));
-            let mean = offsets.clone().map(|(x, w)| w * x).sum::<f64>() / total;
+                .map(|(v, w)| (v[j] * scale - origin, w / largest_weight));
+            let mean = if centred {
+                offsets.clone().map(|(x, w)| w * x).sum::<f64>() / total
+            } else {
+                0.0
+            };
             offsets.map(|(x, w)| w * (x - mean).powi(2)).sum::<f64>()
         };
         squares(1) < squares(0)
@@ -348,7 +368,9 @@ impl Model {
                     } else {
                         column.extend(group.iter().map(|&k| (k, -origin)));
                     }
-                    terms[last] = column;
+                    if self.prefer_combination(cols, weights, centred, &column) {
+                        terms[last] = column;
+                    }
                 }
             };
             if e.factors.is_empty() {
@@ -399,8 +421,11 @@ impl Model {
                 && let Some(group) = e.range().map(|j| position[j]).collect::<Option<Vec<_>>>()
             {
                 let last = *group.iter().max().expect("observed cells");
-                if terms[last].len() == 1 && self.prefer_slope_sum(e, cols[last], weights) {
-                    terms[last] = group.into_iter().map(|i| (i, 1.0)).collect();
+                if terms[last].len() == 1 {
+                    let sum: Vec<_> = group.into_iter().map(|i| (i, 1.0)).collect();
+                    if self.prefer_combination(cols, weights, centred, &sum) {
+                        terms[last] = sum;
+                    }
                 }
             }
         }
@@ -418,7 +443,7 @@ impl Model {
                 let mut values: Vec<f64> = self
                     .x
                     .iter()
-                    .map(|row| raw.iter().map(|&(i, v)| row[wanted[i]] * v).sum())
+                    .map(|row| column_value(row, wanted, &raw))
                     .collect();
                 if centred && a == 0 {
                     return WorkingColumn { values, raw };
