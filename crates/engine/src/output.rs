@@ -162,7 +162,7 @@ pub(crate) fn stage(command: &Command) -> Stage {
         Command::Title { .. }
         | Command::Echo(_)
         | Command::Erase(_)
-        | Command::SysfileInfo(_)
+        | Command::SysfileInfo { .. }
         | Command::Permissions { .. }
         | Command::Host(_)
         | Command::Set(_)
@@ -486,7 +486,7 @@ impl Engine {
                         .into(),
                 ));
             }
-            Command::SysfileInfo(file) => return self.sysfile_info(file),
+            Command::SysfileInfo { file, password } => return self.sysfile_info(file, *password),
             Command::PrintFormats(groups) | Command::WriteFormats(groups) => {
                 let print = matches!(command, Command::PrintFormats(_));
                 for (vars, format) in groups {
@@ -518,9 +518,12 @@ impl Engine {
         Ok(Vec::new())
     }
 
-    fn sysfile_info(&mut self, file: &str) -> Result<Vec<Table>, Error> {
+    fn sysfile_info(&mut self, file: &str, password: bool) -> Result<Vec<Table>, Error> {
         let path = self.path(file);
         let data = Dataset::read_sav(&path)?;
+        if password {
+            self.warn("SYSFILE INFO ignored PASSWORD because the data file is unencrypted");
+        }
         let mut rows = vec![
             ("File", Cell::Text(path.display().to_string())),
             (

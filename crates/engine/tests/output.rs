@@ -53,6 +53,66 @@ fn folder(case: &str) -> PathBuf {
 }
 
 #[test]
+fn read_options_warn_only_after_opening_a_plain_data_file() {
+    let dir = folder("read-options");
+    let mut setup = session();
+    setup.set_work_dir(dir.clone()).unwrap();
+    run(&mut setup, "SAVE OUT='plain.sav'.");
+    let mut reader = Session::default();
+    reader.set_work_dir(dir.clone()).unwrap();
+    let opened = run(
+        &mut reader,
+        "FILE HANDLE logs /NAME='plain.sav'.\nGET FILE=logs LOC=YES PAS='fog' /KEEP=score ALL.",
+    );
+    let warnings = &opened.commands.last().unwrap().warnings;
+    assert_eq!(warnings.len(), 2, "{warnings:?}");
+    assert!(warnings.iter().any(|warning| warning.contains("LOCK")));
+    assert!(warnings.iter().any(|warning| warning.contains("PASSWORD")));
+    assert!(warnings.iter().all(|warning| !warning.contains("fog")));
+    assert_eq!(
+        reader
+            .dataset()
+            .unwrap()
+            .variable_names()
+            .collect::<Vec<_>>(),
+        ["score", "id", "name"],
+    );
+    let info = run(&mut reader, "SYSFILE INFO 'plain.sav' PAS='fog'.");
+    assert_eq!(info.commands[0].warnings.len(), 1);
+    assert!(info.commands[0].warnings[0].contains("PASSWORD"));
+
+    for (syntax, count) in [
+        ("ADD FILES /FILE=* /FILE='plain.sav' PAS='fog'.", 6),
+        ("MATCH FILES /FILE=* /FILE='plain.sav' PAS='fog'.", 3),
+        ("UPDATE /FILE=* /FILE='plain.sav' PAS='fog' /BY id.", 3),
+    ] {
+        let mut reader = session();
+        reader.set_work_dir(dir.clone()).unwrap();
+        let output = run(&mut reader, syntax);
+        assert_eq!(reader.dataset().unwrap().case_count(), count);
+        assert_eq!(output.commands[0].warnings.len(), 1);
+        assert!(output.commands[0].warnings[0].contains("PASSWORD"));
+    }
+
+    run(&mut reader, "DATASET NAME Memory.");
+    let before = reader.dataset().unwrap().clone();
+    for operand in ["*", "Memory", "'Memory'"] {
+        let syntax = format!("ADD FILES /FILE={operand} PAS='fog' /FILE='plain.sav'.");
+        assert!(
+            fails(&mut reader, &syntax).contains("data file"),
+            "{syntax}"
+        );
+        assert!(reader.dataset().unwrap() == &before);
+    }
+    let error = fails(&mut reader, "GET FILE='absent.sav' PAS='fog'.");
+    assert!(
+        error.contains("absent.sav") && !error.contains("fog"),
+        "{error}"
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn titles_and_echo_show_where_they_stand() {
     let mut s = session();
     let long = "x".repeat(70);

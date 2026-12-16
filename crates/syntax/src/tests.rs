@@ -529,6 +529,8 @@ fn get_file() {
     let expected = |file: &str| Command::Get {
         file: file.to_string(),
         options: vec![],
+        lock: false,
+        password: false,
     };
     assert_eq!(
         one("GET FILE='data/survey.sav'."),
@@ -548,6 +550,8 @@ fn get_file() {
         one("GET FILE='a.sav' /KEEP=a /MAP /RENAME=(a=b) /MAP."),
         Command::Get {
             file: "a.sav".into(),
+            lock: false,
+            password: false,
             options: vec![
                 FileOption::Keep(vec![VarItem::Name("a".into())]),
                 FileOption::Map,

@@ -212,14 +212,9 @@ pub(crate) fn sysfile_info(p: &mut Parser) -> PResult<Command> {
         p.eat(Punct::Eq);
     }
     let file = p.file("a quoted file path")?;
-    if p.eat_keyword("PASSWORD") {
-        return Err(SyntaxError::new(
-            p.span_from(p.pos - 1),
-            "encrypted data files are not supported",
-        ));
-    }
+    let password = crate::commands::read_file_password(p)?;
     p.finish(&[])?;
-    Ok(Command::SysfileInfo(file))
+    Ok(Command::SysfileInfo { file, password })
 }
 
 /// `PERMISSIONS FILE='file' /PERMISSIONS READONLY | WRITEABLE`

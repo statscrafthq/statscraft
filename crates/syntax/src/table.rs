@@ -499,9 +499,11 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "GET",
         summary: "Read a data file and make it the active dataset.",
-        syntax: "GET FILE='path' | handle [/KEEP=varlist] [/DROP=varlist] [/RENAME=(old = new) ...] [/MAP].\n\
+        syntax: "GET FILE='path' | handle [LOCK=YES | NO] [PASSWORD='text']\n\
+                 \x20    [/KEEP=varlist [ALL]] [/DROP=varlist] [/RENAME=(old = new) ...] [/MAP].\n\
                  KEEP, DROP and RENAME work in the order written, as in ADD FILES. MAP lists the variables as the\n\
-                 options before it leave them, each with its name in the file; it may come as often as you like.",
+                 options before it leave them, each with its name in the file; it may come as often as you like.\n\
+                 On local unencrypted files, the lock and password settings are ignored with warnings.",
         example: "GET FILE='survey.sav'.\n\
                  GET FILE='survey.sav' /KEEP=id region satisfaction spend.\n\
                  GET FILE='survey.sav' /DROP=ch_web TO ch_email /RENAME=(spend = monthly_bill) /MAP.",
@@ -6546,11 +6548,12 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "ADD FILES",
         summary: "Append the cases of several data files, matching variables by name.",
-        syntax: "ADD FILES /FILE=* | 'path' | dataset [/RENAME=(old = new) ...] [/IN=var]\n\
+        syntax: "ADD FILES /FILE=* | 'path' [PASSWORD='text'] | dataset [/RENAME=(old = new) ...] [/IN=var]\n\
                  \x20         /FILE=... [/RENAME=...] [/IN=var] [/BY varlist] [/FIRST=var] [/LAST=var]\n\
                  \x20         [/MAP] [/KEEP=varlist [ALL]] [/DROP=varlist].\n\
                  FILE=* is the active dataset; a dataset name (DATASET NAME), quoted or not, is that open\n\
                  dataset and comes before a file of the same name. A variable missing from a file is blank in its cases.\n\
+                 A password is valid only on a file operand and is ignored with a warning for an unencrypted file.\n\
                  The first file that has a variable gives its format and measurement level; a later file\n\
                  fills in a label, value labels or missing values the earlier ones lack. A string variable\n\
                  takes its widest width; a variable that is numeric in one file and a string in another is\n\
@@ -6569,12 +6572,13 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "MATCH FILES",
         summary: "Combine the variables of several data files case by case or by key.",
-        syntax: "MATCH FILES /FILE=* | 'path' | dataset [/RENAME=(old = new) ...] [/IN=var]\n\
-                 \x20           [/TABLE='path' | dataset | * [/RENAME=...] [/IN=var] ...]\n\
+        syntax: "MATCH FILES /FILE=* | 'path' [PASSWORD='text'] | dataset [/RENAME=(old = new) ...] [/IN=var]\n\
+                 \x20           [/TABLE='path' [PASSWORD='text'] | dataset | * [/RENAME=...] [/IN=var] ...]\n\
                  \x20           /FILE=... [/BY varlist] [/FIRST=var] [/LAST=var]\n\
                  \x20           [/MAP] [/KEEP=varlist [ALL]] [/DROP=varlist].\n\
                  A dataset name (DATASET NAME), quoted or not, is that open dataset and comes before a file\n\
-                 of the same name.\n\
+                 of the same name. A password is valid only on a file operand and is ignored with a warning\n\
+                 for an unencrypted file.\n\
                  With BY, cases with equal keys are joined; every file must be sorted by the keys (use\n\
                  SORT CASES). Without BY the n-th cases of the files are joined. A TABLE adds its variables\n\
                  to the cases whose key it holds and adds no cases; it may hold each key once. A variable in\n\
@@ -6625,11 +6629,12 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "UPDATE",
         summary: "Replace values of a primary file with the values of transaction files, by key.",
-        syntax: "UPDATE FILE=* | 'path' | dataset [/RENAME=(old = new) ...] [/IN=var]\n\
+        syntax: "UPDATE FILE=* | 'path' [PASSWORD='text'] | dataset [/RENAME=(old = new) ...] [/IN=var]\n\
                  \x20      /FILE=... [/RENAME=...] [/IN=var] [/FILE=...] /BY varlist\n\
                  \x20      [/MAP] [/KEEP=varlist [ALL]] [/DROP=varlist].\n\
                  The first FILE is the primary file, which may hold each key once; the others are\n\
-                 transactions. Every file must be sorted by the keys. A transaction value replaces the value\n\
+                 transactions. A password is valid only on a file operand and is ignored with a warning for an\n\
+                 unencrypted file. Every file must be sorted by the keys. A transaction value replaces the value\n\
                  of the case with its key unless it is system-missing, user-missing or blank; transactions\n\
                  apply in order, case by case and file by file. A key only a transaction has adds a case, a\n\
                  variable only a transaction has adds a variable. Dictionaries combine as in MATCH FILES.\n\
@@ -7708,9 +7713,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "SYSFILE INFO",
         summary: "Show the dictionary of a data file without opening it as the active dataset.",
-        syntax: "SYSFILE INFO [FILE=] 'path'.\n\
+        syntax: "SYSFILE INFO [FILE=] 'path' [PASSWORD='text'].\n\
                  A table of the file (label, cases, variables, documents) and the tables of\n\
-                 DISPLAY DICTIONARY.",
+                 DISPLAY DICTIONARY. A password on an unencrypted file produces a warning and is ignored.",
         example: "SYSFILE INFO FILE='survey.sav'.",
         parse: output::sysfile_info,
     },

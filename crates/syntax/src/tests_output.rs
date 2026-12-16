@@ -63,13 +63,26 @@ fn file_commands_need_their_keywords() {
     assert!(err("ERASE 'a.txt'.").contains("expected: FILE"));
     assert_eq!(
         one("SYSFILE INFO 'x.sav'."),
-        Command::SysfileInfo("x.sav".into())
+        Command::SysfileInfo {
+            file: "x.sav".into(),
+            password: false
+        }
     );
     assert_eq!(
         one("SYSFILE INFO FILE='x.sav'."),
-        Command::SysfileInfo("x.sav".into())
+        Command::SysfileInfo {
+            file: "x.sav".into(),
+            password: false
+        }
     );
-    assert!(err("SYSFILE INFO 'x.sav' PASSWORD='p'.").contains("encrypted"));
+    assert_eq!(
+        one("SYSFILE INFO 'x.sav' PASSWORD='fog'."),
+        Command::SysfileInfo {
+            file: "x.sav".into(),
+            password: true
+        }
+    );
+    assert!(err("SYSFILE INFO 'x.sav' PASSWORD=.").contains("quoted password"));
     assert_eq!(
         one("PERMISSIONS FILE='x.sav' /PERMISSIONS READONLY."),
         Command::Permissions {

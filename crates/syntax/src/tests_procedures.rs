@@ -487,6 +487,7 @@ fn add_and_match_files() {
             inputs: vec![
                 MergeInput {
                     file: None,
+                    password: false,
                     table: false,
                     rename: vec![
                         (vec![var("a"), var("b")], vec![var("c"), var("d")]),
@@ -496,6 +497,7 @@ fn add_and_match_files() {
                 },
                 MergeInput {
                     file: Some("b.sav".into()),
+                    password: false,
                     table: false,
                     rename: vec![],
                     flag: None,

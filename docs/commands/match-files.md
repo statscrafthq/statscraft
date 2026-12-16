@@ -7,13 +7,13 @@ Combine the variables of several data files case by case or by key.
 ## Syntax
 
 ```text
-MATCH FILES /FILE=* | 'path' | dataset [/RENAME=(old = new) ...] [/IN=var]
-            [/TABLE='path' | dataset | * [/RENAME=...] [/IN=var] ...]
+MATCH FILES /FILE=* | 'path' [PASSWORD='text'] | dataset [/RENAME=(old = new) ...] [/IN=var]
+            [/TABLE='path' [PASSWORD='text'] | dataset | * [/RENAME=...] [/IN=var] ...]
             /FILE=... [/BY varlist] [/FIRST=var] [/LAST=var]
             [/MAP] [/KEEP=varlist [ALL]] [/DROP=varlist].
 ```
 
-A dataset name (DATASET NAME), quoted or not, is that open dataset and comes before a file of the same name.
+A dataset name (DATASET NAME), quoted or not, is that open dataset and comes before a file of the same name. A password is valid only on a file operand and is ignored with a warning for an unencrypted file.
 
 With BY, cases with equal keys are joined; every file must be sorted by the keys (use SORT CASES). Without BY the n-th cases of the files are joined. A TABLE adds its variables to the cases whose key it holds and adds no cases; it may hold each key once. A variable in several files takes its value from the first file that has the case.
 

@@ -321,7 +321,7 @@ fn types_and_options_that_are_refused() {
         ),
         (
             "SAVE TRANSLATE OUTFILE='a.xlsx' /APPEND.",
-            "subcommand APPEND of SAVE TRANSLATE is not supported",
+            "SAVE TRANSLATE currently writes complete files. APPEND is unavailable",
         ),
         (
             "SAVE TRANSLATE OUTFILE='a.csv' /TEXTOPTIONS DELIMITER=',' DECIMAL=COMMA.",

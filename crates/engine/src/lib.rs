@@ -1625,9 +1625,20 @@ impl Engine {
             ));
         }
         match command {
-            Command::Get { file, options } => {
+            Command::Get {
+                file,
+                options,
+                lock,
+                password,
+            } => {
                 let path = self.path(file);
                 let read = Dataset::read_sav(&path)?;
+                if *lock {
+                    self.warn("GET ignores LOCK for a local data file");
+                }
+                if *password {
+                    self.warn("GET ignored PASSWORD because the data file is unencrypted");
+                }
                 // /MAP: the names in the file next to those the options leave
                 let names: Vec<String> = read.variable_names().map(str::to_string).collect();
                 let maps = self.map_tables(&read, &names, options, false, None)?;

@@ -7,6 +7,8 @@ pub enum Command {
         file: String,
         /// `/KEEP`, `/DROP` and `/RENAME` in the order written.
         options: Vec<FileOption>,
+        lock: bool,
+        password: bool,
     },
     Save {
         outfile: String,
@@ -323,7 +325,10 @@ pub enum Command {
     /// `ERASE FILE='path'`
     Erase(String),
     /// `SYSFILE INFO FILE='path'`
-    SysfileInfo(String),
+    SysfileInfo {
+        file: String,
+        password: bool,
+    },
     Permissions {
         file: String,
         read_only: bool,
@@ -1824,6 +1829,7 @@ pub struct JoinSource {
 pub struct MergeInput {
     /// None is `*`, the active dataset.
     pub file: Option<String>,
+    pub password: bool,
     /// `/TABLE` of MATCH FILES: a lookup file that adds variables but no cases.
     pub table: bool,
     /// `/RENAME` groups, as in RENAME VARIABLES.

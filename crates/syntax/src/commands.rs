@@ -61,6 +61,20 @@ pub(crate) fn file_option(p: &mut Parser) -> PResult<Option<FileOption>> {
 
 pub(crate) fn get(p: &mut Parser) -> PResult<Command> {
     let file = file_path(p, "FILE")?;
+    let (mut lock, mut password) = (false, false);
+    loop {
+        if p.eat_keyword("LOCK") {
+            p.eat(Punct::Eq);
+            if !p.eat_keyword("YES") && !p.eat_keyword("NO") {
+                return Err(p.unexpected(&["YES", "NO"]));
+            }
+            lock = true;
+        } else if read_file_password(p)? {
+            password = true;
+        } else {
+            break;
+        }
+    }
     let mut options = Vec::new();
     while p.eat(Punct::Slash) {
         match file_option(p)? {
@@ -69,7 +83,21 @@ pub(crate) fn get(p: &mut Parser) -> PResult<Command> {
         }
     }
     p.finish(&["'/'"])?;
-    Ok(Command::Get { file, options })
+    Ok(Command::Get {
+        file,
+        options,
+        lock,
+        password,
+    })
+}
+
+pub(crate) fn read_file_password(p: &mut Parser) -> PResult<bool> {
+    if !p.eat_keyword("PASSWORD") {
+        return Ok(false);
+    }
+    p.eat(Punct::Eq);
+    p.string("a quoted password")?;
+    Ok(true)
 }
 
 /// Reads UNSELECTED's optional value and returns whether to delete excluded cases.
