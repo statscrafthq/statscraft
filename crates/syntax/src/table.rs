@@ -676,9 +676,11 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  \x20    [/OUTFILE='path' | handle [INDEX=NO | YES] [SIZE=DEFAULT | value]]\n\
                  \x20    [/PASSPROTECT PASSWORD=NONE [ENCRYPTEDPW=NO | YES]].\n\
                  A is ascending (the default), D descending; a direction covers the variables before it.\n\
-                 System-missing sorts lowest. Cases with equal keys keep their order.\n\
+                 System-missing sorts lowest. Strings sort by character code. Cases with equal keys\n\
+                 keep their order.\n\
                  The last output path receives a data file with all sorted cases. Index settings have\n\
-                 no effect and produce a warning. Files are saved without encryption.",
+                 no effect and produce a warning. If writing fails, the case order, split and USE setting\n\
+                 stay as they were after the pending data pass. Files are saved without encryption.",
         example: "GET FILE='survey.sav'.\n\
                  SORT CASES BY spend (D).\n\
                  LIST id region spend /CASES=FROM 1 TO 5.\n\
@@ -7525,8 +7527,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  position. Variable labels and the file label keep 80 bytes (31 for Stata 4 and 5, with a\n\
                  warning). Value labels go with numeric variables, for whole values up to 2147483620 (80\n\
                  bytes each for Stata 6 to 8; for Stata 4 and 5 values from -32767 to 32766 and 8 bytes\n\
-                 each, with a warning). Dates\n\
-                 become %td days since 1960, dates with a time %tc milliseconds; times and other numbers\n\
+                 each, with a warning). Dates become %td days since 1960. Dates with a time of day\n\
+                 become %tc milliseconds since 1960 from VERSION=10 on. Earlier versions use %td\n\
+                 with the time stored as a fraction of a day. Time intervals and other numbers\n\
                  are plain. User-missing values stay valid values unless MISSING=RECODE. Text is UTF-8 from\n\
                  Stata 14 on, else in ENCODING (default: the system's code page).\n\
                  SAS: TYPE=SAS /VERSION=X writes a transport file (the layout of version 5, which SAS and\n\

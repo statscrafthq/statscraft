@@ -14,9 +14,9 @@ SORT CASES [BY] varlist [(A | D)] [varlist [(A | D)] ...]
 
 A is ascending (the default), D descending; a direction covers the variables before it.
 
-System-missing sorts lowest. Cases with equal keys keep their order.
+System-missing sorts lowest. Strings sort by character code. Cases with equal keys keep their order.
 
-The last output path receives a data file with all sorted cases. Index settings have no effect and produce a warning. Files are saved without encryption.
+The last output path receives a data file with all sorted cases. Index settings have no effect and produce a warning. If writing fails, the case order, split and USE setting stay as they were after the pending data pass. Files are saved without encryption.
 
 ## Example
 
