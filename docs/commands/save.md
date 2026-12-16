@@ -23,7 +23,9 @@ COMPRESSED compresses case by case, ZCOMPRESSED in zlib blocks, UNCOMPRESSED not
 
 The permissions option applies when the completed file replaces its destination. Choose read-only to remove write access or writeable to enable writing by the owner. Replacing a read-only file requires the writeable setting and permission from the operating system.
 
-The only file version is 3. Files are saved without encryption.
+The only file version is 3. Give 3 if VERSION is followed by an equals sign.
+
+Files are saved without encryption.
 
 ## Example
 

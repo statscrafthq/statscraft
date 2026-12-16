@@ -529,7 +529,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  The permissions option applies when the completed file replaces its destination. Choose\n\
                  read-only to remove write access or writeable to enable writing by the owner. Replacing a\n\
                  read-only file requires the writeable setting and permission from the operating system.\n\
-                 The only file version is 3. Files are saved without encryption.",
+                 The only file version is 3. Give 3 if VERSION is followed by an equals sign.\n\
+                 Files are saved without encryption.",
         example: "GET FILE='survey.sav'.\n\
                  SAVE OUTFILE='survey_copy.sav'.\n\
                  SAVE OUTFILE='satisfaction.sav' /KEEP=id region satisfaction /RENAME=(satisfaction = sat) /MAP.",

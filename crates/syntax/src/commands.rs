@@ -130,8 +130,12 @@ pub(crate) fn save(p: &mut Parser) -> PResult<Command> {
             continue;
         }
         if p.eat_keyword("VERSION") {
-            p.eat(Punct::Eq);
-            if p.number().is_some_and(|version| version != 3.0) {
+            let has_equals = p.eat(Punct::Eq);
+            let version = p.number();
+            if has_equals && version.is_none() {
+                return Err(p.unexpected(&["3"]));
+            }
+            if version.is_some_and(|version| version != 3.0) {
                 return Err(SyntaxError::new(
                     p.span_from(start),
                     "SAVE supports VERSION=3 only",

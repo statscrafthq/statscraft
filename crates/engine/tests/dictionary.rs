@@ -917,6 +917,28 @@ fn display_only_lists_scratch_variables_when_requested() {
 }
 
 #[test]
+fn malformed_save_version_leaves_destinations_alone() {
+    let dir = temp_dir("missing-save-version");
+    let mut s = session();
+    s.set_work_dir(dir.clone()).unwrap();
+    run(&mut s, "SAVE OUT='current.sav' /VERSION.");
+    let current = dir.join("current.sav");
+    let bytes = std::fs::read(&current).unwrap();
+    for (name, args) in [
+        ("current.sav", "/VERSION="),
+        ("absent.sav", "/VER= /KEEP=all"),
+    ] {
+        let error = s
+            .run(&format!("SAVE OUT='{name}' {args}."), None)
+            .unwrap_err();
+        assert_eq!(error[0].kind, "syntax", "{error:?}");
+    }
+    assert_eq!(std::fs::read(current).unwrap(), bytes);
+    assert!(!dir.join("absent.sav").exists());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn dictionary_reads_quoted_dates_and_time_ranges() {
     let mut s = Session::default();
     run(
