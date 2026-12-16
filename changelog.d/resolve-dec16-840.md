@@ -10,3 +10,4 @@
 * SAVE requires a version number after an explicit equals sign.
 * MISSING VALUES accepts a mix of numeric and quoted date or time endpoints.
 * Shared PRINT and WRITE formats apply absolute tabs once and repeat relative skips. Commands that share a text file must agree on an explicit byte order mark.
+* Stopped runs keep completed tables and report data files already written. A stopped Excel export uses a free destination and includes a Run stopped sheet.

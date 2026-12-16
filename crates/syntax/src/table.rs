@@ -493,8 +493,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  their file; later ones use the last one named. SAVE, MSAVE and WRITE write their files at END\n\
                  MATRIX; SAVE /OUTFILE=* replaces the active dataset then. GET of the active dataset reads the\n\
                  cases that FILTER and USE keep, and stops with an error under SPLIT FILE. A statement error\n\
-                 stops the program before its file writes. An error writing a file at END MATRIX points to\n\
-                 the statement that first named the file.",
+                 keeps earlier PRINT and DISPLAY tables and stops the program before its file writes.\n\
+                 A file error at END MATRIX keeps earlier completed writes and points to the statement\n\
+                 that first named the failing file.",
         example: "MATRIX.\nCOMPUTE A = {4, 2; 2, 3}.\nCALL EIGEN(A, V, E).\nPRINT E /TITLE='Eigenvalues'.\nPRINT INV(A) /FORMAT=F8.3.\nEND MATRIX.",
         parse: matrix::matrix_command,
     },

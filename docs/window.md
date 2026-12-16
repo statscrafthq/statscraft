@@ -158,7 +158,7 @@ Each syntax window holds one syntax file, or new syntax, in an editor with line 
 - Colors mark command names, subcommands, keywords, strings, numbers, comments, macro words (`!name` and the words of the macro language) and the period that ends a command.
 - A macro defined with DEFINE, in the editor text or in an earlier run of the session, is colored as a macro where it is called, also where a command would stand.
 - **Run all** runs the whole text. **Run selection** (Ctrl+Enter) runs the commands on the selected lines. On a line with no command (such as the empty line under a command just typed) it runs the command above.
-- An error shows at its line and column.
+- An error shows at its line and column. If execution stops, the output window keeps the completed tables and charts, and the data and settings return to their state before the run.
 - Long lines wrap at the window edge. Edit > Settings > Editor > Wrap long lines turns that off.
 
 ### Completion

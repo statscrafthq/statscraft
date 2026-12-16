@@ -1008,6 +1008,10 @@ pub struct Engine {
     row: Option<Box<rows::Row>>,
     /// Tables of the case-by-case pass, shown with the command that ended it.
     flushed: Vec<Table>,
+    /// Completed tables from the failed command in a session run.
+    stopped_tables: Vec<Table>,
+    /// The successful data file commits of a session run, in order.
+    saved_data_files: Option<Vec<String>>,
     /// A LOOP whose commands are being collected.
     collecting: Option<loops::Collecting>,
     /// How many loops are running.
@@ -1172,7 +1176,15 @@ impl Engine {
         compression: Option<statscraft_data::SavCompression>,
     ) -> Result<(), Error> {
         self.warn_sav(path, data.write_sav_as_with_warning(path, compression)?);
+        self.record_data_file(path);
         Ok(())
+    }
+
+    fn record_data_file(&mut self, path: &std::path::Path) {
+        if let Some(files) = &mut self.saved_data_files {
+            let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+            files.push(print::output_entry(path).display().to_string());
+        }
     }
 
     fn warn_sav(&mut self, path: &std::path::Path, warning: Option<&str>) {
@@ -1307,8 +1319,23 @@ impl Engine {
         if self.domain.depth == 0 {
             self.finish_domain_warning(result.is_ok());
         }
-        let mut tables = result?;
-        for table in &mut tables {
+        let mut tables = match result {
+            Ok(tables) => tables,
+            Err(error) => {
+                if self.domain.depth == 0 && self.saved_data_files.is_some() {
+                    let mut tables = std::mem::take(&mut self.flushed);
+                    self.prepare_tables(command, &mut tables);
+                    self.stopped_tables = tables;
+                }
+                return Err(error);
+            }
+        };
+        self.prepare_tables(command, &mut tables);
+        Ok(tables)
+    }
+
+    fn prepare_tables(&mut self, command: &Command, tables: &mut [Table]) {
+        for table in tables.iter_mut() {
             table.title = title_line(&table.title);
             self.mark_written_values(table);
         }
@@ -1324,7 +1351,6 @@ impl Engine {
             }
         }
         tables.iter_mut().for_each(significance_formats);
-        Ok(tables)
     }
 
     fn finish_domain_warning(&mut self, completed: bool) {
@@ -1672,6 +1698,7 @@ impl Engine {
                             &path,
                             data.write_sav_atomically_with_warning(&path, compression, *read_only)?,
                         );
+                        self.record_data_file(&path);
                     } else {
                         self.write_sav_file(&data, &path, compression)?;
                     }
@@ -2158,6 +2185,7 @@ impl Engine {
                         .active()?
                         .write_sav_atomically_with_warning(&path, None, None)?;
                     self.warn_sav(&path, warning);
+                    self.record_data_file(&path);
                 }
             }
             Command::RenameVariables(groups) => {

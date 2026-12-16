@@ -187,6 +187,28 @@ fn initialize_lists_the_tools_with_their_hints_and_the_prompt() {
 }
 
 #[test]
+fn a_stopped_mcp_run_delivers_partial_output_and_keeps_export_errors_secondary() {
+    let dir = Workdir::new("stopped-mcp");
+    let (mut client, _) = Client::start(&dir, &dir.0);
+    let result = client.call(
+        "run_syntax",
+        json!({
+            "syntax": "ECHO 'before failure'.\nFREQUENCIES unknown.",
+            "session": "stopped",
+            "folder": dir.0,
+            "xlsx": dir.0.join("missing/stopped.xlsx"),
+        }),
+    );
+    assert_eq!(result["isError"], false, "{result}");
+    let report = &result["structuredContent"];
+    assert_eq!(report["ok"], false, "{report}");
+    assert_eq!(report["commands"][0]["name"], "ECHO");
+    assert_eq!(report["errors"][0]["command"], "FREQUENCIES");
+    assert_eq!(report["errors"][1]["kind"], "file");
+    assert!(text(&result).contains("before failure"));
+}
+
+#[test]
 fn describe_help_check_and_runs_that_build_on_each_other() {
     let dir = Workdir::new("loop");
     let elsewhere = dir.0.join("client-folder");

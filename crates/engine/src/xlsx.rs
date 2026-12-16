@@ -31,15 +31,53 @@ pub fn write_xlsx_parts<'a>(
     items: impl IntoIterator<Item = (Item<'a>, bool)>,
     one_sheet: bool,
 ) -> Result<(), XlsxError> {
+    workbook(items, one_sheet, None)?.save(path)
+}
+
+/// Publish a stopped run's workbook only if the requested entry is still free.
+pub fn write_stopped_xlsx<'a>(
+    path: &Path,
+    items: impl IntoIterator<Item = Item<'a>>,
+    one_sheet: bool,
+    note: &Table,
+) -> Result<(), XlsxError> {
+    let mut book = workbook(
+        items.into_iter().map(|item| (item, true)),
+        one_sheet,
+        Some(&note.title),
+    )?;
+    let sheet = book.add_worksheet().set_name(&note.title)?;
+    let mut widths = Vec::new();
+    put_item(sheet, Item::Table(note), (0, 0), true, &mut widths)?;
+    set_widths(sheet, &widths)?;
+    let folder = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let mut staged = tempfile::NamedTempFile::new_in(folder)?;
+    book.save_to_writer(staged.as_file_mut())?;
+    staged.as_file().sync_all()?;
+    staged
+        .persist_noclobber(path)
+        .map_err(|error| error.error)?;
+    Ok(())
+}
+
+fn workbook<'a>(
+    items: impl IntoIterator<Item = (Item<'a>, bool)>,
+    one_sheet: bool,
+    reserved: Option<&str>,
+) -> Result<Workbook, XlsxError> {
     let mut workbook = Workbook::new();
-    if one_sheet {
+    let mut items = items.into_iter().peekable();
+    if one_sheet && (reserved.is_none() || items.peek().is_some()) {
         // no frozen header rows here: every table has its own header
         let sheet = workbook.add_worksheet().set_name("Tables")?;
         let (mut top, mut widths, mut any_plain) = (0, Vec::new(), false);
         // the widths a plugin gave, which win over what other tables' cells need
         let mut given: Vec<Option<f64>> = Vec::new();
         let mut freeze: Option<u16> = None;
-        let items: Vec<_> = items.into_iter().collect();
+        let items: Vec<_> = items.collect();
         // the tables share their columns: in the stacked layout a plugin asks for, the data
         // starts after the widest row labels of those tables in every one of them
         let labels = |t: &Table| t.row_headers - 1;
@@ -89,7 +127,7 @@ pub fn write_xlsx_parts<'a>(
             sheet.set_freeze_panes(0, n)?;
         }
     } else {
-        let mut names = Vec::new();
+        let mut names: Vec<_> = reserved.map(str::to_string).into_iter().collect();
         for (item, notes) in items {
             let sheet = workbook.add_worksheet();
             let owned;
@@ -123,7 +161,7 @@ pub fn write_xlsx_parts<'a>(
             }
         }
     }
-    workbook.save(path)
+    Ok(workbook)
 }
 
 /// A table, or a chart with its data table, with its notes when `notes`, from `at`; returns the

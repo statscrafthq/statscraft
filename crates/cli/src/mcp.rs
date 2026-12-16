@@ -610,12 +610,8 @@ fn check_or_run(input: SyntaxInput, check_only: bool, out: Outputs) -> CallToolR
         plugin: plugins,
         plugin_template: templates,
     };
-    let result = crate::run_result(&args, check_only, &xlsx).and_then(|result| {
-        match charts.filter(|_| !check_only) {
-            Some(charts) => crate::write_charts(&result, &charts).map(|()| result),
-            None => Ok(result),
-        }
-    });
+    let result = crate::run_result(&args, check_only, &xlsx)
+        .and_then(|result| crate::with_charts(result, charts.as_ref().filter(|_| !check_only)));
     match result {
         Ok(result) => run_reply(&result, check_only, args.vega_lite, xlsx.xlsx.as_deref()),
         Err(errors) => failed(errors),
@@ -651,6 +647,9 @@ fn run_reply(
     }
     let mut reply = CallToolResult::structured(value);
     text.push_str(&output);
+    for error in &result.errors {
+        text.push_str(&format!("error: {}\n", error.text()));
+    }
     reply.content = vec![ContentBlock::text(text)];
     reply
 }
@@ -704,10 +703,8 @@ fn run_window(input: RunInput, window: String) -> CallToolResult {
         cwd: Some(folder),
         ..Request::default()
     };
-    let result = crate::run_in_window(request, &xlsx).and_then(|result| match &charts {
-        Some(charts) => crate::write_charts(&result, charts).map(|()| result),
-        None => Ok(result),
-    });
+    let result = crate::run_in_window(request, &xlsx)
+        .and_then(|result| crate::with_charts(result, charts.as_ref()));
     match result {
         Ok(result) => run_reply(
             &result,

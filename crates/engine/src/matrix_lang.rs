@@ -314,11 +314,17 @@ impl Engine {
             ..
         } = machine;
         if let Err(fault) = result {
+            if self.saved_data_files.is_some() {
+                self.flushed.extend(tables);
+            }
             self.error_at = Some((fault.span.line, fault.span.column));
             self.end_pass(before.as_ref());
             return Err(Error(fault.message));
         }
         if let Err(fault) = self.finish_matrix(writes, saves, msave) {
+            if self.saved_data_files.is_some() {
+                self.flushed.extend(tables);
+            }
             self.error_at = Some((fault.span.line, fault.span.column));
             self.end_pass(before.as_ref());
             return Err(Error(fault.message));
@@ -353,13 +359,14 @@ impl Engine {
                     self.temporary = None;
                     self.case_limit = None;
                 }
-                Some(file) => self.write_data_file(&file, data).map_err(at)?,
+                Some(file) => self.write_matrix_data_file(&file, data).map_err(at)?,
             }
         }
         if let Some(file) = msave {
             let at = |error: Error| fault(file.span, error.0);
             let data = matrix_dataset(&file).map_err(at)?;
-            self.write_data_file(&file.outfile, data).map_err(at)?;
+            self.write_matrix_data_file(&file.outfile, data)
+                .map_err(at)?;
         }
         Ok(())
     }

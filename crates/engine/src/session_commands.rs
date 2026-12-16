@@ -378,6 +378,25 @@ impl Engine {
     /// Writes `data` where an OUTFILE names: into the dataset of that name when DATASET NAME or
     /// DECLARE defined one, else to the data file.
     pub(crate) fn write_data_file(&mut self, file: &str, data: Dataset) -> Result<(), Error> {
+        self.write_data_destination(file, data).map(|_| ())
+    }
+
+    pub(crate) fn write_matrix_data_file(
+        &mut self,
+        file: &str,
+        data: Dataset,
+    ) -> Result<(), Error> {
+        if let Some(path) = self.write_data_destination(file, data)? {
+            self.record_data_file(&path);
+        }
+        Ok(())
+    }
+
+    fn write_data_destination(
+        &mut self,
+        file: &str,
+        data: Dataset,
+    ) -> Result<Option<PathBuf>, Error> {
         if self.is_active_name(file) {
             return Err(Error(format!(
                 "{file} is the active dataset; write to it with OUTFILE=*"
@@ -385,10 +404,14 @@ impl Engine {
         }
         match self.find_dataset(file) {
             Some(i) => self.session.datasets[i].1 = Some(data),
-            None if !self.dry_run => data.write_sav(self.path(file))?,
+            None if !self.dry_run => {
+                let path = self.path(file);
+                data.write_sav(&path)?;
+                return Ok(Some(path));
+            }
             None => {}
         }
-        Ok(())
+        Ok(None)
     }
 
     /// The named datasets other than the active one, and the name of the active one.
