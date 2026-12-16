@@ -1213,3 +1213,174 @@ fn test_is_ignored_with_a_stepwise_method() {
         );
     }
 }
+
+/// Synthetic responses. The reference fits use Newton steps in R on
+/// columns with the known shift removed, then map B and its covariance
+/// back to the requested units. For slopes alone only their sum can move.
+const SHIFTED: &str = "DATA LIST FREE /g x nom w.
+BEGIN DATA
+1 2.66 2 0.99  2 2.83 1 0.69  3 2.26 1 0.94  1 1.49 2 0.96
+2 2.61 2 1.21  3 1.78 3 0.7  1 3.36 1 1.22  2 2.49 2 1.6
+3 1.46 1 0.88  1 1.77 1 1.16  2 2.54 1 1.3  3 2 3 0.83
+1 3.09 3 1.59  2 3.33 1 0.97  3 1.31 3 1.54  1 1.59 3 1.61
+2 1.3 3 1.07  3 2.29 3 1.17  1 3.35 3 0.77  2 3.09 2 1.39
+3 2.07 3 1.08  1 1.21 2 0.51  2 2.92 3 1.69  3 3.26 2 0.87
+1 2.85 2 1.18  2 1 1 1.4  3 3.2 1 1  1 3.77 2 0.77
+2 2.9 3 0.93  3 2.01 3 1.11  1 3.42 2 1.21  2 1.72 3 0.61
+3 2.45 2 0.53  1 1.07 3 0.63  2 2.63 2 0.79  3 2.06 3 1.4
+1 1.74 3 2  2 2.33 2 1.14  3 2.67 3 1.23  1 2.66 1 1.95
+2 3.48 2 1.19  3 3.59 2 0.75  1 3.56 3 1.88  2 2.35 3 1.07
+3 1.61 2 0.82  1 1.83 3 1.7  2 1.08 2 0.84  3 2.3 3 1.87
+END DATA.
+COMPUTE xm=x+1E6.
+COMPUTE xb=x*10+1E8.
+";
+
+fn shifted(model: &str) -> Vec<Table> {
+    crate::common::run_on(
+        SHIFTED,
+        &format!(
+            "NOMREG nom BY g WITH xm xb /MODEL={model}
+        /PRINT=PARAMETER FIT MFI KERNEL LRT COVB STEP
+        /CRITERIA=PCONVERGE(1E-12) LCONVERGE(0) MXITER(200)."
+        ),
+    )
+}
+
+fn check_shifted(t: &[Table], title: &str, row: &str, column: &str, expected: f64) {
+    let actual = value(t, title, row, column);
+    assert!(
+        (actual - expected).abs() <= 1e-9 * expected.abs(),
+        "{title} / {row} / {column}: {actual} != {expected}"
+    );
+}
+
+fn kernel(t: &[Table], expected: f64, df: f64) {
+    let actual = value(t, MFI, "Final", M2LL);
+    assert!((actual - expected).abs() < 1e-8, "{actual} vs {expected}");
+    assert_eq!(value(t, MFI, "Final", DF), df);
+}
+
+#[test]
+fn nomreg_shifted_slopes_keep_the_first_independent_columns() {
+    let t = shifted("g xm g*xm");
+    kernel(&t, 95.0613926370093, 10.0);
+    check_shifted(&t, PE, "1 / [g=1] * xm", "B", -0.478420244966659);
+    check_shifted(&t, PE, "1 / [g=1] * xm", "Std. Error", 1.44660303103786);
+    check_shifted(&t, PE, "2 / [g=1]", "B", 1582130.17027704);
+    check_shifted(
+        &t,
+        "Asymptotic Covariance Matrix",
+        "1: [g=1]",
+        "1: [g=1] * xm",
+        -2092665.16448259,
+    );
+    assert_eq!(value(&t, PE, "1 / [g=3] * xm", "df"), 0.0);
+    assert_eq!(value(&t, LRT, "xm", DF), 0.0);
+    assert_eq!(value(&t, LRT, "g", DF), 4.0);
+    assert!((value(&t, LRT, "g", REDUCED) - 96.7165245822937).abs() < 1e-8);
+    assert!((value(&t, LRT, "g * xm", REDUCED) - 96.7165230792211).abs() < 1e-8);
+    let t = shifted("g*xm g xm");
+    kernel(&t, 95.0613926370093, 10.0);
+    assert_eq!(value(&t, PE, "1 / xm", "df"), 0.0);
+    check_shifted(&t, PE, "1 / [g=3] * xm", "B", 0.833639496277524);
+    for model in ["g*xb g", "g g*xb"] {
+        let t = shifted(model);
+        kernel(&t, 95.0613926409764, 10.0);
+        check_shifted(&t, PE, "2 / [g=2] * xb", "B", 0.0536305331419912);
+        check_shifted(&t, PE, "2 / [g=2] * xb", "Std. Error", 0.0805456557773439);
+    }
+}
+
+#[test]
+fn nomreg_slopes_alone_keep_the_common_intercept() {
+    let t = shifted("g*xm");
+    kernel(&t, 96.7165245822937, 6.0);
+    check_shifted(&t, PE, "1 / Intercept", "B", -442522.937940007);
+    check_shifted(&t, PE, "2 / [g=3] * xm", "Std. Error", 0.455071762549168);
+    let t = shifted("g*xb");
+    kernel(&t, 96.7165232316673, 6.0);
+    check_shifted(&t, PE, "1 / [g=2] * xb", "B", 0.0442521243714569);
+}
+
+#[test]
+fn nomreg_indicators_supply_a_constant_without_an_intercept() {
+    for model in ["g xb", "xb g"] {
+        let t = shifted(&format!("{model} /INTERCEPT=EXCLUDE"));
+        kernel(&t, 96.7165230813597, 8.0);
+        check_shifted(&t, PE, "1 / [g=1]", "B", -4425213.84034886);
+        check_shifted(&t, PE, "2 / xb", "Std. Error", 0.0455071721472652);
+    }
+}
+
+#[test]
+fn nomreg_stepwise_tests_the_shifted_candidate() {
+    for (method, chi) in [("LR", 1.6551304422118), ("SCORE", 1.56948729071254)] {
+        let t = shifted(&format!(
+            "g xm | FORWARD=g*xm /STEPWISE=ENTRYMETHOD({method}) PIN(.95)"
+        ));
+        kernel(&t, 95.0613926370093, 10.0);
+        assert_eq!(value(&t, STEP, "1", SEL_DF), 4.0);
+        check_shifted(&t, STEP, "1", SEL_CHI, chi);
+    }
+}
+
+#[test]
+fn nomreg_weighted_slopes_use_only_observed_group_combinations() {
+    // Only three of the six combinations occur. Reversing the factor order
+    // changes which group's slope is the coefficient of xm.
+    for (factors, b, se) in [
+        ("g*h", 0.95701987410133, 1.23708063171991),
+        ("h*g", 0.390715580374817, 0.711284673582281),
+    ] {
+        let t = crate::common::run_on(
+            SHIFTED,
+            &format!(
+                "COMPUTE h=(g=1).
+WEIGHT BY w.
+NOMREG nom BY g h WITH xm /MODEL=g*h xm {factors}*xm /PRINT=PARAMETER MFI KERNEL."
+            ),
+        );
+        kernel(&t, 104.553652491116, 10.0);
+        check_shifted(&t, PE, "1 / xm", "B", b);
+        check_shifted(&t, PE, "1 / xm", "Std. Error", se);
+    }
+}
+
+#[test]
+fn nomreg_constant_group_keeps_the_earlier_term_and_other_slopes() {
+    // In group 1 the slope is exactly a multiple of the indicator.
+    // The R fit uses three group constants and two unshifted slopes.
+    for (model, first) in [("g g*z", 1.0), ("g*z g", 0.0)] {
+        let t = crate::common::run_on(
+            SHIFTED,
+            &format!(
+                "COMPUTE z=1E6+x*(g<>1).
+NOMREG nom BY g WITH z /MODEL={model} /PRINT=PARAMETER MFI KERNEL."
+            ),
+        );
+        kernel(&t, 95.3965609953864, 8.0);
+        assert_eq!(value(&t, PE, "1 / [g=1]", "df"), first);
+        assert_eq!(value(&t, PE, "1 / [g=1] * z", "df"), 1.0 - first);
+        check_shifted(&t, PE, "1 / [g=3] * z", "Std. Error", 1.212200930008226);
+    }
+}
+
+#[test]
+fn nomreg_singular_still_controls_nearly_dependent_predictors() {
+    // The fraction of z's variance left after x is 3.792617e-7.
+    for (tol, expected, df) in [
+        ("1E-6", 98.6329638421795, 2.0),
+        ("1E-8", 98.570778013397, 4.0),
+    ] {
+        let t = crate::common::run_on(
+            SHIFTED,
+            &format!(
+                "COMPUTE z=x+.001*(g=1).
+NOMREG nom WITH x z /MODEL=x z /CRITERIA=SINGULAR({tol}) /PRINT=PARAMETER MFI KERNEL."
+            ),
+        );
+        kernel(&t, expected, df);
+        assert_eq!(value(&t, PE, "1 / x", "df"), 1.0);
+    }
+}

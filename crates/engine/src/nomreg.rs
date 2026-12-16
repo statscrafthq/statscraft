@@ -52,7 +52,7 @@ use crate::format::category_text;
 use crate::glm::{
     Effect, Part, default_terms, effects_of, ginverse_scaled, intercept_term, sweep_in_order,
 };
-use crate::matrix::{Matrix, inverse, multiply, transpose};
+use crate::matrix::{Matrix, inverse, lower_inverse, multiply, transpose};
 use crate::npar_tests::text;
 use crate::regression::{plain, table};
 use crate::{Cell, Engine, Error, Table};
@@ -67,6 +67,7 @@ use std::collections::HashMap;
 /// The subpopulations: their design rows (every column, redundant or not) and the counts of
 /// each response category.
 struct Model {
+    effects: Vec<Effect>,
     x: Vec<Vec<f64>>,
     n: Vec<Vec<f64>>,
     base: usize,
@@ -133,60 +134,25 @@ struct Rescale {
 impl Rescale {
     fn new(model: &Model, cols: &[usize], intercept: bool) -> (Rescale, Model) {
         let q = cols.len();
-        let weights: Vec<f64> = model.n.iter().map(|r| r.iter().sum()).collect();
-        let total: f64 = weights.iter().sum();
-        let mut back: Matrix = (0..q)
-            .map(|r| (0..q).map(|c| f64::from(u8::from(r == c))).collect())
-            .collect();
+        let mut back = vec![vec![0.0; q]; q];
         let mut x = model.x.clone();
-        let centred = intercept && cols.first() == Some(&0);
-        for (k, &col) in cols.iter().enumerate() {
-            if centred && k == 0 {
-                continue;
+        for (k, column) in model
+            .working_columns(cols, intercept)
+            .into_iter()
+            .enumerate()
+        {
+            for (row, value) in x.iter_mut().zip(column.values) {
+                row[cols[k]] = value;
             }
-            let Some(first) = model
-                .x
-                .iter()
-                .zip(&weights)
-                .find(|(_, w)| **w > 0.0)
-                .map(|(row, _)| row[col])
-            else {
-                continue;
-            };
-            let mean = if centred {
-                first
-                    + model
-                        .x
-                        .iter()
-                        .zip(&weights)
-                        .map(|(row, w)| w * (row[col] - first))
-                        .sum::<f64>()
-                        / total
-            } else {
-                0.0
-            };
-            let squares: f64 = model
-                .x
-                .iter()
-                .zip(&weights)
-                .map(|(row, w)| w * (row[col] - mean).powi(2))
-                .sum();
-            let spread = (squares / total).sqrt();
-            let spread = if spread.is_finite() && spread > 0.0 {
-                spread
-            } else {
-                1.0
-            };
-            for row in &mut x {
-                row[col] = (row[col] - mean) / spread;
-            }
-            back[k][k] = 1.0 / spread;
-            if centred {
-                back[0][k] = -mean / spread;
+            for (i, coefficient) in column.raw {
+                back[i][k] += coefficient;
             }
         }
-        let forward = inverse(&back).map_or_else(|| back.clone(), |(inv, _)| inv);
+        // Each working column uses itself and earlier columns. Solve the
+        // triangle directly even when the change of units is large.
+        let forward = transpose(&lower_inverse(&transpose(&back)));
         let scaled = Model {
+            effects: model.effects.clone(),
             x,
             n: model.n.clone(),
             base: model.base,
@@ -240,6 +206,11 @@ impl Rescale {
         let tt = transpose(&t);
         multiply(&left, &tt)
     }
+}
+
+struct WorkingColumn {
+    values: Vec<f64>,
+    raw: Vec<(usize, f64)>,
 }
 
 impl Model {
@@ -302,21 +273,125 @@ impl Model {
         (info, g)
     }
 
-    /// The columns of `wanted` that are not redundant, in order.
-    fn independent(&self, wanted: &[usize], intercept: bool, singular: f64) -> Vec<usize> {
-        let k = wanted.len();
+    /// Express each working column as a combination of raw columns in this fit.
+    /// Only the last member of a combination changes, so an exact alias still
+    /// leaves the first independent columns in place.
+    fn basis(&self, cols: &[usize], centred: bool) -> Vec<Vec<(usize, f64)>> {
+        let mut terms: Vec<_> = (0..cols.len()).map(|i| vec![(i, 1.0)]).collect();
+        let mut position = vec![None; self.x[0].len()];
+        for (k, &col) in cols.iter().enumerate() {
+            position[col] = Some(k);
+        }
+        let indicators: Vec<_> = self
+            .effects
+            .iter()
+            .filter(|e| !e.is_intercept() && e.covariates.is_empty())
+            .collect();
+        let constant = if centred {
+            None
+        } else {
+            indicators
+                .iter()
+                .filter_map(|e| e.range().map(|j| position[j]).collect::<Option<Vec<_>>>())
+                .min_by_key(|group| group.iter().max().copied())
+        };
+        for e in self.effects.iter().filter(|e| !e.covariates.is_empty()) {
+            let mut pair = |slope: usize, group: &[usize], complement: bool| {
+                let last = group.iter().copied().fold(slope, usize::max);
+                if terms[last].len() != 1 {
+                    return;
+                }
+                // An observed origin makes a constant slope column exactly
+                // zero. Use the largest magnitude so the reverse change of
+                // basis also works when the slope precedes the indicator.
+                let origin = self
+                    .x
+                    .iter()
+                    .map(|row| row[cols[slope]])
+                    .max_by(|a, b| a.abs().total_cmp(&b.abs()))
+                    .expect("subpopulations");
+                if origin != 0.0 {
+                    let mut column = vec![(slope, 1.0)];
+                    if complement {
+                        column.push((0, -origin));
+                        column.extend(group.iter().map(|&k| (k, origin)));
+                    } else {
+                        column.extend(group.iter().map(|&k| (k, -origin)));
+                    }
+                    terms[last] = column;
+                }
+            };
+            if e.factors.is_empty() {
+                if let (Some(k), Some(group)) = (position[e.start], &constant) {
+                    pair(k, group, false);
+                }
+                continue;
+            }
+            // Match on the observed factor levels, even if written in a different order.
+            for parent in &indicators {
+                if parent.factors.len() != e.factors.len() {
+                    continue;
+                }
+                let Some(order) = parent
+                    .factors
+                    .iter()
+                    .map(|f| e.factors.iter().position(|v| v == f))
+                    .collect::<Option<Vec<_>>>()
+                else {
+                    continue;
+                };
+                let present: Vec<_> = parent.range().filter_map(|j| position[j]).collect();
+                for (j, cell) in e.cells.iter().enumerate() {
+                    let Some(slope) = position[e.start + j] else {
+                        continue;
+                    };
+                    let key = order.iter().map(|&i| cell[i]).collect::<Vec<_>>();
+                    let i = parent
+                        .cells
+                        .binary_search(&key)
+                        .expect("same factor levels");
+                    if let Some(group) = position[parent.start + i] {
+                        pair(slope, &[group], false);
+                    } else if centred
+                        && present.len() + 1 == parent.cells.len()
+                        && present.iter().all(|&k| k < slope)
+                    {
+                        // After the sweep the reference group is the intercept
+                        // minus the retained indicators, even if another group's
+                        // slope was itself redundant.
+                        pair(slope, &present, true);
+                    }
+                }
+            }
+            // Without group intercepts we can only center the sum of all
+            // group slopes. Leave the other columns as group contrasts.
+            if centred
+                && let Some(group) = e.range().map(|j| position[j]).collect::<Option<Vec<_>>>()
+            {
+                let last = *group.iter().max().expect("observed cells");
+                if terms[last].len() == 1 {
+                    terms[last] = group.into_iter().map(|i| (i, 1.0)).collect();
+                }
+            }
+        }
+        terms
+    }
+
+    fn working_columns(&self, wanted: &[usize], intercept: bool) -> Vec<WorkingColumn> {
         let weights: Vec<f64> = self.n.iter().map(|r| r.iter().sum()).collect();
         let total: f64 = weights.iter().sum();
-        // each column but the intercept is judged on its deviations from its mean, in units of
-        // its spread: a column far from 0 and close together is then no multiple of the
-        // intercept unless it is one
-        let columns: Vec<Vec<f64>> = wanted
-            .iter()
+        let centred = intercept && wanted.first() == Some(&0);
+        self.basis(wanted, centred)
+            .into_iter()
             .enumerate()
-            .map(|(a, &col)| {
-                let values: Vec<f64> = self.x.iter().map(|row| row[col]).collect();
-                if a == 0 && col == 0 && intercept {
-                    return values;
+            .map(|(a, mut raw)| {
+                let mut values: Vec<f64> = self
+                    .x
+                    .iter()
+                    .map(|row| raw.iter().map(|&(i, v)| row[wanted[i]] * v).sum())
+                    .collect();
+                if centred && a == 0 {
+                    return WorkingColumn { values, raw };
                 }
                 let first = values
                     .iter()
@@ -330,7 +405,6 @@ impl Model {
                         .map(|(v, w)| w * (v - first))
                         .sum::<f64>()
                         / total.max(f64::MIN_POSITIVE);
-                let centred = intercept && wanted.first() == Some(&0);
                 let origin = if centred { mean } else { 0.0 };
                 let spread = (values
                     .iter()
@@ -344,18 +418,35 @@ impl Model {
                 } else {
                     1.0
                 };
-                values.iter().map(|v| (v - origin) / spread).collect()
+
+                if centred {
+                    raw.push((0, -origin));
+                }
+                for (_, v) in &mut raw {
+                    *v /= spread;
+                }
+                for v in &mut values {
+                    *v = (*v - origin) / spread;
+                }
+                WorkingColumn { values, raw }
             })
-            .collect();
+            .collect()
+    }
+
+    /// The columns of `wanted` that are not redundant, in order.
+    fn independent(&self, wanted: &[usize], intercept: bool, singular: f64) -> Vec<usize> {
+        let k = wanted.len();
+        let weights: Vec<f64> = self.n.iter().map(|r| r.iter().sum()).collect();
+        let columns = self.working_columns(wanted, intercept);
         let mut xwx = vec![vec![0.0; k]; k];
         for (i, w) in weights.iter().enumerate() {
             for a in 0..k {
-                let va = columns[a][i];
+                let va = columns[a].values[i];
                 if va == 0.0 {
                     continue;
                 }
                 for c in 0..k {
-                    xwx[a][c] += w * va * columns[c][i];
+                    xwx[a][c] += w * va * columns[c].values[i];
                 }
             }
         }
@@ -1283,6 +1374,7 @@ impl Engine {
             })
             .collect();
         let mut model = Model {
+            effects: effects.clone(),
             x,
             n,
             base,
@@ -1329,6 +1421,7 @@ impl Engine {
                 chosen.chosen[at - 1]
             });
             p = place_effects(&mut effects, &subpop_levels);
+            model.effects.clone_from(&effects);
             model.x = members
                 .iter()
                 .zip(&subpop_levels)
