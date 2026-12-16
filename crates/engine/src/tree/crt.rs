@@ -60,6 +60,13 @@ pub(super) fn improves(best: f64, candidate: f64) -> bool {
     candidate > best + 1e-12 * best.abs()
 }
 
+fn gcd(mut a: u64, mut b: u64) -> u64 {
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a
+}
+
 pub(super) struct Growth<'a> {
     pub predictors: &'a [Predictor],
     pub case_class: &'a [usize],
@@ -324,13 +331,18 @@ impl Growth<'_> {
                     self.size(&table[c])
                 }
             };
-            let enough_weight = if self.frequency.is_some() {
-                frequency_total - self.min_child >= self.min_child
-            } else if self.values.is_some() {
-                total[0] - self.min_child >= self.min_child
+            let size = if self.frequency.is_some() {
+                frequency_total
             } else {
-                true
+                self.size(&total)
             };
+            // Frequencies are rounded whole case counts. Below 2^53, every subset
+            // size is an exact integer and any extension must add a multiple of
+            // the remaining categories' greatest common divisor.
+            let integer_sizes = size < (1_u64 << 53) as f64;
+            let size_is_additive =
+                integer_sizes || self.frequency.is_some() || self.values.is_some();
+            let enough_weight = !size_is_additive || size - self.min_child >= self.min_child;
             if needs_search
                 && !reaches_bound_at_prefix
                 && enough_weight
@@ -350,6 +362,30 @@ impl Growth<'_> {
                 };
                 let equivalent =
                     |a: usize, b: usize| frequency[a] == frequency[b] && table[a] == table[b];
+                let suffix_sizes = integer_sizes.then(|| {
+                    let mut suffix = vec![(0_u64, 0); order.len() + 1];
+                    for i in (0..order.len()).rev() {
+                        let count = category_size(order[i]) as u64;
+                        let (remaining, divisor) = suffix[i + 1];
+                        suffix[i] = (remaining + count, gcd(divisor, count));
+                    }
+                    suffix
+                });
+                let can_extend = |nl: f64, left: &[usize], next: usize| {
+                    if let Some(suffix) = &suffix_sizes {
+                        let min = self.min_child.ceil() as u64;
+                        let used = nl as u64;
+                        let (remaining, divisor) = suffix[next];
+                        if divisor == 0 {
+                            return used >= min;
+                        }
+                        let low = min.saturating_sub(used).max(1);
+                        let high = (size as u64 - min).saturating_sub(used).min(remaining);
+                        low.div_ceil(divisor) * divisor <= high
+                    } else {
+                        nl >= self.min_child || can_reach_minimum(left, &order[next..])
+                    }
+                };
                 let mut positions = vec![0];
                 let mut left = vec![order[0]];
                 'search: loop {
@@ -363,9 +399,7 @@ impl Growth<'_> {
                                 break 'search;
                             }
                         }
-                        if next < order.len()
-                            && (nl >= self.min_child || can_reach_minimum(&left, &order[next..]))
-                        {
+                        if next < order.len() && can_extend(nl, &left, next) {
                             positions.push(next);
                             left.push(order[next]);
                             continue;

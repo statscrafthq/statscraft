@@ -1922,3 +1922,35 @@ fn wide_nominal_crt_keeps_the_first_legal_cut_of_equal_pure_categories() {
         1.0 / 32.0
     );
 }
+
+#[test]
+fn nominal_crt_rules_out_an_unreachable_integer_child_size() {
+    let mut engine = Engine::default();
+    run(
+        &mut engine,
+        "INPUT PROGRAM.
+         LOOP #i = 1 TO 33.
+         COMPUTE group = #i.
+         COMPUTE frequency = 2*#i.
+         COMPUTE response = #i.
+         COMPUTE outcome = 1+(#i > 10).
+         END CASE.
+         END LOOP.
+         END FILE.
+         END INPUT PROGRAM.
+         WEIGHT BY frequency.",
+    );
+    // Both children would need exactly 561 cases, but all category frequencies
+    // are even. This applies to the binary and least-squares searches.
+    for dependent in ["outcome [n]", "response [s]"] {
+        let tables = run(
+            &mut engine,
+            &format!(
+                "TREE {dependent} BY group [n] /METHOD TYPE=CRT
+                 /GROWTHLIMIT MAXDEPTH=1 MINPARENTSIZE=562 MINCHILDSIZE=561
+                 /PRINT TREETABLE /TREE DISPLAY=NONE."
+            ),
+        );
+        assert_eq!(table(&tables, "Tree Table").rows.len(), 1);
+    }
+}
