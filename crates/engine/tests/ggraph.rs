@@ -216,6 +216,165 @@ END GPL.
     )
 }
 
+fn ordered_graph(sources: [&str; 2], first_invalid: bool, second_invalid: bool) -> String {
+    let uses = |source| sources.contains(&source);
+    let active = if uses("live") {
+        "/GRAPHDATASET NAME='live' DATASET=current VARIABLES=serial COUNT()"
+    } else {
+        ""
+    };
+    let named = if uses("old") {
+        "/GRAPHDATASET NAME='old' DATASET=archive VARIABLES=field COUNT()"
+    } else {
+        ""
+    };
+    let block = |source: &str, position: &str, invalid: bool| {
+        let column = match (invalid, source) {
+            (true, _) => format!("absent_{position}"),
+            (false, "live") => "serial".to_string(),
+            _ => "field".to_string(),
+        };
+        format!(
+            "BEGIN GPL
+SOURCE: a=userSource(id(\"{source}\"))
+DATA: x=col(source(a), name(\"{column}\"), unit.category())
+DATA: n=col(source(a), name(\"COUNT\"))
+ELEMENT: interval(position(x*n), label(n))
+END GPL."
+        )
+    };
+    let first = block(sources[0], "first", first_invalid);
+    let second = block(sources[1], "second", second_invalid);
+    format!(
+        "GGRAPH {active} {named}
+ /GRAPHSPEC SOURCE=INLINE LABEL='First' /GRAPHSPEC SOURCE=INLINE LABEL='Second'.
+{first}
+{second}"
+    )
+}
+
+#[test]
+fn graph_failure_keeps_completed_charts_and_warnings() {
+    for sources in [
+        ["live", "live"],
+        ["old", "old"],
+        ["live", "old"],
+        ["old", "live"],
+    ] {
+        let command = ordered_graph(sources, false, true);
+        let (mut e, result) = engine(&format!(
+            "{ACTIVE_PASS_DATA}DATASET NAME current.
+SPLIT FILE OFF.
+{command}"
+        ));
+        let error = result.unwrap_err();
+        assert!(error.contains("absent_second"), "{sources:?}: {error}");
+        let charts = e.take_charts();
+        assert_eq!(charts.len(), 1, "{sources:?}");
+        assert_eq!(charts[0].outline.as_deref(), Some("First"));
+        let counts = if sources[0] == "live" {
+            [11.0, 5.0, 19.0]
+        } else {
+            [4.0, 2.0, 2.0]
+        };
+        close(&charts[0].series[0].values, &counts);
+        assert!(
+            e.warnings()
+                .iter()
+                .any(|w| w.contains("label is not supported"))
+        );
+    }
+}
+
+#[test]
+fn graph_failure_reports_the_first_invalid_specification() {
+    for sources in [
+        ["live", "live"],
+        ["old", "old"],
+        ["live", "old"],
+        ["old", "live"],
+    ] {
+        let command = ordered_graph(sources, true, true);
+        let (mut e, result) = engine(&format!(
+            "{ACTIVE_PASS_DATA}DATASET NAME current.
+SPLIT FILE OFF.
+{command}"
+        ));
+        let error = result.unwrap_err();
+        assert!(error.contains("absent_first"), "{sources:?}: {error}");
+        assert!(e.take_charts().is_empty(), "{sources:?}");
+    }
+}
+
+#[test]
+fn graph_failure_builds_each_dataset_when_its_specification_needs_it() {
+    for first_invalid in [false, true] {
+        let command = ordered_graph(["live", "old"], first_invalid, false).replace(
+            "VARIABLES=field COUNT()",
+            "VARIABLES=absent_dataset COUNT()",
+        );
+        let (mut e, result) = engine(&format!(
+            "{ACTIVE_PASS_DATA}DATASET NAME current.\nSPLIT FILE OFF.\n{command}"
+        ));
+        let error = result.unwrap_err();
+        let wanted = if first_invalid {
+            "absent_first"
+        } else {
+            "absent_dataset"
+        };
+        assert!(error.contains(wanted), "{error}");
+        assert_eq!(e.take_charts().len(), usize::from(!first_invalid));
+    }
+}
+
+#[test]
+fn mixed_graph_keeps_split_order_and_continues_after_a_group_error() {
+    let command = ordered_graph(["live", "old"], false, false).replace(
+        "VARIABLES=serial COUNT()",
+        "VARIABLES=serial COUNT() DATAFILTER=serial(VALUES=78 80 UNLABELED=EXCLUDE)",
+    );
+    let (mut e, result) = engine(&format!(
+        "{ACTIVE_PASS_DATA}DATASET NAME current.
+{command}"
+    ));
+    result.unwrap();
+    let charts = e.take_charts();
+    assert_eq!(charts.len(), 3);
+    for (chart, outline, counts) in [
+        (&charts[0], "First", &[11.0][..]),
+        (&charts[1], "Second", &[4.0, 2.0, 2.0][..]),
+        (&charts[2], "First", &[19.0][..]),
+    ] {
+        assert_eq!(chart.outline.as_deref(), Some(outline));
+        close(&chart.series[0].values, counts);
+    }
+    assert!(charts[0].title.contains("shard = 1"));
+    assert!(!charts[1].title.contains("shard"));
+    assert!(charts[2].title.contains("shard = 3"));
+    assert!(
+        e.warnings()
+            .iter()
+            .any(|w| w.contains("shard = 2") && w.contains("no row"))
+    );
+    let notices: Vec<u32> = e
+        .warnings()
+        .iter()
+        .filter(|w| w.contains("label is not supported"))
+        .map(|w| {
+            w.split_once("line ")
+                .unwrap()
+                .1
+                .split_once(':')
+                .unwrap()
+                .0
+                .parse()
+                .unwrap()
+        })
+        .collect();
+    assert_eq!(notices.len(), 2, "{:?}", e.warnings());
+    assert!(notices[0] < notices[1], "{notices:?}");
+}
+
 #[test]
 fn a_stopped_graph_keeps_the_completed_named_chart() {
     let mut session = statscraft_engine::session::Session::default();

@@ -53,7 +53,7 @@ use crate::{Engine, Error, Table};
 use statscraft_data::{Dataset, Measure, Value, Variable};
 use statscraft_syntax::{
     Bounds, Command, DataFilter, ErrorFn, FilterValue, Ggraph, GplExpr, GplProgram, GraphDataset,
-    GraphFunction as F, GraphInterval, GraphItem, GraphStat,
+    GraphFunction as F, GraphInterval, GraphItem, GraphSpec, GraphStat,
 };
 use std::cmp::Ordering;
 use std::collections::HashMap;
@@ -141,131 +141,230 @@ impl Engine {
         })
     }
 
-    /// Draws named-only specifications outside the active case view, within the same data pass.
-    pub(crate) fn ggraph_in_view(
-        &mut self,
-        original: &Command,
-        command: &Ggraph,
-    ) -> Result<Vec<Table>, Error> {
-        let active = |set: &GraphDataset| {
-            set.dataset
-                .as_deref()
-                .is_none_or(|name| self.is_active_name(name))
-        };
-        if command.datasets.iter().all(active) {
-            return self.in_view(original, true);
-        }
-
-        let mut independent = Ggraph {
-            datasets: command.datasets.clone(),
-            specs: Vec::new(),
-            programs: Vec::new(),
-            skipped: Vec::new(),
-        };
-        let mut dependent = independent.clone();
-        let mut active_order = Vec::new();
-        for (spec, program) in command.specs.iter().zip(&command.programs) {
-            let ids = source_ids(program);
-            let uses_active = ids.is_empty()
-                || ids.iter().any(|id| {
-                    command
-                        .datasets
-                        .iter()
-                        .find(|set| set.name.eq_ignore_ascii_case(id))
-                        .is_some_and(active)
-                });
-            active_order.push(uses_active);
-            let part = if uses_active {
-                &mut dependent
-            } else {
-                &mut independent
-            };
-            part.specs.push(spec.clone());
-            part.programs.push(program.clone());
-        }
-        for name in &command.skipped {
-            self.warn(format!("GGRAPH: {name} is not supported and is skipped"));
-        }
-        let start = self.charts.len();
-        if !independent.specs.is_empty() {
-            self.ggraph(&independent)?;
-        }
-        let mut independent = self.charts.split_off(start).into_iter();
-        let result = if dependent.specs.is_empty() {
-            Ok(Vec::new())
-        } else {
-            self.in_view(&Command::Ggraph(Box::new(dependent)), true)
-        };
-        let mut dependent = self.charts.split_off(start).into_iter();
-        // Keep specification order for the first group, then append any remaining split charts.
-        self.charts
-            .extend(active_order.into_iter().filter_map(|active| {
-                if active {
-                    dependent.next()
-                } else {
-                    independent.next()
-                }
-            }));
-        self.charts.extend(dependent);
-        result
+    pub(crate) fn ggraph(&mut self, command: &Ggraph) -> Result<Vec<Table>, Error> {
+        self.warnings.extend(
+            command
+                .skipped
+                .iter()
+                .map(|name| format!("GGRAPH: {name} is not supported and is skipped")),
+        );
+        let mut output = GraphOutput::default();
+        let result = self.draw_graph_specs(command, &mut output);
+        self.warnings.extend(output.warnings());
+        self.charts.extend(output.charts);
+        result.map(|()| Vec::new())
     }
 
-    pub(crate) fn ggraph(&mut self, command: &Ggraph) -> Result<Vec<Table>, Error> {
-        let mut warnings: Vec<String> = command
-            .skipped
+    fn draw_graph_specs(&self, command: &Ggraph, output: &mut GraphOutput) -> Result<(), Error> {
+        let shown = self.shown();
+        let named: Vec<_> = command
+            .datasets
             .iter()
-            .map(|s| format!("GGRAPH: {s} is not supported and is skipped"))
-            .collect();
-        let charts = {
-            let shown = self.shown();
-            let ids: Vec<_> = command.programs.iter().flat_map(source_ids).collect();
-            let has_named = command.datasets.iter().any(|set| {
+            .map(|set| {
                 set.dataset
                     .as_deref()
-                    .is_some_and(|name| !self.is_active_name(name))
-            });
-            let sets = command
-                .datasets
-                .iter()
-                .filter(|set| !has_named || ids.iter().any(|id| set.name.eq_ignore_ascii_case(id)))
-                .map(|set| {
-                    let source = set
-                        .dataset
-                        .as_deref()
-                        .filter(|name| !self.is_active_name(name));
-                    let (data, numbers) = match source {
-                        Some(name) => (
-                            self.named_dataset(name).ok_or_else(|| {
-                                Error(format!("GGRAPH: DATASET={name} names no open dataset"))
-                            })?,
-                            None,
-                        ),
-                        None => (self.active()?, self.case_numbers.as_deref()),
-                    };
-                    let weights = case_weights(data)?;
-                    build(
-                        data,
-                        set,
-                        (weights.as_deref(), source.is_none()),
-                        &shown,
-                        numbers,
-                    )
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            let mut charts = Vec::new();
-            for (spec, program) in command.specs.iter().zip(&command.programs) {
-                let mut chart = draw(&sets, program, &shown, &mut warnings)?;
-                chart.outline = spec.label.clone();
-                charts.push(chart);
-            }
-            charts
+                    .filter(|name| !self.is_active_name(name))
+            })
+            .collect();
+        let all_active = named.iter().all(Option::is_none);
+        let mut specs: Vec<_> = command
+            .specs
+            .iter()
+            .zip(&command.programs)
+            .map(|(spec, program)| {
+                let ids = source_ids(program);
+                let sets: Vec<_> = command
+                    .datasets
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, set)| ids.iter().any(|id| set.name.eq_ignore_ascii_case(id)))
+                    .map(|(index, _)| index)
+                    .collect();
+                let active =
+                    all_active || ids.is_empty() || sets.iter().any(|&i| named[i].is_none());
+                Drawing {
+                    spec,
+                    program,
+                    sets,
+                    active,
+                    drawn: false,
+                }
+            })
+            .collect();
+
+        // Active-only commands have always checked every declared graph dataset.
+        let unused: Vec<_> = (0..named.len())
+            .filter(|i| all_active && specs.iter().all(|spec| !spec.sets.contains(i)))
+            .collect();
+        let active = specs
+            .iter()
+            .any(|spec| spec.active)
+            .then(|| self.active())
+            .transpose()?;
+        let groups = if active.is_some() {
+            self.graph_groups()?
+        } else {
+            None
         };
-        for warning in warnings {
-            self.warn(warning);
+        let mut named_sets = empty_sets(named.len());
+        let mut visit = |view: Option<(&Dataset, Option<&[usize]>)>,
+                         group: Option<usize>,
+                         output: &mut GraphOutput| {
+            let mut active_sets = empty_sets(named.len());
+            if let Some((data, cases)) = view {
+                for &i in &unused {
+                    graph_set(data, &command.datasets[i], true, &shown, cases)
+                        .map_err(|error| (true, error))?;
+                }
+            }
+            for job in &mut specs {
+                if (job.active && view.is_none()) || (!job.active && job.drawn) {
+                    continue;
+                }
+                let mut warnings = Vec::new();
+                let result = (|| {
+                    for &i in &job.sets {
+                        let set = &command.datasets[i];
+                        match named[i] {
+                            Some(name) if named_sets[i].is_none() => {
+                                let data = self.named_dataset(name).ok_or_else(|| {
+                                    Error(format!("GGRAPH: DATASET={name} names no open dataset"))
+                                })?;
+                                named_sets[i] = Some(graph_set(data, set, false, &shown, None)?);
+                            }
+                            None if active_sets[i].is_none() => {
+                                let (data, cases) = view.expect("an active source needs a view");
+                                active_sets[i] = Some(graph_set(data, set, true, &shown, cases)?);
+                            }
+                            _ => {}
+                        }
+                    }
+                    let sets = job
+                        .sets
+                        .iter()
+                        .map(|&i| {
+                            named_sets[i]
+                                .as_ref()
+                                .or(active_sets[i].as_ref())
+                                .expect("source built")
+                        })
+                        .collect::<Vec<_>>();
+                    draw(&sets, job.program, &shown, &mut warnings)
+                })();
+                let scope = if job.active { group } else { None };
+                output
+                    .notes
+                    .extend(warnings.into_iter().map(|note| (scope, note)));
+                let mut chart = result.map_err(|error| (job.active, error))?;
+                if let Some(i) = scope
+                    && !output.groups[i].is_empty()
+                {
+                    chart.title = format!("{} ({})", chart.title, output.groups[i]);
+                }
+                chart.outline = job.spec.label.clone();
+                output.charts.push(chart);
+                job.drawn = true;
+            }
+            Ok(())
+        };
+
+        // A named-only chart also runs when the active split has no groups.
+        let (Some(full), Some(groups)) = (active, groups) else {
+            let view = active.map(|data| (data, self.case_numbers.as_deref()));
+            return visit(view, None, output).map_err(|(_, e)| e);
+        };
+        if groups.is_empty() {
+            return visit(None, None, output).map_err(|(_, e)| e);
         }
-        self.charts.extend(charts);
-        Ok(Vec::new())
+        let mut errors = Vec::new();
+        let mut succeeded = false;
+        for group in groups {
+            let index = output.groups.len();
+            output.groups.push(group.name);
+            let mut data = full.clone();
+            let cases: Vec<_> = group.cases.iter().copied().map(Some).collect();
+            data.take_cases(&cases)?;
+            match visit(Some((&data, Some(&group.cases))), Some(index), output) {
+                Ok(()) => succeeded = true,
+                Err((true, error)) => {
+                    errors.push(Error(with_group(&output.groups[index], error.0)))
+                }
+                Err((false, error)) => return Err(errors.into_iter().next().unwrap_or(error)),
+            }
+        }
+        if !succeeded && !errors.is_empty() {
+            return Err(errors.remove(0));
+        }
+        output.notes.extend(errors.into_iter().map(|e| (None, e.0)));
+        Ok(())
     }
+}
+
+struct Drawing<'a> {
+    spec: &'a GraphSpec,
+    program: &'a GplProgram,
+    sets: Vec<usize>,
+    active: bool,
+    drawn: bool,
+}
+
+#[derive(Default)]
+struct GraphOutput {
+    charts: Vec<Chart>,
+    groups: Vec<String>,
+    notes: Vec<(Option<usize>, String)>,
+}
+
+impl GraphOutput {
+    fn warnings(&self) -> Vec<String> {
+        let mut counts = HashMap::new();
+        for (group, note) in &self.notes {
+            if let Some(i) = *group {
+                let (last_group, count) = counts.entry(note.as_str()).or_insert((None, 0));
+                if *last_group != Some(i) {
+                    *last_group = Some(i);
+                    *count += 1;
+                }
+            }
+        }
+        self.notes
+            .iter()
+            .filter_map(|(group, note)| {
+                let Some(i) = group else {
+                    return Some(note.clone());
+                };
+                let common = self.groups.len() > 1 && counts[note.as_str()].1 == self.groups.len();
+                if common {
+                    (*i == 0).then(|| note.clone())
+                } else {
+                    Some(with_group(&self.groups[*i], note.clone()))
+                }
+            })
+            .collect()
+    }
+}
+
+fn with_group(group: &str, message: String) -> String {
+    if group.is_empty() {
+        message
+    } else {
+        format!("{group}: {message}")
+    }
+}
+
+fn empty_sets<'a>(count: usize) -> Vec<Option<Set<'a>>> {
+    (0..count).map(|_| None).collect()
+}
+
+fn graph_set<'a>(
+    data: &'a Dataset,
+    set: &GraphDataset,
+    active: bool,
+    shown: &Shown,
+    cases: Option<&[usize]>,
+) -> Result<Set<'a>, Error> {
+    let weights = case_weights(data)?;
+    build(data, set, (weights.as_deref(), active), shown, cases)
 }
 
 fn source_id(source: &GplExpr) -> Option<String> {
@@ -1342,7 +1441,7 @@ struct Element {
 
 fn settings(
     program: &GplProgram,
-    sets: &[Set],
+    sets: &[&Set],
     warn: &mut dyn FnMut(u32, String),
 ) -> Result<(Settings, Vec<Element>), Error> {
     let mut s = Settings::default();
@@ -1557,7 +1656,7 @@ fn settings(
 
 /// The chart of one program.
 fn draw(
-    sets: &[Set],
+    sets: &[&Set],
     program: &GplProgram,
     shown: &Shown,
     warnings: &mut Vec<String>,
@@ -1735,7 +1834,7 @@ fn is_scatter(e: &Element, s: &Settings) -> bool {
 
 /// The groups of points of point elements over two scale dimensions.
 fn scatter(
-    sets: &[Set],
+    sets: &[&Set],
     s: &Settings,
     elements: &[Element],
     shown: &Shown,
@@ -1862,7 +1961,7 @@ struct Part {
 
 /// Bars, lines, areas or points by category.
 fn categorical(
-    sets: &[Set],
+    sets: &[&Set],
     s: &Settings,
     elements: &[Element],
     spreads: &[Element],
@@ -2242,7 +2341,7 @@ fn categorical(
 /// lower to the higher of the two columns on the row that the value comes from. Only the first
 /// such element counts, and only over the categories of the value elements.
 fn spread_bars(
-    sets: &[Set],
+    sets: &[&Set],
     s: &Settings,
     spreads: &[Element],
     (classes, parts, series): (&[Option<Class>], &[Part], &[Series]),

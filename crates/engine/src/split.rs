@@ -38,6 +38,11 @@ struct Group {
     cases: Vec<usize>,
 }
 
+pub(crate) struct GraphGroup {
+    pub(crate) name: String,
+    pub(crate) cases: Vec<usize>,
+}
+
 /// The value of every split variable at a case, to find where a group ends.
 fn keys(data: &Dataset, names: &[String], case: usize) -> Vec<Option<Key>> {
     names
@@ -330,7 +335,7 @@ impl Engine {
                 | Command::Verify(_)
         );
         let result = match command {
-            Command::Ggraph(graph) => self.ggraph_in_view(command, graph),
+            Command::Ggraph(graph) => self.ggraph(graph),
             _ => self.in_view(command, use_split),
         };
         // also after an early error inside a group
@@ -346,11 +351,54 @@ impl Engine {
         result
     }
 
-    pub(crate) fn in_view(
-        &mut self,
-        command: &Command,
-        use_split: bool,
-    ) -> Result<Vec<Table>, Error> {
+    /// The views GGRAPH reads without changing the engine's active dataset.
+    pub(crate) fn graph_groups(&self) -> Result<Option<Vec<GraphGroup>>, Error> {
+        let Some(groups) = self.groups(true, true)? else {
+            return Ok(None);
+        };
+        let data = self.active()?;
+        let split = data.split_file();
+        let names = self.split_names(data, split);
+        let layered = split.is_some_and(|s| s.layered);
+        Ok(Some(
+            groups
+                .into_iter()
+                .map(|group| GraphGroup {
+                    name: group_name(
+                        Some(&names),
+                        if layered {
+                            &group.values
+                        } else {
+                            &group.titles
+                        },
+                    ),
+                    cases: group.cases,
+                })
+                .collect(),
+        ))
+    }
+
+    fn split_names(
+        &self,
+        data: &Dataset,
+        split: Option<&statscraft_data::SplitFile>,
+    ) -> Vec<String> {
+        let Some(split) = split else {
+            return Vec::new();
+        };
+        let shown = if split.layered {
+            self.shown()
+        } else {
+            self.outline()
+        };
+        split
+            .variables
+            .iter()
+            .map(|name| shown.named(data, name))
+            .collect()
+    }
+
+    fn in_view(&mut self, command: &Command, use_split: bool) -> Result<Vec<Table>, Error> {
         // EXSMOOTH, ARIMA, AREG, TSMODEL, TSAPPLY, FIT and CURVEFIT apply USE themselves, as
         // they also use the PREDICT period after it; VERIFY reports the USE period of the whole
         // file
@@ -376,15 +424,7 @@ impl Engine {
         let split = full.split_file().filter(|_| use_split).cloned();
         // LAYERED puts the groups in the tables, SEPARATE in the titles
         let layered_split = split.as_ref().is_some_and(|s| s.layered);
-        let shown = match layered_split {
-            true => self.shown(),
-            false => self.outline(),
-        };
-        let split_names: Vec<String> = split
-            .iter()
-            .flat_map(|s| &s.variables)
-            .map(|name| shown.named(&full, name))
-            .collect();
+        let split_names = self.split_names(&full, split.as_ref());
         let mut results: Vec<(Vec<String>, Vec<Table>)> = Vec::new();
         // data split by Imputation_ first: the imputation of every result and the items to pool
         let imputation_split = split.as_ref().is_some_and(|s| {
