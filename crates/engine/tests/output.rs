@@ -105,13 +105,18 @@ fn shared_text_file_applies_explicit_mark_and_refuses_conflicts() {
         std::fs::read(dir.join("shared.txt")).unwrap(),
         b"1\n \n2\n \n3\n \n"
     );
-    let error = fails(
-        &mut s,
-        "WRITE OUTFILE='new.txt' /id (F1).\n\
-         WRITE OUTFILE='shared.txt' BOM=NO /id (F1).\n\
-         PRINT EJECT OUTFILE=joint BOM=YES /'heading'.\nEXECUTE.",
-    );
-    assert!(error.contains("conflicting BOM"), "{error}");
+    for ending in ["\nEXECUTE.", ""] {
+        let syntax = format!(
+            "PRINT /id (F1).\nWRITE OUTFILE='new.txt' /id (F1).\n\
+             WRITE OUTFILE='shared.txt' BOM=NO /id (F1).\n\
+             PRINT EJECT OUTFILE=joint BOM=YES /'heading'.{ending}"
+        );
+        let errors = s.run(&syntax, None).unwrap_err();
+        assert!(errors[0].message.contains("conflicting BOM"), "{errors:?}");
+        let stopped = s.stopped_result(errors).unwrap();
+        assert_eq!(pages(&stopped)[0], ["1", "2", "3"]);
+        assert!(stopped.saved_data_files.is_empty());
+    }
     assert!(!dir.join("new.txt").exists());
     assert_eq!(
         std::fs::read(dir.join("shared.txt")).unwrap(),

@@ -645,7 +645,7 @@ impl Engine {
     }
 
     /// At the end of a case-by-case pass: shows the lines, writes the files.
-    pub(crate) fn emit_case_output(&mut self, outputs: Vec<CaseOutput>) -> Result<(), Error> {
+    pub(crate) fn emit_case_output(&mut self, mut outputs: Vec<CaseOutput>) -> Result<(), Error> {
         struct TextFile {
             path: PathBuf,
             entry: PathBuf,
@@ -654,30 +654,35 @@ impl Engine {
             default_bom: bool,
             text: String,
         }
-        let mut tables: Vec<Table> = Vec::new();
+        // The display rows are complete even if a file destination fails validation.
+        let start = self.flushed.len();
+        for output in &mut outputs {
+            if let CaseOutput::Lines {
+                file: None,
+                eject,
+                lines,
+                ..
+            } = output
+            {
+                if *eject || self.flushed.len() == start {
+                    self.flushed.push(Table {
+                        title: "Text output".into(),
+                        columns: vec!["Line".into()],
+                        ..Table::default()
+                    });
+                }
+                let table = self.flushed.last_mut().expect("pushed above");
+                table
+                    .rows
+                    .extend(lines.drain(..).map(|l| vec![Cell::Text(l)]));
+            }
+        }
         let mut texts: Vec<TextFile> = Vec::new();
         let mut text_paths = std::collections::HashMap::new();
         let mut saves: Vec<(PathBuf, Box<Xsave>, Vec<Dataset>, bool)> = Vec::new();
         for output in outputs {
             match output {
-                CaseOutput::Lines {
-                    file: None,
-                    eject,
-                    lines,
-                    ..
-                } => {
-                    if eject || tables.is_empty() {
-                        tables.push(Table {
-                            title: "Text output".into(),
-                            columns: vec!["Line".into()],
-                            ..Table::default()
-                        });
-                    }
-                    let table = tables.last_mut().expect("pushed above");
-                    table
-                        .rows
-                        .extend(lines.into_iter().map(|l| vec![Cell::Text(l)]));
-                }
+                CaseOutput::Lines { file: None, .. } => {}
                 CaseOutput::Lines {
                     file: Some(file),
                     encoding,
@@ -744,7 +749,6 @@ impl Engine {
                 }
             }
         }
-        self.flushed.extend(tables);
         if self.dry_run {
             return Ok(());
         }
