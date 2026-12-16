@@ -50,10 +50,10 @@ use crate::graph::{
 use crate::plot::{Plot, Point, PointGroup};
 use crate::shown::Shown;
 use crate::{Engine, Error, Table};
-use statscraft_data::{Dataset, Measure, Variable};
+use statscraft_data::{Dataset, Measure, Value, Variable};
 use statscraft_syntax::{
-    Bounds, Command, ErrorFn, Ggraph, GplExpr, GplProgram, GraphDataset, GraphFunction as F,
-    GraphInterval, GraphItem, GraphStat,
+    Bounds, Command, DataFilter, ErrorFn, FilterValue, Ggraph, GplExpr, GplProgram, GraphDataset,
+    GraphFunction as F, GraphInterval, GraphItem, GraphStat,
 };
 use std::cmp::Ordering;
 use std::collections::HashMap;
@@ -520,6 +520,41 @@ fn stat_title(stat: GraphStat, variable: Option<&str>) -> String {
     }
 }
 
+fn label_matches(value: &Value, key: &Key) -> bool {
+    match (value, key) {
+        (Value::Number(a), Key::Number(b)) => a == b,
+        (Value::String(a), Key::Text(b)) => a.trim_end_matches(' ') == b.trim_end_matches(' '),
+        _ => false,
+    }
+}
+
+fn has_label(variable: &Variable, key: &Key) -> bool {
+    variable
+        .value_labels()
+        .iter()
+        .any(|(value, _)| label_matches(value, key))
+}
+
+fn filter_keeps(variable: &Variable, filter: &DataFilter, case: usize) -> bool {
+    let Some(key) = class_of(variable, case, true).key else {
+        return true;
+    };
+    let labeled = has_label(variable, &key);
+    match &filter.values {
+        None => labeled != filter.unlabeled,
+        Some(values) => {
+            (!labeled && filter.unlabeled)
+                || values.iter().any(|value| match (value, &key) {
+                    (FilterValue::Number(a, _), Key::Number(b)) => a == b,
+                    (FilterValue::Text(a), Key::Number(b)) => a.trim().parse::<f64>() == Ok(*b),
+                    (FilterValue::Number(_, text) | FilterValue::Text(text), Key::Text(b)) => {
+                        text.trim_end_matches(' ') == b.trim_end_matches(' ')
+                    }
+                })
+        }
+    }
+}
+
 /// The (value, weight) pairs of one function in one group of cases.
 type Pairs = Vec<(f64, f64)>;
 
@@ -531,8 +566,18 @@ fn build<'a>(
     numbers: Option<&[usize]>,
 ) -> Result<Set<'a>, Error> {
     let weight = |case: usize| weights.map_or(1.0, |w| w[case]);
+    let filters = set
+        .filters
+        .iter()
+        .map(|filter| Ok((data.variable(&filter.variable)?, filter)))
+        .collect::<Result<Vec<_>, Error>>()?;
     let cases: Vec<usize> = (0..data.case_count())
-        .filter(|&c| !active || weight(c) > 0.0)
+        .filter(|&case| {
+            (!active || weight(case) > 0.0)
+                && filters
+                    .iter()
+                    .all(|(variable, filter)| filter_keeps(variable, filter, case))
+        })
         .collect();
     // the variables with their names and whether their user-missing values are categories
     let mut vars: Vec<(Variable, String, bool)> = Vec::new();

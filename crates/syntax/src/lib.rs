@@ -318,8 +318,8 @@ pub use genlin::{
 pub use genlinmixed::{GenLinMixed, GlmmContrast, GlmmEmmeans, GlmmRandom, GlmmSave};
 pub use get_data::holds_password;
 pub use ggraph::{
-    Bounds, ErrorFn, Ggraph, GplExpr, GplProgram, GplStatement, GraphDataset, GraphItem, GraphSpec,
-    GraphStat, ToCases, read_gpl,
+    Bounds, DataFilter, ErrorFn, FilterValue, Ggraph, GplExpr, GplProgram, GplStatement,
+    GraphDataset, GraphItem, GraphSpec, GraphStat, ToCases, read_gpl,
 };
 pub use glm::{
     Adjustment, Contrast, CustomTest, Emmeans, ErrorBar, Glm, GlmOutfile, GlmPlot, GlmPrint,

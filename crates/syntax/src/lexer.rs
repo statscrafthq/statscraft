@@ -90,6 +90,7 @@ impl Punct {
 pub struct Token {
     pub kind: TokenKind,
     pub span: Span,
+    pub(crate) number_spelling: Option<Box<str>>,
 }
 
 fn is_name_start(c: char) -> bool {
@@ -110,6 +111,8 @@ pub(crate) struct Lexer<'a> {
     /// A number with letters glued to it, such as `3F5.2` or `1X`, is one word instead of an
     /// error. DATA LIST formats are written that way.
     pub glued_words: bool,
+    /// A DATAFILTER number can also denote a string value.
+    pub keep_number_spelling: bool,
     /// The statements of a MATRIX program: `{`, `}`, `:`, `&*`, `&/` and `&**` are tokens.
     pub matrix: bool,
     /// `:` is a token, as in NOMREG's `ESTPROB(root:n)`.
@@ -127,6 +130,7 @@ impl<'a> Lexer<'a> {
             chars: Vec::new(),
             col: 0,
             glued_words: false,
+            keep_number_spelling: false,
             matrix: false,
             colon: false,
             period_words: false,
@@ -175,7 +179,13 @@ impl<'a> Lexer<'a> {
             line,
             ..self.span(start)
         };
-        Ok(Some(Token { kind, span }))
+        let number_spelling = (self.keep_number_spelling && matches!(kind, TokenKind::Number(_)))
+            .then(|| self.text(start).into_boxed_str());
+        Ok(Some(Token {
+            kind,
+            span,
+            number_spelling,
+        }))
     }
 
     fn span(&self, start: usize) -> Span {

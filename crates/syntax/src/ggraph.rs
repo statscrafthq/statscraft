@@ -47,6 +47,21 @@ pub struct GraphDataset {
     pub listwise: bool,
     pub report_missing: bool,
     pub case_limit: usize,
+    pub filters: Vec<DataFilter>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct DataFilter {
+    pub variable: String,
+    /// None means VALUES=ALL.
+    pub values: Option<Vec<FilterValue>>,
+    pub unlabeled: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum FilterValue {
+    Number(f64, String),
+    Text(String),
 }
 
 /// The columns TRANSFORM=VARSTOCASES makes; the bounds hold the ends of an error interval
@@ -458,6 +473,87 @@ fn items(p: &mut Parser) -> PResult<Vec<GraphItem>> {
     Ok(items)
 }
 
+fn data_filters(p: &mut Parser, filters: &mut Vec<DataFilter>) -> PResult<()> {
+    let count = filters.len();
+    while let Some(w) = word(p).filter(|_| p.peek_at(1) == Some(&TokenKind::Punct(Punct::LParen))) {
+        let start = p.span();
+        if ["ALL", "TO"].iter().any(|k| w.eq_ignore_ascii_case(k)) {
+            return Err(SyntaxError::new(
+                start,
+                "DATAFILTER takes individual variables",
+            ));
+        }
+        let variable = p.name("a variable")?;
+        if filters
+            .iter()
+            .any(|f| f.variable.eq_ignore_ascii_case(&variable))
+        {
+            return Err(SyntaxError::new(
+                start,
+                format!("DATAFILTER names {variable} twice"),
+            ));
+        }
+        p.expect(Punct::LParen)?;
+        let mut values = None;
+        let mut unlabeled = true;
+        while !p.eat(Punct::RParen) {
+            if keyword(p, "VALUES")? {
+                values = Some(if p.eat_word("ALL") {
+                    None
+                } else {
+                    let mut list = Vec::new();
+                    while p.peek_at(1) != Some(&TokenKind::Punct(Punct::Eq)) {
+                        let value = match p.peek() {
+                            Some(TokenKind::Word(s)) if s.eq_ignore_ascii_case("ALL") => {
+                                return Err(SyntaxError::new(
+                                    p.span(),
+                                    "quote ALL to list it as a DATAFILTER value",
+                                ));
+                            }
+                            Some(TokenKind::Str(s) | TokenKind::Word(s)) => {
+                                p.pos += 1;
+                                FilterValue::Text(s.clone())
+                            }
+                            _ => match p.spelled_number() {
+                                Some((n, text)) => FilterValue::Number(n, text),
+                                None => break,
+                            },
+                        };
+                        list.push(value);
+                        p.eat(Punct::Comma);
+                    }
+                    if list.is_empty() {
+                        return Err(p.unexpected(&["a value", "ALL"]));
+                    }
+                    Some(list)
+                });
+            } else if keyword(p, "UNLABELED")? {
+                unlabeled = if p.eat_word("INCLUDE") {
+                    true
+                } else if p.eat_word("EXCLUDE") {
+                    false
+                } else {
+                    return Err(p.unexpected(&["INCLUDE", "EXCLUDE"]));
+                };
+            } else {
+                return Err(p.unexpected(&["VALUES", "UNLABELED", "')'"]));
+            }
+        }
+        let values = values.ok_or_else(|| {
+            SyntaxError::new(start, format!("DATAFILTER for {variable} needs VALUES"))
+        })?;
+        filters.push(DataFilter {
+            variable,
+            values,
+            unlabeled,
+        });
+    }
+    if filters.len() == count {
+        return Err(p.unexpected(&["a variable with (VALUES=...)"]));
+    }
+    Ok(())
+}
+
 fn graph_dataset(p: &mut Parser) -> PResult<GraphDataset> {
     let mut set = GraphDataset {
         name: String::new(),
@@ -467,6 +563,7 @@ fn graph_dataset(p: &mut Parser) -> PResult<GraphDataset> {
         listwise: true,
         report_missing: false,
         case_limit: 1_000_000,
+        filters: Vec::new(),
     };
     let start = p.span();
     while !crate::procedures::at_end(p) {
@@ -480,8 +577,8 @@ fn graph_dataset(p: &mut Parser) -> PResult<GraphDataset> {
             };
         } else if keyword(p, "VARIABLES")? {
             set.items = items(p)?;
-        } else if p.eat_word("DATAFILTER") {
-            return Err(not_yet(p.span(), "DATAFILTER"));
+        } else if keyword(p, "DATAFILTER")? {
+            data_filters(p, &mut set.filters)?;
         } else if keyword(p, "TRANSFORM")? {
             if p.eat_word("NO") {
                 set.to_cases = None;

@@ -5768,6 +5768,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         summary: "Draw bars, lines, areas, points, pies and histograms from a graph dataset and a GPL program.",
         syntax: "GGRAPH /GRAPHDATASET NAME=\"name\" [DATASET=* | name] VARIABLES=item ... [TRANSFORM=NO | VARSTOCASES(SUMMARY=\"n\" INDEX=\"n\" [HIGH=\"n\" LOW=\"n\"])]\n\
                  \x20             [MISSING=LISTWISE | VARIABLEWISE] [REPORTMISSING=NO | YES] [CASELIMIT=n]\n\
+                 \x20             [DATAFILTER=var(VALUES=value ... | ALL [UNLABELED=INCLUDE | EXCLUDE]) ...]\n\
                  \x20      /GRAPHSPEC SOURCE=INLINE | GPLFILE(\"file\") [LABEL=\"text\"].\n\
                  BEGIN GPL\n\
                  chart program\n\
@@ -5793,7 +5794,10 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  the scale level into categories of their own. VARSTOCASES makes a row of each function, numbered in\n\
                  the INDEX column with the value in the SUMMARY column, and the ends of an interval function in the\n\
                  HIGH and LOW columns (#HIGH and #LOW unless named; missing for a function without an interval).\n\
-                 CASELIMIT keeps the first n rows.\n\
+                 DATAFILTER keeps the listed values and, with UNLABELED=INCLUDE, values without labels. Use each\n\
+                 filter variable once per graph dataset. Quote ALL to match that literal text. With VALUES=ALL,\n\
+                 INCLUDE selects values without labels and EXCLUDE selects values with labels. Missing-data\n\
+                 settings still apply after filtering. CASELIMIT keeps the first n rows.\n\
                  Each INLINE specification takes the next BEGIN GPL block after the command. GPLFILE reads its\n\
                  program from a file, and both sources can be used in one command. In the chart\n\
                  program: SOURCE: s=userSource(id(\"name\")); DATA: x=col(source(s), name(\"column\")\n\

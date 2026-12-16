@@ -178,6 +178,53 @@ END GPL.
 }
 
 #[test]
+fn datafilter_preserves_spelling_and_combines_repeated_clauses() {
+    let setup = "NEW FILE.
+DATA LIST LIST / token (A5) tier (F1) gain (F2) mass (F1).
+BEGIN DATA
+001 1 4 2
+1 1 6 3
+ALL 1 8 4
+001 2 10 5
+free 1 12 6
+001 . 14 7
+001 3 16 8
+END DATA.
+VALUE LABELS token '001' 'Padded' '1' 'Plain' 'ALL' 'Literal'.
+MISSING VALUES tier (3).
+WEIGHT BY mass.
+";
+    let graph = |filters: &str| {
+        one(&format!(
+            "{setup}{}",
+            program(
+                &format!("token COUNT() MEAN(gain)[NAME='v'] {filters}"),
+                "DATA: code=col(source(s), name(\"token\"))
+DATA: n=col(source(s), name(\"COUNT\"))
+DATA: v=col(source(s), name(\"v\"))
+ELEMENT: interval(position(code*n))
+ELEMENT: interval(position(code*v))",
+            )
+        ))
+    };
+    let chart = graph(
+        "DATAFILTER=token(VALUES=001 'ALL' UNLABELED=EXCLUDE)
+ DATAFILTER=tier(VALUES=01 UNLABELED=EXCLUDE)",
+    );
+    assert_eq!(labels(&chart), ["Padded", "Literal"]);
+    close(&chart.series[0].values, &[9.0, 4.0]);
+    close(&chart.series[1].values, &[106.0 / 9.0, 8.0]);
+
+    let chart = graph("DATAFILTER=token(VALUES=ALL)");
+    assert_eq!(labels(&chart), ["free"]);
+    close(&chart.series[0].values, &[6.0]);
+
+    let chart = graph("DATAFILTER=token(VALUES=ALL UNLABELED=EXCLUDE)");
+    assert_eq!(labels(&chart), ["Padded", "Plain", "Literal"]);
+    close(&chart.series[0].values, &[22.0, 3.0, 4.0]);
+}
+
+#[test]
 fn simple_bar_of_counts_weighs_cases_and_leaves_out_missing_fields() {
     let source = program(
         "field COUNT()",

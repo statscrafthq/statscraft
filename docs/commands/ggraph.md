@@ -9,6 +9,7 @@ Draw bars, lines, areas, points, pies and histograms from a graph dataset and a 
 ```text
 GGRAPH /GRAPHDATASET NAME="name" [DATASET=* | name] VARIABLES=item ... [TRANSFORM=NO | VARSTOCASES(SUMMARY="n" INDEX="n" [HIGH="n" LOW="n"])]
               [MISSING=LISTWISE | VARIABLEWISE] [REPORTMISSING=NO | YES] [CASELIMIT=n]
+              [DATAFILTER=var(VALUES=value ... | ALL [UNLABELED=INCLUDE | EXCLUDE]) ...]
        /GRAPHSPEC SOURCE=INLINE | GPLFILE("file") [LABEL="text"].
 ```
 
@@ -22,7 +23,7 @@ GMEDIAN and GPTILE take each value as the midpoint of its interval and interpola
 
 LISTWISE drops a case missing on any listed variable; VARIABLEWISE drops it only from the functions of the variable it misses. REPORTMISSING=YES turns user-missing values of variables that are not at the scale level into categories of their own. VARSTOCASES makes a row of each function, numbered in the INDEX column with the value in the SUMMARY column, and the ends of an interval function in the HIGH and LOW columns (\#HIGH and \#LOW unless named; missing for a function without an interval).
 
-CASELIMIT keeps the first n rows.
+DATAFILTER keeps the listed values and, with UNLABELED=INCLUDE, values without labels. Use each filter variable once per graph dataset. Quote ALL to match that literal text. With VALUES=ALL, INCLUDE selects values without labels and EXCLUDE selects values with labels. Missing-data settings still apply after filtering. CASELIMIT keeps the first n rows.
 
 Each INLINE specification takes the next BEGIN GPL block after the command. GPLFILE reads its program from a file, and both sources can be used in one command. In the chart program: SOURCE: s=userSource(id("name")); DATA: x=col(source(s), name("column") \[, unit.category()\]); GUIDE: axis(dim(1 \| 2), label("text") \| null()), legend(aesthetic(...), label("text")), text.title, text.subtitle, text.footnote(label("text")); SCALE: linear(dim(2), include(0), max(n)), cat(dim(n) \| aesthetic(...), include("value", ...)), which adds categories; COORD: rect(dim(1,2), cluster(3)) clusters, transpose() lays bars across, polar.theta() makes a pie; ELEMENT: interval, interval.dodge, interval.stack, line, area, area.stack or point with position(x\*y) or position(x\*y\*z) with cluster, and color(variable) for a series per category or color("name") to name the series. Several rows on one point need summary.count, mean, sum, median, mode, min, max or percent around the position; position(summary.count(bin.rect(x))) is a histogram and line(position(density.normal(x))) adds its normal curve. point over two scale variables is a scatterplot. interval(position(region.spread.range(x\*(low+high)))), with shape(shape.ibeam) allowed, adds error bars around the values of the other element over the same categories. Other statements and settings give a warning and are skipped.
 

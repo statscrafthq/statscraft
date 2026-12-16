@@ -221,6 +221,10 @@ pub fn substitute(raw: &RawCommand, items: &[(&str, &RepeatItem)]) -> RawCommand
         };
         match found {
             Some((_, item)) => tokens.extend(replacement(item).into_iter().map(|kind| Token {
+                number_spelling: match (&kind, raw.name.as_str()) {
+                    (TokenKind::Number(n), "GGRAPH") => Some(n.to_string().into_boxed_str()),
+                    _ => None,
+                },
                 kind,
                 span: token.span,
             })),

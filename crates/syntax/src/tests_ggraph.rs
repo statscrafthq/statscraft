@@ -208,10 +208,6 @@ fn errors_name_what_is_not_supported() {
         "the percentile of PTILE lies above 0 and below 100"
     );
     assert_eq!(
-        err(&base("VARIABLES=a DATAFILTER=a(VALUES=1)")),
-        "DATAFILTER of GGRAPH is not supported"
-    );
-    assert_eq!(
         err(&base("VARIABLES=$set COUNT()")),
         "a multiple response set in VARIABLES of GGRAPH is not supported"
     );
@@ -224,6 +220,39 @@ fn errors_name_what_is_not_supported() {
         "GRAPHDATASET needs NAME=\"name\""
     );
     assert_eq!(err("END GPL."), "END GPL without BEGIN GPL");
+}
+
+#[test]
+fn datafilter_parses_disjoint_clauses_and_rejects_repeated_variables() {
+    let base = |filters: &str| {
+        format!(
+            "GGRAPH /GRAPHDATASET NAME='g' VARIABLES=grade COUNT() {filters} /GRAPHSPEC SOURCE=INLINE."
+        )
+    };
+    let command = ggraph(&base(
+        "DATAFILTER=grade(VALUES=001 'ALL' -02 +03) DATAFILTER=band(VALUES=ALL)",
+    ));
+    let filters = &command.datasets[0].filters;
+    assert_eq!(
+        filters[0].values,
+        Some(vec![
+            FilterValue::Number(1.0, "001".into()),
+            FilterValue::Text("ALL".into()),
+            FilterValue::Number(-2.0, "-02".into()),
+            FilterValue::Number(3.0, "+03".into()),
+        ])
+    );
+    assert_eq!(filters[1].values, None);
+    assert!(
+        err(&base(
+            "DATAFILTER=grade(VALUES=1) DATAFILTER=GRADE(VALUES=2)"
+        ))
+        .contains("twice")
+    );
+    assert!(err(&base("DATAFILTER=grade(UNLABELED=INCLUDE)")).contains("needs VALUES"));
+    assert!(err(&base("DATAFILTER=ALL(VALUES=1)")).contains("individual variables"));
+    assert!(err(&base("DATAFILTER=grade(VALUES=1 ALL)")).contains("quote ALL"));
+    assert!(err(&base("DATAFILTER=grade(VALUES=1 UNLAB=INCLUDE)")).contains("UNLAB"));
 }
 
 #[test]

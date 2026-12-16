@@ -157,7 +157,14 @@ fn build(lines: &[(u32, &str)], end: Span) -> Option<Result<RawCommand, SyntaxEr
         // a command name may start with a digit (2SLS)
         lexer.glued_words = tokens.is_empty();
         match lexer.next_token() {
-            Ok(Some(token)) => tokens.push(token),
+            Ok(Some(token)) => {
+                if tokens.is_empty()
+                    && matches!(&token.kind, TokenKind::Word(w) if matches_keyword(w, "GGRAPH"))
+                {
+                    lexer.keep_number_spelling = true;
+                }
+                tokens.push(token);
+            }
             Ok(None) => break,
             Err(error) => lex_error = Some(error),
         }
@@ -173,6 +180,7 @@ fn build(lines: &[(u32, &str)], end: Span) -> Option<Result<RawCommand, SyntaxEr
             let name_end = tokens[used - 1].span;
             tokens.push(Token {
                 kind: TokenKind::Str(free_text(lines, name_end)),
+                number_spelling: None,
                 span: Span {
                     line: name_end.end_line,
                     column: name_end.end_column,
@@ -321,6 +329,7 @@ fn inline_data(
         let column = begin[..at].chars().count() as u32 + 1;
         Token {
             kind: TokenKind::Word(word.to_string()),
+            number_spelling: None,
             span: Span {
                 line: number,
                 column,
@@ -333,6 +342,7 @@ fn inline_data(
     for &(line, text) in &lines[first + 1..end] {
         tokens.push(Token {
             kind: TokenKind::Str(text.to_string()),
+            number_spelling: None,
             span: line_span((line, text)),
         });
     }
