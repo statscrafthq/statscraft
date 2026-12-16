@@ -29,6 +29,7 @@ END DATA.
 COMPUTE xm = x + 1E6.
 COMPUTE xh = x * 100 + 1E8.
 COMPUTE xs = x * 10 + 1.3E10.
+COMPUTE h = 1 + (x > 4).
 ";
 
 fn value(tables: &[Table], title: &str, row: &str, column: &str) -> f64 {
@@ -320,61 +321,125 @@ fn type_one_and_two_with_a_shifted_covariate_equal_the_unshifted_ones() {
 
 #[test]
 fn an_interaction_before_its_main_effect_keeps_every_column() {
-    // Type I with g * cov before g sweeps the two slope columns with the intercept only. Their
-    // span {1, [g=1] * cov, [g=2] * cov} depends on where 0 is, so g * cov and g change with the
-    // shift and only their sum and the error do not; every column stays in the model at 1E6, as
-    // lm keeps it. The slope columns are put back raw there, which keeps about 4 digits of the
-    // shifted sums of squares (the known limit). With g first nothing depends on the shift.
-    // R: lab/oracles/prep-849-glm/oracle.R (lm on a basis of the same spans).
-    let run = |design: &str, cov: &str| {
+    // R's lm.fit on equivalent bases of the stored data. With g last, the span of the
+    // preceding slopes depends on where zero is, so the SS of g changes with the shift.
+    let run = |design: &str, cov: &str, kind| {
         crate::common::run_on(
             DATA,
             &format!(
-                "UNIANOVA y1 BY g WITH {cov} /METHOD=SSTYPE(1) /DESIGN={}.",
+                "UNIANOVA y1 BY g WITH {cov} /METHOD=SSTYPE({kind}) /DESIGN={}.",
                 design.replace("COV", cov)
             ),
         )
     };
-    // each row: sum of squares, df and the relative tolerance of the sum of squares
-    fn check(tables: &[Table], expected: [(&str, f64, f64, f64); 3], what: &str) {
-        for (row, ss, df, relative) in expected {
-            let sum = value(tables, BETWEEN, row, "Type I Sum of Squares");
-            close(sum, ss, relative, &format!("{what}: {row}"));
-            same(
-                value(tables, BETWEEN, row, "df"),
-                df,
-                &format!("{what}: {row} df"),
+    for (cov, type1, g, type2, error) in [
+        (
+            "x",
+            3.216751264909,
+            0.000509259934208,
+            3.080859096272,
+            9.309060903728,
+        ),
+        (
+            "xm",
+            3.104038056172,
+            0.11322246876304831,
+            3.080859096364,
+            9.309060903636,
+        ),
+        (
+            "xh",
+            3.104038056066,
+            0.11322246877687903,
+            3.080859096272,
+            9.309060903728,
+        ),
+    ] {
+        let label = format!("g * {cov}");
+        for (design, kind, roman, interaction, factor) in [
+            ("g*COV g", 1, "I", type1, g),
+            ("g*COV g", 2, "II", type2, g),
+            ("g g*COV", 1, "I", type2, 0.136401428571),
+        ] {
+            check_sequential_ss(
+                &run(design, cov, kind),
+                roman,
+                &[
+                    (label.as_str(), interaction, 2.0),
+                    ("g", factor, 1.0),
+                    ("Error", error, 10.0),
+                ],
+                &format!("{cov}, SSTYPE({kind}), {design}"),
             );
         }
     }
-    check(
-        &run("g*COV g", "x"),
-        [
-            ("g * x", 3.216751264909, 2.0, 1e-9),
-            ("g", 0.000509259934, 1.0, 1e-6),
-            ("Error", 9.309060903728, 10.0, 1e-9),
-        ],
-        "g * x g",
-    );
-    check(
-        &run("g*COV g", "xm"),
-        [
-            ("g * xm", 3.104038056066, 2.0, 1e-4),
-            ("g", 0.113222468788, 1.0, 1e-3),
-            ("Error", 9.309060903728, 10.0, 1e-9),
-        ],
-        "g * xm g",
-    );
-    for cov in ["x", "xm"] {
-        let label = format!("g * {cov}");
-        check(
-            &run("g g*COV", cov),
-            [
-                ("g", 0.136401428571, 1.0, 1e-9),
-                (label.as_str(), 3.080859096272, 2.0, 1e-9),
-                ("Error", 9.309060903728, 10.0, 1e-9),
+}
+
+#[test]
+fn an_interaction_before_its_main_effect_without_an_intercept() {
+    // The two indicators of h span unity. For Type II, the g*h term is left out of the
+    // partial design for g, so the fit must work even when its first column is absent.
+    for (cov, interaction, g, error) in [
+        ("x", 5.294292783858, 0.123018651679, 6.703876064463),
+        ("xm", 5.412030687035, 0.005280748667771, 6.703876064298),
+        ("xh", 5.412030686865, 0.005280748672243, 6.703876064463),
+    ] {
+        let run = |kind, design| {
+            crate::common::run_on(
+                DATA,
+                &format!(
+                    "UNIANOVA y1 BY g h WITH {cov} /INTERCEPT=EXCLUDE /METHOD=SSTYPE({kind}) /DESIGN={design}."
+                ),
+            )
+        };
+        check_sequential_ss(
+            &run(1, format!("h g*{cov} g")),
+            "I",
+            &[
+                ("h", 2031.0717125, 2.0),
+                (&format!("g * {cov}"), interaction, 2.0),
+                ("g", g, 1.0),
+                ("Error", error, 9.0),
             ],
-            &format!("g g * {cov}"),
+            cov,
         );
+        check_sequential_ss(
+            &run(2, format!("g*h h g*{cov} g")),
+            "II",
+            &[("g", g, 1.0)],
+            cov,
+        );
+    }
+}
+
+#[test]
+fn shifted_interaction_uses_only_the_slopes_retained_at_the_raw_scale() {
+    // At this shift R retains the intercept and the first raw slope. The second slope
+    // and both factor columns are redundant at the established rank tolerance.
+    let tables = crate::common::run_on(
+        DATA,
+        "UNIANOVA y1 BY g WITH xs /METHOD=SSTYPE(1) /DESIGN=g*xs g.",
+    );
+    check_sequential_ss(
+        &tables,
+        "I",
+        &[
+            ("g * xs", 0.136_401_431_113_769_8, 1.0),
+            ("g", 0.0, 0.0),
+            ("Error", 12.38991999745766, 12.0),
+        ],
+        "xs",
+    );
+}
+
+fn check_sequential_ss(tables: &[Table], kind: &str, expected: &[(&str, f64, f64)], what: &str) {
+    let column = format!("Type {kind} Sum of Squares");
+    for &(row, ss, df) in expected {
+        same(
+            value(tables, BETWEEN, row, &column),
+            ss,
+            &format!("{what}: {row} SS"),
+        );
+        assert_eq!(value(tables, BETWEEN, row, "df"), df, "{what}: {row} df");
     }
 }

@@ -548,10 +548,8 @@ impl Fit {
             if order.contains(&parent) && (outside || order.contains(&j)) {
                 continue;
             }
-            // shortcut: such a column (g * x swept without g, as Type I of g * x before g has it)
-            // is put back raw, so what is swept after it keeps about 4 digits at 1E6 (sweep_on
-            // still judges it on its size about its centre); upgrade to a fit on the centred
-            // columns restricted to the raw span if a test of that kind needs more
+            // Restore the raw column for the pivot decisions. error_after projects onto the
+            // retained span without forming the nearly dependent raw cross-products again.
             // z_j = z_j^c + value z_parent: the column, then the row (a parent is never centred)
             for row in m.iter_mut() {
                 let moved = value * row[parent];
@@ -615,11 +613,120 @@ impl Fit {
     /// The error SSCP after sweeping the columns `order`, with the number of columns swept.
     pub(crate) fn error_after(&self, order: &[usize]) -> (Matrix, usize) {
         let (m, swept) = self.sweep(order);
+        let rank = swept.iter().filter(|&&s| s).count();
+        if let Some(c) = &self.centred
+            && order.iter().any(|&j| {
+                swept[j] && c.centre[j].is_some_and(|(parent, _)| !order.contains(&parent))
+            })
+        {
+            drop(m);
+            let kept: Vec<usize> = order.iter().copied().filter(|&j| swept[j]).collect();
+            return (
+                self.restricted_error(c, &kept, &swept, order.contains(&0)),
+                rank,
+            );
+        }
         let p = self.p;
         let s = (0..self.r)
             .map(|i| (0..self.r).map(|j| m[p + i][p + j]).collect())
             .collect();
-        (s, swept.iter().filter(|&&s| s).count())
+        (s, rank)
+    }
+
+    /// Augment the kept design with its centering parents and restrict the fit to the raw span.
+    /// Use orthogonal coordinates of the augmented design so restoring a raw slope is a
+    /// linear combination of vectors, without squaring its offset in the cross-products.
+    fn restricted_error(
+        &self,
+        c: &Centred,
+        kept: &[usize],
+        swept: &[bool],
+        shifted_response: bool,
+    ) -> Matrix {
+        let (p, r) = (self.p, self.r);
+        let mut m = if shifted_response {
+            c.zwz.clone()
+        } else {
+            self.unshift(&c.zwz)
+        };
+        let mut parents: Vec<usize> = kept
+            .iter()
+            .filter_map(|&j| c.centre[j].map(|(parent, _)| parent))
+            .collect();
+        parents.sort_unstable();
+        parents.dedup();
+        // Put the parents first so adding back the mean affects only their coordinates.
+        let augmented = parents.iter().copied().chain(
+            kept.iter()
+                .copied()
+                .filter(|j| parents.binary_search(j).is_err()),
+        );
+        let mut columns = vec![Vec::new(); kept.len()];
+        let mut responses = vec![Vec::new(); r];
+        let mut factored = vec![false; p];
+        for k in augmented {
+            let pivot = m[k][k];
+            if pivot <= self.eps * c.zwz[k][k] || c.zwz[k][k] <= 0.0 {
+                continue;
+            }
+            let norm = pivot.sqrt();
+            // Swept rows now hold regression coefficients. The original columns at those
+            // positions have zero projection onto this new orthogonal direction.
+            let cross = |j: usize| if factored[j] { 0.0 } else { m[j][k] };
+            for (&j, column) in kept.iter().zip(&mut columns) {
+                let raw = match c.centre[j] {
+                    Some((parent, mean)) if !swept[parent] => mean.mul_add(cross(parent), cross(j)),
+                    _ => cross(j),
+                };
+                column.push(raw / norm);
+            }
+            for (i, response) in responses.iter_mut().enumerate() {
+                response.push(m[p + i][k] / norm);
+            }
+            sweep(&mut m, k);
+            factored[k] = true;
+        }
+        // Orthogonalize the kept raw columns in those coordinates. A second projection
+        // removes the roundoff left by a nearly parallel column.
+        for j in 0..columns.len() {
+            let (previous, rest) = columns.split_at_mut(j);
+            let column = &mut rest[0];
+            for _ in 0..2 {
+                for basis in previous.iter() {
+                    let projection: f64 = column.iter().zip(basis).map(|(a, b)| a * b).sum();
+                    for (v, &q) in column.iter_mut().zip(basis) {
+                        *v = (-projection).mul_add(q, *v);
+                    }
+                }
+            }
+            let norm = column.iter().fold(0.0_f64, |norm, &v| norm.hypot(v));
+            if norm == 0.0 {
+                continue;
+            }
+            for v in column.iter_mut() {
+                *v /= norm;
+            }
+            for response in &mut responses {
+                let projection: f64 = response.iter().zip(&*column).map(|(a, b)| a * b).sum();
+                for (v, &q) in response.iter_mut().zip(&*column) {
+                    *v = (-projection).mul_add(q, *v);
+                }
+            }
+        }
+        (0..r)
+            .map(|i| {
+                (0..r)
+                    .map(|j| {
+                        m[p + i][p + j]
+                            + responses[i]
+                                .iter()
+                                .zip(&responses[j])
+                                .map(|(a, b)| a * b)
+                                .sum::<f64>()
+                    })
+                    .collect()
+            })
+            .collect()
     }
 
     /// The scale of each dependent against which rounding noise in a residual variance is
