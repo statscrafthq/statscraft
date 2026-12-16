@@ -28,6 +28,38 @@ fn fails(source: &str) -> String {
         .join(" | ")
 }
 
+#[test]
+fn end_matrix_file_errors_point_to_the_statement_naming_the_file() {
+    let dir = folder("write-error-position");
+    for (statement, file) in [
+        (
+            "WRITE {17} /OUTFILE='absent/records.txt' /FIELD=1 TO 8.",
+            "records.txt",
+        ),
+        (
+            "SAVE {21} /OUTFILE='absent/rows.sav' /VARIABLES=beacon.",
+            "rows.sav",
+        ),
+        (
+            "MSAVE {39} /TYPE=MEAN /OUTFILE='absent/factors.sav' /VARIABLES=detector.",
+            "factors.sav",
+        ),
+    ] {
+        let mut session = Session::default();
+        session.set_work_dir(dir.clone()).unwrap();
+        let source = format!("MATRIX.\nCOMPUTE tag = 93.\n  {statement}\nEND MATRIX.");
+        let errors = session.run(&source, None).unwrap_err();
+        assert_eq!(
+            (errors[0].line, errors[0].column),
+            (Some(3), Some(3)),
+            "{errors:?}"
+        );
+        assert!(errors[0].message.contains(file), "{errors:?}");
+        assert!(!dir.join("absent").exists());
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// The tables of a matrix program.
 fn matrix(body: &str) -> Vec<Table> {
     run(&format!("MATRIX.\n{body}\nEND MATRIX.\n")).1

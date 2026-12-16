@@ -492,8 +492,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  MXLOOPS iterations (default 40) with a warning. The first READ, WRITE, SAVE and MSAVE name\n\
                  their file; later ones use the last one named. SAVE, MSAVE and WRITE write their files at END\n\
                  MATRIX; SAVE /OUTFILE=* replaces the active dataset then. GET of the active dataset reads the\n\
-                 cases that FILTER and USE keep, and stops with an error under SPLIT FILE. An error stops the\n\
-                 program at its statement, and nothing is saved.",
+                 cases that FILTER and USE keep, and stops with an error under SPLIT FILE. A statement error\n\
+                 stops the program before its file writes. An error writing a file at END MATRIX points to\n\
+                 the statement that first named the file.",
         example: "MATRIX.\nCOMPUTE A = {4, 2; 2, 3}.\nCALL EIGEN(A, V, E).\nPRINT E /TITLE='Eigenvalues'.\nPRINT INV(A) /FORMAT=F8.3.\nEND MATRIX.",
         parse: matrix::matrix_command,
     },
