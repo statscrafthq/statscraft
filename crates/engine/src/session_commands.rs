@@ -18,6 +18,7 @@ use crate::{Cell, Engine, Error, Table, format_value};
 use statscraft_data::{Dataset, MissingValues, Value, Values};
 use statscraft_syntax::{
     Command, DatasetCommand, Display, List, MAX_MACRO_NEST, MacroState, SETTINGS, SettingEffect,
+    VarItem,
 };
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -1202,13 +1203,34 @@ impl Engine {
             }
             None => (0..data.variable_count()).collect(),
         };
-        if what == "SCRATCH" {
-            positions.retain(|&i| data.variable_at(i).name().starts_with('#'));
-        }
+        let is_scratch = |i| data.variable_at(i).name().starts_with('#');
+        positions.retain(|&i| {
+            if what == "SCRATCH" {
+                is_scratch(i)
+            } else {
+                !is_scratch(i)
+                    || display.variables.as_ref().is_some_and(|items| {
+                        items.iter().any(|item| {
+                            matches!(
+                                item, VarItem::Name(name)
+                                if name.eq_ignore_ascii_case(data.variable_at(i).name())
+                            )
+                        })
+                    })
+            }
+        });
         if display.sorted {
             positions.sort_by_key(|&i| data.variable_at(i).name().to_lowercase());
         }
-        let vars = positions.iter().map(|&i| (i + 1, data.variable_at(i)));
+        let mut counts = [0; 2];
+        let numbers: Vec<usize> = (0..data.variable_count())
+            .map(|i| {
+                let count = &mut counts[usize::from(is_scratch(i))];
+                *count += 1;
+                *count
+            })
+            .collect();
+        let vars = positions.iter().map(|&i| (numbers[i], data.variable_at(i)));
         let mut tables = Vec::new();
         match what {
             "NAMES" | "SCRATCH" => {

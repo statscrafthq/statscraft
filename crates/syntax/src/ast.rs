@@ -1966,6 +1966,8 @@ pub enum MissingValue {
     Value(Value),
     /// `low THRU high`
     Range(Bound, Bound),
+    /// A range of quoted dates or times. An omitted end is open on that side.
+    QuotedRange(Option<String>, Option<String>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

@@ -547,9 +547,10 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "VALUE LABELS",
         summary: "Replace the value labels of variables.",
-        syntax: "VALUE LABELS varlist value 'label' [value 'label' ...] [/ varlist ...].\n\
+        syntax: "VALUE LABELS [=] varlist value 'label' [value 'label' ...] [/ varlist ...].\n\
                  Values are numbers or quoted strings; a label may be joined from quoted pieces with +. A varlist\n\
-                 with no labels removes its labels.\n\
+                 with no labels removes its labels. Dates and times may be quoted using the variable's format.\n\
+                 A string value that exceeds the variable's width is shortened with a warning.\n\
                  The two characters \\n in a label break it into lines where a table shows it, in its headers\n\
                  and row labels, and in chart axes and legends; titles show a space there. The label itself\n\
                  keeps them.",
@@ -564,7 +565,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  range: low THRU high, LOWEST THRU high, low THRU HIGHEST (LO and HI also work).\n\
                  Empty parentheses clear the missing values. ALL names every variable; with values they must all\n\
                  be numeric or all strings, and ALL () clears them all. A string missing value holds at most 8\n\
-                 bytes.",
+                 bytes. A date or time may be quoted in the variable's format, including at the ends of a range.",
         example: "MISSING VALUES q1 q2 (98, 99) / income (LOWEST THRU -1, 999999) / plan ().",
         parse: commands::missing_values,
     },
@@ -7208,7 +7209,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  keywords.\n\
                  ATTRIBUTES: custom attributes except those starting with @ or $@; @ATTRIBUTES all of them.\n\
                  MACROS: the names of the macros defined in this run and the runs of the session before,\n\
-                 sorted. SORTED sorts by name; /VARIABLES limits the list.",
+                 sorted. SORTED sorts by name; /VARIABLES limits the list.\n\
+                 Use SCRATCH or name a scratch variable explicitly to see it. Scratch variables do\n\
+                 not affect the positions of regular variables.",
         example: "DISPLAY SORTED DICTIONARY /VARIABLES=age TO q5.",
         parse: session_commands::display,
     },
@@ -7297,8 +7300,10 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "ADD VALUE LABELS",
         summary: "Add or change value labels, keeping the other labels of the variables.",
-        syntax: "ADD VALUE LABELS varlist value 'label' [value 'label' ...] [/ varlist ...].\n\
-                 Values are numbers or quoted strings; a label may be joined from pieces with +.\n\
+        syntax: "ADD VALUE LABELS [=] varlist value 'label' [value 'label' ...] [/ varlist ...].\n\
+                 Values are numbers or quoted strings; a label may be joined from pieces with +. Dates\n\
+                 and times may be quoted using the variable's format. A string value that exceeds the\n\
+                 variable's width is shortened with a warning.\n\
                  The two characters \\n in a label break it into lines where a table shows it, in its headers\n\
                  and row labels, and in chart axes and legends; titles show a space there. The label itself\n\
                  keeps them.",
@@ -7414,7 +7419,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  information to every target of the same type. Empty information in the source does\n\
                  not overwrite the active dataset's. NEWVARS adds the source variables the active dataset\n\
                  lacks, with their dictionary information and missing values; without an active dataset it\n\
-                 makes one with the source's variables and no cases.",
+                 makes one with the source's variables and no cases. With one source and several\n\
+                 targets, it also creates missing named targets from that source variable.",
         example: "APPLY DICTIONARY FROM 'template.sav' /FILEINFO VARSETS=MERGE MRSETS.",
         parse: dictionary::apply_dictionary,
     },

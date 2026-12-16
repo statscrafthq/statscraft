@@ -540,6 +540,10 @@ enum Scale {
     Plain,
 }
 
+pub(crate) fn is_date_or_time(format: &str) -> bool {
+    matches!(scale(format), Scale::Moment | Scale::Duration)
+}
+
 fn scale(format: &str) -> Scale {
     let letters = format.find(|c: char| !c.is_ascii_alphabetic());
     match format[..letters.unwrap_or(format.len())]

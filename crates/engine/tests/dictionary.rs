@@ -849,6 +849,136 @@ fn apply_dictionary_newvars_adds_the_missing_variables() {
 }
 
 #[test]
+fn apply_dictionary_newvars_can_fill_one_to_many_targets() {
+    let mut s = session();
+    run(
+        &mut s,
+        "MISSING VALUES score (42).\nVARIABLE LABELS score 'Indicator'.\n\
+         APPLY DICTIONARY FROM * /SOURCE VARIABLES=score /TARGET VARIABLES=id estimate /NEWVARS.\n\
+         APPLY DICTIONARY FROM * /SOURCE VARIABLES=name /TARGET VARIABLES=borrower /NEWVARS.",
+    );
+    let data = s.dataset().unwrap();
+    assert_eq!(numbers(data, "id"), [1.0, 2.0, 3.0].map(Some));
+    assert_eq!(numbers(data, "estimate"), [None; 3]);
+    assert_eq!(strings(data, "borrower"), [""; 3]);
+    let estimate = data.variable("estimate").unwrap();
+    let score = data.variable("score").unwrap();
+    assert_eq!(estimate.label(), Some("Indicator"));
+    assert_eq!(estimate.format(), score.format());
+    assert_eq!(estimate.value_labels(), score.value_labels());
+    assert!(estimate.is_user_missing(42.0));
+    assert_eq!(data.variable("borrower").unwrap().string_width(), Some(12));
+
+    let before = data.clone();
+    assert!(
+        s.run(
+            "APPLY DICTIONARY FROM * /SOURCE VARIABLES=id score /TARGET VARIABLES=z /NEWVARS.",
+            None,
+        )
+        .is_err()
+    );
+    assert!(s.dataset().unwrap() == &before);
+}
+
+#[test]
+fn display_only_lists_scratch_variables_when_requested() {
+    use statscraft_engine::Cell;
+    let mut s = session();
+    let result = run(
+        &mut s,
+        "COMPUTE #trial = 31.\nCOMPUTE computed = id + 40.\nDISPLAY NAMES.\n\
+         DISPLAY INDEX /VARIABLES=ALL.\nDISPLAY INDEX /VARIABLES=#trial computed.\nDISPLAY SCRATCH.",
+    );
+    let rows = |index: usize| &result.commands[index].tables[0].rows;
+    let name = |value: &str| Cell::Text(value.into());
+    assert_eq!(
+        rows(2).iter().flatten().collect::<Vec<_>>(),
+        [
+            &name("id"),
+            &name("score"),
+            &name("name"),
+            &name("code"),
+            &name("computed")
+        ]
+    );
+    assert_eq!(
+        rows(3).last().unwrap(),
+        &[name("computed"), Cell::Number(5.0)]
+    );
+    assert_eq!(rows(3).len(), 5);
+    assert_eq!(
+        rows(4),
+        &[
+            vec![name("#trial"), Cell::Number(1.0)],
+            vec![name("computed"), Cell::Number(5.0)],
+        ]
+    );
+    assert_eq!(rows(5), &[vec![name("#trial")]]);
+}
+
+#[test]
+fn dictionary_reads_quoted_dates_and_time_ranges() {
+    let mut s = Session::default();
+    run(
+        &mut s,
+        "DATA LIST LIST /day stamp clock (F20) text (A14).\nBEGIN DATA\n0 0 0 marker\nEND DATA.\n\
+         FORMATS day (DATE11) stamp (DATETIME23) clock (TIME8).\n\
+         VALUE LABELS=day '24-MAR-2015' 'Deployment' / text '24-MAR-2015' 'As written'.\n\
+         ADD VALUE LABELS=stamp '24-MAR-2015 02:15:00' 'Turn'.\n\
+         MISSING VALUES day ('24-MAR-2015' THRU '26-MAR-2015', '20-MAR-2015')\n\
+           / clock (LOWEST THRU '2:15:00').",
+    );
+    let data = s.dataset().unwrap();
+    let midnight = 13_646_534_400.0;
+    let day = data.variable("day").unwrap();
+    assert_eq!(
+        day.value_labels(),
+        [(Value::Number(midnight), "Deployment".into())]
+    );
+    assert!(day.is_user_missing(midnight + 2.0 * 86_400.0));
+    assert!(!day.is_user_missing(midnight - 1.0));
+    assert!(day.is_user_missing(midnight - 4.0 * 86_400.0));
+    assert_eq!(
+        data.variable("stamp").unwrap().value_labels(),
+        [(Value::Number(midnight + 8100.0), "Turn".into())]
+    );
+    assert_eq!(
+        data.variable("text").unwrap().value_labels(),
+        [(Value::String("24-MAR-2015".into()), "As written".into())]
+    );
+    assert!(data.variable("clock").unwrap().is_user_missing(8100.0));
+    assert!(!data.variable("clock").unwrap().is_user_missing(8101.0));
+    let before = data.clone();
+    let errors = s
+        .run("MISSING VALUES day ('after the storm' THRU HIGHEST).", None)
+        .unwrap_err();
+    assert!(errors[0].message.contains("DATE11"), "{errors:?}");
+    assert!(s.dataset().unwrap() == &before);
+}
+
+#[test]
+fn overwidth_string_value_labels_warn_and_keep_whole_characters() {
+    let mut s = Session::default();
+    run(&mut s, "STRING hull (A3).");
+    for (command, label) in [("VALUE LABELS", "New"), ("ADD VALUE LABELS", "Updated")] {
+        let out = run(
+            &mut s,
+            &format!("{command} hull 'õä' 'Earlier' 'õø' '{label}'."),
+        );
+        let labels = s
+            .dataset()
+            .unwrap()
+            .variable("hull")
+            .unwrap()
+            .value_labels();
+        assert_eq!(labels, [(Value::String("õ".into()), label.into())]);
+        let warnings = &out.commands[0].warnings;
+        assert_eq!(warnings.len(), 2, "{warnings:?}");
+        assert!(warnings.iter().all(|warning| warning.contains("hull")));
+    }
+}
+
+#[test]
 fn aggregate_accepts_presorted() {
     let mut s = session();
     run(&mut s, "AGGREGATE /OUTFILE=* /PRESORTED /BREAK=id /n = N.");

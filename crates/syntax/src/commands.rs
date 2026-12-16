@@ -185,6 +185,7 @@ pub(crate) fn variable_labels(p: &mut Parser) -> PResult<Command> {
 
 pub(crate) fn value_labels(p: &mut Parser) -> PResult<Command> {
     let mut groups = Vec::new();
+    p.eat(Punct::Eq);
     p.eat(Punct::Slash);
     loop {
         let vars = p.var_list()?;
@@ -226,7 +227,7 @@ pub(crate) fn missing_values(p: &mut Parser) -> PResult<Command> {
     groups(p, |p| {
         let start = p.pos;
         let mut values = Vec::new();
-        while let Some(value) = p.value_or_range()? {
+        while let Some(value) = missing_value(p)? {
             values.push(value);
             p.eat(Punct::Comma);
         }
@@ -235,7 +236,7 @@ pub(crate) fn missing_values(p: &mut Parser) -> PResult<Command> {
         }
         let ranges = values
             .iter()
-            .filter(|v| matches!(v, MissingValue::Range(..)))
+            .filter(|v| matches!(v, MissingValue::Range(..) | MissingValue::QuotedRange(..)))
             .count();
         let limit = if ranges == 0 { 3 } else { 2 };
         if ranges > 1 || values.len() > limit {
@@ -247,6 +248,29 @@ pub(crate) fn missing_values(p: &mut Parser) -> PResult<Command> {
         Ok(values)
     })
     .map(Command::MissingValues)
+}
+
+fn missing_value(p: &mut Parser) -> PResult<Option<MissingValue>> {
+    let start = p.pos;
+    let low = if p.eat_word("LO") || p.eat_keyword("LOWEST") {
+        None
+    } else if let Some(TokenKind::Str(text)) = p.peek() {
+        let text = text.clone();
+        p.pos += 1;
+        Some(text)
+    } else {
+        return p.value_or_range();
+    };
+    if !p.eat_keyword("THRU") || (low.is_none() && !matches!(p.peek(), Some(TokenKind::Str(_)))) {
+        p.pos = start;
+        return p.value_or_range();
+    }
+    let high = if p.eat_word("HI") || p.eat_keyword("HIGHEST") {
+        None
+    } else {
+        Some(p.string("a quoted value or HIGHEST")?)
+    };
+    Ok(Some(MissingValue::QuotedRange(low, high)))
 }
 
 pub(crate) fn variable_level(p: &mut Parser) -> PResult<Command> {
@@ -388,6 +412,9 @@ fn recode_mapping(p: &mut Parser) -> PResult<RecodeMapping> {
             match p.value_or_range()? {
                 Some(MissingValue::Value(value)) => RecodeInput::Value(value),
                 Some(MissingValue::Range(low, high)) => RecodeInput::Range(low, high),
+                Some(MissingValue::QuotedRange(..)) => {
+                    unreachable!("only MISSING VALUES reads quoted ranges")
+                }
                 None if inputs.is_empty() => {
                     return Err(p.unexpected(&["a value", "a range", "MISSING", "SYSMIS", "ELSE"]));
                 }

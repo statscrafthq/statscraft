@@ -9,9 +9,10 @@
 //!   allowed); other numeric formats are refused for now.
 
 use crate::{Cell, Engine, Error, Table, format_value};
-use statscraft_data::{Dataset, MissingValues, NewValues, Values, cut_to};
+use statscraft_data::{Dataset, MissingValues, NewValues, Value, Values, cut_to};
 use statscraft_syntax::{
     AlterTarget, AlterType, ApplyDictionary, AttributeChange, Command, FileOption, FormatType,
+    VarItem,
 };
 
 /// Today as YYYY-MM-DD, from the system clock (UTC).
@@ -155,20 +156,60 @@ fn read_number(text: &str, comma_decimal: bool) -> Option<f64> {
 }
 
 impl Engine {
+    pub(crate) fn dictionary_value(
+        &self,
+        name: &str,
+        value: &statscraft_syntax::Value,
+    ) -> Result<Value, Error> {
+        let variable = self.active()?.variable(name)?;
+        let format = variable.format();
+        if let statscraft_syntax::Value::String(text) = value
+            && !variable.is_string()
+            && crate::format::is_date_or_time(format)
+        {
+            return crate::expr::read_with_format(text, format, self.reading())
+                .map(Value::Number)
+                .ok_or_else(|| Error(format!("{name}: '{text}' does not match {format}")));
+        }
+        Ok(crate::value(value))
+    }
+
+    pub(crate) fn dictionary_labels(
+        &mut self,
+        name: &str,
+        labels: &[(statscraft_syntax::Value, String)],
+    ) -> Result<Vec<(Value, String)>, Error> {
+        let width = self.active()?.variable(name)?.string_width();
+        labels
+            .iter()
+            .map(|(value, label)| {
+                let mut value = self.dictionary_value(name, value)?;
+                if let (Value::String(text), Some(width)) = (&mut value, width)
+                    && text.trim_end_matches(' ').len() > width
+                {
+                    let end = cut_to(text, width).len();
+                    text.truncate(end);
+                    self.warn(format!(
+                        "{name}: shortened a value label key to fit in {width} bytes"
+                    ));
+                }
+                Ok((value, label.clone()))
+            })
+            .collect()
+    }
+
     /// The commands of this module; `execute_session` hands them over.
     pub(crate) fn execute_dictionary(&mut self, command: &Command) -> Result<(), Error> {
         match command {
             Command::AddValueLabels(groups) => {
                 for group in groups {
                     for name in self.expand(&group.vars)? {
-                        let data = self.active_mut()?;
-                        let mut labels = data.variable(&name)?.value_labels().to_vec();
-                        for (value, label) in &group.labels {
-                            let value = crate::value(value);
+                        let mut labels = self.active()?.variable(&name)?.value_labels().to_vec();
+                        for (value, label) in self.dictionary_labels(&name, &group.labels)? {
                             labels.retain(|(v, _)| *v != value);
-                            labels.push((value, label.clone()));
+                            labels.push((value, label));
                         }
-                        data.set_value_labels(&name, labels)?;
+                        self.active_mut()?.set_value_labels(&name, labels)?;
                     }
                 }
             }
@@ -481,6 +522,11 @@ impl Engine {
             None => source.variable_names().map(str::to_string).collect(),
         };
         let one_to_many = apply.source.is_some() && apply.target.is_some();
+        if one_to_many && source_names.len() != 1 {
+            return Err(Error(
+                "APPLY DICTIONARY with SOURCE and TARGET takes one SOURCE variable".into(),
+            ));
+        }
         if apply.newvars && !one_to_many {
             // source variables the active dataset lacks come in with their dictionary entry and
             // no values; without an active dataset they make a new one without cases
@@ -492,6 +538,23 @@ impl Engine {
                 }
             }
         }
+        if let (true, true, Some(items), [source_name]) = (
+            apply.newvars,
+            one_to_many,
+            &apply.target,
+            source_names.as_slice(),
+        ) {
+            let data = self.dataset.get_or_insert_with(|| Dataset::new(0));
+            let blank = vec![None; data.case_count()];
+            for item in items {
+                if let VarItem::Name(name) = item
+                    && data.variable_index(name).is_none()
+                {
+                    crate::no_scratch([name], "APPLY DICTIONARY")?;
+                    data.copy_variable_as(&source, source_name, name, &blank)?;
+                }
+            }
+        }
         let target_names: Vec<String> = match &apply.target {
             Some(items) => self.expand(items)?,
             None => self
@@ -500,11 +563,6 @@ impl Engine {
                 .map(str::to_string)
                 .collect(),
         };
-        if one_to_many && source_names.len() != 1 {
-            return Err(Error(
-                "APPLY DICTIONARY with SOURCE and TARGET takes one SOURCE variable".into(),
-            ));
-        }
         let varinfo: Vec<(String, Option<String>)> = match &apply.varinfo {
             Some(list) if list.iter().any(|(k, _)| k == "ALL") => [
                 "ALIGNMENT",

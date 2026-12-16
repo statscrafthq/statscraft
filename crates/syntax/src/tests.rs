@@ -1244,7 +1244,7 @@ fn recode() {
 fn help_for_one_command() {
     let help_text = help(Some("VALUE LABELS")).unwrap();
     assert!(help_text.starts_with("VALUE LABELS: Replace the value labels of variables."));
-    assert!(help_text.contains("VALUE LABELS varlist value 'label'"));
+    assert!(help_text.contains("VALUE LABELS [=] varlist value 'label'"));
     assert!(help_text.contains("Example:\n  VALUE LABELS gender 1 'Male' 2 'Female'"));
     assert_eq!(help(Some("val lab")), Some(help_text));
     assert!(help(Some("gra")).unwrap().starts_with("GRAPH: "));

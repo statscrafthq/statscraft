@@ -1700,11 +1700,7 @@ impl Engine {
                 for group in groups {
                     no_scratch(&self.expand(&group.vars)?, "VALUE LABELS")?;
                     for name in self.expand(&group.vars)? {
-                        let labels = group
-                            .labels
-                            .iter()
-                            .map(|(v, l)| (value(v), l.clone()))
-                            .collect();
+                        let labels = self.dictionary_labels(&name, &group.labels)?;
                         self.active_mut()?.set_value_labels(&name, labels)?;
                     }
                 }
@@ -1713,8 +1709,8 @@ impl Engine {
                 for (vars, values) in groups {
                     no_scratch(&self.expand(vars)?, "MISSING VALUES")?;
                     for name in self.expand(vars)? {
-                        self.active_mut()?
-                            .set_missing_values(&name, missing(values)?)?;
+                        let values = missing(values, |value| self.dictionary_value(&name, value))?;
+                        self.active_mut()?.set_missing_values(&name, values)?;
                     }
                 }
             }
@@ -2561,18 +2557,35 @@ fn value(v: &syntax::Value) -> Value {
     }
 }
 
-fn missing(values: &[syntax::MissingValue]) -> Result<MissingValues, Error> {
+fn missing(
+    values: &[syntax::MissingValue],
+    read: impl Fn(&syntax::Value) -> Result<Value, Error>,
+) -> Result<MissingValues, Error> {
     let bound = |b: &Bound| match b {
         Bound::Lowest => f64::MIN,
         Bound::Highest => f64::MAX,
         Bound::Number(n) => *n,
     };
     let (mut numbers, mut strings, mut range) = (Vec::new(), Vec::new(), None);
+    let read_end = |text: &Option<String>, default| match text {
+        None => Ok(default),
+        Some(text) => match read(&syntax::Value::String(text.clone()))? {
+            Value::Number(number) => Ok(number),
+            Value::String(_) => Err(Error(
+                "quoted range ends require a date or time variable".into(),
+            )),
+        },
+    };
     for v in values {
         match v {
-            syntax::MissingValue::Value(syntax::Value::Number(n)) => numbers.push(*n),
-            syntax::MissingValue::Value(syntax::Value::String(s)) => strings.push(s.clone()),
+            syntax::MissingValue::Value(value) => match read(value)? {
+                Value::Number(number) => numbers.push(number),
+                Value::String(text) => strings.push(text),
+            },
             syntax::MissingValue::Range(low, high) => range = Some((bound(low), bound(high))),
+            syntax::MissingValue::QuotedRange(low, high) => {
+                range = Some((read_end(low, f64::MIN)?, read_end(high, f64::MAX)?));
+            }
         }
     }
     Ok(match (range, numbers.as_slice(), strings.is_empty()) {

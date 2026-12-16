@@ -676,6 +676,21 @@ fn format_arg(function: &str, expr: &Expr) -> Result<(String, usize, usize), Err
     }
 }
 
+pub(crate) fn read_with_format(
+    text: &str,
+    format: &str,
+    reading: crate::data_list::Reading,
+) -> Option<f64> {
+    let text = text.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let (kind, size) = format.split_at(format.find(|c: char| !c.is_ascii_alphabetic())?);
+    let (width, decimals) = size.split_once('.').unwrap_or((size, "0"));
+    let width = width.parse::<usize>().ok()?.max(text.chars().count());
+    read_number(text, kind, width, decimals.parse().ok()?, reading)
+}
+
 /// The first `width` characters of `text` read in the format `kind`; the SET BLANKS value when
 /// they are blank, None when they cannot be read.
 fn read_number(
