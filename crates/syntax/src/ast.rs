@@ -15,6 +15,7 @@ pub enum Command {
         /// `/KEEP`, `/DROP` and `/RENAME` in the order written; the active dataset stays as is.
         options: Vec<FileOption>,
         delete_unselected: bool,
+        read_only: Option<bool>,
     },
     /// (variable, label) pairs in source order.
     VariableLabels(Vec<(String, String)>),
@@ -28,7 +29,11 @@ pub enum Command {
     Frequencies(Frequencies),
     Execute,
     Count(Vec<Count>),
-    SortCases(Vec<SortKey>),
+    SortCases {
+        keys: Vec<SortKey>,
+        outfile: Option<String>,
+        unused_index_options: Vec<&'static str>,
+    },
     /// (old names, new names) groups. All groups rename at the same moment, so names may swap.
     RenameVariables(Vec<(Vec<VarItem>, Vec<VarItem>)>),
     DeleteVariables(Vec<VarItem>),

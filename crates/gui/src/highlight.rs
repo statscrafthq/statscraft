@@ -618,13 +618,30 @@ mod tests {
                 "DROP",
                 "KEEP",
                 "MAP",
+                "PASSPROTECT",
+                "PERMISSIONS",
                 "RENAME",
                 "UNCOMPRESSED",
                 "UNSELECTED",
+                "VERSION",
                 "ZCOMPRESSED"
             ]
         );
-        assert_eq!(keywords, &["DELETE", "OUTFILE", "RETAIN"]);
+        assert_eq!(
+            keywords,
+            &[
+                "DELETE",
+                "ENCRYPTEDPW",
+                "NO",
+                "NONE",
+                "OUTFILE",
+                "PASSWORD",
+                "READONLY",
+                "RETAIN",
+                "WRITEABLE",
+                "YES"
+            ]
+        );
         assert!(words_of("FREQUENCIES").0.contains(&"VARIABLES".to_string()));
         assert_eq!(words_of("NO SUCH"), &(Vec::new(), Vec::new()));
     }

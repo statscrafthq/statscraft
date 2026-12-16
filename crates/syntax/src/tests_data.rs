@@ -62,10 +62,29 @@ fn count() {
 }
 
 #[test]
+fn sort_cases_accepts_an_outfile_and_default_passprotect() {
+    one("SORT CASES id /OUT='ranked.sav' INDEX=YES SIZE=17 /PASS PASS=NONE.");
+    assert_eq!(
+        err("SORT CASES id /OUT='ranked.sav' INDEX=.").expected,
+        ["NO", "YES"]
+    );
+    assert!(
+        err("SORT CASES id /PASSPROTECT PASSWORD='mist'.")
+            .message
+            .contains("encrypt")
+    );
+}
+
+#[test]
 fn sort_cases() {
+    let sort = |keys| Command::SortCases {
+        keys,
+        outfile: None,
+        unused_index_options: vec![],
+    };
     assert_eq!(
         one("SORT CASES BY region gender (D) age income (A) id."),
-        Command::SortCases(vec![
+        sort(vec![
             key(vec![var("region"), var("gender")], true),
             key(vec![var("age"), var("income")], false),
             key(vec![var("id")], false),
@@ -73,7 +92,7 @@ fn sort_cases() {
     );
     assert_eq!(
         one("sort cases q1 to q5 (down) age (UP)."),
-        Command::SortCases(vec![
+        sort(vec![
             key(vec![range("q1", "q5")], true),
             key(vec![var("age")], false),
         ])

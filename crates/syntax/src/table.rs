@@ -511,7 +511,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         name: "SAVE",
         summary: "Write the active dataset to a data file.",
         syntax: "SAVE OUTFILE='path' | handle [/COMPRESSED | /UNCOMPRESSED | /ZCOMPRESSED] [/KEEP=varlist] [/DROP=varlist]\n\
-                 \x20    [/RENAME=(old = new) ...] [/MAP] [/UNSELECTED[=RETAIN | DELETE]].\n\
+                 \x20    [/RENAME=(old = new) ...] [/MAP] [/UNSELECTED[=RETAIN | DELETE]]\n\
+                 \x20    [/PERMISSIONS=READONLY | WRITEABLE] [/VERSION[=3]]\n\
+                 \x20    [/PASSPROTECT PASSWORD=NONE [ENCRYPTEDPW=NO | YES]].\n\
                  KEEP, DROP and RENAME shape the saved file only; the active dataset stays as it is. MAP lists the\n\
                  variables of the file as the options before it leave them, each with its name in the active\n\
                  dataset; it may come as often as you like.\n\
@@ -519,7 +521,11 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  current case filter or time-series range. Giving the option alone retains every case.\n\
                  Give UNSELECTED at most once.\n\
                  COMPRESSED compresses case by case, ZCOMPRESSED in zlib blocks, UNCOMPRESSED not at all;\n\
-                 without one a file named .zsav gets zlib blocks and any other the case by case form.",
+                 without one a file named .zsav gets zlib blocks and any other the case by case form.\n\
+                 The permissions option applies when the completed file replaces its destination. Choose\n\
+                 read-only to remove write access or writeable to enable writing by the owner. Replacing a\n\
+                 read-only file requires the writeable setting and permission from the operating system.\n\
+                 The only file version is 3. Files are saved without encryption.",
         example: "GET FILE='survey.sav'.\n\
                  SAVE OUTFILE='survey_copy.sav'.\n\
                  SAVE OUTFILE='satisfaction.sav' /KEEP=id region satisfaction /RENAME=(satisfaction = sat) /MAP.",
@@ -658,9 +664,13 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "SORT CASES",
         summary: "Sort the cases by the values of variables.",
-        syntax: "SORT CASES [BY] varlist [(A | D)] [varlist [(A | D)] ...].\n\
+        syntax: "SORT CASES [BY] varlist [(A | D)] [varlist [(A | D)] ...]\n\
+                 \x20    [/OUTFILE='path' | handle [INDEX=NO | YES] [SIZE=DEFAULT | value]]\n\
+                 \x20    [/PASSPROTECT PASSWORD=NONE [ENCRYPTEDPW=NO | YES]].\n\
                  A is ascending (the default), D descending; a direction covers the variables before it.\n\
-                 System-missing sorts lowest. Cases with equal keys keep their order.",
+                 System-missing sorts lowest. Cases with equal keys keep their order.\n\
+                 The last output path receives a data file with all sorted cases. Index settings have\n\
+                 no effect and produce a warning. Files are saved without encryption.",
         example: "GET FILE='survey.sav'.\n\
                  SORT CASES BY spend (D).\n\
                  LIST id region spend /CASES=FROM 1 TO 5.\n\

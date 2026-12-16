@@ -1172,10 +1172,14 @@ impl Engine {
         path: &std::path::Path,
         compression: Option<statscraft_data::SavCompression>,
     ) -> Result<(), Error> {
-        if let Some(warning) = data.write_sav_as_with_warning(path, compression)? {
+        self.warn_sav(path, data.write_sav_as_with_warning(path, compression)?);
+        Ok(())
+    }
+
+    fn warn_sav(&mut self, path: &std::path::Path, warning: Option<&str>) {
+        if let Some(warning) = warning {
             self.warn(format!("{}: {warning}", path.display()));
         }
-        Ok(())
     }
 
     /// The charts of the last `execute`, taken out of the engine.
@@ -1641,6 +1645,7 @@ impl Engine {
                 compression,
                 options,
                 delete_unselected,
+                read_only,
             } => {
                 self.begin_pass()?;
                 let active = self.data_for_export(*delete_unselected)?;
@@ -1651,7 +1656,15 @@ impl Engine {
                 let data = self.file_options(active, options, false)?;
                 if !self.dry_run {
                     let path = self.path(outfile);
-                    self.write_sav_file(&data, &path, sav_compression(*compression))?;
+                    let compression = sav_compression(*compression);
+                    if read_only.is_some() {
+                        self.warn_sav(
+                            &path,
+                            data.write_sav_atomically_with_warning(&path, compression, *read_only)?,
+                        );
+                    } else {
+                        self.write_sav_file(&data, &path, compression)?;
+                    }
                     let path = std::path::absolute(&path).unwrap_or(path);
                     self.active_mut()?.set_file(Some(path));
                 }
@@ -2112,7 +2125,11 @@ impl Engine {
                 self.warn_reversed(inputs);
                 self.all_or_nothing(|engine| engine.count(counts))?
             }
-            Command::SortCases(keys) => {
+            Command::SortCases {
+                keys,
+                outfile,
+                unused_index_options,
+            } => {
                 self.not_temporary("SORT CASES")?;
                 self.begin_pass()?;
                 self.sort_cases(keys)?;
@@ -2120,6 +2137,21 @@ impl Engine {
                 if self.active()?.split_file().is_some() {
                     self.active_mut()?.set_split_file(None)?;
                     self.warn("SORT CASES turns SPLIT FILE off; give SPLIT FILE again to split");
+                }
+                if !unused_index_options.is_empty() {
+                    let options = unused_index_options.join(" and ");
+                    self.warn(format!(
+                        "SORT CASES writes the file without an index and ignores {options}"
+                    ));
+                }
+                if let Some(outfile) = outfile
+                    && !self.dry_run
+                {
+                    let path = self.path(outfile);
+                    let warning = self
+                        .active()?
+                        .write_sav_atomically_with_warning(&path, None, None)?;
+                    self.warn_sav(&path, warning);
                 }
             }
             Command::RenameVariables(groups) => {

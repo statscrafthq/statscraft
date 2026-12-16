@@ -475,6 +475,106 @@ fn unselected_delete_reports_a_use_range_without_cases_before_writing() {
 }
 
 #[test]
+fn save_changes_permissions_only_when_sav_serialization_succeeds() {
+    let dir = temp_dir("save-mode");
+    let path = dir.join("sounding.sav");
+    let mut session = Session::default();
+    session.set_work_dir(dir.clone()).unwrap();
+    run(&mut session, SELECTION_DATA);
+    run(&mut session, "FILTER BY gate.");
+    run(
+        &mut session,
+        "SAV OUT='sounding.sav' /VER=3 /PASS PASS=NONE /PER=REA /UNS=DEL.",
+    );
+    assert!(std::fs::metadata(&path).unwrap().permissions().readonly());
+    let saved = Dataset::read_sav(&path).unwrap();
+    assert_eq!(numbers(&saved, "id"), [43.0, 27.0, 52.0].map(Some));
+
+    let mut bad = saved.clone();
+    bad.set_encoding("Windows-1252").unwrap();
+    bad.set_documents(vec!["Measurement 水".into()]);
+    let mut failing = Session::with_dataset(Some(bad));
+    failing.set_work_dir(dir.clone()).unwrap();
+    let bytes = std::fs::read(&path).unwrap();
+    let mode = std::fs::metadata(&path).unwrap().permissions();
+    let errors = failing
+        .run("SAVE OUT='sounding.sav' /PERMISSIONS=WRITEABLE.", None)
+        .unwrap_err();
+    assert!(errors[0].message.contains("encod"), "{errors:?}");
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    assert_eq!(std::fs::metadata(&path).unwrap().permissions(), mode);
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+
+    #[cfg(unix)]
+    let alias = {
+        std::os::unix::fs::symlink("sounding.sav", dir.join("alias.sav")).unwrap();
+        "alias.sav"
+    };
+    #[cfg(not(unix))]
+    let alias = "sounding.sav";
+    run(
+        &mut session,
+        &format!("FILE HANDLE target /NAME='{alias}'."),
+    );
+    run(&mut session, "SAVE OUT=target /PERMISSIONS=WRITEABLE.");
+    #[cfg(unix)]
+    assert!(
+        std::fs::symlink_metadata(dir.join(alias))
+            .unwrap()
+            .is_symlink()
+    );
+    assert!(!std::fs::metadata(&path).unwrap().permissions().readonly());
+    assert_eq!(Dataset::read_sav(&path).unwrap().case_count(), 6);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn sort_cases_outfile_saves_all_sorted_rows_and_reports_document_loss() {
+    let dir = temp_dir("sort-outfile");
+    let mut session = Session::default();
+    session.set_work_dir(dir.clone()).unwrap();
+    run(&mut session, SELECTION_DATA);
+    let mut data = session.dataset().unwrap().clone();
+    data.set_documents(vec![format!("{}note", " ".repeat(81))]);
+    let mut session = Session::with_dataset(Some(data));
+    session.set_work_dir(dir.clone()).unwrap();
+    run(
+        &mut session,
+        "FILTER BY gate.\nFILE HANDLE ranked /NAME='ranked.sav'.",
+    );
+    let output = run(
+        &mut session,
+        "SORT CASES id (D) /OUT='unused.sav' /OUT=ranked /PASS PASSWORD=NONE.",
+    );
+    assert!(!dir.join("unused.sav").exists());
+    let expected = [87.0, 64.0, 52.0, 43.0, 27.0, 19.0].map(Some);
+    assert_eq!(numbers(session.dataset().unwrap(), "id"), expected);
+    assert_eq!(
+        numbers(&Dataset::read_sav(dir.join("ranked.sav")).unwrap(), "id"),
+        expected
+    );
+    let warnings = &output.commands.last().unwrap().warnings;
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].contains("padding"), "{warnings:?}");
+    let path = dir.join("ranked.sav");
+    let original = std::fs::read(&path).unwrap();
+    let mode = std::fs::metadata(&path).unwrap().permissions();
+    let mut invalid = session.dataset().unwrap().clone();
+    invalid.set_encoding("Windows-1252").unwrap();
+    invalid.set_file_label(Some("Station 水"));
+    let mut invalid = Session::with_dataset(Some(invalid));
+    invalid.set_work_dir(dir.clone()).unwrap();
+    let errors = invalid
+        .run("SORT CASES id /OUT='ranked.sav'.", None)
+        .unwrap_err();
+    assert!(errors[0].message.contains("encod"), "{errors:?}");
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    assert_eq!(std::fs::metadata(&path).unwrap().permissions(), mode);
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn unselected_delete_keeps_sav_document_warnings() {
     let dir = temp_dir("unselected-document-warning");
     for (writer, name, extra) in &SELECTION_WRITERS {

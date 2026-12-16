@@ -569,12 +569,34 @@ fn get_file() {
 }
 
 #[test]
+fn save_accepts_default_format_and_permissions() {
+    one("SAV OUT='gauge.sav' /VER /PER=REA /PASS PASS=NONE.");
+    one("SAVE OUT='gauge.sav' /VERSION=3 /PERMISSIONS=WRITEABLE.");
+    assert!(
+        err("SAVE OUT='gauge.sav' /VERSION=2.")
+            .message
+            .contains("VERSION=3")
+    );
+    assert!(
+        err("SAVE OUT='gauge.sav' /PASSPROTECT PASSWORD='mist'.")
+            .message
+            .contains("encrypt")
+    );
+    assert!(
+        err("SAVE OUT='gauge.sav' /NAMES.")
+            .message
+            .contains("short names")
+    );
+}
+
+#[test]
 fn save_outfile() {
     let expected = |outfile: &str, compression| Command::Save {
         outfile: outfile.to_string(),
         compression,
         options: vec![],
         delete_unselected: false,
+        read_only: None,
     };
     assert_eq!(one("SAVE OUTFILE='out.sav'."), expected("out.sav", None));
     assert_eq!(

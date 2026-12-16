@@ -148,7 +148,7 @@ pub(crate) fn stage(command: &Command) -> Stage {
         | Command::MatchFiles(_)
         | Command::StarJoin(_)
         | Command::Update(_)
-        | Command::SortCases(_)
+        | Command::SortCases { .. }
         | Command::Flip(_)
         | Command::VarsToCases(_)
         | Command::CasesToVars(_)
@@ -257,18 +257,7 @@ fn cut(text: &str, bytes: usize) -> &str {
 pub(crate) fn set_permissions(path: &Path, read_only: bool) -> Result<(), Error> {
     let fail = |e: std::io::Error| Error(format!("{}: {e}", path.display()));
     let mut permissions = std::fs::metadata(path).map_err(fail)?.permissions();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mode = permissions.mode();
-        permissions.set_mode(if read_only {
-            mode & !0o222
-        } else {
-            mode | 0o200
-        });
-    }
-    #[cfg(not(unix))]
-    permissions.set_readonly(read_only);
+    statscraft_data::set_write_mode(&mut permissions, read_only);
     std::fs::set_permissions(path, permissions).map_err(fail)
 }
 

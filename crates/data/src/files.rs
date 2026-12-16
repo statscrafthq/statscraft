@@ -9,6 +9,12 @@
 use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
 
+#[derive(Clone, Copy)]
+pub(crate) enum WriteMode {
+    Compatible,
+    Atomic { read_only: Option<bool> },
+}
+
 /// The file a path stands for: a symbolic link (also one that points nowhere yet) is followed
 /// to its target.
 fn real_path(path: &Path) -> Result<PathBuf, String> {
@@ -97,6 +103,13 @@ pub fn write_file<F>(path: &Path, fill: F) -> Result<(), String>
 where
     F: FnOnce(&mut File) -> Result<(), String>,
 {
+    write_file_in_mode(path, WriteMode::Compatible, fill)
+}
+
+pub(crate) fn write_file_in_mode<F>(path: &Path, mode: WriteMode, fill: F) -> Result<(), String>
+where
+    F: FnOnce(&mut File) -> Result<(), String>,
+{
     let target = real_path(path)?;
     let folder = match target.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent,
@@ -105,19 +118,35 @@ where
     if !folder.is_dir() {
         return Err(format!("the folder {} does not exist", folder.display()));
     }
+    let atomic = matches!(mode, WriteMode::Atomic { .. });
+    let requested = match mode {
+        WriteMode::Compatible => None,
+        WriteMode::Atomic { read_only } => read_only,
+    };
+    let mut replace_read_only = false;
     let (permissions, regular) = match std::fs::metadata(&target) {
         Ok(meta) if meta.is_dir() => return Err("it is a folder".to_string()),
+        Ok(meta) if atomic && !meta.is_file() => {
+            return Err("an atomic save needs a regular file".to_string());
+        }
         Ok(meta) => {
-            // the old file is replaced only where it could be written to
-            OpenOptions::new()
-                .write(true)
-                .open(&target)
-                .map_err(|e| match e.kind() {
-                    std::io::ErrorKind::PermissionDenied => {
-                        "the file is read-only or not yours to change".to_string()
-                    }
-                    _ => describe(&e),
-                })?;
+            if requested == Some(false) && owner_read_only(&meta.permissions()) {
+                check_read_only_override(&target, &meta).map_err(|e| describe(&e))?;
+                replace_read_only = meta.permissions().readonly();
+            } else if atomic && meta.permissions().readonly() {
+                return Err("the file is read-only".to_string());
+            } else {
+                // A writable parent does not establish access to an existing file.
+                OpenOptions::new()
+                    .write(true)
+                    .open(&target)
+                    .map_err(|e| match e.kind() {
+                        std::io::ErrorKind::PermissionDenied => {
+                            "the file is read-only or not yours to change".to_string()
+                        }
+                        _ => describe(&e),
+                    })?;
+            }
             (Some(meta.permissions()), meta.is_file())
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => (None, true),
@@ -137,10 +166,14 @@ where
     }
     sweep(&target);
     let part = part_of(&target);
-    let mut file = match File::create(&part) {
+    let mut file = match OpenOptions::new().write(true).create_new(true).open(&part) {
         Ok(file) => file,
         // a file that may be written to in a folder that may not: written where it stands
-        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied && permissions.is_some() => {
+        Err(e)
+            if !atomic
+                && e.kind() == std::io::ErrorKind::PermissionDenied
+                && permissions.is_some() =>
+        {
             return in_place(fill);
         }
         Err(e) => return Err(describe(&e)),
@@ -159,16 +192,156 @@ where
             }
             _ => {}
         }
-        drop(file);
-        if let Some(permissions) = permissions {
-            std::fs::set_permissions(&part, permissions).map_err(|e| describe(&e))?;
+        if let Some(read_only) = requested {
+            let mut permissions = match permissions {
+                Some(permissions) => permissions,
+                None => file.metadata().map_err(|e| describe(&e))?.permissions(),
+            };
+            set_write_mode(&mut permissions, read_only);
+            file.set_permissions(permissions)
+                .map_err(|e| describe(&e))?;
+        } else if let Some(permissions) = permissions {
+            file.set_permissions(permissions)
+                .map_err(|e| describe(&e))?;
         }
-        std::fs::rename(&part, &target).map_err(|e| describe(&e))
+        drop(file);
+        publish(&part, &target, replace_read_only).map_err(|e| describe(&e))
     })();
     if result.is_err() {
+        #[cfg(windows)]
+        if requested == Some(true)
+            && let Ok(meta) = std::fs::metadata(&part)
+            && meta.permissions().readonly()
+        {
+            let mut permissions = meta.permissions();
+            permissions.set_readonly(false);
+            let _ = std::fs::set_permissions(&part, permissions);
+        }
         let _ = std::fs::remove_file(&part);
     }
     result
+}
+
+fn owner_read_only(permissions: &std::fs::Permissions) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        permissions.mode() & 0o200 == 0
+    }
+    #[cfg(not(unix))]
+    permissions.readonly()
+}
+
+pub fn set_write_mode(permissions: &mut std::fs::Permissions, read_only: bool) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = permissions.mode();
+        permissions.set_mode(if read_only {
+            mode & !0o222
+        } else {
+            mode | 0o200
+        });
+    }
+    #[cfg(not(unix))]
+    permissions.set_readonly(read_only);
+}
+
+#[cfg(unix)]
+fn check_read_only_override(_: &Path, meta: &std::fs::Metadata) -> std::io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    unsafe extern "C" {
+        fn geteuid() -> u32;
+    }
+    // SAFETY: geteuid has no arguments or preconditions.
+    let user = unsafe { geteuid() };
+    if user == 0 || meta.uid() == user {
+        Ok(())
+    } else {
+        Err(std::io::ErrorKind::PermissionDenied.into())
+    }
+}
+
+#[cfg(not(windows))]
+fn publish(part: &Path, target: &Path, _: bool) -> std::io::Result<()> {
+    std::fs::rename(part, target)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn check_read_only_override(_: &Path, _: &std::fs::Metadata) -> std::io::Result<()> {
+    Err(std::io::ErrorKind::Unsupported.into())
+}
+
+#[cfg(windows)]
+fn check_read_only_override(path: &Path, _: &std::fs::Metadata) -> std::io::Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_WRITE_ATTRIBUTES: u32 = 0x100;
+    OpenOptions::new()
+        .access_mode(FILE_WRITE_ATTRIBUTES)
+        .open(path)
+        .map(drop)
+}
+
+#[cfg(windows)]
+fn publish(part: &Path, target: &Path, replace_read_only: bool) -> std::io::Result<()> {
+    use std::ffi::c_void;
+    use std::io;
+    use std::mem::{offset_of, size_of};
+    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+
+    if !replace_read_only {
+        return std::fs::rename(part, target);
+    }
+
+    const DELETE: u32 = 0x10000;
+    const FILE_RENAME_INFO_EX: i32 = 22;
+    const REPLACE_IF_EXISTS: u32 = 1;
+    const IGNORE_READONLY_ATTRIBUTE: u32 = 0x40;
+
+    #[repr(C)]
+    struct RenameInfo {
+        flags: u32,
+        root_directory: *mut c_void,
+        name_bytes: u32,
+        name: [u16; 1],
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn SetFileInformationByHandle(
+            file: *mut c_void,
+            class: i32,
+            info: *const c_void,
+            size: u32,
+        ) -> i32;
+    }
+
+    let file = OpenOptions::new().access_mode(DELETE).open(part)?;
+    let target = std::path::absolute(target)?;
+    let name: Vec<_> = target.as_os_str().encode_wide().collect();
+    let name_bytes =
+        u32::try_from(size_of_val(name.as_slice())).map_err(|_| io::ErrorKind::InvalidInput)?;
+    let bytes = (offset_of!(RenameInfo, name) + name_bytes as usize + size_of::<u16>())
+        .max(size_of::<RenameInfo>());
+    let size = u32::try_from(bytes).map_err(|_| io::ErrorKind::InvalidInput)?;
+    let mut buffer = vec![0usize; bytes.div_ceil(size_of::<usize>())];
+    let info = buffer.as_mut_ptr().cast::<RenameInfo>();
+    // SAFETY: The zeroed, aligned buffer contains the header and the full UTF-16 name plus
+    // its terminator. The file handle and buffer both remain valid for the call.
+    let result = unsafe {
+        (*info).flags = REPLACE_IF_EXISTS | IGNORE_READONLY_ATTRIBUTE;
+        (*info).name_bytes = name_bytes;
+        name.as_ptr()
+            .copy_to_nonoverlapping(std::ptr::addr_of_mut!((*info).name).cast(), name.len());
+        SetFileInformationByHandle(file.as_raw_handle(), FILE_RENAME_INFO_EX, info.cast(), size)
+    };
+    if result == 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
 }
 
 /// Writes `bytes` to `path`, as `write_file` does.
@@ -208,6 +381,37 @@ mod tests {
         assert_eq!(result, Err("broke".to_string()));
         assert_eq!(std::fs::read(&file).unwrap(), b"old");
         assert!(parts(&dir).is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn failed_writeable_replacement_leaves_original_mode_and_bytes() {
+        use std::io::Write;
+        let dir = folder("read-only-failure");
+        let file = dir.join("readings.sav");
+        std::fs::write(&file, b"old").unwrap();
+        let mut mode = std::fs::metadata(&file).unwrap().permissions();
+        set_write_mode(&mut mode, true);
+        std::fs::set_permissions(&file, mode.clone()).unwrap();
+
+        let policy = WriteMode::Atomic {
+            read_only: Some(false),
+        };
+        let result = write_file_in_mode(&file, policy, |part| {
+            part.write_all(b"half").unwrap();
+            Err("invalid value".into())
+        });
+        assert_eq!(result, Err("invalid value".into()));
+        assert_eq!(std::fs::read(&file).unwrap(), b"old");
+        assert_eq!(std::fs::metadata(&file).unwrap().permissions(), mode);
+        assert!(parts(&dir).is_empty());
+
+        write_file_in_mode(&file, policy, |part| {
+            part.write_all(b"new").map_err(|e| describe(&e))
+        })
+        .unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"new");
+        assert!(!std::fs::metadata(&file).unwrap().permissions().readonly());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
