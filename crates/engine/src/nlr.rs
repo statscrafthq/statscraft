@@ -436,6 +436,13 @@ fn free_covariance(
         }
     }
 
+    // R'R is the cross-product in the free directions. A refined column
+    // can duplicate another and still leave a tiny nonzero diagonal in R.
+    // Use the fitted Jacobian if the refinement fails the same pivot test.
+    if prediction.is_some() {
+        inverse_scaled(&cross_products(&r, q))?;
+    }
+
     // Solve R' B = sigma Z' before forming B'B. Mapping the factor back
     // first avoids subtracting nearly equal variances for tied parameters.
     let mut b = basis.clone();
@@ -1053,8 +1060,7 @@ impl Engine {
                     }
                     _ => None,
                 };
-                // A zero derivative can have a nonzero central difference.
-                // Keep the original rank decision if a triangle has no inverse.
+                // Keep the fitted rank decision even if the refinement loses rank.
                 prediction
                     .and_then(|model| free_covariance(f, &basis, s2.sqrt(), Some(model)))
                     .or_else(|| free_covariance(f, &basis, s2.sqrt(), None))

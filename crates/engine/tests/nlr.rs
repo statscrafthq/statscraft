@@ -527,6 +527,9 @@ NLR y /CRITERIA=CKDER(0).";
     let t = run(model);
     let b = row(&t, "Parameter Estimates", "b");
     near(b[1], 0.08895652403618, "slope SE");
+    let refined = run(&model.replace("COMPUTE d.b=xm.", ""));
+    let b = row(&refined, "Parameter Estimates", "b");
+    near(b[1], 0.08895652403618, "refined slope SE");
     let singular = model.replace("c*g", "c*xm").replace("d.c=g", "d.c=xm");
     assert!(
         warnings(&singular)
@@ -602,4 +605,26 @@ fn the_covariance_keeps_the_rank_of_the_fitted_jacobian() {
         1.0 / 6.055e-6_f64.powi(2),
         "SE from the central difference",
     );
+}
+
+/// At zero both exact derivatives are one. The fitted slope column is
+/// 1 + h^2 x, whose centered sum of squares is (h^2 * 1E8)^2.
+#[test]
+fn coincident_refined_columns_keep_the_fitted_covariance() {
+    let data = "DATA LIST FREE /x y.\nBEGIN DATA\n0 -1\n0 1\n1E8 -1\n1E8 1\nEND DATA.\n";
+    let model = "MODEL PROGRAM a=0 b=0.\nCOMPUTE pred=a+b+b**3*x.\n";
+    let expected = 2.0_f64.sqrt() / (1e8 * 6.055e-6_f64.powi(2));
+    for command in ["NLR", "CNLR"] {
+        let t = run_on_expect(data, &format!("{model}{command} y."));
+        let b = row(&t, "Parameter Estimates", "b");
+        assert_eq!(b[0], 0.0);
+        assert!((b[1] - expected).abs() < 1e-9, "{command}: {b:?}");
+    }
+
+    // Fixing a leaves one free column. Its exact derivative gives
+    // variance (4 / 3) / 4 even though the full Jacobian is singular.
+    let t = run_on_expect(data, &format!("{model}CNLR y /BOUNDS a=0."));
+    let b = row(&t, "Parameter Estimates", "b");
+    assert_eq!(row(&t, "Analysis of Variance", "Residual")[0], 3.0);
+    assert!((b[1] - 1.0 / 3.0_f64.sqrt()).abs() < 1e-12, "{b:?}");
 }
