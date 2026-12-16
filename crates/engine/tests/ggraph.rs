@@ -224,6 +224,134 @@ ELEMENT: interval(position(code*v))",
     close(&chart.series[0].values, &[22.0, 3.0, 4.0]);
 }
 
+const RESPONSES: &str = "NEW FILE.
+DATA LIST FREE / d1 d2 a b c d mass y.
+BEGIN DATA
+1 1 11 11 31 32 2 10
+1 0 11 12 31 31 3 20
+0 1 12 12 32 33 4 30
+0 0 . . 31 32 7 40
+0 0 11 11 . . 9 50
+END DATA.
+VALUE LABELS d1 1 'Green' /d2 1 'Blue' /a 11 'Tin' 12 'Copper'
+ /b 11 'Other label' /c 31 'Near' 32 'Middle' /d 33 'Far'.
+WEIGHT BY mass.
+MRSETS /MCGROUP NAME=$first VARIABLES=a b /MCGROUP NAME=$second VARIABLES=c d
+ /MDGROUP NAME=$chosen VARIABLES=d1 d2 VALUE=1 CATEGORYLABELS=COUNTEDVALUES.
+";
+
+#[test]
+fn response_combinations_stream_weighted_counts_and_keep_observations() {
+    let graph = |stat: &str, name: &str| {
+        one(&format!(
+            "{RESPONSES}{}",
+            program(
+                &format!("$first[NAME='metal'] $second {stat}"),
+                &format!(
+                    "DATA: a=col(source(s), name(\"metal\"))
+DATA: b=col(source(s), name(\"$second\"))
+DATA: n=col(source(s), name(\"{name}\"))
+ELEMENT: interval(position(a*n), color(b))"
+                ),
+            )
+        ))
+    };
+    let nan = f64::NAN;
+    for (stat, name, want) in [
+        ("COUNT()", "COUNT", [[5.0, 3.0], [2.0, 4.0], [nan, 4.0]]),
+        (
+            "RESPONSES()",
+            "RESPONSES",
+            [[5.0, 3.0], [2.0, 4.0], [nan, 4.0]],
+        ),
+        (
+            "RESPONSES(NODUP)",
+            "RESPONSES_NODUP",
+            [[5.0, 3.0], [2.0, 4.0], [nan, 4.0]],
+        ),
+        (
+            "RESPONSES(DUP)",
+            "RESPONSES_DUP",
+            [[10.0, 6.0], [4.0, 8.0], [nan, 8.0]],
+        ),
+        (
+            "MEAN(y)",
+            "MEAN_y",
+            [[16.0, 20.0], [10.0, 30.0], [nan, 30.0]],
+        ),
+        (
+            "MEDIAN(y)",
+            "MEDIAN_y",
+            [[20.0, 20.0], [10.0, 30.0], [nan, 30.0]],
+        ),
+    ] {
+        let chart = graph(stat, name);
+        assert_eq!(labels(&chart), ["Tin", "Copper"]);
+        assert_eq!(names(&chart), ["Near", "Middle", "Far"]);
+        for (series, want) in chart.series.iter().zip(want) {
+            close(&series.values, &want);
+        }
+    }
+    let chart = one(&format!(
+        "{RESPONSES}{}",
+        program(
+            "$first $second COUNTCI(90)[HIGH='h' LOW='l'] CASELIMIT=1",
+            "DATA: a=col(source(s), name(\"$first\"))
+DATA: n=col(source(s), name(\"COUNTCI_90\"))
+DATA: h=col(source(s), name(\"h\"))
+DATA: l=col(source(s), name(\"l\"))
+ELEMENT: interval(position(a*n))
+ELEMENT: interval(position(region.spread.range(a*(l+h))))",
+        )
+    ));
+    close(&chart.series[0].values, &[5.0]);
+    let bars = chart.error_bars.as_ref().unwrap();
+    // Independent beta quantiles: 5 weighted cases among all 18 response combinations.
+    assert!((5.0 - bars.lower[0][0] - 2.44841820).abs() < 1e-6);
+    assert!((5.0 + bars.margins[0][0] - 8.43701343).abs() < 1e-6);
+
+    let chart = one(&format!(
+        "{RESPONSES}{}",
+        program(
+            "$chosen RESPONSES()",
+            "DATA: d=col(source(s), name(\"$chosen\"))
+DATA: n=col(source(s), name(\"RESPONSES\"))
+ELEMENT: interval(position(d*n))",
+        )
+    ));
+    assert_eq!(labels(&chart), ["Green", "Blue"]);
+    close(&chart.series[0].values, &[5.0, 6.0]);
+}
+
+#[test]
+fn response_counts_keep_every_case_when_only_one_group_is_drawn() {
+    let source = format!(
+        "NEW FILE.
+DATA LIST FREE / a b c d mass.
+BEGIN DATA
+{}END DATA.
+WEIGHT BY mass.
+MRSETS /MCGROUP NAME=$first VARIABLES=a b /MCGROUP NAME=$second VARIABLES=c d.
+{}",
+        "11 12 31 32 2\n".repeat(4096),
+        program(
+            "$first $second COUNT() CASELIMIT=1",
+            "DATA: a=col(source(s), name(\"$first\"))
+DATA: n=col(source(s), name(\"COUNT\"))
+ELEMENT: interval(position(a*n))",
+        )
+    );
+    let chart = one(&source);
+    close(&chart.series[0].values, &[8192.0]);
+}
+
+#[test]
+fn response_set_errors_name_the_unsupported_use() {
+    let template = |vars: &str| format!("{RESPONSES}{}", program(vars, ""));
+    assert!(error(&template("$absent COUNT()")).contains("unknown multiple response set"));
+    assert!(error(&template("$chosen RESPONSES(DUP)")).contains("dichotomy set"));
+}
+
 #[test]
 fn simple_bar_of_counts_weighs_cases_and_leaves_out_missing_fields() {
     let source = program(

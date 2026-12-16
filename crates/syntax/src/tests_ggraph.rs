@@ -176,10 +176,6 @@ fn errors_name_what_is_not_supported() {
     let base =
         |rest: &str| format!("GGRAPH /GRAPHDATASET NAME=\"g\" {rest} /GRAPHSPEC SOURCE=INLINE.");
     assert_eq!(
-        err(&base("VARIABLES=a RESPONSES(b)")),
-        "the function RESPONSES of GGRAPH is not supported"
-    );
-    assert_eq!(
         err(&base("VARIABLES=a MEANCI(b, 49)")),
         "the confidence level of MEANCI lies from 50 to below 100"
     );
@@ -206,10 +202,6 @@ fn errors_name_what_is_not_supported() {
     assert_eq!(
         err(&base("VARIABLES=PTILE(b, 100)")),
         "the percentile of PTILE lies above 0 and below 100"
-    );
-    assert_eq!(
-        err(&base("VARIABLES=$set COUNT()")),
-        "a multiple response set in VARIABLES of GGRAPH is not supported"
     );
     assert_eq!(
         err("GGRAPH /GRAPHDATASET NAME=\"g\" VARIABLES=a /GRAPHSPEC SOURCE=VIZMLFILE(\"x.xml\")."),
@@ -253,6 +245,33 @@ fn datafilter_parses_disjoint_clauses_and_rejects_repeated_variables() {
     assert!(err(&base("DATAFILTER=ALL(VALUES=1)")).contains("individual variables"));
     assert!(err(&base("DATAFILTER=grade(VALUES=1 ALL)")).contains("quote ALL"));
     assert!(err(&base("DATAFILTER=grade(VALUES=1 UNLAB=INCLUDE)")).contains("UNLAB"));
+}
+
+#[test]
+fn response_sets_need_aggregation_and_use_full_keywords() {
+    let base = |variables: &str| {
+        format!("GGRAPH /GRAPHDATASET NAME='g' VARIABLES={variables} /GRAPHSPEC SOURCE=INLINE.")
+    };
+    let graph = ggraph(&base("$metal[NAME='answer'] COUNT() RESPONSES(DUP)"));
+    assert_eq!(
+        graph.datasets[0].items[0],
+        GraphItem::Set {
+            set: "$metal".into(),
+            name: Some("answer".into()),
+        }
+    );
+    assert!(matches!(
+        graph.datasets[0].items[2],
+        GraphItem::Function {
+            stat: GraphStat::Responses(Some(true)),
+            ..
+        }
+    ));
+    assert!(err(&base("$metal")).contains("needs an aggregation"));
+    assert!(err(&base("$metal CASEVALUE(mark)")).contains("needs an aggregation"));
+    assert!(err(&base("mark RESPONSES()")).contains("needs a multiple response set"));
+    assert!(err(&base("$metal RESP(DUP)")).contains("unknown function RESP"));
+    assert!(err(&base("$metal RESPONSES(DU)")).contains("DU"));
 }
 
 #[test]

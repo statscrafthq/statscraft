@@ -5774,7 +5774,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  chart program\n\
                  END GPL.\n\
                  item: a variable (ALL and TO allowed) with an optional [NAME=\"new\" LEVEL=SCALE | NOMINAL | ORDINAL],\n\
-                 or a function with an optional [NAME=\"new\"]: COUNT(), MINIMUM MAXIMUM VALIDN SUM MEAN STDDEV\n\
+                 a multiple response set ($name with optional [NAME=\"new\"]), or a function with an optional [NAME=\"new\"]: COUNT(), RESPONSES([DUP | NODUP]), MINIMUM MAXIMUM VALIDN SUM MEAN STDDEV\n\
                  VARIANCE MEDIAN GMEDIAN MODE (var), PTILE GPTILE PLT PGT NLT NGT NLE PLE NEQ PEQ NGE PGE (var, x), PIN NIN\n\
                  (var, low, high), CASEVALUE(var). The interval functions MEANCI MEDIANCI (var, level), MEANSD MEANSE\n\
                  (var, k) and COUNTCI(level) give a value and the two ends of its interval, as the error bars of\n\
@@ -5787,6 +5787,10 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  DATASET=* or the active dataset's name uses the current case selection and split. A chart whose\n\
                  sources all use other open datasets is drawn once with those datasets' own weights, including\n\
                  their zero-weight rows.\n\
+                 A response set needs an aggregation. The same case contributes to each combination of categories\n\
+                 it answers. RESPONSES() counts dichotomy responses or unduplicated category responses. Use\n\
+                 RESPONSES(DUP) to count repetitions within category sets. COUNTCI uses the weight across all\n\
+                 combinations of responses before CASELIMIT.\n\
                  GMEDIAN and GPTILE take each value as the midpoint of its interval and interpolate on the cumulative\n\
                  weights; a percentile below the first midpoint or above the last is missing.\n\
                  LISTWISE drops a case missing on any listed variable; VARIABLEWISE drops it only from the functions\n\

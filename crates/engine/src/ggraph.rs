@@ -57,6 +57,7 @@ use statscraft_syntax::{
 };
 use std::cmp::Ordering;
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use std::io;
 use std::path::Path;
 
@@ -331,6 +332,7 @@ enum Datum {
 
 enum Kind<'a> {
     Variable(Variable<'a>),
+    ResponseValues(Vec<Variable<'a>>),
     Number,
     /// The index of TRANSFORM=VARSTOCASES: 1, 2 and so on, with these labels.
     Labels(Vec<String>),
@@ -379,6 +381,14 @@ impl Column<'_> {
         };
         let label = match &self.kind {
             Kind::Variable(v) => return category(v, class, shown),
+            Kind::ResponseValues(variables) => {
+                let variable = class
+                    .key
+                    .as_ref()
+                    .and_then(|key| variables.iter().find(|v| has_label(v, key)))
+                    .unwrap_or(&variables[0]);
+                return category(variable, class, shown);
+            }
             Kind::Number => chart::number_text(number, &self.format),
             // an index that SCALE cat names outside the functions shows as its number
             Kind::Labels(labels) => match labels.get((number as usize).wrapping_sub(1)) {
@@ -397,6 +407,7 @@ impl Column<'_> {
     fn axis(&self, title: String) -> Axis {
         let variable = match &self.kind {
             Kind::Variable(v) => Some(v),
+            Kind::ResponseValues(variables) if variables[0].is_string() => variables.first(),
             _ => None,
         };
         Axis {
@@ -449,6 +460,7 @@ fn variable_column<'a>(
 fn proxy(stat: GraphStat) -> F {
     match stat {
         GraphStat::Graph(f) => f,
+        GraphStat::Responses(_) => F::Count,
         GraphStat::Nle(_) | GraphStat::Neq(_) | GraphStat::Nge(_) => F::N,
         GraphStat::Ple(_) | GraphStat::Peq(_) | GraphStat::Pge(_) => F::Pct,
         GraphStat::CaseValue => F::Mean,
@@ -467,16 +479,12 @@ fn interval_of(e: ErrorFn) -> (F, GraphInterval) {
     }
 }
 
-/// The value of an error interval function and the high and low end of its interval, as the
-/// error bars of GRAPH are drawn. `whole` is the weight of all the cases a count is a share of.
-fn interval_values(e: ErrorFn, pairs: &[(f64, f64)], whole: f64) -> Result<[f64; 3], Error> {
+/// The value and interval of a summary, using the same calculation as GRAPH.
+fn interval_values(e: ErrorFn, pairs: &[(f64, f64)]) -> Result<[f64; 3], Error> {
     let (function, interval) = interval_of(e);
     let value = compute(function, pairs);
-    let [below, above] = match function {
-        F::Count => count_bar(interval, function, value, whole),
-        _ => bar_lengths(interval, function, pairs)
-            .map_err(|e| Error(e.0.replacen("GRAPH:", "GGRAPH:", 1)))?,
-    };
+    let [below, above] = bar_lengths(interval, function, pairs)
+        .map_err(|e| Error(e.0.replacen("GRAPH:", "GGRAPH:", 1)))?;
     Ok([value, value - below, value + above])
 }
 
@@ -497,7 +505,7 @@ fn stat_value(stat: GraphStat, pairs: &[(f64, f64)]) -> f64 {
         GraphStat::Peq(x) => share(count(&|v| v == x)),
         GraphStat::Nge(x) => count(&|v| v >= x),
         GraphStat::Pge(x) => share(count(&|v| v >= x)),
-        GraphStat::CaseValue | GraphStat::Error(_) => f64::NAN,
+        GraphStat::CaseValue | GraphStat::Responses(_) | GraphStat::Error(_) => f64::NAN,
     }
 }
 
@@ -511,6 +519,7 @@ fn stat_title(stat: GraphStat, variable: Option<&str>) -> String {
         GraphStat::Peq(v) => format!("%{of} = {}", x(v)),
         GraphStat::Nge(v) => format!("N{of} >= {}", x(v)),
         GraphStat::Pge(v) => format!("%{of} >= {}", x(v)),
+        GraphStat::Responses(_) => "Responses".into(),
         GraphStat::Error(e) => format!(
             "{} with {}",
             function_name(proxy(stat), variable),
@@ -555,6 +564,277 @@ fn filter_keeps(variable: &Variable, filter: &DataFilter, case: usize) -> bool {
     }
 }
 
+/// A response set's variables and the value a member must hold for a dichotomy response.
+struct ResponseSet<'a> {
+    variables: Vec<Variable<'a>>,
+    counted: Option<Key>,
+    report: bool,
+}
+
+impl ResponseSet<'_> {
+    /// Each category the case answers, with its multiplicity for RESPONSES(DUP).
+    fn choices(&self, case: usize) -> Result<Vec<(GroupClass, f64)>, Error> {
+        let mut choices: Vec<(GroupClass, f64)> = Vec::new();
+        for (index, variable) in self.variables.iter().enumerate() {
+            let class = match &self.counted {
+                Some(counted) => {
+                    let value = class_of(variable, case, true);
+                    if !value.key.is_some_and(|key| key.compare(counted).is_eq()) {
+                        continue;
+                    }
+                    Class {
+                        key: Some(Key::Number((index + 1) as f64)),
+                        missing: false,
+                    }
+                }
+                None => match datum(variable, case, self.report) {
+                    Datum::Class(class) => class,
+                    _ => continue,
+                },
+            };
+            let class = GroupClass(class);
+            if let Some((_, n)) = choices.iter_mut().find(|(key, _)| *key == class) {
+                *n += 1.0;
+            } else {
+                choices.try_reserve(1).map_err(|_| group_memory())?;
+                choices.push((class, 1.0));
+            }
+        }
+        Ok(choices)
+    }
+}
+
+fn response_set<'a>(
+    data: &'a Dataset,
+    wanted: &str,
+    name: Option<&str>,
+    report: bool,
+    shown: &Shown,
+) -> Result<(ResponseSet<'a>, Column<'a>), Error> {
+    let found = data
+        .multiple_response_sets()
+        .iter()
+        .find(|set| set.name.eq_ignore_ascii_case(wanted))
+        .ok_or_else(|| Error(format!("GGRAPH: unknown multiple response set {wanted}")))?;
+    let variables = found
+        .variables
+        .iter()
+        .map(|n| data.variable(n))
+        .collect::<Result<Vec<_>, _>>()?;
+    let first = variables.first().ok_or_else(|| {
+        Error(format!(
+            "GGRAPH: multiple response set {} has no variables",
+            found.name
+        ))
+    })?;
+    let counted = match &found.counted_value {
+        None => None,
+        Some(text) if first.is_string() => Some(Key::Text(text.trim_end_matches(' ').into())),
+        Some(text) => Some(Key::Number(text.trim().parse::<f64>().map_err(|_| {
+            Error(format!(
+                "GGRAPH: {} counts {text}, which is not numeric",
+                found.name
+            ))
+        })?)),
+    };
+    let kind = match &counted {
+        Some(key) => Kind::Labels(
+            variables
+                .iter()
+                .map(|v| {
+                    let label = found
+                        .counted_value_labels
+                        .then(|| {
+                            v.value_labels()
+                                .iter()
+                                .find(|(value, _)| label_matches(value, key))
+                        })
+                        .flatten();
+                    match label {
+                        Some((_, label)) => label.clone(),
+                        None => shown.variable(v),
+                    }
+                })
+                .collect(),
+        ),
+        None => Kind::ResponseValues(variables.clone()),
+    };
+    let column = Column {
+        name: name.unwrap_or(&found.name).to_string(),
+        title: if found.label.is_empty() {
+            found.name.clone()
+        } else {
+            found.label.clone()
+        },
+        format: if counted.is_some() {
+            "F8.0".into()
+        } else {
+            first.format().to_string()
+        },
+        statistic: Statistic::Value,
+        kind,
+        cells: Vec::new(),
+    };
+    Ok((
+        ResponseSet {
+            variables,
+            counted,
+            report,
+        },
+        column,
+    ))
+}
+
+#[derive(Clone)]
+struct GroupClass(Class);
+
+impl PartialEq for GroupClass {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.missing == other.0.missing
+            && match (&self.0.key, &other.0.key) {
+                (Some(Key::Number(a)), Some(Key::Number(b))) => {
+                    (a + 0.0).to_bits() == (b + 0.0).to_bits()
+                }
+                (Some(Key::Text(a)), Some(Key::Text(b))) => a == b,
+                (None, None) => true,
+                _ => false,
+            }
+    }
+}
+
+impl Eq for GroupClass {}
+
+impl Hash for GroupClass {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.0.missing.hash(state);
+        std::mem::discriminant(&self.0.key).hash(state);
+        match &self.0.key {
+            Some(Key::Number(n)) => (n + 0.0).to_bits().hash(state),
+            Some(Key::Text(t)) => t.hash(state),
+            None => {}
+        }
+    }
+}
+
+enum GroupSummary {
+    Total(f64),
+    Observations(Pairs),
+}
+
+impl GroupSummary {
+    fn new(stat: GraphStat) -> Self {
+        match stat {
+            GraphStat::Graph(F::Count | F::N)
+            | GraphStat::Error(ErrorFn::CountCi(_))
+            | GraphStat::Responses(_) => Self::Total(0.0),
+            _ => Self::Observations(Vec::new()),
+        }
+    }
+
+    fn add(
+        &mut self,
+        value: f64,
+        weight: f64,
+        responses: f64,
+        stat: GraphStat,
+    ) -> Result<(), Error> {
+        match self {
+            Self::Total(total) => {
+                let increment = if stat == GraphStat::Responses(Some(true)) {
+                    responses
+                } else {
+                    weight
+                };
+                *total = finite_total(*total + increment)?;
+            }
+            Self::Observations(pairs) => {
+                pairs.try_reserve(1).map_err(|_| group_memory())?;
+                pairs.push((value, weight));
+            }
+        }
+        Ok(())
+    }
+
+    fn value(&self, stat: GraphStat, whole: f64) -> Result<[f64; 3], Error> {
+        let bare = |value| [value, f64::NAN, f64::NAN];
+        match (self, stat) {
+            (Self::Total(value), GraphStat::Error(ErrorFn::CountCi(level))) => {
+                let [below, above] = count_bar(GraphInterval::Ci(level), F::Count, *value, whole);
+                Ok([*value, value - below, value + above])
+            }
+            (Self::Total(value), _) => Ok(bare(*value)),
+            (Self::Observations(pairs), GraphStat::Error(e)) => interval_values(e, pairs),
+            (Self::Observations(pairs), _) => Ok(bare(stat_value(stat, pairs))),
+        }
+    }
+}
+
+fn group_memory() -> Error {
+    Error("GGRAPH: not enough memory for the combination groups".into())
+}
+
+fn finite_total(total: f64) -> Result<f64, Error> {
+    if total.is_finite() {
+        Ok(total)
+    } else {
+        Err(Error(
+            "GGRAPH: a weighted count exceeds the numeric range".into(),
+        ))
+    }
+}
+
+/// Visits each combination by reusing the key and storing one index per set.
+fn response_combinations(
+    key: &mut Vec<GroupClass>,
+    choices: &[Vec<(GroupClass, f64)>],
+    duplicates: bool,
+    weight: f64,
+    mut record: impl FnMut(&[GroupClass], f64) -> Result<(), Error>,
+) -> Result<(), Error> {
+    if choices.is_empty() {
+        return record(key, weight);
+    }
+    if choices.iter().any(Vec::is_empty) {
+        return Ok(());
+    }
+    let start = key.len();
+    key.extend(choices.iter().map(|set| set[0].0.clone()));
+    let mut index = Vec::new();
+    index
+        .try_reserve(choices.len())
+        .map_err(|_| group_memory())?;
+    index.resize(choices.len(), 0);
+    loop {
+        let responses = if duplicates {
+            choices
+                .iter()
+                .zip(&index)
+                .fold(weight, |count, (set, &at)| count * set[at].1)
+        } else {
+            weight
+        };
+        record(key, responses)?;
+
+        // Advance the last set first and carry into earlier sets when it wraps.
+        let mut wheel = choices.len();
+        loop {
+            if wheel == 0 {
+                return Ok(());
+            }
+            wheel -= 1;
+            index[wheel] += 1;
+            let set = &choices[wheel];
+            if index[wheel] == set.len() {
+                index[wheel] = 0;
+                key[start + wheel] = set[0].0.clone();
+            } else {
+                key[start + wheel] = set[index[wheel]].0.clone();
+                break;
+            }
+        }
+    }
+}
+
 /// The (value, weight) pairs of one function in one group of cases.
 type Pairs = Vec<(f64, f64)>;
 
@@ -580,6 +860,7 @@ fn build<'a>(
         })
         .collect();
     // the variables with their names and whether their user-missing values are categories
+    let mut response_sets = Vec::new();
     let mut vars: Vec<(Variable, String, bool)> = Vec::new();
     let mut functions: Vec<(GraphStat, Option<Variable>, String, Option<Bounds>)> = Vec::new();
     for item in &set.items {
@@ -591,6 +872,15 @@ fn build<'a>(
                     let name = name.clone().unwrap_or_else(|| v.name().to_string());
                     vars.push((v, name, set.report_missing && !scale));
                 }
+            }
+            GraphItem::Set { set: wanted, name } => {
+                response_sets.push(response_set(
+                    data,
+                    wanted,
+                    name.as_deref(),
+                    set.report_missing,
+                    shown,
+                )?);
             }
             GraphItem::Function {
                 stat,
@@ -610,6 +900,18 @@ fn build<'a>(
                 functions.push((*stat, v, name.clone(), bounds.clone()));
             }
         }
+    }
+    let duplicates = functions
+        .iter()
+        .any(|f| f.0 == GraphStat::Responses(Some(true)));
+    if response_sets.iter().any(|(s, _)| s.counted.is_some())
+        && functions
+            .iter()
+            .any(|f| matches!(f.0, GraphStat::Responses(Some(_))))
+    {
+        return Err(Error(
+            "GGRAPH: RESPONSES with DUP or NODUP requires category sets. Use RESPONSES() with a dichotomy set.".into(),
+        ));
     }
     let summary = functions.iter().any(|f| f.0 != GraphStat::CaseValue);
     let mut columns = Vec::new();
@@ -645,20 +947,26 @@ fn build<'a>(
             weights: set_weights,
         });
     }
-    // the cases by their combination of categories, each with its valid function values
-    let mut records: Vec<(Vec<Class>, Vec<Option<f64>>, f64)> = Vec::new();
+    let mut parts: HashMap<Vec<GroupClass>, Vec<GroupSummary>> = HashMap::new();
+    let mut key = Vec::new();
+    key.try_reserve(
+        vars.len()
+            .checked_add(response_sets.len())
+            .ok_or_else(group_memory)?,
+    )
+    .map_err(|_| group_memory())?;
     for &case in &cases {
-        let mut classes = Vec::new();
+        key.clear();
         for (v, _, report) in &vars {
             match datum(v, case, *report) {
-                Datum::Class(class) => classes.push(class),
+                Datum::Class(class) => key.push(GroupClass(class)),
                 _ => break,
             }
         }
-        if classes.len() < vars.len() {
+        if key.len() < vars.len() {
             continue;
         }
-        let values: Vec<Option<f64>> = functions
+        let values = functions
             .iter()
             .map(|(_, v, ..)| match v {
                 None => Some(0.0),
@@ -668,59 +976,95 @@ fn build<'a>(
                     .get(case)
                     .filter(|x| !v.is_user_missing(*x)),
             })
-            .collect();
+            .collect::<Vec<_>>();
         if set.listwise && values.iter().any(Option::is_none) {
             continue;
         }
-        records.push((classes, values, weight(case)));
+        let choices = response_sets
+            .iter()
+            .map(|(response, _)| response.choices(case))
+            .collect::<Result<Vec<_>, _>>()?;
+        let w = weight(case);
+        response_combinations(&mut key, &choices, duplicates, w, |key, responses| {
+            let group = match parts.get_mut(key) {
+                Some(group) => group,
+                None => {
+                    let mut group = Vec::new();
+                    group
+                        .try_reserve(functions.len())
+                        .map_err(|_| group_memory())?;
+                    group.extend(functions.iter().map(|f| GroupSummary::new(f.0)));
+                    parts.try_reserve(1).map_err(|_| group_memory())?;
+                    let mut stored_key = Vec::new();
+                    stored_key
+                        .try_reserve(key.len())
+                        .map_err(|_| group_memory())?;
+                    stored_key.extend_from_slice(key);
+                    parts.entry(stored_key).or_insert(group)
+                }
+            };
+            for ((summary, value), (stat, ..)) in group.iter_mut().zip(&values).zip(&functions) {
+                if let Some(value) = *value {
+                    summary.add(value, w, responses, *stat)?;
+                }
+            }
+            Ok(())
+        })?;
     }
-    let compare = |a: &[Class], b: &[Class]| {
+    let mut ordered = Vec::new();
+    ordered
+        .try_reserve(parts.len())
+        .map_err(|_| group_memory())?;
+    ordered.extend(parts);
+    ordered.sort_unstable_by(|(a, _), (b, _)| {
         a.iter()
             .zip(b)
-            .map(|(x, y)| order(x, y))
+            .map(|(a, b)| order(&a.0, &b.0))
             .find(|o| o.is_ne())
             .unwrap_or(Ordering::Equal)
+    });
+    // COUNTCI uses all groups, even when CASELIMIT will keep only the first few.
+    let whole = if let Some(index) = functions
+        .iter()
+        .position(|f| matches!(f.0, GraphStat::Error(ErrorFn::CountCi(_))))
+    {
+        ordered.iter().try_fold(0.0, |sum, (_, group)| {
+            let GroupSummary::Total(n) = group[index] else {
+                unreachable!()
+            };
+            finite_total(sum + n)
+        })?
+    } else {
+        0.0
     };
-    records.sort_by(|a, b| compare(&a.0, &b.0));
-    // per group of cases: its classes and, for each function, the (value, weight) pairs
-    let mut parts: Vec<(Vec<Class>, Vec<Pairs>)> = Vec::new();
-    let mut start = 0;
-    while start < records.len() {
-        let end = (start..records.len())
-            .find(|&i| compare(&records[i].0, &records[start].0).is_ne())
-            .unwrap_or(records.len());
-        let part = &records[start..end];
-        let pairs = (0..functions.len())
-            .map(|f| part.iter().filter_map(|r| Some((r.1[f]?, r.2))).collect())
-            .collect();
-        parts.push((part[0].0.clone(), pairs));
-        start = end;
-    }
-    // a count's interval is that of its share of all the cases it counts
-    let whole: Vec<f64> = (0..functions.len())
-        .map(|f| parts.iter().flat_map(|g| &g.1[f]).map(|p| p.1).sum())
-        .collect();
-    // per group, for each function: the value, then the low and the high end (NaN for a
-    // function without an interval)
-    let mut groups: Vec<(Vec<Class>, Vec<[f64; 3]>)> = Vec::new();
-    for (classes, pairs) in parts {
-        let values = functions
+    let mut groups = Vec::new();
+    groups
+        .try_reserve(ordered.len().min(set.case_limit))
+        .map_err(|_| group_memory())?;
+    for (classes, summaries) in ordered {
+        let values = summaries
             .iter()
-            .enumerate()
-            .map(|(f, (stat, ..))| match stat {
-                GraphStat::Error(e) => interval_values(*e, &pairs[f], whole[f]),
-                _ => Ok([stat_value(*stat, &pairs[f]), f64::NAN, f64::NAN]),
-            })
-            .collect::<Result<_, Error>>()?;
-        groups.push((classes, values));
+            .zip(&functions)
+            .map(|(state, (stat, ..))| state.value(*stat, whole))
+            .collect::<Result<Vec<_>, _>>()?;
+        if groups.len() < set.case_limit {
+            groups.push((classes, values));
+        }
     }
-    groups.truncate(set.case_limit);
     for (i, (v, name, _)) in vars.into_iter().enumerate() {
         let cells = groups
             .iter()
-            .map(|g| Datum::Class(g.0[i].clone()))
+            .map(|g| Datum::Class(g.0[i].0.clone()))
             .collect();
         columns.push(variable_column(v, name, cells, shown));
+    }
+    let plain = columns.len();
+    for (index, (_, mut column)) in response_sets.into_iter().enumerate() {
+        column.cells = groups
+            .iter()
+            .map(|g| Datum::Class(g.0[plain + index].0.clone()))
+            .collect();
+        columns.push(column);
     }
     // each function with its columns: the value, and for an error interval its high and low end
     let stats: Vec<(Column, Option<[Column; 2]>)> = functions
@@ -765,6 +1109,7 @@ fn build<'a>(
     };
     // a row per group and function
     let k = stats.len();
+    let rows = groups.len().checked_mul(k).ok_or_else(group_memory)?;
     for column in &mut columns {
         column.cells = column
             .cells
@@ -772,7 +1117,6 @@ fn build<'a>(
             .flat_map(|c| std::iter::repeat_n(c.clone(), k))
             .collect();
     }
-    let rows = groups.len() * k;
     weights = vec![1.0; rows];
     let first = &stats[0].0;
     let same = stats.iter().all(|s| s.0.statistic == first.statistic);
@@ -1078,12 +1422,13 @@ fn settings(
                 };
                 let c = &sets[set].columns[index];
                 let text = matches!(&c.kind, Kind::Variable(v) if v.is_string());
+                let categorical = matches!(c.kind, Kind::Labels(_) | Kind::ResponseValues(_));
                 s.vars.insert(
                     name.to_lowercase(),
                     Var {
                         set,
                         column: index,
-                        category: category || text || matches!(c.kind, Kind::Labels(_)),
+                        category: category || text || categorical,
                     },
                 );
             }

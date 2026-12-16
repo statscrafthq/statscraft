@@ -76,6 +76,10 @@ pub struct ToCases {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum GraphItem {
+    Set {
+        set: String,
+        name: Option<String>,
+    },
     /// Variables; `name` and `scale` (LEVEL=SCALE: Some(true), NOMINAL or ORDINAL: Some(false))
     /// come from the qualifier.
     Variables {
@@ -118,6 +122,8 @@ pub enum ErrorFn {
 /// A function of VARIABLES.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GraphStat {
+    /// RESPONSES, with an explicit DUP or NODUP when specified.
+    Responses(Option<bool>),
     /// One row per case with the variable's value.
     CaseValue,
     /// COUNT and the summary functions that GRAPH shares.
@@ -212,9 +218,6 @@ const FUNCTIONS: [(&str, bool, usize); 31] = [
     ("MEANSD", true, 1),
     ("MEANSE", true, 1),
 ];
-
-/// Functions of the manual this version does not compute.
-const NOT_YET: [&str; 1] = ["RESPONSES"];
 
 fn word<'a>(p: &Parser<'a>) -> Option<&'a str> {
     match p.peek() {
@@ -331,8 +334,13 @@ fn items(p: &mut Parser) -> PResult<Vec<GraphItem>> {
         let start = p.span();
         if p.peek_at(1) != Some(&TokenKind::Punct(Punct::LParen)) {
             if w.starts_with('$') {
-                let what = "a multiple response set in VARIABLES";
-                return Err(not_yet(start, what));
+                p.pos += 1;
+                let Qualifier { name, .. } = qualifier(p, false, false)?;
+                items.push(GraphItem::Set {
+                    set: w.to_string(),
+                    name,
+                });
+                continue;
             }
             let item = match p.eat_word("ALL") {
                 true => VarItem::All,
@@ -353,8 +361,29 @@ fn items(p: &mut Parser) -> PResult<Vec<GraphItem>> {
             continue;
         }
         let upper = w.to_uppercase();
-        if NOT_YET.contains(&upper.as_str()) {
-            return Err(not_yet(start, &format!("the function {upper}")));
+        if upper == "RESPONSES" {
+            p.pos += 2;
+            let dup = match () {
+                _ if p.eat_word("DUP") => Some(true),
+                _ if p.eat_word("NODUP") => Some(false),
+                _ => None,
+            };
+            if !p.eat(Punct::RParen) {
+                return Err(p.unexpected(&["DUP", "NODUP", "')'"]));
+            }
+            let default = match dup {
+                Some(true) => "RESPONSES_DUP",
+                Some(false) => "RESPONSES_NODUP",
+                None => "RESPONSES",
+            };
+            let q = qualifier(p, false, false)?;
+            items.push(GraphItem::Function {
+                stat: GraphStat::Responses(dup),
+                variable: None,
+                name: q.name.unwrap_or_else(|| default.to_string()),
+                bounds: None,
+            });
+            continue;
         }
         let Some(&(function, takes_variable, numbers)) = FUNCTIONS.iter().find(|f| f.0 == upper)
         else {
@@ -469,6 +498,28 @@ fn items(p: &mut Parser) -> PResult<Vec<GraphItem>> {
     if casevalue && summary {
         let message = "CASEVALUE does not mix with the summary functions in VARIABLES";
         return Err(SyntaxError::new(p.span(), message));
+    }
+    let has_set = items.iter().any(|i| matches!(i, GraphItem::Set { .. }));
+    if has_set && !summary {
+        return Err(SyntaxError::new(
+            p.span(),
+            "a multiple response set in VARIABLES needs an aggregation such as COUNT()",
+        ));
+    }
+    let responses = items.iter().any(|i| {
+        matches!(
+            i,
+            GraphItem::Function {
+                stat: GraphStat::Responses(_),
+                ..
+            }
+        )
+    });
+    if responses && !has_set {
+        return Err(SyntaxError::new(
+            p.span(),
+            "RESPONSES needs a multiple response set in VARIABLES",
+        ));
     }
     Ok(items)
 }
