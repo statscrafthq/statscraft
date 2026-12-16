@@ -80,8 +80,6 @@ pub(crate) fn random_tables(
     }
     let random = random_flags(command, d, fit)?;
     let sscp = effect_sscp(fit, command.sstype);
-    let g = &fit.ginv;
-    let p = fit.p;
     let dfe = fit.n - fit.rank as f64;
     let mse = fit.s[0][0] / dfe;
     let randoms: Vec<usize> = (0..fit.effects.len()).filter(|&e| random[e]).collect();
@@ -99,23 +97,27 @@ pub(crate) fn random_tables(
         if df <= 0.0 {
             continue;
         }
-        // M = G L' (L G L')^- L G
-        let lt = transpose(&l);
-        let lgl = multiply(&multiply(&l, g), &lt);
+        let lgl = fit.effect_lgl(&l, command.sstype);
         let (inverse, rank) = ginverse_scaled(&lgl, 1e-10);
-        let glt = multiply(g, &lt);
-        let m = multiply(&multiply(&glt, &inverse), &transpose(&glt));
-        // the coefficient of each random effect: the sum over its columns of a'Ma with a the
-        // column of X'WX (Xi' W X as rows)
+        let (m, columns) = if command.sstype <= 2 && fit.forward_map().is_some() {
+            // L is estimable, so L G X'WX = L. Forming the raw product loses the
+            // small differences between group slopes far from the origin.
+            (inverse, &l)
+        } else {
+            let glt = multiply(&fit.ginv, &transpose(&l));
+            (
+                multiply(&multiply(&glt, &inverse), &transpose(&glt)),
+                &fit.zwz,
+            )
+        };
         let coefficients: Vec<f64> = randoms
             .iter()
             .map(|&k| {
                 let mut total = 0.0;
                 for c in fit.effects[k].range() {
-                    let a: Vec<f64> = (0..p).map(|r| fit.zwz[r][c]).collect();
-                    for r in 0..p {
-                        for s in 0..p {
-                            total += a[r] * m[r][s] * a[s];
+                    for (r, row) in m.iter().enumerate() {
+                        for (s, v) in row.iter().enumerate() {
+                            total += columns[r][c] * v * columns[s][c];
                         }
                     }
                 }

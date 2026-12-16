@@ -2304,6 +2304,7 @@ struct FixedPart<'a> {
     fit: &'a Fit,
     h: Matrix,
     kept: &'a [usize],
+    coordinates: &'a dyn Fn(&[f64]) -> Vec<f64>,
     cin: f64,
     dependent: &'a str,
 }
@@ -2312,7 +2313,7 @@ impl FixedPart<'_> {
     fn reduce(&self, l: &[f64]) -> Option<Vec<f64>> {
         self.fit
             .estimable(l, &self.h)
-            .then(|| self.kept.iter().map(|&j| l[j]).collect())
+            .then(|| (self.coordinates)(l))
     }
 
     fn alpha(&self) -> f64 {
@@ -3983,6 +3984,21 @@ impl Engine {
         let y_values: Vec<f64> = d.y.iter().map(|y| y[0]).collect();
         let constant_first =
             glmm.is_none() && p > 0 && fixed_x.iter().all(|row| row[kept[0]] == 1.0);
+        // Fit and test in the same centered columns. T has determinant one, so
+        // the change of coordinates leaves the restricted likelihood unchanged.
+        let map = if command.sstype == 1 && glmm.is_none() {
+            fixed.forward_map()
+        } else {
+            None
+        };
+        let reduce = |row: &[f64]| -> Vec<f64> {
+            kept.iter()
+                .map(|&j| match map {
+                    Some(c) => c.coordinate(row, j),
+                    None => row[j],
+                })
+                .collect()
+        };
         let mut model = Model {
             unit_residual: glmm.is_some_and(|g| g.unit_scale),
             y_shift: if constant_first {
@@ -3995,10 +4011,7 @@ impl Engine {
                 0.0
             },
             y: y_values,
-            x: fixed_x
-                .iter()
-                .map(|row| kept.iter().map(|&j| row[j]).collect())
-                .collect(),
+            x: fixed_x.iter().map(|row| reduce(row)).collect(),
             p,
             ml: command.ml,
             blocks,
@@ -4446,6 +4459,18 @@ impl Engine {
             Some(caption.clone()),
         ));
 
+        // Raw parameter rows of T for the solution, covariance and history tables.
+        let parameter = |at: usize| {
+            if map.is_some() {
+                let mut full = vec![0.0; fixed.p];
+                full[kept[at]] = 1.0;
+                reduce(&full)
+            } else {
+                let mut l = vec![0.0; p];
+                l[at] = 1.0;
+                l
+            }
+        };
         // Iteration History: every n-th iteration from the start, and the last
         if let Some(every) = command.print.history {
             let mut columns = plain(&["Iteration", "Update Type", "Number of Step-halvings"]);
@@ -4485,7 +4510,14 @@ impl Engine {
                         Cell::Number(h.halvings as f64),
                         Cell::Number(h.f),
                     ];
-                    row.extend(h.th.iter().chain(&h.beta).map(|v| Cell::Number(*v)));
+                    row.extend(h.th.iter().copied().map(Cell::Number));
+                    row.extend(h.beta.iter().enumerate().map(|(i, &v)| {
+                        Cell::Number(if map.is_some() {
+                            dot(&parameter(i), &h.beta)
+                        } else {
+                            v
+                        })
+                    }));
                     row
                 })
                 .collect();
@@ -4546,7 +4578,6 @@ impl Engine {
         ));
 
         // Type I or III Tests of Fixed Effects
-        let reduce = |row: &[f64]| -> Vec<f64> { kept.iter().map(|&j| row[j]).collect() };
         let mut tests = Vec::new();
         let type_l: Vec<Matrix> = (0..fixed.effects.len())
             .map(|i| {
@@ -4619,9 +4650,7 @@ impl Engine {
                     out.push(row);
                     continue;
                 };
-                let mut l = vec![0.0; p];
-                l[at] = 1.0;
-                let (b, se, df) = inf.estimate(&l);
+                let (b, se, df) = inf.estimate(&parameter(at));
                 let t = b / se;
                 let tc = t_crit(alpha, df);
                 out.push(vec![
@@ -4652,12 +4681,22 @@ impl Engine {
         }
         let names: Vec<String> = params.iter().map(|(n, _)| n.clone()).collect();
         let at = |j: usize| params[j].1;
+        let raw_cov = if map.is_some() && (command.print.covb || command.print.corb) {
+            let t: Matrix = (0..p).map(parameter).collect();
+            Some(product(
+                &product(&t, inf.cov()),
+                &crate::matrix::transpose(&t),
+            ))
+        } else {
+            None
+        };
+        let cov = raw_cov.as_ref().unwrap_or_else(|| inf.cov());
         if command.print.covb {
             tables.push(matrix_table(
                 "Covariance Matrix for Estimates of Fixed Effects",
                 &names,
                 &|i, j| match (at(i), at(j)) {
-                    (Some(a), Some(b)) => Cell::Number(inf.cov()[a][b]),
+                    (Some(a), Some(b)) => Cell::Number(cov[a][b]),
                     _ => Cell::Number(0.0),
                 },
                 caption.clone(),
@@ -4668,10 +4707,7 @@ impl Engine {
                 "Correlation Matrix for Estimates of Fixed Effects",
                 &names,
                 &|i, j| match (at(i), at(j)) {
-                    (Some(a), Some(b)) => {
-                        let c = inf.cov();
-                        Cell::Number(c[a][b] / (c[a][a] * c[b][b]).sqrt())
-                    }
+                    (Some(a), Some(b)) => Cell::Number(cov[a][b] / (cov[a][a] * cov[b][b]).sqrt()),
                     _ => Cell::Empty,
                 },
                 caption.clone(),
@@ -4691,6 +4727,7 @@ impl Engine {
                 fixed.h()
             },
             kept: &kept,
+            coordinates: &reduce,
             cin: command.cin,
             dependent: &dep_text,
         };
