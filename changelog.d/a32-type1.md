@@ -1,0 +1,1 @@
+* When a group-by-covariate interaction precedes the group and the covariate is far from zero, MIXED and VARCOMP now retain both slopes in a two-group Type I test. GLM and UNIANOVA also report the correct expected mean squares for the interaction and the group.

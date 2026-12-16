@@ -464,7 +464,8 @@ fn anova_sources(fit: &Fit, random: &[bool], sstype: u8) -> Vec<Source> {
         } else {
             fit.type34(e, false)
         };
-        let (hyp, df) = fit.hypothesis(&l, None, None);
+        let lgl = fit.effect_lgl(&l, sstype);
+        let (hyp, df) = fit.hypothesis_with_lgl(&l, None, None, &lgl);
         let mut source = Source {
             label: effect.label.clone(),
             ss: hyp[0][0],
@@ -475,7 +476,6 @@ fn anova_sources(fit: &Fit, random: &[bool], sstype: u8) -> Vec<Source> {
         if df > 0 {
             let lh = multiply(&l, &h);
             let scale = lh.iter().flatten().fold(0.0_f64, |m, v| m.max(v.abs()));
-            let lgl = multiply(&multiply(&l, &fit.ginv), &transpose(&l));
             let (inv, _) = ginverse(&lgl, 1e-10);
             let mut i = 0;
             for (j, other) in fit.effects.iter().enumerate() {

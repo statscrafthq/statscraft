@@ -691,20 +691,9 @@ impl Fit {
         for j in 0..columns.len() {
             let (previous, rest) = columns.split_at_mut(j);
             let column = &mut rest[0];
-            for _ in 0..2 {
-                for basis in previous.iter() {
-                    let projection: f64 = column.iter().zip(basis).map(|(a, b)| a * b).sum();
-                    for (v, &q) in column.iter_mut().zip(basis) {
-                        *v = (-projection).mul_add(q, *v);
-                    }
-                }
-            }
-            let norm = column.iter().fold(0.0_f64, |norm, &v| norm.hypot(v));
-            if norm == 0.0 {
+            remove_projections(column, previous);
+            if !normalize(column) {
                 continue;
-            }
-            for v in column.iter_mut() {
-                *v /= norm;
             }
             for response in &mut responses {
                 let projection: f64 = response.iter().zip(&*column).map(|(a, b)| a * b).sum();
@@ -810,6 +799,17 @@ impl Fit {
         m: Option<&Matrix>,
         k: Option<&Matrix>,
     ) -> (Matrix, usize) {
+        let lgl = multiply(&multiply(l, &self.ginv), &transpose(l));
+        self.hypothesis_with_lgl(l, m, k, &lgl)
+    }
+
+    pub(crate) fn hypothesis_with_lgl(
+        &self,
+        l: &Matrix,
+        m: Option<&Matrix>,
+        k: Option<&Matrix>,
+        lgl: &Matrix,
+    ) -> (Matrix, usize) {
         let b = m.map_or_else(|| self.b.clone(), |m| multiply(&self.b, m));
         let columns = m.map_or(self.r, |m| m[0].len());
         if l.is_empty() {
@@ -823,8 +823,7 @@ impl Fit {
                 }
             }
         }
-        let lgl = multiply(&multiply(l, &self.ginv), &transpose(l));
-        let (inv, rank) = ginverse_scaled(&lgl, 1e-10);
+        let (inv, rank) = ginverse_scaled(lgl, 1e-10);
         let ssh = multiply(&multiply(&transpose(&lb), &inv), &lb);
         (ssh, rank)
     }
@@ -864,7 +863,14 @@ impl Fit {
     /// set to 0, leaving out the rows of redundant columns.
     fn hypothesis_after(&self, e: usize, before: &[usize]) -> Matrix {
         let m = self.matrix_for(before, true);
-        let (m, _) = self.sweep_on(&m, before);
+        let (m, swept) = self.sweep_on(&m, before);
+        if let Some(c) = &self.centred {
+            let loose = |j: usize| c.centre[j].is_some_and(|(parent, _)| !before.contains(&parent));
+            if before.iter().any(|&j| swept[j] && loose(j)) || self.effects[e].range().any(loose) {
+                drop(m);
+                return self.projected_rows(c, e, before, &swept);
+            }
+        }
         // no mapping back to the raw columns is needed: a column stays centred only when its
         // parent is swept, and a swept column is set to 0 here, so the raw entry l_q + c_q
         // l_parent is l_q; the row of a centred column swept on its parent is its raw row too
@@ -877,6 +883,110 @@ impl Fit {
                     .collect()
             })
             .collect()
+    }
+
+    /// Compute X_e' (I - P_before) X in orthogonal coordinates of the weighted design.
+    /// Restore the raw slopes as vectors, before projecting out the preceding terms.
+    fn projected_rows(&self, c: &Centred, e: usize, before: &[usize], swept: &[bool]) -> Matrix {
+        let mut m = c.zwz.clone();
+        let mut columns = vec![Vec::with_capacity(self.rank); self.p];
+        for k in (0..self.p).filter(|&j| !self.redundant[j]) {
+            let norm = m[k][k].sqrt();
+            for (j, col) in columns.iter_mut().enumerate() {
+                col.push(if j < k && !self.redundant[j] {
+                    0.0
+                } else {
+                    m[j][k] / norm
+                });
+            }
+            sweep(&mut m, k);
+        }
+        drop(m);
+        let raw = |j: usize| {
+            let mut v = columns[j].clone();
+            if let Some((parent, mean)) = c.centre[j] {
+                for (x, &p) in v.iter_mut().zip(&columns[parent]) {
+                    *x = mean.mul_add(p, *x);
+                }
+            }
+            v
+        };
+        let mut basis = Vec::new();
+        for &j in before.iter().filter(|&&j| swept[j]) {
+            let mut v = raw(j);
+            remove_projections(&mut v, &basis);
+            normalize(&mut v);
+            basis.push(v);
+        }
+        let mut rows: Matrix = self.effects[e]
+            .range()
+            .filter(|&j| !self.redundant[j])
+            .map(|j| {
+                let mut v = raw(j);
+                remove_projections(&mut v, &basis);
+                v
+            })
+            .collect();
+        // Rotate nearly parallel rows before their small direction disappears in L C L'.
+        // An orthogonal change of rows preserves the directions used for Satterthwaite df.
+        if rows.len() > 1 {
+            let gram = multiply(&rows, &transpose(&rows));
+            if ginverse_scaled(&gram, 1e-8).1 < rows.len() {
+                let rotation = crate::matrix::symmetric_eigen(&gram)
+                    .into_iter()
+                    .map(|(_, v)| v)
+                    .collect();
+                rows = multiply(&rotation, &rows);
+            }
+        }
+        let mut l = multiply(&rows, &transpose(&columns));
+        for row in &mut l {
+            for (j, centre) in c.centre.iter().enumerate() {
+                if let Some((parent, mean)) = *centre {
+                    row[j] = mean.mul_add(row[parent], row[j]);
+                }
+            }
+            for &j in before {
+                row[j] = 0.0;
+            }
+        }
+        // The group after its slopes can have tiny coefficients throughout its own
+        // block. A common rescaling keeps them visible in L and the EMS quadratic term.
+        let size = l
+            .iter()
+            .flat_map(|row| &row[self.effects[e].range()])
+            .fold(0.0_f64, |m, v| m.max(v.abs()));
+        if size > 0.0 && size < 1e-8 {
+            for v in l.iter_mut().flatten() {
+                *v /= size;
+            }
+        }
+        l
+    }
+
+    /// The change of coordinates for a fit with a slope preceding its centering parent.
+    pub(crate) fn forward_map(&self) -> Option<&Centred> {
+        let c = self.centred.as_ref()?;
+        c.centre
+            .iter()
+            .enumerate()
+            .any(|(j, entry)| !self.redundant[j] && entry.is_some_and(|(parent, _)| parent > j))
+            .then_some(c)
+    }
+
+    /// Evaluate L G L' before restoring a large offset to the coefficient covariance.
+    pub(crate) fn effect_lgl(&self, l: &Matrix, sstype: u8) -> Matrix {
+        if sstype <= 2
+            && let Some(c) = self.forward_map()
+        {
+            let lc: Matrix = l
+                .iter()
+                .map(|row| (0..self.p).map(|j| c.coordinate(row, j)).collect())
+                .collect();
+            multiply(&multiply(&lc, &c.ginv), &transpose(&lc))
+        } else {
+            multiply(&multiply(l, &self.ginv), &transpose(l))
+        }
     }
 
     /// The hypothesis matrix of Type III (or IV) for effect `e`.
@@ -1055,8 +1165,30 @@ impl Fit {
     }
 }
 
+fn remove_projections(column: &mut [f64], previous: &[Vec<f64>]) {
+    for _ in 0..2 {
+        for basis in previous {
+            let projection: f64 = column.iter().zip(basis).map(|(a, b)| a * b).sum();
+            for (v, &q) in column.iter_mut().zip(basis) {
+                *v = (-projection).mul_add(q, *v);
+            }
+        }
+    }
+}
+
+fn normalize(column: &mut [f64]) -> bool {
+    let norm = column.iter().fold(0.0_f64, |norm, &v| norm.hypot(v));
+    if norm == 0.0 {
+        return false;
+    }
+    for v in column {
+        *v /= norm;
+    }
+    true
+}
+
 /// The fit on centred covariate columns behind a `Fit`.
-struct Centred {
+pub(crate) struct Centred {
     /// For each column: the column it is centred on and the value taken per unit of that one.
     centre: Vec<Option<(usize, f64)>>,
     /// Z'WZ with the centred columns, the dependents as in `Fit::zwz`.
@@ -1065,6 +1197,12 @@ struct Centred {
     ginv: Matrix,
     /// T by columns (row, value): b = T b_c and G = T G_c T' for the raw columns.
     t: Vec<Vec<(usize, f64)>>,
+}
+
+impl Centred {
+    pub(crate) fn coordinate(&self, row: &[f64], j: usize) -> f64 {
+        self.t[j].iter().map(|&(i, a)| row[i] * a).sum()
+    }
 }
 
 /// Adds w z z' to `m`.

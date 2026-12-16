@@ -443,3 +443,185 @@ fn check_sequential_ss(tables: &[Table], kind: &str, expected: &[(&str, f64, f64
         assert_eq!(value(tables, BETWEEN, row, "df"), df, "{what}: {row} df");
     }
 }
+
+fn with_random_group(command: &str) -> Vec<Table> {
+    crate::common::run_on(
+        &format!("{DATA}COMPUTE r = MOD($CASENUM - 1, 3) + 1.\n"),
+        command,
+    )
+}
+
+#[test]
+fn type_one_mixed_tests_both_slopes_then_the_group() {
+    // R profile REML, Wald test of L from the ordinary design. A sequential GLS
+    // projection would weight the earlier effects by the fitted covariance as well.
+    for (cov, interaction, group, denominator) in [
+        ("x", 2.215142746, 0.000355373355, 8.309530884),
+        ("xm", 2.131583603, 0.190354569, 8.264305233),
+        ("xh", 2.131583580, 0.190354566, 8.264305168),
+    ] {
+        let tables = with_random_group(&format!(
+            "MIXED y1 BY g WITH {cov} /FIXED=g*{cov} g | SSTYPE(1)
+             /RANDOM=INTERCEPT | SUBJECT(r) /METHOD=REML."
+        ));
+        let test = |row, col| value(&tables, "Type I Tests of Fixed Effects", row, col);
+        let label = format!("g * {cov}");
+        assert_eq!(test(&label, "Numerator df"), 2.0);
+        assert_eq!(test("g", "Numerator df"), 1.0);
+        close(
+            test(&label, "Denominator df"),
+            denominator,
+            1e-7,
+            "Satterthwaite df",
+        );
+        close(test(&label, "F"), interaction, 1e-7, &label);
+        close(test("g", "F"), group, 1e-7, "F of g");
+    }
+}
+
+#[test]
+fn type_one_random_coefficients_follow_the_sequential_projections() {
+    // R: trace(R' (P_after - P_before) R) / df with R the three indicators of r.
+    for (cov, interaction, group) in [
+        ("x", 0.2559646895, 0.0105644678),
+        ("xm", 0.2308221776, 0.0608494915),
+        ("xh", 0.2308221776, 0.0608494915),
+    ] {
+        let tables = with_random_group(&format!(
+            "UNIANOVA y1 BY g r WITH {cov} /RANDOM=r /METHOD=SSTYPE(1) /DESIGN=g*{cov} g r."
+        ));
+        let ems = |row| value(&tables, "Expected Mean Squares", row, "Var(r)");
+        let label = format!("g * {cov}");
+        close(ems(&label), interaction, 1e-8, &label);
+        close(ems("g"), group, 1e-8, "EMS of g");
+        close(ems("r"), 4.3816102195, 1e-8, "EMS of r");
+    }
+}
+
+#[test]
+fn type_one_varcomp_keeps_the_interaction_and_the_variance_estimates() {
+    for (cov, interaction, group, coefficient) in [
+        ("x", 3.2167512649, 0.000509259934, 0.2559646895),
+        ("xm", 3.1040380561, 0.1132224688, 0.2308221776),
+        ("xh", 3.1040380561, 0.1132224688, 0.2308221776),
+    ] {
+        let tables = with_random_group(&format!(
+            "VARCOMP y1 BY g r WITH {cov} /RANDOM=r /METHOD=SSTYPE(1) /DESIGN=g*{cov} g r /PRINT=SS EMS."
+        ));
+        let var = |row| value(&tables, "Variance Estimates", row, "Estimate");
+        close(var("Var(r)"), 0.1191225212, 1e-8, "Var(r)");
+        close(var("Var(Error)"), 0.8265163991, 1e-8, "Var(Error)");
+        let ss = |row| value(&tables, "ANOVA", row, "Type I Sum of Squares");
+        let label = format!("g * {cov}");
+        assert_eq!(value(&tables, "ANOVA", &label, "df"), 2.0);
+        close(ss(&label), interaction, 1e-8, &label);
+        close(ss("g"), group, 1e-8, "SS of g");
+        let ems = value(
+            &tables,
+            "Expected Mean Squares",
+            &label,
+            "Variance Component / Var(r)",
+        );
+        close(ems, coefficient, 1e-8, "interaction EMS");
+    }
+}
+
+#[test]
+fn printed_rows_test_the_raw_slopes_and_the_later_group() {
+    for (cov, scale, shift) in [("x", 1.0, 0.0), ("xm", 1.0, 1e6), ("xh", 100.0, 1e6)] {
+        let tables = with_random_group(&format!(
+            "GLM y1 BY g WITH {cov} /METHOD=SSTYPE(1) /PRINT=TEST(LMATRIX) /DESIGN=g*{cov} g.
+             MIXED y1 BY g WITH {cov} /FIXED=g*{cov} g | SSTYPE(1)
+             /RANDOM=INTERCEPT | SUBJECT(r) /PRINT=LMATRIX SOLUTION COVB."
+        ));
+        let slope = format!("[g=1] * {cov}");
+        for (prefix, redundant) in [
+            ("Contrast Coefficients (L' Matrix): ", "[g=2] (redundant)"),
+            ("Estimable Function for ", "[g=2]"),
+        ] {
+            let interaction = format!("{prefix}g * {cov}");
+            let group = format!("{prefix}g");
+            // The lengths of L applied to a group indicator and to a common slope
+            // are invariant under orthogonal rotation of the two test rows.
+            let (mut indicator, mut common) = (0.0_f64, 0.0_f64);
+            for col in ["L1", "L2"] {
+                let l = |row| value(&tables, &interaction, row, col);
+                assert_eq!(l("Intercept"), 0.0);
+                indicator = indicator.hypot(l("[g=1]"));
+                common = common.hypot(l(&slope) + l(&format!("[g=2] * {cov}")));
+            }
+            let (g, x) = if shift == 0.0 {
+                (19.302968472148, 68.684904024220)
+            } else {
+                (4545705.6938912, 3030483.1776)
+            };
+            same(indicator, g * scale, "raw group indicator");
+            close(common, x * scale * scale, 1e-8, "common slope");
+            assert_eq!(value(&tables, &group, &slope, "L1"), 0.0);
+            let first = value(&tables, &group, "[g=1]", "L1");
+            assert!(first > 0.0, "{group} at {cov}");
+            close(
+                value(&tables, &group, redundant, "L1"),
+                -first,
+                1e-8,
+                "group contrast",
+            );
+        }
+        let estimate = |row, col| value(&tables, "Estimates of Fixed Effects", row, col);
+        close(
+            estimate(&slope, "Estimate"),
+            0.251218528 / scale,
+            1e-6,
+            "slope",
+        );
+        close(
+            estimate("[g=1]", "Estimate"),
+            0.018400153 - shift * 0.086968894,
+            1e-6,
+            "group",
+        );
+        let se = estimate("[g=1]", "Std. Error");
+        same(
+            value(
+                &tables,
+                "Covariance Matrix for Estimates of Fixed Effects",
+                "[g=1]",
+                "[g=1]",
+            ),
+            se * se,
+            "variance of group",
+        );
+    }
+}
+
+#[test]
+fn type_two_prints_the_group_after_the_slopes_and_the_slopes_after_the_group() {
+    for (cov, scale, group) in [
+        ("x", 1.0, 0.883516767481),
+        ("xm", 1.0, 1.0),
+        ("xh", 100.0, 1.0),
+    ] {
+        let tables = crate::common::run_on(
+            DATA,
+            &format!(
+                "UNIANOVA y1 BY g WITH {cov} /METHOD=SSTYPE(2) /PRINT=TEST(LMATRIX) /DESIGN=g*{cov} g."
+            ),
+        );
+        let interaction = format!("Contrast Coefficients (L' Matrix): g * {cov}");
+        let factor = "Contrast Coefficients (L' Matrix): g";
+        let slope = format!("[g=1] * {cov}");
+        same(
+            value(&tables, &interaction, &slope, "L1"),
+            35.38 * scale * scale,
+            "within-group SS",
+        );
+        assert_eq!(value(&tables, &interaction, "[g=1]", "L1"), 0.0);
+        assert_eq!(value(&tables, factor, &slope, "L1"), 0.0);
+        same(value(&tables, factor, "[g=1]", "L1"), group, "group");
+        same(
+            value(&tables, factor, "[g=2] (redundant)", "L1"),
+            -group,
+            "redundant group",
+        );
+    }
+}
