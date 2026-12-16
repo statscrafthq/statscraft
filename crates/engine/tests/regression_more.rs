@@ -615,6 +615,184 @@ fn curvefit_every_model_of_a_series() {
 }
 
 #[test]
+fn curvefit_shifted_constants_preserve_tests_and_predictions() {
+    // R lm on the predictor minus its first value, then move the intercept back.
+    let r = run(
+        "DATA LIST FREE /x y.
+BEGIN DATA
+1.32 4.498  2.33 6.163  1.13 2.969  1.72 3.915  3.68 7.497  2.03 5.404  3.36 6.928  1.43 3.647
+3.77 8.951  3.01 6.045  2.91 6.922  3.22 6.736  2.95 6.681  1.64 4.774  3.86 7.931  3.29 6.327
+1.4 3.426  3.5 7.631  3.16 7.341  1.23 3.957  2.49 4.905  2.75 6.222  1.46 4.184  2.59 6.266
+2.89 5.707  2.76 6.878  3.21 6.11  2.85 6.158  3.6 6.77  3.89 7.641  2.72 6.806  2.94 6.554
+3.76 8.207  2.1 5.849  1.08 2.28  1.09 3.258  3.59 7.158  1.95 4.775  3.42 7.285  3.47 6.678
+END DATA.
+COMPUTE xm = x + 1E6.
+",
+        "CURVEFIT y WITH xm /MODEL=COMPOUND POWER EXPONENTIAL LGSTIC /PRINT=ANOVA /PLOT=NONE /SAVE=PRED CIN.",
+    );
+    let summary = find(&r.tables, "Model Summary and Parameter Estimates", 0);
+    let b = 0.3175898261966_f64;
+    let expected = [
+        ("Compound", b.exp(), "-317588.925", "underflow"),
+        ("Power", 317590.6313029, "-4387675.8", "underflow"),
+        ("Exponential", b, "-317588.925", "underflow"),
+        ("Logistic", (-b).exp(), "317588.925", "overflow"),
+    ];
+    for (i, (model, slope, log, loss)) in expected.into_iter().enumerate() {
+        let line = row(summary, &[model]);
+        assert_eq!(line[6], Cell::Empty, "{model}");
+        close(num(&line[7]), slope, 1e-9);
+        let coefficients = find(&r.tables, "Coefficients", i);
+        let constant = row(coefficients, &["(Constant)"]);
+        assert_eq!(constant[1..3], [Cell::Empty, Cell::Empty]);
+        let (t, p, fit) = match model {
+            "Power" => (-14.3563616902, 6.2500341117e-17, 3.7449617984),
+            "Logistic" => (14.3562816528, 6.2511572846e-17, 3.7449622055),
+            _ => (-14.3562816528, 6.2511572846e-17, 3.7449622055),
+        };
+        close(num(&constant[4]), t, 1e-8);
+        close(num(&constant[5]) / p, 1.0, 1e-7);
+        close(values(&r, &format!("FIT_{}", i + 1))[0].unwrap(), fit, 1e-8);
+        assert!(
+            r.warnings.iter().any(|w| {
+                w.contains(&format!("{model} model of y"))
+                    && w.contains("constant")
+                    && w.contains(log)
+                    && w.contains(&format!("estimate {loss}"))
+                    && w.contains(&format!("standard error {loss}"))
+            }),
+            "{:?}",
+            r.warnings
+        );
+    }
+    assert_eq!(r.warnings.len(), 4);
+    let compound = row(summary, &["Compound"]);
+    close(num(&compound[1]), 0.8443293357321, 1e-9);
+    close(num(&compound[2]), 206.1050802905, 1e-9);
+    close(values(&r, "LCL_4")[0].unwrap(), 2.88649550582, 1e-8);
+    close(values(&r, "UCL_4")[0].unwrap(), 4.85874372297, 1e-8);
+}
+
+#[test]
+fn curvefit_constant_and_standard_error_have_independent_ranges() {
+    // The fitted log slope is one. Moving x changes the intercept, and the
+    // residuals (e, -2e, e) control its standard error independently.
+    for (shift, noise, estimate, se, loss) in [
+        (
+            746,
+            0.1,
+            None,
+            Some(f64::from_bits(27)),
+            "estimate underflow",
+        ),
+        (
+            -710,
+            0.00001,
+            None,
+            Some(2.74727044823e306),
+            "estimate overflow",
+        ),
+        (
+            -708,
+            0.1,
+            Some(3.02338314428e307),
+            None,
+            "standard error overflow",
+        ),
+        (
+            744,
+            0.00001,
+            Some(f64::from_bits(2)),
+            None,
+            "standard error underflow",
+        ),
+        (
+            720,
+            0.1,
+            Some(2.03223080242e-313),
+            Some(2.5343490714e-311),
+            "",
+        ),
+    ] {
+        let r = run(
+            "DATA LIST FREE /x z.\nBEGIN DATA\n-1 1\n0 -2\n1 1\nEND DATA.\n",
+            &format!(
+                "COMPUTE y = EXP(x + z * {noise}).\nCOMPUTE t = x + ({shift}).\n\
+                CURVEFIT y WITH t /MODEL=EXPONENTIAL /PRINT=ANOVA /PLOT=NONE."
+            ),
+        );
+        let constant = row(find(&r.tables, "Coefficients", 0), &["(Constant)"]);
+        for (cell, expected) in [(&constant[1], estimate), (&constant[2], se)] {
+            match expected {
+                Some(v) => close(num(cell) / v, 1.0, 1e-8),
+                None => assert_eq!(*cell, Cell::Empty),
+            }
+        }
+        assert_eq!(
+            r.warnings.len(),
+            usize::from(!loss.is_empty()),
+            "{:?}",
+            r.warnings
+        );
+        if !loss.is_empty() {
+            let warning = &r.warnings[0];
+            assert!(warning.contains(loss), "{warning}");
+            assert_eq!(warning.contains("standard error"), se.is_none());
+            assert_eq!(warning.contains("estimate "), estimate.is_none());
+        }
+    }
+}
+
+#[test]
+fn curvefit_zero_standard_error_survives_estimate_overflow() {
+    let r = run(
+        "DATA LIST FREE /x.\nBEGIN DATA\n0 0 1 1\nEND DATA.\n",
+        "COMPUTE y = EXP(x).\nCOMPUTE t = x - 1000.\n\
+         CURVEFIT y WITH t /MODEL=COMPOUND /PRINT=ANOVA /PLOT=NONE.",
+    );
+    let constant = row(find(&r.tables, "Coefficients", 0), &["(Constant)"]);
+    assert_eq!(constant[1], Cell::Empty);
+    assert_eq!(num(&constant[2]), 0.0);
+    assert_eq!(r.warnings.len(), 1);
+    assert!(r.warnings[0].contains("estimate overflow"));
+    assert!(!r.warnings[0].contains("standard error"));
+}
+
+#[test]
+fn curvefit_multiplicative_slopes_on_apply_fit() {
+    let r = run(
+        SERIES,
+        "TSET NEWVAR=NONE.\nCOMPUTE tiny = x / 10000.\n\
+         CURVEFIT y WITH tiny /MODEL=COMPOUND LGSTIC /PLOT=NONE.\n\
+         COMPUTE z = y + 1.\nCURVEFIT z WITH tiny /APPLY FIT /PRINT=ANOVA /SAVE=PRED.",
+    );
+    let summary = find(&r.tables, "Model Summary and Parameter Estimates", 0);
+    for (i, model, loss) in [(0, "Compound", "overflow"), (1, "Logistic", "underflow")] {
+        let line = row(summary, &[model]);
+        assert!(num(&line[6]) > 0.0);
+        assert_eq!(line[7], Cell::Empty);
+        let slope = row(find(&r.tables, "Coefficients", i), &["tiny"]);
+        assert_eq!(slope[1..3], [Cell::Empty, Cell::Empty]);
+        assert!(num(&slope[4]).is_finite());
+        assert_eq!(
+            r.warnings
+                .iter()
+                .filter(|w| {
+                    w.contains(&format!("{model} model of z"))
+                        && w.contains("b1")
+                        && w.contains(loss)
+                })
+                .count(),
+            1,
+            "{:?}",
+            r.warnings
+        );
+    }
+    close(values(&r, "FIT_1")[0].unwrap(), 3.561433163245882, 1e-9);
+    close(values(&r, "FIT_2")[0].unwrap(), 3.561433163245882, 1e-9);
+}
+
+#[test]
 fn curvefit_upper_bound_anova_and_saved_intervals() {
     let mut r = run(
         SERIES,

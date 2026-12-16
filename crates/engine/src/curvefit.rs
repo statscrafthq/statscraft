@@ -110,33 +110,103 @@ pub(crate) struct Stored {
     ls: LeastSquares,
 }
 
+/// Values shown in both parameter tables, separate from the fit used for tests and predictions.
+#[derive(Clone, Copy)]
+struct Estimate {
+    b: Option<f64>,
+    se: Option<f64>,
+}
+
+fn exp_estimate(b: f64, se: f64) -> (Estimate, Vec<String>) {
+    if !b.is_finite() {
+        return (Estimate { b: None, se: None }, Vec::new());
+    }
+
+    let mut losses = Vec::new();
+    let mut positive = |value: f64, name: &str| {
+        if value == 0.0 {
+            losses.push(format!("{name} underflow"));
+            None
+        } else if value.is_infinite() {
+            losses.push(format!("{name} overflow"));
+            None
+        } else {
+            Some(value)
+        }
+    };
+    let e = b.exp();
+    let estimate = positive(e, "estimate");
+    let error = if se == 0.0 {
+        Some(0.0)
+    } else if se.is_finite() && se > 0.0 {
+        // A rounded subnormal, zero or infinite multiplier can hide a valid product.
+        let scaled = if e.is_normal() {
+            e * se
+        } else {
+            (b + se.ln()).exp()
+        };
+        positive(scaled, "standard error")
+    } else {
+        None
+    };
+    (
+        Estimate {
+            b: estimate,
+            se: error,
+        },
+        losses,
+    )
+}
+
 /// A fitted model of one dependent.
 struct Fitted {
     model: CurveModel,
     ls: LeastSquares,
+    constant: Option<Estimate>,
+    slopes: Vec<Estimate>,
 }
 
 impl Fitted {
-    /// The reported constant (with its standard error) and slopes.
-    fn constant(&self) -> Option<(f64, f64)> {
-        let (exp_b0, _) = exp_coefficients(self.model);
-        self.ls.constant.then(|| {
-            let (b, se) = (self.ls.intercept, self.ls.intercept_se());
-            if exp_b0 {
-                (b.exp(), b.exp() * se)
-            } else {
-                (b, se)
+    fn new(
+        model: CurveModel,
+        ls: LeastSquares,
+        dependent: &str,
+        warnings: &mut Vec<String>,
+    ) -> Self {
+        let mut report = |term: &str, b: f64, se: f64, exponentiate: bool| {
+            if !exponentiate {
+                return Estimate {
+                    b: Some(b),
+                    se: Some(se),
+                };
             }
-        })
-    }
-    fn slope(&self, a: usize) -> (f64, f64) {
-        let (b, se) = (self.ls.slopes[a], self.ls.slope_se(a));
-        if exp_coefficients(self.model).1 {
-            (b.exp(), b.exp() * se)
-        } else {
-            (b, se)
+            let (estimate, losses) = exp_estimate(b, se);
+            if !losses.is_empty() {
+                warnings.push(format!(
+                    "CURVEFIT detected {} for the {term} of the {} model of {dependent} (log value {b:?}). Affected cells are empty.",
+                    losses.join(" and "), label(model)
+                ));
+            }
+            estimate
+        };
+        let (exp_b0, exp_b1) = exp_coefficients(model);
+        let constant = ls
+            .constant
+            .then(|| report("constant", ls.intercept, ls.intercept_se(), exp_b0));
+        let slopes = ls
+            .slopes
+            .iter()
+            .enumerate()
+            .map(|(a, &b)| report("b1", b, ls.slope_se(a), exp_b1))
+            .collect();
+        Self {
+            model,
+            ls,
+            constant,
+            slopes,
         }
     }
+
     /// The fit and the prediction interval at t, in the original units.
     fn predict(&self, t: f64, inv_u: f64, t_crit: f64) -> Option<(f64, f64, f64)> {
         let x = terms(self.model, t)?;
@@ -341,10 +411,9 @@ impl Engine {
                     let found = (self.ts_models.curve_fits.iter())
                         .find(|s| s.dependent == d && s.model == model);
                     match found {
-                        Some(s) => fitted.push(Fitted {
-                            model,
-                            ls: s.ls.clone(),
-                        }),
+                        Some(s) => {
+                            fitted.push(Fitted::new(model, s.ls.clone(), dependent, &mut warnings))
+                        }
                         None => warnings.push(format!(
                             "APPLY FIT: the original CURVEFIT has no {} model for the dependent \
                              variable in place {}; none is shown for {dependent}",
@@ -384,7 +453,7 @@ impl Engine {
                             model,
                             ls: ls.clone(),
                         });
-                        fitted.push(Fitted { model, ls });
+                        fitted.push(Fitted::new(model, ls, dependent, &mut warnings));
                     }
                     _ if flat => warnings.push(format!(
                         "the {} model of {dependent} cannot be fitted: the dependent does not vary",
@@ -557,12 +626,9 @@ fn estimates_table(
                 Cell::Number(f.ls.df_reg()),
                 Cell::Number(f.ls.df_res()),
                 number(Some(sig)),
-                number(f.constant().map(|c| c.0)),
+                number(f.constant.and_then(|c| c.b)),
             ];
-            row.extend((0..3).map(|a| match a < f.ls.slopes.len() {
-                true => number(Some(f.slope(a).0)),
-                false => Cell::Empty,
-            }));
+            row.extend((0..3).map(|a| number(f.slopes.get(a).and_then(|c| c.b))));
             if logistic {
                 row.push(match f.model {
                     CurveModel::Logistic => number(upper),
@@ -612,24 +678,24 @@ fn coefficients_table(f: &Fitted, y_text: &str, x_text: &str, upper: Option<f64>
         .into_iter()
         .enumerate()
         .map(|(a, name)| {
-            let (b, se) = f.slope(a);
+            let Estimate { b, se } = f.slopes[a];
             let t = f.ls.slopes[a] / f.ls.slope_se(a);
             vec![
                 text(name),
-                number(Some(b)),
-                number(Some(se)),
+                number(b),
+                number(se),
                 number(Some(f.ls.beta(a).0)),
                 number(Some(t)),
                 number(Some(t_p(t, df))),
             ]
         })
         .collect();
-    if let Some((b, se)) = f.constant() {
+    if let Some(Estimate { b, se }) = f.constant {
         let t = f.ls.intercept / f.ls.intercept_se();
         rows.push(vec![
             text("(Constant)"),
-            number(Some(b)),
-            number(Some(se)),
+            number(b),
+            number(se),
             Cell::Empty,
             number(Some(t)),
             number(Some(t_p(t, df))),
