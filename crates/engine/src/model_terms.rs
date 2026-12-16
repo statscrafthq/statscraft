@@ -61,22 +61,23 @@ pub(crate) fn listed_terms(
 /// The columns of `wanted` that are not linear combinations of the ones before them (and of
 /// the constant when `centered`), over the rows with a positive weight: a column whose share
 /// not explained by them, relative to its own sum of squares, is at most `eps` is redundant, and
-/// so is one whose share is only the rounding residue of a constant.
+/// so is one whose share is only the rounding residue of a constant. Use the working
+/// columns for the sweep and the original values for the rounding floor.
 pub(crate) fn independent(
     x: &[Vec<f64>],
     c: &[f64],
     wanted: &[usize],
     centered: bool,
     eps: f64,
+    value: impl Fn(usize, usize) -> f64,
 ) -> Vec<usize> {
     let p = wanted.len();
     let rows: Vec<usize> = (0..x.len()).filter(|&i| c[i] > 0.0).collect();
     let w: f64 = rows.iter().map(|&i| c[i]).sum();
-    let mean: Vec<f64> = wanted
-        .iter()
-        .map(|&j| {
+    let mean: Vec<f64> = (0..p)
+        .map(|j| {
             if centered {
-                rows.iter().map(|&i| c[i] * x[i][j]).sum::<f64>() / w
+                rows.iter().map(|&i| c[i] * value(i, j)).sum::<f64>() / w
             } else {
                 0.0
             }
@@ -85,11 +86,15 @@ pub(crate) fn independent(
     let mut m = vec![vec![0.0; p]; p];
     let mut floor = vec![0.0; p];
     let share = residue(rows.len());
+    let mut row = vec![0.0; p];
     for &i in &rows {
+        for j in 0..p {
+            row[j] = value(i, j) - mean[j];
+        }
         for r in 0..p {
             floor[r] += share * c[i] * x[i][wanted[r]] * x[i][wanted[r]];
             for s in 0..p {
-                m[r][s] += c[i] * (x[i][wanted[r]] - mean[r]) * (x[i][wanted[s]] - mean[s]);
+                m[r][s] += c[i] * row[r] * row[s];
             }
         }
     }

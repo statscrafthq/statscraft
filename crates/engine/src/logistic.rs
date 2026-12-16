@@ -45,6 +45,7 @@ use statscraft_syntax::{
 
 /// The cases with valid independent variables: their design rows, dependent (NaN where missing)
 /// and case weight.
+#[derive(Clone)]
 struct Design {
     case: Vec<usize>,
     x: Vec<Vec<f64>>,
@@ -55,9 +56,108 @@ struct Design {
     /// Whether the case is selected: `/SELECT` holds for it.
     sel: Vec<bool>,
     names: Vec<String>,
+    /// For a product with one covariate, the column with just its factor coding.
+    parent: Vec<Option<usize>>,
+}
+
+struct Column {
+    index: usize,
+    subtract: Option<(usize, f64)>,
+    mean: f64,
+    spread: f64,
+}
+
+impl Column {
+    fn value(&self, row: &[f64]) -> f64 {
+        let x = row[self.index];
+        let moved = match self.subtract {
+            Some((j, shift)) => (-shift).mul_add(row[j], x),
+            None => x,
+        };
+        (moved - self.mean) / self.spread
+    }
 }
 
 impl Design {
+    /// Coefficient and length of the projection of y on x in the fitted cases.
+    fn projection(&self, x: usize, y: usize) -> Option<(f64, f64)> {
+        let (mut cross, mut square) = (0.0, 0.0);
+        for (i, row) in self.x.iter().enumerate().filter(|(i, _)| self.fitted(*i)) {
+            let w = self.c[i] * row[x];
+            cross += w * row[y];
+            square += w * row[x];
+        }
+        (square > 0.0).then(|| (cross / square, cross.abs() / square.sqrt()))
+    }
+
+    /// Subtract only an earlier column, so every prefix keeps its span. If the product
+    /// comes first, move the factor instead. A true alias still loses its later column.
+    fn columns(&self, cols: &[usize]) -> Vec<Column> {
+        let mut columns: Vec<_> = cols
+            .iter()
+            .map(|&index| Column {
+                index,
+                subtract: None,
+                mean: 0.0,
+                spread: 1.0,
+            })
+            .collect();
+        let mut length = vec![0.0; cols.len()];
+        for (k, &product) in cols.iter().enumerate() {
+            let Some(parent) = self.parent[product] else {
+                continue;
+            };
+            let Some(at) = cols.iter().position(|&j| j == parent) else {
+                continue;
+            };
+            // Until the factor enters, use the earlier product that best represents it.
+            let earlier = if at < k {
+                Some(parent)
+            } else {
+                columns[at].subtract.map(|(j, _)| j)
+            };
+            if let Some(j) = earlier {
+                columns[k].subtract = self.projection(j, product).map(|(shift, _)| (j, shift));
+            }
+            if k < at
+                && let Some((shift, norm)) = self.projection(product, parent)
+                && norm > length[at]
+            {
+                columns[at].subtract = Some((product, shift));
+                length[at] = norm;
+            }
+        }
+        columns
+    }
+
+    /// Use the same units for Newton steps and score tests. A small spread in
+    /// several columns can otherwise underflow the determinant of the score matrix.
+    fn standardize(&self, columns: &mut [Column], fitted: &[usize], constant: bool) {
+        let Some(&first) = fitted.first() else {
+            return;
+        };
+        let total: f64 = fitted.iter().map(|&i| self.c[i]).sum();
+        for column in columns {
+            if constant {
+                let origin = column.value(&self.x[first]);
+                column.mean = origin
+                    + fitted
+                        .iter()
+                        .map(|&i| self.c[i] * (column.value(&self.x[i]) - origin))
+                        .sum::<f64>()
+                        / total;
+            }
+            let squares: f64 = fitted
+                .iter()
+                .map(|&i| self.c[i] * column.value(&self.x[i]).powi(2))
+                .sum();
+            let spread = (squares / total).sqrt();
+            if spread.is_finite() && spread > 0.0 {
+                column.spread = spread;
+            }
+        }
+    }
+
     fn fitted(&self, i: usize) -> bool {
         self.sel[i] && !self.y[i].is_nan() && self.c[i] > 0.0
     }
@@ -122,7 +222,8 @@ struct Fit {
     /// and the matrix that maps those coefficients to `b` (b = back beta): case statistics are
     /// worked out there, where a covariate far from 0 keeps its digits.
     cov_scaled: Matrix,
-    back: Matrix,
+    scale: Rescale,
+    beta: Vec<f64>,
     ll: f64,
     /// -2 log likelihood and the coefficients after each iteration.
     history: Vec<(f64, Vec<f64>)>,
@@ -130,8 +231,21 @@ struct Fit {
 }
 
 impl Fit {
+    fn row(&self, design: &Design, i: usize) -> Vec<f64> {
+        let mut row = Vec::with_capacity(self.parameters());
+        if self.constant {
+            row.push(1.0);
+        }
+        row.extend(self.scale.columns.iter().map(|c| c.value(&design.x[i])));
+        row
+    }
+
     fn pi(&self, design: &Design, i: usize) -> f64 {
-        logistic(design.eta(i, &self.cols, self.constant, &self.b))
+        self.probability(&self.row(design, i))
+    }
+
+    fn probability(&self, row: &[f64]) -> f64 {
+        logistic(row.iter().zip(&self.beta).map(|(x, b)| x * b).sum())
     }
 
     fn parameters(&self) -> usize {
@@ -173,63 +287,35 @@ fn information(design: &Design, cols: &[usize], constant: bool, b: &[f64]) -> (M
 struct Rescale {
     /// The matrix T with b = T beta.
     back: Matrix,
+    columns: Vec<Column>,
 }
 
 impl Rescale {
     fn new(design: &Design, cols: &[usize], constant: bool) -> (Rescale, Design) {
         let p = cols.len() + usize::from(constant);
         let offset = usize::from(constant);
-        let weights: Vec<(usize, f64)> = (0..design.x.len())
-            .filter(|&i| design.fitted(i))
-            .map(|i| (i, design.c[i]))
-            .collect();
-        let total: f64 = weights.iter().map(|(_, w)| w).sum();
+        let fitted: Vec<usize> = (0..design.x.len()).filter(|&i| design.fitted(i)).collect();
         let mut back: Matrix = (0..p)
             .map(|r| (0..p).map(|c| f64::from(u8::from(r == c))).collect())
             .collect();
-        let mut scaled = Design {
-            case: design.case.clone(),
-            x: design.x.clone(),
-            y: design.y.clone(),
-            c: design.c.clone(),
-            sel: design.sel.clone(),
-            names: design.names.clone(),
-        };
-        for (k, &col) in cols.iter().enumerate() {
-            let Some(&(first, _)) = weights.first() else {
-                break;
-            };
-            let origin = design.x[first][col];
-            let mean = if constant {
-                origin
-                    + weights
-                        .iter()
-                        .map(|&(i, w)| w * (design.x[i][col] - origin))
-                        .sum::<f64>()
-                        / total
-            } else {
-                0.0
-            };
-            let squares: f64 = weights
-                .iter()
-                .map(|&(i, w)| w * (design.x[i][col] - mean).powi(2))
-                .sum();
-            let spread = (squares / total).sqrt();
-            let spread = if spread.is_finite() && spread > 0.0 {
-                spread
-            } else {
-                1.0
-            };
-            for row in &mut scaled.x {
-                row[col] = (row[col] - mean) / spread;
+        let mut scaled = design.clone();
+        let mut columns = design.columns(cols);
+        design.standardize(&mut columns, &fitted, constant);
+        for (k, column) in columns.iter().enumerate() {
+            for (row, raw) in scaled.x.iter_mut().zip(&design.x) {
+                row[column.index] = column.value(raw);
             }
-            // eta = (b0 + b_k m_k) + b_k s_k z: b_k = beta_k / s_k, b0 = beta0 - sum b_k m_k
+            let spread = column.spread;
+            if let Some((j, shift)) = column.subtract {
+                let at = cols.iter().position(|&c| c == j).expect("earlier column");
+                back[offset + at][offset + k] = -shift / spread;
+            }
             back[offset + k][offset + k] = 1.0 / spread;
             if constant {
-                back[0][offset + k] = -mean / spread;
+                back[0][offset + k] = -column.mean / spread;
             }
         }
-        (Rescale { back }, scaled)
+        (Rescale { back, columns }, scaled)
     }
 
     fn vector(&self, beta: &[f64]) -> Vec<f64> {
@@ -333,7 +419,8 @@ fn fit(design: &Design, cols: &[usize], constant: bool, criteria: &LogisticCrite
         b: rescale.vector(&beta),
         cov,
         cov_scaled,
-        back: rescale.back,
+        scale: rescale,
+        beta,
         ll,
         history,
         note,
@@ -350,32 +437,18 @@ fn score_test(design: &Design, fit: &Fit, extra: &[usize]) -> f64 {
         vec![vec![0.0; q]; q],
     );
     let mut l = vec![0.0; q];
-    // With a constant in the model the statistic does not change when a tested column is moved
-    // by a constant, and a column at 1E9 with a spread of 10 loses every digit in its sums of
-    // squares: the columns are taken as deviations from their weighted mean.
+    // Keep the null fit first. A tested column can lose a multiple of a fitted column
+    // or another column in this test, never a column from a different candidate.
     let fitted: Vec<usize> = (0..design.x.len()).filter(|&i| design.fitted(i)).collect();
-    let weight: f64 = fitted.iter().map(|&i| design.c[i]).sum();
-    let centre: Vec<f64> = extra
-        .iter()
-        .map(|&j| match fit.constant && weight > 0.0 {
-            true => {
-                fitted
-                    .iter()
-                    .map(|&i| design.c[i] * design.x[i][j])
-                    .sum::<f64>()
-                    / weight
-            }
-            false => 0.0,
-        })
-        .collect();
+    let mut cols = fit.cols.clone();
+    cols.extend(extra);
+    let mut columns = design.columns(&cols);
+    let tested = &mut columns[fit.cols.len()..];
+    design.standardize(tested, &fitted, fit.constant);
     for &i in &fitted {
-        let x = design.row(i, &fit.cols, fit.constant);
-        let g: Vec<f64> = extra
-            .iter()
-            .zip(&centre)
-            .map(|(&j, c)| design.x[i][j] - c)
-            .collect();
-        let pi = fit.pi(design, i);
+        let x = fit.row(design, i);
+        let g: Vec<f64> = tested.iter().map(|col| col.value(&design.x[i])).collect();
+        let pi = fit.probability(&x);
         let v = design.c[i] * pi * (1.0 - pi);
         for r in 0..q {
             l[r] += design.c[i] * g[r] * (design.y[i] - pi);
@@ -428,7 +501,10 @@ fn independent(design: &Design, wanted: &[usize], constant: bool, eps: f64) -> V
     let c: Vec<f64> = (0..design.x.len())
         .map(|i| if design.fitted(i) { design.c[i] } else { 0.0 })
         .collect();
-    crate::model_terms::independent(&design.x, &c, wanted, constant, eps)
+    let columns = design.columns(wanted);
+    crate::model_terms::independent(&design.x, &c, wanted, constant, eps, |i, j| {
+        columns[j].value(&design.x[i])
+    })
 }
 
 /// One step of a block: the model after it and what it changed.
@@ -518,7 +594,8 @@ struct CaseStats {
 }
 
 fn case_stats(design: &Design, fit: &Fit, i: usize, cut: f64) -> CaseStats {
-    let pi = fit.pi(design, i);
+    let xs = fit.row(design, i);
+    let pi = fit.probability(&xs);
     // no prediction, no group
     let pgroup = if pi.is_nan() {
         f64::NAN
@@ -543,20 +620,16 @@ fn case_stats(design: &Design, fit: &Fit, i: usize, cut: f64) -> CaseStats {
         };
     }
     let y = design.y[i];
-    let x = design.row(i, &fit.cols, fit.constant);
-    let p = x.len();
+    let p = xs.len();
     let v = pi * (1.0 - pi);
-    // in the centred and scaled coefficients: x_s = T'x (each covariate (x - mean) / spread),
+    // in the centred and scaled coefficients: x_s = T'x,
     // h = v x_s' C_s x_s, and C x = T C_s x_s. On the given scale x' C x of a covariate at 1E8
     // is the difference of numbers near 1E16 and kept no digits.
-    let xs: Vec<f64> = (0..p)
-        .map(|k| (0..p).map(|r| fit.back[r][k] * x[r]).sum())
-        .collect();
     let gs: Vec<f64> = (0..p)
         .map(|r| (0..p).map(|s| fit.cov_scaled[r][s] * xs[s]).sum())
         .collect();
     let gx: Vec<f64> = (0..p)
-        .map(|r| (0..p).map(|s| fit.back[r][s] * gs[s]).sum())
+        .map(|r| (0..p).map(|s| fit.scale.back[r][s] * gs[s]).sum())
         .collect();
     let h = v * xs.iter().zip(&gs).map(|(a, b)| a * b).sum::<f64>();
     // the leverage of an unselected case, which the fit did not use: v x' C x already holds its
@@ -719,6 +792,24 @@ impl Engine {
         )?;
         let names = covariates.names.clone();
         let terms = &covariates.terms;
+        // Match the coding columns themselves, independent of BY order and display labels.
+        let mut factors = std::collections::HashMap::new();
+        for j in 0..names.len() {
+            let mut parts = covariates.column_parts(j).to_vec();
+            if parts.iter().all(|(_, c)| c.is_some()) {
+                parts.sort_unstable();
+                factors.insert(parts, j);
+            }
+        }
+        let parent = (0..names.len())
+            .map(|j| {
+                let mut parts = covariates.column_parts(j).to_vec();
+                let numeric = parts.iter().position(|(_, c)| c.is_none())?;
+                parts.swap_remove(numeric);
+                parts.sort_unstable();
+                factors.get(&parts).copied()
+            })
+            .collect();
         let mut design = Design {
             case: Vec::new(),
             x: Vec::new(),
@@ -726,6 +817,7 @@ impl Engine {
             c: Vec::new(),
             sel: Vec::new(),
             names: names.clone(),
+            parent,
         };
         for k in (0..cases).filter(|&k| predictors_valid[k] && weight(k) > 0.0) {
             let row = covariates.row(k);

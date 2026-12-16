@@ -178,3 +178,242 @@ LOGISTIC REGRESSION VARIABLES = y WITH x /ID=code /CASEWISE PRED OUTLIER(1.5).",
     assert_eq!(id_of(lists[2], 37.0), "North ga");
     assert_eq!(id_of(lists[2], 24.0), "Station3");
 }
+
+// Synthetic data and Newton estimates from lab/oracles/shift-sweep/logistic/test_oracle.R.
+const CROSSED: &str = "DATA LIST FREE /g x bin.
+BEGIN DATA
+1 2.66 0 2 2.83 1 3 2.26 1 1 1.49 0 2 2.61 0 3 1.78 0
+1 3.36 1 2 2.49 1 3 1.46 0 1 1.77 0 2 2.54 1 3 2 0
+1 3.09 1 2 3.33 1 3 1.31 0 1 1.59 0 2 1.3 1 3 2.29 1
+1 3.35 1 2 3.09 0 3 2.07 1 1 1.21 0 2 2.92 1 3 3.26 1
+1 2.85 1 2 1 1 3 3.2 1 1 3.77 0 2 2.9 1 3 2.01 0
+1 3.42 1 2 1.72 1 3 2.45 0 1 1.07 1 2 2.63 1 3 2.06 0
+1 1.74 0 2 2.33 1 3 2.67 1 1 2.66 1 2 3.48 0 3 3.59 0
+1 3.56 1 2 2.35 1 3 1.61 0 1 1.83 0 2 1.08 1 3 2.3 1
+END DATA.
+COMPUTE xm = x + 1E6.
+COMPUTE xb = x * 10 + 1E8.
+COMPUTE xs = x * 1E-70.
+";
+
+fn last<'a>(tables: &'a [Table], title: &str) -> &'a Table {
+    tables.iter().rev().find(|t| t.title == title).expect(title)
+}
+
+#[test]
+fn crossed_slopes_keep_their_fit_in_either_order() {
+    for (x, unit, group, se, corr) in [
+        ("x", 1.0, 0.667292203906, 3.05989258402, 0.290311449638),
+        ("xm", 1.0, 296703.615335, 1261925.50087, 0.369034220615),
+        ("xb", 10.0, 2967030.14526, 12619228.4735, 0.369034421707),
+        ("xs", 1e-70, 0.667292203906, 3.05989258402, 0.290311449638),
+    ] {
+        for method in [
+            format!("ENTER g {x} g BY {x}"),
+            format!("ENTER g BY {x} g {x}"),
+            format!("ENTER g {x} /METHOD=FSTEP g BY {x}"),
+        ] {
+            let (engine, tables) = crate::common::engine_run_on(
+                CROSSED,
+                &format!(
+                    "LOGISTIC REGRESSION bin /METHOD={method} /CATEGORICAL=g
+                     /CRITERIA=BCON(1E-6) ITERATE(50) /PRINT=CORR /SAVE=PRED(prob) LEVER(h)."
+                ),
+            );
+            let summary = last(&tables, "Model Summary");
+            close(num(&summary.rows[0][1]), 47.542588654, 1e-10, &method);
+            let eq = last(&tables, "Variables in the Equation");
+            let slope = format!("g(2) by {x}");
+            close(
+                coefficient(eq, &slope, "B") * unit,
+                -4.766352531,
+                1e-8,
+                &method,
+            );
+            close(
+                coefficient(eq, &slope, "S.E.") * unit,
+                2.334990185,
+                1e-8,
+                &method,
+            );
+            close(coefficient(eq, "g(1)", "B"), group, 1e-8, &method);
+            close(coefficient(eq, "g(1)", "S.E."), se, 1e-8, &method);
+            let matrix = last(&tables, "Correlation Matrix");
+            close(coefficient(matrix, "g(1)", "g(2)"), corr, 1e-8, &method);
+            for (name, value) in [("prob", 0.5625684267), ("h", 0.08716820403)] {
+                close(
+                    crate::common::saved(&engine, name)[0].unwrap(),
+                    value,
+                    1e-8,
+                    &method,
+                );
+            }
+            if method.contains("FSTEP") {
+                continue;
+            }
+            let scores = find(&tables, "Variables not in the Equation");
+            close(
+                coefficient(scores, "Overall Statistics", "Score"),
+                14.490764426,
+                1e-8,
+                &method,
+            );
+            assert_eq!(coefficient(scores, "Overall Statistics", "df"), 5.0);
+        }
+    }
+}
+
+#[test]
+fn the_score_uses_only_the_columns_being_tested_or_already_fitted() {
+    // R score tests on the stored xb values, using a weighted QR of the null design.
+    for (terms, ll) in [("g BY xb", 59.55324698028), ("h g BY xb", 52.93026959515)] {
+        let t = run_on(
+            CROSSED,
+            &format!(
+                "COMPUTE h = MOD($CASENUM, 5) < 2.
+             LOGISTIC REGRESSION bin WITH g h xb /CATEGORICAL=g h /METHOD=ENTER {terms}
+             /CRITERIA=BCON(1E-6)."
+            ),
+        );
+        let scores = find(&t, "Variables not in the Equation");
+        close(
+            coefficient(scores, "g by xb", "Score"),
+            5.3142853026,
+            1e-8,
+            terms,
+        );
+        close(num(&find(&t, "Model Summary").rows[0][1]), ll, 1e-10, terms);
+    }
+
+    let t = run_on(
+        CROSSED,
+        "LOGISTIC REGRESSION bin /METHOD=ENTER g BY xb g xb /CATEGORICAL=g /ORIGIN
+         /CRITERIA=BCON(1E-6) ITERATE(50).",
+    );
+    let scores = find(&t, "Variables not in the Equation");
+    close(
+        coefficient(scores, "Overall Statistics", "Score"),
+        12.439981323735,
+        1e-9,
+        "null score",
+    );
+    close(
+        num(&find(&t, "Model Summary").rows[0][1]),
+        50.78913468486,
+        1e-10,
+        "ORIGIN",
+    );
+    close(
+        coefficient(find(&t, "Variables in the Equation"), "xb", "B"),
+        -2.51314316375e-9,
+        1e-7,
+        "ORIGIN",
+    );
+}
+
+#[test]
+fn forward_entry_brackets_the_score_probability_in_either_order() {
+    // The two R scores are 7.711999149 and 7.711999744 on 2 df.
+    for (first, next) in [("g xb", "g BY xb"), ("g BY xb xb", "g")] {
+        for (pin, blocks) in [("0.0211524", 1), ("0.0211525", 2)] {
+            let t = run_on(
+                CROSSED,
+                &format!(
+                    "LOGISTIC REGRESSION bin /CATEGORICAL=g
+                     /METHOD=ENTER {first} /METHOD=FSTEP {next}
+                     /CRITERIA=PIN({pin}) BCON(1E-6) ITERATE(50)."
+                ),
+            );
+            assert_eq!(
+                t.iter().filter(|t| t.title == "Model Summary").count(),
+                blocks,
+                "{first}, PIN({pin})"
+            );
+        }
+    }
+}
+
+#[test]
+fn several_products_can_precede_their_factor() {
+    let t = run_on(
+        CROSSED,
+        "COMPUTE h = MOD($CASENUM, 5) - 2.
+         LOGISTIC REGRESSION bin /CATEGORICAL=g /METHOD=ENTER g BY h g BY xb g
+         /CRITERIA=BCON(1E-6) ITERATE(50).",
+    );
+    let scores = find(&t, "Variables not in the Equation");
+    close(
+        coefficient(scores, "Overall Statistics", "Score"),
+        15.487355986,
+        1e-8,
+        "joint score",
+    );
+    close(
+        num(&find(&t, "Model Summary").rows[0][1]),
+        42.34645272137,
+        1e-10,
+        "joint fit",
+    );
+}
+
+#[test]
+fn a_true_alias_loses_the_later_column_only() {
+    for (terms, dropped) in [("g g BY xb", "g(1) by xb"), ("g BY xb g", "g(1)")] {
+        let (engine, t) = crate::common::engine_run_on(
+            CROSSED,
+            &format!(
+                "IF (g = 1) xb = 1E8.
+             LOGISTIC REGRESSION bin /CATEGORICAL=g /METHOD=ENTER {terms}
+             /CRITERIA=BCON(1E-6) ITERATE(50)."
+            ),
+        );
+        let warnings = engine.warnings();
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(
+            warnings[0].starts_with(&format!("{dropped} is a linear combination")),
+            "{warnings:?}"
+        );
+        close(
+            num(&find(&t, "Model Summary").rows[0][1]),
+            55.32119587521,
+            1e-10,
+            terms,
+        );
+    }
+}
+
+#[test]
+fn crossed_slopes_respect_case_weights_and_eps() {
+    let (engine, t) = crate::common::engine_run_on(
+        CROSSED,
+        "COMPUTE w = 1 + MOD($CASENUM, 5) / 4.
+         WEIGHT BY w.
+         LOGISTIC REGRESSION bin /METHOD=ENTER g xb xb BY g /CATEGORICAL=g
+         /CRITERIA=BCON(1E-6) ITERATE(50) /SAVE=PRED(prob).",
+    );
+    close(
+        num(&find(&t, "Model Summary").rows[0][1]),
+        70.72836356577,
+        1e-10,
+        "weighted fit",
+    );
+    close(
+        crate::common::saved(&engine, "prob")[0].unwrap(),
+        0.56810451496,
+        1e-9,
+        "weighted prediction",
+    );
+
+    for (eps, df) in [("0.05", 4.0), ("1E-12", 6.0)] {
+        let t = run_on(
+            CROSSED,
+            &format!(
+                "COMPUTE similar = xb + MOD($CASENUM, 5) / 10.
+             LOGISTIC REGRESSION bin /METHOD=ENTER g g BY xb g BY similar /CATEGORICAL=g
+             /CRITERIA=EPS({eps})."
+            ),
+        );
+        let scores = find(&t, "Variables not in the Equation");
+        assert_eq!(coefficient(scores, "Overall Statistics", "df"), df, "{eps}");
+    }
+}

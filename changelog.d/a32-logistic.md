@@ -1,0 +1,1 @@
+[LOGISTIC REGRESSION](docs/commands/logistic-regression.md) no longer drops a factor or its interaction just because the covariate is far from zero. The fit and score tests work in either term order. Very small covariate values can also give a valid joint score where the result was zero.
