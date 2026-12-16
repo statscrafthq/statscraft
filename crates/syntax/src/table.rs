@@ -5622,7 +5622,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  case as often as its rounded value. SPLIT FILE is ignored.\n\
                  CRT takes a nominal, ordinal or scale dependent. It tries every cut of a scale or ordinal predictor\n\
                  (x <= v goes left) and every split of a nominal one's categories in two, and keeps the split that\n\
-                 lowers the impurity most. IMPURITY is GINI, TWOING or ORDEREDTWOING (ordinal dependent only). A node\n\
+                 lowers the impurity most. With more than two outcome classes, CRT searches up to 32 categories of a\n\
+                 nominal predictor in a node and warns about the possible split count above 20. IMPURITY is GINI,\n\
+                 TWOING or ORDEREDTWOING (ordinal dependent only). A node\n\
                  also stops when the best improvement is below MINIMPROVEMENT. For a scale dependent the impurity is\n\
                  the variance within the node, a node predicts its mean, the risk is the mean squared deviation, and\n\
                  PRIORS, COSTS and the class tables do not apply.\n\

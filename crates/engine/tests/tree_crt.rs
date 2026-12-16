@@ -1739,3 +1739,186 @@ fn nominal_binary_crt_finds_the_smallest_legal_child_for_a_rare_class() {
         1e-9,
     );
 }
+
+fn wide_nominal_data() -> Engine {
+    let mut engine = Engine::default();
+    run(
+        &mut engine,
+        "INPUT PROGRAM.
+         LOOP #i = 1 TO 330.
+         COMPUTE group = MOD(#i,22) + 1.
+         COMPUTE outcome = MOD(group**2 + 3*TRUNC(#i/22) + TRUNC(group*#i/50),3) + 1.
+         COMPUTE impact = 1 + MOD(#i,5)/4.
+         END CASE.
+         END LOOP.
+         END FILE.
+         END INPUT PROGRAM.",
+    );
+    engine
+}
+
+#[test]
+fn wide_nominal_crt_matches_the_exhaustive_root_split() {
+    let mut engine = wide_nominal_data();
+    let tables = run(
+        &mut engine,
+        "TREE outcome [n] BY group [n] /METHOD TYPE=CRT
+         /GROWTHLIMIT MAXDEPTH=1 MINPARENTSIZE=10 MINCHILDSIZE=1
+         /PRINT TREETABLE /TREE DISPLAY=NONE.",
+    );
+    let tree = table(&tables, "Tree Table");
+    assert_eq!(tree.rows.len(), 3);
+    close(
+        number(&tree.rows[0][column(tree, "Improvement")]),
+        0.020281603917967,
+        1e-10,
+    );
+    for (row, counts) in [(1, [109.0, 107.0, 99.0]), (2, [0.0, 2.0, 13.0])] {
+        for (class, count) in counts.into_iter().enumerate() {
+            assert_eq!(number(&tree.rows[row][3 + 2 * class]), count);
+        }
+    }
+    assert!(engine.warnings().iter().any(|w| w.contains("2097151")));
+}
+
+#[test]
+fn wide_nominal_crt_uses_costs_priors_and_both_twoing_criteria() {
+    let mut engine = wide_nominal_data();
+    // Independent enumeration with the prior-adjusted child proportions. The Gini
+    // criteria need not choose the same subset when the costs change.
+    for (impurity, costs, gain, left_size) in [
+        ("GINI", "", 0.01768029416196000, 135.0),
+        (
+            "GINI",
+            "/COSTS CUSTOM=1 2 [2] 1 3 [4] 2 3 [3] 3 1 [2]",
+            0.04548493001328724,
+            90.0,
+        ),
+        ("TWOING", "", 0.04523056754774264, 90.0),
+        ("ORDEREDTWOING", "", 0.01130764188693566, 90.0),
+    ] {
+        let tables = run(
+            &mut engine,
+            &format!(
+                "TREE outcome [o] BY group [n] /METHOD TYPE=CRT
+                 /INFLUENCE impact /PRIORS CUSTOM=1 [2] 2 [3] 3 [7] {costs}
+                 /CRT IMPURITY={impurity}
+                 /GROWTHLIMIT MAXDEPTH=1 MINPARENTSIZE=51 MINCHILDSIZE=50
+                 /PRINT TREETABLE /TREE DISPLAY=NONE."
+            ),
+        );
+        let tree = table(&tables, "Tree Table");
+        let size = tree.columns.iter().rposition(|name| name == "N").unwrap();
+        assert_eq!(tree.rows.len(), 3);
+        assert_eq!(number(&tree.rows[1][size]), left_size);
+        close(
+            number(&tree.rows[0][column(tree, "Improvement")]),
+            gain,
+            1e-10,
+        );
+    }
+}
+
+fn pure_wide_categories(width: usize) -> Engine {
+    let mut engine = Engine::default();
+    run(
+        &mut engine,
+        &format!(
+            "INPUT PROGRAM.
+             LOOP #i = 1 TO {width}.
+             COMPUTE group = #i.
+             COMPUTE outcome = MOD(#i-1,3)+1.
+             END CASE.
+             END LOOP.
+             END FILE.
+             END INPUT PROGRAM."
+        ),
+    );
+    engine
+}
+
+#[test]
+fn wide_nominal_crt_keeps_the_first_tied_cut_across_extreme_influence_scales() {
+    let mut engine = pure_wide_categories(32);
+    for influence in ["1e-300", "1e300"] {
+        let cmd = format!(
+            "COMPUTE impact = {influence}.
+             TREE outcome [n] BY group [n] /METHOD TYPE=CRT /INFLUENCE impact
+             /GROWTHLIMIT MAXDEPTH=1 MINPARENTSIZE=2 MINCHILDSIZE=1
+             /PRINT TREETABLE /TREE DISPLAY=NONE."
+        );
+        let tables = run(&mut engine, &cmd);
+        let tree = table(&tables, "Tree Table");
+        assert_eq!(tree.rows.len(), 3);
+        assert_eq!(number(&tree.rows[1][3]), 11.0);
+        assert_eq!(number(&tree.rows[1][5]), 0.0);
+        assert_eq!(number(&tree.rows[1][7]), 0.0);
+        close(
+            number(&tree.rows[0][column(tree, "Improvement")]),
+            (11.0 * 21.0 / 1024.0) * (1.0 + 221.0 / 441.0),
+            1e-10,
+        );
+        assert!(engine.warnings().iter().any(|w| w.contains("2147483647")));
+    }
+}
+
+#[test]
+fn wide_nominal_crt_does_not_split_proportional_categories() {
+    let mut engine = Engine::default();
+    let tables = run(
+        &mut engine,
+        "INPUT PROGRAM.
+         LOOP #i = 1 TO 32.
+         LOOP #j = 1 TO 3.
+         COMPUTE group = #i.
+         COMPUTE outcome = #j.
+         COMPUTE frequency = #i.
+         END CASE.
+         END LOOP.
+         END LOOP.
+         END FILE.
+         END INPUT PROGRAM.
+         WEIGHT BY frequency.
+         TREE outcome [n] BY group [n] /METHOD TYPE=CRT
+         /PRIORS CUSTOM=1 [30] 2 [11] 3 [59]
+         /GROWTHLIMIT MAXDEPTH=1 MINPARENTSIZE=2 MINCHILDSIZE=1
+         /CRT MINIMPROVEMENT=1e-34
+         /PRINT TREETABLE /TREE DISPLAY=NONE.",
+    );
+    assert_eq!(table(&tables, "Tree Table").rows.len(), 1);
+}
+
+#[test]
+fn wide_nominal_crt_refuses_a_node_with_33_categories() {
+    let mut engine = pure_wide_categories(33);
+    let message = error(
+        &mut engine,
+        "TREE outcome [n] BY group [n] /METHOD TYPE=CRT
+         /GROWTHLIMIT MAXDEPTH=1 MINPARENTSIZE=2 MINCHILDSIZE=1.",
+    );
+    assert!(message.contains("33 categories"), "{message}");
+    assert!(message.contains("up to 32 categories"), "{message}");
+}
+
+#[test]
+fn wide_nominal_crt_keeps_the_first_legal_cut_of_equal_pure_categories() {
+    let mut engine = pure_wide_categories(32);
+    let tables = run(
+        &mut engine,
+        "COMPUTE outcome = group.
+         TREE outcome [n] BY group [n] /METHOD TYPE=CRT
+         /GROWTHLIMIT MAXDEPTH=1 MINPARENTSIZE=4 MINCHILDSIZE=3
+         /PRINT TREETABLE /TREE DISPLAY=NONE.",
+    );
+    let tree = table(&tables, "Tree Table");
+    let size = tree.columns.iter().rposition(|name| name == "N").unwrap();
+    assert_eq!(tree.rows.len(), 3);
+    assert_eq!(number(&tree.rows[1][size]), 3.0);
+    assert_eq!(number(&tree.rows[1][3]), 1.0);
+    assert_eq!(number(&tree.rows[1][5]), 1.0);
+    assert_eq!(number(&tree.rows[1][7]), 1.0);
+    assert_eq!(
+        number(&tree.rows[0][column(tree, "Improvement")]),
+        1.0 / 32.0
+    );
+}

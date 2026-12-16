@@ -46,7 +46,8 @@ use std::collections::VecDeque;
 
 /// Most categories of a nominal predictor present in a node whose subsets are listed when the
 /// dependent has more than two classes.
-pub(super) const MAX_SUBSET_CATEGORIES: usize = 20;
+pub(super) const MAX_SUBSET_CATEGORIES: usize = 32;
+pub(super) const DIRECT_SUBSET_CATEGORIES: usize = 20;
 
 /// A chosen split: the predictor, the categories that go left and right, the improvement and,
 /// for QUEST, the test behind it.
@@ -55,7 +56,7 @@ type Picked = (usize, Vec<usize>, Vec<usize>, f64, Option<QuestSplit>);
 /// The categories that go left and right, and the improvement.
 type Cut = (Vec<usize>, Vec<usize>, f64);
 
-fn improves(best: f64, candidate: f64) -> bool {
+pub(super) fn improves(best: f64, candidate: f64) -> bool {
     candidate > best + 1e-12 * best.abs()
 }
 
@@ -398,16 +399,32 @@ impl Growth<'_> {
                     MAX_SUBSET_CATEGORIES
                 )));
             }
-            // the first category always goes left, so no split is listed twice
-            let rest = present.len() - 1;
-            for mask in 0..(1_usize << rest) - 1 {
-                let mut left = vec![present[0]];
-                left.extend(
-                    (0..rest)
-                        .filter(|b| mask >> b & 1 == 1)
-                        .map(|b| present[b + 1]),
+            if present.len() > DIRECT_SUBSET_CATEGORIES {
+                best = super::crt_wide::best(
+                    &table,
+                    &present,
+                    root_valid,
+                    |c| {
+                        if self.frequency.is_some() {
+                            frequency[c]
+                        } else {
+                            self.size(&table[c])
+                        }
+                    },
+                    self,
                 );
-                offer_legal(&mut best, &left);
+            } else {
+                // the first category always goes left, so no split is listed twice
+                let rest = present.len() - 1;
+                for mask in 0..(1_usize << rest) - 1 {
+                    let mut left = vec![present[0]];
+                    left.extend(
+                        (0..rest)
+                            .filter(|b| mask >> b & 1 == 1)
+                            .map(|b| present[b + 1]),
+                    );
+                    offer_legal(&mut best, &left);
+                }
             }
         }
         Ok(best.map(|(left, gain)| {
