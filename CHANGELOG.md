@@ -4,6 +4,14 @@
 then at most five one-line bullets of the main visible changes. No option-by-option lists,
 no test or verification notes, no comparisons with other software, no internal history. -->
 
+## 0.66.2 (2026-12-16)
+
+Statscraft improves tests and estimates for models that combine a group with a predictor far from zero.
+
+* LOGISTIC REGRESSION keeps estimable interactions in either term order and improves joint score tests for very small predictor values.
+* MIXED and VARCOMP retain both slopes in a two-group Type I test when the interaction comes before the group.
+* GLM and UNIANOVA improve the expected mean squares for the interaction and the group in these models.
+
 ## 0.66.1 (2026-12-16)
 
 Statscraft computes more accurate model results when a predictor has a large offset, such as a date measured from a distant starting point.
