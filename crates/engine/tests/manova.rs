@@ -1403,6 +1403,22 @@ fn within_cell_error_keeps_a_light_observation_in_either_order() {
 }
 
 #[test]
+fn a_distant_light_case_does_not_hide_the_spread_of_the_heavy_cases() {
+    // The light case contributes 1e34 and the two heavy cases contribute 0.5e34.
+    for cell in [
+        "1 1E17 1\n1 0 1E34\n1 1 1E34",
+        "1 1 1E34\n1 0 1E34\n1 1E17 1",
+    ] {
+        let tables = run(&format!(
+            "DATA LIST FREE /g y w.\nBEGIN DATA\n{cell}\n2 1 1E34\nEND DATA.\n\
+             WEIGHT BY w.\nMANOVA y BY g(1,2)."
+        ));
+        let ss = value(&tables, SIG, "WITHIN CELLS", "SS");
+        assert!((ss / 1.5e34 - 1.0).abs() < 1e-14, "{ss}");
+    }
+}
+
+#[test]
 fn shifted_covariate_keeps_manova_tests_and_estimates_in_their_original_units() {
     let tables = run(&format!(
         "{DATA}\nCOMPUTE v=x+1000000.\nMANOVA y1 y2 BY a(1,3) WITH v

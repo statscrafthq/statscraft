@@ -1351,29 +1351,31 @@ impl Engine {
                 hyp.push((sub(&s_minus, &s_wr), (rank - r_minus) as f64));
             }
         }
-        // Keep each mean relative to a case in its cell. Accumulate deviations from
-        // that mean directly so a light outlier survives even if it is the first case.
+        // Use a heaviest case as the origin so a distant, light first case cannot
+        // round away differences between the observations that dominate the mean.
         let mut sums = std::collections::BTreeMap::new();
         for case in s.cases {
-            let (first, w, sum) = sums
+            let (origin, w, _) = sums
                 .entry(case.cell)
                 .or_insert_with(|| (case, 0.0, vec![0.0; p + q]));
-            *w += case.w;
-            for (total, &j) in sum.iter_mut().zip(&used) {
-                *total += case.w * (case.v[j] - first.v[j]);
+            if case.w > origin.w {
+                *origin = case;
             }
+            *w += case.w;
         }
-        for (_, w, mean) in sums.values_mut() {
-            for value in mean {
-                *value /= *w;
+        for case in s.cases {
+            let (origin, w, mean) = sums.get_mut(&case.cell).unwrap();
+            let share = case.w / *w;
+            for (value, &j) in mean.iter_mut().zip(&used) {
+                *value += share * (case.v[j] - origin.v[j]);
             }
         }
         let mut s_w = vec![vec![0.0; p + q]; p + q];
         let mut delta = vec![0.0; p + q];
         for case in s.cases {
-            let (first, _, mean) = &sums[&case.cell];
+            let (origin, _, mean) = &sums[&case.cell];
             for (a, &j) in used.iter().enumerate() {
-                delta[a] = (case.v[j] - first.v[j]) - mean[a];
+                delta[a] = (case.v[j] - origin.v[j]) - mean[a];
             }
             for a in 0..p + q {
                 for b in 0..p + q {
