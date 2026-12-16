@@ -4,6 +4,14 @@
 then at most five one-line bullets of the main visible changes. No option-by-option lists,
 no test or verification notes, no comparisons with other software, no internal history. -->
 
+## 0.66.1 (2026-12-16)
+
+Statscraft computes more accurate model results when a predictor has a large offset, such as a date measured from a distant starting point.
+
+* GENLIN preserves the slope and standard error of a predictor that could previously appear to have a zero coefficient.
+* MANOVA improves estimates, tests and predictions for WITH covariates. It also keeps the contribution of observations with much smaller weights than others in the same group.
+* GLM and UNIANOVA improve Type I and II sums of squares when an interaction enters a model before its factor.
+
 ## 0.66.0 (2026-12-16)
 
 Statscraft keeps completed tables when a run stops and lists the data files it wrote. A stopped run can save a new workbook with the error on a separate sheet while leaving any existing workbook intact.
