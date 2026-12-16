@@ -33,7 +33,6 @@ use crate::descriptives::{case_weights, number};
 use crate::dist::{f_p, f_quantile, t_p, t_quantile};
 use crate::glm::{
     Data, box_m_stats, multivariate, power_f, power_lambda, power_t, relative_eigenvalues, round3,
-    sweep_in_order,
 };
 use crate::matrix::{Matrix, inverse};
 use crate::npar_tests::text;
@@ -158,122 +157,208 @@ fn within_covariates(s: &Matrix, p: usize, floor: &[f64]) -> (Matrix, Vec<bool>)
     sweep_covariates(s, &order, p, floor)
 }
 
+/// A design column's factor coding, including any nesting indicators. The
+/// constant and a lone continuous variable both have an empty factor part.
+#[derive(Clone, Default)]
+struct Coding {
+    factors: Vec<(usize, bool, usize)>,
+    continuous: bool,
+}
+
+#[derive(Clone, Copy)]
+struct Shift {
+    parent: usize,
+    amount: f64,
+}
+
+impl Shift {
+    fn apply(self, value: f64, parent: f64) -> f64 {
+        (-self.amount).mul_add(parent, value)
+    }
+}
+
 struct CovariateProducts {
-    raw: Matrix,
-    centered: Option<CenteredCovariates>,
+    /// Original columns followed by alternative coordinates for matching pairs.
+    products: Matrix,
+    alternatives: Vec<Vec<(usize, Shift)>>,
     start: usize,
     floor: Vec<f64>,
 }
 
-struct CenteredCovariates {
-    parent: usize,
-    shifts: Vec<f64>,
-    products: Matrix,
-}
+type Shifts = Vec<Option<Shift>>;
 
 impl CovariateProducts {
-    fn new(s: &Setup, x: &[Vec<f64>], used: &[usize], p: usize, parent: Option<usize>) -> Self {
+    fn new(
+        s: &Setup,
+        x: &[Vec<f64>],
+        used: &[usize],
+        p: usize,
+        parent: Option<usize>,
+        coding: &[Coding],
+    ) -> Self {
         let start = x.len() + p;
-        let products = |center: Option<(usize, &[f64])>| {
-            let dim = x.len() + used.len();
-            let mut out = vec![vec![0.0; dim]; dim];
-            for (i, case) in s.cases.iter().enumerate() {
-                let mut z: Vec<f64> = x
-                    .iter()
-                    .map(|col| col[i])
-                    .chain(used.iter().map(|&j| case.v[j]))
-                    .collect();
-                if let Some((parent, shifts)) = center {
-                    let value = z[parent];
-                    for (cov, &shift) in z[start..].iter_mut().zip(shifts) {
-                        *cov = (-shift).mul_add(value, *cov);
-                    }
-                }
-                for a in 0..dim {
-                    if z[a] != 0.0 {
-                        for b in 0..dim {
-                            out[a][b] += case.w * z[a] * z[b];
-                        }
+        let dim = x.len() + used.len();
+        let mut products = vec![vec![0.0; dim]; dim];
+        let mut z = vec![0.0; dim];
+        let fill = |z: &mut [f64], i: usize, case: &Case| {
+            for (a, col) in x.iter().enumerate() {
+                z[a] = col[i];
+            }
+            for (a, &j) in used.iter().enumerate() {
+                z[x.len() + a] = case.v[j];
+            }
+        };
+        for (i, case) in s.cases.iter().enumerate() {
+            fill(&mut z, i, case);
+            for a in 0..dim {
+                if z[a] != 0.0 {
+                    for b in 0..dim {
+                        products[a][b] += case.w * z[a] * z[b];
                     }
                 }
             }
-            out
+        }
+        let mut alternatives = vec![Vec::new(); dim];
+        let mut extra = Vec::new();
+        let mut project = |column: usize, parent: usize, slot: &mut Option<usize>| {
+            if products[parent][parent] > 0.0 {
+                let amount = products[column][parent] / products[parent][parent];
+                let shift = Shift { parent, amount };
+                let slot = *slot.get_or_insert_with(|| {
+                    extra.push((column, shift));
+                    dim + extra.len() - 1
+                });
+                alternatives[column].push((slot, shift));
+            }
         };
-        let raw = products(None);
+        for (c, code) in coding.iter().enumerate().filter(|(_, key)| key.continuous) {
+            // Repeated copies of a factor contrast share the same two
+            // alternatives, but any retained copy can provide the direction.
+            let (mut forward, mut reverse) = (None, None);
+            for (j, other) in coding.iter().enumerate() {
+                if !other.continuous && code.factors == other.factors {
+                    project(c, j, &mut forward);
+                    project(j, c, &mut reverse);
+                }
+            }
+        }
         let mut floor = vec![0.0; used.len() - p];
-        let centered = parent
-            .filter(|&parent| used.len() > p && raw[parent][parent] > 0.0)
-            .map(|parent| {
-                let shifts: Vec<_> = (start..raw.len())
-                    .map(|c| raw[c][parent] / raw[parent][parent])
-                    .collect();
-                for (i, min) in floor.iter_mut().enumerate() {
-                    // A norm of 1e-7 of the raw column, expressed as a sum of squares.
-                    *min = 1e-14 * raw[start + i][start + i];
+        if let Some(parent) = parent.filter(|&j| products[j][j] > 0.0) {
+            for c in start..dim {
+                project(c, parent, &mut None);
+                floor[c - start] = 1e-14 * products[c][c];
+            }
+        }
+        // Form the differences on cases, before products can lose their low bits.
+        if !extra.is_empty() {
+            let size = dim + extra.len();
+            for row in &mut products {
+                row.resize(size, 0.0);
+            }
+            products.resize_with(size, || vec![0.0; size]);
+            z.resize(size, 0.0);
+            for (i, case) in s.cases.iter().enumerate() {
+                fill(&mut z, i, case);
+                for (k, &(c, shift)) in extra.iter().enumerate() {
+                    let a = dim + k;
+                    z[a] = shift.apply(z[c], z[shift.parent]);
+                    for b in 0..=a {
+                        products[a][b] += case.w * z[a] * z[b];
+                        products[b][a] = products[a][b];
+                    }
                 }
-                let products = products(Some((parent, &shifts)));
-                CenteredCovariates {
-                    parent,
-                    shifts,
-                    products,
-                }
-            });
+            }
+        }
         Self {
-            raw,
-            centered,
+            products,
+            alternatives,
             start,
             floor,
         }
     }
 
-    /// The centered coordinates apply when the sweep includes the independent parent.
-    /// A subset without it keeps the original covariate columns and spans the raw model.
-    fn sweep(&self, order: &[usize]) -> (Matrix, Vec<bool>) {
-        let Some(center) = &self.centered else {
-            return sweep_in_order(&self.raw, order, EPS);
-        };
-        let Some(position) = order.iter().position(|&i| i == center.parent) else {
-            return sweep_in_order(&self.raw, order, EPS);
-        };
-        if position != 0 {
-            let prefix = &order[..=position];
-            let sub: Matrix = prefix
+    fn sweep(&self, order: &[usize]) -> (Matrix, Vec<bool>, Shifts) {
+        self.sweep_with(order, |_, _, _| {})
+    }
+
+    /// The earlier member of a pair must actually be retained in this fit.
+    /// Subtracting it leaves every prefix of the requested model unchanged.
+    fn sweep_with(
+        &self,
+        order: &[usize],
+        mut before: impl FnMut(usize, usize, &Matrix),
+    ) -> (Matrix, Vec<bool>, Shifts) {
+        let dim = self.alternatives.len();
+        let mut m = self.products.clone();
+        let mut swept = vec![false; dim];
+        let mut slots: Vec<_> = (0..dim).collect();
+        let mut active = vec![false; m.len()];
+        let mut shifts = vec![None; dim];
+        let choose = |k: usize, swept: &[bool]| {
+            self.alternatives[k]
                 .iter()
-                .map(|&i| prefix.iter().map(|&j| self.raw[i][j]).collect())
-                .collect();
-            let (_, kept) = sweep_in_order(&sub, &(0..prefix.len()).collect::<Vec<_>>(), EPS);
-            if !kept[position] {
-                return sweep_in_order(&self.raw, order, EPS);
-            }
-        }
-        sweep_covariates(&center.products, order, self.start, &self.floor)
-    }
-
-    fn center_of_fit(&self, swept: &[bool]) -> Option<&CenteredCovariates> {
-        self.centered.as_ref().filter(|center| swept[center.parent])
-    }
-
-    /// Transforms the estimates and their covariance factors for display in the raw basis.
-    fn original_basis(&self, m: &mut Matrix, swept: &[bool]) {
-        let Some(center) = self.center_of_fit(swept) else {
-            return;
+                .filter(|(_, shift)| swept[shift.parent])
+                .min_by(|(a, _), (b, _)| self.products[*a][*a].total_cmp(&self.products[*b][*b]))
+                .copied()
         };
-        for (i, &shift) in center.shifts.iter().enumerate() {
-            let c = self.start + i;
-            if swept[c] {
-                let row = m[c].clone();
-                for (a, v) in m[center.parent].iter_mut().zip(row) {
-                    *a = (-shift).mul_add(v, *a);
-                }
+        for &k in order {
+            if let Some((slot, shift)) = choose(k, &swept) {
+                slots[k] = slot;
+                shifts[k] = Some(shift);
+            }
+            let a = slots[k];
+            let own = self.products[a][a];
+            let least = if a == k {
+                0.0
+            } else {
+                1e-14 * self.products[k][k]
+            };
+            if !active[a] && own > 0.0 && m[a][a] > EPS * own && m[a][a] > least {
+                active[a] = true;
+                before(k, a, &m);
+                crate::matrix::sweep(&mut m, a);
+                swept[k] = true;
             }
         }
-        for (i, &shift) in center.shifts.iter().enumerate() {
-            let c = self.start + i;
-            if swept[c] {
-                for row in m.iter_mut() {
-                    row[center.parent] = (-shift).mul_add(row[c], row[center.parent]);
-                }
+        // Even when only the design is swept, the residual block includes WITH.
+        for k in self.start..dim {
+            if !swept[k]
+                && let Some((slot, shift)) = choose(k, &swept)
+            {
+                slots[k] = slot;
+                shifts[k] = Some(shift);
             }
+        }
+        if m.len() != dim {
+            m = slots
+                .iter()
+                .map(|&a| slots.iter().map(|&b| m[a][b]).collect())
+                .collect();
+        }
+        (m, swept, shifts)
+    }
+}
+
+/// For Z = X T the coefficients and their covariance factors in the original
+/// coordinates are T B and T V T'. Each shift refers to a raw parent column.
+fn original_basis(m: &mut Matrix, swept: &[bool], shifts: &[Option<Shift>]) {
+    let moves = shifts
+        .iter()
+        .enumerate()
+        .filter_map(|(c, &shift)| shift.filter(|_| swept[c]).map(|s| (c, s)));
+    if shifts.iter().all(Option::is_none) {
+        return;
+    }
+    let original = m.clone();
+    for (c, shift) in moves.clone() {
+        for (a, &v) in m[shift.parent].iter_mut().zip(&original[c]) {
+            *a = shift.apply(*a, v);
+        }
+    }
+    for row in m {
+        let original = row.clone();
+        for (c, shift) in moves.clone() {
+            row[shift.parent] = shift.apply(row[shift.parent], original[c]);
         }
     }
 }
@@ -1226,6 +1311,7 @@ impl Engine {
         let used: Vec<usize> = dv.iter().chain(cv).copied().collect();
         let (p, q) = (dv.len(), cv.len());
         let mut x: Vec<Vec<f64>> = Vec::new();
+        let mut coding = Vec::new();
         let mut terms: Vec<Term> = Vec::new();
         let mut continuous = false;
         let push = |x: &mut Vec<Vec<f64>>, terms: &mut Vec<Term>, cols: Vec<Vec<f64>>, t: Term| {
@@ -1273,15 +1359,17 @@ impl Engine {
                 shown: s.factors.is_empty() && d.terms.is_none(),
                 constant: true,
             };
+            coding.push(Coding::default());
             push(&mut x, &mut terms, vec![col], t);
         }
         for t in &written {
             let mut cols = Vec::new();
             if t.muplus {
                 cols.push(s.cases.iter().map(constant).collect());
+                coding.push(Coding::default());
             }
             for e in &t.effects {
-                let (more, cont) = self.effect_columns(s, d, e, &bases, &used)?;
+                let (more, cont) = self.effect_columns(s, d, e, &bases, &used, &mut coding)?;
                 continuous |= cont;
                 cols.extend(more);
             }
@@ -1324,22 +1412,25 @@ impl Engine {
                 x.iter().position(|col| *col == values)
             })
             .flatten();
-        let products = CovariateProducts::new(s, &x, &used, p, parent);
+        let products = CovariateProducts::new(s, &x, &used, p, parent, &coding);
         let floor = &products.floor;
         let after = |order: &[usize]| -> (Matrix, usize) {
-            let (m, swept) = products.sweep(order);
+            let (m, swept, _) = products.sweep(order);
             (block(&m, nx..dim), swept.iter().filter(|&&s| s).count())
         };
         let all: Vec<usize> = (0..nx).collect();
         let (s_wr, rank) = after(&all);
-        let mut hyp: Vec<(Matrix, f64)> = Vec::new();
+        let mut hyp = Vec::new();
         let mut before: Vec<usize> = Vec::new();
         let (mut s_before, mut r_before) = after(&[]);
         for t in &terms {
             if d.sequential {
                 before.extend(t.cols.clone());
                 let (s_after, r_after) = after(&before);
-                hyp.push((sub(&s_before, &s_after), (r_after - r_before) as f64));
+                hyp.push(Some((
+                    sub(&s_before, &s_after),
+                    (r_after - r_before) as f64,
+                )));
                 (s_before, r_before) = (s_after, r_after);
             } else {
                 let others: Vec<usize> = all
@@ -1348,7 +1439,18 @@ impl Engine {
                     .copied()
                     .collect();
                 let (s_minus, r_minus) = after(&others);
-                hyp.push((sub(&s_minus, &s_wr), (rank - r_minus) as f64));
+                // Omitting an alias can restore a parent and make a product
+                // estimable only in the reduced model. Such fits are not nested.
+                hyp.push(match rank.checked_sub(r_minus) {
+                    Some(df) => Some((sub(&s_minus, &s_wr), df as f64)),
+                    None => {
+                        s.warnings.borrow_mut().push(format!(
+                            "MANOVA cannot estimate the UNIQUE test of {} because the reduced model has rank {r_minus} and the full model has rank {rank}. Tests using this effect as their error are also unavailable.",
+                            t.label
+                        ));
+                        None
+                    }
+                });
             }
         }
         // Use a heaviest case as the origin so a distant, light first case cannot
@@ -1405,8 +1507,12 @@ impl Engine {
                 ManovaError::Number(n) => terms
                     .iter()
                     .position(|t| t.define == Some(n))
-                    .map(|i| hyp[i].clone()),
+                    .and_then(|i| hyp[i].clone()),
             })
+        };
+        let unavailable_error = |e| {
+            matches!(e, ManovaError::Number(n)
+            if terms.iter().zip(&hyp).any(|(t, h)| t.define == Some(n) && h.is_none()))
         };
         for n in 1..=10 {
             if terms.iter().filter(|t| t.define == Some(n)).count() > 1 {
@@ -1438,10 +1544,26 @@ impl Engine {
                 error: e,
                 test: error
                     .as_ref()
-                    .map(|(se, dfe)| Test::new(&hyp[i].0, hyp[i].1, se, *dfe, p, floor)),
+                    .zip(hyp[i].as_ref())
+                    .map(|((se, dfe), (h, df))| Test::new(h, *df, se, *dfe, p, floor)),
+                unavailable: if unavailable_error(e) {
+                    Some(RankFailure::NumberedError)
+                } else if hyp[i].is_none() {
+                    let variance = error.as_ref().map(|(se, df)| {
+                        let (ea, q) = adjust(se, p, floor);
+                        (ea, df - q as f64)
+                    });
+                    Some(RankFailure::Hypothesis(variance))
+                } else {
+                    None
+                },
                 single: false,
             });
-            if let (true, Some((se, dfe)), true) = (d.print.singledf, &error, t.cols.len() > 1) {
+            if d.print.singledf
+                && hyp[i].is_some()
+                && t.cols.len() > 1
+                && let Some((se, dfe)) = &error
+            {
                 let mut order: Vec<usize> = if d.sequential {
                     terms[..i].iter().flat_map(|t| t.cols.clone()).collect()
                 } else {
@@ -1462,6 +1584,7 @@ impl Engine {
                             label: format!("{} ({j})", t.label),
                             error: e,
                             test: Some(Test::new(&sub(&s0, &s1), 1.0, se, *dfe, p, floor)),
+                            unavailable: None,
                             single: true,
                         });
                     }
@@ -1561,13 +1684,14 @@ impl Engine {
                 d.power,
                 &cap(&tested),
                 within.is_some(),
+                &tests,
             ));
             if let Some(dc) = &d.discrim {
                 // the estimates of each effect's parameters (the covariates' coefficients for
                 // the regression), dependents across
                 let order: Vec<usize> = (0..nx).chain(nx + p..dim).collect();
-                let (mut full, swept) = products.sweep(&order);
-                products.original_basis(&mut full, &swept);
+                let (mut full, swept, shifts) = products.sweep(&order);
+                original_basis(&mut full, &swept, &shifts);
                 let mut estimates: Vec<Vec<(String, Vec<f64>)>> = Vec::new();
                 if let (Some(_), Some((se, _))) = (&regression, &default_error) {
                     let (m, swept) = within_covariates(se, p, floor);
@@ -1636,21 +1760,21 @@ impl Engine {
                 self.warn(note);
             }
         }
-        if let Some((ea, dfe)) = &adjusted {
-            let dfe = *dfe;
+        let cov = adjusted.as_ref().map(|(ea, dfe)| {
+            ea.iter()
+                .map(|r| r.iter().map(|v| v / dfe).collect())
+                .collect::<Matrix>()
+        });
+        if let (Some((ea, _)), Some(cov)) = (&adjusted, &cov) {
             let what = cap(&error_name(default));
             if pr.error_sscp {
                 out.push(matrix_table("Error SSCP Matrix", &names, ea, what.clone()));
             }
-            let cov: Matrix = ea
-                .iter()
-                .map(|r| r.iter().map(|v| v / dfe).collect())
-                .collect();
             if pr.error_cov {
                 out.push(matrix_table(
                     "Error Variance-Covariance Matrix",
                     &names,
-                    &cov,
+                    cov,
                     what.clone(),
                 ));
             }
@@ -1658,12 +1782,12 @@ impl Engine {
                 out.push(matrix_table(
                     "Error Correlation Matrix",
                     &names,
-                    &correlations(&cov),
+                    &correlations(cov),
                     format!("{what}; standard deviations on the diagonal"),
                 ));
             }
             if let (Some(pc), true) = (&d.pcomps, p > 1) {
-                out.extend(principal_components(pc, &names, &cov, &what));
+                out.extend(principal_components(pc, &names, cov, &what));
             }
             if pr.error_stddev {
                 out.push(table(
@@ -1678,35 +1802,43 @@ impl Engine {
                     Some(what),
                 ));
             }
-            if pr.parameters || pr.param_cor || d.pmeans.is_some() || d.residuals {
-                let order: Vec<usize> = (0..nx).chain(nx + p..dim).collect();
-                let (fit, swept) = products.sweep(&order);
-                let mut full = fit.clone();
-                products.original_basis(&mut full, &swept);
-                if pr.parameters {
-                    out.push(parameters(
-                        &terms,
-                        &tests,
-                        (ea, dfe),
-                        &full,
-                        &swept,
-                        nx,
-                        &names,
-                        d,
-                        &cap(method),
-                    ));
-                }
-                if pr.param_cor {
-                    out.extend(parameter_correlations(
-                        &full,
-                        &order,
-                        &swept,
-                        nx,
-                        &cap(method),
-                    ));
-                }
-                if let Some(pm) = &d.pmeans {
-                    let keep: Vec<usize> = match &pm.variables {
+        }
+        // A non-estimable numbered error still leaves the fitted values and
+        // coefficients defined. Only their error-based statistics are missing.
+        if (adjusted.is_some() || unavailable_error(default))
+            && (pr.parameters || pr.param_cor || d.pmeans.is_some() || d.residuals)
+        {
+            let sd: Vec<_> = (0..p)
+                .map(|j| cov.as_ref().map_or(f64::NAN, |v| v[j][j].sqrt()))
+                .collect();
+            let order: Vec<usize> = (0..nx).chain(nx + p..dim).collect();
+            let (fit, swept, shifts) = products.sweep(&order);
+            let mut full = fit.clone();
+            original_basis(&mut full, &swept, &shifts);
+            if pr.parameters {
+                out.push(parameters(
+                    &terms,
+                    &tests,
+                    adjusted.as_ref(),
+                    &full,
+                    &swept,
+                    nx,
+                    &names,
+                    d,
+                    &cap(method),
+                ));
+            }
+            if pr.param_cor {
+                out.extend(parameter_correlations(
+                    &full,
+                    &order,
+                    &swept,
+                    nx,
+                    &cap(method),
+                ));
+            }
+            if let Some(pm) = &d.pmeans {
+                let keep: Vec<usize> = match &pm.variables {
                         None => (0..p).collect(),
                         Some(items) => self
                             .expand_among(items, &names)?
@@ -1720,70 +1852,63 @@ impl Engine {
                             })
                             .collect::<Result<_, _>>()?,
                     };
-                    if written.iter().any(|t| t.muplus) {
-                        for name in pm.tables.iter().flatten() {
-                            pmeans_factor(s, name)?;
-                        }
-                        s.warnings
-                            .borrow_mut()
-                            .push(cap("MANOVA skips PMEANS because this design uses MUPLUS"));
-                    } else {
-                        let (design_only, design_swept) = products.sweep(&all);
-                        out.extend(predicted_means(
-                            s,
-                            &x,
-                            (&full, &swept),
-                            (&design_only, &design_swept),
-                            nx,
-                            dv,
-                            &names,
-                            &keep,
-                            &pm.tables,
-                            &cov,
-                            &cap(&error_name(default)),
-                            continuous,
-                            pm.plot.then_some(caption),
-                        )?);
+                if written.iter().any(|t| t.muplus) {
+                    for name in pm.tables.iter().flatten() {
+                        pmeans_factor(s, name)?;
                     }
-                }
-                if d.residual_plot || d.residuals {
-                    let rows = fitted_rows(
+                    s.warnings
+                        .borrow_mut()
+                        .push(cap("MANOVA skips PMEANS because this design uses MUPLUS"));
+                } else {
+                    let (design_only, design_swept, _) = products.sweep(&all);
+                    out.extend(predicted_means(
                         s,
                         &x,
                         (&fit, &swept),
-                        (nx, p),
+                        (&design_only, &design_swept),
+                        &shifts,
+                        nx,
                         dv,
-                        cv,
-                        &cov,
-                        products.center_of_fit(&swept),
-                    );
-                    if d.residual_plot {
-                        let mut drawn = Vec::new();
-                        for (j, name) in names.iter().enumerate() {
-                            let mine: Vec<plots::Fitted> = rows
-                                .iter()
-                                .filter(|f| f.variable == j)
-                                .map(|f| plots::Fitted { ..*f })
-                                .collect();
-                            drawn.extend(plots::residual_charts(name, &mine));
-                        }
-                        for chart in &mut drawn {
-                            if !caption.is_empty() {
-                                chart.title = format!("{}; {caption}", chart.title);
-                            }
-                        }
-                        s.charts.borrow_mut().extend(drawn);
+                        &names,
+                        &keep,
+                        &pm.tables,
+                        &sd,
+                        &cap(&error_name(default)),
+                        continuous,
+                        pm.plot.then_some(caption),
+                    )?);
+                }
+            }
+            if d.residual_plot || d.residuals {
+                let rows = fitted_rows(s, &x, (&fit, &swept), (nx, p), dv, cv, &sd, &shifts);
+                if d.residual_plot && adjusted.is_none() {
+                    s.warnings.borrow_mut().push(cap("MANOVA cannot plot standardized residuals because the numbered error is unavailable"));
+                } else if d.residual_plot {
+                    let mut drawn = Vec::new();
+                    for (j, name) in names.iter().enumerate() {
+                        let mine: Vec<plots::Fitted> = rows
+                            .iter()
+                            .filter(|f| f.variable == j)
+                            .map(|f| plots::Fitted { ..*f })
+                            .collect();
+                        drawn.extend(plots::residual_charts(name, &mine));
                     }
-                    if d.residuals {
-                        out.push(casewise(&rows, &names, &cap(&error_name(default))));
+                    for chart in &mut drawn {
+                        if !caption.is_empty() {
+                            chart.title = format!("{}; {caption}", chart.title);
+                        }
                     }
+                    s.charts.borrow_mut().extend(drawn);
+                }
+                if d.residuals {
+                    out.push(casewise(&rows, &names, &cap(&error_name(default))));
                 }
             }
         }
         if pr.ortho {
             out.push(orthogonal_estimates(
                 &terms,
-                &products.raw,
+                &products,
                 nx,
                 &names,
                 &cap(method),
@@ -1814,7 +1939,7 @@ impl Engine {
         Ok(out)
     }
 
-    /// The design columns of one effect and whether it has a continuous variable.
+    /// The design columns and their factor parts in matching order.
     fn effect_columns(
         &self,
         s: &Setup,
@@ -1822,10 +1947,12 @@ impl Engine {
         e: &ManovaEffect,
         bases: &[Matrix],
         used: &[usize],
-    ) -> Result<(Vec<Vec<f64>>, bool), Error> {
+        design_coding: &mut Vec<Coding>,
+    ) -> Result<(Matrix, bool), Error> {
         let factor_names: Vec<String> = s.factors.iter().map(|f| f.name.clone()).collect();
         let mut cols: Vec<Vec<f64>> = vec![vec![1.0; s.cases.len()]];
         let mut involved: Vec<usize> = Vec::new();
+        let mut coding = vec![Coding::default()];
         let mut continuous = false;
         let items = e
             .crossed
@@ -1858,6 +1985,16 @@ impl Engine {
                     } else {
                         partition(d, &s.factors[f], item.number)?
                     };
+                    coding = coding
+                        .iter()
+                        .flat_map(|key| {
+                            chosen.iter().map(move |&j| {
+                                let mut code = key.clone();
+                                code.factors.push((f, nested, j));
+                                code
+                            })
+                        })
+                        .collect();
                     chosen
                         .iter()
                         .map(|&j| {
@@ -1892,6 +2029,15 @@ impl Engine {
                         ));
                     }
                     continuous = true;
+                    coding = coding
+                        .iter()
+                        .flat_map(|key| {
+                            vs.iter().map(|_| Coding {
+                                continuous: true,
+                                factors: key.factors.clone(),
+                            })
+                        })
+                        .collect();
                     vs.iter()
                         .map(|&j| s.cases.iter().map(|c| c.v[j]).collect())
                         .collect()
@@ -1914,6 +2060,10 @@ impl Engine {
                 }
             }
         }
+        for key in &mut coding {
+            key.factors.sort_unstable();
+        }
+        design_coding.extend(coding);
         Ok((cols, continuous))
     }
 
@@ -2024,7 +2174,11 @@ impl Engine {
         }
         for r in tests.iter().filter(|r| r.test.is_none()) {
             rows.push(row(
-                format!("{} (no error term)", r.label),
+                if r.unavailable.is_some() {
+                    r.label.clone()
+                } else {
+                    format!("{} (no error term)", r.label)
+                },
                 f64::NAN,
                 f64::NAN,
                 None,
@@ -2036,7 +2190,7 @@ impl Engine {
             .filter(|t| t.constant)
             .flat_map(|t| t.cols.clone())
             .collect();
-        let (m, swept) = products.sweep(&base);
+        let (m, swept, _) = products.sweep(&base);
         let r_base = swept.iter().filter(|&&s| s).count();
         let dim = m.len();
         let (total, q) = adjust(&block(&m, nx..dim), 1, &products.floor);
@@ -2221,14 +2375,21 @@ fn full_factorial(factors: &[Factor]) -> Vec<statscraft_syntax::ManovaTerm> {
         .collect()
 }
 
-/// A shown test: its term, label and error, the test (None without an error term) and whether
+/// A shown test: its term, label and error, the test (None when unavailable) and whether
 /// it is one degree of freedom of a term (SINGLEDF).
 struct Row {
     term: usize,
     label: String,
     error: ManovaError,
     test: Option<Test>,
+    unavailable: Option<RankFailure>,
     single: bool,
+}
+
+enum RankFailure {
+    /// An unavailable hypothesis can still have a valid error for its estimates.
+    Hypothesis(Option<(Matrix, f64)>),
+    NumberedError,
 }
 
 fn trace(m: &Matrix) -> f64 {
@@ -2468,7 +2629,7 @@ fn averaged_tables(
             efsize: pr.efsize,
             ..ManovaPrint::default()
         };
-        for mut t in multivariate_tables(&groups, &w.measures, &only, power, caption, true) {
+        for mut t in multivariate_tables(&groups, &w.measures, &only, power, caption, true, tests) {
             t.title = format!("Averaged {}", t.title);
             out.push(t);
         }
@@ -2490,6 +2651,7 @@ fn multivariate_tables(
     power: Option<ManovaPower>,
     caption: &str,
     within: bool,
+    tests: &[Row],
 ) -> Vec<Table> {
     let mut out = Vec::new();
     let p = names.len() as f64;
@@ -2506,8 +2668,9 @@ fn multivariate_tables(
             *c = Cell::Empty;
         }
     };
+    let unavailable = || tests.iter().filter(|r| r.unavailable.is_some());
     if pr.brief {
-        let rows = groups
+        let mut rows: Vec<_> = groups
             .iter()
             .map(|(label, t)| {
                 let (l, _) = t.roots();
@@ -2528,6 +2691,11 @@ fn multivariate_tables(
                 row
             })
             .collect();
+        for r in unavailable() {
+            let mut row = vec![text(r.label.clone())];
+            row.resize(6, Cell::Empty);
+            rows.push(row);
+        }
         out.push(table(
             "Multivariate Tests of Significance",
             1,
@@ -2692,6 +2860,18 @@ fn multivariate_tables(
     };
     if power.is_some() {
         eta.extend(plain(&["Noncent. Parameter", "Observed Power"]));
+    }
+    for r in unavailable() {
+        for test in ["Pillais", "Wilks", "Hotellings", "Roys"] {
+            let mut row = vec![text(r.label.clone()), text(test)];
+            row.resize(7 + eta.len(), Cell::Empty);
+            mv.push(row);
+        }
+        for name in names {
+            let mut row = vec![text(r.label.clone()), text(name.clone())];
+            row.resize(8 + eta.len(), Cell::Empty);
+            uni.push(row);
+        }
     }
     if pr.multiv {
         let mut columns = plain(&[
@@ -3233,7 +3413,7 @@ fn coefficients(
 fn parameters(
     terms: &[Term],
     tests: &[Row],
-    fallback: (&Matrix, f64),
+    fallback: Option<&(Matrix, f64)>,
     full: &Matrix,
     swept: &[bool],
     nx: usize,
@@ -3246,12 +3426,16 @@ fn parameters(
     let mut rows = Vec::new();
     for (j, name) in names.iter().enumerate() {
         for (i, term) in terms.iter().enumerate() {
-            let (e, dfe) = tests
-                .iter()
-                .find(|t| t.term == i && !t.single)
-                .and_then(|t| t.test.as_ref())
-                .map_or(fallback, |t| (&t.e, t.dfe));
-            let mse = e[j][j] / dfe;
+            let row = tests.iter().find(|t| t.term == i && !t.single);
+            let error = match row.and_then(|r| r.unavailable.as_ref()) {
+                Some(RankFailure::NumberedError) => None,
+                Some(RankFailure::Hypothesis(error)) => error.as_ref().map(|(e, df)| (e, *df)),
+                None => row
+                    .and_then(|r| r.test.as_ref())
+                    .map(|t| (&t.e, t.dfe))
+                    .or_else(|| fallback.map(|(e, df)| (e, *df))),
+            };
+            let (mse, dfe) = error.map_or((f64::NAN, f64::NAN), |(e, df)| (e[j][j] / df, df));
             let nh = term.cols.clone().filter(|&c| swept[c]).count() as f64;
             let head = |label: String| -> Vec<Cell> {
                 let mut row = Vec::new();
@@ -3345,20 +3529,16 @@ fn parameter_correlations(
 /// covariates; the squares of a term's estimates add up to its sequential sum of squares.
 fn orthogonal_estimates(
     terms: &[Term],
-    zwz: &Matrix,
+    products: &CovariateProducts,
     nx: usize,
     names: &[String],
     caption: &str,
 ) -> Table {
     let p = names.len();
-    let mut m = zwz.clone();
     let mut est: Vec<Option<Vec<f64>>> = vec![None; nx];
-    for (c, e) in est.iter_mut().enumerate() {
-        if zwz[c][c] > 0.0 && m[c][c] > EPS * zwz[c][c] {
-            *e = Some((0..p).map(|j| m[c][nx + j] / m[c][c].sqrt()).collect());
-            crate::matrix::sweep(&mut m, c);
-        }
-    }
+    products.sweep_with(&(0..nx).collect::<Vec<_>>(), |c, a, m| {
+        est[c] = Some((0..p).map(|j| m[a][nx + j] / m[a][a].sqrt()).collect());
+    });
     let mut rows = Vec::new();
     for (j, name) in names.iter().enumerate() {
         for term in terms {
@@ -3722,9 +3902,9 @@ fn optimal_contrasts(
         .iter()
         .map(|t| {
             let design = if sequential { 0..t.cols.end } else { 0..nx };
-            let order: Vec<usize> = design.chain(nx + p..products.raw.len()).collect();
-            let (mut fit, swept) = products.sweep(&order);
-            products.original_basis(&mut fit, &swept);
+            let order: Vec<usize> = design.chain(nx + p..products.alternatives.len()).collect();
+            let (mut fit, swept, shifts) = products.sweep(&order);
+            original_basis(&mut fit, &swept, &shifts);
             (fit, swept)
         })
         .collect();
@@ -3814,10 +3994,19 @@ fn upper_factor(a: &Matrix) -> Matrix {
 }
 
 /// The design part of the fit of dependent row `row` for case `i`, from the swept columns.
-fn fit(x: &[Vec<f64>], m: (&Matrix, &[bool]), row: usize, i: usize) -> f64 {
+fn fit(
+    x: &[Vec<f64>],
+    m: (&Matrix, &[bool]),
+    shifts: &[Option<Shift>],
+    row: usize,
+    i: usize,
+) -> f64 {
     (0..x.len())
         .filter(|&c| m.1[c])
-        .map(|c| x[c][i] * m.0[row][c])
+        .map(|c| {
+            let value = shifts[c].map_or(x[c][i], |s| s.apply(x[c][i], x[s.parent][i]));
+            value * m.0[row][c]
+        })
         .sum()
 }
 
@@ -3836,12 +4025,13 @@ fn predicted_means(
     x: &[Vec<f64>],
     full: (&Matrix, &[bool]),
     design_only: (&Matrix, &[bool]),
+    shifts: &[Option<Shift>],
     nx: usize,
     dv: &[usize],
     names: &[String],
     keep: &[usize],
     specs: &[Vec<String>],
-    cov: &Matrix,
+    sd: &[f64],
     caption: &str,
     continuous: bool,
     plot_caption: Option<&str>,
@@ -3861,24 +4051,35 @@ fn predicted_means(
             let cases = group.iter().map(|&i| &s.cases[i]);
             let w: f64 = cases.clone().map(|c| c.w).sum();
             let obs = cases.map(|c| c.w * c.v[dv[j]]).sum::<f64>() / w;
-            let cell_fit = |model| {
+            let cell_fit = |model: (&Matrix, &[bool])| {
+                let prediction = |i| {
+                    let mut y = fit(x, model, shifts, nx + j, i);
+                    // Exclude the WITH contribution at its original origin, even
+                    // when the constant was itself moved by an earlier column.
+                    for (c, &shift) in shifts.iter().enumerate().skip(nx + dv.len()) {
+                        if model.1[c]
+                            && let Some(shift) = shift
+                        {
+                            y = shift.apply(y, x[shift.parent][i] * model.0[nx + j][c]);
+                        }
+                    }
+                    y
+                };
                 if continuous {
                     group
                         .iter()
-                        .map(|&i| s.cases[i].w * fit(x, model, nx + j, i))
+                        .map(|&i| s.cases[i].w * prediction(i))
                         .sum::<f64>()
                         / w
                 } else {
                     // Factor-only designs have one fitted design value throughout the cell.
-                    fit(x, model, nx + j, group[0])
+                    prediction(group[0])
                 }
             };
             let (adj, est) = (cell_fit(full), cell_fit(design_only));
             let mut row = vec![text(names[j].clone())];
             row.extend(levels_text(s.factors, &s.cases[group[0]].levels));
-            row.extend(
-                [obs, adj, est, obs - est, (obs - est) / cov[j][j].sqrt()].map(|v| number(Some(v))),
-            );
+            row.extend([obs, adj, est, obs - est, (obs - est) / sd[j]].map(|v| number(Some(v))));
             rows.push(row);
             cells.push((adj, w));
         }
@@ -4023,8 +4224,8 @@ fn fitted_rows(
     (nx, p): (usize, usize),
     dv: &[usize],
     cv: &[usize],
-    cov: &Matrix,
-    center: Option<&CenteredCovariates>,
+    sd: &[f64],
+    shifts: &[Option<Shift>],
 ) -> Vec<plots::Fitted> {
     let mut rows = Vec::new();
     for (i, c) in s.cases.iter().enumerate() {
@@ -4034,21 +4235,19 @@ fn fitted_rows(
                 .enumerate()
                 .filter(|(k, _)| full.1[nx + p + k])
                 .map(|(k, &v)| {
-                    let value = match center {
-                        Some(center) => (-center.shifts[k]).mul_add(x[center.parent][i], c.v[v]),
-                        None => c.v[v],
-                    };
+                    let value =
+                        shifts[nx + p + k].map_or(c.v[v], |s| s.apply(c.v[v], x[s.parent][i]));
                     value * full.0[nx + j][nx + p + k]
                 })
                 .sum();
-            let predicted = fit(x, full, nx + j, i) + covs;
+            let predicted = fit(x, full, shifts, nx + j, i) + covs;
             let observed = c.v[dv[j]];
             rows.push(plots::Fitted {
                 case: c.index,
                 variable: j,
                 observed,
                 predicted,
-                standardized: (observed - predicted) / cov[j][j].sqrt(),
+                standardized: (observed - predicted) / sd[j],
             });
         }
     }

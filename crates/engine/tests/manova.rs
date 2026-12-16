@@ -1476,6 +1476,266 @@ fn shifted_covariate_keeps_manova_tests_and_estimates_in_their_original_units() 
 }
 
 #[test]
+fn continuous_design_tests_compare_the_original_submodels_in_both_orders() {
+    // R weighted QR on the stored offsets. Keep the raw product when the model
+    // lacks its factor. In particular the UNIQUE test of A depends on the origin.
+    for (x, unique_a, first_product, next_a) in [
+        ("x", 0.097613594891, 0.652725845447, 0.139276789643),
+        ("v", 0.073291540205, 0.683121758492, 0.072902554436),
+    ] {
+        let upper = x.to_uppercase();
+        let forward = format!("{x} a a BY {x}");
+        let reverse = format!("a BY {x} a {x}");
+        let unique = [0.560051649733, unique_a, 0.073292424783];
+        for (method, design, [slope, factor, product]) in [
+            ("UNIQUE", &forward, unique),
+            ("UNIQUE", &reverse, unique),
+            (
+                "SEQUENTIAL",
+                &forward,
+                [0.535060830464, 0.654522805248, 0.073292424783],
+            ),
+            (
+                "SEQUENTIAL",
+                &reverse,
+                [0.560051649733, next_a, first_product],
+            ),
+        ] {
+            let tables = run(&format!(
+                "{DATA}\nCOMPUTE v=x+1000000.\nMANOVA y1 y2 BY a(1,3) WITH {x}
+                 /ANALYSIS=y1 y2 /METHOD={method} /PRINT=SIGNIF(MULTIV UNIV)
+                 /DESIGN={design}."
+            ));
+            check(
+                &tables,
+                &[
+                    (
+                        MV,
+                        &format!("{upper} (S = 1, M = 0, N = 12) / Pillais"),
+                        "Value",
+                        slope,
+                    ),
+                    (MV, "A (S = 2, M = -0.5, N = 12) / Pillais", "Value", factor),
+                    (
+                        MV,
+                        &format!("A BY {upper} (S = 2, M = -0.5, N = 12) / Pillais"),
+                        "Value",
+                        product,
+                    ),
+                    (UNI, "A / y1", "Error SS", 115.3705124484),
+                    (UNI, "A / y2", "Error SS", 191.7859795009),
+                ],
+            );
+        }
+    }
+}
+
+#[test]
+fn weighted_continuous_design_reports_original_parameters_and_fitted_values() {
+    // R lm.wfit on v - 1E6. Subtract 1E6 times each slope from its intercept
+    // and apply the same transformation on both sides of the covariance matrix.
+    for (design, a, slope, interaction) in
+        [("v a a BY v", "3", "2", "5"), ("a BY v a v", "4", "6", "2")]
+    {
+        let tables = run(&format!(
+            "{DATA}\nCOMPUTE v=x+1000000.\nCOMPUTE w=0.5+MOD($CASENUM,5)/2.\nWEIGHT BY w.
+             MANOVA y1 y2 BY a(1,3) WITH v /ANALYSIS=y1 y2
+             /PRINT=PARAMETERS(ESTIM COR) /PMEANS /RESIDUALS=CASEWISE /DESIGN={design}."
+        ));
+        let pe = "Parameter Estimates";
+        let pm = "Observed and Predicted Means";
+        let cases = "Observed and Predicted Values for Each Case";
+        check(
+            &tables,
+            &[
+                (UNI, "A / y1", "Hypoth. SS", 2.32081623783),
+                (UNI, "A / y1", "Error SS", 155.680810142),
+                (UNI, "V / y2", "Hypoth. SS", 89.850611044),
+                (pe, "y1 / CONSTANT / 1", "Coeff.", -938757.518468),
+                (pe, "y1 / CONSTANT / 1", "Std. Err.", 161145.586929),
+                (pe, &format!("y1 / A / {a}"), "Coeff.", 33496.6901982),
+                (pe, &format!("y1 / A / {a}"), "Std. Err.", 239507.537408),
+                (pe, &format!("y1 / V / {slope}"), "Coeff.", 0.938773000857),
+                (
+                    pe,
+                    &format!("y1 / A BY V / {interaction}"),
+                    "Coeff.",
+                    -0.0334996276044,
+                ),
+                (
+                    "Covariance Factors of Parameter Estimates",
+                    "1",
+                    a,
+                    1516696978.88419,
+                ),
+                (pm, "y1 / 1", "Adj. Mean", 16.946875),
+                (pm, "y1 / 1", "Est. Mean", 16.946875),
+                (cases, "1 / y1", "Predicted", 17.5239867755),
+            ],
+        );
+    }
+}
+
+#[test]
+fn continuous_design_only_uses_retained_matching_columns() {
+    // The omitted factor or intercept must not become an extra fitted direction.
+    for (method, design, error) in [
+        ("CONSTANT", "v a BY v", 123.694021752),
+        ("NOCONSTANT", "v a a BY v", 232.964279804),
+        // h duplicates A's first contrast. A's rejected column cannot center
+        // the first product, which is redundant at the raw sweep tolerance.
+        ("CONSTANT", "h a a BY v", 233.215826206),
+    ] {
+        let tables = run(&format!(
+            "{DATA}\nCOMPUTE v=x+1000000.\nCOMPUTE h=(a=1)-(a=3).
+             MANOVA y1 y2 BY a(1,3) WITH v h /ANALYSIS=y1 y2
+             /METHOD={method} /DESIGN={design}."
+        ));
+        check(&tables, &[(UNI, "A BY V / y1", "Error SS", error)]);
+    }
+}
+
+#[test]
+fn omitting_an_alias_can_restore_a_pair_only_in_the_reduced_design() {
+    // H duplicates the first contrast of A. Without H, both products can
+    // use their factors. That raises the reduced rank above the full rank.
+    for default in ["WR", "1"] {
+        let (engine, tables) = crate::common::engine_run(&format!(
+            "{DATA}\nCOMPUTE v=x+1000000.\nCOMPUTE h=(a=1)-(a=3).
+             MANOVA y1 y2 BY a(1,3) WITH v h /ANALYSIS=y1 y2 /ERROR={default}
+             /PRINT=SIGNIF(HYPOTH SINGLEDF) PARAMETERS /PMEANS /RESIDUALS=CASEWISE
+             /DESIGN=h=1 VS WR a VS 1 a BY v VS WR."
+        ));
+        let warnings = engine.warnings();
+        assert!(
+            warnings.iter().any(|w| w.contains("UNIQUE test of H")
+                && w.contains("reduced model has rank 5")
+                && w.contains("full model has rank 4")),
+            "{warnings:?}"
+        );
+        for (title, names) in [
+            (MV, ["H / Pillais", "A / Pillais"]),
+            (UNI, ["H / y1", "A / y1"]),
+        ] {
+            let t = tables.iter().find(|t| t.title == title).unwrap();
+            let keys = row_keys(t);
+            for name in names {
+                let i = keys
+                    .iter()
+                    .position(|k| k == name)
+                    .unwrap_or_else(|| panic!("{keys:?}"));
+                assert!(
+                    t.rows[i][2..]
+                        .iter()
+                        .all(|cell| matches!(cell, Cell::Empty))
+                );
+            }
+            assert!(
+                !keys
+                    .iter()
+                    .any(|k| k.starts_with("A (1)") || k.starts_with("H (1)"))
+            );
+        }
+        assert_eq!(
+            tables
+                .iter()
+                .filter(|t| t.title == "Hypothesis SSCP Matrix")
+                .count(),
+            1
+        );
+        let suffix = if default == "WR" {
+            ""
+        } else {
+            " (vs WITHIN+RESIDUAL)"
+        };
+        check(
+            &tables,
+            &[
+                (
+                    UNI,
+                    &format!("A BY V{suffix} / y1"),
+                    "Error SS",
+                    233.215826206,
+                ),
+                (
+                    "Parameter Estimates",
+                    "y1 / H / 2",
+                    "Coeff.",
+                    -2.98506611005,
+                ),
+                (
+                    "Parameter Estimates",
+                    "y1 / H / 2",
+                    "Std. Err.",
+                    0.70881079569,
+                ),
+                ("Observed and Predicted Means", "y1 / 1", "Est. Mean", 17.5),
+                (
+                    "Observed and Predicted Values for Each Case",
+                    "1 / y1",
+                    "Predicted",
+                    17.5,
+                ),
+            ],
+        );
+    }
+}
+
+#[test]
+fn shifted_design_and_analysis_covariate_keep_distinct_origins() {
+    let t = run(&format!(
+        "{DATA}\nCOMPUTE v=x+1000000.\nCOMPUTE z=y3+1000000.
+         MANOVA y1 y2 BY a(1,3) WITH v z /ANALYSIS=y1 y2 WITH z
+         /PMEANS /RESIDUALS=CASEWISE /DESIGN=v a a BY v."
+    ));
+    check(
+        &t,
+        &[
+            (UNI, "V / y1", "Error SS", 109.3813383734),
+            (
+                "Observed and Predicted Means",
+                "y1 / 1",
+                "Adj. Mean",
+                274436.533221,
+            ),
+            ("Observed and Predicted Means", "y1 / 1", "Est. Mean", 17.5),
+            (
+                "Observed and Predicted Values for Each Case",
+                "1 / y1",
+                "Predicted",
+                17.4054011833,
+            ),
+        ],
+    );
+}
+
+#[test]
+fn continuous_design_keeps_the_earlier_alias_and_respects_the_raw_norm_floor() {
+    for v in ["1000000", "x+1000000000"] {
+        for (design, kept, omitted) in [
+            ("a a BY v", "y1 / A / 2", "y1 / A BY V / 4"),
+            ("a BY v a", "y1 / A BY V / 2", "y1 / A / 4"),
+        ] {
+            let tables = run(&format!(
+                "{DATA}\nCOMPUTE v={v}.\nMANOVA y1 y2 BY a(1,3) WITH v
+                 /ANALYSIS=y1 y2 /PRINT=PARAMETERS /DESIGN={design}."
+            ));
+            let pe = tables
+                .iter()
+                .find(|t| t.title == "Parameter Estimates")
+                .unwrap();
+            let coefficient = |name| {
+                let i = row_keys(pe).iter().position(|k| k == name).unwrap();
+                pe.rows[i].get(3)
+            };
+            assert!(matches!(coefficient(kept), Some(Cell::Number(_))));
+            assert!(matches!(coefficient(omitted), None | Some(Cell::Empty)));
+            check(&tables, &[(UNI, "A / y1", "Error SS", 240.930166667)]);
+        }
+    }
+}
+
+#[test]
 fn shifted_covariate_below_the_raw_norm_tolerance_is_redundant() {
     let tables = run(&format!(
         "{DATA}\nCOMPUTE v=x+1000000000.\nMANOVA y1 y2 BY a(1,3) WITH v
