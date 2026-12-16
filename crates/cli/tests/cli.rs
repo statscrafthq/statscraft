@@ -346,7 +346,6 @@ fn data_commit_history_resolves_aliases_and_excludes_checks_and_text_writes() {
 }
 
 #[test]
-#[cfg(unix)]
 fn a_directory_operand_never_replaces_the_file_before_the_dot() {
     let dir = Workdir::new("directory-operand");
     let file = dir.0.join("keep.sav");
@@ -358,6 +357,12 @@ fn a_directory_operand_never_replaces_the_file_before_the_dot() {
         "WRITE OUTFILE='keep.sav/.' /key.",
         "WRITE OUTFILE='keep.sav' /key.\nWRITE OUTFILE='keep.sav/.' /key.",
         "WRITE OUTFILE='keep.sav' /key.\nWRITE OUTFILE='keep.sav/' /key.",
+        #[cfg(windows)]
+        r"SAVE OUTFILE='keep.sav\.'.",
+        #[cfg(windows)]
+        r"XSAVE OUTFILE='keep.sav\.'.",
+        #[cfg(windows)]
+        r"WRITE OUTFILE='keep.sav\.' /key.",
     ] {
         let syntax = format!("DATA LIST FREE / key.\nBEGIN DATA\n4\nEND DATA.\n{command}");
         let out = dir.run(&["run", "--json", "-e", &syntax]);

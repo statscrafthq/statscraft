@@ -1198,6 +1198,10 @@ impl Engine {
     }
 
     fn absolute_output_path(path: std::path::PathBuf) -> Result<std::path::PathBuf, Error> {
+        #[cfg(windows)]
+        if Self::requires_directory(&path) {
+            return Err(Error(format!("{} requires a directory", path.display())));
+        }
         if path.is_relative() {
             // On Unix a final /. requires a directory. Normalizing it can replace a regular file.
             #[cfg(unix)]
