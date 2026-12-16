@@ -1180,10 +1180,26 @@ impl Engine {
         Ok(())
     }
 
+    fn data_output_path(&self, file: &str) -> Result<std::path::PathBuf, Error> {
+        let path = self.path(file);
+        if self.saved_data_files.is_some() && path.is_relative() {
+            return std::path::absolute(&path).map_err(|e| {
+                Error(format!(
+                    "cannot resolve the output path {}: {e}",
+                    path.display()
+                ))
+            });
+        }
+        Ok(path)
+    }
+
     fn record_data_file(&mut self, path: &std::path::Path) {
         if let Some(files) = &mut self.saved_data_files {
-            let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
-            files.push(print::output_entry(path).display().to_string());
+            files.push(
+                print::output_entry(path.to_path_buf())
+                    .display()
+                    .to_string(),
+            );
         }
     }
 
@@ -1691,7 +1707,7 @@ impl Engine {
                 let maps = self.map_tables(&active, &names, options, false, Some(&same))?;
                 let data = self.file_options(active, options, false)?;
                 if !self.dry_run {
-                    let path = self.path(outfile);
+                    let path = self.data_output_path(outfile)?;
                     let compression = sav_compression(*compression);
                     if read_only.is_some() {
                         self.warn_sav(
@@ -2180,7 +2196,7 @@ impl Engine {
                 let written = if let Some(outfile) = outfile
                     && !self.dry_run
                 {
-                    let path = self.path(outfile);
+                    let path = self.data_output_path(outfile)?;
                     let mut warning = None;
                     self.all_or_nothing(|engine| {
                         sort(engine)?;

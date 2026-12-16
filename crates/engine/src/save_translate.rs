@@ -221,7 +221,7 @@ impl Engine {
         };
         let tables = self.map_tables(&data, &names, &command.options, true, Some(&file_names))?;
         let data = self.file_options(data, &command.options, true)?;
-        let path = self.path(&command.outfile);
+        let path = self.data_output_path(&command.outfile)?;
         if path.exists() && !command.replace {
             return Err(Error(format!(
                 "SAVE TRANSLATE: {} exists; add /REPLACE to overwrite it",

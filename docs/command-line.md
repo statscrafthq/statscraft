@@ -574,6 +574,8 @@ On any failure `--json` prints this on standard output, and the exit code is 1:
 
 After an execution error, `commands` also holds the output completed before the failure. The first entry in `errors` is the original failure. A parse error has no command output because execution has not started. The optional `saved_data_files` lists successful data exports in write order, using absolute paths with file handles and aliases resolved. It covers SAVE, SAVE CODEPAGE, SAVE TRANSLATE, EXPORT, SORT CASES OUTFILE, XSAVE, and MATRIX SAVE or MSAVE to files. A write remains in the history if the file is later erased.
 
+If the working folder is unavailable and a relative output path cannot be resolved, the export stops before writing that file.
+
 A parse error can point to an unknown command.
 
 ```json

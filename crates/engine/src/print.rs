@@ -730,7 +730,7 @@ impl Engine {
                     data,
                     allow_empty,
                 } => {
-                    let path = self.path(&xsave.outfile);
+                    let path = self.data_output_path(&xsave.outfile)?;
                     match saves.iter_mut().find(|s| s.0 == path) {
                         Some(save) if save.1 != xsave => {
                             return Err(Error(format!(

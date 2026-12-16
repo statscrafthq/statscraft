@@ -346,6 +346,41 @@ fn data_commit_history_resolves_aliases_and_excludes_checks_and_text_writes() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
+fn an_unresolvable_export_does_not_replace_a_file() {
+    let dir = Workdir::new("removed-folder");
+    let file = dir.0.join("keep.sav");
+    std::fs::write(&file, b"original").unwrap();
+    std::fs::create_dir(dir.0.join("scratch")).unwrap();
+    let out = Command::new("sh")
+        .current_dir(&dir.0)
+        .args([
+            "-c",
+            r#"cd scratch && rmdir ../scratch && exec "$@""#,
+            "run",
+        ])
+        .arg(env!("CARGO_BIN_EXE_statscraft"))
+        .args([
+            "run",
+            "--json",
+            "-e",
+            "DATA LIST FREE / key.\nBEGIN DATA\n4\nEND DATA.\nSAVE OUTFILE='../keep.sav'.",
+        ])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(
+        report["errors"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("cannot resolve the output path")
+    );
+    assert!(report["saved_data_files"].is_null());
+    assert_eq!(std::fs::read(file).unwrap(), b"original");
+}
+
+#[test]
 fn a_stopped_matrix_keeps_tables_and_only_committed_files() {
     let dir = Workdir::new("stopped-matrix");
     let check = |tail, line| {

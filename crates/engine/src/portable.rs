@@ -21,7 +21,7 @@ impl Engine {
         )?;
         let data = self.file_options(data, &command.options, false)?;
         if !self.dry_run {
-            let path = self.path(&command.outfile);
+            let path = self.data_output_path(&command.outfile)?;
             let warnings = data.write_por(&path, command.digits)?;
             self.record_data_file(&path);
             warnings.into_iter().for_each(|w| self.warn(w));
