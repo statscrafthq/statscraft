@@ -40,6 +40,7 @@ pub struct Ggraph {
 #[derive(Debug, Clone, PartialEq)]
 pub struct GraphDataset {
     pub name: String,
+    pub dataset: Option<String>,
     pub items: Vec<GraphItem>,
     /// TRANSFORM=VARSTOCASES: the names of its columns.
     pub to_cases: Option<ToCases>,
@@ -460,6 +461,7 @@ fn items(p: &mut Parser) -> PResult<Vec<GraphItem>> {
 fn graph_dataset(p: &mut Parser) -> PResult<GraphDataset> {
     let mut set = GraphDataset {
         name: String::new(),
+        dataset: None,
         items: Vec::new(),
         to_cases: None,
         listwise: true,
@@ -471,9 +473,11 @@ fn graph_dataset(p: &mut Parser) -> PResult<GraphDataset> {
         if keyword(p, "NAME")? {
             set.name = p.string("the name of the graph dataset in quotes")?;
         } else if keyword(p, "DATASET")? {
-            if !p.eat(Punct::Star) {
-                return Err(not_yet(p.span(), "DATASET with a name"));
-            }
+            set.dataset = if p.eat(Punct::Star) {
+                None
+            } else {
+                Some(p.name("a dataset name or *")?)
+            };
         } else if keyword(p, "VARIABLES")? {
             set.items = items(p)?;
         } else if p.eat_word("DATAFILTER") {

@@ -118,6 +118,66 @@ GGRAPH /GRAPHDATASET NAME=\"h\" VARIABLES=field COUNT()
 }
 
 #[test]
+fn named_graph_sources_keep_their_own_weights_and_ignore_active_views() {
+    let setup = "IF field=3 wt=0.
+EXECUTE.
+DATASET NAME archive.
+NEW FILE.
+DATA LIST FREE / code shard keep.
+BEGIN DATA
+7 1 0
+8 2 0
+END DATA.
+DATASET NAME live.
+SPLIT FILE SEPARATE BY shard.
+";
+    let previous = "BEGIN GPL
+SOURCE: p=userSource(id(\"old\"))
+DATA: field=col(source(p), name(\"field\"), unit.category())
+DATA: count=col(source(p), name(\"COUNT\"))
+GUIDE: text.title(label(\"Archive\"))
+ELEMENT: interval(position(field*count))
+END GPL.
+";
+    let current = "BEGIN GPL
+SOURCE: s=userSource(id(\"new\"))
+DATA: code=col(source(s), name(\"code\"), unit.category())
+DATA: count=col(source(s), name(\"COUNT\"))
+ELEMENT: interval(position(code*count))
+END GPL.
+";
+    let archived = "/GRAPHDATASET NAME=\"old\" DATASET=archive VARIABLES=field COUNT()";
+    for (filter, live, count) in [("", false, 1), ("", true, 3), ("FILTER BY keep.", true, 1)] {
+        let command = if live {
+            format!(
+                "GGRAPH {archived}
+ /GRAPHDATASET NAME=\"new\" DATASET=live VARIABLES=code COUNT()
+ /GRAPHSPEC SOURCE=INLINE /GRAPHSPEC SOURCE=INLINE.
+{previous}{current}"
+            )
+        } else {
+            format!("GGRAPH {archived} /GRAPHSPEC SOURCE=INLINE.\n{previous}")
+        };
+        let (mut e, result) = engine(&format!("{setup}{filter}\n{command}"));
+        result.unwrap();
+        let charts = e.take_charts();
+        assert_eq!(charts.len(), count, "{filter}: {charts:?}");
+        assert_eq!(charts[0].title, "Archive");
+        close(&charts[0].series[0].values, &[4.0, 2.0, 0.0]);
+        for chart in &charts[1..] {
+            assert!(chart.title.contains("shard"), "{}", chart.title);
+            close(&chart.series[0].values, &[1.0]);
+        }
+    }
+
+    let unknown = format!(
+        "GGRAPH {} /GRAPHSPEC SOURCE=INLINE.\n{previous}",
+        archived.replace("DATASET=archive", "DATASET=unknown")
+    );
+    assert!(error(&unknown).contains("unknown"));
+}
+
+#[test]
 fn simple_bar_of_counts_weighs_cases_and_leaves_out_missing_fields() {
     let source = program(
         "field COUNT()",

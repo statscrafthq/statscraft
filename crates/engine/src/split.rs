@@ -288,12 +288,15 @@ impl Engine {
                 ));
             }
         }
-        let result = self.procedure_pass(command);
+        let result = match command {
+            Command::Ggraph(graph) => self.ggraph_pass(command, graph),
+            _ => self.procedure_pass(command),
+        };
         self.bootstrap_run = None;
         result
     }
 
-    fn procedure_pass(&mut self, command: &Command) -> Result<Vec<Table>, Error> {
+    pub(crate) fn procedure_pass(&mut self, command: &Command) -> Result<Vec<Table>, Error> {
         self.begin_pass()?;
         let before = self.dataset.clone();
         // TREE, DETECTANOMALY, OPTIMAL BINNING, MULTIPLE CORRESPONDENCE, CATPCA and the complex samples procedures ignore SPLIT FILE, as

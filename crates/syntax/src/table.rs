@@ -5766,7 +5766,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "GGRAPH",
         summary: "Draw bars, lines, areas, points, pies and histograms from a graph dataset and a GPL program.",
-        syntax: "GGRAPH /GRAPHDATASET NAME=\"name\" VARIABLES=item ... [TRANSFORM=NO | VARSTOCASES(SUMMARY=\"n\" INDEX=\"n\" [HIGH=\"n\" LOW=\"n\"])]\n\
+        syntax: "GGRAPH /GRAPHDATASET NAME=\"name\" [DATASET=* | name] VARIABLES=item ... [TRANSFORM=NO | VARSTOCASES(SUMMARY=\"n\" INDEX=\"n\" [HIGH=\"n\" LOW=\"n\"])]\n\
                  \x20             [MISSING=LISTWISE | VARIABLEWISE] [REPORTMISSING=NO | YES] [CASELIMIT=n]\n\
                  \x20      /GRAPHSPEC SOURCE=INLINE | GPLFILE(\"file\") [LABEL=\"text\"].\n\
                  BEGIN GPL\n\
@@ -5782,7 +5782,10 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  renames them. Keywords are written in full. A function makes one row per\n\
                  combination of the other variables' values; its column is called by its name and arguments joined\n\
                  with underscores (MEAN_price, PTILE_price_90) unless NAME renames it. Without a function every\n\
-                 case with a positive weight is a row, and $CASENUM numbers them. Weights count in every function.\n\
+                 active case with a positive weight is a row, and $CASENUM numbers the cases. Weights count in every function.\n\
+                 DATASET=* or the active dataset's name uses the current case selection and split. A chart whose\n\
+                 sources all use other open datasets is drawn once with those datasets' own weights, including\n\
+                 their zero-weight rows.\n\
                  GMEDIAN and GPTILE take each value as the midpoint of its interval and interpolate on the cumulative\n\
                  weights; a percentile below the first midpoint or above the last is missing.\n\
                  LISTWISE drops a case missing on any listed variable; VARIABLEWISE drops it only from the functions\n\

@@ -7,14 +7,16 @@ Draw bars, lines, areas, points, pies and histograms from a graph dataset and a 
 ## Syntax
 
 ```text
-GGRAPH /GRAPHDATASET NAME="name" VARIABLES=item ... [TRANSFORM=NO | VARSTOCASES(SUMMARY="n" INDEX="n" [HIGH="n" LOW="n"])]
+GGRAPH /GRAPHDATASET NAME="name" [DATASET=* | name] VARIABLES=item ... [TRANSFORM=NO | VARSTOCASES(SUMMARY="n" INDEX="n" [HIGH="n" LOW="n"])]
               [MISSING=LISTWISE | VARIABLEWISE] [REPORTMISSING=NO | YES] [CASELIMIT=n]
        /GRAPHSPEC SOURCE=INLINE | GPLFILE("file") [LABEL="text"].
 ```
 
 BEGIN GPL chart program END GPL.
 
-item: a variable (ALL and TO allowed) with an optional \[NAME="new" LEVEL=SCALE \| NOMINAL \| ORDINAL\], or a function with an optional \[NAME="new"\]: COUNT(), MINIMUM MAXIMUM VALIDN SUM MEAN STDDEV VARIANCE MEDIAN GMEDIAN MODE (var), PTILE GPTILE PLT PGT NLT NGT NLE PLE NEQ PEQ NGE PGE (var, x), PIN NIN (var, low, high), CASEVALUE(var). The interval functions MEANCI MEDIANCI (var, level), MEANSD MEANSE (var, k) and COUNTCI(level) give a value and the two ends of its interval, as the error bars of GRAPH compute them: a level runs from 50 up to but below 100, k is a whole number above 0, and the ends are columns named like the function with \_HIGH and \_LOW added; \[NAME="v" HIGH="h" LOW="l"\] renames them. Keywords are written in full. A function makes one row per combination of the other variables' values; its column is called by its name and arguments joined with underscores (MEAN\_price, PTILE\_price\_90) unless NAME renames it. Without a function every case with a positive weight is a row, and \$CASENUM numbers them. Weights count in every function.
+item: a variable (ALL and TO allowed) with an optional \[NAME="new" LEVEL=SCALE \| NOMINAL \| ORDINAL\], or a function with an optional \[NAME="new"\]: COUNT(), MINIMUM MAXIMUM VALIDN SUM MEAN STDDEV VARIANCE MEDIAN GMEDIAN MODE (var), PTILE GPTILE PLT PGT NLT NGT NLE PLE NEQ PEQ NGE PGE (var, x), PIN NIN (var, low, high), CASEVALUE(var). The interval functions MEANCI MEDIANCI (var, level), MEANSD MEANSE (var, k) and COUNTCI(level) give a value and the two ends of its interval, as the error bars of GRAPH compute them: a level runs from 50 up to but below 100, k is a whole number above 0, and the ends are columns named like the function with \_HIGH and \_LOW added; \[NAME="v" HIGH="h" LOW="l"\] renames them. Keywords are written in full. A function makes one row per combination of the other variables' values; its column is called by its name and arguments joined with underscores (MEAN\_price, PTILE\_price\_90) unless NAME renames it. Without a function every active case with a positive weight is a row, and \$CASENUM numbers the cases. Weights count in every function.
+
+DATASET=\* or the active dataset's name uses the current case selection and split. A chart whose sources all use other open datasets is drawn once with those datasets' own weights, including their zero-weight rows.
 
 GMEDIAN and GPTILE take each value as the midpoint of its interval and interpolate on the cumulative weights; a percentile below the first midpoint or above the last is missing.
 

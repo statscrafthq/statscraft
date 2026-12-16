@@ -140,6 +140,74 @@ impl Engine {
         })
     }
 
+    pub(crate) fn ggraph_pass(
+        &mut self,
+        original: &Command,
+        command: &Ggraph,
+    ) -> Result<Vec<Table>, Error> {
+        let active = |set: &GraphDataset| {
+            set.dataset
+                .as_deref()
+                .is_none_or(|name| self.is_active_name(name))
+        };
+        if command.datasets.iter().all(active) {
+            return self.procedure_pass(original);
+        }
+
+        let mut independent = Ggraph {
+            datasets: command.datasets.clone(),
+            specs: Vec::new(),
+            programs: Vec::new(),
+            skipped: Vec::new(),
+        };
+        let mut dependent = independent.clone();
+        let mut active_order = Vec::new();
+        for (spec, program) in command.specs.iter().zip(&command.programs) {
+            let ids = source_ids(program);
+            let uses_active = ids.is_empty()
+                || ids.iter().any(|id| {
+                    command
+                        .datasets
+                        .iter()
+                        .find(|set| set.name.eq_ignore_ascii_case(id))
+                        .is_some_and(active)
+                });
+            active_order.push(uses_active);
+            let part = if uses_active {
+                &mut dependent
+            } else {
+                &mut independent
+            };
+            part.specs.push(spec.clone());
+            part.programs.push(program.clone());
+        }
+        for name in &command.skipped {
+            self.warn(format!("GGRAPH: {name} is not supported and is skipped"));
+        }
+        let start = self.charts.len();
+        if !independent.specs.is_empty() {
+            self.ggraph(&independent)?;
+        }
+        let mut independent = self.charts.split_off(start).into_iter();
+        let result = if dependent.specs.is_empty() {
+            Ok(Vec::new())
+        } else {
+            self.procedure_pass(&Command::Ggraph(Box::new(dependent)))
+        };
+        let mut dependent = self.charts.split_off(start).into_iter();
+        // Keep specification order for the first group, then append any remaining split charts.
+        self.charts
+            .extend(active_order.into_iter().filter_map(|active| {
+                if active {
+                    dependent.next()
+                } else {
+                    independent.next()
+                }
+            }));
+        self.charts.extend(dependent);
+        result
+    }
+
     pub(crate) fn ggraph(&mut self, command: &Ggraph) -> Result<Vec<Table>, Error> {
         let mut warnings: Vec<String> = command
             .skipped
@@ -147,14 +215,40 @@ impl Engine {
             .map(|s| format!("GGRAPH: {s} is not supported and is skipped"))
             .collect();
         let charts = {
-            let data = self.active()?;
-            let weights = case_weights(data)?;
             let shown = self.shown();
-            let numbers = self.case_numbers.as_deref();
+            let ids: Vec<_> = command.programs.iter().flat_map(source_ids).collect();
+            let has_named = command.datasets.iter().any(|set| {
+                set.dataset
+                    .as_deref()
+                    .is_some_and(|name| !self.is_active_name(name))
+            });
             let sets = command
                 .datasets
                 .iter()
-                .map(|set| build(data, set, weights.as_deref(), &shown, numbers))
+                .filter(|set| !has_named || ids.iter().any(|id| set.name.eq_ignore_ascii_case(id)))
+                .map(|set| {
+                    let source = set
+                        .dataset
+                        .as_deref()
+                        .filter(|name| !self.is_active_name(name));
+                    let (data, numbers) = match source {
+                        Some(name) => (
+                            self.named_dataset(name).ok_or_else(|| {
+                                Error(format!("GGRAPH: DATASET={name} names no open dataset"))
+                            })?,
+                            None,
+                        ),
+                        None => (self.active()?, self.case_numbers.as_deref()),
+                    };
+                    let weights = case_weights(data)?;
+                    build(
+                        data,
+                        set,
+                        (weights.as_deref(), source.is_none()),
+                        &shown,
+                        numbers,
+                    )
+                })
                 .collect::<Result<Vec<_>, _>>()?;
             let mut charts = Vec::new();
             for (spec, program) in command.specs.iter().zip(&command.programs) {
@@ -170,6 +264,27 @@ impl Engine {
         self.charts.extend(charts);
         Ok(Vec::new())
     }
+}
+
+fn source_id(source: &GplExpr) -> Option<String> {
+    match source {
+        GplExpr::Call(f, args) if f == "usersource" => args.iter().find_map(|a| match a {
+            GplExpr::Call(i, v) if i == "id" => strings(v).pop(),
+            _ => None,
+        }),
+        _ => None,
+    }
+}
+
+fn source_ids(program: &GplProgram) -> Vec<String> {
+    program
+        .statements
+        .iter()
+        .filter_map(|statement| match &statement.body {
+            Some(GplExpr::Assign(_, source)) if statement.kind == "SOURCE" => source_id(source),
+            _ => None,
+        })
+        .collect()
 }
 
 fn inline_specs(command: &Ggraph) -> usize {
@@ -411,13 +526,13 @@ type Pairs = Vec<(f64, f64)>;
 fn build<'a>(
     data: &'a Dataset,
     set: &GraphDataset,
-    weights: Option<&[f64]>,
+    (weights, active): (Option<&[f64]>, bool),
     shown: &Shown,
     numbers: Option<&[usize]>,
 ) -> Result<Set<'a>, Error> {
     let weight = |case: usize| weights.map_or(1.0, |w| w[case]);
     let cases: Vec<usize> = (0..data.case_count())
-        .filter(|&c| weight(c) > 0.0)
+        .filter(|&c| !active || weight(c) > 0.0)
         .collect();
     // the variables with their names and whether their user-missing values are categories
     let mut vars: Vec<(Variable, String, bool)> = Vec::new();
@@ -852,16 +967,7 @@ fn settings(
         let skip = |what: &str| format!("{kind} {what} is not supported and is skipped");
         match (kind, body) {
             ("SOURCE", GplExpr::Assign(name, source)) => {
-                let id = match &**source {
-                    GplExpr::Call(f, args) if f == "usersource" => {
-                        args.iter().find_map(|a| match a {
-                            GplExpr::Call(i, v) if i == "id" => strings(v).pop(),
-                            _ => None,
-                        })
-                    }
-                    _ => None,
-                };
-                let Some(id) = id else {
+                let Some(id) = source_id(source) else {
                     return Err(Error(format!(
                         "GGRAPH: line {line}: SOURCE {} is not supported; the chart program \
                          reads a graph dataset with userSource(id(\"name\"))",
