@@ -39,6 +39,7 @@
 //!   (target share in the node) and index (response over the overall share).
 
 mod crt;
+mod crt_wide;
 mod gain;
 mod quest;
 mod rules;
@@ -1630,6 +1631,20 @@ impl Engine {
             Ok(coded)
         };
         let coded = code(&is_train, &case_weight)?;
+        if command.crt && classes.len() > 2 {
+            for predictor in coded.iter().filter(|p| {
+                p.nominal
+                    && (crt::DIRECT_SUBSET_CATEGORIES + 1..=crt::MAX_SUBSET_CATEGORIES)
+                        .contains(&p.labels.len())
+            }) {
+                let width = predictor.labels.len();
+                let partitions = (1_u64 << (width - 1)) - 1;
+                warnings.push(format!(
+                    "CRT predictor {} has {width} categories and up to {partitions} possible splits in a node",
+                    predictor.name
+                ));
+            }
+        }
         // a scale dependent is shifted by its mean, so sums of squares do not cancel
         let (dep_values, dep_shift): (Option<Vec<f64>>, f64) = if scale_dep {
             let values: Vec<f64> = cases
