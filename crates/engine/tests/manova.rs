@@ -1391,6 +1391,101 @@ fn continuous_pmeans_uses_weighted_fits_for_cells_tables_and_plot() {
 }
 
 #[test]
+fn shifted_covariate_keeps_manova_tests_and_estimates_in_their_original_units() {
+    let tables = run(&format!(
+        "{DATA}\nCOMPUTE v=x+1000000.\nMANOVA y1 y2 BY a(1,3) WITH v
+         /PRINT=SIGNIF(MULTIV UNIV) PARAMETERS(ESTIM COR)
+         /PMEANS /RESIDUALS=CASEWISE /DESIGN."
+    ));
+    let regression = "Regression Coefficients";
+    let parameters = "Parameter Estimates";
+    let means = "Observed and Predicted Means";
+    let univ = "Univariate F-tests";
+    let multiv = "Multivariate Tests of Significance";
+    let cases = "Observed and Predicted Values for Each Case";
+    let effect = "WITHIN CELLS Regression (S = 1, M = 0, N = 13) / Pillais";
+    // R's QR fit on the offsets from the stored shifted values, with the estimates
+    // and their covariance transformed to the original covariate scale.
+    check(
+        &tables,
+        &[
+            (regression, "y1 / v", "B", 1.0307505735059),
+            (regression, "y1 / v", "Std. Err.", 0.1966068353148),
+            (regression, "y2 / v", "B", 0.8849343610211),
+            (regression, "y2 / v", "Std. Err.", 0.2463946381716),
+            (parameters, "y1 / CONSTANT / 1", "Coeff.", -1030735.639223),
+            (parameters, "y1 / CONSTANT / 1", "Std. Err.", 196607.8722375),
+            (parameters, "y1 / A / 2", "Coeff.", -2.719222630437),
+            (parameters, "y1 / A / 2", "Std. Err.", 0.5099561122387),
+            (
+                "Covariance Factors of Parameter Estimates",
+                "1",
+                "2",
+                -1330.541042913,
+            ),
+            (means, "y1 / 1", "Adj. Mean", -1030738.358445),
+            (means, "y1 / 1", "Est. Mean", 17.5),
+            (
+                univ,
+                "WITHIN CELLS Regression / y1",
+                "Hypoth. SS",
+                117.2360241052,
+            ),
+            (
+                univ,
+                "WITHIN CELLS Regression / y1",
+                "Error SS",
+                123.6941425615,
+            ),
+            (univ, "A / y1", "Hypoth. SS", 198.6446869067),
+            (univ, "WITHIN CELLS Regression / y1", "F", 27.4858989169),
+            (multiv, effect, "Value", 0.543267789494),
+            (multiv, effect, "Hypoth. DF", 2.0),
+            (multiv, effect, "Error DF", 28.0),
+            (cases, "1 / y1", "Predicted", 17.8841888501),
+        ],
+    );
+}
+
+#[test]
+fn shifted_covariate_below_the_raw_norm_tolerance_is_redundant() {
+    let tables = run(&format!(
+        "{DATA}\nCOMPUTE v=x+1000000000.\nMANOVA y1 y2 BY a(1,3) WITH v
+         /PRINT=SIGNIF(MULTIV UNIV) PARAMETERS(ESTIM)
+         /RESIDUALS=CASEWISE /DESIGN."
+    ));
+    let regression = tables
+        .iter()
+        .find(|t| t.title == "Regression Coefficients")
+        .unwrap();
+    assert_eq!(row_keys(regression), ["y1 / v", "y2 / v"]);
+    assert!(
+        regression
+            .rows
+            .iter()
+            .all(|row| matches!(row.get(2), None | Some(Cell::Empty)))
+    );
+    // At this shift R's default QR keeps three columns. The fit is the factor-only fit.
+    check(
+        &tables,
+        &[
+            (
+                "Parameter Estimates",
+                "y1 / CONSTANT / 1",
+                "Coeff.",
+                20.37055555555555,
+            ),
+            (
+                "Observed and Predicted Values for Each Case",
+                "1 / y1",
+                "Predicted",
+                17.5,
+            ),
+        ],
+    );
+}
+
+#[test]
 fn continuous_pmeans_fits_each_split_with_its_own_nonempty_cells() {
     let tables = run(&format!(
         "{DATA}\nCOMPUTE g = (y3 > 12).\nSORT CASES BY g.\nSPLIT FILE BY g.\n\
