@@ -1,1 +1,0 @@
-[MANOVA](docs/commands/manova.md) keeps estimable continuous terms and their interactions in DESIGN when the predictor is far from zero. UNIQUE and SEQUENTIAL tests retain the meaning of the original terms in either order. If dropping a term raises the numerical rank, MANOVA reports both ranks and leaves the affected tests empty.

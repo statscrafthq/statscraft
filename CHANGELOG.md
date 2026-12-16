@@ -4,6 +4,14 @@
 then at most five one-line bullets of the main visible changes. No option-by-option lists,
 no test or verification notes, no comparisons with other software, no internal history. -->
 
+## 0.66.3 (2026-12-16)
+
+Statscraft improves estimates and tests for models with large predictor offsets.
+
+* MANOVA keeps estimable continuous terms and interactions in DESIGN. If omitting a term raises the numerical rank, MANOVA explains why the affected tests are unavailable.
+* NLR and CNLR give more accurate standard errors and confidence intervals, including for models with active constraints.
+* CURVEFIT warns when an estimate or standard error is too large or too small to report after conversion from the log scale. Other results remain available.
+
 ## 0.66.2 (2026-12-16)
 
 Statscraft improves tests and estimates for models that combine a group with a predictor far from zero.
