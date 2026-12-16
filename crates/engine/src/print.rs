@@ -192,7 +192,7 @@ fn encode(text: &str, encoding: Option<&str>, bom: bool) -> Result<Vec<u8>, Erro
     };
     Ok(match codec.name() {
         "UTF-8" => {
-            let mut bytes = if bom && !encoding.is_some_and(|s| s.eq_ignore_ascii_case("LOCALE")) {
+            let mut bytes = if bom {
                 vec![0xEF, 0xBB, 0xBF]
             } else {
                 Vec::new()
@@ -702,6 +702,15 @@ impl Engine {
                     lines,
                 } => {
                     let path = self.path(&file);
+                    // Path equality ignores a final slash or dot, but a file cannot have either.
+                    let raw = path.as_os_str().as_encoded_bytes();
+                    if path.file_name().is_none()
+                        || raw.ends_with(b"/")
+                        || raw.ends_with(b"/.")
+                        || (cfg!(windows) && (raw.ends_with(b"\\") || raw.ends_with(b"\\.")))
+                    {
+                        return Err(Error(format!("{} requires a directory", path.display())));
+                    }
                     let at = *text_paths.entry(path.clone()).or_insert_with(|| {
                         let destination = output_entry(path.clone());
                         match texts.iter().position(|t| {
@@ -712,7 +721,10 @@ impl Engine {
                                 texts.push(TextFile {
                                     path: path.clone(),
                                     entry: destination,
-                                    default_bom: !carriage || encoding.is_some(),
+                                    default_bom: (!carriage || encoding.is_some())
+                                        && !encoding
+                                            .as_deref()
+                                            .is_some_and(|s| s.eq_ignore_ascii_case("LOCALE")),
                                     encoding: encoding.clone(),
                                     bom: None,
                                     text: String::new(),

@@ -135,7 +135,7 @@ fn shared_text_destinations_require_compatible_encodings() {
     let syntax = |first: &str, second: &str| {
         format!(
             "WRITE OUTFILE='lines.txt' ENCODING='{first}' /id (F1).\n\
-         WRITE OUTFILE='./lines.txt' ENCODING='{second}' /id (F1).\nEXECUTE."
+             WRITE OUTFILE='./lines.txt' ENCODING='{second}' /id (F1).\nEXECUTE."
         )
     };
     for pair in [("UTF8", "UTF16LE"), ("UTF16LE", "UTF8")] {
@@ -149,6 +149,15 @@ fn shared_text_destinations_require_compatible_encodings() {
         .flat_map(u16::to_le_bytes)
         .collect();
     assert_eq!(std::fs::read(file).unwrap(), expected);
+    for (first, second) in [("LOCALE", "UTF8"), ("UTF8", "LOCALE")] {
+        let marked =
+            syntax(first, second).replace("/id (F1).\nEXECUTE.", "BOM=YES /id (F1).\nEXECUTE.");
+        run(&mut s, &marked);
+        assert_eq!(
+            std::fs::read(dir.join("lines.txt")).unwrap(),
+            b"\xef\xbb\xbf1\n1\n2\n2\n3\n3\n"
+        );
+    }
     std::fs::remove_dir_all(dir).unwrap();
 }
 

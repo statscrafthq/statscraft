@@ -356,6 +356,8 @@ fn a_directory_operand_never_replaces_the_file_before_the_dot() {
         "XSAVE OUTFILE='keep.sav/.'.",
         "SORT CASES BY key /OUTFILE='keep.sav/.'.",
         "WRITE OUTFILE='keep.sav/.' /key.",
+        "WRITE OUTFILE='keep.sav' /key.\nWRITE OUTFILE='keep.sav/.' /key.",
+        "WRITE OUTFILE='keep.sav' /key.\nWRITE OUTFILE='keep.sav/' /key.",
     ] {
         let syntax = format!("DATA LIST FREE / key.\nBEGIN DATA\n4\nEND DATA.\n{command}");
         let out = dir.run(&["run", "--json", "-e", &syntax]);
