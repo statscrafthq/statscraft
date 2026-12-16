@@ -103,14 +103,19 @@ fn do_repeat_takes_its_body_up_to_end_repeat() {
     };
     assert!(repeat.print);
     assert_eq!(repeat.body.len(), 4);
-    let values = |n: &[f64]| RepeatList::Values(n.iter().map(|v| Value::Number(*v)).collect());
+    let item = |value, number_spelling| RepeatValue {
+        value,
+        number_spelling,
+    };
+    let values =
+        |n: &[f64]| RepeatList::Values(n.iter().map(|v| item(Value::Number(*v), None)).collect());
     assert_eq!(repeat.lists[1], ("b".into(), values(&[1.0, 2.0, 3.0])));
     assert_eq!(
         repeat.lists[2].1,
         RepeatList::Values(vec![
-            Value::String("p".into()),
-            Value::Number(-2.5),
-            Value::String("q".into())
+            item(Value::String("p".into()), None),
+            item(Value::Number(-2.5), Some("-2.5".into())),
+            item(Value::String("q".into()), None)
         ])
     );
     // the body is checked with the first item of each list, at its own lines
@@ -145,7 +150,10 @@ fn xsave_is_rejected_at_its_command_inside_do_repeat() {
 #[test]
 fn substitution_replaces_stand_ins_after_the_command_name() {
     let raw = &split_commands("COMPUTE compute = a + b.").unwrap()[0];
-    let a = RepeatItem::Value(Value::Number(-1.0));
+    let a = RepeatItem::Value(RepeatValue {
+        value: Value::Number(-1.0),
+        number_spelling: Some("-001".into()),
+    });
     let compute = RepeatItem::Name("x".into());
     let done = substitute(raw, &[("A", &a), ("compute", &compute)]);
     assert_eq!(command_text(&done), "COMPUTE x = - 1 + b");

@@ -218,6 +218,12 @@ impl<'a> Parser<'a> {
 
     /// A numeric literal whose spelling matters if the caller compares it to text.
     pub fn spelled_number(&mut self) -> Option<(f64, String)> {
+        let (value, text, length) = self.peek_spelled_number()?;
+        self.pos += length;
+        Some((value, text))
+    }
+
+    pub fn peek_spelled_number(&self) -> Option<(f64, String, usize)> {
         let sign = match self.peek()? {
             TokenKind::Punct(Punct::Minus) => "-",
             TokenKind::Punct(Punct::Plus) => "+",
@@ -229,10 +235,10 @@ impl<'a> Parser<'a> {
             return None;
         };
         let text = token.number_spelling.as_deref()?;
-        self.pos += signed + 1;
         Some((
             if sign == "-" { -value } else { value },
             format!("{sign}{text}"),
+            signed + 1,
         ))
     }
 

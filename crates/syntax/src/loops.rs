@@ -2,11 +2,11 @@
 //! DO REPEAT bodies.
 
 use crate::ast::{
-    Command, DoRepeat, LoopHeader, LoopIndex, RepeatList, Value, VarItem, VectorSpec,
+    Command, DoRepeat, LoopHeader, LoopIndex, RepeatList, RepeatValue, Value, VarItem, VectorSpec,
     VectorVariables,
 };
 use crate::commands::format;
-use crate::error::SyntaxError;
+use crate::error::{Span, SyntaxError};
 use crate::lexer::{Punct, Token, TokenKind};
 use crate::parser::{PResult, Parser};
 use crate::split::RawCommand;
@@ -18,7 +18,9 @@ fn repeat_list(p: &mut Parser) -> PResult<RepeatList> {
         return Ok(RepeatList::Variables(p.var_list()?));
     }
     let mut values = Vec::new();
-    while let Some(value) = p.value() {
+    loop {
+        let number_spelling = p.peek_spelled_number().map(|(_, text, _)| text);
+        let Some(value) = p.value() else { break };
         if let Value::Number(low) = value
             && p.eat_word("TO")
         {
@@ -33,9 +35,15 @@ fn repeat_list(p: &mut Parser) -> PResult<RepeatList> {
                     "a value range of DO REPEAT goes from a whole number up to a larger one",
                 ));
             }
-            values.extend((low as i64..=high as i64).map(|n| Value::Number(n as f64)));
+            values.extend((low as i64..=high as i64).map(|n| RepeatValue {
+                value: Value::Number(n as f64),
+                number_spelling: None,
+            }));
         } else {
-            values.push(value);
+            values.push(RepeatValue {
+                value,
+                number_spelling,
+            });
         }
         p.eat(Punct::Comma);
     }
@@ -189,14 +197,40 @@ pub(crate) fn vector(p: &mut Parser) -> PResult<Command> {
 }
 
 /// The tokens that stand for one item of a replacement list.
-fn replacement(item: &RepeatItem) -> Vec<TokenKind> {
-    match item {
-        RepeatItem::Name(name) => vec![TokenKind::Word(name.clone())],
-        RepeatItem::Value(Value::Number(n)) if *n < 0.0 => {
-            vec![TokenKind::Punct(Punct::Minus), TokenKind::Number(-n)]
-        }
-        RepeatItem::Value(Value::Number(n)) => vec![TokenKind::Number(*n)],
-        RepeatItem::Value(Value::String(s)) => vec![TokenKind::Str(s.clone())],
+fn replacement(item: &RepeatItem, span: Span, keep_spelling: bool) -> Vec<Token> {
+    let token = |kind| Token {
+        kind,
+        span,
+        number_spelling: None,
+    };
+    let value = match item {
+        RepeatItem::Name(name) => return vec![token(TokenKind::Word(name.clone()))],
+        RepeatItem::Value(value) => value,
+    };
+    let n = match &value.value {
+        Value::String(s) => return vec![token(TokenKind::Str(s.clone()))],
+        Value::Number(n) => *n,
+    };
+    let written = if keep_spelling {
+        value.number_spelling.as_deref()
+    } else {
+        None
+    };
+    let negative = n < 0.0 || written.is_some_and(|s| s.starts_with('-'));
+    let magnitude = if negative { n.abs() } else { n };
+    let number_spelling = keep_spelling.then(|| match written {
+        Some(text) => text.trim_start_matches('-').into(),
+        None => magnitude.to_string().into_boxed_str(),
+    });
+    let number = Token {
+        kind: TokenKind::Number(magnitude),
+        span,
+        number_spelling,
+    };
+    if negative {
+        vec![token(TokenKind::Punct(Punct::Minus)), number]
+    } else {
+        vec![number]
     }
 }
 
@@ -204,7 +238,7 @@ fn replacement(item: &RepeatItem) -> Vec<TokenKind> {
 #[derive(Debug, Clone, PartialEq)]
 pub enum RepeatItem {
     Name(String),
-    Value(Value),
+    Value(RepeatValue),
 }
 
 /// A command of a DO REPEAT body with every stand-in after its name replaced by its item.
@@ -214,20 +248,14 @@ pub fn substitute(raw: &RawCommand, items: &[(&str, &RepeatItem)]) -> RawCommand
         _ => 0,
     };
     let mut tokens: Vec<Token> = raw.tokens[..used].to_vec();
+    let keep_spelling = matches!(raw.name.as_str(), "GGRAPH" | "DO REPEAT");
     for token in &raw.tokens[used..] {
         let found = match &token.kind {
             TokenKind::Word(word) => items.iter().find(|(n, _)| n.eq_ignore_ascii_case(word)),
             _ => None,
         };
         match found {
-            Some((_, item)) => tokens.extend(replacement(item).into_iter().map(|kind| Token {
-                number_spelling: match (&kind, raw.name.as_str()) {
-                    (TokenKind::Number(n), "GGRAPH") => Some(n.to_string().into_boxed_str()),
-                    _ => None,
-                },
-                kind,
-                span: token.span,
-            })),
+            Some((_, item)) => tokens.extend(replacement(item, token.span, keep_spelling)),
             None => tokens.push(token.clone()),
         }
     }
@@ -239,13 +267,16 @@ pub fn substitute(raw: &RawCommand, items: &[(&str, &RepeatItem)]) -> RawCommand
 
 /// A command as text, its tokens separated by blanks.
 pub fn command_text(raw: &RawCommand) -> String {
-    let text = |kind: &TokenKind| match kind {
+    let text = |token: &Token| match &token.kind {
         TokenKind::Word(w) => w.clone(),
-        TokenKind::Number(n) => n.to_string(),
+        TokenKind::Number(n) => match (raw.name.as_str(), &token.number_spelling) {
+            ("GGRAPH", Some(spelling)) => spelling.to_string(),
+            _ => n.to_string(),
+        },
         TokenKind::Str(s) => format!("'{}'", s.replace('\'', "''")),
         TokenKind::Punct(p) => p.as_str().to_string(),
     };
-    let words: Vec<String> = raw.tokens.iter().map(|t| text(&t.kind)).collect();
+    let words: Vec<String> = raw.tokens.iter().map(text).collect();
     words.join(" ")
 }
 
