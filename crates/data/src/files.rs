@@ -214,7 +214,7 @@ where
             && meta.permissions().readonly()
         {
             let mut permissions = meta.permissions();
-            permissions.set_readonly(false);
+            set_write_mode(&mut permissions, false);
             let _ = std::fs::set_permissions(&part, permissions);
         }
         let _ = std::fs::remove_file(&part);
