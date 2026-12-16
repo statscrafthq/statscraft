@@ -979,6 +979,48 @@ fn dictionary_reads_quoted_dates_and_time_ranges() {
 }
 
 #[test]
+fn missing_date_and_time_ranges_mix_numeric_and_quoted_bounds() {
+    let mut s = Session::default();
+    run(
+        &mut s,
+        "DATA LIST LIST /day clock raw (F20) text (A14).\nBEGIN DATA\n0 0 0 marker\nEND DATA.\n\
+         FORMATS day (DATE11) clock (TIME8).\n\
+         MISSING VALUES day (13646534400 THRU '25-MAR-2015') / clock ('1:00:00' THRU 7200).",
+    );
+    let data = s.dataset().unwrap();
+    let day = data.variable("day").unwrap();
+    assert!(!day.is_user_missing(13_646_534_399.0));
+    assert!(day.is_user_missing(13_646_534_400.0));
+    assert!(day.is_user_missing(13_646_620_800.0));
+    assert!(!day.is_user_missing(13_646_620_801.0));
+    let clock = data.variable("clock").unwrap();
+    assert!(!clock.is_user_missing(3599.0));
+    assert!(clock.is_user_missing(3600.0));
+    assert!(clock.is_user_missing(7200.0));
+    assert!(!clock.is_user_missing(7201.0));
+    let before = data.clone();
+    for bad in [
+        "raw (0 THRU '25-MAR-2015')",
+        "day ('32-MAR-2015' THRU 13646620800)",
+        "text ('a' THRU 2)",
+    ] {
+        assert!(s.run(&format!("MISSING VALUES {bad}."), None).is_err());
+        assert!(s.dataset().unwrap() == &before);
+    }
+    run(
+        &mut s,
+        "MISSING VALUES day ('25-MAR-2015' THRU HI) / clock (LO THRU '1:00:00').",
+    );
+    let data = s.dataset().unwrap();
+    assert!(
+        data.variable("day")
+            .unwrap()
+            .is_user_missing(13_646_620_801.0)
+    );
+    assert!(data.variable("clock").unwrap().is_user_missing(3599.0));
+}
+
+#[test]
 fn overwidth_string_value_labels_warn_and_keep_whole_characters() {
     let mut s = Session::default();
     run(&mut s, "STRING hull (A3).");

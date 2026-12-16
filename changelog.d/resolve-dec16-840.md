@@ -8,3 +8,4 @@
 * PRINT and WRITE handle system variables, early column skips, and shared formats with relative spacing. WRITE adds a Unicode byte order mark by default, and DATA LIST skips a leading UTF-8 mark.
 * An error writing a file at END MATRIX points to the statement that requested the file.
 * SAVE requires a version number after an explicit equals sign.
+* MISSING VALUES accepts a mix of numeric and quoted date or time endpoints.

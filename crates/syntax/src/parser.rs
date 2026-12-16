@@ -227,29 +227,55 @@ impl<'a> Parser<'a> {
     /// A value or a range such as `1 THRU 5`, `LOWEST THRU 0` or `90 THRU HIGHEST`.
     /// None when the next token starts neither.
     pub fn value_or_range(&mut self) -> PResult<Option<MissingValue>> {
+        self.value_or_range_with_quotes(false)
+    }
+
+    pub(crate) fn value_or_range_with_quotes(
+        &mut self,
+        quoted: bool,
+    ) -> PResult<Option<MissingValue>> {
         let low = if self.eat_word("LO") || self.eat_keyword("LOWEST") {
-            Bound::Lowest
+            None
         } else {
             match self.value() {
-                Some(Value::Number(n)) => Bound::Number(n),
-                Some(text) => return Ok(Some(MissingValue::Value(text))),
+                Some(text @ Value::String(_)) if !quoted => {
+                    return Ok(Some(MissingValue::Value(text)));
+                }
+                Some(value) => Some(value),
                 None => return Ok(None),
             }
         };
         if !self.eat_keyword("THRU") {
             return match low {
-                Bound::Number(n) => Ok(Some(MissingValue::Value(Value::Number(n)))),
-                _ => Err(self.unexpected(&["THRU"])),
+                Some(value) => Ok(Some(MissingValue::Value(value))),
+                None => Err(self.unexpected(&["THRU"])),
             };
         }
         let high = if self.eat_word("HI") || self.eat_keyword("HIGHEST") {
-            Bound::Highest
+            None
+        } else if quoted {
+            Some(
+                self.value()
+                    .ok_or_else(|| self.unexpected(&["a number", "a quoted value", "HIGHEST"]))?,
+            )
         } else if let Some(n) = self.number() {
-            Bound::Number(n)
+            Some(Value::Number(n))
         } else {
             return Err(self.unexpected(&["a number", "HIGHEST"]));
         };
-        Ok(Some(MissingValue::Range(low, high)))
+        Ok(Some(match (low, high) {
+            (low @ Some(Value::String(_)), high) | (low, high @ Some(Value::String(_))) => {
+                MissingValue::QuotedRange(low, high)
+            }
+            (low, high) => {
+                let bound = |value, open| match value {
+                    Some(Value::Number(n)) => Bound::Number(n),
+                    None => open,
+                    Some(Value::String(_)) => unreachable!("quoted ends handled above"),
+                };
+                MissingValue::Range(bound(low, Bound::Lowest), bound(high, Bound::Highest))
+            }
+        }))
     }
 
     /// One or more of: a name, `a TO b`, `ALL`. Commas between items are optional.

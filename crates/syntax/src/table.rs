@@ -570,7 +570,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  range: low THRU high, LOWEST THRU high, low THRU HIGHEST (LO and HI also work).\n\
                  Empty parentheses clear the missing values. ALL names every variable; with values they must all\n\
                  be numeric or all strings, and ALL () clears them all. A string missing value holds at most 8\n\
-                 bytes. A date or time may be quoted in the variable's format, including at the ends of a range.",
+                 bytes. A date or time may be quoted in the variable's format. Range ends may mix\n\
+                 numbers and quoted dates or times.",
         example: "MISSING VALUES q1 q2 (98, 99) / income (LOWEST THRU -1, 999999) / plan ().",
         parse: commands::missing_values,
     },

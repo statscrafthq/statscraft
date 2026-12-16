@@ -2577,9 +2577,9 @@ fn missing(
         Bound::Number(n) => *n,
     };
     let (mut numbers, mut strings, mut range) = (Vec::new(), Vec::new(), None);
-    let read_end = |text: &Option<String>, default| match text {
+    let read_end = |value: &Option<syntax::Value>, default| match value {
         None => Ok(default),
-        Some(text) => match read(&syntax::Value::String(text.clone()))? {
+        Some(value) => match read(value)? {
             Value::Number(number) => Ok(number),
             Value::String(_) => Err(Error(
                 "quoted range ends require a date or time variable".into(),
