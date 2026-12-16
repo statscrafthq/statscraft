@@ -4,6 +4,13 @@
 then at most five one-line bullets of the main visible changes. No option-by-option lists,
 no test or verification notes, no comparisons with other software, no internal history. -->
 
+## 0.66.4 (2026-12-17)
+
+Statscraft improves multinomial logistic regression when a predictor has a large offset.
+
+* NOMREG keeps estimable group slopes and their standard errors in either term order, including in stepwise fits.
+* Models without an intercept can use a full set of group indicators to account for a common offset.
+
 ## 0.66.3 (2026-12-16)
 
 Statscraft improves estimates and tests for models with large predictor offsets.
