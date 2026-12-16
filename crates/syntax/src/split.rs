@@ -158,10 +158,22 @@ fn build(lines: &[(u32, &str)], end: Span) -> Option<Result<RawCommand, SyntaxEr
         lexer.glued_words = tokens.is_empty();
         match lexer.next_token() {
             Ok(Some(token)) => {
-                if tokens.is_empty()
-                    && matches!(&token.kind, TokenKind::Word(w) if matches_keyword(w, "GGRAPH"))
-                {
-                    lexer.keep_number_spelling = true;
+                match (tokens.as_slice(), &token.kind) {
+                    ([], TokenKind::Word(w)) if matches_keyword(w, "GGRAPH") => {
+                        lexer.keep_number_spelling = true;
+                    }
+                    (
+                        [
+                            Token {
+                                kind: TokenKind::Word(first),
+                                ..
+                            },
+                        ],
+                        TokenKind::Word(w),
+                    ) if first.eq_ignore_ascii_case("DO") && matches_keyword(w, "REPEAT") => {
+                        lexer.keep_number_spelling = true;
+                    }
+                    _ => {}
                 }
                 tokens.push(token);
             }

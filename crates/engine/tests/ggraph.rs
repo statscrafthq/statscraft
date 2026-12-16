@@ -330,6 +330,77 @@ ELEMENT: interval(position(code*v))",
     close(&chart.series[0].values, &[22.0, 3.0, 4.0]);
 }
 
+#[test]
+fn datafilter_keeps_the_spelling_of_do_repeat_literals() {
+    let setup = "NEW FILE.
+DATA LIST LIST / code (A8) mass (F1).
+BEGIN DATA
+001 4
+1 2
+-003 6
+-3 3
+-0 7
+0 8
+1e+1 5
+10 9
+END DATA.
+WEIGHT BY mass.
+";
+    let graph = |value: &str| {
+        program(
+            &format!("code COUNT() DATAFILTER=code(VALUES={value} UNLABELED=EXCLUDE)"),
+            "DATA: code=col(source(s), name(\"code\"))
+DATA: n=col(source(s), name(\"COUNT\"))
+ELEMENT: interval(position(code*n))",
+        )
+    };
+    for (literal, expected, weight) in [
+        ("001", "001", 4.0),
+        ("-003", "-003", 6.0),
+        ("-0", "-0", 7.0),
+        ("1e+1", "1e+1", 5.0),
+        ("001 TO 001", "1", 2.0),
+    ] {
+        let direct = one(&format!("{setup}{}", graph(expected)));
+        assert_eq!(labels(&direct), [expected]);
+        close(&direct.series[0].values, &[weight]);
+
+        let (mut e, result) = engine(setup);
+        result.unwrap();
+        let tables = run(
+            &mut e,
+            &format!(
+                "DO REPEAT pick={literal}.
+{}END REPEAT PRINT.",
+                graph("pick")
+            ),
+        );
+        let charts = e.take_charts();
+        assert_eq!(charts.len(), 1);
+        assert_eq!(labels(&charts[0]), [expected]);
+        close(&charts[0].series[0].values, &[weight]);
+        let Cell::Text(expanded) = &tables[0].rows[0][0] else {
+            panic!("expected generated syntax")
+        };
+        let printed = expected
+            .strip_prefix('-')
+            .map_or_else(|| expected.to_string(), |n| format!("- {n}"));
+        assert!(
+            expanded.contains(&format!("VALUES = {printed} UNLABELED")),
+            "{expanded}"
+        );
+    }
+
+    let nested = one(&format!(
+        "{setup}DO REPEAT outer=001.
+DO REPEAT inner=outer.
+{}END REPEAT.
+END REPEAT.",
+        graph("inner")
+    ));
+    close(&nested.series[0].values, &[4.0]);
+}
+
 const RESPONSES: &str = "NEW FILE.
 DATA LIST FREE / d1 d2 a b c d mass y.
 BEGIN DATA

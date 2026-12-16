@@ -710,7 +710,14 @@ pub enum RepeatList {
     /// Existing variables, or names of new ones (`v1 TO v5` counts up).
     Variables(Vec<VarItem>),
     /// Numbers or strings; `1 TO 5` is already counted out.
-    Values(Vec<Value>),
+    Values(Vec<RepeatValue>),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RepeatValue {
+    pub value: Value,
+    /// The spelling of an explicit number, including its sign. Generated values have none.
+    pub number_spelling: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
