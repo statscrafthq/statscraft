@@ -1,0 +1,1 @@
+[CURVEFIT](docs/commands/curvefit.md) now warns when converting a coefficient or its standard error from the log scale would overflow or round a positive value to zero. Only the affected cells are left empty. Tests and predictions still use the fitted model.
