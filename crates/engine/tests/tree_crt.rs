@@ -1787,7 +1787,7 @@ fn wide_nominal_crt_uses_costs_priors_and_both_twoing_criteria() {
     // Independent enumeration with the prior-adjusted child proportions. The Gini
     // criteria need not choose the same subset when the costs change.
     for (impurity, costs, gain, left_size) in [
-        ("GINI", "", 0.01768029416196000, 135.0),
+        ("GINI", "", 0.017_680_294_161_96, 135.0),
         (
             "GINI",
             "/COSTS CUSTOM=1 2 [2] 1 3 [4] 2 3 [3] 3 1 [2]",
@@ -1860,6 +1860,45 @@ fn wide_nominal_crt_keeps_the_first_tied_cut_across_extreme_influence_scales() {
         );
         assert!(engine.warnings().iter().any(|w| w.contains("2147483647")));
     }
+}
+
+#[test]
+fn wide_nominal_crt_retains_a_small_child_opposite_a_large_weight() {
+    let mut engine = pure_wide_categories(21);
+    let anchor = 1_u64 << 58;
+    let tables = run(
+        &mut engine,
+        &format!(
+            "COMPUTE outcome = 2.
+             IF group = 1 outcome = 1.
+             IF group > 11 outcome = 3.
+             COMPUTE frequency = 1.
+             IF group = 1 frequency = {anchor}.
+             COMPUTE impact = 1.
+             WEIGHT BY frequency.
+             TREE outcome [n] BY group [n] /METHOD TYPE=CRT /INFLUENCE impact
+             /GROWTHLIMIT MAXDEPTH=1 MINPARENTSIZE=21 MINCHILDSIZE=20
+             /CRT MINIMPROVEMENT=1e-20 /PRINT TREETABLE /TREE DISPLAY=NONE."
+        ),
+    );
+    let tree = table(&tables, "Tree Table");
+    let n = tree.columns.iter().rposition(|name| name == "N").unwrap();
+    let anchor = anchor as f64;
+    assert_eq!(tree.rows.len(), 3);
+    assert_eq!(number(&tree.rows[1][n]), anchor);
+    assert_eq!(number(&tree.rows[2][n]), 20.0);
+    for (class, count) in [0.0, 10.0, 10.0].into_iter().enumerate() {
+        assert_eq!(number(&tree.rows[2][3 + 2 * class]), count);
+    }
+
+    // The only eligible partition has class proportions (1, 0, 0) and (0, 1/2, 1/2).
+    // Their squared distance is 3/2, multiplied by the product of the child shares.
+    let expected_gain = 30.0 * anchor / (anchor + 20.0).powi(2);
+    close(
+        number(&tree.rows[0][column(tree, "Improvement")]),
+        expected_gain,
+        1e-10,
+    );
 }
 
 #[test]
