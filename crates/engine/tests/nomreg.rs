@@ -1304,6 +1304,55 @@ fn nomreg_slopes_alone_keep_the_common_intercept() {
 }
 
 #[test]
+fn nomreg_group_slopes_keep_their_rank_in_different_units() {
+    // Rescaling group 3 changes only its slope and SE in the unshifted R fit.
+    // Relabel the same group to put its column first as well as last.
+    for (labels, small) in [("g", 3), ("4-g", 1)] {
+        let t = crate::common::run_on(
+            SHIFTED,
+            &format!(
+                "COMPUTE z=x.
+IF (g=3) z=x*1E-7.
+COMPUTE h={labels}.
+NOMREG nom BY h WITH z /MODEL=h*z /PRINT=PARAMETER MFI KERNEL."
+            ),
+        );
+        kernel(&t, 97.3466925529951, 6.0);
+        let row = format!("1 / [h={small}] * z");
+        check_shifted(&t, PE, &row, "B", 0.319506751934988 / 1e-7);
+        check_shifted(&t, PE, &row, "Std. Error", 0.60371108133856 / 1e-7);
+        check_shifted(&t, PE, "2 / [h=2] * z", "B", 0.897571086527605);
+        check_shifted(&t, PE, "2 / [h=2] * z", "Std. Error", 0.50892341465287);
+    }
+}
+
+#[test]
+fn nomreg_group_slope_basis_uses_the_fit_weights() {
+    // At equal weights the relative pivot is 3/7 for the last slope and
+    // 4/7 for the sum. With w the same pivots are 5/7 and 2/7.
+    let data = "DATA LIST FREE /g x y w.
+BEGIN DATA
+1 1 1 9
+1 1 2 9
+1 3 1 9
+1 3 2 9
+2 2 1 2
+2 2 2 2
+END DATA.
+";
+    for (weight, n) in [("", 6.0), ("WEIGHT BY w.", 40.0)] {
+        let t = crate::common::run_on(
+            data,
+            &format!(
+                "{weight}
+NOMREG y BY g WITH x /MODEL=g*x /CRITERIA=SINGULAR(.5) /PRINT=MFI KERNEL."
+            ),
+        );
+        kernel(&t, 2.0 * n * std::f64::consts::LN_2, 2.0);
+    }
+}
+
+#[test]
 fn nomreg_indicators_supply_a_constant_without_an_intercept() {
     for model in ["g xb", "xb g"] {
         let t = shifted(&format!("{model} /INTERCEPT=EXCLUDE"));

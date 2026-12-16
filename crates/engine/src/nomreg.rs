@@ -273,10 +273,40 @@ impl Model {
         (info, g)
     }
 
+    /// Adding the earlier slopes leaves the residual pivot unchanged. Prefer
+    /// the sum only when it reduces the pivot's reference sum of squares.
+    fn prefer_slope_sum(&self, effect: &Effect, last: usize, weights: &[f64]) -> bool {
+        let rows: Vec<_> = self
+            .x
+            .iter()
+            .zip(weights)
+            .filter(|&(_, &w)| w > 0.0)
+            .map(|(row, &w)| ([row[last], row[effect.range()].iter().sum::<f64>()], w))
+            .collect();
+        let Some(&(anchor, largest_weight)) = rows.iter().max_by(|a, b| a.1.total_cmp(&b.1)) else {
+            return false;
+        };
+        // Use common units before squaring and center the differences from
+        // an observed row so a large offset does not hide a small spread.
+        let largest = rows
+            .iter()
+            .fold(0.0_f64, |m, (v, _)| m.max(v[0].abs()).max(v[1].abs()));
+        let scale = crate::matrix_functions::unit_scale(largest);
+        let total = rows.iter().map(|(_, w)| w / largest_weight).sum::<f64>();
+        let squares = |j: usize| {
+            let offsets = rows
+                .iter()
+                .map(|(v, w)| (v[j] * scale - anchor[j] * scale, w / largest_weight));
+            let mean = offsets.clone().map(|(x, w)| w * x).sum::<f64>() / total;
+            offsets.map(|(x, w)| w * (x - mean).powi(2)).sum::<f64>()
+        };
+        squares(1) < squares(0)
+    }
+
     /// Express each working column as a combination of raw columns in this fit.
     /// Only the last member of a combination changes, so an exact alias still
     /// leaves the first independent columns in place.
-    fn basis(&self, cols: &[usize], centred: bool) -> Vec<Vec<(usize, f64)>> {
+    fn basis(&self, cols: &[usize], centred: bool, weights: &[f64]) -> Vec<Vec<(usize, f64)>> {
         let mut terms: Vec<_> = (0..cols.len()).map(|i| vec![(i, 1.0)]).collect();
         let mut position = vec![None; self.x[0].len()];
         for (k, &col) in cols.iter().enumerate() {
@@ -369,7 +399,7 @@ impl Model {
                 && let Some(group) = e.range().map(|j| position[j]).collect::<Option<Vec<_>>>()
             {
                 let last = *group.iter().max().expect("observed cells");
-                if terms[last].len() == 1 {
+                if terms[last].len() == 1 && self.prefer_slope_sum(e, cols[last], weights) {
                     terms[last] = group.into_iter().map(|i| (i, 1.0)).collect();
                 }
             }
@@ -381,7 +411,7 @@ impl Model {
         let weights: Vec<f64> = self.n.iter().map(|r| r.iter().sum()).collect();
         let total: f64 = weights.iter().sum();
         let centred = intercept && wanted.first() == Some(&0);
-        self.basis(wanted, centred)
+        self.basis(wanted, centred, &weights)
             .into_iter()
             .enumerate()
             .map(|(a, mut raw)| {
