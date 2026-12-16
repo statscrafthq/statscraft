@@ -1921,6 +1921,10 @@ impl Engine {
                 }
                 return self.procedure(command);
             }
+            Command::Ggraph(command) if command.specs.iter().any(|spec| spec.file.is_some()) => {
+                let ready = self.load_gpl_files(command, |path| std::fs::read_to_string(path))?;
+                return self.procedure(&Command::Ggraph(Box::new(ready)));
+            }
             Command::Frequencies(_)
             | Command::Descriptives(_)
             | Command::Crosstabs(_)

@@ -224,7 +224,7 @@ One page per supported command, generated from the same table that the parser an
 | [MLP](mlp.md) | Multilayer perceptron: a neural network with one or two hidden layers that predicts scale dependents and classifies categorical ones. |
 | [RBF](rbf.md) | Radial basis function network: Gaussian hidden units at two-step clusters and least squares output weights. |
 | [GRAPH](graph.md) | One chart: summaries by category as bars, lines, areas, a pie, points with error bars, a Pareto chart or ranges, a histogram, a scatterplot or a scatterplot matrix. |
-| [GGRAPH](ggraph.md) | A chart from a graph dataset and a chart program in BEGIN GPL: bars (clustered, stacked), lines, areas, points, a pie or a histogram. |
+| [GGRAPH](ggraph.md) | Draw bars, lines, areas, points, pies and histograms from a graph dataset and a GPL program. |
 | [BEGIN GPL](begin-gpl.md) | The chart program of the GGRAPH command right before it, up to END GPL. |
 | [IGRAPH](igraph.md) | The older chart command: bars, lines, areas, pies, boxes, error bars, histograms and scatterplots built from variables placed on axes and legends. |
 | [XGRAPH](xgraph.md) | Charts from one expression: summaries as bars or lines, clustered, stacked and paneled, population pyramids, binned histograms, dot plots and boxes. |

@@ -57,6 +57,8 @@ use statscraft_syntax::{
 };
 use std::cmp::Ordering;
 use std::collections::HashMap;
+use std::io;
+use std::path::Path;
 
 /// What the engine does with a command while GGRAPH waits for its BEGIN GPL blocks.
 pub(crate) enum GplStep {
@@ -66,10 +68,10 @@ pub(crate) enum GplStep {
 }
 
 impl Engine {
-    /// GGRAPH waits for the BEGIN GPL block of each GRAPHSPEC and runs with the last one.
+    /// GGRAPH waits for the BEGIN GPL blocks of its inline specifications.
     pub(crate) fn gpl_step(&mut self, command: &Command) -> Result<GplStep, Error> {
         match command {
-            Command::Ggraph(g) if g.programs.len() < g.specs.len() => {
+            Command::Ggraph(g) if g.programs.len() < inline_specs(g) => {
                 if self.ggraph.replace((**g).clone()).is_some() {
                     self.warn(NOT_DRAWN);
                 }
@@ -84,7 +86,7 @@ impl Engine {
                     ));
                 };
                 g.programs.push((**program).clone());
-                if g.programs.len() < g.specs.len() {
+                if g.programs.len() < inline_specs(&g) {
                     self.ggraph = Some(g);
                     return Ok(GplStep::Wait);
                 }
@@ -97,6 +99,45 @@ impl Engine {
                 Ok(GplStep::Pass)
             }
         }
+    }
+
+    pub(crate) fn load_gpl_files(
+        &self,
+        command: &Ggraph,
+        mut read: impl FnMut(&Path) -> io::Result<String>,
+    ) -> Result<Ggraph, Error> {
+        use std::collections::hash_map::Entry;
+        let mut files = HashMap::new();
+        let mut inline = command.programs.iter();
+        let mut programs = Vec::new();
+        for spec in &command.specs {
+            let program = match &spec.file {
+                Some(file) => {
+                    let path = self.path(file);
+                    let read_error =
+                        |e| Error(format!("GGRAPH: cannot read {}: {e}", path.display()));
+                    let key = std::path::absolute(&path).map_err(read_error)?;
+                    match files.entry(key) {
+                        Entry::Occupied(entry) => entry.into_mut(),
+                        Entry::Vacant(entry) => {
+                            let text = read(&path).map_err(read_error)?;
+                            let lines = text
+                                .lines()
+                                .zip(1..)
+                                .map(|(line, n)| (n, line.to_owned()))
+                                .collect::<Vec<_>>();
+                            entry.insert(statscraft_syntax::read_gpl(&lines))
+                        }
+                    }
+                }
+                None => inline.next().expect("the inline blocks have arrived"),
+            };
+            programs.push(program.clone());
+        }
+        Ok(Ggraph {
+            programs,
+            ..command.clone()
+        })
     }
 
     pub(crate) fn ggraph(&mut self, command: &Ggraph) -> Result<Vec<Table>, Error> {
@@ -129,6 +170,37 @@ impl Engine {
         self.charts.extend(charts);
         Ok(Vec::new())
     }
+}
+
+fn inline_specs(command: &Ggraph) -> usize {
+    command
+        .specs
+        .iter()
+        .filter(|spec| spec.file.is_none())
+        .count()
+}
+
+#[cfg(test)]
+#[test]
+fn shared_gplfile_is_read_once_per_command() {
+    let (parsed, errors) = statscraft_syntax::parse(
+        "GGRAPH /GRAPHSPEC SOURCE=GPLFILE('paper.gpl')
+ /GRAPHSPEC SOURCE=GPLFILE('./paper.gpl').",
+    );
+    assert!(errors.is_empty(), "{errors:?}");
+    let Command::Ggraph(command) = &parsed[0].command else {
+        unreachable!()
+    };
+    let mut reads = 0;
+    let ready = Engine::default()
+        .load_gpl_files(command, |_| {
+            reads += 1;
+            Ok("GUIDE: text.title(label(\"Paper sizes\"))".into())
+        })
+        .unwrap();
+    assert_eq!(reads, 1);
+    assert_eq!(ready.programs.len(), 2);
+    assert_eq!(ready.programs[0], ready.programs[1]);
 }
 
 const NOT_DRAWN: &str = "GGRAPH drew nothing: the BEGIN GPL block of each GRAPHSPEC with \

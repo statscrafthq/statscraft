@@ -14,7 +14,7 @@
 //!   the summary only). A level runs from 50 to below 100; a multiplier is a whole number above 0.
 //! - A function among the variables makes the data a summary by the other variables;
 //!   CASEVALUE keeps one row per case and does not mix with the summary functions.
-//! - GRAPHSPEC SOURCE=INLINE takes its chart program from the BEGIN GPL block that follows.
+//! - INLINE specs take the following BEGIN GPL blocks in order. GPLFILE names a program file.
 //!
 //! The chart program is read into statements of a kind (SOURCE, DATA, ELEMENT and so on) with
 //! one expression each; what the statements mean is up to the engine. A statement that cannot
@@ -29,12 +29,11 @@ use crate::parser::{PResult, Parser};
 #[derive(Debug, Clone, PartialEq)]
 pub struct Ggraph {
     pub datasets: Vec<GraphDataset>,
-    /// One per GRAPHSPEC, each an inline chart program, in order.
+    /// One per GRAPHSPEC, in order.
     pub specs: Vec<GraphSpec>,
     /// Keywords and subcommands read but not applied, for a warning.
     pub skipped: Vec<String>,
-    /// The programs of the BEGIN GPL blocks after the command, one per spec; the engine adds
-    /// them as the blocks arrive.
+    /// The inline programs in block order. The engine adds file programs before execution.
     pub programs: Vec<GplProgram>,
 }
 
@@ -120,6 +119,7 @@ pub enum GraphStat {
 pub struct GraphSpec {
     /// LABEL: the name of the chart in the outline.
     pub label: Option<String>,
+    pub file: Option<String>,
 }
 
 /// The statements between BEGIN GPL and END GPL.
@@ -558,20 +558,27 @@ fn graph_dataset(p: &mut Parser) -> PResult<GraphDataset> {
 }
 
 fn graph_spec(p: &mut Parser, skipped: &mut Vec<String>) -> PResult<GraphSpec> {
-    let mut spec = GraphSpec { label: None };
-    let mut inline = false;
+    let mut spec = GraphSpec {
+        label: None,
+        file: None,
+    };
+    let mut source = false;
     let start = p.span();
     while !crate::procedures::at_end(p) {
         if keyword(p, "SOURCE")? {
             let at = p.span();
             if p.eat_word("INLINE") {
-                inline = true;
-                continue;
+                spec.file = None;
+            } else if p.eat_word("GPLFILE") {
+                p.expect(Punct::LParen)?;
+                spec.file = Some(p.string("a GPL file name in quotes")?);
+                p.expect(Punct::RParen)?;
+            } else if let Some(w) = word(p) {
+                return Err(not_yet(at, &format!("SOURCE={}", w.to_uppercase())));
+            } else {
+                return Err(p.unexpected(&["INLINE", "GPLFILE"]));
             }
-            let Some(w) = word(p) else {
-                return Err(p.unexpected(&["INLINE"]));
-            };
-            return Err(not_yet(at, &format!("SOURCE={}", w.to_uppercase())));
+            source = true;
         } else if keyword(p, "LABEL")? {
             spec.label = Some(p.string("a label in quotes")?);
         } else if let Some(w) = word(p).map(str::to_uppercase).filter(|w| {
@@ -593,8 +600,11 @@ fn graph_spec(p: &mut Parser, skipped: &mut Vec<String>) -> PResult<GraphSpec> {
             return Err(p.unexpected(&known));
         }
     }
-    if !inline {
-        return Err(SyntaxError::new(start, "GRAPHSPEC needs SOURCE=INLINE"));
+    if !source {
+        return Err(SyntaxError::new(
+            start,
+            "GRAPHSPEC needs SOURCE=INLINE or GPLFILE",
+        ));
     }
     Ok(spec)
 }
@@ -641,7 +651,7 @@ pub(crate) fn ggraph(p: &mut Parser) -> PResult<Command> {
     }
     p.finish(&["'/'"])?;
     if command.specs.is_empty() {
-        let message = "GGRAPH needs GRAPHSPEC SOURCE=INLINE with its BEGIN GPL block";
+        let message = "GGRAPH needs a GRAPHSPEC with SOURCE=INLINE or GPLFILE";
         return Err(SyntaxError::new(p.span(), message));
     }
     Ok(Command::Ggraph(Box::new(command)))

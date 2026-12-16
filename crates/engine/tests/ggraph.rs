@@ -79,6 +79,45 @@ const FIELD: &str = "DATA: field=col(source(s), name(\"field\"), unit.category()
 const CROP: &str = "DATA: crop=col(source(s), name(\"crop\"), unit.category())";
 
 #[test]
+fn gplfile_and_inline_specs_run_in_order_using_the_current_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let gpl = format!(
+        "SOURCE: s=userSource(id(\"h\"))\n{FIELD}\nDATA: n=col(source(s), name(\"COUNT\"))\nELEMENT: interval(position(field*n))"
+    );
+    std::fs::write(dir.path().join("bars.gpl"), &gpl).unwrap();
+    let source = format!(
+        "CD '{}'.
+FILE HANDLE draw /NAME='bars.gpl'.
+GGRAPH /GRAPHDATASET NAME=\"h\" VARIABLES=field COUNT()
+ /GRAPHSPEC SOURCE=GPLFILE('draw') LABEL='First'
+ /GRAPHSPEC SOURCE=INLINE LABEL='Middle'
+ /GRAPHSPEC SOURCE=GPLFILE('bars.gpl') LABEL='Last'.
+BEGIN GPL
+{gpl}
+END GPL.",
+        dir.path().display()
+    );
+    let (mut engine, result) = engine(&source);
+    result.unwrap();
+    assert!(engine.warnings().is_empty(), "{:?}", engine.warnings());
+    let charts = engine.take_charts();
+    assert_eq!(charts.len(), 3);
+    for (chart, outline) in charts.iter().zip(["First", "Middle", "Last"]) {
+        assert_eq!(chart.outline.as_deref(), Some(outline));
+        close(&chart.series[0].values, &[4.0, 2.0, 2.0]);
+    }
+
+    let source = format!(
+        "CD '{}'.
+GGRAPH /GRAPHDATASET NAME=\"h\" VARIABLES=field COUNT()
+ /GRAPHSPEC SOURCE=GPLFILE('absent.gpl').",
+        dir.path().display()
+    );
+    let message = error(&source);
+    assert!(message.contains("absent.gpl"), "{message}");
+}
+
+#[test]
 fn simple_bar_of_counts_weighs_cases_and_leaves_out_missing_fields() {
     let source = program(
         "field COUNT()",

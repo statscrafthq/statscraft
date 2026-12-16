@@ -109,6 +109,14 @@ fn reads_the_graph_dataset_and_the_block_after_it() {
 }
 
 #[test]
+fn gplfile_takes_a_quoted_path_and_a_full_source_name() {
+    let graph = ggraph("GGRAPH /GRAPHSPEC SOURCE=GPLFILE('figures/paper.gpl').");
+    assert_eq!(graph.specs[0].file.as_deref(), Some("figures/paper.gpl"));
+    assert!(err("GGRAPH /GRAPHSPEC SOURCE=GPLF('paper.gpl').").contains("GPLF"));
+    assert!(err("GGRAPH /GRAPHSPEC SOURCE=GPLFILE(paper).").contains("unexpected word paper"));
+}
+
+#[test]
 fn reads_the_algebra_with_its_precedence() {
     let program = read_gpl(&[(
         1,
@@ -208,8 +216,8 @@ fn errors_name_what_is_not_supported() {
         "a multiple response set in VARIABLES of GGRAPH is not supported"
     );
     assert_eq!(
-        err("GGRAPH /GRAPHDATASET NAME=\"g\" VARIABLES=a /GRAPHSPEC SOURCE=GPLFILE(\"x.gpl\")."),
-        "SOURCE=GPLFILE of GGRAPH is not supported"
+        err("GGRAPH /GRAPHDATASET NAME=\"g\" VARIABLES=a /GRAPHSPEC SOURCE=VIZMLFILE(\"x.xml\")."),
+        "SOURCE=VIZMLFILE of GGRAPH is not supported"
     );
     assert_eq!(
         err("GGRAPH /GRAPHDATASET VARIABLES=a /GRAPHSPEC SOURCE=INLINE."),

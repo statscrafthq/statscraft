@@ -5765,10 +5765,10 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "GGRAPH",
-        summary: "A chart from a graph dataset and a chart program in BEGIN GPL: bars (clustered, stacked), lines, areas, points, a pie or a histogram.",
+        summary: "Draw bars, lines, areas, points, pies and histograms from a graph dataset and a GPL program.",
         syntax: "GGRAPH /GRAPHDATASET NAME=\"name\" VARIABLES=item ... [TRANSFORM=NO | VARSTOCASES(SUMMARY=\"n\" INDEX=\"n\" [HIGH=\"n\" LOW=\"n\"])]\n\
                  \x20             [MISSING=LISTWISE | VARIABLEWISE] [REPORTMISSING=NO | YES] [CASELIMIT=n]\n\
-                 \x20      /GRAPHSPEC SOURCE=INLINE [LABEL=\"text\"].\n\
+                 \x20      /GRAPHSPEC SOURCE=INLINE | GPLFILE(\"file\") [LABEL=\"text\"].\n\
                  BEGIN GPL\n\
                  chart program\n\
                  END GPL.\n\
@@ -5791,7 +5791,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  the INDEX column with the value in the SUMMARY column, and the ends of an interval function in the\n\
                  HIGH and LOW columns (#HIGH and #LOW unless named; missing for a function without an interval).\n\
                  CASELIMIT keeps the first n rows.\n\
-                 Each GRAPHSPEC takes the next BEGIN GPL block; both stand right after the command. In the chart\n\
+                 Each INLINE specification takes the next BEGIN GPL block after the command. GPLFILE reads its\n\
+                 program from a file, and both sources can be used in one command. In the chart\n\
                  program: SOURCE: s=userSource(id(\"name\")); DATA: x=col(source(s), name(\"column\")\n\
                  [, unit.category()]); GUIDE: axis(dim(1 | 2), label(\"text\") | null()), legend(aesthetic(...),\n\
                  label(\"text\")), text.title, text.subtitle, text.footnote(label(\"text\")); SCALE: linear(dim(2),\n\
