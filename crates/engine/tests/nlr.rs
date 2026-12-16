@@ -449,3 +449,157 @@ fn a_case_the_starting_values_leave_out_is_named_when_the_estimates_reach_it() {
         );
     }
 }
+
+/// Forty synthetic observations from a noisy exponential curve.
+const SHIFTED: &str = "DATA LIST FREE /x y.
+BEGIN DATA
+0.87 4.294  1.45 5.004  2.99 9.963  0.53 3.453  0.75 3.485  0.63 3.91  2.73 9.156  0.91 4.197
+2.5 8.52  2.55 8.424  0.17 3.101  2.61 8.747  1.81 6.436  2.51 7.471  2.44 8.058  1.44 4.56
+0.18 3.12  0.29 3.332  1.11 4.887  2.43 7.24  0.85 3.869  0.14 2.981  2.53 8.191  2.36 7.673
+0.21 3.043  0.71 3.845  1.4 4.528  1.94 6.196  0.16 2.976  1.1 3.903  3 10.027  2.92 10.06
+1.06 3.629  0.24 2.867  2.24 6.826  2.07 6.111  1.27 4.73  1.17 4.512  0.72 4.161  0.25 3.236
+END DATA.
+COMPUTE xm = x + 1E6.
+";
+
+/// R lm on xm - xm[1], with the intercept and covariance mapped back to xm.
+/// The stopping criteria affect the estimates more than the standard errors.
+fn shifted_line(command: &str) {
+    let t = run_on_expect(
+        SHIFTED,
+        &format!("MODEL PROGRAM b0=1 b1=1.\nCOMPUTE pred = b0 + b1 * xm.\n{command}."),
+    );
+    let a = row(&t, "Parameter Estimates", "b0");
+    let b = row(&t, "Parameter Estimates", "b1");
+    assert!((a[0] + 2356579.020319).abs() < 10.0, "{a:?}");
+    assert!((b[0] - 2.356581166101).abs() < 1e-5, "{b:?}");
+    assert!((b[1] - 0.093350684331299).abs() < 1e-9, "{b:?}");
+    assert!((a[1] - 93350.81791617).abs() < 1e-3, "{a:?}");
+}
+
+#[test]
+fn shifted_line_nlr() {
+    shifted_line("NLR y /CRITERIA=RCON(0) SSCON(0)");
+}
+
+#[test]
+fn shifted_line_cnlr() {
+    shifted_line("CNLR y");
+}
+
+/// Two equal slopes give the same line. Each must have half the slope and
+/// half its standard error, and the interval uses 38 residual degrees of freedom.
+#[test]
+fn shifted_line_with_an_active_equality() {
+    let t = run_on_expect(
+        SHIFTED,
+        "MODEL PROGRAM a=-2356579 b=1.17829 c=1.17829.
+COMPUTE pred = a + (b+c)*xm.
+DERIVATIVES.
+COMPUTE d.a=1.
+COMPUTE d.b=xm.
+COMPUTE d.c=xm.
+CNLR y /BOUNDS b=c /CRITERIA=CKDER(0).",
+    );
+    assert_eq!(row(&t, "Analysis of Variance", "Residual")[0], 38.0);
+    for name in ["b", "c"] {
+        let b = row(&t, "Parameter Estimates", name);
+        near(b[0], 1.178290583050582, name);
+        assert!((b[1] - 0.04667534216565).abs() < 1e-9, "{b:?}");
+        near(b[2], 1.083801292771847, "lower");
+        near(b[3], 1.272779873329318, "upper");
+    }
+}
+
+/// The slope column retains only 5e-14 of its squared norm after the
+/// intercept. With g present, partial pivoting still accepts both slopes.
+/// R lm on x and g gives the same slope uncertainty before shifting x.
+#[test]
+fn shifted_line_keeps_the_existing_pivot_test() {
+    let model = "COMPUTE xm=x+2E7.
+MODEL PROGRAM a=-6269559.835 b=.31347807933 c=1.47716075.
+COMPUTE pred=a+b*xm+c*g.
+DERIVATIVES.
+COMPUTE d.a=1.
+COMPUTE d.b=xm.
+COMPUTE d.c=g.
+NLR y /CRITERIA=CKDER(0).";
+    let t = run(model);
+    let b = row(&t, "Parameter Estimates", "b");
+    near(b[1], 0.08895652403618, "slope SE");
+    let singular = model.replace("c*g", "c*xm").replace("d.c=g", "d.c=xm");
+    assert!(
+        warnings(&singular)
+            .iter()
+            .any(|w| w.contains("singular matrix"))
+    );
+    assert_eq!(row(&run(&singular), "Parameter Estimates", "b").len(), 1);
+}
+
+/// Supply twice the intercept derivative on purpose. Its SE must halve,
+/// while the missing slope derivative still gives the R slope SE.
+#[test]
+fn shifted_line_keeps_a_supplied_derivative() {
+    let t = run_on_expect(
+        SHIFTED,
+        "MODEL PROGRAM a=-2356579.020319 b=2.356581166101.
+COMPUTE pred = a+b*xm.
+DERIVATIVES.
+COMPUTE d.a=2.
+NLR y /CRITERIA=CKDER(0).",
+    );
+    let a = row(&t, "Parameter Estimates", "a");
+    let b = row(&t, "Parameter Estimates", "b");
+    assert!((a[1] - 46675.408958085).abs() < 1e-3, "{a:?}");
+    assert!((b[1] - 0.093350684331299).abs() < 1e-9, "{b:?}");
+}
+
+/// On the positive branch b is the square root of the R slope. The
+/// derivative of b squared gives SE(b) = SE(slope) / (2 b).
+#[test]
+fn shifted_line_with_a_nonlinear_slope() {
+    let t = run_on_expect(
+        SHIFTED,
+        "MODEL PROGRAM a=-2356579 b=1.535116.
+COMPUTE fit = a+b**2*xm.
+NLR y /PRED=fit.",
+    );
+    let b = row(&t, "Parameter Estimates", "b");
+    near(b[0], 1.5351160106328, "square root of slope");
+    assert!((b[1] - 0.030405091108658).abs() < 1e-9, "{b:?}");
+}
+
+/// ABS uses the model runner. The saved central differences therefore
+/// determine the standard error, with the intercept derivative constant.
+#[test]
+fn shifted_line_with_a_function_keeps_central_differences() {
+    let t = run_on_expect(
+        SHIFTED,
+        "MODEL PROGRAM a=1 b=1.
+COMPUTE pred = a+b*ABS(xm).
+NLR y /CRITERIA=RCON(0) SSCON(0) /SAVE DERIVATIVES.
+DESCRIPTIVES d.b /STATISTICS=STDDEV.",
+    );
+    let b = row(&t, "Parameter Estimates", "b");
+    let residual = row(&t, "Analysis of Variance", "Residual");
+    let sd = row(&t, "Descriptive Statistics", "D.b");
+    let slope_se = (residual[2] / 39.0).sqrt() / sd[1];
+    assert!((b[1] - slope_se).abs() < 1e-9, "{b:?} vs {slope_se}");
+}
+
+/// At a = 0 the derivative of a cubed is zero. The central difference
+/// is h squared, so the existing rank test accepts this column.
+#[test]
+fn the_covariance_keeps_the_rank_of_the_fitted_jacobian() {
+    let t = run_on_expect(
+        "DATA LIST FREE /y.\nBEGIN DATA\n-1 1\nEND DATA.\n",
+        "MODEL PROGRAM a=0.\nCOMPUTE pred=a**3.\nNLR y.",
+    );
+    let a = row(&t, "Parameter Estimates", "a");
+    assert_eq!(a[0], 0.0);
+    near(
+        a[1],
+        1.0 / 6.055e-6_f64.powi(2),
+        "SE from the central difference",
+    );
+}

@@ -32,13 +32,13 @@
 //!   model program stays until an NLR takes it up.
 
 use crate::descriptives::case_weights;
-use crate::matrix::{Matrix, inverse_scaled};
+use crate::matrix::{Matrix, inverse_scaled, multiply, transpose};
 use crate::npar_tests::text;
 use crate::regression::{plain, table};
 use crate::wls::numeric_column;
 use crate::{Cell, Engine, Error, Table};
 use statscraft_data::{Dataset, Measure};
-use statscraft_syntax::{Command, ModelParameter, Nlr, NlrSave};
+use statscraft_syntax::{BinaryOp, Command, Expr, ModelParameter, Nlr, NlrSave, UnaryOp};
 
 /// Which part of the program the transformations after MODEL PROGRAM go to.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -224,6 +224,7 @@ fn sum_of_squares(y: &[f64], e: &Eval, used: &[usize]) -> Option<f64> {
 pub(super) struct Jacobian {
     pub(super) j: Matrix,
     pub(super) r: Vec<f64>,
+    direct_prediction: bool,
 }
 
 const CENTRAL_STEP: f64 = 6.055e-6;
@@ -287,7 +288,99 @@ pub(super) fn jacobian(
             }
         }
     }
-    Ok(Jacobian { j, r })
+    // A single prediction assignment can be differentiated on the original
+    // data. Keep the trial differences if later commands can rewrite it.
+    let auxiliary = |cmd: &Command| {
+        let Command::Compute { target, .. } = cmd else {
+            return false;
+        };
+        !target.eq_ignore_ascii_case(&runner.pred)
+            && !runner
+                .base
+                .weight_variable()
+                .is_some_and(|w| w.eq_ignore_ascii_case(target))
+    };
+    let direct_prediction = !weights_vary
+        && at.derivatives.iter().any(Option::is_none)
+        && matches!(runner.model.as_slice(), [Command::Compute { target, .. }] if target.eq_ignore_ascii_case(&runner.pred))
+        && runner
+            .derivatives
+            .iter()
+            .chain(&runner.constraint_program)
+            .all(auxiliary);
+    Ok(Jacobian {
+        j,
+        r,
+        direct_prediction,
+    })
+}
+
+/// Carry the prediction and its derivative in one parameter together.
+/// A missing operand or an unsupported operation leaves differentiation
+/// to the model runner, which handles the full transformation language.
+fn differentiate(
+    expr: &Expr,
+    variable: &impl Fn(&str) -> Option<(f64, f64)>,
+) -> Option<(f64, f64)> {
+    let (value, derivative) = match expr {
+        Expr::Number(x) => (*x, 0.0),
+        Expr::Variable(name) => variable(name)?,
+        Expr::Unary {
+            op: UnaryOp::Neg,
+            operand,
+        } => {
+            let (x, dx) = differentiate(operand, variable)?;
+            (-x, -dx)
+        }
+        Expr::Binary { op, left, right } => {
+            let (x, dx) = differentiate(left, variable)?;
+            let (y, dy) = differentiate(right, variable)?;
+            match op {
+                BinaryOp::Add => (x + y, dx + dy),
+                BinaryOp::Sub => (x - y, dx - dy),
+                BinaryOp::Mul => (x * y, dx * y + x * dy),
+                BinaryOp::Div if y != 0.0 => (x / y, (dx - (x / y) * dy) / y),
+                BinaryOp::Pow if matches!(**right, Expr::Number(_)) => {
+                    (x.powf(y), y * x.powf(y - 1.0) * dx)
+                }
+                _ => return None,
+            }
+        }
+        _ => return None,
+    };
+    (value.is_finite() && derivative.is_finite()).then_some((value, derivative))
+}
+
+/// Central differences can lose the spread of a derivative column when
+/// large terms cancel in the prediction. Refine only the final covariance.
+fn differentiate_row(
+    data: &Dataset,
+    expr: &Expr,
+    fit: &Fit,
+    case: usize,
+    row: &mut [f64],
+) -> Option<()> {
+    for (k, value) in row.iter_mut().enumerate() {
+        if fit.current.derivatives[k].is_some() {
+            continue;
+        }
+        let (pred, d) = differentiate(expr, &|name| {
+            if let Some(i) = fit.names.iter().position(|n| n.eq_ignore_ascii_case(name)) {
+                return Some((fit.theta[i], f64::from(u8::from(i == k))));
+            }
+            let v = data.variable(name).ok()?;
+            let x = v.numeric().ok()?.get(case)?;
+            (!v.is_user_missing(x)).then_some((x, 0.0))
+        })?;
+        if pred != fit.current.pred[case] {
+            return None;
+        }
+        *value = -fit.current.weight[case].max(0.0).sqrt() * d;
+        if !value.is_finite() {
+            return None;
+        }
+    }
+    Some(())
 }
 
 fn cross_products(j: &Matrix, p: usize) -> Matrix {
@@ -300,6 +393,63 @@ fn cross_products(j: &Matrix, p: usize) -> Matrix {
         }
     }
     a
+}
+
+/// Factor the weighted Jacobian in the free directions, JZ = QR. Each
+/// Givens rotation folds one entry of the next case into the triangle.
+/// Only R is needed, so the workspace is independent of the case count.
+fn free_covariance(
+    fit: &Fit,
+    basis: &Matrix,
+    sigma: f64,
+    prediction: Option<(&Dataset, &Expr)>,
+) -> Option<Matrix> {
+    let q = basis.len();
+    let mut r = vec![vec![0.0_f64; q]; q];
+    let mut work = vec![0.0; q];
+    let mut refined = Vec::new();
+    for (row, &case) in fit.jac.j.iter().zip(fit.used) {
+        let row = if let Some((data, expr)) = prediction {
+            refined.clone_from(row);
+            differentiate_row(data, expr, fit, case, &mut refined)?;
+            &refined
+        } else {
+            row
+        };
+        if q == row.len() {
+            work.copy_from_slice(row);
+        } else {
+            for (value, z) in work.iter_mut().zip(basis) {
+                *value = row.iter().zip(z).map(|(a, b)| a * b).sum();
+            }
+        }
+        for (k, top) in r.iter_mut().enumerate() {
+            if work[k] == 0.0 {
+                continue;
+            }
+            let norm = top[k].hypot(work[k]);
+            let (c, s) = (top[k] / norm, work[k] / norm);
+            top[k] = norm;
+            for (x, y) in top[k + 1..].iter_mut().zip(&mut work[k + 1..]) {
+                (*x, *y) = (c * *x + s * *y, c.mul_add(*y, -s * *x));
+            }
+        }
+    }
+
+    // Solve R' B = sigma Z' before forming B'B. Mapping the factor back
+    // first avoids subtracting nearly equal variances for tied parameters.
+    let mut b = basis.clone();
+    for (k, top) in r.iter().enumerate() {
+        if top[k] == 0.0 {
+            return None;
+        }
+        let (done, rest) = b.split_at_mut(k);
+        for (i, value) in rest[0].iter_mut().enumerate() {
+            let sum: f64 = done.iter().zip(&r).map(|(v, row)| v[i] * row[k]).sum();
+            *value = (sigma * *value - sum) / top[k];
+        }
+    }
+    Some(multiply(&transpose(&b), &b))
 }
 
 fn gradient(jac: &Jacobian, p: usize) -> Vec<f64> {
@@ -873,8 +1023,9 @@ impl Engine {
         let y_bar = used.iter().map(|&i| current.weight[i] * y[i]).sum::<f64>() / sum_w;
         let ss_corrected = ss_unc - y_bar * y_bar * sum_w;
         let jtj = cross_products(&jac.j, p);
-        // Z'J'JZ on the free directions Z, and the covariance Z (Z'J'JZ)^-1 Z' SSE / (n - q);
-        // with every direction free Z is the identity and this is (J'J)^-1 SSE / (n - p)
+        // Keep the scaled, partially pivoted rank test on Z'J'JZ. Its
+        // inverse loses precision when derivative columns nearly coincide,
+        // so compute the covariance from JZ itself once the test passes.
         let reduced: Matrix = basis
             .iter()
             .map(|za| {
@@ -893,20 +1044,27 @@ impl Engine {
             Some(vec![vec![0.0; p]; p])
         } else {
             inverse_scaled(&reduced).map(|(inv, _)| {
-                (0..p)
-                    .map(|r| {
-                        (0..p)
-                            .map(|c| {
-                                s2 * (0..q)
-                                    .map(|a| {
-                                        basis[a][r]
-                                            * (0..q).map(|b| inv[a][b] * basis[b][c]).sum::<f64>()
-                                    })
-                                    .sum::<f64>()
-                            })
-                            .collect()
+                let prediction = match (&self.dataset, &self.model_program) {
+                    (Some(data), Some(program)) if jac.direct_prediction => {
+                        match program.model.as_slice() {
+                            [Command::Compute { expr, .. }] => Some((data, expr)),
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                };
+                // A zero derivative can have a nonzero central difference.
+                // Keep the original rank decision if a triangle has no inverse.
+                prediction
+                    .and_then(|model| free_covariance(f, &basis, s2.sqrt(), Some(model)))
+                    .or_else(|| free_covariance(f, &basis, s2.sqrt(), None))
+                    .unwrap_or_else(|| {
+                        let mut c = multiply(&transpose(&basis), &multiply(&inv, &basis));
+                        for x in c.iter_mut().flatten() {
+                            *x *= s2;
+                        }
+                        c
                     })
-                    .collect()
             })
         };
         if covariance.is_none() {
