@@ -240,15 +240,38 @@ fn print_reads_subcommands_then_lines_of_items() {
     let p = print("WRITE OUTFILE=out ENCODING='UTF16LE' BOM=NO /ALL.");
     assert_eq!(p.kind, PrintKind::Write);
     assert_eq!(p.outfile.as_deref(), Some("out"));
-    assert!(p.no_bom);
+    assert_eq!(p.bom, Some(false));
     assert_eq!(
         p.lines,
         vec![vec![PrintItem::Variables(vec![VarItem::All], None)]]
     );
     assert!(err("PRINT a b.").contains("'/' and the variables"));
-    assert!(err("PRINT BOM=NO /a.").contains("expected: OUTFILE"));
+    assert_eq!(print("PRINT BOM=NO /a.").bom, Some(false));
+    assert_eq!(print("PRINT EJECT BOM=YES /a.").bom, Some(true));
     assert!(err("PRINT /a (PIB2).").contains("not supported"));
     assert!(err("PRINT /a 5-3.").contains("comes before"));
+}
+
+#[test]
+fn early_output_formats_recognize_column_skips() {
+    for (syntax, skip) in [
+        ("PRINT /beam (2X,F3).", 2),
+        ("WRI /beam (4X,F3).", 4),
+        ("PRIN EJE /beam (3X,F3).", 3),
+    ] {
+        let command = print(syntax);
+        assert_eq!(
+            command.lines,
+            [vec![PrintItem::Variables(
+                names(&["beam"]),
+                Some(Placement::Formats(vec![
+                    FormatItem::Skip(skip),
+                    FormatItem::Format(f(FormatType::F, 3, 0)),
+                ])),
+            )]],
+            "{syntax}"
+        );
+    }
 }
 
 #[test]
@@ -258,6 +281,7 @@ fn print_space_formats_and_xsave() {
         Command::PrintSpace(PrintSpace {
             outfile: None,
             encoding: None,
+            bom: None,
             lines: None
         })
     );

@@ -33,7 +33,7 @@ fn folder(case: &str, who: &str) -> PathBuf {
 }
 
 /// Runs `commands` after the data in both programs, each in a folder of its own, and compares
-/// the files named in `files`: text files byte for byte (line ends aside), data files by
+/// the files named in `files`: text records after removing a UTF-8 mark and normalizing line ends, data files by
 /// names and values.
 fn compare(case: &str, commands: &str, files: &[&str]) {
     let pspp = env::var_os("STATSCRAFT_PSPP").expect("STATSCRAFT_PSPP names the PSPP executable");
@@ -63,7 +63,12 @@ fn compare(case: &str, commands: &str, files: &[&str]) {
         if file.ends_with(".sav") {
             same_data(case, &a, &b);
         } else {
-            let read = |p: &Path| fs::read_to_string(p).unwrap().replace("\r\n", "\n");
+            let read = |p: &Path| {
+                let text = fs::read_to_string(p).unwrap();
+                text.strip_prefix('\u{feff}')
+                    .unwrap_or(&text)
+                    .replace("\r\n", "\n")
+            };
             assert_eq!(read(&b), read(&a), "{case}: {file} differs from PSPP");
         }
     }

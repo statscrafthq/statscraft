@@ -188,11 +188,18 @@ fn build(lines: &[(u32, &str)], end: Span) -> Option<Result<RawCommand, SyntaxEr
             });
             spec.name.to_string()
         }
-        Resolution::Supported(spec, _) => {
-            lexer.glued_words = matches!(
+        Resolution::Supported(spec, used) => {
+            let glued = matches!(
                 spec.name,
                 "DATA LIST" | "PRINT" | "PRINT EJECT" | "WRITE" | "REPEATING DATA"
             );
+            if glued && (tokens.len() > used || lex_error.is_some()) {
+                // Command lookup may already have read into a format list.
+                lexer = Lexer::new(lines);
+                tokens.clear();
+                lex_error = None;
+            }
+            lexer.glued_words = glued;
             lexer.period_words = spec.name == "AGGREGATE";
             lexer.colon = matches!(
                 spec.name,

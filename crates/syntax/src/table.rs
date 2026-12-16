@@ -266,6 +266,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  a code page such as '1257' or 'windows-1252', UTF16LE, UTF16BE (ignored without FILE). Fixed columns and the\n\
                  widths of A formats count bytes in a UTF-8 file (a letter with an accent takes two); columns count\n\
                  letters in a code page or UTF-16 file, but the width of a string is still in bytes of UTF-8.\n\
+                 A leading UTF-8 byte order mark is skipped before reading column 1.\n\
                  A value that cannot be read is system-missing, with a warning naming its line. TABLE and NOTABLE are\n\
                  accepted and change nothing.",
         example: "DATA LIST LIST /id (F3) name (A12) score.",
@@ -7916,23 +7917,26 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "PRINT",
         summary: "Show the values of variables for every case, as lines of text.",
-        syntax: "PRINT [OUTFILE='path'] [ENCODING='name'] [RECORDS=n] [TABLE | NOTABLE]\n\
+        syntax: "PRINT [OUTFILE='path'] [ENCODING='name'] [BOM=YES | NO] [RECORDS=n] [TABLE | NOTABLE]\n\
                  \x20     /[line] item [item ...] [/[line] ...].\n\
                  item: varlist, varlist first-last [(type[,decimals])], varlist (format list), 'text'\n\
                  [column], or * to end the variables a format applies to. Format list: formats such as\n\
-                 F8.2, n(...) repeats, Tn goes to column n, nX skips n columns.\n\
+                 F8.2, n(...) repeats, Tn goes to column n, nX skips n columns. One format can be\n\
+                 shared by a variable list, including any relative skips. Lists with absolute tabs\n\
+                 need a format for each variable. System variables can appear in the list.\n\
                  A transformation: the lines appear when the data are next read, case by case, one line\n\
                  per slash. A variable in its own print format is followed by a blank; one with a given\n\
                  format or columns is not. System-missing shows as a period. OUTFILE writes the lines to a\n\
                  file, each starting with a blank (the carriage control), replaced on each data pass.\n\
-                 TABLE shows where each variable goes.",
+                 TABLE shows where each variable goes. Named UTF encodings get a byte order mark unless\n\
+                 disabled. Default UTF-8 gets a mark only when explicitly requested.",
         example: "PRINT /id * name (A10) score (F6.2).",
         parse: output::print,
     },
     CommandSpec {
         name: "PRINT EJECT",
         summary: "Like PRINT, starting a new page each time it runs.",
-        syntax: "PRINT EJECT [OUTFILE='path'] [ENCODING='name'] [RECORDS=n] [TABLE | NOTABLE] /item ....\n\
+        syntax: "PRINT EJECT [OUTFILE='path'] [ENCODING='name'] [BOM=YES | NO] [RECORDS=n] [TABLE | NOTABLE] /item ....\n\
                  As PRINT. In the output each new page is a new table; in a file its first line starts\n\
                  with 1 in place of the blank. Usually inside DO IF, for headings.",
         example: "DO IF $CASENUM = 1.\nPRINT EJECT /'Name' 1 'Score' 12.\nEND IF.",
@@ -7941,9 +7945,10 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "PRINT SPACE",
         summary: "Add blank lines to the PRINT output, for every case it runs on.",
-        syntax: "PRINT SPACE [OUTFILE='path'] [ENCODING='name'] [expression].\n\
+        syntax: "PRINT SPACE [OUTFILE='path'] [ENCODING='name'] [BOM=YES | NO] [expression].\n\
                  The expression gives the number of lines (default 1); a fraction is cut off; a missing\n\
-                 or negative number gives one line and a warning. Usually inside DO IF.",
+                 or negative number gives one line and a warning. Usually inside DO IF. File encoding\n\
+                 and byte order marks follow PRINT.",
         example: "PRINT SPACE.",
         parse: output::print_space,
     },
@@ -7955,9 +7960,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  Items as on PRINT, in the write formats, with no blank between values and no carriage\n\
                  control. System-missing is written as blanks. Without OUTFILE the lines go to the output.\n\
                  The file is replaced on each data pass; commands that name the same file in one pass\n\
-                 write to it in case order. ENCODING: UTF-8 (default, no byte order mark), UTF-16,\n\
-                 UTF-16LE, UTF-16BE or a code page such as windows-1252; a UTF encoding given by name\n\
-                 gets a byte order mark unless BOM=NO.",
+                 write to it in case order. The default encoding is UTF-8. UTF-8 and UTF-16 files start\n\
+                 with a byte order mark unless disabled. Code-page files have no mark.",
         example: "WRITE OUTFILE='scores.txt' /id (F4) score (F6.2).",
         parse: output::write,
     },

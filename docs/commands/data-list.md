@@ -21,6 +21,8 @@ Formats: F, N, E, COMMA, DOT, DOLLAR, PCT, Z (zoned decimal: 1234A is 12341, 123
 
 ENCODING is how the text of FILE is encoded: UTF8 (the default, or the encoding a FILE HANDLE gives), a code page such as '1257' or 'windows-1252', UTF16LE, UTF16BE (ignored without FILE). Fixed columns and the widths of A formats count bytes in a UTF-8 file (a letter with an accent takes two); columns count letters in a code page or UTF-16 file, but the width of a string is still in bytes of UTF-8.
 
+A leading UTF-8 byte order mark is skipped before reading column 1.
+
 A value that cannot be read is system-missing, with a warning naming its line. TABLE and NOTABLE are accepted and change nothing.
 
 ## Example

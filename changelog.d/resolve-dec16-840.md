@@ -5,3 +5,4 @@
 * File reads accept documented password and lock settings for local unencrypted data and warn when the settings have no effect. Unsupported SAVE TRANSLATE options explain which export capability they require.
 * FILE LABEL and ADD DOCUMENT check text lengths at the command. FILE LABEL warns when it discards text after a quoted label.
 * Small table results display more digits when needed. Excel writes the original numbers with the matching display precision.
+* PRINT and WRITE handle system variables, early column skips, and shared formats with relative spacing. WRITE adds a Unicode byte order mark by default, and DATA LIST skips a leading UTF-8 mark.
