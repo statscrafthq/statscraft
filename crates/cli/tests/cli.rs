@@ -346,6 +346,28 @@ fn data_commit_history_resolves_aliases_and_excludes_checks_and_text_writes() {
 }
 
 #[test]
+#[cfg(unix)]
+fn a_directory_operand_never_replaces_the_file_before_the_dot() {
+    let dir = Workdir::new("directory-operand");
+    let file = dir.0.join("keep.sav");
+    std::fs::write(&file, b"original").unwrap();
+    for command in [
+        "SAVE OUTFILE='keep.sav/.'.",
+        "XSAVE OUTFILE='keep.sav/.'.",
+        "SORT CASES BY key /OUTFILE='keep.sav/.'.",
+        "WRITE OUTFILE='keep.sav/.' /key.",
+    ] {
+        let syntax = format!("DATA LIST FREE / key.\nBEGIN DATA\n4\nEND DATA.\n{command}");
+        let out = dir.run(&["run", "--json", "-e", &syntax]);
+        assert!(!out.status.success(), "{command}");
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["errors"][0]["kind"], "run");
+        assert!(report["saved_data_files"].is_null());
+        assert_eq!(std::fs::read(&file).unwrap(), b"original");
+    }
+}
+
+#[test]
 #[cfg(target_os = "linux")]
 fn an_unresolvable_export_does_not_replace_a_file() {
     let dir = Workdir::new("removed-folder");

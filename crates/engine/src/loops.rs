@@ -103,7 +103,13 @@ impl Engine {
             Command::EndLoop(_) => collecting.nested -= 1,
             _ => {}
         }
-        let kept = self.pinned(command);
+        let kept = match self.pinned(command) {
+            Ok(kept) => kept,
+            Err(error) => {
+                self.collecting = None;
+                return Some(Err(error));
+            }
+        };
         let place = self.place.clone();
         let collecting = self.collecting.as_mut().expect("checked above");
         collecting.body.push(kept);

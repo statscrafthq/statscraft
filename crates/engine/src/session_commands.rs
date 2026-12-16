@@ -146,32 +146,22 @@ impl Engine {
     /// in, so that a CD after it in the program (which takes effect at once) does not move the
     /// file: a relative OUTFILE of PRINT, WRITE or XSAVE becomes a whole path. A file handle
     /// with an encoding stays as written, since the encoding goes with the handle.
-    pub(crate) fn pinned(&self, command: &Command) -> Command {
-        let pin = |file: &str| -> Option<String> {
-            if self.session.macros.resolve_file(file).1.is_some() {
-                return None;
-            }
-            let path = self.path(file);
-            let path = std::path::absolute(&path).unwrap_or(path);
-            Some(path.to_string_lossy().into_owned())
-        };
+    pub(crate) fn pinned(&self, command: &Command) -> Result<Command, Error> {
         let mut command = command.clone();
-        match &mut command {
-            Command::Print(print) => {
-                if let Some(file) = print.outfile.as_mut()
-                    && let Some(whole) = pin(file)
-                {
-                    *file = whole;
-                }
-            }
-            Command::Xsave(xsave) => {
-                if let Some(whole) = pin(&xsave.outfile) {
-                    xsave.outfile = whole;
-                }
-            }
-            _ => {}
+        let file = match &mut command {
+            Command::Print(print) => print.outfile.as_mut(),
+            Command::PrintSpace(space) => space.outfile.as_mut(),
+            Command::Xsave(xsave) => Some(&mut xsave.outfile),
+            _ => None,
+        };
+        if let Some(file) = file
+            && self.session.macros.resolve_file(file).1.is_none()
+        {
+            *file = Self::absolute_output_path(self.path(file))?
+                .to_string_lossy()
+                .into_owned();
         }
-        command
+        Ok(command)
     }
 
     /// Where every relative name starts, the first found: the folder of the last CD; for a

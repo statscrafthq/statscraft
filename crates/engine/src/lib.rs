@@ -1182,8 +1182,20 @@ impl Engine {
 
     fn data_output_path(&self, file: &str) -> Result<std::path::PathBuf, Error> {
         let path = self.path(file);
-        if self.saved_data_files.is_some() && path.is_relative() {
-            return std::path::absolute(&path).map_err(|e| {
+        if self.saved_data_files.is_some() {
+            return Self::absolute_output_path(path);
+        }
+        Ok(path)
+    }
+
+    fn absolute_output_path(path: std::path::PathBuf) -> Result<std::path::PathBuf, Error> {
+        if path.is_relative() {
+            // On Unix a final /. requires a directory. Normalizing it can replace a regular file.
+            #[cfg(unix)]
+            let resolved = std::env::current_dir().map(|dir| dir.join(&path));
+            #[cfg(not(unix))]
+            let resolved = std::path::absolute(&path);
+            return resolved.map_err(|e| {
                 Error(format!(
                     "cannot resolve the output path {}: {e}",
                     path.display()
@@ -1600,7 +1612,7 @@ impl Engine {
                         Command::EndIf => self.pending_depth -= 1,
                         _ => {}
                     }
-                    let kept = self.pinned(command);
+                    let kept = self.pinned(command)?;
                     self.pending.as_mut().expect("checked").push(kept);
                     self.pending_places.push(self.place.clone());
                     return Ok(Vec::new());
