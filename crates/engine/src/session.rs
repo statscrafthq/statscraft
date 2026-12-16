@@ -1259,7 +1259,7 @@ fn run(
                     failure[0].column = Some(column);
                 }
                 let tables = std::mem::take(&mut engine.stopped_tables);
-                if tables.is_empty() {
+                if tables.is_empty() && engine.charts.is_empty() && engine.warnings().is_empty() {
                     return Err(stopped(&mut engine, outputs, failure));
                 }
                 (tables, Some(failure))

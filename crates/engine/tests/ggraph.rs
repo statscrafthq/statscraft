@@ -217,6 +217,22 @@ END GPL.
 }
 
 #[test]
+fn a_stopped_graph_keeps_the_completed_named_chart() {
+    let mut session = statscraft_engine::session::Session::default();
+    session
+        .run(&format!("{DATA}{ACTIVE_PASS_DATA}"), None)
+        .unwrap();
+    let graph = pass_graph(true).replace("name(\"serial\")", "name(\"absent\")");
+    let errors = session.run(&graph, None).unwrap_err();
+    assert!(errors[0].message.contains("absent"));
+    let result = session.stopped_result(errors).unwrap();
+    let last = result.commands.last().unwrap();
+    assert!(last.tables.is_empty());
+    assert_eq!(last.charts.len(), 1);
+    close(&last.charts[0].series[0].values, &[4.0, 2.0, 2.0]);
+}
+
+#[test]
 fn named_graph_pass_consumes_temporary_selection() {
     for mixed in [false, true] {
         let (mut e, result) = engine(ACTIVE_PASS_DATA);
