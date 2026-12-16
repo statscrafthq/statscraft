@@ -1,7 +1,7 @@
 //! Splitting source text into commands and selecting commands by line range.
 
 use crate::error::{Span, SyntaxError};
-use crate::lexer::{Lexer, Token, TokenKind};
+use crate::lexer::{Lexer, Punct, Token, TokenKind};
 use crate::preprocess::{Line, MacroState, Piece, preprocess_with};
 use crate::table::{Resolution, matches_keyword, resolve_tokens};
 use std::path::Path;
@@ -171,8 +171,15 @@ fn build(lines: &[(u32, &str)], end: Span) -> Option<Result<RawCommand, SyntaxEr
         {
             tokens.truncate(used);
             let name_end = tokens[used - 1].span;
+            let body = free_text(lines, name_end);
+            if spec.name == "FILE LABEL"
+                && body.starts_with(['\'', '"'])
+                && let Some(error) = lex_error
+            {
+                return Some(Err(error));
+            }
             tokens.push(Token {
-                kind: TokenKind::Str(free_text(lines, name_end)),
+                kind: TokenKind::Str(body),
                 span: Span {
                     line: name_end.end_line,
                     column: name_end.end_column,
@@ -208,7 +215,15 @@ fn build(lines: &[(u32, &str)], end: Span) -> Option<Result<RawCommand, SyntaxEr
                 }
             }
             if let Some(error) = lex_error {
-                return Some(Err(multiline_hint(&tokens, error)));
+                if spec.name == "FILE LABEL" {
+                    // A valid quoted label can be followed by text containing unmatched quotes.
+                    tokens.push(Token {
+                        kind: TokenKind::Punct(Punct::Comma),
+                        span: error.span,
+                    });
+                } else {
+                    return Some(Err(multiline_hint(&tokens, error)));
+                }
             }
             spec.name.to_string()
         }

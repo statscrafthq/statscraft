@@ -20,9 +20,21 @@ pub(crate) fn add_value_labels(p: &mut Parser) -> PResult<Command> {
 
 /// FILE LABEL arrives as one string: the free text, or the quoted label.
 pub(crate) fn file_label(p: &mut Parser) -> PResult<Command> {
+    let start = p.span();
     let label = p.string("the label")?;
-    p.finish(&[])?;
-    Ok(Command::FileLabel(label))
+    if label.len() > 64 {
+        return Err(SyntaxError::new(
+            start,
+            format!(
+                "the file label uses {} bytes and can hold at most 64 bytes",
+                label.len()
+            ),
+        ));
+    }
+    Ok(Command::FileLabel {
+        label,
+        trailing: p.peek().is_some(),
+    })
 }
 
 /// DOCUMENT arrives as one string of free text; each line is a line of the document.
@@ -37,7 +49,18 @@ pub(crate) fn document(p: &mut Parser) -> PResult<Command> {
 pub(crate) fn add_document(p: &mut Parser) -> PResult<Command> {
     let mut lines = Vec::new();
     while let Some(TokenKind::Str(_)) = p.peek() {
-        lines.push(p.string("a quoted line")?);
+        let start = p.span();
+        let line = p.string("a quoted line")?;
+        if line.len() > 80 {
+            return Err(SyntaxError::new(
+                start,
+                format!(
+                    "the document line uses {} bytes and can hold at most 80 bytes",
+                    line.len()
+                ),
+            ));
+        }
+        lines.push(line);
     }
     p.finish(&["a quoted line"])?;
     Ok(Command::AddDocument(lines))

@@ -3,3 +3,4 @@
 * APPLY DICTIONARY can create named targets from one source variable. DISPLAY keeps regular variable positions independent of scratch variables.
 * Value labels and missing values accept dates and times as quoted text. Oversize string values for labels are shortened with a warning.
 * File reads accept documented password and lock settings for local unencrypted data and warn when the settings have no effect. Unsupported SAVE TRANSLATE options explain which export capability they require.
+* FILE LABEL and ADD DOCUMENT check text lengths at the command. FILE LABEL warns when it discards text after a quoted label.

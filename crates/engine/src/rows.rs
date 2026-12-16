@@ -440,7 +440,7 @@ impl Engine {
                 | Command::VariableRole(_)
                 | Command::VariableAlignment(_)
                 | Command::Attribute(_)
-                | Command::FileLabel(..)
+                | Command::FileLabel { .. }
                 | Command::AddDocument(_)
                 | Command::DropDocuments
                 | Command::Mrsets(_) => self

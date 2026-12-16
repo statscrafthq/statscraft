@@ -213,7 +213,12 @@ impl Engine {
                     }
                 }
             }
-            Command::FileLabel(label) => self.active_mut()?.set_file_label(Some(label)),
+            Command::FileLabel { label, trailing } => {
+                self.active_mut()?.set_file_label(Some(label));
+                if *trailing {
+                    self.warn("FILE LABEL ignored the text after the closing quote");
+                }
+            }
             Command::AddDocument(lines) => {
                 let data = self.active_mut()?;
                 let mut documents = data.documents().to_vec();

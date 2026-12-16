@@ -979,6 +979,65 @@ fn overwidth_string_value_labels_warn_and_keep_whole_characters() {
 }
 
 #[test]
+fn file_labels_validate_bytes_and_warn_about_text_after_the_label() {
+    let mut s = session();
+    let result = run(
+        &mut s,
+        "FILE LABEL 'Crew''s log' observer's notes.\nDISPLAY FILE LABEL.",
+    );
+    assert_eq!(s.dataset().unwrap().file_label(), Some("Crew's log"));
+    let warnings = &result.commands[0].warnings;
+    assert_eq!(warnings.len(), 1);
+    assert!(warnings[0].contains("after the closing quote"));
+    assert_eq!(result.commands[1].tables[0].rows.len(), 1);
+    run(&mut s, "FILE LABEL 'Buoy' + ' inspections'.");
+    assert_eq!(s.dataset().unwrap().file_label(), Some("Buoy inspections"));
+    run(&mut s, "FILE LABEL Observations\nfrom the quay.");
+    assert_eq!(
+        s.dataset().unwrap().file_label(),
+        Some("Observations\nfrom the quay")
+    );
+    run(&mut s, "FILE LABEL 'Tide on\nthe quay'.");
+    assert!(
+        s.dataset()
+            .unwrap()
+            .file_label()
+            .unwrap()
+            .contains("the quay")
+    );
+    let limit = "õ".repeat(32);
+    run(&mut s, &format!("FILE LABEL '{limit}'."));
+    assert!(
+        s.run(&format!("FILE LABEL '{limit}w'."), None).unwrap_err()[0]
+            .message
+            .contains("64 bytes")
+    );
+    assert!(s.run("FILE LABEL 'Flag left open.", None).is_err());
+    assert_eq!(s.dataset().unwrap().file_label(), Some(limit.as_str()));
+}
+
+#[test]
+fn add_document_checks_line_bytes_while_free_text_can_be_longer() {
+    let mut s = session();
+    let limit = "õ".repeat(40);
+    run(&mut s, &format!("ADD DOCUMENT '{limit}'."));
+    assert_eq!(s.dataset().unwrap().documents()[0], limit);
+    let before = s.dataset().unwrap().documents().to_vec();
+    assert!(
+        s.run(&format!("ADD DOCUMENT '{limit}w'."), None)
+            .unwrap_err()[0]
+            .message
+            .contains("80 bytes")
+    );
+    assert_eq!(s.dataset().unwrap().documents(), before);
+    run(&mut s, &format!("DOCUMENT {limit}w."));
+    assert_eq!(
+        s.dataset().unwrap().documents()[before.len()],
+        format!("{limit}w")
+    );
+}
+
+#[test]
 fn aggregate_accepts_presorted() {
     let mut s = session();
     run(&mut s, "AGGREGATE /OUTFILE=* /PRESORTED /BREAK=id /n = N.");
