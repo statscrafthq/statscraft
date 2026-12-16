@@ -3003,7 +3003,7 @@ impl Engine {
         if crit.robust && !gee {
             let q = result.b.len();
             let mut meat = vec![vec![0.0; q]; q];
-            for i in 0..n_rows {
+            for (i, row) in fit_x.iter().enumerate() {
                 let s: Vec<f64> = if multinomial {
                     ordinal_case_score(&ordinal, &x, ord_link, &result.b, i)
                         .iter()
@@ -3014,7 +3014,7 @@ impl Engine {
                     let m = f.mu[i];
                     let sc = c.a(i) * (c.y[i] - m)
                         / (phi * variance(family, m, f.k) * link_d1(command.link, m, f.k));
-                    fit_x[i].iter().map(|v| v * sc).collect()
+                    row.iter().map(|v| v * sc).collect()
                 };
                 for a in 0..q {
                     for bb in 0..q {
