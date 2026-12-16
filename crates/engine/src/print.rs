@@ -462,16 +462,9 @@ impl Engine {
                                 }
                                 let repeats = if repeat { names.len() } else { 1 };
                                 let mut names = names.into_iter();
-                                if repeat {
-                                    for item in items {
-                                        if let FormatItem::Tab(column) = item {
-                                            cursor = *column as usize;
-                                        }
-                                    }
-                                }
-                                for item in (0..repeats).flat_map(|_| items) {
+                                for (i, item) in (0..repeats).flat_map(|_| items).enumerate() {
                                     match item {
-                                        FormatItem::Tab(column) if !repeat => {
+                                        FormatItem::Tab(column) if i < items.len() => {
                                             cursor = *column as usize
                                         }
                                         FormatItem::Tab(_) => {}

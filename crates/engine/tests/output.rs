@@ -84,6 +84,11 @@ fn shared_text_format_uses_an_absolute_tab_once() {
     let mut s = session();
     let result = run(&mut s, "PRINT / id score (T4,1X,F5.1,2X) 'end'.\nEXECUTE.");
     assert_eq!(pages(&result)[0][0], "      1.0    12.5  end");
+    for command in ["PRINT", "WRITE"] {
+        let syntax = format!("{command} / id score (F5.1,T9) 'end'.\nEXECUTE.");
+        let result = run(&mut s, &syntax);
+        assert_eq!(pages(&result)[0][0], "  1.0    12.5end");
+    }
 }
 
 #[test]
