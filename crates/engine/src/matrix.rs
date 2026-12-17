@@ -9,6 +9,14 @@ pub(crate) type Matrix = Vec<Vec<f64>>;
 /// and the rest loses the product of row and column over the pivot. Sweeping twice on the same
 /// pivot gives the matrix back, so the same call enters and removes a variable.
 pub(crate) fn sweep(m: &mut Matrix, k: usize) {
+    sweep_with(m, k, |_, _, a, b, pivot| a * b / pivot);
+}
+
+pub(crate) fn sweep_with(
+    m: &mut Matrix,
+    k: usize,
+    update: impl Fn(usize, usize, f64, f64, f64) -> f64,
+) {
     let pivot = m[k][k];
     // row k does not change while the others do; each element is worked out as it always was,
     // on whole rows instead of through an index for every element. The pivot column of a row is
@@ -20,8 +28,8 @@ pub(crate) fn sweep(m: &mut Matrix, k: usize) {
             continue;
         }
         let factor = row[k];
-        for (value, above) in row.iter_mut().zip(&row_k) {
-            *value -= factor * above / pivot;
+        for (j, (value, above)) in row.iter_mut().zip(&row_k).enumerate() {
+            *value -= update(i, j, factor, *above, pivot);
         }
         row[k] = factor / pivot;
     }

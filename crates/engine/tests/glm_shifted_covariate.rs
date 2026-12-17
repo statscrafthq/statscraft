@@ -1069,6 +1069,40 @@ fn hc_direct_rows_reproduce_the_group_test_with_aliased_parameters() {
 }
 
 #[test]
+fn finite_response_projections_survive_extreme_units() {
+    // R sequential sums on a and b, with both fitted directions retained.
+    let data = "DATA LIST FREE /a b y.
+BEGIN DATA
+1 1 4
+2 1 6
+3 2 3
+4 4 7
+5 7 11
+6 6 8
+END DATA.\n";
+    for (x, y) in [("1E72", "1E95"), ("1E-72", "1E-98")] {
+        let tables = crate::common::run_on(
+            data,
+            &format!(
+                "COMPUTE x=a*{x}.
+                 COMPUTE z=b*{x}.
+                 COMPUTE u=y*{y}.
+                 UNIANOVA u WITH x z /METHOD=SSTYPE(1) /DESIGN=x z."
+            ),
+        );
+        for (term, ss) in [
+            ("x", 21.72857142857141),
+            ("z", 12.071428571428575),
+            ("Corrected Model", 33.8),
+            ("Error", 7.7),
+        ] {
+            let actual = value(&tables, BETWEEN, term, "Type I Sum of Squares");
+            same(actual / y.parse::<f64>().unwrap().powi(2), ss, term);
+        }
+    }
+}
+
+#[test]
 fn a_small_k_survives_cancellation_of_the_response_origin() {
     // At x=0 the mean is zero, so K=1 gives a difference of -1.
     // Residuals are +/-2^33. The intercept variance is 2^66, half that for HC0.

@@ -111,6 +111,18 @@ pub(super) fn model_ss(fit: &Fit, data: &Data, intercept: bool) -> f64 {
         .sum()
 }
 
+/// The product can exceed the floating-point range even when the update
+/// is finite. Share the pivot between the two factors in that case.
+pub(super) fn sweep_product(a: f64, b: f64, pivot: f64) -> f64 {
+    let product = a * b;
+    if product.is_normal() || a == 0.0 || b == 0.0 {
+        product / pivot
+    } else {
+        let norm = pivot.sqrt();
+        (a / norm) * (b / norm)
+    }
+}
+
 /// With an unchanged prefix and all centering parents present, the selected
 /// columns have the same span in the working basis. Replay just the trailing
 /// updates of their sweep, with no second pivot test. Each added pivot gives
@@ -136,7 +148,7 @@ fn pivot_sscp(fit: &Fit, products: &Matrix, kept: &[usize], prefix: usize) -> Ma
             let factor = row[i];
             if factor != 0.0 {
                 for (v, &a) in row[i + 1..].iter_mut().zip(&pivot[i + 1..]) {
-                    *v -= factor * a / size;
+                    *v -= sweep_product(factor, a, size);
                 }
             }
         }
