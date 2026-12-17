@@ -1,0 +1,1 @@
+* [GLM](docs/commands/glm.md) and [UNIANOVA](docs/commands/unianova.md) now calculate model sums of squares from fitted values. Small differences between group means remain visible even when the groups have a large spread.

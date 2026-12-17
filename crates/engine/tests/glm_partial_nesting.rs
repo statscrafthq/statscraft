@@ -427,3 +427,161 @@ fn small_group_cross_products_keep_their_sign_and_response_origin() {
         }
     }
 }
+
+const PAIRED: &str = "DATA LIST FREE /g y.
+BEGIN DATA
+17 1000000003
+17 -999999997
+29 1000000000
+29 -1000000000
+END DATA.
+";
+
+#[test]
+fn model_sums_keep_the_variation_between_group_means() {
+    // The pair means are 3 and 0. Rounded frequencies and regression
+    // weights change the group masses from (2,2) to (6,2).
+    for (setup, options, corrected, raw, error, df) in [
+        ("", "", 9.0, 18.0, 4e18, 2.0),
+        (
+            "COMPUTE wt=1.2+(g=17).\nWEIGHT BY wt.\nCOMPUTE rw=1+.5*(g=17).\n",
+            "/REGWGT=rw",
+            13.5,
+            54.0,
+            8e18,
+            4.0,
+        ),
+    ] {
+        for (command, intercept, name, ss, rank) in [
+            ("UNIANOVA", "INCLUDE", "Corrected Model", corrected, 1.0),
+            ("GLM", "EXCLUDE", "Model", raw, 2.0),
+        ] {
+            let (t, _) = run(&format!(
+                "{PAIRED}{setup}{command} y BY g {options} /INTERCEPT={intercept}
+                 /METHOD=SSTYPE(2) /PRINT=ETASQ /DESIGN=g."
+            ));
+            let model = row(&t, BETWEEN, name);
+            near_9(num(&model[0]), ss, name);
+            assert_eq!(num(&model[1]), rank);
+            near_9(num(&model[2]), ss / rank, "MS");
+            near_9(
+                num(&model[3]) * 1e18,
+                (ss / rank) / (error / df) * 1e18,
+                "scaled F",
+            );
+            near_9(
+                num(&model[5]) * 1e18,
+                ss / (ss + error) * 1e18,
+                "scaled eta squared",
+            );
+            let residual = row(&t, BETWEEN, "Error");
+            near_9(num(&residual[0]), error, "error");
+            assert_eq!(num(&residual[1]), df);
+        }
+    }
+}
+
+#[test]
+fn model_uses_the_retained_fit_even_when_partial_sums_do_not_add() {
+    // R QR on the four pair means (5,9,8,16), each with mass 2.
+    // The common slope and group have Type II SS 80 and 90/13.
+    let data = "DATA LIST FREE /g x.
+BEGIN DATA
+17 1
+17 1
+17 3
+17 3
+29 4
+29 4
+29 8
+29 8
+END DATA.
+COMPUTE xm=x+1E6.
+COMPUTE y=2*x+3*(g=17)+1E9*(2*MOD($CASENUM,2)-1).
+COMPUTE shifted=y+1E12.
+";
+    for (design, df) in [("xm g", 2.0), ("g*xm g", 3.0), ("g g*xm", 3.0)] {
+        let (t, _) = run(&format!(
+            "{data}GLM y shifted BY g WITH xm /METHOD=SSTYPE(2) /DESIGN={design}."
+        ));
+        for dep in ["y", "shifted"] {
+            let model = row(&t, BETWEEN, &format!("Corrected Model / {dep}"));
+            near_9(num(&model[0]), 130.0, design);
+            assert_eq!(num(&model[1]), df);
+        }
+        if design == "xm g" {
+            near_9(num(&row(&t, BETWEEN, "xm / y")[0]), 80.0, "slope");
+            near_9(num(&row(&t, BETWEEN, "g / y")[0]), 90.0 / 13.0, "group");
+        } else {
+            let (t, _) = run(&format!(
+                "{data}UNIANOVA y BY g WITH xm /INTERCEPT=EXCLUDE /DESIGN={design}."
+            ));
+            let model = row(&t, BETWEEN, "Model");
+            near_9(num(&model[0]), 852.0, design);
+            assert_eq!(num(&model[1]), 4.0);
+        }
+    }
+}
+
+#[test]
+fn model_outputs_use_the_same_full_fit() {
+    let (engine, _) = crate::common::engine_run_on(
+        PAIRED,
+        "DATASET DECLARE effects.
+         UNIANOVA y BY g /METHOD=SSTYPE(1) /OUTFILE=EFFECT(effects).
+         DATASET ACTIVATE effects.",
+    );
+    let first = |name| crate::common::values(&engine, name)[0].unwrap();
+    near_9(first("SS"), 9.0, "exported model SS");
+    near_9(first("F") * 1e18, 4.5, "scaled exported F");
+
+    // Same means with residual SS 16, so both R squared values are visible.
+    for (intercept, shift, r2, adjusted) in [
+        ("INCLUDE", "0", "0.360", "0.040"),
+        ("INCLUDE", "4503599627370496", "0.360", "0.040"),
+        ("EXCLUDE", "0", "0.529", "0.059"),
+    ] {
+        let (t, _) = run(&format!(
+            "{PAIRED}COMPUTE v=3*(g=17)+2*(2*MOD($CASENUM,2)-1)+{shift}.
+             GLM v BY g /INTERCEPT={intercept}."
+        ));
+        let caption = find(&t, BETWEEN).caption.as_deref().unwrap();
+        assert!(
+            caption.contains(&format!(
+                "R Squared = {r2} (Adjusted R Squared = {adjusted})"
+            )),
+            "{caption}"
+        );
+    }
+}
+
+#[test]
+fn model_without_intercept_retains_the_difference_of_large_products() {
+    // The response product is 47 * 1E9. R uses this difference before
+    // multiplying, then divides its square by the squared length of x.
+    let (t, _) = run("DATA LIST FREE /x y.
+BEGIN DATA
+13000000089 1000000000
+13000000042 -1000000000
+END DATA.
+UNIANOVA y WITH x /INTERCEPT=EXCLUDE /METHOD=SSTYPE(1) /DESIGN=x.");
+    let model = row(&t, BETWEEN, "Model");
+    near_9(num(&model[0]), 6.535502892722121, "raw slope");
+    assert_eq!(num(&model[1]), 1.0);
+}
+
+#[test]
+fn model_ignores_overflow_in_products_of_a_redundant_column() {
+    // z repeats the first group indicator in units that overflow z'y.
+    for (intercept, name, ss) in [
+        ("INCLUDE", "Corrected Model", 9.0),
+        ("EXCLUDE", "Model", 18.0),
+    ] {
+        let (t, _) = run(&format!(
+            "{PAIRED}COMPUTE z=(g=17)*1E303.
+             UNIANOVA y BY g WITH z /INTERCEPT={intercept} /METHOD=SSTYPE(1) /DESIGN=g z."
+        ));
+        assert_eq!(num(&row(&t, BETWEEN, "z")[1]), 0.0);
+        near_9(num(&row(&t, BETWEEN, name)[0]), ss, name);
+    }
+}

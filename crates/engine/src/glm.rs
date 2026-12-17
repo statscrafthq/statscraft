@@ -2865,17 +2865,16 @@ fn between_subjects(
     let dfe = fit.df_error();
     let has_intercept = fit.effects.iter().any(Effect::is_intercept);
     let w_total: f64 = (0..d.rows()).map(|i| d.w(i)).sum();
-    let mean = (0..d.rows()).map(|i| d.w(i) * d.y[i][0]).sum::<f64>() / w_total;
+    // Keep the mean in shifted coordinates for the denominator of R squared.
+    // The full response origin can round away its fractional part.
+    let shifted = |i: usize| d.y[i][0] - fit.shift[0];
+    let mean = (0..d.rows()).map(|i| d.w(i) * shifted(i)).sum::<f64>() / w_total;
     let total_ss: f64 = (0..d.rows()).map(|i| d.w(i) * d.y[i][0] * d.y[i][0]).sum();
     let corrected_ss: f64 = (0..d.rows())
-        .map(|i| d.w(i) * (d.y[i][0] - mean).powi(2))
+        .map(|i| d.w(i) * (shifted(i) - mean).powi(2))
         .sum();
     let mut sources = Vec::new();
-    let model_ss = if has_intercept {
-        corrected_ss - sse
-    } else {
-        total_ss - sse
-    };
+    let model_ss = partial::model_ss(fit, d, has_intercept);
     let model_df = if has_intercept {
         fit.rank as f64 - 1.0
     } else {

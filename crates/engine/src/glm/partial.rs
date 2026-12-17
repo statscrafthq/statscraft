@@ -74,6 +74,43 @@ fn response_products(fit: &Fit, data: &Data) -> Matrix {
     products
 }
 
+/// Squared length of the full fitted projection for one dependent.
+/// With an intercept, subtract each working column's weighted mean so
+/// neither the constant coefficient nor the response shift enters the sum.
+pub(super) fn model_ss(fit: &Fit, data: &Data, intercept: bool) -> f64 {
+    let (b, g) = fit.working_model();
+    let gram = fit.centred.as_ref().map_or(&fit.zwz, |c| &c.zwz);
+    // The sweep used the response row of the Gram matrix. Apply just
+    // the correction to those products through the retained inverse.
+    let products = response_products(fit, data);
+    let retained = (0..fit.p).filter(|&j| !fit.redundant[j]);
+    let corrections: Vec<_> = retained
+        .clone()
+        .map(|j| (j, products[j][0] - gram[fit.p][j]))
+        .collect();
+    let terms: Vec<_> = retained
+        .filter(|&j| !intercept || j != 0)
+        .map(|j| {
+            let change: f64 = corrections.iter().map(|&(k, delta)| g[j][k] * delta).sum();
+            let coefficient = b[j][0] + change;
+            let mean = if intercept {
+                gram[0][j] / gram[0][0]
+            } else {
+                0.0
+            };
+            (j, coefficient, mean)
+        })
+        .collect();
+    (0..data.rows())
+        .filter(|&i| data.w(i) > 0.0)
+        .map(|i| {
+            let row = working_row(fit, data, i);
+            let fitted: f64 = terms.iter().map(|&(j, b, mean)| (row[j] - mean) * b).sum();
+            data.w(i) * fitted * fitted
+        })
+        .sum()
+}
+
 /// With an unchanged prefix and all centering parents present, the selected
 /// columns have the same span in the working basis. Replay just the trailing
 /// updates of their sweep, with no second pivot test. Each added pivot gives
