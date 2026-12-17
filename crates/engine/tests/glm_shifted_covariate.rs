@@ -1159,6 +1159,25 @@ COMPUTE y=2**(-430)*x.\n",
 }
 
 #[test]
+fn a_small_intercept_contrast_keeps_the_cancelling_slope() {
+    let tables = crate::common::run_on(
+        "DATA LIST FREE /x e.
+BEGIN DATA
+0 -1
+0 1
+1 -1
+1 1
+END DATA.
+COMPUTE x=x*2**(-330).
+COMPUTE y=2**600*x.\n",
+        "UNIANOVA y WITH x /LMATRIX=INTERCEPT 1.499696813895631E-241 /DESIGN=x.",
+    );
+    let k = crate::common::find(&tables, "Contrast Results (K Matrix)");
+    assert_eq!(k.rows[0][2], Cell::Number(0.0));
+    assert_eq!(k.rows[2][2], Cell::Number(0.0));
+}
+
+#[test]
 fn a_slope_contrast_excludes_the_transformed_origin() {
     let tables = crate::common::run_on(
         "DATA LIST FREE /x e.

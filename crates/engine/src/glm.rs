@@ -339,6 +339,16 @@ pub(crate) struct Fit {
     h_kept: std::sync::OnceLock<Matrix>,
 }
 
+/// A lost contrast term can matter again after the next multiplication.
+fn contrast_product(a: Product, b: Product, lost: &mut bool) -> Product {
+    if a.0 == 0.0 || b.0 == 0.0 {
+        return Product::default();
+    }
+    let term = a.times(b);
+    *lost |= !term.0.is_normal();
+    term
+}
+
 impl Fit {
     pub(crate) fn new(data: &Data, effects: Vec<Effect>, y: &[Vec<f64>], eps: f64) -> Fit {
         Fit::build(data, effects, y, eps, false)
@@ -749,21 +759,27 @@ impl Fit {
 
     /// The contrast is specified and checked for estimability in raw units.
     /// Its products in the fitted coordinates use L T, including aliased parents.
-    fn working_contrast(&self, row: &[f64]) -> Vec<Product> {
+    fn working_contrast(&self, row: &[f64]) -> (Vec<Product>, bool) {
         // Keep the low part of L T through multiplication by the fitted
         // slopes. It can determine the estimate after restoring the origin.
-        match &self.centred {
+        let mut lost = false;
+        let mapped = match &self.centred {
             None => row.iter().copied().map(Product::new).collect(),
             Some(c) => {
                 c.t.iter()
                     .map(|column| {
                         column.iter().fold(Product::default(), |sum, &(j, a)| {
-                            sum.plus(Product::new(row[j]).times(Product::new(a)))
+                            sum.plus(contrast_product(
+                                Product::new(row[j]),
+                                Product::new(a),
+                                &mut lost,
+                            ))
                         })
                     })
                     .collect()
             }
-        }
+        };
+        (mapped, lost)
     }
 
     /// Only the centred coefficients still need the response shift.
@@ -3846,15 +3862,28 @@ fn robust_effects_table(
             let (l, value) = l
                 .iter()
                 .map(|row| {
-                    let mapped = fit.working_contrast(row);
-                    let shift = origin.times(Product::new(row[0]));
-                    let fitted = mapped
-                        .iter()
-                        .zip(b)
-                        .fold(Product::default(), |sum, (&a, coef)| {
-                            sum.plus(a.times(Product::new(coef[0])))
-                        });
-                    (mapped.iter().map(|a| a.0).collect(), fitted.plus(shift).0)
+                    let (mapped, mut lost) = fit.working_contrast(row);
+                    let shift = contrast_product(origin, Product::new(row[0]), &mut lost);
+                    let fitted =
+                        mapped
+                            .iter()
+                            .zip(b)
+                            .fold(Product::default(), |sum, (&a, coef)| {
+                                sum.plus(contrast_product(a, Product::new(coef[0]), &mut lost))
+                            });
+                    let mut estimate = fitted.plus(shift).0;
+                    if lost || !estimate.is_finite() {
+                        let raw = row.iter().zip(&fit.b).filter(|(a, _)| **a != 0.0).fold(
+                            Product::default(),
+                            |sum, (&a, coef)| {
+                                sum.plus(Product::new(a).times(Product::new(coef[0])))
+                            },
+                        );
+                        if raw.0.is_finite() {
+                            estimate = raw.0;
+                        }
+                    }
+                    (mapped.iter().map(|a| a.0).collect(), estimate)
                 })
                 .unzip();
             Some((fit.effects[e].label.clone(), l, value))
@@ -5697,15 +5726,15 @@ fn custom_tests(
     // keep the estimate in range even when L B alone would overflow.
     let component = |values: &[f64], c: usize| {
         let mut sum = Product::default();
-        let mut underflow = false;
+        let mut lost = false;
         for (&a, row) in values.iter().zip(m) {
-            if a != 0.0 && row[c] != 0.0 {
-                let term = Product::new(a).times(Product::new(row[c]));
-                underflow |= term.0.abs() < f64::MIN_POSITIVE;
-                sum = sum.plus(term);
-            }
+            sum = sum.plus(contrast_product(
+                Product::new(a),
+                Product::new(row[c]),
+                &mut lost,
+            ));
         }
-        (sum, underflow)
+        (sum, lost)
     };
     let transform =
         |values: &[f64]| -> Vec<_> { (0..names.len()).map(|c| component(values, c)).collect() };
@@ -5734,7 +5763,7 @@ fn custom_tests(
             ));
             continue;
         }
-        let mapped = fit.working_contrast(row);
+        let (mapped, mapping_loss) = fit.working_contrast(row);
         let intercept = Product::new(row[0]);
         let working: Vec<_> = mapped.iter().map(|a| a.0).collect();
         let quad = |m: &Matrix| -> f64 {
@@ -5755,33 +5784,32 @@ fn custom_tests(
         let mut difference = Vec::new();
         for (c, hyp) in hyps.iter().enumerate() {
             // An excluded term need not be representable after applying M.
-            let (shift, mut underflow) = if intercept.0 == 0.0 {
-                (Product::default(), false)
-            } else {
-                let (value, lost) = origin[c];
-                (intercept.times(value), lost)
-            };
+            let (value, origin_loss) = origin[c];
+            let mut lost = mapping_loss || (intercept.0 != 0.0 && origin_loss);
+            let shift = contrast_product(intercept, value, &mut lost);
             let fitted = mapped.iter().zip(&bm).filter(|(a, _)| a.0 != 0.0).fold(
                 Product::default(),
                 |sum, (&a, coef)| {
-                    let (value, lost) = coef[c];
-                    underflow |= lost;
-                    sum.plus(a.times(value))
+                    let (value, component_loss) = coef[c];
+                    lost |= component_loss;
+                    sum.plus(contrast_product(a, value, &mut lost))
                 },
             );
-            // M can erase a slope or overflow on the separate centred
-            // terms even when the original coefficients cancel the origin.
-            let transformed = if !underflow && fitted.0.is_finite() && shift.0.is_finite() {
-                fitted.plus(shift)
-            } else {
-                row.iter().zip(&fit.b).filter(|(a, _)| **a != 0.0).fold(
+            // L T or B M can lose a term even when the original
+            // coefficients cancel the origin before either rescaling.
+            let mut transformed = fitted.plus(shift);
+            if lost || !transformed.0.is_finite() {
+                let raw = row.iter().zip(&fit.b).filter(|(a, _)| **a != 0.0).fold(
                     Product::default(),
                     |sum, (&a, coef)| {
                         let (value, _) = component(coef, c);
                         sum.plus(Product::new(a).times(value))
                     },
-                )
-            };
+                );
+                if raw.0.is_finite() {
+                    transformed = raw;
+                }
+            }
             let estimate = transformed.0;
             let se = robust_variance.map_or_else(|| (se_m[c][c] / dfe * v).sqrt(), f64::sqrt);
             // A difference from K may fit even if the estimate itself overflows.
