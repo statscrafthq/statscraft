@@ -5722,7 +5722,15 @@ fn custom_tests(
             let shift = row[0] * origin[c];
             let estimate = fitted + shift;
             let se = robust_variance.map_or_else(|| (se_m[c][c] / dfe * v).sqrt(), f64::sqrt);
-            let diff = fitted + (shift - hyp);
+            // Keep the low part of the estimate when K nearly cancels it.
+            // Subtracting K from the origin first can instead erase K.
+            let diff = if estimate.is_finite() {
+                let part = estimate - fitted;
+                let low = (fitted - (estimate - part)) + (shift - part);
+                (estimate - hyp) + low
+            } else {
+                fitted + (shift - hyp)
+            };
             difference.push(diff);
             for (line, value) in lines.iter_mut().zip([
                 estimate,

@@ -1069,6 +1069,29 @@ fn hc_direct_rows_reproduce_the_group_test_with_aliased_parameters() {
 }
 
 #[test]
+fn a_small_k_survives_cancellation_of_the_response_origin() {
+    // At x=0 the mean is zero, so K=1 gives a difference of -1.
+    // Residuals are +/-2^33. The intercept variance is 2^66, half that for HC0.
+    let tables = crate::common::run_on(
+        "DATA LIST FREE /x e.
+BEGIN DATA
+0 -1
+0 1
+2 -1
+2 1
+END DATA.
+COMPUTE y=18014398509481984*x+8589934592*e.\n",
+        "UNIANOVA y WITH x /ROBUST=HC0 /LMATRIX=INTERCEPT 1 /KMATRIX=1 /DESIGN=x.",
+    );
+    for (prefix, power) in [("", 66), ("Robust ", 65)] {
+        let k = crate::common::find(&tables, &format!("{prefix}Contrast Results (K Matrix)"));
+        assert_eq!(k.rows[2][2], Cell::Number(-1.0));
+        let f = value(&tables, &format!("{prefix}Test Results"), "Contrast", "F");
+        same(f, 2.0_f64.powi(-power), prefix);
+    }
+}
+
+#[test]
 fn hc_joint_test_restores_the_response_origin_and_subtracts_k() {
     // R tests the value at xm=1E6 and the slope jointly against (12, .15).
     let hypothesis = "/LMATRIX=INTERCEPT 1 xm 1000000; xm 1 /KMATRIX=12;.15";
