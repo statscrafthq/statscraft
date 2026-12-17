@@ -5696,17 +5696,19 @@ fn custom_tests(
     // Transform the responses before applying L. A rescaling in M can
     // keep the estimate in range even when L B alone would overflow.
     let component = |values: &[f64], c: usize| {
-        values
-            .iter()
-            .zip(m)
-            .filter(|(_, row)| row[c] != 0.0)
-            .fold(Product::default(), |sum, (&a, row)| {
-                sum.plus(Product::new(a).times(Product::new(row[c])))
-            })
+        let mut sum = Product::default();
+        let mut underflow = false;
+        for (&a, row) in values.iter().zip(m) {
+            if a != 0.0 && row[c] != 0.0 {
+                let term = Product::new(a).times(Product::new(row[c]));
+                underflow |= term.0.abs() < f64::MIN_POSITIVE;
+                sum = sum.plus(term);
+            }
+        }
+        (sum, underflow)
     };
-    let transform = |values: &[f64]| -> Vec<Product> {
-        (0..names.len()).map(|c| component(values, c)).collect()
-    };
+    let transform =
+        |values: &[f64]| -> Vec<_> { (0..names.len()).map(|c| component(values, c)).collect() };
     let bm: Vec<_> = b.iter().map(|row| transform(row)).collect();
     let origin = transform(
         &(0..fit.r)
@@ -5753,29 +5755,32 @@ fn custom_tests(
         let mut difference = Vec::new();
         for (c, hyp) in hyps.iter().enumerate() {
             // An excluded term need not be representable after applying M.
-            let shift = if intercept.0 == 0.0 {
-                Product::default()
+            let (shift, mut underflow) = if intercept.0 == 0.0 {
+                (Product::default(), false)
             } else {
-                intercept.times(origin[c])
+                let (value, lost) = origin[c];
+                (intercept.times(value), lost)
             };
-            let fitted = mapped
-                .iter()
-                .zip(&bm)
-                .filter(|(a, _)| a.0 != 0.0)
-                .fold(Product::default(), |sum, (&a, coef)| {
-                    sum.plus(a.times(coef[c]))
-                });
-            // M can overflow on the separate centred terms even when
-            // the original coefficients already cancel the origin.
-            let transformed = if fitted.0.is_finite() && shift.0.is_finite() {
+            let fitted = mapped.iter().zip(&bm).filter(|(a, _)| a.0 != 0.0).fold(
+                Product::default(),
+                |sum, (&a, coef)| {
+                    let (value, lost) = coef[c];
+                    underflow |= lost;
+                    sum.plus(a.times(value))
+                },
+            );
+            // M can erase a slope or overflow on the separate centred
+            // terms even when the original coefficients cancel the origin.
+            let transformed = if !underflow && fitted.0.is_finite() && shift.0.is_finite() {
                 fitted.plus(shift)
             } else {
-                row.iter()
-                    .zip(&fit.b)
-                    .filter(|(a, _)| **a != 0.0)
-                    .fold(Product::default(), |sum, (&a, coef)| {
-                        sum.plus(Product::new(a).times(component(coef, c)))
-                    })
+                row.iter().zip(&fit.b).filter(|(a, _)| **a != 0.0).fold(
+                    Product::default(),
+                    |sum, (&a, coef)| {
+                        let (value, _) = component(coef, c);
+                        sum.plus(Product::new(a).times(value))
+                    },
+                )
             };
             let estimate = transformed.0;
             let se = robust_variance.map_or_else(|| (se_m[c][c] / dfe * v).sqrt(), f64::sqrt);

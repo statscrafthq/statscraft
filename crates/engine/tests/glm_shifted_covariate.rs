@@ -1138,6 +1138,27 @@ COMPUTE y=2**290*x.\n",
 }
 
 #[test]
+fn a_small_response_multiplier_keeps_a_zero_intercept() {
+    // At x = 2^100, M = 2^-650 puts the slope below the smallest
+    // subnormal before it can cancel the transformed response mean.
+    let tables = crate::common::run_on(
+        "DATA LIST FREE /x e.
+BEGIN DATA
+0 -1
+0 1
+1 -1
+1 1
+END DATA.
+COMPUTE x=x*2**100.
+COMPUTE y=2**(-430)*x.\n",
+        "GLM y e WITH x /LMATRIX=INTERCEPT 1 /MMATRIX='rescaled' ALL 2.1404388173910186E-196 0 /DESIGN=x.",
+    );
+    let k = crate::common::find(&tables, "Contrast Results (K Matrix)");
+    assert_eq!(k.rows[0][2], Cell::Number(0.0));
+    assert_eq!(k.rows[2][2], Cell::Number(0.0));
+}
+
+#[test]
 fn a_slope_contrast_excludes_the_transformed_origin() {
     let tables = crate::common::run_on(
         "DATA LIST FREE /x e.
