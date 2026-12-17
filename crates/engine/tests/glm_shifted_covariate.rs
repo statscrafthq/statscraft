@@ -413,6 +413,253 @@ fn an_interaction_before_its_main_effect_without_an_intercept() {
 }
 
 #[test]
+fn type_two_keeps_the_complete_adjustment_in_either_order() {
+    // R QR on the two h indicators, the first raw slope and the sum of
+    // the slopes minus the known shift. Adding g gives one new direction.
+    for (cov, expected) in [
+        ("x", 0.1230186516785514),
+        ("xm", 0.0052807486677713),
+        ("xh", 0.0052807486722442),
+    ] {
+        for design in [format!("g*h g*{cov} g h"), format!("g*h h g*{cov} g")] {
+            let tables = crate::common::run_on(
+                DATA,
+                &format!(
+                    "UNIANOVA y1 BY g h WITH {cov} /INTERCEPT=EXCLUDE /METHOD=SSTYPE(2)
+                     /PRINT=PARAMETER /DESIGN={design}."
+                ),
+            );
+            check_sequential_ss(&tables, "II", &[("g", expected, 1.0)], &design);
+            assert_eq!(value(&tables, BETWEEN, "Error", "df"), 8.0);
+            for alias in ["[g=1]", "[g=2]", "[h=1]", "[h=2]"] {
+                assert_eq!(
+                    value(&tables, ESTIMATES, &format!("{alias} (redundant)"), "B"),
+                    0.0
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn type_two_rows_and_cross_products_use_the_same_added_direction() {
+    // Project the first group indicator off the nuisance design in R.
+    // Its products with the two responses give H and with each cell give L.
+    for (cov, weights, r, h11, h12, h22) in [
+        (
+            "x",
+            false,
+            1.281513064626282,
+            0.1230186516785514,
+            -0.360794659421108,
+            1.05815487725333,
+        ),
+        (
+            "xm",
+            false,
+            165328.162754654,
+            0.00528074866777,
+            0.0681083514784,
+            0.878426115868,
+        ),
+        (
+            "xm",
+            true,
+            163548.943987223,
+            0.127094148798429,
+            -0.395926775530302,
+            1.23340069597106,
+        ),
+    ] {
+        let (weight, reg) = if weights {
+            (
+                "COMPUTE freq=1.2+MOD($CASENUM,3).
+COMPUTE rw=.5+.25*MOD($CASENUM,5).
+WEIGHT BY freq.",
+                "/REGWGT=rw",
+            )
+        } else {
+            ("", "")
+        };
+        for design in [format!("g*h g*{cov} g h"), format!("g*h h g*{cov} g")] {
+            let t = crate::common::run_on(
+                DATA,
+                &format!(
+                    "{weight}
+GLM y1 y2 BY g h WITH {cov} {reg} /INTERCEPT=EXCLUDE /METHOD=SSTYPE(2)
+ /PRINT=TEST(LMATRIX SSCP) /DESIGN={design}."
+                ),
+            );
+            let title = "Contrast Coefficients (L' Matrix): g";
+            let l = |row| value(&t, title, row, "L1");
+            let g = l("[g=1] (redundant)");
+            assert_eq!(
+                t.iter()
+                    .find(|table| table.title == title)
+                    .unwrap()
+                    .column_titles()
+                    .len(),
+                2
+            );
+            same(l("[g=2] (redundant)") / g, -1.0, "group contrast");
+            for (row, want) in [
+                ("[g=1] * [h=1]", r),
+                ("[g=1] * [h=2]", 1.0 - r),
+                ("[g=2] * [h=1]", -r),
+                ("[g=2] * [h=2]", r - 1.0),
+            ] {
+                same(l(row) / g, want, row);
+            }
+            assert_eq!(l("[h=2] (redundant)"), 0.0);
+            assert_eq!(l(&format!("[g=1] * {cov}")), 0.0);
+            let h = |row, col| value(&t, "Between-Subjects SSCP Matrix", row, col);
+            same(h("Hypothesis / g / y1", "y1"), h11, "H11");
+            same(h("Hypothesis / g / y1", "y2"), h12, "H12");
+            same(h("Hypothesis / g / y2", "y2"), h22, "H22");
+        }
+    }
+}
+
+#[test]
+fn type_two_without_the_cell_term_prints_one_estimable_contrast() {
+    let t = crate::common::run_on(
+        DATA,
+        "UNIANOVA y1 BY g h WITH xm /INTERCEPT=EXCLUDE /METHOD=SSTYPE(2)
+         /PRINT=TEST(LMATRIX) /DESIGN=g*xm g h.",
+    );
+    let title = "Contrast Coefficients (L' Matrix): g";
+    let l = |row| value(&t, title, row, "L1");
+    // G1 + G2 = H1 + H2, with both H coefficients zero after adjustment.
+    same(l("[g=1]"), -l("[g=2]"), "estimability");
+    assert_eq!(l("[h=1]"), 0.0);
+    assert_eq!(l("[h=2] (redundant)"), 0.0);
+    assert_eq!(
+        t.iter()
+            .find(|table| table.title == title)
+            .unwrap()
+            .column_titles()
+            .len(),
+        2
+    );
+}
+
+#[test]
+fn type_two_adjusts_for_both_margins_after_cell_slopes() {
+    // R QR on the three independent margins, their products with x,
+    // and one raw cell slope gives rank seven before the cells and eight after.
+    for design in ["g*h g*h*xm g h", "g*h g*h*xm h g", "g*h g h g*h*xm"] {
+        let t = crate::common::run_on(
+            DATA,
+            &format!(
+                "UNIANOVA y1 BY g h WITH xm /INTERCEPT=EXCLUDE /METHOD=SSTYPE(2)
+                 /PRINT=TEST(LMATRIX) /DESIGN={design}."
+            ),
+        );
+        check_sequential_ss(&t, "II", &[("g * h", 0.01018820880808935, 1.0)], design);
+        let l = |row| value(&t, "Contrast Coefficients (L' Matrix): g * h", row, "L1");
+        let a = l("[g=1] * [h=1]");
+        same(l("[g=1] * [h=2]"), -a, "first row");
+        same(l("[g=2] * [h=1]"), -a, "first column");
+        same(l("[g=2] * [h=2]"), a, "opposite cell");
+    }
+}
+
+#[test]
+fn type_two_cell_slopes_stay_raw_when_neither_fit_contains_cells() {
+    // At this EPS the last group direction survives. R QR gives the
+    // fraction of its squared norm contributed by the first h level.
+    for design in ["g*h g*h*xm g h", "g*h h g*h*xm g"] {
+        let t = crate::common::run_on(
+            DATA,
+            &format!(
+                "UNIANOVA y1 BY g h WITH xm /INTERCEPT=EXCLUDE /METHOD=SSTYPE(2)
+                 /CRITERIA=EPS(1E-14) /PRINT=TEST(LMATRIX) /DESIGN={design}."
+            ),
+        );
+        check_sequential_ss(&t, "II", &[("g", 0.07637394410488818, 1.0)], design);
+        let l = |row| value(&t, "Contrast Coefficients (L' Matrix): g", row, "L1");
+        let g = l("[g=1] (redundant)");
+        let r = 0.1164770051741255;
+        same(l("[g=1] * [h=1]") / g, r, "first cell");
+        same(l("[g=1] * [h=2]") / g, 1.0 - r, "second cell");
+        same(l("[g=2] * [h=1]") / g, -r, "third cell");
+        same(l("[g=2] * [h=2]") / g, r - 1.0, "last cell");
+    }
+}
+
+#[test]
+fn type_two_includes_the_unswept_adjustment_coefficient() {
+    // a loses its pivot after x, but a = 10000*x + z still holds for L.
+    // R gives the residual SS of z after the intercept and x as 3.16336.
+    let t = crate::common::run_on(
+        DATA,
+        "COMPUTE z=g-1.
+         COMPUTE a=10000*x+z.
+         UNIANOVA y1 WITH x a z /METHOD=SSTYPE(2) /PRINT=TEST(LMATRIX) /DESIGN=z x a.",
+    );
+    let l = |row| value(&t, "Contrast Coefficients (L' Matrix): z", row, "L1");
+    assert_eq!(l("x"), 0.0);
+    same(l("z"), 3.163360689502202, "residual SS of z");
+    same(l("a (redundant)"), l("z"), "alias identity");
+    check_sequential_ss(&t, "II", &[("z", 0.3401489836440739, 1.0)], "partial z");
+    assert!(
+        !t.iter()
+            .any(|table| table.title == "Contrast Coefficients (L' Matrix): x")
+    );
+}
+
+#[test]
+fn type_two_keeps_the_raw_slope_limit() {
+    for design in ["g*h g*xs g h", "g*h h g*xs g"] {
+        let t = crate::common::run_on(
+            DATA,
+            &format!(
+                "UNIANOVA y1 BY g h WITH xs /INTERCEPT=EXCLUDE /METHOD=SSTYPE(2)
+                 /PRINT=PARAMETER TEST(LMATRIX) /DESIGN={design}."
+            ),
+        );
+        assert_eq!(value(&t, BETWEEN, "Error", "df"), 10.0);
+        for j in [1, 2] {
+            let label = format!("[g={j}] * xs (redundant)");
+            assert_eq!(value(&t, ESTIMATES, &label, "B"), 0.0);
+        }
+        assert!(
+            !t.iter()
+                .any(|table| table.title == "Contrast Coefficients (L' Matrix): g")
+        );
+    }
+}
+
+#[test]
+fn type_two_partial_rows_reach_robust_and_random_tests() {
+    // For the unit vector q along the added direction, the coefficient is
+    // the squared length of q' times the four cell indicators (R QR).
+    for (cov, expected) in [("x", 2.915875127998067), ("xm", 2.265861375091317)] {
+        let run = |option| {
+            crate::common::run_on(
+                DATA,
+                &format!(
+                    "UNIANOVA y1 BY g h WITH {cov} /INTERCEPT=EXCLUDE /METHOD=SSTYPE(2)
+                     /{option} /DESIGN=g*h g*{cov} g h."
+                ),
+            )
+        };
+        let t = run("RANDOM=h");
+        same(
+            value(&t, "Expected Mean Squares", "g", "Var(g * h)"),
+            expected,
+            "random cell component",
+        );
+        let t = run("ROBUST=HC3");
+        let title = "Robust Tests of Between-Subjects Effects";
+        assert_eq!(value(&t, title, "g", "Hypothesis df"), 1.0);
+        if cov == "x" {
+            same(value(&t, title, "g", "F"), 0.08587846969912011, "HC3");
+        }
+    }
+}
+
+#[test]
 fn shifted_interaction_uses_only_the_slopes_retained_at_the_raw_scale() {
     // At this shift R retains the intercept and the first raw slope. The second slope
     // and both factor columns are redundant at the established rank tolerance.

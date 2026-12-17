@@ -750,18 +750,246 @@ impl Fit {
         self.hypothesis_after(e, &before)
     }
 
-    /// The hypothesis matrix of Type II for effect `e`: Type I after every effect that neither
-    /// is `e` nor contains it.
-    pub(crate) fn type2(&self, e: usize) -> Matrix {
+    /// Certify inclusion using selected columns and exact indicator identities.
+    /// A complete block supplies its margins and the constant, hence also the
+    /// last indicator of any block whose other indicators are present.
+    fn type2_spans(&self, kept: &[bool], wanted: &[bool]) -> bool {
+        let complete: Vec<_> = self
+            .effects
+            .iter()
+            .filter(|t| t.covariates.is_empty() && t.range().all(|j| kept[j]))
+            .collect();
+        self.effects.iter().all(|term| {
+            term.range().all(|j| !wanted[j] || kept[j])
+                || (term.covariates.is_empty()
+                    && !complete.is_empty()
+                    && (term.range().filter(|&j| !kept[j]).count() == 1
+                        || complete.iter().any(|other| other.contains(term))))
+        })
+    }
+
+    /// The Type II adjustment excludes the effect and the terms containing it.
+    /// Without an intercept, raw group slopes far from zero can almost span the
+    /// constant, costing a later factor its last indicator at the specified EPS.
+    fn type2_before(&self, e: usize) -> Vec<usize> {
         let effect = &self.effects[e];
-        let before: Vec<usize> = self
+        let terms: Vec<_> = self
             .effects
             .iter()
             .enumerate()
             .filter(|(j, other)| *j != e && !other.contains(effect))
-            .flat_map(|(_, other)| other.range())
+            .map(|(_, other)| other)
             .collect();
-        self.hypothesis_after(e, &before)
+        let before: Vec<_> = terms.iter().flat_map(|term| term.range()).collect();
+        if self.effects[0].is_intercept() {
+            return before;
+        }
+        let Some(slope) = terms.iter().position(|term| {
+            !term.factors.is_empty()
+                && !term.covariates.is_empty()
+                && !terms.iter().any(|other| {
+                    other.covariates.is_empty()
+                        && other.factors.len() == term.factors.len()
+                        && term.factors.iter().all(|f| other.factors.contains(f))
+                })
+        }) else {
+            return before;
+        };
+        // Try each qualifying block in design order. For example, two
+        // marginal factors can both follow a block of cell slopes.
+        let mut order = before;
+        let mut first: usize = terms[..slope].iter().map(|t| t.cells.len()).sum();
+        let mut end = first;
+        for term in &terms[slope..] {
+            end += term.cells.len();
+            if term.covariates.is_empty() {
+                let mut candidate = order.clone();
+                candidate[first..end].rotate_right(term.cells.len());
+                if self.type2_extends(effect, &order, &candidate) {
+                    first += term.cells.len();
+                    order = candidate;
+                }
+            }
+        }
+        order
+    }
+
+    /// Only change order for a strict extension of the adjustment with
+    /// exactly the same space after adding the tested term.
+    fn type2_extends(&self, effect: &Effect, order: &[usize], candidate: &[usize]) -> bool {
+        let rank = |mask: &[bool]| mask.iter().filter(|&&b| b).count();
+        let old = self.sweep(order).1;
+        let new = self.sweep(candidate).1;
+        if rank(&new) <= rank(&old) || !self.type2_spans(&new, &old) {
+            return false;
+        }
+        let added = |order: &[usize]| {
+            let mut augmented = order.to_vec();
+            augmented.extend(effect.range());
+            self.sweep(&augmented).1
+        };
+        let old = added(order);
+        let new = added(candidate);
+        rank(&new) == rank(&old) && self.type2_spans(&new, &old)
+    }
+
+    /// Use the actual partial pivots. A full-model alias can be independent
+    /// here because the terms containing the tested effect have been removed.
+    pub(crate) fn type2(&self, e: usize) -> Matrix {
+        let before = self.type2_before(e);
+        let mut after = before.clone();
+        after.extend(self.effects[e].range());
+        let (m, swept) = self.sweep_on(&self.matrix_for(&before, true), &before);
+        let added = self.sweep(&after).1;
+        if let Some(c) = &self.centred
+            && after.iter().any(|&j| {
+                (swept[j] || added[j])
+                    && c.centre[j].is_some_and(|(parent, _)| !before.contains(&parent))
+            })
+        {
+            drop(m);
+            return self.type2_projected(e, c, &before, &swept, &after, &added);
+        }
+        self.effects[e]
+            .range()
+            .filter(|&j| added[j])
+            .map(|j| {
+                (0..self.p)
+                    .map(|k| if swept[k] { 0.0 } else { m[j][k] })
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// Express each column in orthogonal coordinates. Prefer the actual
+    /// augmented pivots. If a parent is still absent, their raw cross-products
+    /// can lose the variation within its groups. In that case the centred full
+    /// fit supplies coordinates when it contains every selected direction.
+    fn type2_coordinates(
+        &self,
+        c: &Centred,
+        swept: &[bool],
+        after: &[usize],
+        added: &[bool],
+    ) -> Matrix {
+        let loose = after
+            .iter()
+            .any(|&j| added[j] && c.centre[j].is_some_and(|(parent, _)| !after.contains(&parent)));
+        let full = loose
+            && self.type2_spans(
+                &self.redundant.iter().map(|&r| !r).collect::<Vec<_>>(),
+                added,
+            );
+        let (mut m, pivots): (_, Vec<_>) = if full {
+            (
+                c.zwz.clone(),
+                (0..self.p).filter(|&j| !self.redundant[j]).collect(),
+            )
+        } else {
+            (
+                self.matrix_for(after, true),
+                after.iter().copied().filter(|&j| added[j]).collect(),
+            )
+        };
+        let mut columns = vec![Vec::with_capacity(pivots.len()); self.p];
+        let mut factored = vec![false; self.p];
+        for k in pivots {
+            let norm = m[k][k].sqrt();
+            for (j, column) in columns.iter_mut().enumerate() {
+                column.push(if factored[j] { 0.0 } else { m[j][k] / norm });
+            }
+            sweep(&mut m, k);
+            factored[k] = true;
+        }
+        drop(m);
+        for (j, centre) in c.centre.iter().enumerate() {
+            if let Some((parent, mean)) = *centre
+                && (full || after.contains(&parent))
+                && !swept[parent]
+            {
+                for i in 0..columns[j].len() {
+                    columns[j][i] = mean.mul_add(columns[parent][i], columns[j][i]);
+                }
+            }
+        }
+        columns
+    }
+
+    /// Project out just the retained adjustment in weighted coordinates.
+    /// Forming the products of residuals on both sides preserves small
+    /// entries even when the tested column is almost in the adjustment.
+    fn type2_projected(
+        &self,
+        e: usize,
+        c: &Centred,
+        before: &[usize],
+        swept: &[bool],
+        after: &[usize],
+        added: &[bool],
+    ) -> Matrix {
+        let rank = |mask: &[bool]| mask.iter().filter(|&&b| b).count();
+        let (small, large) = (rank(swept), rank(added));
+        if large <= small {
+            return Vec::new();
+        }
+        let mut columns = self.type2_coordinates(c, swept, after, added);
+        let mut basis = Vec::new();
+        for &j in before.iter().filter(|&&j| swept[j]) {
+            let mut v = columns[j].clone();
+            remove_projections(&mut v, &basis);
+            normalize(&mut v);
+            basis.push(v);
+        }
+        for (j, col) in columns.iter_mut().enumerate() {
+            if swept[j] {
+                col.fill(0.0);
+            } else {
+                remove_projections(col, &basis);
+            }
+        }
+        let rows = if before.iter().all(|&j| swept[j] == added[j]) {
+            self.effects[e]
+                .range()
+                .filter(|&j| added[j])
+                .map(|j| columns[j].clone())
+                .collect()
+        } else {
+            // Introducing a parent changed the nuisance pivots. Recover the
+            // known number of new directions from the augmented space, with
+            // the strongest residual first. This does not select rank again.
+            let mut residuals: Matrix = after
+                .iter()
+                .copied()
+                .filter(|&j| added[j] && !swept[j])
+                .map(|j| columns[j].clone())
+                .collect();
+            let norm = |v: &[f64]| v.iter().fold(0.0_f64, |n, &x| n.hypot(x));
+            let mut rows = Vec::new();
+            for _ in small..large {
+                let best = (0..residuals.len())
+                    .max_by(|&a, &b| norm(&residuals[a]).total_cmp(&norm(&residuals[b])))
+                    .unwrap();
+                let mut q = residuals.swap_remove(best);
+                normalize(&mut q);
+                for v in &mut residuals {
+                    remove_projections(v, std::slice::from_ref(&q));
+                }
+                rows.push(q);
+            }
+            rows
+        };
+        let mut l = multiply(&rows, &transpose(&columns));
+        // Match the common scaling of projected_rows for a tiny factor block.
+        let size = l
+            .iter()
+            .flat_map(|row| &row[self.effects[e].range()])
+            .fold(0.0_f64, |m, v| m.max(v.abs()));
+        if size > 0.0 && size < 1e-8 {
+            for v in l.iter_mut().flatten() {
+                *v /= size;
+            }
+        }
+        l
     }
 
     /// The rows of X'WX of effect `e` after sweeping the columns `before`, with those columns
@@ -2225,15 +2453,8 @@ fn effect_sscp(
         2 => (0..n_eff)
             .map(|e| {
                 let effect = &fit.effects[e];
-                let x1: Vec<usize> = fit
-                    .effects
-                    .iter()
-                    .enumerate()
-                    .filter(|(j, other)| *j != e && !other.contains(effect))
-                    .flat_map(|(_, other)| other.range())
-                    .collect();
-                let before = Selection::new(fit, &x1);
-                let mut order = x1;
+                let mut order = fit.type2_before(e);
+                let before = Selection::new(fit, &order);
                 order.extend(effect.range());
                 let after = Selection::new(fit, &order);
                 comparisons.test(&before, &after, effect, warnings)
