@@ -371,10 +371,10 @@ impl Basis {
 
 /// A cross-product and the low part lost when rounding it to f64.
 #[derive(Clone, Copy, Default)]
-struct Product(f64, f64);
+pub(super) struct Product(pub(super) f64, f64);
 
 impl Product {
-    fn new(x: f64) -> Self {
+    pub(super) fn new(x: f64) -> Self {
         Self(x, 0.0)
     }
 
@@ -384,16 +384,16 @@ impl Product {
         Self(sum, (a - (sum - part)) + (b - part))
     }
 
-    fn plus(self, rhs: Self) -> Self {
+    pub(super) fn plus(self, rhs: Self) -> Self {
         let sum = Self::parts(self.0, rhs.0);
         Self::parts(sum.0, sum.1 + (self.1 + rhs.1))
     }
 
-    fn minus(self, rhs: Self) -> Self {
+    pub(super) fn minus(self, rhs: Self) -> Self {
         self.plus(Self(-rhs.0, -rhs.1))
     }
 
-    fn times(self, rhs: Self) -> Self {
+    pub(super) fn times(self, rhs: Self) -> Self {
         let product = self.0 * rhs.0;
         let error = self.0.mul_add(rhs.0, -product);
         Self::parts(product, error + (self.0 * rhs.1 + self.1 * rhs.0))
@@ -462,10 +462,23 @@ impl<'a> Comparisons<'a> {
         } else {
             self.fit.type2(e)
         };
-        if l.iter().any(|row| !self.fit.automatic_estimable(row)) {
-            if let Some(precise) = self.precise_rows(before, after) {
-                return precise;
-            }
+        let inaccurate = l.iter().any(|row| !self.fit.automatic_estimable(row));
+        // A complete indicator block can nearly duplicate the sum of
+        // uncentered slopes. Even an estimable row then loses digits.
+        let loose_slopes = sstype == 2
+            && self.fit.effects[e].covariates.is_empty()
+            && before.loose(self.fit)
+            && self
+                .fit
+                .effects
+                .iter()
+                .any(|t| t.covariates.is_empty() && t.range().all(|j| before.swept[j]));
+        if (inaccurate || loose_slopes)
+            && let Some(precise) = self.precise_rows(before, after, &l)
+        {
+            return precise;
+        }
+        if inaccurate {
             warnings.push(format!(
                 "GLM could not reproduce the automatic contrast for {label} at working precision."
             ));
@@ -532,7 +545,12 @@ impl<'a> Comparisons<'a> {
     /// if a compatible row has lost digits. A one-ulp error in a cell
     /// coefficient can be multiplied by a large aliased slope during
     /// estimability checks. Use only the already selected partial pivots.
-    fn precise_rows(&self, before: &Selection, after: &Selection) -> Option<Matrix> {
+    fn precise_rows(
+        &self,
+        before: &Selection,
+        after: &Selection,
+        original: &Matrix,
+    ) -> Option<Matrix> {
         if !after.kept.starts_with(&before.kept) {
             return None;
         }
@@ -566,12 +584,23 @@ impl<'a> Comparisons<'a> {
         rows.iter()
             .zip(&after.kept)
             .skip(before.kept.len())
-            .map(|(row, &j)| {
+            .enumerate()
+            .map(|(i, (row, &j))| {
                 let diagonal = row[j];
                 if !diagonal.0.is_finite() || diagonal.0 <= 0.0 {
                     return None;
                 }
-                let l: Vec<_> = row.iter().map(|v| v.0).collect();
+                // Keep the unit normalization of a tiny projected factor row.
+                let l: Vec<_> = row
+                    .iter()
+                    .map(|&v| {
+                        if original.get(i).is_some_and(|l| l[j] == 1.0) {
+                            v.quotient(diagonal).0
+                        } else {
+                            v.0
+                        }
+                    })
+                    .collect();
                 if self.fit.automatic_estimable(&l) {
                     return Some(l);
                 }

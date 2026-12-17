@@ -30,6 +30,8 @@
 
 mod partial;
 
+use partial::Product;
+
 use crate::contrast::contrast_rows;
 use crate::crosstabs::{Key, categories, distinct_keys};
 use crate::descriptives::{case_weights, number};
@@ -747,27 +749,31 @@ impl Fit {
 
     /// The contrast is specified and checked for estimability in raw units.
     /// Its products in the fitted coordinates use L T, including aliased parents.
-    fn working_contrast(&self, row: &[f64]) -> Vec<f64> {
-        let Some(c) = &self.centred else {
-            return row.to_vec();
+    fn working_contrast(&self, row: &[f64]) -> (Vec<f64>, Vec<Product>) {
+        // Keep the low part of L T through multiplication by the fitted
+        // slopes. It can determine the estimate after restoring the origin.
+        let mapped: Vec<_> = match &self.centred {
+            None => row.iter().copied().map(Product::new).collect(),
+            Some(c) => {
+                c.t.iter()
+                    .map(|column| {
+                        column.iter().fold(Product::default(), |sum, &(j, a)| {
+                            sum.plus(Product::new(row[j]).times(Product::new(a)))
+                        })
+                    })
+                    .collect()
+            }
         };
-        c.t.iter()
-            .map(|column| {
-                // A parent can be a sum of cells with opposite contrast
-                // coefficients. Recover rounding in both the products with
-                // its offset and their sum before they cancel.
-                let (mut sum, mut correction) = (0.0, 0.0);
-                for &(j, a) in column {
-                    let product = row[j] * a;
-                    let next = sum + product;
-                    let part = next - sum;
-                    correction +=
-                        row[j].mul_add(a, -product) + ((sum - (next - part)) + (product - part));
-                    sum = next;
-                }
-                sum + correction
+        let (b, _) = self.working_model();
+        let estimates = (0..self.r)
+            .map(|j| {
+                let origin = Product::new(row[0]).times(Product::new(self.working_origin(j)));
+                mapped.iter().zip(b).fold(origin, |sum, (&a, coef)| {
+                    sum.plus(a.times(Product::new(coef[j])))
+                })
             })
-            .collect()
+            .collect();
+        (mapped.iter().map(|a| a.0).collect(), estimates)
     }
 
     /// Only the centred coefficients still need the response shift.
@@ -3839,19 +3845,19 @@ fn robust_effects_table(
     psi: &Matrix,
     automatic: &[Option<Matrix>],
 ) -> Table {
-    let (b, _) = fit.working_model();
-    let origin = fit.working_origin(0);
     let groups: Vec<(String, Matrix, Vec<f64>)> = (0..fit.effects.len())
         .filter_map(|e| {
             let l = automatic[e].as_ref()?;
             if l.is_empty() {
                 return None;
             }
-            let l: Matrix = l.iter().map(|row| fit.working_contrast(row)).collect();
-            let value = l
+            let (l, value) = l
                 .iter()
-                .map(|row| row[0] * origin + (0..fit.p).map(|j| row[j] * b[j][0]).sum::<f64>())
-                .collect();
+                .map(|row| {
+                    let (mapped, estimates) = fit.working_contrast(row);
+                    (mapped, estimates[0].0)
+                })
+                .unzip();
             Some((fit.effects[e].label.clone(), l, value))
         })
         .collect();
@@ -5687,11 +5693,7 @@ fn custom_tests(
     warnings: &mut Vec<String>,
 ) -> Vec<Table> {
     let dfe = fit.df_error();
-    let (b, g) = fit.working_model();
-    let bm = multiply(b, m);
-    let origin: Vec<f64> = (0..names.len())
-        .map(|c| (0..fit.r).map(|j| fit.working_origin(j) * m[j][c]).sum())
-        .collect();
+    let (_, g) = fit.working_model();
     let se_m = quadratic(m, &fit.s);
     let tc = t_quantile(flags.alpha / 2.0, dfe);
     let level = percent_title(flags.alpha);
@@ -5711,7 +5713,7 @@ fn custom_tests(
             ));
             continue;
         }
-        let row = fit.working_contrast(row);
+        let (row, estimates) = fit.working_contrast(row);
         let quad = |m: &Matrix| -> f64 {
             (0..fit.p)
                 .map(|a| (0..fit.p).map(|b| row[a] * m[a][b] * row[b]).sum::<f64>())
@@ -5725,19 +5727,15 @@ fn custom_tests(
             .collect();
         let mut difference = Vec::new();
         for (c, hyp) in hyps.iter().enumerate() {
-            let fitted: f64 = row.iter().zip(&bm).map(|(a, b)| a * b[c]).sum();
-            let shift = row[0] * origin[c];
-            let estimate = fitted + shift;
+            let transformed = estimates
+                .iter()
+                .zip(m)
+                .fold(Product::default(), |sum, (&a, m)| {
+                    sum.plus(a.times(Product::new(m[c])))
+                });
+            let estimate = transformed.0;
             let se = robust_variance.map_or_else(|| (se_m[c][c] / dfe * v).sqrt(), f64::sqrt);
-            // Keep the low part of the estimate when K nearly cancels it.
-            // Subtracting K from the origin first can instead erase K.
-            let diff = if estimate.is_finite() {
-                let part = estimate - fitted;
-                let low = (fitted - (estimate - part)) + (shift - part);
-                (estimate - hyp) + low
-            } else {
-                fitted + (shift - hyp)
-            };
+            let diff = transformed.minus(Product::new(*hyp)).0;
             difference.push(diff);
             for (line, value) in lines.iter_mut().zip([
                 estimate,
