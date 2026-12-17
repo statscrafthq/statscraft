@@ -3848,10 +3848,13 @@ fn robust_effects_table(
                 .map(|row| {
                     let mapped = fit.working_contrast(row);
                     let shift = origin.times(Product::new(row[0]));
-                    let estimate = mapped.iter().zip(b).fold(shift, |sum, (&a, coef)| {
-                        sum.plus(a.times(Product::new(coef[0])))
-                    });
-                    (mapped.iter().map(|a| a.0).collect(), estimate.0)
+                    let fitted = mapped
+                        .iter()
+                        .zip(b)
+                        .fold(Product::default(), |sum, (&a, coef)| {
+                            sum.plus(a.times(Product::new(coef[0])))
+                        });
+                    (mapped.iter().map(|a| a.0).collect(), fitted.plus(shift).0)
                 })
                 .unzip();
             Some((fit.effects[e].label.clone(), l, value))
@@ -5751,14 +5754,14 @@ fn custom_tests(
             } else {
                 intercept.times(origin[c])
             };
-            let evaluate = |start: Product| {
-                mapped
-                    .iter()
-                    .zip(&bm)
-                    .filter(|(a, _)| a.0 != 0.0)
-                    .fold(start, |sum, (&a, coef)| sum.plus(a.times(coef[c])))
-            };
-            let transformed = evaluate(shift);
+            let fitted = mapped
+                .iter()
+                .zip(&bm)
+                .filter(|(a, _)| a.0 != 0.0)
+                .fold(Product::default(), |sum, (&a, coef)| {
+                    sum.plus(a.times(coef[c]))
+                });
+            let transformed = fitted.plus(shift);
             let estimate = transformed.0;
             let se = robust_variance.map_or_else(|| (se_m[c][c] / dfe * v).sqrt(), f64::sqrt);
             // A difference from K may fit even if the estimate itself overflows.
@@ -5766,7 +5769,7 @@ fn custom_tests(
             let diff = if estimate.is_finite() {
                 transformed.minus(target).0
             } else {
-                evaluate(shift.minus(target)).0
+                fitted.plus(shift.minus(target)).0
             };
             difference.push(diff);
             for (line, value) in lines.iter_mut().zip([
