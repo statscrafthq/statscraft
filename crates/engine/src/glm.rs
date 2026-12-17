@@ -5751,14 +5751,23 @@ fn custom_tests(
             } else {
                 intercept.times(origin[c])
             };
-            let transformed = mapped
-                .iter()
-                .zip(&bm)
-                .filter(|(a, _)| a.0 != 0.0)
-                .fold(shift, |sum, (&a, coef)| sum.plus(a.times(coef[c])));
+            let evaluate = |start: Product| {
+                mapped
+                    .iter()
+                    .zip(&bm)
+                    .filter(|(a, _)| a.0 != 0.0)
+                    .fold(start, |sum, (&a, coef)| sum.plus(a.times(coef[c])))
+            };
+            let transformed = evaluate(shift);
             let estimate = transformed.0;
             let se = robust_variance.map_or_else(|| (se_m[c][c] / dfe * v).sqrt(), f64::sqrt);
-            let diff = transformed.minus(Product::new(*hyp)).0;
+            // A difference from K may fit even if the estimate itself overflows.
+            let target = Product::new(*hyp);
+            let diff = if estimate.is_finite() {
+                transformed.minus(target).0
+            } else {
+                evaluate(shift.minus(target)).0
+            };
             difference.push(diff);
             for (line, value) in lines.iter_mut().zip([
                 estimate,
