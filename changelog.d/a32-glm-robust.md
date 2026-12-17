@@ -1,0 +1,1 @@
+* [GLM](docs/commands/glm.md) and [UNIANOVA](docs/commands/unianova.md) now preserve precision in robust standard errors, Wald tests and custom contrasts when covariates are far from zero. Parameter estimates and exported variances retain their original units.

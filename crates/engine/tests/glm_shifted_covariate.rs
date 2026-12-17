@@ -941,3 +941,191 @@ fn random_type_one_slopes_after_the_group_use_the_within_group_variation() {
         );
     }
 }
+
+#[test]
+fn hc_effects_use_the_partial_direction_and_per_replica_leverage() {
+    // R QR on four cells and two slopes. Replicate by rounded frequency
+    // before scaling each row by the square root of its regression weight.
+    let weighted = "COMPUTE freq=1.2+MOD($CASENUM,3).
+                    COMPUTE rw=.5+.25*MOD($CASENUM,5).
+                    WEIGHT BY freq.";
+    let title = "Robust Tests of Between-Subjects Effects";
+    for (cov, setup, reg, df, expected) in [
+        (
+            "xm",
+            "",
+            "",
+            8.0,
+            [
+                0.03031466819104173,
+                0.01732266753773813,
+                0.01402421777933001,
+                0.001379119865624684,
+                0.0006702289301420993,
+            ],
+        ),
+        (
+            "xh",
+            weighted,
+            "/REGWGT=rw",
+            23.0,
+            [
+                0.7881833884144238,
+                0.6251109632252326,
+                0.6082203585672196,
+                0.4592208554090542,
+                0.5287854228192551,
+            ],
+        ),
+    ] {
+        for design in ["g*h g*z g h", "g*h h g*z g", "g g*z h g*h"] {
+            let design = design.replace('z', cov);
+            for (hc, want) in expected.into_iter().enumerate() {
+                let t = crate::common::run_on(
+                    DATA,
+                    &format!(
+                        "{setup}
+                         UNIANOVA y1 BY g h WITH {cov} {reg} /INTERCEPT=EXCLUDE
+                         /METHOD=SSTYPE(2) /ROBUST=HC{hc} /DESIGN={design}."
+                    ),
+                );
+                assert_eq!(value(&t, title, "g", "Hypothesis df"), 1.0);
+                assert_eq!(value(&t, title, "g", "Error df"), df);
+                same(
+                    value(&t, title, "g", "F"),
+                    want,
+                    &format!("HC{hc} {design}"),
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn hc_simple_and_raw_parameters_use_their_own_origins() {
+    // R QR with the known shift removed, then evaluate the contrast at
+    // the mean of x and the first cell intercept at the raw origin.
+    let t = crate::common::run_on(
+        DATA,
+        "GLM y1 BY g h WITH xm /INTERCEPT=EXCLUDE /ROBUST
+         /CONTRAST(g)=SIMPLE(2) /DESIGN=g*h g*xm g h.",
+    );
+    let row = "Level 1 vs. Level 2 / Std. Error";
+    same(
+        value(&t, "Contrast Results (K Matrix)", row, "y1"),
+        0.5348772990232739,
+        "SE",
+    );
+    same(
+        value(&t, "Robust Contrast Results (K Matrix)", row, "y1"),
+        1.146364255704689,
+        "HC3 SE",
+    );
+    same(
+        value(&t, "Test Results", "Contrast", "F"),
+        0.7742973326619185,
+        "F",
+    );
+    same(
+        value(&t, "Robust Test Results", "Contrast", "F"),
+        0.1685663268740245,
+        "HC3 F",
+    );
+    let parameter = |row, col| value(&t, "Robust Parameter Estimates", row, col);
+    same(parameter("[g=1] * [h=1]", "B"), -464210.077873243, "cell B");
+    same(
+        parameter("[g=1] * [h=1]", "Robust Std. Error"),
+        820383.760621532,
+        "cell SE",
+    );
+    same(
+        parameter("[g=1] * xm", "Robust Std. Error"),
+        0.8203819966663111,
+        "slope SE",
+    );
+    assert_eq!(parameter("[g=1] (redundant)", "B"), 0.0);
+}
+
+#[test]
+fn hc_direct_rows_reproduce_the_group_test_with_aliased_parameters() {
+    // The automatic g row in the original coordinates, including its
+    // coefficients on the cell indicators. R gives the same one-df test.
+    let t = crate::common::run_on(
+        DATA,
+        "UNIANOVA y1 BY g h WITH xm /INTERCEPT=EXCLUDE /METHOD=SSTYPE(2) /ROBUST=HC3
+         /LMATRIX=g 1 -1 g*h 165328.16275340962 -165327.16275340962 -165328.16275340962 165327.16275340962
+         /DESIGN=g*h h g*xm g.",
+    );
+    same(
+        value(&t, "Test Results", "Contrast", "Sum of Squares"),
+        0.005280748667517451,
+        "SS",
+    );
+    same(
+        value(&t, "Robust Test Results", "Contrast", "F"),
+        0.001379119865557073,
+        "HC3 F",
+    );
+}
+
+#[test]
+fn hc_joint_test_restores_the_response_origin_and_subtracts_k() {
+    // R tests the value at xm=1E6 and the slope jointly against (12, .15).
+    let hypothesis = "/LMATRIX=INTERCEPT 1 xm 1000000; xm 1 /KMATRIX=12;.15";
+    let t = crate::common::run_on(DATA, &format!("UNIANOVA y1 WITH xm /ROBUST {hypothesis}."));
+    same(
+        value(&t, "Test Results", "Contrast", "F"),
+        3.191724702521488,
+        "joint F",
+    );
+    same(
+        value(&t, "Robust Test Results", "Contrast", "F"),
+        2.901302516359369,
+        "joint HC3",
+    );
+    assert_eq!(
+        value(&t, "Robust Test Results", "Contrast", "Hypothesis df"),
+        2.0
+    );
+    same(
+        value(
+            &t,
+            "Robust Parameter Estimates",
+            "Intercept",
+            "Robust Std. Error",
+        ),
+        91950.07781417898,
+        "raw intercept",
+    );
+    let t = crate::common::run_on(
+        DATA,
+        &format!("GLM y1 y2 WITH xm {hypothesis} /MMATRIX='blend' ALL 2 -1."),
+    );
+    same(
+        value(&t, "Univariate Test Results", "Contrast / blend", "F"),
+        7.709977188517667,
+        "transformed F",
+    );
+}
+
+#[test]
+fn hc_export_uses_the_raw_cell_intercept_and_diagonal_only() {
+    let (engine, _) = crate::common::engine_run_on(
+        DATA,
+        "DATASET DECLARE sampling.
+         UNIANOVA y1 BY g h WITH xm /INTERCEPT=EXCLUDE /ROBUST=HC3
+         /DESIGN=g*h g*xm g h /OUTFILE=HCCOVB(sampling).
+         DATASET ACTIVATE sampling.",
+    );
+    // Six estimated columns, then the parameter, SE, df and significance rows.
+    let first = crate::common::values(&engine, "P1");
+    let se: f64 = 820383.760621532;
+    same(first[0].unwrap(), se * se, "intercept variance");
+    assert_eq!(first[1], None);
+    same(first[6].unwrap(), -464210.077873243, "intercept");
+    same(first[7].unwrap(), se, "intercept SE");
+    assert_eq!(first[8], Some(8.0));
+    let alias = crate::common::values(&engine, "P7");
+    assert_eq!(alias[6], Some(0.0));
+    assert_eq!(alias[7], None);
+}

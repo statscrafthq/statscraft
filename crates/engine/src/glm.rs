@@ -476,6 +476,7 @@ impl Fit {
                 let centred = Centred {
                     centre,
                     zwz: zwz_c,
+                    b: b_c,
                     ginv: g,
                     t,
                 };
@@ -728,9 +729,69 @@ impl Fit {
                 }
             }
         }
+        Self::hypothesis_sscp(lgl, &lb)
+    }
+
+    fn hypothesis_sscp(lgl: &Matrix, difference: &Matrix) -> (Matrix, usize) {
         let (inv, rank) = ginverse_scaled(lgl, 1e-10);
-        let ssh = multiply(&multiply(&transpose(&lb), &inv), &lb);
+        let ssh = multiply(&multiply(&transpose(difference), &inv), difference);
         (ssh, rank)
+    }
+
+    /// Keep coefficients and covariance in the same basis for a test.
+    fn working_model(&self) -> (&Matrix, &Matrix) {
+        self.centred
+            .as_ref()
+            .map_or((&self.b, &self.ginv), |c| (&c.b, &c.ginv))
+    }
+
+    /// The contrast is specified and checked for estimability in raw units.
+    /// Its products in the fitted coordinates use L T, including aliased parents.
+    fn working_contrast(&self, row: &[f64]) -> Vec<f64> {
+        let Some(c) = &self.centred else {
+            return row.to_vec();
+        };
+        c.t.iter()
+            .map(|column| {
+                // A parent can be a sum of cells with opposite contrast
+                // coefficients. Recover rounding in both the products with
+                // its offset and their sum before they cancel.
+                let (mut sum, mut correction) = (0.0, 0.0);
+                for &(j, a) in column {
+                    let product = row[j] * a;
+                    let next = sum + product;
+                    let part = next - sum;
+                    correction +=
+                        row[j].mul_add(a, -product) + ((sum - (next - part)) + (product - part));
+                    sum = next;
+                }
+                sum + correction
+            })
+            .collect()
+    }
+
+    /// Only the centred coefficients still need the response shift.
+    fn working_origin(&self, j: usize) -> f64 {
+        if self.centred.is_some() && !self.redundant[0] {
+            self.shift[j]
+        } else {
+            0.0
+        }
+    }
+
+    /// Parameter tables and HCCOVB use the diagonal of T psi T' in raw units.
+    fn parameter_variances(&self, psi: &Matrix) -> Vec<f64> {
+        let Some(c) = &self.centred else {
+            return (0..self.p).map(|j| psi[j][j]).collect();
+        };
+        let product = apply_t(&c.t, psi);
+        let mut variances = vec![0.0; self.p];
+        for (j, column) in c.t.iter().enumerate() {
+            for &(i, a) in column {
+                variances[i] += product[i][j] * a;
+            }
+        }
+        variances
     }
 
     /// Whether l is estimable: l' H = l'.
@@ -1342,6 +1403,8 @@ pub(crate) struct Centred {
     centre: Vec<Option<(usize, f64)>>,
     /// Z'WZ with the centred columns, the dependents as in `Fit::zwz`.
     zwz: Matrix,
+    /// Coefficients before restoring either the covariate or response origins.
+    b: Matrix,
     /// The generalized inverse of the centred fit.
     ginv: Matrix,
     /// T by columns (row, value): b = T b_c and G = T G_c T' for the raw columns.
@@ -2242,11 +2305,11 @@ impl Engine {
         if let (Some(target), Some(hc)) = (&out.hccovb, command.robust) {
             // the robust covariance matrix holds its diagonal terms only, as the manual says;
             // then the robust standard errors and the significances of t on the error df
-            let psi = robust_covariance(d, fit, hc);
+            let variances = fit.parameter_variances(&robust_covariance(d, fit, hc));
             let mut file = crate::matrix_file::MatrixRows::new(columns.clone(), labels.clone());
             for &j in &estimated {
                 let mut row = vec![f64::NAN; size];
-                row[j] = psi[j][j];
+                row[j] = variances[j];
                 file.push("COV", &names[j], row);
             }
             let mut estimate = vec![f64::NAN; size];
@@ -2259,7 +2322,7 @@ impl Engine {
                     continue;
                 }
                 let b = fit.b[j][0];
-                let se = psi[j][j].sqrt();
+                let se = variances[j].sqrt();
                 estimate[j] = b;
                 error[j] = se;
                 freedom[j] = dfe;
@@ -3633,6 +3696,7 @@ fn robust_parameter_table(
 ) -> Table {
     let dfe = fit.df_error();
     let group = format!("{} Confidence Interval", percent_title(command.alpha));
+    let variances = fit.parameter_variances(psi);
     let mut columns = plain(&["Parameter", "B", "Robust Std. Error", "t", "Sig."]);
     columns.push((group.clone(), "Lower Bound".into()));
     columns.push((group, "Upper Bound".into()));
@@ -3649,7 +3713,7 @@ fn robust_parameter_table(
                 continue;
             }
             let b = fit.b[j][0];
-            let se = psi[j][j].sqrt();
+            let se = variances[j].sqrt();
             let t = b / se;
             rows.push(vec![
                 text(name),
@@ -3684,6 +3748,8 @@ fn robust_effects_table(
     psi: &Matrix,
     sscp: &[(Matrix, f64)],
 ) -> Table {
+    let (b, _) = fit.working_model();
+    let origin = fit.working_origin(0);
     let groups: Vec<(String, Matrix, Vec<f64>)> = (0..fit.effects.len())
         .filter_map(|e| {
             if !sscp[e].1.is_finite() {
@@ -3697,9 +3763,10 @@ fn robust_effects_table(
             if l.is_empty() {
                 return None;
             }
+            let l: Matrix = l.iter().map(|row| fit.working_contrast(row)).collect();
             let value = l
                 .iter()
-                .map(|row| (0..fit.p).map(|j| row[j] * fit.b[j][0]).sum::<f64>())
+                .map(|row| row[0] * origin + (0..fit.p).map(|j| row[j] * b[j][0]).sum::<f64>())
                 .collect();
             Some((fit.effects[e].label.clone(), l, value))
         })
@@ -5436,14 +5503,23 @@ fn robust_covariance(d: &Data, fit: &Fit, hc: u8) -> Matrix {
     let n = fit.n;
     let rank = fit.rank as f64;
     let p = fit.p;
+    let (b, g) = fit.working_model();
+    let origin = fit.working_origin(0);
     let mut meat = vec![vec![0.0; p]; p];
     for i in 0..d.rows() {
-        let x = &fit.row(d, i);
-        let fitted: f64 = (0..p).map(|j| x[j] * fit.b[j][0]).sum();
-        let e = d.y[i][0] - fitted;
+        let mut x = fit.row(d, i);
+        if let Some(c) = &fit.centred {
+            for (j, centre) in c.centre.iter().enumerate() {
+                if let Some((parent, mean)) = *centre {
+                    x[j] -= mean * x[parent];
+                }
+            }
+        }
+        let fitted: f64 = (0..p).map(|j| x[j] * b[j][0]).sum();
+        let e = (d.y[i][0] - origin) - fitted;
         let h: f64 = d.g[i]
             * (0..p)
-                .map(|a| x[a] * (0..p).map(|b| fit.ginv[a][b] * x[b]).sum::<f64>())
+                .map(|a| x[a] * (0..p).map(|b| g[a][b] * x[b]).sum::<f64>())
                 .sum::<f64>();
         let u = d.g[i] * e * e;
         // a case with leverage 1 (alone in its cell) has no residual and adds nothing
@@ -5468,7 +5544,7 @@ fn robust_covariance(d: &Data, fit: &Fit, hc: u8) -> Matrix {
             }
         }
     }
-    multiply(&multiply(&fit.ginv, &meat), &fit.ginv)
+    multiply(&multiply(g, &meat), g)
 }
 
 /// The Wald F tests of L B = 0 for each group of rows in `groups` (rows and their values L b)
@@ -5527,7 +5603,11 @@ fn custom_tests(
     warnings: &mut Vec<String>,
 ) -> Vec<Table> {
     let dfe = fit.df_error();
-    let bm = multiply(&fit.b, m);
+    let (b, g) = fit.working_model();
+    let bm = multiply(b, m);
+    let origin: Vec<f64> = (0..names.len())
+        .map(|c| (0..fit.r).map(|j| fit.working_origin(j) * m[j][c]).sum())
+        .collect();
     let se_m = quadratic(m, &fit.s);
     let tc = t_quantile(flags.alpha / 2.0, dfe);
     let level = percent_title(flags.alpha);
@@ -5539,7 +5619,7 @@ fn custom_tests(
     };
     let mut rows = Vec::new();
     let mut kept: Matrix = Vec::new();
-    let mut kept_k: Matrix = Vec::new();
+    let mut differences = Vec::new();
     for (i, (name, row)) in l.iter().enumerate() {
         if !fit.estimable(row, h) {
             warnings.push(format!(
@@ -5547,21 +5627,26 @@ fn custom_tests(
             ));
             continue;
         }
+        let row = fit.working_contrast(row);
         let quad = |m: &Matrix| -> f64 {
             (0..fit.p)
                 .map(|a| (0..fit.p).map(|b| row[a] * m[a][b] * row[b]).sum::<f64>())
                 .sum()
         };
-        let v: f64 = quad(&fit.ginv);
+        let v = quad(g);
         let robust_variance = flags.psi.as_ref().map(quad);
         let mut lines: Vec<Vec<Option<f64>>> = vec![Vec::new(); 7];
         let hyps: Vec<f64> = (0..names.len())
             .map(|c| k.map_or(0.0, |k| k[i][c]))
             .collect();
+        let mut difference = Vec::new();
         for (c, hyp) in hyps.iter().enumerate() {
-            let estimate: f64 = row.iter().zip(&bm).map(|(a, b)| a * b[c]).sum();
+            let fitted: f64 = row.iter().zip(&bm).map(|(a, b)| a * b[c]).sum();
+            let shift = row[0] * origin[c];
+            let estimate = fitted + shift;
             let se = robust_variance.map_or_else(|| (se_m[c][c] / dfe * v).sqrt(), f64::sqrt);
-            let diff = estimate - hyp;
+            let diff = fitted + (shift - hyp);
+            difference.push(diff);
             for (line, value) in lines.iter_mut().zip([
                 estimate,
                 *hyp,
@@ -5600,8 +5685,8 @@ fn custom_tests(
             cells.extend(values.into_iter().map(number));
             rows.push(cells);
         }
-        kept.push(row.clone());
-        kept_k.push(hyps);
+        kept.push(row);
+        differences.push(difference);
     }
     let mut columns = plain(&["Contrast", ""]);
     columns.extend(names.iter().map(|n| (String::new(), n.clone())));
@@ -5627,21 +5712,18 @@ fn custom_tests(
         return out;
     }
     if let (Some(psi), true) = (&flags.psi, univariate) {
-        let value: Vec<f64> = kept
-            .iter()
-            .zip(&kept_k)
-            .map(|(row, hyp)| row.iter().zip(&bm).map(|(a, b)| a * b[0]).sum::<f64>() - hyp[0])
-            .collect();
+        let value = differences.iter().map(|row| row[0]).collect();
         out.push(wald_table(
             "Robust Test Results",
-            &[("Contrast".into(), kept.clone(), value)],
+            &[("Contrast".into(), kept, value)],
             psi,
             dfe,
             caption,
         ));
         return out;
     }
-    let (ssh, df) = fit.hypothesis(&kept, Some(m), k.map(|_| &kept_k));
+    let lgl = multiply(&multiply(&kept, g), &transpose(&kept));
+    let (ssh, df) = Fit::hypothesis_sscp(&lgl, &differences);
     let tests = |c: usize| {
         let sources = [
             Source {
