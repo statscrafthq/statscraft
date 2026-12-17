@@ -1343,8 +1343,7 @@ fn apply_t(t: &[Vec<(usize, f64)>], a: &Matrix) -> Matrix {
 /// Sweeps `m` on the columns of `order` in turn, skipping a column whose pivot falls to `eps` of
 /// `own` (its diagonal, about its centre for a covariate column) or, for a centred column, to
 /// 1E-14 of its raw sum of squares in `raw`: R's lm leaves a column out at 1E-7 of its norm, so
-/// x * 10 + 1.3E10 stays out as lm leaves it out while x + 1E6 stays in. With no column centred
-/// and `own` the diagonal of `m` this is `sweep_in_order`.
+/// x * 10 + 1.3E10 stays out as lm leaves it out while x + 1E6 stays in.
 fn sweep_judged(
     m: &Matrix,
     own: &[f64],
@@ -1366,21 +1365,6 @@ fn sweep_judged(
         }
     }
     (out, swept)
-}
-
-/// Sweeps the pivots of `order` in turn, skipping those that fall to `eps` of their original
-/// diagonal; returns the matrix and which pivots were swept.
-pub(crate) fn sweep_in_order(zwz: &Matrix, order: &[usize], eps: f64) -> (Matrix, Vec<bool>) {
-    let mut m = zwz.clone();
-    let mut swept = vec![false; zwz.len()];
-    for &k in order {
-        let original = zwz[k][k];
-        if original > 0.0 && m[k][k] > eps * original {
-            sweep(&mut m, k);
-            swept[k] = true;
-        }
-    }
-    (m, swept)
 }
 
 /// One source of a univariate test.

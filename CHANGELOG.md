@@ -10,6 +10,7 @@ Statscraft improves multinomial logistic regression when a predictor has a large
 
 * NOMREG keeps estimable group slopes and their standard errors in either term order, including in stepwise fits.
 * Models without an intercept can use a full set of group indicators to account for a common offset.
+* If removing a term increases the number of fitted parameters, NOMREG warns that the likelihood ratio test is unavailable and continues checking other terms.
 
 ## 0.66.3 (2026-12-16)
 
