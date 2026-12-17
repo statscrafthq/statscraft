@@ -5695,17 +5695,17 @@ fn custom_tests(
     let (b, g) = fit.working_model();
     // Transform the responses before applying L. A rescaling in M can
     // keep the estimate in range even when L B alone would overflow.
-    let transform = |values: &[f64]| -> Vec<Product> {
-        (0..names.len())
-            .map(|c| {
-                values
-                    .iter()
-                    .zip(m)
-                    .fold(Product::default(), |sum, (&a, row)| {
-                        sum.plus(Product::new(a).times(Product::new(row[c])))
-                    })
+    let component = |values: &[f64], c: usize| {
+        values
+            .iter()
+            .zip(m)
+            .filter(|(_, row)| row[c] != 0.0)
+            .fold(Product::default(), |sum, (&a, row)| {
+                sum.plus(Product::new(a).times(Product::new(row[c])))
             })
-            .collect()
+    };
+    let transform = |values: &[f64]| -> Vec<Product> {
+        (0..names.len()).map(|c| component(values, c)).collect()
     };
     let bm: Vec<_> = b.iter().map(|row| transform(row)).collect();
     let origin = transform(
@@ -5734,10 +5734,14 @@ fn custom_tests(
         }
         let mapped = fit.working_contrast(row);
         let intercept = Product::new(row[0]);
-        let row: Vec<_> = mapped.iter().map(|a| a.0).collect();
+        let working: Vec<_> = mapped.iter().map(|a| a.0).collect();
         let quad = |m: &Matrix| -> f64 {
             (0..fit.p)
-                .map(|a| (0..fit.p).map(|b| row[a] * m[a][b] * row[b]).sum::<f64>())
+                .map(|a| {
+                    (0..fit.p)
+                        .map(|b| working[a] * m[a][b] * working[b])
+                        .sum::<f64>()
+                })
                 .sum()
         };
         let v = quad(g);
@@ -5761,7 +5765,18 @@ fn custom_tests(
                 .fold(Product::default(), |sum, (&a, coef)| {
                     sum.plus(a.times(coef[c]))
                 });
-            let transformed = fitted.plus(shift);
+            // M can overflow on the separate centred terms even when
+            // the original coefficients already cancel the origin.
+            let transformed = if fitted.0.is_finite() && shift.0.is_finite() {
+                fitted.plus(shift)
+            } else {
+                row.iter()
+                    .zip(&fit.b)
+                    .filter(|(a, _)| **a != 0.0)
+                    .fold(Product::default(), |sum, (&a, coef)| {
+                        sum.plus(Product::new(a).times(component(coef, c)))
+                    })
+            };
             let estimate = transformed.0;
             let se = robust_variance.map_or_else(|| (se_m[c][c] / dfe * v).sqrt(), f64::sqrt);
             // A difference from K may fit even if the estimate itself overflows.
@@ -5810,7 +5825,7 @@ fn custom_tests(
             cells.extend(values.into_iter().map(number));
             rows.push(cells);
         }
-        kept.push(row);
+        kept.push(working);
         differences.push(difference);
     }
     let mut columns = plain(&["Contrast", ""]);

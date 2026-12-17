@@ -1120,6 +1120,24 @@ COMPUTE y=9E153+e*1E152.\n",
 }
 
 #[test]
+fn a_large_response_multiplier_keeps_a_zero_intercept() {
+    let tables = crate::common::run_on(
+        "DATA LIST FREE /x e.
+BEGIN DATA
+0 -1
+0 1
+34359738368 -1
+34359738368 1
+END DATA.
+COMPUTE y=2**290*x.\n",
+        "GLM y e WITH x /LMATRIX=INTERCEPT 1 /MMATRIX='rescaled' ALL 1E212 0 /DESIGN=x.",
+    );
+    let k = crate::common::find(&tables, "Contrast Results (K Matrix)");
+    assert_eq!(k.rows[0][2], Cell::Number(0.0));
+    assert_eq!(k.rows[2][2], Cell::Number(0.0));
+}
+
+#[test]
 fn a_slope_contrast_excludes_the_transformed_origin() {
     let tables = crate::common::run_on(
         "DATA LIST FREE /x e.
