@@ -85,7 +85,8 @@ fn exact_interval(r: f64, w: f64, level: f64, one_tailed: bool) -> Option<(f64, 
 /// Sums of one pair of variables over their common cases.
 pub(crate) struct Pair {
     w: f64,
-    cross: f64,
+    // Keep the binary exponent separate until the requested statistic is known.
+    cross: (f64, i32),
     pub r: f64,
 }
 
@@ -101,38 +102,104 @@ pub(crate) fn pair(x: &[(f64, f64, f64)]) -> Pair {
     }
     Pair {
         w,
-        cross: cxy,
+        cross: (cxy, 0),
         r: cxy / (cxx * cyy).sqrt(),
     }
+}
+
+fn weight_total(weights: impl Iterator<Item = f64>) -> Product {
+    weights.fold(Product::default(), |sum, w| sum.plus(Product::new(w)))
+}
+
+// For subnormals the exponent of the smallest normal still brings the
+// mantissa into a range where products are safe.
+fn exponent(value: f64) -> i32 {
+    ((value.abs().to_bits() >> 52) as i32).max(1) - 1023
+}
+
+fn scale(mut value: f64, mut shift: i32) -> f64 {
+    while shift != 0 {
+        let step = shift.clamp(-1022, 1023);
+        value *= f64::from_bits(((step + 1023) as u64) << 52);
+        shift -= step;
+    }
+    value
 }
 
 /// Keep the numerator W Sxy - Sx Sy intact until after centering. Rounding
 /// either mean first can change the sign used for a one-tailed interval.
 fn pearson(rows: &[(f64, f64, f64)]) -> Pair {
-    let Some(&(x0, y0, max_w)) = rows.iter().max_by(|a, b| a.2.total_cmp(&b.2)) else {
-        return Pair {
-            w: 0.0,
-            cross: 0.0,
-            r: f64::NAN,
-        };
+    let total = weight_total(rows.iter().map(|p| p.2));
+    let constant = Pair {
+        w: total.0,
+        cross: (0.0, 0),
+        r: f64::NAN,
     };
-    let (max_x, max_y, count) = rows
+    let Some(&(x0, y0, max_w)) = rows.iter().max_by(|a, b| a.2.total_cmp(&b.2)) else {
+        return constant;
+    };
+    let (mx, my, min_w) = rows
         .iter()
-        .fold((0.0_f64, 0.0_f64, 0.0), |(a, b, count), &(x, y, weight)| {
-            (a.max(x.abs()), b.max(y.abs()), count + weight)
+        .fold((0.0_f64, 0.0_f64, max_w), |(mx, my, mw), &(a, b, w)| {
+            (mx.max(a.abs()), my.max(b.abs()), mw.min(w))
         });
-    let (sx, sy, sw) = (unit_scale(max_x), unit_scale(max_y), unit_scale(max_w));
-    let [mut w, mut x, mut y, mut xx, mut xy, mut yy] = [Product::default(); 6];
+    let ew = exponent(max_w) / 2;
+    let sw = scale(1.0, -2 * ew);
+    let w = total.times(Product::new(sw));
+    let (sx, sy) = (unit_scale(mx), unit_scale(my));
+    let wide = !(min_w * sw).is_normal();
+    let cross_exp = if wide {
+        // Split each weight's exponent between the two offsets before
+        // normalizing. A tiny weight can accompany the largest deviation.
+        let mut ex = None;
+        let mut ey = None;
+        for &(a, b, weight) in rows {
+            let k = exponent(weight) / 2;
+            if a != x0 {
+                ex = ex.max(Some(exponent(a.abs().max(x0.abs())) + k));
+            }
+            if b != y0 {
+                ey = ey.max(Some(exponent(b.abs().max(y0.abs())) + k));
+            }
+        }
+        let (Some(ex), Some(ey)) = (ex, ey) else {
+            return constant;
+        };
+        (ex, ey)
+    } else {
+        (ew - exponent(sx), ew - exponent(sy))
+    };
+    let [mut x, mut y, mut xx, mut xy, mut yy] = [Product::default(); 5];
     for &(a, b, weight) in rows {
-        let a = Product::new(a * sx).minus(Product::new(x0 * sx));
-        let b = Product::new(b * sy).minus(Product::new(y0 * sy));
-        let weight = Product::new(weight * sw);
-        w = w.plus(weight);
-        x = x.plus(a.times(weight));
-        y = y.plus(b.times(weight));
-        xx = xx.plus(a.times(a).times(weight));
-        xy = xy.plus(a.times(b).times(weight));
-        yy = yy.plus(b.times(b).times(weight));
+        let (a, b, first, second) = if wide {
+            let k = exponent(weight) / 2;
+            let offset = |v, origin, e| {
+                if v == origin {
+                    Product::default()
+                } else {
+                    Product::new(scale(v, k - e)).minus(Product::new(scale(origin, k - e)))
+                }
+            };
+            (
+                offset(a, x0, cross_exp.0),
+                offset(b, y0, cross_exp.1),
+                Product::new(scale(weight, -k - ew)),
+                Product::new(scale(weight, -2 * k)),
+            )
+        } else {
+            let weight = Product::new(weight * sw);
+            (
+                Product::new(a * sx).minus(Product::new(x0 * sx)),
+                Product::new(b * sy).minus(Product::new(y0 * sy)),
+                weight,
+                weight,
+            )
+        };
+        x = x.plus(a.times(first));
+        y = y.plus(b.times(first));
+        xx = xx.plus(a.times(a).times(second));
+        xy = xy.plus(a.times(b).times(second));
+        yy = yy.plus(b.times(b).times(second));
     }
     let xx = w.times(xx).minus(x.times(x));
     let xy = w.times(xy).minus(x.times(y));
@@ -144,17 +211,9 @@ fn pearson(rows: &[(f64, f64, f64)]) -> Pair {
         root.plus(square.minus(root.times(root)).quotient(root.plus(root)))
     };
     let norm = sqrt(xx).times(sqrt(yy));
-    // Restore the original units in powers of two, even when their product overflows.
-    let mut cross = xy.quotient(w).0;
-    let mut exponent = -(sx.log2() + sy.log2() + sw.log2()) as i32;
-    while exponent != 0 {
-        let step = exponent.clamp(-1022, 1022);
-        cross *= 2.0_f64.powi(step);
-        exponent -= step;
-    }
     Pair {
-        w: count,
-        cross,
+        w: total.0,
+        cross: (xy.quotient(w).0, cross_exp.0 + cross_exp.1),
         r: xy.quotient(norm).0,
     }
 }
@@ -203,7 +262,7 @@ impl Engine {
             .copied()
             .filter(|&c| variables.iter().all(|v| valid(v, c)))
             .collect();
-        let listwise_n: f64 = listwise.iter().map(|&c| weight(c)).sum();
+        let listwise_n = weight_total(listwise.iter().map(|&c| weight(c))).0;
         // the values and validity of each variable once, and one buffer for the cases of a pair
         let columns_of: Vec<Vec<(f64, bool)>> = variables
             .iter()
@@ -245,7 +304,7 @@ impl Engine {
                         Cell::Text(shown.variable(v)),
                         number(s.mean),
                         number(s.sd),
-                        Cell::Number(s.n),
+                        Cell::Number(weight_total(pairs.iter().map(|p| p.1)).0),
                     ]
                 })
                 .collect();
@@ -337,7 +396,7 @@ impl Engine {
                             },
                         });
                     }
-                    let r = if same && p.w > 0.0 && p.cross > 0.0 {
+                    let r = if same && p.w > 0.0 && p.cross.0 > 0.0 {
                         1.0
                     } else {
                         p.r
@@ -359,8 +418,13 @@ impl Engine {
                     };
                     let mut values = vec![r_cell, number(sig)];
                     if command.xprod {
-                        values.push(number(Some(p.cross)));
-                        values.push(number((p.w > 1.0).then(|| p.cross / (p.w - 1.0))));
+                        let (cross, e) = p.cross;
+                        values.push(number(Some(scale(cross, e))));
+                        values.push(number((p.w > 1.0).then(|| {
+                            let df = p.w - 1.0;
+                            let shift = exponent(df);
+                            scale(cross / scale(df, -shift), e - shift)
+                        })));
                     }
                     if !command.listwise {
                         values.push(Cell::Number(p.w));

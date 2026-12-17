@@ -1130,6 +1130,90 @@ WEIGHT BY w.
     );
 }
 
+#[test]
+fn weighted_pearson_total_straddles_three_without_rounding_the_weights() {
+    for weight in [0.05_f64, 0.05_f64.next_down(), 0.05_f64.next_up()] {
+        let n = 60.0 * weight;
+        let data = format!("-1 1 {weight}  0 -2 {weight}  1 1 {weight}\n").repeat(20);
+        for missing in ["PAIRWISE", "LISTWISE"] {
+            let mut engine = Engine::default();
+            let tables = run(
+                &mut engine,
+                &format!(
+                    "DATA LIST FREE /x y w.
+BEGIN DATA
+{data}END DATA.
+WEIGHT BY w.
+CORRELATIONS x y /MISSING={missing} /PRINT=NOMATRIX /STATISTICS=DESCRIPTIVES /CI.
+CORRELATIONS x y /MISSING={missing} /PRINT=NOMATRIX /CI METHOD=EXACT /MATRIX=OUT(*).
+"
+                ),
+            );
+            for row in &tables[0].rows {
+                assert_eq!(row[3], Cell::Number(n));
+            }
+            let tables = &tables[1..];
+            for table in tables {
+                if missing == "PAIRWISE" {
+                    assert_eq!(table.rows[0][4], Cell::Number(n));
+                } else {
+                    assert_eq!(table.caption, Some(format!("Listwise N = {n}.")));
+                }
+                assert_eq!(table.rows[0][2], Cell::Number(0.0));
+            }
+            assert_eq!(value(&engine, "x", 2), Some(n));
+            assert_eq!(value(&engine, "y", 2), Some(n));
+            let bounds = |i: usize| tables[i].rows[0].last_chunk::<2>().unwrap();
+            assert_eq!(bounds(0) == &[Cell::Empty, Cell::Empty], n <= 3.0);
+            if n < 3.0 {
+                assert_eq!(bounds(1), &[Cell::Empty, Cell::Empty]);
+            } else {
+                assert!(matches!(bounds(1), [Cell::Number(lo), Cell::Number(hi)]
+                    if (lo + 0.95).abs() < 1e-14 && (hi - 0.95).abs() < 1e-14));
+            }
+        }
+    }
+}
+
+#[test]
+fn weighted_pearson_preserves_small_weights_on_large_observations() {
+    // At the three corners away from the origin, the cross product rounds to
+    // weight times side squared and each sum of squares to twice that.
+    for (side, cross, covariance) in [
+        ("1E100", 1.0, 1e-130),
+        ("1E140", 1e80, 1e-50),
+        ("1E200", 1e200, 1e70),
+        ("1E270", f64::INFINITY, 1e210),
+    ] {
+        let t = run(
+            &mut Engine::default(),
+            &format!(
+                "DATA LIST FREE /x y w.
+BEGIN DATA
+0 0 1E130
+{side} 0 1E-200
+0 {side} 1E-200
+{side} {side} 1E-200
+END DATA.
+WEIGHT BY w.
+CORRELATIONS x WITH y /PRINT=NOMATRIX /STATISTICS=XPROD /CI.
+CORRELATIONS y WITH x /PRINT=NOMATRIX /STATISTICS=XPROD /CI.
+"
+            ),
+        );
+        let row = &t[0].rows[0][2..];
+        assert_eq!(row, &t[1].rows[0][2..]);
+        assert_eq!(row[0], Cell::Number(0.5));
+        if cross.is_finite() {
+            assert!(matches!(row[2], Cell::Number(v) if (v / cross - 1.0).abs() < 1e-14));
+        } else {
+            assert_eq!(row[2], Cell::Empty);
+        }
+        assert!(matches!(row[3], Cell::Number(v) if (v / covariance - 1.0).abs() < 1e-14));
+        assert_eq!(row[4], Cell::Number(1e130));
+    }
+}
+
 // Compare every statistic, including significance and both limits, with each order
 // evaluated first in its own command. The square matrix also shares a cached interval.
 fn weighted_pearson(rows: &str, tails: &str) -> Vec<Cell> {
