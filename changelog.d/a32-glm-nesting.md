@@ -1,1 +1,0 @@
-[GLM](docs/commands/glm.md) and [UNIANOVA](docs/commands/unianova.md) preserve selected predictor directions when computing Type I and II sums of squares. If adding a term loses a direction or gains one outside that term, the procedure warns and leaves the affected tests unavailable. Other effects and the fitted parameters remain available.

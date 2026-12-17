@@ -1,1 +1,0 @@
-[GLM](docs/commands/glm.md) and [UNIANOVA](docs/commands/unianova.md) now calculate the random variance components of expected mean squares more accurately when a covariate is far from zero. This also improves the error terms used for Type I and II tests when the group precedes its slopes.

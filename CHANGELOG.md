@@ -4,6 +4,16 @@
 then at most five one-line bullets of the main visible changes. No option-by-option lists,
 no test or verification notes, no comparisons with other software, no internal history. -->
 
+## 0.66.6 (2026-12-17)
+
+GLM and UNIANOVA now preserve small effects even when the residual variation is large. The model sum of squares also keeps small differences between group means.
+
+* Type I and II tests warn when the selected models cannot be compared. Other effects remain available.
+* Type II tests without an intercept keep the adjustment for a factor that follows group slopes with a large offset.
+* When a partial effect falls outside the fitted model, a warning explains why its automatic contrast and related robust or random effects tests are unavailable. The partial sum of squares stays in the table.
+* Automatic contrast tables show enough digits to reuse coefficients in LMATRIX.
+* Large predictor offsets have less impact on the accuracy of robust standard errors, custom contrasts and expected mean squares.
+
 ## 0.66.5 (2026-12-17)
 
 NOMREG now keeps the common slope and its standard error when a predictor has different large offsets across groups. The fix applies in either term order, with or without an intercept.

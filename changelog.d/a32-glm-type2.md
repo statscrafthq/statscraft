@@ -1,1 +1,0 @@
-* [GLM](docs/commands/glm.md) and [UNIANOVA](docs/commands/unianova.md) keep the Type II adjustment for a factor after shifted group slopes without an intercept. Automatic Type II hypotheses now include estimable contrasts even when the full fit marks their parameters redundant.
