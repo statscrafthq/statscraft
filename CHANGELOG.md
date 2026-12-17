@@ -4,6 +4,10 @@
 then at most five one-line bullets of the main visible changes. No option-by-option lists,
 no test or verification notes, no comparisons with other software, no internal history. -->
 
+## 0.66.5 (2026-12-17)
+
+NOMREG now keeps the common slope and its standard error when a predictor has different large offsets across groups. The fix applies in either term order, with or without an intercept.
+
 ## 0.66.4 (2026-12-17)
 
 Statscraft improves multinomial logistic regression when a predictor has a large offset.
