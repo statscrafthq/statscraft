@@ -155,7 +155,12 @@ fn pivot_sscp(fit: &Fit, products: &Matrix, kept: &[usize], prefix: usize) -> Ma
         for row in rest {
             let factor = row[i];
             if factor != 0.0 {
-                for (v, &a) in row[i + 1..].iter_mut().zip(&pivot[i + 1..]) {
+                // Replay the design with the arithmetic that selected its pivots.
+                let (design, response) = row.split_at_mut(kept.len());
+                for (v, &a) in design[i + 1..].iter_mut().zip(&pivot[i + 1..]) {
+                    *v -= factor * a / size;
+                }
+                for (v, &a) in response.iter_mut().zip(&pivot[kept.len()..]) {
                     *v -= sweep_product(factor, a, size);
                 }
             }
