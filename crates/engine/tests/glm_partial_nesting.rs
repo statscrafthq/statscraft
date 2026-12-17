@@ -589,6 +589,19 @@ UNIANOVA y WITH x /INTERCEPT=EXCLUDE /METHOD=SSTYPE(1) /DESIGN=x.");
 }
 
 #[test]
+fn a_nonzero_response_correction_survives_an_infinite_inverse() {
+    let (t, _) = run("DATA LIST FREE /x y.
+BEGIN DATA
+1E-155 1
+1E-155 1E-17
+1E-155 -1
+END DATA.
+UNIANOVA y WITH x /INTERCEPT=EXCLUDE /METHOD=SSTYPE(1) /DESIGN=x.");
+    // Three identical fitted values, each one third of the middle response.
+    near_9(num(&row(&t, BETWEEN, "Model")[0]) * 3e34, 1.0, "model");
+}
+
+#[test]
 fn model_ignores_overflow_in_products_of_a_redundant_column() {
     // z repeats the first group indicator in units that overflow z'y.
     for (intercept, name, ss) in [

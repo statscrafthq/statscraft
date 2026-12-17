@@ -102,14 +102,21 @@ pub(super) fn model_ss(fit: &Fit, data: &Data, intercept: bool) -> f64 {
             (j, coefficient, mean)
         })
         .collect();
-    (0..data.rows())
+    let ss: f64 = (0..data.rows())
         .filter(|&i| data.w(i) > 0.0)
         .map(|i| {
             let row = working_row(fit, data, i);
             let fitted: f64 = terms.iter().map(|&(j, b, mean)| (row[j] - mean) * b).sum();
             data.w(i) * fitted * fitted
         })
-        .sum()
+        .sum();
+    if ss.is_finite() {
+        return ss;
+    }
+    // A tiny retained pivot can have an unrepresentable inverse even
+    // when the response projection is finite. Use the same pivots directly.
+    let kept: Vec<_> = (0..fit.p).filter(|&j| !fit.redundant[j]).collect();
+    pivot_sscp(fit, &products, &kept, usize::from(intercept))[0][0]
 }
 
 /// The product can exceed the floating-point range even when the update
