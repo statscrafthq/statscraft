@@ -4567,6 +4567,7 @@ dependencies = [
  "encoding_rs",
  "flate2",
  "image",
+ "num-bigint",
  "pdf-writer",
  "rayon",
  "resvg",

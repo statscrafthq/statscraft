@@ -20,7 +20,6 @@ use crate::descriptives::{case_weights, number};
 use crate::dist::{correlation_limit, normal_quantile, t_p};
 use crate::matrix::{Matrix, Product};
 use crate::matrix_file::MatrixRows;
-use crate::matrix_functions::unit_scale;
 use crate::means::is_valid;
 use crate::{Cell, Engine, Error, Table};
 use statscraft_data::{Values, Variable};
@@ -119,91 +118,132 @@ fn exponent(value: f64) -> i32 {
 
 fn scale(mut value: f64, mut shift: i32) -> f64 {
     while shift != 0 {
-        let step = shift.clamp(-1022, 1023);
+        // Leave any rounding to a subnormal for the final multiplication.
+        let step = if shift < -1022 {
+            (shift + 1022).max(-1022)
+        } else {
+            shift.min(1023)
+        };
         value *= f64::from_bits(((step + 1023) as u64) << 52);
         shift -= step;
     }
     value
 }
 
+// Each column is an integer multiple of its smallest binary unit. Keep the
+// determinants exact when the offsets and weights span widely different scales.
+fn wide_pearson(rows: &[(f64, f64, f64)], [ex, ey, ew]: [i32; 3], total: f64) -> Pair {
+    use num_bigint::{BigInt, Sign};
+
+    let integer = |v: f64, base: i32| {
+        if v == 0.0 {
+            return BigInt::default();
+        }
+        let e = exponent(v) - 52;
+        BigInt::from(scale(v, -e) as i64) << (e - base) as usize
+    };
+    let [mut w, mut x, mut y, mut xx, mut xy, mut yy] = [const { BigInt::ZERO }; 6];
+    for &(a, b, weight) in rows {
+        let a = integer(a, ex);
+        let b = integer(b, ey);
+        let weight = integer(weight, ew);
+        let wx = &weight * &a;
+        let wy = &weight * &b;
+        xx += &wx * &a;
+        xy += &wx * &b;
+        yy += &wy * &b;
+        x += wx;
+        y += wy;
+        w += weight;
+    }
+    // Digits arrive least significant first. Keep an even exponent so the
+    // square roots can be taken directly on the significands.
+    let parts = |v: BigInt, mut e: i32| {
+        let mut sum = Product::default();
+        e -= 32;
+        for digit in v.iter_u32_digits() {
+            sum = sum
+                .times(Product::new(2f64.powi(-32)))
+                .plus(Product::new(f64::from(digit)));
+            e += 32;
+        }
+        if v.sign() == Sign::Minus {
+            sum = Product::default().minus(sum);
+        }
+        (sum, e)
+    };
+    let xx = parts(&w * xx - &x * &x, 2 * (ew + ex));
+    let xy = parts(&w * xy - x * &y, 2 * ew + ex + ey);
+    let yy = parts(&w * yy - &y * &y, 2 * (ew + ey));
+    finish_pearson(total, parts(w, ew), xx, xy, yy)
+}
+
 /// Keep the numerator W Sxy - Sx Sy intact until after centering. Rounding
 /// either mean first can change the sign used for a one-tailed interval.
 fn pearson(rows: &[(f64, f64, f64)]) -> Pair {
-    let total = weight_total(rows.iter().map(|p| p.2));
-    let constant = Pair {
-        w: total.0,
-        cross: (0.0, 0),
-        r: f64::NAN,
-    };
-    let Some(&(x0, y0, max_w)) = rows.iter().max_by(|a, b| a.2.total_cmp(&b.2)) else {
-        return constant;
-    };
-    let (mx, my, min_w) = rows
-        .iter()
-        .fold((0.0_f64, 0.0_f64, max_w), |(mx, my, mw), &(a, b, w)| {
-            (mx.max(a.abs()), my.max(b.abs()), mw.min(w))
-        });
-    let ew = exponent(max_w) / 2;
-    let sw = scale(1.0, -2 * ew);
-    let w = total.times(Product::new(sw));
-    let (sx, sy) = (unit_scale(mx), unit_scale(my));
-    let wide = !(min_w * sw).is_normal();
-    let cross_exp = if wide {
-        // Split each weight's exponent between the two offsets before
-        // normalizing. A tiny weight can accompany the largest deviation.
-        let mut ex = None;
-        let mut ey = None;
-        for &(a, b, weight) in rows {
-            let k = exponent(weight) / 2;
-            if a != x0 {
-                ex = ex.max(Some(exponent(a.abs().max(x0.abs())) + k));
-            }
-            if b != y0 {
-                ey = ey.max(Some(exponent(b.abs().max(y0.abs())) + k));
-            }
+    let mut total = Product::default();
+    let (mut x0, mut y0, mut max_w) = (0.0, 0.0, 0.0);
+    let (mut mx, mut my) = (0.0_f64, 0.0_f64);
+    let [mut min_x, mut min_y, mut min_w] = [f64::INFINITY; 3];
+    for &(a, b, weight) in rows {
+        total = total.plus(Product::new(weight));
+        if weight >= max_w {
+            (x0, y0, max_w) = (a, b, weight);
         }
-        let (Some(ex), Some(ey)) = (ex, ey) else {
-            return constant;
+        mx = mx.max(a.abs());
+        my = my.max(b.abs());
+        if a != 0.0 {
+            min_x = min_x.min(a.abs());
+        }
+        if b != 0.0 {
+            min_y = min_y.min(b.abs());
+        }
+        min_w = min_w.min(weight);
+    }
+    if mx == 0.0 || my == 0.0 {
+        return Pair {
+            w: total.0,
+            cross: (0.0, 0),
+            r: f64::NAN,
         };
-        (ex, ey)
-    } else {
-        (ew - exponent(sx), ew - exponent(sy))
-    };
+    }
+    // A product of two weighted offsets can span twice the range of either
+    // factor. Use integer sums beyond the two significands held by Product.
+    let low = [min_x, min_y, min_w].map(exponent);
+    let [ex, ey, ew] = [mx, my, max_w].map(exponent);
+    let span = (ex - low[0]).max(ey - low[1]) + ew - low[2];
+    if span > f64::MANTISSA_DIGITS as i32 {
+        return wide_pearson(rows, low.map(|e| e - 52), total.0);
+    }
+    let [sx, sy, sw] = [ex, ey, ew].map(|e| scale(1.0, -e));
+    let w = total.times(Product::new(sw));
     let [mut x, mut y, mut xx, mut xy, mut yy] = [Product::default(); 5];
     for &(a, b, weight) in rows {
-        let (a, b, first, second) = if wide {
-            let k = exponent(weight) / 2;
-            let offset = |v, origin, e| {
-                if v == origin {
-                    Product::default()
-                } else {
-                    Product::new(scale(v, k - e)).minus(Product::new(scale(origin, k - e)))
-                }
-            };
-            (
-                offset(a, x0, cross_exp.0),
-                offset(b, y0, cross_exp.1),
-                Product::new(scale(weight, -k - ew)),
-                Product::new(scale(weight, -2 * k)),
-            )
-        } else {
-            let weight = Product::new(weight * sw);
-            (
-                Product::new(a * sx).minus(Product::new(x0 * sx)),
-                Product::new(b * sy).minus(Product::new(y0 * sy)),
-                weight,
-                weight,
-            )
-        };
-        x = x.plus(a.times(first));
-        y = y.plus(b.times(first));
-        xx = xx.plus(a.times(a).times(second));
-        xy = xy.plus(a.times(b).times(second));
-        yy = yy.plus(b.times(b).times(second));
+        let a = Product::new(a * sx).minus(Product::new(x0 * sx));
+        let b = Product::new(b * sy).minus(Product::new(y0 * sy));
+        let weight = Product::new(weight * sw);
+        x = x.plus(a.times(weight));
+        y = y.plus(b.times(weight));
+        xx = xx.plus(a.times(a).times(weight));
+        xy = xy.plus(a.times(b).times(weight));
+        yy = yy.plus(b.times(b).times(weight));
     }
-    let xx = w.times(xx).minus(x.times(x));
-    let xy = w.times(xy).minus(x.times(y));
-    let yy = w.times(yy).minus(y.times(y));
+    finish_pearson(
+        total.0,
+        (w, ew),
+        (w.times(xx).minus(x.times(x)), 2 * (ew + ex)),
+        (w.times(xy).minus(x.times(y)), 2 * ew + ex + ey),
+        (w.times(yy).minus(y.times(y)), 2 * (ew + ey)),
+    )
+}
+
+fn finish_pearson(
+    total: f64,
+    (w, ew): (Product, i32),
+    (xx, exx): (Product, i32),
+    (xy, exy): (Product, i32),
+    (yy, eyy): (Product, i32),
+) -> Pair {
     // Correct the rounded square root before division to distinguish a
     // perfect correlation from the next representable coefficient.
     let sqrt = |square: Product| {
@@ -212,9 +252,9 @@ fn pearson(rows: &[(f64, f64, f64)]) -> Pair {
     };
     let norm = sqrt(xx).times(sqrt(yy));
     Pair {
-        w: total.0,
-        cross: (xy.quotient(w).0, cross_exp.0 + cross_exp.1),
-        r: xy.quotient(norm).0,
+        w: total,
+        cross: (xy.quotient(w).0, exy - ew),
+        r: scale(xy.quotient(norm).0, exy - (exx + eyy) / 2),
     }
 }
 

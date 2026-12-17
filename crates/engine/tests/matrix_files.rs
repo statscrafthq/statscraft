@@ -1176,6 +1176,73 @@ CORRELATIONS x y /MISSING={missing} /PRINT=NOMATRIX /CI METHOD=EXACT /MATRIX=OUT
 }
 
 #[test]
+fn weighted_pearson_keeps_centering_products_across_exponents() {
+    // The points on opposite axes contribute only through the mean correction.
+    for (rows, r, cross, covariance) in [
+        (
+            "0 0 4  1E150 0 1E-180  0 1E150 1E-180",
+            -2.5e-181,
+            -2.5e-61,
+            -2.5e-61 / 3.0,
+        ),
+        (
+            "0 0 4  1E300 0 1E-180  0 -1 1E-180",
+            2.5e-181,
+            2.5e-61,
+            2.5e-61 / 3.0,
+        ),
+        ("0 0 4  1 0 1E-180  0 -1 1E-180", 2.5e-181, 0.0, 0.0),
+        (
+            "0 0 1E130  1E300 0 1E-250  0 1E300 1E-250",
+            0.0,
+            -1e-30,
+            -1e-160,
+        ),
+        (
+            "0 0 4  1E300 0 1  -1E300 0 1  1E-300 1 1",
+            0.0,
+            6e-300 / 7.0,
+            1e-300 / 7.0,
+        ),
+    ] {
+        let t = run(
+            &mut Engine::default(),
+            &format!(
+                "DATA LIST FREE /x y w.
+BEGIN DATA
+{rows}
+END DATA.
+WEIGHT BY w.
+CORRELATIONS x WITH y /STATISTICS=XPROD.
+CORRELATIONS y WITH x /STATISTICS=XPROD.
+CORRELATIONS x WITH y /PRINT=NOMATRIX ONETAIL /STATISTICS=XPROD /CI METHOD=EXACT.
+CORRELATIONS y WITH x /PRINT=NOMATRIX ONETAIL /STATISTICS=XPROD /CI METHOD=EXACT.
+"
+            ),
+        );
+        let row = &t[2].rows[0][2..];
+        assert_eq!(row, &t[3].rows[0][2..]);
+        for (i, expected) in [(0, r), (2, cross), (3, covariance)] {
+            for table in &t[..2] {
+                assert_eq!(table.rows[i][2], row[i]);
+            }
+            if expected == 0.0 {
+                assert_eq!(row[i], Cell::Number(0.0));
+            } else {
+                assert!(
+                    matches!(row[i], Cell::Number(v) if (v / expected - 1.0).abs() < 1e-14),
+                    "{rows} {row:?}"
+                );
+            }
+        }
+        if r > 0.0 {
+            assert_eq!(row[6], Cell::Number(1.0));
+            assert!(matches!(row[5], Cell::Number(v) if v > -1.0 && v < 0.0));
+        }
+    }
+}
+
+#[test]
 fn weighted_pearson_preserves_small_weights_on_large_observations() {
     // At the three corners away from the origin, the cross product rounds to
     // weight times side squared and each sum of squares to twice that.

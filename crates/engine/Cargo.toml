@@ -23,6 +23,8 @@ path = "tests/reference_main.rs"
 statscraft-data = { path = "../data" }
 statscraft-syntax = { path = "../syntax" }
 statscraft-dist = { path = "../dist" }
+# MIT OR Apache-2.0; exact weighted sums for correlations across widely separated scales
+num-bigint = "0.4.8"
 # downloads plugin updates over https and checks their SHA-256
 statscraft-update = { path = "../update" }
 # GET DATA /TYPE=OPENSTATSPEC reads a dataset from a database
