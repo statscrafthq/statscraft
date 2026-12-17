@@ -1262,6 +1262,140 @@ fn kernel(t: &[Table], expected: f64, df: f64) {
 }
 
 #[test]
+fn nomreg_common_slope_with_different_group_origins() {
+    // Independent R fits subtract the known offset from the stored z in
+    // each group, then map the three constants and covariance back.
+    for model in ["g z", "z g"] {
+        for (intercept, df, without_g) in [
+            ("", 6.0, 101.3043645357852),
+            ("/INTERCEPT=EXCLUDE", 8.0, 103.0726430754308),
+        ] {
+            let t = crate::common::run_on(
+                SHIFTED,
+                &format!(
+                    "COMPUTE z=x+1E6*(g<>1).
+NOMREG nom BY g WITH z /MODEL={model} {intercept} /CRITERIA=PCONVERGE(1E-10)
+ /PRINT=PARAMETER COVB MFI KERNEL LRT."
+                ),
+            );
+            kernel(&t, 96.71652307928984, df);
+            check_shifted(&t, PE, "1 / z", "B", 0.442521194727148);
+            check_shifted(&t, PE, "1 / z", "Std. Error", 0.521287112677785);
+            check_shifted(&t, LRT, "g", REDUCED, without_g);
+            check_shifted(&t, LRT, "z", REDUCED, 99.17344077240504);
+            assert_eq!(value(&t, LRT, "g", DF), df - 2.0);
+            assert_eq!(value(&t, LRT, "z", DF), 2.0);
+            let base = if intercept.is_empty() {
+                "Intercept"
+            } else {
+                "[g=3]"
+            };
+            check_shifted(&t, PE, &format!("1 / {base}"), "B", -442523.2901452269);
+            check_shifted(
+                &t,
+                "Asymptotic Covariance Matrix",
+                &format!("1: {base}"),
+                "1: z",
+                -271740.8756474302,
+            );
+        }
+    }
+}
+
+#[test]
+fn nomreg_group_offsets_with_a_flat_group_and_reordered_levels() {
+    for (weight, expected, slope, se) in [
+        ("", 96.38422011762411, 0.543446150056186, 0.699744996353966),
+        (
+            "WEIGHT BY w.",
+            106.488525532419,
+            0.277072758078687,
+            0.675570625000468,
+        ),
+    ] {
+        for model in [
+            "h z",
+            "z h",
+            "h z /INTERCEPT=EXCLUDE",
+            "z h /INTERCEPT=EXCLUDE",
+        ] {
+            let t = crate::common::run_on(
+                SHIFTED,
+                &format!(
+                    "COMPUTE z=xm*(g<>1).
+COMPUTE h=4-g.
+{weight}
+NOMREG nom BY h WITH z /MODEL={model} /PRINT=PARAMETER MFI KERNEL."
+                ),
+            );
+            kernel(
+                &t,
+                expected,
+                if model.contains("EXCLUDE") { 8.0 } else { 6.0 },
+            );
+            check_shifted(&t, PE, "1 / z", "B", slope);
+            check_shifted(&t, PE, "1 / z", "Std. Error", se);
+        }
+    }
+}
+
+#[test]
+fn nomreg_group_offsets_keep_small_within_group_differences() {
+    // The R fit uses the remaining differences in the stored z values.
+    for model in ["z g", "g z"] {
+        let t = crate::common::run_on(
+            SHIFTED,
+            &format!(
+                "COMPUTE z=x*1E-4+1E6*(g-2).
+NOMREG nom BY g WITH z /MODEL={model} /PRINT=PARAMETER MFI KERNEL."
+            ),
+        );
+        kernel(&t, 96.7165246890944, 6.0);
+        check_shifted(&t, PE, "1 / z", "B", 4425.20794419704);
+        check_shifted(&t, PE, "1 / z", "Std. Error", 5212.87038093572);
+    }
+}
+
+#[test]
+fn nomreg_group_offsets_preserve_exact_alias_order() {
+    for (model, slope, indicator) in [("g z", 0.0, 1.0), ("z g", 1.0, 0.0)] {
+        let t = crate::common::run_on(
+            SHIFTED,
+            &format!(
+                "COMPUTE z=.3+1E6*(g<>1).
+NOMREG nom BY g WITH z /MODEL={model} /PRINT=PARAMETER MFI KERNEL."
+            ),
+        );
+        kernel(&t, 99.17344077240504, 4.0);
+        assert_eq!(value(&t, PE, "1 / z", "df"), slope);
+        assert_eq!(value(&t, PE, "1 / [g=1]", "df"), indicator);
+    }
+}
+
+#[test]
+fn nomreg_group_offsets_stepwise_entry_in_both_orders() {
+    // Use the fitted probabilities of each reduced model in the R score test.
+    for (model, df, score, lr) in [
+        ("g | FORWARD=z", 2.0, 2.43703011320119, 2.45691769311518),
+        ("z | FORWARD=g", 4.0, 4.45230845920823, 4.58784145649536),
+    ] {
+        for (method, chi) in [("SCORE", score), ("LR", lr)] {
+            let t = crate::common::run_on(
+                SHIFTED,
+                &format!(
+                    "COMPUTE z=x+1E6*(g<>1).
+NOMREG nom BY g WITH z /MODEL={model} /STEPWISE=ENTRYMETHOD({method}) PIN(.95)
+ /PRINT=STEP MFI KERNEL."
+                ),
+            );
+            kernel(&t, 96.71652307928984, 6.0);
+            assert_eq!(value(&t, STEP, "1", SEL_DF), df);
+            check_shifted(&t, STEP, "1", SEL_CHI, chi);
+        }
+    }
+}
+
+#[test]
 fn nomreg_shifted_slopes_keep_the_first_independent_columns() {
     let t = shifted("g xm g*xm");
     kernel(&t, 95.0613926370093, 10.0);

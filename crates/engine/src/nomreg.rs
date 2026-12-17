@@ -345,17 +345,24 @@ impl Model {
         cols: &[usize],
         weights: &[f64],
         centred: bool,
-        candidate: &[(usize, f64)],
+        candidate: &WorkingColumn,
     ) -> bool {
-        let &(last, coefficient) = candidate.iter().max_by_key(|&&(i, _)| i).expect("a slope");
+        let last = cols.len() - 1;
+        let coefficient = candidate
+            .raw
+            .iter()
+            .find(|&&(i, _)| i == last)
+            .expect("current column")
+            .1;
         let rows: Vec<_> = self
             .x
             .iter()
             .zip(weights)
-            .filter(|&(_, &w)| w > 0.0)
-            .map(|(row, &w)| {
+            .zip(&candidate.values)
+            .filter(|&((_, &w), _)| w > 0.0)
+            .map(|((row, &w), &value)| {
                 let original = row[cols[last]] * coefficient;
-                ([original, column_value(row, cols, candidate)], w)
+                ([original, value], w)
             })
             .collect();
         let Some(&(anchor, largest_weight)) = rows.iter().max_by(|a, b| a.1.total_cmp(&b.1)) else {
@@ -383,6 +390,55 @@ impl Model {
         squares(1) < squares(0)
     }
 
+    /// Each retained indicator supplies one origin. With an intercept the
+    /// remaining groups share an origin, even partway through the block.
+    fn group_offsets(
+        &self,
+        cols: &[usize],
+        slope: usize,
+        group: &[usize],
+        centred: bool,
+        weights: &[f64],
+    ) -> Option<WorkingColumn> {
+        let last = cols.len() - 1;
+        if group.is_empty() || (slope != last && !group.contains(&last)) {
+            return None;
+        }
+        let other = group.len();
+        let mut origins = vec![0.0_f64; other + 1];
+        let mut cells = Vec::with_capacity(self.x.len());
+        for (row, &w) in self.x.iter().zip(weights) {
+            let cell = group
+                .iter()
+                .position(|&i| row[cols[i]] != 0.0)
+                .unwrap_or(other);
+            cells.push(cell);
+            let x = row[cols[slope]];
+            if w > 0.0 && (centred || cell != other) && x.abs() >= origins[cell].abs() {
+                origins[cell] = x;
+            }
+        }
+        let reference = origins[other];
+        let mut raw = vec![(slope, 1.0)];
+        if centred {
+            raw.push((0, -reference));
+        }
+        for (&i, &origin) in group.iter().zip(&origins) {
+            raw.push((i, reference - origin));
+        }
+        // Subtract once per row. Combining the intercept and indicator
+        // coefficients first could give a constant group a spurious spread.
+        let values = self
+            .x
+            .iter()
+            .zip(cells)
+            .map(|(row, cell)| row[cols[slope]] - origins[cell])
+            .collect();
+        let candidate = WorkingColumn { values, raw };
+        self.prefer_combination(cols, weights, centred, &candidate)
+            .then_some(candidate)
+    }
+
     /// The last column is the candidate. Only earlier retained columns
     /// have positions, so no change of basis can restore a rejected term.
     fn basis_column(
@@ -391,10 +447,17 @@ impl Model {
         position: &[Option<usize>],
         centred: bool,
         weights: &[f64],
-    ) -> Vec<(usize, f64)> {
+    ) -> WorkingColumn {
         let last = cols.len() - 1;
         let current = cols[last];
-        let mut terms = vec![(last, 1.0)];
+        let make_column = |raw: Vec<(usize, f64)>| WorkingColumn {
+            values: self
+                .x
+                .iter()
+                .map(|row| column_value(row, cols, &raw))
+                .collect(),
+            raw,
+        };
         let indicators: Vec<_> = self
             .effects
             .iter()
@@ -409,9 +472,9 @@ impl Model {
                 .min_by_key(|group| group.iter().max().copied())
         };
         for e in self.effects.iter().filter(|e| !e.covariates.is_empty()) {
-            let mut pair = |slope: usize, group: &[usize], complement: bool| {
-                if terms.len() != 1 || (slope != last && !group.contains(&last)) {
-                    return;
+            let pair = |slope: usize, group: &[usize], complement: bool| {
+                if slope != last && !group.contains(&last) {
+                    return None;
                 }
                 // An observed origin makes a constant slope column exactly
                 // zero. Use the largest magnitude so the reverse change of
@@ -430,14 +493,34 @@ impl Model {
                     } else {
                         column.extend(group.iter().map(|&k| (k, -origin)));
                     }
-                    if self.prefer_combination(cols, weights, centred, &column) {
-                        terms = column;
+                    let candidate = make_column(column);
+                    if self.prefer_combination(cols, weights, centred, &candidate) {
+                        return Some(candidate);
                     }
                 }
+                None
             };
             if e.factors.is_empty() {
-                if let (Some(k), Some(group)) = (position[e.start], &constant) {
-                    pair(k, group, false);
+                let Some(k) = position[e.start] else {
+                    continue;
+                };
+                for parent in &indicators {
+                    if k != last && !parent.range().contains(&current) {
+                        continue;
+                    }
+                    let group: Vec<_> = parent.range().filter_map(|j| position[j]).collect();
+                    if centred && group.len() == parent.cells.len() {
+                        // The final indicator already equals the intercept minus the others.
+                        continue;
+                    }
+                    if let Some(column) = self.group_offsets(cols, k, &group, centred, weights) {
+                        return column;
+                    }
+                }
+                if let Some(group) = &constant
+                    && let Some(column) = pair(k, group, false)
+                {
+                    return column;
                 }
                 continue;
             }
@@ -470,31 +553,33 @@ impl Model {
                         .binary_search(&key)
                         .expect("same factor levels");
                     if let Some(group) = position[parent.start + i] {
-                        pair(slope, &[group], false);
+                        if let Some(column) = pair(slope, &[group], false) {
+                            return column;
+                        }
                     } else if centred
                         && present.len() + 1 == parent.cells.len()
                         && present.iter().all(|&k| k < slope)
+                        && let Some(column) = pair(slope, &present, true)
                     {
                         // A missing indicator is the intercept minus all other
                         // indicators only if every one of them survived.
-                        pair(slope, &present, true);
+                        return column;
                     }
                 }
             }
             // Without group intercepts we can only center the sum of all
             // group slopes. Leave the other columns as group contrasts.
             if centred
-                && terms.len() == 1
                 && e.range().contains(&current)
                 && let Some(group) = e.range().map(|j| position[j]).collect::<Option<Vec<_>>>()
             {
-                let sum: Vec<_> = group.into_iter().map(|i| (i, 1.0)).collect();
+                let sum = make_column(group.into_iter().map(|i| (i, 1.0)).collect());
                 if self.prefer_combination(cols, weights, centred, &sum) {
-                    terms = sum;
+                    return sum;
                 }
             }
         }
-        terms
+        make_column(vec![(last, 1.0)])
     }
 
     fn working_column(
@@ -506,12 +591,10 @@ impl Model {
         total: f64,
     ) -> WorkingColumn {
         let centred = intercept && cols.first() == Some(&0);
-        let mut raw = self.basis_column(cols, position, centred, weights);
-        let mut values: Vec<f64> = self
-            .x
-            .iter()
-            .map(|row| column_value(row, cols, &raw))
-            .collect();
+        let WorkingColumn {
+            mut values,
+            mut raw,
+        } = self.basis_column(cols, position, centred, weights);
         if centred && cols.len() == 1 {
             return WorkingColumn { values, raw };
         }
