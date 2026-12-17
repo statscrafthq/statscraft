@@ -1221,6 +1221,31 @@ fn incompatible_random_rows_keep_the_partial_mean_squares() {
 }
 
 #[test]
+fn a_small_slope_coefficient_matters_in_the_printed_intercept() {
+    let data = "DATA LIST FREE /x y.
+BEGIN DATA
+0 -1
+0 1
+2E-10 1
+2E-10 3
+END DATA.\n";
+    let model = "UNIANOVA y WITH x /METHOD=SSTYPE(1) /DESIGN=x";
+    let tables = crate::common::run_on(data, &format!("{model} /PRINT=TEST(LMATRIX)."));
+    let l = crate::common::find(&tables, "Contrast Coefficients (L' Matrix): Intercept");
+    let row = (0..l.rows.len())
+        .map(|r| statscraft_engine::cell_text(l, r, 1))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let replay = crate::common::run_on(data, &format!("{model} /LMATRIX=ALL {row}."));
+    // The sequential intercept tests the grand mean, one. At x=0 the mean is zero.
+    same(
+        value(&replay, "Test Results", "Contrast", "Sum of Squares"),
+        4.0,
+        &row,
+    );
+}
+
+#[test]
 fn compatible_automatic_rows_reenter_with_their_displayed_coefficients() {
     // When z is constant within cells the partial slopes are exact aliases.
     // With xs in the last order the partial adjustment drops both slopes.

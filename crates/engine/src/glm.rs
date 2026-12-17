@@ -3290,17 +3290,6 @@ fn coefficient_table(
         let r = (v * 1e12).round() / 1e12;
         if r.abs() < 1e-9 { 0.0 } else { r }
     };
-    // Small changes in one cell can be magnified by a large slope
-    // alias. Keep the whole contrast intact when that would happen.
-    let precise: Vec<_> = rows
-        .iter()
-        .map(|row| {
-            automatic && {
-                let rounded: Vec<_> = row.iter().copied().map(snap).collect();
-                rounded.iter().all(|&x| x == 0.0) || !fit.automatic_estimable(&rounded)
-            }
-        })
-        .collect();
     let names = parameter_labels(d, fit);
     let mut heads = plain(&["Parameter"]);
     heads.extend(columns.into_iter().map(|c| (String::new(), c)));
@@ -3311,10 +3300,10 @@ fn coefficient_table(
             } else {
                 names[j].clone()
             })];
+            // Even a small coefficient can change a partial hypothesis.
             row.extend(
                 rows.iter()
-                    .zip(&precise)
-                    .map(|(l, &raw)| number(Some(if raw { l[j] } else { snap(l[j]) }))),
+                    .map(|l| number(Some(if automatic { l[j] } else { snap(l[j]) }))),
             );
             row
         })
@@ -3386,7 +3375,7 @@ fn design_matrix_tables(
                 ),
                 columns,
                 l,
-                true,
+                command.sstype <= 2,
             ));
         }
     }
