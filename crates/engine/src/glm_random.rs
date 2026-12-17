@@ -21,7 +21,7 @@
 //!   F df and the power that of F on the effect's and the error term's degrees of freedom.
 
 use crate::dist::f_p;
-use crate::glm::{Data, Fit, Part, effect_sscp, ginverse_scaled, power_f, roman};
+use crate::glm::{Data, Fit, Part, ginverse_scaled, power_f, roman};
 use crate::matrix::{Matrix, multiply, transpose};
 use crate::npar_tests::text;
 use crate::regression::{plain, table};
@@ -72,6 +72,7 @@ pub(crate) fn random_tables(
     fit: &Fit,
     dependent: &str,
     warnings: &mut Vec<String>,
+    sscp: &[(Matrix, f64)],
 ) -> Result<Vec<Table>, Error> {
     if !command.wsfactors.is_empty() {
         return Err(Error(
@@ -79,12 +80,14 @@ pub(crate) fn random_tables(
         ));
     }
     let random = random_flags(command, d, fit)?;
-    let sscp = effect_sscp(fit, command.sstype);
     let dfe = fit.n - fit.rank as f64;
     let mse = fit.s[0][0] / dfe;
     let randoms: Vec<usize> = (0..fit.effects.len()).filter(|&e| random[e]).collect();
     let mut terms: Vec<Term> = Vec::new();
     for (e, (ss_matrix, rank_df)) in sscp.iter().enumerate() {
+        if !rank_df.is_finite() {
+            continue;
+        }
         let l = match command.sstype {
             1 => fit.type1(e),
             2 => fit.type2(e),
@@ -93,7 +96,7 @@ pub(crate) fn random_tables(
         if l.is_empty() {
             continue;
         }
-        let (ss, df) = (&ss_matrix[0][0], *rank_df as f64);
+        let (ss, df) = (&ss_matrix[0][0], *rank_df);
         if df <= 0.0 {
             continue;
         }
@@ -179,7 +182,25 @@ pub(crate) fn random_tables(
     let mut rows = Vec::new();
     let mut notes = Vec::new();
     let mut ems_rows = Vec::new();
-    for t in &terms {
+    let mut available = terms.iter().peekable();
+    for (at, (_, df)) in sscp.iter().enumerate() {
+        if !df.is_finite() {
+            let label = &fit.effects[at].label;
+            let width =
+                7 + usize::from(command.print.etasq) + 2 * usize::from(command.print.opower);
+            for (name, kind) in [(text(label.clone()), "Hypothesis"), (Cell::Empty, "Error")] {
+                let mut row = vec![name, text(kind)];
+                row.resize(width, Cell::Empty);
+                rows.push(row);
+            }
+            let mut line = vec![text(label.clone())];
+            line.resize(r + 2, Cell::Empty);
+            ems_rows.push(line);
+            continue;
+        }
+        let Some(t) = available.next_if(|t| t.at == at) else {
+            continue;
+        };
         let own_var = randoms.iter().position(|&k| k == t.at);
         let own_col = usable.iter().position(|&i| randoms[i] == t.at);
         // the coefficients under the null hypothesis: the effect's own variance goes
@@ -212,11 +233,19 @@ pub(crate) fn random_tables(
             .collect();
         let scale = target.iter().fold(1.0_f64, |a, b| a.max(b.abs()));
         let label = &fit.effects[t.at].label;
-        if fitted
+        let unmatched = fitted
             .iter()
             .zip(&target)
-            .any(|(a, b)| (a - b).abs() > 1e-7 * scale)
-        {
+            .any(|(a, b)| (a - b).abs() > 1e-7 * scale);
+        let missing_error = randoms
+            .iter()
+            .enumerate()
+            .any(|(i, &k)| !sscp[k].1.is_finite() && (target[i] - fitted[i]).abs() > 1e-7 * scale);
+        if missing_error {
+            warnings.push(format!(
+                "GLM RANDOM cannot test {label} because an unavailable random effect is needed for its error term."
+            ));
+        } else if unmatched {
             warnings.push(format!(
                 "GLM RANDOM: no combination of the mean squares of the random effects has the expected mean square of {label} under its null hypothesis; the nearest one is used"
             ));
@@ -239,6 +268,10 @@ pub(crate) fn random_tables(
                 format!("MS({})", fit.effects[randoms[usable[col]]].label)
             };
             pieces.push(format!("{}*{term}", trim(coefficient)));
+        }
+        if missing_error {
+            ms_error = f64::NAN;
+            pieces = vec!["unavailable".into()];
         }
         let df_error = if spread > 0.0 {
             ms_error * ms_error / spread
@@ -270,6 +303,9 @@ pub(crate) fn random_tables(
             Cell::Empty,
             Cell::Empty,
         ];
+        if missing_error {
+            error[2..].fill(Cell::Empty);
+        }
         let tested = f.filter(|_| sig.is_some());
         if command.print.etasq {
             let eta = tested.map(|_| t.ms * t.df / (t.ms * t.df + ms_error * df_error));

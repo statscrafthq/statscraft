@@ -129,6 +129,7 @@ mod get_data;
 mod ggraph;
 mod glm;
 mod glm_multivariate;
+mod glm_partial_nesting;
 mod glm_posthoc_r;
 mod glm_shifted_covariate;
 mod glm_waller_r;

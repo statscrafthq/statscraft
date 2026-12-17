@@ -1,0 +1,326 @@
+//! Type I and II comparisons of partial GLM designs. Pivot selection stays in Fit::sweep.
+//! A later centering parent can change the pivots of earlier columns, so even a positive
+//! difference of ranks does not establish that the models are nested.
+
+use super::{Data, Effect, Fit, Matrix, design_row, remove_projections};
+
+pub(super) struct Selection {
+    kept: Vec<usize>,
+    swept: Vec<bool>,
+    error: Matrix,
+}
+
+impl Selection {
+    pub(super) fn new(fit: &Fit, order: &[usize]) -> Self {
+        let (m, swept) = fit.sweep(order);
+        let kept = order.iter().copied().filter(|&j| swept[j]).collect();
+        let error = m[fit.p..].iter().map(|row| row[fit.p..].to_vec()).collect();
+        Self { kept, swept, error }
+    }
+
+    fn loose(&self, fit: &Fit) -> bool {
+        fit.centred.as_ref().is_some_and(|c| {
+            self.kept
+                .iter()
+                .any(|&j| c.centre[j].is_some_and(|(p, _)| !self.swept[p]))
+        })
+    }
+}
+
+/// Compact coordinates from streaming Givens rotations of sqrt(W) [X_centered, Y].
+/// Only design columns determine the rotations. No pivot is skipped for being small.
+struct Coordinates {
+    columns: Matrix,
+    tolerance: f64,
+}
+
+impl Coordinates {
+    fn new(fit: &Fit, data: &Data) -> Self {
+        let p = fit.p;
+        let mut columns = vec![vec![0.0; p]; p + fit.r];
+        let mut rows = 0;
+        for i in (0..data.rows()).filter(|&i| data.w(i) > 0.0) {
+            rows += 1;
+            let mut row = design_row(data, &fit.effects, i);
+            if let Some(c) = &fit.centred {
+                for (j, centre) in c.centre.iter().enumerate() {
+                    if let Some((parent, mean)) = *centre {
+                        row[j] -= mean * row[parent];
+                    }
+                }
+            }
+            row.extend(data.y[i].iter().zip(&fit.shift).map(|(y, s)| y - s));
+            let weight = data.w(i).sqrt();
+            for v in &mut row {
+                *v *= weight;
+            }
+            for k in 0..p {
+                if row[k] == 0.0 {
+                    continue;
+                }
+                let a: f64 = columns[k][k];
+                let r = a.hypot(row[k]);
+                let (cos, sin) = (a / r, row[k] / r);
+                columns[k][k] = r;
+                for j in k + 1..row.len() {
+                    let x = columns[j][k];
+                    columns[j][k] = cos.mul_add(x, sin * row[j]);
+                    row[j] = cos.mul_add(row[j], -sin * x);
+                }
+            }
+        }
+        Self {
+            columns,
+            tolerance: f64::EPSILON * (rows + p) as f64,
+        }
+    }
+
+    fn raw(&self, fit: &Fit, j: usize) -> Vec<f64> {
+        let mut v = self.columns[j].clone();
+        if let Some((p, mean)) = fit.centred.as_ref().and_then(|c| c.centre[j]) {
+            for (x, &a) in v.iter_mut().zip(&self.columns[p]) {
+                *x = mean.mul_add(a, *x);
+            }
+        }
+        v
+    }
+
+    // When the selected indicators span unity, a complete block of group slopes
+    // can be nearly dependent on their sum. Replace one loose slope by the sum of
+    // loose slopes minus a common offset on their groups. Those indicators sum to
+    // unity minus the already selected parents, so the raw span is unchanged.
+    fn slope_sums(&self, fit: &Fit, selection: &Selection) -> Vec<Option<Vec<f64>>> {
+        let mut sums = vec![None; fit.p];
+        let Some(c) = &fit.centred else {
+            return sums;
+        };
+        let complete = |e: &Effect| e.range().all(|j| selection.swept[j]);
+        if !fit
+            .effects
+            .iter()
+            .any(|e| e.covariates.is_empty() && complete(e))
+        {
+            return sums;
+        }
+        for e in &fit.effects {
+            if e.factors.is_empty() || e.covariates.len() != 1 || !complete(e) {
+                continue;
+            }
+            // Overall centering uses the intercept for every column. Only the
+            // distinct cell parents of a naturally centered block partition unity.
+            if !e
+                .range()
+                .all(|j| c.centre[j].is_some_and(|(p, _)| p != 0 || !fit.effects[0].is_intercept()))
+            {
+                continue;
+            }
+            let loose = e.range().filter_map(|j| {
+                let (p, mean) = c.centre[j]?;
+                (!selection.swept[p]).then_some((j, p, mean))
+            });
+            let Some((last, _, offset)) = loose.clone().next_back() else {
+                continue;
+            };
+            let mut sum = vec![0.0; fit.p];
+            for (j, p, mean) in loose {
+                for (i, a) in sum.iter_mut().enumerate() {
+                    *a += (mean - offset).mul_add(self.columns[p][i], self.columns[j][i]);
+                }
+            }
+            sums[last] = Some(sum);
+        }
+        sums
+    }
+
+    fn basis(&self, fit: &Fit, selection: &Selection) -> Result<Basis, &'static str> {
+        let mut basis = Basis::default();
+        let mut sums = self.slope_sums(fit, selection);
+        for &j in &selection.kept {
+            // Centering within the selected span is an invertible change of basis.
+            let v = sums[j].take().unwrap_or_else(|| {
+                match fit.centred.as_ref().and_then(|c| c.centre[j]) {
+                    Some((p, _)) if selection.swept[p] => self.columns[j].clone(),
+                    _ => self.raw(fit, j),
+                }
+            });
+            if !basis.add(v, self.tolerance)? {
+                return Err("a selected direction could not be recovered");
+            }
+        }
+        Ok(basis)
+    }
+
+    fn hypothesis(
+        &self,
+        fit: &Fit,
+        before: &Selection,
+        after: &Selection,
+        effect: &Effect,
+        gain: usize,
+        changed: bool,
+    ) -> Result<Matrix, &'static str> {
+        let mut smaller = self.basis(fit, before)?;
+        let larger = self.basis(fit, after)?;
+        if changed && !larger.contains(&smaller) {
+            return Err("the larger design does not contain the earlier selected space");
+        }
+        if gain == 0 {
+            return Ok(vec![vec![0.0; fit.r]; fit.r]);
+        }
+        // For nested spaces H is the Gram matrix of P_after (I - P_before) Y.
+        let mut added = Vec::new();
+        for j in 0..fit.r {
+            let mut y = self.columns[fit.p + j].clone();
+            if !before.swept[0] && fit.shift[j] != 0.0 {
+                for (v, &a) in y.iter_mut().zip(&self.columns[0]) {
+                    *v = fit.shift[j].mul_add(a, *v);
+                }
+            }
+            remove_projections(&mut y, &smaller.q);
+            added.push(larger.q.iter().map(|q| dot(q, &y)).collect::<Vec<_>>());
+        }
+        if changed {
+            // The additional span must be available from the tested columns themselves.
+            // These may be aliased, so check the span without requiring every column.
+            for j in effect.range() {
+                smaller.add(self.raw(fit, j), self.tolerance)?;
+            }
+            if !smaller.contains(&larger) {
+                return Err("the tested columns do not account for the added directions");
+            }
+        }
+        Ok(added
+            .iter()
+            .map(|a| added.iter().map(|b| dot(a, b)).collect())
+            .collect())
+    }
+}
+
+fn dot(x: &[f64], y: &[f64]) -> f64 {
+    x.iter().zip(y).map(|(a, b)| a * b).sum()
+}
+
+fn norm(x: &[f64]) -> f64 {
+    x.iter().fold(0.0_f64, |sum, &a| sum.hypot(a))
+}
+
+#[derive(Default)]
+struct Basis {
+    q: Matrix,
+    errors: Vec<f64>,
+}
+
+impl Basis {
+    // Propagate only the uncertainty of directions used in this projection. A distant
+    // nearly dependent column must not hide a missing direction in another block.
+    fn residual(&self, v: &mut [f64], mut error: f64) -> (f64, f64) {
+        for _ in 0..2 {
+            for (q, &bound) in self.q.iter().zip(&self.errors) {
+                let coefficient = dot(q, v);
+                error += coefficient.abs() * bound;
+                for (a, &b) in v.iter_mut().zip(q) {
+                    *a = (-coefficient).mul_add(b, *a);
+                }
+            }
+        }
+        (norm(v), error)
+    }
+
+    fn add(&mut self, mut v: Vec<f64>, tolerance: f64) -> Result<bool, &'static str> {
+        let length = norm(&v);
+        if length == 0.0 {
+            return Ok(false);
+        }
+        for a in &mut v {
+            *a /= length;
+        }
+        let (size, error) = self.residual(&mut v, tolerance);
+        if !size.is_finite() || !error.is_finite() || error >= 1.0 {
+            return Err("rounding uncertainty prevents recovery of the selected space");
+        }
+        if size <= error {
+            return Ok(false);
+        }
+        for a in &mut v {
+            *a /= size;
+        }
+        self.q.push(v);
+        self.errors.push(error / size);
+        Ok(true)
+    }
+
+    fn contains(&self, other: &Self) -> bool {
+        other.q.iter().zip(&other.errors).all(|(q, &bound)| {
+            let (size, error) = self.residual(&mut q.clone(), bound);
+            error < 1.0 && size <= error
+        })
+    }
+}
+
+pub(super) struct Comparisons<'a> {
+    fit: &'a Fit,
+    data: &'a Data,
+    coordinates: std::cell::OnceCell<Coordinates>,
+}
+
+impl<'a> Comparisons<'a> {
+    pub(super) fn new(fit: &'a Fit, data: &'a Data) -> Self {
+        Self {
+            fit,
+            data,
+            coordinates: std::cell::OnceCell::new(),
+        }
+    }
+
+    fn compare(
+        &self,
+        before: &Selection,
+        after: &Selection,
+        effect: &Effect,
+    ) -> Result<(Matrix, f64), &'static str> {
+        let gain = after
+            .kept
+            .len()
+            .checked_sub(before.kept.len())
+            .ok_or("the selected rank decreased")?;
+        if gain > effect.cells.len() {
+            return Err("the rank gain exceeds the number of tested columns");
+        }
+        let changed = before.kept.iter().any(|&j| !after.swept[j])
+            || after
+                .kept
+                .iter()
+                .any(|&j| !before.swept[j] && !effect.range().contains(&j));
+        let ss = if changed || before.loose(self.fit) || after.loose(self.fit) {
+            self.coordinates
+                .get_or_init(|| Coordinates::new(self.fit, self.data))
+                .hypothesis(self.fit, before, after, effect, gain, changed)?
+        } else if gain == 0 {
+            vec![vec![0.0; self.fit.r]; self.fit.r]
+        } else {
+            before
+                .error
+                .iter()
+                .zip(&after.error)
+                .map(|(a, b)| a.iter().zip(b).map(|(x, y)| x - y).collect())
+                .collect()
+        };
+        Ok((ss, gain as f64))
+    }
+
+    pub(super) fn test(
+        &self,
+        before: &Selection,
+        after: &Selection,
+        effect: &Effect,
+        warnings: &mut Vec<String>,
+    ) -> (Matrix, f64) {
+        self.compare(before, after, effect).unwrap_or_else(|reason| {
+            warnings.push(format!(
+                "GLM cannot test {} (ranks {} to {}) because {reason}. Its comparison is unavailable.",
+                effect.label, before.kept.len(), after.kept.len()
+            ));
+            (vec![vec![f64::NAN; self.fit.r]; self.fit.r], f64::NAN)
+        })
+    }
+}

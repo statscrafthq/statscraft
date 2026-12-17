@@ -28,6 +28,8 @@
 //!   singular matrix left out, F approximation of Box. Bartlett's sphericity test of the
 //!   residual SSCP uses the same chi-square expansion as Mauchly's test.
 
+mod partial;
+
 use crate::contrast::contrast_rows;
 use crate::crosstabs::{Key, categories, distinct_keys};
 use crate::descriptives::{case_weights, number};
@@ -548,7 +550,7 @@ impl Fit {
             if order.contains(&parent) && (outside || order.contains(&j)) {
                 continue;
             }
-            // Restore the raw column for the pivot decisions. error_after projects onto the
+            // Restore the raw column for the pivot decisions. Partial comparisons use the
             // retained span without forming the nearly dependent raw cross-products again.
             // z_j = z_j^c + value z_parent: the column, then the row (a parent is never centred)
             for row in m.iter_mut() {
@@ -610,112 +612,15 @@ impl Fit {
         self.matrix_for(order, false)
     }
 
-    /// The error SSCP after sweeping the columns `order`, with the number of columns swept.
+    /// ANOVA always includes the intercept, the parent of all its covariates.
     pub(crate) fn error_after(&self, order: &[usize]) -> (Matrix, usize) {
         let (m, swept) = self.sweep(order);
         let rank = swept.iter().filter(|&&s| s).count();
-        if let Some(c) = &self.centred
-            && order.iter().any(|&j| {
-                swept[j] && c.centre[j].is_some_and(|(parent, _)| !order.contains(&parent))
-            })
-        {
-            drop(m);
-            let kept: Vec<usize> = order.iter().copied().filter(|&j| swept[j]).collect();
-            return (
-                self.restricted_error(c, &kept, &swept, order.contains(&0)),
-                rank,
-            );
-        }
         let p = self.p;
         let s = (0..self.r)
             .map(|i| (0..self.r).map(|j| m[p + i][p + j]).collect())
             .collect();
         (s, rank)
-    }
-
-    /// Augment the kept design with its centering parents and restrict the fit to the raw span.
-    /// Use orthogonal coordinates of the augmented design so restoring a raw slope is a
-    /// linear combination of vectors, without squaring its offset in the cross-products.
-    fn restricted_error(
-        &self,
-        c: &Centred,
-        kept: &[usize],
-        swept: &[bool],
-        shifted_response: bool,
-    ) -> Matrix {
-        let (p, r) = (self.p, self.r);
-        let mut m = if shifted_response {
-            c.zwz.clone()
-        } else {
-            self.unshift(&c.zwz)
-        };
-        let mut parents: Vec<usize> = kept
-            .iter()
-            .filter_map(|&j| c.centre[j].map(|(parent, _)| parent))
-            .collect();
-        parents.sort_unstable();
-        parents.dedup();
-        // Put the parents first so adding back the mean affects only their coordinates.
-        let augmented = parents.iter().copied().chain(
-            kept.iter()
-                .copied()
-                .filter(|j| parents.binary_search(j).is_err()),
-        );
-        let mut columns = vec![Vec::new(); kept.len()];
-        let mut responses = vec![Vec::new(); r];
-        let mut factored = vec![false; p];
-        for k in augmented {
-            let pivot = m[k][k];
-            if pivot <= self.eps * c.zwz[k][k] || c.zwz[k][k] <= 0.0 {
-                continue;
-            }
-            let norm = pivot.sqrt();
-            // Swept rows now hold regression coefficients. The original columns at those
-            // positions have zero projection onto this new orthogonal direction.
-            let cross = |j: usize| if factored[j] { 0.0 } else { m[j][k] };
-            for (&j, column) in kept.iter().zip(&mut columns) {
-                let raw = match c.centre[j] {
-                    Some((parent, mean)) if !swept[parent] => mean.mul_add(cross(parent), cross(j)),
-                    _ => cross(j),
-                };
-                column.push(raw / norm);
-            }
-            for (i, response) in responses.iter_mut().enumerate() {
-                response.push(m[p + i][k] / norm);
-            }
-            sweep(&mut m, k);
-            factored[k] = true;
-        }
-        // Orthogonalize the kept raw columns in those coordinates. A second projection
-        // removes the roundoff left by a nearly parallel column.
-        for j in 0..columns.len() {
-            let (previous, rest) = columns.split_at_mut(j);
-            let column = &mut rest[0];
-            remove_projections(column, previous);
-            if !normalize(column) {
-                continue;
-            }
-            for response in &mut responses {
-                let projection: f64 = response.iter().zip(&*column).map(|(a, b)| a * b).sum();
-                for (v, &q) in response.iter_mut().zip(&*column) {
-                    *v = (-projection).mul_add(q, *v);
-                }
-            }
-        }
-        (0..r)
-            .map(|i| {
-                (0..r)
-                    .map(|j| {
-                        m[p + i][p + j]
-                            + responses[i]
-                                .iter()
-                                .zip(&responses[j])
-                                .map(|(a, b)| a * b)
-                                .sum::<f64>()
-                    })
-                    .collect()
-            })
-            .collect()
     }
 
     /// The scale of each dependent against which rounding noise in a residual variance is
@@ -2126,7 +2031,9 @@ impl Engine {
         if let Some(target) = &out.effect {
             // the Tests of Between-Subjects Effects as numbers: a record for every row of the
             // table, the source in SOURCE_
-            let (table, _) = between_subjects(command, d, fit, &flags_of(command));
+            // Any comparison warnings have already been issued for the displayed table.
+            let sscp = effect_sscp(fit, d, command.sstype, &mut Vec::new());
+            let (table, _) = between_subjects(command, d, fit, &flags_of(command), &sscp);
             let mut part = Dataset::new(table.rows.len());
             let sources: Vec<String> = table
                 .rows
@@ -2291,26 +2198,27 @@ impl Engine {
     }
 }
 
-/// The sums of squares of every effect but the intercept (and of the intercept) by the type of
-/// METHOD, each as an r x r matrix with its df.
-pub(crate) fn effect_sscp(fit: &Fit, sstype: u8) -> Vec<(Matrix, usize)> {
+/// The hypothesis SSCP and df of each effect. An unavailable comparison has NaN
+/// for both the df and every entry of its matrix, rendered as empty cells.
+fn effect_sscp(
+    fit: &Fit,
+    data: &Data,
+    sstype: u8,
+    warnings: &mut Vec<String>,
+) -> Vec<(Matrix, f64)> {
+    use partial::{Comparisons, Selection};
     let n_eff = fit.effects.len();
+    let comparisons = Comparisons::new(fit, data);
     match sstype {
         1 => {
             let mut order = Vec::new();
-            let (mut before, mut swept_before) = fit.error_after(&[]);
+            let mut before = Selection::new(fit, &[]);
             let mut out = Vec::new();
             for e in &fit.effects {
                 order.extend(e.range());
-                let (after, swept) = fit.error_after(&order);
-                let diff = before
-                    .iter()
-                    .zip(&after)
-                    .map(|(a, b)| a.iter().zip(b).map(|(x, y)| x - y).collect())
-                    .collect();
-                out.push((diff, swept - swept_before));
+                let after = Selection::new(fit, &order);
+                out.push(comparisons.test(&before, &after, e, warnings));
                 before = after;
-                swept_before = swept;
             }
             out
         }
@@ -2324,22 +2232,18 @@ pub(crate) fn effect_sscp(fit: &Fit, sstype: u8) -> Vec<(Matrix, usize)> {
                     .filter(|(j, other)| *j != e && !other.contains(effect))
                     .flat_map(|(_, other)| other.range())
                     .collect();
-                let (before, swept_before) = fit.error_after(&x1);
-                let mut order = x1.clone();
+                let before = Selection::new(fit, &x1);
+                let mut order = x1;
                 order.extend(effect.range());
-                let (after, swept) = fit.error_after(&order);
-                let diff = before
-                    .iter()
-                    .zip(&after)
-                    .map(|(a, b)| a.iter().zip(b).map(|(x, y)| x - y).collect())
-                    .collect();
-                (diff, swept - swept_before)
+                let after = Selection::new(fit, &order);
+                comparisons.test(&before, &after, effect, warnings)
             })
             .collect(),
         _ => (0..n_eff)
             .map(|e| {
                 let l = fit.type34(e, sstype == 4);
-                fit.hypothesis(&l, None, None)
+                let (ss, df) = fit.hypothesis(&l, None, None);
+                (ss, df as f64)
             })
             .collect(),
     }
@@ -2383,8 +2287,9 @@ fn univariate(
             None => warnings.push("Levene's test needs at least one factor".into()),
         }
     }
+    let sscp = effect_sscp(fit, d, command.sstype, warnings);
     if command.random.is_empty() {
-        let (mut table, r2) = between_subjects(command, d, fit, &flags);
+        let (mut table, r2) = between_subjects(command, d, fit, &flags, &sscp);
         table.caption = Some(format!(
             "Dependent Variable: {dependent}. Type {} sums of squares. {r2}.{}",
             roman(command.sstype),
@@ -2393,7 +2298,7 @@ fn univariate(
         out.push(table);
     } else {
         out.extend(crate::glm_random::random_tables(
-            command, d, fit, dependent, warnings,
+            command, d, fit, dependent, warnings, &sscp,
         )?);
     }
     if command.print.parameter {
@@ -2412,7 +2317,9 @@ fn univariate(
     if let Some(hc) = command.robust {
         let psi = robust_covariance(d, fit, hc);
         out.push(robust_parameter_table(command, d, fit, dependent, hc, &psi));
-        out.push(robust_effects_table(command, fit, dependent, hc, &psi));
+        out.push(robust_effects_table(
+            command, fit, dependent, hc, &psi, &sscp,
+        ));
         robust_flags = Some(Flags {
             psi: Some(psi),
             ..flags.clone()
@@ -2424,7 +2331,7 @@ fn univariate(
     out.extend(heteroskedasticity_tests(
         command, d, fit, dependent, warnings,
     )?);
-    out.extend(design_matrix_tables(command, d, fit));
+    out.extend(design_matrix_tables(command, d, fit, &sscp));
     for (what, given) in [
         ("MMATRIX", command.mmatrix.is_some()),
         ("PRINT RSSCP", command.print.rsscp),
@@ -2457,7 +2364,7 @@ fn univariate(
             warnings,
         )?);
     }
-    out.extend(error_term_tests(command, d, fit)?);
+    out.extend(error_term_tests(command, d, fit, &sscp, warnings)?);
     out.extend(means_and_posthoc(
         command, d, fit, dependent, &flags, label_of, warnings,
     )?);
@@ -2467,11 +2374,16 @@ fn univariate(
 /// The TEST subcommands: each tests an effect against the mean square of a linear combination
 /// of other effects (or a given mean square), with Satterthwaite's degrees of freedom for a
 /// combination unless DF gives them.
-fn error_term_tests(command: &Glm, d: &Data, fit: &Fit) -> Result<Vec<Table>, Error> {
+fn error_term_tests(
+    command: &Glm,
+    d: &Data,
+    fit: &Fit,
+    sscp: &[(Matrix, f64)],
+    warnings: &mut Vec<String>,
+) -> Result<Vec<Table>, Error> {
     if command.tests.is_empty() {
         return Ok(Vec::new());
     }
-    let sscp = effect_sscp(fit, command.sstype);
     // the mean square and the degrees of freedom of an effect of the design
     let of = |term: &Term, what: &str| -> Result<(usize, f64, f64), Error> {
         let found = find_effect(d, &fit.effects, term)?;
@@ -2483,8 +2395,7 @@ fn error_term_tests(command: &Glm, d: &Data, fit: &Fit) -> Result<Vec<Table>, Er
             )));
         };
         let (ss, df) = &sscp[at];
-        let df = *df as f64;
-        Ok((at, ss[0][0], df))
+        Ok((at, ss[0][0], *df))
     };
     let mut out = Vec::new();
     for (n, test) in command.tests.iter().enumerate() {
@@ -2504,6 +2415,15 @@ fn error_term_tests(command: &Glm, d: &Data, fit: &Fit) -> Result<Vec<Table>, Er
                         Some(c) => c.1 += q,
                         None => combined.push((at, *q, ss, e_df, term.label.clone())),
                     }
+                }
+                if combined
+                    .iter()
+                    .any(|(_, q, _, df, _)| *q != 0.0 && !df.is_finite())
+                {
+                    warnings.push(format!(
+                        "{what} is unavailable because its error term uses an unavailable comparison."
+                    ));
+                    continue;
                 }
                 let ms_q: f64 = combined
                     .iter()
@@ -2538,6 +2458,12 @@ fn error_term_tests(command: &Glm, d: &Data, fit: &Fit) -> Result<Vec<Table>, Er
                 }
             }
         };
+        if !df_h.is_finite() {
+            warnings.push(format!(
+                "{what} is unavailable because its hypothesis uses an unavailable comparison."
+            ));
+            continue;
+        }
         let f = if ms_q > 0.0 && ms_h >= 0.0 {
             ms_h / ms_q
         } else {
@@ -2583,7 +2509,13 @@ fn error_term_tests(command: &Glm, d: &Data, fit: &Fit) -> Result<Vec<Table>, Er
 
 /// Tests of Between-Subjects Effects of one dependent variable, without a caption, and its R
 /// squared as text.
-fn between_subjects(command: &Glm, d: &Data, fit: &Fit, flags: &Flags) -> (Table, String) {
+fn between_subjects(
+    command: &Glm,
+    d: &Data,
+    fit: &Fit,
+    flags: &Flags,
+    sscp: &[(Matrix, f64)],
+) -> (Table, String) {
     let sse = fit.s[0][0];
     let dfe = fit.df_error();
     let has_intercept = fit.effects.iter().any(Effect::is_intercept);
@@ -2593,7 +2525,6 @@ fn between_subjects(command: &Glm, d: &Data, fit: &Fit, flags: &Flags) -> (Table
     let corrected_ss: f64 = (0..d.rows())
         .map(|i| d.w(i) * (d.y[i][0] - mean).powi(2))
         .sum();
-    let sscp = effect_sscp(fit, command.sstype);
     let mut sources = Vec::new();
     let model_ss = if has_intercept {
         corrected_ss - sse
@@ -2615,11 +2546,11 @@ fn between_subjects(command: &Glm, d: &Data, fit: &Fit, flags: &Flags) -> (Table
         df: model_df,
         tested: true,
     });
-    for (e, (ss, df)) in fit.effects.iter().zip(&sscp) {
+    for (e, (ss, df)) in fit.effects.iter().zip(sscp) {
         sources.push(Source {
             label: e.label.clone(),
             ss: ss[0][0],
-            df: *df as f64,
+            df: *df,
             tested: true,
         });
     }
@@ -2846,6 +2777,13 @@ fn means_and_posthoc(
             command, d, fit, &h, e, dependent, flags, label_of,
         )?);
     }
+    let factor_index = |factor: &str| {
+        d.factors
+            .iter()
+            .position(|v| v.eq_ignore_ascii_case(factor))
+            .ok_or_else(|| Error(format!("POSTHOC names {factor}, which is not a factor")))
+    };
+    let comparisons = std::cell::OnceCell::new();
     for (factors, tests, error_term) in &command.posthoc {
         // VS: the mean square of another effect of the design is the error term of the tests
         let (mse, dfe, error_note) = match error_term {
@@ -2871,14 +2809,26 @@ fn means_and_posthoc(
                         term.label
                     )));
                 }
-                let (ss, df) = &effect_sscp(fit, command.sstype)[at];
-                if *df == 0 {
+                let sscp =
+                    comparisons.get_or_init(|| effect_sscp(fit, d, command.sstype, warnings));
+                let (ss, df) = &sscp[at];
+                if !df.is_finite() {
+                    for factor in factors {
+                        factor_index(factor)?;
+                    }
+                    warnings.push(format!(
+                        "POSTHOC for {} is unavailable because the error term {} has no valid comparison.",
+                        factors.join(", "), term.label
+                    ));
+                    continue;
+                }
+                if *df == 0.0 {
                     return Err(Error(format!(
                         "POSTHOC ... VS {} has no degrees of freedom in this design",
                         term.label
                     )));
                 }
-                let df = *df as f64;
+                let df = *df;
                 let note = format!(
                     "The error term is the mean square of {} ({} df).",
                     found.label, df
@@ -2887,15 +2837,7 @@ fn means_and_posthoc(
             }
         };
         for factor in factors {
-            let Some(f) = d
-                .factors
-                .iter()
-                .position(|v| v.eq_ignore_ascii_case(factor))
-            else {
-                return Err(Error(format!(
-                    "POSTHOC names {factor}, which is not a factor"
-                )));
-            };
+            let f = factor_index(factor)?;
             let in_design = fit
                 .effects
                 .iter()
@@ -3023,10 +2965,13 @@ fn l_prime_of_rows(d: &Data, fit: &Fit, title: &str, l: &[(String, Vec<f64>)]) -
 
 /// PRINT GEF and TEST(LMATRIX): the general estimable function, and the L' matrix of every
 /// effect of the design by the sum of squares type of the analysis.
-fn design_matrix_tables(command: &Glm, d: &Data, fit: &Fit) -> Vec<Table> {
+fn design_matrix_tables(command: &Glm, d: &Data, fit: &Fit, sscp: &[(Matrix, f64)]) -> Vec<Table> {
     let mut out = Vec::new();
     if command.print.lmatrix {
         for (e, effect) in fit.effects.iter().enumerate() {
+            if !sscp[e].1.is_finite() {
+                continue;
+            }
             let l = match command.sstype {
                 1 => fit.type1(e),
                 2 => fit.type2(e),
@@ -3494,9 +3439,19 @@ fn robust_parameter_table(
 /// ROBUST's test of every effect: the Wald F of the rows of L the sum of squares type uses,
 /// with the robust covariance, as the Algorithms manual gives it in place of the F of sums of
 /// squares.
-fn robust_effects_table(command: &Glm, fit: &Fit, dependent: &str, hc: u8, psi: &Matrix) -> Table {
+fn robust_effects_table(
+    command: &Glm,
+    fit: &Fit,
+    dependent: &str,
+    hc: u8,
+    psi: &Matrix,
+    sscp: &[(Matrix, f64)],
+) -> Table {
     let groups: Vec<(String, Matrix, Vec<f64>)> = (0..fit.effects.len())
         .filter_map(|e| {
+            if !sscp[e].1.is_finite() {
+                return None;
+            }
             let l = match command.sstype {
                 1 => fit.type1(e),
                 2 => fit.type2(e),
@@ -6071,8 +6026,13 @@ fn original_dependent_tables(
             .collect();
         out.push(merge(tables, texts, false, "Dependent Variable"));
     }
+    let sscp = if print.sscp || print.lmatrix {
+        effect_sscp(&fit, d, command.sstype, warnings)
+    } else {
+        Vec::new()
+    };
     if let Some((d0, f0)) = parts.first() {
-        out.extend(design_matrix_tables(command, d0, f0));
+        out.extend(design_matrix_tables(command, d0, f0, &sscp));
     }
     if print.lof {
         let tables = parts
@@ -6083,7 +6043,6 @@ fn original_dependent_tables(
         out.push(merge(tables, texts, true, "Dependent Variable"));
     }
     if print.sscp {
-        let sscp = effect_sscp(&fit, command.sstype);
         out.push(sscp_table(&fit, &sscp, texts, command.sstype));
     }
     if print.rsscp {
@@ -6204,7 +6163,7 @@ impl Engine {
                     .cloned(),
             );
         }
-        out.extend(self.joint_multivariate(command, d, effects.clone(), m, r)?);
+        out.extend(self.joint_multivariate(command, d, effects.clone(), m, r, warnings)?);
         for (title, by_source) in [
             ("Mauchly's Test of Sphericity", false),
             ("Tests of Within-Subjects Effects", true),
@@ -6252,6 +6211,7 @@ impl Engine {
         effects: Vec<Effect>,
         m: usize,
         r: usize,
+        warnings: &mut Vec<String>,
     ) -> Result<Vec<Table>, Error> {
         let ws = &command.wsfactors;
         let within = within_design(command)?;
@@ -6263,7 +6223,7 @@ impl Engine {
         };
         let y = d.y.clone();
         let fit = Fit::new_centered(d, effects, &y, command.eps);
-        let sscp = effect_sscp(&fit, command.sstype);
+        let sscp = effect_sscp(&fit, d, command.sstype, warnings);
         let dfe = fit.df_error();
         let raw = fit.raw();
         let flags = flags_of(command);
@@ -6294,7 +6254,7 @@ impl Engine {
                     format!("{} * {}", label(set), e.label)
                 };
                 let sh = quadratic(&t, sh);
-                for (i, mut row) in multivariate_rows(&sh, &se, &scale, *rank as f64, dfe, &flags)
+                for (i, mut row) in multivariate_rows(&sh, &se, &scale, *rank, dfe, &flags)
                     .into_iter()
                     .enumerate()
                 {
@@ -6336,7 +6296,7 @@ impl Engine {
         let mut rows = Vec::new();
         for (e, (sh, rank)) in fit.effects.iter().zip(&sscp) {
             let sh = quadratic(&t, sh);
-            for (i, mut row) in multivariate_rows(&sh, &se, &scale, *rank as f64, dfe, &flags)
+            for (i, mut row) in multivariate_rows(&sh, &se, &scale, *rank, dfe, &flags)
                 .into_iter()
                 .enumerate()
             {
@@ -6428,7 +6388,7 @@ impl Engine {
         };
         let y = d.y.clone();
         let fit = Fit::new_centered(d, effects, &y, command.eps);
-        let sscp = effect_sscp(&fit, command.sstype);
+        let sscp = effect_sscp(&fit, d, command.sstype, warnings);
         let dfe = fit.df_error();
         let raw = fit.raw();
         let flags = flags_of(command);
@@ -6550,7 +6510,7 @@ impl Engine {
                     format!("{name} * {}", between_label(e))
                 };
                 let sh_mv = quadratic(&m_mv, sh);
-                let l = *rank as f64;
+                let l = *rank;
                 for (i, mut row) in multivariate_rows(&sh_mv, &se_mv, &raw_mv, l, dfe, &flags)
                     .into_iter()
                     .enumerate()
@@ -6698,6 +6658,19 @@ impl Engine {
             for (label, ss, df) in sources {
                 for (i, corr) in corrections.iter().enumerate() {
                     let e = if i == 0 { 1.0 } else { eps[i - 1] };
+                    if !df.is_finite() {
+                        let mut row = vec![
+                            if i == 0 {
+                                text(label.clone())
+                            } else {
+                                Cell::Empty
+                            },
+                            text(*corr),
+                        ];
+                        row.resize(columns.len(), Cell::Empty);
+                        rows.push(row);
+                        continue;
+                    }
                     let (df1, df2) = (df * e, dfe_avg * e);
                     let f = (ss / df) / mse_sa;
                     let mut row = vec![
@@ -6799,7 +6772,7 @@ impl Engine {
                 number(Some(*df)),
                 number(Some(ss / df)),
             ];
-            if sse.is_nan() {
+            if sse.is_nan() || !df.is_finite() {
                 row.extend([Cell::Empty, Cell::Empty]);
                 if flags.etasq {
                     row.push(Cell::Empty);
@@ -6841,7 +6814,7 @@ impl Engine {
             sources.push(Source {
                 label: e.label.clone(),
                 ss: quadratic(&m_b, sh)[0][0],
-                df: *rank as f64,
+                df: *rank,
                 tested: true,
             });
         }
@@ -6991,6 +6964,20 @@ fn multivariate_rows(
     ne: f64,
     flags: &Flags,
 ) -> Vec<Vec<Cell>> {
+    if !l.is_finite() {
+        return [
+            "Pillai's Trace",
+            "Wilks' Lambda",
+            "Hotelling's Trace",
+            "Roy's Largest Root",
+        ]
+        .map(|label| {
+            let mut row = vec![text(label)];
+            row.resize(multivariate_columns(flags, false).len(), Cell::Empty);
+            row
+        })
+        .into();
+    }
     multivariate(sh, se, reference, l, ne)
         .into_iter()
         .map(|(stat, value, f, df1, df2, eta)| {
@@ -7241,7 +7228,7 @@ fn residual_tables(fit: &Fit, names: &[String], design: &str) -> Vec<Table> {
 }
 
 /// Between-Subjects SSCP Matrix: the hypothesis SSCP of every effect and the error SSCP.
-fn sscp_table(fit: &Fit, sscp: &[(Matrix, usize)], names: &[String], sstype: u8) -> Table {
+fn sscp_table(fit: &Fit, sscp: &[(Matrix, f64)], names: &[String], sstype: u8) -> Table {
     let r = names.len();
     let mut columns = plain(&["", "", ""]);
     columns.extend(names.iter().map(|n| (String::new(), n.clone())));
@@ -7402,11 +7389,11 @@ impl Engine {
                 ),
             }
         }
-        let sscp = effect_sscp(&fit, command.sstype);
+        let sscp = effect_sscp(&fit, d, command.sstype, warnings);
         let reference = fit.raw();
         let mut rows = Vec::new();
         for (e, (sh, l)) in fit.effects.iter().zip(&sscp) {
-            for (i, mut row) in multivariate_rows(sh, &fit.s, &reference, *l as f64, dfe, &flags)
+            for (i, mut row) in multivariate_rows(sh, &fit.s, &reference, *l, dfe, &flags)
                 .into_iter()
                 .enumerate()
             {
@@ -7437,7 +7424,10 @@ impl Engine {
         }
         let (tables, r2): (Vec<Table>, Vec<String>) = parts
             .iter()
-            .map(|(dj, fj)| between_subjects(command, dj, fj, &flags))
+            .map(|(dj, fj)| {
+                let single = effect_sscp(fj, dj, command.sstype, warnings);
+                between_subjects(command, dj, fj, &flags, &single)
+            })
             .unzip();
         let mut between = merge(tables, texts, true, "Dependent Variable");
         between.caption = Some(format!(
@@ -7464,7 +7454,7 @@ impl Engine {
         }
         // the design is the same for every dependent: the matrices of the first one
         if let Some((d0, f0)) = parts.first() {
-            out.extend(design_matrix_tables(command, d0, f0));
+            out.extend(design_matrix_tables(command, d0, f0, &sscp));
         }
         if command.print.lof {
             let tables = parts
