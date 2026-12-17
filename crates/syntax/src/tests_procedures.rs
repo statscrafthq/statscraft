@@ -960,10 +960,39 @@ fn correlations() {
     assert_eq!(
         c.ci,
         Some(CorrelationsCi {
+            exact: false,
             bias: true,
             level: 90.0
         })
     );
+    for method in ["EXA", "EXAC", "EXACT"] {
+        let Command::Correlations(c) = one(&format!(
+            "CORREL /VAR=a WITH b /PRI=ONE NOM /CI MET={method} BIA=TRU CIL(80)."
+        )) else {
+            panic!()
+        };
+        assert_eq!(
+            c.ci,
+            Some(CorrelationsCi {
+                exact: true,
+                bias: true,
+                level: 80.0
+            })
+        );
+    }
+    let Command::Correlations(c) = one("CORREL a b /CI METH=EXA METHO=FIS BIA=FAL.") else {
+        panic!()
+    };
+    assert!(c.ci.is_some_and(|ci| !ci.exact && !ci.bias));
+    for invalid in [
+        "METHOD=EX",
+        "METHOD=OTHER",
+        "BIAS=2",
+        "CILEVEL=0",
+        "CILEVEL=100",
+    ] {
+        err(&format!("CORRELATIONS a b /CI METHOD=EXACT {invalid}."));
+    }
     let Command::NonparCorr(c) = one("NONPAR CORR a b /CI METHOD(CC) CILEVEL(99).") else {
         panic!()
     };

@@ -1664,12 +1664,17 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         syntax: "CORRELATIONS [/VARIABLES=]varlist [WITH varlist] [/varlist ...]\n\
                  \x20            [/PRINT=TWOTAIL | ONETAIL  SIG | NOSIG  FULL | LOWER | LNODIAG | NOMATRIX]\n\
                  \x20            [/STATISTICS=DESCRIPTIVES XPROD ALL] [/MISSING=PAIRWISE | LISTWISE [INCLUDE]]\n\
-                 \x20            [/MATRIX=OUT(* | 'file' | dataset)] [/CI [METHOD=FISHER] [BIAS=FALSE | TRUE] [CILEVEL=95]].\n\
-                 CI adds two rows to each coefficient, its lower and upper limit: Fisher's transformation with the\n\
-                 standard error 1 / sqrt(W - 3) (W the sum of the weights of the pair, above 3), BIAS=TRUE\n\
-                 subtracting r / (2 (W - 1)) from the transformed value first; with ONETAIL one bound is -1 or 1\n\
-                 (the lower limit for a positive r, the upper for a negative or zero r) and the other is found at the\n\
-                 one-tailed level.\n\
+                 \x20            [/MATRIX=OUT(* | 'file' | dataset)]\n\
+                 \x20            [/CI [METHOD=FISHER | EXACT] [BIAS=FALSE | TRUE] [CILEVEL=95]].\n\
+                 CI adds a lower and an upper limit for each pair. W is the sum of its case weights. A perfect\n\
+                 correlation has no interval. CILEVEL sets the confidence percentage, strictly between 0 and 100.\n\
+                 FISHER (default) requires W > 3. It uses a standard error of 1 / sqrt(W - 3) on the Fisher z scale.\n\
+                 BIAS=TRUE subtracts r / (2 (W - 1)) from z before computing the limits.\n\
+                 EXACT requires W >= 3 and ignores BIAS. It finds the population correlations that put the observed\n\
+                 r in opposite tails of its sampling distribution under bivariate normality. At 95% each tail holds\n\
+                 2.5% of the probability.\n\
+                 ONETAIL uses the entire tail probability for one limit. For positive r it computes the lower limit\n\
+                 and sets the upper to 1. Otherwise it computes the upper limit and sets the lower to -1.\n\
                  NOMATRIX with CI shows, instead of the matrix, a Confidence Intervals table with one row for each\n\
                  different pair of variables and the statistics of the matrix as its columns; without CI it is FULL.\n\
                  MATRIX writes the last list without WITH as a matrix data file (ROWTYPE_ MEAN, STDDEV, N and CORR,\n\

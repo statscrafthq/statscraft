@@ -1457,9 +1457,12 @@ pub struct Correlations {
     pub ci: Option<CorrelationsCi>,
 }
 
-/// The CI subcommand of CORRELATIONS: Fisher's interval, optionally with the bias term.
+/// The CI subcommand of CORRELATIONS: Fisher's interval, optionally with the bias term, or the
+/// exact one.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CorrelationsCi {
+    /// `METHOD=EXACT`
+    pub exact: bool,
     /// `BIAS=TRUE`
     pub bias: bool,
     /// CILEVEL, in percent.

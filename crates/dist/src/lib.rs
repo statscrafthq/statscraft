@@ -838,6 +838,90 @@ fn noncentral_t_sum(t: f64, df: f64, delta: f64) -> f64 {
     (base + sum / 2.0).clamp(0.0, 1.0)
 }
 
+/// Population correlation for which P(R <= r) = p, with 0 <= p <= 1/2 and W >= 3.
+pub fn correlation_limit(r: f64, w: f64, p: f64) -> f64 {
+    if !r.is_finite() || r.abs() >= 1.0 || !w.is_finite() || w < 3.0 || !(0.0..=0.5).contains(&p) {
+        return f64::NAN;
+    }
+    if p == 0.0 {
+        return 1.0;
+    }
+    // Evaluating atanh on a negative argument can lose the distance to -1.
+    let z = r.abs().atanh().copysign(r);
+    let cdf = correlation_tail(z, w);
+    let residual = |shift| {
+        let prob = cdf(shift);
+        (p - prob) / (p + prob)
+    };
+    let mut low = -2.0;
+    let mut high = 2.0;
+    let mut left = residual(low);
+    let mut right = residual(high);
+    while left > 0.0 {
+        low *= 2.0;
+        left = residual(low);
+    }
+    while right < 0.0 {
+        high *= 2.0;
+        right = residual(high);
+    }
+    let shift = solve_bracket(residual, (low, left), (high, right));
+    (z + shift / (w - 2.0).sqrt()).tanh()
+}
+
+/// P(R <= r) as a function of shift = sqrt(W - 2) (atanh(rho) - atanh(r)).
+/// Integrate Fisher's exact density of the sample correlation, equivalent to mixing
+/// the noncentral t over a chi-square. In z = atanh(R), eta = atanh(rho), n = W - 2,
+/// that density is n cosh(z)/pi times the integral over t >= 0 of
+/// [cosh(eta) cosh(z) cosh(t) - sinh(eta) sinh(z)]^(-n-1).
+fn correlation_tail(z: f64, w: f64) -> impl Fn(f64) -> f64 {
+    const WIDTH: f64 = 1.5;
+    let n = w - 2.0;
+    let scale = n.sqrt();
+    // With u = eta - z and D = cosh(u)/(cosh(eta) cosh(z)), substitute
+    // sinh(t/2) = sqrt(D/2) sinh(v). The sharp peak near |rho| = 1 disappears.
+    // Scale both u and v by sqrt(n), absorbing the factor n in the Jacobian.
+    let sech_n = move |x: f64| (-n * (2.0 * (x / 2.0).sinh().powi(2)).ln_1p()).exp();
+    let inner_weight = |v: f64| sech_n(v).powi(2) / v.cosh();
+    let mut nodes = Vec::new();
+    let mut start = 0.0;
+    // Both sech powers decay at least geometrically beyond the central panel.
+    // Extend the integration until further panels are below roundoff.
+    while inner_weight(start / scale) > f64::EPSILON {
+        nodes.extend(quadrature(start, start + WIDTH, 1).map(|(x, weight)| {
+            let v = x / scale;
+            (v.sinh().powi(2) / 2.0, weight * inner_weight(v))
+        }));
+        start += WIDTH;
+    }
+    move |shift: f64| {
+        let eta = z + shift / scale;
+        let cosh_eta = eta.cosh();
+        if cosh_eta.is_infinite() {
+            return if shift > 0.0 { 0.0 } else { 1.0 };
+        }
+        let mut sum = 0.0;
+        let mut start = shift;
+        loop {
+            let panel: f64 = quadrature(start, start + WIDTH, 1)
+                .map(|(x, weight)| {
+                    let u = x / scale;
+                    let ratio = (eta - u).cosh() / u.cosh();
+                    let d = 1.0 / (ratio * cosh_eta);
+                    let inner: f64 = nodes.iter().map(|&(s, w)| w / (1.0 + d * s).sqrt()).sum();
+                    weight * sech_n(u) * (2.0 * ratio / cosh_eta).sqrt() * inner
+                })
+                .sum();
+            sum += panel;
+            if !sum.is_finite() || (start >= 0.0 && panel <= f64::EPSILON * sum) {
+                break;
+            }
+            start += WIDTH;
+        }
+        sum / std::f64::consts::PI
+    }
+}
+
 /// The noncentrality at which a noncentral t with `df` degrees of freedom lies below `t` with
 /// probability `p`.
 pub fn noncentral_t_parameter(t: f64, df: f64, p: f64) -> f64 {
@@ -1366,5 +1450,44 @@ mod infinite_and_huge_tests {
         assert_eq!(t_p(f64::INFINITY, 2e7), 0.0);
         assert!(noncentral_t_cdf(3e5, 2.0, 3e5).is_nan());
         assert!(noncentral_t_parameter(173_207.0, 2.0, 0.975).is_nan());
+    }
+}
+
+#[cfg(test)]
+mod correlation_tests {
+    use super::*;
+
+    // R: integrate pt(sqrt(2W-3) * (lambda(r) cos(t) - lambda(rho) sin(t)), 2W-3)
+    // over the angle of independent chi variates with W-2 and W-1 df, then uniroot.
+    #[test]
+    fn exact_correlation_limits() {
+        for (r, w, p, expected) in [
+            (-0.5, 3.0, 0.025, 0.9059511421998675),
+            (-0.5, 3.5, 0.025, 0.8252475209878103),
+            (-0.5, 3.01, 0.2506880866829061, 0.2),
+            (0.999999, 3.25, 0.025, 0.9999999381079052),
+            (-0.999999, 3.25, 0.025, -0.9995822762005013),
+            (0.999999999, 12.0, 0.1059891096269085, 0.9999999995),
+            (0.4, 1e8, 0.025, 0.4001646223883945),
+            (0.4, 1e10, 0.1169281351105203, 0.40001),
+            (-0.7, 30.0, 1.988353913972416e-11, 0.5),
+        ] {
+            let got = correlation_limit(r, w, p);
+            assert!(
+                (got - expected).abs() < 2e-12,
+                "{r} {w}: {got} vs {expected}"
+            );
+        }
+    }
+
+    #[test]
+    fn small_correlation_tails() {
+        let z = -0.7_f64.atanh();
+        let prob = correlation_tail(z, 30.0)((0.5_f64.atanh() - z) * 28.0_f64.sqrt());
+        assert!((prob / 1.988353913972416e-11 - 1.0).abs() < 1e-12);
+        // R gives P(R <= -1 + step) = 0.025 at rho = -1 + 1599 steps.
+        let step = f64::EPSILON / 2.0;
+        let rho = correlation_limit(-1.0 + step, 3.0, 0.025);
+        assert_eq!(rho, -1.0 + 1599.0 * step);
     }
 }

@@ -17,7 +17,7 @@
 //!   statistics and interval in a Confidence Intervals table. Without /CI it is FULL.
 
 use crate::descriptives::{case_weights, number};
-use crate::dist::{normal_quantile, t_p};
+use crate::dist::{correlation_limit, normal_quantile, t_p};
 use crate::matrix::Matrix;
 use crate::matrix_file::MatrixRows;
 use crate::means::is_valid;
@@ -50,6 +50,34 @@ pub(crate) fn fisher_interval(
     } else {
         let z = normal_quantile(1.0 - alpha / 2.0);
         Some(((zeta - z * se).tanh(), (zeta + z * se).tanh()))
+    }
+}
+
+/// Equal tails, using P(R >= r | rho) = P(R <= -r | -rho) to evaluate small tails directly.
+fn exact_interval(r: f64, w: f64, level: f64, one_tailed: bool) -> Option<(f64, f64)> {
+    if !r.is_finite() || r.abs() >= 1.0 || !w.is_finite() || w < 3.0 {
+        return None;
+    }
+    let alpha = (100.0 - level) / 100.0;
+    if one_tailed {
+        let upper = if level < 50.0 {
+            -correlation_limit(r.abs(), w, level / 100.0)
+        } else {
+            correlation_limit(-r.abs(), w, alpha)
+        };
+        Some(if r <= 0.0 {
+            (-1.0, upper)
+        } else {
+            (-upper, 1.0)
+        })
+    } else {
+        let upper = correlation_limit(r, w, alpha / 2.0);
+        let lower = if r == 0.0 {
+            -upper
+        } else {
+            -correlation_limit(-r, w, alpha / 2.0)
+        };
+        Some((lower, upper))
     }
 }
 
@@ -214,6 +242,7 @@ impl Engine {
         let pooling = self.pool_items.is_some();
         let mut pooled: std::collections::HashSet<(usize, usize)> =
             std::collections::HashSet::new();
+        let mut exact = std::collections::HashMap::new();
         for (rows, columns) in &lists {
             let square = columns.is_none();
             let columns = columns.as_ref().unwrap_or(rows);
@@ -283,26 +312,28 @@ impl Engine {
                         values.push(Cell::Number(p.w));
                     }
                     if let Some(ci) = &command.ci {
-                        let interval = (!same)
-                            .then(|| {
-                                let bias = if ci.bias {
-                                    r / (2.0 * (p.w - 1.0))
-                                } else {
-                                    0.0
-                                };
-                                (p.w > 3.0)
-                                    .then(|| {
-                                        fisher_interval(
-                                            r,
-                                            (1.0 / (p.w - 3.0)).sqrt(),
-                                            bias,
-                                            ci.level,
-                                            command.one_tailed,
-                                        )
-                                    })
-                                    .flatten()
+                        let interval = if same || hidden {
+                            None
+                        } else if ci.exact {
+                            *exact.entry((a.min(b), a.max(b))).or_insert_with(|| {
+                                exact_interval(r, p.w, ci.level, command.one_tailed)
                             })
-                            .flatten();
+                        } else if p.w > 3.0 {
+                            let bias = if ci.bias {
+                                r / (2.0 * (p.w - 1.0))
+                            } else {
+                                0.0
+                            };
+                            fisher_interval(
+                                r,
+                                (1.0 / (p.w - 3.0)).sqrt(),
+                                bias,
+                                ci.level,
+                                command.one_tailed,
+                            )
+                        } else {
+                            None
+                        };
                         values.push(number(interval.map(|i| i.0)));
                         values.push(number(interval.map(|i| i.1)));
                     }

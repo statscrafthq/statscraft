@@ -1019,9 +1019,115 @@ fn correlations_ci_follows_fishers_transformation() {
         -0.0698806550892,
         "negative upper",
     );
-    // the diagonal has none and the exact method is refused with its reason
-    let (_, errors) = parse("CORRELATIONS a b /CI METHOD=EXACT.");
-    assert!(errors[0].to_string().contains("EXACT"));
+}
+
+// R integrate and uniroot for the noncentral t mixture, checked independently in polar coordinates.
+#[test]
+fn correlations_exact_ci_inverts_the_distribution_of_r() {
+    let data = "DATA LIST FREE /p q.
+BEGIN DATA
+2 3 4 3 4 6 5 5 7 6 8 9 9 8 11 10
+END DATA.
+";
+    let close = |got: f64, want: f64, what: &str| {
+        assert!((got - want).abs() < 2e-11, "{what}: {got} against {want}");
+    };
+    let mut engine = Engine::default();
+    let t = run(
+        &mut engine,
+        &format!("{data}CORRELATIONS p q /CI METHOD=EXACT."),
+    );
+    close(
+        ci_limit(&t, "95% CI Lower (2-tailed)"),
+        0.580263805223,
+        "lower",
+    );
+    close(
+        ci_limit(&t, "95% CI Upper (2-tailed)"),
+        0.981235499841,
+        "upper",
+    );
+    // BIAS is ignored by the exact method
+    let t = run(
+        &mut engine,
+        &format!("{data}CORRELATIONS p q /CI METHOD=EXACT BIAS=TRUE."),
+    );
+    close(
+        ci_limit(&t, "95% CI Lower (2-tailed)"),
+        0.580263805223,
+        "bias lower",
+    );
+    // one-tailed at 90%: r is positive, so the lower bound with 1 above it
+    let t = run(
+        &mut engine,
+        &format!("{data}CORRELATIONS p q /PRINT=ONETAIL /CI METHOD=EXACT CILEVEL=90."),
+    );
+    close(
+        ci_limit(&t, "90% CI Lower (1-tailed)"),
+        0.749709666908,
+        "one lower",
+    );
+    close(ci_limit(&t, "90% CI Upper (1-tailed)"), 1.0, "one upper");
+    // METHOD=FISHER names the default
+    let t = run(
+        &mut engine,
+        &format!("{data}CORRELATIONS p q /CI METHOD=FISHER."),
+    );
+    close(
+        ci_limit(&t, "95% CI Lower (2-tailed)"),
+        0.610263286234,
+        "fisher lower",
+    );
+}
+
+#[test]
+fn correlations_exact_ci_uses_the_weight_of_each_pair() {
+    let mut engine = Engine::default();
+    let data = "DATA LIST FREE /x y z pos neg few flat w.
+BEGIN DATA
+-1  0  1 -1  1 1 4 1
+ 0  1 -2  0  0 3 4 1
+ 1 -1  1  1 -1 . 4 1
+ 0  0  .  0  0 2 4 .5
+END DATA.
+WEIGHT BY w.
+";
+    let t = run(
+        &mut engine,
+        &format!("{data}CORREL x WITH x y z pos neg few flat /PRI=NOM /CI MET=EXA."),
+    );
+    assert_eq!(t.len(), 1);
+    assert_eq!(t[0].title, "Confidence Intervals");
+    let rows = &t[0].rows;
+    assert_eq!(rows.len(), 6);
+    let y = pair_numbers(&rows[0], "x", "y");
+    assert_eq!(y[2], 3.5);
+    near(Some(y[3]), -0.9626837630883427, "negative lower");
+    near(Some(y[4]), 0.8252475209878103, "negative upper");
+    // When W = 3, P(R <= 0) = (1 - rho) / 2.
+    let z = pair_numbers(&rows[1], "x", "z");
+    assert_eq!(z[2], 3.0);
+    near(Some(z[3]), -0.95, "zero lower");
+    near(Some(z[4]), 0.95, "zero upper");
+    for row in &rows[2..] {
+        assert_eq!(&row[5..], &[Cell::Empty, Cell::Empty]);
+    }
+    let t = run(
+        &mut engine,
+        "CORREL x WITH y z /PRI=NOM ONE /CI MET=EXA CIL=90.",
+    );
+    let y = pair_numbers(&t[0].rows[0], "x", "y");
+    assert_eq!(y[3], -1.0);
+    near(Some(y[4]), 0.5075803750375871, "negative one-tailed");
+    let z = pair_numbers(&t[0].rows[1], "x", "z");
+    assert_eq!(z[3], -1.0);
+    near(Some(z[4]), 0.8, "zero one-tailed");
+    let t = run(&mut engine, "CORREL x z /PRI=ONE /CI MET=EXA CIL=20.");
+    near(
+        Some(ci_limit(&t, "20% CI Upper (1-tailed)")),
+        -0.6,
+        "low confidence",
+    );
 }
 
 /// The numbers of a row of a Confidence Intervals table after its two variable names.

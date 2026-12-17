@@ -814,21 +814,20 @@ pub(crate) fn correlations(p: &mut Parser) -> PResult<Command> {
             matrix_out_only(p, &mut command.matrix, "CORRELATIONS")?;
         } else if p.eat_keyword("CI") {
             let mut ci = CorrelationsCi {
+                exact: false,
                 bias: false,
                 level: 95.0,
             };
             while !at_end(p) {
                 if p.eat_keyword("METHOD") {
                     p.eat(Punct::Eq);
-                    if p.eat_keyword("EXACT") {
-                        return Err(SyntaxError::new(
-                            p.span(),
-                            "CI METHOD=EXACT is not supported; FISHER is",
-                        ));
-                    }
-                    if !p.eat_keyword("FISHER") {
-                        return Err(p.unexpected(&["FISHER"]));
-                    }
+                    ci.exact = if p.eat_keyword("EXACT") {
+                        true
+                    } else if p.eat_keyword("FISHER") {
+                        false
+                    } else {
+                        return Err(p.unexpected(&["FISHER", "EXACT"]));
+                    };
                 } else if p.eat_keyword("BIAS") {
                     p.eat(Punct::Eq);
                     ci.bias = if p.eat_keyword("TRUE") {
