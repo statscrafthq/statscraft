@@ -576,6 +576,23 @@ UNIANOVA y WITH x /INTERCEPT=EXCLUDE /METHOD=SSTYPE(1) /DESIGN=x.");
 }
 
 #[test]
+fn opposite_responses_cancel_before_the_model_projection() {
+    let (t, _) = run("DATA LIST FREE /x a b.
+BEGIN DATA
+1 1 0
+1 0 3
+1 -1 0
+1 0 -3
+1 0 0
+END DATA.
+COMPUTE y=a*1E100+b*2**200.
+UNIANOVA y WITH x /INTERCEPT=EXCLUDE /METHOD=SSTYPE(1) /DESIGN=x.");
+    for label in ["Model", "x"] {
+        assert_eq!(num(&row(&t, BETWEEN, label)[0]), 0.0);
+    }
+}
+
+#[test]
 fn an_exact_response_product_needs_no_inverse_correction() {
     // Both fitted values are 1.5 even though the inverse pivot overflows.
     let (t, _) = run("DATA LIST FREE /x y.

@@ -74,47 +74,10 @@ fn response_products(fit: &Fit, data: &Data) -> Matrix {
     products
 }
 
-/// Squared length of the full fitted projection for one dependent.
-/// With an intercept, subtract each working column's weighted mean so
-/// neither the constant coefficient nor the response shift enters the sum.
+/// Sum the retained projections directly. With an intercept the first
+/// pivot accounts for the constant, so only later pivots enter the model SS.
 pub(super) fn model_ss(fit: &Fit, data: &Data, intercept: bool) -> f64 {
-    let (b, g) = fit.working_model();
-    let gram = fit.centred.as_ref().map_or(&fit.zwz, |c| &c.zwz);
-    // The sweep used the response row of the Gram matrix. Apply just
-    // the correction to those products through the retained inverse.
     let products = response_products(fit, data);
-    let retained = (0..fit.p).filter(|&j| !fit.redundant[j]);
-    let corrections: Vec<_> = retained
-        .clone()
-        .map(|j| (j, products[j][0] - gram[fit.p][j]))
-        .filter(|&(_, delta)| delta != 0.0)
-        .collect();
-    let terms: Vec<_> = retained
-        .filter(|&j| !intercept || j != 0)
-        .map(|j| {
-            let change: f64 = corrections.iter().map(|&(k, delta)| g[j][k] * delta).sum();
-            let coefficient = b[j][0] + change;
-            let mean = if intercept {
-                gram[0][j] / gram[0][0]
-            } else {
-                0.0
-            };
-            (j, coefficient, mean)
-        })
-        .collect();
-    let ss: f64 = (0..data.rows())
-        .filter(|&i| data.w(i) > 0.0)
-        .map(|i| {
-            let row = working_row(fit, data, i);
-            let fitted: f64 = terms.iter().map(|&(j, b, mean)| (row[j] - mean) * b).sum();
-            data.w(i) * fitted * fitted
-        })
-        .sum();
-    if ss.is_finite() {
-        return ss;
-    }
-    // A tiny retained pivot can have an unrepresentable inverse even
-    // when the response projection is finite. Use the same pivots directly.
     let kept: Vec<_> = (0..fit.p).filter(|&j| !fit.redundant[j]).collect();
     pivot_sscp(fit, &products, &kept, usize::from(intercept))[0][0]
 }
