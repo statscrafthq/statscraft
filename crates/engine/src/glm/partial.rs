@@ -2,7 +2,7 @@
 //! A later centering parent can change the pivots of earlier columns, so even a positive
 //! difference of ranks does not establish that the models are nested.
 
-use super::{Data, Effect, Fit, Matrix, design_row, remove_projections};
+use super::{Data, Effect, Fit, Matrix, Product, design_row, remove_projections};
 
 pub(super) struct Selection {
     kept: Vec<usize>,
@@ -366,43 +366,6 @@ impl Basis {
             let (size, error) = self.residual(&mut q.clone(), bound);
             error < 1.0 && size <= error
         })
-    }
-}
-
-/// A cross-product and the low part lost when rounding it to f64.
-#[derive(Clone, Copy, Default)]
-pub(super) struct Product(pub(super) f64, f64);
-
-impl Product {
-    pub(super) fn new(x: f64) -> Self {
-        Self(x, 0.0)
-    }
-
-    fn parts(a: f64, b: f64) -> Self {
-        let sum = a + b;
-        let part = sum - a;
-        Self(sum, (a - (sum - part)) + (b - part))
-    }
-
-    pub(super) fn plus(self, rhs: Self) -> Self {
-        let sum = Self::parts(self.0, rhs.0);
-        Self::parts(sum.0, sum.1 + (self.1 + rhs.1))
-    }
-
-    pub(super) fn minus(self, rhs: Self) -> Self {
-        self.plus(Self(-rhs.0, -rhs.1))
-    }
-
-    pub(super) fn times(self, rhs: Self) -> Self {
-        let product = self.0 * rhs.0;
-        let error = self.0.mul_add(rhs.0, -product);
-        Self::parts(product, error + (self.0 * rhs.1 + self.1 * rhs.0))
-    }
-
-    fn quotient(self, rhs: Self) -> Self {
-        let q = self.0 / rhs.0;
-        let remainder = self.minus(rhs.times(Self::new(q)));
-        Self::parts(q, remainder.0 / rhs.0)
     }
 }
 

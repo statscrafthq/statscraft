@@ -30,8 +30,6 @@
 
 mod partial;
 
-use partial::Product;
-
 use crate::contrast::contrast_rows;
 use crate::crosstabs::{Key, categories, distinct_keys};
 use crate::descriptives::{case_weights, number};
@@ -40,7 +38,7 @@ use crate::dist::{
 };
 use crate::examine::Distribution;
 use crate::format::category_text;
-use crate::matrix::{Matrix, multiply, sweep, transpose};
+use crate::matrix::{Matrix, Product, multiply, sweep, transpose};
 use crate::npar_tests::text;
 use crate::oneway::{Group, group, posthoc_tables};
 use crate::regression::{plain, table};

@@ -4,6 +4,43 @@
 
 pub(crate) type Matrix = Vec<Vec<f64>>;
 
+/// A cross-product and the low part lost when rounding it to f64.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Product(pub(crate) f64, f64);
+
+impl Product {
+    pub(crate) fn new(x: f64) -> Self {
+        Self(x, 0.0)
+    }
+
+    fn parts(a: f64, b: f64) -> Self {
+        let sum = a + b;
+        let part = sum - a;
+        Self(sum, (a - (sum - part)) + (b - part))
+    }
+
+    pub(crate) fn plus(self, rhs: Self) -> Self {
+        let sum = Self::parts(self.0, rhs.0);
+        Self::parts(sum.0, sum.1 + (self.1 + rhs.1))
+    }
+
+    pub(crate) fn minus(self, rhs: Self) -> Self {
+        self.plus(Self(-rhs.0, -rhs.1))
+    }
+
+    pub(crate) fn times(self, rhs: Self) -> Self {
+        let product = self.0 * rhs.0;
+        let error = self.0.mul_add(rhs.0, -product);
+        Self::parts(product, error + (self.0 * rhs.1 + self.1 * rhs.0))
+    }
+
+    pub(crate) fn quotient(self, rhs: Self) -> Self {
+        let q = self.0 / rhs.0;
+        let remainder = self.minus(rhs.times(Self::new(q)));
+        Self::parts(q, remainder.0 / rhs.0)
+    }
+}
+
 /// Sweeps the square matrix on pivot `k` as the Algorithms manual describes (Dempster 1969):
 /// the pivot becomes 1/pivot, its column is divided by the pivot, its row by minus the pivot,
 /// and the rest loses the product of row and column over the pivot. Sweeping twice on the same

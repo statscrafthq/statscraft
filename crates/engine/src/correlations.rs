@@ -18,8 +18,9 @@
 
 use crate::descriptives::{case_weights, number};
 use crate::dist::{correlation_limit, normal_quantile, t_p};
-use crate::matrix::Matrix;
+use crate::matrix::{Matrix, Product};
 use crate::matrix_file::MatrixRows;
+use crate::matrix_functions::unit_scale;
 use crate::means::is_valid;
 use crate::{Cell, Engine, Error, Table};
 use statscraft_data::{Values, Variable};
@@ -105,6 +106,59 @@ pub(crate) fn pair(x: &[(f64, f64, f64)]) -> Pair {
     }
 }
 
+/// Keep the numerator W Sxy - Sx Sy intact until after centering. Rounding
+/// either mean first can change the sign used for a one-tailed interval.
+fn pearson(rows: &[(f64, f64, f64)]) -> Pair {
+    let Some(&(x0, y0, max_w)) = rows.iter().max_by(|a, b| a.2.total_cmp(&b.2)) else {
+        return Pair {
+            w: 0.0,
+            cross: 0.0,
+            r: f64::NAN,
+        };
+    };
+    let (max_x, max_y, count) = rows
+        .iter()
+        .fold((0.0_f64, 0.0_f64, 0.0), |(a, b, count), &(x, y, weight)| {
+            (a.max(x.abs()), b.max(y.abs()), count + weight)
+        });
+    let (sx, sy, sw) = (unit_scale(max_x), unit_scale(max_y), unit_scale(max_w));
+    let [mut w, mut x, mut y, mut xx, mut xy, mut yy] = [Product::default(); 6];
+    for &(a, b, weight) in rows {
+        let a = Product::new(a * sx).minus(Product::new(x0 * sx));
+        let b = Product::new(b * sy).minus(Product::new(y0 * sy));
+        let weight = Product::new(weight * sw);
+        w = w.plus(weight);
+        x = x.plus(a.times(weight));
+        y = y.plus(b.times(weight));
+        xx = xx.plus(a.times(a).times(weight));
+        xy = xy.plus(a.times(b).times(weight));
+        yy = yy.plus(b.times(b).times(weight));
+    }
+    let xx = w.times(xx).minus(x.times(x));
+    let xy = w.times(xy).minus(x.times(y));
+    let yy = w.times(yy).minus(y.times(y));
+    // Correct the rounded square root before division to distinguish a
+    // perfect correlation from the next representable coefficient.
+    let sqrt = |square: Product| {
+        let root = Product::new(square.0.sqrt());
+        root.plus(square.minus(root.times(root)).quotient(root.plus(root)))
+    };
+    let norm = sqrt(xx).times(sqrt(yy));
+    // Restore the original units in powers of two, even when their product overflows.
+    let mut cross = xy.quotient(w).0;
+    let mut exponent = -(sx.log2() + sy.log2() + sw.log2()) as i32;
+    while exponent != 0 {
+        let step = exponent.clamp(-1022, 1022);
+        cross *= 2.0_f64.powi(step);
+        exponent -= step;
+    }
+    Pair {
+        w: count,
+        cross,
+        r: xy.quotient(norm).0,
+    }
+}
+
 impl Engine {
     pub(crate) fn correlations(&mut self, command: &Correlations) -> Result<Vec<Table>, Error> {
         let data = self.active()?;
@@ -174,7 +228,7 @@ impl Engine {
                         .map(|&c| (x[c].0, y[c].0, weight(c))),
                 );
             }
-            pair(&triples)
+            pearson(&triples)
         };
         let mut out = Vec::new();
         if command.descriptives {

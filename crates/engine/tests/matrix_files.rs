@@ -1130,6 +1130,88 @@ WEIGHT BY w.
     );
 }
 
+// Compare every statistic, including significance and both limits, with each order
+// evaluated first in its own command. The square matrix also shares a cached interval.
+fn weighted_pearson(rows: &str, tails: &str) -> Vec<Cell> {
+    let mut engine = Engine::default();
+    let t = run(
+        &mut engine,
+        &format!(
+            "DATA LIST FREE /x y w.
+BEGIN DATA
+{rows}
+END DATA.
+WEIGHT BY w.
+CORRELATIONS x y /PRINT={tails} /CI METHOD=EXACT.
+CORRELATIONS y x /PRINT={tails} /CI METHOD=EXACT.
+CORRELATIONS x WITH y /PRINT={tails} NOMATRIX /CI METHOD=EXACT.
+CORRELATIONS y WITH x /PRINT={tails} NOMATRIX /CI METHOD=EXACT.
+"
+        ),
+    );
+    let expected = t[2].rows[0][2..].to_vec();
+    assert_eq!(t[3].rows[0][2..], expected);
+    for table in &t[..2] {
+        for (i, cell) in expected.iter().enumerate() {
+            assert_eq!(&table.rows[i][3], cell);
+            assert_eq!(&table.rows[i + expected.len()][2], cell);
+        }
+    }
+    expected
+}
+
+#[test]
+fn weighted_pearson_zero_and_adjacent_values_choose_the_same_tail_in_both_orders() {
+    // At zero the upper limit follows from qt(.95, 11) / sqrt(11 + qt(.95, 11)^2).
+    let zero = weighted_pearson("1 0 2  2 49 3  3 15 7", "ONETAIL");
+    assert_eq!(
+        zero[..4],
+        [
+            Cell::Number(0.0),
+            Cell::Number(0.5),
+            Cell::Number(12.0),
+            Cell::Number(-1.0)
+        ]
+    );
+    assert!(matches!(zero[4], Cell::Number(v) if (v - 0.4761559919071613).abs() < 1e-14));
+
+    // R: perturbing the middle response by d changes the cross product by -1.25 d.
+    for (middle, sign) in [(49.0_f64.next_down(), 1.0), (49.0_f64.next_up(), -1.0)] {
+        let cells = weighted_pearson(&format!("1 0 2  2 {middle} 3  3 15 7"), "ONETAIL");
+        assert!(
+            matches!(cells[0], Cell::Number(r) if (r - sign * 5.719895602141445e-17).abs() < 1e-30)
+        );
+        assert_eq!(cells[3] == Cell::Number(-1.0), sign < 0.0);
+        assert_eq!(cells[4] == Cell::Number(1.0), sign > 0.0);
+    }
+}
+
+#[test]
+fn weighted_pearson_perfect_and_near_perfect_are_distinct_in_both_orders() {
+    for sign in [1.0, -1.0] {
+        let rows = |middle: f64| {
+            format!(
+                "1 {} 1  2 {} 4  3 {} 9",
+                sign * 3.0,
+                sign * middle,
+                sign * 9.0
+            )
+        };
+        let perfect = weighted_pearson(&rows(6.0), "TWOTAIL");
+        assert_eq!(perfect[0], Cell::Number(sign));
+        assert_eq!(perfect[1], Cell::Number(0.0));
+        assert_eq!(perfect[3..], [Cell::Empty, Cell::Empty]);
+
+        // R: the determinant of the weighted scatter matrix grows as the squared perturbation.
+        let near = weighted_pearson(&rows(6.0 + 2.0_f64.powi(-24)), "TWOTAIL");
+        assert_eq!(near[0], Cell::Number(sign * 1.0_f64.next_down()));
+        assert!(
+            matches!(near[1], Cell::Number(p) if (p / 2.7036680948348044e-95 - 1.0).abs() < 1e-12)
+        );
+        assert!(matches!((&near[3], &near[4]), (Cell::Number(lo), Cell::Number(hi)) if lo < hi));
+    }
+}
+
 /// The numbers of a row of a Confidence Intervals table after its two variable names.
 fn pair_numbers(row: &[Cell], x: &str, y: &str) -> Vec<f64> {
     assert_eq!(
