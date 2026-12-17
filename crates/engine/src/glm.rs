@@ -5745,10 +5745,16 @@ fn custom_tests(
             .collect();
         let mut difference = Vec::new();
         for (c, hyp) in hyps.iter().enumerate() {
-            let shift = intercept.times(origin[c]);
+            // An excluded term need not be representable after applying M.
+            let shift = if intercept.0 == 0.0 {
+                Product::default()
+            } else {
+                intercept.times(origin[c])
+            };
             let transformed = mapped
                 .iter()
                 .zip(&bm)
+                .filter(|(a, _)| a.0 != 0.0)
                 .fold(shift, |sum, (&a, coef)| sum.plus(a.times(coef[c])));
             let estimate = transformed.0;
             let se = robust_variance.map_or_else(|| (se_m[c][c] / dfe * v).sqrt(), f64::sqrt);

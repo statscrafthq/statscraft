@@ -1120,6 +1120,24 @@ COMPUTE y=9E153+e*1E152.\n",
 }
 
 #[test]
+fn a_slope_contrast_excludes_the_transformed_origin() {
+    let tables = crate::common::run_on(
+        "DATA LIST FREE /x e.
+BEGIN DATA
+0 -1
+0 1
+2 -1
+2 1
+END DATA.
+COMPUTE y=1E154.
+COMPUTE v=e+x.\n",
+        "GLM y v WITH x /LMATRIX=x 1 /MMATRIX='rescaled' ALL 1E155 1 /DESIGN=x.",
+    );
+    let k = crate::common::find(&tables, "Contrast Results (K Matrix)");
+    assert_eq!(k.rows[0][2], Cell::Number(1.0));
+}
+
+#[test]
 fn a_small_k_survives_cancellation_of_the_response_origin() {
     // At x=0 the mean is zero, at x=2^-54 it is one.
     // Residuals are +/-2^33. The intercept variance is 2^66, half that for HC0.
