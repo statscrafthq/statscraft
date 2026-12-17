@@ -7,15 +7,13 @@ use super::{Data, Effect, Fit, Matrix, design_row, remove_projections};
 pub(super) struct Selection {
     kept: Vec<usize>,
     swept: Vec<bool>,
-    error: Matrix,
 }
 
 impl Selection {
     pub(super) fn new(fit: &Fit, order: &[usize]) -> Self {
-        let (m, swept) = fit.sweep(order);
+        let (_, swept) = fit.sweep(order);
         let kept = order.iter().copied().filter(|&j| swept[j]).collect();
-        let error = m[fit.p..].iter().map(|row| row[fit.p..].to_vec()).collect();
-        Self { kept, swept, error }
+        Self { kept, swept }
     }
 
     fn loose(&self, fit: &Fit) -> bool {
@@ -25,6 +23,103 @@ impl Selection {
                 .any(|&j| c.centre[j].is_some_and(|(p, _)| !self.swept[p]))
         })
     }
+}
+
+fn working_row(fit: &Fit, data: &Data, i: usize) -> Vec<f64> {
+    let mut row = design_row(data, &fit.effects, i);
+    if let Some(c) = &fit.centred {
+        for (j, centre) in c.centre.iter().enumerate() {
+            if let Some((parent, mean)) = *centre {
+                row[j] -= mean * row[parent];
+            }
+        }
+    }
+    row.extend(data.y[i].iter().zip(&fit.shift).map(|(y, s)| y - s));
+    row
+}
+
+/// Accumulate X'WY once for all comparisons. Two cases can cancel within
+/// a cell but differ in their slope, so preserve the rounding remainder
+/// of each weighted product as well as that of the sum.
+fn response_products(fit: &Fit, data: &Data) -> Matrix {
+    let mut products = vec![vec![0.0; fit.r]; fit.p];
+    let mut corrections = products.clone();
+    for i in (0..data.rows()).filter(|&i| data.w(i) > 0.0) {
+        let w = data.w(i);
+        let row = working_row(fit, data, i);
+        let (x, y) = row.split_at(fit.p);
+        for (j, &a) in x.iter().enumerate() {
+            if a == 0.0 {
+                continue;
+            }
+            let wa = w * a;
+            let remainder = w.mul_add(a, -wa);
+            for (k, &b) in y.iter().enumerate() {
+                let product = wa * b;
+                let old = products[j][k];
+                let sum = old + product;
+                let part = sum - old;
+                corrections[j][k] += remainder * b
+                    + wa.mul_add(b, -product)
+                    + ((old - (sum - part)) + (product - part));
+                products[j][k] = sum;
+            }
+        }
+    }
+    for (row, correction) in products.iter_mut().zip(corrections) {
+        for (v, c) in row.iter_mut().zip(correction) {
+            *v += c;
+        }
+    }
+    products
+}
+
+/// With an unchanged prefix and all centering parents present, the selected
+/// columns have the same span in the working basis. Replay just the trailing
+/// updates of their sweep, with no second pivot test. Each added pivot gives
+/// one response projection, even when subtracting the two error matrices
+/// would lose the entire effect.
+fn pivot_sscp(fit: &Fit, products: &Matrix, kept: &[usize], prefix: usize) -> Matrix {
+    let gram = fit.centred.as_ref().map_or(&fit.zwz, |c| &c.zwz);
+    let mut rows: Matrix = kept
+        .iter()
+        .map(|&j| {
+            kept.iter()
+                .map(|&k| gram[j][k])
+                .chain(products[j].iter().copied())
+                .collect()
+        })
+        .collect();
+    let mut ss = vec![vec![0.0; fit.r]; fit.r];
+    for (i, &column) in kept.iter().enumerate() {
+        let (done, rest) = rows.split_at_mut(i + 1);
+        let pivot = &mut done[i];
+        let size = pivot[i];
+        for row in rest {
+            let factor = row[i];
+            if factor != 0.0 {
+                for (v, &a) in row[i + 1..].iter_mut().zip(&pivot[i + 1..]) {
+                    *v -= factor * a / size;
+                }
+            }
+        }
+        if i >= prefix {
+            let norm = size.sqrt();
+            let projection = &mut pivot[kept.len()..];
+            for (v, &shift) in projection.iter_mut().zip(&fit.shift) {
+                *v /= norm;
+                if column == 0 {
+                    *v = shift.mul_add(norm, *v);
+                }
+            }
+            for (row, &a) in ss.iter_mut().zip(projection.iter()) {
+                for (value, &b) in row.iter_mut().zip(projection.iter()) {
+                    *value += a * b;
+                }
+            }
+        }
+    }
+    ss
 }
 
 /// Compact coordinates from streaming Givens rotations of sqrt(W) [X_centered, Y].
@@ -41,15 +136,7 @@ impl Coordinates {
         let mut rows = 0;
         for i in (0..data.rows()).filter(|&i| data.w(i) > 0.0) {
             rows += 1;
-            let mut row = design_row(data, &fit.effects, i);
-            if let Some(c) = &fit.centred {
-                for (j, centre) in c.centre.iter().enumerate() {
-                    if let Some((parent, mean)) = *centre {
-                        row[j] -= mean * row[parent];
-                    }
-                }
-            }
-            row.extend(data.y[i].iter().zip(&fit.shift).map(|(y, s)| y - s));
+            let mut row = working_row(fit, data, i);
             let weight = data.w(i).sqrt();
             for v in &mut row {
                 *v *= weight;
@@ -261,6 +348,7 @@ pub(super) struct Comparisons<'a> {
     fit: &'a Fit,
     data: &'a Data,
     coordinates: std::cell::OnceCell<Coordinates>,
+    products: std::cell::OnceCell<Matrix>,
 }
 
 impl<'a> Comparisons<'a> {
@@ -269,6 +357,7 @@ impl<'a> Comparisons<'a> {
             fit,
             data,
             coordinates: std::cell::OnceCell::new(),
+            products: std::cell::OnceCell::new(),
         }
     }
 
@@ -298,12 +387,10 @@ impl<'a> Comparisons<'a> {
         } else if gain == 0 {
             vec![vec![0.0; self.fit.r]; self.fit.r]
         } else {
-            before
-                .error
-                .iter()
-                .zip(&after.error)
-                .map(|(a, b)| a.iter().zip(b).map(|(x, y)| x - y).collect())
-                .collect()
+            let products = self
+                .products
+                .get_or_init(|| response_products(self.fit, self.data));
+            pivot_sscp(self.fit, products, &after.kept, before.kept.len())
         };
         Ok((ss, gain as f64))
     }

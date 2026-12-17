@@ -1,7 +1,7 @@
 //! Partial models whose selected columns can change when a centering parent enters.
 //! Numeric controls use observation-space QR in R on the indicated raw spans.
 
-use crate::common::{find, near, num, row_keys};
+use crate::common::{find, near, near_9, num, row_keys};
 use statscraft_engine::{Cell, Engine, Table};
 use statscraft_syntax::parse;
 
@@ -328,4 +328,102 @@ fn a_new_pivot_for_the_same_group_indicator_is_valid() {
     let h = row(&t, BETWEEN, "h");
     near(num(&h[0]), 0.75001050005497, "h");
     assert_eq!(num(&h[1]), 2.0);
+}
+
+#[test]
+fn small_partial_sums_survive_large_within_cell_errors() {
+    // The first two cases cancel for every cell indicator. Their slopes
+    // differ by 47, so a partial fit retaining a slope can still gain SS.
+    // Rational projection and weighted QR in R on the selected raw columns.
+    let data = "DATA LIST FREE /g x.
+BEGIN DATA
+1 8.9
+1 4.2
+1 1.9
+1 1.6
+1 2.9
+2 7.3
+2 3.7
+2 8.8
+2 2.3
+2 4.7
+2 2.4
+2 2.9
+2 7.2
+2 1.8
+END DATA.
+COMPUTE xs=x*10+1.3E10.
+COMPUTE h=1+(x>4).
+COMPUTE v=1E9*(($CASENUM=1)-($CASENUM=2)).
+";
+    for (setup, options, h, a, b, error_df) in [
+        (
+            "",
+            "",
+            1.3750019038604135,
+            2.546299821114962,
+            5.729174597571623,
+            10.0,
+        ),
+        (
+            "COMPUTE wt=1.2+(g=1).\nWEIGHT BY wt.\nCOMPUTE rw=1-.25*(g=1).\n",
+            "/REGWGT=rw",
+            2.632255025813536,
+            3.249697561649528,
+            9.952198782691255,
+            15.0,
+        ),
+    ] {
+        for (design, h_ss, interaction) in [
+            ("g*h g*xs g h", h, a),
+            ("g*h h g*xs g", h, b),
+            ("g g*xs h g*h", 0.0, 0.0),
+        ] {
+            let (t, _) = run(&format!(
+                "{data}{setup}UNIANOVA v BY g h WITH xs {options} /INTERCEPT=EXCLUDE
+                 /METHOD=SSTYPE(2) /DESIGN={design}."
+            ));
+            for (name, expected) in [("h", h_ss), ("g * h", interaction)] {
+                let cells = row(&t, BETWEEN, name);
+                assert_eq!(num(&cells[1]), 1.0);
+                near_9(num(&cells[0]), expected, name);
+            }
+            assert_eq!(num(&row(&t, BETWEEN, "Error")[1]), error_df);
+        }
+    }
+}
+
+#[test]
+fn small_group_cross_products_keep_their_sign_and_response_origin() {
+    // The group means differ by (6, +/-4). Their outer product is
+    // multiplied by W1 W2 / (W1 + W2), with group masses (4,4) or (12,4).
+    for (setup, options, weight) in [
+        ("", "", 2.0),
+        (
+            "COMPUTE wt=1+(g=1).\nWEIGHT BY wt.\nCOMPUTE rw=1+.5*(g=1).\n",
+            "/REGWGT=rw",
+            3.0,
+        ),
+    ] {
+        for method in [1, 2] {
+            for (origin, change) in [(0.0, -4.0), (1e12, 4.0)] {
+                let (t, _) = run(&format!(
+                    "{BLOCKS}{setup}COMPUTE v={origin}+1E9*d+6*(g=1).
+                     COMPUTE u={origin}-1E9*d+1E7*e+({change})*(g=1).
+                     GLM v u BY g {options} /METHOD=SSTYPE({method}) /PRINT=TEST(SSCP) /DESIGN=g."
+                ));
+                let title = "Between-Subjects SSCP Matrix";
+                let v = row(&t, title, "Hypothesis / g / v");
+                let u = row(&t, title, "Hypothesis / g / u");
+                near_9(num(&v[0]), weight * 36.0, "vv");
+                near_9(num(&v[1]), weight * 6.0 * change, "vu");
+                assert_eq!(v[1], u[0]);
+                near_9(num(&u[1]), weight * 16.0, "uu");
+                let mass = if setup.is_empty() { 8.0 } else { 16.0 };
+                let mean = origin + 6.0 * weight / 4.0;
+                let intercept = row(&t, title, "Hypothesis / Intercept / v");
+                near_9(num(&intercept[0]), mass * mean * mean, "intercept");
+            }
+        }
+    }
 }
