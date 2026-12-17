@@ -872,3 +872,72 @@ fn type_two_prints_the_group_after_the_slopes_and_the_slopes_after_the_group() {
         );
     }
 }
+
+#[test]
+fn random_type_two_keeps_the_cell_component_in_each_term_order() {
+    // R QR on the expanded cases with regression weights. The adjusted group
+    // direction is orthogonal to h, but its projection onto the cells is nonzero.
+    for (setup, option, cells, error) in [
+        ("", "", 2.265861375091318, -1.33479308097745),
+        (
+            "COMPUTE freq=1.2+MOD($CASENUM,3).\nWEIGHT BY freq.\nCOMPUTE rw=0.5+MOD($CASENUM,5)*0.25.\n",
+            "/REGWGT=rw",
+            4.529694823036432,
+            -1.00424058390915,
+        ),
+    ] {
+        for cov in ["xm", "xh"] {
+            for design in ["g*h g*Z g h", "g*h h g*Z g", "g g*Z h g*h"] {
+                let t = crate::common::run_on(
+                    &format!("{DATA}{setup}"),
+                    &format!(
+                        "UNIANOVA y1 BY g h WITH {cov} {option} /INTERCEPT=EXCLUDE
+                    /METHOD=SSTYPE(2) /RANDOM=h /DESIGN={}.",
+                        design.replace('Z', cov)
+                    ),
+                );
+                let ems = |col| value(&t, "Expected Mean Squares", "g", col);
+                assert_eq!(ems("Var(h)"), 0.0, "{design} {cov}");
+                same(ems("Var(g * h)"), cells, design);
+                crate::common::near(
+                    value(&t, BETWEEN, "g / Error", "Mean Square"),
+                    error,
+                    design,
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn random_type_one_slopes_after_the_group_use_the_within_group_variation() {
+    // With g already fitted, the projection onto the interaction is unchanged
+    // by a common covariate shift. R uses the two within-group slope directions.
+    for cov in ["x", "xm", "xh"] {
+        let t = crate::common::run_on(
+            DATA,
+            &format!(
+                "GLM y1 BY g h WITH {cov} /INTERCEPT=EXCLUDE
+            /METHOD=SSTYPE(1) /RANDOM=h /DESIGN=g g*{cov} h g*h."
+            ),
+        );
+        let label = format!("g * {cov}");
+        for col in ["Var(h)", "Var(g * h)"] {
+            same(
+                value(&t, "Expected Mean Squares", &label, col),
+                2.56939699549,
+                col,
+            );
+        }
+        same(
+            value(&t, "Expected Mean Squares", "g", "Var(h)"),
+            3.57777777777778,
+            "g",
+        );
+        same(
+            value(&t, BETWEEN, &format!("{label} / Error"), "Mean Square"),
+            2.27373036288,
+            "slope denominator",
+        );
+    }
+}

@@ -100,17 +100,21 @@ pub(crate) fn random_tables(
         if df <= 0.0 {
             continue;
         }
-        let lgl = fit.effect_lgl(&l, command.sstype);
-        let (inverse, rank) = ginverse_scaled(&lgl, 1e-10);
-        let (m, columns) = if command.sstype <= 2 && fit.forward_map().is_some() {
-            // L is estimable, so L G X'WX = L. Forming the raw product loses the
-            // small differences between group slopes far from the origin.
-            (inverse, &l)
+        let (m, columns, rank) = if command.sstype <= 2
+            && let Some(lgl) = fit.random_lgl(&l)
+        {
+            // L G X'WX = L for estimable rows. Keep the original entries of L
+            // for the random factors and evaluate only L G L' in fitted units.
+            let (inverse, rank) = ginverse_scaled(&lgl, 1e-10);
+            (inverse, &l, rank)
         } else {
+            let lgl = fit.effect_lgl(&l, command.sstype);
+            let (inverse, rank) = ginverse_scaled(&lgl, 1e-10);
             let glt = multiply(&fit.ginv, &transpose(&l));
             (
                 multiply(&multiply(&glt, &inverse), &transpose(&glt)),
                 &fit.zwz,
+                rank,
             )
         };
         let coefficients: Vec<f64> = randoms

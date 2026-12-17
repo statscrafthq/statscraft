@@ -1109,9 +1109,25 @@ impl Fit {
 
     /// Evaluate L G L' before restoring a large offset to the coefficient covariance.
     pub(crate) fn effect_lgl(&self, l: &Matrix, sstype: u8) -> Matrix {
-        if sstype <= 2
-            && let Some(c) = self.forward_map()
-        {
+        let map = if sstype <= 2 {
+            self.forward_map()
+        } else {
+            None
+        };
+        self.lgl_in(l, map)
+    }
+
+    /// The direct variance component formula requires every row to be estimable.
+    /// For RANDOM the cancellation in raw coordinates occurs in either term order.
+    pub(crate) fn random_lgl(&self, l: &Matrix) -> Option<Matrix> {
+        let h = self.h_kept.get_or_init(|| self.work_out_h());
+        l.iter()
+            .all(|row| self.estimable(row, h))
+            .then(|| self.lgl_in(l, self.centred.as_ref()))
+    }
+
+    fn lgl_in(&self, l: &Matrix, map: Option<&Centred>) -> Matrix {
+        if let Some(c) = map {
             let lc: Matrix = l
                 .iter()
                 .map(|row| (0..self.p).map(|j| c.coordinate(row, j)).collect())
