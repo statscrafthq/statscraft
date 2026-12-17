@@ -749,10 +749,10 @@ impl Fit {
 
     /// The contrast is specified and checked for estimability in raw units.
     /// Its products in the fitted coordinates use L T, including aliased parents.
-    fn working_contrast(&self, row: &[f64]) -> (Vec<f64>, Vec<Product>) {
+    fn working_contrast(&self, row: &[f64]) -> Vec<Product> {
         // Keep the low part of L T through multiplication by the fitted
         // slopes. It can determine the estimate after restoring the origin.
-        let mapped: Vec<_> = match &self.centred {
+        match &self.centred {
             None => row.iter().copied().map(Product::new).collect(),
             Some(c) => {
                 c.t.iter()
@@ -763,17 +763,7 @@ impl Fit {
                     })
                     .collect()
             }
-        };
-        let (b, _) = self.working_model();
-        let estimates = (0..self.r)
-            .map(|j| {
-                let origin = Product::new(row[0]).times(Product::new(self.working_origin(j)));
-                mapped.iter().zip(b).fold(origin, |sum, (&a, coef)| {
-                    sum.plus(a.times(Product::new(coef[j])))
-                })
-            })
-            .collect();
-        (mapped.iter().map(|a| a.0).collect(), estimates)
+        }
     }
 
     /// Only the centred coefficients still need the response shift.
@@ -3845,6 +3835,8 @@ fn robust_effects_table(
     psi: &Matrix,
     automatic: &[Option<Matrix>],
 ) -> Table {
+    let (b, _) = fit.working_model();
+    let origin = Product::new(fit.working_origin(0));
     let groups: Vec<(String, Matrix, Vec<f64>)> = (0..fit.effects.len())
         .filter_map(|e| {
             let l = automatic[e].as_ref()?;
@@ -3854,8 +3846,12 @@ fn robust_effects_table(
             let (l, value) = l
                 .iter()
                 .map(|row| {
-                    let (mapped, estimates) = fit.working_contrast(row);
-                    (mapped, estimates[0].0)
+                    let mapped = fit.working_contrast(row);
+                    let shift = origin.times(Product::new(row[0]));
+                    let estimate = mapped.iter().zip(b).fold(shift, |sum, (&a, coef)| {
+                        sum.plus(a.times(Product::new(coef[0])))
+                    });
+                    (mapped.iter().map(|a| a.0).collect(), estimate.0)
                 })
                 .unzip();
             Some((fit.effects[e].label.clone(), l, value))
@@ -5693,7 +5689,27 @@ fn custom_tests(
     warnings: &mut Vec<String>,
 ) -> Vec<Table> {
     let dfe = fit.df_error();
-    let (_, g) = fit.working_model();
+    let (b, g) = fit.working_model();
+    // Transform the responses before applying L. A rescaling in M can
+    // keep the estimate in range even when L B alone would overflow.
+    let transform = |values: &[f64]| -> Vec<Product> {
+        (0..names.len())
+            .map(|c| {
+                values
+                    .iter()
+                    .zip(m)
+                    .fold(Product::default(), |sum, (&a, row)| {
+                        sum.plus(Product::new(a).times(Product::new(row[c])))
+                    })
+            })
+            .collect()
+    };
+    let bm: Vec<_> = b.iter().map(|row| transform(row)).collect();
+    let origin = transform(
+        &(0..fit.r)
+            .map(|j| fit.working_origin(j))
+            .collect::<Vec<_>>(),
+    );
     let se_m = quadratic(m, &fit.s);
     let tc = t_quantile(flags.alpha / 2.0, dfe);
     let level = percent_title(flags.alpha);
@@ -5713,7 +5729,9 @@ fn custom_tests(
             ));
             continue;
         }
-        let (row, estimates) = fit.working_contrast(row);
+        let mapped = fit.working_contrast(row);
+        let intercept = Product::new(row[0]);
+        let row: Vec<_> = mapped.iter().map(|a| a.0).collect();
         let quad = |m: &Matrix| -> f64 {
             (0..fit.p)
                 .map(|a| (0..fit.p).map(|b| row[a] * m[a][b] * row[b]).sum::<f64>())
@@ -5727,12 +5745,11 @@ fn custom_tests(
             .collect();
         let mut difference = Vec::new();
         for (c, hyp) in hyps.iter().enumerate() {
-            let transformed = estimates
+            let shift = intercept.times(origin[c]);
+            let transformed = mapped
                 .iter()
-                .zip(m)
-                .fold(Product::default(), |sum, (&a, m)| {
-                    sum.plus(a.times(Product::new(m[c])))
-                });
+                .zip(&bm)
+                .fold(shift, |sum, (&a, coef)| sum.plus(a.times(coef[c])));
             let estimate = transformed.0;
             let se = robust_variance.map_or_else(|| (se_m[c][c] / dfe * v).sqrt(), f64::sqrt);
             let diff = transformed.minus(Product::new(*hyp)).0;

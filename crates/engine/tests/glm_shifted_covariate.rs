@@ -1103,6 +1103,23 @@ END DATA.\n";
 }
 
 #[test]
+fn rescale_the_responses_before_applying_a_large_contrast() {
+    let tables = crate::common::run_on(
+        "DATA LIST FREE /x e.
+BEGIN DATA
+0 -1
+0 1
+2 -1
+2 1
+END DATA.
+COMPUTE y=9E153+e*1E152.\n",
+        "GLM y e WITH x /LMATRIX=INTERCEPT 2.1E154 /MMATRIX='rescaled' ALL 1E-154 0 /DESIGN=x.",
+    );
+    let k = crate::common::find(&tables, "Contrast Results (K Matrix)");
+    same(crate::common::num(&k.rows[0][2]), 1.89e154, "rescaled mean");
+}
+
+#[test]
 fn a_small_k_survives_cancellation_of_the_response_origin() {
     // At x=0 the mean is zero, at x=2^-54 it is one.
     // Residuals are +/-2^33. The intercept variance is 2^66, half that for HC0.
