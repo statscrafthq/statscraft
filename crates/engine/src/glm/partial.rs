@@ -87,6 +87,7 @@ pub(super) fn model_ss(fit: &Fit, data: &Data, intercept: bool) -> f64 {
     let corrections: Vec<_> = retained
         .clone()
         .map(|j| (j, products[j][0] - gram[fit.p][j]))
+        .filter(|&(_, delta)| delta != 0.0)
         .collect();
     let terms: Vec<_> = retained
         .filter(|&j| !intercept || j != 0)

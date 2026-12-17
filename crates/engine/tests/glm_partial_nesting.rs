@@ -576,6 +576,19 @@ UNIANOVA y WITH x /INTERCEPT=EXCLUDE /METHOD=SSTYPE(1) /DESIGN=x.");
 }
 
 #[test]
+fn an_exact_response_product_needs_no_inverse_correction() {
+    // Both fitted values are 1.5 even though the inverse pivot overflows.
+    let (t, _) = run("DATA LIST FREE /x y.
+BEGIN DATA
+1E-155 1
+1E-155 2
+END DATA.
+UNIANOVA y WITH x /INTERCEPT=EXCLUDE /METHOD=SSTYPE(1) /DESIGN=x.");
+    near_9(num(&row(&t, BETWEEN, "Model")[0]), 4.5, "model");
+    near_9(num(&row(&t, BETWEEN, "Error")[0]), 0.5, "error");
+}
+
+#[test]
 fn model_ignores_overflow_in_products_of_a_redundant_column() {
     // z repeats the first group indicator in units that overflow z'y.
     for (intercept, name, ss) in [
