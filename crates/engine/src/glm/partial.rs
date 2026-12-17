@@ -437,6 +437,29 @@ impl<'a> Comparisons<'a> {
         }
     }
 
+    pub(super) fn compatible(
+        &self,
+        before: &Selection,
+        after: &Selection,
+        e: usize,
+        warnings: &mut Vec<String>,
+    ) -> bool {
+        let label = &self.fit.effects[e].label;
+        match self.outside_full(before, after) {
+            Ok(true) => {
+                warnings.push(format!(
+                    "GLM cannot use the automatic hypothesis for {label} because an added direction lies outside the retained full model. The partial comparison remains available."
+                ));
+                return false;
+            }
+            Ok(false) => {}
+            Err(reason) => warnings.push(format!(
+                "GLM could not verify the full-model hypothesis for {label} because {reason}."
+            )),
+        }
+        true
+    }
+
     pub(super) fn automatic(
         &self,
         before: &Selection,
@@ -444,20 +467,8 @@ impl<'a> Comparisons<'a> {
         e: usize,
         sstype: u8,
         warnings: &mut Vec<String>,
-    ) -> Option<Matrix> {
+    ) -> Matrix {
         let label = &self.fit.effects[e].label;
-        match self.outside_full(before, after) {
-            Ok(true) => {
-                warnings.push(format!(
-                    "GLM cannot use the automatic hypothesis for {label} because an added direction lies outside the retained full model. The partial comparison remains available."
-                ));
-                return None;
-            }
-            Ok(false) => {}
-            Err(reason) => warnings.push(format!(
-                "GLM could not verify the full-model hypothesis for {label} because {reason}."
-            )),
-        }
         let l = if sstype == 1 {
             self.fit.type1(e)
         } else {
@@ -465,13 +476,13 @@ impl<'a> Comparisons<'a> {
         };
         if l.iter().any(|row| !self.fit.automatic_estimable(row)) {
             if let Some(precise) = self.precise_rows(before, after) {
-                return Some(precise);
+                return precise;
             }
             warnings.push(format!(
                 "GLM could not reproduce the automatic contrast for {label} at working precision."
             ));
         }
-        Some(l)
+        l
     }
 
     /// For nested partial fits, (I - P_before) Q_after spans exactly the

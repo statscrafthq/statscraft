@@ -2542,13 +2542,15 @@ fn effect_tests(
         let effect = &fit.effects[e];
         let (ss, df) = comparisons.test(before, after, effect, warnings);
         tests.sscp.push((ss, df));
+        let compatible =
+            df == 0.0 || (df.is_finite() && comparisons.compatible(before, after, e, warnings));
         if automatic {
-            let l = if !df.is_finite() {
+            let l = if !compatible {
                 None
             } else if df == 0.0 {
                 Some(Vec::new())
             } else {
-                comparisons.automatic(before, after, e, sstype, warnings)
+                Some(comparisons.automatic(before, after, e, sstype, warnings))
             };
             tests.automatic.push(l);
         }
@@ -3317,7 +3319,29 @@ fn coefficient_table(
             row
         })
         .collect();
-    table(title, 1, heads, body, Some(caption))
+    let mut result = table(title, 1, heads, body, Some(caption));
+    if automatic {
+        // The text copied from the table must reproduce the numeric cells.
+        result.formats = crate::format::formats_of(&result.rows, |r, c| {
+            let Cell::Number(x) = result.rows[r][c] else {
+                return String::new();
+            };
+            if crate::format::plain_text(x).parse() == Ok(x) {
+                return String::new();
+            }
+            let digits = x.to_string();
+            if let Some((_, fraction)) = digits.split_once('.')
+                && digits.len() <= 40
+            {
+                let format = format!("F40.{}", fraction.len());
+                if crate::format::format_value(x, &format, true).parse() == Ok(x) {
+                    return format;
+                }
+            }
+            "E40.16".into()
+        });
+    }
+    result
 }
 
 /// The L' matrix of the named rows of a CONTRAST or an LMATRIX.

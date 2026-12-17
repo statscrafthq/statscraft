@@ -1251,10 +1251,8 @@ fn compatible_automatic_rows_reenter_with_their_displayed_coefficients() {
         for effect in ["h", "g * h"] {
             let title = format!("Contrast Coefficients (L' Matrix): {effect}");
             let table = crate::common::find(&t, &title);
-            let coefficients = table
-                .rows
-                .iter()
-                .map(|r| crate::common::num(&r[1]).to_string())
+            let coefficients = (0..table.rows.len())
+                .map(|r| statscraft_engine::cell_text(table, r, 1))
                 .collect::<Vec<_>>()
                 .join(" ");
             let (engine, replay) = crate::common::engine_run_on(

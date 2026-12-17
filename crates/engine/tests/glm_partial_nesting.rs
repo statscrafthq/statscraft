@@ -379,10 +379,15 @@ COMPUTE v=1E9*(($CASENUM=1)-($CASENUM=2)).
             ("g*h h g*xs g", h, b),
             ("g g*xs h g*h", 0.0, 0.0),
         ] {
-            let (t, _) = run(&format!(
+            let (t, warnings) = run(&format!(
                 "{data}{setup}UNIANOVA v BY g h WITH xs {options} /INTERCEPT=EXCLUDE
                  /METHOD=SSTYPE(2) /DESIGN={design}."
             ));
+            assert_eq!(
+                warnings.iter().filter(|w| w.contains("outside")).count(),
+                if h_ss == 0.0 { 0 } else { 2 },
+                "{design}: {warnings:?}"
+            );
             for (name, expected) in [("h", h_ss), ("g * h", interaction)] {
                 let cells = row(&t, BETWEEN, name);
                 assert_eq!(num(&cells[1]), 1.0);
