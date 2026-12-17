@@ -1410,6 +1410,106 @@ fn nomreg_score_entry_keeps_the_retained_prefix() {
     check_shifted(&t, LRT, "z", REDUCED, 24.0 * std::f64::consts::LN_2);
 }
 
+fn check_lr_warning(engine: &Engine, reduced: usize, full: usize) {
+    let message =
+        format!("for g: the reduced model has {reduced} parameters and the full model has {full}");
+    assert!(
+        engine.warnings().iter().any(|w| w.contains(&message)),
+        "{:?}",
+        engine.warnings()
+    );
+}
+
+#[test]
+fn nomreg_lr_keeps_reduced_criteria_when_rank_increases() {
+    // At .7 the indicators leave the last paired slope with pivot .6.
+    // Omitting g instead lets all three slopes survive alongside the intercept.
+    let mut engine = Engine::default();
+    let t = run(
+        &mut engine,
+        &format!(
+            "{ORDERED_SLOPES}NOMREG y BY g WITH x /MODEL=g g*x
+ /CRITERIA=SINGULAR(.7) /PRINT=IC MFI KERNEL LRT."
+        ),
+    );
+    let ll = 24.0 * std::f64::consts::LN_2;
+    kernel(&t, ll, 2.0);
+    check_shifted(&t, LRT, "g", REDUCED, ll);
+    check_shifted(
+        &t,
+        LRT,
+        "g",
+        "Model Fitting Criteria / AIC of Reduced Model",
+        ll + 8.0,
+    );
+    check_shifted(
+        &t,
+        LRT,
+        "g",
+        "Model Fitting Criteria / BIC of Reduced Model",
+        ll + 4.0 * 12_f64.ln(),
+    );
+    for column in [CHI, DF, SIG] {
+        assert_eq!(cell(&t, LRT, "g", column), &Cell::Empty);
+    }
+    assert_eq!(value(&t, LRT, "g * x", CHI), 0.0);
+    assert_eq!(value(&t, LRT, "g * x", DF), 0.0);
+    assert_eq!(cell(&t, LRT, "g * x", SIG), &Cell::Empty);
+    check_lr_warning(&engine, 4, 3);
+}
+
+#[test]
+fn nomreg_lr_backward_can_remove_another_effect() {
+    let mut engine = Engine::default();
+    let t = run(
+        &mut engine,
+        &format!(
+            "{ORDERED_SLOPES}NOMREG y BY g WITH x /MODEL= | BACKWARD=g g*x
+ /CRITERIA=SINGULAR(.7) /STEPWISE=RULE(NONE) REMOVALMETHOD(LR) MINEFFECT(1)
+ /PRINT=STEP MFI KERNEL."
+        ),
+    );
+    assert_eq!(steps(&t)[1], ("Removed".into(), "g * x".into()));
+    assert_eq!(value(&t, STEP, "1", SEL_DF), 0.0);
+    assert_eq!(value(&t, STEP, "1", SEL_SIG), 1.0);
+    kernel(&t, 24.0 * std::f64::consts::LN_2, 2.0);
+    check_lr_warning(&engine, 4, 3);
+}
+
+#[test]
+fn nomreg_lr_forward_can_enter_another_effect() {
+    // Independent weighted binomial fits give a smaller entry p for g*x
+    // than for r. Adding g would then reduce the fitted parameter count.
+    let mut engine = Engine::default();
+    let t = run(
+        &mut engine,
+        &format!(
+            "{ORDERED_SLOPES}COMPUTE r=z*(g<>3).
+COMPUTE w=2+.2*r*(2*(y=29)-1).
+IF (g=3) w=2+(2*(x>1)-1)*(2*(y=29)-1).
+WEIGHT BY w.
+NOMREG y BY g WITH x r /MODEL= | FORWARD=g g*x r
+ /CRITERIA=SINGULAR(.7) /STEPWISE=RULE(NONE) ENTRYMETHOD(LR) PIN(.95)
+ /PRINT=STEP MFI KERNEL."
+        ),
+    );
+    assert_eq!(
+        steps(&t),
+        [
+            ("Entered".into(), "Intercept".into()),
+            ("Entered".into(), "g * x".into()),
+            ("Entered".into(), "r".into()),
+        ]
+    );
+    check_shifted(&t, STEP, "1", SEL_CHI, 2.09299257505819);
+    check_shifted(&t, STEP, "2", SEL_CHI, 0.160267739083416);
+    assert_eq!(value(&t, STEP, "1", SEL_DF), 3.0);
+    assert_eq!(value(&t, STEP, "2", SEL_DF), 1.0);
+    kernel(&t, 31.01780435273577, 4.0);
+    check_lr_warning(&engine, 4, 3);
+    check_lr_warning(&engine, 5, 4);
+}
+
 const PAIRED_MODELS: [(&str, f64); 6] = [
     ("g g*x", 3.0),
     ("g*x g", 3.0),

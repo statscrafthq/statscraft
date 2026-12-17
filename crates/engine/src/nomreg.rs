@@ -97,6 +97,24 @@ impl Fit {
     fn parameters(&self) -> usize {
         self.b.len()
     }
+
+    fn likelihood_ratio(
+        &self,
+        reduced: &Fit,
+        effect: &str,
+        warnings: &mut Vec<String>,
+    ) -> Option<(f64, f64)> {
+        // SINGULAR can retain more columns after an effect is omitted.
+        let full = self.parameters();
+        let reduced_count = reduced.parameters();
+        let Some(df) = full.checked_sub(reduced_count) else {
+            warnings.push(format!(
+                "NOMREG: no likelihood ratio test for {effect}: the reduced model has {reduced_count} parameters and the full model has {full}"
+            ));
+            return None;
+        };
+        Some((2.0 * (self.ll - reduced.ll), df as f64))
+    }
 }
 
 /// log p_j of every category for one design row.
@@ -889,7 +907,10 @@ fn select(
     // the best entry: (effect, chi, df, p) with the smallest p, the first on a tie
     let no_number = std::cell::Cell::new(false);
     let capped = matches!(method, StepMethod::Forward | StepMethod::Fstep);
-    let entry = |set: &[bool], fit: &Fit, fit_of: &mut dyn FnMut(&[bool]) -> Fit| {
+    let entry = |set: &[bool],
+                 fit: &Fit,
+                 fit_of: &mut dyn FnMut(&[bool]) -> Fit,
+                 warnings: &mut Vec<String>| {
         if (capped && count(set) >= max_effects) || !fit.ll.is_finite() {
             return None;
         }
@@ -924,10 +945,10 @@ fn select(
                 let mut more = set.to_vec();
                 more[e] = true;
                 let bigger = fit_of(&more);
-                (
-                    2.0 * (bigger.ll - fit.ll),
-                    (bigger.parameters() - fit.parameters()) as f64,
-                )
+                let Some(test) = bigger.likelihood_ratio(fit, &effects[e].label, warnings) else {
+                    continue;
+                };
+                test
             };
             let p = p_of(chi, df);
             if p.is_nan() {
@@ -952,7 +973,10 @@ fn select(
         best
     };
     // the best removal: (effect, chi, df, p) with the largest p, the first on a tie
-    let removal = |set: &[bool], fit: &Fit, fit_of: &mut dyn FnMut(&[bool]) -> Fit| {
+    let removal = |set: &[bool],
+                   fit: &Fit,
+                   fit_of: &mut dyn FnMut(&[bool]) -> Fit,
+                   warnings: &mut Vec<String>| {
         let mut best: Option<(usize, f64, f64, f64)> = None;
         // a model without a likelihood cannot be judged: nothing leaves it
         if !fit.ll.is_finite() || fit.b.iter().any(|b| !b.is_finite()) {
@@ -997,15 +1021,15 @@ fn select(
                 let mut fewer = set.to_vec();
                 fewer[e] = false;
                 let smaller = fit_of(&fewer);
+                let Some(test) = fit.likelihood_ratio(&smaller, &effects[e].label, warnings) else {
+                    continue;
+                };
                 // never step into a model whose fit has no likelihood
                 if !smaller.ll.is_finite() {
                     no_number.set(true);
                     continue;
                 }
-                (
-                    2.0 * (fit.ll - smaller.ll),
-                    (fit.parameters() - smaller.parameters()) as f64,
-                )
+                test
             };
             // a removal test without a number counts as p = 1: nothing shows the effect is needed
             let p = p_of(chi, df);
@@ -1025,13 +1049,14 @@ fn select(
                       steps: &mut Vec<Step>,
                       visited: &mut Vec<Vec<bool>>,
                       refit: &mut dyn FnMut(&[bool]) -> Fit,
+                      warnings: &mut Vec<String>,
                       minimum: bool|
      -> bool {
         loop {
             if minimum && count(set) <= rules.mineffect {
                 return true;
             }
-            let Some((e, chi, df, p)) = removal(set, fit, refit) else {
+            let Some((e, chi, df, p)) = removal(set, fit, refit, warnings) else {
                 return true;
             };
             if p <= rules.pout {
@@ -1071,13 +1096,14 @@ fn select(
                 &mut steps,
                 &mut visited,
                 &mut refit,
+                warnings,
                 minimum,
             ) || method == StepMethod::Backward
             {
                 break;
             }
         }
-        let Some((e, chi, df, p)) = entry(&set, &fit, &mut refit) else {
+        let Some((e, chi, df, p)) = entry(&set, &fit, &mut refit, warnings) else {
             break;
         };
         if p >= rules.pin {
@@ -1111,6 +1137,7 @@ fn select(
                 &mut steps,
                 &mut visited,
                 &mut refit,
+                warnings,
                 false,
             )
         {
@@ -1874,21 +1901,29 @@ impl Engine {
                 let design = model.design(&[], wanted, command.intercept, c.singular);
                 let mut sub_warnings = Vec::new();
                 let reduced = model.fit(design, command.intercept, &c, &mut sub_warnings);
-                let chi = 2.0 * (fit.ll - reduced.ll);
-                let df = parameters - reduced.parameters() as f64;
-                let mut row = vec![text(effect_label(e))];
+                let label = effect_label(e);
+                let test = fit.likelihood_ratio(&reduced, &label, &mut warnings);
+                let mut row = vec![text(label.clone())];
                 row.extend(criteria_cells(
                     shown_m2ll(reduced.ll),
                     reduced.parameters() as f64,
                 ));
-                row.push(number(Some(chi)));
-                row.push(Cell::Number(df));
-                row.push(number((df > 0.0).then(|| chi_square_p(chi.max(0.0), df))));
+                if let Some((chi, df)) = test {
+                    row.push(number(Some(chi)));
+                    row.push(Cell::Number(df));
+                    row.push(number((df > 0.0).then(|| chi_square_p(chi.max(0.0), df))));
+                } else {
+                    row.extend([Cell::Empty, Cell::Empty, Cell::Empty]);
+                }
                 out.push(row);
                 if !sub_warnings.is_empty() || !reduced.converged {
+                    let note = if test.is_some() {
+                        "; its likelihood ratio test is approximate"
+                    } else {
+                        ""
+                    };
                     warnings.push(format!(
-                        "NOMREG: the model without {} did not converge cleanly; its likelihood ratio test is approximate",
-                        effect_label(e)
+                        "NOMREG: the model without {label} did not converge cleanly{note}"
                     ));
                 }
             }
