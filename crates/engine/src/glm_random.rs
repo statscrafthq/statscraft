@@ -21,7 +21,7 @@
 //!   F df and the power that of F on the effect's and the error term's degrees of freedom.
 
 use crate::dist::f_p;
-use crate::glm::{Data, Fit, Part, ginverse_scaled, power_f, roman};
+use crate::glm::{Data, EffectTests, Fit, Part, ginverse_scaled, power_f, roman};
 use crate::matrix::{Matrix, multiply, transpose};
 use crate::npar_tests::text;
 use crate::regression::{plain, table};
@@ -72,7 +72,7 @@ pub(crate) fn random_tables(
     fit: &Fit,
     dependent: &str,
     warnings: &mut Vec<String>,
-    sscp: &[(Matrix, f64)],
+    tests: &EffectTests,
 ) -> Result<Vec<Table>, Error> {
     if !command.wsfactors.is_empty() {
         return Err(Error(
@@ -84,14 +84,9 @@ pub(crate) fn random_tables(
     let mse = fit.s[0][0] / dfe;
     let randoms: Vec<usize> = (0..fit.effects.len()).filter(|&e| random[e]).collect();
     let mut terms: Vec<Term> = Vec::new();
-    for (e, (ss_matrix, rank_df)) in sscp.iter().enumerate() {
-        if !rank_df.is_finite() {
+    for (e, (ss_matrix, rank_df)) in tests.sscp.iter().enumerate() {
+        let Some(l) = &tests.automatic[e] else {
             continue;
-        }
-        let l = match command.sstype {
-            1 => fit.type1(e),
-            2 => fit.type2(e),
-            t => fit.type34(e, t == 4),
         };
         if l.is_empty() {
             continue;
@@ -101,16 +96,16 @@ pub(crate) fn random_tables(
             continue;
         }
         let (m, columns, rank) = if command.sstype <= 2
-            && let Some(lgl) = fit.random_lgl(&l)
+            && let Some(lgl) = fit.random_lgl(l)
         {
             // L G X'WX = L for estimable rows. Keep the original entries of L
             // for the random factors and evaluate only L G L' in fitted units.
             let (inverse, rank) = ginverse_scaled(&lgl, 1e-10);
-            (inverse, &l, rank)
+            (inverse, l, rank)
         } else {
-            let lgl = fit.effect_lgl(&l, command.sstype);
+            let lgl = fit.effect_lgl(l, command.sstype);
             let (inverse, rank) = ginverse_scaled(&lgl, 1e-10);
-            let glt = multiply(&fit.ginv, &transpose(&l));
+            let glt = multiply(&fit.ginv, &transpose(l));
             (
                 multiply(&multiply(&glt, &inverse), &transpose(&glt)),
                 &fit.zwz,
@@ -187,13 +182,20 @@ pub(crate) fn random_tables(
     let mut notes = Vec::new();
     let mut ems_rows = Vec::new();
     let mut available = terms.iter().peekable();
-    for (at, (_, df)) in sscp.iter().enumerate() {
-        if !df.is_finite() {
+    for (at, (ss, df)) in tests.sscp.iter().enumerate() {
+        if tests.automatic[at].is_none() {
             let label = &fit.effects[at].label;
             let width =
                 7 + usize::from(command.print.etasq) + 2 * usize::from(command.print.opower);
             for (name, kind) in [(text(label.clone()), "Hypothesis"), (Cell::Empty, "Error")] {
                 let mut row = vec![name, text(kind)];
+                if kind == "Hypothesis" && *df > 0.0 {
+                    row.extend([
+                        Cell::Number(ss[0][0]),
+                        Cell::Number(*df),
+                        Cell::Number(ss[0][0] / df),
+                    ]);
+                }
                 row.resize(width, Cell::Empty);
                 rows.push(row);
             }
@@ -241,10 +243,9 @@ pub(crate) fn random_tables(
             .iter()
             .zip(&target)
             .any(|(a, b)| (a - b).abs() > 1e-7 * scale);
-        let missing_error = randoms
-            .iter()
-            .enumerate()
-            .any(|(i, &k)| !sscp[k].1.is_finite() && (target[i] - fitted[i]).abs() > 1e-7 * scale);
+        let missing_error = randoms.iter().enumerate().any(|(i, &k)| {
+            tests.automatic[k].is_none() && (target[i] - fitted[i]).abs() > 1e-7 * scale
+        });
         if missing_error {
             warnings.push(format!(
                 "GLM RANDOM cannot test {label} because an unavailable random effect is needed for its error term."

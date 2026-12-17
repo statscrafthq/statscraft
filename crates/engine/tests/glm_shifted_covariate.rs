@@ -1129,3 +1129,218 @@ fn hc_export_uses_the_raw_cell_intercept_and_diagonal_only() {
     assert_eq!(alias[6], Some(0.0));
     assert_eq!(alias[7], None);
 }
+
+#[test]
+fn partial_direction_outside_the_fit_keeps_ordinary_tests() {
+    // The full model keeps the cells. Both partial comparisons retain a
+    // raw slope that varies inside a cell. R QR gives the two partial SS.
+    for (design, interaction) in [
+        ("g*h g*xs g h", 0.02318668831453943),
+        ("g*h h g*xs g", 0.02318668897115271),
+    ] {
+        let (engine, t) = crate::common::engine_run_on(
+            DATA,
+            &format!(
+                "UNIANOVA y1 BY g h WITH xs /INTERCEPT=EXCLUDE /METHOD=SSTYPE(2)
+                 /ROBUST /PRINT=PARAMETER TEST(LMATRIX) /DESIGN={design}."
+            ),
+        );
+        let robust = crate::common::find(&t, "Robust Tests of Between-Subjects Effects");
+        for (effect, ss) in [("h", 0.426408216816295), ("g * h", interaction)] {
+            same(
+                value(&t, BETWEEN, effect, "Type II Sum of Squares"),
+                ss,
+                effect,
+            );
+            assert_eq!(value(&t, BETWEEN, effect, "df"), 1.0);
+            assert!(value(&t, BETWEEN, effect, "F") > 0.0);
+            assert!(
+                engine
+                    .warnings()
+                    .iter()
+                    .any(|w| w.contains(effect) && w.contains("outside"))
+            );
+            assert!(!row_keys(robust).iter().any(|key| key == effect));
+            assert!(
+                !t.iter()
+                    .any(|t| t.title.ends_with(&format!("Matrix): {effect}")))
+            );
+        }
+        assert_eq!(value(&t, BETWEEN, "Error", "df"), 10.0);
+        assert!(
+            value(
+                &t,
+                "Robust Parameter Estimates",
+                "[g=1] * [h=1]",
+                "Robust Std. Error"
+            ) > 0.0
+        );
+    }
+}
+
+#[test]
+fn incompatible_random_rows_keep_the_partial_mean_squares() {
+    for scale in ["1", "0.001", "1000"] {
+        let (engine, t) = crate::common::engine_run_on(
+            DATA,
+            &format!(
+                "COMPUTE z=xs*{scale}.
+                 COMPUTE freq=1.2+MOD($CASENUM,3).
+                 COMPUTE rw=.5+.25*MOD($CASENUM,5).
+                 WEIGHT BY freq.
+                 GLM y1 BY g h WITH z /REGWGT=rw /INTERCEPT=EXCLUDE /METHOD=SSTYPE(2)
+                 /RANDOM=h /PRINT=ETASQ OPOWER TEST(LMATRIX) /DESIGN=g*h h g*z g."
+            ),
+        );
+        for effect in ["h", "g * h"] {
+            assert!(
+                engine
+                    .warnings()
+                    .iter()
+                    .any(|w| w.contains(effect) && w.contains("outside"))
+            );
+            let table = crate::common::find(&t, BETWEEN);
+            let pos = row_keys(table)
+                .iter()
+                .position(|k| k == &format!("{effect} / Hypothesis"))
+                .unwrap();
+            assert!(crate::common::num(&table.rows[pos][2]) > 0.0);
+            assert_eq!(table.rows[pos][3], Cell::Number(1.0));
+            assert_eq!(table.rows[pos][4], table.rows[pos][2]);
+            assert!(
+                table.rows[pos][5..]
+                    .iter()
+                    .chain(&table.rows[pos + 1][2..])
+                    .all(|x| *x == Cell::Empty)
+            );
+            let ems = crate::common::find(&t, "Expected Mean Squares");
+            let pos = row_keys(ems).iter().position(|k| k == effect).unwrap();
+            assert!(ems.rows[pos][1..].iter().all(|x| *x == Cell::Empty));
+        }
+    }
+}
+
+#[test]
+fn compatible_automatic_rows_reenter_with_their_displayed_coefficients() {
+    // When z is constant within cells the partial slopes are exact aliases.
+    // With xs in the last order the partial adjustment drops both slopes.
+    for (definition, design, method, ss) in [
+        ("130000000+2*h", "g*h g*z g h", 2, "Type II Sum of Squares"),
+        ("130000000+2*h", "g*h h g*z g", 2, "Type II Sum of Squares"),
+        (
+            "13000000000+10*h",
+            "g*h g*z g h",
+            2,
+            "Type II Sum of Squares",
+        ),
+        (
+            "130000000000+2000*h",
+            "g*h h g*z g",
+            2,
+            "Type II Sum of Squares",
+        ),
+        ("xs", "g g*z h g*h", 2, "Type II Sum of Squares"),
+        ("xs", "g g*z h g*h", 1, "Type I Sum of Squares"),
+    ] {
+        let model = format!(
+            "COMPUTE z={definition}.
+             UNIANOVA y1 BY g h WITH z /INTERCEPT=EXCLUDE /METHOD=SSTYPE({method})
+             /ROBUST /DESIGN={design}"
+        );
+        let t = crate::common::run_on(DATA, &format!("{model} /PRINT=TEST(LMATRIX)."));
+        for effect in ["h", "g * h"] {
+            let title = format!("Contrast Coefficients (L' Matrix): {effect}");
+            let table = crate::common::find(&t, &title);
+            let coefficients = table
+                .rows
+                .iter()
+                .map(|r| crate::common::num(&r[1]).to_string())
+                .collect::<Vec<_>>()
+                .join(" ");
+            let (engine, replay) = crate::common::engine_run_on(
+                DATA,
+                &format!("{model} /LMATRIX=ALL {coefficients}."),
+            );
+            assert!(
+                !engine
+                    .warnings()
+                    .iter()
+                    .any(|w| w.contains("not estimable")),
+                "{definition} {design} {effect}: {coefficients}"
+            );
+            same(
+                value(&replay, "Test Results", "Contrast", "Sum of Squares"),
+                value(&t, BETWEEN, effect, ss),
+                effect,
+            );
+            same(
+                value(&replay, "Robust Test Results", "Contrast", "F"),
+                value(&t, "Robust Tests of Between-Subjects Effects", effect, "F"),
+                effect,
+            );
+        }
+    }
+}
+
+#[test]
+fn an_outside_adjustment_can_still_add_a_compatible_direction() {
+    // z varies only in the second level of h. The first indicator is
+    // orthogonal to z. The interaction needs both levels and supplies
+    // the missing denominator for h. R QR gives SS, HC3 and Var(g*h).
+    let model = "COMPUTE z=(h=2)*xs.
+        UNIANOVA y1 BY g h WITH z /INTERCEPT=EXCLUDE /METHOD=SSTYPE(2)
+        /PRINT=TEST(LMATRIX) /DESIGN=g*h z h";
+    let (engine, t) = crate::common::engine_run_on(DATA, &format!("{model} /RANDOM=h."));
+    assert!(
+        engine
+            .warnings()
+            .iter()
+            .any(|w| w.contains("RANDOM") && w.contains("error term"))
+    );
+    same(
+        value(&t, BETWEEN, "h / Hypothesis", "Mean Square"),
+        1132.1661125,
+        "h",
+    );
+    same(
+        value(&t, "Expected Mean Squares", "h", "Var(g * h)"),
+        4.25,
+        "h",
+    );
+    let table = crate::common::find(&t, BETWEEN);
+    let pos = row_keys(table)
+        .iter()
+        .position(|k| k == "h / Error")
+        .unwrap();
+    assert!(table.rows[pos][2..].iter().all(|v| *v == Cell::Empty));
+    let (engine, t) = crate::common::engine_run_on(
+        DATA,
+        &format!(
+            "{model} /ROBUST
+        /LMATRIX='valid' h 1 0 g*h .375 0 .625 0 /LMATRIX='invalid' h 1 0."
+        ),
+    );
+    assert!(
+        engine
+            .warnings()
+            .iter()
+            .any(|w| w.contains("invalid") && w.contains("not estimable"))
+    );
+    let title = "Robust Tests of Between-Subjects Effects";
+    assert_eq!(row_keys(crate::common::find(&t, title)), ["h"]);
+    same(value(&t, title, "h", "F"), 1239.674988922101, "h");
+    same(
+        value(&t, "Robust Test Results", "Contrast", "F"),
+        1239.674988922101,
+        "valid",
+    );
+    assert_eq!(
+        value(
+            &t,
+            "Contrast Coefficients (L' Matrix): h",
+            "[h=1] (redundant)",
+            "L1"
+        ),
+        8.0
+    );
+}

@@ -344,11 +344,49 @@ impl Basis {
     }
 }
 
+/// A cross-product and the low part lost when rounding it to f64.
+#[derive(Clone, Copy, Default)]
+struct Product(f64, f64);
+
+impl Product {
+    fn new(x: f64) -> Self {
+        Self(x, 0.0)
+    }
+
+    fn parts(a: f64, b: f64) -> Self {
+        let sum = a + b;
+        let part = sum - a;
+        Self(sum, (a - (sum - part)) + (b - part))
+    }
+
+    fn plus(self, rhs: Self) -> Self {
+        let sum = Self::parts(self.0, rhs.0);
+        Self::parts(sum.0, sum.1 + (self.1 + rhs.1))
+    }
+
+    fn minus(self, rhs: Self) -> Self {
+        self.plus(Self(-rhs.0, -rhs.1))
+    }
+
+    fn times(self, rhs: Self) -> Self {
+        let product = self.0 * rhs.0;
+        let error = self.0.mul_add(rhs.0, -product);
+        Self::parts(product, error + (self.0 * rhs.1 + self.1 * rhs.0))
+    }
+
+    fn quotient(self, rhs: Self) -> Self {
+        let q = self.0 / rhs.0;
+        let remainder = self.minus(rhs.times(Self::new(q)));
+        Self::parts(q, remainder.0 / rhs.0)
+    }
+}
+
 pub(super) struct Comparisons<'a> {
     fit: &'a Fit,
     data: &'a Data,
     coordinates: std::cell::OnceCell<Coordinates>,
     products: std::cell::OnceCell<Matrix>,
+    full: std::cell::OnceCell<Result<Basis, &'static str>>,
 }
 
 impl<'a> Comparisons<'a> {
@@ -358,7 +396,164 @@ impl<'a> Comparisons<'a> {
             data,
             coordinates: std::cell::OnceCell::new(),
             products: std::cell::OnceCell::new(),
+            full: std::cell::OnceCell::new(),
         }
+    }
+
+    pub(super) fn automatic(
+        &self,
+        before: &Selection,
+        after: &Selection,
+        e: usize,
+        sstype: u8,
+        warnings: &mut Vec<String>,
+    ) -> Option<Matrix> {
+        let label = &self.fit.effects[e].label;
+        match self.outside_full(before, after) {
+            Ok(true) => {
+                warnings.push(format!(
+                    "GLM cannot use the automatic hypothesis for {label} because an added direction lies outside the retained full model. The partial comparison remains available."
+                ));
+                return None;
+            }
+            Ok(false) => {}
+            Err(reason) => warnings.push(format!(
+                "GLM could not verify the full-model hypothesis for {label} because {reason}."
+            )),
+        }
+        let l = if sstype == 1 {
+            self.fit.type1(e)
+        } else {
+            self.fit.type2(e)
+        };
+        if l.iter().any(|row| !self.fit.automatic_estimable(row)) {
+            if let Some(precise) = self.precise_rows(before, after) {
+                return Some(precise);
+            }
+            warnings.push(format!(
+                "GLM could not reproduce the automatic contrast for {label} at working precision."
+            ));
+        }
+        Some(l)
+    }
+
+    /// For nested partial fits, (I - P_before) Q_after spans exactly the
+    /// added directions. Only those directions must belong to the full fit.
+    /// An adjustment outside the full fit need not invalidate the test.
+    fn outside_full(&self, before: &Selection, after: &Selection) -> Result<bool, &'static str> {
+        let fit = self.fit;
+        if after.kept.iter().all(|&j| !fit.redundant[j])
+            || fit.type2_spans(
+                &fit.redundant.iter().map(|&r| !r).collect::<Vec<_>>(),
+                &after.swept,
+            )
+        {
+            return Ok(false);
+        }
+        let coords = self
+            .coordinates
+            .get_or_init(|| Coordinates::new(fit, self.data));
+        let full = self
+            .full
+            .get_or_init(|| {
+                // Use the fitted coordinates for all retained columns, including
+                // slopes whose centering parent is a sum of retained indicators.
+                let mut basis = Basis::default();
+                for j in (0..fit.p).filter(|&j| !fit.redundant[j]) {
+                    if !basis.add(coords.columns[j].clone(), coords.tolerance)? {
+                        return Err("a retained full-model direction could not be recovered");
+                    }
+                }
+                Ok(basis)
+            })
+            .as_ref()
+            .map_err(|&reason| reason)?;
+        let smaller = coords.basis(fit, before)?;
+        let larger = coords.basis(fit, after)?;
+        for (mut v, bound) in larger.q.into_iter().zip(larger.errors) {
+            let (size, error) = smaller.residual(&mut v, bound);
+            if !size.is_finite() || !error.is_finite() || error >= 1.0 {
+                return Err("rounding uncertainty prevents checking the added directions");
+            }
+            if size <= error {
+                continue;
+            }
+            // Both the vector and its uncertainty still have the scale
+            // of the original unit column. Propagate that bound through
+            // the full basis before comparing the two norms.
+            let (outside, error) = full.residual(&mut v, error);
+            if !outside.is_finite() || !error.is_finite() || error >= 1.0 {
+                return Err("rounding uncertainty prevents checking the added directions");
+            }
+            if outside > error {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Recompute X_added' W (I - P_before) X with compensated products
+    /// if a compatible row has lost digits. A one-ulp error in a cell
+    /// coefficient can be multiplied by a large aliased slope during
+    /// estimability checks. Use only the already selected partial pivots.
+    fn precise_rows(&self, before: &Selection, after: &Selection) -> Option<Matrix> {
+        if !after.kept.starts_with(&before.kept) {
+            return None;
+        }
+        let mut rows = vec![vec![Product::default(); self.fit.p]; after.kept.len()];
+        for i in 0..self.data.rows() {
+            let w = self.data.w(i);
+            if w > 0.0 {
+                let x = self.fit.row(self.data, i);
+                for (&j, row) in after.kept.iter().zip(&mut rows) {
+                    let a = Product::new(w).times(Product::new(x[j]));
+                    for (entry, &b) in row.iter_mut().zip(&x) {
+                        *entry = entry.plus(a.times(Product::new(b)));
+                    }
+                }
+            }
+        }
+        for (i, &j) in before.kept.iter().enumerate() {
+            let (done, rest) = rows.split_at_mut(i + 1);
+            let pivot = &done[i];
+            if pivot[j].0 <= 0.0 {
+                return None;
+            }
+            for row in rest {
+                let multiplier = row[j].quotient(pivot[j]);
+                for (value, &term) in row.iter_mut().zip(pivot) {
+                    *value = value.minus(multiplier.times(term));
+                }
+                row[j] = Product::default();
+            }
+        }
+        rows.iter()
+            .zip(&after.kept)
+            .skip(before.kept.len())
+            .map(|(row, &j)| {
+                let diagonal = row[j];
+                if !diagonal.0.is_finite() || diagonal.0 <= 0.0 {
+                    return None;
+                }
+                let l: Vec<_> = row.iter().map(|v| v.0).collect();
+                if self.fit.automatic_estimable(&l) {
+                    return Some(l);
+                }
+                // Unit coefficients on different free parameters give
+                // equivalent contrasts but round differently in f64. Start
+                // with the largest to avoid unnecessary magnification.
+                let mut scales: Vec<_> = row
+                    .iter()
+                    .zip(&self.fit.redundant)
+                    .filter_map(|(&value, &alias)| (!alias && value.0 != 0.0).then_some(value))
+                    .collect();
+                scales.sort_by(|a, b| b.0.abs().total_cmp(&a.0.abs()));
+                scales.into_iter().find_map(|scale| {
+                    let unit: Vec<_> = row.iter().map(|v| v.quotient(scale).0).collect();
+                    self.fit.automatic_estimable(&unit).then_some(unit)
+                })
+            })
+            .collect()
     }
 
     fn compare(

@@ -803,6 +803,10 @@ impl Fit {
         })
     }
 
+    fn automatic_estimable(&self, row: &[f64]) -> bool {
+        self.rank == self.p || self.estimable(row, self.h_kept.get_or_init(|| self.work_out_h()))
+    }
+
     /// The hypothesis matrix of Type I for effect `e`: its rows of X'WX after sweeping the
     /// columns of the effects before it, with those columns set to 0. The row of a redundant
     /// column is a combination of the rows before it and is left out.
@@ -2513,40 +2517,74 @@ fn effect_sscp(
     sstype: u8,
     warnings: &mut Vec<String>,
 ) -> Vec<(Matrix, f64)> {
+    effect_tests(fit, data, sstype, false, warnings).sscp
+}
+
+#[derive(Default)]
+pub(crate) struct EffectTests {
+    pub(crate) sscp: Vec<(Matrix, f64)>,
+    // When requested, Some for a usable full-model hypothesis, including
+    // an empty matrix for a redundant effect. SSCP can be valid on its own.
+    pub(crate) automatic: Vec<Option<Matrix>>,
+}
+
+fn effect_tests(
+    fit: &Fit,
+    data: &Data,
+    sstype: u8,
+    automatic: bool,
+    warnings: &mut Vec<String>,
+) -> EffectTests {
     use partial::{Comparisons, Selection};
-    let n_eff = fit.effects.len();
     let comparisons = Comparisons::new(fit, data);
+    let mut tests = EffectTests::default();
+    let mut partial = |e: usize, before: &Selection, after: &Selection| {
+        let effect = &fit.effects[e];
+        let (ss, df) = comparisons.test(before, after, effect, warnings);
+        tests.sscp.push((ss, df));
+        if automatic {
+            let l = if !df.is_finite() {
+                None
+            } else if df == 0.0 {
+                Some(Vec::new())
+            } else {
+                comparisons.automatic(before, after, e, sstype, warnings)
+            };
+            tests.automatic.push(l);
+        }
+    };
     match sstype {
         1 => {
             let mut order = Vec::new();
             let mut before = Selection::new(fit, &[]);
-            let mut out = Vec::new();
-            for e in &fit.effects {
-                order.extend(e.range());
+            for (e, effect) in fit.effects.iter().enumerate() {
+                order.extend(effect.range());
                 let after = Selection::new(fit, &order);
-                out.push(comparisons.test(&before, &after, e, warnings));
+                partial(e, &before, &after);
                 before = after;
             }
-            out
         }
-        2 => (0..n_eff)
-            .map(|e| {
-                let effect = &fit.effects[e];
+        2 => {
+            for (e, effect) in fit.effects.iter().enumerate() {
                 let mut order = fit.type2_before(e);
                 let before = Selection::new(fit, &order);
                 order.extend(effect.range());
                 let after = Selection::new(fit, &order);
-                comparisons.test(&before, &after, effect, warnings)
-            })
-            .collect(),
-        _ => (0..n_eff)
-            .map(|e| {
+                partial(e, &before, &after);
+            }
+        }
+        _ => {
+            for e in 0..fit.effects.len() {
                 let l = fit.type34(e, sstype == 4);
                 let (ss, df) = fit.hypothesis(&l, None, None);
-                (ss, df as f64)
-            })
-            .collect(),
+                tests.sscp.push((ss, df as f64));
+                if automatic {
+                    tests.automatic.push(Some(l));
+                }
+            }
+        }
     }
+    tests
 }
 
 fn flags_of(command: &Glm) -> Flags {
@@ -2587,9 +2625,11 @@ fn univariate(
             None => warnings.push("Levene's test needs at least one factor".into()),
         }
     }
-    let sscp = effect_sscp(fit, d, command.sstype, warnings);
+    let automatic = command.print.lmatrix || command.robust.is_some() || !command.random.is_empty();
+    let tests = effect_tests(fit, d, command.sstype, automatic, warnings);
+    let sscp = &tests.sscp;
     if command.random.is_empty() {
-        let (mut table, r2) = between_subjects(command, d, fit, &flags, &sscp);
+        let (mut table, r2) = between_subjects(command, d, fit, &flags, sscp);
         table.caption = Some(format!(
             "Dependent Variable: {dependent}. Type {} sums of squares. {r2}.{}",
             roman(command.sstype),
@@ -2598,7 +2638,7 @@ fn univariate(
         out.push(table);
     } else {
         out.extend(crate::glm_random::random_tables(
-            command, d, fit, dependent, warnings, &sscp,
+            command, d, fit, dependent, warnings, &tests,
         )?);
     }
     if command.print.parameter {
@@ -2618,7 +2658,12 @@ fn univariate(
         let psi = robust_covariance(d, fit, hc);
         out.push(robust_parameter_table(command, d, fit, dependent, hc, &psi));
         out.push(robust_effects_table(
-            command, fit, dependent, hc, &psi, &sscp,
+            command,
+            fit,
+            dependent,
+            hc,
+            &psi,
+            &tests.automatic,
         ));
         robust_flags = Some(Flags {
             psi: Some(psi),
@@ -2631,7 +2676,7 @@ fn univariate(
     out.extend(heteroskedasticity_tests(
         command, d, fit, dependent, warnings,
     )?);
-    out.extend(design_matrix_tables(command, d, fit, &sscp));
+    out.extend(design_matrix_tables(command, d, fit, &tests.automatic));
     for (what, given) in [
         ("MMATRIX", command.mmatrix.is_some()),
         ("PRINT RSSCP", command.print.rsscp),
@@ -2664,7 +2709,7 @@ fn univariate(
             warnings,
         )?);
     }
-    out.extend(error_term_tests(command, d, fit, &sscp, warnings)?);
+    out.extend(error_term_tests(command, d, fit, sscp, warnings)?);
     out.extend(means_and_posthoc(
         command, d, fit, dependent, &flags, label_of, warnings,
     )?);
@@ -3228,14 +3273,36 @@ pub(crate) fn l_prime_table(
     columns: Vec<String>,
     rows: &[Vec<f64>],
 ) -> Table {
-    let names = parameter_labels(d, fit);
-    let mut heads = plain(&["Parameter"]);
-    heads.extend(columns.into_iter().map(|c| (String::new(), c)));
-    // rounding residue of the sweeps goes: 0.49999999999999994 is 0.5
+    coefficient_table(d, fit, title, caption, columns, rows, false)
+}
+
+fn coefficient_table(
+    d: &Data,
+    fit: &Fit,
+    title: &str,
+    caption: String,
+    columns: Vec<String>,
+    rows: &[Vec<f64>],
+    automatic: bool,
+) -> Table {
     let snap = |v: f64| {
         let r = (v * 1e12).round() / 1e12;
         if r.abs() < 1e-9 { 0.0 } else { r }
     };
+    // Small changes in one cell can be magnified by a large slope
+    // alias. Keep the whole contrast intact when that would happen.
+    let precise: Vec<_> = rows
+        .iter()
+        .map(|row| {
+            automatic && {
+                let rounded: Vec<_> = row.iter().copied().map(snap).collect();
+                rounded.iter().all(|&x| x == 0.0) || !fit.automatic_estimable(&rounded)
+            }
+        })
+        .collect();
+    let names = parameter_labels(d, fit);
+    let mut heads = plain(&["Parameter"]);
+    heads.extend(columns.into_iter().map(|c| (String::new(), c)));
     let body = (0..fit.p)
         .map(|j| {
             let mut row = vec![text(if fit.redundant[j] {
@@ -3243,7 +3310,11 @@ pub(crate) fn l_prime_table(
             } else {
                 names[j].clone()
             })];
-            row.extend(rows.iter().map(|l| number(Some(snap(l[j])))));
+            row.extend(
+                rows.iter()
+                    .zip(&precise)
+                    .map(|(l, &raw)| number(Some(if raw { l[j] } else { snap(l[j]) }))),
+            );
             row
         })
         .collect();
@@ -3265,23 +3336,23 @@ fn l_prime_of_rows(d: &Data, fit: &Fit, title: &str, l: &[(String, Vec<f64>)]) -
 
 /// PRINT GEF and TEST(LMATRIX): the general estimable function, and the L' matrix of every
 /// effect of the design by the sum of squares type of the analysis.
-fn design_matrix_tables(command: &Glm, d: &Data, fit: &Fit, sscp: &[(Matrix, f64)]) -> Vec<Table> {
+fn design_matrix_tables(
+    command: &Glm,
+    d: &Data,
+    fit: &Fit,
+    automatic: &[Option<Matrix>],
+) -> Vec<Table> {
     let mut out = Vec::new();
     if command.print.lmatrix {
         for (e, effect) in fit.effects.iter().enumerate() {
-            if !sscp[e].1.is_finite() {
+            let Some(l) = &automatic[e] else {
                 continue;
-            }
-            let l = match command.sstype {
-                1 => fit.type1(e),
-                2 => fit.type2(e),
-                other => fit.type34(e, other == 4),
             };
             if l.is_empty() {
                 continue;
             }
             let columns = (1..=l.len()).map(|i| format!("L{i}")).collect();
-            out.push(l_prime_table(
+            out.push(coefficient_table(
                 d,
                 fit,
                 &format!("Contrast Coefficients (L' Matrix): {}", effect.label),
@@ -3291,7 +3362,8 @@ fn design_matrix_tables(command: &Glm, d: &Data, fit: &Fit, sscp: &[(Matrix, f64
                     effect.label
                 ),
                 columns,
-                &l,
+                l,
+                true,
             ));
         }
     }
@@ -3746,20 +3818,13 @@ fn robust_effects_table(
     dependent: &str,
     hc: u8,
     psi: &Matrix,
-    sscp: &[(Matrix, f64)],
+    automatic: &[Option<Matrix>],
 ) -> Table {
     let (b, _) = fit.working_model();
     let origin = fit.working_origin(0);
     let groups: Vec<(String, Matrix, Vec<f64>)> = (0..fit.effects.len())
         .filter_map(|e| {
-            if !sscp[e].1.is_finite() {
-                return None;
-            }
-            let l = match command.sstype {
-                1 => fit.type1(e),
-                2 => fit.type2(e),
-                t => fit.type34(e, t == 4),
-            };
+            let l = automatic[e].as_ref()?;
             if l.is_empty() {
                 return None;
             }
@@ -6345,13 +6410,13 @@ fn original_dependent_tables(
             .collect();
         out.push(merge(tables, texts, false, "Dependent Variable"));
     }
-    let sscp = if print.sscp || print.lmatrix {
-        effect_sscp(&fit, d, command.sstype, warnings)
+    let tests = if print.sscp || print.lmatrix {
+        effect_tests(&fit, d, command.sstype, print.lmatrix, warnings)
     } else {
-        Vec::new()
+        EffectTests::default()
     };
     if let Some((d0, f0)) = parts.first() {
-        out.extend(design_matrix_tables(command, d0, f0, &sscp));
+        out.extend(design_matrix_tables(command, d0, f0, &tests.automatic));
     }
     if print.lof {
         let tables = parts
@@ -6362,7 +6427,7 @@ fn original_dependent_tables(
         out.push(merge(tables, texts, true, "Dependent Variable"));
     }
     if print.sscp {
-        out.push(sscp_table(&fit, &sscp, texts, command.sstype));
+        out.push(sscp_table(&fit, &tests.sscp, texts, command.sstype));
     }
     if print.rsscp {
         out.extend(residual_tables(&fit, texts, &design));
@@ -7708,10 +7773,10 @@ impl Engine {
                 ),
             }
         }
-        let sscp = effect_sscp(&fit, d, command.sstype, warnings);
+        let tests = effect_tests(&fit, d, command.sstype, command.print.lmatrix, warnings);
         let reference = fit.raw();
         let mut rows = Vec::new();
-        for (e, (sh, l)) in fit.effects.iter().zip(&sscp) {
+        for (e, (sh, l)) in fit.effects.iter().zip(&tests.sscp) {
             for (i, mut row) in multivariate_rows(sh, &fit.s, &reference, *l, dfe, &flags)
                 .into_iter()
                 .enumerate()
@@ -7773,7 +7838,7 @@ impl Engine {
         }
         // the design is the same for every dependent: the matrices of the first one
         if let Some((d0, f0)) = parts.first() {
-            out.extend(design_matrix_tables(command, d0, f0, &sscp));
+            out.extend(design_matrix_tables(command, d0, f0, &tests.automatic));
         }
         if command.print.lof {
             let tables = parts
@@ -7787,7 +7852,7 @@ impl Engine {
             out.extend(heteroskedasticity_tests(command, dj, fj, dep, warnings)?);
         }
         if command.print.sscp {
-            out.push(sscp_table(&fit, &sscp, texts, command.sstype));
+            out.push(sscp_table(&fit, &tests.sscp, texts, command.sstype));
         }
         if command.print.rsscp {
             out.extend(residual_tables(&fit, texts, &design));
