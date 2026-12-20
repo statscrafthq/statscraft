@@ -58,6 +58,7 @@ use statscraft_syntax::{
     IgraphBands, IgraphElement as E, IgraphFit, IgraphKernel, IgraphOrder, IgraphOrderBy,
     IgraphRole, IgraphSpike, IgraphVar, VarItem,
 };
+use std::borrow::Cow;
 
 fn fail<T>(message: impl Into<String>) -> Result<T, Error> {
     Err(Error(format!("IGRAPH: {}", message.into())))
@@ -646,24 +647,18 @@ fn bandwidth(points: &[&Point]) -> Option<f64> {
     })
 }
 
-fn support_gaps(points: &[&Point], h: f64, kernel: IgraphKernel) -> Vec<[f64; 2]> {
+fn within_support(h: f64, kernel: IgraphKernel) -> impl Fn(f64, f64, f64) -> bool {
     let scale = unit_scale(h).min(1.0);
-    let h = h * scale;
     let radius = match kernel {
-        IgraphKernel::Uniform => 3f64.sqrt() * h,
-        IgraphKernel::Epanechnikov => 5f64.sqrt() * h,
-        IgraphKernel::Normal => return Vec::new(),
+        IgraphKernel::Uniform => 3f64.sqrt() * (h * scale),
+        IgraphKernel::Epanechnikov => 5f64.sqrt() * (h * scale),
+        IgraphKernel::Normal => f64::INFINITY,
     };
-    let mut xs: Vec<_> = points.iter().map(|p| p.x).collect();
-    xs.sort_unstable_by(f64::total_cmp);
-    xs.windows(2)
-        .filter(|pair| {
-            let span = pair[1] * scale - pair[0] * scale;
-            // Only the uniform kernel has positive weight at a touching endpoint.
-            span > 2.0 * radius || (span == 2.0 * radius && kernel == IgraphKernel::Epanechnikov)
-        })
-        .map(|pair| [pair[0], pair[1]])
-        .collect()
+    move |a, b, radii| {
+        let span = (b * scale - a * scale).abs();
+        // Only the uniform kernel has positive weight at a touching endpoint.
+        span < radii * radius || (span == radii * radius && kernel != IgraphKernel::Epanechnikov)
+    }
 }
 
 /// The local linear fit at `x0`: the least squares line of the points weighted by the kernel
@@ -789,41 +784,49 @@ fn fitted(
         if points.iter().all(|p| p.x == points[0].x) {
             return None;
         }
-        // the curve on a fine grid, broken where no point is near enough to weigh
         let mut paths = Vec::new();
-        let mut run = Vec::new();
-        let mut gaps = support_gaps(points, h, kernel).into_iter().peekable();
         let mut xs = grid(points, 100);
         xs.dedup();
         let mut unavailable = false;
-        let mut at = |x| {
-            local_fit(points, x, h, kernel).filter(|v| {
+        let mut at = |part: &[&Point], x| {
+            local_fit(part, x, h, kernel).filter(|v| {
                 unavailable |= !v.is_finite();
                 v.is_finite()
             })
         };
-        for x in xs {
-            let y = at(x);
-            // Compare distances to avoid rounding the midpoint on translated axes.
-            let mut split = y.is_none();
-            while gaps
-                .next_if(|[left, right]| x - left >= right - x)
-                .is_some()
-            {
-                split = true;
-            }
-            if split {
-                if run.len() > 1 {
-                    paths.push(path(std::mem::take(&mut run), false));
-                }
-                run.clear();
-            }
-            if let Some(y) = y {
-                run.push([x, y]);
-            }
+        let within = within_support(h, kernel);
+        let mut ordered = Cow::Borrowed(points);
+        if kernel != IgraphKernel::Normal {
+            ordered.to_mut().sort_by(|a, b| a.x.total_cmp(&b.x));
         }
-        if run.len() > 1 {
-            paths.push(path(run, false));
+        for part in ordered.chunk_by(|a, b| within(a.x, b.x, 2.0)) {
+            let lo = part[0].x;
+            let hi = part[part.len() - 1].x;
+            let mut samples = Cow::Borrowed(xs.as_slice());
+            if kernel != IgraphKernel::Normal {
+                let start = xs.partition_point(|&x| x < lo && !within(x, lo, 1.0));
+                let end = xs.partition_point(|&x| x <= hi || within(x, hi, 1.0));
+                samples = Cow::Borrowed(&xs[start..end]);
+                // A distant point can leave an entire cluster between grid positions.
+                if lo != hi && samples.len() < 2 {
+                    let mut local = grid(part, 100);
+                    local.dedup();
+                    samples = Cow::Owned(local);
+                }
+            }
+            let mut run = Vec::new();
+            for &x in samples.iter() {
+                if let Some(y) = at(part, x) {
+                    run.push([x, y]);
+                } else if run.len() > 1 {
+                    paths.push(path(std::mem::take(&mut run), false));
+                } else {
+                    run.clear();
+                }
+            }
+            if run.len() > 1 {
+                paths.push(path(run, false));
+            }
         }
         let missing = if paths.is_empty() {
             ", no connected fit at this bandwidth"
@@ -831,7 +834,7 @@ fn fitted(
             ""
         };
         if spike {
-            paths.extend(spikes_to(points, at));
+            paths.extend(spikes_to(points, |x| at(points, x)));
         }
         let range = if unavailable {
             ", some fitted values outside the numeric range"
@@ -872,12 +875,20 @@ fn fitted(
     let fitted_y = |x| y_axis.base + rise(x);
     let predict = |x| fitted_y(x) / y_axis.scale;
     let intercept = fitted_y(0.0);
-    let raw_slope = scale(slope, exponent(x_axis.scale) - exponent(y_axis.scale));
+    let shift = exponent(x_axis.scale) - exponent(y_axis.scale);
+    let raw_slope = scale(slope, shift);
+    let loses_precision = raw_slope.is_subnormal() && {
+        let rounded = scale(raw_slope, -shift);
+        grid(points, 1).iter().any(|&x| {
+            (y_axis.base + (y_axis.offset + rounded * dx(x))) / y_axis.scale != predict(x)
+        })
+    };
     let raw_intercept = predict(0.0);
     let center = x_axis.mean();
     let representable = |v: f64, raw: f64| raw.is_finite() && (raw != 0.0 || v == 0.0);
     let mut paths = Vec::new();
-    let (line, mut note) = if representable(slope, raw_slope)
+    let (line, mut note) = if !loses_precision
+        && representable(slope, raw_slope)
         && representable(intercept, raw_intercept)
     {
         let mut line = ReferenceLine {
@@ -930,8 +941,13 @@ fn fitted(
         };
         (Some(line), note)
     } else {
+        let reason = if loses_precision {
+            "slope loses precision in the original units"
+        } else {
+            "coefficients outside the numeric range"
+        };
         let mut note = format!(
-            "y * {:e} = {:e} + {slope:e} (x * {:e} - {:e}), coefficients outside the numeric range",
+            "y * {:e} = {:e} + {slope:e} (x * {:e} - {:e}), {reason}",
             y_axis.scale,
             fitted_y(center),
             x_axis.scale,
@@ -1461,15 +1477,15 @@ fn compact_support_tracks_touching_and_overlapping_neighborhoods() {
         });
         let points: Vec<_> = cases.iter().collect();
         let h = 1.0 / root;
-        let gaps = support_gaps(&points, h, kernel);
+        let joins = within_support(h, kernel);
         let at_touch = local_fit(&points, 4.0, h, kernel);
         if kernel == IgraphKernel::Uniform {
-            assert!(gaps.is_empty());
+            assert!(joins(3.0, 5.0, 2.0));
             assert_eq!(at_touch, Some(1.0));
         } else {
-            assert_eq!(gaps, [[3.0, 5.0]]);
+            assert!(!joins(3.0, 5.0, 2.0));
             assert_eq!(at_touch, None);
         }
-        assert_eq!(support_gaps(&points, 0.9 * h, kernel), [[3.0, 5.0]]);
+        assert!(!within_support(0.9 * h, kernel)(3.0, 5.0, 2.0));
     }
 }

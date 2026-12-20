@@ -259,8 +259,19 @@ fn points(
         ChartKind::ConfidenceEllipse => top,
         _ => d.swatches(chart.legend.as_deref(), &names, &colors, top),
     };
-    let x_axis = Axis::new(x_lo, x_hi, chart.category_axis.maximum, Unit::Plain);
-    let y_axis = Axis::new(y_lo, y_hi, chart.value_axis.maximum, Unit::Plain);
+    let axis = |lo, hi, settings: &crate::chart::Axis| {
+        let minimum = settings
+            .minimum
+            .filter(|&m| chart.kind == ChartKind::Scatter && m <= lo);
+        let mut axis = Axis::new(minimum.unwrap_or(lo), hi, settings.maximum, Unit::Plain);
+        if let Some(m) = minimum.filter(|&m| m < axis.hi) {
+            axis.lo = m;
+            axis.ticks.retain(|&t| t >= m);
+        }
+        axis
+    };
+    let x_axis = axis(x_lo, x_hi, &chart.category_axis);
+    let y_axis = axis(y_lo, y_hi, &chart.value_axis);
     let (frame, bottom) = Frame::new(d, chart, top, Along::Numbers(x_axis), y_axis, false);
     let along = frame.along.as_ref()?;
     let at = |[x, y]: [f64; 2]| [along.at(x, frame.x0, frame.x1), frame.value(y)];

@@ -1503,6 +1503,17 @@ fn translated_limits_round_after_adding_the_half_width() {
     }
 }
 
+fn fitted_ends(chart: &Chart) -> [f64; 2] {
+    let layer = &chart.vega_lite()["layer"][1];
+    [0, 1].map(|i| {
+        if layer["mark"]["type"] == "rule" {
+            layer["encoding"][["y", "y2"][i]]["datum"].as_f64().unwrap()
+        } else {
+            layer["data"]["values"][i]["y"].as_f64().unwrap()
+        }
+    })
+}
+
 #[test]
 fn finite_extreme_axes_keep_the_points_and_fit_inside_the_picture() {
     use statscraft_engine::picture::{Paper, Shape, chart_svg, scene};
@@ -1522,7 +1533,7 @@ fn finite_extreme_axes_keep_the_points_and_fit_inside_the_picture() {
                 .map(|v| format!("{:e} {:e}\n", v * x, v * sign * y))
                 .collect();
             let chart = one(&format!(
-                "DATA LIST FREE /x y.\nBEGIN DATA\n{rows}END DATA.\nIGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /FITLINE METHOD={fit}."
+                "DATA LIST FREE /x y.\nBEGIN DATA\n{rows}END DATA.\nIGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /FITLINE METHOD={fit} SPIKE=ON."
             ));
             let svg = chart_svg(&chart, Paper::Light).unwrap();
             assert!(
@@ -1550,12 +1561,15 @@ fn finite_extreme_axes_keep_the_points_and_fit_inside_the_picture() {
                     "{fit} {x:e} {y:e} {dots:?} {ends:?}"
                 );
             }
-            let spec = chart.vega_lite();
-            for (i, side) in [-1.0, 1.0].into_iter().enumerate() {
-                let v = spec["layer"][1]["data"]["values"][i]["y"].as_f64().unwrap();
-                let want = if fit == "MEAN" { 0.0 } else { side * sign };
-                assert!((v / y - want).abs() < 1e-14);
-            }
+            let Some(Plot::Points { paths, .. }) = &chart.plot else {
+                panic!()
+            };
+            let spikes: Vec<_> = paths
+                .iter()
+                .filter(|p| p.thin)
+                .map(|p| xy(p)[1][1])
+                .collect();
+            assert_eq!(fitted_ends(&chart), [spikes[2], spikes[0]]);
         }
     }
 }
@@ -1570,11 +1584,12 @@ fn a_nonzero_anchor_can_be_more_than_one_float_range_from_an_endpoint() {
         let chart = one(&format!(
             "DATA LIST FREE /x y.\nBEGIN DATA\n{rows}\nEND DATA.\nIGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /FITLINE METHOD=REGRESSION LINEAR SPIKE=ON."
         ));
-        let spec = chart.vega_lite();
-        let ends = &spec["layer"][1]["data"]["values"];
-        for (i, want) in [1.0, -1.0].into_iter().enumerate() {
-            assert!((ends[i]["y"].as_f64().unwrap() - want).abs() < 1e-14);
-        }
+        let Some(Plot::Points { paths, .. }) = &chart.plot else {
+            panic!()
+        };
+        let mut fitted: Vec<_> = paths.iter().filter(|p| p.thin).map(|p| xy(p)[1]).collect();
+        fitted.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        assert_eq!(fitted_ends(&chart), [fitted[0][1], fitted[2][1]]);
         let picture = scene(&chart, 640.0, Paper::Light).unwrap();
         let mut dots: Vec<_> = picture
             .shapes
@@ -1593,5 +1608,120 @@ fn a_nonzero_anchor_can_be_more_than_one_float_range_from_an_endpoint() {
                 .iter()
                 .any(|s| matches!(s,Shape::Line{points,width:1.5,..} if *points==dots))
         );
+    }
+}
+
+#[test]
+fn compact_curves_cover_clusters_missed_by_the_global_grid() {
+    for kernel in ["UNIFORM", "EPANECHNIKOV"] {
+        for (xs, multiplier, starts) in [
+            (vec![0, 1, 2, 3, 10000], 1.0, vec![0]),
+            (vec![-10000, 0, 1, 2, 3], 1.0, vec![0]),
+            (vec![-10000, 0, 1, 2, 3, 20000], 1.0, vec![0]),
+            (
+                vec![22, 1, -10000, 0, 3, 21, 23, 1, 2, 20000, 20],
+                0.1,
+                vec![0, 20],
+            ),
+        ] {
+            let rows: String = xs.iter().map(|x| format!("{x} {}\n", 3 * x + 2)).collect();
+            let chart = one(&format!(
+                "DATA LIST FREE /x y.\nBEGIN DATA\n{rows}END DATA.\nIGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /FITLINE METHOD=LLR {kernel} X1MULTIPLIER={multiplier}."
+            ));
+            let Some(Plot::Points { paths, .. }) = chart.plot else {
+                panic!()
+            };
+            assert_eq!(paths.len(), starts.len(), "{kernel} {xs:?}");
+            for (p, start) in paths.iter().zip(starts) {
+                let v = xy(p);
+                assert_eq!(v.len(), 101);
+                assert_eq!(v[0][0], f64::from(start));
+                assert_eq!(v[100][0], f64::from(start + 3));
+                assert!(v.windows(2).all(|p| p[0][0] < p[1][0]));
+                assert!(v.iter().all(|[x, y]| (y - (3.0 * x + 2.0)).abs() < 1e-10));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_subnormal_slope_must_reproduce_the_fitted_endpoints() {
+    let high = 2f64.powi(1023);
+    for method in ["ORIGIN LINEAR", "REGRESSION LINEAR"] {
+        for sign in [1.0, -1.0] {
+            for (x, y, exact) in [(1e308, 3e-16, false), (high, 2f64.powi(-51), true)] {
+                let chart = one(&format!(
+                    "DATA LIST FREE /x y.\nBEGIN DATA\n0 0\n{x:e} {:e}\nEND DATA.\nIGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /FITLINE METHOD={method} SPIKE=ON.",
+                    sign * y
+                ));
+                let Some(Plot::Points { lines, paths, .. }) = &chart.plot else {
+                    panic!()
+                };
+                let note = chart.footnote.as_ref().unwrap();
+                if exact {
+                    assert_eq!(lines.len(), 1, "{note}");
+                    assert_eq!(lines[0].slope, sign * f64::from_bits(1));
+                    assert_eq!(paths.len(), 2);
+                } else {
+                    assert!(lines.is_empty(), "{note}");
+                    assert_eq!(paths.len(), 3);
+                    assert!(!paths[0].thin);
+                    assert_eq!(xy(&paths[0])[1], xy(paths.last().unwrap())[1]);
+                    assert!(note.contains("precision"), "{note}");
+                }
+                assert_eq!(xy(paths.last().unwrap())[1][1], sign * y);
+                assert_eq!(fitted_ends(&chart), [0.0, sign * y]);
+            }
+        }
+    }
+}
+
+#[test]
+fn subnormal_rise_on_neighboring_large_coordinates() {
+    let x = 2f64.powi(1023);
+    let next = x.next_up();
+    for rise in [0.75, -0.75].map(|v| v * 2f64.powi(-103)) {
+        let chart = one(&format!(
+            "DATA LIST FREE /x y.\nBEGIN DATA\n{next:e} {rise:e}\n{x:e} 0\nEND DATA.\nIGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /FITLINE METHOD=REGRESSION LINEAR SPIKE=ON."
+        ));
+        assert_eq!(fitted_ends(&chart), [0.0, rise]);
+    }
+}
+
+#[test]
+fn scatter_corner_spikes_use_the_inherited_bounds() {
+    use statscraft_engine::picture::{Paper, Shape, scene};
+    let mut chart = one(
+        "DATA LIST FREE /x y.\nBEGIN DATA\n20 40\n22 42\nEND DATA.\nIGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /SPIKE CORNER.",
+    );
+    for (lo, hi) in [(0.0, 50.0), (3.25, 44.75)] {
+        chart.category_axis.minimum = Some(lo);
+        chart.category_axis.maximum = Some(hi);
+        chart.value_axis.minimum = Some(lo);
+        chart.value_axis.maximum = Some(hi);
+        let picture = scene(&chart, 640.0, Paper::Light).unwrap();
+        let dots: Vec<_> = picture
+            .shapes
+            .iter()
+            .filter_map(|s| match s {
+                Shape::Circle { center, .. } => Some(*center),
+                _ => None,
+            })
+            .collect();
+        let spike = picture
+            .shapes
+            .iter()
+            .find_map(|s| match s {
+                Shape::Line { points, .. } if points[0] == dots[0] => Some(points),
+                _ => None,
+            })
+            .unwrap();
+        for (axis, value) in [20.0, 40.0].into_iter().enumerate() {
+            let delta = dots[1][axis] - dots[0][axis];
+            assert!(
+                ((dots[0][axis] - spike[1][axis]) / delta - ((value - lo) / 2.0) as f32).abs()
+                    < 1e-4
+            );
+        }
     }
 }
