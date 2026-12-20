@@ -817,6 +817,51 @@ fn rotated_tables(
     }
 }
 
+/// OUTFILE MODEL: our own JSON model file of one analysis block. The group variable and its
+/// values, the variables of the functions, the unstandardized coefficients and constant of each
+/// function, the group centroids and the priors; with SEPARATE also, per group, the inverse of
+/// the covariance matrix of the functions (zero where a function is left out) and its
+/// determinant. A case goes to the group with the largest prior times exp(-chi / 2), chi its
+/// squared distance to the centroid (SEPARATE: through the inverse, and divided by the square
+/// root of the determinant).
+fn model_json(
+    analysis: usize,
+    (group, group_values): (&str, &[f64]),
+    variables: &[&str],
+    (b, constant): (&[Vec<f64>], &[f64]),
+    centroids: &[Vec<f64>],
+    priors: &[f64],
+    separate: Option<&[(Matrix, f64, usize)]>,
+) -> serde_json::Value {
+    let functions: Vec<serde_json::Value> = b
+        .iter()
+        .zip(constant)
+        .map(|(coefficients, constant)| {
+            serde_json::json!({ "coefficients": coefficients, "constant": constant })
+        })
+        .collect();
+    let mut model = serde_json::json!({
+        "format": "statscraft-discriminant-model",
+        "version": 1,
+        "analysis": analysis,
+        "groups": { "variable": group, "values": group_values },
+        "variables": variables,
+        "functions": functions,
+        "centroids": centroids,
+        "priors": priors,
+        "classify": if separate.is_some() { "separate" } else { "pooled" },
+    });
+    if let Some(groups) = separate {
+        model["separate"] = groups
+            .iter()
+            .map(|(inverse, determinant, _)| {
+                serde_json::json!({ "inverse": inverse, "determinant": determinant })
+            })
+            .collect();
+    }
+    model
+}
+
 /// The correlation of variables `a` and `b` from a scatter matrix: 1 on the diagonal and 0 with a
 /// variable that does not vary, whose correlation is undefined.
 fn correlation(sscp: &Matrix, a: usize, b: usize) -> f64 {
@@ -927,6 +972,11 @@ impl Engine {
             None => None,
         };
         let matrix_is_data = command.matrix.input == Some(None);
+        if self.split_group.is_some() && command.analyses.iter().any(|a| a.model_file.is_some()) {
+            return Err(Error(
+                "DISCRIMINANT: OUTFILE cannot be used under SPLIT FILE".into(),
+            ));
+        }
         if matrix.is_some() && command.statistics.crossvalid {
             return Err(Error(
                 "DISCRIMINANT: CROSSVALID leaves each case out of its own analysis, and MATRIX=IN has no cases to leave out"
@@ -1110,6 +1160,8 @@ impl Engine {
         let mut saves: Vec<(String, String, Vec<Option<f64>>, bool)> = Vec::new();
         // the matrix file waits until the loop no longer borrows the engine
         let mut matrix_files = Vec::new();
+        // OUTFILE MODEL of each block, written after the loop as well
+        let mut model_files: Vec<(String, serde_json::Value)> = Vec::new();
         for (number_of, options) in command.analyses.iter().enumerate() {
             let analysis_number = number_of + 1;
             // the variables of the block with their levels, in the order of ANALYSIS
@@ -1296,8 +1348,13 @@ impl Engine {
                 set
             };
             if set.is_empty() {
+                let unwritten = if options.model_file.is_some() {
+                    " and its OUTFILE is not written"
+                } else {
+                    ""
+                };
                 warnings.push(format!(
-                    "DISCRIMINANT: analysis {analysis_number} entered no variable, so no functions are computed"
+                    "DISCRIMINANT: analysis {analysis_number} entered no variable, so no functions are computed{unwritten}"
                 ));
                 continue;
             }
@@ -1680,6 +1737,22 @@ impl Engine {
                     Some(out)
                 }
             };
+            if let Some(file) = &options.model_file {
+                model_files.push((
+                    file.clone(),
+                    model_json(
+                        analysis_number,
+                        (group_var.name(), group_values.as_slice()),
+                        &set.iter()
+                            .map(|&i| variables[block[i].0].name())
+                            .collect::<Vec<_>>(),
+                        (b.as_slice(), constant.as_slice()),
+                        &centroids,
+                        &priors,
+                        separate.as_deref(),
+                    ),
+                ));
+            }
             let classify = |x: &[f64]| -> Classified {
                 let f = score(x);
                 let parts: Vec<(f64, f64)> = (0..g)
@@ -2143,6 +2216,14 @@ impl Engine {
             self.warn(warning);
         }
         self.matrix_parts.1.extend(matrix_files);
+        self.check_model_outputs(
+            model_files.iter().map(|(file, _)| file.as_str()),
+            command
+                .matrix
+                .output
+                .as_ref()
+                .and_then(|target| target.as_deref()),
+        )?;
         self.charts.extend(charts);
         if !saves.is_empty() {
             let (format, value_labels) = (class_format, class_labels);
@@ -2162,6 +2243,9 @@ impl Engine {
                 }
                 Ok(())
             })?;
+        }
+        for (file, model) in &model_files {
+            self.write_json("DISCRIMINANT", file, "model", model)?;
         }
         Ok(tables)
     }

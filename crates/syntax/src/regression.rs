@@ -14,6 +14,8 @@
 //!   CIN(95); the value in parentheses may be left out and then is the default.
 //! - SAVE: temporary variables, each with an optional name in parentheses; FITS saves DFFIT,
 //!   SDFIT, DFBETA, SDBETA and COVRATIO under default names.
+//! - OUTFILE: COVB or CORB (a .sav file or dataset) and MODEL or PARAMETER (a JSON model file),
+//!   one of each pair; only the last OUTFILE applies.
 
 use crate::ast::{Command, VarItem};
 use crate::error::SyntaxError;
@@ -56,6 +58,9 @@ pub struct Regression {
     /// `/TEMPLATE` was given; it styles charts and is ignored.
     pub template: bool,
     pub outfile: Option<RegressionOutfile>,
+    /// `/OUTFILE MODEL(file)` (true: with the covariance matrix of the coefficients) or
+    /// `PARAMETER(file)` (false: the coefficients only): the JSON model file.
+    pub model_file: Option<(String, bool)>,
     /// `/SELECT=var relation value`: only the cases where it holds go into the correlation
     /// matrix and the tests; the others are still given residuals and predicted values.
     pub select: Option<RegressionSelect>,
@@ -981,9 +986,11 @@ pub(crate) fn regression(p: &mut Parser) -> PResult<Command> {
         partial: None,
         template: false,
         outfile: None,
+        model_file: None,
         select: None,
         matrix: MatrixIo::default(),
     };
+    let mut outfile_after_methods = None;
     let mut first = true;
     loop {
         let slash = p.eat(Punct::Slash);
@@ -1102,26 +1109,55 @@ pub(crate) fn regression(p: &mut Parser) -> PResult<Command> {
             matrix_io(p, &mut command.matrix, "REGRESSION", false, false)?;
         } else if p.eat_keyword("OUTFILE") {
             p.eat(Punct::Eq);
-            let correlations = if p.eat_keyword("COVB") {
-                false
-            } else if p.eat_keyword("CORB") {
-                true
-            } else {
-                return Err(p.unexpected(&["COVB", "CORB"]));
-            };
-            // COVB('file') as the manual writes it, or COVB=file
-            let target = if p.eat(Punct::LParen) {
-                let target = crate::files::dataset_or_file(p)?;
-                p.expect(Punct::RParen)?;
-                target
-            } else {
-                p.eat(Punct::Eq);
-                crate::files::dataset_or_file(p)?
-            };
-            command.outfile = Some(RegressionOutfile {
-                correlations,
-                target,
-            });
+            outfile_after_methods = Some((command.methods.len(), p.span()));
+            // the manual runs only the last OUTFILE
+            command.outfile = None;
+            command.model_file = None;
+            const WORDS: [&str; 4] = ["COVB", "CORB", "MODEL", "PARAMETER"];
+            if at_end(p) {
+                return Err(p.unexpected(&WORDS));
+            }
+            while !at_end(p) {
+                let start = p.pos;
+                if p.at_keyword("COVB") || p.at_keyword("CORB") {
+                    let correlations = p.at_keyword("CORB");
+                    p.pos += 1;
+                    if command.outfile.is_some() {
+                        return Err(SyntaxError::new(
+                            p.span_from(start),
+                            "OUTFILE takes COVB or CORB, once",
+                        ));
+                    }
+                    // COVB('file') as the manual writes it, or COVB=file
+                    let target = if p.eat(Punct::LParen) {
+                        let target = crate::files::dataset_or_file(p)?;
+                        p.expect(Punct::RParen)?;
+                        target
+                    } else {
+                        p.eat(Punct::Eq);
+                        crate::files::dataset_or_file(p)?
+                    };
+                    command.outfile = Some(RegressionOutfile {
+                        correlations,
+                        target,
+                    });
+                } else if p.at_keyword("MODEL") || p.at_keyword("PARAMETER") {
+                    let with_covariance = p.at_keyword("MODEL");
+                    p.pos += 1;
+                    if command.model_file.is_some() {
+                        return Err(SyntaxError::new(
+                            p.span_from(start),
+                            "OUTFILE takes MODEL or PARAMETER, once",
+                        ));
+                    }
+                    p.expect(Punct::LParen)?;
+                    command.model_file = Some((p.file("a file")?, with_covariance));
+                    p.expect(Punct::RParen)?;
+                } else {
+                    return Err(p.unexpected(&WORDS));
+                }
+                p.eat(Punct::Comma);
+            }
         } else {
             return Err(p.subcommand_error("REGRESSION", &[]));
         }
@@ -1134,6 +1170,12 @@ pub(crate) fn regression(p: &mut Parser) -> PResult<Command> {
     }
     if command.methods.is_empty() {
         return Err(p.unexpected(&["/METHOD=ENTER varlist"]));
+    }
+    if command.model_file.is_some()
+        && let Some((count, span)) = outfile_after_methods
+        && count != command.methods.len()
+    {
+        return Err(SyntaxError::new(span, "Put OUTFILE after the last METHOD"));
     }
     if command.variables.is_none()
         && let Some(m) = command.methods.iter().find(|m| m.variables.is_empty())

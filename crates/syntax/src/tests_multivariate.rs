@@ -286,6 +286,26 @@ fn discriminant_matrix_in() {
 }
 
 #[test]
+fn discriminant_outfile_model_belongs_to_its_block() {
+    let d = discriminant(
+        "DISCRIMINANT GROUPS=g(1,3) /VARIABLES=a b /ANALYSIS=a b /OUTFILE MODEL('first.json') \
+         /ANALYSIS=a /OUTFILE=MODEL='second.json' /STATISTICS=RAW.",
+    );
+    assert_eq!(d.analyses[0].model_file.as_deref(), Some("first.json"));
+    assert_eq!(d.analyses[1].model_file.as_deref(), Some("second.json"));
+    let d = discriminant("DISCRIMINANT GROUPS=g(1,3) /VARIABLES=a b.");
+    assert_eq!(d.analyses[0].model_file, None);
+    // after a global subcommand it is a block subcommand out of place, ignored with a warning
+    let d = discriminant(
+        "DISCRIMINANT GROUPS=g(1,3) /VARIABLES=a b /STATISTICS=RAW /OUTFILE MODEL('late.json').",
+    );
+    assert_eq!(d.analyses[0].model_file, None);
+    assert_eq!(d.ignored, ["OUTFILE"]);
+    let e = err("DISCRIMINANT GROUPS=g(1,3) /VARIABLES=a /OUTFILE COVB('c.sav').");
+    assert!(e.contains("MODEL"), "{e}");
+}
+
+#[test]
 fn discriminant_errors() {
     assert!(err("DISCRIMINANT /VARIABLES=a b.").contains("GROUPS"));
     assert!(err("DISCRIMINANT GROUPS=g(1,2).").contains("VARIABLES"));

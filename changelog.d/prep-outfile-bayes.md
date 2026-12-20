@@ -1,0 +1,1 @@
+- BAYES REGRESSION `/OUTFILE PARAMETER='file'` writes the posterior as a JSON model file (the parameter means, the covariance matrix of the coefficients and the error variance's shape and scale) instead of warning that no file is written.

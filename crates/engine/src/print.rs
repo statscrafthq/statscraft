@@ -811,6 +811,56 @@ impl Engine {
     }
 }
 
+impl Engine {
+    pub(crate) fn check_model_outputs<'a>(
+        &self,
+        files: impl IntoIterator<Item = &'a str>,
+        matrix: Option<&str>,
+    ) -> Result<(), Error> {
+        let mut paths = files
+            .into_iter()
+            .map(|file| self.path(file))
+            .collect::<Vec<_>>();
+        if paths.is_empty() {
+            return Ok(());
+        }
+        if let Some(file) = matrix {
+            if self.is_active_name(file) {
+                return Err(Error(format!(
+                    "{file} is the active dataset; write to it with OUTFILE=*"
+                )));
+            }
+            if !self.is_dataset_name(file) {
+                paths.push(self.path(file));
+            }
+        }
+        let entries = paths.into_iter().map(output_entry).collect::<Vec<_>>();
+        let staging = (!cfg!(windows) && !self.dry_run).then_some(entries.as_slice());
+        for (i, path) in entries.iter().enumerate() {
+            for earlier in &entries[..i] {
+                match xsave_path::same_destination(earlier, path, staging) {
+                    Some(true) => {
+                        return Err(Error(format!(
+                            "OUTFILE destinations {} and {} refer to the same file",
+                            earlier.display(),
+                            path.display()
+                        )));
+                    }
+                    None if !self.dry_run => {
+                        return Err(Error(format!(
+                            "cannot verify that OUTFILE destinations {} and {} are distinct",
+                            earlier.display(),
+                            path.display()
+                        )));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 fn check_xsave_destinations<'a, P: AsRef<Path>>(
     paths: impl IntoIterator<Item = (&'a Path, P)>,
     staging_outputs: Option<&[PathBuf]>,

@@ -679,11 +679,7 @@ impl Engine {
             Bayes::Independent(c) => self.bayes_independent(c)?,
             Bayes::Correlation(c) => self.bayes_correlation(c)?,
             Bayes::Anova(c) => self.bayes_anova(c)?,
-            Bayes::Regression(c) => {
-                let (output, saved) = self.bayes_regression(c)?;
-                self.save_predictions(saved)?;
-                output
-            }
+            Bayes::Regression(c) => self.bayes_regression(c)?,
             Bayes::Repeated(c) => self.bayes_repeated(c)?,
             Bayes::Loglinear(c) => self.bayes_loglinear(c)?,
         };

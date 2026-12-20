@@ -1,0 +1,2 @@
+- REGRESSION `/OUTFILE=MODEL('file')` and `PARAMETER('file')` write the last equation as a JSON model file: the coefficients by variable name, and with MODEL their standard errors, the residual degrees of freedom and mean square and the covariance matrix. They can stand next to COVB or CORB.
+- A check run (nothing written) no longer writes the JSON model files of the procedures that save models, such as NOMREG, TWOSTEP CLUSTER and KNN.

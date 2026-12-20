@@ -575,3 +575,91 @@ fn rouder_with_case_weights_says_which_numbers_use_them() {
             .contains(says)
     );
 }
+
+/// OUTFILE PARAMETER writes the posterior of the regression as a JSON file: the mean of every
+/// parameter (a redundant one 0), the covariance matrix of the coefficients and the shape and
+/// scale of the error variance. Under the reference prior that covariance is the least squares
+/// one times df / (df - 2): lab/oracles/outfile-bayes/model.R. Under SPLIT FILE no file is
+/// written, with a warning.
+#[test]
+fn regression_outfile_writes_the_posterior_as_json() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let file = dir.join("post.json");
+    run(&format!(
+        "BAYES REGRESSION hard BY fuel WITH temp /OUTFILE PARAMETER='{}'.",
+        file.display()
+    ));
+    let model: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(model["format"], "statscraft-bayes-regression-model");
+    assert_eq!(model["dependent"], "hard");
+    assert_eq!(model["prior"], "reference");
+    assert_eq!(model["factors"][0]["variable"], "fuel");
+    assert_eq!(
+        model["factors"][0]["levels"],
+        serde_json::json!(["gas", "wood"])
+    );
+    assert_eq!(model["covariates"], serde_json::json!(["temp"]));
+    let value = |v: &serde_json::Value| v.as_f64().unwrap_or_else(|| panic!("{v}"));
+    let parameters = model["parameters"].as_array().unwrap();
+    let names = ["(Intercept)", "fuel = gas", "fuel = wood", "temp"];
+    let mean = [
+        3.4447093596058886,
+        -0.3101764442454059,
+        0.0,
+        0.0631573667711599,
+    ];
+    for (k, p) in parameters.iter().enumerate() {
+        assert_eq!(p["name"], names[k]);
+        assert_eq!(p["redundant"], k == 2);
+        close(value(&p["mean"]), mean[k], 1e-9);
+    }
+    // intercept, gas, wood (redundant: 0), temp
+    let covariance = [
+        [
+            6.986_194_213_899_418,
+            -0.5750413804080745,
+            0.0,
+            -0.0104993291029541,
+        ],
+        [
+            -0.5750413804080745,
+            0.144_976_531_593_415_34,
+            0.0,
+            0.000785461173421757,
+        ],
+        [0.0, 0.0, 0.0, 0.0],
+        [
+            -0.0104993291029541,
+            0.000785461173421757,
+            0.0,
+            1.59080743984153e-05,
+        ],
+    ];
+    for (i, row) in covariance.iter().enumerate() {
+        for (j, want) in row.iter().enumerate() {
+            close(value(&model["covariance"][i][j]), *want, 1e-8);
+        }
+    }
+    close(value(&model["error_variance"]["shape"]), 6.0, 1e-12);
+    close(
+        value(&model["error_variance"]["scale"]),
+        1.98229520824003,
+        1e-9,
+    );
+    let split = dir.join("split.json");
+    let r = run(&format!(
+        "SORT CASES BY kiln.\nSPLIT FILE BY kiln.\n\
+         BAYES REGRESSION hard BY fuel WITH temp /OUTFILE PARAMETER='{}'.",
+        split.display()
+    ));
+    assert!(!split.exists());
+    assert!(
+        r.warnings
+            .iter()
+            .any(|w| w.contains("OUTFILE is not written under SPLIT FILE")),
+        "{:?}",
+        r.warnings
+    );
+}

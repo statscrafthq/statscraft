@@ -1915,7 +1915,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  \x20          [/RESIDUALS=[DEFAULTS DURBIN OUTLIERS(tempvars) ID(var) HISTOGRAM NORMPROB]]\n\
                  \x20          [/CASEWISE=[DEFAULTS OUTLIERS(3) | ALL PLOT(tempvar) DEPENDENT tempvars]]\n\
                  \x20          [/SAVE=tempvar[(name)] ... [FITS]] [/SCATTERPLOT=(y, x) ...] [/PARTIALPLOT=[ALL | varlist]]\n\
-                 \x20          [/OUTFILE=COVB('file' | dataset) | CORB('file' | dataset)].\n\
+                 \x20          [/OUTFILE=[COVB('file' | dataset) | CORB('file' | dataset)] [MODEL('file') | PARAMETER('file')]].\n\
                  tempvar: PRED RESID ZPRED ZRESID SRESID DRESID SDRESID ADJPRED SEPRED MAHAL COOK LEVER DFBETA SDBETA\n\
                  DFFIT SDFIT COVRATIO MCIN ICIN. One equation per dependent; each METHOD works on the equation the\n\
                  ones before it left, and each step is a model. ENTER takes the variables in order of tolerance;\n\
@@ -1955,12 +1955,20 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  variable when pairwise counts differ) and CORR (OCORR with ORIGIN) of every variable on VARIABLES,\n\
                  per split group; * puts them in the active dataset. IN gives the equation from such records, which\n\
                  have no cases: SAVE, RESIDUALS, CASEWISE, the plots, SELECT and REGWGT are errors then.\n\
-                 OUTFILE (one dependent variable, not with MATRIX=OUT) writes a .sav file or a dataset made with\n\
-                 DATASET DECLARE for the last equation: COVB the covariance matrix of the coefficients, CORB their\n\
-                 correlation matrix, as RowType_ (COV or CORR), VarName_ and a column P1, P2, ... for the constant\n\
+                 OUTFILE COVB or CORB (one dependent variable, not with MATRIX=OUT) writes a .sav file or a dataset\n\
+                 made with DATASET DECLARE for the last equation: COVB the covariance matrix of the coefficients,\n\
+                 CORB their correlation matrix, as RowType_ (COV or CORR), VarName_ and a column P1, P2, ... for the constant\n\
                  (first, unless ORIGIN) and each independent in the order of the Coefficients table, with a record\n\
                  per coefficient and then the records EST, SE, SIG (the significance of t) and DF (the residual\n\
-                 degrees of freedom), named by the dependent variable, per split group.",
+                 degrees of freedom), named by the dependent variable, per split group. MODEL and PARAMETER write\n\
+                 the last equation as a JSON file of our own: whether it has a constant, and for each dependent its\n\
+                 coefficients by variable name, (Constant) first unless ORIGIN. MODEL adds their standard errors, the residual\n\
+                 degrees of freedom and mean square and the covariance matrix of the coefficients; it is for one\n\
+                 dependent variable and is an error under SPLIT FILE. PARAMETER holds the coefficients only, an\n\
+                 equation per dependent; under SPLIT FILE it is not written and a warning says so. Only the last\n\
+                 OUTFILE applies. Place the model request after the last METHOD. An unfitted dependent is omitted\n\
+                 with a warning. Without a fitted equation the file stays untouched. Use distinct files for\n\
+                 matrix and model output.",
         example: "GET FILE='survey.sav'.\n\
                  REGRESSION /DEPENDENT=satisfaction /METHOD=ENTER age spend contacted.\n\
                  REGRESSION /STATISTICS=COEFF R ANOVA CI(95) /DEPENDENT=spend /METHOD=ENTER age.\n\
@@ -2220,8 +2228,13 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  such as MEANPRED_1). Each FTEST tests whether the parameters of its variables (and the\n\
                  intercept) equal TESTVALUES, 0 by default. PLOT draws prior, likelihood and posterior as\n\
                  chart data: of covariates, of the first MAX_CATEGORY categories of factors, of the\n\
-                 intercept, of the error variance, and the predictive density. OUTFILE is accepted and\n\
-                 writes no file. Cases missing on any variable of the model are left out.",
+                 intercept, of the error variance, and the predictive density. OUTFILE PARAMETER writes the\n\
+                 posterior as a JSON file of our own: the dependent, the factors with their categories and the\n\
+                 covariates, the prior (reference or conjugate), the posterior mean of every parameter (a\n\
+                 redundant one 0), the covariance matrix of the coefficients (null entries when the error variance\n\
+                 has a shape of 1 or less), and the shape and scale of the inverse gamma posterior of the error\n\
+                 variance. Under SPLIT FILE no file is written and a warning says so. Cases missing on any\n\
+                 variable of the model are left out.",
         example: "BAYES REGRESSION bill_total BY table_zone WITH party_size\n\
                   \x20 /INFERENCE ANALYSIS=BOTH /ESTBF COMPARE=FULL\n\
                   \x20 /PREDICT REGRESSORS=2 4 /FTEST LABEL='zone' VARIABLES=table_zone.",
@@ -3378,7 +3391,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
         syntax: "DISCRIMINANT GROUPS=var(min,max) /VARIABLES=varlist [/SELECT=var(value)]\n\
                  \x20  [/ANALYSIS=varlist[(level)] ...] [/METHOD=DIRECT | WILKS | MAHAL | MAXMINF | MINRESID | RAO]\n\
                  \x20  [/TOLERANCE=0.001] [/MAXSTEPS=n] [/FIN=3.84] [/FOUT=2.71] [/PIN=p] [/POUT=p] [/VIN=0]\n\
-                 \x20  [/FUNCTIONS=n1[,pct[,sig]]] [/PRIORS=EQUAL | SIZE | values] [/SAVE=[CLASS[=name]] [SCORES[=root]] [PROBS[=root]]]\n\
+                 \x20  [/FUNCTIONS=n1[,pct[,sig]]] [/PRIORS=EQUAL | SIZE | values] [/SAVE=[CLASS[=name]] [SCORES[=root]] [PROBS[=root]]] [/OUTFILE MODEL('file')]\n\
                  \x20  [/ANALYSIS=... another block] [/MISSING=EXCLUDE | INCLUDE] [/HISTORY=STEP | NONE]\n\
                  \x20  [/CLASSIFY=[NONMISSING | UNSELECTED | UNCLASSIFIED] [POOLED | SEPARATE] [MEANSUB]]\n\
                  \x20  [/STATISTICS=[MEAN] [STDDEV] [UNIVF] [COV] [CORR] [FPAIR] [BOXM] [GCOV] [TCOV] [RAW] [COEFF] [TABLE]\n\
@@ -3417,7 +3430,14 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  are the pooled ones; with the name of a file or dataset, the cases of the active dataset are classified\n\
                  by the functions of the matrix. With BOXM, GCOV or CLASSIFY=SEPARATE, MATRIX=OUT writes each group's own\n\
                  STDDEV and CORR records (with the group value), and MATRIX=IN needs such records when one of them is\n\
-                 given, and pooled ones when none is.",
+                 given, and pooled ones when none is. OUTFILE belongs to its analysis block and writes that analysis\n\
+                 as a JSON file of our own: the group variable and values, the variables of the functions, each\n\
+                 function's unstandardized coefficients and constant, the group centroids, the priors and the rule\n\
+                 (pooled or separate; separate adds each group's inverse covariance matrix of the functions and its\n\
+                 determinant). A case goes to the group with the largest prior times exp(-d/2), d its squared\n\
+                 distance to the centroid, under SEPARATE also divided by the square root of the determinant.\n\
+                 OUTFILE is an error under SPLIT FILE; when a block enters no variable its file is not written and\n\
+                 the warning says so. Use distinct files for each block and for matrix output.",
         example: "DISCRIMINANT GROUPS=segment(1,3) /VARIABLES=q1 TO q6 /METHOD=WILKS /PRIORS=SIZE /STATISTICS=MEAN STDDEV UNIVF BOXM TABLE /SAVE=CLASS SCORES PROBS.",
         parse: discriminant::discriminant,
     },
@@ -3645,7 +3665,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  \x20  [/CRITERIA=[BCON(0.001)] [ITERATE(20)] [LCON(0)] [PIN(0.05)] [POUT(0.10)] [EPS(1E-8)] [CUT(0.5)]]\n\
                  \x20  [/MISSING=EXCLUDE | INCLUDE] [/CASEWISE=[tempvars] [OUTLIER(2)]]\n\
                  \x20  [/SELECT=ALL | var EQ | NE | LT | LE | GT | GE value]\n\
-                 \x20  [/SAVE=tempvar[(name)] ...] [/CLASSPLOT] [/EXTERNAL].\n\
+                 \x20  [/SAVE=tempvar[(name)] ...] [/CLASSPLOT] [/OUTFILE=MODEL('file') | PARAMETER('file')] [/EXTERNAL].\n\
                  tempvar: PRED PGROUP RESID DEV LRESID SRESID ZRESID LEVER COOK DFBETA. The dependent variable has\n\
                  exactly two values among the cases used: the lower is coded 0 and the higher 1 (strings in\n\
                  alphabetical order). A case missing on any variable is left out; one missing only on the dependent\n\
@@ -3671,6 +3691,16 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  value leaves the case unselected); the Case Processing Summary counts the unselected cases, the\n\
                  Classification Table has a part for each group, and SAVE and CASEWISE (with S or U in Selected\n\
                  Status) cover the unselected cases that have a prediction and an observed value.\n\
+                 OUTFILE writes the final model as a JSON file of our own: the dependent and its two values (the\n\
+                 model gives the probability of the second), the CUT value, the categories and coding of each\n\
+                 categorical variable, and the coefficients with the names of Variables in the Equation, the\n\
+                 constant first. MODEL adds their standard errors and covariance matrix and is an error under SPLIT\n\
+                 FILE; PARAMETER holds the coefficients only and under SPLIT FILE is not written, with a warning.\n\
+                 Only the last OUTFILE applies. Both files include scoring coefficients and columns in fit\n\
+                 order. Multiply the parts of each column using raw values or the indicated zero-based coding\n\
+                 columns. For subtract, remove the shift times the referenced raw column (also zero-based). Subtract the\n\
+                 mean and divide by the spread. Apply the scoring coefficients, starting with the constant if\n\
+                 present, then take the inverse logit.\n\
                  DMLOGISTIC is another name for the command.",
         example: "LOGISTIC REGRESSION VARIABLES=bought WITH age income region /CATEGORICAL=region /METHOD=FSTEP(LR) /PRINT=GOODFIT CI(95) /SAVE=PRED.",
         parse: logistic::logistic,

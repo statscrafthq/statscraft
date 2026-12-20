@@ -852,7 +852,7 @@ impl Engine {
 }
 
 impl Engine {
-    pub(super) fn bayes_regression(&self, c: &BayesRegression) -> Result<(Output, Saved), Error> {
+    pub(super) fn bayes_regression(&mut self, c: &BayesRegression) -> Result<Output, Error> {
         let data = self.active()?;
         let mut run = Run::new(self, data, &c.criteria)?;
         let dependent = data.variable(&c.dependent)?;
@@ -1212,10 +1212,6 @@ impl Engine {
                 values,
             ));
         }
-        if c.outfile.is_some() {
-            run.warnings
-                .push("OUTFILE: model files are not written; the command ran without it".into());
-        }
         // PLOT
         let mut charts = Vec::new();
         let mut chart_of = |column: usize, title: String| {
@@ -1270,12 +1266,91 @@ impl Engine {
                 "",
             ));
         }
+        // OUTFILE PARAMETER: our own JSON model file of the posterior. Under SPLIT FILE each
+        // group would overwrite the file, so none is written
+        let mut export = None;
+        if let Some(file) = &c.outfile {
+            if self.split_group.is_some() {
+                run.warnings
+                    .push("OUTFILE is not written under SPLIT FILE".into());
+            } else {
+                let level_text = |k: &Key| match k {
+                    Key::Number(n) => n.to_string(),
+                    Key::Text(t) => t.trim_end().to_string(),
+                };
+                let mut model_names = vec!["(Intercept)".to_string()];
+                for (f, levels) in factors.iter().zip(&factor_levels) {
+                    model_names.extend(
+                        levels
+                            .iter()
+                            .map(|l| format!("{} = {}", f.name(), level_text(l))),
+                    );
+                }
+                model_names.extend(covariates.iter().map(|v| v.name().to_string()));
+                // the coefficients follow a t distribution with 2a df and scale matrix b / a V,
+                // whose covariance is b / (a - 1) V; it has none at a of 1 or less
+                let factor = if post.a > 1.0 {
+                    post.b / (post.a - 1.0)
+                } else {
+                    f64::NAN
+                };
+                let parameters: Vec<serde_json::Value> = model_names
+                    .iter()
+                    .enumerate()
+                    .map(|(column, name)| {
+                        let at = kept_at(column);
+                        serde_json::json!({
+                            "name": name,
+                            "mean": at.map_or(0.0, |i| post.theta[i]),
+                            "redundant": at.is_none(),
+                        })
+                    })
+                    .collect();
+                let covariance: Vec<Vec<f64>> = (0..names.len())
+                    .map(|r| {
+                        (0..names.len())
+                            .map(|s| match (kept_at(r), kept_at(s)) {
+                                (Some(i), Some(j)) => factor * post.v[i][j],
+                                _ => 0.0,
+                            })
+                            .collect()
+                    })
+                    .collect();
+                let factor_list: Vec<serde_json::Value> = factors
+                    .iter()
+                    .zip(&factor_levels)
+                    .map(|(f, levels)| {
+                        serde_json::json!({
+                            "variable": f.name(),
+                            "levels": levels.iter().map(level_text).collect::<Vec<_>>(),
+                        })
+                    })
+                    .collect();
+                let model = serde_json::json!({
+                    "format": "statscraft-bayes-regression-model",
+                    "version": 1,
+                    "dependent": dependent.name(),
+                    "factors": factor_list,
+                    "covariates": covariates.iter().map(|v| v.name()).collect::<Vec<_>>(),
+                    "prior": if c.prior.conjugate { "conjugate" } else { "reference" },
+                    "parameters": parameters,
+                    "covariance": covariance,
+                    "error_variance": { "shape": post.a, "scale": post.b },
+                });
+                export = Some((file, model));
+            }
+        }
         run.charts.extend(charts);
-        Ok(((out, run.warnings, run.charts), saved))
+        let output = (out, run.warnings, run.charts);
+        self.save_predictions(saved)?;
+        if let Some((file, model)) = export {
+            self.write_json("BAYES REGRESSION", file, "model", &model)?;
+        }
+        Ok(output)
     }
 
     /// Writes the variables of BAYES REGRESSION /SAVE.
-    pub(super) fn save_predictions(&mut self, saved: Saved) -> Result<(), Error> {
+    fn save_predictions(&mut self, saved: Saved) -> Result<(), Error> {
         if saved.is_empty() {
             return Ok(());
         }

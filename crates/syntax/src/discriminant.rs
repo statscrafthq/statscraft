@@ -4,8 +4,9 @@
 //! - GROUPS=var(min,max), VARIABLES (abbreviated VARS) and SELECT=var(value) come first, in any
 //!   order, each once.
 //! - Then analysis blocks: ANALYSIS (optional for the first block), METHOD, TOLERANCE,
-//!   MAXSTEPS, FIN, FOUT, PIN, POUT, VIN, FUNCTIONS, PRIORS and SAVE; each applies to its own
-//!   block and the last of each counts. Every new block starts with ANALYSIS.
+//!   MAXSTEPS, FIN, FOUT, PIN, POUT, VIN, FUNCTIONS, PRIORS, SAVE and OUTFILE; each applies to
+//!   its own block and the last of each counts. Every new block starts with ANALYSIS.
+//! - OUTFILE MODEL('file') (or MODEL='file'): the block's JSON model file.
 //! - Then the global subcommands MISSING, MATRIX, HISTORY, ROTATE, CLASSIFY, STATISTICS and
 //!   PLOT. A block subcommand after a global one is ignored with a warning.
 //! - ANALYSIS=varlist[(level)] ...: inclusion levels 0 to 99, 1 by default.
@@ -64,6 +65,8 @@ pub struct DiscriminantAnalysis {
     pub functions: (Option<usize>, f64, f64),
     pub priors: Priors,
     pub save: Option<DiscriminantSave>,
+    /// `/OUTFILE MODEL('file')`: the JSON model file of the block.
+    pub model_file: Option<String>,
 }
 
 impl Default for DiscriminantAnalysis {
@@ -81,6 +84,7 @@ impl Default for DiscriminantAnalysis {
             functions: (None, 100.0, 1.0),
             priors: Priors::Equal,
             save: None,
+            model_file: None,
         }
     }
 }
@@ -153,7 +157,7 @@ pub struct Discriminant {
     pub ignored: Vec<String>,
 }
 
-const BLOCK: [&str; 12] = [
+const BLOCK: [&str; 13] = [
     "ANALYSIS",
     "METHOD",
     "TOLERANCE",
@@ -166,6 +170,7 @@ const BLOCK: [&str; 12] = [
     "FUNCTIONS",
     "PRIORS",
     "SAVE",
+    "OUTFILE",
 ];
 
 fn number(p: &mut Parser, what: &str) -> PResult<(f64, usize)> {
@@ -453,6 +458,23 @@ fn block(p: &mut Parser, a: &mut DiscriminantAnalysis) -> PResult<bool> {
         a.priors = priors(p)?;
     } else if p.eat_keyword("SAVE") {
         a.save = Some(save(p)?);
+    } else if p.eat_keyword("OUTFILE") {
+        p.eat(Punct::Eq);
+        if !p.eat_keyword("MODEL") {
+            return Err(SyntaxError::new(
+                p.span(),
+                "OUTFILE takes MODEL('file'), the model file of the analysis block",
+            ));
+        }
+        // MODEL('file') as the syntax chart writes it, or MODEL='file'
+        a.model_file = Some(if p.eat(Punct::LParen) {
+            let file = p.file("a file")?;
+            p.expect(Punct::RParen)?;
+            file
+        } else {
+            p.eat(Punct::Eq);
+            p.file("a file")?
+        });
     } else {
         return Ok(false);
     }
@@ -695,7 +717,7 @@ pub(crate) fn discriminant(p: &mut Parser) -> PResult<Command> {
             } else if p.eat_keyword("MATRIX") {
                 crate::matrix_io::matrix_io(p, &mut command.matrix, "DISCRIMINANT", false, false)?;
             } else {
-                return Err(p.subcommand_error("DISCRIMINANT", &["OUTFILE"]));
+                return Err(p.subcommand_error("DISCRIMINANT", &[]));
             }
         }
         if !at_end(p) {

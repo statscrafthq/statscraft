@@ -29,6 +29,7 @@ use crate::means::is_valid;
 use crate::npar_tests::text;
 use crate::pooling::{Kind, PoolItem};
 use crate::{Cell, Engine, Error, Table};
+use serde_json::json;
 use statscraft_data::{Measure, Values, Variable};
 
 mod plots;
@@ -1119,6 +1120,27 @@ impl Engine {
             ));
         }
         let mut outfile: Option<MatrixRows> = None;
+        // OUTFILE MODEL or PARAMETER: the manual allows MODEL only without SPLIT FILE and with one
+        // dependent; PARAMETER, which it leaves open, holds every equation and is not written per
+        // split group, where each group would overwrite the last
+        let mut model_file = command.model_file.clone();
+        if let Some((_, true)) = &model_file {
+            if self.split_group.is_some() {
+                return Err(Error(
+                    "REGRESSION: OUTFILE MODEL cannot be used under SPLIT FILE".into(),
+                ));
+            }
+            if dependents.len() > 1 {
+                return Err(Error(
+                    "REGRESSION: OUTFILE MODEL is for one dependent variable".into(),
+                ));
+            }
+        }
+        if model_file.is_some() && self.split_group.is_some() {
+            warnings.push("REGRESSION: OUTFILE PARAMETER is not written under SPLIT FILE".into());
+            model_file = None;
+        }
+        let mut equations: Vec<serde_json::Value> = Vec::new();
         let mut tables = Vec::new();
         if let Some(d) = command.descriptives {
             // the descriptive statistics use the cases valid on each variable unless LISTWISE
@@ -1149,6 +1171,11 @@ impl Engine {
             None => Vec::new(),
         };
         for dependent in &dependents {
+            let skipped = if model_file.is_some() {
+                " and is absent from the model file"
+            } else {
+                ""
+            };
             let yi = index(dependent);
             // candidates: every variable named on a method, in matrix order, but the dependent
             let mut candidates: Vec<usize> = blocks
@@ -1202,7 +1229,7 @@ impl Engine {
             if eq.c <= 1.0 {
                 warnings.push(format!(
                     "too few cases have valid values of {dependent} and its independent variables; \
-                     it gets no equation"
+                     it gets no equation{skipped}"
                 ));
                 continue;
             }
@@ -1212,7 +1239,7 @@ impl Engine {
             if var_y.is_nan() || var_y <= 0.0 || var_y.sqrt() <= 64.0 * f64::EPSILON * mean_y.abs()
             {
                 warnings.push(format!(
-                    "{dependent} has no variance in the cases of the analysis; it gets no equation"
+                    "{dependent} has no variance in the cases of the analysis; it gets no equation{skipped}"
                 ));
                 continue;
             }
@@ -1231,7 +1258,9 @@ impl Engine {
                 .collect();
             let models = select(&eq, &eq_blocks, &criteria, &mut warnings);
             if models.is_empty() {
-                warnings.push(format!("no variable entered the equation of {dependent}"));
+                warnings.push(format!(
+                    "no variable entered the equation of {dependent}{skipped}"
+                ));
                 continue;
             }
             let fits: Vec<Fit> = models.iter().map(|m| fit(&eq, &m.set)).collect();
@@ -1273,6 +1302,9 @@ impl Engine {
                     ));
                 }
                 outfile = Some(outfile_matrix(&eq, last, out.correlations));
+            }
+            if let Some((_, with_covariance)) = &model_file {
+                equations.push(model_equation(&eq, last, *with_covariance));
             }
             pool.extend(pool_items(&eq, &fits));
             if let Some(rows) = rows {
@@ -1336,6 +1368,10 @@ impl Engine {
                 });
             }
         }
+        if model_file.is_some() && equations.is_empty() {
+            warnings.push("REGRESSION: no equation was fitted, so OUTFILE is not written".into());
+            model_file = None;
+        }
         if command.template {
             warnings.push("REGRESSION: TEMPLATE is ignored; charts come as data".into());
         }
@@ -1351,12 +1387,37 @@ impl Engine {
             let part = self.matrix_part("REGRESSION", &out)?;
             self.matrix_parts.1.push(part);
         }
+        if let Some((file, _)) = &model_file {
+            self.check_model_outputs(
+                [file.as_str()],
+                command
+                    .outfile
+                    .as_ref()
+                    .map(|o| o.target.as_str())
+                    .or_else(|| {
+                        command
+                            .matrix
+                            .output
+                            .as_ref()
+                            .and_then(|target| target.as_deref())
+                    }),
+            )?;
+        }
         self.charts.extend(charts);
         if let Some(items) = self.pool_items.as_mut() {
             items.extend(pool);
         }
         if !command.save.is_empty() {
             self.save_regression(command, &per_case)?;
+        }
+        if let Some((file, _)) = &model_file {
+            let model = json!({
+                "format": "statscraft-regression-model",
+                "version": 1,
+                "constant": !command.origin,
+                "equations": equations,
+            });
+            self.write_json("REGRESSION", file, "model", &model)?;
         }
         Ok(tables)
     }
@@ -2070,48 +2131,11 @@ struct PerCase {
 }
 
 /// OUTFILE: a COV (or CORR) record for each coefficient of the equation (the constant first),
-/// then the records EST, SE, SIG and DF. The covariance of the coefficients of the standardized
-/// equation is (1 - R square) / df times the inverse of the correlations of the independents; it
-/// is scaled to the unstandardized ones, and the constant b0 = mean y - sum b_j mean x_j follows.
+/// then the records EST, SE, SIG and DF.
 fn outfile_matrix(eq: &Equation, f: &Fit, correlations: bool) -> MatrixRows {
     let y = eq.y();
-    let m = &f.swept;
-    let offset = usize::from(f.constant.is_some());
-    let size = offset + f.b.len();
-    let mut cov = vec![vec![0.0; size]; size];
-    // the correlations do not depend on the residual variance, so they leave it out and stay
-    // defined in a perfect fit, as those of the Coefficient Correlations table do
-    let unexplained = if correlations { 1.0 } else { f.unexplained };
-    for (a, &(ja, ..)) in f.b.iter().enumerate() {
-        for (b, &(jb, ..)) in f.b.iter().enumerate() {
-            let standardized = unexplained / f.df_res * m[ja][jb];
-            let scale = (eq.var[y] / eq.var[ja]).sqrt() * (eq.var[y] / eq.var[jb]).sqrt();
-            cov[offset + a][offset + b] = standardized * scale;
-        }
-    }
-    if let Some((_, se0)) = f.constant {
-        cov[0][0] = if correlations {
-            // the variance of the constant as in fit(), on the same scale
-            let mut v = eq.ss_total() / (f.df_res * eq.w);
-            for (a, &(ja, ..)) in f.b.iter().enumerate() {
-                for (b, &(jb, ..)) in f.b.iter().enumerate() {
-                    v += eq.mean[ja] * eq.mean[jb] * cov[offset + a][offset + b];
-                }
-            }
-            v
-        } else {
-            se0 * se0
-        };
-        for b in 0..f.b.len() {
-            let c: f64 =
-                f.b.iter()
-                    .enumerate()
-                    .map(|(a, &(ja, ..))| -eq.mean[ja] * cov[offset + a][offset + b])
-                    .sum();
-            cov[0][offset + b] = c;
-            cov[offset + b][0] = c;
-        }
-    }
+    let cov = coefficient_covariance(eq, f, correlations);
+    let size = cov.len();
     let mut names: Vec<String> = Vec::new();
     let mut estimates: Vec<f64> = Vec::new();
     let mut errors: Vec<f64> = Vec::new();
@@ -2154,6 +2178,84 @@ fn outfile_matrix(eq: &Equation, f: &Fit, correlations: bool) -> MatrixRows {
     );
     out.push("DF", dependent, vec![f.df_res; size]);
     out
+}
+
+/// The covariance matrix of the coefficients, the constant first (unless ORIGIN). That of the
+/// coefficients of the standardized equation is (1 - R square) / df times the inverse of the
+/// correlations of the independents; it is scaled to the unstandardized ones, and the constant
+/// b0 = mean y - sum b_j mean x_j follows. With `correlations` it is left unscaled by the
+/// residual variance, for CORB.
+fn coefficient_covariance(eq: &Equation, f: &Fit, correlations: bool) -> Vec<Vec<f64>> {
+    let y = eq.y();
+    let m = &f.swept;
+    let offset = usize::from(f.constant.is_some());
+    let size = offset + f.b.len();
+    let mut cov = vec![vec![0.0; size]; size];
+    // the correlations do not depend on the residual variance, so they leave it out and stay
+    // defined in a perfect fit, as those of the Coefficient Correlations table do
+    let unexplained = if correlations { 1.0 } else { f.unexplained };
+    for (a, &(ja, ..)) in f.b.iter().enumerate() {
+        for (b, &(jb, ..)) in f.b.iter().enumerate() {
+            let standardized = unexplained / f.df_res * m[ja][jb];
+            let scale = (eq.var[y] / eq.var[ja]).sqrt() * (eq.var[y] / eq.var[jb]).sqrt();
+            cov[offset + a][offset + b] = standardized * scale;
+        }
+    }
+    if let Some((_, se0)) = f.constant {
+        cov[0][0] = if correlations {
+            // the variance of the constant as in fit(), on the same scale
+            let mut v = eq.ss_total() / (f.df_res * eq.w);
+            for (a, &(ja, ..)) in f.b.iter().enumerate() {
+                for (b, &(jb, ..)) in f.b.iter().enumerate() {
+                    v += eq.mean[ja] * eq.mean[jb] * cov[offset + a][offset + b];
+                }
+            }
+            v
+        } else {
+            se0 * se0
+        };
+        for b in 0..f.b.len() {
+            let c: f64 =
+                f.b.iter()
+                    .enumerate()
+                    .map(|(a, &(ja, ..))| -eq.mean[ja] * cov[offset + a][offset + b])
+                    .sum();
+            cov[0][offset + b] = c;
+            cov[offset + b][0] = c;
+        }
+    }
+    cov
+}
+
+/// OUTFILE MODEL or PARAMETER: the last equation of one dependent, its coefficients by variable
+/// name (the constant first, unless ORIGIN); MODEL adds their standard errors, the residual
+/// degrees of freedom and mean square, and the covariance matrix of the coefficients.
+fn model_equation(eq: &Equation, f: &Fit, with_covariance: bool) -> serde_json::Value {
+    let mut parameters: Vec<(String, f64, f64)> = Vec::new();
+    if let Some((b0, se0)) = f.constant {
+        parameters.push(("(Constant)".into(), b0, se0));
+    }
+    parameters.extend(f.b.iter().map(|&(j, b, se)| (eq.names[j].clone(), b, se)));
+    let parameters: Vec<serde_json::Value> = parameters
+        .into_iter()
+        .map(|(name, b, se)| {
+            if with_covariance {
+                json!({ "name": name, "estimate": b, "std_error": se })
+            } else {
+                json!({ "name": name, "estimate": b })
+            }
+        })
+        .collect();
+    let mut equation = json!({
+        "dependent": eq.names[eq.y()],
+        "parameters": parameters,
+    });
+    if with_covariance {
+        equation["df"] = json!(f.df_res);
+        equation["residual_mean_square"] = json!(f.mse);
+        equation["covariance"] = json!(coefficient_covariance(eq, f, false));
+    }
+    equation
 }
 
 fn coefficient_names(eq: &Equation, fit: &Fit) -> Vec<String> {

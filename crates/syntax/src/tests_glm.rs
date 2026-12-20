@@ -58,6 +58,30 @@ fn logistic_regression_defaults_and_the_pasted_dialog_syntax() {
 }
 
 #[test]
+fn logistic_regression_outfile_model_or_parameter_and_the_last_one_applies() {
+    let l = logistic("LOGISTIC REGRESSION y WITH a /OUTFILE=MODEL('m.json').");
+    assert_eq!(l.model_file, Some(("m.json".into(), true)));
+    let l = logistic("LOGISTIC REGRESSION y WITH a /OUTFILE PARA('p.json').");
+    assert_eq!(l.model_file, Some(("p.json".into(), false)));
+    let l = logistic(
+        "LOGISTIC REGRESSION y WITH a /OUTFILE=MODEL('m.json') /OUTFILE=PARAMETER('p.json').",
+    );
+    assert_eq!(l.model_file, Some(("p.json".into(), false)));
+    assert_eq!(logistic("LOGISTIC REGRESSION y WITH a.").model_file, None);
+    assert!(
+        err("LOGISTIC REGRESSION y WITH a /OUTFILE=MODEL('a') PARAMETER('b').")
+            .message
+            .contains("MODEL or PARAMETER")
+    );
+    assert!(
+        err("LOGISTIC REGRESSION y WITH a /OUTFILE.")
+            .expected
+            .iter()
+            .any(|e| e == "PARAMETER")
+    );
+}
+
+#[test]
 fn logistic_regression_abbreviations_interactions_and_methods() {
     let l = logistic(
         "LOGI REG y WITH a b a BY b /CATE=b /CONT(b)=HELM /BSTEP(WALD) a b a BY b /METH=ENTER ALL \

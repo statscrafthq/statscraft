@@ -38,6 +38,7 @@ use crate::npar_tests::text;
 use crate::pooling::{Kind, PoolItem};
 use crate::regression::{plain, table};
 use crate::{Cell, Engine, Error, Table};
+use serde_json::json;
 use statscraft_data::{Measure, Value, Values};
 use statscraft_syntax::{
     Contrast, Logistic, LogisticCriteria, LogisticMethodKind, LogisticTemp, Removal,
@@ -696,6 +697,26 @@ impl Engine {
         let mut warnings = Vec::new();
         let mut charts = Vec::new();
         let mut pool = Vec::new();
+        // OUTFILE: the manual allows MODEL only without SPLIT FILE; PARAMETER, which it leaves
+        // open, is not written per split group, where each group would overwrite the last
+        let mut model_file = command.model_file.clone();
+        if self.split_group.is_some() {
+            match &model_file {
+                Some((_, true)) => {
+                    return Err(Error(
+                        "LOGISTIC REGRESSION: OUTFILE MODEL cannot be used under SPLIT FILE".into(),
+                    ));
+                }
+                Some((_, false)) => {
+                    warnings.push(
+                        "LOGISTIC REGRESSION: OUTFILE PARAMETER is not written under SPLIT FILE"
+                            .into(),
+                    );
+                    model_file = None;
+                }
+                None => {}
+            }
+        }
         let dependent = data.variable(&command.dependent)?;
         // the terms: WITH first, then those named only on a METHOD
         let term_vars = distinct_terms(
@@ -1238,6 +1259,19 @@ impl Engine {
             tables
                 .push(self.logistic_casewise(command, &design, final_fit, &stats, cw, &dep_label)?);
         }
+        // built before the warnings, while the dataset is still borrowed
+        let model = model_file.map(|(file, with_covariance)| {
+            let model = model_json(
+                dependent.name(),
+                &values,
+                &covariates,
+                &design,
+                final_fit,
+                criteria.cut,
+                with_covariance,
+            );
+            (file, model)
+        });
         for warning in warnings {
             self.warn(warning);
         }
@@ -1248,6 +1282,9 @@ impl Engine {
         if !command.save.is_empty() {
             let original: Vec<Key> = values.iter().map(clone_key).collect();
             self.save_logistic(command, &design, final_fit, &stats, &original, cases)?;
+        }
+        if let Some((file, model)) = &model {
+            self.write_json("LOGISTIC REGRESSION", file, "model", model)?;
         }
         Ok(tables)
     }
@@ -1527,6 +1564,74 @@ fn pool_items(design: &Design, terms: &[TermInfo], step: &Step, block: usize) ->
         });
     }
     out
+}
+
+/// OUTFILE MODEL or PARAMETER: our own JSON model file of the final model. The dependent's two
+/// values (the model gives the probability of the second), the classification cut point, the
+/// coding of each categorical variable (a row per category), and the estimates by the names of
+/// the Variables in the Equation table, the constant first; MODEL adds their standard errors
+/// and covariance matrix.
+fn model_json(
+    dependent: &str,
+    values: &[Key],
+    covariates: &Covariates<'_>,
+    design: &Design,
+    fit: &Fit,
+    cut: f64,
+    with_covariance: bool,
+) -> serde_json::Value {
+    let key = |k: &Key| match k {
+        Key::Number(n) => json!(n),
+        Key::Text(t) => json!(t.trim_end()),
+    };
+    let categorical: Vec<serde_json::Value> = covariates
+        .codings
+        .iter()
+        .enumerate()
+        .filter_map(|(v, coded)| {
+            let (levels, coding) = coded.as_ref()?;
+            Some(json!({
+                "variable": covariates.variables[v].name(),
+                "categories": levels.iter().map(key).collect::<Vec<_>>(),
+                "coding": coding,
+            }))
+        })
+        .collect();
+    let parameters: Vec<serde_json::Value> = coefficient_names(design, fit)
+        .into_iter()
+        .enumerate()
+        .map(|(k, name)| {
+            if with_covariance {
+                json!({ "name": name, "estimate": fit.b[k], "std_error": fit.cov[k][k].sqrt() })
+            } else {
+                json!({ "name": name, "estimate": fit.b[k] })
+            }
+        })
+        .collect();
+    let columns: Vec<_> = fit.scale.columns.iter().map(|column| {
+        let parts: Vec<_> = covariates.column_parts(column.index).iter()
+            .map(|&(v, coding)| json!({"variable": covariates.variables[v].name(), "coding": coding}))
+            .collect();
+        let subtract = column.subtract.map(|(j, shift)| {
+            json!({"column": fit.cols.iter().position(|&c| c == j).expect("fitted column"), "shift": shift})
+        });
+        json!({"parts": parts, "subtract": subtract, "mean": column.mean, "spread": column.spread})
+    }).collect();
+    let mut model = json!({
+        "format": "statscraft-logistic-model",
+        "scoring": {"columns": columns, "coefficients": fit.beta},
+        "version": 1,
+        "dependent": dependent,
+        "values": values.iter().map(key).collect::<Vec<_>>(),
+        "cut": cut,
+        "constant": fit.constant,
+        "categorical": categorical,
+        "parameters": parameters,
+    });
+    if with_covariance {
+        model["covariance"] = json!(fit.cov);
+    }
+    model
 }
 
 fn coefficient_names(design: &Design, fit: &Fit) -> Vec<String> {

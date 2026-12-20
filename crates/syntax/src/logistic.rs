@@ -12,6 +12,7 @@
 //! - CRITERIA: BCON(0.001), ITERATE(20), LCON(0), PIN(0.05), POUT(0.10), EPS(1E-8), CUT(0.5).
 //! - CASEWISE: temporary variables (default PRED PGROUP RESID ZRESID SRESID) and OUTLIER(2).
 //! - NOCONST is another name of ORIGIN.
+//! - OUTFILE: MODEL(file) or PARAMETER(file), a JSON model file; only the last OUTFILE applies.
 
 use crate::ast::Command;
 use crate::error::SyntaxError;
@@ -135,6 +136,9 @@ pub struct Logistic {
     pub classplot: bool,
     /// `/SELECT=var relation value`: only the cases where it holds are fitted; None is ALL.
     pub select: Option<LogisticSelect>,
+    /// `/OUTFILE MODEL(file)` (true: with the covariance matrix of the estimates) or
+    /// `PARAMETER(file)` (false: the estimates only): the JSON model file.
+    pub model_file: Option<(String, bool)>,
 }
 
 /// The condition of `/SELECT=var relation value`.
@@ -527,6 +531,7 @@ pub(crate) fn logistic(p: &mut Parser) -> PResult<Command> {
         save: Vec::new(),
         classplot: false,
         select: None,
+        model_file: None,
     };
     while p.eat(Punct::Slash) {
         if p.at_keyword("ENTER") || p.at_keyword("FSTEP") || p.at_keyword("BSTEP") {
@@ -593,8 +598,35 @@ pub(crate) fn logistic(p: &mut Parser) -> PResult<Command> {
             command.select = select(p)?;
         } else if p.eat_keyword("EXTERNAL") {
             // only a memory hint: every case is held in memory anyway
+        } else if p.eat_keyword("OUTFILE") {
+            p.eat(Punct::Eq);
+            // the manual runs only the last OUTFILE
+            command.model_file = None;
+            if at_end(p) {
+                return Err(p.unexpected(&["MODEL", "PARAMETER"]));
+            }
+            while !at_end(p) {
+                let start = p.pos;
+                let with_covariance = if p.eat_keyword("MODEL") {
+                    true
+                } else if p.eat_keyword("PARAMETER") {
+                    false
+                } else {
+                    return Err(p.unexpected(&["MODEL", "PARAMETER"]));
+                };
+                if command.model_file.is_some() {
+                    return Err(SyntaxError::new(
+                        p.span_from(start),
+                        "OUTFILE takes MODEL or PARAMETER, once",
+                    ));
+                }
+                p.expect(Punct::LParen)?;
+                command.model_file = Some((p.file("a file")?, with_covariance));
+                p.expect(Punct::RParen)?;
+                p.eat(Punct::Comma);
+            }
         } else {
-            return Err(p.subcommand_error("LOGISTIC REGRESSION", &["OUTFILE"]));
+            return Err(p.subcommand_error("LOGISTIC REGRESSION", &[]));
         }
         if !at_end(p) {
             return Err(p.unexpected(&["'/'", "end of command"]));

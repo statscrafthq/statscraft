@@ -1461,3 +1461,162 @@ fn separate_covariances_use_the_functions_a_singular_group_keeps() {
         "case 11",
     );
 }
+
+/// OUTFILE MODEL writes each analysis block as a JSON model file. Scoring case 2 from the file
+/// alone (the functions, centroids and priors; with SEPARATE the inverse covariance matrices and
+/// determinants of the functions) gives the independent posteriors of the test above. Under
+/// SPLIT FILE OUTFILE is an error, as the manual says.
+#[test]
+fn outfile_model_scores_a_case_as_the_analysis_does() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    run(&format!(
+        "CD '{}'.\n\
+         DISCRIMINANT GROUPS=g(1,3) /VARIABLES=x1 TO x4 /PRIORS=.5 2*.25 \
+         /OUTFILE MODEL('pooled.json') /ANALYSIS=x1 x2 /OUTFILE MODEL='second.json'.\n\
+         DISCRIMINANT GROUPS=g(1,3) /VARIABLES=x1 TO x4 /OUTFILE MODEL('separate.json') \
+         /CLASSIFY=SEPARATE.",
+        dir.display()
+    ));
+    let read = |name: &str| -> serde_json::Value {
+        serde_json::from_str(&std::fs::read_to_string(dir.join(name)).unwrap()).unwrap()
+    };
+    let numbers = |v: &serde_json::Value| -> Vec<f64> {
+        v.as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x.as_f64().unwrap())
+            .collect()
+    };
+    let case2 = [4.9, 5.6, 3.6, 3.9];
+    let posterior = |model: &serde_json::Value| -> Vec<f64> {
+        let scores: Vec<f64> = model["functions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| {
+                let b = numbers(&f["coefficients"]);
+                f["constant"].as_f64().unwrap()
+                    + b.iter().zip(&case2).map(|(b, x)| b * x).sum::<f64>()
+            })
+            .collect();
+        let priors = numbers(&model["priors"]);
+        let weights: Vec<f64> = model["centroids"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .enumerate()
+            .map(|(j, centroid)| {
+                let d: Vec<f64> = numbers(centroid)
+                    .iter()
+                    .zip(&scores)
+                    .map(|(c, s)| s - c)
+                    .collect();
+                let (chi, det) = match model["classify"].as_str().unwrap() {
+                    "pooled" => (d.iter().map(|v| v * v).sum::<f64>(), 1.0),
+                    _ => {
+                        let group = &model["separate"][j];
+                        let inverse: Vec<Vec<f64>> = group["inverse"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .map(numbers)
+                            .collect();
+                        let chi = (0..d.len())
+                            .map(|a| {
+                                (0..d.len())
+                                    .map(|b| d[a] * inverse[a][b] * d[b])
+                                    .sum::<f64>()
+                            })
+                            .sum::<f64>();
+                        (chi, group["determinant"].as_f64().unwrap())
+                    }
+                };
+                priors[j] * (-chi / 2.0).exp() / det.sqrt()
+            })
+            .collect();
+        let sum: f64 = weights.iter().sum();
+        weights.iter().map(|w| w / sum).collect()
+    };
+    let keep = dir.join("keep.json");
+    std::fs::write(&keep, "keep").unwrap();
+    let error = crate::common::run_error(&format!(
+        "{DATA}CD '{}'.\nDISCRIMINANT GROUPS=g(1,3) /VARIABLES=x1 TO x4 \
+         /OUTFILE MODEL('keep.json') /ANALYSIS=x1 x2 /OUTFILE MODEL='./keep.json'.",
+        dir.display()
+    ));
+    assert!(error.contains("same file"), "{error}");
+    std::fs::create_dir(dir.join("folder")).unwrap();
+    let error = crate::common::run_error(&format!(
+        "{DATA}CD '{}'.\nDISCRIMINANT GROUPS=g(1,3) /VARIABLES=x1 TO x4 \
+         /OUTFILE MODEL('ok.json') /ANALYSIS=x1 x2 /OUTFILE MODEL='folder'.",
+        dir.display()
+    ));
+    assert!(
+        error.contains("cannot write") && error.contains("folder"),
+        "{error}"
+    );
+    assert_eq!(read("ok.json")["analysis"], 1);
+    let mut empty = Engine::default();
+    run_on(
+        &mut empty,
+        &format!(
+            "{DATA}DISCRIMINANT GROUPS=g(1,3) /VARIABLES=x1 TO x4 /METHOD=WILKS /FIN=100 /OUTFILE MODEL('{}').",
+            keep.display()
+        ),
+    );
+    assert!(
+        empty
+            .warnings()
+            .iter()
+            .any(|w| w.contains("OUTFILE is not written"))
+    );
+    assert_eq!(std::fs::read_to_string(keep).unwrap(), "keep");
+    let pooled = read("pooled.json");
+    assert_eq!(pooled["format"], "statscraft-discriminant-model");
+    assert_eq!(pooled["analysis"], 1);
+    assert_eq!(pooled["groups"]["variable"], "g");
+    assert_eq!(
+        pooled["groups"]["values"],
+        serde_json::json!([1.0, 2.0, 3.0])
+    );
+    assert_eq!(
+        pooled["variables"],
+        serde_json::json!(["x1", "x2", "x3", "x4"])
+    );
+    assert_eq!(pooled["classify"], "pooled");
+    assert_near(
+        &posterior(&pooled),
+        &[0.005383664250156457, 0.2624143667277548, 0.7322019690220888],
+        1e-9,
+        "posterior of case 2 from the file",
+    );
+    let second = read("second.json");
+    assert_eq!(second["analysis"], 2);
+    assert_eq!(second["variables"], serde_json::json!(["x1", "x2"]));
+    let separate = read("separate.json");
+    assert_eq!(separate["classify"], "separate");
+    assert_near(
+        &posterior(&separate),
+        &[
+            0.004504779673455485,
+            0.15829248841298876,
+            0.8372027319135558,
+        ],
+        1e-9,
+        "separate posterior of case 2 from the file",
+    );
+    let (commands, errors) = parse(&format!(
+        "{DATA}SORT CASES BY s.\nSPLIT FILE BY s.\n\
+         DISCRIMINANT GROUPS=g(1,3) /VARIABLES=x1 TO x4 /OUTFILE MODEL('{}').",
+        dir.join("split.json").display()
+    ));
+    assert!(errors.is_empty(), "{errors:?}");
+    let mut engine = Engine::default();
+    let error = commands
+        .iter()
+        .find_map(|c| engine.execute(&c.command).err())
+        .expect("an error");
+    assert!(error.0.contains("SPLIT FILE"), "{}", error.0);
+    assert!(!dir.join("split.json").exists());
+}

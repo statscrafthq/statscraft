@@ -1,0 +1,1 @@
+- LOGISTIC REGRESSION `/OUTFILE=MODEL('file')` or `PARAMETER('file')` writes the final model as a JSON model file: the dependent's two values, the cut point, the coding of the categorical variables and the coefficients, and with MODEL their standard errors and covariance matrix.

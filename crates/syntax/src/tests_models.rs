@@ -35,12 +35,43 @@ fn regression_outfile_covb_or_corb() {
             target: "corr".into()
         })
     );
-    // the XML files are not written
+    assert_eq!(r.model_file, None);
+}
+
+#[test]
+fn regression_outfile_model_or_parameter_next_to_covb_or_corb_and_the_last_one_applies() {
+    let r = regression(
+        "REGRESSION /DEPENDENT=y /METHOD=ENTER a /OUTFILE=COVB('c.sav') MODEL('m.json').",
+    );
     assert!(
-        err("REGRESSION /DEPENDENT=y /METHOD=ENTER a /OUTFILE MODEL('m.xml').")
+        err("REGRESSION /DEPENDENT=y /OUT MOD('early') /METHOD=ENTER a.")
+            .message
+            .contains("last METHOD")
+    );
+    assert_eq!(r.outfile.map(|o| o.target).as_deref(), Some("c.sav"));
+    assert_eq!(r.model_file, Some(("m.json".into(), true)));
+    let r = regression("REGRESSION /DEPENDENT=y /METHOD=ENTER a /OUTFILE PARAMETER('p.json').");
+    assert_eq!(r.outfile, None);
+    assert_eq!(r.model_file, Some(("p.json".into(), false)));
+    // only the last OUTFILE is used, so an earlier one leaves nothing behind
+    let r = regression(
+        "REGRESSION /DEPENDENT=y /METHOD=ENTER a /OUTFILE=CORB(corr) /OUTFILE=PARA('p.json').",
+    );
+    assert_eq!(r.outfile, None);
+    assert_eq!(r.model_file, Some(("p.json".into(), false)));
+    for (source, says) in [
+        ("/OUTFILE=MODEL('a') PARAMETER('b').", "MODEL or PARAMETER"),
+        ("/OUTFILE=COVB('a') CORB('b').", "COVB or CORB"),
+        ("/OUTFILE=MODEL('a') MODEL('b').", "MODEL or PARAMETER"),
+    ] {
+        let source = format!("REGRESSION /DEPENDENT=y /METHOD=ENTER a {source}");
+        assert!(err(&source).message.contains(says), "{source}");
+    }
+    assert!(
+        err("REGRESSION /DEPENDENT=y /METHOD=ENTER a /OUTFILE=.")
             .expected
             .iter()
-            .any(|e| e == "COVB")
+            .any(|e| e == "MODEL")
     );
 }
 

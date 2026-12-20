@@ -180,6 +180,24 @@ fn dry_run_does_not_write_files() {
     let path = std::env::temp_dir().join(format!("statscraft-dry-{}.sav", std::process::id()));
     run(&mut engine, &format!("SAVE OUTFILE='{}'.", path.display()));
     assert!(!path.exists());
+    let temp = tempfile::tempdir().unwrap();
+    let model = temp.path().join("fresh.json");
+    let state = model.with_extension("state");
+    std::fs::write(&state, "keep").unwrap();
+    run(
+        &mut engine,
+        &format!(
+            "DATA LIST FREE /y x.\nBEGIN DATA\n1 2\n2 3\n2 5\n4 6\nEND DATA.\n\
+             TWOSTEP CLUSTER /CONTINUOUS VARIABLES=x /NUMCLUSTERS FIXED=2 \
+             /OUTFILE MODEL='{0}' STATE='{1}'.\n\
+             REGRESSION /DEPENDENT=y /METHOD=ENTER x /OUTFILE MODEL('{0}').\n\
+             REGRESSION /DEPENDENT=y /METHOD=ENTER x /OUTFILE PARAMETER('{1}').",
+            model.display(),
+            state.display()
+        ),
+    );
+    assert_eq!(std::fs::read_to_string(&state).unwrap(), "keep");
+    assert!(!model.exists());
 }
 
 #[test]

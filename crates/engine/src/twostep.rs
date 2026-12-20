@@ -760,7 +760,7 @@ impl Engine {
         })
     }
 
-    /// Writes a model file of the command `who` as pretty JSON.
+    /// Writes a model file of the command `who` as pretty JSON; a dry run writes nothing.
     pub(crate) fn write_json(
         &self,
         who: &str,
@@ -768,9 +768,18 @@ impl Engine {
         what: &str,
         value: &serde_json::Value,
     ) -> Result<(), Error> {
+        if self.dry_run {
+            return Ok(());
+        }
         let path = self.path(file);
+        if file.is_empty() || Self::requires_directory(&path) {
+            return Err(Error(format!(
+                "{who} cannot write the {what} file {}: expected a file name",
+                path.display()
+            )));
+        }
         let text = serde_json::to_string_pretty(value).expect("a model serializes");
-        std::fs::write(&path, text + "\n").map_err(|e| {
+        statscraft_data::write_bytes(&path, (text + "\n").as_bytes()).map_err(|e| {
             Error(format!(
                 "{who} cannot write the {what} file {}: {e}",
                 path.display()

@@ -1060,3 +1060,210 @@ fn iter_n_shows_every_nth_iteration_and_the_step_it_belongs_to() {
         assert!(*last > rest[rest.len() - 1], "{iterations:?}");
     }
 }
+
+/// OUTFILE MODEL and PARAMETER write the final model as a JSON file: the dependent's two values,
+/// the cut point, the indicator coding of g, and the estimates (constant first); MODEL adds
+/// their standard errors and covariance matrix. Expected values: lab/oracles/outfile-logistic/
+/// model.R (a weighted binomial fit with g's last category as reference).
+#[test]
+fn outfile_model_and_parameter_write_the_final_model_as_json() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    run(
+        &mut Engine::default(),
+        &format!(
+            "{DATA}\nCD '{}'.\nWEIGHT BY w.\n\
+             LOGISTIC REGRESSION y WITH x1 g /CATEGORICAL=g /CRITERIA=BCON(1E-10) \
+             /OUTFILE=MODEL('full.json').\n\
+             LOGISTIC REGRESSION y WITH x1 g /CATEGORICAL=g /CRITERIA=BCON(1E-10) \
+             /OUTFILE=PARAMETER('est.json').",
+            dir.display()
+        ),
+    );
+    let read = |name: &str| -> serde_json::Value {
+        serde_json::from_str(&std::fs::read_to_string(dir.join(name)).unwrap()).unwrap()
+    };
+    let near = |got: &serde_json::Value, want: f64, what: &str| {
+        let got = got.as_f64().unwrap_or_else(|| panic!("{what}: {got}"));
+        assert!(
+            (got - want).abs() <= 1e-9 * want.abs().max(1e-3),
+            "{what}: {got} vs {want}"
+        );
+    };
+    let names = ["Constant", "x1", "g(1)", "g(2)"];
+    // Refit with epsilon 1e-14 and invert Xᵀ diag(w p (1-p)) X at the final probabilities.
+    let estimate = [
+        -7.872479945716,
+        0.14462423839656,
+        0.08061110560216,
+        1.35546432228244,
+    ];
+    let error = [
+        2.0168787784216,
+        0.03855530468208,
+        0.7436282405838,
+        0.72860200027705,
+    ];
+    let covariance = [
+        [
+            4.0678000068474,
+            -0.07500430719491,
+            -0.09124155243837,
+            -0.43326841077622,
+        ],
+        [
+            -0.07500430719491,
+            0.001486511519128,
+            -0.003807166039609,
+            0.002971469531935,
+        ],
+        [
+            -0.09124155243837,
+            -0.003807166039609,
+            0.55298296019375,
+            0.27572782769307,
+        ],
+        [
+            -0.43326841077622,
+            0.002971469531935,
+            0.27572782769307,
+            0.53086087480772,
+        ],
+    ];
+    let full = read("full.json");
+    assert_eq!(full["format"], "statscraft-logistic-model");
+    assert_eq!(full["dependent"], "y");
+    assert_eq!(full["values"], serde_json::json!([0.0, 1.0]));
+    assert_eq!(full["cut"], 0.5);
+    assert_eq!(full["constant"], true);
+    let g = &full["categorical"][0];
+    assert_eq!(g["variable"], "g");
+    assert_eq!(g["categories"], serde_json::json!([1.0, 2.0, 3.0]));
+    assert_eq!(
+        g["coding"],
+        serde_json::json!([[1.0, 0.0], [0.0, 1.0], [0.0, 0.0]])
+    );
+    let est = read("est.json");
+    for (file, with_covariance) in [(&full, true), (&est, false)] {
+        let parameters = file["parameters"].as_array().unwrap();
+        assert_eq!(parameters.len(), 4);
+        for (k, p) in parameters.iter().enumerate() {
+            assert_eq!(p["name"], names[k]);
+            near(&p["estimate"], estimate[k], "estimate");
+            if with_covariance {
+                near(&p["std_error"], error[k], "standard error");
+            } else {
+                assert!(p.get("std_error").is_none());
+            }
+        }
+    }
+    for (i, row) in covariance.iter().enumerate() {
+        for (j, want) in row.iter().enumerate() {
+            near(
+                &full["covariance"][i][j],
+                *want,
+                &format!("covariance {i} {j}"),
+            );
+        }
+    }
+    assert!(est.get("covariance").is_none());
+
+    let mut engine = Engine::default();
+    run(
+        &mut engine,
+        &format!(
+            "{DATA}\nCD '{}'.\nCOMPUTE moved=x1+1E12.\nVARIABLE LABELS moved 'A' g 'A'.\n\
+         SET TVARS=LABELS.\nWEIGHT BY w.\n\
+         LOGISTIC REGRESSION y WITH moved g moved BY g /CATEGORICAL=g \
+         /METHOD=ENTER moved g /METHOD=ENTER moved BY g /SAVE=PRED RESID \
+         /CRITERIA=BCON(1E-10) /OUTFILE=MODEL('score.json').",
+            dir.display()
+        ),
+    );
+    let model = read("score.json");
+    // Weighted glm on (x1 + 1e12) - 1e12 and its interactions, transformed back to moved.
+    near(
+        &model["parameters"][2]["estimate"],
+        -1.80956764586401e11,
+        "indicator",
+    );
+    near(
+        &model["covariance"][2][4],
+        -14026168994.7215,
+        "indicator by slope covariance",
+    );
+    let scoring = &model["scoring"];
+    let columns = scoring["columns"].as_array().unwrap();
+    let beta = scoring["coefficients"].as_array().unwrap();
+    assert_eq!(columns.len(), 5);
+    assert_eq!(beta.len(), 6);
+    assert!(columns.iter().any(|c| c["subtract"].is_object()));
+    let moved = values(&engine, "moved");
+    let groups = values(&engine, "g");
+    let y = values(&engine, "y");
+    let residual = values(&engine, "RES_1");
+    assert!((values(&engine, "PRE_1")[0].unwrap() - 0.0343245971222192).abs() < 1e-10);
+    let num = |v: &serde_json::Value| v.as_f64().unwrap();
+    for (i, prediction) in values(&engine, "PRE_1").iter().enumerate() {
+        let group = groups[i].unwrap() as usize - 1;
+        let raw: Vec<f64> = columns
+            .iter()
+            .map(|column| {
+                column["parts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|part| match part["variable"].as_str().unwrap() {
+                        "moved" => moved[i].unwrap(),
+                        "g" => num(&model["categorical"][0]["coding"][group]
+                            [part["coding"].as_u64().unwrap() as usize]),
+                        other => panic!("{other}"),
+                    })
+                    .product()
+            })
+            .collect();
+        let mut eta = num(&beta[0]);
+        for (j, column) in columns.iter().enumerate() {
+            let sub = &column["subtract"];
+            let x = if sub.is_null() {
+                raw[j]
+            } else {
+                (-num(&sub["shift"])).mul_add(raw[sub["column"].as_u64().unwrap() as usize], raw[j])
+            };
+            eta += (x - num(&column["mean"])) / num(&column["spread"]) * num(&beta[j + 1]);
+        }
+        let p = 1.0 / (1.0 + (-eta).exp());
+        assert!((prediction.unwrap() - p).abs() < 1e-12);
+        assert!((residual[i].unwrap() - (y[i].unwrap() - p)).abs() < 1e-12);
+    }
+}
+
+/// The manual does not allow MODEL under SPLIT FILE; PARAMETER is not written there, with a
+/// warning, as each split group would overwrite the file.
+#[test]
+fn outfile_model_is_an_error_and_parameter_is_skipped_under_split_file() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let split = format!(
+        "{DATA}\nCD '{}'.\nCOMPUTE half = $CASENUM > 30.\nSPLIT FILE BY half.\n",
+        dir.display()
+    );
+    let message = run_error(&format!(
+        "{split}LOGISTIC REGRESSION y WITH x1 /OUTFILE=MODEL('m.json')."
+    ));
+    assert!(message.contains("SPLIT FILE"), "{message}");
+    let mut engine = Engine::default();
+    run(
+        &mut engine,
+        &format!("{split}LOGISTIC REGRESSION y WITH x1 /OUTFILE=PARAMETER('s.json')."),
+    );
+    assert!(!dir.join("s.json").exists());
+    assert!(
+        engine
+            .warnings()
+            .iter()
+            .any(|w| w.contains("OUTFILE PARAMETER is not written under SPLIT FILE")),
+        "{:?}",
+        engine.warnings()
+    );
+}

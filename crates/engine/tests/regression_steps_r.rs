@@ -638,6 +638,220 @@ fn outfile_agrees_with_vcov_of_lm() {
     near_tol(columns[0][5], 58.0, 1e-12, "degrees of freedom");
 }
 
+/// OUTFILE MODEL and PARAMETER write the last equation as a JSON model file. MODEL: the fit of
+/// the test above with its standard errors, residual df and mean square and the covariance
+/// matrix, next to COVB; PARAMETER: the coefficients only, an equation per dependent, here
+/// through the origin. Expected values: lab/oracles/outfile-regression/model.R (lm).
+#[test]
+fn outfile_model_and_parameter_write_the_equation_as_json() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let mut engine = Engine::default();
+    let (commands, errors) = parse(&format!(
+        "{DATA}CD '{}'.\nDATASET DECLARE covb.\n\
+         REGRESSION /DEPENDENT=y /METHOD=ENTER x1 /METHOD=ENTER x3 x5 /OUTFILE COVB(covb) MODEL('full.json').\n\
+         REGRESSION /ORIGIN /DEPENDENT=y x2 /METHOD=ENTER x1 x3 /OUTFILE=PARAMETER('est.json').",
+        dir.display()
+    ));
+    assert!(errors.is_empty(), "{errors:?}");
+    for command in &commands {
+        engine.execute(&command.command).expect("runs");
+    }
+    let read = |name: &str| -> serde_json::Value {
+        serde_json::from_str(&std::fs::read_to_string(dir.join(name)).unwrap()).unwrap()
+    };
+    let close = |got: &serde_json::Value, want: f64, what: &str| {
+        let got = got.as_f64().unwrap_or_else(|| panic!("{what}: {got}"));
+        assert!(
+            (got - want).abs() <= 1e-9 * want.abs().max(1e-12),
+            "{what}: {got} vs {want}"
+        );
+    };
+    let full = read("full.json");
+    assert_eq!(full["format"], "statscraft-regression-model");
+    assert_eq!(full["constant"], true);
+    let equations = full["equations"].as_array().unwrap();
+    assert_eq!(equations.len(), 1);
+    let e = &equations[0];
+    assert_eq!(e["dependent"], "y");
+    let names = ["(Constant)", "x1", "x3", "x5"];
+    let estimate = [
+        1.776_764_699_119_04,
+        1.415186619088521,
+        0.904342291540406,
+        0.200700371134660,
+    ];
+    let error = [
+        0.171142497139944,
+        0.183952109314639,
+        0.146518660207600,
+        0.147615399587200,
+    ];
+    let parameters = e["parameters"].as_array().unwrap();
+    assert_eq!(parameters.len(), 4);
+    for (k, p) in parameters.iter().enumerate() {
+        assert_eq!(p["name"], names[k]);
+        close(&p["estimate"], estimate[k], "estimate");
+        close(&p["std_error"], error[k], "standard error");
+    }
+    close(&e["df"], 56.0, "df");
+    close(
+        &e["residual_mean_square"],
+        1.67212837131464,
+        "residual mean square",
+    );
+    let covariance = [
+        [
+            0.02928975432729573,
+            -0.00257442092368716,
+            -0.00263347164088588,
+            0.00437032912244736,
+        ],
+        [
+            -0.00257442092368716,
+            0.033_838_378_521_305_06,
+            -0.00397599297667051,
+            0.000478796655661418,
+        ],
+        [
+            -0.00263347164088588,
+            -0.003975992976670506,
+            0.02146771778903021,
+            -0.00151574188660297,
+        ],
+        [
+            0.004370329122447355,
+            0.000478796655661418,
+            -0.001515741886602965,
+            0.021790306195288753,
+        ],
+    ];
+    for (i, row) in covariance.iter().enumerate() {
+        for (j, want) in row.iter().enumerate() {
+            close(
+                &e["covariance"][i][j],
+                *want,
+                &format!("covariance {i} {j}"),
+            );
+        }
+    }
+    // COVB is still written next to it
+    let data = {
+        let (commands, _) = parse("DATASET ACTIVATE covb.");
+        engine.execute(&commands[0].command).expect("runs");
+        engine.dataset().unwrap()
+    };
+    assert_eq!(data.case_count(), 8);
+    let est = read("est.json");
+    assert_eq!(est["constant"], false);
+    let equations = est["equations"].as_array().unwrap();
+    assert_eq!(equations.len(), 2);
+    for (e, (dependent, b)) in equations.iter().zip([
+        ("y", [1.57398468274175, 1.06067168792886]),
+        ("x2", [0.6139197564576977, 0.0569412293968124]),
+    ]) {
+        assert_eq!(e["dependent"], dependent);
+        let parameters = e["parameters"].as_array().unwrap();
+        assert_eq!(parameters.len(), 2);
+        for (k, p) in parameters.iter().enumerate() {
+            assert_eq!(p["name"], ["x1", "x3"][k]);
+            close(&p["estimate"], b[k], "estimate");
+            // PARAMETER holds the estimates only
+            assert!(p.get("std_error").is_none());
+        }
+        assert!(e.get("covariance").is_none());
+    }
+}
+
+/// The manual allows MODEL only with one dependent and without SPLIT FILE; PARAMETER under SPLIT
+/// FILE is not written, with a warning, as each split group would overwrite the file.
+#[test]
+fn outfile_model_needs_one_dependent_and_no_split_file() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let run = |tail: &str| -> (Engine, Option<String>) {
+        let (commands, errors) = parse(&format!(
+            "{DATA}CD '{}'.\nCOMPUTE half = $CASENUM > 30.\n{tail}",
+            dir.display()
+        ));
+        assert!(errors.is_empty(), "{errors:?}");
+        let mut engine = Engine::default();
+        let error = commands
+            .iter()
+            .find_map(|c| engine.execute(&c.command).err())
+            .map(|e| e.0);
+        (engine, error)
+    };
+    let (_, error) = run(
+        "DATASET DECLARE terms.\nREGRESSION /DEPENDENT=y /METHOD=ENTER x1 /OUTFILE PARAMETER('terms') CORB(terms).\nDATASET ACTIVATE terms.",
+    );
+    assert_eq!(error, None);
+    let params: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.join("terms")).unwrap()).unwrap();
+    assert_eq!(params["equations"][0]["dependent"], "y");
+    let file = dir.join("keep.sav");
+    std::fs::write(&file, "keep").unwrap();
+    for tail in [
+        "REGRESSION /DEPENDENT=y /METHOD=ENTER x1 /OUTFILE CORB('keep.sav') MODEL('./keep.sav').",
+        "REGRESSION /MATRIX=OUT('keep.sav') /DEPENDENT=y /METHOD=ENTER x1 /OUTFILE PARAMETER('keep.sav').",
+    ] {
+        let (_, error) = run(tail);
+        assert!(
+            error.as_deref().is_some_and(|s| s.contains("same file")),
+            "{error:?}"
+        );
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "keep");
+    }
+    let (_, error) = run("REGRESSION /DEPENDENT=y /METHOD=ENTER x1 /OUTFILE MODEL('keep.sav/.').");
+    assert!(error.unwrap().contains("cannot write"));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "keep");
+    let (engine, error) = run(
+        "COMPUTE flat=1.\nREGRESSION /DEPENDENT=flat /METHOD=ENTER x1 /OUTFILE MODEL('keep.sav').",
+    );
+    assert_eq!(error, None);
+    assert!(
+        engine
+            .warnings()
+            .iter()
+            .any(|w| w.contains("no equation was fitted"))
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "keep");
+    let (engine, error) = run(
+        "COMPUTE flat=1.\nREGRESSION /DEPENDENT=flat y /METHOD=ENTER x1 /OUTFILE MODEL('keep.sav') /OUTFILE PARAMETER('part.json').",
+    );
+    assert_eq!(error, None);
+    assert!(
+        engine
+            .warnings()
+            .iter()
+            .any(|w| w.contains("flat") && w.contains("absent"))
+    );
+    let part: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.join("part.json")).unwrap()).unwrap();
+    assert_eq!(part["equations"].as_array().unwrap().len(), 1);
+    assert_eq!(part["equations"][0]["dependent"], "y");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "keep");
+    let (_, error) = run("REGRESSION /DEPENDENT=y x6 /METHOD=ENTER x1 /OUTFILE MODEL('m.json').");
+    assert!(error.unwrap().contains("one dependent variable"));
+    let (_, error) = run(
+        "SPLIT FILE BY half.\nREGRESSION /DEPENDENT=y /METHOD=ENTER x1 /OUTFILE MODEL('m.json').",
+    );
+    assert!(error.unwrap().contains("SPLIT FILE"));
+    let (engine, error) = run(
+        "SPLIT FILE BY half.\nREGRESSION /DEPENDENT=y /METHOD=ENTER x1 /OUTFILE PARAMETER('s.json').",
+    );
+    assert_eq!(error, None);
+    assert!(!dir.join("s.json").exists());
+    assert!(
+        engine
+            .warnings()
+            .iter()
+            .any(|w| w.contains("OUTFILE PARAMETER is not written under SPLIT FILE")),
+        "{:?}",
+        engine.warnings()
+    );
+}
+
 #[test]
 fn outfile_is_for_one_dependent_and_not_with_matrix_out() {
     let run_error = |tail: &str| {

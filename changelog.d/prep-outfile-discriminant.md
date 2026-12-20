@@ -1,0 +1,1 @@
+- DISCRIMINANT `/OUTFILE MODEL('file')` writes each analysis block as a JSON model file: the functions' coefficients and constants, the group centroids, the priors and, with CLASSIFY=SEPARATE, each group's covariance terms, enough to classify new cases.
