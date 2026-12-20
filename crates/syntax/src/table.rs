@@ -2232,12 +2232,14 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  intercept) equal TESTVALUES, 0 by default. PLOT draws prior, likelihood and posterior as\n\
                  chart data: of covariates, of the first MAX_CATEGORY categories of factors, of the\n\
                  intercept, of the error variance, and the predictive density. OUTFILE PARAMETER writes the\n\
-                 posterior as a JSON file of our own: the dependent, the factors with their categories and the\n\
-                 covariates, the prior (reference or conjugate), the posterior mean of every parameter (a\n\
-                 redundant one 0), the covariance matrix of the coefficients (null entries when the error variance\n\
-                 has a shape of 1 or less), and the shape and scale of the inverse gamma posterior of the error\n\
-                 variance. Under SPLIT FILE no file is written and a warning says so. Cases missing on any\n\
-                 variable of the model are left out.",
+                 posterior as JSON. It identifies the dependent variable, factor levels, covariates and prior.\n\
+                 The file gives the inverse gamma shape and scale for the error variance. Each coefficient\n\
+                 has a location. Multiply conditional_covariance by the error variance to get the conditional\n\
+                 covariance matrix in parameter order. For estimated coefficients, mean is null at shape 0.5\n\
+                 or below and covariance entries are null at shape 1 or below. Redundant coefficients and\n\
+                 their matrix rows and columns are zero. SPLIT FILE or a shape or scale that is not positive\n\
+                 and finite leaves the file untouched with a warning. Cases missing on any variable of the\n\
+                 model are left out.",
         example: "BAYES REGRESSION bill_total BY table_zone WITH party_size\n\
                   \x20 /INFERENCE ANALYSIS=BOTH /ESTBF COMPARE=FULL\n\
                   \x20 /PREDICT REGRESSORS=2 4 /FTEST LABEL='zone' VARIABLES=table_zone.",

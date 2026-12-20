@@ -1273,6 +1273,10 @@ impl Engine {
             if self.split_group.is_some() {
                 run.warnings
                     .push("OUTFILE is not written under SPLIT FILE".into());
+            } else if ![post.a, post.b].iter().all(|x| x.is_finite() && *x > 0.0) {
+                run.warnings.push(
+                    "BAYES REGRESSION: OUTFILE is not written because the posterior needs positive finite shape and scale".into(),
+                );
             } else {
                 let level_text = |k: &Key| match k {
                     Key::Number(n) => n.to_string(),
@@ -1287,35 +1291,30 @@ impl Engine {
                     );
                 }
                 model_names.extend(covariates.iter().map(|v| v.name().to_string()));
-                // the coefficients follow a t distribution with 2a df and scale matrix b / a V,
-                // whose covariance is b / (a - 1) V; it has none at a of 1 or less
-                let factor = if post.a > 1.0 {
-                    post.b / (post.a - 1.0)
-                } else {
-                    f64::NAN
-                };
+                // The marginal t has 2a degrees of freedom. Its location exists even without a mean.
                 let parameters: Vec<serde_json::Value> = model_names
                     .iter()
                     .enumerate()
                     .map(|(column, name)| {
                         let at = kept_at(column);
+                        let location = at.map_or(0.0, |i| post.theta[i]);
                         serde_json::json!({
                             "name": name,
-                            "mean": at.map_or(0.0, |i| post.theta[i]),
+                            "location": location,
+                            "mean": (at.is_none() || post.a > 0.5).then_some(location),
                             "redundant": at.is_none(),
                         })
                     })
                     .collect();
-                let covariance: Vec<Vec<f64>> = (0..names.len())
-                    .map(|r| {
-                        (0..names.len())
-                            .map(|s| match (kept_at(r), kept_at(s)) {
-                                (Some(i), Some(j)) => factor * post.v[i][j],
-                                _ => 0.0,
-                            })
-                            .collect()
-                    })
-                    .collect();
+                let mut conditional = vec![vec![0.0; names.len()]; names.len()];
+                let mut covariance = vec![vec![Some(0.0); names.len()]; names.len()];
+                let factor = (post.a > 1.0).then(|| post.b / (post.a - 1.0));
+                for (i, &r) in fit.kept.iter().enumerate() {
+                    for (j, &s) in fit.kept.iter().enumerate() {
+                        conditional[r][s] = post.v[i][j];
+                        covariance[r][s] = factor.map(|f| f * post.v[i][j]);
+                    }
+                }
                 let factor_list: Vec<serde_json::Value> = factors
                     .iter()
                     .zip(&factor_levels)
@@ -1334,6 +1333,7 @@ impl Engine {
                     "covariates": covariates.iter().map(|v| v.name()).collect::<Vec<_>>(),
                     "prior": if c.prior.conjugate { "conjugate" } else { "reference" },
                     "parameters": parameters,
+                    "conditional_covariance": conditional,
                     "covariance": covariance,
                     "error_variance": { "shape": post.a, "scale": post.b },
                 });

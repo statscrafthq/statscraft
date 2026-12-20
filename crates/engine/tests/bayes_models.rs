@@ -576,6 +576,95 @@ fn rouder_with_case_weights_says_which_numbers_use_them() {
     );
 }
 
+#[test]
+fn regression_outfile_preserves_the_file_without_a_proper_posterior() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("model");
+    std::fs::write(&file, "keep").unwrap();
+    for data in ["0 2\n1 5", "0 2\n1 2\n2 2"] {
+        let r = run(&format!(
+            "DATA LIST FREE /x y.\nBEGIN DATA\n{data}\nEND DATA.\n\
+             BAYES REGRESSION y WITH x /OUTFILE PARAMETER='{}'.",
+            file.display()
+        ));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "keep");
+        assert!(
+            r.warnings
+                .iter()
+                .any(|w| w.contains("OUTFILE") && w.contains("posterior")),
+            "{:?}",
+            r.warnings
+        );
+    }
+}
+
+#[test]
+fn regression_outfile_keeps_the_distribution_when_moments_are_undefined() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("model");
+    // Locations from least squares, V from the inverse cross-product, scale from half the residual sum of squares.
+    for (extra, shape, scale, location, v) in [
+        (
+            "",
+            0.5,
+            4.0 / 3.0,
+            [8.0 / 3.0, 1.0],
+            [[5.0 / 6.0, -0.5], [-0.5, 0.5]],
+        ),
+        ("3 7\n", 1.0, 1.6, [2.4, 1.4], [[0.7, -0.3], [-0.3, 0.2]]),
+    ] {
+        run(&format!(
+            "DATA LIST FREE /x y.\nBEGIN DATA\n0 2\n1 5\n2 4\n{extra}END DATA.\n\
+             COMPUTE twin=x.\nBAYES REGRESSION y WITH x twin /OUTFILE PARAMETER='{}'.",
+            file.display()
+        ));
+        let model: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        let parameters = model["parameters"].as_array().unwrap();
+        assert_eq!(parameters.len(), 3);
+        close(
+            model["error_variance"]["shape"].as_f64().unwrap(),
+            shape,
+            1e-12,
+        );
+        close(
+            model["error_variance"]["scale"].as_f64().unwrap(),
+            scale,
+            1e-12,
+        );
+        for i in 0..2 {
+            close(
+                parameters[i]["location"].as_f64().unwrap(),
+                location[i],
+                1e-12,
+            );
+            let mean = parameters[i].get("mean").unwrap();
+            if shape == 0.5 {
+                assert!(mean.is_null());
+            } else {
+                close(mean.as_f64().unwrap(), location[i], 1e-12);
+            }
+            for (j, &expected) in v[i].iter().enumerate() {
+                close(
+                    model["conditional_covariance"][i][j].as_f64().unwrap(),
+                    expected,
+                    1e-12,
+                );
+                assert!(model["covariance"][i].get(j).unwrap().is_null());
+            }
+        }
+        assert_eq!(parameters[2]["redundant"], true);
+        assert_eq!(parameters[2]["location"], 0.0);
+        assert_eq!(parameters[2]["mean"], 0.0);
+        for key in ["conditional_covariance", "covariance"] {
+            for i in 0..3 {
+                assert_eq!(model[key][2][i], 0.0);
+                assert_eq!(model[key][i][2], 0.0);
+            }
+        }
+    }
+}
+
 /// OUTFILE PARAMETER writes the posterior of the regression as a JSON file: the mean of every
 /// parameter (a redundant one 0), the covariance matrix of the coefficients and the shape and
 /// scale of the error variance. Under the reference prior that covariance is the least squares
@@ -613,6 +702,7 @@ fn regression_outfile_writes_the_posterior_as_json() {
     for (k, p) in parameters.iter().enumerate() {
         assert_eq!(p["name"], names[k]);
         assert_eq!(p["redundant"], k == 2);
+        close(value(&p["location"]), mean[k], 1e-9);
         close(value(&p["mean"]), mean[k], 1e-9);
     }
     // intercept, gas, wood (redundant: 0), temp
@@ -640,6 +730,11 @@ fn regression_outfile_writes_the_posterior_as_json() {
     for (i, row) in covariance.iter().enumerate() {
         for (j, want) in row.iter().enumerate() {
             close(value(&model["covariance"][i][j]), *want, 1e-8);
+            close(
+                value(&model["conditional_covariance"][i][j]),
+                *want * 5.0 / 1.98229520824003,
+                1e-8,
+            );
         }
     }
     close(value(&model["error_variance"]["shape"]), 6.0, 1e-12);
