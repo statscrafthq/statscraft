@@ -641,6 +641,33 @@ fn spikes_join_the_points_to_their_fit() {
     }
 }
 
+fn check_bandwidth(note: &str, prefix: &str, iqr: f64, n: f64) {
+    let h: f64 = note
+        .split_once(&format!("{prefix}bandwidth "))
+        .unwrap_or_else(|| panic!("{note}"))
+        .1
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .trim_end_matches([',', ';', '.'])
+        .parse()
+        .unwrap();
+    let expected = 1.06 * iqr / 1.34 * n.powf(-0.2);
+    assert!((h / expected - 1.0).abs() < 1e-14, "{note} {expected}");
+}
+
+#[test]
+fn the_bandwidth_label_preserves_the_computed_spread() {
+    for mode in ["FAST", "CONSTRAINED"] {
+        for span in [4e-6, 1.51e-6, 0.0111, 3.0, 1e100] {
+            let chart = one(&format!(
+                "DATA LIST FREE /x y.\nBEGIN DATA\n0 2\n{span:e} 5\nEND DATA.\nIGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /FITLINE METHOD=LLR BANDWIDTH={mode}."
+            ));
+            check_bandwidth(&chart.footnote.unwrap(), "normal kernel, ", span / 2.0, 2.0);
+        }
+    }
+}
+
 #[test]
 fn a_local_linear_regression_follows_the_points() {
     // on points that lie on a line every local fit is that line: y = 2x + 1. x 1 to 5 has an
@@ -664,9 +691,11 @@ fn a_local_linear_regression_follows_the_points() {
             .iter()
             .all(|[x, y]| (y - (2.0 * x + 1.0)).abs() < 1e-9)
     );
-    assert_eq!(
-        chart.footnote.as_deref(),
-        Some("Fit line: local linear regression, normal kernel, bandwidth 1.146666")
+    check_bandwidth(
+        chart.footnote.as_deref().unwrap(),
+        "Fit line: local linear regression, normal kernel, ",
+        2.0,
+        5.0,
     );
     // a narrow Epanechnikov kernel (h = 0.1 * 0.89925) reaches one point at a time: the curve
     // breaks into a flat piece at each point's y
@@ -690,12 +719,22 @@ fn a_local_linear_regression_follows_the_points() {
     let (_, note) = paths_of(
         "IGRAPH /X1=VAR(x) /Y=VAR(y) /COLOR=VAR(g) /SCATTER /FITLINE METHOD=LLR LINE=MEFFECT.",
     );
-    assert!(note.contains("p: local linear regression, normal kernel, bandwidth 0.344322"));
+    check_bandwidth(
+        &note,
+        "p: local linear regression, normal kernel, ",
+        0.5,
+        2.0,
+    );
     let (_, note) = paths_of(
         "IGRAPH /X1=VAR(x) /Y=VAR(y) /COLOR=VAR(g) /SCATTER \
          /FITLINE METHOD=LLR UNIFORM BANDWIDTH=CONSTRAINED LINE=MEFFECT.",
     );
-    assert!(note.contains("q: local linear regression, uniform kernel, bandwidth 0.89925"));
+    check_bandwidth(
+        &note,
+        "q: local linear regression, uniform kernel, ",
+        1.5,
+        4.0,
+    );
 }
 
 #[test]
@@ -760,12 +799,14 @@ fn a_constrained_bandwidth_is_shared_by_the_panels() {
     };
     let fast = notes("FAST");
     assert_eq!(fast.len(), 2);
-    assert!(fast[0].ends_with("bandwidth 0.344322"), "{fast:?}");
+    for note in fast {
+        check_bandwidth(&note, "normal kernel, ", 0.5, 2.0);
+    }
     let constrained = notes("CONSTRAINED");
-    assert!(
-        constrained.iter().all(|n| n.ends_with("bandwidth 0.89925")),
-        "{constrained:?}"
-    );
+    assert_eq!(constrained.len(), 2);
+    for note in constrained {
+        check_bandwidth(&note, "normal kernel, ", 1.5, 4.0);
+    }
     // a group of one point gets no line, and the footnote says so
     let chart = one(
         "DATA LIST LIST /x y (2F2.0) g (A1).\nBEGIN DATA\n1 3 p\n2 5 p\n3 4 q\nEND DATA.\n\
@@ -942,14 +983,7 @@ fn shared_bandwidth_is_local_to_the_split_and_uses_each_drawn_case_once() {
     assert_eq!(charts.len(), 4);
     for (i, c) in charts.iter().enumerate() {
         let note = c.footnote.as_deref().unwrap();
-        assert!(
-            note.contains(if i < 2 {
-                "bandwidth 0.89925"
-            } else {
-                "bandwidth 8.992498"
-            }),
-            "{note}"
-        );
+        check_bandwidth(note, "normal kernel, ", if i < 2 { 1.5 } else { 15.0 }, 4.0);
         let Some(Plot::Points { lines, paths, .. }) = &c.plot else {
             panic!()
         };
@@ -1293,11 +1327,7 @@ fn distant_extremes_do_not_change_local_quartile_spacings() {
                 "DATA LIST FREE /x y.\nBEGIN DATA\n{rows}END DATA.\nIGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /FITLINE METHOD=LLR UNIFORM BANDWIDTH={kind} SPIKE=ON."
             ));
             let note = chart.footnote.unwrap();
-            let expected = 1.06 * spread / 1.34 * n.powf(-0.2);
-            assert!(
-                note.contains(&format!("bandwidth {expected:.6}")),
-                "{note} {xs}"
-            );
+            check_bandwidth(&note, "uniform kernel, ", spread, n);
         }
     }
 }
@@ -2295,5 +2325,59 @@ IGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /FITLINE METHOD=REGRESSION LINEAR.");
             ((b + m * (x * xs - a)) / ys / y - 1.0).abs() < 1e-14,
             "{note}"
         );
+    }
+}
+
+#[test]
+fn wide_fit_residuals_keep_the_fraction_below_the_rounded_height() {
+    for (method, xs, index, offsets) in [
+        ("MEAN", vec![1.0, 1e20], 0, [-12., 14., -22., 24.]),
+        (
+            "REGRESSION LINEAR",
+            vec![1.0, 1.0, 1e20],
+            0,
+            [-12., 14., -22., 24.],
+        ),
+        ("ORIGIN LINEAR", vec![1.0, 1.0, 0.0], 50, [-2., 4., -4., 6.]),
+    ] {
+        for sign in [1.0, -1.0] {
+            let mut rows: Vec<_> = xs
+                .iter()
+                .zip([1e16, 1e16 + 2.0, if index == 0 { 1e16 } else { 1e-20 }])
+                .map(|(x, y)| format!("{x:e} {:e}\n", sign * y))
+                .collect();
+            for _ in 0..2 {
+                let chart = one(&format!(
+                    "DATA LIST FREE /x y.\nBEGIN DATA\n{}END DATA.\nIGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /FITLINE METHOD={method} INTERVAL=MEAN INDIVIDUAL.",
+                    rows.concat()
+                ));
+                let Some(Plot::Points { paths, .. }) = chart.plot else {
+                    panic!()
+                };
+                assert_eq!(paths.len(), 4);
+                for (i, p) in paths.iter().enumerate() {
+                    let want = offsets[if sign > 0.0 { i } else { i ^ 1 }];
+                    assert_eq!(sign * xy(p)[index][1] - 1e16, want, "{method} {rows:?}");
+                }
+                rows.reverse();
+            }
+        }
+    }
+}
+
+#[test]
+fn a_large_exactly_fitted_point_does_not_set_the_scale_of_the_errors() {
+    for small in [1.0, 1e-200] {
+        let chart = one(&format!(
+            "DATA LIST FREE /x y.\nBEGIN DATA\n0 -{small:e}\n0 {small:e}\n1 1e300\nEND DATA.\nIGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /FITLINE METHOD=REGRESSION LINEAR INTERVAL=MEAN INDIVIDUAL."
+        ));
+        let Some(Plot::Points { paths, .. }) = chart.plot else {
+            panic!()
+        };
+        assert_eq!(paths.len(), 4);
+        // SSE is twice the squared small response. At zero the leverage is one half.
+        for (p, factor) in paths.iter().zip([-1.0, 1.0, -3_f64.sqrt(), 3_f64.sqrt()]) {
+            assert!((xy(p)[0][1] / small - 12.706204736174705 * factor).abs() < 1e-10);
+        }
     }
 }

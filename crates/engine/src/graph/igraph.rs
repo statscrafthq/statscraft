@@ -665,6 +665,25 @@ mod wide {
             )
         }
 
+        // Residuals are orthogonal to the fitted line, so sum(y * error)
+        // equals SSE. Subtract in integer units and scale only the final sum.
+        pub(super) fn residual_sum(&self, points: &[&Point]) -> (f64, i32) {
+            let sum: BigInt = points
+                .iter()
+                .map(|p| {
+                    let y = units(p.y);
+                    let error = &y * &self.denominator - &self.intercept - &self.slope * units(p.x);
+                    y * error
+                })
+                .sum();
+            if sum == BigInt::ZERO {
+                return (0.0, 0);
+            }
+            // Return the power of two applied to each residual before squaring.
+            let shift = (self.denominator.bits() as i32 - sum.bits() as i32) / 2 - UNIT;
+            (ratio(sum, &self.denominator, 2 * (UNIT + shift)), shift)
+        }
+
         // Combine the scaled interval width with the prediction before rounding.
         pub(super) fn adjusted(&self, x: f64, offset: f64, shift: i32) -> f64 {
             if !offset.is_finite() {
@@ -746,17 +765,6 @@ fn cross<'a>(
             )
         })
         .0
-}
-
-fn fit_number(value: f64) -> String {
-    let text = short(value);
-    if value != 0.0
-        && (text == "0" || text == "-0" || value.abs() > (1u64 << f64::MANTISSA_DIGITS) as f64)
-    {
-        format!("{value:e}")
-    } else {
-        text
-    }
 }
 
 fn equation_number(value: f64) -> String {
@@ -1140,7 +1148,7 @@ fn fitted(
             paths,
             note: format!(
                 "local linear regression, {name} kernel, bandwidth {}{missing}{range}",
-                fit_number(h)
+                equation_number(h)
             ),
         });
     }
@@ -1161,7 +1169,6 @@ fn fitted(
     }
     let exact = wide::wide_range(points)
         .then(|| wide::Line::fit(points.iter().map(|&p| (p, 1.0)), method, 0.0, 1.0));
-    let residual_scale = y_axis.scale;
     let center = x_axis.mean();
     // Large residuals can hide the entire fitted rise in the response units.
     let (fit_x, y_axis) = if let Some(line) = &exact {
@@ -1169,7 +1176,7 @@ fn fitted(
         let scale = if a.max(b).is_finite() {
             unit_scale(a.max(b))
         } else {
-            residual_scale
+            y_axis.scale
         };
         // The ordinate is evaluated at the rounded center, so the rise must start there too.
         (
@@ -1302,17 +1309,15 @@ fn fitted(
             IgraphFit::Origin => dx(x).powi(2) / sxx,
             _ => 1.0 / n,
         };
-        let residual: f64 = points
-            .iter()
-            .map(|p| {
-                let error = if let Some(line) = &exact {
-                    p.y * residual_scale - line.at(p.x, exponent(residual_scale))
-                } else {
-                    y_axis.delta(p.y) - slope * dx(p.x)
-                };
-                error.powi(2)
-            })
-            .sum();
+        let (residual, residual_shift) = if let Some(line) = &exact {
+            line.residual_sum(points)
+        } else {
+            let sum = points
+                .iter()
+                .map(|p| (y_axis.delta(p.y) - slope * dx(p.x)).powi(2))
+                .sum();
+            (sum, exponent(y_axis.scale))
+        };
         let s2 = residual / df;
         if bands.level == 100.0 {
             note.push_str(", no finite band at 100%");
@@ -1334,7 +1339,7 @@ fn fitted(
                         .map(|&x| {
                             let half = t * (s2 * (extra + leverage(x))).sqrt();
                             let y = if let Some(line) = &exact {
-                                line.adjusted(x, side * half, exponent(residual_scale))
+                                line.adjusted(x, side * half, residual_shift)
                             } else {
                                 (y_axis.base + (rise(x) + side * half)) / y_axis.scale
                             };
