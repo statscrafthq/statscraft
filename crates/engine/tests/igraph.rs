@@ -1460,3 +1460,138 @@ END DATA.
 IGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /FITLINE METHOD=REGRESSION LINEAR.");
     assert_eq!(chart.footnote.as_deref(), Some("Fit line: y = 3.6 + 0.4 x"));
 }
+
+#[test]
+fn translated_limits_round_after_adding_the_half_width() {
+    // At three sites the mean is 2/3 above the base and its upper limit is 3.53510182 above it.
+    for sign in [1.0, -1.0] {
+        for (fit, values, expected) in [
+            ("MEAN", vec![0, 0, 2], [[-2.0, 4.0, -6.0, 6.0]; 3]),
+            (
+                "REGRESSION LINEAR",
+                vec![0, 0, 0, 4],
+                [
+                    [-6.0, 4.0, -10.0, 8.0],
+                    [-2.0, 4.0, -6.0, 8.0],
+                    [-2.0, 8.0, -6.0, 12.0],
+                ],
+            ),
+        ] {
+            let rows: String = values
+                .iter()
+                .enumerate()
+                .map(|(i, v)| format!("{i} {}\n", sign * (1e16 + f64::from(*v))))
+                .collect();
+            let chart = one(&format!(
+                "DATA LIST FREE /x y.\nBEGIN DATA\n{rows}END DATA.\nIGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /FITLINE METHOD={fit} INTERVAL=MEAN INDIVIDUAL."
+            ));
+            let Some(Plot::Points { paths, .. }) = chart.plot else {
+                panic!()
+            };
+            assert_eq!(paths.len(), 4);
+            for (i, want) in [0, 25, 50].into_iter().zip(expected) {
+                for (j, offset) in want.into_iter().enumerate() {
+                    let k = if sign > 0.0 { j } else { j ^ 1 };
+                    assert_eq!(
+                        xy(&paths[k])[i][1],
+                        sign * (1e16 + offset),
+                        "{fit} {sign} {i} {j}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn finite_extreme_axes_keep_the_points_and_fit_inside_the_picture() {
+    use statscraft_engine::picture::{Paper, Shape, chart_svg, scene};
+    for (x, y) in [
+        (1e308, 1.0),
+        (1.7e308, 1.0),
+        (1.0, 1.7e308),
+        (1.7e308, 1.7e308),
+    ] {
+        for (fit, sign) in [
+            ("MEAN", 1.0),
+            ("REGRESSION LINEAR", 1.0),
+            ("REGRESSION LINEAR", -1.0),
+        ] {
+            let rows: String = [1.0, 0.0, -1.0]
+                .iter()
+                .map(|v| format!("{:e} {:e}\n", v * x, v * sign * y))
+                .collect();
+            let chart = one(&format!(
+                "DATA LIST FREE /x y.\nBEGIN DATA\n{rows}END DATA.\nIGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /FITLINE METHOD={fit}."
+            ));
+            let svg = chart_svg(&chart, Paper::Light).unwrap();
+            assert!(
+                !svg.contains("NaN") && !svg.contains("inf"),
+                "{fit} {x:e} {y:e}"
+            );
+            let scene = scene(&chart, 640.0, Paper::Light).unwrap();
+            let mut dots = Vec::new();
+            let mut ends = Vec::new();
+            for shape in scene.shapes {
+                match shape {
+                    Shape::Circle { center, .. } => dots.push(center),
+                    Shape::Line {
+                        points, width: 1.5, ..
+                    } => ends = points,
+                    _ => {}
+                }
+            }
+            assert_eq!(dots.len(), 3);
+            assert_eq!(ends.len(), 2, "{fit} {x:e} {y:e}");
+            for (end, i) in ends.iter().zip([2, 0]) {
+                let j = if fit == "MEAN" { 1 } else { i };
+                assert!(
+                    (end[0] - dots[i][0]).abs() < 0.01 && (end[1] - dots[j][1]).abs() < 0.01,
+                    "{fit} {x:e} {y:e} {dots:?} {ends:?}"
+                );
+            }
+            let spec = chart.vega_lite();
+            for (i, side) in [-1.0, 1.0].into_iter().enumerate() {
+                let v = spec["layer"][1]["data"]["values"][i]["y"].as_f64().unwrap();
+                let want = if fit == "MEAN" { 0.0 } else { side * sign };
+                assert!((v / y - want).abs() < 1e-14);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_nonzero_anchor_can_be_more_than_one_float_range_from_an_endpoint() {
+    use statscraft_engine::picture::{Paper, Shape, scene};
+    for rows in [
+        "-1.7e308 1\n1.7e308 -1\n1.7e308 -1",
+        "1.7e308 -1\n1.7e308 -1\n-1.7e308 1",
+    ] {
+        let chart = one(&format!(
+            "DATA LIST FREE /x y.\nBEGIN DATA\n{rows}\nEND DATA.\nIGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /FITLINE METHOD=REGRESSION LINEAR SPIKE=ON."
+        ));
+        let spec = chart.vega_lite();
+        let ends = &spec["layer"][1]["data"]["values"];
+        for (i, want) in [1.0, -1.0].into_iter().enumerate() {
+            assert!((ends[i]["y"].as_f64().unwrap() - want).abs() < 1e-14);
+        }
+        let picture = scene(&chart, 640.0, Paper::Light).unwrap();
+        let mut dots: Vec<_> = picture
+            .shapes
+            .iter()
+            .filter_map(|s| match s {
+                Shape::Circle { center, .. } => Some(*center),
+                _ => None,
+            })
+            .collect();
+        dots.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        dots.dedup();
+        assert_eq!(dots.len(), 2);
+        assert!(
+            picture
+                .shapes
+                .iter()
+                .any(|s| matches!(s,Shape::Line{points,width:1.5,..} if *points==dots))
+        );
+    }
+}

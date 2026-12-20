@@ -276,7 +276,15 @@ impl ReferenceLine {
 
     pub(crate) fn at(&self, x: f64) -> f64 {
         let [a, b, correction] = self.origin();
-        b + (correction + self.slope * (x - a))
+        let rise = self.slope * (x - a);
+        if rise.is_finite() {
+            b + (correction + rise)
+        } else if self.slope == 0.0 {
+            b + correction
+        } else {
+            // The difference or rise can exceed the range even for a finite endpoint.
+            (b * 0.25 + (correction * 0.25 + self.slope * (x * 0.25 - a * 0.25))) * 4.0
+        }
     }
 }
 

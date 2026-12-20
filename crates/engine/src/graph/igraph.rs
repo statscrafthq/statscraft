@@ -868,7 +868,8 @@ fn fitted(
     } else {
         0.0
     };
-    let fitted_y = |x| y_axis.base + (y_axis.offset + slope * dx(x));
+    let rise = |x| y_axis.offset + slope * dx(x);
+    let fitted_y = |x| y_axis.base + rise(x);
     let predict = |x| fitted_y(x) / y_axis.scale;
     let intercept = fitted_y(0.0);
     let raw_slope = scale(slope, exponent(x_axis.scale) - exponent(y_axis.scale));
@@ -897,9 +898,8 @@ fn fitted(
                 if let Some(end) = exact_end {
                     line.anchor = Some(end);
                 } else {
-                    let rise = y_axis.offset + slope * dx(center);
                     let low = Product::new(y_axis.base)
-                        .plus(Product::new(rise))
+                        .plus(Product::new(rise(center)))
                         .minus(Product::new(fitted_y(center)))
                         .0
                         / y_axis.scale;
@@ -986,7 +986,7 @@ fn fitted(
                         .iter()
                         .map(|&x| {
                             let half = t * (s2 * (extra + leverage(x))).sqrt();
-                            [x, (fitted_y(x) + side * half) / y_axis.scale]
+                            [x, (y_axis.base + (rise(x) + side * half)) / y_axis.scale]
                         })
                         .collect();
                     if edge.iter().any(|p| !p[1].is_finite()) {

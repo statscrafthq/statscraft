@@ -190,17 +190,42 @@ fn box_plot(d: &mut Draw, chart: &Chart, boxes: &[BoxSummary], top: f32) -> Opti
 fn clip(line: &ReferenceLine, x: &Axis, y: &Axis) -> Option<[[f64; 2]; 2]> {
     let [a, b, correction] = line.origin();
     let m = line.slope;
-    let left = x.lo - a;
-    let (mut from, mut to) = (left, x.hi - a);
-    if m != 0.0 {
-        let (p, q) = (((y.lo - b) - correction) / m, ((y.hi - b) - correction) / m);
-        from = from.max(p.min(q));
-        to = to.min(p.max(q));
-    } else if b + correction < y.lo || b + correction > y.hi {
-        return None;
+    if m == 0.0 {
+        let height = b + correction;
+        return (y.lo..=y.hi)
+            .contains(&height)
+            .then_some([[0.0, height], [1.0, height]]);
     }
+    // A common power of two preserves the slope and leaves room for both
+    // subtractions in a crossing, including the anchor correction.
+    let scale = if [
+        x.hi - x.lo,
+        x.lo - a,
+        x.hi - a,
+        (y.lo - b) - correction,
+        (y.hi - b) - correction,
+    ]
+    .iter()
+    .all(|v| v.is_finite())
+    {
+        1.0
+    } else {
+        0.25
+    };
+    let left = x.lo * scale - a * scale;
+    let right = x.hi * scale - a * scale;
+    let crossing = |height: f64| ((height * scale - b * scale) - correction * scale) / m;
+    let (p, q) = (crossing(y.lo), crossing(y.hi));
+    let from = left.max(p.min(q));
+    let to = right.min(p.max(q));
     // Adding the origin back can round a crossing to a different pixel.
-    let point = |dx| [(dx - left) / (x.hi - x.lo), b + (correction + m * dx)];
+    let span = x.hi * scale - x.lo * scale;
+    let point = |dx| {
+        [
+            (dx - left) / span,
+            (b * scale + (correction * scale + m * dx)) / scale,
+        ]
+    };
     (from < to && b.is_finite() && m.is_finite()).then(|| [point(from), point(to)])
 }
 

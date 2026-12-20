@@ -265,7 +265,10 @@ pub(crate) fn ticks(lo: f64, hi: f64, count: usize, whole: bool) -> Vec<f64> {
     let (lo, hi) = match hi > lo {
         true => (lo, hi),
         false if lo == 0.0 => (0.0, 1.0),
-        false => (lo - lo.abs() / 2.0, hi + hi.abs() / 2.0),
+        false => (
+            (lo - lo.abs() / 2.0).max(f64::MIN),
+            (hi + hi.abs() / 2.0).min(f64::MAX),
+        ),
     };
     let raw = if (hi - lo).is_finite() {
         (hi - lo) / count as f64
@@ -285,9 +288,16 @@ pub(crate) fn ticks(lo: f64, hi: f64, count: usize, whole: bool) -> Vec<f64> {
     let decimals = (-step.log10().floor()).max(0.0) as usize + 1;
     (first..=last)
         .map(|k| {
-            format!("{:.decimals$}", k as f64 * step)
-                .parse()
-                .unwrap_or(0.0)
+            let tick = k as f64 * step;
+            if tick.is_finite() {
+                format!("{tick:.decimals$}")
+                    .parse()
+                    .expect("formatted tick")
+            } else if k < 0 {
+                lo
+            } else {
+                hi
+            }
         })
         .collect()
 }
@@ -333,7 +343,8 @@ impl Axis {
     /// Exactly `lo` to `hi`, with the ticks that fall inside.
     fn exact(lo: f64, hi: f64) -> Axis {
         let mut ticks = ticks(lo, hi, 6, false);
-        ticks.retain(|t| *t >= lo - 1e-9 * (hi - lo) && *t <= hi + 1e-9 * (hi - lo));
+        let tolerance = 1e-9 * hi - 1e-9 * lo;
+        ticks.retain(|t| *t >= lo - tolerance && *t <= hi + tolerance);
         Axis {
             lo,
             hi: if hi > lo { hi } else { lo + 1.0 },
@@ -391,7 +402,7 @@ impl Axis {
                 if t == 0.0 {
                     return format!("0{suffix}");
                 }
-                if step <= 0.0 {
+                if step <= 0.0 || t.abs().log10().floor() == f64::MAX_10_EXP as f64 {
                     return format!("{t:e}{suffix}");
                 }
                 let digits = (t.abs().log10().floor() - step.log10().floor()).max(0.0) as usize;
@@ -1603,6 +1614,23 @@ mod tests {
             vec![0.0, 0.2, 0.4, 0.6, 0.8, 1.0]
         );
         assert_eq!(ticks(4.0, 4.0, 5, false), vec![2.0, 3.0, 4.0, 5.0, 6.0]);
+    }
+
+    #[test]
+    fn outer_ticks_stop_at_finite_bounds() {
+        for limit in [1.7e308, f64::MAX] {
+            let axis = Axis::new(-limit, limit, None, Unit::Plain);
+            assert_eq!((axis.lo, axis.hi), (-limit, limit));
+            for (tick, label) in axis.ticks.iter().zip(axis.labels(100.0)) {
+                assert!(tick.is_finite());
+                assert_eq!(label.parse::<f64>().unwrap(), *tick);
+            }
+            for value in [-limit, limit] {
+                let single = Axis::new(value, value, None, Unit::Plain);
+                assert!(single.lo.is_finite() && single.hi.is_finite());
+                assert!(single.lo <= value && single.hi >= value && single.lo < single.hi);
+            }
+        }
     }
 
     #[test]
