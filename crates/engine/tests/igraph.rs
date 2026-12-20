@@ -1242,3 +1242,29 @@ fn an_overflowing_intercept_keeps_finite_endpoints_and_reports_missing_marks() {
     let json = serde_json::to_string(&chart).unwrap();
     assert_eq!(serde_json::from_str::<Chart>(&json).unwrap(), chart);
 }
+
+#[test]
+fn extreme_units_leave_room_to_draw_a_fitted_line() {
+    use statscraft_engine::picture::{Paper, Shape, scene};
+    for (x, y) in [(1e200, 1e-200), (1e-200, 1e200)] {
+        let chart = scaled_fit(x, y, "REGRESSION LINEAR");
+        let picture = scene(&chart, 640.0, Paper::Light).unwrap();
+        let mut dots = Vec::new();
+        let mut ends = Vec::new();
+        for shape in picture.shapes {
+            match shape {
+                Shape::Circle { center, .. } => dots.push(center),
+                Shape::Line {
+                    width: 1.5, points, ..
+                } => ends = points,
+                _ => {}
+            }
+        }
+        assert_eq!(dots.len(), 4);
+        assert_eq!(ends.len(), 2);
+        assert!(dots.windows(2).all(|p| p[0][0] < p[1][0]), "{dots:?}");
+        for [x, y] in dots.into_iter().chain(ends) {
+            assert!(x > 0.0 && x < picture.width && y > 0.0 && y < picture.height);
+        }
+    }
+}

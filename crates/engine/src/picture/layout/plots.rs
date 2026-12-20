@@ -376,7 +376,8 @@ fn matrix(
     let colors = d.pal.series(groups.len());
     let names: Vec<&str> = groups.iter().map(|g| g.name.as_str()).collect();
     let top = d.swatches(chart.legend.as_deref(), &names, &colors, top) + 4.0;
-    let labels: Vec<Vec<String>> = axes.iter().map(Axis::labels).collect();
+    let room = (d.width - 2.0 * PAD) / n as f32;
+    let labels: Vec<_> = axes.iter().map(|axis| axis.labels(room)).collect();
     let widest = labels
         .iter()
         .flatten()

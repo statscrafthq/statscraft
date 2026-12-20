@@ -35,6 +35,14 @@ fn label_width(text: &str, size: f32) -> f32 {
         .map(|line| text_width(line, size))
         .fold(0.0, f32::max)
 }
+
+fn widest(labels: &[String]) -> f32 {
+    labels
+        .iter()
+        .map(|l| label_width(l, SMALL))
+        .fold(0.0, f32::max)
+}
+
 const MIN_WIDTH: f32 = 280.0;
 
 /// The chart laid out `width` pixels wide, as tall as its kind needs; None for a kind that has
@@ -335,7 +343,7 @@ impl Axis {
         a + (b - a) * ((v - self.lo) / (self.hi - self.lo)) as f32
     }
 
-    fn labels(&self) -> Vec<String> {
+    fn labels(&self, room: f32) -> Vec<String> {
         let step = match self.ticks.len() {
             0 | 1 => 1.0,
             _ => self.ticks[1] - self.ticks[0],
@@ -347,12 +355,58 @@ impl Axis {
             })
             .unwrap_or(6) as usize;
         let suffix = if self.percent { "%" } else { "" };
-        self.ticks
+        let fixed: Vec<_> = self
+            .ticks
             .iter()
-            // no "-0"
-            .map(|t| if t.abs() < step * 1e-6 { 0.0 } else { *t })
+            .map(|&t| if t.abs() < step * 1e-6 { 0.0 } else { t })
             .map(|t| format!("{t:.decimals$}{suffix}"))
-            .collect()
+            .collect();
+        let distinct = |labels: &[String]| {
+            self.ticks
+                .windows(2)
+                .zip(labels.windows(2))
+                .all(|(ts, ls)| ts[0] == ts[1] || ls[0] != ls[1])
+        };
+        let fixed_width = widest(&fixed);
+        let accurate =
+            distinct(&fixed) && !fixed.iter().any(|label| label == "-0" || label == "-0%");
+        if accurate && fixed_width <= room {
+            return fixed;
+        }
+        // Keep the decimal place of the step even when the ticks share leading digits.
+        let scientific: Vec<_> = self
+            .ticks
+            .iter()
+            .map(|&t| {
+                if t == 0.0 {
+                    return format!("0{suffix}");
+                }
+                if step <= 0.0 {
+                    return format!("{t:e}{suffix}");
+                }
+                let digits = (t.abs().log10().floor() - step.log10().floor()).max(0.0) as usize;
+                format!("{t:.digits$e}{suffix}")
+            })
+            .collect();
+        let scientific = if distinct(&scientific) {
+            scientific
+        } else {
+            self.ticks
+                .iter()
+                .map(|t| {
+                    if *t == 0.0 {
+                        format!("0{suffix}")
+                    } else {
+                        format!("{t:e}{suffix}")
+                    }
+                })
+                .collect()
+        };
+        if accurate && fixed_width <= widest(&scientific) {
+            fixed
+        } else {
+            scientific
+        }
     }
 }
 
@@ -386,24 +440,23 @@ impl Frame {
         horizontal: bool,
     ) -> (Frame, f32) {
         let (muted, rule) = (d.pal.muted, d.pal.rule);
-        let value_labels = value.labels();
-        let widest = |labels: &[String]| {
-            labels
-                .iter()
-                .map(|l| label_width(l, SMALL))
-                .fold(0.0f32, f32::max)
-        };
         // the room the extra lines of the tallest category label take
         let taller = |labels: &[String]| labels.iter().map(|l| more_lines(l)).fold(0.0, f32::max);
         let right = d.width - PAD;
+        let available = right - PAD - 8.0;
         let (bands, labels, along) = match along {
             Along::Bands(labels) => (labels.len(), labels, None),
-            Along::Numbers(axis) => (0, axis.labels(), Some(axis)),
+            Along::Numbers(axis) => (
+                0,
+                axis.labels(available / axis.ticks.len() as f32),
+                Some(axis),
+            ),
         };
         let horizontal = horizontal && along.is_none();
         if horizontal {
             let category_width = widest(&labels).min(d.width * 0.35);
             let x0 = PAD + category_width + 8.0;
+            let value_labels = value.labels((right - x0) / value.ticks.len() as f32);
             let x1 = right - widest(&value_labels[value_labels.len() - 1..]) / 2.0;
             let title = &chart.category_axis.title;
             d.label(
@@ -456,13 +509,14 @@ impl Frame {
             );
             return (frame, below + LINE / 2.0 + more_lines(title));
         }
-        let x0 = PAD + widest(&value_labels) + 8.0;
         let x1 = match &along {
             Some(_) => right - widest(&labels[labels.len().saturating_sub(1)..]) / 2.0,
             // the labels of a second axis on the right
             None if chart.second_axis.is_some() => right - widest(&["100.0%".into()]) - 8.0,
             None => right,
         };
+        let value_labels = value.labels(x1 - PAD - 8.0);
+        let x0 = PAD + widest(&value_labels) + 8.0;
         let title = &chart.value_axis.title;
         let half = (right - PAD) / 2.0;
         d.label([PAD, top + LINE / 2.0], title, half, Anchor::Start, false);
@@ -791,7 +845,12 @@ fn second_line(d: &mut Draw, frame: &Frame, chart: &Chart, color: Color) {
         }
     };
     let muted = d.pal.muted;
-    for (t, label) in axis.ticks.iter().zip(axis.labels()) {
+    let room = if frame.horizontal {
+        (frame.x1 - frame.x0) / axis.ticks.len() as f32
+    } else {
+        d.width - frame.x1 - 6.0
+    };
+    for (t, label) in axis.ticks.iter().zip(axis.labels(room)) {
         let y = at(*t);
         if frame.horizontal {
             d.line(vec![[y, frame.y0], [y, frame.y0 - 4.0]], 1.0, muted);
@@ -1539,13 +1598,35 @@ mod tests {
     #[test]
     fn tick_labels_carry_the_step_s_decimals_and_a_percent_sign() {
         let axis = Axis::new(0.0, 0.9, None, Unit::Plain);
-        assert_eq!(axis.labels(), ["0.0", "0.2", "0.4", "0.6", "0.8", "1.0"]);
+        assert_eq!(
+            axis.labels(100.0),
+            ["0.0", "0.2", "0.4", "0.6", "0.8", "1.0"]
+        );
         let axis = Axis::new(0.0, 47.0, None, Unit::Percent);
-        assert_eq!(axis.labels(), ["0%", "10%", "20%", "30%", "40%", "50%"]);
+        assert_eq!(
+            axis.labels(100.0),
+            ["0%", "10%", "20%", "30%", "40%", "50%"]
+        );
+        assert_eq!(axis.labels(1.0), axis.labels(100.0));
         // a maximum from the syntax is the top; the ticks stop at it
         let axis = Axis::new(0.0, 37.0, Some(45.0), Unit::Whole);
         assert_eq!((axis.lo, axis.hi), (0.0, 45.0));
         assert_eq!(axis.ticks, vec![0.0, 10.0, 20.0, 30.0, 40.0]);
+    }
+
+    #[test]
+    fn scientific_ticks_keep_distinct_values_and_percent_signs() {
+        let tiny = Axis::new(0.0, 4e-200, None, Unit::Percent);
+        assert_eq!(
+            tiny.labels(100.0),
+            ["0%", "1e-200%", "2e-200%", "3e-200%", "4e-200%"]
+        );
+        let close = Axis::new(1.001e-200, 1.005e-200, None, Unit::Plain);
+        let labels = close.labels(100.0);
+        assert!(
+            labels.windows(2).all(|pair| pair[0] != pair[1]),
+            "{labels:?}"
+        );
     }
 
     #[test]
