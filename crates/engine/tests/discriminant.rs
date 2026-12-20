@@ -1462,6 +1462,34 @@ fn separate_covariances_use_the_functions_a_singular_group_keeps() {
     );
 }
 
+#[test]
+fn skipped_outfile_block_reserves_its_path() {
+    let temp = tempfile::tempdir().unwrap();
+    let keep = temp.path().join("keep.json");
+    std::fs::write(&keep, "keep").unwrap();
+    let source = format!(
+        "{DATA}CD '{}'.\nDISCRIMINANT GROUPS=g(1,3) /VARIABLES=x1 TO x4 \
+         /METHOD=WILKS /FIN=100 /OUTFILE MODEL('keep.json') \
+         /ANALYSIS=x1 x2 /OUTFILE MODEL('./keep.json')",
+        temp.path().display()
+    );
+    let result = crate::common::execute_all(&mut Engine::default(), &format!("{source}."));
+    assert!(
+        std::fs::read(&keep).unwrap() == b"keep",
+        "block overwrote sentinel: {result:?}"
+    );
+    assert!(result.unwrap_err().contains("same file"));
+
+    run_on(
+        &mut Engine::default(),
+        &format!("{source} /OUTFILE MODEL('other.json')."),
+    );
+    assert_eq!(std::fs::read_to_string(keep).unwrap(), "keep");
+    let model: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(temp.path().join("other.json")).unwrap()).unwrap();
+    assert_eq!(model["analysis"], 2);
+}
+
 /// OUTFILE MODEL writes each analysis block as a JSON model file. Scoring case 2 from the file
 /// alone (the functions, centroids and priors; with SEPARATE the inverse covariance matrices and
 /// determinants of the functions) gives the independent posteriors of the test above. Under

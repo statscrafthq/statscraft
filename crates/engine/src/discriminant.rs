@@ -977,6 +977,17 @@ impl Engine {
                 "DISCRIMINANT: OUTFILE cannot be used under SPLIT FILE".into(),
             ));
         }
+        self.check_model_outputs(
+            command
+                .analyses
+                .iter()
+                .filter_map(|block| block.model_file.as_deref()),
+            command
+                .matrix
+                .output
+                .as_ref()
+                .and_then(|target| target.as_deref()),
+        )?;
         if matrix.is_some() && command.statistics.crossvalid {
             return Err(Error(
                 "DISCRIMINANT: CROSSVALID leaves each case out of its own analysis, and MATRIX=IN has no cases to leave out"
@@ -2216,14 +2227,6 @@ impl Engine {
             self.warn(warning);
         }
         self.matrix_parts.1.extend(matrix_files);
-        self.check_model_outputs(
-            model_files.iter().map(|(file, _)| file.as_str()),
-            command
-                .matrix
-                .output
-                .as_ref()
-                .and_then(|target| target.as_deref()),
-        )?;
         self.charts.extend(charts);
         if !saves.is_empty() {
             let (format, value_labels) = (class_format, class_labels);

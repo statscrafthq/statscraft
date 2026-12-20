@@ -763,6 +763,46 @@ fn outfile_model_and_parameter_write_the_equation_as_json() {
     }
 }
 
+fn skipped_model_and_matrix(setup: &str, dependent: &str, keyword: &str) {
+    let temp = tempfile::tempdir().unwrap();
+    let keep = temp.path().join("keep.sav");
+    std::fs::write(&keep, "keep").unwrap();
+    let source = format!(
+        "{DATA}CD '{}'.\n{setup}\nREGRESSION /MATRIX=OUT('keep.sav') /DEPENDENT={dependent} \
+         /METHOD=ENTER x1 /OUTFILE {keyword}('./keep.sav')",
+        temp.path().display()
+    );
+    let result = crate::common::execute_all(&mut Engine::default(), &format!("{source}."));
+    assert!(
+        std::fs::read(&keep).unwrap() == b"keep",
+        "matrix overwrote sentinel: {result:?}"
+    );
+    assert!(result.unwrap_err().contains("same file"));
+
+    let model = temp.path().join("other.json");
+    std::fs::write(&model, "keep").unwrap();
+    crate::common::execute_all(
+        &mut Engine::default(),
+        &format!("{source} /OUTFILE {keyword}('other.json').\nGET FILE='keep.sav'."),
+    )
+    .unwrap();
+    assert_eq!(std::fs::read_to_string(model).unwrap(), "keep");
+}
+
+#[test]
+fn skipped_outfile_constant_dependent_reserves_its_path() {
+    skipped_model_and_matrix("COMPUTE flat=1.", "flat", "MODEL");
+}
+
+#[test]
+fn skipped_outfile_split_parameter_reserves_its_path() {
+    skipped_model_and_matrix(
+        "COMPUTE half=$CASENUM>30.\nSPLIT FILE BY half.",
+        "y",
+        "PARAMETER",
+    );
+}
+
 /// The manual allows MODEL only with one dependent and without SPLIT FILE; PARAMETER under SPLIT
 /// FILE is not written, with a warning, as each split group would overwrite the file.
 #[test]

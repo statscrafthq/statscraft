@@ -1136,6 +1136,22 @@ impl Engine {
                 ));
             }
         }
+        if let Some((file, _)) = &model_file {
+            self.check_model_outputs(
+                [file.as_str()],
+                command
+                    .outfile
+                    .as_ref()
+                    .map(|o| o.target.as_str())
+                    .or_else(|| {
+                        command
+                            .matrix
+                            .output
+                            .as_ref()
+                            .and_then(|target| target.as_deref())
+                    }),
+            )?;
+        }
         if model_file.is_some() && self.split_group.is_some() {
             warnings.push("REGRESSION: OUTFILE PARAMETER is not written under SPLIT FILE".into());
             model_file = None;
@@ -1386,22 +1402,6 @@ impl Engine {
         if let Some(out) = matrix_out.or(outfile) {
             let part = self.matrix_part("REGRESSION", &out)?;
             self.matrix_parts.1.push(part);
-        }
-        if let Some((file, _)) = &model_file {
-            self.check_model_outputs(
-                [file.as_str()],
-                command
-                    .outfile
-                    .as_ref()
-                    .map(|o| o.target.as_str())
-                    .or_else(|| {
-                        command
-                            .matrix
-                            .output
-                            .as_ref()
-                            .and_then(|target| target.as_deref())
-                    }),
-            )?;
         }
         self.charts.extend(charts);
         if let Some(items) = self.pool_items.as_mut() {
