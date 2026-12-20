@@ -827,7 +827,7 @@ fn rotated_tables(
 fn model_json(
     analysis: usize,
     (group, group_values): (&str, &[f64]),
-    variables: &[&str],
+    (variables, means): (&[&str], Option<Vec<f64>>),
     (b, constant): (&[Vec<f64>], &[f64]),
     centroids: &[Vec<f64>],
     priors: &[f64],
@@ -846,11 +846,15 @@ fn model_json(
         "analysis": analysis,
         "groups": { "variable": group, "values": group_values },
         "variables": variables,
+        "meansub": means.is_some(),
         "functions": functions,
         "centroids": centroids,
         "priors": priors,
         "classify": if separate.is_some() { "separate" } else { "pooled" },
     });
+    if let Some(means) = means {
+        model["means"] = serde_json::json!(means);
+    }
     if let Some(groups) = separate {
         model["separate"] = groups
             .iter()
@@ -1754,9 +1758,14 @@ impl Engine {
                     model_json(
                         analysis_number,
                         (group_var.name(), group_values.as_slice()),
-                        &set.iter()
-                            .map(|&i| variables[block[i].0].name())
-                            .collect::<Vec<_>>(),
+                        (
+                            &set.iter()
+                                .map(|&i| variables[block[i].0].name())
+                                .collect::<Vec<_>>(),
+                            command
+                                .meansub
+                                .then(|| set.iter().map(|&i| s.total_mean[i]).collect()),
+                        ),
                         (b.as_slice(), constant.as_slice()),
                         &centroids,
                         &priors,

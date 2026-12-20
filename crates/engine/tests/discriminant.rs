@@ -1463,6 +1463,69 @@ fn separate_covariances_use_the_functions_a_singular_group_keeps() {
 }
 
 #[test]
+fn outfile_missing_predictors_use_analysis_means_in_function_order() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("model");
+    let mut engine = Engine::default();
+    run_on(
+        &mut engine,
+        &format!(
+            "{DATA}WEIGHT BY w.\nDISCRIMINANT GROUPS=g(1,3) /VARIABLES=x1 TO x4 \
+         /ANALYSIS=x4 x2 /SAVE SCORES=sc PROBS=pr /OUTFILE MODEL('{}') /CLASSIFY=MEANSUB.",
+            file.display()
+        ),
+    );
+    let model: serde_json::Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+    assert_eq!(model["meansub"], true);
+    assert_eq!(model["variables"], serde_json::json!(["x4", "x2"]));
+    let num = |v: &serde_json::Value| v.as_f64().unwrap();
+    let means = &model["means"];
+    assert_near(
+        &[num(&means[0]), num(&means[1])],
+        &[305.8 / 54.0, 236.0 / 54.0],
+        1e-10,
+        "analysis means",
+    );
+    let scores: Vec<_> = model["functions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| {
+            let b = &f["coefficients"];
+            num(&f["constant"]) + num(&b[0]) * 5.0 + num(&b[1]) * num(&means[1])
+        })
+        .collect();
+    let saved = |name| crate::common::values(&engine, name)[38].unwrap();
+    assert_near(&scores, &[saved("sc1"), saved("sc2")], 1e-10, "scores");
+    let mut probs: Vec<_> = (0..3)
+        .map(|j| {
+            let d: f64 = scores
+                .iter()
+                .enumerate()
+                .map(|(k, x)| (x - num(&model["centroids"][j][k])).powi(2))
+                .sum();
+            num(&model["priors"][j]) * (-d / 2.0).exp()
+        })
+        .collect();
+    let total: f64 = probs.iter().sum();
+    for p in &mut probs {
+        *p /= total;
+    }
+    assert_near(
+        &probs,
+        &[saved("pr1"), saved("pr2"), saved("pr3")],
+        1e-10,
+        "saved probabilities",
+    );
+    assert_near(
+        &probs,
+        &[0.09778644697653645, 0.781172726656528, 0.12104082636693561],
+        1e-9,
+        "pooled distances in the two original variables",
+    );
+}
+
+#[test]
 fn skipped_outfile_block_reserves_its_path() {
     let temp = tempfile::tempdir().unwrap();
     let keep = temp.path().join("keep.json");
@@ -1613,6 +1676,8 @@ fn outfile_model_scores_a_case_as_the_analysis_does() {
         serde_json::json!(["x1", "x2", "x3", "x4"])
     );
     assert_eq!(pooled["classify"], "pooled");
+    assert_eq!(pooled["meansub"], false);
+    assert!(pooled.get("means").is_none());
     assert_near(
         &posterior(&pooled),
         &[0.005383664250156457, 0.2624143667277548, 0.7322019690220888],

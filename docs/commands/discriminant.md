@@ -23,6 +23,8 @@ Tables: Analysis Case Processing Summary, Group Statistics, Tests of Equality of
 
 OUTFILE is an error under SPLIT FILE; when a block enters no variable its file is not written and the warning says so. Use distinct files for each block and for matrix output.
 
+The meansub flag is false by default. With CLASSIFY=MEANSUB, replace missing predictors with the fitted means in the means array, in the same order as variables.
+
 ## Example
 
 ```text

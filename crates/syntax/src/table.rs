@@ -1968,7 +1968,10 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  equation per dependent; under SPLIT FILE it is not written and a warning says so. Only the last\n\
                  OUTFILE applies. Place the model request after the last METHOD. An unfitted dependent is omitted\n\
                  with a warning. Without a fitted equation the file stays untouched. Use distinct files for\n\
-                 matrix and model output.",
+                 matrix and model output.\n\
+                 With MEANSUBSTITUTION, MODEL and PARAMETER store each fitted predictor’s replacement value in\n\
+                 missing_mean. It comes from the selected cases with their weights, even with ORIGIN. MATRIX=IN\n\
+                 does not supply replacement values.",
         example: "GET FILE='survey.sav'.\n\
                  REGRESSION /DEPENDENT=satisfaction /METHOD=ENTER age spend contacted.\n\
                  REGRESSION /STATISTICS=COEFF R ANOVA CI(95) /DEPENDENT=spend /METHOD=ENTER age.\n\
@@ -3437,7 +3440,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  determinant). A case goes to the group with the largest prior times exp(-d/2), d its squared\n\
                  distance to the centroid, under SEPARATE also divided by the square root of the determinant.\n\
                  OUTFILE is an error under SPLIT FILE; when a block enters no variable its file is not written and\n\
-                 the warning says so. Use distinct files for each block and for matrix output.",
+                 the warning says so. Use distinct files for each block and for matrix output.\n\
+                 The meansub flag is false by default. With CLASSIFY=MEANSUB, replace missing predictors with\n\
+                 the fitted means in the means array, in the same order as variables.",
         example: "DISCRIMINANT GROUPS=segment(1,3) /VARIABLES=q1 TO q6 /METHOD=WILKS /PRIORS=SIZE /STATISTICS=MEAN STDDEV UNIVF BOXM TABLE /SAVE=CLASS SCORES PROBS.",
         parse: discriminant::discriminant,
     },

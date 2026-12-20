@@ -37,6 +37,8 @@ MATRIX must come first. OUT writes the records MEAN, STDDEV, N (one record, or a
 
 OUTFILE COVB or CORB (one dependent variable, not with MATRIX=OUT) writes a .sav file or a dataset made with DATASET DECLARE for the last equation: COVB the covariance matrix of the coefficients, CORB their correlation matrix, as RowType\_ (COV or CORR), VarName\_ and a column P1, P2, ... for the constant (first, unless ORIGIN) and each independent in the order of the Coefficients table, with a record per coefficient and then the records EST, SE, SIG (the significance of t) and DF (the residual degrees of freedom), named by the dependent variable, per split group. MODEL and PARAMETER write the last equation as a JSON file of our own: whether it has a constant, and for each dependent its coefficients by variable name, (Constant) first unless ORIGIN. MODEL adds their standard errors, the residual degrees of freedom and mean square and the covariance matrix of the coefficients; it is for one dependent variable and is an error under SPLIT FILE. PARAMETER holds the coefficients only, an equation per dependent; under SPLIT FILE it is not written and a warning says so. Only the last OUTFILE applies. Place the model request after the last METHOD. An unfitted dependent is omitted with a warning. Without a fitted equation the file stays untouched. Use distinct files for matrix and model output.
 
+With MEANSUBSTITUTION, MODEL and PARAMETER store each fitted predictor’s replacement value in missing\_mean. It comes from the selected cases with their weights, even with ORIGIN. MATRIX=IN does not supply replacement values.
+
 ## Example
 
 ```text

@@ -1053,6 +1053,7 @@ impl Engine {
                 })
                 .collect()
         };
+        let mut replacements = Vec::new();
         // the columns the matrix is built from
         let columns: Vec<Vec<f64>> = match command.missing {
             RegressionMissing::Listwise => raw
@@ -1076,6 +1077,9 @@ impl Engine {
                         }
                     }
                     let mean = sum / w;
+                    if command.model_file.is_some() && from_matrix.is_none() {
+                        replacements.push(mean);
+                    }
                     (0..cases)
                         .map(|k| {
                             if case_weight[k] > 0.0 && col[k].is_nan() {
@@ -1320,7 +1324,9 @@ impl Engine {
                 outfile = Some(outfile_matrix(&eq, last, out.correlations));
             }
             if let Some((_, with_covariance)) = &model_file {
-                equations.push(model_equation(&eq, last, *with_covariance));
+                equations.push(model_equation(&eq, last, *with_covariance, |j| {
+                    replacements.get(order[j]).copied()
+                }));
             }
             pool.extend(pool_items(&eq, &fits));
             if let Some(rows) = rows {
@@ -2230,22 +2236,30 @@ fn coefficient_covariance(eq: &Equation, f: &Fit, correlations: bool) -> Vec<Vec
 /// OUTFILE MODEL or PARAMETER: the last equation of one dependent, its coefficients by variable
 /// name (the constant first, unless ORIGIN); MODEL adds their standard errors, the residual
 /// degrees of freedom and mean square, and the covariance matrix of the coefficients.
-fn model_equation(eq: &Equation, f: &Fit, with_covariance: bool) -> serde_json::Value {
-    let mut parameters: Vec<(String, f64, f64)> = Vec::new();
+fn model_equation(
+    eq: &Equation,
+    f: &Fit,
+    with_covariance: bool,
+    replacement: impl Fn(usize) -> Option<f64>,
+) -> serde_json::Value {
+    let parameter = |name: &str, b: f64, se: f64| {
+        let mut p = json!({ "name": name, "estimate": b });
+        if with_covariance {
+            p["std_error"] = json!(se);
+        }
+        p
+    };
+    let mut parameters = Vec::new();
     if let Some((b0, se0)) = f.constant {
-        parameters.push(("(Constant)".into(), b0, se0));
+        parameters.push(parameter("(Constant)", b0, se0));
     }
-    parameters.extend(f.b.iter().map(|&(j, b, se)| (eq.names[j].clone(), b, se)));
-    let parameters: Vec<serde_json::Value> = parameters
-        .into_iter()
-        .map(|(name, b, se)| {
-            if with_covariance {
-                json!({ "name": name, "estimate": b, "std_error": se })
-            } else {
-                json!({ "name": name, "estimate": b })
-            }
-        })
-        .collect();
+    for &(j, b, se) in &f.b {
+        let mut p = parameter(&eq.names[j], b, se);
+        if let Some(mean) = replacement(j) {
+            p["missing_mean"] = json!(mean);
+        }
+        parameters.push(p);
+    }
     let mut equation = json!({
         "dependent": eq.names[eq.y()],
         "parameters": parameters,

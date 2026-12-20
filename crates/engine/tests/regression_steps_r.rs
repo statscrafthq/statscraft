@@ -674,6 +674,13 @@ fn outfile_model_and_parameter_write_the_equation_as_json() {
     assert_eq!(equations.len(), 1);
     let e = &equations[0];
     assert_eq!(e["dependent"], "y");
+    assert!(
+        e["parameters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|p| p.get("missing_mean").is_none())
+    );
     let names = ["(Constant)", "x1", "x3", "x5"];
     let estimate = [
         1.776_764_699_119_04,
@@ -761,6 +768,55 @@ fn outfile_model_and_parameter_write_the_equation_as_json() {
         }
         assert!(e.get("covariance").is_none());
     }
+}
+
+#[test]
+fn outfile_missing_predictors_use_selected_weighted_means_even_through_the_origin() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut engine = Engine::default();
+    crate::common::run(
+        &mut engine,
+        &format!(
+            "CD '{}'.\nDATA LIST FREE /y a b w q take.\nBEGIN DATA\n\
+         4 1 2 1 1 1\n7 2 . 2 2 1\n9 3 1 1 3 1\n13 4 3 2 1 1\n10 . 4 1 1 1\n\
+         0 90 80 1 1 0\n0 . . 1 1 0\nEND DATA.\nWEIGHT BY w.\n\
+         REGRESSION /MATRIX=OUT('moments.sav') /ORIGIN /SELECT=take EQ 1 /REGWGT=q /MISSING=MEANSUBSTITUTION \
+         /DEPENDENT=y /METHOD=ENTER b a /SAVE=PRED(predicted) /OUTFILE MODEL('full').\n\
+         REGRESSION /ORIGIN /SELECT=take EQ 1 /REGWGT=q /MISSING=MEANSUBSTITUTION \
+         /DEPENDENT=y /METHOD=ENTER b a /OUTFILE PARAMETER('point').",
+            temp.path().display()
+        ),
+    );
+    let saved = crate::common::values(&engine, "predicted")[6].unwrap();
+    for file in ["full", "point"] {
+        let model: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(temp.path().join(file)).unwrap()).unwrap();
+        let parameters = model["equations"][0]["parameters"].as_array().unwrap();
+        assert_eq!(parameters.len(), 2);
+        let mut prediction = 0.0;
+        for p in parameters {
+            let mean = p["missing_mean"].as_f64().expect("replacement value");
+            let expected = match p["name"].as_str().unwrap() {
+                "a" => 26.0 / 10.0,
+                "b" => 15.0 / 7.0,
+                name => panic!("{name}"),
+            };
+            near(mean, expected, "weighted replacement");
+            prediction += p["estimate"].as_f64().unwrap() * mean;
+        }
+        near(prediction, saved, "saved prediction");
+        near(prediction, 8.63439934800326, "weighted least squares");
+    }
+    crate::common::run(
+        &mut engine,
+        "REGRESSION /MATRIX=IN('moments.sav') /ORIGIN /MISSING=MEANSUBSTITUTION \
+         /DEPENDENT=y /METHOD=ENTER b a /OUTFILE PARAMETER('matrix').",
+    );
+    let matrix: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(temp.path().join("matrix")).unwrap()).unwrap();
+    let parameters = matrix["equations"][0]["parameters"].as_array().unwrap();
+    assert_eq!(parameters.len(), 2);
+    assert!(parameters.iter().all(|p| p.get("missing_mean").is_none()));
 }
 
 fn skipped_model_and_matrix(setup: &str, dependent: &str, keyword: &str) {
