@@ -648,7 +648,7 @@ mod wide {
             let residual = if bands {
                 // The fitted values are orthogonal to the residuals.
                 let sum = yy * &line.denominator - y * &line.intercept - xy * &line.slope;
-                line.residual_sum(sum)
+                line.scaled_square(sum, UNIT)
             } else {
                 (0.0, 0)
             };
@@ -719,13 +719,22 @@ mod wide {
             )
         }
 
-        fn residual_sum(&self, sum: BigInt) -> (f64, i32) {
-            if sum == BigInt::ZERO {
+        // Keep the exponent of the square root separate until the width is added.
+        fn scaled_square(&self, numerator: BigInt, unit: i32) -> (f64, i32) {
+            if numerator == BigInt::ZERO {
                 return (0.0, 0);
             }
-            // Return the power of two applied to each residual before squaring.
-            let shift = (self.denominator.bits() as i32 - sum.bits() as i32) / 2 - UNIT;
-            (ratio(sum, &self.denominator, 2 * (UNIT + shift)), shift)
+            let shift = (self.denominator.bits() as i32 - numerator.bits() as i32) / 2;
+            (ratio(numerator, &self.denominator, 2 * shift), shift - unit)
+        }
+
+        pub(super) fn origin_leverage(&self, x: f64, individual: bool) -> (f64, i32) {
+            let (m, shift) = parts(x);
+            let mut square = BigInt::from(m * m) << (2 * shift);
+            if individual {
+                square += &self.denominator;
+            }
+            self.scaled_square(square, 0)
         }
 
         // Combine the scaled interval width with the prediction before rounding.
@@ -1297,11 +1306,6 @@ fn fitted(
     }
     if let Some(bands) = bands {
         let df = if regression { n - 2.0 } else { n - 1.0 };
-        let leverage = |x| match method {
-            IgraphFit::Regression => 1.0 / n + dx(x).powi(2) / sxx,
-            IgraphFit::Origin => dx(x).powi(2) / sxx,
-            _ => 1.0 / n,
-        };
         let s2 = residual / df;
         if bands.level == 100.0 {
             note.push_str(", no finite band at 100%");
@@ -1313,7 +1317,7 @@ fn fitted(
             let t = crate::dist::t_quantile((100.0 - bands.level) / 200.0, df);
             let xs = grid(span, 50);
             let mut missing = false;
-            for (wanted, extra) in [(bands.mean, 0.0), (bands.individual, 1.0)] {
+            for (wanted, individual) in [(bands.mean, false), (bands.individual, true)] {
                 if !wanted {
                     continue;
                 }
@@ -1321,8 +1325,18 @@ fn fitted(
                     let edge: Vec<_> = xs
                         .iter()
                         .map(|&x| {
-                            let half = t * (s2 * (extra + leverage(x))).sqrt();
-                            let y = exact.adjusted(x, side * half, residual_shift);
+                            let (factor, shift) = if origin {
+                                exact.origin_leverage(x, individual)
+                            } else {
+                                let leverage = if regression {
+                                    1.0 / n + dx(x).powi(2) / sxx
+                                } else {
+                                    1.0 / n
+                                };
+                                (leverage + f64::from(individual), 0)
+                            };
+                            let half = t * (s2 * factor).sqrt();
+                            let y = exact.adjusted(x, side * half, residual_shift + shift);
                             [x, y]
                         })
                         .collect();

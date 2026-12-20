@@ -2482,3 +2482,69 @@ fn a_small_intercept_survives_the_rise_to_the_first_site() {
         assert_eq!(fitted_ends(&chart)[0], u / 3.);
     }
 }
+
+#[test]
+fn origin_mean_limits_retain_small_leverage() {
+    let t = 12.706204736174705;
+    for (small, large, response, width) in [
+        (1., 1e200, 1e200, 1.),
+        (1e-200, 1e200, 1e200, 1e-200),
+        (1e-280, 1e240, 1e270, 1e-250),
+        (0., 1e200, 1e200, 0.),
+    ] {
+        for sign in [1., -1.] {
+            let mut rows = [
+                format!("{:e} {response:e}", sign * small),
+                format!("{:e} 0", sign * large),
+            ];
+            for _ in 0..2 {
+                let chart = one(&format!(
+                    "DATA LIST FREE /x y.\nBEGIN DATA\n{}\n{}\nEND DATA.\nIGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /FITLINE METHOD=ORIGIN LINEAR INTERVAL=MEAN INDIVIDUAL.",
+                    rows[0], rows[1]
+                ));
+                let Some(Plot::Points { paths, .. }) = chart.plot else {
+                    panic!()
+                };
+                let edges: Vec<_> = paths.iter().filter(|p| p.thin).collect();
+                assert_eq!(edges.len(), 4);
+                for (p, w) in edges.iter().zip([-width, width, -response, response]) {
+                    let got = xy(p)[if sign > 0.0 { 0 } else { 50 }][1];
+                    if w == 0.0 {
+                        assert_eq!(got, 0.0);
+                    } else {
+                        assert!((got / w - t).abs() < 1e-11, "{rows:?} {got} {w}");
+                    }
+                }
+                rows.reverse();
+            }
+        }
+    }
+}
+
+#[test]
+fn origin_groups_keep_finite_limits_at_distant_chart_ends() {
+    for sign in [1., -1.] {
+        for residual in [1e-200, 0.] {
+            let chart = one(&format!(
+                "DATA LIST FREE /x y g.\nBEGIN DATA\n{a:e} {residual:e} 1\n{a:e} -{residual:e} 1\n{b:e} 0 2\n{b:e} 0 2\nEND DATA.\nIGRAPH /X1=VAR(x) /Y=VAR(y) /COLOR=VAR(g) /SCATTER /FITLINE METHOD=ORIGIN LINEAR LINE=MEFFECT INTERVAL=MEAN INDIVIDUAL.",
+                a = sign * 1e-200,
+                b = sign * 1e200
+            ));
+            let Some(Plot::Points { paths, .. }) = chart.plot else {
+                panic!()
+            };
+            assert_eq!(paths.len(), 8);
+            assert!(!chart.footnote.unwrap().contains("outside"));
+            for (i, p) in paths.iter().enumerate() {
+                assert_eq!(p.points.len(), 51);
+                let got = xy(p)[if sign > 0.0 { 50 } else { 0 }][1];
+                if residual == 0.0 || i >= 4 {
+                    assert_eq!(got, 0.0);
+                } else {
+                    let side = if i % 2 == 0 { -1.0 } else { 1.0 };
+                    assert!((got / 1e200 - side * 12.706204736174705).abs() < 1e-11);
+                }
+            }
+        }
+    }
+}
