@@ -196,6 +196,38 @@ impl At {
     }
 }
 
+pub(crate) fn point_range(
+    groups: &[PointGroup],
+    paths: &[PlotPath],
+    axis: usize,
+) -> Option<(f64, f64)> {
+    let points = groups
+        .iter()
+        .flat_map(|g| &g.points)
+        .map(|p| [p.x, p.y][axis]);
+    let marks = paths
+        .iter()
+        .flat_map(|path| &path.points)
+        .filter_map(|p| p[axis].value());
+    let mut values = points.chain(marks).filter(|v| v.is_finite());
+    let first = values.next()?;
+    Some(values.fold((first, first), |(lo, hi), v| (lo.min(v), hi.max(v))))
+}
+
+/// A nonzero constant predictor still determines a line through the origin.
+pub(crate) fn constant_x_span(x: f64, axis: &Axis) -> [f64; 2] {
+    let half = (x.abs() / 2.0).max(f64::from_bits(1));
+    let lo = (x - half).max(f64::MIN);
+    let hi = (x + half).min(f64::MAX);
+    let left = axis.minimum.filter(|&v| v <= x).unwrap_or(lo);
+    let right = axis.maximum.filter(|&v| v >= x).unwrap_or(hi);
+    if left < right {
+        [left, right]
+    } else {
+        [lo, hi]
+    }
+}
+
 /// The Vega-Lite layers of a path: a rule between two points, whose axis ends are the edges
 /// of the plot, else a line through the points in order, on the encodings `x` and `y` of the
 /// points; and its label at the last point.
@@ -790,12 +822,25 @@ impl Plot {
                     .collect();
                 let mut x = json!({ "field": "x", "type": "quantitative", "title": xt, "scale": { "zero": false } });
                 let mut y = json!({ "field": "y", "type": "quantitative", "title": yt, "scale": { "zero": false } });
-                for (channel, axis) in [(&mut x, &chart.category_axis), (&mut y, &chart.value_axis)]
+                for (i, (channel, axis)) in
+                    [(&mut x, &chart.category_axis), (&mut y, &chart.value_axis)]
+                        .into_iter()
+                        .enumerate()
                 {
-                    if let Some(max) = axis.maximum {
+                    let range = (chart.kind == ChartKind::Scatter
+                        && (axis.minimum.is_some() || axis.maximum.is_some()))
+                    .then(|| point_range(groups, paths, i))
+                    .flatten();
+                    if let Some(max) = axis
+                        .maximum
+                        .filter(|&v| range.is_none_or(|(_, hi)| v >= hi))
+                    {
                         channel["scale"]["domainMax"] = max.into();
                     }
-                    if let Some(min) = axis.minimum {
+                    if let Some(min) = axis
+                        .minimum
+                        .filter(|&v| range.is_none_or(|(lo, _)| v <= lo))
+                    {
                         channel["scale"]["domainMin"] = min.into();
                     }
                 }
@@ -864,17 +909,24 @@ impl Plot {
                         "encoding": { "x": x, "y": y, "text": { "field": "label" } },
                     }));
                 }
-                let xs = groups.iter().flat_map(|g| &g.points).map(|p| p.x);
-                let (low, high) = xs.fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), x| {
-                    (a.min(x), b.max(x))
-                });
-                if low.is_finite() {
+                if let Some((low, high)) = point_range(groups, &[], 0) {
+                    let mut span = [low, high];
+                    if chart.kind == ChartKind::Scatter
+                        && low == high
+                        && low != 0.0
+                        && !lines.is_empty()
+                    {
+                        span = constant_x_span(low, &chart.category_axis);
+                        if let Some((left, right)) = point_range(groups, paths, 0) {
+                            span = [span[0].min(left), span[1].max(right)];
+                        }
+                    }
                     for line in lines {
                         if low == high && line.slope == 0.0 {
                             layers.push(json!({"data":{"values":[{"y":line.at(low)}]},"mark":"rule","encoding":{"y":y}}));
                             continue;
                         }
-                        let ends: Vec<Value> = [low, high]
+                        let ends: Vec<Value> = span
                             .iter()
                             .map(|&x| json!({ "x": x, "y": line.at(x) }))
                             .collect();

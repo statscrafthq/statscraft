@@ -1785,3 +1785,175 @@ fn narrow_normal_fits_follow_the_nearest_distinct_sites() {
         }
     }
 }
+
+#[test]
+fn origin_fit_and_intervals_span_a_constant_predictor() {
+    for x in [2.0_f64, -2.0] {
+        let span = [x - x.abs() / 2.0, x + x.abs() / 2.0];
+        for bands in ["", " INTERVAL=MEAN INDIVIDUAL"] {
+            let mut chart = one(&format!(
+                "DATA LIST FREE /x y.\nBEGIN DATA\n{x} 1\n{x} 3\n{x} 5\nEND DATA.\nIGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /FITLINE METHOD=ORIGIN LINEAR{bands}."
+            ));
+            let spec = chart.vega_lite();
+            let line = &spec["layer"][1]["data"]["values"];
+            for (i, t) in span.into_iter().enumerate() {
+                assert_eq!(line[i]["x"], t);
+                assert_eq!(line[i]["y"], 3.0 * t / x);
+            }
+            if !bands.is_empty() {
+                chart.category_axis.minimum = Some(x - 0.5);
+                chart.category_axis.maximum = Some(x + 0.5);
+                let spec = chart.vega_lite();
+                let line = &spec["layer"][1]["data"]["values"];
+                assert_eq!(line[0]["x"], span[0]);
+                assert_eq!(line[1]["x"], span[1]);
+            }
+            let Some(Plot::Points { paths, .. }) = chart.plot else {
+                panic!()
+            };
+            assert_eq!(paths.len(), if bands.is_empty() { 0 } else { 4 });
+            for (i, p) in paths.iter().enumerate() {
+                let edge = xy(p);
+                assert_eq!(edge.len(), 51);
+                assert_eq!([edge[0][0], edge[50][0]], span);
+                for [t, y] in edge {
+                    let extra = if i < 2 { 0.0 } else { 1.0 };
+                    let critical = 0.95 * (2.0 / (1.0 - 0.95_f64.powi(2))).sqrt();
+                    let half = critical * 2.0 * (extra + (t / x).powi(2) / 3.0).sqrt();
+                    assert!(
+                        (y - 3.0 * t / x - if i % 2 == 0 { -half } else { half }).abs() < 1e-10
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn constant_origin_groups_share_the_chart_extent() {
+    let chart = one(
+        "DATA LIST FREE /x y g.\nBEGIN DATA\n2 1 1\n2 3 1\n-4 4 2\n-4 6 2\nEND DATA.\nIGRAPH /X1=VAR(x) /Y=VAR(y) /COLOR=VAR(g) /SCATTER /FITLINE METHOD=ORIGIN LINEAR LINE=MEFFECT INTERVAL.",
+    );
+    let Some(Plot::Points { paths, .. }) = chart.plot else {
+        panic!()
+    };
+    assert_eq!(paths.len(), 4);
+    for p in paths {
+        let edge = xy(&p);
+        assert_eq!([edge[0][0], edge[50][0]], [-4.0, 2.0]);
+    }
+}
+
+#[test]
+fn scatter_limits_include_observations_and_reference_marks() {
+    let mut chart = one(
+        "DATA LIST FREE /x y.\nBEGIN DATA\n20 40\n22 42\nEND DATA.\nIGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /REFLINE y 60 /SPIKE CORNER.",
+    );
+    let Some(Plot::Points { paths, .. }) = &mut chart.plot else {
+        panic!()
+    };
+    paths.push(PlotPath {
+        points: [AxisEnd::Low, AxisEnd::High]
+            .map(|end| [At::Value(60.0), At::End(end)])
+            .to_vec(),
+        label: None,
+        thin: false,
+    });
+    for (lo, hi) in [(21.0, 21.5), (19.25, 30.0), (21.0, 65.75), (19.25, 65.75)] {
+        chart.category_axis.minimum = Some(lo);
+        chart.category_axis.maximum = Some(hi);
+        chart.value_axis.minimum = Some(lo + 20.0);
+        chart.value_axis.maximum = Some(hi + 20.0);
+        let spec = chart.vega_lite();
+        for (axis, offset) in [("x", 0.0), ("y", 20.0)] {
+            let scale = &spec["layer"][0]["encoding"][axis]["scale"];
+            assert_eq!(
+                scale["domainMin"].as_f64(),
+                (lo <= 20.0).then_some(lo + offset)
+            );
+            assert_eq!(
+                scale["domainMax"].as_f64(),
+                (hi + offset >= 60.0).then_some(hi + offset)
+            );
+        }
+    }
+}
+
+#[test]
+fn bandwidth_multiplier_precedes_rounding_to_the_input_units() {
+    for mode in ["FAST", "CONSTRAINED"] {
+        for kernel in ["NORMAL", "UNIFORM", "EPANECHNIKOV"] {
+            for (v, m, expected) in [
+                ("5e-324", "1e100", 1.7011778875742618e-224),
+                ("1e-320", "1e100", 3.443184044450306e-221),
+                ("1e-100", "1e308", 3.4432223772160134e207),
+                ("1e300", "1e-310", 3.4432223772160134e-11),
+            ] {
+                let chart = one(&format!(
+                    "DATA LIST FREE /x y.\nBEGIN DATA\n0 0\n{v} 1\nEND DATA.\nIGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /FITLINE METHOD=LLR {kernel} BANDWIDTH={mode} X1MULTIPLIER={m}."
+                ));
+                let note = chart.footnote.unwrap();
+                let h = note
+                    .split("bandwidth ")
+                    .nth(1)
+                    .unwrap()
+                    .split(',')
+                    .next()
+                    .unwrap()
+                    .parse::<f64>()
+                    .unwrap();
+                assert!(
+                    (h / expected - 1.0).abs() < 1e-12,
+                    "{mode} {kernel} {v} {note}"
+                );
+                if v != "1e300" {
+                    let Some(Plot::Points { paths, .. }) = chart.plot else {
+                        panic!()
+                    };
+                    assert_eq!(paths.len(), 1);
+                    let curve = xy(&paths[0]);
+                    let span = v.parse::<f64>().unwrap();
+                    assert_eq!([curve[0][0], curve.last().unwrap()[0]], [0.0, span]);
+                    assert!(curve.iter().all(|[x, y]| (y - x / span).abs() < 1e-12));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn constant_origin_keeps_scaled_predictions_and_rejects_zero() {
+    for x in [-1e200, 1e200] {
+        let c = one(&format!(
+            "DATA LIST FREE /x y.\nBEGIN DATA\n{x:e} 1e-200\n{x:e} 3e-200\n{x:e} 5e-200\nEND DATA.\nIGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /FITLINE METHOD=ORIGIN LINEAR."
+        ));
+        let Some(Plot::Points { paths, .. }) = c.plot else {
+            panic!()
+        };
+        let ends = xy(&paths[0]);
+        assert!(ends[0][0] < ends[1][0]);
+        for [a, b] in ends {
+            assert!((b / 1e-200 - 3.0 * (a / x)).abs() < 1e-12);
+        }
+    }
+    let chart = one(
+        "DATA LIST FREE /x y.\nBEGIN DATA\n0 1\n0 3\n0 5\nEND DATA.\nIGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /FITLINE METHOD=ORIGIN LINEAR INTERVAL.",
+    );
+    assert!(chart.footnote.unwrap().contains("too few points"));
+}
+
+#[test]
+fn subnormal_standard_deviation_is_scaled_before_rounding() {
+    let c = one(
+        "DATA LIST FREE /x y.\nBEGIN DATA\n5e-324 1\n0 0\n0 0\n0 0\n0 0\nEND DATA.\nIGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /FITLINE METHOD=LLR NORMAL X1MULTIPLIER=1e100.",
+    );
+    let note = c.footnote.unwrap();
+    let h = note
+        .split("bandwidth ")
+        .nth(1)
+        .unwrap()
+        .parse::<f64>()
+        .unwrap();
+    let expected = (f64::from_bits(1) * 1e100) * 1.06 * 5.0_f64.powf(-0.7);
+    assert!((h / expected - 1.0).abs() < 1e-12);
+}

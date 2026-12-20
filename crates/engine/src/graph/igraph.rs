@@ -618,7 +618,7 @@ fn fit_number(value: f64) -> String {
 
 /// The normal reference bandwidth of the x values, 1.06 min(sd, IQR / 1.34) n^(-1/5); the
 /// standard deviation alone when the quartiles are equal. None when x does not vary.
-fn bandwidth(points: &[&Point]) -> Option<f64> {
+fn bandwidth(points: &[&Point], multiplier: f64) -> Option<f64> {
     if points.len() < 2 {
         return None;
     }
@@ -631,16 +631,19 @@ fn bandwidth(points: &[&Point]) -> Option<f64> {
     // put the mean so far away that centering erases the entire middle half.
     let (a, b) = ((n - 1.0) * 0.25, (n - 1.0) * 0.75);
     let (lo, hi) = (a.floor() as usize, b.ceil() as usize);
-    let scale = unit_scale(x[lo].abs().max(x[hi].abs()));
+    let quartile_scale = unit_scale(x[lo].abs().max(x[hi].abs()));
     let iqr = scaled_sum((lo..hi).map(|i| {
         let fraction = b.min((i + 1) as f64) - a.max(i as f64);
-        fraction * (x[i + 1] * scale - x[i] * scale)
+        fraction * (x[i + 1] * quartile_scale - x[i] * quartile_scale)
     }));
-    let factor = 1.06 * n.powf(-0.2);
-    let h = sd * factor / axis.scale;
+    // Restore the spread and multiplier exponents together, rounding only the final width.
+    let m = unit_scale(multiplier);
+    let factor = 1.06 * n.powf(-0.2) * (multiplier * m);
+    let width = |spread, units| scale(spread * factor, -exponent(m) - exponent(units));
+    let h = width(sd, axis.scale);
     (sd > 0.0).then(|| {
         if iqr > 0.0 {
-            h.min(iqr / 1.34 * factor / scale)
+            h.min(width(iqr / 1.34, quartile_scale))
         } else {
             h
         }
@@ -770,10 +773,15 @@ fn local_fit(points: &[&Point], x0: f64, h: f64, kernel: IgraphKernel) -> Option
     Some((y.base + (y.offset + sxy / sxx * x.delta(x0))) / y.scale)
 }
 
-/// `count` + 1 evenly spaced x values from the lowest to the highest x of the points.
-fn grid(points: &[&Point], count: usize) -> Vec<f64> {
-    let lo = points.iter().map(|p| p.x).fold(f64::INFINITY, f64::min);
-    let hi = points.iter().map(|p| p.x).fold(f64::NEG_INFINITY, f64::max);
+fn x_span(points: &[&Point]) -> [f64; 2] {
+    points
+        .iter()
+        .fold([f64::INFINITY, f64::NEG_INFINITY], |[lo, hi], p| {
+            [lo.min(p.x), hi.max(p.x)]
+        })
+}
+
+fn grid([lo, hi]: [f64; 2], count: usize) -> Vec<f64> {
     (0..=count)
         .map(|i| {
             if i == count {
@@ -823,6 +831,7 @@ fn fitted(
     spike: bool,
     points: &[&Point],
     shared: Option<f64>,
+    chart_span: [f64; 2],
 ) -> Option<Fitted> {
     if let IgraphFit::Llr {
         kernel,
@@ -832,7 +841,7 @@ fn fitted(
     {
         let h = match constrained {
             true => shared?,
-            false => bandwidth(points)? * multiplier,
+            false => bandwidth(points, multiplier)?,
         };
         if !h.is_finite() || h <= 0.0 {
             return Some(Fitted {
@@ -845,7 +854,7 @@ fn fitted(
             return None;
         }
         let mut paths = Vec::new();
-        let mut xs = grid(points, 100);
+        let mut xs = grid(x_span(points), 100);
         xs.dedup();
         let mut unavailable = false;
         let mut at = |part: &[&Point], x| {
@@ -869,7 +878,7 @@ fn fitted(
                 samples = Cow::Borrowed(&xs[start..end]);
                 // A distant point can leave an entire cluster between grid positions.
                 if lo != hi && samples.len() < 2 {
-                    let mut local = grid(part, 100);
+                    let mut local = grid([lo, hi], 100);
                     local.dedup();
                     samples = Cow::Owned(local);
                 }
@@ -919,6 +928,10 @@ fn fitted(
     points.first()?;
     let origin = method == IgraphFit::Origin;
     let regression = method == IgraphFit::Regression;
+    let mut span = x_span(points);
+    if origin && span[0] == span[1] {
+        span = chart_span;
+    }
     let x_axis = Coordinate::new(points.iter().map(|p| (p.x, 1.0)), origin);
     let y_axis = Coordinate::new(points.iter().map(|p| (p.y, 1.0)), origin);
     let dx = |x| x_axis.delta(x);
@@ -939,7 +952,7 @@ fn fitted(
     let raw_slope = scale(slope, shift);
     let loses_precision = raw_slope.is_subnormal() && {
         let rounded = scale(raw_slope, -shift);
-        grid(points, 1).iter().any(|&x| {
+        span.iter().any(|&x| {
             (y_axis.base + (y_axis.offset + rounded * dx(x))) / y_axis.scale != predict(x)
         })
     };
@@ -960,7 +973,7 @@ fn fitted(
         let mut displayed_correction = None;
         if regression {
             // The rounded mean height can lose the rise of the whole line.
-            let ends = grid(points, 1);
+            let ends = span;
             if ends.iter().any(|&x| line.at(x) != predict(x)) {
                 let exact_end = ends
                     .iter()
@@ -1013,10 +1026,7 @@ fn fitted(
             x_axis.scale,
             center * x_axis.scale
         );
-        let ends: Vec<_> = grid(points, 1)
-            .into_iter()
-            .map(|x| [x, predict(x)])
-            .collect();
+        let ends: Vec<_> = span.into_iter().map(|x| [x, predict(x)]).collect();
         if ends.iter().all(|p| p[1].is_finite()) {
             paths.push(path(ends, false));
         } else {
@@ -1051,7 +1061,7 @@ fn fitted(
             note.push_str(", residual variance outside the numeric range, no bands");
         } else {
             let t = crate::dist::t_quantile((1.0 - bands.level / 100.0) / 2.0, df);
-            let xs = grid(points, 50);
+            let xs = grid(span, 50);
             let mut missing = false;
             for (wanted, extra) in [(bands.mean, 0.0), (bands.individual, 1.0)] {
                 if !wanted {
@@ -1120,7 +1130,7 @@ fn shared_bandwidth(charts: &[Chart], fit: &E) -> Option<f64> {
         .flatten()
         .flat_map(|g| &g.points)
         .collect();
-    bandwidth(&all).map(|h| h * multiplier)
+    bandwidth(&all, *multiplier)
 }
 
 /// Adds the fit lines to a scatterplot, with a footnote that gives each, and names the groups
@@ -1150,9 +1160,13 @@ fn add_fit(chart: &mut Chart, fit: &E, shared: Option<f64>) {
         return;
     }
     let all: Vec<&Point> = groups.iter().flat_map(|g| &g.points).collect();
+    let mut chart_span = x_span(&all);
+    if chart_span[0] == chart_span[1] && chart_span[0] != 0.0 {
+        chart_span = crate::plot::constant_x_span(chart_span[0], &chart.category_axis);
+    }
     let mut notes = Vec::new();
     let mut add = |name: Option<&str>, points: &[&Point]| {
-        let note = match fitted(*method, *bands, *spike, points, shared) {
+        let note = match fitted(*method, *bands, *spike, points, shared, chart_span) {
             Some(fit) => {
                 lines.extend(fit.line);
                 paths.extend(fit.paths);

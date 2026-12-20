@@ -240,18 +240,17 @@ fn points(
     top: f32,
 ) -> Option<f32> {
     let all = || groups.iter().flat_map(|g| &g.points);
-    // the axes take in the paths too, so that a band or a reference line beyond the points shows
-    let ends = || paths.iter().flat_map(|p| &p.points);
-    let (x_lo, x_hi) = range(
-        all()
-            .map(|p| p.x)
-            .chain(ends().filter_map(|e| e[0].value())),
-    )?;
-    let (y_lo, y_hi) = range(
-        all()
-            .map(|p| p.y)
-            .chain(ends().filter_map(|e| e[1].value())),
-    )?;
+    let (x_lo, x_hi) = crate::plot::point_range(groups, paths, 0)?;
+    let (y_lo, y_hi) = crate::plot::point_range(groups, paths, 1)?;
+    let [x_lo, x_hi] = if chart.kind == ChartKind::Scatter
+        && x_lo == x_hi
+        && x_lo != 0.0
+        && lines.iter().any(|line| line.slope != 0.0)
+    {
+        crate::plot::constant_x_span(x_lo, &chart.category_axis)
+    } else {
+        [x_lo, x_hi]
+    };
     let colors = d.pal.series(groups.len());
     let names: Vec<&str> = groups.iter().map(|g| g.name.as_str()).collect();
     // confidence ellipses are named on the plot, not in a legend
