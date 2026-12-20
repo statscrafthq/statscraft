@@ -130,6 +130,7 @@ impl Plots<'_> {
                         points,
                     }],
                     lines: vec![ReferenceLine {
+                        anchor: None,
                         intercept: 0.0,
                         slope: 1.0,
                     }],

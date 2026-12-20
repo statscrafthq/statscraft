@@ -186,10 +186,12 @@ fn box_plot(d: &mut Draw, chart: &Chart, boxes: &[BoxSummary], top: f32) -> Opti
     Some(bottom)
 }
 
-/// The part of a reference line inside the axes' ranges, as two points.
+/// The part of a reference line inside the axes' ranges, with x as a fraction of the plot width.
 fn clip(line: &ReferenceLine, x: &Axis, y: &Axis) -> Option<[[f64; 2]; 2]> {
-    let (b, m) = (line.intercept, line.slope);
-    let (mut from, mut to) = (x.lo, x.hi);
+    let [a, b] = line.origin();
+    let m = line.slope;
+    let left = x.lo - a;
+    let (mut from, mut to) = (left, x.hi - a);
     if m != 0.0 {
         let (p, q) = ((y.lo - b) / m, (y.hi - b) / m);
         from = from.max(p.min(q));
@@ -197,8 +199,9 @@ fn clip(line: &ReferenceLine, x: &Axis, y: &Axis) -> Option<[[f64; 2]; 2]> {
     } else if b < y.lo || b > y.hi {
         return None;
     }
-    (from < to && b.is_finite() && m.is_finite())
-        .then_some([[from, b + m * from], [to, b + m * to]])
+    // Adding the origin back can round a crossing to a different pixel.
+    let point = |dx| [(dx - left) / (x.hi - x.lo), b + m * dx];
+    (from < to && b.is_finite() && m.is_finite()).then(|| [point(from), point(to)])
 }
 
 /// Points in groups with their reference lines, such as a normal Q-Q plot with the line of
@@ -246,8 +249,10 @@ fn points(
         _ => d.pal.amber,
     };
     for line in lines {
-        if let Some([a, b]) = clip(line, along, &frame.value) {
-            d.line(vec![at(a), at(b)], 1.5, line_color);
+        if let Some(ends) = clip(line, along, &frame.value) {
+            let pixels =
+                ends.map(|[x, y]| [frame.x0 + (frame.x1 - frame.x0) * x as f32, frame.value(y)]);
+            d.line(pixels.to_vec(), 1.5, line_color);
         }
     }
     let (value_lo, value_hi) = (frame.value.lo, frame.value.hi);
@@ -907,12 +912,24 @@ mod tests {
         let x = Axis::new(0.0, 10.0, None, Unit::Plain);
         let y = Axis::new(0.0, 5.0, None, Unit::Plain);
         let line = ReferenceLine {
+            anchor: None,
             intercept: 0.0,
             slope: 1.0,
         };
         // y = x leaves the plot at the top, where y is 5
-        assert_eq!(clip(&line, &x, &y), Some([[0.0, 0.0], [5.0, 5.0]]));
+        assert_eq!(clip(&line, &x, &y), Some([[0.0, 0.0], [0.5, 5.0]]));
+        let shifted = Axis::new(1e16, 1e16 + 4.0, None, Unit::Plain);
+        let falling = ReferenceLine {
+            anchor: Some([1e16 + 2.0, 2.0]),
+            intercept: 2e16 + 6.0,
+            slope: -2.0,
+        };
+        assert_eq!(
+            clip(&falling, &shifted, &y),
+            Some([[0.125, 5.0], [0.75, 0.0]])
+        );
         let flat = ReferenceLine {
+            anchor: None,
             intercept: 9.0,
             slope: 0.0,
         };

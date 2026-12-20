@@ -420,7 +420,11 @@ END DATA.
         Some(Plot::Points { lines, .. }) => lines.clone(),
         _ => panic!(),
     };
-    let line = |intercept: f64, slope: f64| ReferenceLine { intercept, slope };
+    let line = |intercept, slope, anchor| ReferenceLine {
+        intercept,
+        slope,
+        anchor,
+    };
     // x mean 2.5, y mean 5; Sxx = 5, Sxy = 7: slope 1.4, intercept 1.5
     let chart = scatter(
         "IGRAPH /X1=VAR(x) TYPE=SCALE /Y=VAR(y) TYPE=SCALE /COORDINATE=VERTICAL /SCATTER COINCIDENT=NONE \
@@ -435,12 +439,18 @@ END DATA.
     let chart = scatter(
         "IGRAPH /X1=VAR(x) /Y=VAR(y) /COLOR=VAR(g) /SCATTER /FITLINE METHOD=REGRESSION LINEAR LINE=MEFFECT.",
     );
-    assert_eq!(lines(&chart), [line(1.0, 2.0), line(-8.0, 4.0)]);
+    assert_eq!(
+        lines(&chart),
+        [
+            line(1.0, 2.0, Some([1.5, 4.0])),
+            line(-8.0, 4.0, Some([3.5, 6.0]))
+        ]
+    );
     // through the origin: 57 / 30; the mean of y: 5
     let chart = scatter("IGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /FITLINE METHOD=ORIGIN LINEAR.");
-    assert_eq!(lines(&chart), [line(0.0, 1.9)]);
+    assert_eq!(lines(&chart), [line(0.0, 1.9, None)]);
     let chart = scatter("IGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /FITLINE METHOD=MEAN.");
-    assert_eq!(lines(&chart), [line(5.0, 0.0)]);
+    assert_eq!(lines(&chart), [line(5.0, 0.0, None)]);
 }
 
 #[test]
@@ -982,6 +992,66 @@ fn ignored_mark_options_are_named() {
         assert!(
             e.warnings().iter().any(|w| w.contains(keyword)),
             "{keyword}"
+        );
+    }
+}
+
+#[test]
+fn compact_support_gaps_between_grid_samples_split_the_curve() {
+    for (kernel, multiplier) in [("UNIFORM", "0.318"), ("EPANECHNIKOV", "0.2463")] {
+        let (paths, _) = paths_of(&format!(
+            "IGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /FITLINE METHOD=LLR {kernel} X1MULTIPLIER={multiplier}."
+        ));
+        // Both radii lie between .495 and .496. Only the gap at 2.5 hits a grid point.
+        assert_eq!(paths.len(), 4, "{kernel}");
+        assert_eq!(paths.iter().map(|p| p.points.len()).sum::<usize>(), 100);
+        for (i, path) in paths.iter().enumerate() {
+            assert!(
+                xy(path)
+                    .iter()
+                    .all(|[x, _]| (x - (i + 1) as f64).abs() < 0.496)
+            );
+        }
+    }
+}
+
+#[test]
+fn translated_straight_fit_keeps_its_endpoints() {
+    use statscraft_engine::picture::{Paper, Shape, scene};
+    for (middle, last, slope) in [(3, 5, 1.0), (4, 7, 1.5)] {
+        let (mut engine, result) = engine(&format!(
+            "DATA LIST FREE /x y.
+BEGIN DATA
+10000000000000000 1
+10000000000000002 {middle}
+10000000000000004 {last}
+END DATA.
+IGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /FITLINE METHOD=REGRESSION LINEAR."
+        ));
+        result.unwrap();
+        let chart = engine.take_charts().remove(0);
+        let json = serde_json::to_string(&chart).unwrap();
+        let restored: Chart = serde_json::from_str(&json).unwrap();
+        assert_eq!(restored, chart);
+        let spec = restored.vega_lite();
+        let ends = &spec["layer"][1]["data"]["values"];
+        assert_eq!(ends[0]["y"], 1.0);
+        assert_eq!(ends[1]["y"], f64::from(last));
+        let picture = scene(&restored, 640.0, Paper::Light).unwrap();
+        let dots: Vec<_> = picture
+            .shapes
+            .iter()
+            .filter_map(|s| match s {
+                Shape::Circle { center, .. } => Some(*center),
+                _ => None,
+            })
+            .collect();
+        assert!(picture.shapes.iter().any(
+            |s| matches!(s, Shape::Line {points,width:1.5,..} if points == &[dots[0],dots[2]])
+        ));
+        assert_eq!(
+            chart.footnote.unwrap(),
+            format!("Fit line: y = {middle} + {slope} (x - 10000000000000002)")
         );
     }
 }

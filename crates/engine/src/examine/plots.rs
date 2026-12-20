@@ -366,6 +366,7 @@ impl Tables<'_> {
             Plot::Points {
                 groups: group(qq),
                 lines: vec![ReferenceLine {
+                    anchor: None,
                     intercept: -mean / sd,
                     slope: 1.0 / sd,
                 }],
@@ -386,6 +387,7 @@ impl Tables<'_> {
             Plot::Points {
                 groups: group(detrended),
                 lines: vec![ReferenceLine {
+                    anchor: None,
                     intercept: 0.0,
                     slope: 0.0,
                 }],
@@ -490,6 +492,7 @@ impl Tables<'_> {
                 }],
                 lines: slope
                     .map(|b| ReferenceLine {
+                        anchor: None,
                         intercept: sm - b * lm,
                         slope: b,
                     })

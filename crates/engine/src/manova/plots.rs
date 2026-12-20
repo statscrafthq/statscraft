@@ -101,7 +101,11 @@ fn normal_charts(what: &str, axis: &str, values: &[f64]) -> Vec<Chart> {
             y,
             axis,
             points,
-            Some(ReferenceLine { intercept, slope }),
+            Some(ReferenceLine {
+                intercept,
+                slope,
+                anchor: None,
+            }),
         );
         chart.kind = kind;
         chart
@@ -325,6 +329,7 @@ pub(super) struct Fitted {
 /// The five plots of the standardized residuals of a dependent.
 pub(super) fn residual_charts(name: &str, rows: &[Fitted]) -> Vec<Chart> {
     let line = Some(ReferenceLine {
+        anchor: None,
         intercept: 0.0,
         slope: 0.0,
     });

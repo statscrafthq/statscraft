@@ -922,6 +922,7 @@ impl Engine {
             }
             let lines = match command.plot.reference {
                 true => vec![ReferenceLine {
+                    anchor: None,
                     intercept: 0.0,
                     slope: 1.0,
                 }],
@@ -963,6 +964,7 @@ impl Engine {
                     });
                     let n = n_pos + curves[t][u].n_neg();
                     let chance = ReferenceLine {
+                        anchor: None,
                         intercept: n_pos / n,
                         slope: 0.0,
                     };

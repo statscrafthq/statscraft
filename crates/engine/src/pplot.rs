@@ -465,6 +465,7 @@ impl Engine {
                     y_title,
                     pairs.iter().map(|&(o, e)| point(o, e)).collect(),
                     ReferenceLine {
+                        anchor: None,
                         intercept: 0.0,
                         slope: 1.0,
                     },
@@ -480,6 +481,7 @@ impl Engine {
                     format!("Deviation from {}", dist_name.to_lowercase()),
                     pairs.iter().map(|&(o, e)| point(o, o - e)).collect(),
                     ReferenceLine {
+                        anchor: None,
                         intercept: 0.0,
                         slope: 0.0,
                     },

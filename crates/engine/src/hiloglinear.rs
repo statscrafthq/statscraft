@@ -172,6 +172,7 @@ pub(crate) fn normal_plots(
                     .collect(),
             ),
             lines: vec![ReferenceLine {
+                anchor: None,
                 intercept: 0.0,
                 slope: 1.0,
             }],
@@ -194,6 +195,7 @@ pub(crate) fn normal_plots(
                         .collect(),
                 ),
                 lines: vec![ReferenceLine {
+                    anchor: None,
                     intercept: 0.0,
                     slope: 0.0,
                 }],

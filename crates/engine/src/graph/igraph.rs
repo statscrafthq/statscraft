@@ -556,6 +556,24 @@ fn bandwidth(points: &[&Point]) -> Option<f64> {
     (h > 0.0).then_some(h)
 }
 
+fn support_gaps(points: &[&Point], h: f64, kernel: IgraphKernel) -> Vec<[f64; 2]> {
+    let radius = match kernel {
+        IgraphKernel::Uniform => 3f64.sqrt() * h,
+        IgraphKernel::Epanechnikov => 5f64.sqrt() * h,
+        IgraphKernel::Normal => return Vec::new(),
+    };
+    let mut xs: Vec<_> = points.iter().map(|p| p.x).collect();
+    xs.sort_unstable_by(f64::total_cmp);
+    xs.windows(2)
+        .filter(|pair| {
+            let span = pair[1] - pair[0];
+            // Only the uniform kernel has positive weight at a touching endpoint.
+            span > 2.0 * radius || (span == 2.0 * radius && kernel == IgraphKernel::Epanechnikov)
+        })
+        .map(|pair| [pair[0], pair[1]])
+        .collect()
+}
+
 /// The local linear fit at `x0`: the least squares line of the points weighted by the kernel
 /// at bandwidth `h`, evaluated at `x0`; the weighted mean where the weighted x do not vary.
 /// None where no point has weight.
@@ -573,8 +591,17 @@ fn local_fit(points: &[&Point], x0: f64, h: f64, kernel: IgraphKernel) -> Option
             match kernel {
                 IgraphKernel::Normal if d == distance => 1.0,
                 IgraphKernel::Normal => (-0.5 * ((d - distance) / h) * ((d + distance) / h)).exp(),
-                IgraphKernel::Epanechnikov => (1.0 - (d / h).powi(2) / 5.0).max(0.0),
-                IgraphKernel::Uniform => f64::from(u8::from(d / h <= 3f64.sqrt())),
+                IgraphKernel::Epanechnikov => {
+                    let radius = 5f64.sqrt() * h;
+                    if d >= radius {
+                        0.0
+                    } else if radius.is_infinite() {
+                        1.0 - (d / h).powi(2) / 5.0
+                    } else {
+                        ((radius - d) / radius) * (1.0 + d / radius)
+                    }
+                }
+                IgraphKernel::Uniform => f64::from(u8::from(d <= 3f64.sqrt() * h)),
             }
         })
         .collect::<Vec<_>>();
@@ -676,11 +703,25 @@ fn fitted(
         // the curve on a fine grid, broken where no point is near enough to weigh
         let mut paths = Vec::new();
         let mut run = Vec::new();
+        let mut gaps = support_gaps(points, h, kernel).into_iter().peekable();
         for x in grid(points, 100) {
-            match local_fit(points, x, h, kernel) {
-                Some(y) => run.push([x, y]),
-                None if run.len() > 1 => paths.push(path(std::mem::take(&mut run), false)),
-                None => run.clear(),
+            let y = local_fit(points, x, h, kernel);
+            // Compare distances to avoid rounding the midpoint on translated axes.
+            let mut split = y.is_none();
+            while gaps
+                .next_if(|[left, right]| x - left >= right - x)
+                .is_some()
+            {
+                split = true;
+            }
+            if split {
+                if run.len() > 1 {
+                    paths.push(path(std::mem::take(&mut run), false));
+                }
+                run.clear();
+            }
+            if let Some(y) = y {
+                run.push([x, y]);
             }
         }
         if run.len() > 1 {
@@ -735,9 +776,15 @@ fn fitted(
     let line = ReferenceLine {
         intercept: predict(0.0),
         slope,
+        anchor: regression.then(|| [x0 + mx, predict(x0 + mx)]),
     };
     let mut paths = Vec::new();
-    let mut note = format!("y = {} + {} x", short(line.intercept), short(line.slope));
+    let mut note = match line.anchor {
+        Some([a, b]) if short(slope.mul_add(a, line.intercept)) != short(b) => {
+            format!("y = {b} + {slope} (x - {a})")
+        }
+        _ => format!("y = {} + {} x", short(line.intercept), short(line.slope)),
+    };
     if spike {
         paths.extend(spikes_to(points, |x| Some(predict(x))));
     }
@@ -1219,5 +1266,32 @@ impl Context<'_> {
         );
         chart.legend = by_vars.get(1).map(|v| self.shown.variable(v));
         Ok(chart)
+    }
+}
+
+#[test]
+fn compact_support_tracks_touching_and_overlapping_neighborhoods() {
+    for (kernel, root) in [
+        (IgraphKernel::Uniform, 3f64.sqrt()),
+        (IgraphKernel::Epanechnikov, 5f64.sqrt()),
+    ] {
+        let cases = [2.0, 0.0, 5.0, 1.0, 2.0, 3.0].map(|x| Point {
+            x,
+            y: 1.0,
+            z: None,
+            label: None,
+        });
+        let points: Vec<_> = cases.iter().collect();
+        let h = 1.0 / root;
+        let gaps = support_gaps(&points, h, kernel);
+        let at_touch = local_fit(&points, 4.0, h, kernel);
+        if kernel == IgraphKernel::Uniform {
+            assert!(gaps.is_empty());
+            assert_eq!(at_touch, Some(1.0));
+        } else {
+            assert_eq!(gaps, [[3.0, 5.0]]);
+            assert_eq!(at_touch, None);
+        }
+        assert_eq!(support_gaps(&points, 0.9 * h, kernel), [[3.0, 5.0]]);
     }
 }

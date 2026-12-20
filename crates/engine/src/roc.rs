@@ -445,6 +445,7 @@ impl Engine {
                     groups,
                     lines: match command.reference {
                         true => vec![ReferenceLine {
+                            anchor: None,
                             intercept: 0.0,
                             slope: 1.0,
                         }],

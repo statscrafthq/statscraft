@@ -258,6 +258,20 @@ fn path_layers(path: &PlotPath, x: &Value, y: &Value) -> Vec<Value> {
 pub struct ReferenceLine {
     pub intercept: f64,
     pub slope: f64,
+    /// A point on the line for evaluation close to the data when x is far from zero.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<[f64; 2]>,
+}
+
+impl ReferenceLine {
+    pub(crate) fn origin(&self) -> [f64; 2] {
+        self.anchor.unwrap_or([0.0, self.intercept])
+    }
+
+    fn at(&self, x: f64) -> f64 {
+        let [a, b] = self.origin();
+        b + self.slope * (x - a)
+    }
 }
 
 /// Two clusters joined: each named by its first item (the lowest index, as the agglomeration
@@ -843,12 +857,12 @@ impl Plot {
                 if low.is_finite() {
                     for line in lines {
                         if low == high && line.slope == 0.0 {
-                            layers.push(json!({"data":{"values":[{"y":line.intercept}]},"mark":"rule","encoding":{"y":y}}));
+                            layers.push(json!({"data":{"values":[{"y":line.at(low)}]},"mark":"rule","encoding":{"y":y}}));
                             continue;
                         }
                         let ends: Vec<Value> = [low, high]
                             .iter()
-                            .map(|&x| json!({ "x": x, "y": line.intercept + line.slope * x }))
+                            .map(|&x| json!({ "x": x, "y": line.at(x) }))
                             .collect();
                         layers.push(json!({
                             "data": { "values": ends },
