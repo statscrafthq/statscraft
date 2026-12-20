@@ -2149,3 +2149,151 @@ fn printed_origin_and_mean_retain_small_nonzero_terms() {
         assert!((term / expected - 1.0).abs() <= f64::EPSILON, "{note}");
     }
 }
+
+#[test]
+fn centroids_and_means_keep_small_remainders_after_cancellation() {
+    for values in [
+        vec![1e300, -1e300, 1e-100],
+        vec![-1e-100, 1e300, -1e300],
+        vec![1e308, 1e-310, -1e308],
+        vec![1e308, 1e308, 1e-100, -1e308, -1e308],
+    ] {
+        let expected = values
+            .iter()
+            .copied()
+            .find(|v: &f64| v.abs() < 1.0)
+            .unwrap()
+            / values.len() as f64;
+        let rows = values
+            .iter()
+            .map(|v| format!("{v:e} {v:e}\n"))
+            .collect::<String>();
+        let chart = one(&format!(
+            "DATA LIST FREE /x y.\nBEGIN DATA\n{rows}END DATA.\nIGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /FITLINE METHOD=MEAN SPIKE=ON /SPIKE CENTROID."
+        ));
+        let Some(Plot::Points { lines, paths, .. }) = chart.plot else {
+            panic!()
+        };
+        assert_eq!(lines[0].intercept, expected);
+        assert_eq!(paths.len(), 2 * values.len());
+        assert!(paths.iter().all(|p| xy(p)[1][1] == expected));
+        assert_eq!(
+            paths.iter().filter(|p| xy(p)[1][0] == expected).count(),
+            values.len()
+        );
+    }
+}
+
+#[test]
+fn tiny_site_means_survive_large_residuals() {
+    for method in [
+        "REGRESSION LINEAR",
+        "ORIGIN LINEAR",
+        "LLR NORMAL",
+        "LLR NORMAL X1MULTIPLIER=0.01",
+        "LLR EPANECHNIKOV X1MULTIPLIER=10",
+        "LLR UNIFORM X1MULTIPLIER=10",
+        "LLR UNIFORM X1MULTIPLIER=0.01",
+    ] {
+        let chart = one(&format!(
+            "DATA LIST FREE /x y.\nBEGIN DATA\n1 1e300\n2 -1e300\n1 3e-100\n2 6e-100\n2 1e300\n1 -1e300\nEND DATA.\nIGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /FITLINE METHOD={method} SPIKE=ON."
+        ));
+        let Some(Plot::Points { lines, paths, .. }) = chart.plot else {
+            panic!()
+        };
+        if !method.starts_with("LLR") {
+            assert_eq!(lines[0].slope, 1e-100);
+            assert_eq!(lines[0].intercept, 0.0);
+        }
+        assert_eq!(paths.iter().filter(|p| p.thin).count(), 6);
+        for path in paths {
+            for [x, y] in xy(&path).into_iter().skip(usize::from(path.thin)) {
+                let site = if method.starts_with("LLR UNIFORM X1MULTIPLIER=0.") {
+                    x.round()
+                } else {
+                    x
+                };
+                assert!((y / 1e-100 - site).abs() < 1e-12, "{method} {x} {y}");
+            }
+        }
+    }
+}
+
+#[test]
+fn interval_labels_and_widths_preserve_the_upper_tail() {
+    for level in [100_f64.next_down(), 99.9999999, 95.0, 50.0000001, 50.0] {
+        let chart = one(&format!(
+            "DATA LIST FREE /x y.\nBEGIN DATA\n0 1\n1 3\n2 5\nEND DATA.\nIGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /FITLINE METHOD=MEAN INTERVAL({level})=MEAN INDIVIDUAL."
+        ));
+        let Some(Plot::Points { paths, .. }) = chart.plot else {
+            panic!()
+        };
+        assert_eq!(paths.len(), 4);
+        // Invert the two-sided probability for two degrees of freedom.
+        let t = level * (2.0 / ((100.0 - level) * (100.0 + level))).sqrt();
+        for (path, factor) in paths.iter().zip([-1.0, 1.0, -2.0, 2.0]) {
+            let half = factor * t * (4.0_f64 / 3.0).sqrt();
+            assert!(
+                ((xy(path)[0][1] - 3.0) / half - 1.0).abs() < 1e-10,
+                "{level}"
+            );
+        }
+        assert!(chart.footnote.unwrap().contains(&format!("{level}% bands")));
+    }
+}
+
+#[test]
+fn the_equation_scale_follows_the_fit_when_residuals_are_much_larger() {
+    for method in ["ORIGIN LINEAR", "REGRESSION LINEAR"] {
+        let chart = one(&format!(
+            "DATA LIST FREE /x y.\nBEGIN DATA\n1e300 1e300\n1e300 -1e300\n1e300 3e-100\n2e300 1e300\n2e300 -1e300\n2e300 6e-100\nEND DATA.\nIGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /FITLINE METHOD={method} SPIKE=ON INTERVAL=MEAN INDIVIDUAL."
+        ));
+        let Some(Plot::Points { lines, paths, .. }) = chart.plot else {
+            panic!()
+        };
+        assert!(lines.is_empty());
+        assert_eq!(xy(&paths[0]), [[1e300, 1e-100], [2e300, 2e-100]]);
+        assert_eq!(paths.len(), 11);
+        assert!(
+            chart
+                .footnote
+                .unwrap()
+                .contains("coefficients outside the numeric range")
+        );
+        for edge in &paths[7..] {
+            assert!(
+                xy(edge)
+                    .iter()
+                    .all(|p| p[1].is_finite() && p[1].abs() > 1e299)
+            );
+        }
+    }
+}
+
+#[test]
+fn the_scaled_equation_uses_the_same_anchor_as_its_height() {
+    let chart = one("DATA LIST FREE /x y.
+BEGIN DATA
+1e300 1e300
+1e300 -1e300
+1e300 3e-100
+1.0000000000000002e300 1e300
+1.0000000000000002e300 -1e300
+1.0000000000000002e300 6e-100
+END DATA.
+IGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /FITLINE METHOD=REGRESSION LINEAR.");
+    let note = chart.footnote.unwrap();
+    let terms: Vec<f64> = note
+        .split_whitespace()
+        .filter_map(|s| s.trim_end_matches([')', ',']).parse().ok())
+        .collect();
+    let [ys, b, m, xs, a] = terms[..] else {
+        panic!("{note}")
+    };
+    for (x, y) in [(1e300, 1e-100), (1e300_f64.next_up(), 2e-100)] {
+        assert!(
+            ((b + m * (x * xs - a)) / ys / y - 1.0).abs() < 1e-14,
+            "{note}"
+        );
+    }
+}

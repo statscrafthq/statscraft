@@ -539,6 +539,149 @@ fn reorder(chart: &mut Chart, variable: &str, list: &[(Cell, String)], plan: &Pl
     }
 }
 
+// A single scaled response can lose the entire remainder after cancellation.
+// In that case keep moments in integer multiples of the smallest binary unit.
+mod wide {
+    use super::{Coordinate, IgraphFit, Point, exponent, scale};
+    use num_bigint::{BigInt, Sign};
+
+    const UNIT: i32 = f64::MIN_EXP - f64::MANTISSA_DIGITS as i32;
+
+    fn needed(values: impl Iterator<Item = f64>) -> bool {
+        let (mut lo, mut hi) = (i32::MAX, i32::MIN);
+        for v in values.filter(|&v| v != 0.0) {
+            let e = exponent(v);
+            lo = lo.min(e);
+            hi = hi.max(e);
+            if hi - lo > f64::MANTISSA_DIGITS as i32 {
+                return true;
+            }
+        }
+        false
+    }
+
+    pub(super) fn wide_range(points: &[&Point]) -> bool {
+        needed(points.iter().map(|p| p.y)) || needed(points.iter().map(|p| p.x))
+    }
+
+    fn units(v: f64) -> BigInt {
+        let e = exponent(v) - 52;
+        BigInt::from(scale(v, -e) as i64) << (e - UNIT) as usize
+    }
+
+    // Round the quotient once, including when its last bit is subnormal.
+    fn ratio(n: BigInt, d: &BigInt, shift: i32) -> f64 {
+        if n == BigInt::ZERO {
+            return 0.0;
+        }
+        let (a, b) = (n.magnitude(), d.magnitude());
+        let e = a.bits() as i32 - b.bits() as i32;
+        let below = (a << (-e).max(0) as usize) < (b << e.max(0) as usize);
+        let unit = (shift + e - i32::from(below) - 52).max(UNIT);
+        let a = a << (shift - unit).max(0) as usize;
+        let b = b << (unit - shift).max(0) as usize;
+        let q = &a / &b;
+        let twice = (a - &q * &b) << 1usize;
+        let round = twice > b || (twice == b && q.bit(0));
+        let v = scale((u64::try_from(q).unwrap() + u64::from(round)) as f64, unit);
+        if n.sign() == Sign::Minus { -v } else { v }
+    }
+
+    pub(super) fn mean(values: impl ExactSizeIterator<Item = f64> + Clone) -> f64 {
+        if needed(values.clone()) {
+            let n = BigInt::from(values.len());
+            ratio(values.map(units).sum(), &n, UNIT)
+        } else {
+            Coordinate::new(values.map(|v| (v, 1.0)), false).mean()
+        }
+    }
+
+    pub(super) struct Line {
+        intercept: BigInt,
+        slope: BigInt,
+        denominator: BigInt,
+    }
+
+    impl Line {
+        pub(super) fn fit<'a>(
+            rows: impl Iterator<Item = (&'a Point, f64)>,
+            method: IgraphFit,
+            site: f64,
+            mass: f64,
+        ) -> Self {
+            let site = units(site);
+            let [mut w, mut x, mut y, mut xx, mut xy] = [const { BigInt::ZERO }; 5];
+            // Relative weights off the nearest site share a factor. Cancel it
+            // from the slope equation even when it rounds to zero.
+            let (one, mass) = if mass == 1.0 {
+                (BigInt::from(1), BigInt::from(1))
+            } else {
+                (units(1.0), units(mass))
+            };
+            for (p, weight) in rows {
+                let a = units(p.x) - &site;
+                let b = units(p.y);
+                let weight = units(weight);
+                let level = &weight * if a == BigInt::ZERO { &one } else { &mass };
+                w += &level;
+                y += level * &b;
+                if method != IgraphFit::Mean {
+                    let wx = weight * &a;
+                    xx += &wx * a;
+                    xy += &wx * b;
+                    x += wx;
+                }
+            }
+            if method == IgraphFit::Origin {
+                return Self {
+                    intercept: BigInt::ZERO,
+                    slope: xy,
+                    denominator: xx,
+                };
+            }
+            let mx = mass * &x;
+            let denominator = &w * &xx - &mx * &x;
+            if denominator == BigInt::ZERO {
+                return Self {
+                    intercept: y,
+                    slope: BigInt::ZERO,
+                    denominator: w,
+                };
+            }
+            let slope = w * &xy - x * &y;
+            let intercept = y * xx - mx * xy - &slope * site;
+            Self {
+                intercept,
+                slope,
+                denominator,
+            }
+        }
+
+        pub(super) fn at(&self, x: f64, shift: i32) -> f64 {
+            ratio(
+                &self.intercept + &self.slope * units(x),
+                &self.denominator,
+                UNIT + shift,
+            )
+        }
+
+        // Combine the scaled interval width with the prediction before rounding.
+        pub(super) fn adjusted(&self, x: f64, offset: f64, shift: i32) -> f64 {
+            if !offset.is_finite() {
+                return offset;
+            }
+            let prediction = &self.intercept + &self.slope * units(x);
+            let sum = (prediction << shift.max(0) as usize)
+                + ((units(offset) * &self.denominator) << (-shift).max(0) as usize);
+            ratio(sum, &self.denominator, UNIT - shift.max(0))
+        }
+
+        pub(super) fn slope(&self, shift: i32) -> f64 {
+            ratio(self.slope.clone(), &self.denominator, shift)
+        }
+    }
+}
+
 /// Keep the mean in two parts so a narrow spread survives a large translation.
 /// For data spanning zero, sum the signed values directly to retain cancellation.
 struct Coordinate {
@@ -725,7 +868,7 @@ fn within_support(h: f64, kernel: IgraphKernel) -> impl Fn(f64, f64, f64) -> boo
 
 /// A Gaussian has positive weight at every site. Normalize the other sites
 /// separately so their common weight can cancel from the slope even if it underflows.
-fn normal_fit(points: &[&Point], x0: f64, h: f64) -> Option<f64> {
+fn normal_fit(points: &[&Point], x0: f64, h: f64, exact: bool) -> Option<f64> {
     // Halve overflowing distances, leaving even the smallest bandwidth intact.
     let scale = if points.iter().any(|p| !(p.x - x0).is_finite()) {
         0.5
@@ -762,6 +905,11 @@ fn normal_fit(points: &[&Point], x0: f64, h: f64) -> Option<f64> {
             (w > 0.0).then_some((p, w))
         })
         .collect();
+    if exact {
+        return Some(
+            wide::Line::fit(samples.into_iter(), IgraphFit::Regression, site, mass).at(x0, 0),
+        );
+    }
     let weighted = samples
         .iter()
         .map(|&(p, w)| (p, if p.x == site { 1.0 } else { mass * w }));
@@ -788,9 +936,9 @@ fn normal_fit(points: &[&Point], x0: f64, h: f64) -> Option<f64> {
 /// The local linear fit at `x0`: the least squares line of the points weighted by the kernel
 /// at bandwidth `h`, evaluated at `x0`; the weighted mean where the weighted x do not vary.
 /// None where no point has weight.
-fn local_fit(points: &[&Point], x0: f64, h: f64, kernel: IgraphKernel) -> Option<f64> {
+fn local_fit(points: &[&Point], x0: f64, h: f64, kernel: IgraphKernel, exact: bool) -> Option<f64> {
     if kernel == IgraphKernel::Normal {
-        return normal_fit(points, x0, h);
+        return normal_fit(points, x0, h, exact);
     }
     // Scale before subtracting opposite extremes, keeping the bandwidth and
     // compact radii in the same units as the distances.
@@ -822,6 +970,17 @@ fn local_fit(points: &[&Point], x0: f64, h: f64, kernel: IgraphKernel) -> Option
         .iter()
         .zip(weights.iter().copied())
         .filter(|&(_, w)| w > 0.0);
+    if exact {
+        return Some(
+            wide::Line::fit(
+                active.map(|(&p, w)| (p, w)),
+                IgraphFit::Regression,
+                0.0,
+                1.0,
+            )
+            .at(x0, 0),
+        );
+    }
     let x = Coordinate::new(active.clone().map(|(p, w)| (p.x, w)), false);
     let y = Coordinate::new(active.clone().map(|(p, w)| (p.y, w)), false);
     let sxx = scaled_sum(active.clone().map(|(p, w)| w * x.delta(p.x).powi(2)));
@@ -917,8 +1076,9 @@ fn fitted(
         let mut xs = grid(x_span(points), 100);
         xs.dedup();
         let mut unavailable = false;
+        let exact = wide::wide_range(points);
         let mut at = |part: &[&Point], x| {
-            local_fit(part, x, h, kernel).filter(|v| {
+            local_fit(part, x, h, kernel, exact).filter(|v| {
                 unavailable |= !v.is_finite();
                 v.is_finite()
             })
@@ -996,28 +1156,66 @@ fn fitted(
     let y_axis = Coordinate::new(points.iter().map(|p| (p.y, 1.0)), origin);
     let dx = |x| x_axis.delta(x);
     let sxx = scaled_sum(points.iter().map(|p| dx(p.x).powi(2)));
-    let slope = if regression || origin {
-        if sxx == 0.0 {
-            return None;
-        }
+    if (regression || origin) && sxx == 0.0 {
+        return None;
+    }
+    let exact = wide::wide_range(points)
+        .then(|| wide::Line::fit(points.iter().map(|&p| (p, 1.0)), method, 0.0, 1.0));
+    let residual_scale = y_axis.scale;
+    let center = x_axis.mean();
+    // Large residuals can hide the entire fitted rise in the response units.
+    let (fit_x, y_axis) = if let Some(line) = &exact {
+        let [a, b] = span.map(|x| line.at(x, 0).abs());
+        let scale = if a.max(b).is_finite() {
+            unit_scale(a.max(b))
+        } else {
+            residual_scale
+        };
+        // The ordinate is evaluated at the rounded center, so the rise must start there too.
+        (
+            Coordinate {
+                scale: x_axis.scale,
+                base: center * x_axis.scale,
+                offset: 0.0,
+            },
+            Coordinate {
+                scale,
+                base: 0.0,
+                offset: line.at(center, exponent(scale)),
+            },
+        )
+    } else {
+        (Coordinate { ..x_axis }, y_axis)
+    };
+    let shift = exponent(x_axis.scale) - exponent(y_axis.scale);
+    let slope = if let Some(line) = &exact {
+        line.slope(-shift)
+    } else if regression || origin {
         cross(points.iter().map(|&p| (p, 1.0)), &x_axis, &y_axis) / sxx
     } else {
         0.0
     };
-    let rise = |x| y_axis.offset + slope * dx(x);
+    let rise = |x| y_axis.offset + slope * fit_x.delta(x);
     let fitted_y = |x| y_axis.base + rise(x);
-    let predict = |x| fitted_y(x) / y_axis.scale;
-    let intercept = fitted_y(0.0);
-    let shift = exponent(x_axis.scale) - exponent(y_axis.scale);
-    let raw_slope = scale(slope, shift);
+    let predict = |x| {
+        exact
+            .as_ref()
+            .map_or_else(|| fitted_y(x) / y_axis.scale, |line| line.at(x, 0))
+    };
+    let intercept = exact.as_ref().map_or_else(
+        || fitted_y(0.0),
+        |line| line.at(0.0, exponent(y_axis.scale)),
+    );
+    let raw_slope = exact
+        .as_ref()
+        .map_or_else(|| scale(slope, shift), |line| line.slope(0));
     let loses_precision = raw_slope.is_subnormal() && {
         let rounded = scale(raw_slope, -shift);
         span.iter().any(|&x| {
-            (y_axis.base + (y_axis.offset + rounded * dx(x))) / y_axis.scale != predict(x)
+            (y_axis.base + (y_axis.offset + rounded * fit_x.delta(x))) / y_axis.scale != predict(x)
         })
     };
     let raw_intercept = predict(0.0);
-    let center = x_axis.mean();
     let representable = |v: f64, raw: f64| raw.is_finite() && (raw != 0.0 || v == 0.0);
     let mut paths = Vec::new();
     let (line, mut note) = if !loses_precision
@@ -1041,11 +1239,15 @@ fn fitted(
                 if let Some(end) = exact_end {
                     line.anchor = Some(end);
                 } else {
-                    let low = Product::new(y_axis.base)
-                        .plus(Product::new(rise(center)))
-                        .minus(Product::new(fitted_y(center)))
-                        .0
-                        / y_axis.scale;
+                    let low = if let Some(fit) = &exact {
+                        fit.adjusted(center, -predict(center), 0)
+                    } else {
+                        Product::new(y_axis.base)
+                            .plus(Product::new(rise(center)))
+                            .minus(Product::new(fitted_y(center)))
+                            .0
+                            / y_axis.scale
+                    };
                     if low.is_finite() && low != 0.0 {
                         line.anchor_correction = Some(low);
                     }
@@ -1078,7 +1280,7 @@ fn fitted(
             note.push_str(", some predictions outside the numeric range");
         }
         if let Some(segment) = crate::plot::finite_segment(ends, limits, |y| {
-            (x_axis.base + (x_axis.offset + y_axis.delta(y) / slope)) / x_axis.scale
+            (fit_x.base + (fit_x.offset + y_axis.delta(y) / slope)) / fit_x.scale
         }) {
             paths.push(path(segment.to_vec(), false));
         } else {
@@ -1102,7 +1304,14 @@ fn fitted(
         };
         let residual: f64 = points
             .iter()
-            .map(|p| (y_axis.delta(p.y) - slope * dx(p.x)).powi(2))
+            .map(|p| {
+                let error = if let Some(line) = &exact {
+                    p.y * residual_scale - line.at(p.x, exponent(residual_scale))
+                } else {
+                    y_axis.delta(p.y) - slope * dx(p.x)
+                };
+                error.powi(2)
+            })
             .sum();
         let s2 = residual / df;
         if bands.level == 100.0 {
@@ -1112,7 +1321,7 @@ fn fitted(
         } else if !s2.is_finite() {
             note.push_str(", residual variance outside the numeric range, no bands");
         } else {
-            let t = crate::dist::t_quantile((1.0 - bands.level / 100.0) / 2.0, df);
+            let t = crate::dist::t_quantile((100.0 - bands.level) / 200.0, df);
             let xs = grid(span, 50);
             let mut missing = false;
             for (wanted, extra) in [(bands.mean, 0.0), (bands.individual, 1.0)] {
@@ -1124,7 +1333,12 @@ fn fitted(
                         .iter()
                         .map(|&x| {
                             let half = t * (s2 * (extra + leverage(x))).sqrt();
-                            [x, (y_axis.base + (rise(x) + side * half)) / y_axis.scale]
+                            let y = if let Some(line) = &exact {
+                                line.adjusted(x, side * half, exponent(residual_scale))
+                            } else {
+                                (y_axis.base + (rise(x) + side * half)) / y_axis.scale
+                            };
+                            [x, y]
                         })
                         .collect();
                     if edge.iter().any(|p| !p[1].is_finite()) {
@@ -1153,7 +1367,7 @@ fn fitted(
                 (true, false) => "the mean",
                 _ => "single cases",
             };
-            note.push_str(&format!(", {}% bands for {which}", short(bands.level)));
+            note.push_str(&format!(", {}% bands for {which}", bands.level));
         }
     }
     Some(Fitted { line, paths, note })
@@ -1299,8 +1513,8 @@ fn add_marks(chart: &mut Chart, reflines: &[Refline], spike: Option<IgraphSpike>
         }
         let centroid = std::cell::LazyCell::new(|| {
             [
-                v(Coordinate::new(group.points.iter().map(|p| (p.x, 1.0)), false).mean()),
-                v(Coordinate::new(group.points.iter().map(|p| (p.y, 1.0)), false).mean()),
+                v(wide::mean(group.points.iter().map(|p| p.x))),
+                v(wide::mean(group.points.iter().map(|p| p.y))),
             ]
         });
         for p in &group.points {
@@ -1607,7 +1821,7 @@ fn compact_support_tracks_touching_and_overlapping_neighborhoods() {
         let points: Vec<_> = cases.iter().collect();
         let h = 1.0 / root;
         let joins = within_support(h, kernel);
-        let at_touch = local_fit(&points, 4.0, h, kernel);
+        let at_touch = local_fit(&points, 4.0, h, kernel, false);
         if kernel == IgraphKernel::Uniform {
             assert!(joins(3.0, 5.0, 2.0));
             assert_eq!(at_touch, Some(1.0));
