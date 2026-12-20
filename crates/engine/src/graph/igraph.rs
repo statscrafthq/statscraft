@@ -616,6 +616,65 @@ fn fit_number(value: f64) -> String {
     }
 }
 
+fn equation_number(value: f64) -> String {
+    let plain = value.to_string();
+    let scientific = format!("{value:e}");
+    if scientific.len() < plain.len()
+        && (value.fract() != 0.0 || plain.trim_start_matches('-').len() > 17)
+    {
+        scientific
+    } else {
+        plain
+    }
+}
+
+fn equation(line: &ReferenceLine, span: [f64; 2], predict: impl Fn(f64) -> f64) -> String {
+    let m = equation_number(line.slope);
+    let Some([a, b]) = line.anchor else {
+        return format!("y = {} + {m} x", equation_number(line.intercept));
+    };
+    let close = |v: f64, w: f64| (v.next_down()..=v.next_up()).contains(&w);
+    let compact = short(line.intercept)
+        .parse::<f64>()
+        .expect("formatted intercept");
+    let intercept = if close(line.intercept, compact) && compact != 0.0 {
+        compact
+    } else {
+        line.intercept
+    };
+    // Check the printed terms before adding them. Cancellation can be hidden
+    // by rounding the product or by evaluating the sum as a fused operation.
+    let centered = [span[0], a, span[1]].into_iter().any(|x| {
+        let term = line.slope * x;
+        let y = intercept + term;
+        y.abs() < intercept.abs().min(term.abs()) || !close(predict(x), y)
+    });
+    // Suppress roundoff below the decimal precision of the rise, not the height.
+    let significant = |v: f64| format!("{:.*e}", f64::DIGITS as usize - 1, v);
+    let correction = line.anchor_correction.filter(|&c| {
+        span.iter().any(|&x| {
+            let rise = line.slope * (x - a);
+            significant(rise) != significant(rise + c)
+        })
+    });
+    if let Some(c) = correction {
+        format!(
+            "y = {} + ({} + {m} (x - {}))",
+            equation_number(b),
+            equation_number(c),
+            equation_number(a)
+        )
+    } else if centered {
+        format!(
+            "y = {} + {m} (x - {})",
+            equation_number(b),
+            equation_number(a)
+        )
+    } else {
+        format!("y = {} + {m} x", equation_number(intercept))
+    }
+}
+
 /// The normal reference bandwidth of the x values, 1.06 min(sd, IQR / 1.34) n^(-1/5); the
 /// standard deviation alone when the quartiles are equal. None when x does not vary.
 fn bandwidth(points: &[&Point], multiplier: f64) -> Option<f64> {
@@ -971,7 +1030,6 @@ fn fitted(
             anchor: regression.then(|| [center, predict(center)]),
             anchor_correction: None,
         };
-        let mut displayed_correction = None;
         if regression {
             // The rounded mean height can lose the rise of the whole line.
             let ends = span;
@@ -989,30 +1047,12 @@ fn fitted(
                         .0
                         / y_axis.scale;
                     if low.is_finite() && low != 0.0 {
-                        // Show the low part only when it changes the displayed rise.
-                        let b = predict(center);
-                        if ends
-                            .iter()
-                            .any(|&x| fit_number(line.at(x) - b) != fit_number(predict(x) - b))
-                        {
-                            displayed_correction = Some(low);
-                        }
                         line.anchor_correction = Some(low);
                     }
                 }
             }
         }
-        let mut note = match (line.anchor, displayed_correction) {
-            (Some([a, b]), Some(c)) => format!("y = {b} + ({c} + {raw_slope} (x - {a}))"),
-            (Some([a, b]), None) if short(raw_slope.mul_add(a, raw_intercept)) != short(b) => {
-                format!("y = {b} + {raw_slope} (x - {a})")
-            }
-            _ => format!(
-                "y = {} + {} x",
-                fit_number(raw_intercept),
-                fit_number(raw_slope)
-            ),
-        };
+        let mut note = equation(&line, span, predict);
         if chart_span.iter().any(|&x| !line.at(x).is_finite()) {
             note.push_str(", some predictions outside the numeric range");
             if line.segment(chart_span, limits).is_none() {

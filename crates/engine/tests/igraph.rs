@@ -2091,3 +2091,61 @@ fn crossing_remains_visible_when_the_observed_response_is_constant() {
     assert_eq!(ends.map(|p| p[1]), [0.5, 1.5]);
     assert!(ends[0][0] < ends[1][0]);
 }
+
+#[test]
+fn printed_regression_equations_preserve_the_observed_rise() {
+    for (start, width) in [
+        (1_000_000_000_000_i64, 128),
+        (1_000_000_000_000, 3),
+        (1_000_000_000, 1_000_001),
+        (0, 3),
+    ] {
+        for sign in [1, -1] {
+            let a = sign * start;
+            let b = sign * (start + width);
+            for rows in [format!("{a} 1\n{b} 2"), format!("{b} 2\n{a} 1")] {
+                let c = one(&format!(
+                    "DATA LIST FREE /x y.\nBEGIN DATA\n{rows}\nEND DATA.\nIGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /FITLINE METHOD=REGRESSION LINEAR."
+                ));
+                let note = c.footnote.unwrap();
+                let numbers: Vec<_> = note
+                    .split_whitespace()
+                    .filter_map(|s| s.trim_end_matches(')').parse::<f64>().ok())
+                    .collect();
+                let (base, slope, anchor) = match numbers.as_slice() {
+                    [base, slope] => (*base, *slope, 0.0),
+                    [base, slope, anchor] => (*base, *slope, *anchor),
+                    _ => panic!("{note}"),
+                };
+                for (x, y) in [(a, 1.0), (b, 2.0)] {
+                    assert!(
+                        (base + slope * (x as f64 - anchor) - y).abs() <= f64::EPSILON * y,
+                        "{note}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn printed_origin_and_mean_retain_small_nonzero_terms() {
+    for (method, rows, expected) in [
+        ("ORIGIN LINEAR", "128 1\n256 2", 1.0 / 128.0),
+        ("ORIGIN LINEAR", "1000001 1\n2000002 2", 1.0 / 1000001.0),
+        ("MEAN", "0 1.4e-6\n1 1.4e-6", 1.4e-6),
+        ("REGRESSION LINEAR", "0 -1.4e-6\n1 -1.4e-6", -1.4e-6),
+    ] {
+        let c = one(&format!(
+            "DATA LIST FREE /x y.\nBEGIN DATA\n{rows}\nEND DATA.\nIGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /FITLINE METHOD={method}."
+        ));
+        let note = c.footnote.unwrap();
+        let term = note
+            .split_whitespace()
+            .nth(if method == "ORIGIN LINEAR" { 6 } else { 4 })
+            .unwrap()
+            .parse::<f64>()
+            .unwrap();
+        assert!((term / expected - 1.0).abs() <= f64::EPSILON, "{note}");
+    }
+}
