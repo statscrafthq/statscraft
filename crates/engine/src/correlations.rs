@@ -112,11 +112,11 @@ fn weight_total(weights: impl Iterator<Item = f64>) -> Product {
 
 // For subnormals the exponent of the smallest normal still brings the
 // mantissa into a range where products are safe.
-fn exponent(value: f64) -> i32 {
+pub(crate) fn exponent(value: f64) -> i32 {
     ((value.abs().to_bits() >> 52) as i32).max(1) - 1023
 }
 
-fn scale(mut value: f64, mut shift: i32) -> f64 {
+pub(crate) fn scale(mut value: f64, mut shift: i32) -> f64 {
     while shift != 0 {
         // Leave any rounding to a subnormal for the final multiplication.
         let step = if shift < -1022 {

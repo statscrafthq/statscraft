@@ -1055,3 +1055,190 @@ IGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /FITLINE METHOD=REGRESSION LINEAR."
         );
     }
 }
+
+fn scaled_fit(x: f64, y: f64, fit: &str) -> Chart {
+    one(&format!(
+        "{FOUR}COMPUTE x=x*{x:e}.\nCOMPUTE y=y*{y:e}.\nIGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /FITLINE METHOD={fit}."
+    ))
+}
+
+#[test]
+fn straight_fits_keep_predictions_and_bands_in_extreme_units() {
+    for x in [1e-200, 1.0, 1e200] {
+        for y in [1e-200, 1.0, 1e200] {
+            for (method, slope, first, upper) in [
+                ("REGRESSION LINEAR", 1.4, 2.9, 8.11668919467569),
+                ("ORIGIN LINEAR", 1.9, 1.9, 2.70089809013437),
+                ("MEAN", 0.0, 5.0, 8.43743488185831),
+            ] {
+                let chart = scaled_fit(x, y, &format!("{method} SPIKE=ON INTERVAL=MEAN"));
+                let Some(Plot::Points { lines, paths, .. }) = &chart.plot else {
+                    panic!()
+                };
+                let note = chart.footnote.as_ref().unwrap();
+                assert!(!note.contains("inf") && !note.contains("NaN"), "{note}");
+                let expected = slope * y / x;
+                if slope != 0.0 && (!expected.is_finite() || expected == 0.0) {
+                    assert!(lines.is_empty());
+                    let line = xy(paths.iter().find(|p| !p.thin).unwrap());
+                    assert!(
+                        (line[0][1] / y - first).abs() < 1e-12
+                            && (line[1][1] / y - first - 3.0 * slope).abs() < 1e-12
+                    );
+                    assert!(note.contains("x") && note.contains("y"));
+                } else {
+                    assert_eq!(lines.len(), 1, "{method} {x:e} {y:e} {note}");
+                    if slope != 0.0 {
+                        assert!((lines[0].slope / expected - 1.0).abs() < 1e-12);
+                        assert!(!note.contains("+ 0 x"), "{note}");
+                    }
+                }
+                let thin: Vec<_> = paths.iter().filter(|p| p.thin).collect();
+                assert_eq!(thin.len(), 6);
+                for (i, p) in thin[..4].iter().enumerate() {
+                    assert!(
+                        (xy(p)[1][1] / y - first - i as f64 * slope).abs() < 1e-12,
+                        "{note}"
+                    );
+                }
+                assert!((xy(thin[5])[0][1] / y - upper).abs() < 1e-9, "{note}");
+                let json = serde_json::to_string(&chart).unwrap();
+                assert_eq!(serde_json::from_str::<Chart>(&json).unwrap(), chart);
+            }
+        }
+    }
+}
+
+#[test]
+fn local_fits_keep_their_shape_in_extreme_units() {
+    for x in [1e-200, 1e200] {
+        for y in [1e-200, 1.0, 1e200] {
+            for (kernel, expected) in [
+                ("NORMAL", 3.143233259202124),
+                ("EPANECHNIKOV", 3.030060527116828),
+                ("UNIFORM", 3.0),
+            ] {
+                let chart = scaled_fit(x, y, &format!("LLR {kernel} SPIKE=ON"));
+                let Some(Plot::Points { paths, .. }) = &chart.plot else {
+                    panic!()
+                };
+                assert_eq!(paths.len(), 5);
+                assert_eq!(paths[0].points.len(), 101);
+                for got in [xy(&paths[0])[0][1], xy(&paths[1])[1][1]] {
+                    assert!(
+                        (got / y - expected).abs() < 1e-12,
+                        "{kernel} {x:e} {y:e} {got:e}"
+                    );
+                }
+                let json = serde_json::to_string(&chart).unwrap();
+                assert_eq!(serde_json::from_str::<Chart>(&json).unwrap(), chart);
+            }
+        }
+    }
+}
+
+#[test]
+fn cancellation_keeps_the_mean_centroid_and_center_of_a_fit() {
+    for values in [
+        "10000000000000000 -10000000000000000 2 2",
+        "2 10000000000000000 2 -10000000000000000",
+        "-10000000000000000 2 2 10000000000000000",
+    ] {
+        let rows = values
+            .split_whitespace()
+            .map(|y| format!("0 {y}\n"))
+            .collect::<String>();
+        let chart = |command: &str| {
+            one(&format!(
+                "DATA LIST FREE /x y.\nBEGIN DATA\n{rows}-1 1\n1 1\nEND DATA.\nIGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /{command}."
+            ))
+        };
+        for method in ["MEAN", "REGRESSION LINEAR"] {
+            let Some(Plot::Points { lines, .. }) = chart(&format!("FITLINE METHOD={method}")).plot
+            else {
+                panic!()
+            };
+            assert_eq!(lines[0].intercept, 1.0);
+        }
+        let Some(Plot::Points { paths, .. }) = chart("SPIKE CENTROID").plot else {
+            panic!()
+        };
+        assert_eq!(xy(&paths[0])[1], [0.0, 1.0]);
+        let Some(Plot::Points { paths, .. }) =
+            chart("FITLINE METHOD=LLR UNIFORM X1MULTIPLIER=0.1 SPIKE=ON").plot
+        else {
+            panic!()
+        };
+        assert_eq!(xy(paths.iter().find(|p| p.thin).unwrap())[1][1], 1.0);
+    }
+}
+
+#[test]
+fn repeated_grid_locations_do_not_make_a_connected_curve() {
+    let chart = one("DATA LIST FREE /x y.
+BEGIN DATA
+10000000000000000 1
+10000000000000002 4
+10000000000000000 7
+10000000000000002 10
+END DATA.
+IGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /FITLINE METHOD=LLR UNIFORM X1MULTIPLIER=0.01.");
+    let Some(Plot::Points { paths, .. }) = chart.plot else {
+        panic!()
+    };
+    assert!(paths.is_empty());
+    assert!(chart.footnote.unwrap().contains("no connected fit"));
+}
+
+#[test]
+fn opposing_responses_preserve_the_slope() {
+    for fit in ["REGRESSION LINEAR", "LLR UNIFORM X1MULTIPLIER=10"] {
+        let chart = one(&format!(
+            "DATA LIST FREE /x y.
+BEGIN DATA
+-1 10000000000000000
+1 2
+-1 -10000000000000000
+1 2
+END DATA.
+IGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /FITLINE METHOD={fit} SPIKE=ON."
+        ));
+        let Some(Plot::Points { paths, .. }) = chart.plot else {
+            panic!()
+        };
+        let spikes: Vec<_> = paths
+            .iter()
+            .filter(|p| p.thin)
+            .map(|p| xy(p)[1][1])
+            .collect();
+        assert_eq!(spikes, [0.0, 2.0, 0.0, 2.0]);
+    }
+}
+
+#[test]
+fn an_overflowing_intercept_keeps_finite_endpoints_and_reports_missing_marks() {
+    let fit = |rows| {
+        one(&format!(
+            "DATA LIST FREE /x y.\nBEGIN DATA\n{rows}\nEND DATA.\nIGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /FITLINE METHOD=REGRESSION LINEAR SPIKE=ON INTERVAL=MEAN."
+        ))
+    };
+    let chart = fit("10000000000000000 0\n10000000000000002 2e300\n10000000000000004 4e300");
+    let Some(Plot::Points { lines, paths, .. }) = &chart.plot else {
+        panic!()
+    };
+    assert!(lines.is_empty());
+    assert_eq!(xy(&paths[0]), [[1e16, 0.0], [1e16 + 4.0, 4e300]]);
+    assert_eq!(paths.len(), 6);
+    let chart = fit("1 -1.7e308\n2 1.7e308\n3 1.7e308");
+    let Some(Plot::Points { lines, paths, .. }) = &chart.plot else {
+        panic!()
+    };
+    assert!(lines.is_empty());
+    assert_eq!(paths.len(), 2);
+    let note = chart.footnote.as_ref().unwrap();
+    for missing in ["endpoints", "spikes", "band values"] {
+        assert!(note.contains(missing), "{note}");
+    }
+    let json = serde_json::to_string(&chart).unwrap();
+    assert_eq!(serde_json::from_str::<Chart>(&json).unwrap(), chart);
+}

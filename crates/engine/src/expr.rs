@@ -521,7 +521,7 @@ fn mean_of(values: &[f64]) -> f64 {
 }
 
 // FastTwoSum keeps each rounding error so cancellation at several scales preserves the mean.
-fn scaled_sum(values: impl Iterator<Item = f64>) -> f64 {
+pub(crate) fn scaled_sum(values: impl Iterator<Item = f64>) -> f64 {
     let mut parts = Vec::<f64>::new();
     for mut x in values {
         parts.retain_mut(|y| {

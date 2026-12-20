@@ -44,8 +44,12 @@
 
 use super::{Class, Context, category, class_of, distinct, numeric, valid};
 use crate::chart::{self, Axis, Chart, ChartKind, Grouping, Orientation, Statistic};
+use crate::correlations::{exponent, scale};
 use crate::descriptives::case_weights;
 use crate::examine::{Distribution, short};
+use crate::expr::scaled_sum;
+use crate::matrix::Product;
+use crate::matrix_functions::unit_scale;
 use crate::plot::{At, AxisEnd, BoxSummary, Mark, Plot, PlotPath, Point, ReferenceLine};
 use crate::{Cell, Engine, Error, Table};
 use statscraft_data::{Dataset, Measure, Value, Variable};
@@ -534,17 +538,93 @@ fn reorder(chart: &mut Chart, variable: &str, list: &[(Cell, String)], plan: &Pl
     }
 }
 
+/// Keep the mean in two parts so a narrow spread survives a large translation.
+/// For data spanning zero, sum the signed values directly to retain cancellation.
+struct Coordinate {
+    scale: f64,
+    base: f64,
+    offset: f64,
+}
+
+impl Coordinate {
+    fn new(values: impl Iterator<Item = (f64, f64)> + Clone, origin: bool) -> Self {
+        let (lo, hi) = values
+            .clone()
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), (v, _)| {
+                (lo.min(v), hi.max(v))
+            });
+        let scale = unit_scale(lo.abs().max(hi.abs()));
+        let base = if origin {
+            0.0
+        } else {
+            0.0_f64.clamp(lo, hi) * scale
+        };
+        let offset = if origin {
+            0.0
+        } else {
+            let total = scaled_sum(values.clone().map(|(_, w)| w));
+            scaled_sum(values.map(|(v, w)| (v * scale - base) * w)) / total
+        };
+        Self {
+            scale,
+            base,
+            offset,
+        }
+    }
+
+    fn delta(&self, value: f64) -> f64 {
+        (value * self.scale - self.base) - self.offset
+    }
+
+    fn deviation(&self, value: f64) -> Product {
+        Product::new(value * self.scale)
+            .minus(Product::new(self.base))
+            .minus(Product::new(self.offset))
+    }
+
+    fn mean(&self) -> f64 {
+        (self.base + self.offset) / self.scale
+    }
+}
+
+// Keep the low parts of the deviations when opposing responses cancel.
+fn cross<'a>(
+    points: impl Iterator<Item = (&'a Point, f64)>,
+    x: &Coordinate,
+    y: &Coordinate,
+) -> f64 {
+    points
+        .fold(Product::default(), |sum, (p, w)| {
+            sum.plus(
+                x.deviation(p.x)
+                    .times(y.deviation(p.y))
+                    .times(Product::new(w)),
+            )
+        })
+        .0
+}
+
+fn fit_number(value: f64) -> String {
+    let text = short(value);
+    if value != 0.0
+        && (text == "0" || text == "-0" || value.abs() > (1u64 << f64::MANTISSA_DIGITS) as f64)
+    {
+        format!("{value:e}")
+    } else {
+        text
+    }
+}
+
 /// The normal reference bandwidth of the x values, 1.06 min(sd, IQR / 1.34) n^(-1/5); the
 /// standard deviation alone when the quartiles are equal. None when x does not vary.
 fn bandwidth(points: &[&Point]) -> Option<f64> {
-    let origin = points.first()?.x;
-    let mut x: Vec<f64> = points.iter().map(|p| p.x - origin).collect();
-    let n = x.len() as f64;
-    if x.len() < 2 {
+    if points.len() < 2 {
         return None;
     }
-    let mean = x.iter().sum::<f64>() / n;
-    let sd = (x.iter().map(|v| (v - mean) * (v - mean)).sum::<f64>() / (n - 1.0)).sqrt();
+    let axis = Coordinate::new(points.iter().map(|p| (p.x, 1.0)), false);
+    let mut x: Vec<_> = points.iter().map(|p| axis.delta(p.x)).collect();
+    let n = x.len() as f64;
+    let sd = (x.iter().map(|v| v * v).sum::<f64>() / (n - 1.0)).sqrt();
     x.sort_by(f64::total_cmp);
     let quartiles = crate::catpca_bootstrap::percentile(&x, 0.75)
         - crate::catpca_bootstrap::percentile(&x, 0.25);
@@ -553,7 +633,7 @@ fn bandwidth(points: &[&Point]) -> Option<f64> {
         false => sd,
     };
     let h = 1.06 * spread * n.powf(-0.2);
-    (h > 0.0).then_some(h)
+    (h > 0.0).then_some(h / axis.scale)
 }
 
 fn support_gaps(points: &[&Point], h: f64, kernel: IgraphKernel) -> Vec<[f64; 2]> {
@@ -578,7 +658,6 @@ fn support_gaps(points: &[&Point], h: f64, kernel: IgraphKernel) -> Vec<[f64; 2]
 /// at bandwidth `h`, evaluated at `x0`; the weighted mean where the weighted x do not vary.
 /// None where no point has weight.
 fn local_fit(points: &[&Point], x0: f64, h: f64, kernel: IgraphKernel) -> Option<f64> {
-    // Center on a contributing observation so repeated x values have exactly zero spread.
     let nearest = points
         .iter()
         .min_by(|a, b| (a.x - x0).abs().total_cmp(&(b.x - x0).abs()))?;
@@ -605,28 +684,21 @@ fn local_fit(points: &[&Point], x0: f64, h: f64, kernel: IgraphKernel) -> Option
             }
         })
         .collect::<Vec<_>>();
-    let total: f64 = weights.iter().sum();
-    if total == 0.0 {
+    if !weights.iter().any(|&w| w > 0.0) {
         return None;
     }
-    let weighted = |f: &dyn Fn(&Point) -> f64| {
-        points
-            .iter()
-            .zip(&weights)
-            .map(|(p, w)| w * f(p))
-            .sum::<f64>()
-            / total
-    };
-    let mx = weighted(&|p| p.x - nearest.x);
-    let my = weighted(&|p| p.y - nearest.y);
-    let dx = |p: &Point| (p.x - nearest.x) - mx;
-    let sxx = weighted(&|p| dx(p).powi(2));
-    let y = nearest.y + my;
+    let active = points
+        .iter()
+        .zip(weights.iter().copied())
+        .filter(|&(_, w)| w > 0.0);
+    let x = Coordinate::new(active.clone().map(|(p, w)| (p.x, w)), false);
+    let y = Coordinate::new(active.clone().map(|(p, w)| (p.y, w)), false);
+    let sxx = scaled_sum(active.clone().map(|(p, w)| w * x.delta(p.x).powi(2)));
     if sxx == 0.0 {
-        return Some(y);
+        return Some(y.mean());
     }
-    let sxy = weighted(&|p| dx(p) * ((p.y - nearest.y) - my));
-    Some(y + sxy / sxx * ((x0 - nearest.x) - mx))
+    let sxy = cross(active.map(|(&p, w)| (p, w)), &x, &y);
+    Some((y.base + (y.offset + sxy / sxx * x.delta(x0))) / y.scale)
 }
 
 /// `count` + 1 evenly spaced x values from the lowest to the highest x of the points.
@@ -637,8 +709,11 @@ fn grid(points: &[&Point], count: usize) -> Vec<f64> {
         .map(|i| {
             if i == count {
                 hi
-            } else {
+            } else if (hi - lo).is_finite() {
                 lo + (hi - lo) * (i as f64 / count as f64)
+            } else {
+                let t = i as f64 / count as f64;
+                (1.0 - t) * lo + t * hi
             }
         })
         .collect()
@@ -656,7 +731,7 @@ fn path(points: Vec<[f64; 2]>, thin: bool) -> PlotPath {
 }
 
 /// The spikes from the points to their place on a fit, at the same x.
-fn spikes_to(points: &[&Point], at: impl Fn(f64) -> Option<f64>) -> Vec<PlotPath> {
+fn spikes_to(points: &[&Point], mut at: impl FnMut(f64) -> Option<f64>) -> Vec<PlotPath> {
     points
         .iter()
         .filter_map(|p| Some(path(vec![[p.x, p.y], [p.x, at(p.x)?]], true)))
@@ -704,8 +779,17 @@ fn fitted(
         let mut paths = Vec::new();
         let mut run = Vec::new();
         let mut gaps = support_gaps(points, h, kernel).into_iter().peekable();
-        for x in grid(points, 100) {
-            let y = local_fit(points, x, h, kernel);
+        let mut xs = grid(points, 100);
+        xs.dedup();
+        let mut unavailable = false;
+        let mut at = |x| {
+            local_fit(points, x, h, kernel).filter(|v| {
+                unavailable |= !v.is_finite();
+                v.is_finite()
+            })
+        };
+        for x in xs {
+            let y = at(x);
             // Compare distances to avoid rounding the midpoint on translated axes.
             let mut split = y.is_none();
             while gaps
@@ -733,8 +817,13 @@ fn fitted(
             ""
         };
         if spike {
-            paths.extend(spikes_to(points, |x| local_fit(points, x, h, kernel)));
+            paths.extend(spikes_to(points, at));
         }
+        let range = if unavailable {
+            ", some fitted values outside the numeric range"
+        } else {
+            ""
+        };
         let name = match kernel {
             IgraphKernel::Normal => "normal",
             IgraphKernel::Epanechnikov => "Epanechnikov",
@@ -744,60 +833,90 @@ fn fitted(
             line: None,
             paths,
             note: format!(
-                "local linear regression, {name} kernel, bandwidth {}{missing}",
-                if short(h) == "0" {
-                    h.to_string()
-                } else {
-                    short(h)
-                }
+                "local linear regression, {name} kernel, bandwidth {}{missing}{range}",
+                fit_number(h)
             ),
         });
     }
     let n = points.len() as f64;
-    let first = points.first()?;
+    points.first()?;
     let origin = method == IgraphFit::Origin;
     let regression = method == IgraphFit::Regression;
-    let x0 = if origin { 0.0 } else { first.x };
-    let y0 = if origin { 0.0 } else { first.y };
-    let sum = |f: &dyn Fn(&Point) -> f64| points.iter().map(|p| f(p)).sum::<f64>();
-    let mx = if origin { 0.0 } else { sum(&|p| p.x - x0) / n };
-    let my = if origin { 0.0 } else { sum(&|p| p.y - y0) / n };
-    let dx = |x: f64| (x - x0) - mx;
-    let sxx = sum(&|p| dx(p.x).powi(2));
+    let x_axis = Coordinate::new(points.iter().map(|p| (p.x, 1.0)), origin);
+    let y_axis = Coordinate::new(points.iter().map(|p| (p.y, 1.0)), origin);
+    let dx = |x| x_axis.delta(x);
+    let sxx = scaled_sum(points.iter().map(|p| dx(p.x).powi(2)));
     let slope = if regression || origin {
         if sxx == 0.0 {
             return None;
         }
-        sum(&|p| dx(p.x) * ((p.y - y0) - my)) / sxx
+        cross(points.iter().map(|&p| (p, 1.0)), &x_axis, &y_axis) / sxx
     } else {
         0.0
     };
-    let predict = |x| y0 + (my + slope * dx(x));
-    let line = ReferenceLine {
-        intercept: predict(0.0),
-        slope,
-        anchor: regression.then(|| [x0 + mx, predict(x0 + mx)]),
-    };
+    let fitted_y = |x| y_axis.base + (y_axis.offset + slope * dx(x));
+    let predict = |x| fitted_y(x) / y_axis.scale;
+    let intercept = fitted_y(0.0);
+    let raw_slope = scale(slope, exponent(x_axis.scale) - exponent(y_axis.scale));
+    let raw_intercept = predict(0.0);
+    let center = x_axis.mean();
+    let representable = |v: f64, raw: f64| raw.is_finite() && (raw != 0.0 || v == 0.0);
     let mut paths = Vec::new();
-    let mut note = match line.anchor {
-        Some([a, b]) if short(slope.mul_add(a, line.intercept)) != short(b) => {
-            format!("y = {b} + {slope} (x - {a})")
+    let (line, mut note) = if representable(slope, raw_slope)
+        && representable(intercept, raw_intercept)
+    {
+        let line = ReferenceLine {
+            intercept: raw_intercept,
+            slope: raw_slope,
+            anchor: regression.then(|| [center, predict(center)]),
+        };
+        let note = match line.anchor {
+            Some([a, b]) if short(raw_slope.mul_add(a, raw_intercept)) != short(b) => {
+                format!("y = {b} + {raw_slope} (x - {a})")
+            }
+            _ => format!(
+                "y = {} + {} x",
+                fit_number(raw_intercept),
+                fit_number(raw_slope)
+            ),
+        };
+        (Some(line), note)
+    } else {
+        let mut note = format!(
+            "y * {:e} = {:e} + {slope:e} (x * {:e} - {:e}), coefficients outside the numeric range",
+            y_axis.scale,
+            fitted_y(center),
+            x_axis.scale,
+            center * x_axis.scale
+        );
+        let ends: Vec<_> = grid(points, 1)
+            .into_iter()
+            .map(|x| [x, predict(x)])
+            .collect();
+        if ends.iter().all(|p| p[1].is_finite()) {
+            paths.push(path(ends, false));
+        } else {
+            note.push_str(", endpoints outside the numeric range, no line");
         }
-        _ => format!("y = {} + {} x", short(line.intercept), short(line.slope)),
+        (None, note)
     };
     if spike {
-        paths.extend(spikes_to(points, |x| Some(predict(x))));
+        let spikes = spikes_to(points, |x| Some(predict(x)).filter(|y| y.is_finite()));
+        if spikes.len() != points.len() {
+            note.push_str(", some spikes outside the numeric range");
+        }
+        paths.extend(spikes);
     }
     if let Some(bands) = bands {
         let df = if regression { n - 2.0 } else { n - 1.0 };
         let leverage = |x| match method {
             IgraphFit::Regression => 1.0 / n + dx(x).powi(2) / sxx,
-            IgraphFit::Origin => x * x / sxx,
+            IgraphFit::Origin => dx(x).powi(2) / sxx,
             _ => 1.0 / n,
         };
         let residual: f64 = points
             .iter()
-            .map(|p| (((p.y - y0) - my) - slope * dx(p.x)).powi(2))
+            .map(|p| (y_axis.delta(p.y) - slope * dx(p.x)).powi(2))
             .sum();
         let s2 = residual / df;
         if bands.level == 100.0 {
@@ -809,18 +928,29 @@ fn fitted(
         } else {
             let t = crate::dist::t_quantile((1.0 - bands.level / 100.0) / 2.0, df);
             let xs = grid(points, 50);
+            let mut missing = false;
             for (wanted, extra) in [(bands.mean, 0.0), (bands.individual, 1.0)] {
                 if !wanted {
                     continue;
                 }
                 for side in [-1.0, 1.0] {
-                    let edge = xs
+                    let edge: Vec<_> = xs
                         .iter()
                         .map(|&x| {
                             let half = t * (s2 * (extra + leverage(x))).sqrt();
-                            [x, predict(x) + side * half]
+                            [x, (fitted_y(x) + side * half) / y_axis.scale]
                         })
                         .collect();
+                    if edge.iter().any(|p| !p[1].is_finite()) {
+                        for run in edge
+                            .split(|p| !p[1].is_finite())
+                            .filter(|run| run.len() > 1)
+                        {
+                            paths.push(path(run.to_vec(), true));
+                        }
+                        missing = true;
+                        continue;
+                    }
                     let mut edge = path(edge, true);
                     if xs[0] == xs[50] && method == IgraphFit::Mean {
                         edge.points[0][0] = At::End(AxisEnd::Low);
@@ -828,6 +958,9 @@ fn fitted(
                     }
                     paths.push(edge);
                 }
+            }
+            if missing {
+                note.push_str(", some band values outside the numeric range");
             }
             let which = match (bands.mean, bands.individual) {
                 (true, true) => "the mean and single cases",
@@ -837,11 +970,7 @@ fn fitted(
             note.push_str(&format!(", {}% bands for {which}", short(bands.level)));
         }
     }
-    Some(Fitted {
-        line: Some(line),
-        paths,
-        note,
-    })
+    Some(Fitted { line, paths, note })
 }
 
 /// The bandwidth that every group and panel of the command shares under
@@ -972,21 +1101,22 @@ fn add_marks(chart: &mut Chart, reflines: &[Refline], spike: Option<IgraphSpike>
         return;
     };
     for group in groups.iter() {
-        let n = group.points.len() as f64;
-        let Some(first) = group.points.first() else {
+        if group.points.is_empty() {
             continue;
-        };
-        let centroid = [
-            first.x + group.points.iter().map(|p| p.x - first.x).sum::<f64>() / n,
-            first.y + group.points.iter().map(|p| p.y - first.y).sum::<f64>() / n,
-        ];
+        }
+        let centroid = std::cell::LazyCell::new(|| {
+            [
+                v(Coordinate::new(group.points.iter().map(|p| (p.x, 1.0)), false).mean()),
+                v(Coordinate::new(group.points.iter().map(|p| (p.y, 1.0)), false).mean()),
+            ]
+        });
         for p in &group.points {
             let to = match spike {
                 IgraphSpike::X1 | IgraphSpike::Floor => [v(p.x), low],
                 IgraphSpike::Y => [low, v(p.y)],
                 IgraphSpike::Corner => [low, low],
                 IgraphSpike::Origin => [v(0.0), v(0.0)],
-                IgraphSpike::Centroid => [v(centroid[0]), v(centroid[1])],
+                IgraphSpike::Centroid => *centroid,
                 // refused in the plan: spikes to X2 need a third axis
                 IgraphSpike::X2 => continue,
             };
