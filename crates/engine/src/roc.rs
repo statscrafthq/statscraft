@@ -451,6 +451,7 @@ impl Engine {
                         false => Vec::new(),
                     },
                     z_axis: None,
+                    paths: Vec::new(),
                 },
             );
             if several {

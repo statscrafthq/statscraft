@@ -62,6 +62,18 @@ pub struct Chart {
     /// close), each group drawn side by side in a category.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group_size: Option<usize>,
+    /// Bars, lines and areas: reference lines across the plot at values of the value axis, in
+    /// its units (percentages on a 100% stacked chart).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub value_lines: Vec<ValueLine>,
+}
+
+/// A reference line at a value of the value axis, with the text written at its end.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ValueLine {
+    pub value: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -416,6 +428,16 @@ impl Chart {
                 }
             }
         }
+        // then a column per reference line, its value in every row: the office chart draws the
+        // line from it
+        for line in &self.value_lines {
+            columns.push(
+                line.label
+                    .clone()
+                    .unwrap_or_else(|| "Reference line".into()),
+            );
+            column_groups.push(vec!["Reference line".into()]);
+        }
         // a value the command could not compute, such as a mean that is not estimable
         let cell = |v: f64| match v.is_nan() {
             true => Cell::Empty,
@@ -433,6 +455,7 @@ impl Chart {
                         .iter()
                         .map(|m| cell(m.get(i).copied().unwrap_or(f64::NAN))),
                 );
+                row.extend(self.value_lines.iter().map(|l| cell(l.value)));
                 row
             })
             .collect();

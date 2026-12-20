@@ -10,8 +10,18 @@
 //! - The elements: BAR, LINE, AREA and PIE take a summary function in parentheses; BOX, ERRORBAR
 //!   (CI(level), SD(n) or SE(n)), HISTOGRAM, SCATTER and FITLINE have keywords of their own.
 //! - Keywords that only change the look of the chart are accepted and listed in `ignored`, so the
-//!   run can name them in one warning. REFLINE, SPIKE, a local regression fit and the intervals
-//!   of a fit line cannot be drawn and give an error.
+//!   run can name them in one warning.
+//! - FITLINE METHOD=LLR takes a kernel (NORMAL, the default, EPANECHNIKOV or UNIFORM, with or
+//!   without parentheses), BANDWIDTH=FAST | CONSTRAINED and X1MULTIPLIER, a number above 0.
+//!   INTERVAL[(level)] = MEAN | INDIVIDUAL goes with REGRESSION, ORIGIN and MEAN; the level is
+//!   from 50 up to 100. SPIKE=ON draws spikes to the fit line.
+//! - REFLINE names a variable and a value, with LABEL and SPIKE (ON | OFF); SPIKE names where
+//!   spikes go: X1, X2, Y, CORNER, ORIGIN, FLOOR or CENTROID (=TOTAL and =MEFFECT ignored).
+//!
+//! Where the manual is silent:
+//! - INTERVAL without MEAN or INDIVIDUAL bands the mean; at level 100 there are no finite
+//!   bands. LABEL and SPIKE of REFLINE are off unless given.
+//! - X2MULTIPLIER is read and changes nothing: a fit over three axes is refused.
 
 use crate::error::SyntaxError;
 use crate::graph::{GraphFunction as F, GraphInterval};
@@ -65,6 +75,51 @@ pub enum IgraphFit {
     Regression,
     Origin,
     Mean,
+    /// LLR: a local linear regression with the kernel, BANDWIDTH=CONSTRAINED (one bandwidth
+    /// for all groups) and X1MULTIPLIER.
+    Llr {
+        kernel: IgraphKernel,
+        constrained: bool,
+        multiplier: f64,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum IgraphKernel {
+    Normal,
+    Epanechnikov,
+    Uniform,
+}
+
+/// FITLINE INTERVAL(level): bands for the mean of y, for single cases, or both.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct IgraphBands {
+    pub level: f64,
+    pub mean: bool,
+    pub individual: bool,
+}
+
+/// Where the SPIKE subcommand draws spikes from every point to.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum IgraphSpike {
+    X1,
+    X2,
+    Y,
+    Corner,
+    Origin,
+    Floor,
+    Centroid,
+}
+
+/// REFLINE: a reference line at a value of a variable on an axis.
+#[derive(Debug, Clone, PartialEq)]
+pub struct IgraphRefline {
+    pub variable: String,
+    pub value: f64,
+    /// LABEL=ON: the value's label, or the value, at the line.
+    pub label: bool,
+    /// SPIKE=ON: spikes from the points to the line.
+    pub spike: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -88,6 +143,9 @@ pub enum IgraphElement {
         method: IgraphFit,
         total: bool,
         groups: bool,
+        bands: Option<IgraphBands>,
+        /// SPIKE=ON: spikes from the points to their fit line.
+        spike: bool,
     },
 }
 
@@ -115,6 +173,8 @@ pub struct Igraph {
     pub viewname: Option<String>,
     pub orders: Vec<IgraphOrder>,
     pub elements: Vec<IgraphElement>,
+    pub refline: Option<IgraphRefline>,
+    pub spike: Option<IgraphSpike>,
     pub listwise: bool,
     pub report: bool,
     pub include: bool,
@@ -202,13 +262,6 @@ fn word<'a>(p: &Parser<'a>) -> Option<&'a str> {
         Some(TokenKind::Word(w)) => Some(w),
         _ => None,
     }
-}
-
-fn not_drawn(p: &Parser, what: &str) -> SyntaxError {
-    SyntaxError::new(
-        p.span(),
-        format!("{what} of IGRAPH is not supported: it cannot be drawn"),
-    )
 }
 
 /// `VAR(name)`, a bare name, or $COUNT, $PCT, $CASE.
@@ -472,11 +525,25 @@ fn element(p: &mut Parser, name: &str, ignored: &mut Vec<String>) -> PResult<Igr
             "KEY",
         ],
         "SCATTER" => &["COINCIDENT", "KEY"],
-        _ => &["METHOD", "INTERVAL", "LINE", "SPIKE", "KEY"],
+        _ => &[
+            "METHOD",
+            "INTERVAL",
+            "LINE",
+            "SPIKE",
+            "KEY",
+            "BANDWIDTH",
+            "X1MULTIPLIER",
+            "X2MULTIPLIER",
+        ],
     };
     let (mut outliers, mut extremes, mut interval_given) = (true, true, None);
     let (mut cumulative, mut curve) = (false, false);
     let (mut method, mut total, mut groups) = (IgraphFit::Regression, false, false);
+    let (mut bands, mut spike) = (None, false);
+    // the smoother's settings, which may come before or after METHOD=LLR
+    let (mut kernel, mut constrained, mut multiplier) = (IgraphKernel::Normal, false, 1.0);
+    let mut smoother_given = None;
+    let fit_start = p.pos;
     while !at_end(p) {
         let Some(&k) = keywords.iter().find(|k| p.at_keyword(k)) else {
             return Err(p.unexpected(keywords));
@@ -518,8 +585,25 @@ fn element(p: &mut Parser, name: &str, ignored: &mut Vec<String>) -> PResult<Igr
                     IgraphFit::None
                 } else if p.eat_keyword("MEAN") {
                     IgraphFit::Mean
-                } else if p.at_keyword("LLR") {
-                    return Err(not_drawn(p, "FITLINE METHOD=LLR (a local regression)"));
+                } else if p.eat_keyword("LLR") {
+                    let paren = p.eat(Punct::LParen);
+                    kernel = if p.eat_keyword("EPANECHNIKOV") {
+                        IgraphKernel::Epanechnikov
+                    } else if p.eat_keyword("UNIFORM") {
+                        IgraphKernel::Uniform
+                    } else if p.eat_keyword("NORMAL") || !paren {
+                        IgraphKernel::Normal
+                    } else {
+                        return Err(p.unexpected(&["NORMAL", "EPANECHNIKOV", "UNIFORM"]));
+                    };
+                    if paren {
+                        p.expect(Punct::RParen)?;
+                    }
+                    IgraphFit::Llr {
+                        kernel,
+                        constrained,
+                        multiplier,
+                    }
                 } else {
                     let origin = p.eat_keyword("ORIGIN");
                     if !origin && !p.eat_keyword("REGRESSION") {
@@ -535,8 +619,65 @@ fn element(p: &mut Parser, name: &str, ignored: &mut Vec<String>) -> PResult<Igr
                 };
             }
             ("FITLINE", "INTERVAL") => {
-                p.pos -= 1;
-                return Err(not_drawn(p, "FITLINE INTERVAL (prediction bands)"));
+                let mut level = 95.0;
+                if p.eat(Punct::LParen) {
+                    let at = p.span();
+                    level = match p.number() {
+                        // at 100 the bands would lie at infinity
+                        Some(n) if (50.0..=100.0).contains(&n) => n,
+                        _ => {
+                            return Err(SyntaxError::new(
+                                at,
+                                "the INTERVAL level is a number from 50 through 100",
+                            ));
+                        }
+                    };
+                    p.expect(Punct::RParen)?;
+                }
+                p.eat(Punct::Eq);
+                let (mut mean, mut individual) = (false, false);
+                loop {
+                    if p.eat_keyword("MEAN") {
+                        mean = true;
+                    } else if p.eat_keyword("INDIVIDUAL") {
+                        individual = true;
+                    } else {
+                        break;
+                    }
+                }
+                // without MEAN or INDIVIDUAL the band is that of the mean
+                bands = Some(IgraphBands {
+                    level,
+                    mean: mean || !individual,
+                    individual,
+                });
+            }
+            ("FITLINE", "BANDWIDTH") => {
+                smoother_given.get_or_insert(k);
+                p.eat(Punct::Eq);
+                if p.eat_keyword("CONSTRAINED") {
+                    constrained = true;
+                } else if p.eat_keyword("FAST") {
+                    constrained = false;
+                } else {
+                    return Err(p.unexpected(&["FAST", "CONSTRAINED"]));
+                }
+            }
+            ("FITLINE", "X1MULTIPLIER" | "X2MULTIPLIER") => {
+                smoother_given.get_or_insert(k);
+                p.eat(Punct::Eq);
+                let at = p.span();
+                let value = match p.number() {
+                    Some(n) if n > 0.0 => n,
+                    _ => {
+                        return Err(SyntaxError::new(at, format!("{k} takes a number above 0")));
+                    }
+                };
+                match k {
+                    "X1MULTIPLIER" => multiplier = value,
+                    // the second axis has no smoother: a fit over three axes is refused
+                    _ => ignored.push(k.to_string()),
+                }
             }
             ("FITLINE", "LINE") => {
                 p.eat(Punct::Eq);
@@ -550,13 +691,7 @@ fn element(p: &mut Parser, name: &str, ignored: &mut Vec<String>) -> PResult<Igr
                     }
                 }
             }
-            ("FITLINE", "SPIKE") => {
-                let at = p.pos;
-                if on_off(p)? {
-                    p.pos = at - 1;
-                    return Err(not_drawn(p, "FITLINE SPIKE=ON"));
-                }
-            }
+            ("FITLINE", "SPIKE") => spike = on_off(p)?,
             (_, "KEY") => {
                 if !on_off(p)? {
                     ignored.push("KEY=OFF".into());
@@ -578,13 +713,98 @@ fn element(p: &mut Parser, name: &str, ignored: &mut Vec<String>) -> PResult<Igr
         "ERRORBAR" => IgraphElement::ErrorBar(interval_given.unwrap_or(GraphInterval::Ci(95.0))),
         "HISTOGRAM" => IgraphElement::Histogram { cumulative, curve },
         "SCATTER" => IgraphElement::Scatter,
-        _ => IgraphElement::FitLine {
-            method,
-            // without LINE the fit is over all points
-            total: total || !groups,
-            groups,
-        },
+        _ => {
+            if let IgraphFit::Llr { .. } = method {
+                // BANDWIDTH and X1MULTIPLIER may stand before METHOD=LLR
+                method = IgraphFit::Llr {
+                    kernel,
+                    constrained,
+                    multiplier,
+                };
+                if bands.is_some() {
+                    return Err(SyntaxError::new(
+                        p.span_from(fit_start),
+                        "INTERVAL goes with METHOD=REGRESSION, ORIGIN or MEAN, not with LLR",
+                    ));
+                }
+            } else if let Some(k) = smoother_given {
+                return Err(SyntaxError::new(
+                    p.span_from(fit_start),
+                    format!("{k} goes with METHOD=LLR"),
+                ));
+            }
+            if method == IgraphFit::None && (bands.is_some() || spike) {
+                return Err(SyntaxError::new(
+                    p.span_from(fit_start),
+                    "METHOD=NONE draws no line, so INTERVAL and SPIKE=ON have nothing to go with",
+                ));
+            }
+            IgraphElement::FitLine {
+                method,
+                // without LINE the fit is over all points
+                total: total || !groups,
+                groups,
+                bands,
+                spike,
+            }
+        }
     })
+}
+
+/// `name value [LABEL=ON | OFF] [SPIKE=ON | OFF] [COLOR=ON | OFF] [STYLE=ON | OFF]`; LABEL and
+/// SPIKE are off unless given. COLOR and STYLE are read and listed as ignored: the manual names
+/// them but does not say what they change.
+fn refline(p: &mut Parser, ignored: &mut Vec<String>) -> PResult<IgraphRefline> {
+    let variable = variable(p)?;
+    let Some(value) = p.number() else {
+        return Err(p.unexpected(&["the value of the reference line"]));
+    };
+    let mut line = IgraphRefline {
+        variable,
+        value,
+        label: false,
+        spike: false,
+    };
+    while !at_end(p) {
+        if p.eat_keyword("LABEL") {
+            line.label = on_off(p)?;
+        } else if p.eat_keyword("SPIKE") {
+            line.spike = on_off(p)?;
+        } else if let Some(word) = ["COLOR", "STYLE"].into_iter().find(|w| p.eat_keyword(w)) {
+            on_off(p)?;
+            ignored.push(format!("REFLINE {word}"));
+        } else {
+            return Err(p.unexpected(&["LABEL", "SPIKE", "COLOR", "STYLE"]));
+        }
+    }
+    Ok(line)
+}
+
+/// `X1 | X2 | Y | CORNER | ORIGIN | FLOOR | CENTROID`.
+fn spike_to(p: &mut Parser, ignored: &mut Vec<String>) -> PResult<IgraphSpike> {
+    let to = [
+        ("X1", IgraphSpike::X1),
+        ("X2", IgraphSpike::X2),
+        ("Y", IgraphSpike::Y),
+        ("CORNER", IgraphSpike::Corner),
+        ("ORIGIN", IgraphSpike::Origin),
+        ("FLOOR", IgraphSpike::Floor),
+        ("CENTROID", IgraphSpike::Centroid),
+    ];
+    p.eat(Punct::Eq);
+    let Some(&(word, spike)) = to.iter().find(|(w, _)| p.at_keyword(w)) else {
+        return Err(p.unexpected(&to.map(|(w, _)| w)));
+    };
+    p.pos += 1;
+    // spikes go to the means of each legend group; TOTAL and MEFFECT were withdrawn and are
+    // read and ignored
+    if word == "CENTROID" && p.eat(Punct::Eq) {
+        let Some(value) = ["TOTAL", "MEFFECT"].into_iter().find(|w| p.eat_keyword(w)) else {
+            return Err(p.unexpected(&["TOTAL", "MEFFECT"]));
+        };
+        ignored.push(format!("CENTROID={value}"));
+    }
+    Ok(spike)
 }
 
 /// `VAR(name) (ASCENDING | DESCENDING  COUNT | OCCURRENCE | LABEL | VALUE  SHOWEMPTY | OMITEMPTY)`.
@@ -648,11 +868,10 @@ pub(crate) fn igraph(p: &mut Parser) -> PResult<crate::ast::Command> {
         else {
             return Err(p.subcommand_error("IGRAPH", &[]));
         };
-        if matches!(name, "REFLINE" | "SPIKE") {
-            return Err(not_drawn(p, &format!("subcommand {name}")));
-        }
         p.pos += 1;
         match name {
+            "REFLINE" => g.refline = Some(refline(p, &mut ignored)?),
+            "SPIKE" => g.spike = Some(spike_to(p, &mut ignored)?),
             "Y" => g.y = Some(role(p, false, &mut ignored)?),
             "X1" => g.x1 = Some(role(p, false, &mut ignored)?),
             "X2" => g.x2 = Some(role(p, false, &mut ignored)?),

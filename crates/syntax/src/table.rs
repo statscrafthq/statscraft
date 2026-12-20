@@ -5923,7 +5923,11 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  \x20      /BAR [(function)] | /LINE [(function)] | /AREA [(function)] | /PIE [(function)]\n\
                  \x20      | /BOX [OUTLIERS=ON | OFF] [EXTREME=ON | OFF] | /ERRORBAR CI(level) | SD(n) | SE(n)\n\
                  \x20      | /HISTOGRAM [CUM] [CURVE=ON | OFF] | /SCATTER [/FITLINE METHOD=REGRESSION LINEAR\n\
-                 \x20          | ORIGIN LINEAR | MEAN | NONE [LINE=TOTAL MEFFECT]].\n\
+                 \x20          | ORIGIN LINEAR | MEAN | NONE | LLR [(NORMAL | EPANECHNIKOV | UNIFORM)]\n\
+                 \x20          [BANDWIDTH=FAST | CONSTRAINED] [X1MULTIPLIER=n] [X2MULTIPLIER=n] [INTERVAL[(level)]=[MEAN] [INDIVIDUAL]]\n\
+                 \x20          [LINE=TOTAL MEFFECT] [SPIKE=ON | OFF]]\n\
+                 \x20      [/REFLINE var value [LABEL=ON | OFF] [SPIKE=ON | OFF] [COLOR=ON | OFF] [STYLE=ON | OFF]]\n\
+                 \x20      [/SPIKE X1 | Y | FLOOR | CORNER | ORIGIN | CENTROID].\n\
                  function: MEAN MEDIAN MODE MINIMUM MAXIMUM SUM SUMAV SUMSQ STDDEV VARIANCE SEMEAN SKEW\n\
                  KURTOSIS SESKEW SEKURT FIRST LAST, PTILE(p), NLT NLE NEQ NGE NGT(x), PLT PLE PEQ PGE PGT(x),\n\
                  NIN PIN(low, high). A variable may also be written without VAR( ).\n\
@@ -5943,22 +5947,36 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  those marks out. HISTOGRAM bins X1 with automatic widths as GRAPH does; Y=$PCT shows\n\
                  percentages, CUM running totals and CURVE=ON the normal curve.\n\
                  SCATTER plots Y against X1, a group per COLOR or STYLE category; a scale X2 adds a third axis.\n\
-                 POINTLABEL with ALL labels the points. FITLINE adds a least squares line, a line through the\n\
-                 origin, or the mean of Y, over all points (LINE=TOTAL, the default) or per group (MEFFECT);\n\
-                 the footnote gives each line's intercept and slope. The points and lines are unweighted.\n\
-                 A variable takes its TYPE from its measurement level when none is given. A scale COLOR\n\
-                 variable only colors the elements, so it is ignored. CATORDER sorts the categories of a\n\
-                 variable by value (the default), label, weighted count or first case. PANEL repeats the chart\n\
-                 for each combination of the panel categories. TITLE, SUBTITLE and CAPTION go above and below\n\
-                 the chart (a \\n inside becomes a space); VIEWNAME names it in the outline. X1 and Y TITLE\n\
-                 name the axes, MAX sets the top of the axis. A case missing on a variable of the chart is left\n\
-                 out; MISSING works as in GRAPH. With SPLIT FILE each group gets a chart.\n\
+                 POINTLABEL with ALL labels the points. Each FITLINE adds a fit over all points (LINE=TOTAL)\n\
+                 or one per group (MEFFECT). Fits use each plotted case once. REGRESSION fits a straight line,\n\
+                 ORIGIN fixes its intercept at zero and MEAN draws a horizontal line at the mean of Y.\n\
+                 INTERVAL draws t bands for the mean by default or for single cases with INDIVIDUAL. The level\n\
+                 ranges from 50 to 100 and defaults to 95. At 100 the fit remains without finite bands.\n\
+                 METHOD=LLR fits a local line at each grid position. The kernel is NORMAL unless you specify\n\
+                 EPANECHNIKOV or UNIFORM. The bandwidth is 1.06 times the smaller of the sample standard\n\
+                 deviation of x and its interquartile range divided by 1.34, times n to the power -1/5.\n\
+                 A zero interquartile range leaves the standard deviation. X1MULTIPLIER scales the result.\n\
+                 FAST selects a bandwidth per fit. CONSTRAINED uses all groups and panels in the split.\n\
+                 X2MULTIPLIER has no effect on a two-axis scatterplot and gives a warning.\n\
+                 FITLINE SPIKE=ON joins points to the fit at their x values.\n\
+                 REFLINE marks a value of Y on bar, line and area charts, or of X1 or Y on a scatterplot.\n\
+                 LABEL=ON shows the value label or the number. SPIKE=ON connects scatter points to the line.\n\
+                 The last REFLINE and the last SPIKE subcommand apply. SPIKE joins scatter points to an axis\n\
+                 (X1 or FLOOR, Y), the lower left corner (CORNER), zero on both axes (ORIGIN) or the center\n\
+                 of each group (CENTROID). TOTAL and MEFFECT after CENTROID have no effect. Reference lines\n\
+                 need a matching scale, so they cannot accompany NORMALIZE. Fits and spikes need two axes.\n\
+                 A variable takes its TYPE from its measurement level when none is given. A scale COLOR variable\n\
+                 only colors the elements, so it is ignored. CATORDER sorts the categories of a variable by value\n\
+                 (the default), label, weighted count or first case. PANEL repeats the chart for each combination\n\
+                 of the panel categories. TITLE, SUBTITLE and CAPTION go above and below the chart (a \\n inside\n\
+                 becomes a space); VIEWNAME names it in the outline. X1 and Y TITLE name the axes, MAX sets the\n\
+                 top of the axis. A case missing on a variable of the chart is left out; MISSING works as in\n\
+                 GRAPH. With SPLIT FILE each group gets a chart.\n\
                  Keywords that only change the look (CHARTLOOK, the LENGTH subcommands, EFFECT, SIZE, KEY=OFF,\n\
                  LEGEND=OFF, MIN, label, baseline, whisker, cap and line style settings, JITTER, SHOWEMPTY,\n\
-                 FORMAT) are accepted and named in one warning. X1INTERVAL NUM or WIDTH and X1START are accepted\n\
-                 and ignored with a warning of their own: the bins are chosen as for FREQUENCIES. REFLINE, SPIKE,\n\
-                 FITLINE METHOD=LLR, FITLINE INTERVAL and SPIKE=ON cannot be drawn and give an error, as do\n\
-                 X2 outside a scatterplot, CUM with CURVE=ON and a mix of elements other than those above.",
+                 FORMAT and REFLINE COLOR or STYLE) give a warning. X1INTERVAL NUM or WIDTH and X1START are read\n\
+                 and ignored with a warning of their own: the bins are chosen as for FREQUENCIES.\n\
+                 The command rejects X2 outside a scatterplot, CUM with CURVE=ON and a mix of elements other than those above.",
         example: "IGRAPH /X1=VAR(store) TYPE=CATEGORICAL /Y=VAR(basket) TYPE=SCALE /COLOR=VAR(daypart) /BAR (MEAN).",
         parse: igraph::igraph,
     },

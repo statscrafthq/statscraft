@@ -134,6 +134,7 @@ impl Plots<'_> {
                         slope: 1.0,
                     }],
                     z_axis: None,
+                    paths: Vec::new(),
                 },
             );
             chart.footnote = footnote.clone();
@@ -174,6 +175,7 @@ impl Plots<'_> {
                     }],
                     lines: Vec::new(),
                     z_axis: None,
+                    paths: Vec::new(),
                 },
             );
             chart.footnote = footnote.clone();
@@ -261,6 +263,7 @@ impl Plots<'_> {
                     }],
                     lines: Vec::new(),
                     z_axis: None,
+                    paths: Vec::new(),
                 },
             );
             chart.footnote = Some(format!(

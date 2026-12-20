@@ -985,6 +985,7 @@ impl Engine {
                         groups,
                         lines: Vec::new(),
                         z_axis: None,
+                        paths: Vec::new(),
                     },
                 ));
             }

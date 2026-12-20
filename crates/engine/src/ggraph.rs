@@ -1946,6 +1946,7 @@ fn scatter(
             groups,
             lines: Vec::new(),
             z_axis: None,
+            paths: Vec::new(),
         },
     );
     chart.legend = legend;
@@ -2319,6 +2320,7 @@ fn categorical(
         .join(" by ");
     Ok(Chart {
         group_size: None,
+        value_lines: Vec::new(),
         kind: ChartKind::Bar,
         tier: Tier::Presentation,
         orientation: Some(Orientation::Vertical),

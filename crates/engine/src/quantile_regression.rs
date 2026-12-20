@@ -1253,6 +1253,7 @@ impl Engine {
                     groups,
                     lines: Vec::new(),
                     z_axis: None,
+                    paths: Vec::new(),
                 },
             );
             chart.footnote = Some(caption.clone());

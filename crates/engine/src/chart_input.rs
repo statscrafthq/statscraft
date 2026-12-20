@@ -210,6 +210,27 @@ fn check(chart: &Chart, limits: &Limits) -> Result<(), String> {
             ));
         }
     }
+    if !chart.value_lines.is_empty() {
+        let series_chart = chart.plot.is_none()
+            && matches!(
+                chart.kind,
+                ChartKind::Bar | ChartKind::Line | ChartKind::Area
+            );
+        if !series_chart {
+            return Err(format!(
+                "value_lines: a {kind} chart has none; they go on bar, line and area charts"
+            ));
+        }
+        if chart.value_lines.len() + chart.series.len() > limits.series {
+            return Err(format!(
+                "value_lines: at most {} series including reference lines",
+                limits.series
+            ));
+        }
+        if chart.value_lines.iter().any(|l| !l.value.is_finite()) {
+            return Err("value_lines: each needs a value".into());
+        }
+    }
     if let Some(normal) = &chart.normal {
         let numbers = [normal.mean, normal.std_dev, normal.total];
         if chart.kind != ChartKind::Histogram
@@ -226,10 +247,27 @@ fn check(chart: &Chart, limits: &Limits) -> Result<(), String> {
     // a line chart may carry points as well: survival curves joined in order
     let points_kind = data_of(chart.kind) == Data::Points || chart.kind == ChartKind::Line;
     match &chart.plot {
-        Some(Plot::Points { groups, lines, .. }) if points_kind => {
+        Some(Plot::Points {
+            groups,
+            lines,
+            paths,
+            z_axis,
+        }) if points_kind => {
+            if !paths.is_empty() && z_axis.is_some() {
+                return Err("plot: paths need two axes".into());
+            }
             let points: usize = groups.iter().map(|g| g.points.len()).sum();
             if points == 0 || points > most_values {
                 return Err(format!("plot: give 1 to {most_values} points"));
+            }
+            let path_points: usize = paths.iter().map(|p| p.points.len()).sum();
+            if paths.iter().any(|path| path.points.len() < 2) {
+                return Err("plot: a path needs at least two points".into());
+            }
+            if path_points + points > most_values {
+                return Err(format!(
+                    "plot: at most {most_values} points including paths"
+                ));
             }
             if groups.len() > limits.series || lines.len() > limits.series {
                 return Err(format!("plot: at most {} groups and lines", limits.series));
@@ -385,9 +423,10 @@ fn check_categories(chart: &Chart, kind: &str, limits: &Limits) -> Result<(), St
     if m == 0 || m > limits.series {
         return Err(format!("series: give 1 to {}", limits.series));
     }
-    if n * m > most_values {
+    if n * (m + chart.value_lines.len()) > most_values {
         return Err(format!(
-            "{m} series of {n} categories are more than {most_values} values"
+            "{} series of {n} categories are more than {most_values} values",
+            m + chart.value_lines.len()
         ));
     }
     if let Some(s) = chart.series.iter().find(|s| s.values.len() != n) {
@@ -884,6 +923,7 @@ fn categorical(
     let category_axis = axis(category);
     Ok(Chart {
         group_size: None,
+        value_lines: Vec::new(),
         kind: match mark {
             "bar" => ChartKind::Bar,
             "line" => ChartKind::Line,
@@ -950,6 +990,7 @@ fn pie(rows: &[&Row], channels: &HashMap<&str, Channel>) -> Result<Chart, String
     let category_axis = axis(color);
     Ok(Chart {
         group_size: None,
+        value_lines: Vec::new(),
         kind: ChartKind::Pie,
         tier: Tier::Presentation,
         orientation: None,
@@ -1027,6 +1068,7 @@ fn scatter(rows: &[&Row], channels: &HashMap<&str, Channel>) -> Result<Chart, St
             groups,
             lines: Vec::new(),
             z_axis: None,
+            paths: Vec::new(),
         },
     );
     chart.legend = color.map(Channel::title);

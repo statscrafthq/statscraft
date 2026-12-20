@@ -329,7 +329,8 @@ pub use graph::{
     Graph, GraphChart, GraphData, GraphFunction, GraphInterval, GraphPanel, GraphSummary,
 };
 pub use igraph::{
-    Igraph, IgraphElement, IgraphFit, IgraphOrder, IgraphOrderBy, IgraphRole, IgraphVar,
+    Igraph, IgraphBands, IgraphElement, IgraphFit, IgraphKernel, IgraphOrder, IgraphOrderBy,
+    IgraphRefline, IgraphRole, IgraphSpike, IgraphVar,
 };
 pub use knn::{Knn, KnnFeatureCount, KnnFolds, KnnLevel, KnnNeighbors, KnnPartition, KnnSave};
 pub use legacy_scaling::{LegacyChart, LegacyCoding, LegacyLevel, Overals};

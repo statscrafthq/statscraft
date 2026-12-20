@@ -24,6 +24,9 @@ pub enum Plot {
         /// The third axis when the points have a z coordinate.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         z_axis: Option<Axis>,
+        /// Lines through given points, such as the edges of a band or spikes.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        paths: Vec<PlotPath>,
     },
     /// A scatterplot matrix: every case's values on the variables, in groups; each ordered pair
     /// of variables is a cell, the first across and the second up.
@@ -145,6 +148,111 @@ pub struct CaseValues {
     pub label: Option<String>,
 }
 
+/// A line through two or more points in the plot's coordinates: the edge of a band, a
+/// smoother, a reference line at one value or a spike from a point.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlotPath {
+    pub points: Vec<[At; 2]>,
+    /// Written at the last point, such as the value of a reference line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// Drawn thin and quiet, as spikes and the edges of a band are.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub thin: bool,
+}
+
+/// A coordinate of a path: a value, or an end of its axis wherever the drawing puts it, so
+/// that a reference line spans the plot and a spike reaches the axis. In JSON a number, "low"
+/// or "high".
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum At {
+    Value(f64),
+    End(AxisEnd),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AxisEnd {
+    Low,
+    High,
+}
+
+impl At {
+    /// The value, with an end as `lo` or `hi`.
+    pub fn or_ends(self, lo: f64, hi: f64) -> f64 {
+        match self {
+            At::Value(v) => v,
+            At::End(AxisEnd::Low) => lo,
+            At::End(AxisEnd::High) => hi,
+        }
+    }
+
+    pub fn value(self) -> Option<f64> {
+        match self {
+            At::Value(v) => Some(v),
+            At::End(_) => None,
+        }
+    }
+}
+
+/// The Vega-Lite layers of a path: a rule between two points, whose axis ends are the edges
+/// of the plot, else a line through the points in order, on the encodings `x` and `y` of the
+/// points; and its label at the last point.
+fn path_layers(path: &PlotPath, x: &Value, y: &Value) -> Vec<Value> {
+    let at = |a: At, across: bool| match (a, across) {
+        (At::Value(v), _) => json!({ "datum": v, "type": "quantitative" }),
+        (At::End(AxisEnd::Low), true) | (At::End(AxisEnd::High), false) => json!({ "value": 0 }),
+        (At::End(AxisEnd::Low), false) => json!({ "value": "height" }),
+        (At::End(AxisEnd::High), true) => json!({ "value": "width" }),
+    };
+    let mark = |kind: &str| match path.thin {
+        true => json!({ "type": kind, "strokeWidth": 1, "color": "#9ca3af" }),
+        false => json!({ "type": kind, "strokeWidth": 1.5 }),
+    };
+    let mut layers = Vec::new();
+    if path.points.len() == 2 || path.points.iter().flatten().any(|a| a.value().is_none()) {
+        for pair in path.points.windows(2) {
+            let (a, b) = (pair[0], pair[1]);
+            layers.push(json!({
+                "data": { "values": [{}] },
+                "mark": mark("rule"),
+                "encoding": { "x": at(a[0], true), "y": at(a[1], false),
+                              "x2": at(b[0], true), "y2": at(b[1], false) },
+            }));
+        }
+    } else {
+        let values: Vec<Value> = path
+            .points
+            .iter()
+            .enumerate()
+            .map(|(i, [a, b])| json!({ "x": a, "y": b, "order": i }))
+            .collect();
+        layers.push(json!({
+            "data": { "values": values },
+            "mark": mark("line"),
+            "encoding": {
+                "x": x, "y": y,
+                "order": { "field": "order", "type": "quantitative" },
+            },
+        }));
+    }
+    if let (Some(label), Some(&[a, b])) = (&path.label, path.points.last()) {
+        let (align, dx) = if a == At::End(AxisEnd::High) {
+            ("right", -4)
+        } else {
+            ("left", 4)
+        };
+        let dy = if b == At::End(AxisEnd::High) { 10 } else { -8 };
+        layers.push(json!({
+            "data": { "values": [{}] },
+            "mark": { "type": "text", "align": align, "dx": dx, "dy": dy },
+            "encoding": { "x": at(a, true), "y": at(b, false), "text": { "value": label } },
+        }));
+    }
+    layers
+}
+
 /// The line y = intercept + slope x across the plot.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ReferenceLine {
@@ -180,6 +288,7 @@ impl Chart {
     pub(crate) fn plot(kind: ChartKind, title: String, x: Axis, y: Axis, plot: Plot) -> Chart {
         Chart {
             group_size: None,
+            value_lines: Vec::new(),
             kind,
             tier: Tier::Statistical,
             orientation: None,
@@ -211,6 +320,7 @@ impl Chart {
     ) -> Chart {
         Chart {
             group_size: None,
+            value_lines: Vec::new(),
             kind: ChartKind::Line,
             tier: Tier::Presentation,
             orientation: Some(crate::chart::Orientation::Vertical),
@@ -617,7 +727,12 @@ impl Plot {
                     }),
                 );
             }
-            Plot::Points { groups, lines, .. } => {
+            Plot::Points {
+                groups,
+                lines,
+                paths,
+                ..
+            } => {
                 // a ROC curve and a line chart of points (survival curves) join their points in
                 // order; the curves' doubled corners already make the steps, so no step
                 // interpolation is added
@@ -645,8 +760,17 @@ impl Plot {
                         })
                     })
                     .collect();
-                let x = json!({ "field": "x", "type": "quantitative", "title": xt, "scale": { "zero": false } });
-                let y = json!({ "field": "y", "type": "quantitative", "title": yt, "scale": { "zero": false } });
+                let mut x = json!({ "field": "x", "type": "quantitative", "title": xt, "scale": { "zero": false } });
+                let mut y = json!({ "field": "y", "type": "quantitative", "title": yt, "scale": { "zero": false } });
+                for (channel, axis) in [(&mut x, &chart.category_axis), (&mut y, &chart.value_axis)]
+                {
+                    if let Some(max) = axis.maximum {
+                        channel["scale"]["domainMax"] = max.into();
+                    }
+                    if let Some(min) = axis.minimum {
+                        channel["scale"]["domainMin"] = min.into();
+                    }
+                }
                 let mark = match chart.kind {
                     ChartKind::Roc => json!({ "type": "line", "point": true }),
                     ChartKind::Line | ChartKind::ConfidenceEllipse => json!({ "type": "line" }),
@@ -718,6 +842,10 @@ impl Plot {
                 });
                 if low.is_finite() {
                     for line in lines {
+                        if low == high && line.slope == 0.0 {
+                            layers.push(json!({"data":{"values":[{"y":line.intercept}]},"mark":"rule","encoding":{"y":y}}));
+                            continue;
+                        }
                         let ends: Vec<Value> = [low, high]
                             .iter()
                             .map(|&x| json!({ "x": x, "y": line.intercept + line.slope * x }))
@@ -729,6 +857,7 @@ impl Plot {
                         }));
                     }
                 }
+                layers.extend(paths.iter().flat_map(|p| path_layers(p, &x, &y)));
                 out.insert("layer".into(), Value::Array(layers));
             }
             Plot::Matrix { variables, groups } => {

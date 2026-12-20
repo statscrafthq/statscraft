@@ -1775,6 +1775,7 @@ fn points_chart(title: &str, x: &str, y: &str, groups: Vec<PointGroup>) -> Chart
             groups,
             lines: Vec::new(),
             z_axis: None,
+            paths: Vec::new(),
         },
     )
 }

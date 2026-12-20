@@ -67,7 +67,9 @@ fn drawn(chart: &Chart) {
 fn the_chart_json_of_procedures_reads_back_as_the_same_chart() {
     let mut session = Session::default();
     let source = format!(
-        "{DATA}FREQUENCIES shop /BARCHART.\nFREQUENCIES shop /PIECHART PERCENT.\n\
+        "{DATA}IGRAPH /X1=VAR(hour) /Y=VAR(tip) /SCATTER /REFLINE tip 2 LABEL=ON SPIKE=ON.\n\
+         IGRAPH /X1=VAR(shop) /Y=VAR(loaves) /LINE /REFLINE loaves 7 LABEL=ON.\n\
+         FREQUENCIES shop /BARCHART.\nFREQUENCIES shop /PIECHART PERCENT.\n\
          FREQUENCIES loaves /HISTOGRAM=NORMAL.\nCROSSTABS shop BY hour /BARCHART.\n\
          GRAPH /BAR(STACKED)=COUNT BY shop BY hour.\nGRAPH /LINE(AREA)=MEAN(loaves) MEAN(tip) BY shop.\n\
          GRAPH /ERRORBAR(STERROR 2)=loaves BY shop.\nGRAPH /PARETO=shop.\n\
@@ -553,4 +555,44 @@ fn a_chart_needs_no_data_and_leaves_pending_transformations_alone() {
     let result = session.run(&source, None).unwrap();
     assert_eq!(result.commands.last().unwrap().charts.len(), 1);
     assert!(session.dataset().unwrap().variable("more").is_ok());
+}
+
+#[test]
+fn paths_keep_order_and_axis_ends_and_need_two_points() {
+    let mut chart = bars();
+    chart["kind"] = json!("scatter");
+    chart["series"] = json!([]);
+    chart["categories"] = json!([]);
+    chart["plot"] = json!({"shape":"points","groups":[{"name":"mix","points":[{"x":1,"y":3}]}]});
+    for points in [json!([]), json!([[2, 3]])] {
+        chart["plot"]["paths"] = json!([{"points":points}]);
+        refused(&chart.to_string(), "at least two points");
+    }
+    for points in [
+        json!([[0, 1], [2, "far"]]),
+        json!([[0, 1], [2]]),
+        json!([[null, 1], [2, 3]]),
+    ] {
+        chart["plot"]["paths"] = json!([{"points":points}]);
+        refused(&chart.to_string(), "chart:");
+    }
+    chart["plot"]["paths"] = json!([{"points":[[2,3],[3,6]]}]);
+    chart["plot"]["z_axis"] = json!({"title":"Depth"});
+    refused(&chart.to_string(), "paths need two axes");
+    chart["plot"]["z_axis"] = Value::Null;
+    chart["category_axis"]["maximum"] = json!(7);
+    chart["value_axis"]["maximum"] = json!(12);
+    chart["plot"]["paths"] = json!([{"points":[[3,7],[1,8],[2,5]]},{"points":[["low",1],[2,5],["high",6]],"label":"end"}]);
+    let spec = read(&chart.to_string()).unwrap().vega_lite();
+    let layers = &spec["layer"];
+    assert_eq!(layers[1]["encoding"]["order"]["field"], "order");
+    assert_eq!(layers[1]["data"]["values"][1]["x"], 1.0);
+    assert_eq!(layers[1]["encoding"]["x"]["scale"]["domainMax"], 7.0);
+    assert_eq!(layers[1]["encoding"]["y"]["scale"]["domainMax"], 12.0);
+    assert_eq!(layers[2]["encoding"]["x"]["value"], 0);
+    assert_eq!(layers[3]["encoding"]["x2"]["value"], "width");
+    assert_eq!(layers[4]["encoding"]["text"]["value"], "end");
+    let mut chart = bars();
+    chart["value_lines"] = json!(vec![json!({"value":5}); 100]);
+    refused(&chart.to_string(), "value_lines");
 }

@@ -521,6 +521,7 @@ fn density_chart(
             groups,
             lines: Vec::new(),
             z_axis: None,
+            paths: Vec::new(),
         },
     );
     if !footnote.is_empty() {

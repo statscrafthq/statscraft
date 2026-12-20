@@ -370,6 +370,7 @@ impl Tables<'_> {
                     slope: 1.0 / sd,
                 }],
                 z_axis: None,
+                paths: Vec::new(),
             },
         );
         normal.footnote = Some(format!(
@@ -389,6 +390,7 @@ impl Tables<'_> {
                     slope: 0.0,
                 }],
                 z_axis: None,
+                paths: Vec::new(),
             },
         );
         Some([normal, detrended])
@@ -494,6 +496,7 @@ impl Tables<'_> {
                     .into_iter()
                     .collect(),
                 z_axis: None,
+                paths: Vec::new(),
             },
         );
         chart.footnote = Some(footnote);

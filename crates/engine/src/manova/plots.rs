@@ -48,6 +48,7 @@ fn scatter(
             }],
             lines: line.into_iter().collect(),
             z_axis: None,
+            paths: Vec::new(),
         },
     )
 }
@@ -306,6 +307,7 @@ pub(super) fn pmeans_chart(names: &[String], means: &[(String, Vec<f64>)]) -> Ch
             groups,
             lines: Vec::new(),
             z_axis: None,
+            paths: Vec::new(),
         },
     )
 }

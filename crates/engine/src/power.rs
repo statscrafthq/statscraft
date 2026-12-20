@@ -1300,6 +1300,7 @@ fn line_chart(m: &Model, request: &PowerPlot, range: Option<(f64, f64)>) -> Char
             }],
             lines: Vec::new(),
             z_axis: None,
+            paths: Vec::new(),
         },
     );
     chart.footnote = Some(format!(
@@ -1380,6 +1381,7 @@ fn surface_chart(m: &Model, request: &PowerPlot) -> Chart {
             }],
             lines: Vec::new(),
             z_axis: Some(Axis::titled("Power")),
+            paths: Vec::new(),
         },
     );
     chart.footnote = Some(format!(

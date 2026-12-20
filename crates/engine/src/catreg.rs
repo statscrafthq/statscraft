@@ -1069,6 +1069,7 @@ impl Engine {
                             groups,
                             lines: Vec::new(),
                             z_axis: None,
+                            paths: Vec::new(),
                         },
                     ))
                 };
@@ -1584,6 +1585,7 @@ impl Engine {
                         ],
                         lines: Vec::new(),
                         z_axis: None,
+                        paths: Vec::new(),
                     },
                 ));
             }

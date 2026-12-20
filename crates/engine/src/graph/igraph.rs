@@ -12,8 +12,12 @@
 //! - HISTOGRAM: X1 binned, counted with Y = $COUNT or as percentages with $PCT; CUM adds up
 //!   the bins, CURVE adds the normal curve.
 //! - SCATTER: Y against X1, X2 a third axis, groups by COLOR or STYLE; FITLINE adds a least
-//!   squares line, one through the origin, or the mean of Y, over all points (TOTAL) or per
-//!   group (MEFFECT).
+//!   squares line, one through the origin, the mean of Y, or a local linear regression (LLR),
+//!   over all points (TOTAL) or per group (MEFFECT). INTERVAL adds bands for the mean or for
+//!   single cases around a straight fit; SPIKE=ON joins each point to its fit.
+//! - REFLINE draws a line at a value of the X1 or Y variable, its label with LABEL=ON and
+//!   spikes to it with SPIKE=ON. On a bar, line or area chart it lies across the value axis.
+//!   SPIKE joins every point to an axis, the corner, the origin or the centroid of its group.
 //! - PANEL: a chart per combination of the panel variables' categories. CATORDER orders the
 //!   categories by value, label, count or first occurrence. COORDINATE=HORIZONTAL turns bars
 //!   on their side. NORMALIZE stacks to 100%.
@@ -23,6 +27,18 @@
 //!   STACK cluster the bars. A COLOR variable without TYPE splits the chart unless it is a
 //!   scale variable, whose colors are only a look.
 //! - Fit lines go through the points drawn, each case once, unweighted, as GRAPH draws them.
+//! - Bands: the t interval at the level with the residual degrees of freedom (n - 2 for a
+//!   regression line, n - 1 through the origin or at the mean); a fit with none has no bands
+//!   and says so in the footnote.
+//! - LLR: at each x, the least squares line of the points weighted by the kernel, at a
+//!   bandwidth of 1.06 min(sd, IQR / 1.34) n^(-1/5) of x times X1MULTIPLIER. The kernels are
+//!   scaled to the variance of the normal one. CONSTRAINED gives every group the bandwidth of
+//!   all points; FAST gives each its own. The curve breaks where no point has weight.
+//! - In two dimensions FLOOR, the plane of X1 and X2, is the x axis, as X1 is. Spikes are
+//!   drawn on a two-axis scatterplot only, reference lines also on bar, line and area charts.
+//!   There REFLINE names the Y variable, whose summary the value axis shows (a line at a
+//!   category of X1 is not drawn), takes no SPIKE=ON, as there are no points, and does not go
+//!   with NORMALIZE, whose axis is in percentages.
 //! - MISSING takes the keywords of GRAPH; by default a case missing on any variable of the
 //!   chart is left out.
 
@@ -30,12 +46,13 @@ use super::{Class, Context, category, class_of, distinct, numeric, valid};
 use crate::chart::{self, Axis, Chart, ChartKind, Grouping, Orientation, Statistic};
 use crate::descriptives::case_weights;
 use crate::examine::{Distribution, short};
-use crate::plot::{BoxSummary, Mark, Plot, Point, ReferenceLine};
+use crate::plot::{At, AxisEnd, BoxSummary, Mark, Plot, PlotPath, Point, ReferenceLine};
 use crate::{Cell, Engine, Error, Table};
-use statscraft_data::{Dataset, Measure, Variable};
+use statscraft_data::{Dataset, Measure, Value, Variable};
 use statscraft_syntax::{
     Graph, GraphChart, GraphData, GraphFunction as F, GraphPanel, GraphSummary, Igraph,
-    IgraphElement as E, IgraphFit, IgraphOrder, IgraphOrderBy, IgraphRole, IgraphVar, VarItem,
+    IgraphBands, IgraphElement as E, IgraphFit, IgraphKernel, IgraphOrder, IgraphOrderBy,
+    IgraphRole, IgraphSpike, IgraphVar, VarItem,
 };
 
 fn fail<T>(message: impl Into<String>) -> Result<T, Error> {
@@ -62,7 +79,17 @@ struct Plan {
     legend: Option<String>,
     /// The element that draws the chart.
     main: E,
-    fit: Option<E>,
+    fit: Vec<E>,
+    reflines: Vec<Refline>,
+    spike: Option<IgraphSpike>,
+}
+
+/// A REFLINE on the plot: across at a y value, or upright at an x value.
+struct Refline {
+    upright: bool,
+    value: f64,
+    label: Option<String>,
+    spike: bool,
 }
 
 /// The summary of Y for a bar, line or area chart: $COUNT and $PCT take no function, a
@@ -101,18 +128,18 @@ fn needed<'a>(role: Option<&'a IgraphRole>, what: &str) -> Result<&'a str, Error
 /// The GRAPH command of an IGRAPH command, with the notes the run needs; None when there is
 /// no chart element.
 fn plan(c: &Igraph, data: &Dataset, ignored: &mut Vec<String>) -> Result<Option<Plan>, Error> {
-    let (mut main, mut bars, mut fit, mut extra) = (None, None, None, false);
+    let (mut main, mut bars, mut fit, mut extra) = (None, None, Vec::new(), false);
     for element in &c.elements {
         match element {
             E::ErrorBar(interval) if bars.is_none() => bars = Some(*interval),
-            E::FitLine { .. } if fit.is_none() => fit = Some(element.clone()),
-            E::ErrorBar(_) | E::FitLine { .. } => extra = true,
+            E::FitLine { .. } => fit.push(element.clone()),
+            E::ErrorBar(_) => extra = true,
             _ if main.is_none() => main = Some(element.clone()),
             _ => extra = true,
         }
     }
     let fits = matches!(
-        (&main, bars.is_some(), fit.is_some()),
+        (&main, bars.is_some(), !fit.is_empty()),
         (_, false, false)
             | (Some(E::Bar(_) | E::Line(_)) | None, true, false)
             | (Some(E::Scatter), false, true)
@@ -127,7 +154,7 @@ fn plan(c: &Igraph, data: &Dataset, ignored: &mut Vec<String>) -> Result<Option<
     let Some(main) = main.or(bars.map(E::ErrorBar)) else {
         return Ok(None);
     };
-    if fit.is_some() && c.x2.is_some() {
+    if !fit.is_empty() && c.x2.is_some() {
         return fail("a fit line over three axes cannot be drawn");
     }
     // the legend variable: COLOR or STYLE, categorical
@@ -324,11 +351,80 @@ fn plan(c: &Igraph, data: &Dataset, ignored: &mut Vec<String>) -> Result<Option<
         panel: (!panel.columns.is_empty() || !panel.rows.is_empty()).then_some(panel),
         interval,
     };
+    let marks = c.refline.is_some() || c.spike.is_some();
+    let scatter = matches!(main, E::Scatter);
+    // a bar, line or area chart takes reference lines across its value axis
+    let summary = matches!(main, E::Bar(_) | E::Line(_) | E::Area(_));
+    if c.spike.is_some() && !scatter {
+        return fail("SPIKE joins the points of a scatterplot, and this chart has none");
+    }
+    if c.refline.is_some() && !scatter && !summary {
+        return fail("REFLINE is drawn on a scatterplot and on a bar, line or area chart");
+    }
+    if (marks && c.x2.is_some()) || c.spike == Some(IgraphSpike::X2) {
+        return fail("reference lines and spikes over three axes (X2) cannot be drawn");
+    }
+    if summary && c.refline.is_some() && c.normalize {
+        return fail(
+            "REFLINE gives a value of Y, and NORMALIZE turns the axis into percentages of the \
+             stack, so the line would have no place on it",
+        );
+    }
+    let mut reflines = Vec::new();
+    if let Some(line) = &c.refline {
+        let on = |role| name_of(role).is_some_and(|n: &str| n.eq_ignore_ascii_case(&line.variable));
+        let axes = [
+            (false, on(c.y.as_ref())),
+            (true, on(c.x1.as_ref()) && scatter),
+        ];
+        if summary && !axes[0].1 {
+            return fail(format!(
+                "REFLINE names {}; on a bar, line or area chart it names the Y variable, whose \
+                 summary the value axis shows",
+                line.variable
+            ));
+        }
+        if summary && line.spike {
+            return fail(
+                "SPIKE=ON of REFLINE joins points to the line; a bar, line or area chart has none",
+            );
+        }
+        if !axes.iter().any(|(_, on)| *on) {
+            return fail(format!(
+                "REFLINE names {}, which is on neither X1 nor Y",
+                line.variable
+            ));
+        }
+        if (axes[0].1 && c.y.as_ref().and_then(|r| r.scale) == Some(false))
+            || (axes[1].1 && c.x1.as_ref().and_then(|r| r.scale) == Some(false))
+        {
+            return fail("REFLINE needs a numeric scale, not a categorical position");
+        }
+        let variable = data.variable(&line.variable)?;
+        let label = line.label.then(|| {
+            variable
+                .value_labels()
+                .iter()
+                .find(|(v, _)| *v == Value::Number(line.value))
+                .map(|(_, label)| label.clone())
+                .unwrap_or_else(|| line.value.to_string())
+        });
+        for (upright, _) in axes.into_iter().filter(|(_, on)| *on) {
+            reflines.push(Refline {
+                upright,
+                value: line.value,
+                label: label.clone(),
+                spike: line.spike,
+            });
+        }
+    }
     Ok(Some(Plan {
         graph,
         legend: legend_name,
         main,
         fit,
+        reflines,
+        spike: c.spike,
     }))
 }
 
@@ -438,65 +534,343 @@ fn reorder(chart: &mut Chart, variable: &str, list: &[(Cell, String)], plan: &Pl
     }
 }
 
-/// A fit line over the points; None where it is undefined.
-fn fit_line(method: IgraphFit, points: &[&Point]) -> Option<ReferenceLine> {
-    let n = points.len() as f64;
-    let mean = |f: fn(&Point) -> f64| points.iter().map(|p| f(p)).sum::<f64>() / n;
-    let (x, y) = (mean(|p| p.x), mean(|p| p.y));
-    let sum = |f: &dyn Fn(&Point) -> f64| points.iter().map(|p| f(p)).sum::<f64>();
-    let line = |intercept, slope| Some(ReferenceLine { intercept, slope });
-    match method {
-        IgraphFit::None => None,
-        _ if points.is_empty() => None,
-        IgraphFit::Mean => line(y, 0.0),
-        IgraphFit::Regression => {
-            let sxx = sum(&|p| (p.x - x) * (p.x - x));
-            let sxy = sum(&|p| (p.x - x) * (p.y - y));
-            (sxx > 0.0).then(|| ReferenceLine {
-                intercept: y - sxy / sxx * x,
-                slope: sxy / sxx,
-            })
-        }
-        IgraphFit::Origin => {
-            let xx = sum(&|p| p.x * p.x);
-            (xx > 0.0).then(|| ReferenceLine {
-                intercept: 0.0,
-                slope: sum(&|p| p.x * p.y) / xx,
-            })
-        }
+/// The normal reference bandwidth of the x values, 1.06 min(sd, IQR / 1.34) n^(-1/5); the
+/// standard deviation alone when the quartiles are equal. None when x does not vary.
+fn bandwidth(points: &[&Point]) -> Option<f64> {
+    let origin = points.first()?.x;
+    let mut x: Vec<f64> = points.iter().map(|p| p.x - origin).collect();
+    let n = x.len() as f64;
+    if x.len() < 2 {
+        return None;
+    }
+    let mean = x.iter().sum::<f64>() / n;
+    let sd = (x.iter().map(|v| (v - mean) * (v - mean)).sum::<f64>() / (n - 1.0)).sqrt();
+    x.sort_by(f64::total_cmp);
+    let quartiles = crate::catpca_bootstrap::percentile(&x, 0.75)
+        - crate::catpca_bootstrap::percentile(&x, 0.25);
+    let spread = match quartiles > 0.0 {
+        true => sd.min(quartiles / 1.34),
+        false => sd,
+    };
+    let h = 1.06 * spread * n.powf(-0.2);
+    (h > 0.0).then_some(h)
+}
+
+/// The local linear fit at `x0`: the least squares line of the points weighted by the kernel
+/// at bandwidth `h`, evaluated at `x0`; the weighted mean where the weighted x do not vary.
+/// None where no point has weight.
+fn local_fit(points: &[&Point], x0: f64, h: f64, kernel: IgraphKernel) -> Option<f64> {
+    // Center on a contributing observation so repeated x values have exactly zero spread.
+    let nearest = points
+        .iter()
+        .min_by(|a, b| (a.x - x0).abs().total_cmp(&(b.x - x0).abs()))?;
+    let distance = (nearest.x - x0).abs();
+    let weights = points
+        .iter()
+        .map(|p| {
+            let d = (p.x - x0).abs();
+            // Scale the normal weights by their maximum before exponentiation.
+            match kernel {
+                IgraphKernel::Normal if d == distance => 1.0,
+                IgraphKernel::Normal => (-0.5 * ((d - distance) / h) * ((d + distance) / h)).exp(),
+                IgraphKernel::Epanechnikov => (1.0 - (d / h).powi(2) / 5.0).max(0.0),
+                IgraphKernel::Uniform => f64::from(u8::from(d / h <= 3f64.sqrt())),
+            }
+        })
+        .collect::<Vec<_>>();
+    let total: f64 = weights.iter().sum();
+    if total == 0.0 {
+        return None;
+    }
+    let weighted = |f: &dyn Fn(&Point) -> f64| {
+        points
+            .iter()
+            .zip(&weights)
+            .map(|(p, w)| w * f(p))
+            .sum::<f64>()
+            / total
+    };
+    let mx = weighted(&|p| p.x - nearest.x);
+    let my = weighted(&|p| p.y - nearest.y);
+    let dx = |p: &Point| (p.x - nearest.x) - mx;
+    let sxx = weighted(&|p| dx(p).powi(2));
+    let y = nearest.y + my;
+    if sxx == 0.0 {
+        return Some(y);
+    }
+    let sxy = weighted(&|p| dx(p) * ((p.y - nearest.y) - my));
+    Some(y + sxy / sxx * ((x0 - nearest.x) - mx))
+}
+
+/// `count` + 1 evenly spaced x values from the lowest to the highest x of the points.
+fn grid(points: &[&Point], count: usize) -> Vec<f64> {
+    let lo = points.iter().map(|p| p.x).fold(f64::INFINITY, f64::min);
+    let hi = points.iter().map(|p| p.x).fold(f64::NEG_INFINITY, f64::max);
+    (0..=count)
+        .map(|i| {
+            if i == count {
+                hi
+            } else {
+                lo + (hi - lo) * (i as f64 / count as f64)
+            }
+        })
+        .collect()
+}
+
+fn path(points: Vec<[f64; 2]>, thin: bool) -> PlotPath {
+    PlotPath {
+        points: points
+            .into_iter()
+            .map(|[x, y]| [At::Value(x), At::Value(y)])
+            .collect(),
+        label: None,
+        thin,
     }
 }
 
-/// Adds the fit lines to a scatterplot, with a footnote that gives each.
-fn add_fit(chart: &mut Chart, fit: &E) {
+/// The spikes from the points to their place on a fit, at the same x.
+fn spikes_to(points: &[&Point], at: impl Fn(f64) -> Option<f64>) -> Vec<PlotPath> {
+    points
+        .iter()
+        .filter_map(|p| Some(path(vec![[p.x, p.y], [p.x, at(p.x)?]], true)))
+        .collect()
+}
+
+/// What a fit adds over a set of points: its straight line, the paths of a smoother, bands
+/// and spikes, and the words of the footnote.
+struct Fitted {
+    line: Option<ReferenceLine>,
+    paths: Vec<PlotPath>,
+    note: String,
+}
+
+/// The fit over `points`; `shared` is the bandwidth all groups share under
+/// BANDWIDTH=CONSTRAINED. None where the fit is undefined.
+fn fitted(
+    method: IgraphFit,
+    bands: Option<IgraphBands>,
+    spike: bool,
+    points: &[&Point],
+    shared: Option<f64>,
+) -> Option<Fitted> {
+    if let IgraphFit::Llr {
+        kernel,
+        constrained,
+        multiplier,
+    } = method
+    {
+        let h = match constrained {
+            true => shared?,
+            false => bandwidth(points)? * multiplier,
+        };
+        if !h.is_finite() || h <= 0.0 {
+            return Some(Fitted {
+                line: None,
+                paths: Vec::new(),
+                note: "bandwidth outside the numeric range, no fit".into(),
+            });
+        }
+        if points.iter().all(|p| p.x == points[0].x) {
+            return None;
+        }
+        // the curve on a fine grid, broken where no point is near enough to weigh
+        let mut paths = Vec::new();
+        let mut run = Vec::new();
+        for x in grid(points, 100) {
+            match local_fit(points, x, h, kernel) {
+                Some(y) => run.push([x, y]),
+                None if run.len() > 1 => paths.push(path(std::mem::take(&mut run), false)),
+                None => run.clear(),
+            }
+        }
+        if run.len() > 1 {
+            paths.push(path(run, false));
+        }
+        let missing = if paths.is_empty() {
+            ", no connected fit at this bandwidth"
+        } else {
+            ""
+        };
+        if spike {
+            paths.extend(spikes_to(points, |x| local_fit(points, x, h, kernel)));
+        }
+        let name = match kernel {
+            IgraphKernel::Normal => "normal",
+            IgraphKernel::Epanechnikov => "Epanechnikov",
+            IgraphKernel::Uniform => "uniform",
+        };
+        return Some(Fitted {
+            line: None,
+            paths,
+            note: format!(
+                "local linear regression, {name} kernel, bandwidth {}{missing}",
+                if short(h) == "0" {
+                    h.to_string()
+                } else {
+                    short(h)
+                }
+            ),
+        });
+    }
+    let n = points.len() as f64;
+    let first = points.first()?;
+    let origin = method == IgraphFit::Origin;
+    let regression = method == IgraphFit::Regression;
+    let x0 = if origin { 0.0 } else { first.x };
+    let y0 = if origin { 0.0 } else { first.y };
+    let sum = |f: &dyn Fn(&Point) -> f64| points.iter().map(|p| f(p)).sum::<f64>();
+    let mx = if origin { 0.0 } else { sum(&|p| p.x - x0) / n };
+    let my = if origin { 0.0 } else { sum(&|p| p.y - y0) / n };
+    let dx = |x: f64| (x - x0) - mx;
+    let sxx = sum(&|p| dx(p.x).powi(2));
+    let slope = if regression || origin {
+        if sxx == 0.0 {
+            return None;
+        }
+        sum(&|p| dx(p.x) * ((p.y - y0) - my)) / sxx
+    } else {
+        0.0
+    };
+    let predict = |x| y0 + (my + slope * dx(x));
+    let line = ReferenceLine {
+        intercept: predict(0.0),
+        slope,
+    };
+    let mut paths = Vec::new();
+    let mut note = format!("y = {} + {} x", short(line.intercept), short(line.slope));
+    if spike {
+        paths.extend(spikes_to(points, |x| Some(predict(x))));
+    }
+    if let Some(bands) = bands {
+        let df = if regression { n - 2.0 } else { n - 1.0 };
+        let leverage = |x| match method {
+            IgraphFit::Regression => 1.0 / n + dx(x).powi(2) / sxx,
+            IgraphFit::Origin => x * x / sxx,
+            _ => 1.0 / n,
+        };
+        let residual: f64 = points
+            .iter()
+            .map(|p| (((p.y - y0) - my) - slope * dx(p.x)).powi(2))
+            .sum();
+        let s2 = residual / df;
+        if bands.level == 100.0 {
+            note.push_str(", no finite band at 100%");
+        } else if df <= 0.0 {
+            note.push_str(", too few points for bands");
+        } else if !s2.is_finite() {
+            note.push_str(", residual variance outside the numeric range, no bands");
+        } else {
+            let t = crate::dist::t_quantile((1.0 - bands.level / 100.0) / 2.0, df);
+            let xs = grid(points, 50);
+            for (wanted, extra) in [(bands.mean, 0.0), (bands.individual, 1.0)] {
+                if !wanted {
+                    continue;
+                }
+                for side in [-1.0, 1.0] {
+                    let edge = xs
+                        .iter()
+                        .map(|&x| {
+                            let half = t * (s2 * (extra + leverage(x))).sqrt();
+                            [x, predict(x) + side * half]
+                        })
+                        .collect();
+                    let mut edge = path(edge, true);
+                    if xs[0] == xs[50] && method == IgraphFit::Mean {
+                        edge.points[0][0] = At::End(AxisEnd::Low);
+                        edge.points[50][0] = At::End(AxisEnd::High);
+                    }
+                    paths.push(edge);
+                }
+            }
+            let which = match (bands.mean, bands.individual) {
+                (true, true) => "the mean and single cases",
+                (true, false) => "the mean",
+                _ => "single cases",
+            };
+            note.push_str(&format!(", {}% bands for {which}", short(bands.level)));
+        }
+    }
+    Some(Fitted {
+        line: Some(line),
+        paths,
+        note,
+    })
+}
+
+/// The bandwidth that every group and panel of the command shares under
+/// BANDWIDTH=CONSTRAINED: that of all the points of its charts, times X1MULTIPLIER.
+fn shared_bandwidth(charts: &[Chart], fit: &E) -> Option<f64> {
+    let E::FitLine {
+        method:
+            IgraphFit::Llr {
+                constrained: true,
+                multiplier,
+                ..
+            },
+        ..
+    } = fit
+    else {
+        return None;
+    };
+    let all: Vec<&Point> = (charts.iter())
+        .filter_map(|c| match &c.plot {
+            Some(Plot::Points { groups, .. }) => Some(groups),
+            _ => None,
+        })
+        .flatten()
+        .flat_map(|g| &g.points)
+        .collect();
+    bandwidth(&all).map(|h| h * multiplier)
+}
+
+/// Adds the fit lines to a scatterplot, with a footnote that gives each, and names the groups
+/// where no line can be fitted.
+fn add_fit(chart: &mut Chart, fit: &E, shared: Option<f64>) {
     let E::FitLine {
         method,
         total,
         groups: by_group,
+        bands,
+        spike,
     } = fit
     else {
         return;
     };
-    let Some(Plot::Points { groups, lines, .. }) = &mut chart.plot else {
+    let Some(Plot::Points {
+        groups,
+        lines,
+        paths,
+        ..
+    }) = &mut chart.plot
+    else {
         return;
     };
+    // METHOD=NONE asks for no line
+    if *method == IgraphFit::None {
+        return;
+    }
+    let all: Vec<&Point> = groups.iter().flat_map(|g| &g.points).collect();
     let mut notes = Vec::new();
-    let mut add = |name: Option<&str>, points: Vec<&Point>| {
-        if let Some(line) = fit_line(*method, &points) {
-            let text = format!("y = {} + {} x", short(line.intercept), short(line.slope));
-            notes.push(match name {
-                Some(name) => format!("{name}: {text}"),
-                None => text,
-            });
-            lines.push(line);
-        }
+    let mut add = |name: Option<&str>, points: &[&Point]| {
+        let note = match fitted(*method, *bands, *spike, points, shared) {
+            Some(fit) => {
+                lines.extend(fit.line);
+                paths.extend(fit.paths);
+                fit.note
+            }
+            None => "too few points or x values for a fit".into(),
+        };
+        notes.push(match name {
+            Some(name) => format!("{name}: {note}"),
+            None => note,
+        });
     };
     if *total || groups.len() == 1 {
-        add(None, groups.iter().flat_map(|g| &g.points).collect());
+        add(None, &all);
     }
     if *by_group && groups.len() > 1 {
         for group in groups.iter() {
-            add(Some(&group.name), group.points.iter().collect());
+            add(Some(&group.name), &group.points.iter().collect::<Vec<_>>());
         }
     }
     if !notes.is_empty() {
@@ -505,6 +879,76 @@ fn add_fit(chart: &mut Chart, fit: &E) {
             Some(given) => format!("{}. {note}", given.trim_end_matches('.')),
             None => note,
         });
+    }
+}
+
+/// The reference lines, the spikes to them and the SPIKE subcommand's spikes: to the low end
+/// of an axis (X1 and FLOOR to the x axis, Y to the y axis), to the corner of both, to the
+/// origin, or to the centroid of the point's group.
+fn add_marks(chart: &mut Chart, reflines: &[Refline], spike: Option<IgraphSpike>) {
+    let Some(Plot::Points { groups, paths, .. }) = &mut chart.plot else {
+        return;
+    };
+    let low = At::End(AxisEnd::Low);
+    let v = At::Value;
+    for line in reflines {
+        let ends = match line.upright {
+            true => [
+                [v(line.value), low],
+                [v(line.value), At::End(AxisEnd::High)],
+            ],
+            false => [
+                [low, v(line.value)],
+                [At::End(AxisEnd::High), v(line.value)],
+            ],
+        };
+        paths.push(PlotPath {
+            points: ends.to_vec(),
+            label: line.label.clone(),
+            thin: false,
+        });
+        if line.spike {
+            for p in groups.iter().flat_map(|g| &g.points) {
+                let to = match line.upright {
+                    true => [v(line.value), v(p.y)],
+                    false => [v(p.x), v(line.value)],
+                };
+                paths.push(PlotPath {
+                    points: vec![[v(p.x), v(p.y)], to],
+                    label: None,
+                    thin: true,
+                });
+            }
+        }
+    }
+    let Some(spike) = spike else {
+        return;
+    };
+    for group in groups.iter() {
+        let n = group.points.len() as f64;
+        let Some(first) = group.points.first() else {
+            continue;
+        };
+        let centroid = [
+            first.x + group.points.iter().map(|p| p.x - first.x).sum::<f64>() / n,
+            first.y + group.points.iter().map(|p| p.y - first.y).sum::<f64>() / n,
+        ];
+        for p in &group.points {
+            let to = match spike {
+                IgraphSpike::X1 | IgraphSpike::Floor => [v(p.x), low],
+                IgraphSpike::Y => [low, v(p.y)],
+                IgraphSpike::Corner => [low, low],
+                IgraphSpike::Origin => [v(0.0), v(0.0)],
+                IgraphSpike::Centroid => [v(centroid[0]), v(centroid[1])],
+                // refused in the plan: spikes to X2 need a third axis
+                IgraphSpike::X2 => continue,
+            };
+            paths.push(PlotPath {
+                points: vec![[v(p.x), v(p.y)], to],
+                label: None,
+                thin: true,
+            });
+        }
     }
 }
 
@@ -561,6 +1005,11 @@ impl Engine {
             .flatten()
             .find_map(|r| r.title.clone());
         let mut normalized = false;
+        let fits: Vec<_> = plan
+            .fit
+            .iter()
+            .map(|fit| (fit, shared_bandwidth(&self.charts[start..], fit)))
+            .collect();
         for chart in &mut self.charts[start..] {
             if let Some(name) = &command.viewname {
                 chart.outline = Some(name.clone());
@@ -599,8 +1048,17 @@ impl Engine {
                 let percent = command.y.as_ref().map(|r| &r.var) == Some(&IgraphVar::Pct);
                 histogram(chart, percent, cumulative);
             }
-            if let Some(fit) = &plan.fit {
-                add_fit(chart, fit);
+            for &(fit, shared) in &fits {
+                add_fit(chart, fit, shared);
+            }
+            add_marks(chart, &plan.reflines, plan.spike);
+            if chart.plot.is_none() {
+                chart.value_lines = (plan.reflines.iter())
+                    .map(|line| chart::ValueLine {
+                        value: line.value,
+                        label: line.label.clone(),
+                    })
+                    .collect();
             }
             for (variable, list) in &orders {
                 reorder(chart, variable, list, &plan);
@@ -615,6 +1073,18 @@ impl Engine {
                 names.push(name);
             }
         }
+        names.retain(|name| {
+            if name == "X2MULTIPLIER" {
+                self.warn("IGRAPH: X2MULTIPLIER has no effect on a two-dimensional plot");
+            } else if name.starts_with("CENTROID=") {
+                self.warn(format!(
+                    "IGRAPH: {name} is ignored. Spikes end at the group means."
+                ));
+            } else {
+                return true;
+            }
+            false
+        });
         // the bin settings change the counts, not only the look: they get their own warning
         let (binning, names): (Vec<String>, Vec<String>) = names
             .into_iter()

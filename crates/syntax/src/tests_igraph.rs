@@ -107,16 +107,117 @@ fn element_keywords() {
             IgraphElement::FitLine {
                 method: IgraphFit::Origin,
                 total: true,
-                groups: true
+                groups: true,
+                bands: None,
+                spike: false,
             }
         ]
     );
     assert!(err("IGRAPH /Y=VAR(b) /ERRORBAR CI(120).").contains("between 0 and 100"));
     err("IGRAPH /Y=VAR(b) /BAR FOO.");
-    assert!(
-        err("IGRAPH /X1=VAR(a) /Y=VAR(b) /SCATTER /FITLINE INTERVAL(95)=MEAN.")
-            .contains("INTERVAL")
+}
+
+#[test]
+fn bands_smoothers_reference_lines_and_spikes() {
+    let fit = |source: &str| match igraph(source).elements.pop() {
+        Some(IgraphElement::FitLine {
+            method,
+            bands,
+            spike,
+            ..
+        }) => (method, bands, spike),
+        other => panic!("{source}: {other:?}"),
+    };
+    // a level in parentheses, both bands, and spikes to the line
+    let (method, bands, spike) = fit("IGRAPH /X1=VAR(a) /Y=VAR(b) /SCATTER \
+         /FITLINE METHOD=MEAN INTERVAL(90)=MEAN INDIVIDUAL SPIKE=ON.");
+    assert_eq!(method, IgraphFit::Mean);
+    assert_eq!(
+        bands,
+        Some(IgraphBands {
+            level: 90.0,
+            mean: true,
+            individual: true
+        })
     );
+    assert!(spike);
+    // without a level the bands are 95%, without MEAN or INDIVIDUAL those of the mean
+    let (_, bands, spike) = fit("IGRAPH /X1=VAR(a) /Y=VAR(b) /SCATTER /FITLINE INTERVAL.");
+    assert_eq!(
+        bands,
+        Some(IgraphBands {
+            level: 95.0,
+            mean: true,
+            individual: false
+        })
+    );
+    assert!(!spike);
+    // the smoother's settings before or after the method, the kernel with or without brackets
+    let llr = |kernel, constrained, multiplier| IgraphFit::Llr {
+        kernel,
+        constrained,
+        multiplier,
+    };
+    let (method, ..) = fit("IGRAPH /X1=VAR(a) /Y=VAR(b) /SCATTER \
+         /FITLINE BANDWIDTH=CONSTRAINED METHOD=LLR UNIFORM X1MULTIPLIER=0.5.");
+    assert_eq!(method, llr(IgraphKernel::Uniform, true, 0.5));
+    let (method, ..) = fit(
+        "IGRAPH /X1=VAR(a) /Y=VAR(b) /SCATTER /FITLINE METHOD=LLR(EPANECHNIKOV) BANDWIDTH=FAST.",
+    );
+    assert_eq!(method, llr(IgraphKernel::Epanechnikov, false, 1.0));
+    let (method, ..) = fit("IGRAPH /X1=VAR(a) /Y=VAR(b) /SCATTER /FITLINE METHOD=LLR.");
+    assert_eq!(method, llr(IgraphKernel::Normal, false, 1.0));
+    let g = igraph(
+        "IGRAPH /X1=VAR(a) /Y=VAR(b) /SCATTER /FITLINE METHOD=LLR X2MULTIPLIER=3 \
+         /REFLINE b -2.5 LABEL=ON COLOR=ON /REFLINE VAR(a) 10 SPIKE=ON STYLE=OFF \
+         /SPIKE CENTROID=TOTAL.",
+    );
+    assert_eq!(
+        g.ignored,
+        [
+            "X2MULTIPLIER",
+            "REFLINE COLOR",
+            "REFLINE STYLE",
+            "CENTROID=TOTAL"
+        ]
+    );
+    assert_eq!(
+        g.refline,
+        Some(IgraphRefline {
+            variable: "a".into(),
+            value: 10.0,
+            label: false,
+            spike: true
+        })
+    );
+    assert_eq!(g.spike, Some(IgraphSpike::Centroid));
+    let spike = |to: &str| {
+        igraph(&format!(
+            "IGRAPH /X1=VAR(a) /Y=VAR(b) /SPIKE {to} /SCATTER."
+        ))
+        .spike
+    };
+    assert_eq!(spike("X1"), Some(IgraphSpike::X1));
+    assert_eq!(spike("=CORNER"), Some(IgraphSpike::Corner));
+    assert_eq!(spike("FLOOR"), Some(IgraphSpike::Floor));
+    for (source, says) in [
+        ("/FITLINE INTERVAL(101)", "through 100"),
+        ("/FITLINE INTERVAL(40)=INDIVIDUAL", "from 50"),
+        ("/FITLINE METHOD=LLR INTERVAL", "not with LLR"),
+        (
+            "/FITLINE X1MULTIPLIER=2",
+            "X1MULTIPLIER goes with METHOD=LLR",
+        ),
+        ("/FITLINE METHOD=LLR X1MULTIPLIER=0", "above 0"),
+        ("/FITLINE METHOD=NONE SPIKE=ON", "nothing to go with"),
+        ("/SPIKE CENTROID=ALL", "unexpected word ALL"),
+        ("/SPIKE MIDDLE", "unexpected word MIDDLE"),
+        ("/REFLINE b", "unexpected end of command"),
+        ("/REFLINE b 3 WIDTH=ON", "unexpected word WIDTH"),
+    ] {
+        let message = err(&format!("IGRAPH /X1=VAR(a) /Y=VAR(b) /SCATTER {source}."));
+        assert!(message.contains(says), "{source}: {message}");
+    }
 }
 
 #[test]

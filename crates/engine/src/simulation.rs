@@ -1927,6 +1927,7 @@ impl Engine {
                             groups,
                             lines: Vec::new(),
                             z_axis: None,
+                            paths: Vec::new(),
                         },
                     ));
                 }
@@ -2012,6 +2013,7 @@ impl Engine {
                             groups,
                             lines: Vec::new(),
                             z_axis: None,
+                            paths: Vec::new(),
                         },
                     ));
                 }
@@ -2062,6 +2064,7 @@ impl Engine {
                     };
                     self.charts.push(Chart {
                         group_size: None,
+                        value_lines: Vec::new(),
                         kind: ChartKind::Bar,
                         tier: Tier::Presentation,
                         orientation: Some(Orientation::Horizontal),

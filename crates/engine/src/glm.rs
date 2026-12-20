@@ -4533,6 +4533,7 @@ fn spread_level(
                     }],
                     lines: Vec::new(),
                     z_axis: None,
+                    paths: Vec::new(),
                 },
             );
             chart.footnote = Some(format!(
@@ -4578,6 +4579,7 @@ fn residual_plot(d: &Data, fit: &Fit, column: usize, dependent: &str) -> Chart {
             }],
             lines: Vec::new(),
             z_axis: Some(Axis::titled("Standardized residual")),
+            paths: Vec::new(),
         },
     );
     chart.footnote = Some(format!("Dependent variable: {dependent}"));

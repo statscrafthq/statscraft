@@ -1451,6 +1451,7 @@ impl Engine {
                     groups,
                     lines: Vec::new(),
                     z_axis: None,
+                    paths: Vec::new(),
                 },
             );
             chart.footnote = Some(
@@ -1493,6 +1494,7 @@ impl Engine {
                                 }],
                                 lines: Vec::new(),
                                 z_axis: None,
+                                paths: Vec::new(),
                             },
                         )
                     };
@@ -1649,6 +1651,7 @@ impl Engine {
                                     groups,
                                     lines: Vec::new(),
                                     z_axis: None,
+                                    paths: Vec::new(),
                                 },
                             );
                             chart.legend = Some("Category".into());

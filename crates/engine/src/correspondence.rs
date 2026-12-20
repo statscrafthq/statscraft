@@ -1749,6 +1749,7 @@ fn plots(
                     groups,
                     lines: Vec::new(),
                     z_axis: None,
+                    paths: Vec::new(),
                 },
             );
             chart.footnote = Some(norm.to_string());

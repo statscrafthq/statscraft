@@ -742,6 +742,7 @@ pub(crate) fn scatter(
                     groups,
                     lines: Vec::new(),
                     z_axis: None,
+                    paths: Vec::new(),
                 },
             )
         })
@@ -832,6 +833,7 @@ pub(crate) fn point_chart(
             }],
             lines: Vec::new(),
             z_axis: None,
+            paths: Vec::new(),
         },
     )
 }

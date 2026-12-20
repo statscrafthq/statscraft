@@ -115,6 +115,7 @@ pub(crate) fn residual_by_counts(
                 }],
                 lines: Vec::new(),
                 z_axis: None,
+                paths: Vec::new(),
             },
         )
     };
@@ -175,6 +176,7 @@ pub(crate) fn normal_plots(
                 slope: 1.0,
             }],
             z_axis: None,
+            paths: Vec::new(),
         },
     )];
     if detrended {
@@ -196,6 +198,7 @@ pub(crate) fn normal_plots(
                     slope: 0.0,
                 }],
                 z_axis: None,
+                paths: Vec::new(),
             },
         ));
     }

@@ -57,8 +57,9 @@ pub fn scene(chart: &Chart, width: f32, paper: Paper) -> Option<Scene> {
         top = d.footnote(Some(subtitle), top - 4.0) + 4.0;
     }
     let horizontal = chart.orientation == Some(Orientation::Horizontal);
-    if chart.second_axis.is_some() && (chart.kind != ChartKind::Bar || horizontal) {
-        // a second axis is drawn on the right of upright bars only
+    if chart.second_axis.is_some()
+        && (chart.kind != ChartKind::Bar || (horizontal && chart.value_lines.is_empty()))
+    {
         return None;
     }
     let bottom = match (&chart.plot, chart.kind) {
@@ -412,7 +413,11 @@ impl Frame {
                 Anchor::Start,
                 false,
             );
-            let y0 = top + LINE + 4.0 + more_lines(title);
+            let mut y0 = top + LINE + 4.0 + more_lines(title);
+            if let Some(second) = &chart.second_axis {
+                d.label([right, y0], &second.title, right - PAD, Anchor::End, false);
+                y0 += 2.0 * LINE + more_lines(&second.title);
+            }
             let band = match chart.grouping {
                 Some(Grouping::Stacked | Grouping::Percent) => 24.0,
                 _ => (chart.series.len() as f32 * 12.0 + 10.0).clamp(20.0, 56.0),
@@ -548,6 +553,42 @@ impl Frame {
         }
     }
 
+    fn reference_label(&self, d: &mut Draw, [x, y]: [f32; 2], label: &str) {
+        let w = label_width(label, SMALL);
+        let (at, anchor, room) = if x + 4.0 + w <= self.x1 {
+            (x + 4.0, Anchor::Start, self.x1 - x - 4.0)
+        } else {
+            let at = (x - 4.0).max(self.x0 + w).min(self.x1);
+            (at, Anchor::End, at - self.x0)
+        };
+        let y = if y - 2.0 * SMALL < self.y0 {
+            y + SMALL
+        } else {
+            y - SMALL
+        };
+        d.label([at, y], label, room, anchor, false);
+    }
+
+    /// The chart's reference lines across the plot at their values, each with its label at
+    /// the end; a value off the axis (on a 100% stacked chart) is not drawn.
+    fn value_lines(&self, d: &mut Draw, chart: &Chart) {
+        let (a, b) = match self.horizontal {
+            true => (self.y0, self.y1),
+            false => (self.x0, self.x1),
+        };
+        for line in &chart.value_lines {
+            if !(self.value.lo..=self.value.hi).contains(&line.value) {
+                continue;
+            }
+            let at = self.value(line.value);
+            let color = d.pal.amber;
+            d.line(vec![self.point(a, at), self.point(b, at)], 1.5, color);
+            if let Some(label) = &line.label {
+                self.reference_label(d, self.point(b, at), label);
+            }
+        }
+    }
+
     /// The zero line over the marks, or the bottom of the plot when zero is not in it.
     fn baseline(&self, d: &mut Draw) {
         let zero = match self.value.lo <= 0.0 && self.value.hi >= 0.0 {
@@ -645,6 +686,10 @@ fn value_range(chart: &Chart, values: &[Vec<f64>]) -> (f64, f64) {
             (lo, hi) = (lo.min(a), hi.max(b));
         }
     }
+    // the reference lines show too; a 100% stacked chart keeps its axis from 0 to 100
+    for line in chart.value_lines.iter().filter(|l| l.value.is_finite()) {
+        (lo, hi) = (lo.min(line.value), hi.max(line.value));
+    }
     match lo <= hi {
         true => (lo, hi),
         false => (0.0, 0.0),
@@ -715,8 +760,7 @@ fn first_axis(chart: &Chart) -> Chart {
     first
 }
 
-/// The last series as a line with points over the frame, against a second value axis on the
-/// right with its ticks and labels.
+/// The last series uses the second scale on the right or above horizontal bars.
 fn second_line(d: &mut Draw, frame: &Frame, chart: &Chart, color: Color) {
     let (Some(second), Some(series)) = (&chart.second_axis, chart.series.last()) else {
         return;
@@ -733,10 +777,34 @@ fn second_line(d: &mut Draw, frame: &Frame, chart: &Chart, color: Color) {
         true => Unit::Percent,
         false => Unit::Plain,
     };
-    let axis = Axis::new(lo, hi, second.maximum, unit);
+    let axis = Axis::new(
+        second.minimum.map_or(lo, |m| lo.min(m)),
+        hi,
+        second.maximum,
+        unit,
+    );
+    let at = |v| {
+        if frame.horizontal {
+            axis.at(v, frame.x0, frame.x1)
+        } else {
+            axis.at(v, frame.y1, frame.y0)
+        }
+    };
     let muted = d.pal.muted;
     for (t, label) in axis.ticks.iter().zip(axis.labels()) {
-        let y = axis.at(*t, frame.y1, frame.y0);
+        let y = at(*t);
+        if frame.horizontal {
+            d.line(vec![[y, frame.y0], [y, frame.y0 - 4.0]], 1.0, muted);
+            d.text(
+                y.min(d.width - PAD - label_width(&label, SMALL) / 2.0),
+                frame.y0 - 12.0,
+                label,
+                SMALL,
+                muted,
+                Anchor::Middle,
+            );
+            continue;
+        }
         d.line(vec![[frame.x1, y], [frame.x1 + 4.0, y]], 1.0, muted);
         d.text(frame.x1 + 6.0, y, label, SMALL, muted, Anchor::Start);
     }
@@ -747,7 +815,7 @@ fn second_line(d: &mut Draw, frame: &Frame, chart: &Chart, color: Color) {
         .filter(|(_, v)| v.is_finite())
         .map(|(i, v)| {
             let (b0, b1) = frame.band(i);
-            [(b0 + b1) / 2.0, axis.at(*v, frame.y1, frame.y0)]
+            frame.point((b0 + b1) / 2.0, at(*v))
         })
         .collect();
     d.line(points.clone(), 2.0, color);
@@ -814,6 +882,7 @@ fn bars(d: &mut Draw, whole: &Chart, top: f32) -> f32 {
         }
     }
     frame.baseline(d);
+    frame.value_lines(d, chart);
     second_line(d, &frame, whole, colors[colors.len() - 1]);
     bottom
 }
@@ -900,6 +969,7 @@ fn spans(d: &mut Draw, chart: &Chart, top: f32) -> f32 {
             }
         }
     }
+    frame.value_lines(d, chart);
     bottom
 }
 
@@ -987,6 +1057,7 @@ fn lines(d: &mut Draw, chart: &Chart, top: f32) -> f32 {
         }
     }
     frame.baseline(d);
+    frame.value_lines(d, chart);
     bottom
 }
 
@@ -1173,6 +1244,7 @@ mod tests {
         let n = series[0].len();
         Chart {
             group_size: None,
+            value_lines: Vec::new(),
             kind,
             tier: Tier::Presentation,
             orientation: Some(Orientation::Vertical),
@@ -1417,9 +1489,17 @@ mod tests {
         // 100 on the right axis is the top of the plot; the first bar, 30 of 30, reaches it too
         let top = bars_of(&s, &colors)[0].1;
         assert!((dots[1][1] - top).abs() < 0.5, "{dots:?} {top}");
-        // lying bars have no second axis yet
+        // Horizontal bars with a secondary series normally use the native chart.
         c.orientation = Some(Orientation::Horizontal);
         assert!(scene(&c, 600.0, Paper::Light).is_none());
+        c.value_lines.push(crate::chart::ValueLine {
+            value: 20.0,
+            label: Some("Target".into()),
+        });
+        let s = scene(&c, 600.0, Paper::Light).unwrap();
+        let bars = bars_of(&s, &colors);
+        assert!(texts(&s).contains(&"Target"));
+        assert!((circles(&s)[1][0] - bars[0].0 - bars[0].2).abs() < 0.5);
     }
 
     #[test]
@@ -1545,6 +1625,55 @@ mod tests {
         // a quarter and three quarters
         assert!((bars[0].3 / column(0) - 0.25).abs() < 1e-4);
         assert!((bars[2].3 / column(1) - 0.75).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_value_line_crosses_the_plot_at_its_value() {
+        use crate::chart::ValueLine;
+        let mut c = chart(
+            ChartKind::Bar,
+            Some(Grouping::Clustered),
+            &[&[10.0, 20.0, 35.0]],
+        );
+        c.value_lines = vec![ValueLine {
+            value: 30.0,
+            label: Some("target".into()),
+        }];
+        let scene = scene(&c, 600.0, Paper::Light).unwrap();
+        let palette = Palette::of(Paper::Light);
+        let bars = bars_of(&scene, &[palette.ramp[0]]);
+        let amber: Vec<&Vec<[f32; 2]>> = (scene.shapes.iter())
+            .filter_map(|s| match s {
+                Shape::Line { points, color, .. } if *color == palette.amber => Some(points),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(amber.len(), 1);
+        let line = amber[0];
+        // level, from the left of the first bar's band to the right of the last one's
+        assert_eq!(line[0][1], line[1][1]);
+        assert!(line[0][0] < bars[0].0 && line[1][0] > bars[2].0 + bars[2].2);
+        // on the axis from 0 to 40, 30 lies three quarters up
+        let bottom = bars[0].1 + bars[0].3;
+        let full = bars[2].3 / 35.0 * 40.0;
+        assert!((bottom - line[0][1] - full * 0.75).abs() < 0.01);
+        assert!(texts(&scene).contains(&"target"));
+        // lying bars: the line stands upright at its value
+        c.orientation = Some(Orientation::Horizontal);
+        let scene = super::scene(&c, 600.0, Paper::Light).unwrap();
+        let upright = scene.shapes.iter().any(|s| {
+            matches!(s, Shape::Line { points, color, .. }
+                if *color == palette.amber && points[0][0] == points[1][0] && points[0][1] != points[1][1])
+        });
+        assert!(upright);
+        // Vega-Lite: the marks and a rule at 30 on the value channel, in a layer each
+        let spec = serde_json::to_string(&c.vega_lite()).unwrap();
+        assert!(spec.contains(r#""reference":30.0"#), "{spec}");
+        assert!(spec.contains(r#""type":"rule""#), "{spec}");
+        // a 100% stacked chart's scale runs to 1, so 30 percent is 0.3 there
+        c.grouping = Some(Grouping::Percent);
+        let spec = serde_json::to_string(&c.vega_lite()).unwrap();
+        assert!(spec.contains(r#""reference":0.3"#), "{spec}");
     }
 
     #[test]

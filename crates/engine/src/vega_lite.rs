@@ -45,9 +45,86 @@ impl Chart {
             ) => self.spans(),
             _ => self.categorical(),
         };
-        spec.extend(body);
+        spec.extend(self.with_value_lines(body));
         break_labels(&mut spec);
         Value::Object(spec)
+    }
+
+    /// The body with a rule across the plot at each reference line, labelled at its end. The
+    /// marks become layers if they were not; with a second axis, whose layers have scales of
+    /// their own, the rules join the first axis's layers in a layer of their own.
+    fn with_value_lines(&self, mut body: Map<String, Value>) -> Map<String, Value> {
+        let drawn =
+            self.plot.is_none() && !matches!(self.kind, ChartKind::Pie | ChartKind::Histogram);
+        if self.value_lines.is_empty() || !drawn {
+            return body;
+        }
+        let horizontal = self.orientation == Some(Orientation::Horizontal);
+        let (along, across) = match horizontal {
+            true => ("x", "y"),
+            false => ("y", "x"),
+        };
+        // a 100% stacked chart's scale runs from 0 to 1
+        let scale = match self.grouping {
+            Some(Grouping::Percent) => 100.0,
+            _ => 1.0,
+        };
+        let mut rules = Vec::new();
+        for line in &self.value_lines {
+            let mut at = self.value_channel();
+            at["field"] = "reference".into();
+            let data = json!({ "values": [{ "reference": line.value / scale }] });
+            let mut rule = Map::new();
+            rule.insert("data".into(), data.clone());
+            rule.insert(
+                "mark".into(),
+                json!({ "type": "rule", "color": "#d97706", "strokeWidth": 1.5 }),
+            );
+            rule.insert("encoding".into(), json!({ along: at }));
+            rules.push(Value::Object(rule));
+            if let Some(label) = &line.label {
+                let end = match horizontal {
+                    true => json!({ "value": "height" }),
+                    false => json!({ "value": "width" }),
+                };
+                let (align, dx) = match horizontal {
+                    true => ("left", 4),
+                    false => ("right", -4),
+                };
+                rules.push(json!({
+                    "data": data,
+                    "mark": { "type": "text", "align": align, "dx": dx, "dy": -6 },
+                    "encoding": { along: at, across: end, "text": { "value": label } },
+                }));
+            }
+        }
+        let layers = match body.remove("layer") {
+            Some(Value::Array(mut layers)) if body.contains_key("resolve") => {
+                // the last layer is the line on the second axis
+                let second = layers.pop();
+                layers.extend(rules);
+                let mut nested = vec![json!({ "layer": layers })];
+                nested.extend(second);
+                nested
+            }
+            Some(Value::Array(mut layers)) => {
+                layers.extend(rules);
+                layers
+            }
+            _ => {
+                let mut marks = Map::new();
+                for key in ["mark", "encoding", "transform"] {
+                    if let Some(value) = body.remove(key) {
+                        marks.insert(key.into(), value);
+                    }
+                }
+                let mut layers = vec![Value::Object(marks)];
+                layers.extend(rules);
+                layers
+            }
+        };
+        body.insert("layer".into(), Value::Array(layers));
+        body
     }
 
     /// One row per category and series.

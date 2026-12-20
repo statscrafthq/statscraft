@@ -11,7 +11,10 @@
 //!
 //! Presentation charts of the kinds bar, pie, line and area are office charts, and so are the
 //! error bar, drop-line and high-low charts (line charts of points) and range bars of one pair.
-//! A bar chart's line on a second axis is a line chart combined with it. Statistical
+//! A bar chart's line on a second axis is a line chart combined with it, and so are reference
+//! lines across the value axis: a dashed series each, read from its column of the data table.
+//! A chart with reference lines goes out as a picture where a combined line cannot cross it:
+//! lying bars, a second axis, or a 100% stacked chart, whose axis is in shares. Statistical
 //! plots (the histogram, the boxplot and the rest) and scatter plots are not: those go out as
 //! a picture, beside their data table on a sheet, and as their data table while their kind is
 //! not drawn.
@@ -23,7 +26,8 @@ use crate::xlsx::{put_table, set_widths, sheet_name, title_rows};
 use crate::{Error, Table, cell_text, header_rows};
 use rust_xlsxwriter::{
     Chart as Drawn, ChartAxis, ChartAxisTickType, ChartErrorBars, ChartErrorBarsType, ChartFormat,
-    ChartMarker, ChartRange, ChartType, Image, Workbook, Worksheet, XlsxError,
+    ChartLine, ChartLineDashType, ChartMarker, ChartRange, ChartType, Image, Workbook, Worksheet,
+    XlsxError,
 };
 use std::fmt::Write as _;
 use std::io::{Cursor, Read, Write};
@@ -92,6 +96,13 @@ fn chart_type(chart: &Chart) -> Option<ChartType> {
         return None;
     }
     let horizontal = chart.orientation == Some(Orientation::Horizontal);
+    let lines_cross = horizontal
+        || chart.categories.len() < 2
+        || chart.second_axis.is_some()
+        || chart.grouping == Some(Grouping::Percent);
+    if !chart.value_lines.is_empty() && lines_cross {
+        return None;
+    }
     Some(match (chart.kind, chart.grouping, horizontal) {
         (ChartKind::Bar, Some(Grouping::Stacked), false) => ChartType::ColumnStacked,
         (ChartKind::Bar, Some(Grouping::Percent), false) => ChartType::ColumnPercentStacked,
@@ -233,6 +244,26 @@ fn drawn(
         }
         _ => {}
     }
+    // each reference line as a dashed series of a line chart on the first axis
+    let lines_from = left + table.columns.len() as u16 - chart.value_lines.len() as u16;
+    for k in 0..chart.value_lines.len() as u16 {
+        let column = lines_from + k;
+        let mut marker = ChartMarker::new();
+        marker.set_none();
+        second
+            .add_series()
+            .set_name((sheet, first - 1, column))
+            .set_categories((sheet, first, left, last, left))
+            .set_values((sheet, first, column, last, column))
+            .set_marker(&marker)
+            .set_format(
+                ChartFormat::new()
+                    .set_line(ChartLine::new().set_dash_type(ChartLineDashType::Dash)),
+            );
+    }
+    if !chart.value_lines.is_empty() {
+        drawn.combine(&second);
+    }
     if let Some(axis) = &chart.second_axis {
         drawn.combine(&second);
         let y2 = drawn.y2_axis();
@@ -274,7 +305,7 @@ fn drawn(
         if let Some(minimum) = chart.value_axis.minimum {
             values.set_min(minimum);
         }
-        if chart.series.len() == 1 {
+        if chart.series.len() == 1 && chart.value_lines.is_empty() {
             drawn.legend().set_hidden();
         }
     }

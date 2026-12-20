@@ -508,13 +508,14 @@ Commands that make charts include GRAPH, FREQUENCIES (BARCHART, PIECHART, HISTOG
 | `normal` | a histogram's normal curve: `mean`, `std_dev` and `total`; its height at x is total times the bin width times the normal density |
 | `error_bars` | bars, lines and points with error bars, such as a profile plot with ERRORBAR or a GRAPH ERRORBAR chart: a `label` saying what a bar spans (`95% CI`, `2 SE`) and `margins`, for each series a list with the half length of its bar at each category (the bar runs from the value minus it to the value plus it; an empty list for a series without bars, `null` where a value has none); `lower`, only where bars reach less far below than above (the interval of a median), lists the length below in the same way, and `margins` is then the length above |
 | `second_axis` | a bar chart's second value axis on the right (`title`, `format`, `maximum`) for its last series, which is drawn as a line over the bars, such as the cumulative percentage of a GRAPH PARETO chart |
+| `value_lines` | bar, line and area charts: reference lines across the plot, each a `value` on the value axis (in percent on a 100% stacked chart) and an optional `label` written at its end; the data table gets a column for each, and the office chart draws each as a dashed line, or uses a picture for horizontal charts, single categories, secondary axes and 100% stacks |
 | `plot` | the data of a statistical plot other than the histogram, by its `shape`; `categories` and `series` are then empty, the category axis is the horizontal one and the value axis the vertical one |
 
 The shapes of `plot`:
 
 - `boxes`: `boxes`, each with its `label`, `group` (the cluster, when boxes are grouped), `n`, `lower_whisker`, `lower_hinge`, `median`, `upper_hinge`, `upper_whisker`, and the marked cases in `outliers` and `extremes` (each a `value` and its `case` label).
 - `stem_leaf`: `stem_width`, `each_leaf` (cases per leaf), `lines` (each a `frequency`, the `stem` as shown and the `leaves` as digits) and `low_extremes`, `high_extremes` (a `frequency` and the `bound`).
-- `points`: `groups`, each a `name` and `points` (`x`, `y`, an optional `z` and `label`); `lines`, straight reference lines `y = intercept + slope x`; and `z_axis` when the points have depth. Q-Q, P-P, spread-versus-level, scatter, partial regression and loading plots use it.
+- `points`: `groups`, each a `name` and `points` (`x`, `y`, an optional `z` and `label`); `lines`, straight reference lines `y = intercept + slope x`; `paths`, lines through two or more `points`, each point an `[x, y]` pair whose coordinates are numbers or `"low"` or `"high"` for an end of the axis, with an optional `label` at the last point and `thin` for a quiet line (bands, smoothers, reference lines at one value and spikes); and `z_axis` when the points have depth. Q-Q, P-P, spread-versus-level, scatter, partial regression and loading plots use it.
 - `matrix`: `variables`, the axes in order (each with its `title` and `format`), and `groups`, each a `name` and `cases`, each case with its `values` in the order of the variables (`null` where missing) and an optional `label`. GRAPH SCATTERPLOT(MATRIX) uses it, with kind `scatter`.
 - `merges`: `items` (the case labels), `order` (the layout of the items, so that no branches cross), `merges` (each joins cluster `right` into cluster `left`, both named by an item index, at `height`, with `rescaled` from 1 to 25) and, for an icicle plot, `solutions`, the numbers of clusters it shows.
 - `tree`: `nodes`, each with its `id`, `parent`, the `split` condition that leads to it, and `statistics` as name and value pairs.
@@ -553,7 +554,7 @@ A [Vega-Lite](https://vega.github.io/vega-lite/) specification of one view, the 
 - `title` is a string, or an object with `text` and `subtitle`. Without one the chart is named "values by categories" after the axis titles. An axis title is the channel's `title`, else its field.
 - Refused, with a message that names what is not supported: other marks, encodings such as `size` or `shape`, `aggregate`, `bin`, `timeUnit`, a fixed `value` or `datum`, `transform`, `layer`, `facet`, `repeat` and the concatenations, `params`, data from `url` or by `name`, and a Vega (not Vega-Lite) schema.
 
-Limits, for both forms: at most 100 series, 3000 categories, 100000 values (series times categories, points, or rows), strings of 1000 characters and a JSON text of 16 MB. A chart whose parts do not fit together, such as a series with fewer values than there are categories, is refused before anything draws it.
+Limits, for both forms: at most 100 series including value lines, 3000 categories, 100000 values (series times categories, points including path points, or rows), strings of 1000 characters and a JSON text of 16 MB. A chart whose parts do not fit together, such as a series with fewer values than there are categories, is refused before anything draws it.
 
 ### Error
 

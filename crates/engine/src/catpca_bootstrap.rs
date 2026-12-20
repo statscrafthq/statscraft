@@ -952,6 +952,7 @@ fn ellipse_chart(title: String, shown: &[(String, &Ellipse)]) -> Option<Chart> {
             groups,
             lines: Vec::new(),
             z_axis: None,
+            paths: Vec::new(),
         },
     ))
 }
@@ -1000,6 +1001,7 @@ fn cloud_chart(title: String, shown: &[(String, &Ellipse)]) -> Option<Chart> {
             ],
             lines: Vec::new(),
             z_axis: None,
+            paths: Vec::new(),
         },
     ))
 }

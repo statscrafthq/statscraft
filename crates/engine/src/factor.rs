@@ -1651,6 +1651,7 @@ fn factor_plots(
                 }],
                 lines: Vec::new(),
                 z_axis: c.map(axis),
+                paths: Vec::new(),
             },
         ));
     }

@@ -461,3 +461,86 @@ fn output_export_writes_charts_to_workbooks_documents_and_presentations() {
     assert_eq!(slides, 2, "the table and the chart");
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn a_reference_line_is_a_dashed_series_of_the_editable_chart() {
+    // the mean cup size per drink, with a line at 1.5
+    let chart = &charts(
+        "IGRAPH /X1=VAR(drink) TYPE=CATEGORICAL /Y=VAR(cup) /BAR (MEAN) /REFLINE cup 1.5 LABEL=ON.",
+    )[0];
+    assert!(is_office_chart(chart));
+    let book = chart_workbook(chart).unwrap();
+    keep("reference-line.xlsx", &book);
+    // the line's column of the data table holds 1.5 in every row of a drink
+    let cells = cells(&book);
+    let column = cells
+        .iter()
+        .find_map(|row| row.iter().position(|c| c == "1.5"))
+        .expect("the line's column, named by its label");
+    let drinks: Vec<&Vec<String>> = cells
+        .iter()
+        .filter(|r| ["Espresso", "Green tea", "Cocoa"].contains(&r[0].as_str()))
+        .collect();
+    assert_eq!(drinks.len(), 3);
+    assert!(drinks.iter().all(|r| r[column] == "1.5"), "{cells:?}");
+    // the bars, and the line as a dashed series without markers on the same axes
+    let part = text(&book, "xl/charts/chart1.xml");
+    assert!(
+        part.contains("<c:barChart>") && part.contains("<c:lineChart>"),
+        "{part}"
+    );
+    assert!(part.contains("<a:prstDash val=\"dash\"/>"), "{part}");
+    assert_eq!(part.matches("<c:valAx>").count(), 1, "{part}");
+    let letter = (b'A' + column as u8) as char;
+    assert!(part.contains(&format!("${letter}$")), "{part}");
+    // the presentation's chart part still sets no color
+    let deck = presentation(&[Item::Chart(chart)], true, false).unwrap();
+    check_part(&text(&deck, "ppt/charts/chart1.xml"), 1400);
+    // lying bars cannot take the line in an office chart: they go in as a picture
+    let lying = &charts(
+        "IGRAPH /X1=VAR(drink) /Y=VAR(cup) /COORDINATE=HORIZONTAL /BAR (MEAN) /REFLINE cup 1.5.",
+    )[0];
+    assert!(!is_office_chart(lying));
+    assert!(names(&chart_workbook(lying).unwrap()).contains("xl/media/image1.png"));
+}
+
+#[test]
+fn targets_use_the_primary_scale_and_need_a_span_for_an_editable_line() {
+    let mut chart =
+        charts("IGRAPH /X1=VAR(drink) /Y=VAR(cup) /BAR /REFLINE cup 2 LABEL=ON.").remove(0);
+    chart.value_axis.minimum = Some(-2.0);
+    chart.value_axis.maximum = Some(5.0);
+    for kind in [
+        statscraft_engine::chart::ChartKind::Line,
+        statscraft_engine::chart::ChartKind::Area,
+        statscraft_engine::chart::ChartKind::Bar,
+    ] {
+        chart.kind = kind;
+        let xml = text(&chart_workbook(&chart).unwrap(), "xl/charts/chart1.xml");
+        assert!(xml.contains(r#"<a:prstDash val="dash"/>"#));
+        assert!(xml.contains(r#"<c:min val="-2"/>"#) && xml.contains(r#"<c:max val="5"/>"#));
+    }
+    let mut single = chart.clone();
+    single.categories.truncate(1);
+    single.series[0].values.truncate(1);
+    chart.series.push(chart.series[0].clone());
+    chart.second_axis = Some(chart.value_axis.clone());
+    let spec = chart.vega_lite();
+    assert_eq!(spec["resolve"]["scale"]["y"], "independent");
+    assert_eq!(
+        spec["layer"][0]["layer"][1]["encoding"]["y"]["field"],
+        "reference"
+    );
+    let mut horizontal = chart.clone();
+    horizontal.orientation = Some(statscraft_engine::chart::Orientation::Horizontal);
+    for c in [single, chart, horizontal] {
+        assert!(!is_office_chart(&c));
+        let book = chart_workbook(&c).unwrap();
+        assert!(names(&book).contains("xl/media/image1.png"));
+        assert!(
+            cells(&book)
+                .iter()
+                .any(|r| r.last().is_some_and(|v| v == "Large"))
+        );
+    }
+}

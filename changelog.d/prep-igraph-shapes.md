@@ -1,0 +1,1 @@
+* [IGRAPH](docs/commands/igraph.md) adds local linear fits, interval bands and spikes to scatterplots. Reference lines can mark a value on scatterplots, bars, lines and areas. Chart JSON supports point paths and value lines. Workbooks include a reference column and use an editable dashed series when the chart supports one.

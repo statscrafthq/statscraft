@@ -1070,6 +1070,7 @@ impl Engine {
                         groups,
                         lines: Vec::new(),
                         z_axis: None,
+                        paths: Vec::new(),
                     },
                 );
                 if let Some(v) = &strata_var {

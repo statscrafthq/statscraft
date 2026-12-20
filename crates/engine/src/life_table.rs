@@ -804,6 +804,7 @@ impl Engine {
                                         groups,
                                         lines: Vec::new(),
                                         z_axis: None,
+                                        paths: Vec::new(),
                                     },
                                 );
                                 if let (Some(cv), Some(b)) = (second, b) {

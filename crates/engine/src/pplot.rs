@@ -446,6 +446,7 @@ impl Engine {
                         }],
                         lines: vec![line],
                         z_axis: None,
+                        paths: Vec::new(),
                     },
                 );
                 chart.footnote = Some(footnote.clone());

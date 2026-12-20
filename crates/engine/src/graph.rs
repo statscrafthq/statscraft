@@ -847,6 +847,7 @@ impl Context<'_> {
             .join(" by ");
         Ok(Chart {
             group_size: None,
+            value_lines: Vec::new(),
             kind: ChartKind::Bar,
             tier: Tier::Presentation,
             orientation: Some(Orientation::Vertical),
@@ -933,6 +934,7 @@ impl Context<'_> {
         };
         Ok(Chart {
             group_size: None,
+            value_lines: Vec::new(),
             kind: ChartKind::Bar,
             tier: Tier::Presentation,
             orientation: Some(Orientation::Vertical),
@@ -1103,6 +1105,7 @@ impl Context<'_> {
                 groups,
                 lines: Vec::new(),
                 z_axis: zv.as_ref().map(|v| self.axis(v, true)),
+                paths: Vec::new(),
             },
         );
         chart.legend = control.as_ref().map(|v| self.shown.variable(v));
@@ -1222,6 +1225,7 @@ impl Context<'_> {
                 groups,
                 lines: Vec::new(),
                 z_axis: None,
+                paths: Vec::new(),
             },
         ))
     }

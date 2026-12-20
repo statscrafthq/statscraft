@@ -2726,6 +2726,7 @@ impl Maps<'_> {
                         groups,
                         lines: Vec::new(),
                         z_axis: None,
+                        paths: Vec::new(),
                     },
                 );
                 chart.legend = Some(self.group_name.to_string());

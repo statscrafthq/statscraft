@@ -9,7 +9,7 @@ use crate::Cell;
 use crate::chart::{Chart, ChartKind, Orientation};
 use crate::picture::{Shape, text_width};
 use crate::plot::{
-    BoxSummary, CaseGroup, Merge, Plot, PointGroup, ReferenceLine, Region, TreeNode,
+    BoxSummary, CaseGroup, Merge, Plot, PlotPath, PointGroup, ReferenceLine, Region, TreeNode,
 };
 
 /// The plot below `top`; returns the y below it, or None when it shows as its data table.
@@ -20,7 +20,8 @@ pub(super) fn plot(d: &mut Draw, chart: &Chart, plot: &Plot, top: f32) -> Option
             groups,
             lines,
             z_axis: None,
-        } => points(d, chart, groups, lines, top),
+            paths,
+        } => points(d, chart, groups, lines, paths, top),
         Plot::Merges {
             items,
             order,
@@ -207,11 +208,22 @@ fn points(
     chart: &Chart,
     groups: &[PointGroup],
     lines: &[ReferenceLine],
+    paths: &[PlotPath],
     top: f32,
 ) -> Option<f32> {
     let all = || groups.iter().flat_map(|g| &g.points);
-    let (x_lo, x_hi) = range(all().map(|p| p.x))?;
-    let (y_lo, y_hi) = range(all().map(|p| p.y))?;
+    // the axes take in the paths too, so that a band or a reference line beyond the points shows
+    let ends = || paths.iter().flat_map(|p| &p.points);
+    let (x_lo, x_hi) = range(
+        all()
+            .map(|p| p.x)
+            .chain(ends().filter_map(|e| e[0].value())),
+    )?;
+    let (y_lo, y_hi) = range(
+        all()
+            .map(|p| p.y)
+            .chain(ends().filter_map(|e| e[1].value())),
+    )?;
     let colors = d.pal.series(groups.len());
     let names: Vec<&str> = groups.iter().map(|g| g.name.as_str()).collect();
     // confidence ellipses are named on the plot, not in a legend
@@ -219,7 +231,7 @@ fn points(
         ChartKind::ConfidenceEllipse => top,
         _ => d.swatches(chart.legend.as_deref(), &names, &colors, top),
     };
-    let x_axis = Axis::new(x_lo, x_hi, None, Unit::Plain);
+    let x_axis = Axis::new(x_lo, x_hi, chart.category_axis.maximum, Unit::Plain);
     let y_axis = Axis::new(y_lo, y_hi, chart.value_axis.maximum, Unit::Plain);
     let (frame, bottom) = Frame::new(d, chart, top, Along::Numbers(x_axis), y_axis, false);
     let along = frame.along.as_ref()?;
@@ -237,6 +249,23 @@ fn points(
         if let Some([a, b]) = clip(line, along, &frame.value) {
             d.line(vec![at(a), at(b)], 1.5, line_color);
         }
+    }
+    let (value_lo, value_hi) = (frame.value.lo, frame.value.hi);
+    for path in paths {
+        let points: Vec<[f32; 2]> = path
+            .points
+            .iter()
+            .map(|[x, y]| at([x.or_ends(along.lo, along.hi), y.or_ends(value_lo, value_hi)]))
+            .filter(|[x, y]| x.is_finite() && y.is_finite())
+            .collect();
+        let (width, color) = match path.thin {
+            true => (1.0, d.pal.neutral),
+            false => (1.5, line_color),
+        };
+        if let (Some(label), Some(&end)) = (&path.label, points.last()) {
+            frame.reference_label(d, end, label);
+        }
+        d.line(points, width, color);
     }
     let labelled = all().filter(|p| p.label.is_some()).count() <= 40;
     // a line chart of points (survival curves): each group is a path through its points in
@@ -773,6 +802,7 @@ mod tests {
     fn plot_chart(kind: ChartKind, plot: Plot) -> Chart {
         Chart {
             group_size: None,
+            value_lines: Vec::new(),
             kind,
             tier: Tier::Statistical,
             orientation: None,
@@ -901,6 +931,7 @@ mod tests {
             }],
             lines: vec![line],
             z_axis: None,
+            paths: Vec::new(),
         };
         let s = scene(
             &plot_chart(ChartKind::NormalQq, points),
@@ -913,6 +944,74 @@ mod tests {
             .iter()
             .filter(|s| matches!(s, Shape::Circle { .. }));
         assert_eq!(circles.count(), 5);
+    }
+
+    #[test]
+    fn paths_are_drawn_to_the_axis_ends_with_their_labels() {
+        use crate::plot::{At, AxisEnd, PlotPath};
+        let points: Vec<Point> = (1..=4)
+            .map(|i| Point {
+                x: i as f64,
+                y: i as f64,
+                z: None,
+                label: None,
+            })
+            .collect();
+        let plot = |paths: Vec<PlotPath>| Plot::Points {
+            groups: vec![PointGroup {
+                name: "rate".into(),
+                points: points.clone(),
+            }],
+            lines: Vec::new(),
+            z_axis: None,
+            paths,
+        };
+        let (low, high, v) = (At::End(AxisEnd::Low), At::End(AxisEnd::High), At::Value);
+        // across the plot at y = 9, beyond the points, and a spike from (2, 2) down to the axis
+        let paths = vec![
+            PlotPath {
+                points: vec![[low, v(9.0)], [high, v(9.0)]],
+                label: Some("goal".into()),
+                thin: false,
+            },
+            PlotPath {
+                points: vec![[v(2.0), v(2.0)], [v(2.0), low]],
+                label: None,
+                thin: true,
+            },
+        ];
+        let lines = |s: &crate::picture::Scene| -> Vec<Vec<[f32; 2]>> {
+            s.shapes
+                .iter()
+                .filter_map(|s| match s {
+                    Shape::Line { points, .. } => Some(points.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        let chart = plot_chart(ChartKind::Scatter, plot(paths.clone()));
+        let bare = scene(
+            &plot_chart(ChartKind::Scatter, plot(Vec::new())),
+            500.0,
+            Paper::Light,
+        );
+        let drawn = scene(&chart, 500.0, Paper::Light).unwrap();
+        let (before, after) = (lines(&bare.unwrap()), lines(&drawn));
+        // the axis reaches 9 now, so the grid may differ: the two paths are the last lines
+        assert!(after.len() >= before.len() + 2);
+        let across = &after[after.len() - 2];
+        let spike = &after[after.len() - 1];
+        // the line runs across level; the spike runs straight down from its point to the axis
+        assert!(across[1][0] > across[0][0] && across[0][1] == across[1][1]);
+        assert!(spike[0][0] == spike[1][0] && spike[1][1] > spike[0][1]);
+        // the label of the line that ends at the right side stays inside the plot
+        assert!(drawn.shapes.iter().any(|s| matches!(s,
+            Shape::Text { text, x, anchor: Anchor::End, .. } if text == "goal" && *x < across[1][0])));
+        // Vega-Lite: a rule from the left edge to the right one, and down to the bottom
+        let spec = serde_json::to_string(&chart.vega_lite()).unwrap();
+        assert!(spec.contains(r#""x2":{"value":"width"}"#), "{spec}");
+        assert!(spec.contains(r#""y2":{"value":"height"}"#), "{spec}");
+        assert!(spec.contains(r#""text":{"value":"goal"}"#), "{spec}");
     }
 
     fn merges() -> (Vec<String>, Vec<usize>, Vec<Merge>) {
@@ -1133,6 +1232,7 @@ mod tests {
             }],
             lines: Vec::new(),
             z_axis: None,
+            paths: Vec::new(),
         };
         let s = scene(&plot_chart(ChartKind::Line, plot), 600.0, Paper::Light).unwrap();
         let strokes: Vec<&Vec<[f32; 2]>> = s

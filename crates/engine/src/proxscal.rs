@@ -968,6 +968,7 @@ impl Engine {
                             }],
                             lines: Vec::new(),
                             z_axis: None,
+                            paths: Vec::new(),
                         },
                     ));
                 }
@@ -1004,6 +1005,7 @@ impl Engine {
                     }],
                     lines: Vec::new(),
                     z_axis: None,
+                    paths: Vec::new(),
                 },
             ));
         }
@@ -1093,6 +1095,7 @@ impl Engine {
                         groups,
                         lines: Vec::new(),
                         z_axis: None,
+                        paths: Vec::new(),
                     },
                 ));
             }
@@ -1450,6 +1453,7 @@ pub(crate) fn labelled_space(
             groups,
             lines: Vec::new(),
             z_axis: None,
+            paths: Vec::new(),
         },
     )
 }

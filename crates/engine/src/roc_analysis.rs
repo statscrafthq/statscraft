@@ -936,6 +936,7 @@ impl Engine {
                     groups,
                     lines,
                     z_axis: None,
+                    paths: Vec::new(),
                 },
             );
             chart.subtitle = subtitle.clone();
@@ -979,6 +980,7 @@ impl Engine {
                     groups,
                     lines,
                     z_axis: None,
+                    paths: Vec::new(),
                 },
             );
             chart.subtitle = subtitle.clone();

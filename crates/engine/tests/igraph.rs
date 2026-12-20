@@ -2,7 +2,7 @@
 
 use crate::common::{close, labels, names};
 use statscraft_engine::chart::{ChartKind, Grouping, Orientation, Statistic};
-use statscraft_engine::plot::{Plot, ReferenceLine};
+use statscraft_engine::plot::{At, AxisEnd, Plot, PlotPath, ReferenceLine};
 use statscraft_engine::{Chart, Engine};
 use statscraft_syntax::parse;
 
@@ -50,6 +50,22 @@ fn one(source: &str) -> Chart {
 
 fn error(source: &str) -> String {
     engine(&format!("{DATA}{source}")).1.expect_err("an error")
+}
+
+#[test]
+fn full_interval_keeps_the_line_and_explains_the_missing_band() {
+    let chart = one("IGR /X1=VAR(hours) /Y=VAR(output) /SCA /FIT MET=REG LIN INT(100).");
+    assert!(matches!(chart.plot, Some(Plot::Points { lines, .. }) if lines.len() == 1));
+    assert!(chart.footnote.unwrap().contains("no finite band"));
+}
+
+#[test]
+fn labelled_target_on_stacked_bars() {
+    let chart = one(
+        "IGRAPH /X1=VAR(team) /Y=VAR(output) /COLOR=VAR(shift) STACK /BAR(SUM) /REF output 90 LAB=ON.",
+    );
+    assert_eq!(chart.grouping, Some(Grouping::Stacked));
+    assert_eq!(chart.data_table().columns.last().unwrap(), "90");
 }
 
 #[test]
@@ -478,15 +494,26 @@ fn cases_drawn_one_by_one() {
 
 #[test]
 fn what_cannot_be_drawn_is_an_error() {
-    let parse_error = |source: &str| {
-        let (_, errors) = parse(source);
-        assert_eq!(errors.len(), 1, "{source}");
-        errors[0].message.clone()
-    };
-    assert!(parse_error("IGRAPH /X1=VAR(a) /Y=VAR(b) /BAR /REFLINE b 3.").contains("REFLINE"));
-    assert!(parse_error("IGRAPH /X1=VAR(a) /Y=VAR(b) /SPIKE CENTROID.").contains("SPIKE"));
+    // spikes go on a scatterplot of two axes; reference lines also on bars, lines and areas,
+    // at a variable on an axis
     assert!(
-        parse_error("IGRAPH /X1=VAR(a) /Y=VAR(b) /SCATTER /FITLINE METHOD=LLR.").contains("LLR")
+        error("IGRAPH /X1=VAR(team) /Y=VAR(output) /BAR /SPIKE CENTROID.")
+            .contains("this chart has none")
+    );
+    assert!(
+        error("IGRAPH /COLOR=VAR(shift) /PIE /REFLINE output 20.")
+            .contains("bar, line or area chart")
+    );
+    assert!(
+        error("IGRAPH /X1=VAR(hours) /Y=VAR(output) /SCATTER /REFLINE hall 1.")
+            .contains("neither X1 nor Y")
+    );
+    assert!(
+        error("IGRAPH /X1=VAR(hours) /Y=VAR(output) /X2=VAR(hall) /SCATTER /SPIKE ORIGIN.")
+            .contains("three axes")
+    );
+    assert!(
+        error("IGRAPH /X1=VAR(hours) /Y=VAR(output) /SCATTER /SPIKE X2.").contains("three axes")
     );
     assert!(error("IGRAPH /X1=VAR(team) /Y=VAR(output) /BAR /PIE.").contains("mix of elements"));
     assert!(error("IGRAPH /X1=VAR(team) /Y=VAR(output) /X2=VAR(hall) /BAR.").contains("X2"));
@@ -502,4 +529,459 @@ fn what_cannot_be_drawn_is_an_error() {
             .iter()
             .any(|w| w.contains("nothing is drawn"))
     );
+}
+
+/// x 1 to 4 with y 3, 5, 4, 8, in groups p (the first two) and q.
+const FOUR: &str = "DATA LIST LIST /x (F2.0) y (F2.0) g (A1).
+BEGIN DATA
+1 3 p
+2 5 p
+3 4 q
+4 8 q
+END DATA.
+";
+
+/// The chart's paths and footnote.
+fn paths_of(command: &str) -> (Vec<PlotPath>, String) {
+    let (mut engine, result) = engine(&format!("{FOUR}{command}"));
+    result.unwrap_or_else(|e| panic!("{e}"));
+    let chart = engine.take_charts().remove(0);
+    match chart.plot {
+        Some(Plot::Points { paths, .. }) => (paths, chart.footnote.unwrap_or_default()),
+        other => panic!("{other:?}"),
+    }
+}
+
+fn xy(path: &PlotPath) -> Vec<[f64; 2]> {
+    let value = |a: At| a.value().expect("a value, not an end of an axis");
+    path.points
+        .iter()
+        .map(|[x, y]| [value(*x), value(*y)])
+        .collect()
+}
+
+#[test]
+fn bands_around_a_straight_fit() {
+    // y = 1.5 + 1.4 x leaves residuals 0.1, 0.7, -1.7 and 0.9: 4.2 on 2 df, so s2 = 2.1. At
+    // x = 1 the mean has 1/4 + (1 - 2.5)^2 / 5 = 0.7 times s2, a case 1.7 times; t(0.975, 2)
+    // = 4.302652729911275
+    let t = 4.302652729911275_f64;
+    let (paths, note) = paths_of(
+        "IGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /FITLINE METHOD=REGRESSION LINEAR \
+         INTERVAL(95)=MEAN INDIVIDUAL.",
+    );
+    assert_eq!(paths.len(), 4);
+    assert!(paths.iter().all(|p| p.thin && p.points.len() == 51));
+    let at_one: Vec<f64> = paths.iter().map(|p| xy(p)[0][1]).collect();
+    let (mean, case) = (t * (2.1f64 * 0.7).sqrt(), t * (2.1f64 * 1.7).sqrt());
+    for (got, want) in at_one
+        .iter()
+        .zip([2.9 - mean, 2.9 + mean, 2.9 - case, 2.9 + case])
+    {
+        assert!((got - want).abs() < 1e-9, "{got} {want}");
+    }
+    // the band of the mean is narrowest at the mean of x, 2.5, where the fit is 5
+    let upper = xy(&paths[1]);
+    let middle = upper.iter().find(|p| (p[0] - 2.5).abs() < 1e-12).unwrap();
+    assert!((middle[1] - 5.0 - t * (2.1f64 / 4.0).sqrt()).abs() < 1e-9);
+    assert_eq!(
+        note,
+        "Fit line: y = 1.5 + 1.4 x, 95% bands for the mean and single cases"
+    );
+    // the mean of y, 5: squared deviations 4, 0, 1 and 9 on 3 df, s2 = 14 / 3; t(0.95, 3)
+    let (paths, note) =
+        paths_of("IGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /FITLINE METHOD=MEAN INTERVAL(90).");
+    assert_eq!(paths.len(), 2);
+    let half = 2.3533634348018264 * (14.0f64 / 3.0 / 4.0).sqrt();
+    assert!(
+        xy(&paths[0])
+            .iter()
+            .all(|p| (p[1] - (5.0 - half)).abs() < 1e-9)
+    );
+    assert!(note.ends_with(", 90% bands for the mean"), "{note}");
+    // two points per group leave no degrees of freedom for a regression line
+    let (paths, note) = paths_of(
+        "IGRAPH /X1=VAR(x) /Y=VAR(y) /COLOR=VAR(g) /SCATTER \
+         /FITLINE METHOD=REGRESSION LINEAR LINE=MEFFECT INTERVAL.",
+    );
+    assert!(paths.is_empty());
+    assert_eq!(
+        note.matches("too few points for bands").count(),
+        2,
+        "{note}"
+    );
+}
+
+#[test]
+fn spikes_join_the_points_to_their_fit() {
+    let (paths, _) = paths_of(
+        "IGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /FITLINE METHOD=REGRESSION LINEAR SPIKE=ON.",
+    );
+    let got: Vec<Vec<[f64; 2]>> = paths.iter().map(xy).collect();
+    let fit = |x: f64| 1.5 + 1.4 * x;
+    assert_eq!(got.len(), 4);
+    for (spike, (x, y)) in got
+        .iter()
+        .zip([(1.0, 3.0), (2.0, 5.0), (3.0, 4.0), (4.0, 8.0)])
+    {
+        assert_eq!(spike[0], [x, y]);
+        assert_eq!(spike[1][0], x);
+        assert!((spike[1][1] - fit(x)).abs() < 1e-12);
+    }
+}
+
+#[test]
+fn a_local_linear_regression_follows_the_points() {
+    // on points that lie on a line every local fit is that line: y = 2x + 1. x 1 to 5 has an
+    // SD of 1.58 and quartiles 2 and 4 (IQR / 1.34 = 1.49), so h = 1.06 * 1.49 * 5^-0.2
+    let (mut engine, result) = engine(
+        "DATA LIST LIST /x y.\nBEGIN DATA\n1 3\n2 5\n3 7\n4 9\n5 11\nEND DATA.\n\
+         IGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /FITLINE METHOD=LLR.",
+    );
+    result.unwrap();
+    let chart = engine.take_charts().remove(0);
+    let Some(Plot::Points { paths, lines, .. }) = &chart.plot else {
+        panic!()
+    };
+    assert!(lines.is_empty());
+    assert_eq!(paths.len(), 1);
+    let curve = xy(&paths[0]);
+    assert_eq!(curve.len(), 101);
+    assert_eq!((curve[0][0], curve[100][0]), (1.0, 5.0));
+    assert!(
+        curve
+            .iter()
+            .all(|[x, y]| (y - (2.0 * x + 1.0)).abs() < 1e-9)
+    );
+    assert_eq!(
+        chart.footnote.as_deref(),
+        Some("Fit line: local linear regression, normal kernel, bandwidth 1.146666")
+    );
+    // a narrow Epanechnikov kernel (h = 0.1 * 0.89925) reaches one point at a time: the curve
+    // breaks into a flat piece at each point's y
+    let (paths, _) = paths_of(
+        "IGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /FITLINE METHOD=LLR EPANECHNIKOV X1MULTIPLIER=0.1.",
+    );
+    assert_eq!(paths.len(), 4);
+    for (piece, (x, y)) in paths
+        .iter()
+        .zip([(1.0, 3.0), (2.0, 5.0), (3.0, 4.0), (4.0, 8.0)])
+    {
+        let piece = xy(piece);
+        assert!(piece.len() > 1);
+        assert!(
+            piece
+                .iter()
+                .all(|p| (p[0] - x).abs() < 0.21 && (p[1] - y).abs() < 1e-12)
+        );
+    }
+    // FAST gives each group the bandwidth of its own x, CONSTRAINED that of all points
+    let (_, note) = paths_of(
+        "IGRAPH /X1=VAR(x) /Y=VAR(y) /COLOR=VAR(g) /SCATTER /FITLINE METHOD=LLR LINE=MEFFECT.",
+    );
+    assert!(note.contains("p: local linear regression, normal kernel, bandwidth 0.344322"));
+    let (_, note) = paths_of(
+        "IGRAPH /X1=VAR(x) /Y=VAR(y) /COLOR=VAR(g) /SCATTER \
+         /FITLINE METHOD=LLR UNIFORM BANDWIDTH=CONSTRAINED LINE=MEFFECT.",
+    );
+    assert!(note.contains("q: local linear regression, uniform kernel, bandwidth 0.89925"));
+}
+
+#[test]
+fn a_local_linear_regression_weighs_the_points_near_each_x() {
+    // all four points, h = 0.89925; the curve at grid steps 0, 25, 50, 75 and 100 (x = 1, 1.75,
+    // 2.5, 3.25, 4), checked against a weighted least squares fit with the kernel weights
+    let at = [0, 25, 50, 75, 100];
+    for (kernel, expected) in [
+        (
+            "NORMAL",
+            [
+                3.14323325920212,
+                4.08396241697413,
+                4.72502334292577,
+                5.75045234536219,
+                7.73488300218703,
+            ],
+        ),
+        (
+            "EPANECHNIKOV",
+            [
+                3.03006052711683,
+                3.9602695402454,
+                4.82099708493064,
+                5.89955076625767,
+                7.94989912147195,
+            ],
+        ),
+    ] {
+        let (paths, _) = paths_of(&format!(
+            "IGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /FITLINE METHOD=LLR({kernel})."
+        ));
+        let curve = xy(&paths[0]);
+        for (i, y) in at.into_iter().zip(expected) {
+            assert!(
+                (curve[i][1] - y).abs() < 1e-9,
+                "{kernel} at {i}: {:?}",
+                curve[i]
+            );
+        }
+    }
+    // the uniform kernel reaches 1.56 to each side: two points at the ends, all four between
+    let (paths, _) = paths_of("IGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /FITLINE METHOD=LLR(UNIFORM).");
+    let curve = xy(&paths[0]);
+    for (i, y) in [(0, 3.0), (50, 5.0), (100, 8.0)] {
+        assert!((curve[i][1] - y).abs() < 1e-9, "{:?}", curve[i]);
+    }
+}
+
+#[test]
+fn a_constrained_bandwidth_is_shared_by_the_panels() {
+    // a panel per group: FAST gives p its own bandwidth, CONSTRAINED that of all four points
+    let notes = |bandwidth: &str| -> Vec<String> {
+        let (mut engine, result) = engine(&format!(
+            "{FOUR}IGRAPH /X1=VAR(x) /Y=VAR(y) /PANEL VAR(g) /SCATTER \
+             /FITLINE METHOD=LLR BANDWIDTH={bandwidth}."
+        ));
+        result.unwrap();
+        (engine.take_charts().into_iter())
+            .map(|c| c.footnote.unwrap_or_default())
+            .collect()
+    };
+    let fast = notes("FAST");
+    assert_eq!(fast.len(), 2);
+    assert!(fast[0].ends_with("bandwidth 0.344322"), "{fast:?}");
+    let constrained = notes("CONSTRAINED");
+    assert!(
+        constrained.iter().all(|n| n.ends_with("bandwidth 0.89925")),
+        "{constrained:?}"
+    );
+    // a group of one point gets no line, and the footnote says so
+    let chart = one(
+        "DATA LIST LIST /x y (2F2.0) g (A1).\nBEGIN DATA\n1 3 p\n2 5 p\n3 4 q\nEND DATA.\n\
+         IGRAPH /X1=VAR(x) /Y=VAR(y) /COLOR=VAR(g) /SCATTER /FITLINE METHOD=REGRESSION LINEAR LINE=MEFFECT.",
+    );
+    let note = chart.footnote.unwrap_or_default();
+    assert!(note.contains("p: y = 1 + 2 x"), "{note}");
+    assert!(
+        note.contains("q: too few points or x values for a fit"),
+        "{note}"
+    );
+}
+
+#[test]
+fn reference_lines_and_spikes() {
+    let (low, high) = (At::End(AxisEnd::Low), At::End(AxisEnd::High));
+    let v = At::Value;
+    let (paths, _) = paths_of(
+        "VALUE LABELS y 6 'goal'.\n\
+         IGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /REFLINE y 6 LABEL=ON SPIKE=ON.",
+    );
+    // across at y = 6 with its label, four spikes up or down to it, then upright at x = 2.5
+    assert_eq!(paths.len(), 5);
+    assert_eq!(paths[0].points, [[low, v(6.0)], [high, v(6.0)]]);
+    assert_eq!(paths[0].label.as_deref(), Some("goal"));
+    assert!(!paths[0].thin);
+    assert_eq!(paths[2].points, [[v(2.0), v(5.0)], [v(2.0), v(6.0)]]);
+    assert!(paths[2].thin);
+    let (paths, _) =
+        paths_of("IGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /REFLINE y 6 /REFLINE VAR(x) 2.5 LABEL=ON.");
+    assert_eq!(paths.len(), 1);
+    assert_eq!(paths[0].points, [[v(2.5), low], [v(2.5), high]]);
+    assert_eq!(paths[0].label.as_deref(), Some("2.5"));
+    // the centroid of p is (1.5, 4), of q (3.5, 6)
+    let (paths, _) =
+        paths_of("IGRAPH /X1=VAR(x) /Y=VAR(y) /COLOR=VAR(g) /SCATTER /SPIKE CENTROID.");
+    let ends: Vec<[At; 2]> = paths.iter().map(|p| p.points[1]).collect();
+    assert_eq!(
+        ends,
+        [
+            [v(1.5), v(4.0)],
+            [v(1.5), v(4.0)],
+            [v(3.5), v(6.0)],
+            [v(3.5), v(6.0)]
+        ]
+    );
+    for (to, end) in [
+        ("X1", [v(1.0), low]),
+        ("FLOOR", [v(1.0), low]),
+        ("Y", [low, v(3.0)]),
+        ("CORNER", [low, low]),
+        ("ORIGIN", [v(0.0), v(0.0)]),
+    ] {
+        let (paths, _) = paths_of(&format!(
+            "IGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /SPIKE {to}."
+        ));
+        assert_eq!(paths.len(), 4, "{to}");
+        assert_eq!(paths[0].points, [[v(1.0), v(3.0)], end], "{to}");
+    }
+}
+
+#[test]
+fn a_reference_line_across_bars_lines_and_areas() {
+    use statscraft_engine::chart::ValueLine;
+    // the mean output of North is 16.5, of South 19.0; the line at 18 lies between them
+    for element in ["BAR", "LINE", "AREA"] {
+        let chart = one(&format!(
+            "IGRAPH /X1=VAR(team) TYPE=CATEGORICAL /Y=VAR(output) /{element} (MEAN) \
+             /REFLINE output 18 LABEL=ON."
+        ));
+        assert_eq!(
+            chart.value_lines,
+            [ValueLine {
+                value: 18.0,
+                label: Some("18".into())
+            }],
+            "{element}"
+        );
+        // the data table carries the line as a column of its value
+        let table = chart.data_table();
+        assert_eq!(table.columns.last().map(String::as_str), Some("18"));
+        assert!(
+            table
+                .rows
+                .iter()
+                .all(|r| r.last() == Some(&statscraft_engine::Cell::Number(18.0)))
+        );
+    }
+    // without LABEL the line has no text; COORDINATE=HORIZONTAL keeps it on the value axis
+    let chart = one(
+        "IGRAPH /X1=VAR(team) /Y=VAR(output) /COORDINATE=HORIZONTAL /BAR (MEAN) /REFLINE VAR(output) 18.",
+    );
+    assert_eq!(
+        chart.value_lines,
+        [ValueLine {
+            value: 18.0,
+            label: None
+        }]
+    );
+    for (source, says) in [
+        ("/BAR (MEAN) /REFLINE team 1", "names the Y variable"),
+        (
+            "/Y=VAR(output) TYPE=CATEGORICAL /BAR(MODE) /REFLINE output 8",
+            "categorical position",
+        ),
+        ("/BAR (MEAN) /REFLINE output 18 SPIKE=ON", "has none"),
+        (
+            "/COLOR=VAR(shift) /BAR (MEAN) /NORMALIZE /REFLINE output 18",
+            "NORMALIZE",
+        ),
+    ] {
+        let message = error(&format!("IGRAPH /X1=VAR(team) /Y=VAR(output) {source}."));
+        assert!(message.contains(says), "{source}: {message}");
+    }
+}
+
+#[test]
+fn irregular_shifted_x_keeps_local_fits_and_straight_bands() {
+    // Weighted least squares and t intervals computed on the offsets 1, 2, 5, 9.
+    for offset in [0_i64, 1_000_000_000_000] {
+        let data = format!(
+            "DATA LIST FREE /x y.\nBEGIN DATA\n{} 7\n{} 1\n{} 8\n{} 11\nEND DATA.\n",
+            offset + 1,
+            offset + 2,
+            offset + 5,
+            offset + 9
+        );
+        let curves = |spec: &str| {
+            let chart = one(&format!(
+                "{data}IGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /FITLINE {spec}."
+            ));
+            let Some(Plot::Points { paths, .. }) = chart.plot else {
+                panic!()
+            };
+            paths
+        };
+        for (kernel, expected) in [
+            (
+                "NORMAL",
+                [4.427819022060064, 7.337670833226932, 11.04812819003496],
+            ),
+            ("EPANECHNIKOV", [4.270818073510856, 7.279305470165489, 11.0]),
+            ("UNIFORM", [4.115384615384616, 7.393548387096774, 11.0]),
+        ] {
+            let curve = xy(&curves(&format!("METHOD=LLR {kernel}"))[0]);
+            for (i, y) in [0, 50, 100].into_iter().zip(expected) {
+                assert!((curve[i][1] - y).abs() < 1e-10, "{kernel} {:?}", curve[i]);
+            }
+        }
+        let bands = curves("METHOD=REGRESSION LINEAR INTERVAL=MEAN INDIVIDUAL SPIKE=ON");
+        assert!((xy(&bands[0])[1][1] - 3.961290322580645).abs() < 1e-10);
+        for (path, y) in bands[4..].iter().zip([
+            -0.30712425459165,
+            15.0942210287852,
+            -9.44345383025534,
+            24.23055060444889,
+        ]) {
+            assert!((xy(path)[25][1] - y).abs() < 1e-8);
+        }
+    }
+}
+
+#[test]
+fn shared_bandwidth_is_local_to_the_split_and_uses_each_drawn_case_once() {
+    let (mut e, result) = engine(
+        "DATA LIST FREE /batch panel x y w.\nBEGIN DATA\n\
+    1 1 1 3 1\n1 1 2 5 9\n1 2 3 4 2\n1 2 4 8 1\n1 2 90 2 0\n\
+    2 1 10 3 1\n2 1 20 5 1\n2 2 30 4 1\n2 2 40 8 1\nEND DATA.\n\
+    WEIGHT BY w.\nSPLIT FILE BY batch.\n\
+    IGR /PAN panel /X1=VAR(x) /Y=VAR(y) /SCA /FIT MET=LLR BAN=CON /FIT MET=MEA.",
+    );
+    result.unwrap();
+    let charts = e.take_charts();
+    assert_eq!(charts.len(), 4);
+    for (i, c) in charts.iter().enumerate() {
+        let note = c.footnote.as_deref().unwrap();
+        assert!(
+            note.contains(if i < 2 {
+                "bandwidth 0.89925"
+            } else {
+                "bandwidth 8.992498"
+            }),
+            "{note}"
+        );
+        let Some(Plot::Points { lines, paths, .. }) = &c.plot else {
+            panic!()
+        };
+        assert_eq!(paths[0].points.len(), 101);
+        assert_eq!(lines[0].intercept, if i % 2 == 0 { 4.0 } else { 6.0 });
+    }
+}
+
+#[test]
+fn constant_x_and_disconnected_smoothers_explain_missing_curves() {
+    let chart = one(
+        "DATA LIST FREE /x y.\nBEGIN DATA\n7 2\n7 5\n7 9\nEND DATA.\n\
+    IGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /FITLINE METHOD=LLR /FITLINE METHOD=REGRESSION LINEAR.",
+    );
+    assert_eq!(chart.footnote.unwrap().matches("too few points").count(), 2);
+    let (paths, note) = paths_of(
+        "IGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /FITLINE METHOD=LLR UNIFORM X1MULTIPLIER=0.00001.",
+    );
+    assert!(
+        paths.is_empty() && note.contains("no connected fit"),
+        "{note}"
+    );
+    let (paths, _) = paths_of(
+        "IGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /FITLINE METHOD=LLR NORMAL X1MULTIPLIER=0.00001.",
+    );
+    assert_eq!(xy(&paths[0])[50], [2.5, 4.5]);
+}
+
+#[test]
+fn ignored_mark_options_are_named() {
+    let (e, result) = engine(&format!(
+        "{FOUR}IGR /X1=VAR(x) /Y=VAR(y) /SCA /REF y 9 COL=OFF STY=ON /SPI CEN=MEF /FIT MET=LLR X2M=2."
+    ));
+    result.unwrap();
+    for keyword in [
+        "REFLINE COLOR",
+        "REFLINE STYLE",
+        "CENTROID=MEFFECT",
+        "X2MULTIPLIER",
+    ] {
+        assert!(
+            e.warnings().iter().any(|w| w.contains(keyword)),
+            "{keyword}"
+        );
+    }
 }
