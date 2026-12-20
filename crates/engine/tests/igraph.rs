@@ -1725,3 +1725,63 @@ fn scatter_corner_spikes_use_the_inherited_bounds() {
         }
     }
 }
+
+fn narrow_normal(rows: &str, multiplier: &str) -> Vec<PlotPath> {
+    let chart = one(&format!(
+        "DATA LIST FREE /x y.\nBEGIN DATA\n{rows}END DATA.\nIGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /FITLINE METHOD=LLR NORMAL X1MULTIPLIER={multiplier} SPIKE=ON."
+    ));
+    let Some(Plot::Points { paths, .. }) = chart.plot else {
+        panic!()
+    };
+    assert_eq!(paths[0].points.len(), 101);
+    paths
+}
+
+#[test]
+fn narrow_normal_weights_preserve_a_line_and_site_means() {
+    // At a quarter of the span the first multiplier gives a relative weight of exp(-743).
+    for multiplier in ["0.053273413525523075", "0.01", "1e-150", "1e-310", "1e-323"] {
+        for (rows, base, slope) in [
+            ("0 0\n1 1\n", 0.0, 1.0),
+            ("1 7\n0 0\n1 3\n0 2\n", 1.0, 4.0),
+            ("0 0\n1 3\n3 9\n7 21\n", 0.0, 3.0),
+        ] {
+            let paths = narrow_normal(rows, multiplier);
+            assert_eq!(paths.len(), 1 + rows.lines().count());
+            for [x, y] in xy(&paths[0])
+                .into_iter()
+                .chain(paths[1..].iter().map(|p| xy(p)[1]))
+            {
+                assert!(
+                    (y - (base + slope * x)).abs() < 1e-12,
+                    "{multiplier} {x} {y}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn narrow_normal_fits_follow_the_nearest_distinct_sites() {
+    for shift in [0_i64, 10_000_000_000_000_000] {
+        for order in [[0, 1, 2], [2, 1, 0]] {
+            let rows: String = order
+                .iter()
+                .map(|&i| format!("{} {}\n", shift + 100 * i as i64, [1, 9, 5][i]))
+                .collect();
+            let paths = narrow_normal(&rows, "1e-150");
+            for [x, y] in xy(&paths[0]) {
+                let t = (x - shift as f64) / 100.0;
+                let expected = if t <= 1.0 {
+                    1.0 + 8.0 * t
+                } else {
+                    9.0 - 4.0 * (t - 1.0)
+                };
+                assert!((y - expected).abs() < 1e-12, "{x} {y}");
+            }
+            for (p, i) in paths[1..].iter().zip(order) {
+                assert_eq!(xy(p)[1][1], [1.0, 9.0, 5.0][i]);
+            }
+        }
+    }
+}

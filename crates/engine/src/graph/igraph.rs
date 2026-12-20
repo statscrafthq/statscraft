@@ -661,26 +661,86 @@ fn within_support(h: f64, kernel: IgraphKernel) -> impl Fn(f64, f64, f64) -> boo
     }
 }
 
+/// A Gaussian has positive weight at every site. Normalize the other sites
+/// separately so their common weight can cancel from the slope even if it underflows.
+fn normal_fit(points: &[&Point], x0: f64, h: f64) -> Option<f64> {
+    // Halve overflowing distances, leaving even the smallest bandwidth intact.
+    let scale = if points.iter().any(|p| !(p.x - x0).is_finite()) {
+        0.5
+    } else {
+        1.0
+    };
+    let distance = |x: f64| (x * scale - x0 * scale).abs();
+    let site = points.iter().map(|p| p.x).min_by(|&a, &b| {
+        distance(a)
+            .total_cmp(&distance(b))
+            .then_with(|| a.total_cmp(&b))
+    })?;
+    let second = points
+        .iter()
+        .filter(|p| p.x != site)
+        .map(|p| distance(p.x))
+        .reduce(f64::min)?;
+    let relative = |d: f64, nearest: f64| {
+        if d == nearest {
+            1.0
+        } else {
+            (-0.5 / (scale * scale) * ((d - nearest) / h) * (d / h + nearest / h)).exp()
+        }
+    };
+    let mass = relative(second, distance(site));
+    let samples: Vec<_> = points
+        .iter()
+        .filter_map(|&p| {
+            let w = if p.x == site {
+                1.0
+            } else {
+                relative(distance(p.x), second)
+            };
+            (w > 0.0).then_some((p, w))
+        })
+        .collect();
+    let weighted = samples
+        .iter()
+        .map(|&(p, w)| (p, if p.x == site { 1.0 } else { mass * w }));
+    let x = Coordinate::new(weighted.clone().map(|(p, w)| (p.x, w)), false);
+    let y = Coordinate::new(weighted.map(|(p, w)| (p.y, w)), false);
+
+    // In a centered cross product the first factor can be shifted by any constant.
+    // Using the nearest x makes all terms at that site zero.
+    let anchor = Coordinate {
+        scale: x.scale,
+        base: site * x.scale,
+        offset: 0.0,
+    };
+    let others = samples.iter().copied().filter(|(p, _)| p.x != site);
+    let sxx = scaled_sum(
+        others
+            .clone()
+            .map(|(p, w)| w * anchor.delta(p.x) * x.delta(p.x)),
+    );
+    let sxy = cross(others, &anchor, &y);
+    Some((y.base + (y.offset + sxy / sxx * x.delta(x0))) / y.scale)
+}
+
 /// The local linear fit at `x0`: the least squares line of the points weighted by the kernel
 /// at bandwidth `h`, evaluated at `x0`; the weighted mean where the weighted x do not vary.
 /// None where no point has weight.
 fn local_fit(points: &[&Point], x0: f64, h: f64, kernel: IgraphKernel) -> Option<f64> {
+    if kernel == IgraphKernel::Normal {
+        return normal_fit(points, x0, h);
+    }
     // Scale before subtracting opposite extremes, keeping the bandwidth and
     // compact radii in the same units as the distances.
     let scale = unit_scale(h).min(1.0);
     let h = h * scale;
     let distance_to = |x: f64| (x * scale - x0 * scale).abs();
-    let distance = points.iter().map(|p| distance_to(p.x)).reduce(f64::min)?;
     let weights = points
         .iter()
         .map(|p| {
             let d = distance_to(p.x);
-            // Scale the normal weights by their maximum before exponentiation.
             match kernel {
-                IgraphKernel::Normal if d == distance => 1.0,
-                IgraphKernel::Normal => {
-                    (-0.5 * ((d - distance) / h) * (d / h + distance / h)).exp()
-                }
+                IgraphKernel::Normal => unreachable!(),
                 IgraphKernel::Epanechnikov => {
                     let radius = 5f64.sqrt() * h;
                     if d >= radius {
