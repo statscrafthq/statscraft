@@ -2381,3 +2381,104 @@ fn a_large_exactly_fitted_point_does_not_set_the_scale_of_the_errors() {
         }
     }
 }
+
+#[test]
+fn nearly_straight_fits_keep_the_same_predictions_with_and_without_bands() {
+    let a = 1e16;
+    for (method, rows, index, height, sse, leverage) in [
+        ("ORIGIN LINEAR", vec![(1, a), (1, a + 2.)], 25, 1., 2., 0.5),
+        (
+            "ORIGIN LINEAR",
+            vec![(1, a + 2.), (2, 2. * a)],
+            0,
+            0.4,
+            3.2,
+            0.2,
+        ),
+        (
+            "REGRESSION LINEAR",
+            vec![(1, a), (1, a + 2.), (2, 2. * a)],
+            0,
+            1.,
+            2.,
+            0.5,
+        ),
+        (
+            "REGRESSION LINEAR",
+            vec![(0, 0.), (1, a + 2.), (2, 2. * a)],
+            0,
+            2. / 3.,
+            8. / 3.,
+            5. / 6.,
+        ),
+    ] {
+        for sign in [1.0, -1.0] {
+            let mut data: Vec<_> = rows
+                .iter()
+                .map(|(x, y)| format!("{x} {:e}\n", sign * y))
+                .collect();
+            for _ in 0..2 {
+                let fit = |bands: &str| {
+                    one(&format!(
+                        "DATA LIST FREE /x y.\nBEGIN DATA\n{}END DATA.\nIGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /FITLINE METHOD={method} SPIKE=ON{bands}.",
+                        data.concat()
+                    ))
+                };
+                let plain = fit("");
+                let chart = fit(" INTERVAL=MEAN INDIVIDUAL");
+                let Some(Plot::Points { lines, paths, .. }) = &chart.plot else {
+                    panic!()
+                };
+                let Some(Plot::Points {
+                    lines: before,
+                    paths: spikes,
+                    ..
+                }) = &plain.plot
+                else {
+                    panic!()
+                };
+                assert_eq!(lines, before);
+                if method == "REGRESSION LINEAR" && rows[0].0 == 1 {
+                    assert!(plain.footnote.as_deref().unwrap().ends_with("(x - 1)"));
+                }
+                assert!(
+                    chart
+                        .footnote
+                        .unwrap()
+                        .starts_with(&plain.footnote.unwrap())
+                );
+                assert_eq!(&paths[..spikes.len()], spikes);
+                assert_eq!(paths.len(), spikes.len() + 4);
+                let base = if rows[0].0 == 0 { 0.0 } else { a };
+                for (i, p) in paths[spikes.len()..].iter().enumerate() {
+                    let half = 12.706204736174705 * f64::sqrt(sse * (leverage + (i / 2) as f64));
+                    let expected =
+                        sign * base + (sign * height + if i % 2 == 0 { -half } else { half });
+                    assert!(
+                        (xy(p)[index][1] - expected).abs() < 1e-10,
+                        "{method} {data:?}"
+                    );
+                }
+                data.reverse();
+            }
+        }
+    }
+}
+
+#[test]
+fn a_small_intercept_survives_the_rise_to_the_first_site() {
+    for step in [1e16, 1.0] {
+        let u = if step == 1.0 { f64::EPSILON } else { 2.0 };
+        let chart = one(&format!(
+            "DATA LIST FREE /x y.\nBEGIN DATA\n0 0\n1 {}\n2 {}\nEND DATA.\nIGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /FITLINE METHOD=REGRESSION LINEAR SPIKE=ON.",
+            step + u,
+            2. * step
+        ));
+        let Some(Plot::Points { lines, paths, .. }) = &chart.plot else {
+            panic!()
+        };
+        assert_eq!(lines[0].intercept, u / 3.);
+        assert_eq!(xy(&paths[0])[1][1], u / 3.);
+        assert_eq!(fitted_ends(&chart)[0], u / 3.);
+    }
+}
