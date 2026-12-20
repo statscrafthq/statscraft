@@ -1235,9 +1235,14 @@ fn an_overflowing_intercept_keeps_finite_endpoints_and_reports_missing_marks() {
         panic!()
     };
     assert!(lines.is_empty());
-    assert_eq!(paths.len(), 2);
+    assert_eq!(paths.len(), 3);
+    assert!(!paths[0].thin && paths[1..].iter().all(|p| p.thin));
+    let segment = xy(&paths[0]);
+    assert_eq!(segment[0][0], 1.0);
+    assert!((segment[1][0] - 8.0 / 3.0).abs() < 1e-12);
+    assert_eq!(segment[1][1], 1.7e308);
     let note = chart.footnote.as_ref().unwrap();
-    for missing in ["endpoints", "spikes", "band values"] {
+    for missing in ["predictions", "spikes", "band values"] {
         assert!(note.contains(missing), "{note}");
     }
     let json = serde_json::to_string(&chart).unwrap();
@@ -1503,15 +1508,23 @@ fn translated_limits_round_after_adding_the_half_width() {
     }
 }
 
-fn fitted_ends(chart: &Chart) -> [f64; 2] {
+fn visible_fit(chart: &Chart) -> [[f64; 2]; 2] {
     let layer = &chart.vega_lite()["layer"][1];
     [0, 1].map(|i| {
-        if layer["mark"]["type"] == "rule" {
-            layer["encoding"][["y", "y2"][i]]["datum"].as_f64().unwrap()
-        } else {
-            layer["data"]["values"][i]["y"].as_f64().unwrap()
-        }
+        ["x", "y"].map(|axis| {
+            if layer["mark"]["type"] == "rule" {
+                layer["encoding"][format!("{axis}{}", ["", "2"][i])]["datum"]
+                    .as_f64()
+                    .unwrap()
+            } else {
+                layer["data"]["values"][i][axis].as_f64().unwrap()
+            }
+        })
     })
+}
+
+fn fitted_ends(chart: &Chart) -> [f64; 2] {
+    visible_fit(chart).map(|p| p[1])
 }
 
 #[test]
@@ -1956,4 +1969,125 @@ fn subnormal_standard_deviation_is_scaled_before_rounding() {
         .unwrap();
     let expected = (f64::from_bits(1) * 1e100) * 1.06 * 5.0_f64.powf(-0.7);
     assert!((h / expected - 1.0).abs() < 1e-12);
+}
+
+#[test]
+fn overflowing_fit_end_meets_the_response_boundary() {
+    for step in [1.0, 0.5, -1.0, -0.5] {
+        for sign in [1.0, -1.0] {
+            let rows: String = [-1.0, 1.0, 1.0]
+                .iter()
+                .enumerate()
+                .map(|(i, y)| {
+                    let x = if step > 0.0 {
+                        i as f64 * step
+                    } else {
+                        (i as f64 - 2.0) * step
+                    };
+                    format!("{x} {:e}\n", y * sign * 1.7e308)
+                })
+                .collect();
+            let c = one(&format!(
+                "DATA LIST FREE /x y.\nBEGIN DATA\n{rows}END DATA.\nIGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /FITLINE METHOD=REGRESSION LINEAR SPIKE=ON."
+            ));
+            let ends = visible_fit(&c);
+            let note = c.footnote.as_deref().unwrap();
+            assert!(
+                note.contains("outside the numeric range") && !note.contains("no visible line"),
+                "{note}"
+            );
+            for (i, [x, y]) in ends.into_iter().enumerate() {
+                let t = if step > 0.0 { x / step } else { 2.0 + x / step };
+                let want = if (i == 0) == (step > 0.0) {
+                    0.0
+                } else {
+                    5.0 / 3.0
+                };
+                assert!(
+                    (t - want).abs() < 1e-12
+                        && (sign * y / 1.7e308 - (want - 2.0 / 3.0)).abs() < 1e-12,
+                    "{ends:?}"
+                );
+            }
+            let json = serde_json::to_string(&c).unwrap();
+            assert_eq!(serde_json::from_str::<Chart>(&json).unwrap(), c);
+        }
+    }
+}
+
+#[test]
+fn both_overflowing_ends_keep_the_crossing() {
+    for step in [1.0, 0.5] {
+        let rows: String = [-2.0_f64, -1.0, 1.0, 2.0]
+            .iter()
+            .map(|x| format!("{} {:e}\n", x * step, x.signum() * 1.7e308))
+            .collect();
+        let c = one(&format!(
+            "DATA LIST FREE /x y.\nBEGIN DATA\n{rows}END DATA.\nIGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /FITLINE METHOD=REGRESSION LINEAR."
+        ));
+        for ([x, y], sign) in visible_fit(&c).into_iter().zip([-1.0, 1.0]) {
+            assert_eq!(y, sign * 1.7e308);
+            assert!((x / step - sign * 5.0 / 3.0).abs() < 1e-12);
+        }
+    }
+}
+
+#[test]
+fn imported_line_crossings_use_the_anchor_and_correction() {
+    let mut c = one(
+        "DATA LIST FREE /x y.\nBEGIN DATA\n-3 -1e308\n3 1e308\nEND DATA.\nIGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER.",
+    );
+    let Some(Plot::Points { lines, .. }) = &mut c.plot else {
+        panic!()
+    };
+    lines.push(ReferenceLine {
+        intercept: 0.0,
+        slope: -1e308,
+        anchor: Some([0.5, -0.75e308]),
+        anchor_correction: Some(0.25e308),
+    });
+    let restored = serde_json::from_str::<Chart>(&serde_json::to_string(&c).unwrap()).unwrap();
+    for ([x, y], sign) in visible_fit(&restored).into_iter().zip([-1.0, 1.0]) {
+        assert!((x - sign).abs() < 1e-12);
+        assert_eq!(y, -sign * 1e308);
+    }
+}
+
+#[test]
+fn picture_keeps_the_exact_boundary_at_a_crossing() {
+    use statscraft_engine::picture::{Paper, chart_svg};
+    let mut c = one(&format!(
+        "DATA LIST FREE /x y.\nBEGIN DATA\n-3 -{0:e}\n3 {0:e}\nEND DATA.\nIGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER.",
+        f64::MAX
+    ));
+    let Some(Plot::Points { lines, .. }) = &mut c.plot else {
+        panic!()
+    };
+    lines.push(ReferenceLine {
+        intercept: 0.0,
+        slope: 1.7e308,
+        anchor: Some([0.5, 0.5 * 1.7e308 - 0.1e308]),
+        anchor_correction: Some(0.1e308),
+    });
+    let svg = chart_svg(&c, Paper::Light).unwrap();
+    assert!(!svg.contains("inf") && !svg.contains("NaN"));
+}
+
+#[test]
+fn crossing_remains_visible_when_the_observed_response_is_constant() {
+    let mut chart = one(
+        "DATA LIST FREE /x y.\nBEGIN DATA\n-3 1\n3 1\nEND DATA.\nIGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER.",
+    );
+    let Some(Plot::Points { lines, .. }) = &mut chart.plot else {
+        panic!()
+    };
+    lines.push(ReferenceLine {
+        intercept: 0.0,
+        slope: 1e308,
+        anchor: None,
+        anchor_correction: None,
+    });
+    let ends = visible_fit(&chart);
+    assert_eq!(ends.map(|p| p[1]), [0.5, 1.5]);
+    assert!(ends[0][0] < ends[1][0]);
 }

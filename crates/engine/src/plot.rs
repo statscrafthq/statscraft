@@ -214,8 +214,50 @@ pub(crate) fn point_range(
     Some(values.fold((first, first), |(lo, hi), v| (lo.min(v), hi.max(v))))
 }
 
-/// A nonzero constant predictor still determines a line through the origin.
-pub(crate) fn constant_x_span(x: f64, axis: &Axis) -> [f64; 2] {
+pub(crate) fn response_range(
+    groups: &[PointGroup],
+    paths: &[PlotPath],
+    axis: &Axis,
+) -> Option<[f64; 2]> {
+    let (lo, hi) = point_range(groups, paths, 1)?;
+    let lo = axis.minimum.unwrap_or(lo).min(lo);
+    let hi = axis.maximum.unwrap_or(hi).max(hi);
+    Some(if lo == hi {
+        constant_span(lo, axis)
+    } else {
+        [lo, hi]
+    })
+}
+
+/// Keep finite predictions as given. Replace an overflowing end with the
+/// intersection of the same line and the corresponding response boundary.
+pub(crate) fn finite_segment(
+    mut ends: [[f64; 2]; 2],
+    limits: [f64; 2],
+    crossing: impl Fn(f64) -> f64,
+) -> Option<[[f64; 2]; 2]> {
+    if ends.iter().all(|p| p[1].is_finite()) {
+        return Some(ends);
+    }
+    let [left, right] = ends.map(|p| p[0]);
+    for end in &mut ends {
+        if !end[1].is_finite() {
+            let y = limits[usize::from(end[1].is_sign_positive())];
+            let x = crossing(y);
+            if !(left..=right).contains(&x) {
+                return None;
+            }
+            *end = [x, y];
+        }
+    }
+    (ends[0] != ends[1]).then_some(ends)
+}
+
+/// Widen a constant coordinate as on the picture axis.
+pub(crate) fn constant_span(x: f64, axis: &Axis) -> [f64; 2] {
+    if x == 0.0 {
+        return [0.0, 1.0];
+    }
     let half = (x.abs() / 2.0).max(f64::from_bits(1));
     let lo = (x - half).max(f64::MIN);
     let hi = (x + half).min(f64::MAX);
@@ -304,6 +346,19 @@ impl ReferenceLine {
             Some([a, b]) => [a, b, self.anchor_correction.unwrap_or_default()],
             None => [0.0, self.intercept, 0.0],
         }
+    }
+
+    pub(crate) fn segment(&self, span: [f64; 2], limits: [f64; 2]) -> Option<[[f64; 2]; 2]> {
+        let [a, b, correction] = self.origin();
+        finite_segment(span.map(|x| [x, self.at(x)]), limits, |y| {
+            let x = a + ((y - b) - correction) / self.slope;
+            if x.is_finite() {
+                x
+            } else {
+                // Make room for opposite extremes in both the rise and the run.
+                (a * 0.25 + ((y * 0.25 - b * 0.25) - correction * 0.25) / self.slope) * 4.0
+            }
+        })
     }
 
     pub(crate) fn at(&self, x: f64) -> f64 {
@@ -909,27 +964,27 @@ impl Plot {
                         "encoding": { "x": x, "y": y, "text": { "field": "label" } },
                     }));
                 }
-                if let Some((low, high)) = point_range(groups, &[], 0) {
+                if !lines.is_empty()
+                    && let Some((low, high)) = point_range(groups, &[], 0)
+                {
                     let mut span = [low, high];
-                    if chart.kind == ChartKind::Scatter
-                        && low == high
-                        && low != 0.0
-                        && !lines.is_empty()
-                    {
-                        span = constant_x_span(low, &chart.category_axis);
+                    if chart.kind == ChartKind::Scatter && low == high && low != 0.0 {
+                        span = constant_span(low, &chart.category_axis);
                         if let Some((left, right)) = point_range(groups, paths, 0) {
                             span = [span[0].min(left), span[1].max(right)];
                         }
                     }
+                    let limits = response_range(groups, paths, &chart.value_axis);
                     for line in lines {
+                        let Some(segment) = limits.and_then(|bounds| line.segment(span, bounds))
+                        else {
+                            continue;
+                        };
                         if low == high && line.slope == 0.0 {
                             layers.push(json!({"data":{"values":[{"y":line.at(low)}]},"mark":"rule","encoding":{"y":y}}));
                             continue;
                         }
-                        let ends: Vec<Value> = span
-                            .iter()
-                            .map(|&x| json!({ "x": x, "y": line.at(x) }))
-                            .collect();
+                        let ends = segment.map(|[x, y]| json!({"x":x,"y":y}));
                         layers.push(json!({
                             "data": { "values": ends },
                             "mark": { "type": "line" },

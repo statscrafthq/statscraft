@@ -832,6 +832,7 @@ fn fitted(
     points: &[&Point],
     shared: Option<f64>,
     chart_span: [f64; 2],
+    limits: [f64; 2],
 ) -> Option<Fitted> {
     if let IgraphFit::Llr {
         kernel,
@@ -1001,7 +1002,7 @@ fn fitted(
                 }
             }
         }
-        let note = match (line.anchor, displayed_correction) {
+        let mut note = match (line.anchor, displayed_correction) {
             (Some([a, b]), Some(c)) => format!("y = {b} + ({c} + {raw_slope} (x - {a}))"),
             (Some([a, b]), None) if short(raw_slope.mul_add(a, raw_intercept)) != short(b) => {
                 format!("y = {b} + {raw_slope} (x - {a})")
@@ -1012,6 +1013,12 @@ fn fitted(
                 fit_number(raw_slope)
             ),
         };
+        if chart_span.iter().any(|&x| !line.at(x).is_finite()) {
+            note.push_str(", some predictions outside the numeric range");
+            if line.segment(chart_span, limits).is_none() {
+                note.push_str(", no visible line");
+            }
+        }
         (Some(line), note)
     } else {
         let reason = if loses_precision {
@@ -1026,11 +1033,16 @@ fn fitted(
             x_axis.scale,
             center * x_axis.scale
         );
-        let ends: Vec<_> = span.into_iter().map(|x| [x, predict(x)]).collect();
-        if ends.iter().all(|p| p[1].is_finite()) {
-            paths.push(path(ends, false));
+        let ends = span.map(|x| [x, predict(x)]);
+        if ends.iter().any(|p| !p[1].is_finite()) {
+            note.push_str(", some predictions outside the numeric range");
+        }
+        if let Some(segment) = crate::plot::finite_segment(ends, limits, |y| {
+            (x_axis.base + (x_axis.offset + y_axis.delta(y) / slope)) / x_axis.scale
+        }) {
+            paths.push(path(segment.to_vec(), false));
         } else {
-            note.push_str(", endpoints outside the numeric range, no line");
+            note.push_str(", no visible line");
         }
         (None, note)
     };
@@ -1160,13 +1172,16 @@ fn add_fit(chart: &mut Chart, fit: &E, shared: Option<f64>) {
         return;
     }
     let all: Vec<&Point> = groups.iter().flat_map(|g| &g.points).collect();
+    let limits = crate::plot::response_range(groups, paths, &chart.value_axis);
     let mut chart_span = x_span(&all);
     if chart_span[0] == chart_span[1] && chart_span[0] != 0.0 {
-        chart_span = crate::plot::constant_x_span(chart_span[0], &chart.category_axis);
+        chart_span = crate::plot::constant_span(chart_span[0], &chart.category_axis);
     }
     let mut notes = Vec::new();
     let mut add = |name: Option<&str>, points: &[&Point]| {
-        let note = match fitted(*method, *bands, *spike, points, shared, chart_span) {
+        let note = match limits
+            .and_then(|limits| fitted(*method, *bands, *spike, points, shared, chart_span, limits))
+        {
             Some(fit) => {
                 lines.extend(fit.line);
                 paths.extend(fit.paths);

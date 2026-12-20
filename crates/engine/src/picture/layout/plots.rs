@@ -221,10 +221,15 @@ fn clip(line: &ReferenceLine, x: &Axis, y: &Axis) -> Option<[[f64; 2]; 2]> {
     // Adding the origin back can round a crossing to a different pixel.
     let span = x.hi * scale - x.lo * scale;
     let point = |dx| {
-        [
-            (dx - left) / span,
-            (b * scale + (correction * scale + m * dx)) / scale,
-        ]
+        // Evaluating a rounded crossing again can overflow at the last finite height.
+        let height = if dx == p {
+            y.lo
+        } else if dx == q {
+            y.hi
+        } else {
+            (b * scale + (correction * scale + m * dx)) / scale
+        };
+        [(dx - left) / span, height]
     };
     (from < to && b.is_finite() && m.is_finite()).then(|| [point(from), point(to)])
 }
@@ -247,7 +252,7 @@ fn points(
         && x_lo != 0.0
         && lines.iter().any(|line| line.slope != 0.0)
     {
-        crate::plot::constant_x_span(x_lo, &chart.category_axis)
+        crate::plot::constant_span(x_lo, &chart.category_axis)
     } else {
         [x_lo, x_hi]
     };
