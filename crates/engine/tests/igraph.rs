@@ -424,6 +424,7 @@ END DATA.
         intercept,
         slope,
         anchor,
+        anchor_correction: None,
     };
     // x mean 2.5, y mean 5; Sxx = 5, Sxy = 7: slope 1.4, intercept 1.5
     let chart = scatter(
@@ -1267,4 +1268,195 @@ fn extreme_units_leave_room_to_draw_a_fitted_line() {
             assert!(x > 0.0 && x < picture.width && y > 0.0 && y < picture.height);
         }
     }
+}
+
+#[test]
+fn distant_extremes_do_not_change_local_quartile_spacings() {
+    for (xs, spread) in [
+        ("0 1 2 3 1e20", 2.0),
+        ("3 2 1 0 -1e20", 2.0),
+        ("1e20 0 1 2 3 -1e20", 2.5),
+        (
+            "10000000000000000 10000000000000002 10000000000000004 10000000000000006 10000000000000008 1e100",
+            5.0,
+        ),
+    ] {
+        let rows: String = xs.split_whitespace().map(|x| format!("{x} 1\n")).collect();
+        let n = xs.split_whitespace().count() as f64;
+        for kind in ["FAST", "CONSTRAINED"] {
+            let chart = one(&format!(
+                "DATA LIST FREE /x y.\nBEGIN DATA\n{rows}END DATA.\nIGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /FITLINE METHOD=LLR UNIFORM BANDWIDTH={kind} SPIKE=ON."
+            ));
+            let note = chart.footnote.unwrap();
+            let expected = 1.06 * spread / 1.34 * n.powf(-0.2);
+            assert!(
+                note.contains(&format!("bandwidth {expected:.6}")),
+                "{note} {xs}"
+            );
+        }
+    }
+}
+
+#[test]
+fn translated_responses_preserve_both_rendered_endpoints() {
+    use statscraft_engine::picture::{Paper, Shape, scene};
+    for (x, span, rise) in [
+        (0, 2, 2),
+        (0, 4, 6),
+        (10_000_000_000_000_000_i64, 4, 6),
+        (10_000_000_000_000_000, 4, -6),
+    ] {
+        let y = 10_000_000_000_000_000_i64;
+        let a = format!("{x} {y}");
+        let b = format!("{} {}", x + span, y + rise);
+        for rows in [format!("{a}\n{b}"), format!("{b}\n{a}")] {
+            let chart = one(&format!(
+                "DATA LIST FREE /x y.\nBEGIN DATA\n{rows}\nEND DATA.\nIGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /FITLINE METHOD=REGRESSION LINEAR SPIKE=ON."
+            ));
+            let json = serde_json::to_string(&chart).unwrap();
+            let restored: Chart = serde_json::from_str(&json).unwrap();
+            assert_eq!(restored, chart);
+            let Some(Plot::Points { paths, .. }) = &chart.plot else {
+                panic!()
+            };
+            for spike in paths.iter().filter(|p| p.thin) {
+                let v = xy(spike);
+                assert_eq!(v[0], v[1]);
+            }
+            let spec = restored.vega_lite();
+            let ends = &spec["layer"][1]["data"]["values"];
+            assert_eq!(ends[0]["y"], y as f64, "{rows}");
+            assert_eq!(ends[1]["y"], (y + rise) as f64, "{rows}");
+            let scene = scene(&restored, 640.0, Paper::Light).unwrap();
+            let mut dots: Vec<_> = scene
+                .shapes
+                .iter()
+                .filter_map(|s| match s {
+                    Shape::Circle { center, .. } => Some(*center),
+                    _ => None,
+                })
+                .collect();
+            dots.sort_by(|a, b| a[0].total_cmp(&b[0]));
+            assert!(
+                scene
+                    .shapes
+                    .iter()
+                    .any(|s| matches!(s,Shape::Line{points,width:1.5,..} if *points==dots)),
+                "{rows} {dots:?}"
+            );
+            let note = chart.footnote.unwrap();
+            assert!(
+                note.contains(&format!("+ {} ", rise as f64 / span as f64)),
+                "{note}"
+            );
+        }
+    }
+}
+
+#[test]
+fn wide_kernel_distances_keep_linear_predictions_at_every_grid_point() {
+    for method in [
+        "NORMAL",
+        "UNIFORM X1MULTIPLIER=2",
+        "EPANECHNIKOV X1MULTIPLIER=2",
+    ] {
+        let chart = one(&format!(
+            "DATA LIST FREE /x y.\nBEGIN DATA\n-1e308 -1\n1e308 1\nEND DATA.\nIGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /FITLINE METHOD=LLR {method} SPIKE=ON."
+        ));
+        let Some(Plot::Points { paths, .. }) = &chart.plot else {
+            panic!()
+        };
+        assert_eq!(paths.len(), 3);
+        assert_eq!(paths[0].points.len(), 101);
+        for [x, y] in paths.iter().flat_map(xy) {
+            assert!((y - x / 1e308).abs() < 1e-12, "{method} {x} {y}");
+        }
+        let json = serde_json::to_string(&chart).unwrap();
+        assert_eq!(serde_json::from_str::<Chart>(&json).unwrap(), chart);
+    }
+}
+
+#[test]
+fn the_picture_keeps_the_whole_wide_smoother() {
+    use statscraft_engine::picture::{Paper, Shape, scene};
+    let chart = one(
+        "DATA LIST FREE /x y.\nBEGIN DATA\n-1e308 -1\n1e308 1\nEND DATA.\nIGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /FITLINE METHOD=LLR.",
+    );
+    let picture = scene(&chart, 640.0, Paper::Light).unwrap();
+    assert!(picture.shapes.iter().any(|s|matches!(s,Shape::Line{points,width:1.5,..} if points.len()==101 && points.windows(2).all(|p|p[0][0]<p[1][0]))));
+}
+
+#[test]
+fn noisy_translated_responses_keep_the_fractional_height_at_the_anchor() {
+    use statscraft_engine::picture::{Paper, Shape, scene};
+    for indices in [[0, 1, 2, 3], [3, 2, 1, 0]] {
+        let rows: String = indices
+            .iter()
+            .map(|&x| {
+                format!(
+                    "{x} {}\n",
+                    10_000_000_000_000_000_i64 + if x == 3 { 4 } else { 0 }
+                )
+            })
+            .collect();
+        let chart = one(&format!(
+            "DATA LIST FREE /x y.\nBEGIN DATA\n{rows}END DATA.\nIGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /FITLINE METHOD=REGRESSION LINEAR SPIKE=ON."
+        ));
+        let json = serde_json::to_string(&chart).unwrap();
+        let restored: Chart = serde_json::from_str(&json).unwrap();
+        assert_eq!(restored, chart);
+        let spec = restored.vega_lite();
+        let ends = &spec["layer"][1]["data"]["values"];
+        assert_eq!(ends[0]["y"], 1e16);
+        assert_eq!(ends[1]["y"], 1e16 + 2.0);
+        let Some(Plot::Points { paths, .. }) = &chart.plot else {
+            panic!()
+        };
+        for (i, p) in indices.iter().zip(paths) {
+            assert_eq!(xy(p)[1][1], if *i < 2 { 1e16 } else { 1e16 + 2.0 });
+        }
+        assert_eq!(
+            chart.footnote.as_deref(),
+            Some("Fit line: y = 10000000000000000 + (1 + 1.2 (x - 1.5))")
+        );
+        let picture = scene(&restored, 640.0, Paper::Light).unwrap();
+        let mut dots: Vec<_> = picture
+            .shapes
+            .iter()
+            .filter_map(|s| match s {
+                Shape::Circle { center, .. } => Some(*center),
+                _ => None,
+            })
+            .collect();
+        dots.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        let line = picture
+            .shapes
+            .iter()
+            .find_map(|s| match s {
+                Shape::Line {
+                    width: 1.5, points, ..
+                } => Some(points),
+                _ => None,
+            })
+            .unwrap();
+        // The fit crosses the bottom at x = 2/3.
+        let fraction = (line[0][0] - dots[0][0]) / (dots[3][0] - dots[0][0]);
+        assert!((fraction - 2.0 / 9.0).abs() < 1e-6);
+        assert_eq!(line[0][1], dots[0][1]);
+        assert!((line[1][1] - (dots[0][1] + dots[3][1]) / 2.0).abs() < 1e-4);
+    }
+}
+
+#[test]
+fn ordinary_fit_notes_do_not_expose_roundoff() {
+    let chart = one("DATA LIST FREE /x y.
+BEGIN DATA
+0 1
+1 5
+2 7
+3 7
+4 2
+END DATA.
+IGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /FITLINE METHOD=REGRESSION LINEAR.");
+    assert_eq!(chart.footnote.as_deref(), Some("Fit line: y = 3.6 + 0.4 x"));
 }

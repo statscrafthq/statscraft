@@ -269,6 +269,12 @@ fn check(chart: &Chart, limits: &Limits) -> Result<(), String> {
                     "plot: at most {most_values} points including paths"
                 ));
             }
+            if lines.iter().any(|line| {
+                line.anchor_correction
+                    .is_some_and(|c| !c.is_finite() || line.anchor.is_none())
+            }) {
+                return Err("plot: anchor_correction needs a finite value and an anchor".into());
+            }
             if groups.len() > limits.series || lines.len() > limits.series {
                 return Err(format!("plot: at most {} groups and lines", limits.series));
             }

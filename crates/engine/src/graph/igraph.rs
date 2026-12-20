@@ -622,21 +622,33 @@ fn bandwidth(points: &[&Point]) -> Option<f64> {
         return None;
     }
     let axis = Coordinate::new(points.iter().map(|p| (p.x, 1.0)), false);
-    let mut x: Vec<_> = points.iter().map(|p| axis.delta(p.x)).collect();
+    let mut x: Vec<_> = points.iter().map(|p| p.x).collect();
     let n = x.len() as f64;
-    let sd = (x.iter().map(|v| v * v).sum::<f64>() / (n - 1.0)).sqrt();
+    let sd = (x.iter().map(|&v| axis.delta(v).powi(2)).sum::<f64>() / (n - 1.0)).sqrt();
     x.sort_by(f64::total_cmp);
-    let quartiles = crate::catpca_bootstrap::percentile(&x, 0.75)
-        - crate::catpca_bootstrap::percentile(&x, 0.25);
-    let spread = match quartiles > 0.0 {
-        true => sd.min(quartiles / 1.34),
-        false => sd,
-    };
-    let h = 1.06 * spread * n.powf(-0.2);
-    (h > 0.0).then_some(h / axis.scale)
+    // Integrate the spacings between the two fractional ranks. An outlier may
+    // put the mean so far away that centering erases the entire middle half.
+    let (a, b) = ((n - 1.0) * 0.25, (n - 1.0) * 0.75);
+    let (lo, hi) = (a.floor() as usize, b.ceil() as usize);
+    let scale = unit_scale(x[lo].abs().max(x[hi].abs()));
+    let iqr = scaled_sum((lo..hi).map(|i| {
+        let fraction = b.min((i + 1) as f64) - a.max(i as f64);
+        fraction * (x[i + 1] * scale - x[i] * scale)
+    }));
+    let factor = 1.06 * n.powf(-0.2);
+    let h = sd * factor / axis.scale;
+    (sd > 0.0).then(|| {
+        if iqr > 0.0 {
+            h.min(iqr / 1.34 * factor / scale)
+        } else {
+            h
+        }
+    })
 }
 
 fn support_gaps(points: &[&Point], h: f64, kernel: IgraphKernel) -> Vec<[f64; 2]> {
+    let scale = unit_scale(h).min(1.0);
+    let h = h * scale;
     let radius = match kernel {
         IgraphKernel::Uniform => 3f64.sqrt() * h,
         IgraphKernel::Epanechnikov => 5f64.sqrt() * h,
@@ -646,7 +658,7 @@ fn support_gaps(points: &[&Point], h: f64, kernel: IgraphKernel) -> Vec<[f64; 2]
     xs.sort_unstable_by(f64::total_cmp);
     xs.windows(2)
         .filter(|pair| {
-            let span = pair[1] - pair[0];
+            let span = pair[1] * scale - pair[0] * scale;
             // Only the uniform kernel has positive weight at a touching endpoint.
             span > 2.0 * radius || (span == 2.0 * radius && kernel == IgraphKernel::Epanechnikov)
         })
@@ -658,24 +670,26 @@ fn support_gaps(points: &[&Point], h: f64, kernel: IgraphKernel) -> Vec<[f64; 2]
 /// at bandwidth `h`, evaluated at `x0`; the weighted mean where the weighted x do not vary.
 /// None where no point has weight.
 fn local_fit(points: &[&Point], x0: f64, h: f64, kernel: IgraphKernel) -> Option<f64> {
-    let nearest = points
-        .iter()
-        .min_by(|a, b| (a.x - x0).abs().total_cmp(&(b.x - x0).abs()))?;
-    let distance = (nearest.x - x0).abs();
+    // Scale before subtracting opposite extremes, keeping the bandwidth and
+    // compact radii in the same units as the distances.
+    let scale = unit_scale(h).min(1.0);
+    let h = h * scale;
+    let distance_to = |x: f64| (x * scale - x0 * scale).abs();
+    let distance = points.iter().map(|p| distance_to(p.x)).reduce(f64::min)?;
     let weights = points
         .iter()
         .map(|p| {
-            let d = (p.x - x0).abs();
+            let d = distance_to(p.x);
             // Scale the normal weights by their maximum before exponentiation.
             match kernel {
                 IgraphKernel::Normal if d == distance => 1.0,
-                IgraphKernel::Normal => (-0.5 * ((d - distance) / h) * ((d + distance) / h)).exp(),
+                IgraphKernel::Normal => {
+                    (-0.5 * ((d - distance) / h) * (d / h + distance / h)).exp()
+                }
                 IgraphKernel::Epanechnikov => {
                     let radius = 5f64.sqrt() * h;
                     if d >= radius {
                         0.0
-                    } else if radius.is_infinite() {
-                        1.0 - (d / h).powi(2) / 5.0
                     } else {
                         ((radius - d) / radius) * (1.0 + d / radius)
                     }
@@ -865,13 +879,47 @@ fn fitted(
     let (line, mut note) = if representable(slope, raw_slope)
         && representable(intercept, raw_intercept)
     {
-        let line = ReferenceLine {
+        let mut line = ReferenceLine {
             intercept: raw_intercept,
             slope: raw_slope,
             anchor: regression.then(|| [center, predict(center)]),
+            anchor_correction: None,
         };
-        let note = match line.anchor {
-            Some([a, b]) if short(raw_slope.mul_add(a, raw_intercept)) != short(b) => {
+        let mut displayed_correction = None;
+        if regression {
+            // The rounded mean height can lose the rise of the whole line.
+            let ends = grid(points, 1);
+            if ends.iter().any(|&x| line.at(x) != predict(x)) {
+                let exact_end = ends
+                    .iter()
+                    .map(|&x| [x, predict(x)])
+                    .find(|&[a, b]| ends.iter().all(|&x| b + raw_slope * (x - a) == predict(x)));
+                if let Some(end) = exact_end {
+                    line.anchor = Some(end);
+                } else {
+                    let rise = y_axis.offset + slope * dx(center);
+                    let low = Product::new(y_axis.base)
+                        .plus(Product::new(rise))
+                        .minus(Product::new(fitted_y(center)))
+                        .0
+                        / y_axis.scale;
+                    if low.is_finite() && low != 0.0 {
+                        // Show the low part only when it changes the displayed rise.
+                        let b = predict(center);
+                        if ends
+                            .iter()
+                            .any(|&x| fit_number(line.at(x) - b) != fit_number(predict(x) - b))
+                        {
+                            displayed_correction = Some(low);
+                        }
+                        line.anchor_correction = Some(low);
+                    }
+                }
+            }
+        }
+        let note = match (line.anchor, displayed_correction) {
+            (Some([a, b]), Some(c)) => format!("y = {b} + ({c} + {raw_slope} (x - {a}))"),
+            (Some([a, b]), None) if short(raw_slope.mul_add(a, raw_intercept)) != short(b) => {
                 format!("y = {b} + {raw_slope} (x - {a})")
             }
             _ => format!(

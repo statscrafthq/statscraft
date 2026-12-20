@@ -188,19 +188,19 @@ fn box_plot(d: &mut Draw, chart: &Chart, boxes: &[BoxSummary], top: f32) -> Opti
 
 /// The part of a reference line inside the axes' ranges, with x as a fraction of the plot width.
 fn clip(line: &ReferenceLine, x: &Axis, y: &Axis) -> Option<[[f64; 2]; 2]> {
-    let [a, b] = line.origin();
+    let [a, b, correction] = line.origin();
     let m = line.slope;
     let left = x.lo - a;
     let (mut from, mut to) = (left, x.hi - a);
     if m != 0.0 {
-        let (p, q) = ((y.lo - b) / m, (y.hi - b) / m);
+        let (p, q) = (((y.lo - b) - correction) / m, ((y.hi - b) - correction) / m);
         from = from.max(p.min(q));
         to = to.min(p.max(q));
-    } else if b < y.lo || b > y.hi {
+    } else if b + correction < y.lo || b + correction > y.hi {
         return None;
     }
     // Adding the origin back can round a crossing to a different pixel.
-    let point = |dx| [(dx - left) / (x.hi - x.lo), b + m * dx];
+    let point = |dx| [(dx - left) / (x.hi - x.lo), b + (correction + m * dx)];
     (from < to && b.is_finite() && m.is_finite()).then(|| [point(from), point(to)])
 }
 
@@ -914,6 +914,7 @@ mod tests {
         let y = Axis::new(0.0, 5.0, None, Unit::Plain);
         let line = ReferenceLine {
             anchor: None,
+            anchor_correction: None,
             intercept: 0.0,
             slope: 1.0,
         };
@@ -922,6 +923,7 @@ mod tests {
         let shifted = Axis::new(1e16, 1e16 + 4.0, None, Unit::Plain);
         let falling = ReferenceLine {
             anchor: Some([1e16 + 2.0, 2.0]),
+            anchor_correction: None,
             intercept: 2e16 + 6.0,
             slope: -2.0,
         };
@@ -931,6 +933,7 @@ mod tests {
         );
         let flat = ReferenceLine {
             anchor: None,
+            anchor_correction: None,
             intercept: 9.0,
             slope: 0.0,
         };

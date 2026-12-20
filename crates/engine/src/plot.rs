@@ -261,16 +261,22 @@ pub struct ReferenceLine {
     /// A point on the line for evaluation close to the data when x is far from zero.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anchor: Option<[f64; 2]>,
+    /// The low part of the anchor height, added to the rise before the rounded height.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor_correction: Option<f64>,
 }
 
 impl ReferenceLine {
-    pub(crate) fn origin(&self) -> [f64; 2] {
-        self.anchor.unwrap_or([0.0, self.intercept])
+    pub(crate) fn origin(&self) -> [f64; 3] {
+        match self.anchor {
+            Some([a, b]) => [a, b, self.anchor_correction.unwrap_or_default()],
+            None => [0.0, self.intercept, 0.0],
+        }
     }
 
-    fn at(&self, x: f64) -> f64 {
-        let [a, b] = self.origin();
-        b + self.slope * (x - a)
+    pub(crate) fn at(&self, x: f64) -> f64 {
+        let [a, b, correction] = self.origin();
+        b + (correction + self.slope * (x - a))
     }
 }
 

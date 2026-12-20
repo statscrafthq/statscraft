@@ -131,6 +131,7 @@ impl Plots<'_> {
                     }],
                     lines: vec![ReferenceLine {
                         anchor: None,
+                        anchor_correction: None,
                         intercept: 0.0,
                         slope: 1.0,
                     }],

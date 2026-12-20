@@ -596,3 +596,30 @@ fn paths_keep_order_and_axis_ends_and_need_two_points() {
     chart["value_lines"] = json!(vec![json!({"value":5}); 100]);
     refused(&chart.to_string(), "value_lines");
 }
+
+#[test]
+fn a_height_correction_belongs_to_a_line_anchor() {
+    let mut chart = bars();
+    chart["kind"] = json!("scatter");
+    chart["series"] = json!([]);
+    chart["categories"] = json!([]);
+    chart["plot"] = json!({"shape":"points","groups":[{"name":"mix","points":[{"x":0,"y":1e16},{"x":3,"y":1e16+4.0}]}],
+        "lines":[{"intercept":1e16,"slope":1.2,"anchor_correction":1.0}]});
+    refused(&chart.to_string(), "needs a finite value and an anchor");
+    chart["plot"]["lines"][0]["anchor"] = json!([1.5, 1e16]);
+    let restored = read(&chart.to_string()).unwrap();
+    let spec = restored.vega_lite();
+    assert_eq!(spec["layer"][1]["data"]["values"][0]["y"], 1e16);
+    assert_eq!(spec["layer"][1]["data"]["values"][1]["y"], 1e16 + 2.0);
+    chart["plot"]["lines"][0]["anchor_correction"] = json!("one");
+    refused(&chart.to_string(), "chart:");
+    chart["plot"]["lines"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("anchor_correction");
+    let legacy = read(&chart.to_string()).unwrap();
+    assert_eq!(
+        legacy.vega_lite()["layer"][1]["data"]["values"][0]["y"],
+        1e16 - 2.0
+    );
+}

@@ -267,7 +267,11 @@ pub(crate) fn ticks(lo: f64, hi: f64, count: usize, whole: bool) -> Vec<f64> {
         false if lo == 0.0 => (0.0, 1.0),
         false => (lo - lo.abs() / 2.0, hi + hi.abs() / 2.0),
     };
-    let raw = (hi - lo) / count as f64;
+    let raw = if (hi - lo).is_finite() {
+        (hi - lo) / count as f64
+    } else {
+        hi / count as f64 - lo / count as f64
+    };
     let power = 10f64.powf(raw.log10().floor());
     let step = [1.0, 2.0, 5.0, 10.0]
         .into_iter()
@@ -340,7 +344,13 @@ impl Axis {
 
     /// Where `v` falls between `a` (at the bottom of the range) and `b` (at its top).
     fn at(&self, v: f64, a: f32, b: f32) -> f32 {
-        a + (b - a) * ((v - self.lo) / (self.hi - self.lo)) as f32
+        let span = self.hi - self.lo;
+        let fraction = if span.is_finite() {
+            (v - self.lo) / span
+        } else {
+            (v * 0.5 - self.lo * 0.5) / (self.hi * 0.5 - self.lo * 0.5)
+        };
+        a + (b - a) * fraction as f32
     }
 
     fn labels(&self, room: f32) -> Vec<String> {

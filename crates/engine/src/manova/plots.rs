@@ -105,6 +105,7 @@ fn normal_charts(what: &str, axis: &str, values: &[f64]) -> Vec<Chart> {
                 intercept,
                 slope,
                 anchor: None,
+                anchor_correction: None,
             }),
         );
         chart.kind = kind;
@@ -330,6 +331,7 @@ pub(super) struct Fitted {
 pub(super) fn residual_charts(name: &str, rows: &[Fitted]) -> Vec<Chart> {
     let line = Some(ReferenceLine {
         anchor: None,
+        anchor_correction: None,
         intercept: 0.0,
         slope: 0.0,
     });

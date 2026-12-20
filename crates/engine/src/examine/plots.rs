@@ -367,6 +367,7 @@ impl Tables<'_> {
                 groups: group(qq),
                 lines: vec![ReferenceLine {
                     anchor: None,
+                    anchor_correction: None,
                     intercept: -mean / sd,
                     slope: 1.0 / sd,
                 }],
@@ -388,6 +389,7 @@ impl Tables<'_> {
                 groups: group(detrended),
                 lines: vec![ReferenceLine {
                     anchor: None,
+                    anchor_correction: None,
                     intercept: 0.0,
                     slope: 0.0,
                 }],
@@ -493,6 +495,7 @@ impl Tables<'_> {
                 lines: slope
                     .map(|b| ReferenceLine {
                         anchor: None,
+                        anchor_correction: None,
                         intercept: sm - b * lm,
                         slope: b,
                     })

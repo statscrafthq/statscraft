@@ -466,6 +466,7 @@ impl Engine {
                     pairs.iter().map(|&(o, e)| point(o, e)).collect(),
                     ReferenceLine {
                         anchor: None,
+                        anchor_correction: None,
                         intercept: 0.0,
                         slope: 1.0,
                     },
@@ -482,6 +483,7 @@ impl Engine {
                     pairs.iter().map(|&(o, e)| point(o, o - e)).collect(),
                     ReferenceLine {
                         anchor: None,
+                        anchor_correction: None,
                         intercept: 0.0,
                         slope: 0.0,
                     },

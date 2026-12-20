@@ -446,6 +446,7 @@ impl Engine {
                     lines: match command.reference {
                         true => vec![ReferenceLine {
                             anchor: None,
+                            anchor_correction: None,
                             intercept: 0.0,
                             slope: 1.0,
                         }],
