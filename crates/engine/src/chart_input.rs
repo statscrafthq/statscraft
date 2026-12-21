@@ -930,6 +930,7 @@ fn categorical(
     Ok(Chart {
         group_size: None,
         value_lines: Vec::new(),
+        as_written: Vec::new(),
         kind: match mark {
             "bar" => ChartKind::Bar,
             "line" => ChartKind::Line,
@@ -997,6 +998,7 @@ fn pie(rows: &[&Row], channels: &HashMap<&str, Channel>) -> Result<Chart, String
     Ok(Chart {
         group_size: None,
         value_lines: Vec::new(),
+        as_written: Vec::new(),
         kind: ChartKind::Pie,
         tier: Tier::Presentation,
         orientation: None,

@@ -479,6 +479,7 @@ fn chart(
     Ok(Chart {
         group_size: None,
         value_lines: Vec::new(),
+        as_written: Vec::new(),
         kind: match pie {
             true => chart::ChartKind::Pie,
             false => chart::ChartKind::Bar,
@@ -624,6 +625,7 @@ impl Histogram<'_> {
         Ok(Chart {
             group_size: None,
             value_lines: Vec::new(),
+            as_written: Vec::new(),
             kind: chart::ChartKind::Histogram,
             tier: Tier::Statistical,
             orientation: Some(Orientation::Vertical),

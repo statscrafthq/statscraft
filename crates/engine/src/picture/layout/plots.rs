@@ -96,7 +96,7 @@ fn territories(d: &mut Draw, chart: &Chart, regions: &[Region], top: f32) -> Opt
             fill: ink,
         });
         // a label beside a point stays one line, its break a space
-        let name = crate::title_line(&region.name);
+        let name = super::single_line(&region.name);
         d.text(center[0] + 6.0, center[1], name, SMALL, ink, Anchor::Start);
     }
     Some(bottom)
@@ -336,7 +336,7 @@ fn points(
                 if let Some(label) = first
                     .label
                     .as_deref()
-                    .map(crate::title_line)
+                    .map(super::single_line)
                     .filter(|_| labelled)
                 {
                     let muted = d.pal.muted;
@@ -377,7 +377,7 @@ fn points(
             if let Some(label) = p
                 .label
                 .as_deref()
-                .map(crate::title_line)
+                .map(super::single_line)
                 .filter(|_| labelled)
             {
                 let muted = d.pal.muted;
@@ -472,7 +472,7 @@ fn matrix(
                     if let Some(label) = case
                         .label
                         .as_deref()
-                        .map(crate::title_line)
+                        .map(super::single_line)
                         .filter(|_| labelled)
                     {
                         d.text(
@@ -517,7 +517,7 @@ fn item_labels(d: &mut Draw, labels: &[&str], y: &dyn Fn(usize) -> f32) -> f32 {
     let widest = labels
         .iter()
         // each label on its one line of the row, a break a space
-        .map(|l| text_width(&crate::title_line(l), SMALL))
+        .map(|l| text_width(&super::single_line(l), SMALL))
         .fold(0.0f32, f32::max)
         .min(d.width * 0.35);
     let right = PAD + widest;
@@ -849,6 +849,7 @@ mod tests {
         Chart {
             group_size: None,
             value_lines: Vec::new(),
+            as_written: Vec::new(),
             kind,
             tier: Tier::Statistical,
             orientation: None,

@@ -66,6 +66,9 @@ pub struct Chart {
     /// its units (percentages on a 100% stacked chart).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub value_lines: Vec<ValueLine>,
+    /// Data values whose literal "\n" must survive rendering, as in table headers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub as_written: Vec<String>,
 }
 
 /// A reference line at a value of the value axis, with the text written at its end.
@@ -377,11 +380,74 @@ impl Chart {
 
     /// The chart's numbers as a table: a row per category, a column per series; the caption
     /// says what kind of chart it is. The text output and the window show charts this way.
+    pub(crate) fn label_candidates(&self) -> Vec<String> {
+        use crate::plot::Plot;
+        let mut texts = Vec::new();
+        let mut add = |s: &String| {
+            if s.contains("\\n") {
+                texts.push(s.clone());
+            }
+        };
+        for category in &self.categories {
+            add(&category.label);
+        }
+        for series in &self.series {
+            add(&series.name);
+        }
+        match &self.plot {
+            Some(Plot::Boxes { boxes }) => {
+                for b in boxes {
+                    add(&b.label);
+                    b.group.iter().for_each(&mut add);
+                    for mark in b.outliers.iter().chain(&b.extremes) {
+                        add(&mark.case);
+                    }
+                }
+            }
+            Some(Plot::Points { groups, .. }) => {
+                for g in groups {
+                    add(&g.name);
+                    g.points
+                        .iter()
+                        .filter_map(|p| p.label.as_ref())
+                        .for_each(&mut add);
+                }
+            }
+            Some(Plot::Matrix { groups, .. }) => {
+                for g in groups {
+                    add(&g.name);
+                    g.cases
+                        .iter()
+                        .filter_map(|c| c.label.as_ref())
+                        .for_each(&mut add);
+                }
+            }
+            Some(Plot::Merges { items, .. }) => items.iter().for_each(&mut add),
+            Some(Plot::Regions { regions }) => {
+                for r in regions {
+                    add(&r.name);
+                }
+            }
+            Some(Plot::Tree { nodes }) => {
+                for node in nodes {
+                    for (_, cell) in &node.statistics {
+                        if let Cell::Text(text) = cell {
+                            add(text);
+                        }
+                    }
+                }
+            }
+            Some(Plot::StemLeaf(_)) | None => {}
+        }
+        texts
+    }
+
     /// The chart as a table of its numbers, outline label and hidden state included.
     pub fn data_table(&self) -> Table {
         Table {
             outline: self.outline.clone(),
             hidden: self.hidden,
+            as_written: self.as_written.clone(),
             ..self.numbers_table()
         }
     }

@@ -1380,6 +1380,11 @@ impl Engine {
             table.title = title_line(&table.title);
             self.mark_written_values(table);
         }
+        if let Some(data) = &self.dataset {
+            for chart in &mut self.charts {
+                chart.as_written = Self::written_values(data, chart.label_candidates());
+            }
+        }
         if !tables.is_empty() {
             self.warn_extreme_values(command);
         }
@@ -1438,7 +1443,7 @@ impl Engine {
             .rows
             .iter()
             .flat_map(|r| r.iter().take(table.row_headers));
-        let mut texts: Vec<String> = rows
+        let texts = rows
             .filter_map(|cell| match cell {
                 Cell::Text(t) => Some(t),
                 _ => None,
@@ -1448,26 +1453,39 @@ impl Engine {
             .filter(|t| t.contains("\\n"))
             .cloned()
             .collect();
+        table.as_written = Self::written_values(data, texts);
+    }
+
+    fn written_values(data: &Dataset, mut texts: Vec<String>) -> Vec<String> {
         if texts.is_empty() {
-            return;
+            return texts;
         }
         texts.sort();
         texts.dedup();
-        let variables: Vec<_> = data.variables().collect();
-        texts.retain(|text| {
-            let labelled = variables.iter().any(|v| {
-                v.label() == Some(text.as_str()) || v.value_labels().iter().any(|(_, l)| l == text)
-            });
-            // a label breaks whatever the data hold: the data are read only for the rest
-            !labelled
-                && variables.iter().any(|v| match v.values() {
-                    Values::String(values) => {
-                        values.iter().any(|s| s.trim_end() == text.trim_end())
+        let mut candidates: std::collections::HashSet<&str> =
+            texts.iter().map(|t| t.trim_end()).collect();
+        let mut values = std::collections::HashSet::new();
+        let mut labels = std::collections::HashSet::new();
+        for v in data.variables() {
+            labels.extend(
+                v.label()
+                    .into_iter()
+                    .chain(v.value_labels().iter().map(|(_, label)| label.as_str()))
+                    .filter(|s| s.contains("\\n")),
+            );
+            if let Values::String(strings) = v.values() {
+                for s in strings.iter() {
+                    if candidates.is_empty() {
+                        break;
                     }
-                    Values::Numeric(_) => false,
-                })
-        });
-        table.as_written = texts;
+                    if candidates.remove(s.trim_end()) {
+                        values.insert(s.trim_end());
+                    }
+                }
+            }
+        }
+        texts.retain(|s| !labels.contains(s.as_str()) && values.contains(s.trim_end()));
+        texts
     }
 
     /// Sums of squares of values beyond about 1e100 overflow, and below about 1e-100 vanish, so

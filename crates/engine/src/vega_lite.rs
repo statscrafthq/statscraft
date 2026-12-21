@@ -46,7 +46,7 @@ impl Chart {
             _ => self.categorical(),
         };
         spec.extend(self.with_value_lines(body));
-        break_labels(&mut spec);
+        break_labels(&mut spec, &self.as_written);
         Value::Object(spec)
     }
 
@@ -520,17 +520,17 @@ const SPLIT: &str = "split(datum.label, '\\n')";
 /// "\n" (the two characters) in a label breaks it, as in tables and pictures: an axis or legend
 /// title becomes a list of lines, and a label in the data gets a newline that axes and legends
 /// split on. The chart's own title is left to the caller.
-fn break_labels(spec: &mut Map<String, Value>) {
-    fn walk(value: &mut Value, broke: &mut bool) {
+fn break_labels(spec: &mut Map<String, Value>, written: &[String]) {
+    fn walk(value: &mut Value, broke: &mut bool, written: &[String]) {
         match value {
-            Value::String(s) if s.contains("\\n") => {
+            Value::String(s) if s.contains("\\n") && !written.contains(s) => {
                 *s = crate::label_lines(s);
                 *broke = true;
             }
-            Value::Array(items) => items.iter_mut().for_each(|v| walk(v, broke)),
+            Value::Array(items) => items.iter_mut().for_each(|v| walk(v, broke, written)),
             Value::Object(fields) => {
                 for (key, v) in fields.iter_mut() {
-                    walk(v, broke);
+                    walk(v, broke, written);
                     let lines = match (key.as_str(), &*v) {
                         ("title", Value::String(s)) if s.contains('\n') => {
                             Some(s.split('\n').map(Value::from).collect::<Vec<Value>>())
@@ -548,7 +548,7 @@ fn break_labels(spec: &mut Map<String, Value>) {
     let mut broke = false;
     for (key, value) in spec.iter_mut() {
         if key != "title" {
-            walk(value, &mut broke);
+            walk(value, &mut broke, written);
         }
     }
     if broke {

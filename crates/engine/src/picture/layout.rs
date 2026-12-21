@@ -16,8 +16,36 @@ const LINE: f32 = 18.0;
 /// The distance between the lines of one label broken by "\n".
 const GAP: f32 = 13.0;
 
+thread_local! {
+    static WRITTEN: std::cell::RefCell<std::collections::HashSet<String>> = Default::default();
+}
+
+/// Scope literal values to one layout, including nested scene calls and early returns.
+struct Written(std::collections::HashSet<String>);
+
+impl Drop for Written {
+    fn drop(&mut self) {
+        WRITTEN.replace(std::mem::take(&mut self.0));
+    }
+}
+
+fn literal(text: &str) -> bool {
+    text.contains("\\n") && WRITTEN.with_borrow(|values| values.contains(text))
+}
+
+fn single_line(text: &str) -> String {
+    if literal(text) {
+        text.to_string()
+    } else {
+        crate::title_line(text)
+    }
+}
+
 /// The lines of a label: "\n" in a variable or value label breaks it, as in tables.
 fn label_lines(text: &str) -> Vec<String> {
+    if literal(text) {
+        return vec![text.to_string()];
+    }
     crate::label_lines(text)
         .split('\n')
         .map(str::to_string)
@@ -48,6 +76,7 @@ const MIN_WIDTH: f32 = 280.0;
 /// The chart laid out `width` pixels wide, as tall as its kind needs; None for a kind that has
 /// no layout yet or numbers that do not fit its kind.
 pub fn scene(chart: &Chart, width: f32, paper: Paper) -> Option<Scene> {
+    let _written = Written(WRITTEN.replace(chart.as_written.iter().cloned().collect()));
     let n = chart.categories.len();
     let fits =
         n > 0 && !chart.series.is_empty() && chart.series.iter().all(|s| s.values.len() == n);
@@ -222,7 +251,7 @@ impl Draw {
 /// The text cut short with an ellipsis to fit `max` pixels.
 /// A label broken by "\n" stays on one line here, the break a space.
 fn fit(text: &str, size: f32, max: f32) -> String {
-    let text = &crate::title_line(text);
+    let text = &single_line(text);
     if text_width(text, size) <= max {
         return text.to_string();
     }
@@ -1341,6 +1370,7 @@ mod tests {
         Chart {
             group_size: None,
             value_lines: Vec::new(),
+            as_written: Vec::new(),
             kind,
             tier: Tier::Presentation,
             orientation: Some(Orientation::Vertical),

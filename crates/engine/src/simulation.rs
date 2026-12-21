@@ -2065,6 +2065,7 @@ impl Engine {
                     self.charts.push(Chart {
                         group_size: None,
                         value_lines: Vec::new(),
+                        as_written: Vec::new(),
                         kind: ChartKind::Bar,
                         tier: Tier::Presentation,
                         orientation: Some(Orientation::Horizontal),

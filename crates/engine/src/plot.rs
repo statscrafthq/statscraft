@@ -404,6 +404,7 @@ impl Chart {
         Chart {
             group_size: None,
             value_lines: Vec::new(),
+            as_written: Vec::new(),
             kind,
             tier: Tier::Statistical,
             orientation: None,
@@ -436,6 +437,7 @@ impl Chart {
         Chart {
             group_size: None,
             value_lines: Vec::new(),
+            as_written: Vec::new(),
             kind: ChartKind::Line,
             tier: Tier::Presentation,
             orientation: Some(crate::chart::Orientation::Vertical),

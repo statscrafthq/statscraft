@@ -195,3 +195,93 @@ CROSSTABS path BY kind.
     assert!(markdown.contains("| C:\\new |"), "{markdown}");
     assert!(markdown.contains("a\\nb"), "{markdown}");
 }
+
+#[test]
+fn a_string_value_in_a_chart_keeps_a_backslash_n() {
+    let source = "DATA LIST LIST /path (A8) kind (A8).
+BEGIN DATA
+'C:\\new' 'a\\nb'
+'C:\\old' 'x'
+END DATA.
+VALUE LABELS path 'C:\\old' 'Old \\n folder'.
+CROSSTABS path BY kind /BARCHART.
+";
+    let (commands, errors) = statscraft_syntax::parse(source);
+    assert!(errors.is_empty(), "{errors:?}");
+    let mut engine = Engine::default();
+    let mut charts = Vec::new();
+    for command in &commands {
+        engine.execute(&command.command).expect("runs");
+        charts.extend(engine.take_charts());
+    }
+    let chart = charts.first().expect("a bar chart");
+
+    let table = chart.data_table();
+    let shown: Vec<String> = (0..table.rows.len())
+        .map(|r| cell_text(&table, r, 0))
+        .collect();
+    assert!(shown.contains(&"C:\\new".to_string()), "{shown:?}");
+    assert!(shown.contains(&"Old\nfolder".to_string()), "{shown:?}");
+    let headers: Vec<String> = header_rows(&table)
+        .into_iter()
+        .flatten()
+        .map(|cell| cell.label)
+        .collect();
+    assert!(headers.contains(&"a\\nb".to_string()), "{headers:?}");
+
+    let text = chart.vega_lite().to_string();
+    assert!(text.contains("\"C:\\\\new\""), "{text}");
+    assert!(text.contains("\"a\\\\nb\""), "{text}");
+    assert!(text.contains("\"Old\\nfolder\""), "{text}");
+    assert!(!text.contains("\"C:\\new\""), "{text}");
+
+    let svg =
+        statscraft_engine::picture::chart_svg(chart, statscraft_engine::picture::Paper::Light)
+            .expect("a picture");
+    assert!(svg.contains(">C:\\new</text>"), "{svg}");
+    assert!(svg.contains(">a\\nb</text>"), "{svg}");
+    assert!(
+        svg.contains(">Old</text>") && svg.contains(">folder</text>"),
+        "{svg}"
+    );
+    // the value stays one line and the layout state does not outlast the chart
+    assert!(!svg.contains(">C:</text>"), "{svg}");
+    let mut json = serde_json::to_value(chart).unwrap();
+    let written = json.as_object_mut().unwrap().remove("as_written").unwrap();
+    assert_eq!(written, serde_json::json!(["C:\\new", "a\\nb"]));
+    let plain = serde_json::from_value(json).unwrap();
+    let svg =
+        statscraft_engine::picture::chart_svg(&plain, statscraft_engine::picture::Paper::Light)
+            .expect("a picture");
+    assert!(svg.contains(">C:</text>"), "{svg}");
+}
+
+#[test]
+fn scatterplot_case_names_stay_literal_after_json_round_trip() {
+    let result = Session::default()
+        .run(
+            r"DATA LIST FREE / x y (F4.0) code (A8).
+BEGIN DATA.
+1 8 'C:\new'
+2 6 'C:\net'
+END DATA.
+GRAPH /SCATTERPLOT=x WITH y BY code (NAME).",
+            None,
+        )
+        .unwrap();
+    let chart = &result.commands.last().unwrap().charts[0];
+    let chart: statscraft_engine::Chart =
+        serde_json::from_value(serde_json::to_value(chart).unwrap()).unwrap();
+    let svg =
+        statscraft_engine::picture::chart_svg(&chart, statscraft_engine::picture::Paper::Light)
+            .unwrap();
+    for path in [r"C:\new", r"C:\net"] {
+        assert!(svg.contains(&format!(">{path}</text>")), "{svg}");
+        assert!(
+            chart
+                .vega_lite()
+                .to_string()
+                .contains(&serde_json::to_string(path).unwrap())
+        );
+    }
+}
