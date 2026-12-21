@@ -41,6 +41,11 @@ calamine = { version = "0.38.0", default-features = false }
 # MIT; the hidden rows and columns of a workbook, which calamine does not report (the zip
 # crate calamine and rust_xlsxwriter already build)
 zip = { version = "9.5.0", default-features = false, features = ["deflate"] }
+# MIT OR Apache-2.0; namespace-aware workbook edits
+roxmltree = "0.21.2"
+# MIT; stream existing worksheet XML and verify the locked file identity
+quick-xml = "0.42.0"
+same-file = "1.0.6"
 # MIT OR Apache-2.0; writes workbooks for SAVE TRANSLATE (already built for the export crate)
 rust_xlsxwriter = "0.102.0"
 # MIT OR Apache-2.0; NFC for the NORMALIZE function (already built for stringprep)

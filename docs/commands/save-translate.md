@@ -7,7 +7,7 @@ Write the active dataset to a CSV or tab-delimited text file, an Excel workbook,
 ## Syntax
 
 ```text
-SAVE TRANSLATE OUTFILE='path' | handle /TYPE=CSV | TAB | XLS /VERSION=12 | STATA | SAS /VERSION=X | DB3 | DB4 [/REPLACE]
+SAVE TRANSLATE OUTFILE='path' | handle /TYPE=CSV | TAB | XLS /VERSION=12 | STATA | SAS /VERSION=X | DB3 | DB4 [/REPLACE | /APPEND]
     [/FIELDNAMES [VALUE=NAMES | LABELS]] [/CELLS=VALUES | LABELS] [/MISSING=IGNORE | RECODE]
     [/TEXTOPTIONS [DELIMITER='c'] [QUALIFIER='c'] [DECIMAL=DOT | COMMA] [FORMAT=PLAIN | VARIABLE]]
     [/EXCELOPTIONS SHEET='name'] [/ENCODING='name' [BOM=YES | NO]] [/UNSELECTED[=RETAIN | DELETE]]
@@ -21,7 +21,9 @@ Text: system-missing is empty. FORMAT=PLAIN (default) writes numbers with the de
 
 ENCODING as for INSERT; the default is UTF-8 with a byte order mark, which BOM=NO leaves out.
 
-Workbook: numbers keep their display format and dates and times are Excel dates; system-missing is \#NULL!. EXCELOPTIONS names the sheet (default Sheet1); more cases than a sheet holds continue on further sheets.
+Workbook: numbers keep their display format and dates and times are Excel dates; system-missing is \#NULL!. EXCELOPTIONS names the sheet (default Sheet1); more cases than a sheet holds continue on further sheets. APPEND requires EXCELOPTIONS SHEET and creates the workbook if needed. Only the named sheet can be replaced (case ignored). Further sheets skip occupied names with a warning. APPEND and REPLACE cannot be combined.
+
+Use APPEND with exclusive access. Another program can replace the file during the final rename. Workbook XML indexes and the new sheets must fit in memory. Replacing a sheet does not securely erase private data from the entire workbook.
 
 Stata: VERSION is the Stata release that reads the file (default 14; 4 and 5 give format 105, 6 format 108, 7 format 110 (111 with SE), 8 and 9 format 113, 10 and 11 format 114, 12 format 115, 13 format 117, 14 and later format 118).
 

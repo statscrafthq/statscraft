@@ -17,7 +17,7 @@ pub(crate) enum WriteMode {
 
 /// The file a path stands for: a symbolic link (also one that points nowhere yet) is followed
 /// to its target.
-fn real_path(path: &Path) -> Result<PathBuf, String> {
+pub fn real_path(path: &Path) -> Result<PathBuf, String> {
     let mut current = path.to_path_buf();
     for _ in 0..40 {
         match std::fs::symlink_metadata(&current) {

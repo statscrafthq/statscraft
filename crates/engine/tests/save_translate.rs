@@ -282,6 +282,100 @@ fn a_workbook_round_trip_keeps_numbers_dates_and_missing_values() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// The `tabSelected` marks in the sheets of the workbook at `path`.
+fn selected_sheets(path: &Path) -> usize {
+    use std::io::Read;
+    let mut archive = zip::ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap();
+    let mut count = 0;
+    for i in 0..archive.len() {
+        let mut part = archive.by_index(i).unwrap();
+        if part.name().unwrap().starts_with("xl/worksheets/sheet") {
+            let mut text = String::new();
+            part.read_to_string(&mut text).unwrap();
+            count += text.matches("tabSelected=\"1\"").count();
+        }
+    }
+    count
+}
+
+// APPEND adds the sheet to an existing workbook and keeps what it holds: here one written
+// straight with the workbook library, with shared strings, a bold font and a date format of
+// its own. A sheet of the same name, case ignored, is replaced where it stands; a workbook that
+// does not exist yet is made; a file that is no workbook is left alone with an error.
+#[test]
+fn append_adds_a_sheet_to_a_workbook_and_replaces_one_of_the_same_name() {
+    let dir = temp_dir("append");
+    let mut book = rust_xlsxwriter::Workbook::new();
+    let sheet = book.add_worksheet();
+    sheet.set_name("Notes").unwrap();
+    let bold = rust_xlsxwriter::Format::new().set_bold();
+    sheet.write_string_with_format(0, 0, "kept", &bold).unwrap();
+    let stamp = rust_xlsxwriter::Format::new().set_num_format("dd/mm/yyyy hh:mm");
+    sheet
+        .write_number_with_format(1, 0, 45_000.25, &stamp)
+        .unwrap();
+    book.save(dir.join("book.xlsx")).unwrap();
+    let mut s = session(&dir);
+    run(
+        &mut s,
+        "SAVE TRANSLATE OUTFILE='book.xlsx' /APPEND /FIELDNAMES /EXCELOPTIONS SHEET='Wave 1' \
+         /KEEP=id name born.",
+    );
+    let path = dir.join("book.xlsx");
+    let mut book: calamine::Xlsx<_> = calamine::open_workbook(&path).unwrap();
+    assert_eq!(book.sheet_names(), ["Notes", "Wave 1"]);
+    let notes = book.worksheet_range("Notes").unwrap();
+    assert_eq!(notes.get_value((0, 0)), Some(&Data::String("kept".into())));
+    match notes.get_value((1, 0)) {
+        Some(Data::DateTime(d)) => assert_eq!(d.as_f64(), 45_000.25),
+        other => panic!("{other:?}"),
+    }
+    let wave = book.worksheet_range("Wave 1").unwrap();
+    assert_eq!(wave.get_value((0, 1)), Some(&Data::String("name".into())));
+    assert_eq!(
+        wave.get_value((3, 1)),
+        Some(&Data::String("Cy \"C\"".into()))
+    );
+    match wave.get_value((1, 2)) {
+        Some(Data::DateTime(d)) => assert_eq!(d.as_f64(), 43_832.0),
+        other => panic!("{other:?}"),
+    }
+    // the added sheet is not selected along with the first, which would group them
+    assert_eq!(selected_sheets(&path), 1);
+    run(
+        &mut s,
+        "SAVE TRANSLATE OUTFILE='book.xlsx' /APPEND /EXCELOPTIONS SHEET='notes' /KEEP=score.",
+    );
+    let mut book: calamine::Xlsx<_> = calamine::open_workbook(&path).unwrap();
+    assert_eq!(book.sheet_names(), ["notes", "Wave 1"]);
+    let notes = book.worksheet_range("notes").unwrap();
+    assert_eq!(notes.get_value((0, 0)), Some(&Data::Float(1.5)));
+    assert!(matches!(notes.get_value((1, 0)), Some(Data::Error(_))));
+    run(
+        &mut s,
+        "GET DATA /TYPE=XLSX /FILE='book.xlsx' /SHEET=NAME 'Wave 1'.",
+    );
+    assert_eq!(
+        numbers(s.dataset().unwrap(), "id"),
+        [Some(1.0), Some(2.0), Some(3.0)]
+    );
+    let mut s = session(&dir);
+    run(
+        &mut s,
+        "SAVE TRANSLATE OUTFILE='new.xlsx' /APPEND /EXCELOPTIONS SHEET='Only'.",
+    );
+    let book: calamine::Xlsx<_> = calamine::open_workbook(dir.join("new.xlsx")).unwrap();
+    assert_eq!(book.sheet_names(), ["Only"]);
+    std::fs::write(dir.join("plain.xlsx"), "not a workbook").unwrap();
+    let message = error(
+        &mut s,
+        "SAVE TRANSLATE OUTFILE='plain.xlsx' /APPEND /EXCELOPTIONS SHEET='x'.",
+    );
+    assert!(message.contains("not a workbook"), "{message}");
+    assert_eq!(text(&dir.join("plain.xlsx")), "not a workbook");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[test]
 fn types_and_options_that_are_refused() {
     let dir = temp_dir("refused");
@@ -321,7 +415,15 @@ fn types_and_options_that_are_refused() {
         ),
         (
             "SAVE TRANSLATE OUTFILE='a.xlsx' /APPEND.",
-            "SAVE TRANSLATE currently writes complete files. APPEND is unavailable",
+            "APPEND needs /EXCELOPTIONS SHEET='name' for the sheet it adds",
+        ),
+        (
+            "SAVE TRANSLATE OUTFILE='a.csv' /APPEND /EXCELOPTIONS SHEET='x'.",
+            "APPEND adds a sheet to a workbook: use /TYPE=XLS /VERSION=12 and a .xlsx file",
+        ),
+        (
+            "SAVE TRANSLATE OUTFILE='a.xlsx' /APPEND /REPLACE /EXCELOPTIONS SHEET='x'.",
+            "APPEND keeps the workbook and adds a sheet, REPLACE overwrites the file: use one of them",
         ),
         (
             "SAVE TRANSLATE OUTFILE='a.csv' /TEXTOPTIONS DELIMITER=',' DECIMAL=COMMA.",

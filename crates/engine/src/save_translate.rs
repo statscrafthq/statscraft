@@ -222,7 +222,7 @@ impl Engine {
         let tables = self.map_tables(&data, &names, &command.options, true, Some(&file_names))?;
         let data = self.file_options(data, &command.options, true)?;
         let path = self.data_output_path(&command.outfile)?;
-        if path.exists() && !command.replace {
+        if !command.append && path.exists() && !command.replace {
             return Err(Error(format!(
                 "SAVE TRANSLATE: {} exists; add /REPLACE to overwrite it",
                 command.outfile
@@ -405,6 +405,12 @@ impl Engine {
         let cases = data.case_count();
         let sheets = cases.div_ceil(per_sheet).max(1);
         let base = command.sheet.as_deref().unwrap_or("Sheet1");
+        let append = command
+            .append
+            .then(|| crate::xlsx_append::Destination::open(path))
+            .transpose()?;
+        let date1904 = append.as_ref().is_some_and(|a| a.date1904);
+        let mut names = crate::xlsx_append::Names::new(base, append.as_ref());
         let mut book = Workbook::new();
         // one Format per Excel number format
         let mut formats: HashMap<String, Format> = HashMap::new();
@@ -423,14 +429,9 @@ impl Engine {
         let xe = |e: rust_xlsxwriter::XlsxError| e.to_string();
         for k in 0..sheets {
             let sheet = book.add_worksheet();
-            let name = match k {
-                0 => base.to_string(),
-                k => {
-                    let suffix = format!(" ({})", k + 1);
-                    let room = 31 - suffix.len();
-                    format!("{}{suffix}", base.chars().take(room).collect::<String>())
-                }
-            };
+            let name = names.next(|skipped| {
+                self.warn(format!("SAVE TRANSLATE skipped existing sheet {skipped}"))
+            });
             sheet.set_name(name).map_err(xe)?;
             if let Some(labels) = command.field_names {
                 for (c, v) in variables.iter().enumerate() {
@@ -470,6 +471,15 @@ impl Engine {
                             };
                             match excel_number(&format, x, shown.trim()) {
                                 Some((value, code)) => {
+                                    let value = if date1904
+                                        && matches!(
+                                            PlainKind::of(&kind(&format)),
+                                            PlainKind::Date | PlainKind::DateTime
+                                        ) {
+                                        value - 1462.0
+                                    } else {
+                                        value
+                                    };
                                     let style = formats
                                         .entry(code.clone())
                                         .or_insert_with(|| Format::new().set_num_format(code));
@@ -500,6 +510,9 @@ impl Engine {
                 }
             }
             sheet.autofit();
+        }
+        if let Some(destination) = append {
+            return destination.save(book.save_to_buffer().map_err(xe)?, base);
         }
         statscraft_data::write_file(path, |file| {
             let mut file = std::io::BufWriter::new(file);

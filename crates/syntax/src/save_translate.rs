@@ -9,10 +9,6 @@ use crate::parser::{PResult, Parser};
 const ODBC: &str = "SAVE TRANSLATE does not export through ODBC";
 const PC: &str = "COMPRESSED and UNCOMPRESSED require the legacy PC file format";
 const UNSUPPORTED: &[(&str, &str)] = &[
-    (
-        "APPEND",
-        "SAVE TRANSLATE currently writes complete files. APPEND is unavailable",
-    ),
     ("CONNECT", ODBC),
     ("ENCRYPTED", ODBC),
     ("UNENCRYPTED", ODBC),
@@ -70,6 +66,7 @@ pub(crate) fn save_translate(p: &mut Parser) -> PResult<Command> {
         decimal_comma: None,
         print_formats: false,
         sheet: None,
+        append: false,
         replace: false,
         options: Vec::new(),
         recode_missing: false,
@@ -147,6 +144,8 @@ pub(crate) fn save_translate(p: &mut Parser) -> PResult<Command> {
             command.sheet = Some(name);
         } else if p.eat_keyword("REPLACE") {
             command.replace = true;
+        } else if p.eat_keyword("APPEND") {
+            command.append = true;
         } else if p.eat_keyword("MAP") {
             command.options.push(FileOption::Map);
         } else if p.eat_keyword("EDITION") {
@@ -242,6 +241,22 @@ pub(crate) fn save_translate(p: &mut Parser) -> PResult<Command> {
             ));
         }
     };
+    if command.append {
+        let problem = if command.kind != TranslateType::Xlsx {
+            Some("APPEND adds a sheet to a workbook: use /TYPE=XLS /VERSION=12 and a .xlsx file")
+        } else if command.sheet.is_none() {
+            Some("APPEND needs /EXCELOPTIONS SHEET='name' for the sheet it adds")
+        } else if command.replace {
+            Some(
+                "APPEND keeps the workbook and adds a sheet, REPLACE overwrites the file: use one of them",
+            )
+        } else {
+            None
+        };
+        if let Some(problem) = problem {
+            return Err(SyntaxError::new(span, problem));
+        }
+    }
     if command.kind == TranslateType::Xlsx && command.encoding.is_some() {
         return Err(SyntaxError::new(
             span,

@@ -539,6 +539,8 @@ pub struct SaveTranslate {
     pub print_formats: bool,
     /// EXCELOPTIONS SHEET
     pub sheet: Option<String>,
+    /// APPEND: the sheet is added to an existing workbook (one of the same name replaced).
+    pub append: bool,
     pub replace: bool,
     /// `/KEEP`, `/DROP` and `/RENAME` in the order written; the active dataset stays as is.
     pub options: Vec<FileOption>,

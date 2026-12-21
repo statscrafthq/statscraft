@@ -184,6 +184,7 @@ mod waller;
 mod wls;
 pub mod workbook;
 pub mod xlsx;
+mod xlsx_append;
 mod xport;
 
 pub use chart::Chart;

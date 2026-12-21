@@ -9,7 +9,7 @@ mod sav;
 pub use sav::Compression as SavCompression;
 
 pub use edit::is_valid_name;
-pub use files::{set_write_mode, write_bytes, write_file};
+pub use files::{real_path, set_write_mode, write_bytes, write_file};
 pub use numbers_in_text::numbers_in_text;
 pub use por::portable_names;
 pub use retype::{NewValues, cut_to};

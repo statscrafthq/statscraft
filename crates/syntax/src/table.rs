@@ -7569,7 +7569,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "SAVE TRANSLATE",
         summary: "Write the active dataset to a CSV or tab-delimited text file, an Excel workbook, a Stata file, a SAS transport file or a dBASE file.",
-        syntax: "SAVE TRANSLATE OUTFILE='path' | handle /TYPE=CSV | TAB | XLS /VERSION=12 | STATA | SAS /VERSION=X | DB3 | DB4 [/REPLACE]\n\
+        syntax: "SAVE TRANSLATE OUTFILE='path' | handle /TYPE=CSV | TAB | XLS /VERSION=12 | STATA | SAS /VERSION=X | DB3 | DB4 [/REPLACE | /APPEND]\n\
                  \x20   [/FIELDNAMES [VALUE=NAMES | LABELS]] [/CELLS=VALUES | LABELS] [/MISSING=IGNORE | RECODE]\n\
                  \x20   [/TEXTOPTIONS [DELIMITER='c'] [QUALIFIER='c'] [DECIMAL=DOT | COMMA] [FORMAT=PLAIN | VARIABLE]]\n\
                  \x20   [/EXCELOPTIONS SHEET='name'] [/ENCODING='name' [BOM=YES | NO]] [/UNSELECTED[=RETAIN | DELETE]]\n\
@@ -7591,7 +7591,12 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  ENCODING as for INSERT; the default is UTF-8 with a byte order mark, which BOM=NO leaves out.\n\
                  Workbook: numbers keep their display format and dates and times are Excel dates;\n\
                  system-missing is #NULL!. EXCELOPTIONS names the sheet (default Sheet1); more cases than a\n\
-                 sheet holds continue on further sheets.\n\
+                 sheet holds continue on further sheets. APPEND requires EXCELOPTIONS SHEET and creates\n\
+                 the workbook if needed. Only the named sheet can be replaced (case ignored). Further\n\
+                 sheets skip occupied names with a warning. APPEND and REPLACE cannot be combined.\n\
+                 Use APPEND with exclusive access. Another program can replace the file during the final\n\
+                 rename. Workbook XML indexes and the new sheets must fit in memory. Replacing a sheet\n\
+                 does not securely erase private data from the entire workbook.\n\
                  Stata: VERSION is the Stata release that reads the file (default 14; 4 and 5 give format\n\
                  105, 6 format 108, 7 format 110 (111 with SE), 8 and 9 format 113, 10 and 11 format 114, 12\n\
                  format 115, 13 format 117, 14 and later format 118).\n\

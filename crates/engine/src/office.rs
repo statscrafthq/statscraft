@@ -518,7 +518,7 @@ fn content_types(overrides: &[(String, &str)]) -> String {
 
 const CHART_TYPE: &str = "drawingml.chart+xml";
 
-fn zip(parts: &[(String, Vec<u8>)]) -> Result<Vec<u8>, Error> {
+pub(crate) fn zip(parts: &[(String, Vec<u8>)]) -> Result<Vec<u8>, Error> {
     let ze = |e: zip::result::ZipError| Error(format!("cannot write the package: {e}"));
     let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let options = zip::write::SimpleFileOptions::default()
