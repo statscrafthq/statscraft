@@ -1229,6 +1229,110 @@ fn contrast_columns_with_opposite_units_keep_both_error_directions() {
 }
 
 #[test]
+fn contrast_joint_test_survives_one_underflowed_hypothesis() {
+    // E = 4 I and H = 2 K' K. The single nonzero root rounds to 1/2.
+    let data = format!("{CONTRAST_DATA}COMPUTE v=e*(x-1).\n");
+    for (k, small) in [("0 1", None), ("1E-200 1", Some(0)), ("1 1E-200", Some(1))] {
+        let (engine, t) = crate::common::engine_run_on(
+            &data,
+            &format!("GLM e v WITH x /LMATRIX=INTERCEPT 1 /KMATRIX={k} /PRINT=ETASQ /DESIGN=x."),
+        );
+        let mv = crate::common::find(&t, "Multivariate Test Results");
+        for (row, expected) in mv.rows.iter().zip([1.0 / 3.0, 2.0 / 3.0, 0.5, 0.5]) {
+            same(crate::common::num(&row[1]), expected, "statistic");
+            same(crate::common::num(&row[2]), 0.25, "joint F");
+            assert_eq!(row[3..5], [Cell::Number(2.0), Cell::Number(1.0)]);
+            same(crate::common::num(&row[5]), (2.0_f64 / 3.0).sqrt(), "p");
+            same(crate::common::num(&row[6]), 1.0 / 3.0, "eta");
+        }
+        let u = crate::common::find(&t, "Univariate Test Results");
+        if let Some(i) = small {
+            assert_eq!(u.rows[i][2], Cell::Empty);
+            assert_eq!(
+                u.rows[i][4..8],
+                [Cell::Empty, Cell::Empty, Cell::Empty, Cell::Empty]
+            );
+            same(crate::common::num(&u.rows[1 - i][5]), 1.0, "other F");
+        } else {
+            assert_eq!(u.rows[0][5..7], [Cell::Number(0.0), Cell::Number(1.0)]);
+        }
+        assert_eq!(
+            engine.warnings().iter().any(|w| w.contains("range")),
+            small.is_some()
+        );
+    }
+}
+
+#[test]
+fn contrast_joint_test_distinguishes_range_loss_from_a_zero_hypothesis() {
+    let data = format!("{CONTRAST_DATA}COMPUTE v=e*(x-1).\n");
+    for k in [
+        "1E-200 1E-200",
+        "1E-170 1E-170",
+        "1E200 1",
+        "1 1E200",
+        "0 0",
+    ] {
+        let (engine, t) = crate::common::engine_run_on(
+            &data,
+            &format!("GLM e v WITH x /LMATRIX=INTERCEPT 1 /KMATRIX={k} /DESIGN=x."),
+        );
+        let zero = k == "0 0";
+        for row in &crate::common::find(&t, "Multivariate Test Results").rows {
+            if zero {
+                assert_eq!(row[2], Cell::Number(0.0));
+                assert_eq!(row[5], Cell::Number(1.0));
+            } else {
+                assert_eq!(row[2], Cell::Empty, "{k}");
+                assert_eq!(row[5], Cell::Empty, "{k}");
+            }
+        }
+        assert_eq!(engine.warnings().iter().any(|w| w.contains("range")), !zero);
+    }
+}
+
+#[test]
+fn contrast_joint_test_keeps_f_when_the_root_overflows() {
+    // The root is k^2 / 2, but F = k^2 / 4 still fits.
+    let (engine, t) = crate::common::engine_run_on(
+        &format!("{CONTRAST_DATA}COMPUTE v=e*(x-1).\n"),
+        "GLM e v WITH x /LMATRIX=INTERCEPT 1 /KMATRIX=2E154 1 /PRINT=ETASQ /DESIGN=x.",
+    );
+    let mv = crate::common::find(&t, "Multivariate Test Results");
+    for row in &mv.rows {
+        same(crate::common::num(&row[2]), 1e308, "F");
+        same(crate::common::num(&row[5]), 0.5_f64.sqrt() * 1e-154, "p");
+        assert_eq!(row[6], Cell::Number(1.0));
+    }
+    assert_eq!(mv.rows[0][1], Cell::Number(1.0));
+    same(crate::common::num(&mv.rows[1][1]), 5e-309, "Wilks");
+    assert_eq!(mv.rows[2][1], Cell::Empty);
+    assert_eq!(mv.rows[3][1], Cell::Empty);
+    assert!(engine.warnings().iter().any(|w| w.contains("range")));
+}
+
+#[test]
+fn contrast_joint_test_can_resolve_a_difference_lost_by_each_marginal_test() {
+    // In the orthogonal coordinates e and v-e the targets are k and -2k.
+    // With k=2^-545 the root is 2^-1091 + 2^-1061, and F is half the root.
+    let k = 2.0_f64.powi(-545);
+    let (engine, t) = crate::common::engine_run_on(
+        &format!("{CONTRAST_DATA}COMPUTE v=e+e*(x-1)*2**(-14).\n"),
+        &format!("GLM e v WITH x /LMATRIX=INTERCEPT 1 /KMATRIX={k:E} -{k:E} /DESIGN=x."),
+    );
+    let mv = crate::common::find(&t, "Multivariate Test Results");
+    for row in &mv.rows {
+        assert_eq!(row[2], Cell::Number(f64::from_bits(4096)));
+        assert_eq!(row[5], Cell::Number(1.0));
+    }
+    assert_eq!(mv.rows[3][1], Cell::Number(f64::from_bits(8192)));
+    let u = crate::common::find(&t, "Univariate Test Results");
+    assert_eq!(u.rows[0][5], Cell::Empty);
+    assert_eq!(u.rows[1][5], Cell::Empty);
+    assert!(engine.warnings().iter().any(|w| w.contains("range")));
+}
+
+#[test]
 fn contrast_error_keeps_the_residual_after_an_exact_fit() {
     for (responses, m) in [("u v", "1E150 1E-20"), ("v u", "1E-20 1E150")] {
         check_small_residual(responses, m);

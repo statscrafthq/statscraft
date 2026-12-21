@@ -6237,32 +6237,19 @@ fn custom_tests(
             }
         })
         .collect();
-    let mut ssh = h_scaled.clone();
     let mut error = se_m.clone();
-    for (i, row) in ssh.iter_mut().enumerate() {
+    for (i, row) in error.iter_mut().enumerate() {
         reference[i] = scale(reference[i], -2 * balance[i]);
         for (j, x) in row.iter_mut().enumerate() {
-            let shift = balance[i] + balance[j];
-            error[i][j] = scale(error[i][j], -shift);
-            let e = d_units[i] + d_units[j] - shift;
-            *x = if i == j {
-                restore(*x, e).unwrap_or(f64::NAN)
-            } else {
-                scale(*x, e)
-            };
+            *x = scale(*x, -balance[i] - balance[j]);
         }
     }
     // Align only the sum. Rounding either fraction first can erase its
     // complement, and H itself may exceed the range in the units of E.
-    let ratios = |c: usize| {
-        let (h, e) = (h_scaled[c][c], se_m[c][c]);
+    let ratios = |h: f64, e: f64, units: i32| {
         let (he, ee) = (exponent(h), exponent(e));
         let (h, e) = (scale(h, -he), scale(e, -ee));
-        let shift = if h == 0.0 {
-            0
-        } else {
-            he + 2 * d_units[c] - ee
-        };
+        let shift = if h == 0.0 { 0 } else { he + units - ee };
         let total = scale(h, shift.min(0)) + scale(e, (-shift).min(0));
         [
             (h / total, shift.min(0)),
@@ -6270,8 +6257,10 @@ fn custom_tests(
             (h / e, shift),
         ]
     };
+    let marginal = |c: usize| ratios(h_scaled[c][c], se_m[c][c], 2 * d_units[c]);
     let tests = |c: usize| {
-        let (h, e) = (ssh[c][c], error[c][c]);
+        let h = restore(h_scaled[c][c], 2 * (d_units[c] - balance[c])).unwrap_or(f64::NAN);
+        let e = error[c][c];
         let f = (h / df as f64) / (e / dfe);
         let lost = df > 0 && dfe > 0.0 && e > 0.0 && (!f.is_finite() || (f == 0.0 && h != 0.0));
         let sources = [
@@ -6301,7 +6290,7 @@ fn custom_tests(
             range_loss.set(true);
         }
         if flags.etasq && df > 0 && dfe > 0.0 && e > 0.0 {
-            let (eta, shift) = ratios(c)[0];
+            let (eta, shift) = marginal(c)[0];
             result.rows[0][6] = number(restore(eta, shift));
         }
         for (row, (ss, df, units)) in result.rows.iter_mut().zip([
@@ -6324,11 +6313,9 @@ fn custom_tests(
     let single = names.len() == 1 && df > 0 && dfe > 0.0 && error[0][0] > 0.0;
     let included = |i: usize| has_error_variance(error[i][i], reference[i]);
     let no_error_rank = single && !included(0);
-    let multi = if single && !no_error_rank {
-        // All four tests reduce to the same F. Recovering it from a
-        // rounded Wilks value of one would erase a small positive root.
-        let [pillai, wilks, root] = ratios(0).map(|(x, shift)| restore(x, shift));
-        let test = &tables[0].rows[0];
+    // With one root all four tests share F. Recovering it from a
+    // rounded Wilks value of one would erase a small positive root.
+    let one_root = |[pillai, wilks, root]: [Option<f64>; 3], common: Vec<Cell>| {
         [
             ("Pillai's Trace", pillai),
             ("Wilks' Lambda", wilks),
@@ -6337,36 +6324,76 @@ fn custom_tests(
         ]
         .into_iter()
         .map(|(name, value)| {
-            let mut row = vec![
-                text(name),
-                number(value),
-                test[4].clone(),
-                number(Some(df as f64)),
-                number(Some(dfe)),
-            ];
-            row.extend_from_slice(&test[5..]);
+            let mut row = vec![text(name), number(value)];
+            row.extend_from_slice(&common);
             row
         })
         .collect()
+    };
+    let multi = if single && !no_error_rank {
+        let test = &tables[0].rows[0];
+        let mut common = vec![test[4].clone(), number(Some(df as f64)), number(Some(dfe))];
+        common.extend_from_slice(&test[5..]);
+        one_root(marginal(0).map(|(x, shift)| restore(x, shift)), common)
     } else {
-        // Only the directions retained by the error rank test enter the roots.
+        // A joint root can be in range even when every diagonal ratio
+        // underflows. Give all of H one common multiplier until after whitening.
+        let unit = (0..names.len())
+            .filter(|&i| included(i) && h_scaled[i][i] > 0.0)
+            .map(|i| marginal(i)[2].1)
+            .max()
+            .unwrap_or(0);
+        let mut ssh = h_scaled;
+        for (i, row) in ssh.iter_mut().enumerate() {
+            for (j, x) in row.iter_mut().enumerate() {
+                *x = scale(*x, d_units[i] + d_units[j] - balance[i] - balance[j] - unit);
+            }
+        }
         let finite = ssh.iter().enumerate().all(|(i, row)| {
             row.iter()
                 .enumerate()
                 .all(|(j, x)| x.is_finite() || !included(i) || !included(j))
         });
-        multivariate_rows(
-            &ssh,
-            &error,
-            &reference,
-            if !no_error_rank && finite {
-                df as f64
+        if no_error_rank || !finite {
+            multivariate_rows(&ssh, &error, &reference, f64::NAN, dfe, flags)
+        } else {
+            let (mut roots, rank) = relative_eigenvalues(&ssh, &error, &reference);
+            let peak = roots.first().copied().unwrap_or(0.0);
+            if df.min(rank) == 1 && dfe >= rank as f64 {
+                let df1 = df.max(rank) as f64;
+                let df2 = dfe - rank as f64 + 1.0;
+                let values = ratios(peak, 1.0, unit).map(|(x, shift)| restore(x, shift));
+                let f = restore(peak * (df2 / df1), unit);
+                let p = f.and_then(|f| {
+                    if (df1 * f).is_finite() {
+                        Some(f_p(f, df1, df2))
+                    } else {
+                        // Wilks is the beta argument even when df1 * F overflows.
+                        values[1].map(|w| crate::dist::beta_i(df2 / 2.0, df1 / 2.0, w))
+                    }
+                });
+                let mut common = vec![number(f), number(Some(df1)), number(Some(df2)), number(p)];
+                if flags.etasq {
+                    common.push(number(values[0]));
+                }
+                if flags.opower {
+                    let lambda = restore(peak * df2, unit);
+                    common.push(number(lambda));
+                    common.push(number(
+                        lambda.map(|v| power_lambda(v, df1, df2, flags.alpha)),
+                    ));
+                }
+                one_root(values, common)
+            } else if restore(peak, unit).is_none() {
+                multivariate_rows(&ssh, &error, &reference, f64::NAN, dfe, flags)
             } else {
-                f64::NAN
-            },
-            dfe,
-            flags,
-        )
+                for root in &mut roots {
+                    *root = scale(*root, unit);
+                }
+                let stats = multivariate_statistics(&roots, rank, df as f64, dfe);
+                multivariate_stat_rows(stats, df as f64, flags)
+            }
+        }
     };
     out.push(table(
         "Multivariate Test Results",
@@ -6488,6 +6515,15 @@ pub(crate) fn multivariate(
     ne: f64,
 ) -> Vec<(&'static str, f64, f64, f64, f64, f64)> {
     let (lambdas, re) = relative_eigenvalues(sh, se, reference);
+    multivariate_statistics(&lambdas, re, l, ne)
+}
+
+fn multivariate_statistics(
+    lambdas: &[f64],
+    re: usize,
+    l: f64,
+    ne: f64,
+) -> Vec<(&'static str, f64, f64, f64, f64, f64)> {
     let re = re as f64;
     let s = l.min(re);
     let m = ((re - l).abs() - 1.0) / 2.0;
@@ -7906,7 +7942,15 @@ fn multivariate_rows(
         })
         .into();
     }
-    multivariate(sh, se, reference, l, ne)
+    multivariate_stat_rows(multivariate(sh, se, reference, l, ne), l, flags)
+}
+
+fn multivariate_stat_rows(
+    stats: Vec<(&'static str, f64, f64, f64, f64, f64)>,
+    l: f64,
+    flags: &Flags,
+) -> Vec<Vec<Cell>> {
+    stats
         .into_iter()
         .map(|(stat, value, f, df1, df2, eta)| {
             let ok = l > 0.0 && df1 > 0.0 && df2 > 0.0 && f.is_finite();
