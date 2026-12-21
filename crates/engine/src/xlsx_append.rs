@@ -842,6 +842,17 @@ impl Package {
         }) {
             return Err(SIGNED.into());
         }
+        let mut defaults = HashSet::new();
+        for n in types
+            .root_element()
+            .children()
+            .filter(|n| n.has_tag_name((CT, "Default")))
+        {
+            attr(n, "ContentType")?;
+            if !defaults.insert(attr(n, "Extension")?.to_ascii_lowercase()) {
+                return Err(BAD.into());
+            }
+        }
         let mut overrides = HashMap::new();
         for n in types
             .root_element()
@@ -2059,6 +2070,22 @@ mod tests {
             assert_eq!(path.metadata().unwrap().modified().unwrap(), modified);
         }
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn duplicate_default_types_leave_the_workbook_untouched() {
+        for extension in ["rels", "ReLs", "XML"] {
+            let mut p = Package::read(&book(&["Dock", "Pier"])).unwrap();
+            let extra = format!(
+                "<Default Extension='{extension}' ContentType='application/octet-stream'/>"
+            );
+            let xml = p
+                .text(TYPES)
+                .unwrap()
+                .replace("</Types>", &format!("{extra}</Types>"));
+            p.set(TYPES, xml);
+            assert_invalid_sheet(&p, extension);
+        }
     }
 
     #[test]
