@@ -1830,6 +1830,50 @@ fn narrow_normal_fits_follow_the_nearest_distinct_sites() {
 }
 
 #[test]
+fn normal_weights_distinguish_close_sites_from_far_away() {
+    for sign in [1., -1.] {
+        let mut rows = [(0., 1), (1., 8), (2., 3), (3., 7), (1e20, 5)];
+        for _ in 0..2 {
+            let input: String = rows
+                .iter()
+                .map(|(x, y)| format!("{:e} {y}\n", sign * x))
+                .collect();
+            let paths = narrow_normal(&input, "1");
+            // At distance 1e18, only the nearest two distinct sites contribute to the slope.
+            let [x, y] = xy(&paths[0])[if sign > 0. { 1 } else { 99 }];
+            assert!((y / (4. * x.abs() - 5.) - 1.).abs() < 1e-12, "{x} {y}");
+            rows.reverse();
+        }
+    }
+}
+
+#[test]
+fn origin_bands_at_zero_keep_only_individual_variation() {
+    for (lo, hi) in [(-1., 2.), (-2., 1.), (-1., 1.), (-1e-20, 2.), (-2., 1e-20)] {
+        let chart = one(&format!(
+            "DATA LIST FREE /x y.\nBEGIN DATA\n{lo:e} 0\n0 3\n{hi:e} 0\nEND DATA.\nIGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /FITLINE METHOD=ORIGIN LINEAR INTERVAL=MEAN INDIVIDUAL."
+        ));
+        let Some(Plot::Points { paths, .. }) = chart.plot else {
+            panic!()
+        };
+        assert_eq!(paths.len(), 4);
+        for (i, p) in paths.iter().enumerate() {
+            let edge = xy(p);
+            assert_eq!(edge.len(), 51);
+            assert_eq!([edge[0][0], edge[50][0]], [lo, hi]);
+            assert!(edge.windows(2).all(|pair| pair[0][0] < pair[1][0]));
+            let y = edge.iter().find(|p| p[0] == 0.).expect("origin")[1];
+            if i < 2 {
+                assert_eq!(y, 0.);
+            } else {
+                let half = 3.0 * 0.95 / (1.0 - 0.95_f64.powi(2)).sqrt();
+                assert!((y - if i == 2 { -half } else { half }).abs() < 1e-10);
+            }
+        }
+    }
+}
+
+#[test]
 fn origin_fit_and_intervals_span_a_constant_predictor() {
     for x in [2.0_f64, -2.0] {
         let span = [x - x.abs() / 2.0, x + x.abs() / 2.0];

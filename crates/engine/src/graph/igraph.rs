@@ -592,6 +592,17 @@ mod wide {
         if n.sign() == Sign::Minus { -v } else { v }
     }
 
+    // The common binary unit cancels between squared distances and bandwidth squared.
+    pub(super) fn distance_difference(a: f64, b: f64, x: f64) -> BigInt {
+        let (a, b) = (units(a), units(b));
+        (&a - &b) * (a + b - (units(x) << 1usize))
+    }
+
+    pub(super) fn normal_weight(a: f64, b: f64, x: f64, h: f64) -> f64 {
+        let h = units(h);
+        (-ratio(distance_difference(a, b, x), &(&h * &h), -1)).exp()
+    }
+
     pub(super) fn mean(values: impl ExactSizeIterator<Item = f64> + Clone) -> f64 {
         if needed(values.clone()) {
             let n = BigInt::from(values.len());
@@ -933,38 +944,53 @@ fn within_support(h: f64, kernel: IgraphKernel) -> impl Fn(f64, f64, f64) -> boo
 /// A Gaussian has positive weight at every site. Normalize the other sites
 /// separately so their common weight can cancel from the slope even if it underflows.
 fn normal_fit(points: &[&Point], x0: f64, h: f64, exact: bool) -> Option<f64> {
-    // Halve overflowing distances, leaving even the smallest bandwidth intact.
-    let scale = if points.iter().any(|p| !(p.x - x0).is_finite()) {
-        0.5
-    } else {
-        1.0
+    let distance = |x: f64| (x - x0).abs();
+    let compare = |&a: &f64, &b: &f64| {
+        distance(a).total_cmp(&distance(b)).then_with(|| {
+            if a == b {
+                return std::cmp::Ordering::Equal;
+            }
+            wide::distance_difference(a, b, x0)
+                .cmp(&num_bigint::BigInt::ZERO)
+                .then_with(|| a.total_cmp(&b))
+        })
     };
-    let distance = |x: f64| (x * scale - x0 * scale).abs();
-    let site = points.iter().map(|p| p.x).min_by(|&a, &b| {
-        distance(a)
-            .total_cmp(&distance(b))
-            .then_with(|| a.total_cmp(&b))
-    })?;
+    let site = points.iter().map(|p| p.x).min_by(compare)?;
     let second = points
         .iter()
-        .filter(|p| p.x != site)
-        .map(|p| distance(p.x))
-        .reduce(f64::min)?;
-    let relative = |d: f64, nearest: f64| {
-        if d == nearest {
-            1.0
-        } else {
-            (-0.5 / (scale * scale) * ((d - nearest) / h) * (d / h + nearest / h)).exp()
+        .map(|p| p.x)
+        .filter(|&x| x != site)
+        .min_by(compare)?;
+    let relative = |x: f64, nearest: f64| {
+        if x == nearest {
+            return 1.0;
         }
+        let (d, near) = (distance(x), distance(nearest));
+        // On the same side subtract the sites directly. Across the center,
+        // close distances may cancel even when the sites are far apart.
+        let same_side = (x < x0) == (nearest < x0);
+        if !d.is_finite() || (!same_side && near >= d * 0.5) {
+            return wide::normal_weight(x, nearest, x0, h);
+        }
+        let gap = if same_side {
+            (x - nearest).abs()
+        } else {
+            d - near
+        };
+        let sum = d / h + near / h;
+        if !sum.is_finite() && gap < h {
+            return wide::normal_weight(x, nearest, x0, h);
+        }
+        (-0.5 * (gap / h) * sum).exp()
     };
-    let mass = relative(second, distance(site));
+    let mass = relative(second, site);
     let samples: Vec<_> = points
         .iter()
         .filter_map(|&p| {
             let w = if p.x == site {
                 1.0
             } else {
-                relative(distance(p.x), second)
+                relative(p.x, second)
             };
             (w > 0.0).then_some((p, w))
         })
@@ -1349,7 +1375,17 @@ fn fitted(
             note.push_str(", residual variance outside the numeric range, no bands");
         } else {
             let t = crate::dist::t_quantile((100.0 - bands.level) / 200.0, df);
-            let xs = grid(span, 50);
+            let mut xs = grid(span, 50);
+            // The mean band of a line through zero has a corner at the origin.
+            if origin && span[0] < 0.0 && span[1] > 0.0 {
+                let right = xs.partition_point(|&x| x < 0.0);
+                let nearest = if -xs[right - 1] < xs[right] {
+                    right - 1
+                } else {
+                    right
+                };
+                xs[nearest.clamp(1, 49)] = 0.0;
+            }
             let mut missing = false;
             for (wanted, individual) in [(bands.mean, false), (bands.individual, true)] {
                 if !wanted {
