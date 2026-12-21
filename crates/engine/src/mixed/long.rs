@@ -21,6 +21,7 @@
 //! the upper triangle of T N^-1 for ARMA11 by a backward recurrence.
 
 use super::{Dual, Model, Num, What, seeded};
+use crate::expr::scaled_sum;
 use statscraft_syntax::CovType;
 
 /// Whether a REPEATED subject of more than `LARGEST_GROUP` cases can have this structure:
@@ -37,7 +38,7 @@ fn compound<T: Num>(covtype: CovType, th: &impl Fn(usize) -> T) -> (T, T) {
     match covtype {
         CovType::Cs => (th(0), th(1)),
         // CSR: sigma^2 on the diagonal and sigma^2 rho off it
-        _ => (th(0) - th(0).mul(th(1)), th(0).mul(th(1))),
+        _ => (th(0).mul(T::of(1.0) - th(1)), th(0).mul(th(1))),
     }
 }
 
@@ -269,8 +270,24 @@ impl Long {
             CovType::Cs | CovType::Csr => {
                 let (c, d) = compound(self.covtype, &|k| self.th[k]);
                 let m = w.len() as f64;
-                let shift = d / (c + m * d) * w.iter().sum::<f64>();
-                w.iter().map(|x| (x - shift) / c).collect()
+                let common = c + m * d;
+                if m * d <= c {
+                    // A small common shift preserves sparse entries near the diagonal.
+                    let shift = if d == 0.0 {
+                        0.0
+                    } else {
+                        d / common * scaled_sum(w.iter().copied())
+                    };
+                    w.iter().map(|x| (x - shift) / c).collect()
+                } else {
+                    // Keep the part of the mean below one ulp separate before dividing by c.
+                    let center = scaled_sum(w.iter().map(|x| x / m));
+                    let delta = scaled_sum(w.iter().flat_map(|&x| [x, -center])) / m;
+                    let level = (center + delta) / common;
+                    w.iter()
+                        .map(|x| ((x - center) - delta) / c + level)
+                        .collect()
+                }
             }
             _ => {
                 let inner = tri_solve(&self.n[1], &self.n_piv, &w);
@@ -376,6 +393,74 @@ impl Long {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn check_compound(covtype: CovType, variance: f64, parameter: f64) {
+        let m = 2048;
+        let block = Long {
+            covtype,
+            order: (0..m).collect(),
+            root_g: vec![1.0; m],
+            gaps: vec![1; m - 1],
+            th: vec![variance, parameter],
+            start: 0,
+            t: [vec![], vec![]],
+            n: [vec![], vec![]],
+            n_piv: vec![],
+            logdet: 0.0,
+        };
+        let (contrast, common) = match covtype {
+            CovType::Cs => (variance, variance + m as f64 * parameter),
+            _ => (
+                variance * (1.0 - parameter),
+                variance * (1.0 + (m - 1) as f64 * parameter),
+            ),
+        };
+        for (base, step) in [(1.0, 0.0), (0.1, 0.0), (2_f64.powi(40), 2_f64.powi(-12))] {
+            // Equal halves have opposite contrasts, even when the midpoint rounds to base.
+            let mut v = vec![base; m];
+            v[m / 2..].fill(base + step);
+            let mean = base / common + (step / 2.0) / common;
+            for (i, x) in block.solve(&v).into_iter().enumerate() {
+                let half = (step / 2.0) / contrast;
+                let expected = if i < m / 2 { mean - half } else { mean + half };
+                assert!(
+                    (x - expected).abs() <= 8.0 * f64::EPSILON * expected.abs(),
+                    "{base} + {step}: {x} vs {expected}"
+                );
+            }
+        }
+        if parameter.abs() < f64::EPSILON {
+            let mut v = vec![0.0; m];
+            v[0] = 2_f64.powi(50);
+            v[1] = 1.0;
+            let x = block.solve(&v);
+            let coupling = if covtype == CovType::Cs {
+                parameter
+            } else {
+                variance * parameter
+            };
+            let shift = coupling * (v[0] + v[1]) / common;
+            assert_eq!(x[1], (1.0 - shift) / contrast);
+            assert_eq!(x[2], -shift / contrast);
+        }
+    }
+
+    #[test]
+    fn cs_keeps_the_intercept_and_small_contrasts() {
+        check_compound(CovType::Cs, 2_f64.powi(-44), 1.0);
+        for d in [0.0, 2_f64.powi(-70)] {
+            check_compound(CovType::Cs, 1.0, d);
+        }
+    }
+
+    #[test]
+    fn csr_keeps_the_intercept_and_small_contrasts() {
+        check_compound(CovType::Csr, 1.0, 1.0 - 2_f64.powi(-44));
+        check_compound(CovType::Csr, 1.5, 1.0 - f64::EPSILON);
+        for rho in [0.0, 2_f64.powi(-70)] {
+            check_compound(CovType::Csr, 1.0, rho);
+        }
+    }
 
     /// Covariances evaluated directly at each observed lag.
     fn dense(arma: bool, th: &[f64], levels: &[usize]) -> Vec<Vec<f64>> {

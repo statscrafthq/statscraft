@@ -5424,9 +5424,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  Each RANDOM adds one covariance block per subject, the same for all; subjects and RANDOM subcommands\n\
                  are independent, and INTERCEPT is never implied there. Without SUBJECT the whole file is one\n\
                  subject. REPEATED orders the levels of its variables and gives each SUBJECT (required) a residual\n\
-                 block; without it the residuals share one variance. A REPEATED subject of more than 2000 cases\n\
-                 needs COVTYPE ID, DIAG, VC, AR1, ARMA11, CS or CSR: those are fitted without forming its block,\n\
-                 while every other structure is formed in full there. A RANDOM subject variable\n\
+                 block; without it the residuals share one variance. For a REPEATED subject with more than 2000 cases,\n\
+                 choose ID, DIAG, VC, AR1, ARMA11, CS or CSR. These structures avoid storing the full residual\n\
+                 matrix. A RANDOM subject variable\n\
                  must also be a REPEATED subject variable. COVTYPE is VC on RANDOM (one variance per effect) and DIAG on REPEATED\n\
                  (one variance per level; VC there means DIAG). Other types: ID (one variance), UN (unstructured), CS\n\
                  (a common covariance plus a diagonal offset), CSR (one variance, one correlation), AR1 (first-order\n\
