@@ -302,16 +302,24 @@ fn copy_range(input: &mut BufReader<File>, range: Range<u64>, out: &mut impl Wri
     Ok(())
 }
 
+// The streaming reader resolves prefixes but leaves references in the namespace URI.
+fn main_namespace(ns: quick_xml::name::ResolveResult<'_>) -> Result<bool> {
+    use quick_xml::name::{Namespace, ResolveResult};
+    match ns {
+        ResolveResult::Bound(Namespace(uri)) => {
+            Ok(uri == MAIN || quick_xml::escape::unescape(uri).map_err(err)? == MAIN)
+        }
+        ResolveResult::Unbound => Ok(false),
+        ResolveResult::Unknown(_) => Err(BAD.into()),
+    }
+}
+
 fn scan_xml(
     input: impl Read,
     kind: &str,
     mut index: Option<&mut StringIndex>,
 ) -> Result<SheetProperties> {
-    use quick_xml::{
-        NsReader,
-        events::Event,
-        name::{Namespace, ResolveResult},
-    };
+    use quick_xml::{NsReader, events::Event, name::ResolveResult};
     let mut input = BufReader::new(input);
     let offset = if input.fill_buf().map_err(err)?.starts_with(b"\xef\xbb\xbf") {
         input.consume(3);
@@ -332,10 +340,7 @@ fn scan_xml(
         let (ns, event) = reader.read_resolved_event_into(&mut buf).map_err(err)?;
         match &event {
             Event::Start(tag) | Event::Empty(tag) => {
-                if matches!(ns, ResolveResult::Unknown(_)) {
-                    return Err(BAD.into());
-                }
-                let main = ns == ResolveResult::Bound(Namespace(MAIN));
+                let main = main_namespace(ns)?;
                 for attr in tag.attributes() {
                     let attr = attr.map_err(err)?;
                     quick_xml::escape::unescape(&attr.value).map_err(err)?;
@@ -418,7 +423,7 @@ fn scan_xml(
             Event::End(tag) => {
                 if depth == 2
                     && tag.local_name().as_ref() == "si"
-                    && ns == ResolveResult::Bound(Namespace(MAIN))
+                    && main_namespace(ns)?
                     && let Some(ix) = index.as_deref_mut()
                 {
                     ix.items.last_mut().ok_or(BAD)?.end = offset + reader.buffer_position();
@@ -449,7 +454,6 @@ fn shared_cells(
     use quick_xml::{
         NsReader, Writer,
         events::{BytesText, Event},
-        name::{Namespace, ResolveResult},
     };
     let mut reader = NsReader::from_reader(BufReader::new(input));
     let mut writer = Writer::new(output);
@@ -468,7 +472,7 @@ fn shared_cells(
                 if value.is_some() {
                     return Err(BAD.into());
                 }
-                if ns == ResolveResult::Bound(Namespace(MAIN)) {
+                if main_namespace(ns)? {
                     match tag.local_name().as_ref() {
                         "c" => {
                             let is_shared = match tag.try_get_attribute("t").map_err(err)? {
@@ -1775,6 +1779,52 @@ mod tests {
         let out = Package::read(&fs::read(&path).unwrap()).unwrap();
         assert!(out.text(key).is_err());
         assert_eq!(out.text(TYPES).unwrap(), expected);
+    }
+
+    #[test]
+    fn escaped_namespace_uris_keep_live_strings_during_compaction() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("channels.xlsx");
+        let mut workbook = Workbook::new();
+        for (name, value) in [("Dock", "discard"), ("Pier", "retain")] {
+            let sheet = workbook.add_worksheet();
+            sheet.set_name(name).unwrap();
+            sheet.write_string(0, 0, value).unwrap();
+        }
+        let mut p = Package::read(&workbook.save_to_buffer().unwrap()).unwrap();
+        let decimal = MAIN.replace("main", "ma&#105;n");
+        let hex = MAIN.replace("main", "ma&#x69;n");
+        let sheet = "xl/worksheets/sheet2.xml";
+        let strings = "xl/sharedStrings.xml";
+        let xml = format!(
+            "<worksheet xmlns='{MAIN}' xmlns:q='urn:other'><sheetData xmlns='{decimal}'><row>\
+             <c t='s'><v>1</v></c><q:c xmlns:q='{hex}' t='s'><q:v>1</q:v></q:c>\
+             </row></sheetData></worksheet>"
+        );
+        p.set(sheet, xml.clone());
+        let live = format!("<q:si xmlns:q='{decimal}'><q:t>retain</q:t></q:si>");
+        for (uri, item) in [
+            (MAIN, "<si><t>retain</t></si>"),
+            (hex.as_str(), live.as_str()),
+        ] {
+            p.set(
+                strings,
+                format!(
+                    "<sst xmlns='{uri}' count='3' uniqueCount='2'><si><t>discard</t></si>{item}</sst>"
+                ),
+            );
+            fs::write(&path, crate::office::zip(&p.parts).unwrap()).unwrap();
+            Destination::open(&path)
+                .unwrap()
+                .save(book(&["Dock"]), "Dock")
+                .unwrap();
+            let out = Package::read(&fs::read(&path).unwrap()).unwrap();
+            assert_eq!(out.text(sheet).unwrap(), xml.replace(">1<", ">0<"));
+            assert_eq!(
+                out.text(strings).unwrap(),
+                format!("<sst xmlns='{uri}' count='2' uniqueCount='1'>{item}</sst>")
+            );
+        }
     }
 
     #[test]
