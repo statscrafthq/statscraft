@@ -76,7 +76,7 @@ impl Destination {
         dest.names = package
             .sheets()?
             .into_iter()
-            .map(|s| s.name.to_lowercase())
+            .map(|s| sheet_key(&s.name))
             .collect();
         drop(doc);
         dest.old = Some((file, meta, original, package));
@@ -137,6 +137,22 @@ impl Destination {
     }
 }
 
+// Use one representative per simple case class. Expanding one letter into
+// several could replace a different sheet, for example "SS" in place of "ß".
+fn sheet_key(name: &str) -> String {
+    use regex_syntax::hir::{ClassUnicode, ClassUnicodeRange};
+    name.chars()
+        .map(|c| {
+            if c.is_ascii() {
+                return c.to_ascii_uppercase();
+            }
+            let mut class = ClassUnicode::new([ClassUnicodeRange::new(c, c)]);
+            class.case_fold_simple();
+            class.ranges()[0].start()
+        })
+        .collect()
+}
+
 pub(crate) struct Names<'a> {
     base: &'a str,
     used: HashSet<String>,
@@ -154,7 +170,7 @@ impl<'a> Names<'a> {
     pub fn next(&mut self, mut warn: impl FnMut(&str)) -> String {
         if self.number == 0 {
             self.number = 1;
-            self.used.insert(self.base.to_lowercase());
+            self.used.insert(sheet_key(self.base));
             return self.base.to_string();
         }
         loop {
@@ -167,7 +183,7 @@ impl<'a> Names<'a> {
                     .take(31 - suffix.len())
                     .collect::<String>()
             );
-            if self.used.insert(name.to_lowercase()) {
+            if self.used.insert(sheet_key(&name)) {
                 return name;
             }
             warn(&name);
@@ -918,7 +934,7 @@ impl Package {
             let link = links
                 .remove(n.attribute((REL, "id")).ok_or(BAD)?)
                 .ok_or(BAD)?;
-            if !internal(link) || id == 0 || !ids.insert(id) || !names.insert(name.to_lowercase()) {
+            if !internal(link) || id == 0 || !ids.insert(id) || !names.insert(sheet_key(name)) {
                 return Err(BAD.into());
             }
             let path = target("xl", attr(link, "Target")?)?;
@@ -1160,9 +1176,8 @@ impl Package {
             vec![]
         };
         for (index, s) in fresh.iter().enumerate() {
-            let existing = old
-                .iter()
-                .find(|o| o.name.to_lowercase() == s.name.to_lowercase());
+            let key = sheet_key(&s.name);
+            let existing = old.iter().find(|o| sheet_key(&o.name) == key);
             if index == 0 {
                 self.reconcile_strings(&old, existing.map(|s| s.path.as_str()), dir)?;
             }
@@ -1509,6 +1524,30 @@ mod tests {
         assert_eq!(skipped, ["tide (2)", "tide (4)"]);
         assert!(dest.save(book(&["tide", "Tide (2)"]), "tide").is_err());
         assert_eq!(fs::read(path).unwrap(), bytes);
+    }
+
+    #[test]
+    fn worksheet_case_matching_keeps_distinct_names_and_skips_taken_suffixes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ports.xlsx");
+        fs::write(&path, book(&["ΟΣ", "ος (2)", "SS"])).unwrap();
+        let dest = Destination::open(&path).unwrap();
+        let mut names = Names::new("οσ", Some(&dest));
+        assert_eq!(names.next(|_| panic!()), "οσ");
+        let mut skipped = vec![];
+        assert_eq!(names.next(|s| skipped.push(s.to_string())), "οσ (3)");
+        assert_eq!(skipped, ["οσ (2)"]);
+        dest.save(book(&["οσ", "οσ (3)"]), "οσ").unwrap();
+        Destination::open(&path)
+            .unwrap()
+            .save(book(&["ß"]), "ß")
+            .unwrap();
+        let mut p = Package::read(&fs::read(&path).unwrap()).unwrap();
+        let names: Vec<_> = p.sheets().unwrap().into_iter().map(|s| s.name).collect();
+        assert_eq!(names, ["οσ", "ος (2)", "SS", "οσ (3)", "ß"]);
+        let duplicate = p.text(BOOK).unwrap().replace("ος (2)", "ος");
+        p.set(BOOK, duplicate);
+        assert_invalid_sheet(&p, "ος");
     }
 
     #[test]

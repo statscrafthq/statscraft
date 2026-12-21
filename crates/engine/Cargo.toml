@@ -43,6 +43,8 @@ calamine = { version = "0.38.0", default-features = false }
 zip = { version = "9.5.0", default-features = false, features = ["deflate"] }
 # MIT OR Apache-2.0; namespace-aware workbook edits
 roxmltree = "0.21.2"
+# MIT OR Apache-2.0; Unicode simple case folding for worksheet names
+regex-syntax = { version = "0.8.11", default-features = false, features = ["unicode-case"] }
 # MIT; stream existing worksheet XML and verify the locked file identity
 quick-xml = "0.42.0"
 same-file = "1.0.6"

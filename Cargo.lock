@@ -4571,6 +4571,7 @@ dependencies = [
  "pdf-writer",
  "quick-xml 0.42.0",
  "rayon",
+ "regex-syntax",
  "resvg",
  "roxmltree",
  "rust_xlsxwriter",
