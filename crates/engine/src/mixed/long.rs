@@ -44,45 +44,30 @@ impl Scaled {
         Self(scale(x, -e), e)
     }
 
-    fn times(self, x: f64, shift: i32) -> f64 {
+    fn times(self, x: f64) -> Self {
         let Self(y, e) = Self::new(x);
-        scale(y * self.0, e + shift + self.1)
+        Self(y * self.0, e + self.1)
     }
 
-    fn divide(self, x: f64, shift: i32) -> f64 {
+    fn divide(self, x: f64) -> Self {
         let Self(y, e) = Self::new(x);
-        scale(y / self.0, e + shift - self.1)
+        Self(y / self.0, e - self.1)
     }
-}
 
-// Leave headroom for sums and tridiagonal recurrences at either end of the range.
-fn apply_scaled(mut w: Vec<f64>, apply: impl Fn(&[f64], i32) -> Vec<f64>) -> Vec<f64> {
-    let high = w.iter().fold(0.0_f64, |a, x| a.max(x.abs()));
-    let e = exponent(high);
-    let half = f64::MAX_EXP / 2;
-    let shift = e - e.clamp(-half, half);
-    if shift == 0 || high == 0.0 {
-        return apply(&w, 0);
-    }
-    // Linearity lets us apply any entries that would lose bits to underflow separately.
-    let mut tiny = None;
-    let m = w.len();
-    for (i, x) in w.iter_mut().enumerate() {
-        let y = scale(*x, -shift);
-        if shift > 0 && *x != 0.0 && y.abs() < f64::MIN_POSITIVE {
-            tiny.get_or_insert_with(|| vec![0.0; m])[i] = scale(*x, half);
-            *x = 0.0;
-        } else {
-            *x = y;
+    fn plus(self, other: Self) -> Self {
+        if self.0 == 0.0 {
+            return other;
         }
-    }
-    let mut out = apply(&w, shift);
-    if let Some(low) = tiny {
-        for (x, y) in out.iter_mut().zip(apply(&low, -half)) {
-            *x += y;
+        if other.0 == 0.0 {
+            return self;
         }
+        let e = self.1.max(other.1);
+        Self(self.value(-e) + other.value(-e), e)
     }
-    out
+
+    fn value(self, shift: i32) -> f64 {
+        scale(self.0, self.1 + shift)
+    }
 }
 
 /// T and N of AR1 (`arma` false) or ARMA11 over places with these gaps: the diagonal and the
@@ -320,15 +305,11 @@ impl Long {
         }
     }
 
-    fn compound_apply(&self, w: &[f64], shift: i32, inverse: bool, v: f64) -> Vec<f64> {
+    fn compound_apply(&self, w: &[f64], inverse: bool, v: f64) -> Vec<Scaled> {
         let (c, d, row) = self.compound(v);
         let m = w.len() as f64;
         let apply = |a: Scaled, x| {
-            if inverse {
-                a.divide(x, shift)
-            } else {
-                a.times(x, shift)
-            }
+            if inverse { a.divide(x) } else { a.times(x) }
         };
         if d.0 == 0.0 {
             return w.iter().map(|&x| apply(c, x)).collect();
@@ -336,19 +317,23 @@ impl Long {
         let sum = scaled_sum(w.iter().copied());
         if inverse && scale(d.0 * m, d.1 - c.1) <= c.0 {
             // Keep sparse entries near the diagonal, even for very weak coupling.
-            let offset = Scaled(d.0 / row.0, d.1 - row.1).times(sum, 0);
-            return w.iter().map(|&x| c.divide(x - offset, shift)).collect();
+            let ratio = Scaled(d.0 / row.0, d.1 - row.1);
+            let offset = ratio.times(sum).value(0);
+            let low = ratio
+                .times(scaled_sum(w.iter().copied().chain([-sum])))
+                .value(0);
+            return w.iter().map(|&x| c.divide((x - offset) - low)).collect();
         }
         if !inverse && scale(-d.0 * m, d.1 - row.1) <= row.0 {
-            let offset = d.times(sum, shift);
-            return w.iter().map(|&x| c.times(x, shift) + offset).collect();
+            let offset = d.times(sum);
+            return w.iter().map(|&x| c.times(x).plus(offset)).collect();
         }
         // Keep the part of the mean below one ulp separate before applying c.
         let center = sum / m;
         let delta = scaled_sum(w.iter().flat_map(|&x| [x, -center])) / m;
         let level = apply(row, center + delta);
         w.iter()
-            .map(|&x| apply(c, (x - center) - delta) + level)
+            .map(|&x| apply(c, (x - center) - delta).plus(level))
             .collect()
     }
 
@@ -382,73 +367,95 @@ impl Long {
         }
     }
 
+    // Keep both weight transformations inside the exponent range of the block operation.
+    fn weighted(
+        &self,
+        v: &[f64],
+        inverse: bool,
+        apply: impl Fn(&[f64]) -> Vec<Scaled>,
+    ) -> Vec<f64> {
+        let weight = |r: f64, x: f64| {
+            let root = Scaled::new(r);
+            if inverse {
+                root.times(x)
+            } else {
+                root.divide(x)
+            }
+        };
+        let mut inputs: Vec<_> = self
+            .order
+            .iter()
+            .zip(&self.root_g)
+            .map(|(&a, &r)| weight(r, v[a]))
+            .collect();
+        let mut out = vec![0.0; v.len()];
+        let mut w = vec![0.0; v.len()];
+        // Linearity lets us process entries that would underflow in a separate pass.
+        while let Some(e) = inputs.iter().filter(|x| x.0 != 0.0).map(|x| x.1).max() {
+            let half = f64::MAX_EXP / 2;
+            let shift = e - e.clamp(-half, half);
+            for (x, y) in inputs.iter_mut().zip(&mut w) {
+                *y = x.value(-shift);
+                if y.abs() < f64::MIN_POSITIVE {
+                    *y = 0.0;
+                } else {
+                    x.0 = 0.0;
+                }
+            }
+            for ((&a, &r), x) in self.order.iter().zip(&self.root_g).zip(apply(&w)) {
+                out[a] += weight(r, x.0).value(shift + x.1);
+            }
+        }
+        out
+    }
+
     /// B^-1 v, v in the caller's order of cases.
     pub(super) fn solve(&self, v: &[f64]) -> Vec<f64> {
-        let w: Vec<f64> = (self.order.iter().zip(&self.root_g))
-            .map(|(&a, r)| v[a] * r)
-            .collect();
-        let x = apply_scaled(w, |w, shift| match self.covtype {
-            CovType::Cs | CovType::Csr => self.compound_apply(w, shift, true, self.th[0]),
+        self.weighted(v, true, |w| match self.covtype {
+            CovType::Cs | CovType::Csr => self.compound_apply(w, true, self.th[0]),
             _ => {
                 let variance = Scaled::new(self.th[0]);
                 let inner = tri_solve(&self.n[1], &self.n_piv, w);
                 tri_times(&self.t[0], &self.t[1], &inner)
                     .into_iter()
-                    .map(|x| variance.divide(x, shift))
+                    .map(|x| variance.divide(x))
                     .collect()
             }
-        });
-        let mut out = vec![0.0; v.len()];
-        for ((&a, r), x) in self.order.iter().zip(&self.root_g).zip(x) {
-            out[a] = x * r;
-        }
-        out
+        })
     }
 
     /// B v (what = Value), B_s v (D1) or B_st v (D2); zero for another block's parameters.
     pub(super) fn times(&self, what: What, v: &[f64]) -> Vec<f64> {
-        let mut out = vec![0.0; v.len()];
         let Some((s, t)) = self.local(what) else {
-            return out;
+            return vec![0.0; v.len()];
         };
-        let w: Vec<f64> = (self.order.iter().zip(&self.root_g))
-            .map(|(&a, r)| v[a] / r)
-            .collect();
-        let x = apply_scaled(w, |w, shift| self.s_times(w, shift, s, t));
-        for ((&a, r), x) in self.order.iter().zip(&self.root_g).zip(x) {
-            out[a] = x / r;
-        }
-        out
+        self.weighted(v, false, |w| self.s_times(w, s, t))
     }
 
-    fn s_times(&self, w: &[f64], shift: i32, s: Option<usize>, t: Option<usize>) -> Vec<f64> {
+    fn s_times(&self, w: &[f64], s: Option<usize>, t: Option<usize>) -> Vec<Scaled> {
         let variance = Scaled::new(self.th[0]);
         let unit = Scaled::new(1.0);
         match (self.covtype, s, t) {
-            (CovType::Cs | CovType::Csr, None, _) => {
-                self.compound_apply(w, shift, false, self.th[0])
-            }
-            (CovType::Cs, Some(0), None) => w.iter().map(|&x| scale(x, shift)).collect(),
+            (CovType::Cs | CovType::Csr, None, _) => self.compound_apply(w, false, self.th[0]),
+            (CovType::Cs, Some(0), None) => w.iter().copied().map(Scaled::new).collect(),
             (CovType::Cs, Some(1), None) => {
-                vec![scale(scaled_sum(w.iter().copied()), shift); w.len()]
+                vec![Scaled::new(scaled_sum(w.iter().copied())); w.len()]
             }
-            (CovType::Cs, _, _) | (_, Some(0), Some(0)) => vec![0.0; w.len()],
-            (CovType::Csr, Some(0), None) => self.compound_apply(w, shift, false, 1.0),
-            (CovType::Csr, Some(a), Some(b)) if a == b => vec![0.0; w.len()],
+            (CovType::Cs, _, _) | (_, Some(0), Some(0)) => vec![Scaled::new(0.0); w.len()],
+            (CovType::Csr, Some(0), None) => self.compound_apply(w, false, 1.0),
+            (CovType::Csr, Some(a), Some(b)) if a == b => vec![Scaled::new(0.0); w.len()],
             (CovType::Csr, _, _) => {
                 let sum = scaled_sum(w.iter().copied());
                 // Removing the diagonal can expose terms lost when rounding the total.
                 let low = scaled_sum(w.iter().copied().chain([-sum]));
                 let factor = if t.is_none() { variance } else { unit };
-                w.iter()
-                    .map(|x| factor.times((sum - x) + low, shift))
-                    .collect()
+                w.iter().map(|x| factor.times((sum - x) + low)).collect()
             }
             (_, None, _) | (_, Some(0), None) => {
                 let factor = if s.is_none() { variance } else { unit };
                 self.ar_times(&|k| self.th[k], w)
                     .into_iter()
-                    .map(|x| factor.times(x, shift))
+                    .map(|x| factor.times(x))
                     .collect()
             }
             _ => {
@@ -460,7 +467,7 @@ impl Long {
                 };
                 self.ar_times(&seeded(&self.th, s, t), &wd)
                     .into_iter()
-                    .map(|d| factor.times(if t.is_some() { d.ab } else { d.a }, shift))
+                    .map(|d| factor.times(if t.is_some() { d.ab } else { d.a }))
                     .collect()
             }
         }
@@ -542,6 +549,40 @@ mod tests {
             n_piv: vec![],
             logdet: 0.0,
         }
+    }
+
+    #[test]
+    fn weighted_identity_preserves_extreme_inputs() {
+        let mut v = vec![0.0; 2048];
+        v[..4].copy_from_slice(&[1e308, -1e308, f64::from_bits(1), -1e-300]);
+        for kind in [CovType::Cs, CovType::Csr, CovType::Ar1, CovType::Arma11] {
+            for root in [2.0, 0.5, 2_f64.powi(500), 2_f64.powi(-500)] {
+                // With zero correlation and variance equal to weight, B is the identity.
+                let mut th = vec![root * root, 0.0];
+                if kind == CovType::Arma11 {
+                    th.push(0.0);
+                }
+                let mut b = unit_weight_block(kind, th, v.len());
+                b.root_g.fill(root);
+                b.order.reverse();
+                let b = b.factor().unwrap();
+                assert_eq!(&b.solve(&v)[..4], &v[..4], "{kind:?} {root}");
+                assert_eq!(&b.times(What::Value, &v)[..4], &v[..4], "{kind:?} {root}");
+            }
+        }
+    }
+
+    #[test]
+    fn compound_shift_keeps_the_remainder_after_subtraction() {
+        let b = unit_weight_block(CovType::Cs, vec![1.0, 1.0 / 2048.0], 2048)
+            .factor()
+            .unwrap();
+        let mut v = vec![0.0; 2048];
+        v[..3].copy_from_slice(&[4096.0, 1.0, -1.0 + f64::EPSILON]);
+        // Summing the equations gives sum(x) = sum(v)/2, so x_i = v_i - sum(v)/4096.
+        assert_eq!(b.solve(&v)[1], -2_f64.powi(-64));
+        v.reverse();
+        assert_eq!(b.solve(&v)[2046], -2_f64.powi(-64));
     }
 
     fn relative(got: f64, expected: f64) {
