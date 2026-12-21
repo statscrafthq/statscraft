@@ -1,0 +1,2 @@
+* DISCRIMINANT warns and omits CROSSVALID when CLASSIFY=UNSELECTED or UNCLASSIFIED excludes the cases needed for it. The UNSELECTED summary counts missing group codes among unselected cases. Without SELECT, UNSELECTED produces no case listings, case plots or saved classifications.
+* TIME PROGRAM warns once per waiting program when a line break in a string prevents saving it in a session file. The program remains available to COXREG in memory.

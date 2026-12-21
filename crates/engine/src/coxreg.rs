@@ -58,8 +58,9 @@ pub(crate) struct TimeProgram {
     pub collecting: bool,
     pub commands: Vec<Command>,
     /// The commands as syntax, for a session file to keep the program between runs; None
-    /// when one of them ran without its text (the engine used without a session).
+    /// when one of them ran without writable text.
     pub texts: Option<Vec<String>>,
+    pub warned_unwritable: bool,
     /// The vectors when COXREG took the program up, which its data pass then clears.
     pub vectors: std::collections::HashMap<String, std::sync::Arc<Vec<String>>>,
 }
@@ -648,12 +649,15 @@ pub(crate) fn program_targets(commands: &[Command]) -> Vec<String> {
 }
 
 impl Engine {
-    /// True when a waiting time program cannot go into a session file: one of its commands ran
-    /// without its text.
-    pub(crate) fn time_program_unwritable(&self) -> bool {
-        self.time_program
-            .as_ref()
-            .is_some_and(|p| p.texts.is_none())
+    pub(crate) fn take_time_program_warning(&mut self) -> bool {
+        if let Some(program) = &mut self.time_program
+            && program.texts.is_none()
+            && !program.warned_unwritable
+        {
+            program.warned_unwritable = true;
+            return true;
+        }
+        false
     }
 
     pub(crate) fn coxreg(&mut self, command: &Coxreg) -> Result<Vec<Table>, Error> {

@@ -1345,7 +1345,7 @@ fn run(
         }
         last.warnings
             .extend_from_slice(&engine.warnings()[warnings_before_finish..]);
-        if finish_failure.is_none() && engine.time_program_unwritable() {
+        if finish_failure.is_none() && engine.take_time_program_warning() {
             last.warnings.push(
                 "TIME PROGRAM: a command of the waiting program holds a string with a line \
                  break, which a session file cannot write, so a session started with -s does not \

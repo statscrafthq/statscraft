@@ -1380,6 +1380,32 @@ fn outfile_table_has_a_record_per_stratum_and_event_time() {
 }
 
 #[test]
+fn a_waiting_time_program_warns_once_per_unsavable_program() {
+    use statscraft_engine::session::{RunResult, Session};
+    let mut session = Session::default();
+    session.run(DATA, None).unwrap();
+    let program = "TIME PROGRAM.\nCOMPUTE risk = spend * LN(T_ + LENGTH('north\nsouth')).";
+    let warnings = |result: RunResult| {
+        result
+            .commands
+            .iter()
+            .flat_map(|c| &c.warnings)
+            .filter(|w| w.contains("TIME PROGRAM") && w.contains("session file"))
+            .count()
+    };
+    assert_eq!(warnings(session.check(program, None).unwrap()), 1);
+    assert_eq!(warnings(session.run(program, None).unwrap()), 1);
+    let failed = format!("{program}\nCOXREG months WITH nonexistent /STATUS=ended(1).");
+    assert!(session.run(&failed, None).is_err());
+    assert_eq!(warnings(session.run("SET FORMAT=F6.1.", None).unwrap()), 0);
+    assert_eq!(warnings(session.run(program, None).unwrap()), 1);
+    assert!(!session.settings_syntax().contains("TIME PROGRAM"));
+    let cox = "COXREG months WITH risk /STATUS=ended(1).";
+    assert_eq!(warnings(session.run(cox, None).unwrap()), 0);
+    assert!(session.run(cox, None).is_err());
+}
+
+#[test]
 fn a_waiting_time_program_stays_for_the_coxreg_of_a_later_run() {
     use crate::common::tables as of;
     use statscraft_engine::session::Session;
