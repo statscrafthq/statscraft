@@ -6124,6 +6124,24 @@ fn custom_tests(
             };
         }
     }
+    // Align only the sum. Rounding either fraction first can erase its
+    // complement, and H itself may exceed the range in the units of E.
+    let ratios = |c: usize| {
+        let (h, e) = (h_scaled[c][c], se_m[c][c]);
+        let (he, ee) = (exponent(h), exponent(e));
+        let (h, e) = (scale(h, -he), scale(e, -ee));
+        let shift = if h == 0.0 {
+            0
+        } else {
+            he + 2 * d_units[c] - ee
+        };
+        let total = scale(h, shift.min(0)) + scale(e, (-shift).min(0));
+        [
+            (h / total, shift.min(0)),
+            (e / total, (-shift).min(0)),
+            (h / e, shift),
+        ]
+    };
     let tests = |c: usize| {
         let (h, e) = (ssh[c][c], error[c][c]);
         let f = (h / df as f64) / (e / dfe);
@@ -6153,10 +6171,10 @@ fn custom_tests(
         );
         if lost {
             range_loss.set(true);
-            if flags.etasq && h > 0.0 {
-                let eta = h / (h + e);
-                result.rows[0][6] = number((eta > 0.0).then_some(eta));
-            }
+        }
+        if flags.etasq && df > 0 && dfe > 0.0 && e > 0.0 {
+            let (eta, shift) = ratios(c)[0];
+            result.rows[0][6] = number(restore(eta, shift));
         }
         for (row, (ss, df, units)) in result.rows.iter_mut().zip([
             (h_scaled[c][c], df as f64, m_units[c] + d_units[c]),
@@ -6180,12 +6198,11 @@ fn custom_tests(
     let multi = if single && !no_error_rank {
         // All four tests reduce to the same F. Recovering it from a
         // rounded Wilks value of one would erase a small positive root.
-        let (h, e) = (ssh[0][0], error[0][0]);
-        let root = h / e;
+        let [pillai, wilks, root] = ratios(0).map(|(x, shift)| restore(x, shift));
         let test = &tables[0].rows[0];
         [
-            ("Pillai's Trace", h / (h + e)),
-            ("Wilks' Lambda", e / (h + e)),
+            ("Pillai's Trace", pillai),
+            ("Wilks' Lambda", wilks),
             ("Hotelling's Trace", root),
             ("Roy's Largest Root", root),
         ]
@@ -6193,7 +6210,7 @@ fn custom_tests(
         .map(|(name, value)| {
             let mut row = vec![
                 text(name),
-                number(Some(value)),
+                number(value),
                 test[4].clone(),
                 number(Some(df as f64)),
                 number(Some(dfe)),

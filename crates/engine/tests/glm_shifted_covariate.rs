@@ -1359,6 +1359,103 @@ fn contrast_output_preserves_tiny_terms_and_independent_bounds() {
 }
 
 #[test]
+fn contrast_fractions_survive_loss_of_the_hypothesis_or_f() {
+    // At x=0 the variance multiplier is 1/2. For y=a*e the
+    // hypothesis and error sums are 2*K^2 and 4*a^2.
+    for (response, k, h, e, wilks, root) in [
+        ("y", "1E200", None, 0.04, None, None),
+        ("1E-50*e", "1E150", Some(2e300), 4e-100, None, None),
+        ("1E-5*e", "1E150", Some(2e300), 4e-10, Some(2e-310), None),
+        (
+            "e",
+            "1.5E154",
+            None,
+            4.0,
+            Some(8.88888888888889e-309),
+            Some(1.125e308),
+        ),
+    ] {
+        let (engine, t) = crate::common::engine_run_on(
+            &format!("{CONTRAST_DATA}COMPUTE z={response}.\n"),
+            &format!(
+                "GLM z e WITH x /LMATRIX=INTERCEPT 1 /MMATRIX='rescaled' ALL 1 0
+                      /KMATRIX={k} /PRINT=ETASQ /DESIGN=x."
+            ),
+        );
+        let u = crate::common::find(&t, "Univariate Test Results");
+        if let Some(h) = h {
+            same(crate::common::num(&u.rows[0][2]), h, "H");
+        } else {
+            assert_eq!(u.rows[0][2], Cell::Empty);
+        }
+        same(crate::common::num(&u.rows[1][2]), e, "E");
+        assert_eq!(u.rows[0][5], Cell::Empty);
+        assert_eq!(u.rows[0][6], Cell::Empty);
+        assert_eq!(u.rows[0][7], Cell::Number(1.0));
+        let mv = crate::common::find(&t, "Multivariate Test Results");
+        assert_eq!(mv.rows[0][1], Cell::Number(1.0));
+        for (i, expected) in [(1, wilks), (2, root), (3, root)] {
+            if let Some(expected) = expected {
+                same(crate::common::num(&mv.rows[i][1]), expected, "statistic");
+            } else {
+                assert_eq!(mv.rows[i][1], Cell::Empty);
+            }
+        }
+        for stat in &mv.rows {
+            assert_eq!(stat[2], Cell::Empty);
+            assert_eq!(stat[5], Cell::Empty);
+            assert_eq!(stat[6], Cell::Number(1.0));
+        }
+        assert!(engine.warnings().iter().any(|w| w.contains("range")));
+    }
+}
+
+#[test]
+fn contrast_fractions_round_independently_at_the_smallest_positive_f() {
+    // F=2^-1074 is representable, but H/E and H/(H+E) are below range.
+    let (engine, t) = crate::common::engine_run_on(
+        CONTRAST_DATA,
+        "GLM e y WITH x /LMATRIX=INTERCEPT 1 /MMATRIX='one' ALL 1 0
+         /KMATRIX=2.2227587494850775E-162 /PRINT=ETASQ /DESIGN=x.",
+    );
+    let u = crate::common::find(&t, "Univariate Test Results");
+    assert_eq!(u.rows[0][5], Cell::Number(f64::from_bits(1)));
+    assert_eq!(u.rows[0][6], Cell::Number(1.0));
+    assert_eq!(u.rows[0][7], Cell::Empty);
+    let mv = crate::common::find(&t, "Multivariate Test Results");
+    for (i, stat) in mv.rows.iter().enumerate() {
+        assert_eq!(
+            stat[1],
+            if i == 1 {
+                Cell::Number(1.0)
+            } else {
+                Cell::Empty
+            }
+        );
+        assert_eq!(stat[2], Cell::Number(f64::from_bits(1)));
+        assert_eq!(stat[6], Cell::Empty);
+    }
+    assert!(engine.warnings().iter().any(|w| w.contains("range")));
+}
+
+#[test]
+fn contrast_fractions_keep_wilks_when_the_root_underflows() {
+    let (engine, t) = crate::common::engine_run_on(
+        &format!("{CONTRAST_DATA}COMPUTE z=1E50*e.\n"),
+        "GLM z e WITH x /LMATRIX=INTERCEPT 1 /MMATRIX='one' ALL 1 0
+         /KMATRIX=1E-150 /PRINT=ETASQ /DESIGN=x.",
+    );
+    let u = crate::common::find(&t, "Univariate Test Results");
+    same(crate::common::num(&u.rows[0][2]), 2e-300, "H");
+    same(crate::common::num(&u.rows[1][2]), 4e100, "E");
+    assert_eq!(u.rows[0][5..8], [Cell::Empty, Cell::Empty, Cell::Empty]);
+    let mv = crate::common::find(&t, "Multivariate Test Results");
+    assert_eq!(mv.rows[1][1], Cell::Number(1.0));
+    assert_eq!(mv.rows[0][1], Cell::Empty);
+    assert!(engine.warnings().iter().any(|w| w.contains("range")));
+}
+
+#[test]
 fn contrast_f_can_be_subnormal_when_the_working_hypothesis_square_underflows() {
     // At x=0 the intercept estimate is zero. Its variance is the
     // residual amplitude squared, so F = (K / M)^2 * 2^(2*power).
@@ -1387,6 +1484,7 @@ fn contrast_f_can_be_subnormal_when_the_working_hypothesis_square_underflows() {
             if power == 19 {
                 same(crate::common::num(&stat[2]), f, "multivariate F");
                 assert_eq!(stat[5], Cell::Number(1.0));
+                same(crate::common::num(&stat[6]), 2e-126 / e, "multivariate eta");
             } else {
                 // E is below the existing relative error rank threshold.
                 assert_eq!(stat[2], Cell::Empty);
