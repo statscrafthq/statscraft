@@ -9,10 +9,10 @@
 //!   gap g_k = l_(k+1) - l_k, A^-1 = T is tridiagonal: 1 plus phi^2 / (1 - phi^2) for each gap
 //!   next to a place on the diagonal, -phi_k / (1 - phi_k^2) beside it. ARMA11 has sigma^2 on
 //!   the diagonal and sigma^2 gamma rho^(d - 1) off it, so S = sigma^2 (I + gamma (A - I) / rho)
-//!   = N A with N = sigma^2 (T + gamma (I - T) / rho), also tridiagonal; its entries hold
-//!   rho^(g - 1), never 1 / rho. AR1 is gamma = rho, where N = sigma^2 I. Then
-//!   S^-1 = T N^-1, S v = N T^-1 v and log |S| = log |N| - log |T|, each by tridiagonal
-//!   elimination in O(m).
+//!   = sigma^2 N A with N = T + gamma (I - T) / rho. Its entries use rho^(g - 1), never
+//!   1 / rho. AR1 is gamma = rho, where N = I. Factoring at unit variance keeps the scale
+//!   out of pivot products. S^-1 = T N^-1 / sigma^2 and log |S| = m log(sigma^2) + log |N|
+//!   - log |T|, each by tridiagonal elimination in O(m).
 //!
 //! The derivatives come from the same formulas evaluated in `Dual` numbers: tr(S^-1 S_s) is the
 //! derivative of log |S|, S_s v and S_st v are the derivative parts of S v, and
@@ -48,11 +48,10 @@ fn tridiagonals<T: Num>(arma: bool, th: &impl Fn(usize) -> T, gaps: &[usize]) ->
     let m = gaps.len() + 1;
     let one = T::of(1.0);
     let zero = T::of(0.0);
-    let sigma = th(0);
     let rho = th(1);
     let mut td = vec![one; m];
     let mut to = Vec::with_capacity(m - 1);
-    let mut nd = vec![sigma; m];
+    let mut nd = vec![one; m];
     let mut no = Vec::with_capacity(m - 1);
     for (k, &g) in gaps.iter().enumerate() {
         // rho^(g - 1) and phi = rho^g; levels differ, so g >= 1
@@ -65,10 +64,10 @@ fn tridiagonals<T: Num>(arma: bool, th: &impl Fn(usize) -> T, gaps: &[usize]) ->
         to.push(zero - phi.mul(u));
         if arma {
             let gb = th(2).mul(below);
-            let side = sigma.mul(phi.mul(phi) - gb.mul(phi)).mul(u);
+            let side = (phi.mul(phi) - gb.mul(phi)).mul(u);
             nd[k] = nd[k] + side;
             nd[k + 1] = nd[k + 1] + side;
-            no.push(sigma.mul(gb - phi).mul(u));
+            no.push((gb - phi).mul(u));
         } else {
             no.push(zero);
         }
@@ -161,7 +160,7 @@ impl Long {
             return None;
         }
         let root_g = order.iter().map(|&a| model.g[cases[a]].sqrt()).collect();
-        let mut long = Long {
+        Long {
             covtype: block.covtype,
             order,
             root_g,
@@ -172,12 +171,16 @@ impl Long {
             n: [Vec::new(), Vec::new()],
             n_piv: Vec::new(),
             logdet: 0.0,
-        };
-        let at = |k: usize| long.th[k];
-        let m = long.order.len() as f64;
-        let mut logdet = match long.covtype {
+        }
+        .factor()
+    }
+
+    fn factor(mut self) -> Option<Long> {
+        let at = |k: usize| self.th[k];
+        let m = self.order.len() as f64;
+        let mut logdet = match self.covtype {
             CovType::Cs | CovType::Csr => {
-                let (c, d) = compound(long.covtype, &at);
+                let (c, d) = compound(self.covtype, &at);
                 // written so that NaN fails too
                 let positive = c > 0.0 && c + m * d > 0.0;
                 if !positive {
@@ -186,7 +189,7 @@ impl Long {
                 (m - 1.0) * c.ln() + (c + m * d).ln()
             }
             _ => {
-                let [td, to, nd, no] = tridiagonals(long.arma(), &at, &long.gaps);
+                let [td, to, nd, no] = tridiagonals(self.arma(), &at, &self.gaps);
                 let t_piv = pivots(&td, &to);
                 let n_piv = pivots(&nd, &no);
                 if !t_piv
@@ -196,21 +199,21 @@ impl Long {
                 {
                     return None;
                 }
-                let ld = n_piv.iter().map(|p| p.ln()).sum::<f64>()
+                let ld = m * self.th[0].ln() + n_piv.iter().map(|p| p.ln()).sum::<f64>()
                     - t_piv.iter().map(|p| p.ln()).sum::<f64>();
-                long.t = [td, to];
-                long.n = [nd, no];
-                long.n_piv = n_piv;
+                self.t = [td, to];
+                self.n = [nd, no];
+                self.n_piv = n_piv;
                 ld
             }
         };
         // B = D S D: log |B| = log |S| + 2 log |D|, D = 1 / root of the weight
-        logdet -= 2.0 * long.root_g.iter().map(|r| r.ln()).sum::<f64>();
+        logdet -= 2.0 * self.root_g.iter().map(|r| r.ln()).sum::<f64>();
         if !logdet.is_finite() {
             return None;
         }
-        long.logdet = logdet;
-        Some(long)
+        self.logdet = logdet;
+        Some(self)
     }
 
     fn arma(&self) -> bool {
@@ -242,22 +245,36 @@ impl Long {
                 let [td, to, nd, no] = tridiagonals(self.arma(), th, &self.gaps);
                 let av = tri_solve(&to, &pivots(&td, &to), v);
                 tri_times(&nd, &no, &av)
+                    .into_iter()
+                    .map(|x| th(0).mul(x))
+                    .collect()
             }
         }
     }
 
     /// log |S|.
-    fn log_s<T: Num>(&self, th: &impl Fn(usize) -> T) -> T {
-        let m = self.order.len();
+    fn log_s(&self, th: &impl Fn(usize) -> Dual) -> Dual {
+        let m = self.order.len() as f64;
         match self.covtype {
             CovType::Cs | CovType::Csr => {
                 let (c, d) = compound(self.covtype, th);
-                c.ln().mul(T::of(m as f64 - 1.0)) + (c + d.mul(T::of(m as f64))).ln()
+                c.ln().mul(Dual::constant(m - 1.0)) + (c + d.mul(Dual::constant(m))).ln()
             }
             _ => {
                 let [td, to, nd, no] = tridiagonals(self.arma(), th, &self.gaps);
-                let sum = |p: Vec<T>| p.into_iter().fold(T::of(0.0), |acc, x| acc + x.ln());
-                sum(pivots(&nd, &no)) - sum(pivots(&td, &to))
+                let sum = |p: Vec<Dual>| {
+                    p.into_iter()
+                        .fold(Dual::constant(0.0), |acc, x| acc + x.ln())
+                };
+                // Differentiate m log(variance) without squaring the variance or its reciprocal.
+                let v = th(0);
+                let scale = Dual {
+                    v: m * v.v.ln(),
+                    a: m * v.a / v.v,
+                    b: m * v.b / v.v,
+                    ab: -m * v.a * v.b / v.v / v.v,
+                };
+                scale + sum(pivots(&nd, &no)) - sum(pivots(&td, &to))
             }
         }
     }
@@ -293,6 +310,9 @@ impl Long {
             _ => {
                 let inner = tri_solve(&self.n[1], &self.n_piv, &w);
                 tri_times(&self.t[0], &self.t[1], &inner)
+                    .into_iter()
+                    .map(|x| x / self.th[0])
+                    .collect()
             }
         };
         let mut out = vec![0.0; v.len()];
@@ -356,15 +376,16 @@ impl Long {
                 let mf = m as f64;
                 (mf - 1.0) * c.ab / c.v + (c.ab + mf * d.ab) / (c.v + mf * d.v)
             }
+            _ if s == 0 && t == 0 => 0.0,
+            // S = variance times a correlation matrix independent of the variance.
+            _ if s == 0 || t == 0 => self.trace(What::D1(self.start + s.max(t))) / self.th[0],
             CovType::Ar1 => {
-                // S^-1 = T / sigma^2 is tridiagonal; S_st at distance d is sigma^2 rho^d's
-                let entry = |d: usize| th(0).mul(th(1).pow(d)).ab;
-                let sigma = self.th[0];
-                let diagonal = entry(0) * self.t[0].iter().sum::<f64>();
-                let beside: f64 = (self.t[1].iter().zip(&self.gaps))
-                    .map(|(o, &g)| o * entry(g))
+                let beside: f64 = self.t[1]
+                    .iter()
+                    .zip(&self.gaps)
+                    .map(|(o, &g)| o * th(1).pow(g).ab)
                     .sum();
-                (diagonal + 2.0 * beside) / sigma
+                2.0 * beside
             }
             _ => {
                 // For H = N^-1 and j > i, H_ij = u_i H_(i+1,j) by elimination.
@@ -378,14 +399,13 @@ impl Long {
                     // Substitute N in N H = I to get the edge without dividing by rho - gamma.
                     let below = th(1).pow(self.gaps[i] - 1);
                     let phi = below.v * self.th[1];
-                    let edge =
-                        -self.th[0] * self.th[2] * below.v / (1.0 - phi * phi) / self.n_piv[i];
+                    let edge = -self.th[2] * below.v / (1.0 - phi * phi) / self.n_piv[i];
                     let row = below.mul(Dual::constant(diag) + tail);
                     sum = sum + Dual::constant(edge).mul(row);
                     tail = th(1).mul(Dual::constant(u(i))).mul(row);
                     diag = 1.0 / self.n_piv[i] + u(i) * u(i) * diag;
                 }
-                2.0 * th(0).mul(th(2)).mul(sum).ab
+                2.0 * th(2).mul(sum).ab
             }
         }
     }
@@ -395,14 +415,13 @@ impl Long {
 mod tests {
     use super::*;
 
-    fn compound_block(covtype: CovType, variance: f64, parameter: f64) -> Long {
-        let m = 2048;
+    fn unit_weight_block(covtype: CovType, th: Vec<f64>, m: usize) -> Long {
         Long {
             covtype,
             order: (0..m).collect(),
             root_g: vec![1.0; m],
             gaps: vec![1; m - 1],
-            th: vec![variance, parameter],
+            th,
             start: 0,
             t: [vec![], vec![]],
             n: [vec![], vec![]],
@@ -411,10 +430,73 @@ mod tests {
         }
     }
 
+    fn check_arma_scale(variance: f64) {
+        // At rho = 0, triples separated by four levels are independent through order two.
+        // Each correlation determinant is 1 - 2g^2 + 2g^3 rho - g^2 rho^2.
+        let g = 0.25;
+        let mut long = unit_weight_block(CovType::Arma11, vec![variance, 0.0, g], 2049);
+        long.gaps = [1, 1, 4].into_iter().cycle().take(2048).collect();
+        let long = long.factor().expect("positive definite triples");
+        assert!(long.n_piv.iter().all(|p| p.is_finite() && *p > 0.0));
+        let n = 683.0;
+        let det = 1.0 - 2.0 * g * g;
+        let close = |got: f64, expected: f64| {
+            assert!(
+                (got - expected).abs() <= 1e-11 * expected.abs(),
+                "{got} vs {expected}"
+            );
+        };
+        close(long.logdet, n * (3.0 * variance.ln() + det.ln()));
+        let log = |s, t| long.log_s(&seeded(&long.th, Some(s), Some(t)));
+        close(log(0, 2).a * variance, 3.0 * n);
+        let curvature = -3.0 * n / variance / variance;
+        if curvature.is_finite() {
+            close(log(0, 0).ab, curvature);
+        }
+        assert_eq!(log(0, 2).ab, 0.0);
+        close(log(1, 2).a, n * 2.0 * g.powi(3) / det);
+        close(log(1, 2).b, -n * 4.0 * g / det);
+        close(
+            log(1, 2).ab,
+            n * (6.0 * g * g / det + 8.0 * g.powi(4) / det.powi(2)),
+        );
+        close(long.trace(What::D2(1, 2)), n * 2.0 * g * g / det);
+        close(
+            long.trace2(What::D1(0), What::D1(2)) * variance,
+            -n * 4.0 * g / det,
+        );
+        let ones = vec![1.0; 2049];
+        let product = long.times(What::Value, &ones);
+        let solution = long.solve(&ones);
+        for i in 0..ones.len() {
+            let middle = i % 3 == 1;
+            close(
+                product[i] / variance,
+                if middle { 1.0 + 2.0 * g } else { 1.0 + g },
+            );
+            close(
+                solution[i] * variance,
+                (if middle { 1.0 - 2.0 * g } else { 1.0 - g }) / det,
+            );
+        }
+    }
+
+    #[test]
+    fn large_arma_variance_preserves_pivots_and_derivatives() {
+        check_arma_scale(1e160);
+        check_arma_scale(1e300);
+    }
+
+    #[test]
+    fn small_arma_variance_preserves_pivots_and_derivatives() {
+        check_arma_scale(1e-160);
+        check_arma_scale(1e-150);
+    }
+
     #[test]
     fn compound_products_retain_the_unit_between_cancelling_terms() {
         let got = [CovType::Cs, CovType::Csr].map(|covtype| {
-            let block = compound_block(covtype, 2.0, 0.25);
+            let block = unit_weight_block(covtype, vec![2.0, 0.25], 2048);
             let mut v = vec![0.0; block.order.len()];
             let large = 2_f64.powi(54);
             [large, -large].map(|first| {
@@ -431,7 +513,7 @@ mod tests {
     }
 
     fn check_compound(covtype: CovType, variance: f64, parameter: f64) {
-        let block = compound_block(covtype, variance, parameter);
+        let block = unit_weight_block(covtype, vec![variance, parameter], 2048);
         let m = block.order.len();
         let (contrast, common) = match covtype {
             CovType::Cs => (variance, variance + m as f64 * parameter),
@@ -513,8 +595,6 @@ mod tests {
             .collect()
     }
 
-    /// N T^-1 v and T N^-1 v agree with the dense S and S^-1 of AR1 and ARMA11 over levels with
-    /// gaps, and log |N| - log |T| with log |S| (from the Cholesky factor of the dense S).
     #[test]
     fn tridiagonal_forms_match_the_dense_structure() {
         let levels = [0usize, 1, 3, 4, 7, 8, 9];
@@ -525,39 +605,27 @@ mod tests {
             (true, vec![1.7, -0.45, 0.3]),
             (true, vec![1.7, 0.0, -0.35]),
         ] {
-            let at = |k: usize| th[k];
             let s = dense(arma, &th, &levels);
-            let [td, to, nd, no] = tridiagonals(arma, &at, &gaps);
-            let t_piv = pivots(&td, &to);
-            let n_piv = pivots(&nd, &no);
-            let sv = tri_times(&nd, &no, &tri_solve(&to, &t_piv, &v));
+            let covtype = if arma { CovType::Arma11 } else { CovType::Ar1 };
+            let mut long = unit_weight_block(covtype, th, v.len());
+            long.start = 2;
+            long.gaps = gaps.clone();
+            let long = long.factor().expect("positive definite");
+            let sv = long.times(What::Value, &v);
             for (a, b) in sv.iter().zip(times(&s, &v)) {
                 assert!((a - b).abs() < 1e-10, "S v {arma}: {a} vs {b}");
             }
-            let x = tri_times(&td, &to, &tri_solve(&no, &n_piv, &v));
+            let x = long.solve(&v);
             for (a, b) in times(&s, &x).iter().zip(&v) {
                 assert!((a - b).abs() < 1e-10, "S S^-1 v {arma}: {a} vs {b}");
             }
             let (inv, want) = crate::mixed::cholesky_inverse(&s).expect("positive definite");
-            let got: f64 = n_piv.iter().map(|p| p.ln()).sum::<f64>()
-                - t_piv.iter().map(|p| p.ln()).sum::<f64>();
+            let got = long.logdet;
             assert!(
                 (got - want).abs() < 1e-10,
                 "log |S| {arma}: {got} vs {want}"
             );
             if arma {
-                let long = Long {
-                    covtype: CovType::Arma11,
-                    order: (0..v.len()).collect(),
-                    root_g: vec![1.0; v.len()],
-                    gaps: gaps.clone(),
-                    th,
-                    start: 2,
-                    t: [td, to],
-                    n: [nd, no],
-                    n_piv,
-                    logdet: got,
-                };
                 // Contract the dense inverse with the second derivative in rho.
                 let mut expected = 0.0;
                 for (i, &a) in levels.iter().enumerate() {
