@@ -6323,40 +6323,15 @@ fn custom_tests(
         common.extend_from_slice(&test[5..]);
         one_root(marginal(0).map(|(x, shift)| restore(x, shift)), common)
     } else {
-        // A joint root can be in range even when every diagonal ratio
-        // underflows. Give all of H one common multiplier until after whitening.
-        let mut unit = (0..names.len())
-            .filter(|&i| included(i) && h_scaled[i][i] > 0.0)
-            .map(|i| marginal(i)[2].1)
-            .max()
-            .unwrap_or(0);
-        if df > 1 && unit > 0 {
-            // Keep smaller roots when one is huge. Before whitening H is
-            // bounded by max(Eii) times the largest Hii/Eii, afterwards
-            // by the trace bound on H in correlation units divided by RANK_CUT.
-            let bound = (0..names.len())
-                .filter(|&i| included(i))
-                .map(|i| error[i][i])
-                .fold(names.len() as f64 / RANK_CUT, f64::max);
-            let room = exponent(f64::MAX / bound) - 1;
-            unit = (unit - room).max(0);
-        }
-        let mut ssh = h_scaled;
-        for (i, row) in ssh.iter_mut().enumerate() {
-            for (j, x) in row.iter_mut().enumerate() {
-                *x = scale(*x, d_units[i] + d_units[j] - balance[i] - balance[j] - unit);
-            }
-        }
-        let finite = ssh.iter().enumerate().all(|(i, row)| {
-            row.iter()
-                .enumerate()
-                .all(|(j, x)| x.is_finite() || !included(i) || !included(j))
-        });
-        if no_error_rank || !finite {
-            multivariate_rows(&ssh, &error, &reference, f64::NAN, dfe, flags)
-        } else {
-            let (mut roots, rank) = relative_eigenvalues(&ssh, &error, &reference);
-            let peak = roots.first().copied().unwrap_or(0.0);
+        let units: Vec<_> = d_units.iter().zip(&balance).map(|(d, b)| d - b).collect();
+        if !no_error_rank
+            && let Some(ContrastRoots {
+                values: roots,
+                lost,
+            }) = contrast_roots(&h_scaled, &error, &reference, &units, df)
+        {
+            let rank = roots.len();
+            let (peak, unit) = roots.first().copied().unwrap_or((0.0, 0));
             if df.min(rank) == 1 && dfe >= rank as f64 {
                 let df1 = df.max(rank) as f64;
                 let df2 = dfe - rank as f64 + 1.0;
@@ -6385,12 +6360,26 @@ fn custom_tests(
             } else if df.min(rank) > 1 {
                 let (tau, tests) = multivariate_degrees(rank as f64, df as f64, dfe);
                 let roots = &roots[..df.min(rank)];
-                let stats = contrast_statistics(roots, unit, tau);
+                let stats = contrast_statistics(roots, tau);
                 tests
                     .into_iter()
                     .zip(stats)
-                    .map(|((name, df1, df2), (value, odds, effect))| {
+                    .enumerate()
+                    .map(|(i, ((name, df1, df2), (value, odds, effect)))| {
                         let valid = df1 > 0.0 && df2 > 0.0;
+                        // Pillai and Wilks need every root, even beside a dominant one.
+                        if lost && i < 2 {
+                            range_loss.set(true);
+                            let mut row = vec![
+                                text(name),
+                                Cell::Empty,
+                                Cell::Empty,
+                                number(valid.then_some(df1)),
+                                number(valid.then_some(df2)),
+                            ];
+                            row.resize(multivariate_columns(flags, false).len(), Cell::Empty);
+                            return row;
+                        }
                         let f = valid
                             .then(|| restore(odds.0 * (df2 / df1), odds.1))
                             .flatten();
@@ -6425,14 +6414,17 @@ fn custom_tests(
                     })
                     .collect()
             } else if restore(peak, unit).is_none() {
-                multivariate_rows(&ssh, &error, &reference, f64::NAN, dfe, flags)
+                multivariate_rows(&h_scaled, &error, &reference, f64::NAN, dfe, flags)
             } else {
-                for root in &mut roots {
-                    *root = scale(*root, unit);
-                }
+                let roots: Vec<_> = roots.iter().map(|&(x, e)| scale(x, e)).collect();
                 let stats = multivariate_statistics(&roots, rank, df as f64, dfe);
                 multivariate_stat_rows(stats, df as f64, flags)
             }
+        } else {
+            if !no_error_rank {
+                range_loss.set(true);
+            }
+            multivariate_rows(&h_scaled, &error, &reference, f64::NAN, dfe, flags)
         }
     };
     out.push(table(
@@ -6572,29 +6564,121 @@ fn contrast_ratios(h: f64, e: f64, units: i32) -> [(f64, i32); 3] {
     ]
 }
 
+struct ContrastRoots {
+    values: Vec<(f64, i32)>,
+    lost: bool,
+}
+
+// Only exact zeros in both matrices separate independent eigenproblems.
+// Keep each block in its own units through whitening and the final tests.
+fn contrast_roots(
+    h: &Matrix,
+    e: &Matrix,
+    reference: &[f64],
+    units: &[i32],
+    df: usize,
+) -> Option<ContrastRoots> {
+    let mut remaining: Vec<_> = (0..h.len())
+        .filter(|&i| has_error_variance(e[i][i], reference[i]))
+        .collect();
+    let mut values = Vec::new();
+    let mut lost = false;
+    while let Some(seed) = remaining.pop() {
+        let mut block = vec![seed];
+        let mut next = 0;
+        while next < block.len() {
+            let i = block[next];
+            remaining.retain(|&j| {
+                if df > 1 && h[i][j] == 0.0 && h[j][i] == 0.0 && e[i][j] == 0.0 && e[j][i] == 0.0 {
+                    return true;
+                }
+                block.push(j);
+                false
+            });
+            next += 1;
+        }
+        block.sort_unstable();
+        let mut unit = block
+            .iter()
+            .copied()
+            .filter(|&i| h[i][i] > 0.0)
+            .map(|i| exponent(h[i][i]) + 2 * units[i] - exponent(e[i][i]))
+            .max()
+            .unwrap_or(0);
+        if df > 1 && unit > 0 {
+            // Reserve room for H before whitening and for its trace divided by RANK_CUT afterwards.
+            let bound = block
+                .iter()
+                .map(|&i| e[i][i])
+                .fold(block.len() as f64 / RANK_CUT, f64::max);
+            let room = exponent(f64::MAX / bound) - 1;
+            unit = (unit - room).max(0);
+        }
+        let mut block_loss = false;
+        let mut sh = Vec::new();
+        let mut se = Vec::new();
+        for &i in &block {
+            let mut row = Vec::new();
+            for &j in &block {
+                let shift = units[i] + units[j] - unit;
+                let x = scale(h[i][j], shift);
+                if !x.is_finite() {
+                    return None;
+                }
+                if i == j
+                    && unit > 0
+                    && h[i][i] > 0.0
+                    && (scale(x, -shift) != h[i][i] || !(x / e[i][i]).is_normal())
+                {
+                    // A small diagonal can still change 1 + root in the original units.
+                    let (r, power) = contrast_ratios(h[i][i], e[i][i], 2 * units[i])[2];
+                    block_loss |= 1.0 + scale(r, power) != 1.0;
+                }
+                row.push(x);
+            }
+            sh.push(row);
+            se.push(block.iter().map(|&j| e[i][j]).collect());
+        }
+        let raw: Vec<_> = block.iter().map(|&i| reference[i]).collect();
+        let (roots, rank) = relative_eigenvalues(&sh, &se, &raw);
+        lost |= block_loss && rank > 1;
+        values.extend(roots.into_iter().take(rank).map(|x| (x, unit)));
+    }
+    values.sort_by(|&(a, ea), &(b, eb)| {
+        if a == 0.0 || b == 0.0 {
+            return b.total_cmp(&a);
+        }
+        let common = ea.max(eb);
+        scale(b, eb - common).total_cmp(&scale(a, ea - common))
+    });
+    Some(ContrastRoots { values, lost })
+}
+
 // Each entry holds the statistic, F before the df multiplier and the
 // noncentrality before its df multiplier, each in its own binary units.
 type ContrastStatistic = ((f64, i32), (f64, i32), (f64, i32));
 
-fn contrast_statistics(roots: &[f64], unit: i32, tau: f64) -> [ContrastStatistic; 4] {
+fn contrast_statistics(roots: &[(f64, i32)], tau: f64) -> [ContrastStatistic; 4] {
     let s = roots.len() as f64;
-    let peak = roots[0];
-    let trace = roots.iter().sum::<f64>();
+    let (peak, unit) = roots[0];
+    let (smallest, last_unit) = roots[roots.len() - 1];
+    let mut trace = 0.0;
     // Sum Pillai and its complement separately, in the units of their largest terms.
     let v_unit = contrast_ratios(peak, 1.0, unit)[0].1;
-    let c_unit = contrast_ratios(roots[roots.len() - 1], 1.0, unit)[1].1;
+    let c_unit = contrast_ratios(smallest, 1.0, last_unit)[1].1;
     let mut pillai = 0.0;
     let mut complement = 0.0;
     let mut log_inverse = 0.0;
-    for &x in roots {
-        let [(v, ev), (c, ec), _] = contrast_ratios(x, 1.0, unit);
+    for &(x, shift) in roots {
+        trace += scale(x, shift - unit);
+        let [(v, ev), (c, ec), _] = contrast_ratios(x, 1.0, shift);
         pillai += scale(v, ev - v_unit);
         complement += scale(c, ec - c_unit);
-        let r = scale(x, unit);
+        let r = scale(x, shift);
         log_inverse += if r.is_finite() {
             r.ln_1p()
         } else {
-            x.ln() + f64::from(unit) * std::f64::consts::LN_2
+            x.ln() + f64::from(shift) * std::f64::consts::LN_2
         };
     }
     let pillai_odds = (pillai / complement, v_unit - c_unit);

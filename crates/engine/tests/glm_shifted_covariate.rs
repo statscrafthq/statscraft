@@ -1326,6 +1326,65 @@ fn contrast_multiple_unequal_roots_use_both_directions() {
 }
 
 #[test]
+fn contrast_independent_blocks_keep_their_own_root_units() {
+    // The two fitted means have L G L' = 5e-401 I. With E = 4 I the
+    // roots are 5e799 and 1/2, even if a response is repeated.
+    let data = format!("{CONTRAST_DATA}COMPUTE v=e*(x-1).\nCOMPUTE z=e.\n");
+    for (responses, k) in [
+        ("e v", "1E200 0; 0 1E-200"),
+        ("e v", "1E-200 0; 0 1E200"),
+        ("e v z", "1E200 0 1E200; 0 1E-200 0"),
+        ("e v z", "1E-200 0 1E-200; 0 1E200 0"),
+    ] {
+        let (engine, t) = crate::common::engine_run_on(
+            &data,
+            &format!(
+                "GLM {responses} WITH x /LMATRIX=INTERCEPT 1E-200; INTERCEPT 1E-200 x 2E-200
+                      /KMATRIX={k} /PRINT=ETASQ OPOWER /DESIGN=x."
+            ),
+        );
+        let mv = crate::common::find(&t, "Multivariate Test Results");
+        let p = &mv.rows[0];
+        same(crate::common::num(&p[1]), 4.0 / 3.0, "Pillai");
+        same(crate::common::num(&p[2]), 2.0, "F");
+        assert_eq!(p[3..5], [Cell::Number(4.0), Cell::Number(4.0)]);
+        same(crate::common::num(&p[5]), 7.0 / 27.0, "p");
+        same(crate::common::num(&p[6]), 2.0 / 3.0, "eta");
+        same(crate::common::num(&p[7]), 8.0, "noncentrality");
+        for row in &mv.rows[1..] {
+            assert_eq!(row[1..3], [Cell::Empty, Cell::Empty]);
+            assert_eq!(row[5], Cell::Empty);
+        }
+        assert!(engine.warnings().iter().any(|w| w.contains("range")));
+    }
+}
+
+#[test]
+fn contrast_coupled_directions_warn_if_a_diagonal_is_lost() {
+    // Either an H or an E cross-product prevents separate scaling.
+    for (response, k) in [
+        ("e*(x-1)", "1E200 1E-200; 0 1E-200"),
+        ("e*x", "1E200 0; 0 1E-200"),
+    ] {
+        let (engine, t) = crate::common::engine_run_on(
+            &format!("{CONTRAST_DATA}COMPUTE v={response}.\n"),
+            &format!(
+                "GLM e v WITH x /LMATRIX=INTERCEPT 1E-200; INTERCEPT 1E-200 x 2E-200
+                      /KMATRIX={k} /PRINT=ETASQ /DESIGN=x."
+            ),
+        );
+        let mv = crate::common::find(&t, "Multivariate Test Results");
+        for row in &mv.rows[..2] {
+            assert_eq!(row[1..3], [Cell::Empty, Cell::Empty]);
+            assert_eq!(row[3], Cell::Number(4.0));
+            assert_eq!(row[5], Cell::Empty);
+        }
+        assert_eq!(mv.rows[3][6], Cell::Number(1.0));
+        assert!(engine.warnings().iter().any(|w| w.contains("range")));
+    }
+}
+
+#[test]
 fn contrast_joint_test_survives_one_underflowed_hypothesis() {
     // E = 4 I and H = 2 K' K. The single nonzero root rounds to 1/2.
     let data = format!("{CONTRAST_DATA}COMPUTE v=e*(x-1).\n");
