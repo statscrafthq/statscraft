@@ -7084,8 +7084,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  outside Windows Latin show as question marks. In DOC, PPT and XLSX, the other charts, such as a histogram or a\n\
                  boxplot, go in as a picture; on a sheet the picture stands beside the data table. HTML\n\
                  writes one web page with every chart in it as a picture, JPG unless IMAGEFORMAT names\n\
-                 another; STYLING=NO\n\
-                 leaves out the style sheet. TEXT lines the columns up between the borders, or with\n\
+                 another. STYLING=NO leaves out the style sheet. The older name REPORT accepts the same\n\
+                 options as HTML. Use only one of the two names in a command. TEXT lines the columns up between the borders, or with\n\
                  SEPARATOR=TAB separates the cells by tabs; COLUMNWIDTH=n wraps longer cells; LOCALE and UTF8\n\
                  write UTF-8, UTF16 writes UTF-16 with a byte order mark. CSV, a Statscraft addition, writes\n\
                  each table as comma-separated values after its title, with a blank line between tables.\n\

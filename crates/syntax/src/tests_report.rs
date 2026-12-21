@@ -183,6 +183,28 @@ fn output_export_targets() {
 }
 
 #[test]
+fn report_and_html_are_the_same_export_subcommand() {
+    for options in [
+        "",
+        " STYLING=NO NOTESCAPTIONS=NO IMAGEFORMAT=PNG INTERACTIVELAYERS=YES",
+    ] {
+        let target = |name| {
+            export(&format!(
+                "OUTPUT EXPORT /{name} DOCUMENTFILE='visits.htm'{options}."
+            ))
+            .targets
+        };
+        assert_eq!(target("report"), target("HTML"));
+    }
+    for (first, second) in [("REPORT", "HTML"), ("HTML", "REPORT"), ("REPORT", "REPORT")] {
+        let source = format!("OUTPUT EXPORT /{first} DOCUMENTFILE='a' /{second} DOCUMENTFILE='b'.");
+        assert!(err(&source).contains("given twice"));
+    }
+    assert!(err("OUTPUT EXPORT /REPORT STYLING=NO.").contains("/REPORT needs DOCUMENTFILE"));
+    assert!(err("OUTPUT EXPORT /REPOR DOCUMENTFILE='a'.").contains("REPOR"));
+}
+
+#[test]
 fn output_export_pictures_alone() {
     // no document: every image subcommand names its files with IMAGEROOT
     let e = export(

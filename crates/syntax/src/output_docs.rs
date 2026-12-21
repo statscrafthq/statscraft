@@ -519,7 +519,11 @@ pub(crate) fn output_export(p: &mut Parser) -> PResult<Command> {
         };
         let word = word.to_uppercase();
         let at = p.pos;
-        if seen.contains(&word) {
+        let target = match word.as_str() {
+            "REPORT" => "HTML",
+            _ => &word,
+        };
+        if seen.iter().any(|name| name == target) {
             return Err(SyntaxError::new(
                 p.span(),
                 format!("subcommand {word} is given twice"),
@@ -535,10 +539,10 @@ pub(crate) fn output_export(p: &mut Parser) -> PResult<Command> {
             ));
         }
         p.pos += 1;
-        seen.push(word.clone());
+        seen.push(target.to_string());
         let mut file = None;
         let mut notes = true;
-        match word.as_str() {
+        match target {
             "CONTENTS" => {
                 // every table has one layer, so the LAYERS and MODELVIEWS choices give the same
                 keywords(p, &word, &["EXPORT", "LAYERS", "MODELVIEWS"], |p, k| {
@@ -833,7 +837,7 @@ pub(crate) fn output_export(p: &mut Parser) -> PResult<Command> {
                 }
                 None => {
                     p.pos = at;
-                    return Err(p.subcommand_error("OUTPUT EXPORT", &["REPORT"]));
+                    return Err(p.subcommand_error("OUTPUT EXPORT", &[]));
                 }
             },
         }
