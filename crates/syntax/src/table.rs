@@ -7594,6 +7594,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  sheet holds continue on further sheets. APPEND requires EXCELOPTIONS SHEET and creates\n\
                  the workbook if needed. Only the named sheet can be replaced (case ignored). Further\n\
                  sheets skip occupied names with a warning. APPEND and REPLACE cannot be combined.\n\
+                 Replacing a sheet removes its tables, drawings and comments. Formulas on other sheets\n\
+                 can lose references to those tables. Use a new sheet name to keep the original.\n\
                  Use APPEND with exclusive access. Another program can replace the file during the final\n\
                  rename. Workbook XML indexes and the new sheets must fit in memory. Replacing a sheet\n\
                  does not securely erase private data from the entire workbook.\n\
