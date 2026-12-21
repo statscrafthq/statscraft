@@ -6071,15 +6071,16 @@ fn custom_tests(
             let units = unit + m_units[c];
             let transformed = fitted.plus(shift);
             let target = scale(*hyp, -units);
-            let [(estimate, estimate_units), (diff, diff_units)] =
-                if lost || !transformed.0.is_finite() || (*hyp != 0.0 && !target.is_normal()) {
-                    wide_contrast(fit, row, m, c, *hyp)
-                } else {
-                    [
-                        (transformed.0, units),
-                        (transformed.minus(Product::new(target)).0, units),
-                    ]
-                };
+            // Even normal operands can overflow or cancel down to a rounded zero.
+            let scaled_diff = transformed.minus(Product::new(target)).0;
+            let [(estimate, estimate_units), (diff, diff_units)] = if lost
+                || !scaled_diff.is_finite()
+                || (*hyp != 0.0 && (!target.is_normal() || !scaled_diff.is_normal()))
+            {
+                wide_contrast(fit, row, m, c, *hyp)
+            } else {
+                [(transformed.0, units), (scaled_diff, units)]
+            };
             if !estimate.is_finite() || !diff.is_finite() {
                 range_loss.set(true);
             }

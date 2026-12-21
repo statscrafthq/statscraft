@@ -1389,6 +1389,52 @@ fn contrast_squares_can_overflow_independently_of_their_means() {
 }
 
 #[test]
+fn contrast_subtraction_keeps_the_difference_and_bounds_after_working_overflow() {
+    let data = format!("{CONTRAST_DATA}COMPUTE y=1.\n");
+    for estimate in [1.6e307, -1.6e307] {
+        let (engine, t) = crate::common::engine_run_on(
+            &data,
+            &format!(
+                "GLM y e WITH x /LMATRIX=INTERCEPT 1 /MMATRIX='r' ALL {estimate:E} 0.125
+                 /KMATRIX={:E} /DESIGN=x.",
+                -estimate
+            ),
+        );
+        let k = crate::common::find(&t, "Contrast Results (K Matrix)");
+        assert_eq!(k.rows[0][2], Cell::Number(estimate));
+        assert_eq!(k.rows[1][2], Cell::Number(-estimate));
+        same(crate::common::num(&k.rows[3][2]), 0.125, "SE");
+        // The confidence margin is smaller than one ulp of the difference.
+        for i in [2, 5, 6] {
+            assert_eq!(k.rows[i][2], Cell::Number(2.0 * estimate));
+        }
+        let u = crate::common::find(&t, "Univariate Test Results");
+        assert_eq!(u.rows[0][5..7], [Cell::Empty, Cell::Empty]);
+        assert!(engine.warnings().iter().any(|w| w.contains("range")));
+    }
+}
+
+#[test]
+fn contrast_subtraction_recovers_the_low_product_after_working_underflow() {
+    // (1+a)(1+b) minus (1+a+b) leaves ab. In working units it
+    // rounds to a subnormal for the first pair and zero for the second.
+    for a in [2.0_f64.powi(-27), 2.0_f64.powi(-40)] {
+        let b = a + a / 64.0;
+        let t = crate::common::run_on(
+            &format!("{CONTRAST_DATA}COMPUTE y={}.\n", 1.0 + a),
+            &format!(
+                "GLM y e WITH x /LMATRIX=INTERCEPT 1 /MMATRIX='r' ALL {} 1E306
+                 /KMATRIX={} /DESIGN=x.",
+                1.0 + b,
+                1.0 + a + b
+            ),
+        );
+        let k = crate::common::find(&t, "Contrast Results (K Matrix)");
+        assert_eq!(k.rows[2][2], Cell::Number(a * b));
+    }
+}
+
+#[test]
 fn contrast_output_preserves_tiny_terms_and_independent_bounds() {
     // At zero the slope response has zero mean. The small second
     // coefficient alone determines the estimate in each calculation.
