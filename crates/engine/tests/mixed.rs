@@ -3164,7 +3164,8 @@ fn ar1_arma11_cs_and_csr_fit_a_repeated_subject_over_2000_cases() {
     let cov = "Estimates of Covariance Parameters";
     let fixed = "Estimates of Fixed Effects";
     let ll = "-2 Restricted Log Likelihood";
-    let cases: [(&str, &[(&str, &str, &str, f64)]); 4] = [
+    type ExpectedCell = (&'static str, &'static str, &'static str, f64);
+    let cases: [(&str, &[ExpectedCell]); 4] = [
         (
             "AR1",
             &[
