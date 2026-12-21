@@ -30,7 +30,7 @@
 //!   fit with only the design terms.
 
 use crate::descriptives::{case_weights, number};
-use crate::dist::{f_p, f_quantile, t_p, t_quantile};
+use crate::dist::{f_p, f_quantile, largest_root_odds, t_p, t_quantile};
 use crate::glm::{
     Data, box_m_stats, multivariate, power_f, power_lambda, power_t, relative_eigenvalues, round3,
 };
@@ -1638,13 +1638,7 @@ impl Engine {
             }
         });
         let pr = &d.print;
-        let iv = &d.cinterval;
-        let wide = (pr.parameters && terms.iter().any(|t| t.cols.len() > 1)) || q > 1;
-        if iv.multivariate == Some(ManovaCriterion::Roy) && iv.joint && p > 1 && wide {
-            return Err(err(
-                "CINTERVAL JOINT MULTIVARIATE(ROY) for a term of more than one df needs the distribution of the largest root, which is not supported; use INDIVIDUAL or another type",
-            ));
-        }
+        let mut est = Est::new(d, p);
         let mut out = Vec::new();
         let averaged = within.filter(|w| w.per > 1);
         if p == 1 {
@@ -1745,7 +1739,7 @@ impl Engine {
                 *dfe,
                 &names,
                 &covs,
-                Est::new(d, p),
+                &mut est,
                 floor,
                 &cap(&error_name(default)),
             ));
@@ -1825,6 +1819,7 @@ impl Engine {
                     nx,
                     &names,
                     d,
+                    &mut est,
                     &cap(method),
                 ));
             }
@@ -1903,6 +1898,14 @@ impl Engine {
                 if d.residuals {
                     out.push(casewise(&rows, &names, &cap(&error_name(default))));
                 }
+            }
+        }
+        for (&(nh, df), value) in &est.roy {
+            if !value.is_finite() {
+                let ne = f64::from_bits(df);
+                s.warnings.borrow_mut().push(cap(&format!(
+                    "MANOVA cannot compute the joint Roy interval for {p} dependents, {nh} hypothesis df and {ne} error df"
+                )));
             }
         }
         if pr.ortho {
@@ -2964,12 +2967,12 @@ fn multivariate_tables(
 
 /// How the estimates are shown: the interval, EFSIZE, the significance level of POWER for t
 /// tests and the number of dependents (for multivariate intervals).
-#[derive(Clone, Copy)]
 struct Est {
     iv: ManovaInterval,
     efsize: bool,
     power: Option<f64>,
     p: usize,
+    roy: std::collections::BTreeMap<(usize, u64), f64>,
 }
 
 impl Est {
@@ -2979,6 +2982,7 @@ impl Est {
             efsize: d.print.efsize,
             power: d.power.map(|w| w.t_alpha),
             p,
+            roy: Default::default(),
         }
     }
 
@@ -2999,7 +3003,8 @@ impl Est {
 
 /// The multiplier of the standard error for the interval of an estimate in a family of `nh`
 /// (the hypothesis df of a joint interval) with `ne` error df and `p` dependents.
-fn multiplier(iv: &ManovaInterval, p: usize, nh: f64, ne: f64) -> f64 {
+fn multiplier(est: &mut Est, nh: f64, ne: f64) -> f64 {
+    let (iv, p) = (&est.iv, est.p);
     let alpha = 1.0 - iv.level;
     // the multivariate types mean nothing for one dependent
     let Some(kind) = iv.multivariate.filter(|_| p > 1) else {
@@ -3015,15 +3020,20 @@ fn multiplier(iv: &ManovaInterval, p: usize, nh: f64, ne: f64) -> f64 {
     let nh = if iv.joint { nh } else { 1.0 };
     let p = p as f64;
     let s = p.min(nh);
-    // each criterion's critical value of the largest root over one less it, from its F
+    // Each criterion gives the critical root divided by its complement.
     let c = match kind {
         ManovaCriterion::Bonferroni => return t_quantile(alpha / (2.0 * p * nh), ne),
         ManovaCriterion::Roy if s == 1.0 => {
             let (d1, d2) = (p.max(nh), ne - p.max(nh) + 1.0);
             d1 * f_quantile(alpha, d1, d2) / d2
         }
-        // the largest-root distribution for s > 1 is refused before the tables are made
-        ManovaCriterion::Roy => f64::NAN,
+        ManovaCriterion::Roy => *est
+            .roy
+            .entry((nh as usize, ne.to_bits()))
+            .or_insert_with(|| {
+                let (m, n) = (((nh - p).abs() - 1.0) / 2.0, (ne - p - 1.0) / 2.0);
+                largest_root_odds(iv.level, s as usize, m, n)
+            }),
         ManovaCriterion::Wilks => {
             let b = p * p + nh * nh - 5.0;
             let r = if b > 0.0 {
@@ -3336,11 +3346,11 @@ fn discriminant_tables(
 /// t, its two-sided significance, the confidence interval CINTERVAL asks for (`nh` estimates
 /// in the joint family), with EFSIZE the partial eta squared t^2 / (t^2 + df) and with POWER
 /// the noncentrality |t| and the power of the two-sided test.
-fn t_cells(b: f64, se: f64, df: f64, nh: f64, est: Est) -> Vec<Cell> {
+fn t_cells(b: f64, se: f64, df: f64, nh: f64, est: &mut Est) -> Vec<Cell> {
     let ok = se > 0.0 && df > 0.0;
     let t = b / se;
     let half = if ok {
-        multiplier(&est.iv, est.p, nh, df) * se
+        multiplier(est, nh, df) * se
     } else {
         f64::NAN
     };
@@ -3371,7 +3381,7 @@ fn coefficients(
     dfe: f64,
     names: &[String],
     covs: &[String],
-    est: Est,
+    est: &mut Est,
     floor: &[f64],
     caption: &str,
 ) -> Table {
@@ -3419,10 +3429,10 @@ fn parameters(
     nx: usize,
     names: &[String],
     d: &ManovaDesign,
+    est: &mut Est,
     caption: &str,
 ) -> Table {
     let p = names.len();
-    let est = Est::new(d, p);
     let mut rows = Vec::new();
     for (j, name) in names.iter().enumerate() {
         for (i, term) in terms.iter().enumerate() {

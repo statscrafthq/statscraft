@@ -4080,9 +4080,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  RESIDUALS lists each case's predictions and residuals. CINTERVAL sets estimate intervals:\n\
                  INDIVIDUAL at the level given (0.95 by default), or\n\
                  JOINT over a term's parameters by SCHEFFE or BONFER. MULTIVARIATE widens them to cover all\n\
-                 dependents (ignored with one). POWER adds noncentrality and observed power to F tests (alpha\n\
-                 F(.05)) and t tests (T(.05)); multivariate tests use APPROXIMATE power, or EXACT power only for\n\
-                 one-df effects.\n\
+                 dependents (ignored with one). ROY uses the largest root distribution for each term. POWER\n\
+                 adds noncentrality and observed power to F tests (alpha F(.05)) and t tests (T(.05));\n\
+                 multivariate tests use APPROXIMATE power, or EXACT power only for one-df effects.\n\
                  With several dependents, PCOMPS gives principal components of the error matrix as COR or COV, for\n\
                  eigenvalues of at least MINEIGEN (0). ROTATE turns the first NCOMP (all) by VARIMAX unless named,\n\
                  until NOROTATE. ALL means COR, COV and ROTATE. DISCRIM gives discriminant functions of each\n\

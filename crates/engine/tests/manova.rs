@@ -2002,14 +2002,72 @@ fn multivariate_intervals_of_the_estimates() {
             "y2 / B / 4",
             2.75027571871239,
         ),
+        // For term A solve 25 G (1-G)^12 + (1-G)^25 = .1, then take sqrt(26 G/(1-G)).
+        ("JOINT(.9) MULT(ROY)", "y1 / A / 2", 3.3602448117194967),
+        (
+            "JOINT(.9) MULTIVARIATE(ROY)",
+            "y3 / A / 3",
+            3.3602448117194967,
+        ),
+        ("JOINT(.9) MULT(ROY)", "y1 / x", 2.75027571871239),
     ] {
         let got = k(cint, row);
         assert!((got - want).abs() < 1e-8, "{cint} {row}: {got} vs {want}");
     }
-    let message = run_error(&format!(
-        "{DATA}\nMANOVA y1 y2 y3 BY a(1,3) b(1,2) /PRINT=PARAMETERS /CINTERVAL=JOINT MULTIVARIATE(ROY)."
+}
+
+#[test]
+fn joint_roy_uses_the_covariate_family_without_print_parameters() {
+    // Two covariates leave 25 error df. Integrating the two-root density
+    // with m = -1/2 and n = 11 gives G = 0.2488147108148107.
+    let t = run(&format!(
+        "{DATA}\nMANOVA y1 y2 BY a(1,3) b(1,2) WITH x y3 /CINTERVAL=JOINT(.9) MULT(ROY)."
     ));
-    assert!(message.contains("largest root"), "{message}");
+    for row in ["y1 / x", "y2 / y3"] {
+        let cell = |col| value(&t, "Regression Coefficients", row, col);
+        let k = (cell("B") - cell("Lower -90%")) / cell("Std. Err.");
+        assert!((k - 2.877626962720948).abs() < 1e-10, "{row} {k}");
+    }
+}
+
+#[test]
+fn joint_roy_intervals_at_the_lower_error_df_boundary() {
+    let data = "DATA LIST FREE /g u v.
+BEGIN DATA
+1 2 4
+1 4 3
+2 6 8
+2 7 9
+3 5 1
+4 2 7
+END DATA.";
+    for (level, pct, g) in [
+        ("", 95, 0.999374226850742),
+        ("(.99)", 99, 0.999974998753016),
+    ] {
+        let t = run(&format!(
+            "{data}\nMANOVA u v BY g(1,4) /PRINT=PARAMETERS /CINTERVAL=JOINT{level} MULT(ROY)."
+        ));
+        let cell = |col: &str| value(&t, "Parameter Estimates", "u / G / 2", col);
+        let width = cell("CL- Upper") - cell(&format!("Lower -{pct}%"));
+        let odds = (width / (2.0 * cell("Std. Err."))).powi(2) / 2.0;
+        assert!((odds / (1.0 + odds) - g).abs() < 1e-14);
+    }
+    let (commands, errors) = parse(&format!(
+        "{}\nMANOVA u v BY g(1,4) /PRINT=PARAMETERS /CINTERVAL=JOINT MULT(ROY).",
+        data.replace("2 7 9\n", "")
+    ));
+    assert!(errors.is_empty(), "{errors:?}");
+    let mut engine = Engine::default();
+    for command in commands {
+        engine.execute(&command.command).unwrap();
+    }
+    assert!(
+        engine
+            .warnings()
+            .iter()
+            .any(|w| w.contains("joint Roy interval") && w.contains("1 error df"))
+    );
 }
 
 #[test]

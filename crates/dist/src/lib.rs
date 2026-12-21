@@ -1,6 +1,9 @@
 //! Distribution functions shared by the procedures: gamma and beta functions, the normal,
 //! t, chi-square and F distributions, the studentized range and the noncentral t.
 
+mod roy;
+pub use roy::largest_root_odds;
+
 /// The significance of a chi-square value: the probability of a larger one.
 pub fn chi_square_p(value: f64, df: f64) -> f64 {
     gamma_q(df / 2.0, value / 2.0)
