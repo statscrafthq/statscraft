@@ -130,9 +130,17 @@ impl Destination {
             {
                 // Clear the temporary attribute first. The standard rename can
                 // replace a file still open for our lock on Windows.
-                let (_stage, path) = stage.keep().map_err(err)?;
+                let (staged, path) = stage.keep().map_err(err)?;
                 if let Err(e) = fs::rename(&path, &self.target) {
-                    let _ = fs::remove_file(path);
+                    drop(staged);
+                    if let Err(cleanup) = fs::remove_file(&path)
+                        && cleanup.kind() != std::io::ErrorKind::NotFound
+                    {
+                        return Err(format!(
+                            "{e}. Could not remove the staged workbook {}. {cleanup}",
+                            path.display()
+                        ));
+                    }
                     return Err(err(e));
                 }
             }
