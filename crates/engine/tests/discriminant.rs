@@ -668,6 +668,8 @@ fn classify_unselected_and_unclassified_leave_out_what_they_do_not_classify() {
     );
     let processed = row(summary, "Processed")[0];
     let left_out = row(summary, "Selected cases (CLASSIFY=UNSELECTED)")[0];
+    let note = summary.caption.as_deref().unwrap();
+    assert!(note.ends_with("0 among the unselected cases."), "{note}");
     assert_eq!(left_out + row(summary, "Used in Output")[0], processed);
     let tables = run(
         "DISCRIMINANT GROUPS=g(1,3) /VARIABLES=x1 TO x4 /CLASSIFY=UNCLASSIFIED /STATISTICS=TABLE.",
@@ -698,15 +700,19 @@ fn classify_unselected_without_select_shows_no_classification() {
     let tables = run_on(
         &mut engine,
         &format!(
-            "{DATA}DISCRIMINANT GROUPS=g(1,3) /VARIABLES=x1 TO x4 /CLASSIFY=UNSELECTED /STATISTICS=TABLE."
+            "{DATA}DISCRIMINANT GROUPS=g(1,3) /VARIABLES=x1 TO x4 /SAVE CLASS=cls \
+             /CLASSIFY=UNSELECTED /STATISTICS=TABLE CROSSVALID /PLOT=CASES COMBINED SEPARATE MAP."
         ),
     );
     assert!(
         tables.iter().all(|t| t.title != "Classification Results"
-            && t.title != "Classification Processing Summary"),
+            && t.title != "Classification Processing Summary"
+            && t.title != "Casewise Statistics"),
         "{:?}",
         tables.iter().map(|t| &t.title).collect::<Vec<_>>()
     );
+    assert!(engine.dataset().unwrap().variable_index("cls").is_none());
+    assert_eq!(engine.take_charts().len(), 1); // The territorial map needs no cases.
     assert!(
         engine
             .warnings()
@@ -715,6 +721,80 @@ fn classify_unselected_without_select_shows_no_classification() {
         "{:?}",
         engine.warnings()
     );
+}
+
+#[test]
+fn crossvalid_respects_the_cases_chosen_for_classification() {
+    for (select, class, ids) in [
+        ("/SELECT=s(1)", "UNSELECTED", 28..=36),
+        ("", "UNCLASSIFIED", 37..=38),
+    ] {
+        let mut engine = Engine::default();
+        let source = format!("{DATA}DISCRIMINANT GROUPS=g(1,3) /VARIABLES=x1 TO x4 {select}");
+        let tables = run_on(
+            &mut engine,
+            &format!(
+                "{source} /ANALYSIS=x1 x2 /ANALYSIS=x3 x4 /CLASSIFY={class} \
+                 /STATISTICS=TABLE CROSSVALID /PLOT=CASES."
+            ),
+        );
+        let warnings: Vec<_> = engine
+            .warnings()
+            .iter()
+            .filter(|w| w.contains("CROSSVALID"))
+            .collect();
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains(class));
+        let results: Vec<_> = tables
+            .iter()
+            .filter(|t| t.title == "Classification Results")
+            .collect();
+        assert_eq!(results.len(), 2);
+        for t in results {
+            assert_eq!(label(&t.rows[0][0]), "Original");
+            assert!(t.rows.iter().all(|r| label(&r[0]) != "Cross-validated"));
+            let note = t.caption.as_deref().unwrap();
+            assert!(!note.to_lowercase().contains("cross"));
+            if class == "UNSELECTED" {
+                assert!(note.starts_with("Cases Not Selected"));
+            }
+        }
+        let cases: Vec<_> = tables
+            .iter()
+            .filter(|t| t.title == "Casewise Statistics")
+            .collect();
+        assert_eq!(cases.len(), 2);
+        for t in cases {
+            assert_eq!(t.row_headers, 1);
+            assert_eq!(t.columns.len(), 12);
+            assert!(
+                t.rows
+                    .iter()
+                    .map(|r| number(&r[0]))
+                    .eq(ids.clone().map(f64::from))
+            );
+        }
+        let mut engine = Engine::default();
+        let tables = run_on(
+            &mut engine,
+            &format!(
+                "{source} /ANALYSIS=x1 x2 /METHOD=WILKS /FIN=100 /ANALYSIS=x3 x4 \
+                 /CLASSIFY={class} /STATISTICS=CROSSVALID."
+            ),
+        );
+        assert!(
+            engine
+                .warnings()
+                .iter()
+                .any(|w| w.contains("analysis 1 entered no variable"))
+        );
+        assert!(engine.warnings().iter().any(|w| w.contains("CROSSVALID")));
+        assert!(
+            tables
+                .iter()
+                .all(|t| !t.title.starts_with("Classification"))
+        );
+    }
 }
 
 #[test]

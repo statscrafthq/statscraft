@@ -1177,6 +1177,20 @@ impl Engine {
         let mut matrix_files = Vec::new();
         // OUTFILE MODEL of each block, written after the loop as well
         let mut model_files: Vec<(String, serde_json::Value)> = Vec::new();
+        let nothing_unselected =
+            command.select.is_none() && command.classify == ClassifyCases::Unselected;
+        let crossvalid =
+            command.statistics.crossvalid && command.classify == ClassifyCases::NonMissing;
+        if command.statistics.crossvalid && !crossvalid {
+            let keyword = match command.classify {
+                ClassifyCases::Unselected => "UNSELECTED",
+                ClassifyCases::Unclassified => "UNCLASSIFIED",
+                ClassifyCases::NonMissing => unreachable!(),
+            };
+            warnings.push(format!(
+                "DISCRIMINANT: CROSSVALID is omitted because CLASSIFY={keyword} excludes the selected cases with valid groups needed for cross-validation"
+            ));
+        }
         for (number_of, options) in command.analyses.iter().enumerate() {
             let analysis_number = number_of + 1;
             // the variables of the block with their levels, in the order of ANALYSIS
@@ -1842,7 +1856,7 @@ impl Engine {
                 })
                 .collect();
             let classification_wanted = command.statistics.table
-                || command.statistics.crossvalid
+                || crossvalid
                 || options.save.is_some()
                 || command.plot.combined
                 || command.plot.separate
@@ -1855,8 +1869,6 @@ impl Engine {
             }
             // without SELECT every case is selected, so UNSELECTED has none to classify: the
             // manual then produces no classification results
-            let nothing_unselected =
-                command.select.is_none() && matches!(command.classify, ClassifyCases::Unselected);
             if nothing_unselected
                 && classification_wanted
                 && !matrix_is_data
@@ -1917,7 +1929,12 @@ impl Engine {
                     plain(&["", "", "N"]),
                     summary,
                     Some(format!(
-                        "Cases with missing or out-of-range group codes are classified: {missing_group} in the file."
+                        "Cases with missing or out-of-range group codes are classified: {missing_group} {}.",
+                        if command.classify == ClassifyCases::Unselected {
+                            "among the unselected cases"
+                        } else {
+                            "in the file"
+                        }
                     )),
                 ));
                 let rows = (0..g)
@@ -1983,10 +2000,7 @@ impl Engine {
                     Some("Fisher's linear discriminant functions".into()),
                 ));
             }
-            let cross = command
-                .statistics
-                .crossvalid
-                .then(|| cross_validate(&sample, &s, &set, &priors));
+            let cross = crossvalid.then(|| cross_validate(&sample, &s, &set, &priors));
             if let Some(cross) = &cross {
                 let skipped: Vec<String> = used
                     .iter()
@@ -2001,7 +2015,7 @@ impl Engine {
                     ));
                 }
             }
-            if !matrix_is_data && (command.statistics.table || command.statistics.crossvalid) {
+            if classification_output && (command.statistics.table || crossvalid) {
                 let parts: Vec<(Option<bool>, String)> = match command.select {
                     Some(_) => vec![
                         (Some(true), "Cases Selected".to_string()),
@@ -2017,7 +2031,7 @@ impl Engine {
                         .filter(|(c, _)| in_part(*c))
                         .map(|(c, k)| (group_of[*c].map(index_of), k.predicted, weight(*c)))
                         .collect();
-                    if command.statistics.table || cross.is_none() {
+                    if command.statistics.table {
                         blocks.push(("Original", original));
                     }
                     if let Some(cross) = &cross
@@ -2121,7 +2135,7 @@ impl Engine {
             };
             let actual =
                 |c: usize| group_of[c].and_then(|v| group_values.iter().position(|x| *x == v));
-            if let Some(limit) = command.plot.cases {
+            if !nothing_unselected && let Some(limit) = command.plot.cases {
                 let number = |c: usize| case_numbers.as_ref().map_or(c, |n| n[c]) + 1;
                 // the degrees of freedom of each group's distance
                 let df: Vec<usize> = match &separate {
@@ -2146,7 +2160,17 @@ impl Engine {
                 group_name: &group_name,
                 suffix: &suffix,
             };
-            charts.extend(maps.charts(command, &classified, &actual, &weight, &mut warnings));
+            charts.extend(maps.charts(
+                command,
+                !nothing_unselected,
+                &classified,
+                &actual,
+                &weight,
+                &mut warnings,
+            ));
+            if nothing_unselected {
+                continue;
+            }
             if let Some(save) = &options.save {
                 let data = self.active()?;
                 let taken = |name: &str, extra: &[(String, String, Vec<Option<f64>>, bool)]| {
@@ -2682,6 +2706,7 @@ impl Maps<'_> {
     fn charts(
         &self,
         command: &Discriminant,
+        show_cases: bool,
         classified: &[(usize, Classified)],
         actual: &dyn Fn(usize) -> Option<usize>,
         weight: &dyn Fn(usize) -> f64,
@@ -2699,7 +2724,7 @@ impl Maps<'_> {
                 .map(|(_, k)| k)
                 .collect()
         };
-        if self.kf >= 2 {
+        if show_cases && self.kf >= 2 {
             let points = |list: &[&Classified]| -> Vec<Point> {
                 list.iter()
                     .map(|k| Point {
@@ -2772,7 +2797,7 @@ impl Maps<'_> {
                     charts.push(chart(title, groups));
                 }
             }
-        } else if plot.combined || plot.separate {
+        } else if show_cases && (plot.combined || plot.separate) {
             let scores = |pick: &dyn Fn(usize) -> bool| -> Vec<(f64, f64)> {
                 let mut pairs: Vec<(f64, f64)> = classified
                     .iter()
