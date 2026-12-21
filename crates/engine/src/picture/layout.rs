@@ -265,6 +265,7 @@ pub(crate) fn ticks(lo: f64, hi: f64, count: usize, whole: bool) -> Vec<f64> {
     let (lo, hi) = match hi > lo {
         true => (lo, hi),
         false if lo == 0.0 => (0.0, 1.0),
+        false if lo.abs() / 2.0 == 0.0 => (lo.next_down(), lo.next_up()),
         false => (
             (lo - lo.abs() / 2.0).max(f64::MIN),
             (hi + hi.abs() / 2.0).min(f64::MAX),
@@ -275,18 +276,28 @@ pub(crate) fn ticks(lo: f64, hi: f64, count: usize, whole: bool) -> Vec<f64> {
     } else {
         hi / count as f64 - lo / count as f64
     };
+    if raw == 0.0 {
+        return vec![lo, hi];
+    }
     let power = 10f64.powf(raw.log10().floor());
+    if power == 0.0 {
+        return vec![lo, hi];
+    }
     let step = [1.0, 2.0, 5.0, 10.0]
         .into_iter()
         .map(|m| m * power)
         .find(|s| *s >= raw * (1.0 - 1e-9))
         .unwrap_or(10.0 * power);
     let step = if whole { step.max(1.0) } else { step };
+    // A step smaller than the spacing of adjacent values cannot give distinct ticks.
+    if !step.is_finite() || lo + step == lo || hi - step == hi {
+        return vec![lo, hi];
+    }
     let first = (lo / step + 1e-9).floor() as i64;
     let last = (hi / step - 1e-9).ceil() as i64;
     // a decimal more than the step has, so 0.6 is not 0.6000000000000001
     let decimals = (-step.log10().floor()).max(0.0) as usize + 1;
-    (first..=last)
+    let mut ticks: Vec<_> = (first..=last)
         .map(|k| {
             let tick = k as f64 * step;
             if tick.is_finite() {
@@ -299,7 +310,9 @@ pub(crate) fn ticks(lo: f64, hi: f64, count: usize, whole: bool) -> Vec<f64> {
                 hi
             }
         })
-        .collect()
+        .collect();
+    ticks.dedup();
+    if ticks.len() < 2 { vec![lo, hi] } else { ticks }
 }
 
 /// What the numbers on an axis are.
@@ -327,7 +340,7 @@ impl Axis {
         let mut ticks = ticks(lo, top.unwrap_or(hi), 5, unit == Unit::Whole);
         let (lo, hi) = match top {
             Some(m) => {
-                ticks.retain(|t| *t <= m * (1.0 + 1e-9));
+                ticks.retain(|t| *t <= m || *t <= m * (1.0 + 1e-9));
                 (ticks[0].min(lo), m)
             }
             None => (ticks[0], ticks[ticks.len() - 1]),
@@ -402,7 +415,10 @@ impl Axis {
                 if t == 0.0 {
                     return format!("0{suffix}");
                 }
-                if step <= 0.0 || t.abs().log10().floor() == f64::MAX_10_EXP as f64 {
+                if step <= 0.0
+                    || t.is_subnormal()
+                    || t.abs().log10().floor() == f64::MAX_10_EXP as f64
+                {
                     return format!("{t:e}{suffix}");
                 }
                 let digits = (t.abs().log10().floor() - step.log10().floor()).max(0.0) as usize;
@@ -1614,6 +1630,33 @@ mod tests {
             vec![0.0, 0.2, 0.4, 0.6, 0.8, 1.0]
         );
         assert_eq!(ticks(4.0, 4.0, 5, false), vec![2.0, 3.0, 4.0, 5.0, 6.0]);
+    }
+
+    #[test]
+    fn smallest_tick_spacings_keep_distinct_finite_bounds() {
+        let u = f64::from_bits(1);
+        for (lo, hi) in [
+            (0., u),
+            (-u, 0.),
+            (-u, u),
+            (u, 2. * u),
+            (0., 5. * u),
+            (u, u),
+            (-u, -u),
+            (1., 1_f64.next_up()),
+            (f64::MAX.next_down(), f64::MAX),
+        ] {
+            let axis = Axis::new(lo, hi, None, Unit::Plain);
+            assert!(axis.lo <= lo && hi <= axis.hi && axis.lo < axis.hi);
+            assert!(axis.ticks.len() >= 2 && axis.ticks.windows(2).all(|p| p[0] < p[1]));
+            for (tick, label) in axis.ticks.iter().zip(axis.labels(100.0)) {
+                assert!(tick.is_finite() && axis.at(*tick, 0., 1.).is_finite());
+                assert_eq!(label.parse::<f64>().unwrap(), *tick);
+            }
+            if lo != hi && hi - lo <= 5. * u {
+                assert_eq!(axis.ticks, [lo, hi]);
+            }
+        }
     }
 
     #[test]

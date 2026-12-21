@@ -975,16 +975,21 @@ fn normal_fit(points: &[&Point], x0: f64, h: f64, exact: bool) -> Option<f64> {
     let weighted = samples
         .iter()
         .map(|&(p, w)| (p, if p.x == site { 1.0 } else { mass * w }));
-    let x = Coordinate::new(weighted.clone().map(|(p, w)| (p.x, w)), false);
-    let y = Coordinate::new(weighted.map(|(p, w)| (p.y, w)), false);
+    let x_scale = unit_scale(samples.iter().map(|(p, _)| p.x.abs()).fold(0.0, f64::max));
+    let anchor = Coordinate {
+        scale: x_scale,
+        base: site * x_scale,
+        offset: 0.0,
+    };
+    let x = Coordinate {
+        offset: scaled_sum(weighted.clone().map(|(p, w)| anchor.delta(p.x) * w))
+            / scaled_sum(weighted.clone().map(|(_, w)| w)),
+        ..anchor
+    };
+    let y = Coordinate::new(weighted.clone().map(|(p, w)| (p.y, w)), false);
 
     // In a centered cross product the first factor can be shifted by any constant.
     // Using the nearest x makes all terms at that site zero.
-    let anchor = Coordinate {
-        scale: x.scale,
-        base: site * x.scale,
-        offset: 0.0,
-    };
     let others = samples.iter().copied().filter(|(p, _)| p.x != site);
     let sxx = scaled_sum(
         others
@@ -992,7 +997,33 @@ fn normal_fit(points: &[&Point], x0: f64, h: f64, exact: bool) -> Option<f64> {
             .map(|(p, w)| w * anchor.delta(p.x) * x.delta(p.x)),
     );
     let sxy = cross(others, &anchor, &y);
-    Some((y.base + (y.offset + sxy / sxx * x.delta(x0))) / y.scale)
+    local_prediction(weighted, &y, sxy / sxx * x.delta(x0))
+        .or_else(|| Some(wide::Line::fit(samples.into_iter(), site, mass).at(x0, 0)))
+}
+
+// Recompute with integer moments if opposing terms can cancel the fitted height.
+fn local_prediction<'a>(
+    rows: impl Iterator<Item = (&'a Point, f64)>,
+    y: &Coordinate,
+    rise: f64,
+) -> Option<f64> {
+    let value = y.base + (y.offset + rise);
+    if !value.is_finite() || value.abs() < (y.base + y.offset).abs().min(rise.abs()) {
+        return None;
+    }
+    if y.base == 0.0 {
+        let (mut positive, mut negative, mut total) = (0.0, 0.0, 0.0);
+        for (p, w) in rows {
+            let term = p.y * y.scale * w;
+            positive += term.max(0.0);
+            negative -= term.min(0.0);
+            total += w;
+        }
+        if value.abs() * total < positive.min(negative) {
+            return None;
+        }
+    }
+    Some(value / y.scale)
 }
 
 /// The local linear fit at `x0`: the least squares line of the points weighted by the kernel
@@ -1038,11 +1069,14 @@ fn local_fit(points: &[&Point], x0: f64, h: f64, kernel: IgraphKernel, exact: bo
     let x = Coordinate::new(active.clone().map(|(p, w)| (p.x, w)), false);
     let y = Coordinate::new(active.clone().map(|(p, w)| (p.y, w)), false);
     let sxx = scaled_sum(active.clone().map(|(p, w)| w * x.delta(p.x).powi(2)));
-    if sxx == 0.0 {
-        return Some(y.mean());
-    }
-    let sxy = cross(active.map(|(&p, w)| (p, w)), &x, &y);
-    Some((y.base + (y.offset + sxy / sxx * x.delta(x0))) / y.scale)
+    let rows = active.map(|(&p, w)| (p, w));
+    let rise = if sxx == 0.0 {
+        0.0
+    } else {
+        cross(rows.clone(), &x, &y) / sxx * x.delta(x0)
+    };
+    local_prediction(rows.clone(), &y, rise)
+        .or_else(|| Some(wide::Line::fit(rows, 0.0, 1.0).at(x0, 0)))
 }
 
 fn x_span(points: &[&Point]) -> [f64; 2] {

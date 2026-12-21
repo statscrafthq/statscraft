@@ -2548,3 +2548,58 @@ fn origin_groups_keep_finite_limits_at_distant_chart_ends() {
         }
     }
 }
+
+#[test]
+fn local_linear_fits_keep_the_zero_end_of_a_steep_line() {
+    for method in [
+        "NORMAL X1MULTIPLIER=0.25",
+        "NORMAL X1MULTIPLIER=0.35",
+        "UNIFORM X1MULTIPLIER=5",
+        "EPANECHNIKOV X1MULTIPLIER=5",
+    ] {
+        for sign in [1.0, -1.0] {
+            for start in [0, 7] {
+                let rows = [0, 1, 1, 2]
+                    .map(|i| format!("{} {:e}\n", start + i, sign * (2 - i) as f64 * 1e300))
+                    .concat();
+                let c = one(&format!(
+                    "DATA LIST FREE /x y.\nBEGIN DATA\n{rows}END DATA.\nIGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /FITLINE METHOD=LLR {method} SPIKE=ON."
+                ));
+                let Some(Plot::Points { paths, .. }) = c.plot else {
+                    panic!()
+                };
+                assert_eq!(paths.len(), 5);
+                for path in paths {
+                    for [x, y] in xy(&path).into_iter().skip(usize::from(path.thin)) {
+                        let want = sign * ((start + 2) as f64 - x);
+                        if want == 0.0 {
+                            assert_eq!(y, 0.0, "{method} {x}");
+                        } else {
+                            assert!((y / 1e300 / want - 1.0).abs() < 1e-12, "{method} {x} {y}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn narrow_normal_fits_keep_tiny_nonzero_site_means() {
+    for (a, b) in [(0, 1), (8, 7), (-1, 0)] {
+        let c = one(&format!(
+            "DATA LIST FREE /x y.\nBEGIN DATA\n{a} 1e300\n{b} 1e-200\n{b} 3e-200\nEND DATA.\nIGRAPH /X1=VAR(x) /Y=VAR(y) /SCATTER /FITLINE METHOD=LLR NORMAL X1MULTIPLIER=0.25 SPIKE=ON."
+        ));
+        let Some(Plot::Points { paths, .. }) = c.plot else {
+            panic!()
+        };
+        assert_eq!(paths.len(), 4);
+        for p in paths {
+            for [x, y] in xy(&p).into_iter().skip(usize::from(p.thin)) {
+                if x == b as f64 {
+                    assert_eq!(y, 2e-200);
+                }
+            }
+        }
+    }
+}
