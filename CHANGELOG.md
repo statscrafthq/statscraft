@@ -4,6 +4,16 @@
 then at most five one-line bullets of the main visible changes. No option-by-option lists,
 no test or verification notes, no comparisons with other software, no internal history. -->
 
+## 0.68.0 (2026-12-21)
+
+You can now add a worksheet to an existing workbook or replace one by name with SAVE TRANSLATE /APPEND. MIXED and GENLINMIXED can fit more than 2000 measurements per subject with AR1, ARMA11 or compound symmetry.
+
+* MANOVA computes joint Roy intervals for terms with more than one degree of freedom.
+* DISCRIMINANT warns when the selected cases rule out cross-validation. A TIME PROGRAM that cannot be saved stays available in memory.
+* Chart tables and pictures preserve literal backslash-n text in data values.
+* OUTPUT EXPORT accepts /REPORT as another spelling of /HTML.
+* PROXIMITIES reports how many K1 or SS3 pairs stay at the limit after rescaling.
+
 ## 0.67.0 (2026-12-21)
 
 Statscraft now draws local regression curves and interval bands on scatterplots. You can also save fitted models for later use and request exact confidence intervals for Pearson correlations.
