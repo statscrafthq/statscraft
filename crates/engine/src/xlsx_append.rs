@@ -650,7 +650,7 @@ impl Package {
         String::from_utf8(read_part(entry, size)?).map_err(err)
     }
 
-    fn remove_relationships(&mut self, path: &str) -> Result<()> {
+    fn remove_relationships(&mut self, path: &str, types: &mut String) -> Result<()> {
         let key = relationships(path)?;
         let Some(key) = self
             .pending
@@ -679,6 +679,15 @@ impl Package {
             }
             attr(n, "Type")?;
             attr(n, "Target")?;
+        }
+        let ct = Document::parse(types).map_err(err)?;
+        let part = format!("/{key}");
+        if let Some(entry) = ct.root_element().children().find(|n| {
+            n.has_tag_name((CT, "Override"))
+                && n.attribute("PartName")
+                    .is_some_and(|p| p.eq_ignore_ascii_case(&part))
+        }) {
+            types.replace_range(entry.range(), "");
         }
         self.remove(&key);
         Ok(())
@@ -932,10 +941,7 @@ impl Package {
         }
         let mut count = 0u64;
         let mut highest = Vec::new();
-        for sheet in sheets
-            .iter()
-            .filter(|s| s.kind == "worksheet" && self.properties[&s.path].shared)
-        {
+        for sheet in sheets.iter().filter(|s| self.properties[&s.path].shared) {
             let i = *self.pending.get(&sheet.path).ok_or(BAD)?;
             let entry = self.source.as_mut().ok_or(BAD)?.by_index(i).map_err(err)?;
             let mut max = None;
@@ -1117,7 +1123,7 @@ impl Package {
                     }
                     xml.insert_str(at, &format!("<sheetPr codeName=\"{}\"/>", escaped(code)));
                 }
-                self.remove_relationships(&existing.path)?;
+                self.remove_relationships(&existing.path, &mut types)?;
                 self.set(&existing.path, xml);
                 workbook.replace_range(existing.name_range.clone(), &escaped(&s.name));
                 self.recalculate(&mut workbook, &mut rels, &mut types)?;
@@ -1748,6 +1754,19 @@ mod tests {
         }
         let mut p = Package::read(&book(&["Dock"])).unwrap();
         p.set(key, valid);
+        let mime = "application/vnd.openxmlformats-package.relationships+xml";
+        let keep = format!("<Override PartName='/{RELS}' ContentType='{mime}'/>");
+        let drop = format!(
+            "<Override PartName='/xl/worksheets/_rels/sheet1.XML.RELS' ContentType='{mime}'/>"
+        );
+        let expected = p
+            .text(TYPES)
+            .unwrap()
+            .replace("</Types>", &format!("{keep}</Types>"));
+        p.set(
+            TYPES,
+            expected.replace("</Types>", &format!("{drop}</Types>")),
+        );
         fs::write(&path, crate::office::zip(&p.parts).unwrap()).unwrap();
         Destination::open(&path)
             .unwrap()
@@ -1755,6 +1774,70 @@ mod tests {
             .unwrap();
         let out = Package::read(&fs::read(&path).unwrap()).unwrap();
         assert!(out.text(key).is_err());
+        assert_eq!(out.text(TYPES).unwrap(), expected);
+    }
+
+    #[test]
+    fn dialog_sheet_strings_are_validated_and_remapped() {
+        let mut workbook = Workbook::new();
+        for (name, value) in [("Dock", "discard"), ("Pier", "retain")] {
+            let sheet = workbook.add_worksheet();
+            sheet.set_name(name).unwrap();
+            sheet.write_string(0, 0, value).unwrap();
+        }
+        let mut p = Package::read(&workbook.save_to_buffer().unwrap()).unwrap();
+        let key = "xl/worksheets/sheet2.xml";
+        for (part, attr, target, kind, value) in [
+            (
+                RELS,
+                "Target",
+                "worksheets/sheet2.xml",
+                "Type",
+                format!("{REL}/dialogsheet"),
+            ),
+            (
+                TYPES,
+                "PartName",
+                "/xl/worksheets/sheet2.xml",
+                "ContentType",
+                WORKSHEET.replace(".worksheet+", ".dialogsheet+"),
+            ),
+        ] {
+            let mut xml = p.text(part).unwrap().to_owned();
+            let doc = Document::parse(&xml).unwrap();
+            let node = doc
+                .descendants()
+                .find(|n| n.attribute(attr) == Some(target))
+                .unwrap();
+            xml.replace_range(node.attribute_node(kind).unwrap().range_value(), &value);
+            p.set(part, xml);
+        }
+        let dialog = format!(
+            "<dialogsheet xmlns='{MAIN}'><sheetData><row><c t='s'><v>1</v></c></row></sheetData></dialogsheet>"
+        );
+        p.set(key, dialog.replace("<v>1", "<v>2"));
+        assert_invalid_sheet(&p, "invalid dialog index");
+        p.set(key, dialog.clone());
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("dialog.xlsx");
+        fs::write(&path, crate::office::zip(&p.parts).unwrap()).unwrap();
+        Destination::open(&path)
+            .unwrap()
+            .save(book(&["Dock"]), "Dock")
+            .unwrap();
+        let out = Package::read(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(out.text(key).unwrap(), dialog.replace("<v>1", "<v>0"));
+        let table = out.xml("xl/sharedStrings.xml", MAIN, "sst").unwrap();
+        assert_eq!(table.root_element().attribute("count"), Some("1"));
+        assert_eq!(table.root_element().attribute("uniqueCount"), Some("1"));
+        assert_eq!(
+            table
+                .descendants()
+                .find(|n| n.has_tag_name((MAIN, "t")))
+                .unwrap()
+                .text(),
+            Some("retain")
+        );
     }
 
     #[test]
