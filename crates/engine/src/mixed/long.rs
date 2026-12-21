@@ -21,6 +21,7 @@
 //! the upper triangle of T N^-1 for ARMA11 by a backward recurrence.
 
 use super::{Dual, Model, Num, What, seeded};
+use crate::correlations::{exponent, scale};
 use crate::expr::scaled_sum;
 use statscraft_syntax::CovType;
 
@@ -33,13 +34,55 @@ pub(super) fn structured(covtype: CovType) -> bool {
     )
 }
 
-/// c and d of S = c I + d J for CS and CSR.
-fn compound<T: Num>(covtype: CovType, th: &impl Fn(usize) -> T) -> (T, T) {
-    match covtype {
-        CovType::Cs => (th(0), th(1)),
-        // CSR: sigma^2 on the diagonal and sigma^2 rho off it
-        _ => (th(0).mul(T::of(1.0) - th(1)), th(0).mul(th(1))),
+// Keep the binary exponent separate until the final product or quotient.
+#[derive(Clone, Copy)]
+struct Scaled(f64, i32);
+
+impl Scaled {
+    fn new(x: f64) -> Self {
+        let e = exponent(x);
+        Self(scale(x, -e), e)
     }
+
+    fn times(self, x: f64, shift: i32) -> f64 {
+        let Self(y, e) = Self::new(x);
+        scale(y * self.0, e + shift + self.1)
+    }
+
+    fn divide(self, x: f64, shift: i32) -> f64 {
+        let Self(y, e) = Self::new(x);
+        scale(y / self.0, e + shift - self.1)
+    }
+}
+
+// Leave headroom for sums and tridiagonal recurrences at either end of the range.
+fn apply_scaled(mut w: Vec<f64>, apply: impl Fn(&[f64], i32) -> Vec<f64>) -> Vec<f64> {
+    let high = w.iter().fold(0.0_f64, |a, x| a.max(x.abs()));
+    let e = exponent(high);
+    let half = f64::MAX_EXP / 2;
+    let shift = e - e.clamp(-half, half);
+    if shift == 0 || high == 0.0 {
+        return apply(&w, 0);
+    }
+    // Linearity lets us apply any entries that would lose bits to underflow separately.
+    let mut tiny = None;
+    let m = w.len();
+    for (i, x) in w.iter_mut().enumerate() {
+        let y = scale(*x, -shift);
+        if shift > 0 && *x != 0.0 && y.abs() < f64::MIN_POSITIVE {
+            tiny.get_or_insert_with(|| vec![0.0; m])[i] = scale(*x, half);
+            *x = 0.0;
+        } else {
+            *x = y;
+        }
+    }
+    let mut out = apply(&w, shift);
+    if let Some(low) = tiny {
+        for (x, y) in out.iter_mut().zip(apply(&low, -half)) {
+            *x += y;
+        }
+    }
+    out
 }
 
 /// T and N of AR1 (`arma` false) or ARMA11 over places with these gaps: the diagonal and the
@@ -180,13 +223,11 @@ impl Long {
         let m = self.order.len() as f64;
         let mut logdet = match self.covtype {
             CovType::Cs | CovType::Csr => {
-                let (c, d) = compound(self.covtype, &at);
-                // written so that NaN fails too
-                let positive = c > 0.0 && c + m * d > 0.0;
-                if !positive {
+                let (c, _, common) = self.compound(self.th[0]);
+                if !(c.0 > 0.0 && common.0 > 0.0) {
                     return None;
                 }
-                (m - 1.0) * c.ln() + (c + m * d).ln()
+                self.compound_log(&seeded(&self.th, None, None)).v
             }
             _ => {
                 let [td, to, nd, no] = tridiagonals(self.arma(), &at, &self.gaps);
@@ -232,34 +273,96 @@ impl Long {
         }
     }
 
-    /// S v over the places in the order of their levels.
-    fn s_times<T: Num>(&self, th: &impl Fn(usize) -> T, v: &[T]) -> Vec<T> {
-        match self.covtype {
-            CovType::Cs | CovType::Csr => {
-                let (c, d) = compound(self.covtype, th);
-                // Only the covariance parameters carry derivatives.
-                let sum = T::of(scaled_sum(v.iter().map(|x| x.val())));
-                v.iter().map(|&x| c.mul(x) + d.mul(sum)).collect()
+    // Contrast, off-diagonal and common eigenvalue. Fuse the row sum before
+    // rounding so a small positive eigenvalue keeps its sign.
+    fn compound(&self, v: f64) -> (Scaled, Scaled, Scaled) {
+        let r = self.th[1];
+        let m = self.order.len() as f64;
+        if self.covtype == CovType::Cs {
+            let e = exponent(v.max(r.abs()));
+            let row = scale(r, -e).mul_add(m, scale(v, -e));
+            (Scaled::new(v), Scaled::new(r), Scaled(row, e))
+        } else {
+            let Scaled(a, e) = Scaled::new(v);
+            let Scaled(b, f) = Scaled::new(r);
+            (
+                Scaled(a * (1.0 - r), e),
+                Scaled(a * b, e + f),
+                Scaled(a * r.mul_add(m - 1.0, 1.0), e),
+            )
+        }
+    }
+
+    fn compound_log(&self, th: &impl Fn(usize) -> Dual) -> Dual {
+        let m = self.order.len() as f64;
+        let n = m - 1.0;
+        let (v, r) = (th(0), th(1));
+        if self.covtype == CovType::Cs {
+            let (_, _, Scaled(row, e)) = self.compound(self.th[0]);
+            let da = v.a + m * r.a;
+            let db = v.b + m * r.b;
+            Dual {
+                v: n * v.v.ln() + (row.ln() + f64::from(e) * std::f64::consts::LN_2),
+                a: n * v.a / v.v + scale(da / row, -e),
+                b: n * v.b / v.v + scale(db / row, -e),
+                ab: -n * v.a * v.b / v.v / v.v - scale(da * db / row / row, -2 * e),
             }
-            _ => {
-                let [td, to, nd, no] = tridiagonals(self.arma(), th, &self.gaps);
-                let av = tri_solve(&to, &pivots(&td, &to), v);
-                tri_times(&nd, &no, &av)
-                    .into_iter()
-                    .map(|x| th(0).mul(x))
-                    .collect()
+        } else {
+            let c = 1.0 - r.v;
+            let row = r.v.mul_add(n, 1.0);
+            let slope = -m * n * r.v / c / row;
+            Dual {
+                v: m * v.v.ln() + n * c.ln() + row.ln(),
+                a: m * v.a / v.v + slope * r.a,
+                b: m * v.b / v.v + slope * r.b,
+                ab: -m * v.a * v.b / v.v / v.v - r.a * r.b * (n / c / c + n * n / row / row),
             }
         }
+    }
+
+    fn compound_apply(&self, w: &[f64], shift: i32, inverse: bool, v: f64) -> Vec<f64> {
+        let (c, d, row) = self.compound(v);
+        let m = w.len() as f64;
+        let apply = |a: Scaled, x| {
+            if inverse {
+                a.divide(x, shift)
+            } else {
+                a.times(x, shift)
+            }
+        };
+        if d.0 == 0.0 {
+            return w.iter().map(|&x| apply(c, x)).collect();
+        }
+        let sum = scaled_sum(w.iter().copied());
+        if inverse && scale(d.0 * m, d.1 - c.1) <= c.0 {
+            // Keep sparse entries near the diagonal, even for very weak coupling.
+            let offset = Scaled(d.0 / row.0, d.1 - row.1).times(sum, 0);
+            return w.iter().map(|&x| c.divide(x - offset, shift)).collect();
+        }
+        if !inverse && scale(-d.0 * m, d.1 - row.1) <= row.0 {
+            let offset = d.times(sum, shift);
+            return w.iter().map(|&x| c.times(x, shift) + offset).collect();
+        }
+        // Keep the part of the mean below one ulp separate before applying c.
+        let center = sum / m;
+        let delta = scaled_sum(w.iter().flat_map(|&x| [x, -center])) / m;
+        let level = apply(row, center + delta);
+        w.iter()
+            .map(|&x| apply(c, (x - center) - delta) + level)
+            .collect()
+    }
+
+    fn ar_times<T: Num>(&self, th: &impl Fn(usize) -> T, v: &[T]) -> Vec<T> {
+        let [td, to, nd, no] = tridiagonals(self.arma(), th, &self.gaps);
+        let av = tri_solve(&to, &pivots(&td, &to), v);
+        tri_times(&nd, &no, &av)
     }
 
     /// log |S|.
     fn log_s(&self, th: &impl Fn(usize) -> Dual) -> Dual {
         let m = self.order.len() as f64;
         match self.covtype {
-            CovType::Cs | CovType::Csr => {
-                let (c, d) = compound(self.covtype, th);
-                c.ln().mul(Dual::constant(m - 1.0)) + (c + d.mul(Dual::constant(m))).ln()
-            }
+            CovType::Cs | CovType::Csr => self.compound_log(th),
             _ => {
                 let [td, to, nd, no] = tridiagonals(self.arma(), th, &self.gaps);
                 let sum = |p: Vec<Dual>| {
@@ -284,37 +387,17 @@ impl Long {
         let w: Vec<f64> = (self.order.iter().zip(&self.root_g))
             .map(|(&a, r)| v[a] * r)
             .collect();
-        let x: Vec<f64> = match self.covtype {
-            CovType::Cs | CovType::Csr => {
-                let (c, d) = compound(self.covtype, &|k| self.th[k]);
-                let m = w.len() as f64;
-                let common = c + m * d;
-                if m * d <= c {
-                    // A small common shift preserves sparse entries near the diagonal.
-                    let shift = if d == 0.0 {
-                        0.0
-                    } else {
-                        d / common * scaled_sum(w.iter().copied())
-                    };
-                    w.iter().map(|x| (x - shift) / c).collect()
-                } else {
-                    // Keep the part of the mean below one ulp separate before dividing by c.
-                    let center = scaled_sum(w.iter().map(|x| x / m));
-                    let delta = scaled_sum(w.iter().flat_map(|&x| [x, -center])) / m;
-                    let level = (center + delta) / common;
-                    w.iter()
-                        .map(|x| ((x - center) - delta) / c + level)
-                        .collect()
-                }
-            }
+        let x = apply_scaled(w, |w, shift| match self.covtype {
+            CovType::Cs | CovType::Csr => self.compound_apply(w, shift, true, self.th[0]),
             _ => {
-                let inner = tri_solve(&self.n[1], &self.n_piv, &w);
+                let variance = Scaled::new(self.th[0]);
+                let inner = tri_solve(&self.n[1], &self.n_piv, w);
                 tri_times(&self.t[0], &self.t[1], &inner)
                     .into_iter()
-                    .map(|x| x / self.th[0])
+                    .map(|x| variance.divide(x, shift))
                     .collect()
             }
-        };
+        });
         let mut out = vec![0.0; v.len()];
         for ((&a, r), x) in self.order.iter().zip(&self.root_g).zip(x) {
             out[a] = x * r;
@@ -331,20 +414,56 @@ impl Long {
         let w: Vec<f64> = (self.order.iter().zip(&self.root_g))
             .map(|(&a, r)| v[a] / r)
             .collect();
-        let x: Vec<f64> = match what {
-            What::Value => self.s_times(&|k| self.th[k], &w),
-            _ => {
-                let wd: Vec<Dual> = w.iter().map(|&x| Dual::constant(x)).collect();
-                let part = |d: Dual| if t.is_some() { d.ab } else { d.a };
-                (self.s_times(&seeded(&self.th, s, t), &wd).into_iter())
-                    .map(part)
-                    .collect()
-            }
-        };
+        let x = apply_scaled(w, |w, shift| self.s_times(w, shift, s, t));
         for ((&a, r), x) in self.order.iter().zip(&self.root_g).zip(x) {
             out[a] = x / r;
         }
         out
+    }
+
+    fn s_times(&self, w: &[f64], shift: i32, s: Option<usize>, t: Option<usize>) -> Vec<f64> {
+        let variance = Scaled::new(self.th[0]);
+        let unit = Scaled::new(1.0);
+        match (self.covtype, s, t) {
+            (CovType::Cs | CovType::Csr, None, _) => {
+                self.compound_apply(w, shift, false, self.th[0])
+            }
+            (CovType::Cs, Some(0), None) => w.iter().map(|&x| scale(x, shift)).collect(),
+            (CovType::Cs, Some(1), None) => {
+                vec![scale(scaled_sum(w.iter().copied()), shift); w.len()]
+            }
+            (CovType::Cs, _, _) | (_, Some(0), Some(0)) => vec![0.0; w.len()],
+            (CovType::Csr, Some(0), None) => self.compound_apply(w, shift, false, 1.0),
+            (CovType::Csr, Some(a), Some(b)) if a == b => vec![0.0; w.len()],
+            (CovType::Csr, _, _) => {
+                let sum = scaled_sum(w.iter().copied());
+                // Removing the diagonal can expose terms lost when rounding the total.
+                let low = scaled_sum(w.iter().copied().chain([-sum]));
+                let factor = if t.is_none() { variance } else { unit };
+                w.iter()
+                    .map(|x| factor.times((sum - x) + low, shift))
+                    .collect()
+            }
+            (_, None, _) | (_, Some(0), None) => {
+                let factor = if s.is_none() { variance } else { unit };
+                self.ar_times(&|k| self.th[k], w)
+                    .into_iter()
+                    .map(|x| factor.times(x, shift))
+                    .collect()
+            }
+            _ => {
+                let wd: Vec<Dual> = w.iter().map(|&x| Dual::constant(x)).collect();
+                let (s, t, factor) = match (s, t) {
+                    (Some(0), t) => (t, None, unit),
+                    (s, Some(0)) => (s, None, unit),
+                    _ => (s, t, variance),
+                };
+                self.ar_times(&seeded(&self.th, s, t), &wd)
+                    .into_iter()
+                    .map(|d| factor.times(if t.is_some() { d.ab } else { d.a }, shift))
+                    .collect()
+            }
+        }
     }
 
     /// tr(B^-1 B_s) (D1) or tr(B^-1 B_st) (D2).
@@ -369,13 +488,8 @@ impl Long {
         let th = seeded(&self.th, Some(s), Some(t));
         let m = self.order.len();
         match self.covtype {
-            CovType::Cs | CovType::Csr => {
-                // eigenvalues c (m - 1 times) and c + m d; S_st = c_st I + d_st J has c_st and
-                // c_st + m d_st in the same directions
-                let (c, d) = compound(self.covtype, &th);
-                let mf = m as f64;
-                (mf - 1.0) * c.ab / c.v + (c.ab + mf * d.ab) / (c.v + mf * d.v)
-            }
+            CovType::Cs => 0.0,
+            CovType::Csr if s == t => 0.0,
             _ if s == 0 && t == 0 => 0.0,
             // S = variance times a correlation matrix independent of the variance.
             _ if s == 0 || t == 0 => self.trace(What::D1(self.start + s.max(t))) / self.th[0],
@@ -427,6 +541,123 @@ mod tests {
             n: [vec![], vec![]],
             n_piv: vec![],
             logdet: 0.0,
+        }
+    }
+
+    fn relative(got: f64, expected: f64) {
+        assert!(
+            (got - expected).abs() <= 2e-12 * expected.abs(),
+            "{got} vs {expected}"
+        );
+    }
+
+    #[test]
+    fn compound_extreme_scales() {
+        let m = 2048.0;
+        for v in [1e305, 2e154, 1e-150, 2e-305] {
+            // Both parameterizations have contrast v and row sum 2049 v.
+            for (kind, th) in [
+                (CovType::Cs, vec![v, v]),
+                (CovType::Csr, vec![2.0 * v, 0.5]),
+            ] {
+                let b = unit_weight_block(kind, th, 2048).factor().unwrap();
+                relative(b.logdet, m * v.ln() + 2049_f64.ln());
+                let ones = vec![v; 2048];
+                relative(b.solve(&ones)[0], 1.0 / 2049.0);
+                relative(b.times(What::Value, &vec![2.0 / v; 2048])[0], 4098.0);
+                let mut contrast = vec![0.0; 2048];
+                contrast[..2].copy_from_slice(&[v, -v]);
+                relative(b.solve(&contrast)[0], 1.0);
+                let (a, d) = (What::D1(0), What::D1(1));
+                if kind == CovType::Cs {
+                    relative(b.trace(a) * v, 2047.0 + 1.0 / 2049.0);
+                    relative(b.trace(d) * v, m / 2049.0);
+                    if v == 2e154 || v == 1e-150 {
+                        relative(b.trace2(a, a) * v * v, 2047.0 + 1.0 / 2049_f64.powi(2));
+                        relative(b.trace2(d, d) * v * v, (m / 2049.0).powi(2));
+                        relative(b.trace2(a, d) * v * v, m / 2049_f64.powi(2));
+                    }
+                } else {
+                    let slope = 2047.0 * (2.0 / 2049.0 - 2.0);
+                    relative(b.trace(a) * v, m / 2.0);
+                    relative(b.trace(d), slope);
+                    relative(b.trace(What::D2(0, 1)) * v, slope / 2.0);
+                    relative(b.trace2(a, d) * v, slope / 2.0);
+                    relative(b.trace2(d, d), 2047.0 * 4.0 + (4094_f64 / 2049.0).powi(2));
+                    relative(b.times(d, &vec![1.0 / v; 2048])[0], 4094.0);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn compound_boundary_keeps_the_exact_row_sum() {
+        // The stored reciprocal of 2050 is (2^60 - 1) / (2050 * 2^60).
+        let r = -1.0 / 2050.0;
+        for (kind, m) in [(CovType::Cs, 2050), (CovType::Csr, 2051)] {
+            let b = unit_weight_block(kind, vec![1.0, r], m).factor().unwrap();
+            let ones = vec![1.0; m];
+            relative(b.solve(&ones)[0], 2_f64.powi(60));
+            relative(b.times(What::Value, &ones)[0], 2_f64.powi(-60));
+            relative(b.trace(What::D1(1)), 2050.0 * 2_f64.powi(60));
+            relative(
+                b.trace2(What::D1(1), What::D1(1)),
+                2050_f64.powi(2) * 2_f64.powi(120),
+            );
+            assert!(
+                unit_weight_block(kind, vec![1.0, r.next_down()], m)
+                    .factor()
+                    .is_none()
+            );
+        }
+    }
+
+    #[test]
+    fn extreme_inputs_keep_diagonals_and_weak_coupling() {
+        let mut v = vec![0.0; 2048];
+        v[0] = 1e308;
+        v[1] = 1e-300;
+        for kind in [CovType::Cs, CovType::Csr] {
+            let b = unit_weight_block(kind, vec![1.0, 0.0], 2048)
+                .factor()
+                .unwrap();
+            assert_eq!(b.solve(&v), v);
+            assert_eq!(b.times(What::Value, &v), v);
+            assert_eq!(b.times(What::D1(0), &v), v);
+            let d = -2_f64.powi(-70);
+            let b = unit_weight_block(kind, vec![1.0, d], 2048)
+                .factor()
+                .unwrap();
+            relative(b.times(What::Value, &v)[2], d * v[0]);
+            let mut cancel = v.clone();
+            cancel[2] = -v[0];
+            let b = unit_weight_block(kind, vec![1.0, 0.25], 2048)
+                .factor()
+                .unwrap();
+            relative(b.times(What::Value, &cancel)[3], 0.25 * v[1]);
+            relative(b.times(What::D1(1), &cancel)[3], v[1]);
+            if kind == CovType::Csr {
+                cancel[1] = 1.0;
+                cancel[2] = 0.0;
+                relative(b.times(What::D2(0, 1), &cancel)[0], 1.0);
+            }
+        }
+    }
+
+    #[test]
+    fn large_ar_inputs_rescale_before_elimination() {
+        // A two-case correlation of one half has eigenvalues 1.5 and 0.5.
+        for (kind, mut th) in [
+            (CovType::Ar1, vec![0.5, 0.5]),
+            (CovType::Arma11, vec![0.5, 0.0, 0.5]),
+        ] {
+            let x = 1.4e308;
+            let b = unit_weight_block(kind, th.clone(), 2).factor().unwrap();
+            relative(b.times(What::Value, &[x, x])[0], 0.75 * x);
+            relative(b.times(What::D1(th.len() - 1), &[x, x])[0], 0.5 * x);
+            th[0] = 4.0;
+            let b = unit_weight_block(kind, th, 2).factor().unwrap();
+            relative(b.solve(&[x, -x])[0], 0.5 * x);
         }
     }
 
