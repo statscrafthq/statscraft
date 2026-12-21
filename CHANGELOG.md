@@ -4,6 +4,16 @@
 then at most five one-line bullets of the main visible changes. No option-by-option lists,
 no test or verification notes, no comparisons with other software, no internal history. -->
 
+## 0.67.0 (2026-12-21)
+
+Statscraft now draws local regression curves and interval bands on scatterplots. You can also save fitted models for later use and request exact confidence intervals for Pearson correlations.
+
+* IGRAPH can connect points to a fit and mark reference values on scatterplots, bar charts, line charts and area charts.
+* Workbooks include a reference column and an editable dashed line where the chart supports it.
+* CORRELATIONS accepts /CI METHOD=EXACT for pairs with a total case weight of at least 3.
+* REGRESSION, LOGISTIC REGRESSION and DISCRIMINANT can save fitted models as JSON. BAYES REGRESSION can save parameter estimates and conditional covariance.
+* Checking syntax leaves existing model files untouched.
+
 ## 0.66.6 (2026-12-17)
 
 GLM and UNIANOVA now preserve small effects even when the residual variation is large. The model sum of squares also keeps small differences between group means.

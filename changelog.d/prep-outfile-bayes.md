@@ -1,1 +1,0 @@
-* BAYES REGRESSION `/OUTFILE PARAMETER='file'` saves coefficient locations and conditional covariance even when posterior moments are undefined. If the error variance lacks a positive finite shape or scale, the command warns and leaves the file untouched.
