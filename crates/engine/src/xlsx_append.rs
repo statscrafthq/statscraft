@@ -198,6 +198,24 @@ fn sheet_kind<'a>(link: Node<'a, 'a>) -> Option<&'a str> {
     matches!(kind, "worksheet" | "chartsheet" | "dialogsheet").then_some(kind)
 }
 
+// A compatibility branch can contribute records at the wrapper's position.
+// Counting only literal children would give different indexes across readers.
+fn require_direct(parent: Node, ns: &str, records: &[&str]) -> Result<()> {
+    for child in parent.children().filter(Node::is_element) {
+        if ns == MAIN && child.has_tag_name((MAIN, "extLst")) {
+            continue;
+        }
+        if child
+            .descendants()
+            .skip(1)
+            .any(|n| n.tag_name().namespace() == Some(ns) && records.contains(&n.tag_name().name()))
+        {
+            return Err(BAD.into());
+        }
+    }
+    Ok(())
+}
+
 fn escaped(s: &str) -> String {
     escape(s)
         .replace('\'', "&apos;")
@@ -373,7 +391,16 @@ fn scan_xml(
                 if depth == 1 {
                     views = main && tag.local_name().as_ref() == "sheetViews";
                 }
-                if main && depth == 2 && views && tag.local_name().as_ref() == "sheetView" {
+                if main
+                    && matches!(tag.local_name().as_ref(), "sheetPr" | "sheetViews")
+                    && depth != 1
+                {
+                    return Err(BAD.into());
+                }
+                if main && tag.local_name().as_ref() == "sheetView" {
+                    if depth != 2 || !views {
+                        return Err(BAD.into());
+                    }
                     let id = tag
                         .try_get_attribute("workbookViewId")
                         .map_err(err)?
@@ -777,6 +804,7 @@ impl Package {
 
     fn sheets(&self) -> Result<Vec<Sheet>> {
         let root = self.xml("_rels/.rels", PKG, "Relationships")?;
+        require_direct(root.root_element(), PKG, &["Relationship"])?;
         let mut root_ids = HashSet::new();
         for n in root
             .root_element()
@@ -801,6 +829,13 @@ impl Package {
         let doc = self.xml(BOOK, MAIN, "workbook")?;
         let rels = self.xml(RELS, PKG, "Relationships")?;
         let types = self.xml(TYPES, CT, "Types")?;
+        require_direct(
+            doc.root_element(),
+            MAIN,
+            &["workbookPr", "sheets", "calcPr"],
+        )?;
+        require_direct(rels.root_element(), PKG, &["Relationship"])?;
+        require_direct(types.root_element(), CT, &["Default", "Override"])?;
         if types.root_element().children().any(|n| {
             n.attribute("ContentType")
                 .is_some_and(|t| t.contains("digital-signature"))
@@ -826,15 +861,9 @@ impl Package {
         let mut styles = false;
         for n in rels
             .root_element()
-            .descendants()
+            .children()
             .filter(|n| n.has_tag_name((PKG, "Relationship")))
         {
-            if n.parent() != Some(rels.root_element()) {
-                if sheet_kind(n).is_some() {
-                    return Err(BAD.into());
-                }
-                continue;
-            }
             let kind = attr(n, "Type")?;
             if links.insert(attr(n, "Id")?, n).is_some() {
                 return Err(BAD.into());
@@ -1061,25 +1090,33 @@ impl Package {
                 book.insert_str(start + offset, " fullCalcOnLoad=\"1\"");
             }
         } else {
-            let at = root
-                .children()
-                .find(|n| {
-                    n.tag_name().namespace() == Some(MAIN)
-                        && matches!(
-                            n.tag_name().name(),
-                            "oleSize"
-                                | "customWorkbookViews"
-                                | "pivotCaches"
-                                | "smartTagPr"
-                                | "smartTagTypes"
-                                | "webPublishing"
-                                | "fileRecoveryPr"
-                                | "webPublishObjects"
-                                | "extLst"
-                        )
-                })
-                .map(|n| n.range().start)
-                .unwrap_or(end(root)?);
+            let after_calc = [
+                "oleSize",
+                "customWorkbookViews",
+                "pivotCaches",
+                "smartTagPr",
+                "smartTagTypes",
+                "webPublishing",
+                "fileRecoveryPr",
+                "webPublishObjects",
+                "extLst",
+            ];
+            let follows = |n: &Node| {
+                n.tag_name().namespace() == Some(MAIN) && after_calc.contains(&n.tag_name().name())
+            };
+            // A wrapped successor makes the insertion boundary uncertain.
+            let mut at = end(root)?;
+            for child in root.children().filter(Node::is_element) {
+                if follows(&child) {
+                    at = child.range().start;
+                    break;
+                }
+                if child.tag_name().namespace() != Some(MAIN)
+                    && child.descendants().any(|n| follows(&n))
+                {
+                    return Err(BAD.into());
+                }
+            }
             book.insert_str(
                 at,
                 &format!("<calcPr xmlns=\"{MAIN}\" fullCalcOnLoad=\"1\"/>"),
@@ -1254,6 +1291,25 @@ fn extend(xml: &mut String, n: Node, added: &str, count: usize) -> Result<()> {
 fn merge_styles(old: &Package, new: &str) -> Result<(String, Vec<usize>)> {
     let doc = old.xml(STYLES, MAIN, "styleSheet")?;
     let root = doc.root_element();
+    let collections = [
+        ("numFmts", "numFmt"),
+        ("fonts", "font"),
+        ("fills", "fill"),
+        ("borders", "border"),
+        ("cellStyleXfs", "xf"),
+        ("cellXfs", "xf"),
+        ("cellStyles", "cellStyle"),
+        ("dxfs", "dxf"),
+    ];
+    require_direct(root, MAIN, &collections.map(|(name, _)| name))?;
+    for (collection, record) in collections {
+        for list in root
+            .children()
+            .filter(|n| n.has_tag_name((MAIN, collection)))
+        {
+            require_direct(list, MAIN, &[record])?;
+        }
+    }
     let fresh = Document::parse(new).map_err(err)?;
     let incoming = fresh.root_element();
     let mut xml = doc.input_text().to_owned();
@@ -2003,6 +2059,99 @@ mod tests {
             assert_eq!(path.metadata().unwrap().modified().unwrap(), modified);
         }
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn wrapped_package_indexes_leave_the_workbook_untouched() {
+        let sheet = "xl/worksheets/sheet1.xml";
+        for (part, before, record) in [
+            (BOOK, "workbookPr", "<workbookPr date1904='1'/>"),
+            (BOOK, "calcPr", "<calcPr fullCalcOnLoad='0'/>"),
+            (STYLES, "</cellXfs>", "<xf numFmtId='14'/>"),
+            (STYLES, "</cellStyleXfs>", "<xf numFmtId='0'/>"),
+            (STYLES, "</fonts>", "<font/>"),
+            (
+                STYLES,
+                "</styleSheet>",
+                "<numFmts><numFmt numFmtId='199' formatCode='0.00'/></numFmts>",
+            ),
+            (
+                TYPES,
+                "</Types>",
+                "<Override PartName='/xl/extra.xml' ContentType='application/xml'/>",
+            ),
+            (
+                TYPES,
+                "</Types>",
+                "<Default Extension='bin' ContentType='application/octet-stream'/>",
+            ),
+            (
+                RELS,
+                "</Relationships>",
+                "<Relationship Id='extra' Type='urn:custom' Target='extra.xml'/>",
+            ),
+            (
+                "_rels/.rels",
+                "</Relationships>",
+                "<Relationship Id='extra' Type='urn:custom' Target='extra.xml'/>",
+            ),
+            (sheet, "</worksheet>", "<sheetPr codeName='Previous'/>"),
+            (sheet, "</sheetViews>", "<sheetView workbookViewId='0'/>"),
+        ] {
+            let mut p = Package::read(&book(&["Dock", "Pier"])).unwrap();
+            let wrapped = format!(
+                "<mc:AlternateContent xmlns:mc='http://schemas.openxmlformats.org/markup-compatibility/2006' xmlns:f='urn:feature'>\
+                 <mc:Choice Requires='f'>{record}</mc:Choice><mc:Fallback/></mc:AlternateContent>"
+            );
+            let mut xml = p.text(part).unwrap().to_owned();
+            if part == BOOK {
+                let doc = Document::parse(&xml).unwrap();
+                let node = optional(doc.root_element(), before).unwrap().unwrap();
+                xml.replace_range(node.range(), &wrapped);
+            } else {
+                xml.insert_str(xml.find(before).unwrap(), &wrapped);
+            }
+            assert_ne!(xml, p.text(part).unwrap());
+            p.set(part, xml);
+            assert_invalid_sheet(&p, record);
+        }
+    }
+
+    #[test]
+    fn wrapped_calc_successor_blocks_ambiguous_insertion() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.xlsx");
+        let mut p = Package::read(&book(&["Dock"])).unwrap();
+        let mut xml = p.text(BOOK).unwrap().to_owned();
+        let doc = Document::parse(&xml).unwrap();
+        let calc = optional(doc.root_element(), "calcPr").unwrap().unwrap();
+        xml.replace_range(calc.range(), "<mc:AlternateContent xmlns:mc='http://schemas.openxmlformats.org/markup-compatibility/2006' xmlns:f='urn:feature'><mc:Choice Requires='f'><fileRecoveryPr autoRecover='1'/></mc:Choice></mc:AlternateContent>");
+        p.set(BOOK, xml);
+        let bytes = crate::office::zip(&p.parts).unwrap();
+        fs::write(&path, &bytes).unwrap();
+        let dest = Destination::open(&path).unwrap();
+        assert!(dest.save(book(&["Dock"]), "Dock").is_err());
+        assert_eq!(fs::read(path).unwrap(), bytes);
+    }
+
+    #[test]
+    fn unrelated_style_extensions_survive_replacement() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("extensions.xlsx");
+        let mut p = Package::read(&book(&["Dock"])).unwrap();
+        let extension = "<extLst><ext uri='urn:local'><f:cellXfs xmlns:f='urn:other'><f:xf/></f:cellXfs></ext></extLst>";
+        let xml = p
+            .text(STYLES)
+            .unwrap()
+            .replace("</styleSheet>", &format!("{extension}</styleSheet>"));
+        p.set(STYLES, xml);
+        fs::write(&path, crate::office::zip(&p.parts).unwrap()).unwrap();
+        Destination::open(&path)
+            .unwrap()
+            .save(book(&["Dock"]), "Dock")
+            .unwrap();
+        let out = Package::read(&fs::read(&path).unwrap()).unwrap();
+        assert!(out.text(STYLES).unwrap().contains(extension));
     }
 
     #[test]
