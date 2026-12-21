@@ -1722,6 +1722,110 @@ COMPUTE v=e+x.\n",
 }
 
 #[test]
+fn wide_contrast_keeps_the_response_origin_with_a_subnormal_null() {
+    // The two observations at x=0 differ from v by 0 and 2.
+    let data = format!("{CONTRAST_DATA}COMPUTE y=1E16+(e+1).\nCOMPUTE v=1E16.\n");
+    for null in ["0", "1E-310", "5E-324"] {
+        let t = crate::common::run_on(
+            &data,
+            &format!(
+                "GLM y v WITH x /LMATRIX=INTERCEPT 1 /MMATRIX='r' ALL 1 -1
+                 /KMATRIX={null} /DESIGN=x."
+            ),
+        );
+        let k = crate::common::find(&t, "Contrast Results (K Matrix)");
+        assert_eq!(k.rows[1][2], Cell::Number(null.parse().unwrap()));
+        for i in [0, 2, 3] {
+            same(crate::common::num(&k.rows[i][2]), 1.0, null);
+        }
+        same(
+            value(&t, "Univariate Test Results", "Contrast / r", "F"),
+            1.0,
+            null,
+        );
+    }
+}
+
+#[test]
+fn wide_contrast_keeps_the_centered_fit_at_the_covariate_mean() {
+    // At the mean of x, the estimate averages all four responses. The
+    // residuals are +/-1 with two error degrees of freedom before scaling.
+    let data = format!(
+        "{CONTRAST_DATA}COMPUTE x=1E16+x*1E12-1E12.\nCOMPUTE y=x-1E16+1+e.\nCOMPUTE v=e+x.\n"
+    );
+    for m in ["1E-200", "0"] {
+        let t = crate::common::run_on(
+            &data,
+            &format!(
+                "GLM y v WITH x /LMATRIX=INTERCEPT 1 x 1E16 /MMATRIX='r' ALL 1E150 {m}
+                 /DESIGN=x."
+            ),
+        );
+        let k = crate::common::find(&t, "Contrast Results (K Matrix)");
+        same(crate::common::num(&k.rows[0][2]), 1e150, "estimate");
+        same(crate::common::num(&k.rows[2][2]), 1e150, "difference");
+        same(
+            crate::common::num(&k.rows[3][2]),
+            0.5_f64.sqrt() * 1e150,
+            "SE",
+        );
+        let u = "Univariate Test Results";
+        same(value(&t, u, "Error / r", "Sum of Squares"), 4e300, "E");
+        same(value(&t, u, "Contrast / r", "F"), 2.0, "F");
+    }
+    // Subtracting the large fitted mean leaves only the contribution of v.
+    let t = crate::common::run_on(
+        &data,
+        "GLM y v WITH x /LMATRIX=INTERCEPT 1 x 1E16 /MMATRIX='r' ALL 1E150 1E-200
+         /KMATRIX=1E150 /DESIGN=x.",
+    );
+    let k = crate::common::find(&t, "Contrast Results (K Matrix)");
+    same(crate::common::num(&k.rows[2][2]), 1e-184, "difference");
+}
+
+#[test]
+fn wide_contrast_does_not_count_slope_rounding_as_residual_variation() {
+    let data = format!("{CONTRAST_DATA}COMPUTE x=x*1.5.\nCOMPUTE y=1+x/3.\n");
+    for (m, se, ss) in [("1E150 1E-20", 1e-20, 4e-40), ("1 0", 0.0, 0.0)] {
+        let t = crate::common::run_on(
+            &data,
+            &format!("GLM y e WITH x /LMATRIX=INTERCEPT 1 /MMATRIX='r' ALL {m} /DESIGN=x."),
+        );
+        let k = crate::common::find(&t, "Contrast Results (K Matrix)");
+        same(crate::common::num(&k.rows[3][2]), se, "SE");
+        same(
+            value(&t, "Univariate Test Results", "Error / r", "Sum of Squares"),
+            ss,
+            "E",
+        );
+    }
+}
+
+#[test]
+fn wide_contrast_uses_only_retained_columns_and_the_case_weights() {
+    // The total weights at x=0 and x=3 are 3 and 8. Six replications
+    // leave four error degrees of freedom after dropping the alias.
+    let data = format!(
+        "{CONTRAST_DATA}COMPUTE freq=1+x/2.\nCOMPUTE rw=1.5+x/4.\nCOMPUTE x=x*1.5.
+         COMPUTE z=2*x.\nCOMPUTE y=1+x/3.\nWEIGHT BY freq.\n"
+    );
+    let t = crate::common::run_on(
+        &data,
+        "GLM y e WITH x z /REGWGT=rw /LMATRIX=INTERCEPT 1
+         /MMATRIX='r' ALL 1E150 1E-20 /DESIGN=x z.",
+    );
+    let k = crate::common::find(&t, "Contrast Results (K Matrix)");
+    same(
+        crate::common::num(&k.rows[3][2]),
+        (11.0_f64 / 12.0).sqrt() * 1e-20,
+        "SE",
+    );
+    let u = "Univariate Test Results";
+    same(value(&t, u, "Error / r", "Sum of Squares"), 11e-40, "E");
+    same(value(&t, u, "Error / r", "df"), 4.0, "df");
+}
+
+#[test]
 fn a_small_k_survives_cancellation_of_the_response_origin() {
     // At x=0 the mean is zero, at x=2^-54 it is one.
     // Residuals are +/-2^33. The intercept variance is 2^66, half that for HC0.

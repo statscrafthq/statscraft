@@ -45,6 +45,7 @@ use crate::oneway::{Group, group, posthoc_tables};
 use crate::regression::{plain, table};
 use crate::shown::{Show, Shown};
 use crate::{Cell, Chart, Engine, Error, Table};
+use num_bigint::{BigInt, Sign};
 use statscraft_data::{Dataset, Measure, Values, Variable};
 use statscraft_syntax::{
     Adjustment, Contrast, Emmeans, Glm, GlmPlot, GlmTemp, GlmTestError, LRow, PercentileMethod,
@@ -3018,6 +3019,7 @@ fn custom_hypotheses(
             ));
         }
         out.extend(custom_tests(
+            d,
             fit,
             &h,
             &l,
@@ -3095,6 +3097,7 @@ fn custom_hypotheses(
             }
         };
         out.extend(custom_tests(
+            d,
             fit,
             &h,
             &l,
@@ -5733,44 +5736,142 @@ fn contrast_exponent(values: impl Iterator<Item = (f64, f64)>) -> i32 {
     weighted.or(largest).unwrap_or(0)
 }
 
-// If a coefficient disappeared in the working units, sum the original
-// products in multiples of the smallest binary unit before rounding.
-fn wide_contrast(l: &[f64], b: &Matrix, m: &Matrix, column: usize, k: f64) -> [(f64, i32); 2] {
-    use num_bigint::{BigInt, Sign};
+// Each factor in a wide product is an integer times 2^-1074.
+const UNIT: i32 = -1074;
 
-    const UNIT: i32 = -1074;
-    let integer = |x: f64| {
-        let e = exponent(x) - 52;
-        BigInt::from(scale(x, -e) as i64) << (e - UNIT) as usize
+fn wide_integer(x: f64) -> Option<BigInt> {
+    if !x.is_finite() {
+        return None;
+    }
+    let e = exponent(x) - 52;
+    Some(BigInt::from(scale(x, -e) as i64) << (e - UNIT) as usize)
+}
+
+fn wide_parts(x: BigInt, mut e: i32) -> (f64, i32) {
+    let mut sum = Product::default();
+    e -= 32;
+    for digit in x.iter_u32_digits() {
+        sum = sum
+            .times(Product::new(2f64.powi(-32)))
+            .plus(Product::new(f64::from(digit)));
+        e += 32;
+    }
+    let value = if x.sign() == Sign::Minus {
+        -sum.0
+    } else {
+        sum.0
     };
+    (value, e)
+}
+
+fn wide_dot(row: &[f64], weights: &[BigInt]) -> Option<BigInt> {
+    let mut sum = BigInt::ZERO;
+    for (&x, w) in row.iter().zip(weights) {
+        if x != 0.0 && w.sign() != Sign::NoSign {
+            sum += wide_integer(x)? * w;
+        }
+    }
+    Some(sum)
+}
+
+fn wide_column(m: &Matrix, c: usize) -> Option<Vec<BigInt>> {
+    m.iter().map(|row| wide_integer(row[c])).collect()
+}
+
+// Keep L T, the fitted coefficients and the response origin separate
+// until the entire contrast is in units of four binary factors.
+fn wide_estimate(fit: &Fit, l: &[f64], m: &Matrix, c: usize) -> Option<BigInt> {
+    let column = wide_column(m, c)?;
     let mut estimate = BigInt::ZERO;
-    for (&a, coef) in l.iter().zip(b).filter(|(a, _)| **a != 0.0) {
-        for (&v, row) in coef.iter().zip(m) {
-            if v != 0.0 && row[column] != 0.0 {
-                if !a.is_finite() || !v.is_finite() || !row[column].is_finite() {
-                    return [(f64::NAN, 0); 2];
+    for (j, row) in fit.working_model().0.iter().enumerate() {
+        let a = if let Some(centered) = &fit.centred {
+            let mut mapped = BigInt::ZERO;
+            for &(i, a) in &centered.t[j] {
+                mapped += wide_integer(l[i])? * wide_integer(a)?;
+            }
+            mapped
+        } else {
+            wide_integer(l[j])? << (-UNIT) as usize
+        };
+        if a != BigInt::ZERO {
+            estimate += a * wide_dot(row, &column)?;
+        }
+    }
+    if l[0] != 0.0 {
+        let origin: Vec<_> = (0..fit.r).map(|j| fit.working_origin(j)).collect();
+        estimate += (wide_integer(l[0])? * wide_dot(&origin, &column)?) << (-UNIT) as usize;
+    }
+    Some(estimate)
+}
+
+fn wide_contrast(fit: &Fit, row: &[f64], m: &Matrix, c: usize, k: f64) -> [(f64, i32); 2] {
+    let (Some(estimate), Some(target)) = (wide_estimate(fit, row, m, c), wide_integer(k)) else {
+        return [(f64::NAN, 0); 2];
+    };
+    let diff = &estimate - (target << (-3 * UNIT) as usize);
+    [estimate, diff].map(|x| wide_parts(x, 4 * UNIT))
+}
+
+// Neither a difference of rounded sums of squares nor residuals from
+// rounded slopes can distinguish a perfect fit from a tiny error. Use
+// the Schur complement on exactly the columns retained by the fit.
+fn wide_error(data: &Data, fit: &Fit, m: &Matrix, c: usize) -> Option<(f64, i32)> {
+    let column = wide_column(m, c)?;
+    let p = fit.rank;
+    let mut gram = vec![vec![BigInt::ZERO; p + 1]; p + 1];
+    for i in (0..data.rows()).filter(|&i| data.w(i) > 0.0) {
+        let mut row = fit
+            .row(data, i)
+            .into_iter()
+            .zip(&fit.redundant)
+            .filter(|&(_, &dropped)| !dropped)
+            .map(|(x, _)| wide_integer(x))
+            .collect::<Option<Vec<_>>>()?;
+        row.push(wide_dot(&data.y[i], &column)?);
+        let w = wide_integer(data.w(i))?;
+        for (r, x) in gram.iter_mut().zip(&row) {
+            if x != &BigInt::ZERO {
+                let wx = &w * x;
+                for (value, y) in r.iter_mut().zip(&row) {
+                    *value += &wx * y;
                 }
-                estimate += integer(a) * integer(v) * integer(row[column]);
             }
         }
     }
-    let diff = &estimate - (integer(k) << (-2 * UNIT) as usize);
-    [estimate, diff].map(|x| {
-        let mut sum = Product::default();
-        let mut e = 3 * UNIT - 32;
-        for digit in x.iter_u32_digits() {
-            sum = sum
-                .times(Product::new(2f64.powi(-32)))
-                .plus(Product::new(f64::from(digit)));
-            e += 32;
+    // Cancel common powers of two before fraction-free elimination.
+    // Only the final row's scale survives in the residual sum of squares.
+    let mut unit = 5 * UNIT;
+    for (i, row) in gram.iter_mut().enumerate() {
+        let shift = row
+            .iter()
+            .filter_map(BigInt::trailing_zeros)
+            .min()
+            .unwrap_or(0);
+        if i == p {
+            unit += shift as i32;
         }
-        let value = if x.sign() == Sign::Minus {
-            -sum.0
-        } else {
-            sum.0
-        };
-        (value, e)
-    })
+        for x in row {
+            *x >>= shift as usize;
+        }
+    }
+    let mut previous = BigInt::from(1);
+    for k in 0..p {
+        let (done, rest) = gram.split_at_mut(k + 1);
+        let pivot = &done[k];
+        if pivot[k] == BigInt::ZERO {
+            return None;
+        }
+        for row in rest {
+            let (left, right) = row.split_at_mut(k + 1);
+            for (x, y) in right.iter_mut().zip(&pivot[k + 1..]) {
+                *x = (&*x * &pivot[k] - &left[k] * y) / &previous;
+            }
+        }
+        previous = std::mem::take(&mut done[k][k]);
+    }
+    let (ss, e) = wide_parts(std::mem::take(&mut gram[p][p]), unit);
+    let (divisor, d) = wide_parts(previous, 0);
+    Some((ss / divisor, e - d))
 }
 
 fn normalized_differences(rows: &mut [Vec<(f64, i32)>], inverse: &Matrix) -> (Matrix, Vec<i32>) {
@@ -5808,6 +5909,7 @@ fn normalized_differences(rows: &mut [Vec<(f64, i32)>], inverse: &Matrix) -> (Ma
 /// Test Results of the transformed variables (the columns of M, named `names`).
 #[allow(clippy::too_many_arguments)]
 fn custom_tests(
+    data: &Data,
     fit: &Fit,
     h: &Matrix,
     l: &[(String, Vec<f64>)],
@@ -5870,20 +5972,22 @@ fn custom_tests(
             continue;
         }
         // A direction too small for multivariate rank can still have a
-        // univariate test. Sum M' S M exactly before choosing its units.
-        let column: Vec<_> = m.iter().map(|row| row[c]).collect();
-        let (ss, e) = wide_contrast(&column, &fit.s, m, c, 0.0)[0];
-        if ss > 0.0 {
+        // univariate test. Recover its residuals before choosing units.
+        if let Some((ss, e)) = wide_error(data, fit, m, c) {
+            if ss == 0.0 {
+                se_m[c][c] = 0.0;
+                continue;
+            }
             residual_units[c] = (e + exponent(ss)).div_euclid(2);
-            se_m[c][c] = scale(ss, e - 2 * residual_units[c]);
             let shift = m_units[c] - residual_units[c];
             reference[c] = scale(reference[c], 2 * shift);
-            for j in 0..names.len() {
-                if j != c {
-                    se_m[c][j] = scale(se_m[c][j], shift);
-                    se_m[j][c] = scale(se_m[j][c], shift);
-                }
+            for x in &mut se_m[c] {
+                *x = scale(*x, shift);
             }
+            for row in &mut se_m {
+                row[c] = scale(row[c], shift);
+            }
+            se_m[c][c] = scale(ss, e - 2 * residual_units[c]);
         }
     }
     let tc = t_quantile(flags.alpha / 2.0, dfe);
@@ -5969,7 +6073,7 @@ fn custom_tests(
             let target = scale(*hyp, -units);
             let [(estimate, estimate_units), (diff, diff_units)] =
                 if lost || !transformed.0.is_finite() || (*hyp != 0.0 && !target.is_normal()) {
-                    wide_contrast(row, &fit.b, m, c, *hyp)
+                    wide_contrast(fit, row, m, c, *hyp)
                 } else {
                     [
                         (transformed.0, units),
