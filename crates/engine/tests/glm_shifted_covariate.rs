@@ -1359,6 +1359,65 @@ fn contrast_output_preserves_tiny_terms_and_independent_bounds() {
 }
 
 #[test]
+fn contrast_f_can_be_subnormal_when_the_working_hypothesis_square_underflows() {
+    // At x=0 the intercept estimate is zero. Its variance is the
+    // residual amplitude squared, so F = (K / M)^2 * 2^(2*power).
+    for (power, f) in [(20, 1.099511627776e-314), (19, 2.74877906944e-315)] {
+        let (engine, t) = crate::common::engine_run_on(
+            &format!("{CONTRAST_DATA}COMPUTE y=x+e*2**(-{power}).\n"),
+            "GLM y e WITH x /LMATRIX=INTERCEPT 1 /MMATRIX='rescaled' ALL 1E100 0
+             /KMATRIX=1E-63 /PRINT=ETASQ OPOWER /DESIGN=x.",
+        );
+        let u = "Univariate Test Results";
+        let row = "Contrast / rescaled";
+        same(value(&t, u, row, "Sum of Squares"), 2e-126, "H");
+        let e = 4e200 * 2.0_f64.powi(-2 * power);
+        same(value(&t, u, "Error / rescaled", "Sum of Squares"), e, "E");
+        same(
+            value(&t, u, "Error / rescaled", "Mean Square"),
+            e / 2.0,
+            "MS",
+        );
+        same(value(&t, u, row, "F"), f, "F");
+        same(value(&t, u, row, "Sig."), 1.0, "p");
+        same(value(&t, u, row, "Partial Eta Squared"), 2e-126 / e, "eta");
+        same(value(&t, u, row, "Noncent. Parameter"), f, "lambda");
+        let mv = crate::common::find(&t, "Multivariate Test Results");
+        for stat in &mv.rows {
+            if power == 19 {
+                same(crate::common::num(&stat[2]), f, "multivariate F");
+                assert_eq!(stat[5], Cell::Number(1.0));
+            } else {
+                // E is below the existing relative error rank threshold.
+                assert_eq!(stat[2], Cell::Empty);
+                assert_eq!(stat[5], Cell::Empty);
+            }
+        }
+        assert!(!engine.warnings().iter().any(|w| w.contains("range")));
+    }
+}
+
+#[test]
+fn contrast_f_overflow_does_not_report_a_zero_probability() {
+    let (engine, t) = crate::common::engine_run_on(
+        &format!("{CONTRAST_DATA}COMPUTE y=x+e*2**(-19).\n"),
+        "GLM y e WITH x /LMATRIX=INTERCEPT 1 /MMATRIX='rescaled' ALL 1 0
+         /KMATRIX=1E150 /PRINT=ETASQ OPOWER /DESIGN=x.",
+    );
+    let u = crate::common::find(&t, "Univariate Test Results");
+    same(crate::common::num(&u.rows[0][2]), 2e300, "H");
+    same(crate::common::num(&u.rows[1][2]), 2.0_f64.powi(-36), "E");
+    assert_eq!(u.rows[0][5], Cell::Empty);
+    assert_eq!(u.rows[0][6], Cell::Empty);
+    assert_eq!(u.rows[0][7], Cell::Number(1.0));
+    for stat in &crate::common::find(&t, "Multivariate Test Results").rows {
+        assert_eq!(stat[2], Cell::Empty);
+        assert_eq!(stat[5], Cell::Empty);
+    }
+    assert!(engine.warnings().iter().any(|w| w.contains("range")));
+}
+
+#[test]
 fn contrast_keeps_a_small_null_when_the_estimate_is_zero() {
     let (engine, t) = crate::common::engine_run_on(
         CONTRAST_DATA,

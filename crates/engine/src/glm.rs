@@ -6093,10 +6093,30 @@ fn custom_tests(
         warn(warnings);
         return out;
     }
+    // Keep E near unity, allowing a significand of headroom on either
+    // side for H/E. Only the final ratio should round to a subnormal.
+    let balance: Vec<_> = d_units
+        .iter()
+        .enumerate()
+        .map(|(i, &d)| {
+            if se_m[i][i] > 0.0 {
+                let e = exponent(se_m[i][i].sqrt());
+                let bits = f64::MANTISSA_DIGITS as i32;
+                e + (d - e).clamp(-bits, bits)
+            } else {
+                0
+            }
+        })
+        .collect();
     let mut ssh = h_scaled.clone();
+    let mut error = se_m.clone();
+    let mut reference = transformed_scale(&m_cov, &raw);
     for (i, row) in ssh.iter_mut().enumerate() {
+        reference[i] = scale(reference[i], -2 * balance[i]);
         for (j, x) in row.iter_mut().enumerate() {
-            let e = d_units[i] + d_units[j];
+            let shift = balance[i] + balance[j];
+            error[i][j] = scale(error[i][j], -shift);
+            let e = d_units[i] + d_units[j] - shift;
             *x = if i == j {
                 restore(*x, e).unwrap_or(f64::NAN)
             } else {
@@ -6105,16 +6125,19 @@ fn custom_tests(
         }
     }
     let tests = |c: usize| {
+        let (h, e) = (ssh[c][c], error[c][c]);
+        let f = (h / df as f64) / (e / dfe);
+        let lost = df > 0 && dfe > 0.0 && e > 0.0 && (!f.is_finite() || (f == 0.0 && h != 0.0));
         let sources = [
             Source {
                 label: "Contrast".into(),
-                ss: ssh[c][c],
+                ss: h,
                 df: df as f64,
-                tested: true,
+                tested: !lost,
             },
             Source {
                 label: "Error".into(),
-                ss: se_m[c][c],
+                ss: e,
                 df: dfe,
                 tested: false,
             },
@@ -6122,12 +6145,19 @@ fn custom_tests(
         let mut result = f_table(
             "Test Results",
             &sources,
-            se_m[c][c],
+            e,
             dfe,
             flags,
             "Source",
             caption.clone(),
         );
+        if lost {
+            range_loss.set(true);
+            if flags.etasq && h > 0.0 {
+                let eta = h / (h + e);
+                result.rows[0][6] = number((eta > 0.0).then_some(eta));
+            }
+        }
         for (row, (ss, df, units)) in result.rows.iter_mut().zip([
             (h_scaled[c][c], df as f64, m_units[c] + d_units[c]),
             (se_m[c][c], dfe, m_units[c]),
@@ -6144,22 +6174,53 @@ fn custom_tests(
         warn(warnings);
         return out;
     }
-    out.push(table(
-        "Multivariate Test Results",
-        1,
-        multivariate_columns(flags, false),
+    let tables: Vec<_> = (0..names.len()).map(tests).collect();
+    let single = names.len() == 1 && df > 0 && dfe > 0.0 && error[0][0] > 0.0;
+    let no_error_rank = single && correlation_form(&error, &reference).1.is_empty();
+    let multi = if single && !no_error_rank {
+        // All four tests reduce to the same F. Recovering it from a
+        // rounded Wilks value of one would erase a small positive root.
+        let (h, e) = (ssh[0][0], error[0][0]);
+        let root = h / e;
+        let test = &tables[0].rows[0];
+        [
+            ("Pillai's Trace", h / (h + e)),
+            ("Wilks' Lambda", e / (h + e)),
+            ("Hotelling's Trace", root),
+            ("Roy's Largest Root", root),
+        ]
+        .into_iter()
+        .map(|(name, value)| {
+            let mut row = vec![
+                text(name),
+                number(Some(value)),
+                test[4].clone(),
+                number(Some(df as f64)),
+                number(Some(dfe)),
+            ];
+            row.extend_from_slice(&test[5..]);
+            row
+        })
+        .collect()
+    } else {
         multivariate_rows(
             &ssh,
-            &se_m,
-            &transformed_scale(&m_cov, &raw),
-            if ssh.iter().flatten().all(|x| x.is_finite()) {
+            &error,
+            &reference,
+            if !no_error_rank && ssh.iter().flatten().all(|x| x.is_finite()) {
                 df as f64
             } else {
                 f64::NAN
             },
             dfe,
             flags,
-        ),
+        )
+    };
+    out.push(table(
+        "Multivariate Test Results",
+        1,
+        multivariate_columns(flags, false),
+        multi,
         Some(format!("{caption}{}", multivariate_note(flags))),
     ));
     let header = if transformed {
@@ -6167,7 +6228,7 @@ fn custom_tests(
     } else {
         "Dependent Variable"
     };
-    let mut univariate = merge((0..names.len()).map(tests).collect(), names, true, header);
+    let mut univariate = merge(tables, names, true, header);
     univariate.title = "Univariate Test Results".into();
     univariate.caption = Some(caption);
     out.push(univariate);
