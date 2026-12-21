@@ -34,8 +34,8 @@
 //!   parameter space or does not improve, up to MXSTEP times.
 //! - V is block diagonal over the sets of cases that no covariance links. A set of more than
 //!   2000 cases (a RANDOM without SUBJECT, or crossed ones, can link all) is taken exactly in the
-//!   Woodbury form of low_rank.rs; only a REPEATED subject of more than 2000 cases with a
-//!   structure other than ID or DIAG is refused, as its residual block must be formed in full.
+//!   Woodbury form of low_rank.rs. Larger REPEATED blocks use diagonal structures or the
+//!   AR1, ARMA11, CS and CSR solvers in long.rs.
 //! - Starting values: the residual variance s^2 of the fixed model fitted by least squares;
 //!   every variance starts at s^2 / (K + 1) for K RANDOM subcommands, covariances and
 //!   correlations at 0.
@@ -105,6 +105,7 @@ use statscraft_syntax::{
 };
 
 mod genlinmixed;
+mod long;
 mod low_rank;
 
 /// The most cases the frequency weights may add up to: each case is held once per unit of weight.
@@ -375,8 +376,13 @@ impl Block {
                 };
                 block.formula(seeded, i, j)
             };
-            // only parameters an entry depends on can pair up in its second derivative
-            for i in 0..dim {
+            // Lags 0 through 3 expose every second derivative, including ARMA11 rho twice.
+            let probed = if long::structured(covtype) {
+                dim.min(4)
+            } else {
+                dim
+            };
+            for i in 0..probed {
                 for j in 0..=i {
                     let used: Vec<usize> = (0..count)
                         .filter(|&s| at(s, usize::MAX, i, j).a != 0.0)
@@ -1199,15 +1205,32 @@ impl Model {
         for (a, &i) in cases.iter().enumerate() {
             linked.entry(key(i)).or_default().push(a);
         }
-        cases
-            .iter()
-            .map(|&i| {
-                linked[&key(i)]
-                    .iter()
-                    .map(|&b| self.residual_entry(th, i, cases[b], What::Value) * q[b])
-                    .sum::<f64>()
-            })
-            .collect()
+        let mut out = vec![0.0; cases.len()];
+        for places in linked.values() {
+            if places.len() > LARGEST_GROUP
+                && self.repeated.is_some()
+                && long::structured(self.residual_block(cases[places[0]]).covtype)
+            {
+                let members: Vec<usize> = places.iter().map(|&a| cases[a]).collect();
+                let block = long::Long::new(self, th, &members).expect("fitted residual block");
+                let v: Vec<f64> = places.iter().map(|&a| q[a]).collect();
+                for (&a, x) in places.iter().zip(block.times(What::Value, &v)) {
+                    out[a] = x;
+                }
+            } else {
+                for &a in places {
+                    out[a] = places
+                        .iter()
+                        .map(|&b| self.residual_entry(th, cases[a], cases[b], What::Value) * q[b])
+                        .sum();
+                }
+            }
+        }
+        out
+    }
+
+    fn residual_block(&self, case: usize) -> &Block {
+        &self.blocks[self.residual_group.get(case).copied().unwrap_or(0)]
     }
 
     /// Entry (a, c) of R, or of its derivative.
@@ -1227,7 +1250,7 @@ impl Model {
             };
         }
         // cases of different GROUPING levels are never in one subject, so a's block is c's
-        let residual = &self.blocks[self.residual_group.get(a).copied().unwrap_or(0)];
+        let residual = self.residual_block(a);
         if !residual.touches(what) {
             return 0.0;
         }
@@ -2828,7 +2851,7 @@ pub(crate) fn matrix_table(
 
 /// The largest set of linked cases whose V is formed in full. A larger one (a random effect
 /// without SUBJECT, or crossed ones, can link every case) is taken in the Woodbury form of
-/// low_rank.rs, over blocks of at most this many cases.
+/// low_rank.rs, with larger residual blocks handled by long.rs.
 const LARGEST_GROUP: usize = 2000;
 
 struct Fitted {
@@ -3703,6 +3726,24 @@ impl Engine {
                     );
                     covtype = CovType::Diag;
                 }
+                // Refuse before allocating per-level parameter pairs or spatial distances.
+                if !matches!(covtype, CovType::Id | CovType::Diag)
+                    && !long::structured(covtype)
+                    && let Some(big) = subjects.iter().map(Vec::len).max()
+                    && big > LARGEST_GROUP
+                {
+                    let (subject, types) = if glmm.is_some() {
+                        (
+                            "REPEATED_MEASURES",
+                            "IDENTITY, DIAGONAL, VARIANCE_COMPONENTS, AR1, ARMA11 or COMPOUND_SYMMETRY",
+                        )
+                    } else {
+                        ("REPEATED", "ID, DIAG, VC, AR1, ARMA11, CS or CSR")
+                    };
+                    return Err(Error(format!(
+                        "MIXED: a subject of {subject} has {big} cases. Over {LARGEST_GROUP} cases the residual structure must be {types}"
+                    )));
+                }
                 // each GROUPING level's block covers the levels its cases have, numbered in
                 // order within the level: a level no case of the group has would enter nothing
                 let mut level = vec![0; rows.len()];
@@ -4039,18 +4080,6 @@ impl Engine {
             case_blocks: None,
             cases: total,
         };
-        // a large set is split into blocks with the random effects taken out; only a subject of
-        // REPEATED can still leave a block too large to form
-        for cases in model.groups.iter().filter(|c| c.len() > LARGEST_GROUP) {
-            let (_, blocks) = model.split(cases);
-            if let Some(big) = blocks.iter().map(Vec::len).max()
-                && big > LARGEST_GROUP
-            {
-                return Err(Error(format!(
-                    "MIXED: a subject of REPEATED has {big} cases, and its residual covariance block is formed in full, which takes at most {LARGEST_GROUP} cases"
-                )));
-            }
-        }
         // a multinomial target: a row per category but the last, with its own fixed columns
         let multi = glmm.and_then(|g| g.multi.as_ref());
         if let Some(m) = multi {

@@ -3,7 +3,7 @@
 //!
 //! The RANDOM subcommands are split in two. Those with the fewest columns in the set go to the
 //! low-rank part Z G Z' (q columns in all) until V without them, B, is block diagonal over sets
-//! of at most `LARGEST_GROUP` cases. With D = B, E = D^-1 Z, K = Z' D^-1 Z and
+//! of at most `LARGEST_GROUP` cases or only residual blocks remain. With D = B, E = D^-1 Z, K = Z' D^-1 Z and
 //! H = (I + G K)^-1 G (all q x q but E):
 //! - V^-1 = D^-1 - E H E' and log |V| = log |D| + log |I + G K|;
 //! - for V_s = B_s + Z G_s Z' (one of the two parts is 0, as every parameter belongs to one
@@ -14,10 +14,13 @@
 //!   + tr(G_t N_s) + tr(G_s N_t) + tr(M G_s M G_t).
 //!
 //! Nothing of the size of the set squared is formed: memory is O(n + q^2) and one evaluation
-//! costs the blocks of B (cubic in their size) plus O(q^3) per parameter.
+//! costs the blocks of B (cubic in their size) plus O(q^3) per parameter. A block of B larger
+//! than `LARGEST_GROUP` cases is a REPEATED subject alone (every RANDOM is then low rank); its
+//! residual structure is taken without forming it (`long`).
 
 use std::collections::{HashMap, HashSet};
 
+use super::long::Long;
 use super::{
     LARGEST_GROUP, Model, What, cholesky_inverse, cross, find, mat_vec, product, trace_product,
 };
@@ -28,10 +31,25 @@ use statscraft_syntax::CovType;
 /// its rows touch, Z on those columns and D^-1 Z.
 struct Part {
     at: Vec<usize>,
-    inv: Matrix,
+    inv: Solver,
     cols: Vec<usize>,
     z: Matrix,
     e: Matrix,
+}
+
+/// B^-1 of one block: formed, or the residual structure of a long REPEATED subject.
+enum Solver {
+    Dense(Matrix),
+    Long(Box<Long>),
+}
+
+impl Solver {
+    fn solve(&self, v: &[f64]) -> Vec<f64> {
+        match self {
+            Solver::Dense(inv) => mat_vec(inv, v),
+            Solver::Long(long) => long.solve(v),
+        }
+    }
 }
 
 /// V of one set of cases in the Woodbury form.
@@ -54,9 +72,11 @@ pub(super) struct LowRank {
 }
 
 /// A derivative of V in that form: B's blocks (None where B does not depend on the parameter,
-/// with P = E' B_s E beside them) and the nonzero entries of G's.
+/// with P = E' B_s E beside them; a long subject's block is not formed, None inside) and the
+/// nonzero entries of G's.
 pub(super) struct Derivative {
-    b: Option<Vec<Matrix>>,
+    what: What,
+    b: Option<Vec<Option<Matrix>>>,
     p: Option<Matrix>,
     g: Vec<(usize, usize, f64)>,
 }
@@ -278,9 +298,18 @@ impl Model {
         let mut logdet = 0.0;
         let mut parts = Vec::with_capacity(blocks.len());
         for places in blocks {
-            let (inv, ld) =
-                cholesky_inverse(&self.base_matrix(th, cases, &places, What::Value, &low))?;
-            logdet += ld;
+            // a long REPEATED subject alone, every RANDOM low rank: its structure as it is
+            let inv = if places.len() > LARGEST_GROUP && self.repeated.is_some() {
+                let members: Vec<usize> = places.iter().map(|&a| cases[a]).collect();
+                let long = Long::new(self, th, &members)?;
+                logdet += long.logdet;
+                Solver::Long(Box::new(long))
+            } else {
+                let (inv, ld) =
+                    cholesky_inverse(&self.base_matrix(th, cases, &places, What::Value, &low))?;
+                logdet += ld;
+                Solver::Dense(inv)
+            };
             let mut cols: Vec<usize> = places
                 .iter()
                 .flat_map(|&a| rows[a].iter().map(|&(j, _)| j))
@@ -294,7 +323,10 @@ impl Model {
                     z[r][l] += v;
                 }
             }
-            let e = product(&inv, &z);
+            let e = match &inv {
+                Solver::Dense(inv) => product(inv, &z),
+                Solver::Long(long) => columns(&z, |c| long.solve(c)),
+            };
             scatter(&mut k_mat, &cols, &cross(&z, &e));
             parts.push(Part {
                 at: places,
@@ -363,20 +395,29 @@ impl Model {
             What::Value => 0,
         };
         let mut out = Derivative {
+            what,
             b: None,
             p: None,
             g: Vec::new(),
         };
         // the residual blocks come first, one per GROUPING level
         if block < self.residuals || !lr.low[block - self.residuals] {
-            let bs: Vec<Matrix> = lr
+            let bs: Vec<Option<Matrix>> = lr
                 .parts
                 .iter()
-                .map(|part| self.base_matrix(th, cases, &part.at, what, &lr.low))
+                .map(|part| match &part.inv {
+                    Solver::Dense(_) => Some(self.base_matrix(th, cases, &part.at, what, &lr.low)),
+                    Solver::Long(_) => None,
+                })
                 .collect();
             let mut p = vec![vec![0.0; lr.q]; lr.q];
             for (part, b) in lr.parts.iter().zip(&bs) {
-                scatter(&mut p, &part.cols, &cross(&part.e, &product(b, &part.e)));
+                let be = match (b, &part.inv) {
+                    (Some(b), _) => product(b, &part.e),
+                    (None, Solver::Long(long)) => columns(&part.e, |c| long.times(what, c)),
+                    (None, Solver::Dense(_)) => unreachable!("a formed block has its derivative"),
+                };
+                scatter(&mut p, &part.cols, &cross(&part.e, &be));
             }
             out.b = Some(bs);
             out.p = Some(p);
@@ -407,7 +448,7 @@ impl LowRank {
         let mut t = vec![0.0; self.q];
         for part in &self.parts {
             let vb: Vec<f64> = part.at.iter().map(|&a| v[a]).collect();
-            for (&a, x) in part.at.iter().zip(mat_vec(&part.inv, &vb)) {
+            for (&a, x) in part.at.iter().zip(part.inv.solve(&vb)) {
                 out[a] = x;
             }
             for (row, x) in part.e.iter().zip(&vb) {
@@ -441,7 +482,12 @@ impl LowRank {
         if let Some(bs) = &d.b {
             for (part, b) in self.parts.iter().zip(bs) {
                 let vb: Vec<f64> = part.at.iter().map(|&a| v[a]).collect();
-                for (&a, x) in part.at.iter().zip(mat_vec(b, &vb)) {
+                let bv = match (b, &part.inv) {
+                    (Some(b), _) => mat_vec(b, &vb),
+                    (None, Solver::Long(long)) => long.times(d.what, &vb),
+                    (None, Solver::Dense(_)) => unreachable!("a formed block has its derivative"),
+                };
+                for (&a, x) in part.at.iter().zip(bv) {
                     out[a] += x;
                 }
             }
@@ -486,7 +532,11 @@ impl LowRank {
                 .parts
                 .iter()
                 .zip(bs)
-                .map(|(part, b)| trace_product(&part.inv, b))
+                .map(|(part, b)| match (&part.inv, b) {
+                    (Solver::Dense(inv), Some(b)) => trace_product(inv, b),
+                    (Solver::Long(long), _) => long.trace(d.what),
+                    (Solver::Dense(_), None) => unreachable!("a formed block has its derivative"),
+                })
                 .sum::<f64>();
             sum -= trace_product(&self.h, p);
         }
@@ -499,14 +549,23 @@ impl LowRank {
         if let (Some(bs), Some(ps), Some(bt), Some(pt)) = (&s.b, &s.p, &t.b, &t.p) {
             let mut q_st = vec![vec![0.0; self.q]; self.q];
             for ((part, b1), b2) in self.parts.iter().zip(bs).zip(bt) {
-                let w1 = product(&part.inv, b1);
-                let w2 = product(&part.inv, b2);
-                sum += trace_product(&w1, &w2);
-                scatter(
-                    &mut q_st,
-                    &part.cols,
-                    &cross(&part.e, &product(b1, &product(&w2, &part.e))),
-                );
+                // E' B_s B^-1 B_t E
+                let q_local = match (&part.inv, b1, b2) {
+                    (Solver::Dense(inv), Some(b1), Some(b2)) => {
+                        let w1 = product(inv, b1);
+                        let w2 = product(inv, b2);
+                        sum += trace_product(&w1, &w2);
+                        cross(&part.e, &product(b1, &product(&w2, &part.e)))
+                    }
+                    (Solver::Long(long), ..) => {
+                        sum += long.trace2(s.what, t.what);
+                        let bt_e = columns(&part.e, |c| long.times(t.what, c));
+                        let w = columns(&bt_e, |c| long.solve(c));
+                        cross(&part.e, &columns(&w, |c| long.times(s.what, c)))
+                    }
+                    _ => unreachable!("a formed block has its derivative"),
+                };
+                scatter(&mut q_st, &part.cols, &q_local);
             }
             sum -= 2.0 * trace_product(&self.h, &q_st);
             sum += trace_product(&product(&self.h, ps), &product(&self.h, pt));

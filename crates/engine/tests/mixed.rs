@@ -3132,6 +3132,143 @@ pub(crate) fn crossed(cases: usize) -> String {
     )
 }
 
+/// Invented series made by an input program: subject 1 on days 1 to 2400 without every seventh
+/// day from day 3 (2057 cases), subjects 2 to 6 on days 1 to 15; a covariate x, a weekday wd
+/// and y with errors that carry over from day to day.
+pub(crate) const LONG_SERIES: &str = "INPUT PROGRAM.
+LOOP #s = 1 TO 6.
+COMPUTE #e = 0.
+LOOP #t = 1 TO 15 + 2385 * (#s = 1).
+COMPUTE #e = 0.6 * #e + 2 * (MOD(#t * #t * 37 + #t * 7919 + #s * 131 + 13, 1009) / 1009 - 0.5).
+DO IF #s > 1 OR MOD(#t, 7) <> 3.
+COMPUTE s = #s.
+COMPUTE t = #t.
+COMPUTE wd = MOD(#t, 5) + 1.
+COMPUTE x = MOD(#t * 37 + #s * 11, 101) / 10.
+COMPUTE y = 5 + 0.4 * x + 0.8 * COS(2.3 * wd) + 0.7 * COS(1.7 * #s) + #e.
+END CASE.
+END IF.
+END LOOP.
+END LOOP.
+END FILE.
+END INPUT PROGRAM.
+";
+
+/// A REPEATED subject of 2057 cases with AR1, ARMA11, CS and CSR: the residual block of the subject
+/// is taken from its structure, never formed. The numbers are the restricted likelihood written
+/// with a Kalman filter (AR1, ARMA11) or the closed form of c I + d J (CS and CSR), minimised in R, the
+/// standard errors from 2 H^-1 and the Satterthwaite df from numerical derivatives.
+#[test]
+#[rustfmt::skip]
+fn ar1_arma11_cs_and_csr_fit_a_repeated_subject_over_2000_cases() {
+    let cov = "Estimates of Covariance Parameters";
+    let fixed = "Estimates of Fixed Effects";
+    let ll = "-2 Restricted Log Likelihood";
+    let cases: [(&str, &[(&str, &str, &str, f64)]); 4] = [
+        (
+            "AR1",
+            &[
+                ("Information Criteria", ll, "Value", 5541.13289505),
+                (cov, "Repeated Measures / AR1 diagonal", "Estimate", 0.809938223021),
+                (cov, "Repeated Measures / AR1 diagonal", "Std. Error", 0.0256574947369),
+                (cov, "Repeated Measures / AR1 rho", "Estimate", 0.182357884959),
+                (cov, "Repeated Measures / AR1 rho", "Std. Error", 0.0213350700549),
+                (fixed, "Intercept", "Estimate", 4.73983916493),
+                (fixed, "Intercept", "Std. Error", 0.0384439068593),
+                (fixed, "Intercept", "df", 2027.72974569),
+                (fixed, "x", "Estimate", 0.406530367277),
+                (fixed, "x", "Std. Error", 0.00609092439054),
+                (fixed, "x", "df", 1504.96907429),
+            ],
+        ),
+        (
+            "ARMA11",
+            &[
+                ("Information Criteria", ll, "Value", 5453.90117836),
+                (cov, "Repeated Measures / ARMA11 diagonal", "Estimate", 0.810643298604),
+                (cov, "Repeated Measures / ARMA11 diagonal", "Std. Error", 0.0275623385341),
+                (cov, "Repeated Measures / ARMA11 rho", "Estimate", 0.735278510581),
+                (cov, "Repeated Measures / ARMA11 rho", "Std. Error", 0.0350368183785),
+                (cov, "Repeated Measures / ARMA11 gamma", "Estimate", 0.22955105617),
+                (cov, "Repeated Measures / ARMA11 gamma", "Std. Error", 0.0231067684764),
+                (fixed, "Intercept", "Estimate", 4.73809352052),
+                (fixed, "Intercept", "Std. Error", 0.0438230085972),
+                (fixed, "Intercept", "df", 406.243296709),
+                (fixed, "x", "Estimate", 0.406841407547),
+                (fixed, "x", "Std. Error", 0.00595906921551),
+                (fixed, "x", "df", 1719.60088412),
+            ],
+        ),
+        (
+            "CS",
+            &[
+                ("Information Criteria", ll, "Value", 5586.85832179),
+                (cov, "Repeated Measures / CS diagonal offset", "Estimate", 0.795353216953),
+                (cov, "Repeated Measures / CS diagonal offset", "Std. Error", 0.024401624688),
+                (cov, "Repeated Measures / CS covariance", "Estimate", 0.402978640484),
+                (cov, "Repeated Measures / CS covariance", "Std. Error", 0.288731824834),
+                (fixed, "Intercept", "Estimate", 4.71012607525),
+                (fixed, "Intercept", "Std. Error", 0.274765408484),
+                (fixed, "Intercept", "df", 4.90049200825),
+                (fixed, "x", "Estimate", 0.40880166211),
+                (fixed, "x", "Std. Error", 0.00662237345555),
+                (fixed, "x", "df", 2125.02550578),
+            ],
+        ),
+        (
+            "CSR",
+            &[
+                ("Information Criteria", ll, "Value", 5586.85832179),
+                (cov, "Repeated Measures / CSR diagonal", "Estimate", 1.19833185737),
+                (cov, "Repeated Measures / CSR diagonal", "Std. Error", 0.289596309863),
+                (cov, "Repeated Measures / CSR rho", "Estimate", 0.336283007029),
+                (cov, "Repeated Measures / CSR rho", "Std. Error", 0.16011205326),
+                (fixed, "x", "Estimate", 0.40880166211),
+                (fixed, "x", "df", 2125.02550577),
+            ],
+        ),
+    ];
+    for (covtype, expected) in cases {
+        let (_, t) = run(&format!(
+            "{LONG_SERIES}MIXED y WITH x /FIXED=x /REPEATED=t | SUBJECT(s) COVTYPE({covtype})\n\
+             /PRINT=SOLUTION TESTCOV."
+        ));
+        agree(&t, covtype, expected);
+    }
+}
+
+/// AR1 on the long subject beside a RANDOM factor without SUBJECT that links every case: the
+/// factor goes to the low-rank part and the subject's block stays a structure.
+#[test]
+#[rustfmt::skip]
+fn a_long_ar1_subject_beside_a_random_factor_that_links_every_case() {
+    let (_, t) = run(&format!(
+        "{LONG_SERIES}MIXED y BY wd WITH x /FIXED=x /RANDOM=wd\n\
+         /REPEATED=t | SUBJECT(s) COVTYPE(AR1) /PRINT=SOLUTION TESTCOV."
+    ));
+    let cov = "Estimates of Covariance Parameters";
+    let fixed = "Estimates of Fixed Effects";
+    agree(
+        &t,
+        "AR1 beside wd",
+        &[
+            ("Information Criteria", "-2 Restricted Log Likelihood", "Value", 3904.82056309),
+            (cov, "Repeated Measures / AR1 diagonal", "Estimate", 0.542240255914),
+            (cov, "Repeated Measures / AR1 diagonal", "Std. Error", 0.0236311549215),
+            (cov, "Repeated Measures / AR1 rho", "Estimate", 0.582126112105),
+            (cov, "Repeated Measures / AR1 rho", "Std. Error", 0.0176399978861),
+            (cov, "wd / Variance", "Estimate", 0.343060561718),
+            (cov, "wd / Variance", "Std. Error", 0.242881311338),
+            (fixed, "Intercept", "Estimate", 4.75385926289),
+            (fixed, "Intercept", "Std. Error", 0.26429097643),
+            (fixed, "Intercept", "df", 4.13532240941),
+            (fixed, "x", "Estimate", 0.403626662789),
+            (fixed, "x", "Std. Error", 0.00335850155845),
+            (fixed, "x", "df", 1539.78333285),
+        ],
+    );
+}
+
 /// Each expectation within 1e-6 (estimates and the likelihood, relative to the larger of 1 and
 /// the value) or 1e-5 relative (standard errors and df, from R's numerical derivatives).
 fn agree(tables: &[Table], what: &str, expected: &[(&str, &str, &str, f64)]) {
@@ -3246,10 +3383,11 @@ fn crossed_random_effects_linking_2400_cases_agree_with_r() {
 
 /// A REPEATED subject of 2400 cases: with ID its residual block is diagonal and links nothing,
 /// so the fit runs (the items' blocks of 60 cases in full, nothing low rank); the model is then
-/// lmer(y ~ x + (1 | item)) (lab/oracles/mixed-nosubject/item_only.R). With CS the block of
-/// 2400 cases would have to be formed in full, which is refused with a message that says so.
+/// lmer(y ~ x + (1 | item)) (lab/oracles/mixed-nosubject/item_only.R). HF has a parameter per
+/// level, so its block of 2400 cases would have to be formed in full, which is refused with a
+/// message that names the structures a subject that long can have.
 #[test]
-fn a_repeated_subject_over_2000_cases_needs_a_diagonal_structure() {
+fn a_repeated_subject_over_2000_cases_needs_a_structure_of_few_parameters() {
     let (_, t) = run(&format!(
         "{}MIXED y BY item WITH x /FIXED=x /RANDOM=item /REPEATED=id | SUBJECT(one) COVTYPE(ID)\n\
          /PRINT=SOLUTION.",
@@ -3280,21 +3418,31 @@ fn a_repeated_subject_over_2000_cases_needs_a_diagonal_structure() {
             (fixed, "x", "Std. Error", 0.00890115448892),
         ],
     );
-    let source = format!(
-        "{}MIXED y WITH x /FIXED=x /REPEATED=id | SUBJECT(one) COVTYPE(CS).",
-        crossed(2400)
-    );
-    let (commands, errors) = parse(&source);
-    assert!(errors.is_empty(), "{errors:?}");
-    let mut engine = Engine::default();
-    let error = commands
-        .iter()
-        .find_map(|c| engine.execute(&c.command).err())
-        .expect("refused");
-    assert!(
-        error
-            .to_string()
-            .contains("a subject of REPEATED has 2400 cases"),
-        "{error}"
-    );
+    for structure in [
+        "COVTYPE(HF)",
+        "COVTYPE(UN)",
+        "COVTYPE(SP_POWER) SPCOORDS(id)",
+        "KRONECKER(item) COVTYPE(UN_AR1)",
+    ] {
+        let source = format!(
+            "{}MIXED y WITH x /FIXED=x /REPEATED=id | SUBJECT(one) {structure}.",
+            crossed(2400)
+        );
+        let (commands, errors) = parse(&source);
+        assert!(errors.is_empty(), "{errors:?}");
+        let mut engine = Engine::default();
+        let error = commands
+            .iter()
+            .find_map(|c| engine.execute(&c.command).err())
+            .expect("refused");
+        let message = error.to_string();
+        assert!(
+            message.contains("a subject of REPEATED has 2400 cases"),
+            "{message}"
+        );
+        assert!(
+            message.contains("ID, DIAG, VC, AR1, ARMA11, CS or CSR"),
+            "{message}"
+        );
+    }
 }

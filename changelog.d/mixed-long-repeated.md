@@ -1,0 +1,1 @@
+* MIXED and GENLINMIXED now fit subjects with more than 2000 repeated measurements using AR1, ARMA11 or compound symmetry (CS and CSR in MIXED). Memory for each residual block grows linearly with the number of measurements.

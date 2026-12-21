@@ -450,6 +450,134 @@ fn poisson_with_ar1_repeated_measures_and_no_random_effects() {
     );
 }
 
+/// A Poisson target with AR1 repeated measures on a subject of 2057 cases: the working model's
+/// residual block for that subject is the AR1 structure scaled by the weights, taken from its
+/// structure. The numbers are the fixed point of the linearization in R with the restricted
+/// likelihood evaluated by a Kalman filter.
+#[test]
+fn poisson_with_ar1_repeated_measures_on_a_subject_over_2000_cases() {
+    let tables = run(&format!(
+        "{}COMPUTE n = TRUNC(y).\n\
+         GENLINMIXED /DATA_STRUCTURE SUBJECTS=s REPEATED_MEASURES=t COVARIANCE_TYPE=AR1\n\
+         /FIELDS TARGET=n /TARGET_OPTIONS DISTRIBUTION=POISSON /FIXED EFFECTS=x\n\
+         /BUILD_OPTIONS PCONVERGE=1E-10.",
+        crate::mixed::LONG_SERIES
+    ));
+    estimates(
+        &tables,
+        &[
+            ("Intercept", 1.48955553444, 0.00718683243573),
+            ("x", 0.0658716589248, 0.00106242383103),
+        ],
+    );
+    let cov = "Estimates of Covariance Parameters";
+    close(
+        nth(&tables, cov, 0, "Estimate"),
+        0.145298917261,
+        "AR1 variance",
+    );
+    close(nth(&tables, cov, 1, "Estimate"), 0.154363717829, "AR1 rho");
+    close(
+        nth(&tables, cov, 0, "Std. Error"),
+        0.00455992608947,
+        "its error",
+    );
+    close(
+        nth(&tables, cov, 1, "Std. Error"),
+        0.0214620892668,
+        "its error",
+    );
+    close(
+        value(
+            &tables,
+            "Information Criteria",
+            "-2 Restricted Log Pseudo",
+            "Value",
+        ),
+        -1972.86899887,
+        "-2 REPL",
+    );
+}
+
+#[test]
+fn long_unstructured_subject_names_the_available_covariance_types() {
+    let error = run_err(&format!(
+        "{}GENLINMIXED /DATA_STRUCTURE SUBJECTS=s REPEATED_MEASURES=t COVARIANCE_TYPE=UNSTRUCTURED
+         /FIELDS TARGET=y /FIXED EFFECTS=x.",
+        crate::mixed::LONG_SERIES
+    ));
+    assert!(
+        error.contains("IDENTITY, DIAGONAL, VARIANCE_COMPONENTS, AR1, ARMA11 or COMPOUND_SYMMETRY"),
+        "{error}"
+    );
+}
+
+// R whitens successive observations within each subject by the AR1 innovations,
+// then eliminates the five random coefficients from the penalized cross-products.
+#[test]
+fn long_second_group_with_gaps_offset_and_shared_random_effects() {
+    let (engine, tables) = run_engine(&format!(
+        "{}COMPUTE site = 1 + (s <= 3).
+         IF site = 1 y = 5 + 0.4*x + 1.6*(y - 5 - 0.4*x).
+         COMPUTE one = 1.
+         COMPUTE off = 0.1*x.
+         VARIABLE LEVEL wd (NOMINAL).
+         SORT CASES BY wd t (D).
+         GENLINMIXED /DATA_STRUCTURE SUBJECTS=one*s REPEATED_MEASURES=t GROUPING=site COVARIANCE_TYPE=AR1
+         /FIELDS TARGET=y OFFSET=off /FIXED EFFECTS=x
+         /RANDOM EFFECTS=wd USE_INTERCEPT=FALSE SUBJECTS=one
+         /BUILD_OPTIONS PCONVERGE=1E-10 /SAVE PREDICTED_VALUES(pred).",
+        crate::mixed::LONG_SERIES
+    ));
+    let effects = [
+        -0.435812528172,
+        -0.030084995084,
+        0.702369179732,
+        -0.701189890460,
+        0.464718233939,
+    ];
+    for i in 0..2132 {
+        let wd = saved(&engine, "wd", i) as usize;
+        let expected = 4.748116103245 + 0.403812311007 * saved(&engine, "x", i) + effects[wd - 1];
+        close(
+            saved(&engine, "pred", i),
+            expected,
+            "prediction in input order",
+        );
+    }
+    estimates(
+        &tables,
+        &[
+            ("Intercept", 4.748116103245, 0.266371749301),
+            ("x", 0.303812311007, 0.003384617803),
+        ],
+    );
+    let cov = "Estimates of Covariance Parameters";
+    for (row, (estimate, se)) in [
+        (1.236577830509, 0.368440137481),
+        (0.625774288885, 0.109480023328),
+        (0.542033194667, 0.023846748632),
+        (0.580349631879, 0.017870184981),
+        (0.348512153769, 0.246741629186),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        close(nth(&tables, cov, row, "Estimate"), estimate, "covariance");
+        close(nth(&tables, cov, row, "Std. Error"), se, "covariance SE");
+    }
+    close(
+        value(
+            &tables,
+            "Information Criteria",
+            "-2 Restricted Log",
+            "Value",
+        ),
+        3944.10774808,
+        "REML",
+    );
+}
+
 #[test]
 fn normal_identity_with_repeated_measures_is_mixed_itself() {
     let glmm = run(&format!(
