@@ -1229,6 +1229,103 @@ fn contrast_columns_with_opposite_units_keep_both_error_directions() {
 }
 
 #[test]
+fn contrast_multiple_roots_keep_small_and_large_f() {
+    // At x=0 and x=2 the two fitted means have L G L' = I/2 and E = 4 I.
+    // For equal targets k both roots are r = k^2 / 2.
+    for k in [0.0_f64, 1e-12, 1e-150, 1e-155, 1e12, 1e150] {
+        let (mv, warned) = two_roots(k, k);
+        let r = k * k / 2.0;
+        for (i, f, df) in [
+            (0, r, [4.0, 4.0]),
+            (1, r / 2.0, [4.0, 2.0]),
+            (3, r, [2.0, 2.0]),
+        ] {
+            let row = &mv.rows[i];
+            same(crate::common::num(&row[2]), f, "F");
+            assert_eq!(row[3..5], df.map(Cell::Number));
+            same(crate::common::num(&row[6]), r / (1.0 + r), "eta");
+            same(crate::common::num(&row[7]), r * df[1], "noncentrality");
+            if k == 0.0 {
+                assert_eq!(row[5], Cell::Number(1.0));
+            }
+        }
+        same(crate::common::num(&mv.rows[2][1]), 2.0 * r, "Hotelling");
+        assert_eq!(
+            mv.rows[2][2..6],
+            [Cell::Empty, Cell::Empty, Cell::Empty, Cell::Empty]
+        );
+        assert_eq!(warned, k == 1e150);
+    }
+}
+
+fn two_roots(a: f64, b: f64) -> (Table, bool) {
+    let (engine, t) = crate::common::engine_run_on(
+        &format!("{CONTRAST_DATA}COMPUTE v=e*(x-1).\n"),
+        &format!(
+            "GLM e v WITH x /LMATRIX=INTERCEPT 1; INTERCEPT 1 x 2
+             /KMATRIX={a:E} 0; 0 {b:E} /PRINT=ETASQ OPOWER /DESIGN=x."
+        ),
+    );
+    (
+        crate::common::find(&t, "Multivariate Test Results").clone(),
+        engine.warnings().iter().any(|w| w.contains("range")),
+    )
+}
+
+#[test]
+fn contrast_multiple_roots_keep_bounded_statistics_when_f_is_out_of_range() {
+    for (k, i, expected) in [(1e-200, 1, 1.0), (1e200, 0, 2.0)] {
+        let (mv, warned) = two_roots(k, k);
+        assert!(warned);
+        assert_eq!(mv.rows[i][1], Cell::Number(expected));
+        assert_eq!(mv.rows[1 - i][1], Cell::Empty);
+        for row in &mv.rows {
+            assert_eq!(row[2], Cell::Empty);
+            assert_eq!(row[5], Cell::Empty);
+            assert_eq!(row[7..], [Cell::Empty, Cell::Empty]);
+        }
+    }
+    // For F(4,2) the upper tail is (1 + 4F)/(1 + 2F)^2.
+    let (mv, warned) = two_roots(2e154, 2e154);
+    assert!(warned);
+    let wilks = &mv.rows[1];
+    assert_eq!(wilks[1], Cell::Empty);
+    same(crate::common::num(&wilks[2]), 1e308, "Wilks F");
+    same(crate::common::num(&wilks[5]), 1e-308, "Wilks p");
+    assert_eq!(wilks[6], Cell::Number(1.0));
+}
+
+#[test]
+fn contrast_multiple_unequal_roots_use_both_directions() {
+    // Roots 1/2 and 8 give Wilks = 2/27 and Pillai = 1/3 + 8/9.
+    for (a, b) in [(1.0, 4.0), (4.0, 1.0)] {
+        let (mv, warned) = two_roots(a, b);
+        assert!(!warned);
+        for (row, value) in mv.rows.iter().zip([11.0 / 9.0, 2.0 / 27.0, 8.5, 8.0]) {
+            same(crate::common::num(&row[1]), value, "statistic");
+        }
+        same(crate::common::num(&mv.rows[0][2]), 11.0 / 7.0, "Pillai F");
+        same(
+            crate::common::num(&mv.rows[1][2]),
+            (13.5_f64.sqrt() - 1.0) / 2.0,
+            "Wilks F",
+        );
+    }
+    // The larger root contributes one to Pillai. The other contributes 1/3.
+    for (a, b) in [(1e200, 1.0), (1.0, 1e200)] {
+        let (mv, warned) = two_roots(a, b);
+        assert!(warned);
+        same(crate::common::num(&mv.rows[0][1]), 4.0 / 3.0, "Pillai");
+        same(crate::common::num(&mv.rows[0][2]), 2.0, "Pillai F");
+        same(
+            crate::common::num(&mv.rows[1][2]),
+            3.0_f64.sqrt() * 2.5e199,
+            "Wilks F",
+        );
+    }
+}
+
+#[test]
 fn contrast_joint_test_survives_one_underflowed_hypothesis() {
     // E = 4 I and H = 2 K' K. The single nonzero root rounds to 1/2.
     let data = format!("{CONTRAST_DATA}COMPUTE v=e*(x-1).\n");

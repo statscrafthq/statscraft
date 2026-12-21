@@ -6244,20 +6244,7 @@ fn custom_tests(
             *x = scale(*x, -balance[i] - balance[j]);
         }
     }
-    // Align only the sum. Rounding either fraction first can erase its
-    // complement, and H itself may exceed the range in the units of E.
-    let ratios = |h: f64, e: f64, units: i32| {
-        let (he, ee) = (exponent(h), exponent(e));
-        let (h, e) = (scale(h, -he), scale(e, -ee));
-        let shift = if h == 0.0 { 0 } else { he + units - ee };
-        let total = scale(h, shift.min(0)) + scale(e, (-shift).min(0));
-        [
-            (h / total, shift.min(0)),
-            (e / total, (-shift).min(0)),
-            (h / e, shift),
-        ]
-    };
-    let marginal = |c: usize| ratios(h_scaled[c][c], se_m[c][c], 2 * d_units[c]);
+    let marginal = |c: usize| contrast_ratios(h_scaled[c][c], se_m[c][c], 2 * d_units[c]);
     let tests = |c: usize| {
         let h = restore(h_scaled[c][c], 2 * (d_units[c] - balance[c])).unwrap_or(f64::NAN);
         let e = error[c][c];
@@ -6338,11 +6325,22 @@ fn custom_tests(
     } else {
         // A joint root can be in range even when every diagonal ratio
         // underflows. Give all of H one common multiplier until after whitening.
-        let unit = (0..names.len())
+        let mut unit = (0..names.len())
             .filter(|&i| included(i) && h_scaled[i][i] > 0.0)
             .map(|i| marginal(i)[2].1)
             .max()
             .unwrap_or(0);
+        if df > 1 && unit > 0 {
+            // Keep smaller roots when one is huge. Before whitening H is
+            // bounded by max(Eii) times the largest Hii/Eii, afterwards
+            // by the trace bound on H in correlation units divided by RANK_CUT.
+            let bound = (0..names.len())
+                .filter(|&i| included(i))
+                .map(|i| error[i][i])
+                .fold(names.len() as f64 / RANK_CUT, f64::max);
+            let room = exponent(f64::MAX / bound) - 1;
+            unit = (unit - room).max(0);
+        }
         let mut ssh = h_scaled;
         for (i, row) in ssh.iter_mut().enumerate() {
             for (j, x) in row.iter_mut().enumerate() {
@@ -6362,7 +6360,7 @@ fn custom_tests(
             if df.min(rank) == 1 && dfe >= rank as f64 {
                 let df1 = df.max(rank) as f64;
                 let df2 = dfe - rank as f64 + 1.0;
-                let values = ratios(peak, 1.0, unit).map(|(x, shift)| restore(x, shift));
+                let values = contrast_ratios(peak, 1.0, unit).map(|(x, shift)| restore(x, shift));
                 let f = restore(peak * (df2 / df1), unit);
                 let p = f.and_then(|f| {
                     if (df1 * f).is_finite() {
@@ -6384,6 +6382,48 @@ fn custom_tests(
                     ));
                 }
                 one_root(values, common)
+            } else if df.min(rank) > 1 {
+                let (tau, tests) = multivariate_degrees(rank as f64, df as f64, dfe);
+                let roots = &roots[..df.min(rank)];
+                let stats = contrast_statistics(roots, unit, tau);
+                tests
+                    .into_iter()
+                    .zip(stats)
+                    .map(|((name, df1, df2), (value, odds, effect))| {
+                        let valid = df1 > 0.0 && df2 > 0.0;
+                        let f = valid
+                            .then(|| restore(odds.0 * (df2 / df1), odds.1))
+                            .flatten();
+                        let p = f.map(|f| {
+                            if (df1 * f).is_finite() {
+                                f_p(f, df1, df2)
+                            } else {
+                                let (w, shift) = contrast_ratios(odds.0, 1.0, odds.1)[1];
+                                crate::dist::beta_i(df2 / 2.0, df1 / 2.0, scale(w, shift))
+                            }
+                        });
+                        let mut row = vec![
+                            text(name),
+                            number(restore(value.0, value.1)),
+                            number(f),
+                            number(valid.then_some(df1)),
+                            number(valid.then_some(df2)),
+                            number(p),
+                        ];
+                        if flags.etasq {
+                            let (eta, shift) = contrast_ratios(effect.0, 1.0, effect.1)[0];
+                            row.push(number(valid.then(|| restore(eta, shift)).flatten()));
+                        }
+                        if flags.opower {
+                            let lambda = valid.then(|| restore(effect.0 * df2, effect.1)).flatten();
+                            row.push(number(lambda));
+                            row.push(number(
+                                lambda.map(|v| power_lambda(v, df1, df2, flags.alpha)),
+                            ));
+                        }
+                        row
+                    })
+                    .collect()
             } else if restore(peak, unit).is_none() {
                 multivariate_rows(&ssh, &error, &reference, f64::NAN, dfe, flags)
             } else {
@@ -6518,6 +6558,101 @@ pub(crate) fn multivariate(
     multivariate_statistics(&lambdas, re, l, ne)
 }
 
+// Align only the sum. Rounding either fraction first can erase its
+// complement, and H itself may exceed the range in the units of E.
+fn contrast_ratios(h: f64, e: f64, units: i32) -> [(f64, i32); 3] {
+    let (he, ee) = (exponent(h), exponent(e));
+    let (h, e) = (scale(h, -he), scale(e, -ee));
+    let shift = if h == 0.0 { 0 } else { he + units - ee };
+    let total = scale(h, shift.min(0)) + scale(e, (-shift).min(0));
+    [
+        (h / total, shift.min(0)),
+        (e / total, (-shift).min(0)),
+        (h / e, shift),
+    ]
+}
+
+// Each entry holds the statistic, F before the df multiplier and the
+// noncentrality before its df multiplier, each in its own binary units.
+type ContrastStatistic = ((f64, i32), (f64, i32), (f64, i32));
+
+fn contrast_statistics(roots: &[f64], unit: i32, tau: f64) -> [ContrastStatistic; 4] {
+    let s = roots.len() as f64;
+    let peak = roots[0];
+    let trace = roots.iter().sum::<f64>();
+    // Sum Pillai and its complement separately, in the units of their largest terms.
+    let v_unit = contrast_ratios(peak, 1.0, unit)[0].1;
+    let c_unit = contrast_ratios(roots[roots.len() - 1], 1.0, unit)[1].1;
+    let mut pillai = 0.0;
+    let mut complement = 0.0;
+    let mut log_inverse = 0.0;
+    for &x in roots {
+        let [(v, ev), (c, ec), _] = contrast_ratios(x, 1.0, unit);
+        pillai += scale(v, ev - v_unit);
+        complement += scale(c, ec - c_unit);
+        let r = scale(x, unit);
+        log_inverse += if r.is_finite() {
+            r.ln_1p()
+        } else {
+            x.ln() + f64::from(unit) * std::f64::consts::LN_2
+        };
+    }
+    let pillai_odds = (pillai / complement, v_unit - c_unit);
+    // Wilks^(-1/d) - 1 without subtracting from a rounded one. For
+    // subnormal roots the linear term is exact to working precision.
+    let odds = |d: f64| {
+        if scale(peak, unit) / d < f64::MIN_POSITIVE {
+            return (trace / d, unit);
+        }
+        let log = log_inverse / d;
+        let x = log.exp_m1();
+        if x.is_finite() {
+            let e = exponent(x);
+            (scale(x, -e), e)
+        } else {
+            let bits = log * std::f64::consts::LOG2_E;
+            (bits.fract().exp2(), bits as i32)
+        }
+    };
+    let (x, e) = odds(1.0);
+    let wilks = contrast_ratios(x, 1.0, e)[1];
+    let mean = (trace / s, unit);
+    let roy = (peak, unit);
+    [
+        ((pillai, v_unit), pillai_odds, pillai_odds),
+        (wilks, odds(tau), odds(s)),
+        ((trace, unit), mean, mean),
+        (roy, roy, roy),
+    ]
+}
+
+fn multivariate_degrees(re: f64, l: f64, ne: f64) -> (f64, [(&'static str, f64, f64); 4]) {
+    let s = l.min(re);
+    let m = ((re - l).abs() - 1.0) / 2.0;
+    let n = (ne - re - 1.0) / 2.0;
+    let (df1, df2) = (s * (2.0 * m + s + 1.0), s * (2.0 * n + s + 1.0));
+    let varsigma = ne - (re - l + 1.0) / 2.0;
+    let upsilon = (l * re - 2.0) / 4.0;
+    let tau = if l * l + re * re - 5.0 > 0.0 {
+        ((l * l * re * re - 4.0) / (l * l + re * re - 5.0)).sqrt()
+    } else {
+        1.0
+    };
+    let df2w = varsigma * tau - 2.0 * upsilon;
+    let df2h = 2.0 * (s * n + 1.0);
+    let omega = l.max(re);
+    let df2r = ne - omega + l;
+    (
+        tau,
+        [
+            ("Pillai's Trace", df1, df2),
+            ("Wilks' Lambda", l * re, df2w),
+            ("Hotelling's Trace", df1, df2h),
+            ("Roy's Largest Root", omega, df2r),
+        ],
+    )
+}
+
 fn multivariate_statistics(
     lambdas: &[f64],
     re: usize,
@@ -6526,59 +6661,40 @@ fn multivariate_statistics(
 ) -> Vec<(&'static str, f64, f64, f64, f64, f64)> {
     let re = re as f64;
     let s = l.min(re);
-    let m = ((re - l).abs() - 1.0) / 2.0;
-    let n = (ne - re - 1.0) / 2.0;
+    let (tau, [(p, df1, df2), (w, _, df2w), (h, _, df2h), (r, omega, df2r)]) =
+        multivariate_degrees(re, l, ne);
     let pillai: f64 = lambdas.iter().map(|x| x / (1.0 + x)).sum();
     let wilks: f64 = lambdas.iter().map(|x| 1.0 / (1.0 + x)).product();
     let hotelling: f64 = lambdas.iter().sum();
     let roy = lambdas.first().copied().unwrap_or(0.0);
-    let mut out = Vec::new();
-    let (df1, df2) = (s * (2.0 * m + s + 1.0), s * (2.0 * n + s + 1.0));
-    out.push((
-        "Pillai's Trace",
-        pillai,
-        df2 / df1 * pillai / (s - pillai),
-        df1,
-        df2,
-        pillai / s,
-    ));
-    let varsigma = ne - (re - l + 1.0) / 2.0;
-    let upsilon = (l * re - 2.0) / 4.0;
-    let tau = if l * l + re * re - 5.0 > 0.0 {
-        ((l * l * re * re - 4.0) / (l * l + re * re - 5.0)).sqrt()
-    } else {
-        1.0
-    };
     let root = wilks.powf(1.0 / tau);
-    let df2w = varsigma * tau - 2.0 * upsilon;
-    out.push((
-        "Wilks' Lambda",
-        wilks,
-        df2w / (l * re) * (1.0 - root) / root,
-        l * re,
-        df2w,
-        1.0 - wilks.powf(1.0 / s),
-    ));
-    let df2h = 2.0 * (s * n + 1.0);
-    out.push((
-        "Hotelling's Trace",
-        hotelling,
-        df2h / (s * df1 / s) * hotelling / s,
-        df1,
-        df2h,
-        (hotelling / s) / (hotelling / s + 1.0),
-    ));
-    let omega = l.max(re);
-    let df2r = ne - omega + l;
-    out.push((
-        "Roy's Largest Root",
-        roy,
-        roy * df2r / omega,
-        omega,
-        df2r,
-        roy / (1.0 + roy),
-    ));
-    out
+    vec![
+        (
+            p,
+            pillai,
+            df2 / df1 * pillai / (s - pillai),
+            df1,
+            df2,
+            pillai / s,
+        ),
+        (
+            w,
+            wilks,
+            df2w / (l * re) * (1.0 - root) / root,
+            l * re,
+            df2w,
+            1.0 - wilks.powf(1.0 / s),
+        ),
+        (
+            h,
+            hotelling,
+            df2h / (s * df1 / s) * hotelling / s,
+            df1,
+            df2h,
+            (hotelling / s) / (hotelling / s + 1.0),
+        ),
+        (r, roy, roy * df2r / omega, omega, df2r, roy / (1.0 + roy)),
+    ]
 }
 
 /// The Huynh-Feldt epsilon of `d` transformed variables from the Greenhouse-Geisser epsilon
