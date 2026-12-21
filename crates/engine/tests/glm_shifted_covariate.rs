@@ -1229,6 +1229,74 @@ fn contrast_columns_with_opposite_units_keep_both_error_directions() {
 }
 
 #[test]
+fn contrast_error_keeps_the_residual_after_an_exact_fit() {
+    for (responses, m) in [("u v", "1E150 1E-20"), ("v u", "1E-20 1E150")] {
+        check_small_residual(responses, m);
+    }
+}
+
+#[test]
+fn contrast_error_keeps_the_residual_after_cancellation() {
+    for (responses, m) in [
+        ("v z q", "1E150 -1E150 1E-20"),
+        ("v q z", "1E150 1E-20 -1E150"),
+        ("q v z", "1E-20 1E150 -1E150"),
+        ("v w z", "1E150 1E-20 -1E150"),
+        ("w z v", "1E-20 -1E300 1E300"),
+    ] {
+        check_small_residual(responses, m);
+    }
+}
+
+fn check_small_residual(responses: &str, m: &str) {
+    // At x=0 the intercept averages two observations. Only the last
+    // surviving residual matters, with magnitude 1E-20 in all four cases.
+    let data = format!(
+        "{CONTRAST_DATA}COMPUTE u=x.\nCOMPUTE v=e.\nCOMPUTE z=e.\nCOMPUTE q=e*(x-1).\nCOMPUTE w=e.\n"
+    );
+    let (engine, t) = crate::common::engine_run_on(
+        &data,
+        &format!(
+            "GLM {responses} WITH x /LMATRIX=INTERCEPT 1 /MMATRIX='r' ALL {m}
+             /KMATRIX=1E-20 /PRINT=ETASQ /DESIGN=x."
+        ),
+    );
+    let k = crate::common::find(&t, "Contrast Results (K Matrix)");
+    same(crate::common::num(&k.rows[3][2]), 1e-20, "SE");
+    let p = 1.0 - 1.0 / 3.0_f64.sqrt();
+    same(crate::common::num(&k.rows[4][2]), p, "two-sided p");
+    let u = crate::common::find(&t, "Univariate Test Results");
+    same(crate::common::num(&u.rows[0][2]), 2e-40, "H");
+    same(crate::common::num(&u.rows[1][2]), 4e-40, "E");
+    same(crate::common::num(&u.rows[0][5]), 1.0, "F");
+    same(crate::common::num(&u.rows[0][6]), p, "F probability");
+    same(crate::common::num(&u.rows[0][7]), 1.0 / 3.0, "eta");
+    for row in &crate::common::find(&t, "Multivariate Test Results").rows {
+        assert_eq!(row[2], Cell::Empty);
+    }
+    assert!(!engine.warnings().iter().any(|w| w.contains("range")));
+}
+
+#[test]
+fn contrast_error_keeps_the_other_direction_when_the_small_residual_lacks_rank() {
+    let (engine, t) = crate::common::engine_run_on(
+        &format!("{CONTRAST_DATA}COMPUTE u=x.\n"),
+        "GLM u e WITH x /LMATRIX=INTERCEPT 1
+         /MMATRIX='r' ALL 1E150 1E-20; 'kept' ALL 0 1
+         /KMATRIX=1E160 2 /DESIGN=x.",
+    );
+    // The rank test retains only e. Its intercept has SE 1.
+    for row in &crate::common::find(&t, "Multivariate Test Results").rows {
+        same(crate::common::num(&row[2]), 4.0, "F");
+        assert_eq!(row[3], Cell::Number(1.0));
+        assert_eq!(row[4], Cell::Number(2.0));
+    }
+    let u = crate::common::find(&t, "Univariate Test Results");
+    assert_eq!(u.rows[0][5], Cell::Empty);
+    assert!(engine.warnings().iter().any(|w| w.contains("range")));
+}
+
+#[test]
 fn contrast_units_preserve_the_wald_pivot_comparison() {
     // HC0 halves the model variance. Only the larger row passes the
     // relative Wald pivot test, while the model test retains both rows.

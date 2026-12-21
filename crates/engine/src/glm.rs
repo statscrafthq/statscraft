@@ -5862,7 +5862,30 @@ fn custom_tests(
             *x = if v == 0.0 { 0.0 } else { scale(*x, -e) };
         }
     }
-    let se_m = quadratic(&m_cov, &fit.s);
+    let mut se_m = quadratic(&m_cov, &fit.s);
+    let mut reference = transformed_scale(&m_cov, &raw);
+    let mut residual_units = m_units.clone();
+    for c in 0..names.len() {
+        if robust || has_error_variance(se_m[c][c], reference[c]) {
+            continue;
+        }
+        // A direction too small for multivariate rank can still have a
+        // univariate test. Sum M' S M exactly before choosing its units.
+        let column: Vec<_> = m.iter().map(|row| row[c]).collect();
+        let (ss, e) = wide_contrast(&column, &fit.s, m, c, 0.0)[0];
+        if ss > 0.0 {
+            residual_units[c] = (e + exponent(ss)).div_euclid(2);
+            se_m[c][c] = scale(ss, e - 2 * residual_units[c]);
+            let shift = m_units[c] - residual_units[c];
+            reference[c] = scale(reference[c], 2 * shift);
+            for j in 0..names.len() {
+                if j != c {
+                    se_m[c][j] = scale(se_m[c][j], shift);
+                    se_m[j][c] = scale(se_m[j][c], shift);
+                }
+            }
+        }
+    }
     let tc = t_quantile(flags.alpha / 2.0, dfe);
     let level = percent_title(flags.alpha);
     let univariate = fit.r == 1 && names.len() == 1;
@@ -5961,6 +5984,7 @@ fn custom_tests(
             } else {
                 (se_m[c][c] / dfe).sqrt() * v.sqrt()
             };
+            let units = unit + residual_units[c];
             let normalized = scale(diff, diff_units - units);
             let t = normalized / se;
             let significance = if se > 0.0 && (!(t * t).is_finite() || (diff != 0.0 && t == 0.0)) {
@@ -6110,7 +6134,6 @@ fn custom_tests(
         .collect();
     let mut ssh = h_scaled.clone();
     let mut error = se_m.clone();
-    let mut reference = transformed_scale(&m_cov, &raw);
     for (i, row) in ssh.iter_mut().enumerate() {
         reference[i] = scale(reference[i], -2 * balance[i]);
         for (j, x) in row.iter_mut().enumerate() {
@@ -6177,8 +6200,8 @@ fn custom_tests(
             result.rows[0][6] = number(restore(eta, shift));
         }
         for (row, (ss, df, units)) in result.rows.iter_mut().zip([
-            (h_scaled[c][c], df as f64, m_units[c] + d_units[c]),
-            (se_m[c][c], dfe, m_units[c]),
+            (h_scaled[c][c], df as f64, residual_units[c] + d_units[c]),
+            (se_m[c][c], dfe, residual_units[c]),
         ]) {
             row[1] = number(restore(ss, 2 * units));
             if df > 0.0 {
@@ -6194,7 +6217,8 @@ fn custom_tests(
     }
     let tables: Vec<_> = (0..names.len()).map(tests).collect();
     let single = names.len() == 1 && df > 0 && dfe > 0.0 && error[0][0] > 0.0;
-    let no_error_rank = single && correlation_form(&error, &reference).1.is_empty();
+    let included = |i: usize| has_error_variance(error[i][i], reference[i]);
+    let no_error_rank = single && !included(0);
     let multi = if single && !no_error_rank {
         // All four tests reduce to the same F. Recovering it from a
         // rounded Wilks value of one would erase a small positive root.
@@ -6220,11 +6244,17 @@ fn custom_tests(
         })
         .collect()
     } else {
+        // Only the directions retained by the error rank test enter the roots.
+        let finite = ssh.iter().enumerate().all(|(i, row)| {
+            row.iter()
+                .enumerate()
+                .all(|(j, x)| x.is_finite() || !included(i) || !included(j))
+        });
         multivariate_rows(
             &ssh,
             &error,
             &reference,
-            if !no_error_rank && ssh.iter().flatten().all(|x| x.is_finite()) {
+            if !no_error_rank && finite {
                 df as f64
             } else {
                 f64::NAN
@@ -7807,13 +7837,17 @@ fn multivariate_note(flags: &Flags) -> String {
 /// The smallest eigenvalue of a matrix in correlation form that counts towards its rank.
 const RANK_CUT: f64 = 1e-10;
 
+fn has_error_variance(variance: f64, reference: f64) -> bool {
+    variance > 0.0 && variance > 1e-12 * reference
+}
+
 /// The matrix in correlation form over the variables whose variance is more than a tiny share
 /// of `reference`, their own scale (such as the diagonal of their raw sums of squares), with
 /// those variables. Rounding noise left in the variance of a variable that is fitted exactly or
 /// constant is thus no variance, whatever the units.
 fn correlation_form(a: &Matrix, reference: &[f64]) -> (Matrix, Vec<usize>) {
     let kept: Vec<usize> = (0..a.len())
-        .filter(|&i| a[i][i] > 0.0 && a[i][i] > 1e-12 * reference[i])
+        .filter(|&i| has_error_variance(a[i][i], reference[i]))
         .collect();
     let r = kept
         .iter()
