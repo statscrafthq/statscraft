@@ -724,6 +724,21 @@ fn classify_unselected_without_select_shows_no_classification() {
 }
 
 #[test]
+fn unselected_warns_when_only_a_later_analysis_requests_save_without_select() {
+    let mut engine = Engine::default();
+    run_on(
+        &mut engine,
+        &format!(
+            "{DATA}DISCRIMINANT GROUPS=g(1,3) /VARIABLES=x1 TO x4 \
+             /ANALYSIS=x1 x2 /ANALYSIS=x3 x4 /SAVE CLASS=out /CLASSIFY=UNSELECTED."
+        ),
+    );
+    assert!(engine.dataset().unwrap().variable_index("out").is_none());
+    assert_eq!(engine.warnings().len(), 1);
+    assert!(engine.warnings()[0].contains("UNSELECTED without SELECT"));
+}
+
+#[test]
 fn crossvalid_respects_the_cases_chosen_for_classification() {
     for (select, class, ids) in [
         ("/SELECT=s(1)", "UNSELECTED", 28..=36),

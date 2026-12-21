@@ -1179,17 +1179,32 @@ impl Engine {
         let mut model_files: Vec<(String, serde_json::Value)> = Vec::new();
         let nothing_unselected =
             command.select.is_none() && command.classify == ClassifyCases::Unselected;
-        let crossvalid =
-            command.statistics.crossvalid && command.classify == ClassifyCases::NonMissing;
-        if command.statistics.crossvalid && !crossvalid {
-            let keyword = match command.classify {
-                ClassifyCases::Unselected => "UNSELECTED",
-                ClassifyCases::Unclassified => "UNCLASSIFIED",
-                ClassifyCases::NonMissing => unreachable!(),
-            };
+        let excluded = match command.classify {
+            ClassifyCases::NonMissing => None,
+            ClassifyCases::Unselected => Some("UNSELECTED"),
+            ClassifyCases::Unclassified => Some("UNCLASSIFIED"),
+        };
+        let crossvalid = command.statistics.crossvalid && excluded.is_none();
+        if command.statistics.crossvalid
+            && let Some(keyword) = excluded
+        {
             warnings.push(format!(
                 "DISCRIMINANT: CROSSVALID is omitted because CLASSIFY={keyword} excludes the selected cases with valid groups needed for cross-validation"
             ));
+        }
+        let classification_requested = command.statistics.table
+            || crossvalid
+            || command.plot.combined
+            || command.plot.separate
+            || command.plot.cases.is_some();
+        if nothing_unselected
+            && !matrix_is_data
+            && (classification_requested || command.analyses.iter().any(|a| a.save.is_some()))
+        {
+            warnings.push(
+                "DISCRIMINANT: CLASSIFY=UNSELECTED without SELECT leaves no case to classify, so no classification results are shown or saved"
+                    .into(),
+            );
         }
         for (number_of, options) in command.analyses.iter().enumerate() {
             let analysis_number = number_of + 1;
@@ -1855,27 +1870,10 @@ impl Engine {
                     x.map(|x| (c, classify(&x)))
                 })
                 .collect();
-            let classification_wanted = command.statistics.table
-                || crossvalid
-                || options.save.is_some()
-                || command.plot.combined
-                || command.plot.separate
-                || command.plot.cases.is_some();
+            let classification_wanted = classification_requested || options.save.is_some();
             if matrix_is_data && classification_wanted && analysis_number == 1 {
                 warnings.push(
                     "DISCRIMINANT: the active dataset is the matrix, which has no cases to classify; TABLE, SAVE and the plots of cases are left out"
-                        .into(),
-                );
-            }
-            // without SELECT every case is selected, so UNSELECTED has none to classify: the
-            // manual then produces no classification results
-            if nothing_unselected
-                && classification_wanted
-                && !matrix_is_data
-                && analysis_number == 1
-            {
-                warnings.push(
-                    "DISCRIMINANT: CLASSIFY=UNSELECTED without SELECT leaves no case to classify, so no classification results are shown"
                         .into(),
                 );
             }
