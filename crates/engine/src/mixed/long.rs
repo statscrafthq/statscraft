@@ -234,7 +234,8 @@ impl Long {
         match self.covtype {
             CovType::Cs | CovType::Csr => {
                 let (c, d) = compound(self.covtype, th);
-                let sum = v.iter().fold(T::of(0.0), |acc, &x| acc + x);
+                // Only the covariance parameters carry derivatives.
+                let sum = T::of(scaled_sum(v.iter().map(|x| x.val())));
                 v.iter().map(|&x| c.mul(x) + d.mul(sum)).collect()
             }
             _ => {
@@ -394,9 +395,9 @@ impl Long {
 mod tests {
     use super::*;
 
-    fn check_compound(covtype: CovType, variance: f64, parameter: f64) {
+    fn compound_block(covtype: CovType, variance: f64, parameter: f64) -> Long {
         let m = 2048;
-        let block = Long {
+        Long {
             covtype,
             order: (0..m).collect(),
             root_g: vec![1.0; m],
@@ -407,7 +408,31 @@ mod tests {
             n: [vec![], vec![]],
             n_piv: vec![],
             logdet: 0.0,
-        };
+        }
+    }
+
+    #[test]
+    fn compound_products_retain_the_unit_between_cancelling_terms() {
+        let got = [CovType::Cs, CovType::Csr].map(|covtype| {
+            let block = compound_block(covtype, 2.0, 0.25);
+            let mut v = vec![0.0; block.order.len()];
+            let large = 2_f64.powi(54);
+            [large, -large].map(|first| {
+                v[..3].copy_from_slice(&[first, 1.0, -first]);
+                // At a zero entry only the common covariance times the exact sum remains.
+                [What::Value, What::D1(0), What::D1(1), What::D2(0, 1)]
+                    .map(|what| block.times(what, &v)[3])
+            })
+        });
+        assert_eq!(
+            got,
+            [[[0.25, 0.0, 1.0, 0.0]; 2], [[0.5, 0.25, 2.0, 1.0]; 2]]
+        );
+    }
+
+    fn check_compound(covtype: CovType, variance: f64, parameter: f64) {
+        let block = compound_block(covtype, variance, parameter);
+        let m = block.order.len();
         let (contrast, common) = match covtype {
             CovType::Cs => (variance, variance + m as f64 * parameter),
             _ => (
