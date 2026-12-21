@@ -5675,26 +5675,37 @@ fn wald_table(
     dfe: f64,
     caption: String,
 ) -> Table {
-    let rows = groups
-        .iter()
-        .map(|(label, l, value)| {
-            let v = multiply(&multiply(l, psi), &transpose(l));
-            let (inv, rank) = ginverse(&v, 1e-10);
-            let wald: f64 = (0..value.len())
-                .map(|a| {
-                    (0..value.len())
-                        .map(|b| value[a] * inv[a][b] * value[b])
-                        .sum::<f64>()
-                })
-                .sum();
-            let f = wald / rank as f64;
-            let tested = rank > 0 && dfe > 0.0;
+    let tests = groups.iter().map(|(label, l, value)| {
+        let v = multiply(&multiply(l, psi), &transpose(l));
+        let (inv, rank) = ginverse(&v, 1e-10);
+        let wald: f64 = (0..value.len())
+            .map(|a| {
+                (0..value.len())
+                    .map(|b| value[a] * inv[a][b] * value[b])
+                    .sum::<f64>()
+            })
+            .sum();
+        (label.clone(), rank, Some(wald / rank as f64))
+    });
+    wald_results(title, tests, dfe, caption)
+}
+
+fn wald_results(
+    title: &str,
+    tests: impl IntoIterator<Item = (String, usize, Option<f64>)>,
+    dfe: f64,
+    caption: String,
+) -> Table {
+    let rows = tests
+        .into_iter()
+        .map(|(label, rank, f)| {
+            let f = f.filter(|_| rank > 0 && dfe > 0.0);
             vec![
-                text(label.clone()),
-                number(tested.then_some(f)),
+                text(label),
+                number(f),
                 number(Some(rank as f64)),
                 number(Some(dfe)),
-                number(tested.then(|| f_p(f, rank as f64, dfe))),
+                number(f.map(|f| f_p(f, rank as f64, dfe))),
             ]
         })
         .collect();
@@ -5762,7 +5773,14 @@ fn wide_contrast(l: &[f64], b: &Matrix, m: &Matrix, column: usize, k: f64) -> [(
     })
 }
 
-fn normalized_differences(rows: &[Vec<(f64, i32)>]) -> (Matrix, Vec<i32>) {
+fn normalized_differences(rows: &mut [Vec<(f64, i32)>], inverse: &Matrix) -> (Matrix, Vec<i32>) {
+    // Discarded pivots have zero inverse rows. Clear their differences
+    // before scaling so they neither set the units nor multiply zero by infinity.
+    for (row, inv) in rows.iter_mut().zip(inverse) {
+        if inv.iter().all(|&x| x == 0.0) {
+            row.fill((0.0, 0));
+        }
+    }
     let units: Vec<_> = (0..rows[0].len())
         .map(|c| {
             rows.iter()
@@ -5945,13 +5963,12 @@ fn custom_tests(
             };
             let normalized = scale(diff, diff_units - units);
             let t = normalized / se;
-            let significance =
-                if se > 0.0 && (!(t * t).is_finite() || (diff != 0.0 && t * t == 0.0)) {
-                    range_loss.set(true);
-                    None
-                } else {
-                    Some(t_p(t, dfe))
-                };
+            let significance = if se > 0.0 && (!(t * t).is_finite() || (diff != 0.0 && t == 0.0)) {
+                range_loss.set(true);
+                None
+            } else {
+                Some(t_p(t, dfe))
+            };
             difference.push((diff, diff_units - units));
             let bound = |width: f64| {
                 if width == 0.0 {
@@ -6033,7 +6050,8 @@ fn custom_tests(
         }
         return out;
     }
-    if let (Some(psi), true) = (&flags.psi, univariate) {
+    let wald = flags.psi.as_ref().filter(|_| univariate);
+    if wald.is_some() {
         // The Wald sweep compares each pivot with the largest diagonal.
         // Restore the relative sizes of the rows before that comparison.
         let common = l_units
@@ -6053,29 +6071,28 @@ fn custom_tests(
             }
             diff[0].1 += e - common;
         }
-        let (differences, units) = normalized_differences(&differences);
-        let value = differences.iter().map(|row| row[0]).collect();
-        let mut wald = wald_table(
+    }
+    let lgl = multiply(&multiply(&kept, wald.unwrap_or(g)), &transpose(&kept));
+    let (inv, df) = if wald.is_some() {
+        ginverse(&lgl, 1e-10)
+    } else {
+        ginverse_scaled(&lgl, 1e-10)
+    };
+    // K can put the differences in quite different units from the errors.
+    // Square in their own units first, then align H with E for inference.
+    let (differences, d_units) = normalized_differences(&mut differences, &inv);
+    let h_scaled = quadratic(&differences, &inv);
+    if wald.is_some() {
+        let f = restore(h_scaled[0][0] / df as f64, 2 * d_units[0]);
+        out.push(wald_results(
             "Robust Test Results",
-            &[("Contrast".into(), kept, value)],
-            psi,
+            [("Contrast".into(), df, f)],
             dfe,
             caption,
-        );
-        if let (Cell::Number(f), Cell::Number(df)) = (&wald.rows[0][1], &wald.rows[0][2]) {
-            let f = restore(*f, 2 * units[0]);
-            wald.rows[0][4] = number(f.map(|f| f_p(f, *df, dfe)));
-            wald.rows[0][1] = number(f);
-        }
-        out.push(wald);
+        ));
         warn(warnings);
         return out;
     }
-    let lgl = multiply(&multiply(&kept, g), &transpose(&kept));
-    // K can put the differences in quite different units from the errors.
-    // Square in their own units first, then align H with E for inference.
-    let (differences, d_units) = normalized_differences(&differences);
-    let (h_scaled, df) = Fit::hypothesis_sscp(&lgl, &differences);
     let mut ssh = h_scaled.clone();
     for (i, row) in ssh.iter_mut().enumerate() {
         for (j, x) in row.iter_mut().enumerate() {

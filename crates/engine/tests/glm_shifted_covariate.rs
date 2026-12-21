@@ -1251,6 +1251,62 @@ fn contrast_units_preserve_the_wald_pivot_comparison() {
 }
 
 #[test]
+fn contrast_wald_ignores_the_null_of_a_rejected_slope() {
+    let (engine, t) = crate::common::engine_run_on(
+        CONTRAST_DATA,
+        "UNIANOVA y WITH x /ROBUST=HC0 /LMATRIX=INTERCEPT 1; x 1E-8
+         /KMATRIX=8; 1E200 /DESIGN=x.",
+    );
+    // The intercept difference is one and its HC0 variance is .005.
+    let robust = "Robust Test Results";
+    same(
+        value(&t, robust, "Contrast", "Hypothesis df"),
+        1.0,
+        "HC0 rank",
+    );
+    same(value(&t, robust, "Contrast", "F"), 200.0, "HC0 F");
+    same(
+        value(&t, robust, "Contrast", "Sig."),
+        1.0 - (200.0_f64 / 202.0).sqrt(),
+        "HC0 p",
+    );
+    let model = crate::common::find(&t, "Test Results");
+    assert_eq!(model.rows[0][2], Cell::Number(2.0));
+    assert_eq!(model.rows[0][4], Cell::Empty);
+    assert_eq!(model.rows[0][5], Cell::Empty);
+    assert!(engine.warnings().iter().any(|w| w.contains("range")));
+}
+
+#[test]
+fn contrast_dependent_rows_cannot_set_the_scale_of_the_test() {
+    // The second row repeats the intercept. Its difference in working
+    // units can exceed the numeric range even though its K is finite.
+    for l in ["1", "1E-200"] {
+        let t = crate::common::run_on(
+            CONTRAST_DATA,
+            &format!(
+                "UNIANOVA y WITH x /ROBUST=HC0 /LMATRIX=INTERCEPT 1; INTERCEPT {l}
+                      /KMATRIX=8; 1E200 /DESIGN=x."
+            ),
+        );
+        same(value(&t, "Test Results", "Contrast", "df"), 1.0, "rank");
+        same(value(&t, "Test Results", "Contrast", "F"), 100.0, "F");
+        same(
+            value(&t, "Robust Test Results", "Contrast", "F"),
+            200.0,
+            "HC0 F",
+        );
+        let k = crate::common::find(&t, "Contrast Results (K Matrix)");
+        same(
+            crate::common::num(&k.rows[9][2]),
+            -1e200,
+            "second difference",
+        );
+        assert_eq!(k.rows[11][2], Cell::Empty);
+    }
+}
+
+#[test]
 fn contrast_squares_can_overflow_independently_of_their_means() {
     // Testing both group means gives H=324 and E=.04 on 2 df each.
     let (engine, t) = crate::common::engine_run_on(
@@ -1311,6 +1367,8 @@ fn contrast_keeps_a_small_null_when_the_estimate_is_zero() {
     let k = crate::common::find(&t, "Contrast Results (K Matrix)");
     assert_eq!(k.rows[0][2], Cell::Number(0.0));
     same(crate::common::num(&k.rows[2][2]), -1e-5, "difference");
+    // t is finite, although its square is too small to represent.
+    assert_eq!(k.rows[4][2], Cell::Number(1.0));
     let u = crate::common::find(&t, "Univariate Test Results");
     same(crate::common::num(&u.rows[0][2]), 4e-10, "H");
     assert_eq!(u.rows[0][3], Cell::Number(1.0));
@@ -1416,6 +1474,26 @@ COMPUTE v=e+x.\n",
     );
     let k = crate::common::find(&tables, "Contrast Results (K Matrix)");
     assert_eq!(k.rows[0][2], Cell::Number(1.0));
+    same(
+        crate::common::num(&k.rows[3][2]),
+        0.5_f64.sqrt(),
+        "slope SE",
+    );
+    same(
+        value(
+            &tables,
+            "Univariate Test Results",
+            "Error / rescaled",
+            "Sum of Squares",
+        ),
+        4.0,
+        "E",
+    );
+    same(
+        value(&tables, "Multivariate Test Results", "Wilks' Lambda", "F"),
+        2.0,
+        "slope F",
+    );
 }
 
 #[test]
