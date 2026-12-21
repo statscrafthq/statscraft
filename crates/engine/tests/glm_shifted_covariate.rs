@@ -1102,6 +1102,223 @@ END DATA.\n";
     }
 }
 
+const CONTRAST_DATA: &str = "DATA LIST FREE /x e.
+BEGIN DATA
+0 -1
+0 1
+2 -1
+2 1
+END DATA.
+COMPUTE y=9+0.1*e.\n";
+
+#[test]
+fn reciprocal_contrast_units_keep_inference_and_restore_each_square() {
+    // R lm(y ~ x) gives intercept 9, SE .1 and residual SS .04 on 2 df.
+    let p = 0.0001234339324580904;
+    for (l, m) in [
+        (2.1, 1.0_f64),
+        (2.1e154, 1e-154),
+        (2.1e-154, 1e154),
+        (2.1e300, 1e-300),
+        (2.1e-300, 1e300),
+    ] {
+        let (engine, t) = crate::common::engine_run_on(
+            CONTRAST_DATA,
+            &format!(
+                "GLM y e WITH x /LMATRIX=INTERCEPT {l:E} /MMATRIX='rescaled' ALL {m:E} 0
+                 /PRINT=ETASQ OPOWER TEST(MMATRIX) /DESIGN=x."
+            ),
+        );
+        let k = crate::common::find(&t, "Contrast Results (K Matrix)");
+        let printed = crate::common::find(&t, "Transformation Coefficients (M Matrix)");
+        assert_eq!(printed.rows[0][1], Cell::Number(m));
+        let margin = 4.302652729749462 * 0.21;
+        let expected = [18.9, 0.0, 18.9, 0.21, p, 18.9 - margin, 18.9 + margin];
+        for (row, want) in expected.into_iter().enumerate() {
+            same(crate::common::num(&k.rows[row][2]), want, "contrast");
+        }
+        let uni = "Univariate Test Results";
+        let mv = "Multivariate Test Results";
+        for (table, row) in [
+            (uni, "Contrast / rescaled"),
+            (mv, "Pillai's Trace"),
+            (mv, "Wilks' Lambda"),
+            (mv, "Hotelling's Trace"),
+            (mv, "Roy's Largest Root"),
+        ] {
+            for (column, expected) in [
+                ("F", 8100.0),
+                ("Sig.", p),
+                ("Partial Eta Squared", 4050.0 / 4051.0),
+                ("Noncent. Parameter", 8100.0),
+                ("Observed Power", 1.0),
+            ] {
+                same(value(&t, table, row, column), expected, column);
+            }
+        }
+        let u = crate::common::find(&t, uni);
+        let mut lost = false;
+        for (i, ss, df) in [(0, 162.0, 1.0), (1, 0.04, 2.0)] {
+            assert_eq!(u.rows[i][3], Cell::Number(df));
+            for (j, want) in [(2, ss * m * m), (4, (ss / df) * m * m)] {
+                if want == 0.0 || !want.is_finite() {
+                    lost = true;
+                    assert_eq!(u.rows[i][j], Cell::Empty);
+                } else {
+                    same(crate::common::num(&u.rows[i][j]), want, "restored squares");
+                }
+            }
+        }
+        assert_eq!(engine.warnings().iter().any(|w| w.contains("range")), lost);
+    }
+}
+
+#[test]
+fn contrast_units_scale_the_null_and_keep_dependent_rows() {
+    // Both rows test the mean at zero against 8.8. The t ratio is 2.
+    let t = crate::common::run_on(
+        CONTRAST_DATA,
+        "GLM y e WITH x /LMATRIX=INTERCEPT 1E200; INTERCEPT 1E-200
+         /MMATRIX='large' ALL 1E100 0; 'small' ALL 1E-100 0
+         /KMATRIX=8.8E300 8.8E100; 8.8E-100 8.8E-300 /PRINT=ETASQ OPOWER /DESIGN=x.",
+    );
+    let k = crate::common::find(&t, "Contrast Results (K Matrix)");
+    for (r, c, unit) in [(0, 2, 1e300), (0, 3, 1e100), (7, 2, 1e-100), (7, 3, 1e-300)] {
+        for (i, expected) in [9.0, 8.8, 0.2, 0.1].into_iter().enumerate() {
+            same(
+                crate::common::num(&k.rows[r + i][c]),
+                expected * unit,
+                "L B M - K",
+            );
+        }
+    }
+    for row in ["Contrast / large", "Contrast / small"] {
+        let u = "Univariate Test Results";
+        same(value(&t, u, row, "F"), 4.0, row);
+        same(value(&t, u, row, "df"), 1.0, row);
+        // For F(1,2), the noncentral CDF at the critical value is
+        // .95 times exp(-lambda * (1 - .95^2) / 2).
+        same(
+            value(&t, u, row, "Observed Power"),
+            1.0 - 0.95 * (-0.195_f64).exp(),
+            row,
+        );
+    }
+    same(
+        value(&t, "Multivariate Test Results", "Wilks' Lambda", "F"),
+        4.0,
+        "F",
+    );
+}
+
+#[test]
+fn contrast_columns_with_opposite_units_keep_both_error_directions() {
+    // Orthogonal residuals give diagonal E=(.04, 4) and one nonzero
+    // root of 2*(9^2/.04 + 1/4) before changing the response units.
+    let t = crate::common::run_on(
+        &format!("{CONTRAST_DATA}COMPUTE z=1+e*(x-1).\n"),
+        "GLM y z WITH x /LMATRIX=INTERCEPT 1
+         /MMATRIX='a' ALL 1E-200 0; 'b' ALL 0 1E200 /DESIGN=x.",
+    );
+    let mv = crate::common::find(&t, "Multivariate Test Results");
+    for row in &mv.rows {
+        same(crate::common::num(&row[2]), 2025.25, "joint F");
+        assert_eq!(row[3], Cell::Number(2.0));
+        assert_eq!(row[4], Cell::Number(1.0));
+    }
+}
+
+#[test]
+fn contrast_units_preserve_the_wald_pivot_comparison() {
+    // HC0 halves the model variance. Only the larger row passes the
+    // relative Wald pivot test, while the model test retains both rows.
+    for l in [1.0, 1e200, 1e-200] {
+        let t = crate::common::run_on(
+            CONTRAST_DATA,
+            &format!(
+                "UNIANOVA y WITH x /ROBUST=HC0 /LMATRIX=INTERCEPT {l:E}; x {:E}
+                 /KMATRIX={:E}; 0 /DESIGN=x.",
+                l * 1e-8,
+                l * 8.0
+            ),
+        );
+        let robust = "Robust Test Results";
+        same(value(&t, robust, "Contrast", "F"), 200.0, "HC0");
+        same(value(&t, robust, "Contrast", "Hypothesis df"), 1.0, "HC0");
+        same(value(&t, "Test Results", "Contrast", "df"), 2.0, "model");
+        same(value(&t, "Test Results", "Contrast", "F"), 100.0, "model");
+    }
+}
+
+#[test]
+fn contrast_squares_can_overflow_independently_of_their_means() {
+    // Testing both group means gives H=324 and E=.04 on 2 df each.
+    let (engine, t) = crate::common::engine_run_on(
+        CONTRAST_DATA,
+        "GLM y e WITH x /LMATRIX=INTERCEPT 1; x 1 /MMATRIX='large' ALL 1E153 0 /DESIGN=x.",
+    );
+    assert!(engine.warnings().iter().any(|w| w.contains("range")));
+    let u = crate::common::find(&t, "Univariate Test Results");
+    assert_eq!(u.rows[0][2], Cell::Empty);
+    same(crate::common::num(&u.rows[0][4]), 1.62e308, "MS");
+    same(crate::common::num(&u.rows[0][5]), 8100.0, "F");
+}
+
+#[test]
+fn contrast_output_preserves_tiny_terms_and_independent_bounds() {
+    // At zero the slope response has zero mean. The small second
+    // coefficient alone determines the estimate in each calculation.
+    let data = format!("{CONTRAST_DATA}COMPUTE z=x+e.\n");
+    for (syntax, expected) in [
+        (
+            "UNIANOVA z WITH x /LMATRIX=INTERCEPT 1E200 x 1E-200 /DESIGN=x.",
+            1e-200,
+        ),
+        (
+            "GLM z y WITH x /LMATRIX=INTERCEPT 1 /MMATRIX='mixed' ALL 1E200 1E-200 /DESIGN=x.",
+            9e-200,
+        ),
+    ] {
+        let (engine, t) = crate::common::engine_run_on(&data, syntax);
+        let k = crate::common::find(&t, "Contrast Results (K Matrix)");
+        same(crate::common::num(&k.rows[0][2]), expected, syntax);
+        same(crate::common::num(&k.rows[3][2]), 1e200, syntax);
+        assert!(engine.warnings().iter().any(|w| w.contains("range")));
+    }
+    let (engine, t) = crate::common::engine_run_on(
+        CONTRAST_DATA,
+        "UNIANOVA y WITH x /LMATRIX=INTERCEPT 2E307 /KMATRIX=1.7E308 /DESIGN=x.",
+    );
+    let k = crate::common::find(&t, "Contrast Results (K Matrix)");
+    assert_eq!(k.rows[0][2], Cell::Empty);
+    same(crate::common::num(&k.rows[2][2]), 1e307, "difference");
+    same(crate::common::num(&k.rows[3][2]), 2e306, "SE");
+    same(
+        crate::common::num(&k.rows[5][2]),
+        1.394694540501076e306,
+        "lower bound",
+    );
+    same(value(&t, "Test Results", "Contrast", "F"), 25.0, "F");
+    assert!(engine.warnings().iter().any(|w| w.contains("range")));
+}
+
+#[test]
+fn contrast_keeps_a_small_null_when_the_estimate_is_zero() {
+    let (engine, t) = crate::common::engine_run_on(
+        CONTRAST_DATA,
+        "GLM y e WITH x /LMATRIX=x 1 /MMATRIX='wide' ALL 1E200 0 /KMATRIX=1E-5 /DESIGN=x.",
+    );
+    let k = crate::common::find(&t, "Contrast Results (K Matrix)");
+    assert_eq!(k.rows[0][2], Cell::Number(0.0));
+    same(crate::common::num(&k.rows[2][2]), -1e-5, "difference");
+    let u = crate::common::find(&t, "Univariate Test Results");
+    same(crate::common::num(&u.rows[0][2]), 4e-10, "H");
+    assert_eq!(u.rows[0][3], Cell::Number(1.0));
+    assert_eq!(u.rows[0][5], Cell::Empty);
+    assert_eq!(u.rows[0][6], Cell::Empty);
+    assert!(engine.warnings().iter().any(|w| w.contains("range")));
+}
+
 #[test]
 fn rescale_the_responses_before_applying_a_large_contrast() {
     let tables = crate::common::run_on(
@@ -1117,6 +1334,12 @@ COMPUTE y=9E153+e*1E152.\n",
     );
     let k = crate::common::find(&tables, "Contrast Results (K Matrix)");
     same(crate::common::num(&k.rows[0][2]), 1.89e154, "rescaled mean");
+    same(crate::common::num(&k.rows[3][2]), 2.1e152, "rescaled SE");
+    same(
+        value(&tables, "Multivariate Test Results", "Pillai's Trace", "F"),
+        8100.0,
+        "F",
+    );
 }
 
 #[test]

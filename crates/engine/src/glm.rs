@@ -31,6 +31,7 @@
 mod partial;
 
 use crate::contrast::contrast_rows;
+use crate::correlations::{exponent, scale};
 use crate::crosstabs::{Key, categories, distinct_keys};
 use crate::descriptives::{case_weights, number};
 use crate::dist::{
@@ -5706,6 +5707,84 @@ fn wald_table(
     )
 }
 
+// Use the units of the covariance diagonal too. A large coefficient on a
+// constant response must not scale away the variance of another response.
+fn contrast_exponent(values: impl Iterator<Item = (f64, f64)>) -> i32 {
+    let mut largest = None;
+    let mut weighted = None;
+    for (x, variance) in values.filter(|(x, _)| *x != 0.0) {
+        let e = exponent(x);
+        largest = largest.max(Some(e));
+        if variance > 0.0 && variance.is_finite() {
+            weighted = weighted.max(Some(e + exponent(variance.sqrt())));
+        }
+    }
+    weighted.or(largest).unwrap_or(0)
+}
+
+// If a coefficient disappeared in the working units, sum the original
+// products in multiples of the smallest binary unit before rounding.
+fn wide_contrast(l: &[f64], b: &Matrix, m: &Matrix, column: usize, k: f64) -> [(f64, i32); 2] {
+    use num_bigint::{BigInt, Sign};
+
+    const UNIT: i32 = -1074;
+    let integer = |x: f64| {
+        let e = exponent(x) - 52;
+        BigInt::from(scale(x, -e) as i64) << (e - UNIT) as usize
+    };
+    let mut estimate = BigInt::ZERO;
+    for (&a, coef) in l.iter().zip(b).filter(|(a, _)| **a != 0.0) {
+        for (&v, row) in coef.iter().zip(m) {
+            if v != 0.0 && row[column] != 0.0 {
+                if !a.is_finite() || !v.is_finite() || !row[column].is_finite() {
+                    return [(f64::NAN, 0); 2];
+                }
+                estimate += integer(a) * integer(v) * integer(row[column]);
+            }
+        }
+    }
+    let diff = &estimate - (integer(k) << (-2 * UNIT) as usize);
+    [estimate, diff].map(|x| {
+        let mut sum = Product::default();
+        let mut e = 3 * UNIT - 32;
+        for digit in x.iter_u32_digits() {
+            sum = sum
+                .times(Product::new(2f64.powi(-32)))
+                .plus(Product::new(f64::from(digit)));
+            e += 32;
+        }
+        let value = if x.sign() == Sign::Minus {
+            -sum.0
+        } else {
+            sum.0
+        };
+        (value, e)
+    })
+}
+
+fn normalized_differences(rows: &[Vec<(f64, i32)>]) -> (Matrix, Vec<i32>) {
+    let units: Vec<_> = (0..rows[0].len())
+        .map(|c| {
+            rows.iter()
+                .map(|row| row[c])
+                .filter(|&(x, _)| x != 0.0)
+                .map(|(x, e)| exponent(x) + e)
+                .max()
+                .unwrap_or(0)
+        })
+        .collect();
+    let values = rows
+        .iter()
+        .map(|row| {
+            row.iter()
+                .zip(&units)
+                .map(|(&(x, e), &d)| scale(x, e - d))
+                .collect()
+        })
+        .collect();
+    (values, units)
+}
+
 /// The custom hypothesis test L B M = K of the rows of `l`: the Contrast Results (K Matrix),
 /// then for one dependent variable the Test Results, else the Multivariate and the Univariate
 /// Test Results of the transformed variables (the columns of M, named `names`).
@@ -5722,15 +5801,28 @@ fn custom_tests(
 ) -> Vec<Table> {
     let dfe = fit.df_error();
     let (b, g) = fit.working_model();
+    let robust = flags.psi.is_some();
+    let raw = fit.raw();
+    let m_units: Vec<_> = (0..names.len())
+        .map(|c| {
+            if robust {
+                0
+            } else {
+                contrast_exponent(m.iter().zip(&raw).map(|(row, &v)| (row[c], v)))
+            }
+        })
+        .collect();
     // Transform the responses before applying L. A rescaling in M can
     // keep the estimate in range even when L B alone would overflow.
     let component = |values: &[f64], c: usize| {
         let mut sum = Product::default();
         let mut lost = false;
         for (&a, row) in values.iter().zip(m) {
+            let coefficient = scale(row[c], -m_units[c]);
+            lost |= a != 0.0 && row[c] != 0.0 && !coefficient.is_normal();
             sum = sum.plus(contrast_product(
                 Product::new(a),
-                Product::new(row[c]),
+                Product::new(coefficient),
                 &mut lost,
             ));
         }
@@ -5744,7 +5836,15 @@ fn custom_tests(
             .map(|j| fit.working_origin(j))
             .collect::<Vec<_>>(),
     );
-    let se_m = quadratic(m, &fit.s);
+    // A constant contributes to the estimate but has no residual or
+    // reference products, even if its scaled coefficient overflowed.
+    let mut m_cov = m.clone();
+    for (row, &v) in m_cov.iter_mut().zip(&raw) {
+        for (x, &e) in row.iter_mut().zip(&m_units) {
+            *x = if v == 0.0 { 0.0 } else { scale(*x, -e) };
+        }
+    }
+    let se_m = quadratic(&m_cov, &fit.s);
     let tc = t_quantile(flags.alpha / 2.0, dfe);
     let level = percent_title(flags.alpha);
     let univariate = fit.r == 1 && names.len() == 1;
@@ -5756,6 +5856,17 @@ fn custom_tests(
     let mut rows = Vec::new();
     let mut kept: Matrix = Vec::new();
     let mut differences = Vec::new();
+    let mut l_units = Vec::new();
+    let range_loss = std::cell::Cell::new(false);
+    let restore = |x: f64, e: i32| {
+        let y = scale(x, e);
+        if y.is_infinite() || (x != 0.0 && y == 0.0) {
+            range_loss.set(true);
+            None
+        } else {
+            Some(y)
+        }
+    };
     for (i, (name, row)) in l.iter().enumerate() {
         if !fit.estimable(row, h) {
             warnings.push(format!(
@@ -5763,20 +5874,35 @@ fn custom_tests(
             ));
             continue;
         }
-        let (mapped, mapping_loss) = fit.working_contrast(row);
-        let intercept = Product::new(row[0]);
+        let covariance = flags.psi.as_ref().unwrap_or(g);
+        let largest = row.iter().copied().map(f64::abs).fold(0.0, f64::max);
+        let initial = if largest == 0.0 { 0 } else { exponent(largest) };
+        let scaled_row = |e: i32| row.iter().map(|&x| scale(x, -e)).collect::<Vec<_>>();
+        let (mapped, _) = fit.working_contrast(&scaled_row(initial));
+        let unit = initial
+            + contrast_exponent(
+                mapped
+                    .iter()
+                    .enumerate()
+                    .map(|(j, x)| (x.0, covariance[j][j])),
+            );
+        let scaled = scaled_row(unit);
+        let (mapped, mapping_loss) = fit.working_contrast(&scaled);
+        let mapping_loss = mapping_loss
+            || row
+                .iter()
+                .zip(&scaled)
+                .any(|(&a, b)| a != 0.0 && !b.is_normal());
+        let intercept = Product::new(scaled[0]);
         let working: Vec<_> = mapped.iter().map(|a| a.0).collect();
-        let quad = |m: &Matrix| -> f64 {
-            (0..fit.p)
-                .map(|a| {
-                    (0..fit.p)
-                        .map(|b| working[a] * m[a][b] * working[b])
-                        .sum::<f64>()
-                })
-                .sum()
-        };
-        let v = quad(g);
-        let robust_variance = flags.psi.as_ref().map(quad);
+        let v: f64 = (0..fit.p)
+            .map(|a| {
+                (0..fit.p)
+                    .map(|b| working[a] * covariance[a][b] * working[b])
+                    .sum::<f64>()
+            })
+            .sum();
+        l_units.push((unit, v));
         let mut lines: Vec<Vec<Option<f64>>> = vec![Vec::new(); 7];
         let hyps: Vec<f64> = (0..names.len())
             .map(|c| k.map_or(0.0, |k| k[i][c]))
@@ -5797,39 +5923,55 @@ fn custom_tests(
             );
             // L T or B M can lose a term even when the original
             // coefficients cancel the origin before either rescaling.
-            let mut transformed = fitted.plus(shift);
-            if lost || !transformed.0.is_finite() {
-                let raw = row.iter().zip(&fit.b).filter(|(a, _)| **a != 0.0).fold(
-                    Product::default(),
-                    |sum, (&a, coef)| {
-                        let (value, _) = component(coef, c);
-                        sum.plus(Product::new(a).times(value))
-                    },
-                );
-                if raw.0.is_finite() {
-                    transformed = raw;
-                }
+            let units = unit + m_units[c];
+            let transformed = fitted.plus(shift);
+            let target = scale(*hyp, -units);
+            let [(estimate, estimate_units), (diff, diff_units)] =
+                if lost || !transformed.0.is_finite() || (*hyp != 0.0 && !target.is_normal()) {
+                    wide_contrast(row, &fit.b, m, c, *hyp)
+                } else {
+                    [
+                        (transformed.0, units),
+                        (transformed.minus(Product::new(target)).0, units),
+                    ]
+                };
+            if !estimate.is_finite() || !diff.is_finite() {
+                range_loss.set(true);
             }
-            let estimate = transformed.0;
-            let se = robust_variance.map_or_else(|| (se_m[c][c] / dfe * v).sqrt(), f64::sqrt);
-            // A difference from K may fit even if the estimate itself overflows.
-            let target = Product::new(*hyp);
-            let diff = if estimate.is_finite() {
-                transformed.minus(target).0
+            let se = if robust {
+                v.sqrt()
             } else {
-                fitted.plus(shift.minus(target)).0
+                (se_m[c][c] / dfe).sqrt() * v.sqrt()
             };
-            difference.push(diff);
+            let normalized = scale(diff, diff_units - units);
+            let t = normalized / se;
+            let significance =
+                if se > 0.0 && (!(t * t).is_finite() || (diff != 0.0 && t * t == 0.0)) {
+                    range_loss.set(true);
+                    None
+                } else {
+                    Some(t_p(t, dfe))
+                };
+            difference.push((diff, diff_units - units));
+            let bound = |width: f64| {
+                if width == 0.0 {
+                    restore(diff, diff_units)
+                } else if normalized.is_finite() {
+                    restore(normalized + width, units)
+                } else {
+                    restore(diff + scale(width, units - diff_units), diff_units)
+                }
+            };
             for (line, value) in lines.iter_mut().zip([
-                estimate,
-                *hyp,
-                diff,
-                se,
-                t_p(diff / se, dfe),
-                diff - tc * se,
-                diff + tc * se,
+                restore(estimate, estimate_units),
+                Some(*hyp),
+                restore(diff, diff_units),
+                restore(se, units),
+                significance,
+                bound(-tc * se),
+                bound(tc * se),
             ]) {
-                line.push(Some(value));
+                line.push(value);
             }
         }
         let whats = [
@@ -5863,7 +6005,6 @@ fn custom_tests(
     }
     let mut columns = plain(&["Contrast", ""]);
     columns.extend(names.iter().map(|n| (String::new(), n.clone())));
-    let robust = flags.psi.is_some();
     let mut out = vec![table(
         if robust {
             "Robust Contrast Results (K Matrix)"
@@ -5875,8 +6016,16 @@ fn custom_tests(
         rows,
         Some(caption.clone()),
     )];
+    let warn = |warnings: &mut Vec<String>| {
+        if range_loss.get() {
+            warnings.push(format!(
+                "{title}: some contrast results are outside the numeric range and are left blank"
+            ));
+        }
+    };
     // the hypothesis is testable only when every row is estimable
     if kept.is_empty() || kept.len() < l.len() {
+        warn(warnings);
         if !kept.is_empty() {
             warnings.push(format!(
                 "{title}: the joint test needs every row estimable and is left out"
@@ -5885,18 +6034,59 @@ fn custom_tests(
         return out;
     }
     if let (Some(psi), true) = (&flags.psi, univariate) {
+        // The Wald sweep compares each pivot with the largest diagonal.
+        // Restore the relative sizes of the rows before that comparison.
+        let common = l_units
+            .iter()
+            .filter(|(_, v)| *v > 0.0)
+            .map(|&(e, _)| e)
+            .max()
+            .unwrap_or(0);
+        for ((row, diff), (e, v)) in kept.iter_mut().zip(&mut differences).zip(l_units) {
+            if v == 0.0 {
+                row.fill(0.0);
+                diff[0] = (0.0, 0);
+                continue;
+            }
+            for x in row {
+                *x = scale(*x, e - common);
+            }
+            diff[0].1 += e - common;
+        }
+        let (differences, units) = normalized_differences(&differences);
         let value = differences.iter().map(|row| row[0]).collect();
-        out.push(wald_table(
+        let mut wald = wald_table(
             "Robust Test Results",
             &[("Contrast".into(), kept, value)],
             psi,
             dfe,
             caption,
-        ));
+        );
+        if let (Cell::Number(f), Cell::Number(df)) = (&wald.rows[0][1], &wald.rows[0][2]) {
+            let f = restore(*f, 2 * units[0]);
+            wald.rows[0][4] = number(f.map(|f| f_p(f, *df, dfe)));
+            wald.rows[0][1] = number(f);
+        }
+        out.push(wald);
+        warn(warnings);
         return out;
     }
     let lgl = multiply(&multiply(&kept, g), &transpose(&kept));
-    let (ssh, df) = Fit::hypothesis_sscp(&lgl, &differences);
+    // K can put the differences in quite different units from the errors.
+    // Square in their own units first, then align H with E for inference.
+    let (differences, d_units) = normalized_differences(&differences);
+    let (h_scaled, df) = Fit::hypothesis_sscp(&lgl, &differences);
+    let mut ssh = h_scaled.clone();
+    for (i, row) in ssh.iter_mut().enumerate() {
+        for (j, x) in row.iter_mut().enumerate() {
+            let e = d_units[i] + d_units[j];
+            *x = if i == j {
+                restore(*x, e).unwrap_or(f64::NAN)
+            } else {
+                scale(*x, e)
+            };
+        }
+    }
     let tests = |c: usize| {
         let sources = [
             Source {
@@ -5912,7 +6102,7 @@ fn custom_tests(
                 tested: false,
             },
         ];
-        f_table(
+        let mut result = f_table(
             "Test Results",
             &sources,
             se_m[c][c],
@@ -5920,10 +6110,21 @@ fn custom_tests(
             flags,
             "Source",
             caption.clone(),
-        )
+        );
+        for (row, (ss, df, units)) in result.rows.iter_mut().zip([
+            (h_scaled[c][c], df as f64, m_units[c] + d_units[c]),
+            (se_m[c][c], dfe, m_units[c]),
+        ]) {
+            row[1] = number(restore(ss, 2 * units));
+            if df > 0.0 {
+                row[3] = number(restore(ss / df, 2 * units));
+            }
+        }
+        result
     };
     if univariate {
         out.push(tests(0));
+        warn(warnings);
         return out;
     }
     out.push(table(
@@ -5933,8 +6134,12 @@ fn custom_tests(
         multivariate_rows(
             &ssh,
             &se_m,
-            &transformed_scale(m, &fit.raw()),
-            df as f64,
+            &transformed_scale(&m_cov, &raw),
+            if ssh.iter().flatten().all(|x| x.is_finite()) {
+                df as f64
+            } else {
+                f64::NAN
+            },
             dfe,
             flags,
         ),
@@ -5949,6 +6154,7 @@ fn custom_tests(
     univariate.title = "Univariate Test Results".into();
     univariate.caption = Some(caption);
     out.push(univariate);
+    warn(warnings);
     out
 }
 
