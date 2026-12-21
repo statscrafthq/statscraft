@@ -190,6 +190,14 @@ fn attr<'a>(node: Node<'a, 'a>, name: &str) -> Result<&'a str> {
         .ok_or_else(|| BAD.into())
 }
 
+fn sheet_kind<'a>(link: Node<'a, 'a>) -> Option<&'a str> {
+    let kind = link
+        .attribute("Type")?
+        .strip_prefix(REL)?
+        .strip_prefix('/')?;
+    matches!(kind, "worksheet" | "chartsheet" | "dialogsheet").then_some(kind)
+}
+
 fn escaped(s: &str) -> String {
     escape(s)
         .replace('\'', "&apos;")
@@ -352,7 +360,10 @@ fn scan_xml(
                         return Err(BAD.into());
                     }
                 }
-                if kind == "sst" && depth == 1 && main && tag.local_name().as_ref() == "si" {
+                if kind == "sst" && main && tag.local_name().as_ref() == "si" {
+                    if depth != 1 {
+                        return Err(BAD.into());
+                    }
                     info.strings = info.strings.checked_add(1).ok_or(BAD)?;
                     if let Some(ix) = index.as_deref_mut() {
                         ix.items.try_reserve(1).map_err(err)?;
@@ -815,9 +826,15 @@ impl Package {
         let mut styles = false;
         for n in rels
             .root_element()
-            .children()
+            .descendants()
             .filter(|n| n.has_tag_name((PKG, "Relationship")))
         {
+            if n.parent() != Some(rels.root_element()) {
+                if sheet_kind(n).is_some() {
+                    return Err(BAD.into());
+                }
+                continue;
+            }
             let kind = attr(n, "Type")?;
             if links.insert(attr(n, "Id")?, n).is_some() {
                 return Err(BAD.into());
@@ -849,7 +866,13 @@ impl Package {
         let mut ids = HashSet::new();
         let mut sheets = vec![];
         let list = optional(doc.root_element(), "sheets")?.ok_or(BAD)?;
-        for n in list.children().filter(|n| n.has_tag_name((MAIN, "sheet"))) {
+        for n in doc
+            .descendants()
+            .filter(|n| n.has_tag_name((MAIN, "sheet")))
+        {
+            if n.parent() != Some(list) {
+                return Err(BAD.into());
+            }
             let name = attr(n, "name")?;
             let id = attr(n, "sheetId")?.parse::<u32>().map_err(err)?;
             let link = links
@@ -859,34 +882,27 @@ impl Package {
                 return Err(BAD.into());
             }
             let path = target("xl", attr(link, "Target")?)?;
-            let kind = attr(link, "Type")?.strip_prefix(REL).ok_or(BAD)?;
-            let worksheet = match kind {
-                "/worksheet" => true,
-                "/chartsheet" | "/dialogsheet" => false,
-                _ => return Err(BAD.into()),
-            };
+            let kind = sheet_kind(link).ok_or(BAD)?;
             if paths.get(&path.to_ascii_lowercase()) != Some(&1) {
                 return Err(BAD.into());
             }
-            if worksheet && overrides.get(&path.to_ascii_lowercase()).copied() != Some(WORKSHEET) {
+            if kind == "worksheet"
+                && overrides.get(&path.to_ascii_lowercase()).copied() != Some(WORKSHEET)
+            {
                 return Err(BAD.into());
             }
             if !self.pending.contains_key(&path) {
-                self.xml(&path, MAIN, &kind[1..])?;
+                self.xml(&path, MAIN, kind)?;
             }
             sheets.push(Sheet {
                 name: name.into(),
                 id,
                 path,
-                kind: kind[1..].into(),
+                kind: kind.into(),
                 name_range: n.attribute_node("name").ok_or(BAD)?.range_value(),
             });
         }
-        if sheets.is_empty()
-            || links
-                .values()
-                .any(|n| n.attribute("Type") == Some(&format!("{REL}/worksheet")))
-        {
+        if sheets.is_empty() || links.values().any(|&n| sheet_kind(n).is_some()) {
             return Err(BAD.into());
         }
         Ok(sheets)
@@ -1987,6 +2003,49 @@ mod tests {
             assert_eq!(path.metadata().unwrap().modified().unwrap(), modified);
         }
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn wrapped_shared_strings_leave_the_workbook_untouched() {
+        let mut workbook = Workbook::new();
+        let sheet = workbook.add_worksheet();
+        sheet.set_name("Dock").unwrap();
+        sheet.write_string(0, 0, "amber").unwrap();
+        workbook.add_worksheet().set_name("Pier").unwrap();
+        let mut p = Package::read(&workbook.save_to_buffer().unwrap()).unwrap();
+        for item in ["<si><t>hidden</t></si>", "<q:si/>"] {
+            p.set("xl/sharedStrings.xml", format!(
+                "<sst xmlns='{MAIN}' xmlns:q='{MAIN}' xmlns:mc='http://schemas.openxmlformats.org/markup-compatibility/2006'>\
+                <mc:AlternateContent><mc:Choice Requires='q'>{item}</mc:Choice></mc:AlternateContent>\
+                <si><t>amber</t></si></sst>"
+            ));
+            assert_invalid_sheet(&p, item);
+        }
+    }
+
+    #[test]
+    fn unclaimed_or_wrapped_sheet_records_leave_the_workbook_untouched() {
+        let mut p = Package::read(&book(&["Dock", "Pier"])).unwrap();
+        let links = p.text(RELS).unwrap().to_owned();
+        for kind in ["worksheet", "chartsheet", "dialogsheet"] {
+            let link = format!("<Relationship Id='extra' Type='{REL}/{kind}' Target='extra.xml'/>");
+            for record in [link.clone(), format!("<wrapper>{link}</wrapper>")] {
+                p.set(
+                    RELS,
+                    links.replace("</Relationships>", &format!("{record}</Relationships>")),
+                );
+                assert_invalid_sheet(&p, &record);
+            }
+        }
+        p.set(RELS, links);
+        let wrapped = "<wrapper><sheet name='Other' sheetId='3' r:id='rId1'/></wrapper>";
+        p.set(
+            BOOK,
+            p.text(BOOK)
+                .unwrap()
+                .replace("</sheets>", &format!("{wrapped}</sheets>")),
+        );
+        assert_invalid_sheet(&p, wrapped);
     }
 
     #[test]
