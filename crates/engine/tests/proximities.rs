@@ -546,8 +546,9 @@ fn rescale_leaves_out_the_stand_in_of_an_undefined_k1() {
     // 2/3, and undefined (b + c = 0) for a case with itself, where it takes the stand-in
     // 9999.999. RESCALE maps the pairs from 0.2 to 3 onto 0 to 1 and leaves the stand-in as it
     // is (lab/oracles/w3a-proximities-audit/k1_rescale.R, "rescaled over pairs").
+    let mut engine = Engine::default();
     let tables = run_on(
-        &mut Engine::default(),
+        &mut engine,
         "DATA LIST FREE / b1 TO b6.
 BEGIN DATA
 1 0 1 1 0 0
@@ -557,6 +558,7 @@ BEGIN DATA
 END DATA.
 PROXIMITIES b1 TO b6 /MEASURE=K1 RESCALE.",
     );
+    assert!(engine.warnings().is_empty());
     let (_, got) = matrix(&tables);
     let r = |k: f64| (k - 0.2) / 2.8;
     let s = 9999.999;
@@ -569,4 +571,52 @@ PROXIMITIES b1 TO b6 /MEASURE=K1 RESCALE.",
             &[r(3.0), r(1.5), r(2.0 / 3.0), s],
         ],
     );
+}
+
+#[test]
+fn rescale_counts_each_capped_pair_once_and_keeps_the_transformed_sign() {
+    let data = "DATA LIST FREE / a b c.
+BEGIN DATA
+1 0 1
+1 0 1
+1 0 1
+1 1 1
+0 1 0
+END DATA.
+";
+    // The first three cases match. Among variables, only a and c match.
+    for (options, count, value) in [
+        ("K1 RESCALE", "3 pairs", 9999.999),
+        ("SS3 REVERSE RESCALE", "3 pairs", -9999.999),
+        ("SS3 RESCALE /VIEW=VARIABLE", "1 pair", 9999.999),
+    ] {
+        let mut engine = Engine::default();
+        let tables = run_on(
+            &mut engine,
+            &format!("{data}PROXIMITIES a b c /MEASURE={options}."),
+        );
+        let (_, got) = matrix(&tables);
+        assert_eq!(got[0][2], value);
+        assert_eq!(got[2][0], value);
+        assert_eq!(engine.warnings().len(), 1, "{options}");
+        let warning = &engine.warnings()[0];
+        assert!(
+            warning.contains(&format!("RESCALE skipped {count} ")),
+            "{warning}"
+        );
+        assert!(warning.contains(&value.to_string()), "{warning}");
+    }
+
+    let mut engine = Engine::default();
+    run_on(
+        &mut engine,
+        &format!("{data}PROXIMITIES a b c /MEASURE=K1 /MATRIX=OUT(*)."),
+    );
+    assert!(engine.warnings().is_empty());
+    let tables = run_on(
+        &mut engine,
+        "PROXIMITIES /MATRIX=IN(*) /MEASURE=NONE RESCALE.",
+    );
+    assert!(engine.warnings().is_empty());
+    assert_eq!(matrix(&tables).1[0][2], 1.0);
 }

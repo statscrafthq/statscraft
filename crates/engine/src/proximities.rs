@@ -65,8 +65,8 @@ pub(crate) fn standardize(values: &mut [f64], method: Standardize) {
     }
 }
 
-/// ABSOLUTE, REVERSE and RESCALE in that order; returns whether the result is a similarity.
-fn transform(command: &Proximities, prox: &mut [Vec<f64>], mut similarity: bool) -> bool {
+/// Returns the similarity flag and the number of distinct pairs left at the cap by RESCALE.
+fn transform(command: &Proximities, prox: &mut [Vec<f64>], mut similarity: bool) -> (bool, usize) {
     // the cells that hold the stand-in of an undefined K1 or SS3, found before the signs change
     let capped = command.matrix_in.is_none()
         && matches!(
@@ -90,7 +90,13 @@ fn transform(command: &Proximities, prox: &mut [Vec<f64>], mut similarity: bool)
         apply(prox, &|v| -v);
         similarity = !similarity;
     }
+    let mut skipped = 0;
     if command.rescale {
+        if capped {
+            for (i, row) in stand_in.iter().enumerate() {
+                skipped += row[..i].iter().filter(|&&marked| marked).count();
+            }
+        }
         let values = || {
             prox.iter()
                 .flatten()
@@ -108,7 +114,7 @@ fn transform(command: &Proximities, prox: &mut [Vec<f64>], mut similarity: bool)
             }
         }
     }
-    similarity
+    (similarity, skipped)
 }
 
 /// What a proximity matrix file depends on in the command that writes it (PROXIMITIES or
@@ -270,7 +276,20 @@ impl Engine {
                 "PROXIMITIES: the {measure} is undefined for some pairs; they are system-missing"
             ));
         }
-        items.similarity = transform(command, &mut items.prox, items.similarity);
+        let (similarity, skipped) = transform(command, &mut items.prox, items.similarity);
+        items.similarity = similarity;
+        if skipped > 0 {
+            let pairs = if skipped == 1 { "pair" } else { "pairs" };
+            let value = if command.reverse {
+                -BINARY_CAP
+            } else {
+                BINARY_CAP
+            };
+            self.warn(format!(
+                "PROXIMITIES: RESCALE skipped {skipped} {pairs} at the {measure} limit. \
+                 The matrix retains {value} for these entries, including undefined results."
+            ));
+        }
         if command.print {
             let head = match command.view_variables && command.matrix_in.is_none() {
                 true => "Variable",
