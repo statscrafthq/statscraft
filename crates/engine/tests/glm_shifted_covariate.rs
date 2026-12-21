@@ -1557,6 +1557,54 @@ fn contrast_error_keeps_the_other_direction_when_the_small_residual_lacks_rank()
 }
 
 #[test]
+fn contrast_wald_keeps_variance_beside_a_zero_variance_slope() {
+    // Only the two cases at the predictor mean have residuals. Their
+    // intercept weights are 1/4, so HC0 gives 2/16 and no slope variance.
+    let data = "DATA LIST FREE /x y.
+BEGIN DATA
+-1 0
+0 -1
+0 1
+1 0
+END DATA.
+COMPUTE z=x+4.
+COMPUTE w=y+z+1.\n";
+    for (a, b) in [(1.0_f64, 3.0_f64), (1e-100, 1e300), (1e-20, 1e300)] {
+        // The shifted model has intercept and slope one. Subtracting
+        // the slope term must leave the entire intercept contribution.
+        for (y, x, k, estimate, diff) in [("y", "x", a, 0.0, -a), ("w", "z", b, b + a, a)] {
+            let t = crate::common::run_on(
+                data,
+                &format!(
+                    "UNIANOVA {y} WITH {x} /ROBUST=HC0 /LMATRIX=INTERCEPT {a:E} {x} {b:E}
+                         /KMATRIX={k:E} /DESIGN={x}."
+                ),
+            );
+            let rows = &crate::common::find(&t, "Robust Contrast Results (K Matrix)").rows;
+            same(crate::common::num(&rows[0][2]), estimate, "estimate");
+            same(crate::common::num(&rows[2][2]), diff, "difference");
+            same(
+                crate::common::num(&rows[3][2]),
+                a / 8.0_f64.sqrt(),
+                "HC0 SE",
+            );
+            let test = "Robust Test Results";
+            same(
+                value(&t, test, "Contrast", "Hypothesis df"),
+                1.0,
+                "HC0 rank",
+            );
+            same(value(&t, test, "Contrast", "F"), 8.0, "HC0 F");
+            same(
+                value(&t, test, "Contrast", "Sig."),
+                1.0 - 0.8_f64.sqrt(),
+                "HC0 p",
+            );
+        }
+    }
+}
+
+#[test]
 fn contrast_units_preserve_the_wald_pivot_comparison() {
     // HC0 halves the model variance. Only the larger row passes the
     // relative Wald pivot test, while the model test retains both rows.

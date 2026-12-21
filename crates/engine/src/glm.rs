@@ -6002,6 +6002,22 @@ fn custom_tests(
     let mut kept: Matrix = Vec::new();
     let mut differences = Vec::new();
     let mut l_units = Vec::new();
+    let covariance = flags.psi.as_ref().unwrap_or(g);
+    // A fitted slope can have zero robust covariance yet contribute to L B.
+    // Choose units from the raw terms feeding nonzero columns of L T.
+    let varying: Vec<_> = (0..fit.p)
+        .map(|j| !robust || (0..fit.p).any(|i| covariance[j][i] != 0.0 || covariance[i][j] != 0.0))
+        .collect();
+    let mut needed = varying.clone();
+    if robust && let Some(centered) = &fit.centred {
+        for (column, &active) in centered.t.iter().zip(&varying) {
+            if active {
+                for &(i, a) in column {
+                    needed[i] |= a != 0.0;
+                }
+            }
+        }
+    }
     let range_loss = std::cell::Cell::new(false);
     let restore = |x: f64, e: i32| {
         let y = scale(x, e);
@@ -6019,8 +6035,11 @@ fn custom_tests(
             ));
             continue;
         }
-        let covariance = flags.psi.as_ref().unwrap_or(g);
-        let largest = row.iter().copied().map(f64::abs).fold(0.0, f64::max);
+        let largest = row
+            .iter()
+            .zip(&needed)
+            .filter_map(|(&x, &use_term)| use_term.then_some(x.abs()))
+            .fold(0.0, f64::max);
         let initial = if largest == 0.0 { 0 } else { exponent(largest) };
         let scaled_row = |e: i32| row.iter().map(|&x| scale(x, -e)).collect::<Vec<_>>();
         let (mapped, _) = fit.working_contrast(&scaled_row(initial));
@@ -6039,7 +6058,11 @@ fn custom_tests(
                 .zip(&scaled)
                 .any(|(&a, b)| a != 0.0 && !b.is_normal());
         let intercept = Product::new(scaled[0]);
-        let working: Vec<_> = mapped.iter().map(|a| a.0).collect();
+        let working: Vec<_> = mapped
+            .iter()
+            .zip(&varying)
+            .map(|(a, &active)| if active { a.0 } else { 0.0 })
+            .collect();
         let v: f64 = (0..fit.p)
             .map(|a| {
                 (0..fit.p)
