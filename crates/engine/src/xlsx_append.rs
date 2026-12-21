@@ -126,6 +126,17 @@ impl Destination {
             {
                 return Err(CHANGED.into());
             }
+            #[cfg(windows)]
+            {
+                // Clear the temporary attribute first. The standard rename can
+                // replace a file still open for our lock on Windows.
+                let (_stage, path) = stage.keep().map_err(err)?;
+                if let Err(e) = fs::rename(&path, &self.target) {
+                    let _ = fs::remove_file(path);
+                    return Err(err(e));
+                }
+            }
+            #[cfg(not(windows))]
             stage.persist(&self.target).map_err(err)?;
         } else {
             if statscraft_data::real_path(&self.path)? != self.target {
@@ -1548,6 +1559,34 @@ mod tests {
         let duplicate = p.text(BOOK).unwrap().replace("ος (2)", "ος");
         p.set(BOOK, duplicate);
         assert_invalid_sheet(&p, "ος");
+    }
+
+    #[test]
+    fn replacing_a_locked_workbook_keeps_an_open_reader_on_the_original() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("harbor.xlsx");
+        let original = book(&["Pier"]);
+        fs::write(&path, &original).unwrap();
+        let mut reader = File::open(&path).unwrap();
+        Destination::open(&path)
+            .unwrap()
+            .save(book(&["Dock"]), "Dock")
+            .unwrap();
+        let mut old = Vec::new();
+        reader.read_to_end(&mut old).unwrap();
+        assert_eq!(old, original);
+        let p = Package::read(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(p.sheets().unwrap().len(), 2);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            const FILE_ATTRIBUTE_TEMPORARY: u32 = 0x100;
+            assert_eq!(
+                path.metadata().unwrap().file_attributes() & FILE_ATTRIBUTE_TEMPORARY,
+                0
+            );
+        }
     }
 
     #[test]
