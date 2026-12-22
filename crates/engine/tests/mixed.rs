@@ -1831,6 +1831,59 @@ fn spatial_range_units() {
     }
 }
 
+#[test]
+fn spatial_range_nearest_distinct_neighbor_before_rescaling() {
+    let fit = "MIXED y BY wave /RANDOM=wave | SUBJECT(id) COVTYPE(VC) \
+               /REPEATED=wave | SUBJECT(id) COVTYPE(SP_EXPONENTIAL) SPCOORDS(pos) \
+               /CRITERIA MXITER(1) /PRINT SOLUTION TESTCOV HISTORY.";
+    // Pairs alternate between tiny and large gaps. In triples the first two
+    // measurements are either very close or tied, with a distant third one.
+    for (middle, mean) in [(None, 0.5), (Some(1e-100), 1.0 / 3.0), (Some(0.0), 1.0)] {
+        let mut rows = Vec::new();
+        for id in 1..=20 {
+            let mut positions = vec![0.0];
+            if let Some(x) = middle {
+                positions.extend([x, 1e250]);
+            } else {
+                positions.push(if id % 2 == 1 { 1e-100 } else { 1e250 });
+            }
+            for (index, pos) in positions.iter().enumerate() {
+                let wave = index + 1;
+                let y = ((3 * id + wave) as f64).sin() + ((id + 2 * wave) as f64).cos();
+                rows.push(format!("{id} {wave} {pos:e} {y:e}"));
+            }
+        }
+        let starts = [false, true].map(|reverse| {
+            if reverse {
+                rows.reverse();
+            }
+            let (_, t) = run(&format!(
+                "DATA LIST LIST /id wave pos y.\nBEGIN DATA\n{}\nEND DATA.\n{fit}",
+                rows.join("\n")
+            ));
+            let history = t.iter().find(|t| t.title == "Iteration History").unwrap();
+            let Cell::Number(range) = history.rows[0][5] else {
+                panic!("missing initial range")
+            };
+            range
+        });
+        for range in starts {
+            assert!(
+                (range / 1e250 - mean / 2f64.ln()).abs() < 1e-14,
+                "{middle:?}: {starts:?}"
+            );
+        }
+    }
+    // Without the independent wave effects, the first pair's correlation rounds to one.
+    let data = "DATA LIST LIST /id wave pos y.\nBEGIN DATA\n\
+                1 1 0 1\n1 2 1E-100 -1\n2 1 0 1\n2 2 1E250 -1\n3 1 0 0\nEND DATA.\n";
+    let residual_only = fit.replace("/RANDOM=wave | SUBJECT(id) COVTYPE(VC)", "");
+    assert!(
+        crate::common::fails_on(data, &residual_only)
+            .contains("not positive definite at the start")
+    );
+}
+
 /// The first scoring step changes the variance by about 0.0083 and the range by
 /// 0.773 times the coordinate multiplier. Its relative range change is about 0.66.
 #[test]

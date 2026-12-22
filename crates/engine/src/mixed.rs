@@ -3837,13 +3837,14 @@ impl Engine {
                                 crate::matrix_functions::unit_scale(size.min(f64::MAX)).recip();
                             block.range_unit = unit;
                             near.clear();
+                            // A positive gap that rounds to zero still counts in the mean.
                             for members in subjects.iter().filter(|m| res_group[m[0]] == gl) {
                                 for &a in members {
                                     near.extend(
                                         members
                                             .iter()
+                                            .filter(|&&c| coords[a] != coords[c])
                                             .map(|&c| distance(&coords[a], &coords[c], unit))
-                                            .filter(|&d| d > 0.0)
                                             .reduce(f64::min),
                                     );
                                 }
